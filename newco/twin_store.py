@@ -194,13 +194,18 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
         topo["pipes"] = pipes
     elif isinstance(topo.get("pipes"), list):   # auto：底图的管道，去掉连着隐藏节点的；patch 换了模板后接口没了的也去掉
-        # 问题 B = A：隐藏的节点恰好一进一出、介质相同 → 前一台直接连到后一台（_bridge）；其余连着隐藏节点的照旧去掉
+        # 问题 B = A：隐藏的节点恰好一进一出、介质相同 → 前一台直接连到后一台（_bridge）；其余连着隐藏节点的照旧去掉。
+        # 走线：两根旧管道都有走线时新管道用两段首尾相接的走线（冷站这类坐标式图只画有走线的管道），否则不带；旧 id 的走线都拿掉
+        routes = []
+        for v, key, join in ((ov.get("views"), "2d", _join2d), (doc.get("views"), "2d", _join2d), (doc.get("views"), "3d", _join3d)):
+            vv = v.get(key) if isinstance(v, dict) else None
+            if isinstance(vv, dict) and isinstance(vv.get("pipes"), dict):
+                routes.append((vv["pipes"], join))
         gone = {p.get("id") for p in topo["pipes"] if _touches(p, hidden)}
-        pipes = [p for p in _bridge(topo["pipes"], hidden) if not _touches(p, hidden)]
-        for v in (ov.get("views"), doc.get("views")):   # 被换掉的管道的 2D 走线一起拿掉，新管道自动走线
-            v2 = v.get("2d") if isinstance(v, dict) else None
-            if isinstance(v2, dict) and isinstance(v2.get("pipes"), dict):
-                v2["pipes"] = {k: r for k, r in v2["pipes"].items() if k not in gone}
+        pipes = [p for p in _bridge(topo["pipes"], hidden, routes) if not _touches(p, hidden)]
+        for r, _ in routes:
+            for k in gone & set(r):
+                del r[k]
         topo["pipes"] = [p for p in pipes if ends_ok(p)]
         if len(topo["pipes"]) < len(pipes):
             note("overlay_orphan", "topology.pipes", f"{len(pipes) - len(topo['pipes'])} 根自动管道的接口在改过的模板里没有，已去掉")
@@ -242,7 +247,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             v3d = views["3d"]
             v3d["place"] = {k: v for k, v in place.items()
                             if k in ids and not (isinstance(v, dict) and v.get("on") is not None and v["on"] not in ids)}
-            lost = len([k for k in place if k not in hidden]) - len(v3d["place"])
+            lost = len([k for k, v in place.items() if k not in hidden and not (isinstance(v, dict) and v.get("on") in hidden)]) \
+                - len(v3d["place"])   # 挂在隐藏节点上的也不报：恢复后原样回来
             if lost:
                 note("overlay_orphan", "views.3d.place", f"{lost} 项的节点图上没有，已忽略")
         else:
@@ -268,10 +274,11 @@ def _touches(p, hidden: set) -> bool:
     return isinstance(p, dict) and (_node(p.get("from")) in hidden or _node(p.get("to")) in hidden)
 
 
-def _bridge(pipes: list, hidden: set) -> list:
+def _bridge(pipes: list, hidden: set, routes: list = ()) -> list:
     """隐藏节点恰好一进一出（只连这两根管、介质相同、前后不是同一台）→ 两根换成一根：前一台的出口 → 后一台的进口。
     新管道 id = 被换掉的管道 id 用「+」连起来（相邻两台都隐藏时三根并一根），和处理顺序无关；只带 id / from / to / medium，
-    kind 两根相同时保留。其余情况（分支、多进多出、介质不同）不动，由调用方照旧去掉。"""
+    kind 两根相同时保留，其它字段不带。其余情况（分支、多进多出、介质不同）不动，由调用方照旧去掉。
+    routes：[(走线表, 拼接函数)]，两根都有走线时按流向拼成新管道的走线；两根的旧走线都拿掉（就地改）。"""
     out = list(pipes)
     for h in sorted(hidden):
         near = [p for p in out if _touches(p, {h})]
@@ -287,8 +294,40 @@ def _bridge(pipes: list, hidden: set) -> list:
             p["medium"] = a["medium"]
         if a.get("kind") is not None and a.get("kind") == b.get("kind"):
             p["kind"] = a["kind"]
+        for r, join in routes:
+            ra, rb = r.pop(a.get("id"), None), r.pop(b.get("id"), None)
+            j = join(ra, rb) if ra is not None and rb is not None else None
+            if j is not None:
+                r[p["id"]] = j
         out = [p if x is a else x for x in out if x is not b]
     return out
+
+
+def _join2d(a, b):
+    """2D 走线 [[x, y], …] 首尾相接（a 的终点接 b 的起点），去掉重复点和同一直线上同向的中间点。格式不对 → None。"""
+    if not (isinstance(a, list) and isinstance(b, list) and a and b and all(_pos(q) and len(q) == 2 for q in a + b)):
+        return None
+    pts = []
+    for q in a + b:
+        if pts and list(q) == pts[-1]:
+            continue
+        while len(pts) >= 2:
+            (x0, y0), (x1, y1) = pts[-2], pts[-1]
+            if not ((x1 - x0) * (q[1] - y1) == (y1 - y0) * (q[0] - x1) and (x1 - x0) * (q[0] - x1) + (y1 - y0) * (q[1] - y1) > 0):
+                break
+            pts.pop()
+        pts.append(list(q))
+    return pts if len(pts) >= 2 else None
+
+
+def _join3d(a, b):
+    """3D 走线覆盖 {via: [[x, y, z], …], y, lead, od…}：via 两段都有就接起来；其它键两根一样才留。什么都不剩 → None。"""
+    if not (isinstance(a, dict) and isinstance(b, dict)):
+        return None
+    j = {k: v for k, v in a.items() if k != "via" and b.get(k) == v}
+    if isinstance(a.get("via"), list) and isinstance(b.get("via"), list):
+        j["via"] = a["via"] + b["via"]
+    return j or None
 
 
 def _tpl(T: dict, a: dict) -> dict:

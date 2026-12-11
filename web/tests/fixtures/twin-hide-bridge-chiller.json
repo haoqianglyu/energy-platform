@@ -1,0 +1,8 @@
+{
+  "_note": "st-chiller-01 隐藏 chwp1 后后端合并出的管道和 2D 走线（twin_store.apply + compile_site）；tests/test_twin_store.py HideBridgeTest 核对和后端一致",
+  "hide": "chwp1",
+  "replaces": ["p1", "p3"],
+  "pipe": {"id": "p1+p3", "from": "rh:out1", "to": "ch1:evapIn", "medium": "chw_r", "kind": "pipe",
+           "a": ["rh", "out1"], "b": ["ch1", "evapIn"], "pa": ["rh", "out1"], "pb": ["ch1", "evapIn"]},
+  "route": [[520, 570], [520, 422]]
+}
