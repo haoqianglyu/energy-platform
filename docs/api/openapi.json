@@ -2807,6 +2807,17 @@
             ],
             "description": "登记客户原有设备（同 model 且 ownership = customer，保留兼容）"
           },
+          "form": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FormFields"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按型号类别的表单族多填的字段（开关 CATEGORY_FORMS 开时才收，开时按表单族校验必填；关时带了 → 422）"
+          },
           "gateway_id": {
             "anyOf": [
               {
@@ -3786,6 +3797,24 @@
             "title": "Code",
             "type": "string"
           },
+          "form_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "meter",
+                  "device",
+                  "sensor",
+                  "gateway"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "表单族（开关开时才收）；新建不填按角色取：gateway → gateway，其余 → device。网关角色和 gateway 表单族要对应",
+            "title": "Form Kind"
+          },
           "group_name": {
             "default": "",
             "description": "分组",
@@ -3805,6 +3834,22 @@
             ],
             "title": "Legacy Kind",
             "type": "string"
+          },
+          "model_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "platform",
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号谁能建（开关开时才收）",
+            "title": "Model Scope"
           },
           "name": {
             "description": "中文名",
@@ -3830,6 +3875,22 @@
             "minimum": 0.0,
             "title": "Sort",
             "type": "integer"
+          },
+          "spec_schema": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpecField"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格额定参数的表单定义（开关开时才收）",
+            "title": "Spec Schema"
           }
         },
         "required": [
@@ -3860,6 +3921,18 @@
             "title": "Code",
             "type": "string"
           },
+          "form_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "表单族 meter / device / thermostat / sensor / gateway（开关 CATEGORY_FORMS 开时才有这个字段）",
+            "title": "Form Kind"
+          },
           "group_name": {
             "description": "分组：冷站 / 空压站 / 电气 / 网关 / 传感器",
             "title": "Group Name",
@@ -3880,6 +3953,18 @@
             "title": "Model Count",
             "type": "integer"
           },
+          "model_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号谁能建 platform / agent（开关开时才有）",
+            "title": "Model Scope"
+          },
           "name": {
             "description": "中文名",
             "title": "Name",
@@ -3894,6 +3979,22 @@
             "description": "排序",
             "title": "Sort",
             "type": "integer"
+          },
+          "spec_schema": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格额定参数的表单定义（开关开时才有）",
+            "title": "Spec Schema"
           },
           "status": {
             "description": "active / disabled",
@@ -3937,6 +4038,24 @@
             "description": "新编码（只有未锁定的类别能改）",
             "title": "Code"
           },
+          "form_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "meter",
+                  "device",
+                  "sensor",
+                  "gateway"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "表单族（开关开时才收）；新建不填按角色取：gateway → gateway，其余 → device。网关角色和 gateway 表单族要对应",
+            "title": "Form Kind"
+          },
           "group_name": {
             "anyOf": [
               {
@@ -3968,6 +4087,22 @@
             ],
             "description": "device.kind 旧值（锁定后不能改）",
             "title": "Legacy Kind"
+          },
+          "model_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "platform",
+                  "agent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号谁能建（开关开时才收）",
+            "title": "Model Scope"
           },
           "name": {
             "anyOf": [
@@ -4013,6 +4148,22 @@
             ],
             "description": "排序",
             "title": "Sort"
+          },
+          "spec_schema": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpecField"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格额定参数的表单定义（开关开时才收）",
+            "title": "Spec Schema"
           },
           "status": {
             "anyOf": [
@@ -7588,6 +7739,92 @@
         "title": "FindReason",
         "type": "object"
       },
+      "FormFields": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "ct_ratio": 40,
+            "wiring": "3P4W"
+          }
+        ],
+        "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rs485",
+                  "ai_channel",
+                  "lora_direct",
+                  "lora_node"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "传感器接入方式（传感器必填）：rs485 直连 485（要选网关和总线）/ ai_channel 接在采集模块通道上（不接网关）/ lora_direct、lora_node 待接入线，暂不能选",
+            "title": "Access"
+          },
+          "area_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所在区域 / 房间（本项目的；温控器必填）",
+            "title": "Area Id"
+          },
+          "ct_ratio": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "互感器变比（型号外接互感器时必填，例如 200/5 填 40）",
+            "title": "Ct Ratio"
+          },
+          "measures_device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "传感器测的是哪台设备（本项目在用的）",
+            "title": "Measures Device Id"
+          },
+          "wiring": {
+            "anyOf": [
+              {
+                "enum": [
+                  "1P2W",
+                  "3P3W",
+                  "3P4W"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "电表接线方式（电表必填，和型号相数对得上）",
+            "title": "Wiring"
+          }
+        },
+        "title": "FormFields",
+        "type": "object"
+      },
       "GatewayConfigOut": {
         "examples": [
           {
@@ -10489,6 +10726,87 @@
         "title": "PlanStatsOut",
         "type": "object"
       },
+      "PointMeasuresBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "measures_device_id": 205
+          }
+        ],
+        "properties": {
+          "measures_device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "这个测点量的是本项目哪台在用设备（例如采集模块的通道 → 压力变送器）；null = 清空",
+            "title": "Measures Device Id"
+          }
+        },
+        "required": [
+          "measures_device_id"
+        ],
+        "title": "PointMeasuresBody",
+        "type": "object"
+      },
+      "PointMeasuresOut": {
+        "examples": [
+          {
+            "device_id": 101,
+            "key": "p_tank",
+            "measures_code": "pt-1",
+            "measures_device_id": 205
+          }
+        ],
+        "properties": {
+          "device_id": {
+            "description": "项目设备 id",
+            "title": "Device Id",
+            "type": "integer"
+          },
+          "key": {
+            "description": "测点 key",
+            "title": "Key",
+            "type": "string"
+          },
+          "measures_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "计量对象位号",
+            "title": "Measures Code"
+          },
+          "measures_device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "计量对象设备 id",
+            "title": "Measures Device Id"
+          }
+        },
+        "required": [
+          "device_id",
+          "key",
+          "measures_device_id",
+          "measures_code"
+        ],
+        "title": "PointMeasuresOut",
+        "type": "object"
+      },
       "Prev": {
         "properties": {
           "end": {
@@ -12501,6 +12819,43 @@
           "suffix"
         ],
         "title": "SpecBody",
+        "type": "object"
+      },
+      "SpecField": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "额定参数键名",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "description": "显示名",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "required": {
+            "default": false,
+            "description": "是否必填",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "unit": {
+            "default": "",
+            "description": "单位",
+            "maxLength": 20,
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "title": "SpecField",
         "type": "object"
       },
       "SpecOut": {
@@ -18327,6 +18682,89 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/config-devices/{device_id}/points/{key}": {
+      "patch": {
+        "description": "写 point.measures_device_id（P2-03b）：传感器接在采集模块某个通道上时，把这个通道的测点指到传感器。只能指本项目在用的设备，\n不能指自己；改动前后记审计 device_config.point_measures（内部类）。只改库里的测点，不进配置包，不用重新下发。",
+        "operationId": "config_point_measures",
+        "parameters": [
+          {
+            "description": "项目设备 id",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "description": "项目设备 id",
+              "title": "Device Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "测点 key",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "测点 key",
+              "maxLength": 64,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PointMeasuresBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PointMeasuresOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（CATEGORY_FORMS / PROJECT_DEVICE_CONFIG）、设备或测点不存在"
+          },
+          "409": {
+            "description": "YAML 管理的设备，或设备已移出；跟进阶段的项目（PROJECT_STAGE_ENFORCE）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改测点的计量对象",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/config-devices/{device_id}/remove": {
       "post": {
         "description": "device.status = retired（行、测点、历史保留）；平台硬件回到「已分配」，客户设备移出即报废（§3.3，不能挪到别的项目）。\n设备（或它的测点）被本站场景配置引用（公式角色、趋势图曲线、场景告警对象）→ 409 scene_referenced，detail 写明是哪几处；\n没有场景配置的站不受影响。移错了用「移回项目」恢复。设备库履历 remove / scrap，审计 device_config.remove。",
@@ -21383,7 +21821,7 @@
     },
     "/api/admin/models/categories": {
       "get": {
-        "description": "型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。",
+        "description": "型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。开关 CATEGORY_FORMS 开时每项多 form_kind、model_scope、spec_schema。",
         "operationId": "categories_list",
         "responses": {
           "200": {
@@ -21420,7 +21858,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "新建一个设备类别。新类别不在标准 key 字典的设备类型里时，点表照样按 KEYS 校验测点。记审计 model.category_create。",
+        "description": "新建一个设备类别。新类别不在标准 key 字典的设备类型里时，点表照样按 KEYS 校验测点。记审计 model.category_create。\n表单族按角色写（网关角色 → gateway，其余 → device），开关关着也写，免得网关类别取到列默认值 device；开关开时可以显式给。",
         "operationId": "category_create",
         "requestBody": {
           "content": {
@@ -21444,7 +21882,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "编码格式不对"
+            "description": "编码格式不对；网关角色和表单族对不上"
           },
           "401": {
             "description": "未登录或会话过期"
@@ -21535,7 +21973,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind → 409（库层触发器另有兜底）。",
+        "description": "改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind、表单族 → 409（库层触发器另有兜底）。\n表单族不能改成 thermostat，温控器类别（thermostat）也不能改走（P2-03a 的回滚靠它认种子行）；改角色跨了网关 / 非网关时表单族跟着按角色换。",
         "operationId": "category_update",
         "parameters": [
           {
@@ -21572,7 +22010,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "编码格式不对"
+            "description": "编码格式不对；网关角色和表单族对不上"
           },
           "401": {
             "description": "未登录或会话过期"
@@ -21584,7 +22022,7 @@
             "description": "类别不存在"
           },
           "409": {
-            "description": "已被型号引用，不能改编码 / 角色；或新编码已存在"
+            "description": "已被型号引用，不能改编码 / 角色 / 表单族；温控器类别不能改表单族；或新编码已存在"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
