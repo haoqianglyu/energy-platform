@@ -135,7 +135,7 @@ class ProfileLintPureTest(unittest.TestCase):
         want = '{"id":"<profile1>","model_id":"<model1>","variant_id":"<variant1>","created_at":"0000-00-00T00:00:00±00:00","n":"ZZ-<sfx>"}'
         self.assertEqual(gen._snap(one, "ab12", {})["text"], want)
         self.assertEqual(gen._snap(two, "cd34", {})["text"], want)
-        self.assertEqual(gen._snap(one)["text"], one.text.replace("2026-12-11T07:00:00-08:00", "0000-00-00T00:00:00±00:00"))
+        self.assertEqual(gen._snap(one)["text"], one.text)   # /api/admin/me 那样不给 ids：一字不换
 
     def test_pointmap_snapshot(self):
         """验收：config/pointmap.yaml 每个模板过一遍 lint，和快照逐条相同；规则或点表变了重生成快照，diff 里看影响哪些点表。

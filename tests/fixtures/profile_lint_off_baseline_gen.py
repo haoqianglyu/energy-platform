@@ -55,8 +55,8 @@ _TS_RE = re.compile(r'"(created_at|published_at)":"([^"]*)"')
 
 def _snap(r, sfx=None, ids=None) -> dict:
     """状态码 + 原始响应文本。只在原文上用正则换动态字段，其余字节原样保留：
-    随机后缀 → <sfx>；id 字段的数值 → "<表N>"（ids 为 None 时不换，/api/admin/me 用）；时间里的数字 → 0、时区正负号 → ±
-    （库的时区本机是 -08:00、CI 是 +00:00）。id 的表归属靠解析一遍 JSON 得到，替换次数和解析出的 id 个数对不上就报错。"""
+    随机后缀 → <sfx>；id 字段的数值 → "<表N>"；时间里的数字 → 0、时区正负号 → ±（库的时区本机是 -08:00、CI 是 +00:00）。
+    ids 为 None 时（/api/admin/me）只换后缀（没给后缀就一字不换）。点表 content 里不要放 "id" 键：会被当成行 id 换掉。id 的表归属靠解析一遍 JSON 得到，替换次数和解析出的 id 个数对不上就报错。"""
     text = r.text.replace(sfx, "<sfx>") if sfx else r.text
     if ids is not None:
         refs: list = []
@@ -69,7 +69,7 @@ def _snap(r, sfx=None, ids=None) -> dict:
             return f'"{k}":"{ph}"'
         text, n = _ID_RE.subn(sub, text)
         assert n == len(refs), (n, len(refs))
-    text = _TS_RE.sub(lambda m: f'"{m.group(1)}":"{re.sub(r"[0-9]", "0", re.sub(r"[+-](?=[0-9][0-9]:[0-9][0-9]$)", "±", m.group(2)))}"', text)
+        text = _TS_RE.sub(lambda m: f'"{m.group(1)}":"{re.sub(r"[0-9]", "0", re.sub(r"[+-](?=[0-9][0-9]:[0-9][0-9]$)", "±", m.group(2)))}"', text)
     return {"status": r.status_code, "text": text}
 
 
