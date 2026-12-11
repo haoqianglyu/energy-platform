@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import TickBox from './TickBox.vue'
+import FileDropZone from './FileDropZone.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
@@ -60,6 +61,7 @@ async function save() {
 
 // ---------- 图片 ----------
 const fileEl = ref({})
+const onDrop = (kind, f) => pick(kind, { target: { files: [f] } })   // 拖到缩略图上的文件走同一个流程
 async function pick(kind, ev) {
   const f = ev.target.files?.[0]; ev.target.value = ''
   if (!f) return
@@ -130,10 +132,11 @@ const pvContact = computed(() => supportText({ name: form.value.support_name, ph
         </div>
         <ul class="divide-y">
           <li v-for="k in KINDS" :key="k" class="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-3 px-4 py-3 sm:grid-cols-[7rem_minmax(0,1fr)_auto] sm:px-5" :data-testid="`brand-img-${k}`">
-            <span class="grid h-14 w-28 place-items-center overflow-hidden rounded-md border p-1.5" :class="k === 'logo_dark' ? 'bg-[#0f1720]' : 'bg-white'">
+            <FileDropZone as="span" accept="image/png" :disabled="!rw || !!imgBusy" hide-error :class="['grid h-14 w-28 place-items-center overflow-hidden rounded-md p-1.5', !rw && 'border-solid', k === 'logo_dark' ? 'bg-[#0f1720]' : 'bg-white']"
+                          :title="rw ? '可以把 PNG 拖到这里' : undefined" @file="onDrop(k, $event)" @reject="imgErr = { ...imgErr, [k]: $event }">
               <img v-if="d.images[k]" :src="d.images[k].url" alt="" class="max-h-11 max-w-full object-contain" />
               <span v-else class="text-xs" :class="k === 'logo_dark' ? 'text-white/70' : 'text-zinc-500'">未上传</span>
-            </span>
+            </FileDropZone>
             <div class="min-w-0 text-sm">
               <div class="font-medium">{{ LIMITS[k][0] }}<span v-if="d.images[k]?.width" class="ml-2 text-xs font-normal text-muted-foreground">{{ d.images[k].width }}×{{ d.images[k].height }}，{{ Math.ceil(d.images[k].bytes / 1024) }} KB</span></div>
               <div class="text-xs text-muted-foreground">{{ LIMITS[k][6] }}；{{ LIMITS[k][5] ? `边长 ${LIMITS[k][1]}–${LIMITS[k][2]}` : `宽 ${LIMITS[k][1]}–${LIMITS[k][2]}、高 ${LIMITS[k][3]}–${LIMITS[k][4]}` }} 像素</div>
