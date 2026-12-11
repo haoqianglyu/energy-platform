@@ -64,10 +64,16 @@ class ApplyTest(unittest.TestCase):
         v9 = {**copy.deepcopy(next(a for a in b["assets"] if a["id"] == "v1")), "id": "v9", "name": "新罐"}
         doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"], "add": [v9]}})
         self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
-        opened = [i["msg"] for i in twin_site.compile_site(doc)["issues"] if i["code"] == "open_port"]
+        ov = {"schema": OV, "assets": {"hide": ["c1"], "add": [v9]}}
+        ports = lambda mode, content: [i["msg"] for i in twin_store.build({"mode": mode, "content": content}, lambda: b, lambda d: d)["issues"]
+                                       if i["code"] == "open_port"]
+        opened = ports("overlay", ov)
         self.assertFalse([m for m in opened if m.startswith("v1：")], opened)
         self.assertTrue([m for m in opened if m.startswith("v9：")], opened)
         self.assertEqual(errors(doc), [])
+        # 整份（导入 / 手写）文档自己带 hidden_ends 不算数：照报（自审 3）；compile_site 也不读文档里的这个字段
+        self.assertTrue([m for m in ports("full", doc) if m.startswith("v1：")])
+        self.assertTrue([m for m in twin_site.compile_site(doc)["issues"] if m["code"] == "open_port" and m["msg"].startswith("v1：")])
         doc, _ = twin_store.apply(b, {"schema": OV})   # 没隐藏：不带 hidden_ends
         self.assertNotIn("hidden_ends", doc["topology"])
 

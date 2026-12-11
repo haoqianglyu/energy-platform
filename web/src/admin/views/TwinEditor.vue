@@ -126,7 +126,7 @@ const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) =
 // 顶栏「基于…」：没发布过时编辑器总从自动图开始（TWIN_AUTO 关着也一样），别说成客户现在看到的那份
 const baseLine = computed(() => { const s = st.value
   if (s?.published) return `基于第 ${s.published.seq} 版`
-  if (!s || s.source === 'auto') return '基于自动图'
+  if (!s || s.source === 'auto' || !SOURCES[s.source]) return '基于自动图'   // 不认识的来源：别写出「是undefined」
   return `从自动图开始（客户现在看到的是${s.source === 'default' ? '默认图' : SOURCES[s.source]}，发布后换成这张）` })
 const stash = new Map()
 async function onHide(id) {

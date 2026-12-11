@@ -65,9 +65,12 @@ def build(version: dict, base, fix, found: list | None = None) -> dict:
         doc = copy.deepcopy(content)
     else:
         raise ValueError(f"已发布的布局 mode 不认识：{version.get('mode')!r}")
+    # hidden_ends 只认 apply 刚算出来的：整份（导入 / 手写）里带的一律丢掉，免得一个口永远不报 open_port
+    topo = doc.get("topology")
+    quiet = topo.pop("hidden_ends", None) if isinstance(topo, dict) else None
     doc = fix(doc)
     if twin_site.is_site_config(doc):
-        doc = twin_site.compile_site(doc)
+        doc = twin_site.compile_site(doc, quiet_ends=quiet if version.get("mode") == "overlay" and isinstance(quiet, list) else ())
         errs = [i for i in doc["issues"] if i["level"] == "error"]
         if errs:
             for i in errs[:5]:
@@ -193,7 +196,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         topo["pipes"] = [p for p in pipes if ends_ok(p)]
         if len(topo["pipes"]) < len(pipes):
             note("overlay_orphan", "topology.pipes", f"{len(pipes) - len(topo['pipes'])} 根自动管道的接口在改过的模板里没有，已去掉")
-        # 人有意隐藏了一台：原来连着它、现在空出来的接口（比如隐藏了空压机，储气罐的进气口）不报 open_port（twin_site 认 hidden_ends）。
+        # 人有意隐藏了一台：原来连着它、现在空出来的接口（比如隐藏了空压机，储气罐的进气口）不报 open_port（build 交给 compile_site 的 quiet_ends）。
         # 最后再算：之后接上了的（自动接通隐藏设备两头时）不算
         cut -= {e for p in topo["pipes"] if isinstance(p, dict) for e in (p.get("from"), p.get("to"))}
         if cut:

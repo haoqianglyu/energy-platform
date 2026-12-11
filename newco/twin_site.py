@@ -94,8 +94,9 @@ def _vec(v, n: tuple[int, ...]) -> bool:
     return isinstance(v, list) and len(v) in n and all(_num(x) for x in v)
 
 
-def compile_site(raw: dict, templates: dict | None = None) -> dict:
-    """编译 + 校验。畸形输入不抛异常：记 issue（level / code / msg / path / ref）并跳过该项。"""
+def compile_site(raw: dict, templates: dict | None = None, quiet_ends=()) -> dict:
+    """编译 + 校验。畸形输入不抛异常：记 issue（level / code / msg / path / ref）并跳过该项。
+    quiet_ends：因为隐藏设备空出来的接口（"节点:接口"），不报 open_port。只由 twin_store.build 从 apply 的结果传进来，不读文档里的字段。"""
     T = templates if templates is not None else load_templates()
     issues: list[dict] = []
 
@@ -275,7 +276,7 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
         used[a] = used[b] = pid
         pa, pb = physical(*a), physical(*b)
         pipes.append({**p, "id": pid, "a": list(a), "b": list(b), "pa": list(pa), "pb": list(pb), "kind": kind})
-    quiet = {e for e in as_list(topo.get("hidden_ends"), "topology.hidden_ends") if isinstance(e, str)}   # 隐藏设备空出来的（twin_store.apply）
+    quiet = {e for e in quiet_ends if isinstance(e, str)}
     for _, a in assets:
         for port in ports_of(a["id"]):
             if (a["id"], port) not in used and f"{a['id']}:{port}" not in quiet:
