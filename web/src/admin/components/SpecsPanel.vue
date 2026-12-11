@@ -19,7 +19,7 @@ const props = defineProps({ model: { type: Object, required: true }, specs: { ty
 const emit = defineEmits(['changed'])
 const canAdd = computed(() => props.rw && props.model.status !== 'retired')   // 停产系列不能再加规格（改已有的照常）
 const vOpts = computed(() => props.variants.filter((v) => v.status !== 'retired' || v.id === sd.old?.variant_id))   // 停用的用法不给选（已经选着的留着）
-const vName = (id) => (id == null ? '' : props.variants.find((v) => v.id === id)?.name || `用法 ${id}`)
+const vName = (id) => (id == null ? '' : props.variants.find((v) => v.id === id)?.name || '其他用法')   // 代理商看不到的用法（未发布 / 停用）不露 id
 const TONE = { active: 'success', retired: 'none' }
 
 // ---------- 加一条 / 编辑 ----------
@@ -34,7 +34,7 @@ watch(() => sd.f.suffix, (n) => {
   if (sd.old && n !== sd.prevSuffix && sd.f.model_no === specModelNo(props.model.model_no, sd.prevSuffix)) sd.f.model_no = specModelNo(props.model.model_no, n)
   sd.prevSuffix = n
 })
-const rated = computed(() => parseRated(sd.f.rated))
+const rated = computed(() => parseRated(sd.f.rated, sd.old?.rated))
 const sortBad = computed(() => !/^\d+$/.test(String(sd.f.sort)) || +sd.f.sort > 100000)
 // 后缀和本系列已有的重复：本地先说（后端撞唯一索引只给一句笼统的 409）
 const sufDup = computed(() => { const k = specKey(sd.f.suffix); return !isDef.value && k ? props.specs.find((x) => x.suffix && x.id !== sd.old?.id && specKey(x.suffix) === k)?.suffix || '' : '' })

@@ -200,6 +200,23 @@ describe('开关开：规格自审补的几条', () => {
       expect(api.updateSpec).toHaveBeenCalledWith(2, 22, { status: 'retired' })
     } finally { SPECS[1] = S(22, '-H', { rated: { ct_ratio: 100 } }) }
   })
+  test('编辑只改一行额定参数：没改的行保留原值和类型（true / 字符串 "123" / null）', async () => {
+    me.value = withFlag('platform_admin', true)
+    SPECS[1] = S(22, '-H', { rated: { enabled: true, code: '123', kw: 10, n: null } })
+    try {
+      await mountAt(ModelDetail, '/models/2?tab=specs')
+      await click('spec-edit-22'); await set('sd-rated', $('sd-rated').value.replace('kw = 10', 'kw = 11')); await click('sd-save')
+      expect(api.updateSpec).toHaveBeenCalledWith(2, 22, { rated: { enabled: true, code: '123', kw: 11, n: null } })
+    } finally { SPECS[1] = S(22, '-H', { rated: { ct_ratio: 100 } }) }
+  })
+  test('取规格数失败不缓存：再取时重试', async () => {
+    me.value = withFlag('platform_admin', true); let fail = true
+    api.specs = vi.fn(async () => { if (fail) throw new ApiError(500, 'x'); return [S(1, '')] })
+    const { w } = await mountAt(Models, '/models')
+    expect($('spec-n-2').textContent.trim()).toBe('—')
+    fail = false; w.vm.$.setupState.list.items = MODELS.map((m) => ({ ...m })); await settle()
+    expect($('spec-n-2').textContent.trim()).toBe('1')
+  })
   test('编辑时清空完整型号：按系列号 + 后缀重拼并一起传', async () => {
     me.value = withFlag('platform_admin', true)
     SPECS[2] = S(23, '-M', { model_no: 'DTSU666M-200' })

@@ -40,6 +40,8 @@ test('P2-02：规格表粘贴解析、额定参数「键 = 值」解析', async 
   assert.deepEqual([specOn({}), specOn({ features: {} }), specOn({ features: { model_spec: false } }), specOn({ features: { model_spec: 1 } }), specOn({ features: { model_spec: true } })], [false, false, false, false, true])
   assert.deepEqual(parseRated('rated_kw = 37\nnote：低\n\n'), { o: { rated_kw: 37, note: '低' } })
   assert.deepEqual(parseRated('code = 0402\nr = {"min":0}\nbad = {x\nz = 0.5'), { o: { code: '0402', r: { min: 0 }, bad: '{x', z: 0.5 } })   // 前导零当文字、JSON 按 JSON
+  assert.deepEqual(parseRated('on = true\nn = null'), { o: { on: true, n: null } })
+  assert.deepEqual(parseRated('enabled = true\ncode = 123\nkw = 11\nn = null', { enabled: true, code: '123', kw: 10, n: null }), { o: { enabled: true, code: '123', kw: 11, n: null } })   // 没改的行用原值
   assert.ok(parseRated('rated_kw').e.includes('第 1 行')); assert.ok(parseRated('a=1\na=2').e.includes('重复')); assert.ok(parseRated('a=').e.includes('没有值'))
   assert.equal(specModelNo('GA37', '  VSD  plus '), 'GA37VSD plus')
   const t = parseSpecTable('后缀\t完整型号\t排序\t用法\trated_kw\n-A\t\t2\tdef\t37\n-B\tX-B\t\t\tfoo\n', [{ id: 7, code: 'def', name: '默认' }])

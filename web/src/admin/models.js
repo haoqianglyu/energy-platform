@@ -86,15 +86,19 @@ export const SPEC_MAX_BATCH = 200
 /** 额定参数 → 一行字：rated_kw 37 · fad_m3min 6.2（空 = ''） */
 export const ratedText = (r) => Object.entries(r && typeof r === 'object' ? r : {}).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')
 /** 额定参数编辑框：每行「键 = 值」 */
-export const ratedLines = (r) => Object.entries(r && typeof r === 'object' ? r : {}).map(([k, v]) => `${k} = ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n')
+const ratedLine = (k, v) => `${k} = ${typeof v === 'object' ? JSON.stringify(v) : v}`
+export const ratedLines = (r) => Object.entries(r && typeof r === 'object' ? r : {}).map(([k, v]) => ratedLine(k, v)).join('\n')
 // 数字按数字存（有前导零的如 0402 当文字，免得变成 402）；{…} / […] 按 JSON 解析（解析不了当文字）
 const cellVal = (s) => {
   if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(s)) return Number(s)
+  if (s === 'true' || s === 'false' || s === 'null') return JSON.parse(s)
   if (/^[[{]/.test(s)) { try { return JSON.parse(s) } catch { /* 当文字 */ } }
   return s
 }
-/** 「键 = 值」逐行解析（也认「键: 值」「键：值」）。数字按数字存。返回 { o } 或 { e: 第几行哪里不对 } */
-export function parseRated(text) {
+/** 「键 = 值」逐行解析（也认「键: 值」「键：值」）。数字按数字存。返回 { o } 或 { e: 第几行哪里不对 }。
+ *  orig = 编辑前的额定参数：和原来那一行一字不差的（没改过的行）用原值，保住类型（true / null / 字符串 "37" 等），只解析改过的行 */
+export function parseRated(text, orig = null) {
+  const same = new Map(Object.entries(orig && typeof orig === 'object' ? orig : {}).map(([k, v]) => [ratedLine(k, v), [k, v]]))
   const o = {}
   const lines = String(text || '').split(/\r?\n/)
   for (let i = 0; i < lines.length; i++) {
@@ -104,7 +108,8 @@ export function parseRated(text) {
     if (!m || !m[1].trim()) return { e: `第 ${i + 1} 行要写成「键 = 值」，如 rated_kw = 37` }
     if (m[2] === '') return { e: `第 ${i + 1} 行（${m[1]}）没有值` }
     if (Object.hasOwn(o, m[1])) return { e: `第 ${i + 1} 行：${m[1]} 重复` }
-    o[m[1]] = cellVal(m[2].trim())
+    const kept = same.get(t)
+    o[m[1]] = kept && kept[0] === m[1] ? kept[1] : cellVal(m[2].trim())
   }
   return { o }
 }

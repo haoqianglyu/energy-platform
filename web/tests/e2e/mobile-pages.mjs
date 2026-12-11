@@ -221,7 +221,7 @@ export const PAGES = [
   { app: 'admin', path: '/models/10', name: '管理 型号详情·编辑·3D 模板清单外旧值', ready: '[data-testid=me-twin-field]', strict: ['[data-testid=me-twin-field]'],
     steps: [{ click: '[data-testid=model-edit]' }] },
   // 系列 / 规格（P2-02）：开关开时的列表、型号详情「规格」页签（平台管理员 / 代理商只读）、加一条 / 编辑 / 粘贴对话框、添加设备选规格；关时的三处见上面原有条目，另补 360
-  { app: 'admin', path: '/models', name: '管理 型号库·系列（规格开）', storage: MS, viewports: W360, ready: '[data-testid=spec-n-2]' },
+  { app: 'admin', path: '/models', name: '管理 型号库·系列（规格开）', storage: MS, viewports: W360, ready: '[data-testid=spec-n-2], [data-testid=spec-n-sub-2]' },
   { app: 'admin', path: '/models/2', name: '管理 型号详情·规格', storage: MS, viewports: W360, ready: '[data-testid=specs-panel]', strict: ['[data-testid=specs-panel]'], steps: [{ click: '[data-testid=tab-specs]' }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·代理商只读', storage: { ...MS, ...AGENT }, viewports: W360, ready: '[data-testid=specs-panel]', steps: [{ click: '[data-testid=tab-specs]' }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·编辑（第 2 条，非默认）', storage: MS, viewports: W360, ready: '[data-testid=sd-suffix]', strict: ['[data-testid=spec-dialog]'],

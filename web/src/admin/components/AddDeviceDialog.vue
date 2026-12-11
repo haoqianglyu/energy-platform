@@ -119,7 +119,7 @@ watch(modelQ, debounced(loadModels))
 watch(brand, () => { model.value = '' })
 watch(model, () => { if (chosen.value) autoFill(chosen.value.name) })
 watch([model, idle], () => { asset.value = ''; assetQ.value = ''; loadAssets() })
-watch(() => [useSpec.value, model.value], loadSpecs)
+watch(() => [useSpec.value, model.value], () => loadSpecs())
 watch(assetQ, debounced(loadAssets))
 
 // ef = 点保存那一刻的用电字段（保存中字段只读；配入要等，不在回来后再读表单）（Codex r1 建议 1）
@@ -170,7 +170,7 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
         <div v-if="showSpec" class="sm:col-span-2" data-testid="spec-pick"><span :class="label">规格</span>
           <Select v-model="spec" :disabled="!specs?.length"><SelectTrigger class="w-full max-md:h-10!" aria-label="规格" data-testid="pick-spec"><SelectValue :placeholder="specErr ? '规格没取到' : '选规格'" /></SelectTrigger>
             <SelectContent><SelectItem v-for="s in specs || []" :key="s.id" :value="String(s.id)" class="max-md:min-h-10"><span class="font-mono">{{ s.model_no }}</span><span v-if="s.is_default" class="text-muted-foreground">（默认）</span><span v-if="ratedText(s.rated)" class="text-muted-foreground"> · {{ ratedText(s.rated) }}</span></SelectItem></SelectContent></Select>
-          <p v-if="specErr" class="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-destructive" role="alert" data-testid="spec-err">规格没取到（{{ specErr }}）<Button type="button" variant="link" class="h-10 px-1 text-xs md:h-auto" data-testid="spec-retry" @click="loadSpecs">重试</Button></p>
+          <p v-if="specErr" class="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-destructive" role="alert" data-testid="spec-err">规格没取到（{{ specErr }}）<Button type="button" variant="link" class="h-10 px-1 text-xs md:h-auto" data-testid="spec-retry" @click="loadSpecs()">重试</Button></p>
           <p v-else-if="chosenSpec && !chosenSpec.is_default && ratedText(chosenSpec.rated)" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="spec-hint">额定参数会抄到这台设备：{{ ratedText(chosenSpec.rated) }}</p></div>
 
         <template v-if="!idle">
