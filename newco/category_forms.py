@@ -2,7 +2,7 @@
 
 类别的 form_kind（99zu）决定用哪一套表单，也决定新建型号、发布点表、配入设备时多校验什么：
 - meter 电表：型号额定参数要相数 rated.phase（1P / 3P）和是否外接互感器 rated.ext_ct（true / false）；
-  配入要接线方式 form.wiring（和相数对得上），外接互感器的型号还要互感器变比 form.ct_ratio。
+  配入要接线方式 form.wiring（和相数对得上），外接互感器的型号还要互感器变比 form.ct_ratio（明确不外接的不收）。
 - device 带协议的设备：型号第一次发布点表（草稿 → 启用）时要至少一条启用的规格（model_spec，99zr）；配入可选区域。
 - thermostat 房间温控器：点表要有 device_types.THERMOSTAT_KEYS 这 5 个点（每次发布都查）；配入要选房间（form.area_id）。
 - sensor 传感器：型号要量程 rated.range = [下限, 上限]；配入要接入方式 form.access 和「测的是哪台设备或区域」
@@ -89,7 +89,7 @@ def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, s
             _bad(f"型号是 {phase} 表，接线方式只能是 {' / '.join(WIRING[phase])}")
         if ext_ct is True and form.get("ct_ratio") is None:
             _bad("外接互感器的电表要填互感器变比 ct_ratio")
-        if ext_ct is not True and form.get("ct_ratio") is not None:
+        if ext_ct is False and form.get("ct_ratio") is not None:   # 没填 ext_ct 的老型号 / 占位型号：变比可填可不填
             _bad("型号不外接互感器，不收 ct_ratio")
         out["rated"] = {k: form[k] for k in ("wiring", "ct_ratio") if form.get(k) is not None}
     elif form_kind == "thermostat" and form.get("area_id") is None:

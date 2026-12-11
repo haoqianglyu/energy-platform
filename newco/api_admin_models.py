@@ -608,7 +608,8 @@ default_form_kind = category_forms.default_form_kind
                               (422, "开关关时带了表单族等新字段")),
               openapi_extra=_doc(True), response_model_exclude_unset=True)
 def category_update(code: Annotated[str, Path(description="类别编码")], body: CategoryPatch, request: Request):
-    """改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind、表单族 → 409（库层触发器另有兜底）。
+    """改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind、表单族 → 409（改编码库层触发器另有兜底；
+    改表单族在写的事务里锁住类别行再查一次 locked，挡住并发新建第一个型号）。
     表单族不能改成 thermostat，温控器类别（thermostat）也不能改走（P2-03a 的回滚靠它认种子行）；改角色跨了网关 / 非网关时表单族跟着按角色换。"""
     v = {k: x for k, x in body.model_dump(exclude_unset=True, exclude_none=True).items() if k not in _CAT_NEW}
     with A.pool.connection() as c:
@@ -637,6 +638,8 @@ def category_update(code: Annotated[str, Path(description="类别编码")], body
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         try:
             with c.transaction():
+                if "form_kind" in v and c.execute("SELECT locked FROM device_category WHERE code = %s FOR UPDATE", (code,)).fetchone()[0]:
+                    raise ApiError(409, f"类别 {code} 已被型号引用，只能改名称、分组、排序和启停", "conflict")
                 c.execute(f"UPDATE device_category SET {sets}, updated_at = now() WHERE code = %(_old)s",
                           {**v, "_old": code, **({"spec_schema": Jsonb(v["spec_schema"])} if "spec_schema" in v else {})})
                 audit(c, request, "model.category_update", "device_category", None,

@@ -43,7 +43,7 @@ class PureTest(unittest.TestCase):
         """不碰区域、计量对象的规则不查库（c = None）。"""
         av = lambda fk, form, rated=None, gw=None: category_forms.assign_values(None, fk, form, rated, 1, gw)   # noqa: E731
         cases = [("meter", {}, None, "接线方式"), ("meter", {"wiring": "3P4W"}, {"phase": "1P"}, "1P2W"),
-                 ("meter", {"wiring": "3P4W"}, {"ext_ct": True}, "变比"), ("meter", {"wiring": "1P2W", "ct_ratio": 40}, {}, "不收 ct_ratio"),
+                 ("meter", {"wiring": "3P4W"}, {"ext_ct": True}, "变比"), ("meter", {"wiring": "1P2W", "ct_ratio": 40}, {"ext_ct": False}, "不收 ct_ratio"),
                  ("meter", {"wiring": "1P2W", "access": "rs485"}, {}, "不收 access"), ("gateway", {"area_id": 1}, None, "不收 area_id"),
                  ("thermostat", {}, None, "房间"), ("sensor", {}, None, "接入方式"), ("sensor", {"access": "lora_node"}, None, "待接入线"),
                  ("sensor", {"access": "rs485"}, None, "网关"), ("sensor", {"access": "ai_channel"}, None, "哪台设备"),
@@ -56,6 +56,7 @@ class PureTest(unittest.TestCase):
         self.assertEqual(av("meter", {"wiring": "3P4W", "ct_ratio": 40}, {"phase": "3P", "ext_ct": True}),
                          {"rated": {"wiring": "3P4W", "ct_ratio": 40}})
         self.assertEqual(av("device", {}), {})
+        self.assertEqual(av("meter", {"wiring": "1P2W", "ct_ratio": 40}, {}), {"rated": {"wiring": "1P2W", "ct_ratio": 40}})   # 没填 ext_ct
 
     def test_admin_me_features(self):
         """关时 features 没有 category_forms 这个键（一字不差），开时是 true。"""
@@ -177,6 +178,8 @@ class CategoryFormsApiDbTest(unittest.TestCase):
             self.bad(self.req("platform-admin", "PATCH", "/api/admin/config-devices/1/points/p_total", json={"measures_device_id": None}), 404)
             me = self.ok(self.req("platform-admin", "GET", "/api/admin/me"))
         self.assertNotIn("category_forms", me["features"])
+        self.assertEqual(made, {"code": "zz_gw", "name": "zz 网关", "group_name": "", "role": "gateway", "legacy_kind": "other", "sort": 0,
+                                "status": "active", "locked": False, "model_count": 0})   # 新建的响应和 P2-03b 之前逐字段相同
         for item in lst["items"] + [made, patched]:
             self.assertEqual(set(item), OLD_CAT_KEYS)
         self.assertEqual(self.q("SELECT form_kind FROM device_category WHERE code = 'zz_gw'"), ("gateway",))   # 关着也按角色写
@@ -206,6 +209,7 @@ class CategoryFormsApiDbTest(unittest.TestCase):
                 self.bad(self.req("platform-admin", "PATCH", f"/api/admin/models/categories/{code}", json=body), 409, "温控器")
             self.assertEqual(self.ok(self.req("platform-admin", "PATCH", f"/api/admin/models/categories/{code}", json={"name": "温控"}))
                              ["form_kind"], "thermostat")
+            self.model("power_meter")                                              # 有型号引用 → locked
             self.bad(self.req("platform-admin", "PATCH", "/api/admin/models/categories/power_meter", json={"form_kind": "device"}),
                      409, "已被型号引用")                                     # 锁定的类别不能改表单族
         with env(False):   # 开关关时改角色跨网关：表单族跟着换（不进响应）
