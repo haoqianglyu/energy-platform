@@ -15,8 +15,11 @@
 --   或运维 SQL；newco_agent 不授权。
 -- 锁：新表外键指向 users，建外键要 users 的 SHARE ROW EXCLUSIVE（挡写不挡读，毫秒级），一次拿齐、不升级；拿不到 5 秒放弃，
 --   migrate.sh 按 55P03 重试。不碰 telemetry / device / point / station，不挡 ingest。
--- 回滚：反向 SQL 在 deploy/db/rollback/99zt-platform-reader.sql（删会话 → 停用账号 → 删表 → 删台账行）。回滚后重新合入时，
---   本迁移不会把停用的 ai-chat 改回启用，要手工 UPDATE users SET status = 'active' WHERE login = 'ai-chat'。
+-- 只差大小写的账号（例如 AI-Chat）：存在就报错中止。api 对带 X-Forwarded-For 的登录按小写认登记账号，这种账号从公网会登不上，
+--   先人工处理（改名或停用）再合入。
+-- 回滚：反向 SQL 在 deploy/db/rollback/99zt-platform-reader.sql（删会话 → 停用账号并清掉密码哈希 → 删表 → 删台账行）。
+--   回滚后重新合入时，本迁移不会把停用的 ai-chat 改回启用：要手工 UPDATE users SET status = 'active' WHERE login = 'ai-chat'，
+--   再跑 scripts/seed-test-users.sh 写回密码。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE;
@@ -41,6 +44,9 @@ BEGIN
       INTO r FROM users u WHERE u.login = 'ai-chat';
     IF r.tenant_id IS NOT NULL OR r.has_scope THEN
         RAISE EXCEPTION '99zt: 已有登录名 ai-chat 的账号（id %）是租户账号或带授权，不登记为全站只读；先人工核对', r.id;
+    END IF;
+    IF EXISTS (SELECT 1 FROM users WHERE lower(login) = 'ai-chat' AND login <> 'ai-chat') THEN
+        RAISE EXCEPTION '99zt: 已有和 ai-chat 只差大小写的账号，带 X-Forwarded-For 时会被当成登记账号拒绝登录；先人工处理再合入';
     END IF;
     IF NOT r.registered AND (r.has_pw OR r.has_session) THEN
         RAISE EXCEPTION '99zt: 已有登录名 ai-chat 的账号（id %）还没登记却已有密码或有效会话，不登记为全站只读；先人工核对'

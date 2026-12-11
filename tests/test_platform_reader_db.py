@@ -281,6 +281,7 @@ class PlatformReaderDbTest(unittest.TestCase):
     def test_05b_patrol_overlay_unauthorized_site_still_fails(self):
         """config-local 叠加一个 ai-agent 没授权的站（排定时巡检）：巡检用的工具客户端（PlatformAPI + 巡检第一步 get_site_overview，
         按 NEWCO_API_USER 登录）照旧拿到 403、巡检失败，不会因为 ai-chat 看得见这个站而跑起来；ai-chat 的密码也配上，排除两边串号。"""
+        import shutil
         import tempfile
         from fastapi.testclient import TestClient
         from unittest import mock
@@ -310,6 +311,7 @@ class PlatformReaderDbTest(unittest.TestCase):
         finally:
             self.su.execute("UPDATE users SET password_hash = %s WHERE login = 'ai-agent'", (hash_ai,))
             cfglocal._cache.clear()
+            shutil.rmtree(d, ignore_errors=True)
 
     # ---------- ③ 客户显示零影响 ----------
     def _customer_view(self):
@@ -377,6 +379,7 @@ class PlatformReaderDbTest(unittest.TestCase):
         twin = self.q("INSERT INTO users (tenant_id, login, display_name, password_hash) VALUES (%s, 'AI-Chat', 'zz 同名异写', %s) "
                       "RETURNING id", self.tenant, self.auth.hash_password(PW))[0]
         self.users.append(twin)
+        self.addCleanup(self.su.execute, "DELETE FROM users WHERE id = %s", (twin,))   # 留着它，后面重跑 99zt 会按设计报错中止
         for i in range(10):
             self.assertEqual(self.do_login("AI-Chat", "wrong-pw", {"X-Forwarded-For": f"198.51.100.{20 + i}"}).status_code, 401)
         self.assertEqual(api.limiter.retry_after(("user", "ai-chat")), 0)
@@ -503,6 +506,10 @@ class PlatformReaderDbTest(unittest.TestCase):
                 self.su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, 'ai-chat', '同名平台账号')")
                 self.su.execute(setup)
                 self.su.execute(_strip_tx(MIGRATION.read_text()))
+        # 库里另有只差大小写的账号（AI-Chat）：报错中止，先人工处理（带 XFF 时它会被当成登记账号拒绝登录）
+        with self.assertRaisesRegex(psycopg.errors.RaiseException, "只差大小写"), self.su.transaction(force_rollback=True):
+            self.su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES (%s, 'AI-Chat', 'zz 同名异写')", (self.tenant,))
+            self.su.execute(_strip_tx(MIGRATION.read_text()))
         # 已登记（有密码、有会话，正常运行状态）：重跑不报错
         self.assertIsNotNone(self.q("SELECT password_hash FROM users WHERE id = %s", self.reader)[0])
         self.assertTrue(self.q("SELECT count(*) FROM auth_session WHERE user_id = %s AND expires_at > now()", self.reader)[0])

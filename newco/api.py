@@ -133,7 +133,7 @@ def _log_reader_request(request: Request, user: dict) -> None:
     task = task if _TASK_ID_RE.fullmatch(task) else None
     if task is None or request.method not in ("GET", "HEAD"):   # 先看方法：写请求不计入「任务外读取」的口径
         reader_log.warning("%s login=%r method=%s path=%r station=%r task=%s",
-                           "写请求（已拒绝）" if request.method not in ("GET", "HEAD") else "任务外读取", user["login"], request.method,
+                           ("退出" if request.url.path == "/api/auth/logout" else "写请求（已拒绝）") if request.method not in ("GET", "HEAD") else "任务外读取", user["login"], request.method,
                            request.url.path[:200], station, task)
     else:
         reader_log.info("login=%r method=%s path=%r station=%r task=%s", user["login"], request.method,
