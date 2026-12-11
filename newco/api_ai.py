@@ -535,7 +535,7 @@ def _chat_gate(request: Request, site: str) -> dict:
 
 def _clean_question(s: str) -> str:
     s = s.strip()
-    if not s or len(s) > 500 or any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") and ch not in "\n\t" for ch in s):
+    if not s or len(s) > 500 or any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") and ch not in "\n\t\u200d" for ch in s):
         raise ApiError(422, [{"loc": ["body", "question"], "msg": "问题去首尾空白后要 1–500 字，不能含控制字符", "type": "value_error"}], "validation_failed")
     return s
 
@@ -580,7 +580,7 @@ def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body:
         c.execute("SELECT pg_notify(%s, %s)", (AC.CHANNEL, str(cid)))   # 提交时才发出
         audit.audit(c, request, "ai.chat_ask", "agent_chat", cid,
                     {"station_id": st["id"], "site": st["code"], "chat_id": cid, "chars": len(q),
-                     "picked_device_id": body.picked_device_id})
+                     "picked_device_id": body.picked_device_id}, platform_only=True)
     return {"id": cid, "status": "queued", "created_at": created.astimezone(tz).isoformat(timespec="seconds")}
 
 

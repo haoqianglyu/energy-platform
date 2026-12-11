@@ -56,13 +56,15 @@ class FlagAndThread(unittest.TestCase):
         svc = mock.Mock()
         svc.store.conninfo = "host=db dbname=newco"
         with mock.patch.object(service, "build_service", return_value=svc), mock.patch.object(service.signal, "signal"), \
-                mock.patch.object(chat, "TaskQueue") as tq, mock.patch.object(threading.Thread, "start") as start:
+                mock.patch.object(chat, "TaskQueue") as tq, mock.patch.object(threading.Thread, "start") as start, \
+                mock.patch.object(threading.Thread, "join") as join:
             for flag, started in (("0", 0), ("1", 1)):
                 start.reset_mock()
                 with mock.patch.dict(os.environ, {"AI_CHAT": flag}):
                     self.assertEqual(service.main_serve(mock.Mock()), 0)
                 self.assertEqual(start.call_count, started, flag)
             self.assertIs(tq.call_args.args[0], chat.SPEC)
+            self.assertEqual(join.call_count, 1)   # 巡检调度退出后等问答线程收尾
         self.assertEqual(svc.serve.call_count, 2)
 
     def test_spec_matches_shared_numbers(self):

@@ -355,7 +355,10 @@ def main_serve(cfg) -> int:
     signal.signal(signal.SIGTERM, lambda *_: svc.stop.set())
     signal.signal(signal.SIGINT, lambda *_: svc.stop.set())
     from . import chat
-    if chat.start(svc.store.conninfo, svc.stop) is not None:   # AI_CHAT=1：问答领取线程，和巡检分线程
+    th = chat.start(svc.store.conninfo, svc.stop)   # AI_CHAT=1：问答领取线程，和巡检分线程
+    if th is not None:
         log.info("问答领取线程已启动（AI_CHAT=1）")
     svc.serve()
+    if th is not None:
+        th.join(3)   # 让手上的一问收尾（compose stop_grace_period 5 s）；没收完的由超时规则置 failed
     return 0

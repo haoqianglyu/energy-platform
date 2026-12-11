@@ -48,6 +48,7 @@ class AgentChatDbTest(unittest.TestCase):
         cls.pa2 = f"zz-chat-pa2-{uuid.uuid4().hex[:6]}"   # 另一个平台管理员
         uid = cls.q("INSERT INTO users (login, display_name) VALUES (%s, '另一个平台管理员') RETURNING id", cls.pa2)[0]
         cls.su.execute("INSERT INTO user_scopes (user_id, role) VALUES (%s, 'platform_admin')", (uid,))
+        cls.pa2_uid = uid   # 同时挂着代理商授权（setUpClass 末尾加），审计不能因此进那家代理商的操作日志
         cls.su.execute("DELETE FROM users WHERE login = %s", (TA,))
         uid = cls.q("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', %s, %s) RETURNING id", TA, TA)[0]
         cls.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, 't-demo', 'tenant_admin')", (uid,))
@@ -68,6 +69,7 @@ class AgentChatDbTest(unittest.TestCase):
                           "VALUES (%s, %s, 'ac-1', '1号空压机', 'compressor', 'db') RETURNING id", cls.tenant, cls.b["id"])[0]
         cls.retired = cls.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, status) "
                             "VALUES (%s, %s, 'ac-9', '9号空压机', 'compressor', 'db', 'retired') RETURNING id", cls.tenant, cls.a["id"])[0]
+        cls.su.execute("INSERT INTO user_scopes (user_id, role, agent_id) VALUES (%s, 'agent_admin', %s)", (cls.pa2_uid, cls.agent_a))
 
     @classmethod
     def _finish(cls):
@@ -198,11 +200,16 @@ class AgentChatDbTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn(str(out["id"]), [i["target_id"] for i in r.json()["items"]])
         self.assertEqual(r.json()["items"][0]["action_name"], "AI 问答提问")
+        # 同时挂着代理商授权的平台管理员问的：审计不记操作人所属代理商，那家代理商的管理员看不到
+        cid2 = self.ask(self.pa2).json()["id"]
+        self.assertEqual(self.q("SELECT actor_agent_id, station_id, agent_id FROM audit_log WHERE action = 'ai.chat_ask' "
+                                "AND target_id = %s", str(cid2)), (None, None, None))
         for who in ("agent_demo", "demo-admin"):
             with self.subTest(who=who):
                 r = self.req(who, "GET", "/api/admin/audit", params={"page_size": 100})
                 self.assertEqual(r.status_code, 200, r.text)
-                self.assertNotIn("ai.chat_ask", {i["action"] for i in r.json()["items"]})
+                seen = {(i["action"], i["target_id"]) for i in r.json()["items"]}
+                self.assertFalse({("ai.chat_ask", str(out["id"])), ("ai.chat_ask", str(cid2))} & seen)
 
     def test_flag_off(self):
         """AI_CHAT=0：建任务 / 取结果对所有人 404（站不存在也是 404），不建行；操作日志的 ai 类别同合并前（未知类别 400）；
@@ -247,6 +254,7 @@ class AgentChatDbTest(unittest.TestCase):
         self.assertEqual(self.count(), 0)
         self.assertEqual(self.ask(question="问" * 500 + "  ").status_code, 202)
         self.assertEqual(self.ask(question="第一行\n第二行\t完").status_code, 202)
+        self.assertEqual(self.ask(question="👨\u200d🔧 维修工问的").status_code, 202)   # 表情里的零宽连接符可以
 
     # ---------- 费用 / 频率 ----------
     def test_daily_cap_per_station(self):
@@ -385,6 +393,12 @@ class AgentChatDbTest(unittest.TestCase):
         self.assertEqual(self.get_row(cid)[4:], (1200, self.get_row(cid)[5]))
         with self.assertRaises(ValueError):
             qq.finish(t.id, "done", question="改问题")
+        # 用量只增不减：先补记过的，收尾时 fail() 的 0 不会把它盖掉
+        cid3 = self.row()
+        t3 = qq.claim()
+        qq.add_usage(t3.id, 800, 0.03)
+        self.assertTrue(qq.fail(t3.id, "timeout"))
+        self.assertEqual(self.get_row(cid3)[:2] + (self.get_row(cid3)[4], float(self.get_row(cid3)[5])), ("failed", "timeout", 800, 0.03))
 
     def test_fake_answer_steps_and_read(self):
         """假应答逐步写 5 条固定状态，最后 done；取结果带出步骤（时间换成站本地时间）和回答。"""

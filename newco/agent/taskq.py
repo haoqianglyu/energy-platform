@@ -125,7 +125,8 @@ class TaskQueue:
         sets = [self._sql.SQL("status = %s"), self._sql.SQL("finished_at = now()")]
         args: list = [status]
         for k, v in fields.items():
-            sets.append(self._sql.SQL("{} = %s").format(self._sql.Identifier(k)))
+            col = self._sql.Identifier(k)   # 用量只增不减：已补记过的（以后逐步记账）不会被收尾时的 0 盖掉
+            sets.append(self._sql.SQL("{c} = GREATEST({c}, %s)" if k in ("tokens", "cost_cny_est") else "{c} = %s").format(c=col))
             args.append(Jsonb(v) if k in self.spec.json_cols and v is not None else v)
         q = self._sql.SQL("UPDATE {t} SET {sets} WHERE id = %s AND status = 'running'").format(
             t=self.t, sets=self._sql.SQL(", ").join(sets))
