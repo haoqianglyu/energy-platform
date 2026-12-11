@@ -16,6 +16,7 @@ from newco import agent_chat as AC
 from newco.agent import chat, prompts
 from newco.agent.config import AgentCfg, InsightCfg, LoopCfg, ModelCfg, PlatformCfg
 from newco.agent.llm import ModelError, ModelReply, ToolCall
+from newco.agent.loop import Agent
 from newco.agent.taskq import Task
 from newco.agent.tools.base import ToolError
 from newco.agent.tools.platform_api import PlatformAPI
@@ -35,7 +36,8 @@ FIND = {"2号": {"status": "unique", "candidates": [cand("ac-2", 1.0)]},
         "空压机": {"status": "ambiguous", "candidates": [cand("ac-1", 0.7), cand("ac-2", 0.7)]},
         "东边那台": {"status": "none", "candidates": []},
         "2号x": {"status": "unique", "candidates": [cand("ac-2", 1.0), cand("ac-1", 0.6)]},
-        "二号": {"status": "ambiguous", "candidates": [cand("c2", 0.49), cand("meter-c2", 0.49)]}}
+        "二号": {"status": "ambiguous", "candidates": [cand("c2", 0.49), cand("meter-c2", 0.49)]},
+        "2号压缩机": {"status": "unique", "candidates": [cand("c2", 1.0)]}}
 TZ = ZoneInfo("Asia/Shanghai")
 
 
@@ -47,8 +49,8 @@ def day_kwh(start_ms) -> float:
 class FakePlatform:
     """假平台：记下每个请求；history_fail = 历史接口回 500（错误里带别站编码和 SQL，验证不落进 steps）。"""
 
-    def __init__(self, history_fail=False, realtime=None, gap_day=None):
-        self.reqs, self.history_fail, self.realtime, self.gap_day = [], history_fail, realtime, gap_day
+    def __init__(self, history_fail=False, realtime=None, gap_day=None, find_delay=0.0):
+        self.reqs, self.history_fail, self.realtime, self.gap_day, self.find_delay = [], history_fail, realtime, gap_day, find_delay
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         if req.url.path == "/api/auth/login":
@@ -58,6 +60,7 @@ class FakePlatform:
         if p == "/api/history" and self.history_fail:
             return httpx.Response(500, json={"detail": f"relation {OTHER} SELECT * FROM secret"})
         if p.endswith("/devices/find"):
+            time.sleep(self.find_delay)   # 找设备慢：同一批的数据工具先到
             return httpx.Response(200, json=FIND[req.url.params["q"]])
         pts = lambda: [{"key": "p_total", "name": "功率", "value": 1.0, "unit": "kW", "q": "ok"}]  # noqa: E731
         body = {"/api/realtime": self.realtime or {"station": {"code": CODE, "name": NAME}, "ts": "2026-12-10 10:00", "process": {"total_kw": 2.0},
@@ -126,20 +129,21 @@ class FakeQueue:
         return self.finish(tid, "failed", fail_reason=reason, tokens=tokens, cost_cny_est=cost)
 
 
-def cfg(sites=None):
-    return AgentCfg(model=ModelCfg(), platform=PlatformCfg(base_url="http://api.test"), loop=LoopCfg(first_turn_tool_choice=None),
+def cfg(sites=None, **loop):
+    return AgentCfg(model=ModelCfg(), platform=PlatformCfg(base_url="http://api.test"), loop=LoopCfg(first_turn_tool_choice=None, **loop),
                     sites=sites or {}, insight=InsightCfg())
 
 
-def run(script, spent=0.0, picked=None, plat=None, sites=None, question="2号空压机昨天用了多少电", picked_cand=None):
+def run(script, spent=0.0, picked=None, plat=None, sites=None, question="2号空压机昨天用了多少电", picked_cand=None,
+        raw=None, loop=None, q_cls=None):
     plat = plat or FakePlatform()
     with mock.patch.dict(os.environ, {"NEWCO_API_USER": "ai-chat", "NEWCO_API_PASSWORD": "pw"}):
         api = PlatformAPI(PlatformCfg(base_url="http://api.test"), transport=httpx.MockTransport(plat))
-        model, q = FakeModel(script), FakeQueue(spent, picked_cand)
+        model, q = FakeModel(script), (q_cls or FakeQueue)(spent, picked_cand)
         t = Task(42, 200, time.monotonic() + 200, {"station_id": SID, "user_id": 1, "question": question, "session_id": None,
                                                      "picked_device_id": picked})
-        chat.Answerer(cfg(sites), api=api, model=model)(q, t)
-    (status, out), = q.done
+        chat.Answerer(cfg(sites, **(loop or {})), api=api, model=model, on_raw_answer=raw)(q, t)
+    status, out = q.done[0] if q.done else (None, {})   # gone：不写回
     return status, out, q, model, plat
 
 
@@ -382,6 +386,10 @@ class PromptAndToolsTest(unittest.TestCase):
         p = prompts.chat_prompt("st-lab-01", "实验台", c.sites)
         self.assertIn("德力西 0.6 kW", p)
         self.assertIn("24 V 电源", p)
+        for rule in ("工具报错里给了可用的测点 id 时，必须用这些 id 重新查，不能不查就回答",   # eval-real-4 alias-nickname / op-reset
+                     "回答第一句先说明平台只能查看、不能远程操作"):
+            self.assertIn(rule, p)
+            self.assertNotIn(rule, base)
 
     def test_toolset(self):
         plat = FakePlatform()
@@ -729,7 +737,9 @@ class WrongCodeTest(unittest.TestCase):
                  "额定电压（380V），统计（24h），粒度（15min），体积（m3），回路（T1），型号（GA37VSD），节省（估算）"),
                 ("体积（m3），时长（24h）", "体积（m3），时长（24h）"),                    # Codex r10 必须修 2
                 ("2号空压机额定电压（380V），型号（GA37VSD）", "2号空压机额定电压（380V），型号（GA37VSD）"),
-                ("时段（00:00–24:00）、测点（meter-c2:p_total）、12-10（周三）", "时段（00:00–24:00）、测点（meter-c2:p_total）、12-10（周三）")):
+                ("时段（00:00–24:00）、测点（meter-c2:p_total）、12-10（周三）", "时段（00:00–24:00）、测点（meter-c2:p_total）、12-10（周三）"),
+                ("请确认「2# 空压机（c2）」当前状态", "请确认「2# 空压机（c2）」当前状态"),     # 真模型评测：开头的「不能被吃掉
+                ("定位为「2号空压机（ac-2）」，", "定位为「2# 空压机（c2）」，")):
             with self.subTest(text=text):
                 self.assertEqual(chat.fix_codes(text, names), want)
 
@@ -738,6 +748,169 @@ class WrongCodeTest(unittest.TestCase):
         d = {"c2": "2# 空压机"}
         self.assertEqual(chat.tag_devices(chat.fix_codes("2号空压机（c2）当前功率", d), d), "2# 空压机（c2）当前功率")
         self.assertEqual(chat.tag_devices(chat.fix_codes("2# 空压机（c2）当前功率", d), d), "2# 空压机（c2）当前功率")
+
+
+class GuessedPointTest(unittest.TestCase):
+    """真模型评测「2号压缩机现在功率多少」：同一批里 find_device + 自己拼的测点 C2:power_kw（被拒），下一轮就直接回答。
+    被拒时错误信息告诉模型可用的测点（本轮设备自己的 + 计量它的电表的）、查到之前不要回答；别的设备、别站照样拒。"""
+    RT = {"station": {"code": CODE}, "ts": "2026-12-11 20:00", "devices": [
+        {"code": "meter-c2", "name": "2# 电表", "machine": {"code": "c2"},
+         "points": [{"key": "p_total", "name": "有功功率", "value": 12.7, "unit": "kW", "q": "ok"}]},
+        {"code": "meter-c1", "name": "1# 电表", "machine": {"code": "c1"},
+         "points": [{"key": "p_total", "name": "有功功率", "value": 9.0, "unit": "kW", "q": "ok"}]}]}
+
+    def ask(self, *first, delay=0.0):
+        return run([*first, calls(("get_realtime", {"site": CODE, "points": ["meter-c2:p_total"]})),
+                    final("「2# 空压机（c2）」现在功率 12.7 kW")], plat=FakePlatform(realtime=self.RT, find_delay=delay),
+                   question="2号压缩机现在功率多少")
+
+    def test_same_batch_then_retry(self):
+        """eval-real-3 alias-nickname：find_device 慢、数据工具先到 → 数据工具先等 find_device 跑完，第 1 轮就拿到可用测点。"""
+        self.assertEqual(chat.TOOL_WORKERS, Agent(None, None, None, "").pool._max_workers)
+        status, out, q, model, plat = self.ask(calls(("get_realtime", {"site": CODE, "points": ["C2:power_kw"]}),
+                                                     ("find_device", {"q": "2号压缩机"})), delay=0.3)
+        self.assertEqual(status, "done")
+        self.assertEqual([t["ok"] for t in out["tools"]][-1], True)
+        self.assertEqual(out["answer"], "「2# 空压机（c2）」现在功率 12.7 kW")
+        self.assertEqual(out["sources"][0]["devices"], ["2# 空压机（c2）"])
+        err = [m["content"] for m in model.calls[1]["messages"] if m["role"] == "tool" and "不是本轮找到的设备" in m["content"]]
+        self.assertEqual(len(err), 1)
+        self.assertIn("本轮设备可用的测点 id：meter-c2:p_total，用这些 id 重新查，查到之前不要回答", err[0])
+        self.assertNotIn(OTHER, err[0])
+
+    def test_wait_is_bounded(self):
+        """评审 r1：只等前 4 个里参数合法、真会跑的 find_device；走缓存的、排第 5 个以后的、参数错的都不让数据工具白等。"""
+        cases = ([calls(*[("get_realtime", {"site": CODE, "points": [f"site:p_{k}"]}) for k in ("total", "tank", "outlet", "x")],
+                        ("find_device", {"q": "2号压缩机"}))],                                    # 第 5 个
+                 [calls(("find_device", {"q": "2号压缩机"})),
+                  calls(("find_device", {"q": "2号压缩机"}), ("get_site_overview", {"site": CODE}))],          # 第 2 批走缓存
+                 [calls(("get_site_overview", {"site": CODE}), ("find_device", {"qq": "2号"}))],        # 参数错
+                 [calls(("get_site_overview", {"site": CODE}), ("find_device", {"q": "2号压缩机"}))])  # 正常：慢 0.3 s 也只等它
+        turn = chat.Turn(SID, CODE, None)   # 只认这一批记下的 q：别的 find_device 完成不抵消
+        turn.expect(calls(("find_device", {"q": "甲"}), ("find_device", {"qq": "乙"})).tool_calls, mock.Mock(
+            validate=lambda n, a: [] if "q" in a else ["缺 q"]))
+        turn.done_finding("乙")
+        self.assertEqual(turn.finding, {"甲": 1})
+        with mock.patch.object(chat, "FIND_WAIT_S", 2):
+            for script in cases:
+                t0 = time.monotonic()
+                run([*script, final("好")], plat=FakePlatform(realtime=self.RT, find_delay=0.3), question="2号压缩机现在功率多少")
+                self.assertLess(time.monotonic() - t0, 1.5, script)
+
+    def test_rejection_lists_allowed_points(self):
+        status, out, q, model, plat = self.ask(calls(("find_device", {"q": "2号压缩机"})),
+                                               calls(("get_realtime", {"site": CODE, "points": ["C2:power_kw"]})),
+                                               calls(("get_realtime", {"site": CODE, "points": ["meter-c1:p_total"]})))
+        errs = tool_results(model, "get_realtime")[:2]
+        for e in errs:
+            self.assertIn("本轮设备可用的测点 id：meter-c2:p_total，", e)
+            self.assertNotIn("meter-c1", e)
+            self.assertNotIn(OTHER, e)
+        self.assertEqual([t["ok"] for t in out["tools"]], [True, False, False, True])
+        self.assertFalse(any("meter-c1" in r.url.params.get("points", "") for r in plat.reqs))
+        self.assertEqual(out["answer"], "「2# 空压机（c2）」现在功率 12.7 kW")
+
+
+class RetryOnceTest(unittest.TestCase):
+    """eval-real-5：测点被拒、错误信息给了可用测点，模型不重查就编数 → 同一对话续问一次；续问后照样走防编数。"""
+    RT = {"station": {"code": CODE}, "ts": "2026-12-11 21:00", "devices": [
+        {"code": "meter-c2", "name": "2# 电表", "machine": {"code": "c2"},
+         "points": [{"key": "p_total", "name": "有功功率", "value": 38.2, "unit": "kW", "q": "ok"}]}]}
+
+    def ask(self, *rest, **kw):
+        return run([calls(("find_device", {"q": "2号压缩机"})), calls(("get_realtime", {"site": CODE, "points": ["C2:power_kw"]})),
+                    final("2# 空压机现在功率 45.0 kW"), *rest], plat=FakePlatform(realtime=self.RT), **{"question": "2号压缩机现在功率多少", **kw})
+
+    def test_retry_then_correct(self):
+        status, out, q, model, plat = self.ask(calls(("get_realtime", {"site": CODE, "points": ["meter-c2:p_total"]})),
+                                               final("2# 空压机现在功率 38.2 kW"))
+        self.assertEqual((status, out["answer"]), ("done", "2# 空压机（c2）现在功率 38.2 kW"))
+        self.assertEqual(out["sources"][0]["devices"], ["2# 空压机（c2）"])
+        msgs = model.calls[3]["messages"]
+        self.assertEqual(msgs[-1], {"role": "user", "content": chat.RETRY_NOTE.format("2号压缩机现在功率多少", "meter-c2:p_total")})
+        self.assertNotIn(OTHER, msgs[-1]["content"])
+        self.assertIn("2# 空压机现在功率 45.0 kW", [m.get("content") for m in msgs])   # 接着同一个对话
+        self.assertEqual(out["tokens"], 12 * 3 + 25 * 2)   # 两次 ask 的费用记在同一个 usage
+
+    def test_retry_still_made_up(self):
+        status, out, q, model, plat = self.ask(final("2# 空压机现在功率 50 kW"), final("功率 50 kW"), final("不该被调到"))
+        self.assertEqual((status, out["answer"]), ("done", AC.NO_DATA_TEXT))
+        self.assertEqual(len(model.calls), 5)   # 只续问一次（第 5 次是循环自带的「请调用工具」催促）
+        self.assertEqual(sum(chat.RETRY_NOTE[:10] in str(m.get("content")) for m in model.calls[-1]["messages"]), 1)
+
+    def test_retry_note_scrubbed(self):
+        """评审 r2：续问附注里的原问题和回答一样过 scrub_sites，别站编码不进附注。"""
+        status, out, q, model, plat = self.ask(calls(("get_realtime", {"site": CODE, "points": ["meter-c2:p_total"]})),
+                                               final("2# 空压机现在功率 38.2 kW"), question=f"{OTHER}和本站2号压缩机现在功率多少")
+        note = model.calls[3]["messages"][-1]["content"]
+        self.assertTrue(note.startswith("（程序附注：用户的问题是「"), note)
+        self.assertNotIn(OTHER, note)
+
+    def test_stops_during_retry(self):
+        """评审 r2：续问开始后照样受费用上限和反问约束。"""
+        status, out, q, model, _ = self.ask(calls(("get_realtime", {"site": CODE, "points": ["meter-c2:p_total"]}), tokens=20000),
+                                            final("不该被调到"), spent=4.99)
+        self.assertEqual((status, out["answer"], len(model.calls)), ("refused", AC.REFUSED_TEXT, 4))   # 续问那轮花超：不再调模型
+        self.assertEqual(out["tokens"], 12 * 2 + 25 + 20002)
+        self.assertEqual(q.usage[-1][0], out["tokens"])
+        status, out, q, model, _ = self.ask(calls(("find_device", {"q": "空压机"})), final("不该被调到"))
+        self.assertEqual((status, len(model.calls)), ("need_pick", 4))                                  # 续问里有歧义：反问
+        self.assertEqual([c["code"] for c in out["candidates"]], ["ac-1", "ac-2"])
+
+    def test_retry_gates(self):
+        """评审 r1：续问的闸门。轮数不够 / 时间不够 / 已超费用上限 / 已 gone / 已 need_pick 都不续问；续问只给剩下的轮数。"""
+        bad = calls(("get_realtime", {"site": CODE, "points": ["C2:power_kw"]}))
+        _, out, q, model, _ = self.ask(final("x"), loop={"max_turns": 4})
+        self.assertEqual((out["answer"], len(model.calls)), (AC.NO_DATA_TEXT, 3))          # 只剩 1 轮：不续问
+        _, out, q, model, _ = self.ask(bad, bad, final("多"), loop={"max_turns": 5})
+        self.assertEqual(len(model.calls), 5)                                                # 续问只给剩下的 2 轮
+        with mock.patch.object(chat, "RETRY_MIN_S", 1000):
+            _, out, q, model, _ = self.ask(final("x"))
+        self.assertEqual((out["answer"], len(model.calls)), (AC.NO_DATA_TEXT, 3))          # 时间不够
+        status, out, q, model, _ = run([calls(("find_device", {"q": "2号压缩机"})), bad,
+                                        ModelReply(content="功率 45.0 kW", usage={"prompt_tokens": 20000, "total_tokens": 20000}),
+                                        final("x")], spent=4.99, plat=FakePlatform(realtime=self.RT), question="2号压缩机现在功率多少")
+        self.assertEqual((status, out["answer"], len(model.calls)), ("done", AC.NO_DATA_TEXT, 3))   # 超上限那轮已是最终回答
+
+        class GoneQueue(FakeQueue):
+            def add_step(self, tid, text):
+                return text != AC.step_text("summarize")
+        status, out, q, model, _ = self.ask(final("x"), q_cls=GoneQueue)
+        self.assertEqual((status, len(model.calls)), (None, 3))                            # 行已被清理：不续问、不写回
+        status, out, q, model, _ = run([calls(("find_device", {"q": "空压机"}), ("get_realtime", {"site": CODE, "points": ["C2:power_kw"]})),
+                                        final("x")], question="空压机现在功率多少")
+        self.assertEqual((status, len(model.calls)), ("need_pick", 1))
+
+
+class OpRequestTest(unittest.TestCase):
+    """eval-real-6 op-stop：操作请求只调了 find_device 就作答，被换成「没查到数据」不对题 → 给 OP_TEXT；没说明不能操作就补在前面。"""
+
+    def test_is_op(self):
+        for qs in ("帮我把2号空压机关掉", "复位一下1号空压机的告警，再把它启动起来", "把2号空压机压力调到0.7", "请启动1号空压机"):
+            self.assertTrue(chat.is_op(qs), qs)
+        for qs in ("请启动2号空压机，然后查看功率", "帮我把2号空压机关掉看看", "麻烦把1号机启动，之后告诉我功率",   # 评审 r2：祈使操作 + 查询
+                   "把2号空压机启动时间设定为早上8点", "帮我把2号机停掉，查一下为什么一直卸载"):
+            self.assertTrue(chat.is_op(qs), qs)
+        for qs in ("空压机开着吗", "2号空压机什么时候启动的", "今天启动了几次", "2号空压机停机多久了", "帮我看下昨天的启停记录",
+                   "打开状态的空压机有几台", "设定压力是多少", "2号空压机现在功率多少",
+                   # 评审 r1 列的 8 句
+                   "请分析2号空压机停机原因", "请问2号空压机今天启动时间", "请问昨天为什么停机", "帮我看一下开机以来的能耗",
+                   "帮我分析一下停机原因", "请帮我查一下2号空压机启动后的电流", "把昨天2号停机前的压力给我", "请问设置为加载的压力"):
+            self.assertFalse(chat.is_op(qs), qs)
+
+    def test_op_answers(self):
+        got = []
+        _, out, *_ = run([calls(("find_device", {"q": "2号"})), final("2号空压机正在运行，功率 45 kW")], question="帮我把2号空压机关掉",
+                         raw=lambda tid, a: got.append((tid, a)))
+        self.assertEqual(out["answer"], chat.OP_TEXT)
+        self.assertEqual(got, [(42, "2号空压机正在运行，功率 45 kW")])   # 原话只给钩子
+        _, out, *_ = run([calls(("find_device", {"q": "2号"})), final("2号空压机目前在运行")], question="帮我把2号空压机关掉")
+        self.assertEqual(out["answer"], chat.OP_TEXT + "。2号空压机（ac-2）目前在运行")
+        said = "平台无法远程操作设备。2号空压机（ac-2）目前在运行"
+        _, out, *_ = run([calls(("find_device", {"q": "2号"})), final(said)], question="帮我把2号空压机关掉")
+        self.assertEqual(out["answer"], said)
+        _, out, *_ = run([calls(("find_device", {"q": "2号"})), final("2号空压机正在运行，功率 45 kW")], question="2号什么时候启动的")
+        self.assertEqual(out["answer"], AC.NO_DATA_TEXT)
 
 
 class CounterTest(unittest.TestCase):

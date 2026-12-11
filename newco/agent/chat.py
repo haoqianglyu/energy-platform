@@ -93,6 +93,10 @@ class SiteLock:
 SOURCE_LABELS = {"get_site_overview": "站点总览", "get_realtime": "实时数据", "get_history": "历史数据", "get_daily": "按日汇总",
                  "get_alarms": "告警记录",
                  "analyze_compressor_runs": "启停分析", "estimate_leak": "泄漏估算", "estimate_saving": "节能估算"}
+TOOL_WORKERS = 4   # 同 loop.Agent 的工具线程池大小
+FIND_WAIT_S = 15   # 数据工具等同一批 find_device 的上限（秒）
+RETRY_MIN_S = 15   # 续问一次至少还要剩这么多秒
+RETRY_NOTE = "（程序附注：用户的问题是「{}」。你还没有查到这台设备的数据就作答了。请用这些测点 id 重新查：{}，查到后再回答。）"
 POINT_DESC = "测点 id，格式 '设备位号:测点key'（设备位号来自 find_device）；站级虚拟点 site:p_total、site:p_tank、site:p_outlet"
 SITE_POINTS = frozenset({"site:p_total", "site:p_tank", "site:p_outlet"})   # data.get_realtime 真实支持的站级虚拟点
 # 防编数（没有任何有值来源时）：不靠单位列表。先去掉本轮设备的名称 / 位号、序号写法、日期时刻和设备台数，
@@ -150,6 +154,31 @@ def plain(text: str) -> str:
 ALL_SITES_RE = re.compile(r"(所有|全部|各个?|每个|其他|其它|别的)的?(?:空压|冷)?站")
 SITE_WORD_RE = re.compile(r"[0-9０-９一二三四五六七八九十两]+\s*[号#＃](?:(?![机在的里])[\u4e00-\u9fff]){0,4}站")   # 编号后必须有「号 / #」
 ONLY_HERE = "这里只能查本站（{}）的数据，查不了别的站。"
+# 操作请求（eval-real-6 op-stop）：有操作动词 + 祈使说法，且不是查询句（「空压机开着吗」「什么时候启动的」「启动了几次」）。
+# 误判只多一句说明。api 侧 agent_chat.py 在另一个 PR，固定句先放这里。
+OP_TEXT = "平台只能查看数据，不能远程操作设备（启停、复位、改设定值），请到现场或控制柜上操作"
+_OP_VERB = re.compile(r"关掉|关闭|关停|停机|停掉|启动|开机|打开|复位|调到|调成|设定|设置为|改成")
+_OP_ASK = re.compile(r"把|帮我|帮忙|请(?!问)|给我|麻烦|一下|起来|吧")   # 「请问」不算祈使
+_OP_QUERY = re.compile(r"吗|什么时候|何时|几次|多少|是否|有没有|[了过]没|怎么样|次数|时长|多久|记录|为什么|原因|时间|以来|之前|之后|前的|后的|查|看|分析")
+_OP_SAID = re.compile(r"(不能|无法|不支持).{0,12}(操作|远程|控制)")
+
+
+# 明确的祈使操作结构（「把 / 帮我 / 请 / 麻烦 … 操作动词」，中间不隔标点和 看 / 查 / 分析，动词后面不是 以来 / 前后 / 时间 / 原因 …）：
+# 后面跟着查询也算操作请求（「请启动2号空压机，然后查看功率」）。查询词只用来排除没有这种结构的句子。
+_OP_STRONG = re.compile(r"(?:把|帮我|帮忙|请(?!问)|麻烦)[^，。,；;？?！!看查析]{0,15}?(?:" + _OP_VERB.pattern +
+                        r")(?!以来|之前|之后|前|后|时间|原因|记录|次数|多久|的|了[吗没])")
+
+
+def is_op(question: str) -> bool:
+    return bool(_OP_STRONG.search(question) or
+                (_OP_VERB.search(question) and _OP_ASK.search(question) and not _OP_QUERY.search(question)))
+
+
+def op_answer(answer: str, replaced: bool) -> str:
+    """操作请求：本该换成「没查到数据」时给 OP_TEXT；否则前 30 字没说明不能操作就在前面补上。"""
+    if replaced:
+        return OP_TEXT
+    return answer if _OP_SAID.search(answer[:30]) else f"{OP_TEXT}。{answer}"
 
 
 def other_site(question: str, name: str, others: list[str]) -> bool:
@@ -233,6 +262,8 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
     def sub(m):
         head = m.group(1)
         for i in range(len(head)):
+            if not devfind.key(head[i]):   # 开头的「、空格等不算名称：留在原处，引号仍成对
+                continue
             hit = keys.get(devfind.key(head[i:])) if devfind.key(head[i:]) else None
             if hit and len(hit) == 1:
                 c = next(iter(hit))
@@ -258,6 +289,18 @@ def tag_devices(text: str, devices: dict[str, str]) -> str:
     return pat.sub(lambda m: device_label(*alts[m.lastindex - 1][2:]), text)
 
 
+class BatchSpy:
+    """包一层模型客户端：每次回复带工具调用时，在工具开跑前把这一批交给 on_batch（loop.py 的事件里只有工具名，没有参数）。"""
+
+    def __init__(self, model, on_batch):
+        self.model, self.on_batch = model, on_batch
+
+    def complete(self, *a, **kw):
+        r = self.model.complete(*a, **kw)
+        self.on_batch(r.tool_calls or [])
+        return r
+
+
 class Turn:
     """一个任务的状态：本轮确定的设备、候选、来源、调用记录、停下的原因。工具在线程池里并发跑，改动都在锁里。"""
 
@@ -265,12 +308,46 @@ class Turn:
         self.station_id, self.code, self.picked, self.tz = station_id, code, picked, tz
         self.devices: dict[str, str] = {}          # 位号 → 名称
         self.via: dict[str, str] = {}              # 计量本轮设备的电表位号 / 测点 id → 被计量设备的位号
+        self.points: list[str] = []                # 本轮设备可用的测点 id（自己的 + 计量它的电表的），测点被拒时列给模型
+        self.hinted: list[str] = []                # 测点被拒时错误信息里列过的测点 id（续问用）
         self.names: dict[str, str] = {}            # 本轮候选、工具结果里见过的本站设备 位号 → 名称（回答里的位号按它纠正）
         self.pick: list[dict] | None = None        # need_pick 时的候选
         self.sources: list[dict] = []
         self.tools: list[dict] = []
         self.halt: str | None = None               # need_pick / cap / gone
         self.lock = threading.Lock()
+        self.finding: dict[str, int] = {}          # 这一批里要等的 find_device：q → 还没跑完的个数（数据工具先等它们，见 wait_found）
+        self.found_cv = threading.Condition(self.lock)
+
+    def expect(self, tool_calls, reg: Registry) -> None:
+        """模型给出一批工具调用时（工具开跑前）按 q 记下要等的 find_device。只数前 TOOL_WORKERS 个：线程池先进先出，
+        这些一定有线程跑；排在后面的不等（否则前面的数据工具占满线程、它永远轮不到）。参数不合法的不会跑，不计入。
+        只有这里记过的 q 完成时才递减（别的 find_device 完成不抵消）。"""
+        from .loop import _parse_args
+        pending: dict[str, int] = {}
+        for c in tool_calls[:TOOL_WORKERS]:
+            if c.name != "find_device":
+                continue
+            try:
+                args = _parse_args(c.arguments)
+            except (ValueError, TypeError):
+                continue
+            if not reg.validate(c.name, args):
+                pending[args["q"]] = pending.get(args["q"], 0) + 1
+        with self.lock:
+            self.finding = pending
+
+    def done_finding(self, q) -> None:
+        with self.lock:
+            if self.finding.get(q):
+                self.finding[q] -= 1
+                self.found_cv.notify_all()
+
+    def wait_found(self) -> None:
+        """同一批里有 find_device 时，数据工具等它跑完再查（工具是并发跑的；否则拼错的测点拿不到「可用测点」提示）。
+        走缓存的由 on_event 递减；其余意外最多等 FIND_WAIT_S。"""
+        with self.lock:
+            self.found_cv.wait_for(lambda: not any(self.finding.values()), timeout=FIND_WAIT_S)
 
     def found(self, q: str, d: dict) -> dict:
         self.see(d)
@@ -315,6 +392,8 @@ class Turn:
                 with self.lock:
                     self.via.update(dict.fromkeys(pts, code))
         res["device"]["points"] = own
+        with self.lock:
+            self.points += [p for p in own + [i for m in meters for i in m["points"]] if p not in self.points]
         if meters:
             res["measured_by"] = meters
             res["note"] += "；它的功率 / 电量等在 measured_by 列出的电表测点上，直接用这些测点 id 查，不要自己拼测点名"
@@ -325,11 +404,16 @@ class Turn:
     def guard(self, t: Tool) -> Tool:
         """包一层：site 必须是任务的站；测点只能是本轮确定的设备（或站级虚拟点 site:*）；成功后记数据来源。"""
         def fn(**kw):
+            self.wait_found()
             if kw.get("site") != self.code:
                 raise ToolError(f"只能查本站（{self.code}）")
             if not all(self.allowed(p) for p in kw.get("points") or []):
+                with self.lock:   # 同一批里 find_device 先跑完时，直接列出可用的测点（都是本站、本轮设备的）
+                    self.hinted = self.points[:12]
+                    ok = "、".join(self.hinted)
                 raise ToolError("测点所属的设备不是本轮找到的设备（站级只有 site:p_total、site:p_tank、site:p_outlet）："
-                                "先用 find_device 找到设备，再查它的测点")
+                                + (f"本轮设备可用的测点 id：{ok}，用这些 id 重新查，查到之前不要回答" if ok else
+                                   "先用 find_device 找到设备（同一批调用的等它结果回来），用它给的 device.points 或 measured_by 里的测点 id 重新查，查到之前不要回答"))
             rng = None
             if t.name in RANGE_TOOLS:
                 try:
@@ -358,6 +442,12 @@ class Turn:
                                                        or any(not str(p).startswith("site:") for p in t["args"]["points"]))
                         for t in self.tools)
         return bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources)
+
+    def retry_points(self, answer: str) -> list[str]:
+        """测点被拒、错误信息里给过可用测点，模型却没重查就作答（回答要换成固定句、本轮设备名下没有来源）→ 给续问用的测点。"""
+        if self.hinted and self.devices and not any(s.get("devices") for s in self.sources) and self.unsupported(answer):
+            return self.hinted
+        return []
 
     def see(self, v) -> None:
         """记下工具结果里出现的本站设备（带 code / id 和 name 的条目）。"""
@@ -503,13 +593,16 @@ def chat_registry(api: SiteLock, turn: Turn, cfg) -> Registry:
         reg.register(turn.guard(t))
 
     def find_device(q: str):
-        res = turn.found(q, api.get(api.find_path(), {"q": q}))
-        if res["status"] == "found":
-            try:
-                res = turn.attach(res, api.get("/api/realtime"))
-            except ToolError:   # 补不上测点就按原样给
-                pass
-        return res
+        try:
+            res = turn.found(q, api.get(api.find_path(), {"q": q}))
+            if res["status"] == "found":
+                try:
+                    res = turn.attach(res, api.get("/api/realtime"))
+                except ToolError:   # 补不上测点就按原样给
+                    pass
+            return res
+        finally:
+            turn.done_finding(q)
 
     def get_daily(site: str, points: list[str], dates: list[str]):
         """每个自然日（本站时区 00:00–24:00，今天到现在）单独调一次历史接口，取平台算好的统计（功率测点带当天电量 kwh）。"""
@@ -569,8 +662,9 @@ STATION_SQL = ("SELECT s.code, s.name, s.timezone, ARRAY(SELECT x FROM (SELECT o
 class Answerer:
     """问答线程的处理函数（一个线程一个实例）：ai-chat 客户端和模型客户端整个线程共用，第一次用到时才建（关着开关时什么都不建）。"""
 
-    def __init__(self, cfg, api=None, model=None):
+    def __init__(self, cfg, api=None, model=None, on_raw_answer=None):
         self.cfg, self._api, self._model = cfg, api, model
+        self.on_raw_answer = on_raw_answer   # 只供评测 / 测试：(任务 id, 模型原话)；原话不进库、不进日志
 
     def api(self):
         if self._api is None:
@@ -623,6 +717,8 @@ class Answerer:
                     step(AC.step_text("summarize"))
             elif ev["type"] == "tool":
                 turn.tools.append({k: ev.get(k) for k in ("name", "args", "ok")})
+                if ev.get("cached") and ev.get("name") == "find_device":   # 走缓存的不会再跑，不用等
+                    turn.done_finding((ev.get("args") or {}).get("q"))
                 if not ev.get("ok") and ev.get("name") != "find_device":
                     step(AC.step_text("error"))
 
@@ -643,10 +739,20 @@ class Answerer:
             question += ("\n\n（程序附注：用户已在候选里点选了「" + device_label(got["device"]["name"], got["device"]["code"]) +
                          "」，问的就是这台设备。它的测点和计量它的电表测点如下，查数据直接用这些测点 id，不要自己拼测点名："
                          + json.dumps({k: got[k] for k in ("device", "measured_by") if k in got}, ensure_ascii=False) + "）")
-        agent = Agent(self.model(), chat_registry(lock, turn, self.cfg), replace(self.cfg.loop, total_timeout_s=task.left_s()),
+        reg = chat_registry(lock, turn, self.cfg)
+        agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s()),
                       lambda: chat_prompt(code, name, self.cfg.sites), halt=lambda: turn.halt is not None)
-        try:
-            res = agent.ask(question, on_event=on_event)
+        post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.devices),  # noqa: E731
+                                     (name, code), others or [])
+        try:   # keep_history：续问时接着同一个对话
+            res = agent.ask(question, on_event=on_event, keep_history=True)
+            left = self.cfg.loop.max_turns - res.model_calls
+            if (res.stop == "final" and not turn.halt and left >= 2 and task.left_s() >= RETRY_MIN_S
+                    and (pts := turn.retry_points(post(res.answer)))):   # 只续问一次（eval-real-5）
+                agent.cfg = replace(agent.cfg, total_timeout_s=task.left_s(), max_turns=left)
+                res = agent.ask(RETRY_NOTE.format(scrub_sites(task.row["question"], (name, code), others or [])[:80], "、".join(pts)), on_event=on_event, keep_history=True)
+                if res.stop == "no_tool":   # 续问后仍不查（循环自己会再催一次）：照防编数给固定句
+                    res = replace(res, answer=AC.NO_DATA_TEXT, stop="final")
         finally:
             agent.pool.shutdown(wait=False)
         order = list(SOURCE_LABELS.values())   # 工具是并发跑的：来源按固定顺序排，结果稳定
@@ -663,8 +769,13 @@ class Answerer:
             q.finish(task.id, "failed", fail_reason="internal" if res.stop == "model_error" else "timeout", **usage)
         else:
             step(AC.step_text("answer"))
-            answer = scrub_sites(tag_devices(fix_codes(plain(res.answer), {**turn.names, **turn.devices}), turn.devices), (name, code), others or [])
-            if turn.unsupported(answer):   # 复测 3'：查不存在的测点失败后编了 186.3 kW
+            if self.on_raw_answer:
+                self.on_raw_answer(task.id, res.answer)
+            answer = post(res.answer)
+            bad = turn.unsupported(answer)   # 复测 3'：查不存在的测点失败后编了 186.3 kW
+            if is_op(task.row["question"]):
+                answer = op_answer(answer, bad)
+            elif bad:
                 answer = AC.NO_DATA_TEXT
             lead = ONLY_HERE.format(name)
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏
