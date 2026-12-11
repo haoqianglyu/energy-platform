@@ -341,20 +341,22 @@ class _OnePool:
                 self.conn.execute("RESET ROLE")
 
 
-ID_KEY = re.compile(r"(^id$|_id$|^asset_code$|^display_code$|^code$|^sn$)")
+ID_KEY = re.compile(r"(^id$|_id$)")
+GEN_CODE = re.compile(r"^(kd-[a-z]{2,3}-[0-9a-z]{6}|gw-[0-9a-z]{6})$", re.I)   # 平台生成的资产编码 / 网关编号
 TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d")
 
 
 def normalize(obj, ids: dict):
-    """id、资产编码、网关编号、时间戳这些每次运行都不同的值按首次出现的顺序换成占位符；其余原样比。
-    夹具写死的值（zz 开头的设备编码、序列号等）不归一化，原值比较。"""
+    """只把两次运行一定不同的值换成占位符（按首次出现的顺序、按字段名分开编号）：
+    - 键名是 id / *_id 的整数（库里的自增 id）；
+    - 平台生成的资产编码、网关编号（KD-XX-xxxxxx、gw-xxxxxx，不论在哪个键下）；
+    - 时间戳。
+    其余一律原值比较：夹具写死的设备编码、序列号、类别 / 品牌编码、名称等都不归一。"""
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if isinstance(v, str) and v.lower().startswith("zz"):
-                out[k] = v   # 夹具里写死的业务编码 / 序列号（都以 zz 开头）原值比，不当动态值
-            elif ID_KEY.search(k) and isinstance(v, (int, str)) and not isinstance(v, bool):
-                out[k] = ids.setdefault((k, str(v).lower()), f"<{len(ids)}>")   # 按字段名分开编号：不同实体的 id 数值可能碰巧相同
+            if (ID_KEY.search(k) and isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, str) and GEN_CODE.match(v)):
+                out[k] = ids.setdefault((k, str(v).lower()), f"<{len(ids)}>")
             else:
                 out[k] = normalize(v, ids)
         return out
@@ -367,11 +369,19 @@ def normalize(obj, ids: dict):
 
 class NormalizeTest(unittest.TestCase):
     def test_fixed_values_compared_raw(self):
-        """夹具写死的 zz 编码 / 序列号原值比：值变了要能比出来；生成的 id / 编号仍按出现顺序归一。"""
-        self.assertNotEqual(normalize({"code": "zz-p1", "sn": "ZZAPI-SPARE"}, {}), normalize({"code": "wrong", "sn": "WRONG"}, {}))
-        self.assertNotEqual(normalize({"code": "zz-p1"}, {}), normalize({"code": "zz-p2"}, {}))
-        self.assertEqual(normalize({"id": 7, "code": "gw-abc123", "asset_code": "KD-GW-ABC123"}, {}),
-                         normalize({"id": 9, "code": "gw-xyz789", "asset_code": "KD-GW-XYZ789"}, {}))
+        """固定业务值原值比：值变了要能比出来；生成的 id / 编号仍按出现顺序归一。"""
+        for before, after in [({"code": "zz-p1", "sn": "ZZAPI-SPARE"}, {"code": "wrong", "sn": "WRONG"}),
+                              ({"code": "zz-p1"}, {"code": "zz-p2"}),
+                              ({"category": {"code": "pump"}}, {"category": {"code": "wrong"}}),
+                              ({"brand": {"code": "generic", "id": 3}}, {"brand": {"code": "chint", "id": 3}}),
+                              ({"category_code": "pump"}, {"category_code": "meter"}),
+                              ({"name": "zz 泵"}, {"name": "zz 阀"})]:
+            with self.subTest(before=before):
+                self.assertNotEqual(normalize(before, {}), normalize(after, {}))
+        self.assertEqual(normalize({"id": 7, "code": "gw-abc123", "asset_code": "KD-GW-ABC123", "sn": "KD-PU-7Q3K9D",
+                                    "updated_at": "2026-12-11T01:02:03+00:00"}, {}),
+                         normalize({"id": 9, "code": "gw-xyz789", "asset_code": "KD-GW-XYZ789", "sn": "KD-PU-8M2Q4T",
+                                    "updated_at": "2026-12-11T05:06:07+00:00"}, {}))
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
