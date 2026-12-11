@@ -593,9 +593,10 @@ def twin_export(station_id: Sid, request: Request,
         return JSONResponse(content, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# measures：测点自己填了量哪台就只认它（指向别站 / 已移出 → null，不退回设备级的，F0 Codex 第 1 轮建议 1）；没填才用设备级的
 # 测点最新值的取法同看板实时（api._twin_live）：只看近 max(5 分钟, 3 × 预期周期) 内的，更早的算没有
 LIB_POINTS_SQL = (
-    "SELECT d.code, d.name, p.key, p.name, p.unit, p.status, coalesce(pm.code, dm.code), l.value, l.quality, "
+    "SELECT d.code, d.name, p.key, p.name, p.unit, p.status, CASE WHEN p.measures_device_id IS NULL THEN dm.code ELSE pm.code END, l.value, l.quality, "
     "  extract(epoch FROM now() - l.time) "
     "FROM point p JOIN device d ON d.id = p.device_id "
     "LEFT JOIN device pm ON pm.id = p.measures_device_id AND pm.station_id = d.station_id AND " + A.IN_USE.format(d="pm") + " "

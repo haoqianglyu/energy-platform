@@ -219,9 +219,12 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 bars[k] = seg
             else:
                 note("overlay_orphan", "views.2d.bars", f"第 {n} 项的节点图上没有（或两端坐标不对），已忽略")
-        v2d["bars"] = bars
-        if not bars:
-            v2d.pop("bars")
+        if bars or not ov2["bars"]:   # 显式给 {} = 清空底图的母管
+            v2d["bars"] = bars
+            if not bars:
+                v2d.pop("bars", None)
+        elif "bars" in v2d:           # 有项但全部无效：保留底图的，免得一个写错 id 的改动层清掉整站母管（F0 Opus 第 1 轮建议 1）
+            note("overlay_orphan", "views.2d.bars", "母管条全部无效，保留底图的母管")
     elif "bars" in ov2:
         note("overlay_bad", "views.2d.bars", "类型不对，整段忽略")
     if pinned or base_nodes:   # 底图带坐标（冷站等）时，人加的节点也要有坐标（否则坐标式渲染器画不出来）：一样走 _place

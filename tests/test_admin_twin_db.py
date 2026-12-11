@@ -227,7 +227,9 @@ class AdminTwinDbTest(unittest.TestCase):
         extra = [su.execute("INSERT INTO point (tenant_id, device_id, key, name, status, measures_device_id) VALUES (%s, %s, %s, %s, %s, %s) "
                             "RETURNING id", row).fetchone()[0]
                  for row in ((t, self.dev["c2"], "p_outlet", "", "pending", None), (t, self.dev["c3"], "temp_c", "排气温度", "active", b_m1),
-                             (t, gone, "p_total", "", "active", None))]
+                             (t, gone, "p_total", "", "active", None),
+                             # 测点量别站设备、所在设备（m1）量本站 c1：measures 仍是 null，不退回设备级的
+                             (t, su.execute("SELECT id FROM device WHERE code = %s", (f"{ST_A}-m1",)).fetchone()[0], "e_total", "", "active", b_m1))]
         m1_pt = su.execute("SELECT p.id FROM point p JOIN device d ON d.id = p.device_id WHERE d.code = %s", (f"{ST_A}-m1",)).fetchone()[0]
         su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) VALUES "
                    "(now() - interval '2 hours', %s, %s, 1.0, 'GOOD', 'GOOD'), (now() - interval '3 seconds', %s, %s, 42.5, 'GOOD', 'GOOD'), "
@@ -249,7 +251,8 @@ class AdminTwinDbTest(unittest.TestCase):
             self.assertEqual((tpl["tank.vertical"]["band"], tpl["header.air"]["band"]), (True, False))
             self.assertTrue(tpl["generic.card"]["extra_points"])
             pts = {p["ref"]: p for p in body["points"]}
-            self.assertEqual(sorted(pts), [f"{ST_A}-c2:p_outlet", f"{ST_A}-c3:temp_c", f"{ST_A}-m1:p_total"])
+            self.assertEqual(sorted(pts), [f"{ST_A}-c2:p_outlet", f"{ST_A}-c3:temp_c", f"{ST_A}-m1:e_total", f"{ST_A}-m1:p_total"])
+            self.assertIsNone(pts[f"{ST_A}-m1:e_total"]["measures"])
             m1 = pts[f"{ST_A}-m1:p_total"]
             self.assertEqual({k: m1[k] for k in ("device", "device_name", "key", "name", "unit", "status", "measures", "value", "quality")},
                              {"device": f"{ST_A}-m1", "device_name": "电表", "key": "p_total", "name": "总有功功率", "unit": "kW", "status": "active",
