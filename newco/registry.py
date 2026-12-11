@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from . import cfgcheck, pointmap
-from .device_types import KEYS, keys  # noqa: F401  KEYS 留着：tests/test_pollplan.py 读 registry.KEYS
+from .device_types import keys
 
 ROOT = Path(__file__).resolve().parent.parent
 POINTMAP = ROOT / "config" / "pointmap.yaml"
@@ -85,7 +85,7 @@ def validate_profile(content) -> list[str]:
 
 def point_issues(p: dict) -> list[str]:
     """单个测点的字典校验：key 在标准字典里、单位一致、range 形状。发布校验和点表上传预演（newco/pollplan.py）共用。
-    字典按开关取（device_types.keys()）：开关关着时就是 KEYS，温控器的新 key 照旧报「不在标准 key 字典」。"""
+    字典按开关取（device_types.keys()）：开关关着时就是 device_types.KEYS，温控器的新 key 照旧报「不在标准 key 字典」。"""
     errs: list[str] = []
     key = p.get("key")
     ks = keys()

@@ -360,6 +360,26 @@ class CategoryFormsDbTest(unittest.TestCase):
                 self.forward()
                 self.rollback()
 
+    def test_rollback_keeps_preexisting_same_code(self):
+        """迁移前就有、同名的自建类别 room_thermostat（合并前平台管理员能在界面上建）：正迁回填成 device，反向 SQL 不删它（只撤列），
+        有型号引用也不拦；种子遇到它报错中止、什么都不改。"""
+        with self.su.transaction(force_rollback=True):
+            self.rollback()
+            self.su.execute("DROP TABLE device_category_backup_99zu")
+            self.cat("room_thermostat")
+            self.su.execute("INSERT INTO device_model (category_code, brand_id, model_no) SELECT 'room_thermostat', id, 'ZZ-RT3' "
+                            "FROM device_brand WHERE code = 'generic'")
+            row = self.q("SELECT * FROM device_category WHERE code = 'room_thermostat'")
+            self.forward()
+            self.assertEqual(self.q("SELECT form_kind, model_scope FROM device_category WHERE code = 'room_thermostat'"),
+                             ("device", "platform"))
+            before = self.cats()
+            with self.assertRaisesRegex(self.psycopg.errors.RaiseException, "不是本种子建的"), self.su.transaction():
+                self.seed()
+            self.assertEqual(self.cats(), before)
+            self.rollback()
+            self.assertEqual(self.q("SELECT * FROM device_category WHERE code = 'room_thermostat'"), row)
+
     def test_rollback_deletes_locked_unused_thermostat(self):
         """温控器类别建过型号、型号又改成了别的类别（类别仍是 locked）：反向 SQL 照样删掉它，守卫恢复启用。"""
         with self.su.transaction(force_rollback=True):
