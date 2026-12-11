@@ -207,6 +207,9 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     if (g && !prof) return err(422, '这个型号没有已发布的点表，不能接到网关上采集', 'config_invalid')
     const bad = checkCfg(g, body.bus, body.conn, body.overrides, body.params, prof?.id); if (bad) return bad
     const md = modelRows().find((x) => x.id === mid)
+    // 表单族多填的 form（P2-03b，newco/category_forms.py 的简化版）：开关关时带了 422；开时电表要接线方式。只校验不存（假数据不回显）
+    if (body.form !== undefined && me?.features?.category_forms !== true) return err(422, 'form: Extra inputs are not permitted', 'validation_failed')
+    if (me?.features?.category_forms === true && md?.category_code === 'power_meter' && !body.form?.wiring) return err(422, '电表要填接线方式 wiring', 'config_invalid')
     const code = `AS-${own === 'customer' ? 'C' : 'P'}${db.did + 1}`
     const hw = { asset_id: a?.id ?? 9000 + db.did + 1, asset_code: a?.asset_code ?? code, sn: a?.sn ?? (nw?.sn || code), ownership: a ? a.ownership || 'platform' : own }
     const { ownership, ...bound } = hw

@@ -35,6 +35,9 @@ const db = {
   models: [], variants: [], profiles: [], specs: [], seq: { model: 0, variant: 0, profile: 0, brand: 8, spec: 0 },
 }
 db.categories.find((c) => c.code === 'power_supply').status = 'disabled'
+// 类别的表单族（P2-03b，开关 CATEGORY_FORMS 开时类别接口才带；回填同 99zu-category-forms.sql）
+const FORM_KIND = { power_meter: 'meter', pressure_sensor: 'sensor', th_sensor: 'sensor', flow_meter: 'sensor', edge_gateway: 'gateway', lora_gateway: 'gateway' }
+const catForms = (c) => (mockFlag('newco.mockCategoryForms') ? { form_kind: c.form_kind || FORM_KIND[c.code] || (c.role === 'gateway' ? 'gateway' : 'device'), model_scope: 'platform', spec_schema: [] } : {})
 const ma = (out) => ({ kind: 'ma_linear', raw_div: 1000, in: [4, 20], out, bad_open_ma: 3.8, bad_over_ma: 20.5 })
 const P = (key, addr, type, unit, x = {}) => ({ key, addr, type, unit, ...x })
 const F = (key, field, unit, x = {}) => ({ key, field, unit, ...x })
@@ -103,6 +106,8 @@ for (const [bid, cat, model_no, name, status, verify, twin, note, vars] of SEED)
     })
   }
 }
+// 电表型号的相数、是否外接互感器（CATEGORY_FORMS 开时型号要填，P2-03b）：DTSU666 三相外接互感器，DDSU666 单相直接接入
+if (mockFlag('newco.mockCategoryForms')) { db.models[1].rated = { phase: '3P', ext_ct: true }; db.models[2].rated = { phase: '1P', ext_ct: false } }
 
 const hex = (n) => '0x' + Number(n).toString(16).toUpperCase().padStart(4, '0')
 const WIDTH = { float32: 2, uint32: 2, int32: 2 }
@@ -232,7 +237,7 @@ export function modelsApi(method, p, q, body, me) {
   if (method !== 'GET' && !full) return err(403, 'forbidden')
   let m
   if (p === '/admin/models/categories') {
-    if (method === 'GET') return ok({ items: db.categories.filter((c) => full || c.status === 'active').sort((a, b) => a.sort - b.sort).map(catOut) })
+    if (method === 'GET') return ok({ items: db.categories.filter((c) => full || c.status === 'active').sort((a, b) => a.sort - b.sort).map((c) => ({ ...catOut(c), ...catForms(c) })) })
     if (!/^[a-z][a-z0-9_]{1,39}$/.test(body.code || '')) return err(400, 'code: 小写字母开头，字母 / 数字 / 下划线，2–40 位')
     if (cat(body.code)) return err(409, `类别编码 ${body.code} 已存在`)
     const c = { group_name: '', legacy_kind: 'other', sort: 0, ...body, status: 'active' }; db.categories.push(c); return ok(catOut(c), 201)
