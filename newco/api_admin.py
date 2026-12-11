@@ -437,6 +437,7 @@ def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
         P = authz.principal(c, request)
         P.require_platform_admin()
         _get_agent(c, agent_id)
+        _reject_reader_login(c, login)
     pw_hash = auth.hash_password(body.password)
     with A.pool.connection() as c:
         try:
@@ -817,6 +818,13 @@ def _clean_login(login: str) -> str:
     return login
 
 
+def _reject_reader_login(c, login: str) -> None:
+    """新登录名和全站只读账号（P2-12c，platform_reader）只差大小写 → 409：登录限流的账号键是小写，同名异写的账号会和它共用一个键。"""
+    if c.execute("SELECT 1 FROM platform_reader pr JOIN users u ON u.id = pr.user_id WHERE lower(u.login) = lower(%s)",
+                 (login,)).fetchone():
+        raise ApiError(409, f"login {login} already exists", code="already_exists")
+
+
 USER_SORTS = {
     "id": (_SK("u.id"),), "login": (_SK("u.login", kind="str"), _SK("u.id")), "-login": (_SK("u.login", True, "str"), _SK("u.id", True)),
     "last_login_at": (_SK("COALESCE(u.last_login_at, '-infinity'::timestamptz)", kind="time"), _SK("u.id")),
@@ -927,6 +935,7 @@ def user_create(body: UserCreateBody, request: Request):
         P.require_admin_scope("users", write=True)
         st = _station_row(c, body.station_id)
         _check_grant(P, body.role, body.station_id, st is not None)
+        _reject_reader_login(c, login)
         old = c.execute("SELECT id, tenant_id FROM users WHERE login = %s", (login,)).fetchone()
     pw_hash = None if old else auth.hash_password(body.password)
     with A.pool.connection() as c:

@@ -131,9 +131,9 @@ def _log_reader_request(request: Request, user: dict) -> None:
     station = (q.get("station_id") or q.get("station") or (m.group(1) if m else ""))[:64]
     task = request.headers.get("x-chat-task") or ""
     task = task if _TASK_ID_RE.fullmatch(task) else None
-    if task is None or request.method not in ("GET", "HEAD"):
+    if task is None or request.method not in ("GET", "HEAD"):   # 先看方法：写请求不计入「任务外读取」的口径
         reader_log.warning("%s login=%r method=%s path=%r station=%r task=%s",
-                           "任务外读取" if task is None else "写请求（已拒绝）", user["login"], request.method,
+                           "写请求（已拒绝）" if request.method not in ("GET", "HEAD") else "任务外读取", user["login"], request.method,
                            request.url.path[:200], station, task)
     else:
         reader_log.info("login=%r method=%s path=%r station=%r task=%s", user["login"], request.method,
@@ -190,9 +190,11 @@ def login(body: LoginBody, request: Request):
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash, "
                       "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = users.id) FROM users "
                       "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
-        reader = (r[0], r[3]) if r is not None and r[5] else None
         fwd = "x-forwarded-for" in request.headers
-        if fwd and r is None:   # 大小写不同 / 已停用的登记账号也按它算，否则公网换个大小写就能把它的账号限流键记满（键是小写）
+        reader = (r[0], r[3]) if r is not None and r[5] else None
+        if fwd and reader is None:
+            # 账号限流键是小写：和登记账号只差大小写的登录名（不存在、已停用，或另一个真实账号如 AI-Chat）也按登记账号算，
+            # 否则公网换个大小写打 10 次就能把它的账号键记满，内网 agent 登录被 429
             reader = c.execute("SELECT u.id, u.tenant_id FROM platform_reader pr JOIN users u ON u.id = pr.user_id "
                                "WHERE lower(u.login) = lower(%s) ORDER BY u.id LIMIT 1", (uname,)).fetchone()
         if fwd and reader is not None:

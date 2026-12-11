@@ -7,7 +7,9 @@
 -- 整文件一个事务，可重复执行（scripts/migrate.sh 级联时会重跑）：建表 IF NOT EXISTS；建账号和登记都 ON CONFLICT DO NOTHING，
 -- **不回写 status / password_hash**：紧急关闭（运维 SQL 把 ai-chat 停用）之后迁移重跑也不会把它启用。
 -- 不动 user_scopes 的表、约束、触发器，不改旧迁移，不动 ai-agent（巡检账号）的账号和授权。
--- 防误登记：库里已有同名 ai-chat 但它是租户账号或有任何授权（不是本迁移建的那种平台侧空账号）→ 报错中止，什么都不改。
+-- 防误登记：库里已有同名 ai-chat 但它是租户账号或有任何授权 → 报错中止，什么都不改；还没登记进 platform_reader 时，
+--   已有密码或有效会话也算冲突（不是本迁移刚建的空账号：登记了就会把原密码 / 会话的持有人升级成全站只读）。
+--   已登记之后的重跑不看密码和会话（seed-test-users.sh 写过哈希、agent 有会话都是正常的），保持幂等。
 -- 密码：本迁移不设。.env 配了 AGENT_CHAT_API_PASSWORD 时 scripts/seed-test-users.sh 才写哈希；没配 = 登不上 = 关。
 -- 授权：newco_api 对登记表只 SELECT（会话校验顺带查）——api 进程被利用也造不出第二个全站只读账号，登记 / 撤销只能走迁移
 --   或运维 SQL；newco_agent 不授权。
@@ -32,10 +34,17 @@ ON CONFLICT (login) DO NOTHING;
 DO $$
 DECLARE r record;
 BEGIN
-    SELECT u.id, u.tenant_id, EXISTS (SELECT 1 FROM user_scopes us WHERE us.user_id = u.id) AS has_scope
+    SELECT u.id, u.tenant_id, u.password_hash IS NOT NULL AS has_pw,
+           EXISTS (SELECT 1 FROM user_scopes us WHERE us.user_id = u.id) AS has_scope,
+           EXISTS (SELECT 1 FROM auth_session s WHERE s.user_id = u.id AND s.expires_at > now()) AS has_session,
+           EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = u.id) AS registered
       INTO r FROM users u WHERE u.login = 'ai-chat';
     IF r.tenant_id IS NOT NULL OR r.has_scope THEN
         RAISE EXCEPTION '99zt: 已有登录名 ai-chat 的账号（id %）是租户账号或带授权，不登记为全站只读；先人工核对', r.id;
+    END IF;
+    IF NOT r.registered AND (r.has_pw OR r.has_session) THEN
+        RAISE EXCEPTION '99zt: 已有登录名 ai-chat 的账号（id %）还没登记却已有密码或有效会话，不登记为全站只读；先人工核对'
+                        '（回滚后重新合入：反向 SQL 已清掉密码，账号有密码说明有人另外设过）', r.id;
     END IF;
 END $$;
 

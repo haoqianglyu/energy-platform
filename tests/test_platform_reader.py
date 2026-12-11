@@ -96,7 +96,7 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(body.count("ON CONFLICT"), 2)
         self.assertEqual(body.count("DO NOTHING"), 2)
         self.assertNotRegex(body, r"(?i)UPDATE\s+users")             # 不回写 status / password_hash
-        self.assertNotIn("password_hash", body)
+        self.assertNotRegex(body, r"(?i)SET\s+(status|password_hash)")
         self.assertNotRegex(body, r"(?i)(INSERT INTO|UPDATE|DELETE FROM|ALTER TABLE|DROP \w+ IF EXISTS \w+ ON)\s+user_scopes")
         grants = re.findall(r"(?i)GRANT[^;]+;", body)
         self.assertEqual(grants, ["GRANT SELECT ON platform_reader TO newco_api;"])

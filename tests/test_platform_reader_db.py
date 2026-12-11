@@ -29,7 +29,7 @@ XFF = {"X-Forwarded-For": "203.0.113.7"}
 # 越权矩阵的显式例外（名单外多一个能过就挂）
 ADMIN_GET_OK = {"/api/admin/me", "/api/admin/settings/public"}
 WRITE_OK = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout")}
-SWITCHES_ON = {"PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "1", "CONFIG_PUSH": "1", "MQTT_DB_AUTH": "1"}
+SWITCHES_ON = {"PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "1", "CONFIG_PUSH": "1", "MQTT_DB_AUTH": "1", "AI_CHAT": "1"}
 REQUIRED_QUERY = {"since": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "address": "无锡", "draft_rev": "1", "points": "site:p_total", "start": "0"}
 # 看板读接口（问答工具现在用到的几类）
 # 管理平台之外的 GET 里按「站点可见」放行、全站只读账号可读的（显式名单）。名单外的看板 GET 一律要 403：以后新加的接口
@@ -169,18 +169,28 @@ class PlatformReaderDbTest(unittest.TestCase):
 
     # ---------- ① 越权矩阵 ----------
     def test_01_dashboard_reads_every_station(self):
+        import time
         stations = [r[0] for r in self.su.execute("SELECT id FROM station ORDER BY id")]
+        hour_ago = int(time.time() * 1000) - 3600_000
+        ok = {}
         for sid in stations:
-            for path in DASH:
-                r = self.get("chat", path, station_id=sid)
-                self.assertEqual(r.status_code, 200, f"{path} @ {sid}: {r.text[:200]}")
+            for path, extra in (*((p, {}) for p in DASH), ("/api/history", {"points": "site:p_total", "range": "1h"}),
+                                ("/api/runs", {"start": hour_ago})):
+                r = self.get("chat", path, station_id=sid, **extra)
+                if path in DASH:
+                    self.assertEqual(r.status_code, 200, f"{path} @ {sid}: {r.text[:200]}")
+                    continue
+                # history / runs 依赖站上的设备（没有电表 / 空压机的站回 404 not_found，平台管理员也一样）：和平台管理员逐站同码
+                pa = self.get("pa", path, station_id=sid, **extra)
+                self.assertEqual((r.status_code, r.json().get("code") if r.status_code != 200 else None),
+                                 (pa.status_code, pa.json().get("code") if pa.status_code != 200 else None), f"{path} @ {sid}")
+                self.assertIn(r.status_code, (200, 404), f"{path} @ {sid}: {r.text[:200]}")
+                ok[path] = ok.get(path, 0) + (r.status_code == 200)
+        self.assertTrue(ok["/api/history"] and ok["/api/runs"], ok)
         r = self.get("chat", "/api/stations")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(sorted(s["id"] for s in r.json()["stations"]), stations)
         self.assertTrue(all(s["roles"] == ["platform_reader"] for s in r.json()["stations"]))
-        self.assertEqual(self.get("chat", "/api/history", station_id=self.lab, points="site:p_total", range="1h").status_code, 200)
-        import time
-        self.assertEqual(self.get("chat", "/api/runs", station_id=self.lab, start=int(time.time() * 1000) - 3600_000).status_code, 200)
 
     def test_02_admin_gets_forbidden(self):
         from unittest import mock
@@ -212,14 +222,18 @@ class PlatformReaderDbTest(unittest.TestCase):
         self.assertEqual(self.get("chat", f"/api/stations/{self.sA}/access").status_code, 403)
 
     def test_02b_other_gets_forbidden(self):
-        seen = []
-        for m, path, need, tmpl in self._routes(with_template=True):
-            if m != "GET" or tmpl.startswith("/api/admin/") or tmpl in DASH_GET_OK or not tmpl.startswith("/api/"):
-                continue
-            seen.append(tmpl)
-            r = self.get("chat", path, **self._query(m, path, need))
-            self.assertEqual(r.status_code, 403, f"GET {tmpl}: {r.status_code} {r.text[:200]}")
-        self.assertIn(f"/api/stations/{{station}}/access", seen)
+        from unittest import mock
+        # 同 test_02：开关全开（含 AI_CHAT，问答取结果、找设备关着时先 404）逐个 403；开关缺省时一个都不成功
+        for env, want in ((SWITCHES_ON, {403}), ({}, {403, 404})):
+            seen = []
+            with mock.patch.dict(os.environ, env):
+                for m, path, need, tmpl in self._routes(with_template=True):
+                    if m != "GET" or tmpl.startswith("/api/admin/") or tmpl in DASH_GET_OK or not tmpl.startswith("/api/"):
+                        continue
+                    seen.append(tmpl)
+                    r = self.get("chat", path, **self._query(m, path, need))
+                    self.assertIn(r.status_code, want, f"{env} GET {tmpl}: {r.status_code} {r.text[:200]}")
+            self.assertIn("/api/stations/{station}/access", seen)
 
     def test_03_all_writes_forbidden(self):
         n = self.q("SELECT count(*) FROM audit_log")[0]
@@ -263,6 +277,39 @@ class PlatformReaderDbTest(unittest.TestCase):
         self.assertEqual(self.get("chat", "/api/overview", station_id=self.sA).status_code, 200)
         pc = agent_config.load(ROOT / "config/agent.yaml").platform   # 巡检 / 日报 / 命令行的客户端读的账号变量不变
         self.assertEqual((pc.user_env, pc.password_env), ("NEWCO_API_USER", "NEWCO_API_PASSWORD"))
+
+    def test_05b_patrol_overlay_unauthorized_site_still_fails(self):
+        """config-local 叠加一个 ai-agent 没授权的站（排定时巡检）：巡检用的工具客户端（PlatformAPI + 巡检第一步 get_site_overview，
+        按 NEWCO_API_USER 登录）照旧拿到 403、巡检失败，不会因为 ai-chat 看得见这个站而跑起来；ai-chat 的密码也配上，排除两边串号。"""
+        import tempfile
+        from fastapi.testclient import TestClient
+        from unittest import mock
+
+        from newco import cfglocal
+        from newco.agent import config as agent_config
+        from newco.agent.tools import ToolError, data
+        from newco.agent.tools.platform_api import PlatformAPI
+        code = self.q("SELECT code FROM station WHERE id = %s", self.sA)[0]
+        d = tempfile.mkdtemp()
+        Path(d, "ai-sites.yaml").write_text(f"sites:\n  - {{tenant: {self.tenant}, site: {code}}}\n")
+        hash_ai = self.q("SELECT password_hash FROM users WHERE login = 'ai-agent'")[0]
+        self.su.execute("UPDATE users SET password_hash = %s WHERE login = 'ai-agent'", (self.auth.hash_password(PW),))
+        cfglocal._cache.clear()
+        env = {cfglocal.ENV: d, "NEWCO_API_USER": "ai-agent", "NEWCO_API_PASSWORD": PW,
+               "NEWCO_CHAT_API_USER": "ai-chat", "NEWCO_CHAT_API_PASSWORD": PW, "NEWCO_PLATFORM_URL": "http://testserver"}
+        try:
+            with mock.patch.dict(os.environ, env):
+                cfg = agent_config.load(ROOT / "config/agent.yaml")
+                self.assertIn(code, cfg.insight.sites)                       # 叠加后确实排了巡检
+                cl = PlatformAPI(cfg.platform, transport=TestClient(api.app)._transport)
+                self.assertEqual(cl.user, "ai-agent")
+                tools = {t.name: t for t in data.build(cl, cfg.sites)}
+                with self.assertRaisesRegex(ToolError, "403"):
+                    tools["get_site_overview"].fn(site=code)
+                self.assertTrue(tools["get_site_overview"].fn(site="st-lab-01"))   # 授权的站照常
+        finally:
+            self.su.execute("UPDATE users SET password_hash = %s WHERE login = 'ai-agent'", (hash_ai,))
+            cfglocal._cache.clear()
 
     # ---------- ③ 客户显示零影响 ----------
     def _customer_view(self):
@@ -325,6 +372,23 @@ class PlatformReaderDbTest(unittest.TestCase):
         for _ in range(12):
             self.assertIn(self.do_login("AI-Chat", "x", {"X-Forwarded-For": "203.0.113.8"}).status_code, (401, 429))
         self.assertEqual(api.limiter.retry_after(("user", "ai-chat")), 0)
+        # Opus 复现：另有一个真实账号 AI-Chat（只差大小写；现在建账号接口已拒，这里直接写库模拟历史数据），
+        # 10 个不同的公网 IP 带 XFF 用它错密码登录，账号键 ai-chat 仍是 0，内网 ai-chat 用正确密码照常登录
+        twin = self.q("INSERT INTO users (tenant_id, login, display_name, password_hash) VALUES (%s, 'AI-Chat', 'zz 同名异写', %s) "
+                      "RETURNING id", self.tenant, self.auth.hash_password(PW))[0]
+        self.users.append(twin)
+        for i in range(10):
+            self.assertEqual(self.do_login("AI-Chat", "wrong-pw", {"X-Forwarded-For": f"198.51.100.{20 + i}"}).status_code, 401)
+        self.assertEqual(api.limiter.retry_after(("user", "ai-chat")), 0)
+        self.assertEqual(self.do_login().status_code, 200)
+        # 建账号接口拒绝和登记账号只差大小写的登录名
+        r = self.req("pa", "POST", "/api/admin/users", json={"login": "Ai-CHAT", "display_name": "x", "password": "zz-pass-1234",
+                                                           "role": "viewer", "station_id": self.sA})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "already_exists"), r.text)
+        ag = self.q("SELECT id FROM agent WHERE is_direct")[0]
+        r = self.req("pa", "POST", f"/api/admin/agents/{ag}/users", json={"login": "AI-chat", "display_name": "x", "password": "zz-pass-1234"})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "already_exists"), r.text)
+        self.assertEqual(self.q("SELECT count(*) FROM users WHERE lower(login) = 'ai-chat'")[0], 2)
         ok = self.do_login()                                                   # 内网直连：成功
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertEqual(ok.json()["scopes"], [])
@@ -363,9 +427,15 @@ class PlatformReaderDbTest(unittest.TestCase):
             self.get("chat", "/api/overview", station_id=self.sA)
             self.req("chat", "GET", "/api/realtime", params={"station_id": self.sA}, headers={"X-Chat-Task": "42"})
             self.req("chat", "GET", "/api/realtime", params={"station_id": self.sA}, headers={"X-Chat-Task": "42\nx"})
-        self.assertEqual([r.levelname for r in cm.records], ["WARNING", "INFO", "WARNING"])
+            self.req("chat", "POST", f"/api/alarms/{self.alarm}/ack")
+            self.req("chat", "POST", f"/api/alarms/{self.alarm}/ack", headers={"X-Chat-Task": "42"})
+        self.assertEqual([r.levelname for r in cm.records], ["WARNING", "INFO", "WARNING", "WARNING", "WARNING"])
         self.assertIn("任务外读取", cm.records[0].getMessage())
         self.assertIn("task=42", cm.records[1].getMessage())
+        self.assertIn("任务外读取", cm.records[2].getMessage())
+        for rec in cm.records[3:]:   # 写请求不论带不带任务 id 都记成「写请求」，不算进任务外读取
+            self.assertIn("写请求（已拒绝）", rec.getMessage())
+            self.assertNotIn("任务外读取", rec.getMessage())
         with self.assertNoLogs("newco.platform_reader", "INFO"):
             self.get("vw", "/api/overview", station_id=self.sA)
 
@@ -395,7 +465,7 @@ class PlatformReaderDbTest(unittest.TestCase):
         try:
             su.execute(ROLLBACK.read_text())
             self.assertIsNone(self.q("SELECT to_regclass('platform_reader')")[0])
-            self.assertEqual(self.q("SELECT status FROM users WHERE login = 'ai-chat'")[0], "disabled")
+            self.assertEqual(self.q("SELECT status, password_hash FROM users WHERE login = 'ai-chat'"), ("disabled", None))
             self.assertEqual(self.q("SELECT count(*) FROM auth_session WHERE user_id = %s", self.reader)[0], 0)
             self.assertEqual(self.q("SELECT count(*) FROM schema_migrations WHERE filename = '99zt-platform-reader.sql'")[0], 0)
             self.assertEqual(self.q("SELECT count(*) FROM platform_reader_backup_99zt")[0], 1)
@@ -424,6 +494,19 @@ class PlatformReaderDbTest(unittest.TestCase):
                 self.su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', 'ai-chat', '同名租户账号')")
                 self.su.execute(_strip_tx(MIGRATION.read_text()))
         self.assertEqual(self.q("SELECT tenant_id FROM users WHERE id = %s", self.reader), (None,))
+        # 还没登记的平台侧 ai-chat：已有密码、或已有有效会话，都算冲突（否则原持有人被升级成全站只读）
+        for setup in ("UPDATE users SET password_hash = 'x' WHERE login = 'ai-chat'",
+                      "INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT '\\x01', id, now() + interval '1 hour' "
+                      "FROM users WHERE login = 'ai-chat'"):
+            with self.assertRaisesRegex(psycopg.errors.RaiseException, "还没登记"), self.su.transaction(force_rollback=True):
+                self.su.execute("DELETE FROM users WHERE login = 'ai-chat'")
+                self.su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, 'ai-chat', '同名平台账号')")
+                self.su.execute(setup)
+                self.su.execute(_strip_tx(MIGRATION.read_text()))
+        # 已登记（有密码、有会话，正常运行状态）：重跑不报错
+        self.assertIsNotNone(self.q("SELECT password_hash FROM users WHERE id = %s", self.reader)[0])
+        self.assertTrue(self.q("SELECT count(*) FROM auth_session WHERE user_id = %s AND expires_at > now()", self.reader)[0])
+        self.su.execute(MIGRATION.read_text())
 
 
 if __name__ == "__main__":
