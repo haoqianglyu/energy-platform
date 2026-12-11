@@ -276,7 +276,7 @@ header.air:
   type: header
   label: 压缩空气总管
   model: { type: pipe, params: { path: [[-800, 0, 0], [800, 0, 0]], dn: 50, medium: air } }
-  ports: [a, b, b2, b3, b4]   # a 进口，b / b2–b4 出口（一个总管接几个车间）；资产用 ports 收窄到实际接的（自动底图只给 [a, b]）
+  ports: [a, b, b2, b3, b4]   # a 进口，b / b2–b4 出口（一个总管接几个车间）；资产用 ports 收窄到实际接的（自动底图只给 [a, b]）。3D 的 pipe 模型暂只有 a / b，b2–b4 随 F2 补
   points:
     p: { label: 压力, unit: MPa(G), dp: 3, required: true, bind: [{ "on": ai_module, key: p_outlet }, { "on": self, key: p_outlet }] }
 

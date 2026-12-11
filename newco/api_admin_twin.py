@@ -247,7 +247,7 @@ class StationPoint(BaseModel):
     device_name: str = _F("测点所在设备的名称")
     key: str = _F("测点 key")
     name: str = _F("测点中文名（测点没填名称时用标准字典的说明，都没有为空串）")
-    unit: str = _F("单位")
+    unit: str = _F("单位（测点没填时用标准字典的）")
     status: Literal["active", "pending"] = _F("active = 已接入；pending = 已建未接（没有读数）")
     measures: str | None = _F("这个测点量的是本站哪台设备（测点或所在设备的计量关联，如电表量的空压机）；没有为 null", default=None)
     value: float | None = _F("最新值（近 max(5 分钟, 3 × 预期周期) 内的最后一条）；没有为 null", default=None)
@@ -626,7 +626,7 @@ def twin_library(station_id: Sid, request: Request):
         st, _ = _station(c, request, True)
         rows = c.execute(LIB_POINTS_SQL, (st["id"], st["tenant_id"])).fetchall()
     points = [{"ref": f"{r[0]}:{r[2]}", "device": r[0], "device_name": r[1] or r[0], "key": r[2],
-               "name": r[3] or (KEYS.get(r[2]) or ("", ""))[1], "unit": r[4] or "", "status": r[5], "measures": r[6],
+               "name": r[3] or (KEYS.get(r[2]) or ("", ""))[1], "unit": r[4] or (KEYS.get(r[2]) or ("", ""))[0], "status": r[5], "measures": r[6],
                "value": r[7], "quality": r[8], "age_s": None if r[9] is None else round(float(r[9]), 1)} for r in rows]
     return {"templates": _templates(), "points": points}
 

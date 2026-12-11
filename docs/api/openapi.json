@@ -11858,7 +11858,7 @@
             "type": "string"
           },
           "unit": {
-            "description": "单位",
+            "description": "单位（测点没填时用标准字典的）",
             "title": "Unit",
             "type": "string"
           },

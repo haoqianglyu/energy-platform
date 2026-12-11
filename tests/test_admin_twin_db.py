@@ -230,8 +230,9 @@ class AdminTwinDbTest(unittest.TestCase):
                              (t, gone, "p_total", "", "active", None))]
         m1_pt = su.execute("SELECT p.id FROM point p JOIN device d ON d.id = p.device_id WHERE d.code = %s", (f"{ST_A}-m1",)).fetchone()[0]
         su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) VALUES "
-                   "(now() - interval '2 hours', %s, %s, 1.0, 'GOOD', 'GOOD'), (now() - interval '3 seconds', %s, %s, 42.5, 'GOOD', 'GOOD')",
-                   (t, m1_pt, t, m1_pt))
+                   "(now() - interval '2 hours', %s, %s, 1.0, 'GOOD', 'GOOD'), (now() - interval '3 seconds', %s, %s, 42.5, 'GOOD', 'GOOD'), "
+                   "(now() - interval '10 minutes', %s, %s, 88.0, 'GOOD', 'GOOD')",
+                   (t, m1_pt, t, m1_pt, t, extra[1]))   # c3:temp_c 只有 10 分钟前的一条：超出 max(5 分钟, 3 × 1 s)，算没有
 
         def undo():
             su.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", ([m1_pt, *extra],))
@@ -250,13 +251,14 @@ class AdminTwinDbTest(unittest.TestCase):
             pts = {p["ref"]: p for p in body["points"]}
             self.assertEqual(sorted(pts), [f"{ST_A}-c2:p_outlet", f"{ST_A}-c3:temp_c", f"{ST_A}-m1:p_total"])
             m1 = pts[f"{ST_A}-m1:p_total"]
-            self.assertEqual({k: m1[k] for k in ("device", "device_name", "key", "name", "status", "measures", "value", "quality")},
-                             {"device": f"{ST_A}-m1", "device_name": "电表", "key": "p_total", "name": "总有功功率", "status": "active",
-                              "measures": f"{ST_A}-c1", "value": 42.5, "quality": "GOOD"})   # 名称空 → 标准字典的说明；取最近的一条
+            self.assertEqual({k: m1[k] for k in ("device", "device_name", "key", "name", "unit", "status", "measures", "value", "quality")},
+                             {"device": f"{ST_A}-m1", "device_name": "电表", "key": "p_total", "name": "总有功功率", "unit": "kW", "status": "active",
+                              "measures": f"{ST_A}-c1", "value": 42.5, "quality": "GOOD"})   # 名称 / 单位空 → 标准字典的；取最近的一条
             self.assertLess(m1["age_s"], 60)
             pend = pts[f"{ST_A}-c2:p_outlet"]
             self.assertEqual((pend["status"], pend["value"], pend["age_s"], pend["name"]), ("pending", None, None, "出口压力"))
-            self.assertEqual((pts[f"{ST_A}-c3:temp_c"]["name"], pts[f"{ST_A}-c3:temp_c"]["measures"]), ("排气温度", None))
+            c3 = pts[f"{ST_A}-c3:temp_c"]
+            self.assertEqual((c3["name"], c3["measures"], c3["value"], c3["quality"], c3["age_s"]), ("排气温度", None, None, None, None))
             for x in (f"{ST_B}-m1", B_NAME, f"{ST_A}-gone", "已移出的表"):
                 self.assertNotIn(x, r.text, who)
         # B 站（别的代理商）：平台管理员拿到的只有 B 的测点
