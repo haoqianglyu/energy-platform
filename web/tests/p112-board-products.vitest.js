@@ -84,6 +84,7 @@ describe('页头菜单', () => {
     expect(items()).toEqual(['overview', 'history', 'alarms', 'savings', 'realtime', 'report'])
     expect(w.find('[data-testid=nav-group-ops]').exists()).toBe(true)
     expect(w.find('[data-testid=nav-group-ops]').text()).toBe('')   // 只有竖线，不写组名（12-11）
+    expect(w.find('[data-testid=nav-group-ops]').attributes('aria-hidden')).toBe('true')   // 竖线是装饰，读屏跳过
     expect(w.find('nav[aria-label=主导航]').text()).not.toMatch(/设备运维|能源管理/)
     stationId.value = 2; await settle()
     expect(items()).toEqual(['overview', 'history', 'alarms', 'savings'])
