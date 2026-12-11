@@ -85,6 +85,13 @@ try {
   await p.getByRole('button', { name: '取消' }).click(); await sleep(200)
   await p.keyboard.press(`${mod}+s`); await sleep(400)
   check((await state(p)) === 'saved', '⌘S 保存，顶栏「已保存」')
+  // 1280 宽、长站名、草稿 + 已保存：顶栏按钮和字都不折行、不溢出，只有站名截断（E3d 截图回归）
+  await p.getByTestId('twin-editor-title').evaluate((el) => { el.textContent = '宁波华晟机械有限公司 · 华晟机械 1 号空压站（二期扩建）' })
+  const hd = await p.evaluate(() => { const h = document.querySelector('[data-testid=twin-editor] header')
+    const tall = [...h.querySelectorAll('button, b, span, kbd')].filter((e) => e.getClientRects().length && e.textContent.trim() && e.getBoundingClientRect().height > 34).map((e) => e.textContent.trim())
+    const t = h.querySelector('[data-testid=twin-editor-title]')
+    return { tall, over: h.scrollWidth - h.clientWidth, cut: t.scrollWidth > t.clientWidth } })
+  check(!hd.tall.length && hd.over <= 0 && hd.cut, `顶栏 1280 宽长站名：没有折成两行的（${hd.tall.join(' / ') || '无'}），不溢出，站名截断`)
   await p.getByTestId('twin-editor-back').click(); await p.getByTestId('twin-continue').click(); await ready(p)
   check((await p.getByTestId('twin-tray').count()) === 0 && (await p.getByTestId('twin-relayout').isDisabled()), '回页签再点「继续编辑」：改动还在')
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
