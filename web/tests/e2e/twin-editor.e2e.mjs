@@ -28,9 +28,12 @@ const browser = await chromium.launch()
 async function page(storage = {}, vp = { width: 1280, height: 800 }) {
   const ctx = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' })
   await ctx.addInitScript((kv) => { localStorage.setItem('newco.adminMock', '1'); sessionStorage.setItem('newco.admin.alive', '1'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, storage)
-  const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(String(e))); return p
+  const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(String(e)))
+  p.loads = 0; p.gotos = 0; p.on('load', () => p.loads++); return p
 }
-const go = async (p, path) => { await p.goto(`${base}/admin.html#${path}`); await sleep(300) }
+const go = async (p, path) => { p.gotos++; await p.goto(`${base}/admin.html#${path}`); await sleep(300) }
+// 关页面前确认没被整页重载过：假数据存在页面内存里，vite 现场构建依赖时会整页重载、把它清掉（vite.config.js optimizeDeps）
+async function close(p) { if (p.loads !== p.gotos) check(false, `页面被重载了 ${p.loads - p.gotos} 次（vite 现场构建依赖？假数据丢了，后面的断言不可信）`); await p.context().close() }
 const node = (p, id) => p.locator(`[data-testid=twin-canvas] [data-id="${id}"]`)
 const state = (p) => p.getByTestId('twin-save-state').getAttribute('data-state')
 // 做一处改动：重新自动排布（假数据的草稿是固化过的整张图，所以有手工位置可清）
@@ -65,7 +68,7 @@ try {
   await p.getByTestId('twin-editor-back').click(); await p.getByTestId('twin-continue').click(); await ready(p)
   check((await p.getByTestId('twin-tray').count()) === 0 && (await p.getByTestId('twin-relayout').isDisabled()), '回页签再点「继续编辑」：改动还在')
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
-  await p.context().close()
+  await close(p)
 
   // 2 冲突：对方存了草稿（继续编辑 → 用我的覆盖）、对方发布了（载入第 8 版）、对方丢弃了（存成新草稿）
   p = await page({ 'newco.twinEditor.tipSeen': '1', 'newco.mock.twinCase': 'conflict' }); await go(p, '/projects/21/twin'); await ready(p)
@@ -76,28 +79,28 @@ try {
   check((await state(p)) === 'conflict', '继续编辑：顶栏保持「别人刚改过这张图」，本地改动还在')
   await p.getByTestId('twin-save').click(); await sleep(400); await p.getByTestId('twin-conflict-overwrite').click(); await sleep(400)
   check((await state(p)) === 'saved', '用我的覆盖：存上了')
-  await p.context().close()
+  await close(p)
   p = await page({ 'newco.twinEditor.tipSeen': '1', 'newco.mock.twinCase': 'conflict-pub' }); await go(p, '/projects/21/twin'); await ready(p)
   await relayout(p); await p.getByTestId('twin-save').click(); await sleep(400)
   check((await p.getByTestId('twin-conflict').textContent()).includes('刚把草稿发布成了第 8 版'), '对方发布了：弹窗写第 8 版')
   await p.getByTestId('twin-conflict-load').click(); await ready(p); await sleep(300)
   check(await p.getByTestId('twin-undo').isDisabled() && (await state(p)) !== 'dirty' && (await p.getByTestId('twin-editor').textContent()).includes('基于第 8 版'), '载入第 8 版：本地改动丢掉、撤销栈清空、顶栏基于第 8 版')
-  await p.context().close()
+  await close(p)
   p = await page({ 'newco.twinEditor.tipSeen': '1', 'newco.mock.twinCase': 'conflict-drop' }); await go(p, '/projects/21/twin'); await ready(p)
   await relayout(p); await p.getByTestId('twin-save').click(); await sleep(400)
   check((await p.getByTestId('twin-conflict').textContent()).includes('刚丢弃了草稿'), '对方丢弃了：弹窗写「刚丢弃了草稿」')
   await p.getByTestId('twin-conflict-overwrite').click(); await sleep(400)
   check((await state(p)) === 'saved', '存成新草稿：存上了')
-  await p.context().close()
+  await close(p)
 
   // 3 手机：不加载编辑器代码；只读角色：没有编辑权限
   p = await page({}, { width: 390, height: 844 }); const urls = []; p.on('request', (r) => urls.push(r.url()))
   await go(p, '/projects/21/twin'); await p.waitForSelector('[data-testid=twin-phone-preview] svg', { timeout: 20000 })
   check((await p.getByTestId('twin-notice').textContent()).includes('编辑请用电脑打开') && !urls.some((u) => /TwinEditor(\.vue|-[\w-]+\.js)/.test(u)), '手机：编辑请用电脑打开，没请求编辑器代码')
-  await p.context().close()
+  await close(p)
   p = await page({ 'newco.adminMockRole': 'viewer' }); await go(p, '/projects/21/twin'); await p.waitForSelector('[data-testid=twin-notice]', { timeout: 20000 })
   check((await p.getByTestId('twin-notice').textContent()).includes('没有编辑权限'), '只读角色：没有编辑权限')
-  await p.context().close()
+  await close(p)
 } catch (e) { console.log('FAIL 跑不下去：' + e.message); failed++ }
 await browser.close(); dev?.kill()
 console.log(failed ? `${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0)
