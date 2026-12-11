@@ -34,7 +34,7 @@ from psycopg import errors as pg_errors
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import authz, codes, listing, mqttauth, stage
+from . import authz, codes, listing, model_vis, mqttauth, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -305,6 +305,7 @@ def gateway_register(body: RegisterBody, request: Request):
                 if src == "db" and os.environ.get("CONFIG_PUSH", "0") != "1":
                     raise ApiError(409, "配置下发未开启（CONFIG_PUSH=0），只能登记为本机 YAML", "not_enabled")
                 mid = _gw_model(c, body.model_id)
+                model_vis.require_owner(c, st[2], [mid])   # 私有型号只能登记进归属代理商的站（P2-06a）
                 try:
                     gid, aid = _new_gateway(c, P, st, body.name.strip(), src, mid)
                 except pg_errors.UniqueViolation as e:
@@ -315,10 +316,11 @@ def gateway_register(body: RegisterBody, request: Request):
                                                                        "asset_source": "new", "model_id": mid},
                       station_id=st[0], agent_id=st[2], tenant_id=st[1], principal=P)
                 return _get(c, sc, gid, P=P)
-            a = c.execute("SELECT a.id, a.status, a.agent_id, m.category_code, a.asset_code FROM device_asset a JOIN device_model m ON m.id = a.model_id "
-                          "WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
+            a = c.execute("SELECT a.id, a.status, a.agent_id, m.category_code, a.asset_code, a.model_id FROM device_asset a "
+                          "JOIN device_model m ON m.id = a.model_id WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
             if not a:
                 raise ApiError(404, "asset not found", "not_found")
+            model_vis.require_owner(c, st[2], [a[5]])
             if a[3] != "edge_gateway":
                 raise ApiError(409, "这台资产不是网关类别（edge_gateway）", "state_changed")
             if a[1] not in ("in_stock", "allocated"):

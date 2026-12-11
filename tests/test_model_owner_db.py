@@ -167,7 +167,7 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
         self.m = {}
         # bg = B 挂在公共品牌下的私有型号：A 的公共品牌计数不能数它（Opus 必修 1）
         for k, brand, owner, cat in (("pub", pub, None, "zz_own"), ("a", self.bA, A, "zz_own"), ("b", self.bB, B, "zz_own"),
-                                     ("bg", pub, B, "zz_own")):
+                                     ("bg", pub, B, "zz_own"), ("gw", self.bB, B, "edge_gateway")):
             self.m[k] = mid = self.q("INSERT INTO device_model (category_code, brand_id, model_no, status, twin_template, owner_agent_id, visibility) "
                                      "VALUES (%s, %s, %s, 'active', 'meter', %s, %s) RETURNING id",
                                      cat, brand, f"ZZ-OWN-{k}-{uuid.uuid4().hex[:6]}", owner, "public" if owner is None else "private")[0]
@@ -177,9 +177,14 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
                             "\"polls\": [{\"fc\": 3, \"start\": 0, \"count\": 2}]}', 'published', now())", (mid, vid))
             registry.ensure_default_specs(self.su, mid)
         t, ou = self.q("SELECT tenant_id, org_unit_id FROM station WHERE code = 'st-demo-01'")
-        self.sid, self.scode = self.q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, %s, 'zz 归属站', %s) RETURNING id, code",
-                                      t, ou, f"zz-own-{uuid.uuid4().hex[:6]}", A)
+        self.sid, self.sidB = (self.q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, %s, 'zz 归属站', %s) RETURNING id",
+                                      t, ou, f"zz-own-{uuid.uuid4().hex[:6]}", ag)[0] for ag in (A, B))
+        self.scode = self.q("SELECT code FROM station WHERE id = %s", self.sid)[0]
         self.tenant = t
+        self.asset = {}
+        for k in ("a", "b"):   # 库里直接写成都分配给 A（接口造不出来，见 test_write_allocate）：配入 / 更换照样拦 B 的私有型号
+            self.asset[k] = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", self.m[k], f"ZZ-OWN-SN-{k}")[0]
+        self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = ANY(%s)", (A, list(self.asset.values())))
 
     def q(self, sql, *a):
         return self.su.execute(sql, a).fetchone()
@@ -229,6 +234,41 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
                                      ("/api/admin/assets", {"brand_id": 999999999})):
                     self.st(self.req(who, "GET", path, params=params), 403 if not plat else (404 if "999999999" in path else 200))
 
+    def test_write_assign_replace(self):
+        """配入（三种给法）、原位更换：私有型号只能进归属代理商的站，代理商和平台一样（Codex 必修 1，写侧）。"""
+        dev = f"/api/admin/projects/{self.sid}/config-devices"
+        for i, body in enumerate(({"model": {"model_id": self.m["b"]}}, {"customer": {"model_id": self.m["b"]}}, {"asset_id": self.asset["b"]})):
+            with self.subTest(body=body):
+                self.st(self.req("agent_demo", "POST", dev, json={**body, "code": f"zz-own-x{i}", "name": "x"}), 403)
+        self.st(self.req("agent_demo", "POST", dev, json={"model": {"model_id": 999999999}, "code": "zz-own-n", "name": "n"}), 403)
+        d = self.st(self.req("agent_demo", "POST", dev, json={"model": {"model_id": self.m["a"]}, "code": "zz-own-a", "name": "a"}), 201)
+        self.st(self.req("agent_demo", "POST", f"/api/admin/config-devices/{d['id']}/replace", json={"asset_id": self.asset["b"]}), 403)
+        self.st(self.req("agent_demo", "POST", f"/api/admin/config-devices/{d['id']}/replace", json={"asset_id": self.asset["a"]}), 200)
+        self.st(self.req("platform-admin", "POST", dev, json={"model": {"model_id": self.m["b"]}, "code": "zz-own-p", "name": "p"}), 403)
+        self.st(self.req("platform-admin", "POST", f"/api/admin/projects/{self.sidB}/config-devices",
+                         json={"model": {"model_id": self.m["b"]}, "code": "zz-own-p", "name": "p"}), 201)
+        self.assertEqual(self.q("SELECT count(*) FROM device WHERE model_id = %s", self.m["b"])[0], 1)
+
+    def test_write_allocate_gateway_station(self):
+        """平台分配台账、登记网关（新建 / 现成资产）、项目换代理商：同样按目标代理商判。"""
+        P = "platform-admin"
+        fresh = [self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", self.m[k], f"ZZ-OWN-NEW-{k}")[0] for k in ("b", "gw")]
+        alloc = lambda ids, ag: self.req(P, "POST", "/api/admin/assets/allocate", json={"asset_ids": ids, "agent_id": ag, "confirm": True})   # noqa: E731
+        self.st(alloc(fresh[:1], self.A), 403)
+        self.st(alloc(fresh[:1], self.B), 200)
+        gw = lambda sid, **kw: self.req(P, "POST", "/api/admin/gateways", json={"station_id": sid, "name": "zz", **kw})   # noqa: E731
+        self.st(gw(self.sid, model_id=self.m["gw"]), 403)
+        self.st(gw(self.sid, asset_id=fresh[1]), 403)
+        self.st(gw(self.sidB, model_id=self.m["gw"]), 201)
+        self.st(gw(self.sidB, asset_id=fresh[1]), 201)
+        move = lambda sid, ag: self.req(P, "POST", f"/api/admin/projects/{sid}/agent",   # noqa: E731
+                                        json={"agent_id": ag, "confirm": self.q("SELECT code FROM station WHERE id = %s", sid)[0]})
+        self.st(move(self.sidB, self.A), 403)   # 站上有 B 的私有型号（网关台账）
+        self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, model_id, managed_by) VALUES (%s, %s, 'zz-own-mv', 'mv', 'meter', %s, 'db')",
+                        (self.tenant, self.sid, self.m["b"]))   # 库里直接造出 A 的站上有 B 的私有型号：换给 B 放行，换给别家不行
+        self.st(move(self.sid, self.B), 200)
+        self.st(move(self.sid, self.A), 403)
+
     def test_twin_uses_station_agent_models_only(self):
         for k in ("pub", "a", "b"):
             self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, model_id, managed_by) VALUES (%s, %s, %s, %s, 'meter', %s, 'db')",
@@ -237,6 +277,40 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
         every = {d["code"]: d for d in api._twin_compose(st, pick="auto", conn=self.su)[1]["ctx"]["every"]}
         self.assertEqual({k: (every[f"zz-own-{k}"]["device_type"], every[f"zz-own-{k}"]["twin_template"]) for k in ("pub", "a", "b")},
                          {"pub": ("zz_own", "meter"), "a": ("zz_own", "meter"), "b": (None, None)})
+
+    def priv(self, brand, no, cat="power_meter"):
+        return self.q("INSERT INTO device_model (category_code, brand_id, model_no, owner_agent_id, visibility) "
+                      "VALUES (%s, %s, %s, %s, 'private') RETURNING id", cat, brand, no, self.B)[0]
+
+    def test_registry_ignores_private_same_no(self):
+        """pointmap 导入、占位型号按（品牌, 型号号）只认平台的：库里只有同号私有型号时新建平台型号，私有的不被挂用法、不被认领（Codex 必修 3）。"""
+        brand = self.q("INSERT INTO device_brand (code, name) VALUES (%s, 'zz 导入') RETURNING id", f"zz-own-r-{uuid.uuid4().hex[:6]}")
+        no = f"ZZ-REG-{uuid.uuid4().hex[:6]}"
+        priv = self.priv(brand[0], no)
+        name, td = next(iter(registry.load_templates().items()))
+        tpl = f"zz_own_{uuid.uuid4().hex[:6]}"
+        got = registry.import_models(self.su, {tpl: {**td, "brand": self.q("SELECT code FROM device_brand WHERE id = %s", brand[0])[0],
+                                                     "model": no, "category": "power_meter"}})
+        self.assertEqual(got["models"], 1)
+        self.assertEqual(self.q("SELECT m.owner_agent_id, m.id <> %s FROM model_variant v JOIN device_model m ON m.id = v.model_id "
+                                "WHERE v.source_template = %s", priv, tpl), (None, True))
+        self.assertEqual(self.q("SELECT count(*) FROM model_variant WHERE model_id = %s", priv)[0], 0)
+        no2 = f"ZZ-DRAFT-{uuid.uuid4().hex[:6]}"
+        priv2 = self.priv(brand[0], no2)
+        mid, _ = registry._draft_model(self.su, brand[0], "power_meter", no2)
+        self.assertNotEqual(mid, priv2)
+        self.assertEqual(self.q("SELECT owner_agent_id, status FROM device_model WHERE id = %s", mid), (None, "draft"))
+
+    def test_import_rows_prefer_public(self):
+        """台账批量导入按名称对型号：同号的私有型号排在公共的前后都先认公共的（Opus 细节 1）。"""
+        from newco import api_admin_assets as AA
+        no = f"ZZ-IMP-{uuid.uuid4().hex[:6]}"
+        self.priv(self.pub, no, "zz_own")
+        pub = self.q("INSERT INTO device_model (category_code, brand_id, model_no, status) VALUES ('zz_own', %s, %s, 'active') RETURNING id", self.pub, no)[0]
+        self.q("INSERT INTO device_model (category_code, brand_id, model_no, owner_agent_id, visibility) VALUES ('zz_own', %s, %s, %s, 'private') RETURNING id",
+               self.pub, no, self.A)
+        errs, ok = AA._check_rows(self.su, [AA.ImportRow(category="zz_own", brand="generic", model=no, sn=f"ZZ-IMP-SN-{no}")])
+        self.assertEqual((errs, [r[1] for r in ok]), ([], [pub]))
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")

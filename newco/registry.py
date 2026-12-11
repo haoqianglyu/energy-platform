@@ -239,8 +239,8 @@ def import_models(c, templates: dict[str, dict]) -> dict:
             if not c.execute("SELECT 1 FROM device_category WHERE code = %s", (cat,)).fetchone():
                 raise ValueError(f"模板 {name}：类别 {cat!r} 不在 device_category 里")
             model_no = norm_model_no(td["model"])
-            row = c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')}",
-                            (brand[0], model_no)).fetchone()
+            row = c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')} "
+                            "AND owner_agent_id IS NULL", (brand[0], model_no)).fetchone()   # 只认平台型号：代理商私有的可以同号（99zw）
             if not row:
                 brand_lock(c, brand[0])
                 hit = spec_no_taken(c, brand[0], model_no)
@@ -302,7 +302,8 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
     返回 (型号 id, 类别)：命中已有型号时以型号的类别为准（Fable 建议）。"""
     model_no = (model_no.strip() or "未登记")[:80].strip()
     q = ("SELECT id, category_code FROM device_model WHERE brand_id = %s AND "
-         "lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')) = lower(regexp_replace(%s, '[[:space:]_-]+', '', 'g'))")
+         "lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')) = lower(regexp_replace(%s, '[[:space:]_-]+', '', 'g')) "
+         "AND owner_agent_id IS NULL")   # 只认平台型号（99zw：唯一索引带归属）
     base = model_no
     brand_lock(c, brand_id)
     for i in range(1, 100):   # 别的类别已有同名占位型号（Codex 必修 5）：不合并，改名「型号号（类别[-n]）」，每次命中都核类别
