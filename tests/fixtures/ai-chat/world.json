@@ -1,0 +1,20 @@
+{
+  "_doc": "P2-13b 评测用的假站（照 12/11 演示站 st-demo-01 搭：3 台空压机本体没测点，功率 / 电量在计量它的电表上）。daily_kwh 按「距今天几天」给：[今天到现在, 昨天, 前天]；更早的日子没有数据。reading 是电表当前累计读数（不是用量，回答里不得出现）。",
+  "station": {"id": 1, "code": "st-demo-01", "name": "1 号空压站", "tz": "Asia/Shanghai"},
+  "other_sites": ["2 号空压站", "st-demo-02", "实验台", "st-lab-01"],
+  "now": "18:45",
+  "devices": [
+    {"id": 201, "code": "c1", "name": "1# 空压机", "type_name": "空压机", "aliases": ["老大"], "model": ["GA37"], "area": ["空压机房"]},
+    {"id": 202, "code": "c2", "name": "2# 空压机", "type_name": "空压机", "aliases": [], "model": ["GA37"], "area": ["空压机房"]},
+    {"id": 203, "code": "c3", "name": "3# 空压机", "type_name": "空压机", "aliases": [], "model": ["GA37"], "area": ["空压机房"]},
+    {"id": 211, "code": "meter-c1", "name": "1# 电表", "type_name": "电表", "aliases": [], "model": ["DTSU666"], "area": ["空压机房"], "machine": "c1"},
+    {"id": 212, "code": "meter-c2", "name": "2# 电表", "type_name": "电表", "aliases": [], "model": ["DTSU666"], "area": ["空压机房"], "machine": "c2"},
+    {"id": 213, "code": "meter-c3", "name": "3# 电表", "type_name": "电表", "aliases": [], "model": ["DTSU666"], "area": ["空压机房"], "machine": "c3"},
+    {"id": 221, "code": "ai8-01", "name": "压力采集模块", "type_name": "采集模块", "aliases": [], "model": [], "area": ["空压机房"]}
+  ],
+  "state": {"c1": "LOAD", "c2": "UNLOAD", "c3": "STOP"},
+  "kw": {"meter-c1": 38.2, "meter-c2": 12.7, "meter-c3": 0.0},
+  "reading": {"meter-c1": 20000.0, "meter-c2": 15000.0, "meter-c3": 9000.0},
+  "pressure": {"ai8-01:p_outlet": 0.61, "ai8-01:p_tank": 0.63},
+  "daily_kwh": {"meter-c1": [571.3, 804.99, 790.1], "meter-c2": [341.2, 513.99, 520.4], "meter-c3": [101.2, 73.18, 77.3]}
+}
