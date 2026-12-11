@@ -19,6 +19,7 @@ label / range / error / note）出现本站站码时，返回前换成项目名�
 from __future__ import annotations
 
 from contextlib import contextmanager
+import re
 import unicodedata
 from typing import Annotated, Literal
 from datetime import date as date_cls, datetime, time, timedelta, timezone
@@ -32,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from . import api as A
 from . import agent_chat as AC
-from . import cfglocal, diag, license, listing, site_names
+from . import cfglocal, devalias, devfind, diag, license, listing, site_names
 from .diag_task import load_yaml, machine_window
 
 router = APIRouter()
@@ -465,6 +466,7 @@ def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int |
 # 时限、费用、频率的数字在 newco/agent_chat.py（和 agent 同一份）。
 # =====================================================================
 CHAT_LOCK = 7206   # pg_advisory_xact_lock(7206, hashtext(user_id))：同一个人的建任务排队（每分钟次数不会被并发冲破）
+ALIAS_LOCK = 7205  # 同 api_admin_alias.ALIAS_LOCK：同一台设备的别名写（手工的和学来的）排队，每台上限不会被并发冲破；总在 CHAT_LOCK 之后拿
 
 
 class ChatAskBody(BaseModel):
@@ -473,6 +475,8 @@ class ChatAskBody(BaseModel):
     question: str = Field(min_length=1, max_length=1000, description="问题，去首尾空白后 1–500 字，不能含控制字符（换行、制表符除外）")
     session_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,64}$", description="前端的会话标识（同一个对话里的连续提问），可不传")
     picked_device_id: int | None = Field(None, ge=1, description="用户在上一轮候选里点选的设备（本站在用的设备），可不传")
+    pick_from: int | None = Field(None, ge=1, description="点选来自哪一轮：上一轮 need_pick 的任务 id（本人在本站问的）。和 picked_device_id 一起传时，"
+                                                         "把那一轮找设备用的说法记成这台设备的学来的别名（learned），再带着选中的设备重新问")
 
 
 class ChatCreated(BaseModel):
@@ -542,11 +546,12 @@ def _clean_question(s: str) -> str:
 
 @router.post("/api/sites/{site}/ai/chat", tags=[T.AI], status_code=202, response_model=ChatCreated, summary="AI 问答：建任务",
              responses={**_CHAT_ERRS, 422: {"description": "问题为空 / 超过 500 字 / 含控制字符，session_id 格式不对，带了未知字段，"
-                                                         "或 picked_device_id 不是本站在用的设备（validation_failed）"},
+                                                         "picked_device_id 不是本站在用的设备，或 pick_from 不对（validation_failed）"},
                         429: {"description": "当日费用上限（daily_quota_exceeded）或每分钟次数（rate_limited）"}},
              openapi_extra={**perm.platform(write=True), "x-rate-limit": CHAT_RATE_DOC})
 def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body: ChatAskBody, request: Request):
     """问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。
+    上一轮是 need_pick 时，用户点了候选：带 picked_device_id 和 pick_from 重新问，api 先把那一轮的说法记成这台设备的学来的别名。
     审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（代理商、客户的操作日志里看不到平台在问他们的项目）。"""
     from . import audit
     st = _chat_gate(request, site)
@@ -559,6 +564,7 @@ def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body:
                 (body.picked_device_id, st["id"])).fetchone() is None:
             raise ApiError(422, [{"loc": ["body", "picked_device_id"], "msg": "不是本站在用的设备", "type": "value_error"}],
                            "validation_failed")
+        term = _pick_term(c, body, st["id"], user["id"])
         c.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s::text))", (CHAT_LOCK, user["id"]))
         now = c.execute("SELECT now()").fetchone()[0].astimezone(tz)
         day0 = datetime.combine(now.date(), time(0), tz)
@@ -566,7 +572,7 @@ def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body:
                                 (st["id"], day0)).fetchone()[0])
         if spent >= AC.DAILY_CAP_CNY:
             wait = max(1, int((day0 + timedelta(days=1) - now).total_seconds()) + 1)
-            raise ApiError(429, f"本站今天的 AI 问答费用已到上限（{AC.DAILY_CAP_CNY:g} 元），明天再问", "daily_quota_exceeded",
+            raise ApiError(429, AC.REFUSED_TEXT, "daily_quota_exceeded",
                            headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
         n, oldest = c.execute("SELECT count(*), min(created_at) FROM agent_chat WHERE user_id = %s "
                               "AND created_at > now() - make_interval(secs => %s)", (user["id"], AC.RATE_WINDOW_S)).fetchone()
@@ -574,14 +580,59 @@ def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body:
             wait = max(1, int(AC.RATE_WINDOW_S - (now - oldest).total_seconds()) + 1)
             raise ApiError(429, f"问得太快了，{wait} 秒后再问（每分钟最多 {AC.RATE_PER_MIN} 问）", "rate_limited",
                            headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
+        alias_id = None
+        if term is not None:   # 用户点了候选：那一轮的说法记成学来的别名（由 api 写，agent 不写业务表）；已有同名别名就不重复写
+            # 每台上限：同一事务里按设备串行（先锁再数再插），并发点选也不会超过 MAX_LEARNED；满了不学、不报错
+            c.execute("SELECT pg_advisory_xact_lock(%s, %s)", (ALIAS_LOCK, body.picked_device_id))
+            n = c.execute("SELECT count(*) FROM device_alias WHERE device_id = %s AND source = 'learned'",
+                          (body.picked_device_id,)).fetchone()[0]
+            r = None if n >= devalias.MAX_LEARNED else c.execute(
+                "INSERT INTO device_alias (device_id, alias, source, created_by) VALUES (%s, %s, 'learned', %s) "
+                "ON CONFLICT DO NOTHING RETURNING id", (body.picked_device_id, term, user["id"])).fetchone()
+            alias_id = r and r[0]
         cid, created = c.execute(
             "INSERT INTO agent_chat (station_id, user_id, session_id, question, picked_device_id) VALUES (%s, %s, %s, %s, %s) "
             "RETURNING id, created_at", (st["id"], user["id"], body.session_id, q, body.picked_device_id)).fetchone()
         c.execute("SELECT pg_notify(%s, %s)", (AC.CHANNEL, str(cid)))   # 提交时才发出
         audit.audit(c, request, "ai.chat_ask", "agent_chat", cid,
                     {"station_id": st["id"], "site": st["code"], "chat_id": cid, "chars": len(q),
-                     "picked_device_id": body.picked_device_id}, platform_only=True)
+                     "picked_device_id": body.picked_device_id, "pick_from": body.pick_from, "learned_alias_id": alias_id},
+                    platform_only=True)
     return {"id": cid, "status": "queued", "created_at": created.astimezone(tz).isoformat(timespec="seconds")}
+
+
+def _pick_term(c, body: ChatAskBody, station_id: int, user_id: int) -> str | None:
+    """pick_from 校验：要和 picked_device_id 一起传，指向本人在本站的一轮 need_pick，选中的设备在那一轮的候选里，否则 422。
+    通过后返回要学的说法；下面几种照样建任务、只是不学（返回 None）：
+    - 说法（agent 找设备用的词）归一后不是那一轮原问题里的连续片段（模型改写过的说法不学）；不合别名规则；
+    - 泛称：等于候选的类型名、区域名，或别的候选的名称 / 位号；组合说法：同时含区域名和类型名（「3号车间的空压机」）；
+    - 纯序号：只有编号、没有类型词（「二号」「2号」「1#」「2号机」，按 devfind.key 归一后只剩数字，或数字 + 「机 / 台」）；
+    每台上限（devalias.MAX_LEARNED）在写入时按设备加锁再数，见 ai_chat_ask。"""
+    if body.pick_from is None:
+        return None
+    r = None if body.picked_device_id is None else c.execute(
+        "SELECT candidates, question FROM agent_chat WHERE id = %s AND station_id = %s AND user_id = %s AND status = 'need_pick'",
+        (body.pick_from, station_id, user_id)).fetchone()
+    cands = r[0] if r and isinstance(r[0], list) else []
+    hit = next((x for x in cands if isinstance(x, dict) and x.get("device_id") == body.picked_device_id), None)
+    if hit is None:
+        raise ApiError(422, [{"loc": ["body", "pick_from"], "msg": "不是本人在本站的一轮候选，或选中的设备不在那一轮的候选里",
+                              "type": "value_error"}], "validation_failed")
+    try:
+        term = devalias.clean(str(hit.get("term") or ""))
+    except ValueError:
+        return None
+    k = lambda x: devalias.norm(str(x)).replace(" ", "")  # noqa: E731
+    cs = [x for x in cands if isinstance(x, dict)]
+    types = {k(x.get("type_name") or "") for x in cs} - {""}
+    areas = {k(a) for x in cs for a in x.get("area") or []} - {""}
+    others = {k(v) for x in cs if x is not hit for v in (x.get("name") or "", x.get("code") or "")} - {""}
+    t = k(term)
+    if (devalias.norm(term) not in devalias.norm(str(r[1]))   # 连续片段按原问题的字符比（只做大小写 / 全半角归一，不去内部空格）
+            or t in types | areas | others or (any(a in t for a in areas) and any(y in t for y in types))
+            or re.fullmatch(r"\d+[机台]?", devfind.key(term))):
+        return None
+    return term
 
 
 CHAT_COLS = ("SELECT id, status, question, session_id, picked_device_id, answer, candidates, sources, steps, fail_reason, tokens, "

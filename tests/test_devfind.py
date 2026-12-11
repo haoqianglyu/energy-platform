@@ -76,6 +76,16 @@ CASES = [
     ("13号车间空压机", "none", [], None),                            # 「3号车间」不算出现在「13号车间」里
     ("erhao", "ambiguous", [2], ("name", "pinyin")),                 # 拼音只打了一段
     ("的", "none", [], None),
+    # 同义词和「N号机」（P2-12b 演示：「2号机」「压缩机」原来找不到）
+    ("压缩机", "ambiguous", [1, 2, 3], ("type", "exact")),
+    ("空气压缩机", "ambiguous", [1, 2, 3], ("type", "exact")),
+    ("2号压缩机", "unique", [2], ("name", "exact")),
+    ("2号机", "unique", [2], ("name", "contains")),
+    ("二号机", "unique", [2], ("name", "contains")),
+    ("2#机", "unique", [2], ("name", "contains")),
+    ("1号机", "ambiguous", [9, 1], ("name", "contains")),            # 1 号空压机和 1 号冷机都是「1号…机」：反问
+    ("13号机", "none", [], None),
+    ("4号机", "none", [], None),
 ]
 
 
@@ -164,11 +174,21 @@ class DevFindCasesTest(unittest.TestCase):
                              [c.device.id for c in devfind.find(q, list(reversed(STATION)))])
 
 
+class DevFindSynonymTest(unittest.TestCase):
+    def test_synonym_keeps_original_pinyin(self):
+        """「压缩机」当「空压机」比，但原名的拼音 / 首字母照样能找到（两份都算，取高的）。"""
+        devs = [D(1, "c-1", "螺杆压缩机"), D(2, "p-1", "冷却水泵")]
+        for q in ("lgysj", "luoganyasuoji", "螺杆压缩机", "螺杆空压机", "lgkyj"):
+            with self.subTest(q=q):
+                got = devfind.find(q, devs)
+                self.assertEqual((devfind.verdict(got), got[0].device.id), ("unique", 1))
+
+
 class DevFindPartsTest(unittest.TestCase):
     def test_key(self):
         for raw, want in (("二号空压机", "2空压机"), ("两号", "2"), ("十二号", "12"), ("二十号", "20"), ("二十三", "23"),
                           ("一百零五", "105"), ("二零二六", "2026"), ("2# 冷机", "2冷机"), ("ＡＣ－０２", "ac2"),
-                          ("3号车间的空压机", "3车间空压机"), ("No.10", "no10"), ("信号灯", "信号灯"), ("", "")):
+                          ("3号车间的空压机", "3车间空压机"), ("2号压缩机", "2空压机"), ("No.10", "no10"), ("信号灯", "信号灯"), ("", "")):
             with self.subTest(raw=raw):
                 self.assertEqual(devfind.key(raw), want)
 

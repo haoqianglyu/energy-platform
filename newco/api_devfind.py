@@ -2,8 +2,8 @@
 
 GET /api/sites/{site}/devices/find?q=   按用户说的词在本站设备里找，返回带分数的候选和「是否歧义」（打分见 newco/devfind.py）
 
-权限和问答（P2-12a 建任务）同一条边界，依次查：开关（关 → 404）→ 平台管理员（服务端查，不是 → 403；代理商、客户侧四个角色、
-AI 巡检账号对自己看得见的站也 403）→ 站点（api_ai._site：看不见 / 不存在、产品模块闸、年费许可闸）。
+依次查：开关（关 → 404）→ 平台管理员，或 platform_reader 登记的全站只读账号（问答 agent 用的 ai-chat，P2-12b 放宽；服务端查，
+都不是 → 403；代理商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403）→ 站点（api_ai._site：看不见 / 不存在、产品模块闸、年费许可闸）。
 只读本站、在用的设备（已移出的不返回）；别名含手工的和学来的。q 在鉴权之后才校验（关着 / 越权时不管 q 对不对都先 404 / 403）。
 """
 from __future__ import annotations
@@ -98,13 +98,15 @@ class FindOut(BaseModel):
 
 _ERRS = {401: {"description": "未登录或会话过期"},
          402: {"description": "年费许可已停（license_suspended，LICENSE_ENFORCE=1 时）"},
-         403: {"description": "不是平台管理员（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"},
+         403: {"description": "不是平台管理员、也不是全站只读账号（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"},
          404: {"description": "功能未开启（AI_CHAT），或站不存在"},
          422: {"description": f"q 去首尾空白后为空或超过 {devfind.MAX_Q} 个字（validation_failed）"}}
 
 
 @router.get("/api/sites/{site}/devices/find", tags=[T.AI], response_model=FindOut, summary="找设备（AI 问询）", responses=_ERRS,
-            openapi_extra={**perm.platform(), "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
+            openapi_extra={"x-permission": {**perm.platform()["x-permission"],
+                                            "text": "可调用：平台管理员（全平台）、全站只读账号（platform_reader 登记的问答账号 ai-chat）。"},
+                           "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
 def device_find(site: Annotated[str, Path(description="站 code 或 id")], request: Request,
                 q: str | None = Query(None, description=f"用户说的设备，例：「老二」「2 号空压机」「3 号车间的空压机」"
                                                                        f"「kyj」；去首尾空白后 1–{devfind.MAX_Q} 个字")):
@@ -112,8 +114,9 @@ def device_find(site: Annotated[str, Path(description="站 code 或 id")], reque
     给出带分数的候选和是否歧义。只读，不写别名、不记审计。"""
     if not devalias.enabled():
         raise ApiError(404, "AI 问询未开启", "not_found")
-    with A.pool.connection() as c:
-        authz.principal(c, request).require_platform_admin("找设备和 AI 问询目前只给平台管理员")
+    if not request.state.user.get("platform_reader"):   # 全站只读账号（P2-12c 会话校验时查出）放行，其余只给平台管理员
+        with A.pool.connection() as c:
+            authz.principal(c, request).require_platform_admin("找设备和 AI 问询目前只给平台管理员")
     st = _site(request, site)
     q = (q or "").strip()
     if not q or len(q) > devfind.MAX_Q or not devfind.key(q):
