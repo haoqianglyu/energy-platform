@@ -24,7 +24,8 @@ const bitText = (r) => (r.bit != null ? ` 第 ${r.bit} 位` : '')
 const isJson = computed(() => /\.json$/i.test(file.value?.name || ''))
 const lineName = (n) => (isJson.value ? `第 ${n} 个测点` : `第 ${n} 行`)
 
-// 拖进来的文件走同一个流程（FileDropZone 已查过只有一个、类型对）；不合格的提示放在文件那行下面的 err（面板顶上，预览表很长时也看得见）
+// 拖进来的文件走同一个流程（FileDropZone 已查过只有一个、类型对）；不合格的提示放在文件那行下面的 err（面板顶上，预览表很长时也看得见）。
+// 手机宽度（< 640）去掉虚线框和内边距：触屏没有文件拖放，预览表的宽度与改动前相同
 const onDrop = (f) => pick({ target: { files: [f] } })
 async function pick(e) {
   const f = e.target.files?.[0]; e.target.value = ''
@@ -94,7 +95,7 @@ const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-bas
 </script>
 
 <template>
-  <FileDropZone accept=".xlsx,.csv,.json" :disabled="!!busy" :hint="file ? '' : '也可以把文件拖到这个虚线框里。'" hide-error class="min-w-0" @file="onDrop" @reject="err = $event">
+  <FileDropZone accept=".xlsx,.csv,.json" :disabled="!!busy" :hint="file ? '' : '也可以把文件拖到这个虚线框里。'" hide-error class="min-w-0 max-sm:border-0 max-sm:p-0" @file="onDrop" @reject="err = $event">
   <div class="flex min-w-0 flex-col gap-3" data-testid="upload-panel">
     <div class="flex flex-wrap items-center gap-2">
       <input ref="input" type="file" accept=".xlsx,.csv,.json" class="hidden" data-testid="upload-file" @change="pick" />
