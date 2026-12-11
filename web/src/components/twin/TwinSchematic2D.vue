@@ -5,14 +5,24 @@
 // 设备全部用和自动排布图同一套图元（nodes/*.vue，横向画法）：空压站各类、泵（Pump）、流量计（Flowmeter），其余按通用卡片（Card）。
 // 管道（界面设计 3.5）：有厚度的介质色管，拐角圆角，后画的管在交叉处起小拱（跳线），跨过母管的也起拱；
 // 压缩空气 / 水按 linkFlows 判有没有流，冷站环路有流量且两端设备在运行才有流向动画。
+// 编辑器设计 §2（E0）：没有折线的管道按两端接口自动走线（state.js routePts，和自动排布图同一个函数）；
+// 图里没有冷站类型（SCHEMATIC_ONLY）的（固化过的空压站，autoLook）按自动排布的样子画：设备占位同自动排布、信息卡留在图内、
+// 水泵画卡片、有「处理段压降」、视窗按整幅（frame2D）——固化前后一模一样。冷站照旧。
+// 给编辑器用：viewBox（给了就不自己量、不自己横滑）、overlay 插槽（同一套坐标）、节点上按下指针抛 node-pointerdown（设备 id, 事件）。
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { Card } from '@/components/ui/card'
 import TwinNode from './nodes/TwinNode.vue'
-import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText } from '../../twin/state.js'
+import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText,
+  autoLook, boxH, pipes2D, routePts, frame2D, depths, dropSpan, dropText } from '../../twin/state.js'
 import { simStation } from '../../twin/sim.js'
 
-const props = defineProps({ layout: Object, live: Object, selected: String, fit: Boolean })   // fit：展示模式等比缩放填满，不横滑
-const emit = defineEmits(['select'])
+// fit：展示模式等比缩放填满，不横滑；viewBox：[x, y, w, h]，给了就按它画（编辑器控制视窗）；svgStyle：autoLook 时 TwinProcess2D 按自动排布图的规则给的尺寸
+const props = defineProps({ layout: Object, live: Object, selected: String, fit: Boolean, viewBox: { type: Array, default: null }, svgStyle: { type: Object, default: null },
+  avoid: { type: Array, default: () => [] } })   // 绕行要另外避开的框（编辑器的未摆放框）：{ x, y, w, h, go }，看板不传
+const emit = defineEmits(['select', 'node-pointerdown'])
+const look = computed(() => autoLook(props.layout))
+const measured = computed(() => !props.viewBox && !look.value)   // 视窗自己量内容（冷站，现有画法）
+const ownScroll = computed(() => !props.viewBox && !props.svgStyle)   // 放不下自己横滑（给了 viewBox / svgStyle 就由外面管）
 const V = computed(() => props.layout.view2d)
 const W = computed(() => V.value.size?.[0] || 1400), H = computed(() => V.value.size?.[1] || 640)
 const D = computed(() => props.live?.devices || {})
@@ -22,10 +32,21 @@ const EQUIP = new Set(['chiller', 'pump', 'tower'])
 const flows = computed(() => linkFlows(props.layout, props.live))
 const stl = (l) => (l === '实测' && simStation.value ? '模拟' : l)
 const segs = (pts) => pts.slice(1).map((q, i) => [pts[i], q])
+// 设备占位 { x, y, w, h }：autoLook 同自动排布图（boxH），否则按坐标式的规格；没有折线的管道按它自动走线
+const boxes = computed(() => new Map(props.layout.devices.filter((d) => V.value.nodes?.[d.id] && !V.value.bars?.[d.id]).map((dev) => {
+  const [x, y] = V.value.nodes[dev.id]
+  if (look.value) return [dev.id, { x, y, ...boxH(dev) }]
+  const kind = AIR(dev) ? undefined : dev.type === 'pump' ? 'pump' : dev.template === 'flowmeter.emf' ? 'fm' : undefined
+  const [w, h] = AIR(dev) ? nodeBox(dev.type) : kind === 'pump' ? [60, 60] : kind === 'fm' ? [44, 44] : SIZE[dev.type] || [200, 90]
+  return [dev.id, { x, y, w, h, kind }]
+})))
+const typeOf = computed(() => Object.fromEntries(props.layout.devices.map((d) => [d.id, d.type])))
 const pipes = computed(() => {
-  const drawn = []
-  return (props.layout.topology?.pipes || []).map((p) => {
-    const pts = V.value.pipes?.[p.id]
+  const drawn = [], auto = new Set(), obs = [...boxes.value.values(), ...props.avoid]   // obs：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
+  return pipes2D(props.layout).map((p) => {
+    const ab = `${p.a[0]}>${p.b[0]}`
+    if (!V.value.pipes?.[p.id] && auto.has(ab)) return null   // 同一对设备之间多根管（不同接口）：自动走线会重合，只画一根（同自动排布图的 links）
+    const pts = V.value.pipes?.[p.id] || (auto.add(ab), routePts(boxes.value.get(p.a[0]), boxes.value.get(p.b[0]), 'h', typeOf.value[p.a[0]], typeOf.value[p.b[0]], obs))
     if (!pts) return null
     const loop = props.live?.scene?.loops?.[LOOP_OF[p.medium]]
     const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
@@ -75,11 +96,12 @@ function compact(id, b) {
   return { x: left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2, y, w: W, h, strip: left ? 'start' : 'end' }
 }
 const AIR = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
-const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[d.id] && !V.value.bars?.[d.id]).map((dev) => {
-  const [x, y, rot = 0] = V.value.nodes[dev.id]
+const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(d.id)).map((dev) => {
+  const rot = V.value.nodes[dev.id][2] || 0
   const d = D.value[dev.id]
-  const kind = AIR(dev) ? undefined : dev.type === 'pump' ? 'pump' : dev.template === 'flowmeter.emf' ? 'fm' : undefined
-  const [w, h] = AIR(dev) ? nodeBox(dev.type) : kind === 'pump' ? [60, 60] : kind === 'fm' ? [44, 44] : SIZE[dev.type] || [200, 90]
+  // autoLook：和自动排布图（TwinProcess2D）给 TwinNode 的完全一样——按 isCard 画卡片（水泵也是卡片），信息卡留在图内
+  if (look.value) return { dev, n: boxes.value.get(dev.id), d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev) }
+  const { x, y, w, h, kind } = boxes.value.get(dev.id)
   const vals = (d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault'), info = !AIR(dev) && !kind && INFO.has(dev.type)
   const n = (!AIR(dev) && !kind && !info && !vals.length && !d?.alarm && compact(dev.id, { x, y, w, h })) || { x, y, w, h }
   return { dev, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot, lb: V.value.labels?.[dev.id],
@@ -89,17 +111,29 @@ const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[
 const INFO = new Set(['sensor', 'panel'])
 const infoNodes = computed(() => nodes.value.filter((x) => x.info))
 const flowNodes = computed(() => nodes.value.filter((x) => !x.info))
+// 处理段压降（autoLook，同自动排布图横向的括线）：深度按工艺连线算
+const drop = computed(() => {
+  const t = props.live?.summary?.treatment_drop
+  if (!look.value || !t) return null
+  const dm = depths(props.layout)
+  const sp = dropSpan(new Map([...boxes.value].map(([id, b]) => [id, { ...b, depth: dm.get(id) }])), t.from, t.to)
+  return sp && { ...sp, ...dropText(t), warn: t.warn }
+})
 // 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估；
-// 没有区域框（自动底图）从 0 起整幅显示（以前按 W - 140 起算，只露出最右边 140 宽）
+// 没有区域框（自动底图）从 0 起整幅显示（以前按 W - 140 起算，只露出最右边 140 宽）。
+// 给了 viewBox 就用它；autoLook 按整幅（frame2D，同自动排布图的 w × h）
 const bb = ref(null)
 const content = ref(null)
 const VB = computed(() => {
+  if (props.viewBox) return props.viewBox
+  if (look.value) { const f = frame2D(props.layout); return [f.x, f.y, f.w, f.h] }
   if (bb.value) return bb.value
   const xs = (V.value.areas || []).map((a) => a.rect[0])
   const x0 = xs.length ? Math.max(0, Math.min(...xs, W.value) - 140) : 0
   return [x0, 0, W.value - x0, H.value]
 })
 function measure() {
+  if (!measured.value) return
   try {
     const b = content.value?.getBBox()
     if (b && b.width > 0) bb.value = [Math.floor(b.x - 12), Math.floor(b.y - 8), Math.ceil(b.width + 24), Math.ceil(b.height + 16)]
@@ -137,7 +171,7 @@ const txt = (v) => (v.value == null ? '—' : typeof v.value === 'string' ? v.va
 const n = (v, dp) => (v == null ? '—' : Number(v).toFixed(dp))
 // 等宽字体缺「℃」字形，回退字体在 tspan 里被裁成「(」：图内单位统一写成 °C
 const un = (u) => (u === '℃' ? '°C' : u || '')
-const minW = computed(() => VB.value[2] * 11 / 12)
+const minW = computed(() => (ownScroll.value ? VB.value[2] * 11 / 12 : 0))
 const wrap = ref(null), over = ref(false), scrolled = ref(false)
 let ro = null, aimed = false
 // 放不下需横滑时，初始位置让第一台告警设备（卡片、泵、空压站图元都算）整台露出（默认视图要看得到告警）
@@ -156,15 +190,16 @@ function aim() {
 const onScroll = () => { scrolled.value = (wrap.value?.scrollLeft || 0) > 4 }
 onMounted(() => {
   measure()
-  ro = new ResizeObserver(([e]) => { over.value = !props.fit && e.contentRect.width < minW.value - 1; nextTick(aim) })
+  ro = new ResizeObserver(([e]) => { over.value = ownScroll.value && !props.fit && e.contentRect.width < minW.value - 1; nextTick(aim) })
   if (wrap.value) ro.observe(wrap.value)
 })
-watch(() => props.layout, () => nextTick(measure))
+watch(() => [props.layout, props.viewBox], () => nextTick(measure))   // 编辑器把 viewBox 拿掉后重新量
 watch(() => !!props.live, () => nextTick(() => { measure(); aim() }))
 onBeforeUnmount(() => ro?.disconnect())
 const clsColor = (c) => ({ good: 'var(--st-good)', crit: 'var(--st-crit)', warn: 'var(--st-warn)' }[c] || 'var(--st-off)')
 const MED_COLOR = { chw_s: '#2f86e8', chw_r: '#7db6ee', cw_s: '#e0802a', cw_r: '#e9b07a' }
 const sel = (id) => emit('select', id)
+const down = (e, id) => emit('node-pointerdown', id, e)
 const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(id) } }
 </script>
 
@@ -195,8 +230,8 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       </div>
     </Card>
   </div>
-  <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
-    <svg class="tsc" :viewBox="VB.join(' ')" :style="{ minWidth: minW + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
+  <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-ext': !ownScroll, 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
+    <svg class="tsc" :viewBox="VB.join(' ')" :style="svgStyle || (ownScroll ? { minWidth: minW + 'px' } : null)" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
         <marker v-for="m in marks" :id="`tsc-a-${m}`" :key="m" :class="`tsc-${m}`" viewBox="0 0 8 8" refX="6" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
           <path class="tsc-arrow" d="M0,0 L8,4 L0,8 Z" />
@@ -215,7 +250,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <path class="tsc-pipe" :class="[`tsc-${p.m}`, { 'tsc-off': !p.on, 'tsc-bp': p.bypass }]" :d="p.d" :marker-end="`url(#tsc-a-${p.m})`"><title>{{ MEDIA[p.med] || '' }}{{ p.note ? '：' + p.note : '' }}</title></path>
           <path v-if="p.on" class="tsc-flow" :d="p.d" />
         </template>
-        <template v-else><g v-for="b in bars" :key="b.id" class="tsc-node" :class="{ 'tsc-sel': selected === b.id }" role="button" tabindex="0" :aria-label="b.text" @click="sel(b.id)" @keydown="key($event, b.id)">
+        <template v-else><g v-for="b in bars" :key="b.id" class="tsc-node" :class="{ 'tsc-sel': selected === b.id }" role="button" tabindex="0" :aria-label="b.text" @click="sel(b.id)" @keydown="key($event, b.id)" @pointerdown="down($event, b.id)">
           <line class="tsc-hit" :x1="b.a[0]" :y1="b.a[1]" :x2="b.b[0]" :y2="b.b[1]" />
           <line class="tsc-bar-case" :class="`tsc-${b.m}`" :x1="b.a[0]" :y1="b.a[1]" :x2="b.b[0]" :y2="b.b[1]" />
           <line class="tsc-bar" :class="[`tsc-${b.m}`, { 'tsc-bar-alarm': b.alarm }]" :x1="b.a[0]" :y1="b.a[1]" :x2="b.b[0]" :y2="b.b[1]" />
@@ -224,9 +259,17 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       </g>
       <text v-for="t in V.notes || []" :key="t.text" class="tsc-note" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
       <g class="tw2d">
-        <TwinNode v-for="x in flowNodes" :key="x.dev.id" :x="x" :selected="selected === x.dev.id" @select="sel" />
+        <!-- 处理段压降（autoLook）：同自动排布图横向的括线 -->
+        <g v-if="drop" class="tw-drop" :class="{ 'tw-drop-warn': drop.warn }">
+          <path :d="`M${drop.x1},${drop.y + 8} V${drop.y} H${drop.x2} V${drop.y + 8}`" />
+          <text class="tw-drop-t" :x="drop.cx" :y="drop.y - 8" text-anchor="middle">{{ drop.text }}</text>
+          <text v-if="drop.warnText" class="tw-drop-t tw-drop-warn" :x="drop.cx" :y="drop.y - 24" text-anchor="middle">⚠ {{ drop.warnText }}</text>
+        </g>
+        <TwinNode v-for="x in flowNodes" :key="x.dev.id" :x="x" :selected="selected === x.dev.id" @select="sel" @pointerdown="down($event, x.dev.id)" />
       </g>
       </g>
+      <!-- 编辑器的叠加层（选中框、对齐线、接口圈）：和图同一套坐标，不算进内容范围 -->
+      <slot name="overlay" :view-box="VB" />
     </svg>
   </div>
   <div v-if="over" class="tsc-legend"><span class="tsc-hint">← 横向滑动查看全图 →</span></div>
@@ -235,6 +278,8 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 
 <style>
 .tsc-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+/* 横滑由外面管（TwinProcess2D 的 .tw2d-scroll / 编辑器）：这里不再套一层滚动框——否则可见区被裁到外层内边距以内（比自动排布图窄约 8 px），SVG 栅格化也和自动排布图不同 */
+.tsc-wrap.tsc-ext{overflow:visible}
 .tsc{display:block;width:100%;height:auto}
 .tsc-scroll{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
 .tsc-scrolled{-webkit-mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent)}

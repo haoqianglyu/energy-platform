@@ -1,6 +1,8 @@
 // 组态孪生图 PR-6：管理平台孪生图页签的模拟（/api/admin/projects/{id}/twin*）。形状照 newco/api_admin_twin.py，后端才是最终裁决；状态存在内存里。
 // 种子：21（惠山一号）= 平台已发布第 7 版 + 一份草稿（2 个提醒、1 个提示）；其余站 = 从没发布过（自动图）。
 // localStorage['newco.mock.twinCase'] = 'error'：21 的草稿带 1 个错误（截图「问题清单有错误」「发布被拦」用）。
+// 编辑器（E2）：'conflict' / 'conflict-pub' / 'conflict-drop' = 第一次存草稿时先模拟李工 4 分钟前存了草稿 / 刚发布 / 刚丢弃，于是这次存出 409（冲突弹窗的截图和端到端用）。
+import { freeze2D } from '../twin/state.js'
 const err = (status, detail, code) => ({ status, json: { detail, code } })
 const ok = (json, status = 200) => ({ status, json })
 const OVERLAY = 'newco.twin.overlay/1'
@@ -9,14 +11,16 @@ const db = new Map()
 const caseOf = () => { try { return localStorage.getItem('newco.mock.twinCase') || '' } catch { return '' } }
 const NOTES = ['从仓库文件导入（整份）', '移动 3 台', '试连车间支管', '回滚到第 2 版', '第 4 版管道接反，先退回', '加干罐、精密过滤', '加干罐、精密过滤和两个车间支管']
 
-function seed(sid) {
+function seed(sid, ctx) {
   if (db.has(sid)) return db.get(sid)
   const s = { published: null, draft: null, rev: 0, by: null, at: null, versions: [] }
   if (sid === 21) {
     s.versions = NOTES.map((note, i) => ({ id: 300 + i, seq: i + 1, mode: i ? 'overlay' : 'full', note, created_at: ago(24 * (7 - i) + 3),
       created_by: i % 3 ? '周工' : '平台管理员', rollback_of_seq: i === 3 ? 2 : i === 4 ? 3 : null, content: { schema: OVERLAY, views: { '2d': { nodes: {} } } } }))
     s.published = 306
-    Object.assign(s, { draft: { schema: OVERLAY, views: { '2d': { nodes: { c1: [120, 200], c2: [120, 320], v1: [300, 260] } } } }, draft_mode: 'overlay', rev: 4, by: '周工', at: ago(2) })
+    // 草稿 = 固化过的默认图（编辑器第一次拖动后的样子），之后新录入的 4# 空压机不在里面 → 编辑器里落在「未摆放」
+    const nodes = freeze2D(ctx.layout())
+    Object.assign(s, { draft: { schema: OVERLAY, views: { '2d': { nodes } } }, draft_mode: 'overlay', rev: 4, by: '周工', at: ago(2) })
   }
   if (sid === 31) {   // 演示空压站（租户「刻度云演示」）：发布过两版、没有草稿——只读角色截图用
     s.versions = NOTES.slice(0, 2).map((note, i) => ({ id: 400 + i, seq: i + 1, mode: 'overlay', note, created_at: ago(30 - i * 20), created_by: '平台管理员', rollback_of_seq: null, content: { schema: OVERLAY } }))
@@ -26,7 +30,7 @@ function seed(sid) {
 }
 
 // 预览的布局：看板模拟的空压站图（mockTwinLayout）加一台新录入的 4# 空压机。本站有这台设备，所以每一份（草稿 / 已发布 / 自动图）都画它；
-// 空压站没有手工坐标、前端自动排布，后端不会对它报「未摆放」（api_admin_twin._evaluate），这里也不报——上图台数、问题清单、图三处一致
+// 没有手工坐标时前端自动排布，后端不会对它报「未摆放」（api_admin_twin._evaluate），这里也不报；草稿固化过整张图（见上面 sid 21）而没有 4# 时才报
 function evaluate(s, kind, base) {
   const lay = base(), issues = []
   if (!lay.devices.some((d) => d.id === 'c4')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
@@ -35,6 +39,9 @@ function evaluate(s, kind, base) {
   if (kind === 'draft') {
     issues.push({ level: 'warn', code: 'unbound_point', msg: 'f2（F-02）：必绑测点 dp（压差）未绑。图上显示为「无测点」。', ref: 'f2', path: 'bindings.f2.dp' },
       { level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
+    // 草稿固化过整张图（有手工坐标）却没有 4#：后端报「新设备没摆到图上」（页签上出「去摆放」）
+    const nodes = s.draft?.views?.['2d']?.nodes
+    if (nodes && Object.keys(nodes).length && !('c4' in nodes)) issues.unshift({ level: 'warn', code: 'new_device', msg: '本站有这台设备，图上还没摆。', device: 'c4', name: '4# 空压机' })
     if (caseOf() === 'error') issues.unshift({ level: 'error', code: 'dangling_pipe', msg: '悬空管道 P-7：只有一端（起点是「冷干机 · 出口」，终点是空的）。接到设备接口上，或者删掉这根管。', ref: 'd1', path: 'topology.pipes[6]' })
   }
   if (kind === 'published' || kind === 'version') issues.push({ level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
@@ -51,7 +58,7 @@ const SAFE = ['device_gone', 'point_gone', 'pipe_dropped', 'overlay_orphan', 'ov
 const READER_MSG = { error: '这一份有错误，画不出来或不能发布（详情只给能编辑的人看）', warn: '有一处不完整（详情只给能编辑的人看）', info: '系统已自动处理一处（详情只给能编辑的人看）' }
 const forReader = (issues) => issues.map(({ ref, ...i }) => (SAFE.includes(i.code) ? i : { level: i.level, code: i.code, msg: READER_MSG[i.level] }))
 
-/** ctx: { stationOf(id) → {id, code, agent_id} | undefined, layout() → 看板布局, live() → 实时 } */
+/** ctx: { stationOf(id) → {id, code, agent_id, tenant} | undefined（mock.js 的 projDb：租户在 tenant 字段）, layout() → 看板布局, live() → 实时 } */
 export function twinApi(method, p, q, body, me, ctx) {
   let m
   if (method === 'GET' && (m = p.match(/^\/stations\/(\d+)\/twin\/live$/))) return ok(ctx.live())
@@ -64,7 +71,7 @@ export function twinApi(method, p, q, body, me, ctx) {
   // 写、草稿原文、导出草稿 / 版本原文只给能编辑的人；只读角色只能导出自动底图（同后端 twin_export）
   const rawExport = act === 'export' && (q.get('seq') || (q.get('source') || 'published') !== 'auto')
   if ((method !== 'GET' || act === 'draft' || rawExport) && !canEdit) return err(403, 'forbidden', 'forbidden')
-  const s = seed(st.id), pub = s.versions.find((v) => v.id === s.published), now = new Date().toISOString()
+  const s = seed(st.id, ctx), pub = s.versions.find((v) => v.id === s.published), now = new Date().toISOString()
   const conflict = (rev) => rev !== s.rev && err(409, { message: '别人刚改过这张图的草稿，两份不能自动合并', draft_rev: s.rev, by: '李工', at: s.at || now }, 'draft_conflict')
   const newVersion = (mode, content, note, rb) => { const v = { id: Math.max(0, ...s.versions.map((x) => x.id)) + 1, seq: s.versions.length + 1, mode, note, created_at: now, created_by: me?.display_name || '我', rollback_of_seq: rb, content }; s.versions.push(v); s.published = v.id; return v }
   if (method === 'GET' && act === '') {
@@ -89,6 +96,26 @@ export function twinApi(method, p, q, body, me, ctx) {
     const seq = +q.get('seq') || null, src = q.get('source') || 'published'
     const c = seq ? s.versions.find((v) => v.seq === seq)?.content : src === 'draft' ? s.draft : src === 'published' ? pub?.content : { schema: 'newco.twin.site/2', station: st.code, assets: [] }
     return c ? ok(c) : err(404, '没有这一份', 'not_found')
+  }
+  if (method === 'GET' && act === 'draft') {   // 编辑器打开 / 「载入对方的」：没草稿 content 为 null，draft_rev 照给
+    return ok({ draft_rev: s.rev, mode: s.draft ? s.draft_mode : null, content: s.draft, by: s.by, at: s.at, base_seq: s.draft ? pub?.seq ?? null : null })
+  }
+  if (method === 'PUT' && act === 'draft') {   // 存草稿：同后端 twin_draft_save，先查大小和格式，再比 draft_rev
+    const c = body?.content
+    if (new TextEncoder().encode(JSON.stringify(c)).length > 512 * 1024) return err(413, '内容超过上限 512 KB', 'too_large')
+    const got = c?.schema === OVERLAY ? 'overlay' : Array.isArray(c?.assets) || Array.isArray(c?.devices) ? 'full' : null
+    const bad = !got || got !== body.mode ? [{ level: 'error', code: got ? 'mode_mismatch' : 'unknown_format', msg: got ? `内容是 ${got} 格式，和 mode = ${body.mode} 对不上` : '认不出格式', path: 'schema' }] : []
+    // 同后端 _shape：内容里带的 station / tenant 不是本项目 → 422（E1 Codex 第 1 轮建议 2）
+    for (const [k, want] of [['station', st.code], ['tenant', st.tenant_id ?? st.tenant]]) if (c?.[k] != null && want !== undefined && c[k] !== want) bad.push({ level: 'error', code: 'other_station', msg: `文件里的 ${k} 不是本项目（拷错文件了？）`, path: k })
+    if (bad.length) return err(422, bad, 'twin_invalid')
+    const k = caseOf(); if (k.startsWith('conflict') && !s.raced) {   // 模拟别人抢先一步（每个站只一次）
+      s.raced = true; s.rev++; s.at = new Date(Date.now() - 4 * 60e3).toISOString()
+      if (k === 'conflict-pub' && s.draft) { newVersion(s.draft_mode, s.draft, '李工发布', null); s.draft = null } else if (k === 'conflict-drop') s.draft = null
+      else Object.assign(s, { draft: { schema: OVERLAY }, draft_mode: 'overlay', by: '李工' })
+    }
+    const cf = conflict(body.draft_rev); if (cf) return cf
+    Object.assign(s, { draft: c, draft_mode: got, rev: s.rev + 1, by: me?.display_name || '我', at: now })
+    return ok({ draft_rev: s.rev, at: now })
   }
   if (method === 'DELETE' && act === 'draft') {
     const c = conflict(+q.get('draft_rev')); if (c) return c

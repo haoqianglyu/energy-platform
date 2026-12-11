@@ -5,7 +5,7 @@
 没设 TEST_DB_DSN 时跳过（CI 的 python-tests 有临时库）。测试数据一律 zz-twin-p4 前缀，clean() 收拾。
 两个站：A（示例代理商名下，3 台空压机 + 计量 c1 的电表）、B（别的代理商名下，1 块电表）。6 个种子账号：平台管理员、
 代理商管理员 agent_demo（管 A 不管 B）、租户管理员 demo-admin（演示账号，只读名单）、lab / demo-operator / viewer（另授 A 的
-管理员 / 运维员 / 巡查员）。钉住：6 角色 × 11 个接口的权限矩阵；代理商碰别家项目 404；只读账号写 403；draft_rev 冲突 409；
+管理员 / 运维员 / 巡查员）。钉住：6 角色 × 12 个接口的权限矩阵（含编辑器 F0 的模板和测点清单）；代理商碰别家项目 404；只读账号写 403；draft_rev 冲突 409；
 发布 422 带逐项清单；发布 / 回滚 / 撤回后看板布局立即是新内容；rollback_of；每个写接口一行审计；512 KB 上限 413；导入坏 JSON 422。
 """
 import json
@@ -28,8 +28,9 @@ ACTIONS = ("twin_layout.draft_save", "twin_layout.draft_discard", "twin_layout.i
 
 
 def needs_write(method, path):
-    """要写权限的：写接口、草稿原文、导出草稿 / 版本原文（只有导出自动底图 6 个角色都能调）。"""
-    return method != "GET" or path.endswith("/draft") or ("/export" in path and "source=auto" not in path)
+    """要写权限的：写接口、草稿原文、导出草稿 / 版本原文（只有导出自动底图 6 个角色都能调）、编辑器的模板和测点清单。"""
+    return (method != "GET" or path.endswith("/draft") or path.endswith("/library")
+            or ("/export" in path and "source=auto" not in path))
 
 
 def ov(**kw):
@@ -153,10 +154,10 @@ class AdminTwinDbTest(unittest.TestCase):
                                (self.sid[ST_A], action)).fetchall()
 
     def calls(self, st=ST_A, rev=0):
-        """11 个接口（导出按三种原文 + 自动底图分开），请求体都合法（权限判断在请求体校验之后）。"""
+        """12 个接口（导出按三种原文 + 自动底图分开），请求体都合法（权限判断在请求体校验之后）。"""
         u = lambda t="": self.url(t, st)   # noqa: E731
         return [("GET", u(), None), ("GET", u("/preview?source=auto"), None), ("GET", u("/versions"), None),
-                ("GET", u("/export?source=auto"), None),
+                ("GET", u("/export?source=auto"), None), ("GET", u("/library"), None),
                 ("GET", u("/draft"), None), ("GET", u("/export?source=draft"), None), ("GET", u("/export?source=published"), None),
                 ("GET", u("/export?seq=1"), None),
                 ("PUT", u("/draft"), {"draft_rev": rev, "mode": "overlay", "content": ov()}),
@@ -171,8 +172,8 @@ class AdminTwinDbTest(unittest.TestCase):
 
     # ---------- 权限 ----------
     def test_matrix_six_roles(self):
-        """6 角色 × 11 个接口（A 站）：状态 / 预览 / 版本 / 导出自动底图 6 个角色都 200；草稿原文、导出草稿 / 版本原文（Codex 第 1 轮必须修 1）
-        和写接口只有平台 / 代理商过了权限（后面按业务状态 2xx / 404 / 409），其余 403。"""
+        """6 角色 × 12 个接口（A 站）：状态 / 预览 / 版本 / 导出自动底图 6 个角色都 200；草稿原文、导出草稿 / 版本原文（Codex 第 1 轮必须修 1）、
+        编辑器的模板和测点清单（F0）和写接口只有平台 / 代理商过了权限（后面按业务状态 2xx / 404 / 409），其余 403。"""
         for login, role in SIX:
             for method, path, body in self.calls():
                 with self.subTest(role=role, method=method, path=path):
@@ -215,6 +216,58 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(self.req("platform-admin", "GET", self.url(st=ST_B)).status_code, 200)
         self.assertEqual(self.req("platform-admin", "GET", "/api/admin/projects/999999999/twin").status_code, 404)
         self.assertEqual(self.su.execute("SELECT count(*) FROM twin_layout WHERE station_id = %s", (self.sid[ST_B],)).fetchone()[0], 0)
+
+    def test_library_templates_and_own_points_only(self):
+        """编辑器 F0：模板清单带接口 / 标准测点 / 必绑 / 压力带；测点只列本站在用设备的（带中文名、量的是哪台、最新值），
+        已移出设备的、别的站的不出现；量的是别站设备的测点，measures 不带出别站编码。只读角色 403 由矩阵钉住。"""
+        su, a, t = self.su, self.sid[ST_A], self.tenant
+        b_m1 = su.execute("SELECT id FROM device WHERE code = %s", (f"{ST_B}-m1",)).fetchone()[0]
+        gone = su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, status) VALUES (%s, %s, %s, '已移出的表', 'meter', 'retired') "
+                          "RETURNING id", (t, a, f"{ST_A}-gone")).fetchone()[0]
+        extra = [su.execute("INSERT INTO point (tenant_id, device_id, key, name, status, measures_device_id) VALUES (%s, %s, %s, %s, %s, %s) "
+                            "RETURNING id", row).fetchone()[0]
+                 for row in ((t, self.dev["c2"], "p_outlet", "", "pending", None), (t, self.dev["c3"], "temp_c", "排气温度", "active", b_m1),
+                             (t, gone, "p_total", "", "active", None),
+                             # 测点量别站设备、所在设备（m1）量本站 c1：measures 仍是 null，不退回设备级的
+                             (t, su.execute("SELECT id FROM device WHERE code = %s", (f"{ST_A}-m1",)).fetchone()[0], "e_total", "", "active", b_m1))]
+        m1_pt = su.execute("SELECT p.id FROM point p JOIN device d ON d.id = p.device_id WHERE d.code = %s", (f"{ST_A}-m1",)).fetchone()[0]
+        su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) VALUES "
+                   "(now() - interval '2 hours', %s, %s, 1.0, 'GOOD', 'GOOD'), (now() - interval '3 seconds', %s, %s, 42.5, 'GOOD', 'GOOD'), "
+                   "(now() - interval '10 minutes', %s, %s, 88.0, 'GOOD', 'GOOD')",
+                   (t, m1_pt, t, m1_pt, t, extra[1]))   # c3:temp_c 只有 10 分钟前的一条：超出 max(5 分钟, 3 × 1 s)，算没有
+
+        def undo():
+            su.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", ([m1_pt, *extra],))
+            su.execute("DELETE FROM point WHERE id = ANY(%s)", (extra,))
+            su.execute("DELETE FROM device WHERE id = %s", (gone,))
+        self.addCleanup(undo)
+        for who in WRITERS:
+            r = self.req(who, "GET", self.url("/library"))
+            body = self.ok(r)
+            tpl = {x["name"]: x for x in body["templates"]}
+            self.assertEqual(tpl["header.air"]["ports"], ["a", "b", "b2", "b3", "b4"])
+            self.assertEqual([(p["key"], p["required"]) for p in tpl["filter.line"]["points"]], [("dp", True)])
+            self.assertEqual([(p["key"], p["label"], p["required"]) for p in tpl["zone.workshop"]["points"]], [("flow", "用气流量", False)])
+            self.assertEqual((tpl["tank.vertical"]["band"], tpl["header.air"]["band"]), (True, False))
+            self.assertTrue(tpl["generic.card"]["extra_points"])
+            pts = {p["ref"]: p for p in body["points"]}
+            self.assertEqual(sorted(pts), [f"{ST_A}-c2:p_outlet", f"{ST_A}-c3:temp_c", f"{ST_A}-m1:e_total", f"{ST_A}-m1:p_total"])
+            self.assertIsNone(pts[f"{ST_A}-m1:e_total"]["measures"])
+            m1 = pts[f"{ST_A}-m1:p_total"]
+            self.assertEqual({k: m1[k] for k in ("device", "device_name", "key", "name", "unit", "status", "measures", "value", "quality")},
+                             {"device": f"{ST_A}-m1", "device_name": "电表", "key": "p_total", "name": "总有功功率", "unit": "kW", "status": "active",
+                              "measures": f"{ST_A}-c1", "value": 42.5, "quality": "GOOD"})   # 名称 / 单位空 → 标准字典的；取最近的一条
+            self.assertLess(m1["age_s"], 60)
+            pend = pts[f"{ST_A}-c2:p_outlet"]
+            self.assertEqual((pend["status"], pend["value"], pend["age_s"], pend["name"]), ("pending", None, None, "出口压力"))
+            c3 = pts[f"{ST_A}-c3:temp_c"]
+            self.assertEqual((c3["name"], c3["measures"], c3["value"], c3["quality"], c3["age_s"]), ("排气温度", None, None, None, None))
+            for x in (f"{ST_B}-m1", B_NAME, f"{ST_A}-gone", "已移出的表"):
+                self.assertNotIn(x, r.text, who)
+        # B 站（别的代理商）：平台管理员拿到的只有 B 的测点
+        b = self.ok(self.req("platform-admin", "GET", self.url("/library", ST_B)))
+        self.assertEqual([p["ref"] for p in b["points"]], [f"{ST_B}-m1:p_total"])
+        self.assertEqual(self.su.execute("SELECT count(*) FROM audit_log WHERE station_id = %s", (a,)).fetchone()[0], 0)   # 读接口不记审计
 
     def test_mixed_role_agent_only_writes_own_agent_projects(self):
         """混合角色（库里的授权约束现在造不出来，这里直接构造 Principal）：甲站代理商管理员、乙站只是巡查员 → 乙站能读不能写（404），
@@ -319,6 +372,36 @@ class AdminTwinDbTest(unittest.TestCase):
         self.ok(self.req("platform-admin", "DELETE", self.url("/draft?draft_rev=2")))
         r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": 3})
         self.assertEqual((r.status_code, r.json()["code"]), (409, "state_changed"))
+
+    def test_move_summary_counts_only_real_moves(self):
+        """E3d：「移动」只数位置真变了的——状态里草稿摘要和发布摘要都是。冷站（底图自带 2D 坐标，走 base2d）；
+        空压站（编辑器固化时把自动位置记在 views.2d.auto）。没挪的那些不算。"""
+        sid = self.sid[ST_A]
+        self.su.execute("UPDATE station SET station_type = 'chiller' WHERE id = %s", (sid,))
+        ch = self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, device_type, rated) VALUES (%s, %s, %s, '冷机', "
+                             "'other', 'chiller', '{}') RETURNING id", (self.tenant, sid, f"{ST_A}-ch1")).fetchone()[0]
+        try:
+            with self.api._cache_lock:
+                self.api._cache.clear()
+            base = self.ok(self.req("platform-admin", "GET", self.url("/export?source=auto")))["views"]["2d"]["nodes"]
+            self.assertGreaterEqual(len(base), 3)
+            k = next(iter(base))
+            self.publish(ov())
+            self.save(ov(views={"2d": {"nodes": {**base, k: [base[k][0] + 30, base[k][1]]}}}))   # 整张图都写进 nodes，只挪了一台
+            self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url()))["draft"]["summary"], "移动 1 台")
+            self.assertEqual(self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)["summary"], "移动 1 台")
+        finally:
+            self.su.execute("DELETE FROM device WHERE id = %s", (ch,))
+            self.su.execute("UPDATE station SET station_type = NULL WHERE id = %s", (sid,))
+        self.wipe()
+        with self.api._cache_lock:
+            self.api._cache.clear()
+        auto = {f"{ST_A}-{d}": [100 + 200 * i, 100] for i, d in enumerate(("c1", "c2", "c3"))}
+        self.publish(ov())
+        c1 = f"{ST_A}-c1"
+        self.save(ov(views={"2d": {"nodes": {**auto, c1: [150, 120]}, "auto": auto}}))
+        self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url()))["draft"]["summary"], "移动 1 台")
+        self.assertEqual(self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)["summary"], "移动 1 台")
 
     def test_publish_rollback_withdraw_board_immediate(self):
         """发布后看板布局立即是新版本（缓存已清）；回滚生成新版本、rollback_of 正确；撤回回到自动 / 默认图。"""

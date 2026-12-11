@@ -1,7 +1,7 @@
 <script setup>
 // 项目详情 →「孪生图」页签（组态孪生图 PR-6；界面设计 docs/platform-plan/组态孪生图-界面设计.md 第 1 节）。从上到下：状态条、预览、问题清单 + 版本记录。
 // 有草稿时能编辑的人默认看草稿（带黄条），只读角色默认看已发布（D3）。只读角色：没有写按钮，状态条右侧一枚「只读」（1.8）。
-// 手机（< 768）：发布 / 回滚两个大按钮，「编辑」换成一句提示；导入 / 导出不出现（1.9）。拖拽编辑器是 PR-7，这里「编辑孪生图」先置灰说明。
+// 手机（< 768）：发布 / 回滚两个大按钮，「编辑」换成一句提示；导入 / 导出不出现（1.9）。「编辑孪生图」和草稿行的「继续编辑」进编辑器 /projects/:id/twin（编辑器设计 §3.1）。
 // 预览用看板同一套 2D 组件（components/twin，只引用不改）；看板 token 由 twin-host.css 在 .twin-host 里补上。实时读数取看板接口，取不到只画结构。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinLegend from '@/components/twin/TwinLegend.vue'
+import { waterLegend } from '@/twin/state.js'
 import ConfirmDanger from './ConfirmDanger.vue'
 import TwinIssues from './TwinIssues.vue'
 import TwinPublishDialog from './TwinPublishDialog.vue'
@@ -145,7 +146,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <p v-if="st.fallback" class="mt-1 text-xs text-warning-ink">{{ st.fallback }}</p>
           <div class="mt-2 flex flex-wrap items-center gap-1 text-[11px] max-md:hidden" title="按这个顺序取第一份有的。在平台上发布过就以平台为准；撤回发布才回到后面的来源。">
             <template v-for="(k, i) in CHAIN" :key="k"><span v-if="i" class="text-muted-foreground">›</span>
-              <span class="whitespace-nowrap rounded px-1 py-0.5" :class="k === st.source || (k === 'auto' && st.source === 'default') ? 'bg-primary text-primary-foreground' : 'border border-dashed text-muted-foreground'">{{ k === 'db' ? '平台发布' : SOURCES[k] }}</span></template>
+              <span class="whitespace-nowrap rounded px-1 py-0.5" :class="k === st.source || (k === 'auto' && st.source === 'default') ? 'bg-primary text-primary-foreground' : 'border border-dashed text-muted-foreground'" :data-testid="`twin-chain-${k}`">{{ k === 'db' ? '平台发布' : k === 'auto' && st.source === 'default' ? SOURCES.default : SOURCES[k] }}</span></template>
           </div>
         </div>
         <div class="col-span-2 border-b md:col-span-1 md:border-b-0 md:border-r" data-testid="twin-draft">
@@ -169,7 +170,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         <div v-if="!phone" class="flex flex-col justify-center gap-2 [&>*]:w-full">
           <template v-if="editor">
             <Button variant="outline" :disabled="!st.draft" :title="st.draft ? '' : '先编辑，才有东西可发布'" data-testid="twin-publish" @click="pubOpen = true"><Upload />发布草稿…</Button>
-            <Button disabled title="拖拽编辑器下一步上线；现在可以导出 JSON，改好再导入" data-testid="twin-edit"><Pencil />编辑孪生图</Button>
+            <Button as-child data-testid="twin-edit"><RouterLink :to="`/projects/${sid()}/twin`" class="text-primary-foreground!"><Pencil />编辑孪生图</RouterLink></Button>   <!-- ! ：admin.css 的 a { color: inherit } 不在层里，压过 Button 的 text-primary-foreground（同 Notice.vue） -->
           </template>
           <Badge v-else variant="outline" class="gap-1 text-muted-foreground" title="调整孪生图请联系服务商" data-testid="twin-readonly"><Eye class="size-3" />只读</Badge>
         </div>
@@ -213,7 +214,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <p v-if="phone" class="mt-2 text-center text-xs text-muted-foreground">图比屏幕宽时，左右滑动看全图</p>
           </template>
         </div>
-        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="!!pv?.layout?.view2d" />
+        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="waterLegend(pv?.layout)" />
       </section>
 
       <div class="grid items-start gap-4 lg:grid-cols-12">
@@ -227,7 +228,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <span class="ml-auto text-xs text-muted-foreground">{{ viewName }}{{ rows.some((r) => r.dev) && !phone ? ' · 点一条，在图上定位' : '' }}</span>
           </div>
           <p v-if="pv && !rows.length" class="flex items-center gap-2 px-4 py-4 text-sm text-success-ink"><CircleCheck class="size-4" />没有问题，图是完整的</p>
-          <TwinIssues v-else :rows="rows" locate @locate="locate" />
+          <TwinIssues v-else :rows="rows" locate :place="editor && !phone ? `/projects/${sid()}/twin` : undefined" @locate="locate" />
         </section>
 
         <!-- 版本记录 -->
@@ -247,6 +248,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
               <p class="text-muted-foreground">{{ st.draft.summary }}</p>
               <div class="flex gap-3">
                 <button type="button" :class="LINK" @click="view = 'draft'">查看</button>
+                <RouterLink v-if="editor && !phone" :to="`/projects/${sid()}/twin`" :class="LINK" data-testid="twin-continue">继续编辑</RouterLink>
                 <button v-if="editor && phone" type="button" :class="LINK" data-testid="twin-publish-row" @click="pubOpen = true">发布…</button>
                 <button v-if="editor" type="button" :class="[LINK, 'text-destructive']" data-testid="twin-discard" @click="reopen(); dc = true">丢弃草稿</button>
               </div>
@@ -262,7 +264,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
                 <button v-if="editor && !v.current" type="button" :class="LINK" :data-testid="`twin-rollback-${v.seq}`" @click="reopen(); rb = v">回滚到这一版</button>
               </div>
             </div>
-            <p v-if="!vers?.items?.length" class="px-4 py-6 text-muted-foreground" data-testid="twin-versions-empty">还没有发布过。现在客户看到的是{{ SOURCES[st.source] }}。{{ editor ? '想调整可以导入 JSON，拖拽编辑器下一步上线。' : '' }}</p>
+            <p v-if="!vers?.items?.length" class="px-4 py-6 text-muted-foreground" data-testid="twin-versions-empty">还没有发布过。现在客户看到的是{{ SOURCES[st.source] }}。{{ editor ? '不满意可以点「编辑孪生图」调整。' : '' }}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
             <span>{{ phone ? '导入 / 导出 JSON 请用电脑' : '回滚 = 用旧内容发一个新版本，中间的版本都还在' }}</span>

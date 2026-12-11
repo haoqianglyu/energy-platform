@@ -13,7 +13,8 @@ api._twin_layout 串起来；这里提供：
    "assets": {"hide": [id…], "patch": {id: {字段: 值 | null}}, "add": [资产…]},
    "bindings": {id: {测点: "设备:key" | {point…} | null}},      # null = 解除自动绑定
    "topology": {"pipes_mode": "auto" | "manual", "pipes": [...]},  # manual：管道整体由这里给
-   "views": {"2d": {"size", "nodes": {id: [x, y(, 朝向)]}, "pipes", "labels", "notes", "areas"}, "3d": {"place": {…}}}}
+   "views": {"2d": {"size", "nodes": {id: [x, y(, 朝向)]}, "pipes", "labels", "notes", "areas",
+                     "bars": {id: [[x1, y1], [x2, y2]]}}, "3d": {"place": {…}}}}
 合并顺序：底图 → hide → patch → add → bindings → pipes → views。指向底图里已经没有的 id 的项忽略，记 overlay_orphan；
 类型不对的段整段忽略，记 overlay_bad。问题项只写位置（如 assets.hide[2]、views.2d.nodes 第 3 项），不写 id / 名称。
 隐藏（编辑器设计 §9 问题 B = A、§3.6）：指向隐藏节点的 patch / bindings / 坐标 / 3D 摆放静默忽略（不报 orphan），恢复后原样回来；
@@ -68,9 +69,12 @@ def build(version: dict, base, fix, found: list | None = None) -> dict:
         doc = copy.deepcopy(content)
     else:
         raise ValueError(f"已发布的布局 mode 不认识：{version.get('mode')!r}")
+    # hidden_ends 只认 apply 刚算出来的：整份（导入 / 手写）里带的一律丢掉，免得一个口永远不报 open_port
+    topo = doc.get("topology")
+    quiet = topo.pop("hidden_ends", None) if isinstance(topo, dict) else None
     doc = fix(doc)
     if twin_site.is_site_config(doc):
-        doc = twin_site.compile_site(doc)
+        doc = twin_site.compile_site(doc, quiet_ends=quiet if version.get("mode") == "overlay" and isinstance(quiet, list) else ())
         errs = [i for i in doc["issues"] if i["level"] == "error"]
         if errs:
             for i in errs[:5]:
@@ -201,6 +205,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             vv = v.get(key) if isinstance(v, dict) else None
             if isinstance(vv, dict) and isinstance(vv.get("pipes"), dict):
                 routes.append((vv["pipes"], join))
+        cut = {e for p in topo["pipes"] if _touches(p, hidden) for e in (p.get("from"), p.get("to")) if isinstance(e, str) and _node(e) not in hidden}
         gone = {p.get("id") for p in topo["pipes"] if _touches(p, hidden)}
         pipes = [p for p in _bridge(topo["pipes"], hidden, routes) if not _touches(p, hidden)]
         for r, _ in routes:
@@ -209,6 +214,11 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         topo["pipes"] = [p for p in pipes if ends_ok(p)]
         if len(topo["pipes"]) < len(pipes):
             note("overlay_orphan", "topology.pipes", f"{len(pipes) - len(topo['pipes'])} 根自动管道的接口在改过的模板里没有，已去掉")
+        # 人有意隐藏了一台：原来连着它、现在空出来的接口（比如隐藏了空压机，储气罐的进气口）不报 open_port（build 交给 compile_site 的 quiet_ends）。
+        # 最后再算：之后接上了的（自动接通隐藏设备两头时）不算
+        cut -= {e for p in topo["pipes"] if isinstance(p, dict) for e in (p.get("from"), p.get("to"))}
+        if cut:
+            topo["hidden_ends"] = sorted(cut)
 
     # ---- views ----
     ov2 = section(section(ov, "views", dict, "views"), "2d", dict, "views.2d")
@@ -228,6 +238,21 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             v2d[k] = ov2[k]
     if isinstance(v2d.get("labels"), dict):
         v2d["labels"] = {k: v for k, v in v2d["labels"].items() if k in ids}
+    if isinstance(ov2.get("bars"), dict):   # 长母管（编辑器设计 4.3 / 4.6）：{节点 id: [[x1, y1], [x2, y2]]}，整段替换底图的；
+        bars = {}                            # 指向图上没有的节点 / 坐标不对的逐项忽略；整段类型不对记 overlay_bad，底图的保留
+        for n, (k, seg) in enumerate(ov2["bars"].items(), 1):
+            if k in ids and isinstance(seg, list) and len(seg) == 2 and all(_pos(p) and len(p) == 2 for p in seg):
+                bars[k] = seg
+            else:
+                note("overlay_orphan", "views.2d.bars", f"第 {n} 项的节点图上没有（或两端坐标不对），已忽略")
+        if bars or not ov2["bars"]:   # 显式给 {} = 清空底图的母管
+            v2d["bars"] = bars
+            if not bars:
+                v2d.pop("bars", None)
+        elif "bars" in v2d:           # 有项但全部无效：保留底图的，免得一个写错 id 的改动层清掉整站母管（F0 Opus 第 1 轮建议 1）
+            note("overlay_orphan", "views.2d.bars", "母管条全部无效，保留底图的母管")
+    elif "bars" in ov2:
+        note("overlay_bad", "views.2d.bars", "类型不对，整段忽略")
     if pinned or base_nodes:   # 底图带坐标（冷站等）时，人加的节点也要有坐标（否则坐标式渲染器画不出来）：一样走 _place
         flat = [a["id"] for a in assets if a.get("view") != "3d" and _tpl(T, a).get("type") != "part"]
         nodes = _place(flat, base_nodes, pinned)

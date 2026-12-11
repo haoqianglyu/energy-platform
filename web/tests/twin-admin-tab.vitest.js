@@ -84,18 +84,18 @@ describe('页签显隐：caps.twin_layout', () => {
 })
 
 describe('可写 / 只读', () => {
-  test('平台管理员有草稿：默认看草稿（黄条写明客户看到的仍是第 7 版），写按钮都在；「编辑孪生图」置灰说明', async () => {
+  test('平台管理员有草稿：默认看草稿（黄条写明客户看到的仍是第 7 版），写按钮都在；「编辑孪生图」和草稿行「继续编辑」可点（编辑器 E2）', async () => {
     await tab()
     expect(api.twinPreview).toHaveBeenCalledWith(9, { source: 'draft' })
     expect($('twin-draft-banner').textContent).toContain('客户看到的仍是第 7 版')
     for (const t of ['twin-publish', 'twin-import', 'twin-export', 'twin-export-7', 'twin-withdraw', 'twin-discard', 'twin-rollback-6']) expect($(t), t).not.toBeNull()
     expect($('twin-rollback-7')).toBeNull()   // 当前显示的那一版不能回滚到自己
-    expect($('twin-edit').disabled).toBe(true); expect($('twin-readonly')).toBeNull()
+    expect($('twin-edit').disabled).toBeFalsy(); expect($('twin-continue')).not.toBeNull(); expect($('twin-readonly')).toBeNull()
   })
   test.each([['tenant_admin', null, false], ['viewer', null, false], ['agent_admin', null, false], ['platform_admin', 'ro', true]])(
     '%s（能力 %s、can_edit %s）：没有任何写按钮，显示「只读」，默认看已发布', async (role, access, canEdit) => {
       as(role, access); twinApi(STATUS({ can_edit: canEdit })); await tab()
-      for (const t of WRITE) expect($(t), t).toBeNull()
+      for (const t of [...WRITE, 'twin-continue']) expect($(t), t).toBeNull()
       expect($('twin-readonly')).not.toBeNull()
       expect(api.twinPreview).toHaveBeenCalledWith(9, { source: 'published' })
       expect(document.body.textContent).not.toContain('回滚到这一版')
@@ -106,6 +106,10 @@ describe('可写 / 只读', () => {
     expect(api.twinPreview).toHaveBeenCalledWith(9, { source: 'current' })
     expect($('twin-versions-empty').textContent).toContain('还没有发布过')
     expect($('twin-publish').disabled).toBe(true); expect($('twin-withdraw')).toBeNull()
+  })
+  test('默认图（自动图没开）：来源链上亮的那格写默认图，和上面「客户现在看到的」一致（E3d）', async () => {
+    twinApi(STATUS({ source: 'default', twin_auto: false, published: null, draft: null })); api.twinVersions = async () => ({ items: [], page: 1, page_size: 5, total: 0 }); await tab()
+    expect($('twin-source').textContent).toBe('默认图（只画空压机）'); expect($('twin-chain-auto').textContent).toBe('默认图（只画空压机）')
   })
 })
 
@@ -403,5 +407,16 @@ describe('评审第 2 轮补的', () => {
     const shaped = [...document.body.querySelectorAll('[role=tabpanel][data-state=inactive]')].filter((p) => /(^| )(grid|flex)( |$)/.test(p.className))
     expect(shaped.length).toBeGreaterThanOrEqual(2)   // 基本信息（grid）、账号（flex）
     for (const p of shaped) expect(p.className, p.className).toContain('data-[state=inactive]:hidden')
+  })
+})
+
+describe('问题清单「去摆放」（编辑器 E3a）', () => {
+  const NEW = [{ level: 'warn', code: 'new_device', msg: '本站有这台设备，图上还没摆。', device: 'c3', name: '3# 空压机' }]
+  const again = async (setup) => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; setup(); api.twinPreview.mockImplementation(async () => PREVIEW(NEW)); await route('/projects/9?tab=twin') }
+  test('能编辑、电脑宽度：「新设备没摆到图上」那行有「去摆放」，链到编辑器 ?select=；只读角色、手机宽度都没有', async () => {
+    await again(() => {})
+    expect($$('twin-issue-place').map((a) => a.getAttribute('href'))).toEqual(['/projects/9/twin?select=c3'])
+    await again(() => { as('viewer'); twinApi(STATUS({ can_edit: false })) }); expect($$('twin-issue-place')).toEqual([])
+    await again(() => { phone = true; as('platform_admin'); twinApi() }); expect($('twin-issue-list')).not.toBeNull(); expect($$('twin-issue-place')).toEqual([])
   })
 })

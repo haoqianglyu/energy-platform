@@ -7,6 +7,7 @@ import { energyApi } from './mockEnergy.js'
 import { brandApi, mockBrand as brandBoard } from './mockBrand.js'
 import { twinApi } from './mockTwin.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
+import { freeze2D } from '../twin/state.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
 // 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
@@ -294,7 +295,7 @@ export function mockStations() {
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
 // localStorage['newco.mock.twinBoard']：看板孪生图换一种站形（手机竖排折行的检查和截图用，计划 §9.3）。
-//   'chiller' = 冷站 st-chiller-01（手写 3D 摆位 + 2D 图纸，PR-10b 截图 / 1280 展示模式检查）；'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
+//   'frozen' = 默认图固化成 views.2d.nodes（编辑器设计 §2.2）；'chiller' = 冷站 st-chiller-01（手写 3D 摆位 + 2D 图纸，PR-10b 截图 / 1280 展示模式检查）；'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
 const twinBoard = () => { try { return localStorage.getItem('newco.mock.twinBoard') || '' } catch { return '' } }
 // 冷站夹具（和测试共用 tests/fixtures 那一份）只在本地开发时带上：管理平台的模拟模式也会打包本文件，生产构建里不能有测试数据（scripts/check-dist.mjs 构建后检查）
 const chillerTwin = import.meta.env.DEV ? Object.values(import.meta.glob('../../tests/fixtures/twin-chiller-01.json', { eager: true, import: 'default' }))[0] : null
@@ -318,6 +319,7 @@ export function mockTwinLayout() {
       ...lay.devices.filter((d) => d.id === 'hdr' || d.id === 'ws')]
     lay.links = [['c1', 'v1'], ['c2', 'v1'], ['v1', 'd1'], ['v1', 'd2'], ['d1', 'hdr'], ['d2', 'hdr'], ['hdr', 'ws']]
   }
+  if (k === 'frozen') lay.view2d = { nodes: freeze2D(lay) }   // 编辑器 E0：默认图固化成坐标（走坐标式渲染器），截图比对固化前后一样
   return lay
 }
 function mockTwinLayoutBase() {

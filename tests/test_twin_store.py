@@ -57,6 +57,43 @@ class ApplyTest(unittest.TestCase):
         twin_store.apply(b, ov)
         self.assertEqual((b, ov), (b0, ov0))
 
+    def test_hide_source_leaves_no_open_port(self):
+        """E3d 修 2：隐藏空压机（源头，没有进口）后，储气罐原来接它的进口空着，是人有意的，不报 open_port；
+        从来没接过管的接口（这里是人加的一台罐）照旧报。"""
+        b = base("st-demo-01")
+        v9 = {**copy.deepcopy(next(a for a in b["assets"] if a["id"] == "v1")), "id": "v9", "name": "新罐"}
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"], "add": [v9]}})
+        self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
+        ov = {"schema": OV, "assets": {"hide": ["c1"], "add": [v9]}}
+        ports = lambda mode, content: [i["msg"] for i in twin_store.build({"mode": mode, "content": content}, lambda: b, lambda d: d)["issues"]
+                                       if i["code"] == "open_port"]
+        opened = ports("overlay", ov)
+        self.assertFalse([m for m in opened if m.startswith("v1：")], opened)
+        self.assertTrue([m for m in opened if m.startswith("v9：")], opened)
+        self.assertEqual(errors(doc), [])
+        # 整份（导入 / 手写）文档自己带 hidden_ends 不算数：照报（自审 3）；compile_site 也不读文档里的这个字段
+        self.assertTrue([m for m in ports("full", doc) if m.startswith("v1：")])
+        self.assertTrue([m for m in twin_site.compile_site(doc)["issues"] if m["code"] == "open_port" and m["msg"].startswith("v1：")])
+        doc, _ = twin_store.apply(b, {"schema": OV})   # 没隐藏：不带 hidden_ends
+        self.assertNotIn("hidden_ends", doc["topology"])
+
+    def test_full_document_cannot_suppress_real_open_port(self):
+        b = base("st-demo-01")
+        b["topology"]["pipes"] = [p for p in b["topology"]["pipes"] if "v1:in1" not in (p.get("from"), p.get("to"))]
+        b["topology"]["hidden_ends"] = ["v1:in1"]
+        issues = twin_site.compile_site(b)["issues"]
+        self.assertTrue(any(i["code"] == "open_port" and "v1：接口 in1" in i["msg"] for i in issues))
+        # 整份走 twin_store.build（发布 / 草稿 full 模式）也一样
+        issues = twin_store.build({"mode": "full", "content": b}, lambda: self.fail("full 不该算底图"), lambda d: d)["issues"]
+        self.assertTrue(any(i["code"] == "open_port" and "v1：接口 in1" in i["msg"] for i in issues))
+
+    def test_hidden_ends_skips_ports_still_piped(self):
+        """隐藏设备的邻居接口如果还被别的管子用着（以后隐藏搭桥会这样），不进 hidden_ends。"""
+        b = base("st-demo-01")
+        b["topology"]["pipes"].append({"from": "c1:out", "to": "hdr:a"})   # hdr:a 另有 v1:out → hdr:a
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"]}})
+        self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
+
     def test_hide_removes_node_bindings_pipes_coords(self):
         doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"hide": ["c3"]}})
         self.assertEqual(issues, [])
@@ -209,6 +246,55 @@ class ApplyTest(unittest.TestCase):
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"patch": {"v1": {"template": "filter.line"}}}})
         self.assertEqual(errors(doc), [])                               # 罐换成过滤器：旧绑定 p 不在新模板里，去掉
         self.assertNotIn("v1", doc["bindings"])
+
+    def test_bars_kept_and_reach_compiled_layout(self):
+        # 编辑器 F0：改动层认 views.2d.bars（长母管）；以前合并时只抄 size / pipes / labels / notes / areas，母管条存不进去
+        bar = [[200, 300], [900, 300]]
+        doc, issues = twin_store.apply(base("st-chiller-01"), {"schema": OV, "views": {"2d": {"bars": {"ch-1": bar}}}})
+        self.assertEqual(issues, [])
+        self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": bar})
+        self.assertEqual(twin_site.compile_site(doc)["view2d"]["bars"], {"ch-1": bar})
+        # 空压站（底图不带坐标）：人摆过节点 + 母管，一起留下
+        doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "views": {"2d": {"nodes": {"hdr": [600, 300]}, "bars": {"hdr": bar}}}})
+        self.assertEqual(issues, [])
+        self.assertEqual(doc["views"]["2d"]["bars"], {"hdr": bar})
+        self.assertEqual(errors(doc), [])
+
+    def test_bars_change_counted_in_diff(self):
+        # 改动摘要把母管条算进「改标注 / 区域 / 3D」（F0 Opus 第 1 轮细节 1）
+        from newco import api  # noqa: F401  先载入 api，api_admin_twin 才能单独导入
+        from newco.api_admin_twin import _diff
+        old = {"schema": OV, "views": {"2d": {"bars": {"ch-1": [[0, 0], [1, 1]]}}}}
+        new = {"schema": OV, "views": {"2d": {"bars": {"ch-1": [[0, 0], [2, 1]]}}}}
+        self.assertEqual(_diff(old, "overlay", new, "overlay"), (1, "改标注 / 区域 / 3D 1 处"))
+
+    def test_bars_orphans_and_bad_shapes_ignored_item_by_item(self):
+        good = [[0, 10], [500, 10]]
+        ov = {"schema": OV, "assets": {"hide": ["ct-1"]},
+              "views": {"2d": {"bars": {"ch-1": good, "nope-1": good, "ct-1": good, "ch-2": [[0, 0]], "chwp-1": [[0, 0], [1, "x"]],
+                                        "chwp-2": [[0, 0, 90], [1, 1]], "cwp-1": "bad"}}}}
+        doc, issues = twin_store.apply(base("st-chiller-01"), ov)
+        self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": good})   # 隐藏的、图上没有的、两端坐标不对的都去掉
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")] * 6)
+        for i in issues:
+            for mark in ("nope", "ct-1", "ch-2", "chwp", "cwp"):
+                self.assertNotIn(mark, i["msg"])   # 只写第几项，不写 id
+        # 有项但全部无效 → 底图的母管保留并提示；显式 {} → 清空；整段类型不对 → overlay_bad、底图的母管保留
+        b0 = base("st-chiller-01")
+        b0["views"]["2d"]["bars"] = {"ch-1": good, "ch-2": [[0, 40], [500, 40]]}
+        doc, issues = twin_store.apply(b0, {"schema": OV, "views": {"2d": {"bars": {"nope": good}}}})
+        self.assertEqual(doc["views"]["2d"]["bars"], b0["views"]["2d"]["bars"])
+        self.assertIn("保留底图的母管", issues[-1]["msg"])
+        doc, _ = twin_store.apply(base("st-chiller-01"), {"schema": OV, "views": {"2d": {"bars": {"nope": good}}}})
+        self.assertNotIn("bars", doc["views"]["2d"])   # 底图本来没有：不留空的
+        b = base("st-chiller-01")
+        b["views"]["2d"]["bars"] = {"ch-1": good}
+        doc, issues = twin_store.apply(b, {"schema": OV, "views": {"2d": {"bars": ["x"]}}})
+        self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": good})
+        self.assertEqual([i["code"] for i in issues], ["overlay_bad"])
+        doc, issues = twin_store.apply(b, {"schema": OV, "views": {"2d": {"bars": {}}}})   # 改动层给空的 = 把底图的母管都去掉
+        self.assertNotIn("bars", doc["views"]["2d"])
+        self.assertEqual(issues, [])
 
     def test_title(self):
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "title": "1 号空压站 · 工艺流程"})
@@ -373,6 +459,16 @@ class HideBridgeTest(unittest.TestCase):
                          [("overlay_orphan", "topology.pipes[0]"), ("overlay_orphan", "topology.pipes[1]")])
         self.assertEqual(doc["views"]["2d"]["pipes"], {"m1": [[1, 1], [2, 2]]})   # 手工走线不动
 
+    def test_bridged_ends_not_quiet(self):
+        """接上了的两头不进 hidden_ends（隐藏搭桥 × E3d 的 quiet_ends：桥之后再减）"""
+        doc, issues = twin_store.apply(self.chain(), {"schema": OV, "assets": {"hide": ["f1"]}})
+        self.assertEqual(issues, [])
+        self.assertNotIn("hidden_ends", doc["topology"])
+        # 隐藏空压机 c1 接不了（没有上游）→ 罐的进口进 hidden_ends，不报 open_port
+        doc, _ = twin_store.apply(self.chain(), {"schema": OV, "assets": {"hide": ["c1"]}})
+        self.assertIn("hidden_ends", doc["topology"])
+        self.assertEqual(errors(doc), [])
+
     def test_issues_do_not_leak_ids(self):
         b = self.chain()
         ov = {"schema": OV, "assets": {"hide": ["f1", "nope-x"], "patch": {"nope-y": {"name": "x"}}}}
@@ -381,6 +477,33 @@ class HideBridgeTest(unittest.TestCase):
         for i in issues:
             self.assertFalse(any(x in i["msg"] + i["path"] for x in ("f1", "nope", "v1", "d1")), i)
         self.assertEqual(errors(doc), [])
+
+
+class DiffMoveTest(unittest.TestCase):
+    """改动摘要的「移动」只数位置真变了的（E3d 修 3：第一次拖动会把整张图固化进 nodes）"""
+
+    def diff(self, old, new, base2d=None):
+        import newco.api  # noqa: F401  先载 api，避开循环导入
+        from newco.api_admin_twin import _diff
+        n2 = lambda nodes, auto=None: {"schema": twin_store.OVERLAY_SCHEMA, "views": {"2d": {"nodes": nodes, **({"auto": auto} if auto else {})}}}
+        return _diff(n2(*old) if old else None, "overlay" if old else None, n2(*new), "overlay", base2d)[1]
+
+    def test_first_drag_with_all_frozen_counts_one(self):
+        auto = {"c1": [100, 100], "c2": [300, 100], "v1": [200, 300]}
+        self.assertEqual(self.diff(({},), ({**auto, "c1": [150, 120]}, auto)), "移动 1 台")
+        # 已发布版挪过，草稿挪回原处：相对发布版是挪了 1 台；从没发布过挪动、停在自动位置的不算
+        self.assertEqual(self.diff(({**auto, "c1": [150, 120]}, auto), (dict(auto), auto)), "移动 1 台")
+        self.assertEqual(self.diff(({},), (dict(auto), auto)), "无改动")
+
+    def test_base_coords_count_as_auto(self):
+        base = {"ch1": [10, 10], "ch2": [20, 20]}
+        self.assertEqual(self.diff(({"ch1": [50, 50]},), ({"ch1": [50, 50], "ch2": [20, 20]},), base), "无改动")
+        self.assertEqual(self.diff(({},), ({"ch1": [11, 10], "ch2": [20, 20]},), base), "移动 1 台")
+        # 自动位置从已发布版读：发布版挪过 c1，草稿重新排布（nodes / auto 都清了）→ c1 回到自动位置，算挪了 1 台
+        auto = {"c1": [100, 100], "c2": [300, 100], "v1": [200, 300]}
+        self.assertEqual(self.diff(({**auto, "c1": [150, 120]}, auto), ({},)), "移动 1 台")
+        # 没记自动位置的旧草稿照旧按键数（多报，不少报）
+        self.assertEqual(self.diff(({},), ({"x": [1, 1], "y": [2, 2]},)), "移动 2 台")
 
 
 class BuildTest(unittest.TestCase):
