@@ -3,6 +3,8 @@
 // → 回页签再点草稿行「继续编辑」，改动还在（假数据存在页面内存里，刷新会丢，所以用站内跳转代替刷新）；
 // 冲突（假数据 newco.mock.twinCase = conflict / conflict-pub / conflict-drop：第一次存时先模拟李工存过 / 发布了 / 丢弃了）：
 // 继续编辑 / 用我的覆盖 / 载入第 N 版 / 丢弃的文案各走一遍；手机宽度只出「编辑请用电脑打开」且不请求编辑器的代码；只读角色看到「没有编辑权限」。
+// E2b 画布：点一下不进撤销栈、从「未摆放」拖出 4#（一次拖动 = 一步撤销）、⌥ 暂时不吸附（松开当场吸回）、Esc 放回原处、
+// ⌘ + 滚轮以鼠标为中心缩放、空格 + 拖平移（切走窗口后空格不卡住）、拖到边上自动滚但不会把设备甩出去。
 //   cd web && node tests/e2e/twin-editor.e2e.mjs                  # 自己起 dev server
 //   BASE=http://127.0.0.1:5173 node tests/e2e/twin-editor.e2e.mjs   # 用已经起着的
 // 不在 CI 跑（改 CI 工作流按高风险处理，另开 PR）；失败时退出码 1。
@@ -37,6 +39,14 @@ const go = async (p, path) => { p.gotos++; await p.goto(`${base}/admin.html#${pa
 // 关页面前确认没被整页重载过：假数据存在页面内存里，vite 现场构建依赖时会整页重载、把它清掉（vite.config.js optimizeDeps）
 async function close(p) { reloaded(p); live.delete(p); await p.context().close() }
 const node = (p, id) => p.locator(`[data-testid=twin-canvas] [data-id="${id}"]`)
+const at = async (p, id) => (await node(p, id).getAttribute('transform')).match(/[-\d.]+/g).map(Number)
+const mid = async (p, id) => { const b = await node(p, id).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
+const near = (a, b, tol = 2) => Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol
+async function press(p, id, dx, dy) {   // 按下并拖到 (dx, dy)，不松开
+  const [x, y] = await mid(p, id); await p.mouse.move(x, y); await p.mouse.down()
+  for (let i = 1; i <= 10; i++) await p.mouse.move(x + dx * i / 10, y + dy * i / 10)
+  await sleep(100)
+}
 const state = (p) => p.getByTestId('twin-save-state').getAttribute('data-state')
 // 做一处改动：重新自动排布（假数据的草稿是固化过的整张图，所以有手工位置可清）
 async function relayout(p) { await p.getByTestId('twin-relayout').click(); await p.getByTestId('twin-ask-重新排布').click(); await sleep(200) }
@@ -94,6 +104,78 @@ try {
   await p.getByTestId('twin-conflict-overwrite').click(); await sleep(400)
   check((await state(p)) === 'saved', '存成新草稿：存上了')
   await close(p)
+
+  // 4 画布（E2b）
+  p = await page({ 'newco.twinEditor.tipSeen': '1' }); await go(p, '/projects/21/twin'); await ready(p)
+  const c1 = await at(p, 'c1'); await node(p, 'c1').click(); await sleep(150)
+  check(await p.getByTestId('twin-undo').isDisabled() && (await state(p)) !== 'dirty', '点一下没挪：不进撤销栈、不算改动')
+  const c4 = await at(p, 'c4')
+  await press(p, 'c4', 260, -120)
+  check(await p.getByTestId('twin-drag-tip').isVisible() && await p.getByTestId('twin-hint').isVisible(), '拖动中：坐标小黑条 + 顶部提示条')
+  await p.mouse.up(); await sleep(150)
+  const moved = await at(p, 'c4')
+  check(moved[0] !== c4[0] && Number.isInteger(moved[0]) && Number.isInteger(moved[1]) && (await p.getByTestId('twin-tray').count()) === 0, `4# 摆上图，坐标是整数 ${moved}`)
+  check(String(await at(p, 'c1')) === String(c1) && (await state(p)) === 'dirty', '其余设备原地不动；顶栏「有改动没保存」')
+  await p.keyboard.press(`${mod}+z`); await sleep(150)
+  check(String(await at(p, 'c4')) === String(c4) && (await p.getByTestId('twin-tray').count()) === 1 && await p.getByTestId('twin-undo').isDisabled(), '一次拖动 = 一步撤销：⌘Z 一下回到完全自动（4# 回到未摆放）')
+  await p.keyboard.press(`${mod}+Shift+z`); await sleep(150)
+  check(String(await at(p, 'c4')) === String(moved), '⇧⌘Z 重做')
+  // 拖动 → 保存 → 离开 → 从草稿行「继续编辑」再进来：位置还在、别的没动（假数据存在页面内存里，用站内跳转代替刷新）
+  const before = await p.locator('[data-testid=twin-canvas] .tw-node[data-id]').evaluateAll((ns) => Object.fromEntries(ns.map((n) => [n.dataset.id, n.getAttribute('transform')])))
+  await p.keyboard.press(`${mod}+s`); await sleep(400); await p.getByTestId('twin-editor-back').click(); await p.getByTestId('twin-continue').click(); await ready(p); await sleep(200)
+  const after = await p.locator('[data-testid=twin-canvas] .tw-node[data-id]').evaluateAll((ns) => Object.fromEntries(ns.map((n) => [n.dataset.id, n.getAttribute('transform')])))
+  check(String(await at(p, 'c4')) === String(moved) && JSON.stringify(after) === JSON.stringify(before) && (await p.getByTestId('twin-tray').count()) === 0, `保存后从草稿行重新打开：4# 还在 ${moved}，其余 ${Object.keys(before).length - 1} 台位置不变`)
+  // ⌥ 和 Esc：把 c2 拖到和 c1 差 3 px 的高度上（会吸上中线），按住 ⌥ 不吸、松开当场吸回；Esc 放回原处
+  const c2 = await at(p, 'c2'), [ax, ay] = await mid(p, 'c1'), [bx, by] = await mid(p, 'c2'), undo0 = await p.getByTestId('twin-undo').getAttribute('title')
+  await press(p, 'c2', ax - bx + 330, ay - by + 3)
+  const snapped = await at(p, 'c2'), g1 = await p.getByTestId('twin-guide').count()
+  await p.keyboard.down('Alt'); await sleep(120)
+  const free = await at(p, 'c2'), g2 = await p.getByTestId('twin-guide').count()
+  await p.keyboard.up('Alt'); await sleep(120)
+  check(g1 > 0 && snapped[1] === c1[1] && g2 === 0 && free[1] !== c1[1] && String(await at(p, 'c2')) === String(snapped) && (await p.getByTestId('twin-guide').count()) > 0,
+    `⌥ 按住不吸附、没有对齐线（y ${free[1]}），松开当场吸回 c1 的中线（y ${snapped[1]}）`)
+  await p.keyboard.press('Escape'); await sleep(150); await p.mouse.up(); await sleep(150)
+  check(String(await at(p, 'c2')) === String(c2) && (await p.getByTestId('twin-undo').getAttribute('title')) === undo0, 'Esc：放回原处，撤销栈没多一步')
+  // 关掉「吸附」：同样拖到差 3 px 的地方，不吸、没有对齐线
+  await p.getByRole('button', { name: '吸附' }).click()
+  await press(p, 'c2', ax - bx + 330, ay - by + 3)
+  check((await at(p, 'c2'))[1] !== c1[1] && (await p.getByTestId('twin-guide').count()) === 0, `关掉吸附：不吸（y ${(await at(p, 'c2'))[1]}）、没有对齐线`)
+  await p.keyboard.press('Escape'); await p.mouse.up(); await p.getByRole('button', { name: '吸附' }).click(); await sleep(100)
+  // 重叠：把 4# 拖到干罐上，选中框变警示色、提示条写「重叠」，Esc 放回
+  const [vx, vy] = await mid(p, 'v2'), [kx, ky] = await mid(p, 'c4')
+  await press(p, 'c4', vx - kx + 20, vy - ky + 40)
+  const ht = await p.getByTestId('twin-hint').textContent(), hh = (await p.getByTestId('twin-hint').boundingBox()).height
+  check(/与「干罐」(等 \d 台)?重叠/.test(ht) && (ht.match(/重叠/g) || []).length === 1 && hh < 40 && (await p.locator('[data-testid=twin-sel].ted-warn').count()) === 1, `拖到干罐上：提示条一行「${ht.split(' · ')[0]}」、选中框变警示色（仍可放下）`)
+  await p.keyboard.press('Escape'); await p.mouse.up(); await sleep(100)
+  // 普通滚轮 / 双指：平移，缩放不变；中键拖：平移
+  const zp = await p.getByTestId('twin-zoom').textContent(), w0 = await mid(p, 'c1'), cvb = await p.getByTestId('twin-canvas').boundingBox()
+  await p.mouse.move(cvb.x + cvb.width / 2, cvb.y + cvb.height / 2); await p.mouse.wheel(80, 120); await sleep(150)
+  check(near(await mid(p, 'c1'), [w0[0] - 80, w0[1] - 120]) && (await p.getByTestId('twin-zoom').textContent()) === zp, '普通滚轮 / 双指：整张图平移 (80, 120)，缩放不变')
+  const w1 = await mid(p, 'c1')
+  await p.mouse.move(cvb.x + cvb.width - 150, cvb.y + 100); await p.mouse.down({ button: 'middle' }); await p.mouse.move(cvb.x + cvb.width - 90, cvb.y + 150, { steps: 5 }); await p.mouse.up({ button: 'middle' }); await sleep(150)
+  check(near(await mid(p, 'c1'), [w1[0] + 60, w1[1] + 50]) && (await p.getByTestId('twin-undo').getAttribute('title')) === undo0, '中键拖：整张图平移，不进撤销栈')
+  // ⌘ + 滚轮：以鼠标为中心
+  const zw0 = await p.getByTestId('twin-zoom').textContent(), m0 = await mid(p, 'c1')
+  await p.mouse.move(...m0); await p.keyboard.down(mod); await p.mouse.wheel(0, -150); await p.keyboard.up(mod); await sleep(200)
+  check((await p.getByTestId('twin-zoom').textContent()) !== zw0 && near(await mid(p, 'c1'), m0), `⌘ + 滚轮缩放 ${zw0} → ${await p.getByTestId('twin-zoom').textContent()}，鼠标下的设备不动`)
+  // 空格 + 拖：平移；切走窗口（收不到 keyup）后空格不卡住
+  const cv = await p.getByTestId('twin-canvas').boundingBox(), s0 = await mid(p, 'c1'), t0 = await at(p, 'c1')
+  await p.keyboard.down(' '); await p.mouse.move(cv.x + cv.width - 200, cv.y + 80); await p.mouse.down(); await p.mouse.move(cv.x + cv.width - 100, cv.y + 140, { steps: 5 }); await p.mouse.up(); await p.keyboard.up(' '); await sleep(150)
+  const s1 = await mid(p, 'c1')
+  check(near(s1, [s0[0] + 100, s0[1] + 60]) && String(await at(p, 'c1')) === String(t0) && (await p.getByTestId('twin-undo').getAttribute('title')) === undo0, '空格 + 拖：整张图平移，设备坐标不变、不进撤销栈')
+  const c3 = await at(p, 'c3')
+  await p.keyboard.down(' '); await p.evaluate(() => dispatchEvent(new Event('blur')))   // 按着空格切走窗口：回来时收不到 keyup
+  await press(p, 'c3', 0, 60); await p.mouse.up(); await sleep(150); await p.keyboard.up(' ')
+  check((await at(p, 'c3'))[1] !== c3[1], '按着空格切走窗口再回来：空格不卡住，设备照样能拖')
+  // 拖到边上：自动滚，但设备夹在整幅图 ± 400 以内
+  await p.getByRole('button', { name: '适应窗口' }).click(); await sleep(150)
+  const xs = await p.locator('[data-testid=twin-canvas] .tw-node[data-id]').evaluateAll((ns) => ns.map((n) => +n.getAttribute('transform').match(/[-\d.]+/)[0]))
+  const right = Math.max(...xs), q0 = await at(p, 'c1'), [qx, qy] = await mid(p, 'c1')
+  await p.mouse.move(qx, qy); await p.mouse.down(); await p.mouse.move(cv.x + cv.width - 4, qy, { steps: 10 }); await sleep(4000); await p.mouse.up(); await sleep(150)
+  const q1 = await at(p, 'c1')
+  check(q1[0] > right && q1[0] <= right + 400 + 160, `拖到右边缘停 4 秒：自动滚了（1# x ${q0[0]} → ${q1[0]}），夹在整幅图右边 + 400 以内（最右设备 ${right}）`)
+  check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
+  await p.context().close()
 
   // 3 手机：不加载编辑器代码；只读角色：没有编辑权限
   p = await page({}, { width: 390, height: 844 }); const urls = []; p.on('request', (r) => urls.push(r.url()))

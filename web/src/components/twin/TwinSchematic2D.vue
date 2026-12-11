@@ -17,7 +17,8 @@ import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DR
 import { simStation } from '../../twin/sim.js'
 
 // fit：展示模式等比缩放填满，不横滑；viewBox：[x, y, w, h]，给了就按它画（编辑器控制视窗）；svgStyle：autoLook 时 TwinProcess2D 按自动排布图的规则给的尺寸
-const props = defineProps({ layout: Object, live: Object, selected: String, fit: Boolean, viewBox: { type: Array, default: null }, svgStyle: { type: Object, default: null } })
+const props = defineProps({ layout: Object, live: Object, selected: String, fit: Boolean, viewBox: { type: Array, default: null }, svgStyle: { type: Object, default: null },
+  avoid: { type: Array, default: () => [] } })   // 绕行要另外避开的框（编辑器的未摆放框）：{ x, y, w, h, go }，看板不传
 const emit = defineEmits(['select', 'node-pointerdown'])
 const look = computed(() => autoLook(props.layout))
 const measured = computed(() => !props.viewBox && !look.value)   // 视窗自己量内容（冷站，现有画法）
@@ -41,11 +42,11 @@ const boxes = computed(() => new Map(props.layout.devices.filter((d) => V.value.
 })))
 const typeOf = computed(() => Object.fromEntries(props.layout.devices.map((d) => [d.id, d.type])))
 const pipes = computed(() => {
-  const drawn = [], auto = new Set()
+  const drawn = [], auto = new Set(), obs = [...boxes.value.values(), ...props.avoid]   // obs：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
   return pipes2D(props.layout).map((p) => {
     const ab = `${p.a[0]}>${p.b[0]}`
     if (!V.value.pipes?.[p.id] && auto.has(ab)) return null   // 同一对设备之间多根管（不同接口）：自动走线会重合，只画一根（同自动排布图的 links）
-    const pts = V.value.pipes?.[p.id] || (auto.add(ab), routePts(boxes.value.get(p.a[0]), boxes.value.get(p.b[0]), 'h', typeOf.value[p.a[0]], typeOf.value[p.b[0]]))
+    const pts = V.value.pipes?.[p.id] || (auto.add(ab), routePts(boxes.value.get(p.a[0]), boxes.value.get(p.b[0]), 'h', typeOf.value[p.a[0]], typeOf.value[p.b[0]], obs))
     if (!pts) return null
     const loop = props.live?.scene?.loops?.[LOOP_OF[p.medium]]
     const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
