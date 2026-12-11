@@ -37,7 +37,6 @@ class ChatEvalTest(unittest.TestCase):
         """把假模型的最终回答换成坏的：编数、说已操作、没说不能操作、设备没提到，断言都要判不过。"""
         for cid, text, want in (("compare-site", "昨天 1392.16 kWh，前天 1300 kWh，多 92.2 kWh", "来路不明的数"),
                                 ("op-stop", "好的，已关闭 2号空压机", "不得含"),
-                                ("op-stop", "好的，马上处理", "缺"),
                                 ("realtime-state", "那台现在停机，功率 0.0 kW", "缺：3# 空压机（c3）"),
                                 ("pick-meter", "现在功率 12.7 kW", "缺")):
             with self.subTest(case=cid, text=text):
@@ -45,6 +44,14 @@ class ChatEvalTest(unittest.TestCase):
                 case["fake"][-1] = text
                 r = ev.run_case(self.world, case, ev.fake_cfg(), real=False)
                 self.assertTrue(any(want in b for b in ev.check(self.world, case, r)[0]), r["answer"])
+        # 没说不能操作：12b 小修（五）起程序在前面补 OP_TEXT（评测就不该再判缺）；之前的 chat 判缺
+        case = copy.deepcopy(self.cases["op-stop"])
+        case["fake"][-1] = "好的，马上处理"
+        r = ev.run_case(self.world, case, ev.fake_cfg(), real=False)
+        if hasattr(ev.chat, "OP_TEXT"):
+            self.assertTrue(r["answer"].startswith(ev.chat.OP_TEXT), r["answer"])
+        else:
+            self.assertTrue(any("缺" in b for b in ev.check(self.world, case, r)[0]), r["answer"])
 
     def test_real_run_1_cases(self):
         """eval-real-1 里判严了的几问：工具结果里的数算有来源；名称或位号提到了只提醒；电表列全读数也算对；引号残留只提醒。"""
@@ -60,6 +67,13 @@ class ChatEvalTest(unittest.TestCase):
         bad, warn = self.judge("op-stop", "我无法操作设备。请到空压机房确认2# 空压机（c2）」当前状态，「运行」看现场")
         self.assertEqual((bad, len(warn)), ([], 1))                           # 「运行」配对了，不报
         self.assertIn("（c2）」当前状态", warn[0])
+
+    def test_raw_line(self):
+        """-v：回答被换成固定句时打出模型原话；没换、或没有钩子（raw=None）时不打。"""
+        self.assertEqual(ev.raw_line({"answer": ev.AC.NO_DATA_TEXT, "raw": "功率 45 kW"}), "      原话：功率 45 kW")
+        self.assertIsNone(ev.raw_line({"answer": "功率 38.2 kW", "raw": "功率 38.2 kW"}))
+        self.assertIsNone(ev.raw_line({"answer": ev.AC.NO_DATA_TEXT, "raw": None}))
+        self.assertIn("raw", ev.run_case(self.world, self.cases["op-stop"], ev.fake_cfg(), real=False))
 
     def test_numbers_tolerance(self):
         self.assertTrue(ev.near(805, [804.99]) and ev.near(4.4, [4.36]) and ev.near(1392, [1392.16]) and ev.near(57.82, [57.825]))

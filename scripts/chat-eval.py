@@ -229,14 +229,25 @@ def run_case(w: dict, case: dict, cfg: AgentCfg, real: bool) -> dict:
                                   user_env="EVAL_CHAT_USER", password_env="EVAL_CHAT_PASSWORD"), transport=httpx.MockTransport(world))
         model = None if real else ScriptModel(case["fake"], today)
         row = {"station_id": w["station"]["id"], "user_id": 1, "question": question, "session_id": None, "picked_device_id": picked}
-        chat.Answerer(cfg, api=api, model=model)(q, Task(1, 240, time.monotonic() + 240, row))
+        raw: list[str] = []
+        ans = chat.Answerer(cfg, api=api, model=model)
+        ans.on_raw_answer = lambda _tid, a: raw.append(a)   # 只供评测的钩子（老版本的 chat 没有它，设了也不用）
+        ans(q, Task(1, 240, time.monotonic() + 240, row))
     (status, out), = q.done
     usage = [ev.get("usage") or {} for ev in events if ev["type"] in ("model", "model_error")]
     return {"question": question, "status": status, "answer": out.get("answer") or "", "candidates": out.get("candidates") or [],
             "sources": out.get("sources") or [], "tools": out.get("tools") or [], "steps": q.steps, "reqs": world.reqs, "world": world,
-            "events": events, "tool_numbers": [x for v in results for x in walk_numbers(v, world.names)],
+            "events": events, "raw": raw[-1] if raw else None, "tool_numbers": [x for v in results for x in walk_numbers(v, world.names)],
             "calls": len(usage), "tokens": sum(int(u.get("total_tokens") or 0) for u in usage),
             "cost": sum(cost_cny(u, cfg.insight) for u in usage)}
+
+
+def raw_line(r: dict) -> str | None:
+    """回答被换成程序的固定句（没查到数据 / 不能操作）时，替换前模型的原话（-v 时打出来）。"""
+    fixed = {AC.NO_DATA_TEXT, getattr(chat, "OP_TEXT", None)} - {None}
+    if r.get("raw") and r["answer"] in fixed and r["raw"].strip() != r["answer"]:
+        return f"      原话：{r['raw']}"
+    return None
 
 
 def walk_numbers(v, names) -> list[float]:
@@ -400,6 +411,8 @@ def main(argv=None) -> int:
         if bad or warn or a.verbose:
             print(f"      回答：{r['answer']}")
         if a.verbose:
+            if line := raw_line(r):
+                print(line)
             turn = 0
             for ev in r["events"]:
                 if ev["type"] in ("model", "model_error"):
