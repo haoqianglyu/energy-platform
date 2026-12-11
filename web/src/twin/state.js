@@ -34,7 +34,7 @@ export const MEDIA = { air: '压缩空气', water: '水', chw_s: '冷冻水供�
 export const medium = (m) => (MEDIA[m] ? m : 'air')
 export function legendMedia(layout) {
   if (!layout) return []
-  const pipes = layout.view2d?.nodes ? (layout.topology?.pipes || []).filter((p) => layout.view2d.pipes?.[p.id]) : null
+  const pipes = layout.view2d?.nodes ? pipes2D(layout) : null
   const used = new Set(pipes ? pipes.map((p) => medium(p.medium)) : layout.links?.length ? ['air'] : [])
   return Object.keys(MEDIA).filter((m) => used.has(m))
 }
@@ -63,6 +63,27 @@ export const isCard = (d) => CARD_TYPES.has(d.type) || !DRAWN_TYPES.has(d.type) 
   (d.type === 'sensor' && Object.keys(d.values_meta || {}).length > 1)
 /** 只在 3D 里出现的布局对象（货架等家具）：2D 工艺图不画 */
 export const only3d = (layout) => (!layout ? layout : { ...layout, devices: layout.devices.filter((d) => d.view !== '3d') })
+/** 自动排布画不了的类型（冷机、冷却塔、分集水器、末端）：和后端 twin_auto.SCHEMATIC_ONLY 同一张清单（tests/twin-e0.vitest.js 钉住两边一致）。
+ *  图里一台都没有（空压站）→ 坐标式图按自动排布的样子画（autoLook）；有任何一台（冷站）→ 维持坐标式画法（编辑器设计 §2.2） */
+export const SCHEMATIC_ONLY = new Set(['chiller', 'tower', 'water_header', 'zone'])
+export const autoLook = (layout) => !!layout && !layout.devices.some((d) => d.view !== '3d' && SCHEMATIC_ONLY.has(d.type))
+/** 图例按水系统（冷站）出：有坐标式图、且不是按自动排布样子画的（固化过的空压站仍按空压站：有卸载灯带、压力 / 功率） */
+export const waterLegend = (layout) => !!layout?.view2d && !autoLook(layout)
+/** 坐标式图要画的管道：topology.pipes（旧格式没有拓扑时用工艺连线 links 补，id 写成「a>b」），
+ *  有折线（view2d.pipes）的照折线画，没有折线、两端设备都有坐标（不是母管）的按接口自动走线（编辑器设计 §2.1） */
+export function pipes2D(layout) {
+  const v = layout.view2d || {}, topo = layout.topology?.pipes || []
+  let all = topo.length ? topo : (layout.links || []).map(([a, b]) => ({ id: `${a}>${b}`, a: [a], b: [b] }))
+  // 按自动排布样子画的图（autoLook）：自动走线只画工艺连线 links（同自动排布图；links 可能被站点文件覆盖、不等于拓扑），手画了折线的照旧画
+  if (topo.length && autoLook(layout)) {
+    const byPair = new Map()
+    for (const p of topo) if (!byPair.has(`${p.a?.[0]}>${p.b?.[0]}`)) byPair.set(`${p.a?.[0]}>${p.b?.[0]}`, p)
+    const out = [...new Set((layout.links || []).map(([a, b]) => `${a}>${b}`))].map((k) => byPair.get(k) || { id: k, a: [k.split('>')[0]], b: [k.split('>')[1]] })
+    all = [...out, ...topo.filter((p) => v.pipes?.[p.id] && !out.includes(p))]
+  }
+  const on2d = new Set(layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => d.id))
+  return all.filter((p) => v.pipes?.[p.id] || (on2d.has(p.a?.[0]) && on2d.has(p.b?.[0]) && p.a[0] !== p.b[0]))
+}
 
 export const SEV_RANK = { critical: 3, warning: 2, info: 1 }
 export const SEV_NAME = { critical: '严重', warning: '警告', info: '提示' }
@@ -288,21 +309,26 @@ export function cardNeedH(d, w) {
   return 10 + CARD_Y.row + (lines - 1) * CARD_Y.step + rows * CARD_Y.step + CARD_Y.foot   // 10：卡片在占位框里上下各缩 5
 }
 
+// 一台设备在自动排布图里的占位 [沿工艺方向, 横向, 名称折行?]。
+// 卡片：卡高取「默认占位」和「按行数算的高度」较大者（横向是 [1]、纵向是 [0]），宽度不变
+function sizeOf(d, orient, S, w) {
+  const s = S[isCard(d) ? 'panel' : d.type] || [80, 60]
+  // 横向图：名称一行放不下（标签块按占位宽度排）就折两行，占位加高一行（第三项 true 告诉标签块可以折行）
+  if (!isCard(d)) return orient === 'h' && d.name && tw(d.name) > s[0] ? [s[0], s[1] + 28, true] : s
+  const hi = orient === 'h' ? 1 : 0
+  const need = cardNeedH(d, w ?? s[orient === 'h' ? 0 : 1])
+  if (need <= s[hi]) return s
+  return hi ? [s[0], need] : [need, s[1]]
+}
+/** 横向自动排布图里这台设备的占位 { w, h, wrap? }：坐标式图按自动排布的样子画（autoLook）时用同一把尺 */
+export const boxH = (d) => { const [w, h, wrap] = sizeOf(d, 'h', SIZE.h); return { w, h, ...(wrap && { wrap }) } }
+
 export function layout2D(layout, orient = 'h', vspan = V_SPAN) {
   // 窄手机：竖排里 300 宽的占位（罐 / 过滤器 / 冷干机 / 总管 / 通用卡片等）收到 vspan，空压机一格收到 vspan / 3（取整，三台一排正好放下）。
   // 符号大小不变，只是文字区变窄（各图元按 n.w 截断）；narrow 标在节点上，图元据此去掉次要信息（只在 vspan < 300 时）
   const narrow = orient === 'v' && vspan < V_SPAN
   const S = !narrow ? SIZE[orient] : Object.fromEntries(Object.entries(SIZE.v).map(([k, [a, b]]) => [k, [a, k === 'compressor' ? Math.min(b, Math.floor(vspan / 3)) : Math.min(b, vspan)]]))
-  // 卡片：卡高取「默认占位」和「按行数算的高度」较大者（横向是 [1]、纵向是 [0]），宽度不变
-  const sz = (d, w) => {
-    const s = S[isCard(d) ? 'panel' : d.type] || [80, 60]
-    // 横向图：名称一行放不下（标签块按占位宽度排）就折两行，占位加高一行（第三项 true 告诉标签块可以折行）
-    if (!isCard(d)) return orient === 'h' && d.name && tw(d.name) > s[0] ? [s[0], s[1] + 28, true] : s
-    const hi = orient === 'h' ? 1 : 0
-    const need = cardNeedH(d, w ?? s[orient === 'h' ? 0 : 1])
-    if (need <= s[hi]) return s
-    return hi ? [s[0], need] : [need, s[1]]
-  }
+  const sz = (d, w) => sizeOf(d, orient, S, w)
   const dmap = depths(layout)
   const raw = []
   for (const d of layout.devices) if (dmap.has(d.id)) (raw[dmap.get(d.id)] ||= []).push(d)
@@ -414,8 +440,10 @@ export function layout2D(layout, orient = 'h', vspan = V_SPAN) {
     : { w: lenAcross, h: lenAlong + extra, nodes, links, extras, orient, rows }
 }
 
-function route(A, B, orient, ta, tb) {
-  if (!A || !B) return ''
+/** 管道走线（自动排布图和坐标式图共用，编辑器设计 §2.1）：A、B 是两端设备的占位 { x, y, w, h }（中心坐标），
+ *  ta、tb 是类型（按 port() 取出口 / 进口偏移）。横向：同高直连，否则 Z 形（在两台中间拐）。返回折线点 [[x, y], …]，没有一端时返回 null */
+export function routePts(A, B, orient, ta, tb) {
+  if (!A || !B) return null
   const o1 = port(ta, orient)[1], i2 = port(tb, orient)[0]
   let pts
   if (orient === 'h') {
@@ -437,8 +465,42 @@ function route(A, B, orient, ta, tb) {
           : [[A.x, y1], [A.x, my], [B.x, my], [B.x, y2]]
     }
   }
-  return pipePath(pts)
+  return pts
 }
+export const route = (A, B, orient, ta, tb) => { const pts = routePts(A, B, orient, ta, tb); return pts ? pipePath(pts) : '' }
+
+/** 固化（编辑器设计 §2.2）：把当前的横向自动排布（layout2D(…, 'h')，货架等只在 3D 的不算）一次写成显式坐标，
+ *  给 views.2d.nodes 用：{ 设备 id: [x, y] }。纯函数；固化后坐标式图（autoLook）画出来和自动排布图一样 */
+export function freeze2D(layout) {
+  const g = layout2D(only3d(layout), 'h')
+  return Object.fromEntries([...g.nodes].map(([id, n]) => [id, [n.x, n.y]]))
+}
+/** 按自动排布样子画的坐标式图（autoLook）的整幅 { x, y, w, h }：从 0 起，包住全部设备占位，规则同 layout2D 横向——
+ *  右、下各留 20（PAD），只有工艺外设备（不在连线里）伸到最下面时下边留 16（layout2D 另起一排的 extra）。
+ *  固化后正好等于自动排布图的 w × h（例外：工艺线很短、工艺外设备排出一排比 760 宽时，自动排布图会把超出 w 的裁掉，这里包住）。
+ *  不用 view2d.size：后端合并时会把它撑到至少 1400 × 640（twin_store 合并改动层） */
+export function frame2D(layout) {
+  const v = layout.view2d || {}, P = 20, flow = new Set((layout.links || []).flat())
+  const bs = layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => ({ ...boxH(d), x: +v.nodes[d.id][0], y: +v.nodes[d.id][1], ex: !flow.has(d.id) }))
+  // 手画的母管 / 折线也包进来（固化出来的图没有这些，不影响和自动排布图一样）
+  for (const q of [...Object.values(v.bars || {}).flat(), ...Object.values(v.pipes || {}).flat()]) if (Array.isArray(q)) bs.push({ x: +q[0], y: +q[1], w: 0, h: 0 })
+  if (!bs.length) return { x: 0, y: 0, w: 1400, h: 640 }
+  const x = Math.min(0, ...bs.map((b) => b.x - b.w / 2 - P)), y = Math.min(0, ...bs.map((b) => b.y - b.h / 2 - P))
+  return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2 + P)) - x, h: Math.max(...bs.map((b) => b.y + b.h / 2 + (b.ex ? 16 : P))) - y }
+}
+/** 处理段压降括线（横向）：罐 → 总管之间（depth 在两者之间）的设备上方。nodes：Map(id → { x, y, w, depth })，两个渲染器共用 */
+export function dropSpan(nodes, from, to) {
+  const A = nodes.get(from), B = nodes.get(to)
+  if (!A || !B) return null
+  const mid = [...nodes.values()].filter((n) => n.depth > A.depth && n.depth < B.depth)
+  if (!mid.length) return null
+  const x1 = Math.min(...mid.map((n) => n.x - n.w / 2)) + 4, x2 = Math.max(...mid.map((n) => n.x + n.w / 2)) - 4
+  return { x1, x2, y: A.y - 104, cx: (x1 + x2) / 2 }
+}
+export const dropText = (t) => ({
+  text: t.value == null ? '处理段压降 —（两端读数不全）' : `处理段压降 ${t.value.toFixed(3)} MPa（两端实测相减）`,
+  warnText: t.warn ? `超过 ${t.threshold} MPa，滤芯可能堵塞` : '',
+})
 
 /**
  * 管道路径（界面设计 3.5）：只有横竖线段，拐角圆角 r；和 cross 里先画的线段（[[x1,y1],[x2,y2]]，可带第三项拱半径）相交处起一个小拱（跳线）。

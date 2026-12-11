@@ -76,3 +76,9 @@
 .tw2d .tw-node.st-run .tw-imp{animation:tw-spin 4s linear infinite}
 @keyframes tw-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.tsc-flow,.tw-halo,.tw-imp{animation:none!important}}
+/* 处理段压降（自动排布图、按自动排布样子画的坐标式图共用；从 TwinProcess2D 挪来，编辑器只用 TwinSchematic2D 时也有） */
+.tw2d .tw-drop path{fill:none;stroke:var(--tw-line);stroke-width:1}
+/* 12：手机上字不小于 12px（计划 §9.3 第 2 条；以前 11） */
+.tw2d .tw-drop-t{font-size:12px;fill:var(--tw-ink2)}
+.tw2d .tw-drop-warn path{stroke:var(--st-warn)}
+.tw2d text.tw-drop-warn,.tw2d .tw-drop-t.tw-drop-warn,.tw2d .tw-drop-t tspan{fill:var(--tw-ink);font-weight:600}

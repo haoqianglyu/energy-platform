@@ -12,6 +12,7 @@ import TwinProcess2D from './TwinProcess2D.vue'
 import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
 import { adminUrl } from '../../admin/links.js'
+import { waterLegend } from '../../twin/state.js'
 
 // 3D 分包加载失败（手机网络抖动、发版后旧页面引用的分包已删）：组件没加载出来就发不出 error，要在这里接住，退回 2D 并提示
 const Twin3D = defineAsyncComponent({
@@ -92,7 +93,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
         <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
       </div>
-      <TwinLegend class="border-t pt-2" compact :water="!!layout?.view2d" :layout="layout" :is3d="use3D" />
+      <TwinLegend class="border-t pt-2" compact :water="waterLegend(layout)" :layout="layout" :is3d="use3D" />
       <TwinSidebar v-if="selDev" class="proc-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
     </div>
   </section>

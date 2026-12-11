@@ -14,7 +14,7 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
 import TwinNode from './nodes/TwinNode.vue'
 import { fitText } from './nodes/common.js'
-import { layout2D, vspanOf, tw, linkFlows, devView, primaryValue, isCard, only3d, medium } from '../../twin/state.js'
+import { layout2D, vspanOf, tw, linkFlows, devView, primaryValue, isCard, only3d, medium, autoLook, frame2D, dropSpan, dropText } from '../../twin/state.js'
 
 const props = defineProps({
   layout: Object, live: Object, selected: String,
@@ -42,11 +42,15 @@ const coord = computed(() => !!props.layout?.view2d?.nodes && !(simple.value && 
 // 竖排按容器宽度给可用宽度（计划 §9.3 第 2 条）：内容宽 − 16（图四周留白），夹在 270–300；≥ 316 宽时就是 300，和以前一样
 const vspan = computed(() => (o.value === 'v' ? vspanOf(width.value) : undefined))
 const g = computed(() => (lay2.value && !coord.value ? layout2D(lay2.value, o.value, vspan.value) : null))
+// 固化过的空压站（有坐标、没有冷站类型，编辑器设计 §2.2）：坐标式图按自动排布的样子画，横向时尺寸规则（横滑、限高）也和自动排布图一样，按整幅算。
+// 竖排（有水管等、不算简单图的空压站在手机上）照旧由坐标式图自己横滑
+const air = computed(() => coord.value && o.value === 'h' && autoLook(lay2.value))
+const fr = computed(() => g.value || (air.value ? frame2D(lay2.value) : null))
 const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
-const scroll = computed(() => !!g.value && minS.value > 0 && width.value / g.value.w < minS.value)
+const scroll = computed(() => !!fr.value && minS.value > 0 && width.value / fr.value.w < minS.value)
 const svgStyle = computed(() => {
-  if (scroll.value) return { width: g.value.w * minS.value + 'px', maxWidth: 'none', height: 'auto', maxHeight: 'none' }
-  const st = props.maxH && g.value ? { maxHeight: Math.max(props.maxH, g.value.h * minS.value) + 'px' } : {}
+  if (scroll.value) return { width: fr.value.w * minS.value + 'px', maxWidth: 'none', height: 'auto', maxHeight: 'none' }
+  const st = props.maxH && fr.value ? { maxHeight: Math.max(props.maxH, fr.value.h * minS.value) + 'px' } : {}
   // 竖排在较宽容器（768 平板）里限宽 480 居中，不拉成整屏大图
   if (o.value === 'v' && !props.fit && width.value > 560) Object.assign(st, { maxWidth: '480px', marginInline: 'auto' })
   return Object.keys(st).length ? st : null
@@ -69,14 +73,9 @@ const drop = computed(() => {
   if (!t || !g.value) return null
   const A = g.value.nodes.get(t.from), B = g.value.nodes.get(t.to)
   if (!A || !B) return null
-  const text = t.value == null ? '处理段压降 —（两端读数不全）' : `处理段压降 ${t.value.toFixed(3)} MPa（两端实测相减）`
-  const warnText = t.warn ? `超过 ${t.threshold} MPa，滤芯可能堵塞` : ''
   if (o.value === 'h') {
-    const mid = [...g.value.nodes.values()].filter((n) => n.depth > A.depth && n.depth < B.depth)
-    if (!mid.length) return null
-    const x1 = Math.min(...mid.map((n) => n.x - n.w / 2)) + 4, x2 = Math.max(...mid.map((n) => n.x + n.w / 2)) - 4
-    const y = A.y - 104
-    return { h: true, x1, x2, y, text, warnText, warn: t.warn, cx: (x1 + x2) / 2 }
+    const sp = dropSpan(g.value.nodes, t.from, t.to)
+    return sp && { h: true, ...sp, ...dropText(t), warn: t.warn }
   }
   const row = g.value.rows.find((r) => r.ids.some((id) => { const n = g.value.nodes.get(id); return n.depth > A.depth && n.depth < B.depth }))
   if (!row) return null
@@ -93,7 +92,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 
 <template>
   <div ref="root" class="tw2d-wrap tw-canvas" :class="{ 'tw2d-fit': fit, 'tw2d-scroll': scroll }">
-    <TwinSchematic2D v-if="coord" :layout="layout" :live="live" :selected="selected" :fit="fit" @select="sel" />
+    <TwinSchematic2D v-if="coord" :layout="layout" :live="live" :selected="selected" :fit="fit" :svg-style="air ? svgStyle || {} : null" @select="sel" />
     <svg v-else-if="g" class="tw2d" :class="`tw2d-${o}`" :style="svgStyle" :viewBox="`0 0 ${g.w} ${g.h}`" preserveAspectRatio="xMidYMid meet"
          role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
@@ -141,9 +140,4 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 @media (max-height:500px){.tw2d-fit>.tsc-root>.tsc-info{display:none}}
 .tw2d-scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tw2d-fit .tw2d{height:100%}
-.tw2d .tw-drop path{fill:none;stroke:var(--tw-line);stroke-width:1}
-/* 12：手机上字不小于 12px（计划 §9.3 第 2 条；以前 11） */
-.tw2d .tw-drop-t{font-size:12px;fill:var(--tw-ink2)}
-.tw2d .tw-drop-warn path{stroke:var(--st-warn)}
-.tw2d text.tw-drop-warn,.tw2d .tw-drop-t.tw-drop-warn,.tw2d .tw-drop-t tspan{fill:var(--tw-ink);font-weight:600}
 </style>
