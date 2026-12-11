@@ -63,7 +63,7 @@ describe('模拟后端：草稿读写', () => {
     expect(call('GET', 43, undefined, '', { ...ME, caps: { twin_layout: { access: 'ro', scope: 'platform' } } }).status).toBe(403)
   })
   test('内容里的 station / tenant 不是本项目 422（同后端 _shape），是本项目的照存', () => {
-    const tctx = { ...ctx, stationOf: (id) => ({ ...ctx.stationOf(id), tenant_id: 't-1' }) }
+    const tctx = { ...ctx, stationOf: (id) => ({ ...ctx.stationOf(id), tenant: 't-1' }) }   // 同 mock.js projDb 的形状（tenant 字段）
     const put = (content) => twinApi('PUT', '/admin/projects/45/twin/draft', new URLSearchParams(), { draft_rev: 0, mode: 'overlay', content }, ME, tctx)
     for (const extra of [{ station: 'st-other' }, { tenant: 't-2' }]) {
       const r = put({ ...emptyOverlay(), ...extra })
