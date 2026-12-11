@@ -9,7 +9,10 @@
 --   反向 SQL 认不出它不是种子建的。改编码和删除都只对没被型号引用过（locked = false）的类别有效；已锁定的两样都做不了
 --   （库层守卫拦改编码和删除），这时不要执行本文件，找平台负责人另定（例如温控器换一个类别编码，走代码 PR 改 GATED_TYPES 和本文件）。
 --   只认 form_kind：model_scope 以后可能按规划 4.3 有意放开，不当成冲突。
--- 撤掉本种子：deploy/db/seed/room-thermostat-rollback.sql（回滚 99zu 之前必须先执行它）。
+-- 执行前先查一次 SELECT code, form_kind, locked FROM device_category WHERE code = 'room_thermostat'，执行时把 psql 输出（INSERT 0 1 / INSERT 0 0）
+--   和这次查询结果一起贴进部署记录，回滚时才有据可查。
+-- 撤掉本种子：deploy/db/seed/room-thermostat-rollback.sql。只有当次输出是 INSERT 0 1（确实是本种子插入的）时，回滚 99zu 之前才先执行它；
+--   确认不了就不要执行它，保留这一行，找平台负责人处理。
 -- 取值：被测设备（asset，同空压机：孪生图上图）、旧 kind other、资产编码前缀 RT、表单族 thermostat、只有平台能建型号（规划 4.3）；
 --   设备类型同名登记在 newco/device_types.py 的 GATED_TYPES，5 个标准点（室温沿用 temp_c，另 4 个新 key）在 GATED_KEYS。
 BEGIN;

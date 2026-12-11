@@ -175,6 +175,12 @@ class MigrationFileTest(unittest.TestCase):
         self.assertNotIn("DELETE FROM device_category", rb)          # 99zu 反向不删类别行（种子由 room-thermostat-rollback.sql 撤）
         self.assertLess(rb.index("device_category_backup_99zu AS SELECT"), rb.index("DROP COLUMN"))
         srb = SEED_RB.read_text(encoding="utf-8")
+        raise_msg = re.search(r"RAISE EXCEPTION '([^']*)'", rb).group(1)   # 不再无条件让人去撤种子（Fable 收口裁定）
+        for text in (raise_msg, srb[:srb.index("\nBEGIN;")], SEED.read_text(encoding="utf-8")):
+            self.assertIn("确认", text)
+            self.assertIn("INSERT 0 1", text)
+        self.assertIn("确认不了就不要执行", raise_msg)
+        self.assertIn("room-thermostat-rollback.sql", raise_msg)
         self.assertIn("SET LOCAL lock_timeout = '5s';", srb)
         self.assertLess(srb.index("device_category_backup_room_thermostat AS"), srb.index("DELETE FROM device_category"))
         self.assertLess(srb.index("DISABLE TRIGGER device_category_guard"), srb.index("ENABLE TRIGGER device_category_guard"))
