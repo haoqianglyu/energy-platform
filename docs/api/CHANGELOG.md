@@ -3,6 +3,17 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P2-11b：找设备（打分函数和只读接口）
+
+- 新接口 `GET /api/sites/{site}/devices/find?q=`（分组「AI 巡检与运行记录」）：按用户说的词在本站在用的设备里找，返回 `{status, candidates}`。
+  - `status`：`unique`（可以直接用第一名）/ `ambiguous`（第一名分数不到 0.65，或前两名差不到 0.1，要让用户点选；只说一个区域名或类型名、只说中名称或别名的一段、说了站里没有的编号（「2号总进线电表」）都不会是 unique）/ `none`（没找到）。
+  - `candidates`：最多 5 个，分数从高到低，每个 `{device_id, code, name, type_name, area, aliases, score, reasons: [{field, match, text}]}`；`area` 是区域路径（从上到下），`aliases` 含手工的和学来的别名。
+  - 比的是名称、位号、别名、类型中文名、型号、区域路径；支持拼音全拼和首字母（「一号冷机」打 yhlj 或 1hlj，「2号空压机」打 2hkyj、ehkyj 或 erhaokongyaji 都行）、数字后面的「号」可省（「3车间」=「3号车间」）、中文数字和阿拉伯数字互通（「二号」「两号」「2#」都当「2号」）、同音字和一个错字、「3 号车间的空压机」这种区域加类型的说法。打分规则在 `newco/devfind.py`。
+  - 权限和 AI 问询同一条边界：只给平台管理员。代理商管理员、客户侧四个角色、AI 巡检账号对自己看得见的站也 403。还要过站点可见范围、产品模块闸（诊断报告，`403 product_not_enabled`）和年费许可闸（`402 license_suspended`）。
+  - `q` 去首尾空白后 1–40 个字，否则 `422 validation_failed`（在鉴权之后才校验）。只读，不记审计；已移出的设备、别站的设备不返回。
+- 开关 `AI_CHAT`（P2-11a 已加，默认 0）：关时这个接口对所有人 `404 not_found`（`q` 缺失或不合格也是 404）。现有接口行为不变，无破坏性变更。
+- 新依赖 `pypinyin==0.55.0`（纯 Python，`requirements.txt`）。
+
 ## 2026-12-10 · P2-01a：型号规格表和回填（只改库）
 
 - 接口不变，`openapi.json` 不变。迁移 `99zr-model-spec.sql`：新表 `model_spec`（系列下的规格），`device` / `device_asset` 加可空 `spec_id`，现有每个型号回填一条默认规格、现有设备和台账指过去；`device.rated` 不动。规格接口、配入带规格在 P2-01b（开关 `MODEL_SPEC`）。
