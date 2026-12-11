@@ -322,6 +322,8 @@ class RegistryDbTest(unittest.TestCase):
         names = [t["name"] for t in self.req("platform-admin", "GET", "/api/admin/models/twin-templates").json()["items"]]
         self.assertEqual(names, list(twin_site.load_templates()))
         bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+        self.su.execute("DELETE FROM model_spec WHERE model_id IN (SELECT id FROM device_model WHERE brand_id = %s AND model_no = 'ZZ-TWIN-1')",
+                        (bid,))   # 新建型号会顺带建默认规格（P2-01b），先删规格
         self.su.execute("DELETE FROM device_model WHERE brand_id = %s AND model_no = 'ZZ-TWIN-1'", (bid,))   # 重跑时「清单内新建 201」照样走到
         body = {"category_code": "flow_meter", "brand_id": bid, "model_no": "ZZ-TWIN-1"}
         r = self.req("platform-admin", "POST", "/api/admin/models", json={**body, "twin_template": "zz.no_such"})
@@ -339,6 +341,7 @@ class RegistryDbTest(unittest.TestCase):
             self.assertEqual((r.status_code, r.json().get("twin_template")), (200, want), r.text)
 
     def test_brand_alias_dup_and_flow(self):
+        self.su.execute("DELETE FROM model_spec WHERE brand_id IN (SELECT id FROM device_brand WHERE code LIKE 'zz-%')")   # P2-01b 默认规格
         self.su.execute("DELETE FROM device_brand WHERE code LIKE 'zz-%'")
         r = self.req("platform-admin", "POST", "/api/admin/models/brands", json={"code": "zz-chnt", "name": "c h n t"})
         self.assertEqual(r.status_code, 409, r.text)

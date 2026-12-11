@@ -7,6 +7,7 @@
 - 回填：先执行反向 SQL 回到迁移前，按部署顺序 import-models + backfill-assets 造出现有型号 / 设备 / 台账，再正迁。
 - 反向：迁移后的结构快照去掉 99zr 的对象 = 反向后的快照；再正迁 = 迁移后的快照。
 """
+import contextlib
 import os
 import re
 import unittest
@@ -21,6 +22,18 @@ ROLLBACK = ROOT / "deploy" / "db" / "rollback" / "99zr-model-spec.sql"
 TABLES = ("device", "device_asset", "device_model", "model_variant", "model_spec")
 NEW_CONSTRAINTS = {"device_spec_fk", "device_spec_model_chk", "device_asset_spec_fk"}
 NEW_TRIGGERS = {"device_spec_follow", "device_asset_spec_follow"}
+
+
+@contextlib.contextmanager
+def pre_01b():
+    """本文件里模拟「迁移前」的用例先执行反向 SQL（没有 model_spec 表），再走 import-models / backfill-assets / 接口。那时配的是
+    P2-01a 之前的代码，还没有 P2-01b 加的这几步读写 model_spec 的地方，这里把它们换成空操作：
+    建默认规格（registry.ensure_default_specs）、查规格型号重复（registry.spec_no_taken）、原位更换换型号时清规格抄来的 rated
+    （api_admin_devcfg._drop_spec_rated）。"""
+    with mock.patch("newco.registry.ensure_default_specs", return_value=0), \
+         mock.patch("newco.registry.spec_no_taken", return_value=None), \
+         mock.patch("newco.api_admin_devcfg._drop_spec_rated"):
+        yield
 
 
 def _strip_tx(sql: str) -> str:
@@ -137,8 +150,9 @@ class ModelSpecDbTest(unittest.TestCase):
         from newco import registry
         with self.su.transaction(force_rollback=True):
             self.rollback()
-            registry.import_models(self.su, registry.load_templates())
-            registry.backfill_assets(self.su)
+            with pre_01b():   # 迁移前的库配的是迁移前的代码：那时 import-models / backfill-assets 还不建默认规格
+                registry.import_models(self.su, registry.load_templates())
+                registry.backfill_assets(self.su)
             tenant, sid = self.station()
             m = self.model("ZZ-SPEC-1", rated='{"rated_kw": 37, "fad_m3min": 6.2}')
             m_bare = self.model("ZZ-SPEC-BARE")                                   # 没有设备的型号也建默认规格
@@ -463,7 +477,9 @@ class OldApiUnchangedDbTest(unittest.TestCase):
         ModelSpecDbTest.forward(self)
 
     def test_old_api_responses_unchanged(self):
-        before, after = self.scenario(migrated=False), self.scenario(migrated=True)
+        with pre_01b():   # 迁移前那一遍整段（导入、登记网关、配入、更换……）都按 P2-01b 之前的代码走
+            before = self.scenario(migrated=False)
+        after = self.scenario(migrated=True)
         self.assertEqual([r[:3] for r in after], [r[:3] for r in before])
         self.assertEqual([r[2] for r in before], [200, 200, 201, 201, 200, 200, 200, 200, 200, 200])
         ib, ia = {}, {}

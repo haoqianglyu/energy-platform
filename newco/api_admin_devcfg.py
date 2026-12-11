@@ -31,7 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, diag_task, listing, siteconf, stage
+from . import api_admin_models, authz, diag_task, listing, siteconf, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -145,18 +145,43 @@ def _bus(c, gid: str, code: str | None) -> tuple | None:
     return r
 
 
-def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None) -> tuple | None:
-    """点表版本：给了就核对属于该型号且已发布；没给取该型号最新已发布（§3.3 第 2 步）。被测设备（型号没有点表）→ None。"""
+def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None, variant_id: int | None = None) -> tuple | None:
+    """点表版本：给了就核对属于该型号且已发布；没给取该型号最新已发布（§3.3 第 2 步）。被测设备（型号没有点表）→ None。
+    variant_id（配入时所选规格指定的用法，P2-01b）：给了就只在这个用法里取 / 核对。"""
+    vq, va = (" AND variant_id = %s", (variant_id,)) if variant_id is not None else ("", ())
     if profile_id is not None:
         # keep：设备已钉住的版本，停用后仍可沿用（只改名称等不应被阻断）
         r = c.execute("SELECT id, content FROM model_profile WHERE id = %s AND model_id = %s "
-                      "AND (status = 'published' OR (id = %s AND status <> 'draft'))",
-                      (profile_id, model_id, keep)).fetchone()
+                      "AND (status = 'published' OR (id = %s AND status <> 'draft'))" + vq,
+                      (profile_id, model_id, keep, *va)).fetchone()
         if not r:
-            raise ApiError(422, "点表版本不属于该型号或未发布", "config_invalid")
+            raise ApiError(422, "点表版本不属于该型号或未发布" + ("（或不属于所选规格的点表用法）" if vq else ""), "config_invalid")
         return r
-    return c.execute("SELECT id, content FROM model_profile WHERE model_id = %s AND status = 'published' "
-                     "ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id,)).fetchone()
+    return c.execute("SELECT id, content FROM model_profile WHERE model_id = %s AND status = 'published'" + vq +
+                     " ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id, *va)).fetchone()
+
+
+def _assign_spec(c, model_id: int, spec_id: int | None, asset_id: int | None) -> tuple | None:
+    """配入用的规格 (id, suffix, rated, variant_id, status)，P2-01b；None = 和以前一样（不写 spec_id / rated，触发器取默认规格）。
+    显式 spec_id：须属于该型号且启用。用 asset_id 装回闲置硬件：开关开时台账上是非默认规格就沿用（停用了也沿用，硬件就是这个规格），
+    开关关时一律不看规格。先锁型号行（FOR KEY SHARE）再锁规格（FOR SHARE，挡住并发停用），和改型号品牌（型号行 → 级联规格）同序，不死锁。"""
+    if spec_id is None and (asset_id is None or not api_admin_models.spec_enabled()):
+        return None
+    c.execute("SELECT 1 FROM device_model WHERE id = %s FOR KEY SHARE", (model_id,))
+    if spec_id is not None:
+        spec = c.execute("SELECT id, suffix, rated, variant_id, status FROM model_spec WHERE id = %s AND model_id = %s FOR SHARE",
+                         (spec_id, model_id)).fetchone()
+        if not spec or spec[4] != "active":
+            raise ApiError(422, "规格不属于该型号或已停用", "config_invalid")
+        return spec
+    return c.execute("SELECT s.id, s.suffix, s.rated, s.variant_id, s.status FROM device_asset a JOIN model_spec s ON s.id = a.spec_id "
+                     "WHERE a.id = %s AND s.suffix <> '' FOR SHARE OF s", (asset_id,)).fetchone()
+
+
+def _drop_spec_rated(c, device_id: int):
+    """原位更换换了型号：设备 rated 是从非默认规格抄来的（P2-01b 配入时），清回 {}，不把旧规格的额定参数留给新型号的设备。
+    规格由 99zr 的触发器换到新型号的默认规格。"""
+    c.execute("UPDATE device SET rated = '{}' WHERE id = %s AND spec_id IN (SELECT id FROM model_spec WHERE suffix <> '')", (device_id,))
 
 
 def _reserved(params: dict | None, keys: frozenset, what: str):
@@ -308,6 +333,8 @@ class ModelAsset(BaseModel):
     model_id: int = _F("型号 id（已启用）")
     ownership: Literal["platform", "customer"] = _F("硬件归属：platform 平台供货（缺省）/ customer 客户自有（移出即报废）", default="platform")
     sn: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = _F("铭牌序列号（选填；不填用资产编码）", default=None)
+    spec_id: int | None = _F("规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；非默认规格的额定参数抄到设备的 rated，"
+                             "规格指定了点表用法时按它取点表。不填 = 默认规格，和以前一样", default=None)
 
 
 class AssignBody(BaseModel):
@@ -566,9 +593,12 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
         raise ApiError(422, "model、asset_id、customer 必须三选一", "validation_failed")
     new = body.model or body.customer
     own = body.model.ownership if body.model else "customer"
+    spec_id = body.model.spec_id if body.model else None
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
+        if spec_id is not None and not api_admin_models.spec_enabled():
+            raise ApiError(422, "规格功能未开启（MODEL_SPEC），不能指定 spec_id", "validation_failed")
 
         def go():
             with c.transaction():
@@ -589,7 +619,10 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     model_id = new.model_id
                 kind, model_no = c.execute("SELECT c.legacy_kind, m.model_no FROM device_model m JOIN device_category c ON c.code = m.category_code "
                                            "WHERE m.id = %s", (model_id,)).fetchone()
-                prof = _profile(c, model_id, body.profile_id)
+                spec = _assign_spec(c, model_id, spec_id, body.asset_id)
+                prof = _profile(c, model_id, body.profile_id, variant_id=spec[3] if spec else None)
+                if prof is None and spec and spec[3] is not None:   # 规格指定的用法还没发布点表：别静默配成没有测点的设备
+                    raise ApiError(422, "所选规格的点表用法还没有已发布的点表", "config_invalid")
                 bus = None
                 if body.gateway_id is not None:
                     g = _gateway(c, sc, body.gateway_id, lock=True)
@@ -605,11 +638,14 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     raise ApiError(422, "选总线要先选网关", "config_invalid")
                 _check_cfg(bus[1] if bus else None, body.conn, body.overrides, prof[1] if prof else None, body.params)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, body.conn, None)
+                # 不给规格时 SQL 和以前一字不差（spec_id 由 99zr 的触发器取默认规格）。给了规格：写 spec_id，rated 只抄非默认规格的
+                # （默认规格 = 以前的行为，设备 rated 留 {}）
+                sx = (", spec_id, rated", ", %s, %s", (spec[0], Jsonb(spec[2] if spec[1] else {}))) if spec else ("", "", ())
                 did = c.execute(
                     "INSERT INTO device (tenant_id, station_id, code, name, kind, model, model_id, gateway_id, bus_id, conn, params, overrides, "
-                    "profile_id, managed_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db') RETURNING id",
+                    f"profile_id, managed_by{sx[0]}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db'{sx[1]}) RETURNING id",
                     (s[1], station_id, body.code, body.name, kind, model_no, model_id, body.gateway_id, bus[0] if bus else None, Jsonb(body.conn),
-                     Jsonb(body.params), Jsonb(body.overrides), prof[0] if prof else None)).fetchone()[0]
+                     Jsonb(body.params), Jsonb(body.overrides), prof[0] if prof else None, *sx[2])).fetchone()[0]
                 if body.asset_id is not None:
                     aid = body.asset_id
                     c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, device_id = %s WHERE id = %s",
@@ -617,9 +653,11 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     _asset_event(c, P, aid, "install", "allocated", "installed", station_id, did, s[3], {"device_code": body.code})
                 else:
                     sn = new.sn or None
-                    aid = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, created_by) "
-                                    "VALUES (%s, coalesce(%s, 'PENDING-' || gen_random_uuid()), %s, %s, 'installed', %s, %s, %s, %s) "
-                                    "RETURNING id", (model_id, sn, "vendor" if sn else "platform", own, s[3], station_id, did, P.user["id"])).fetchone()[0]
+                    aid = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, created_by"
+                                    f"{', spec_id' if spec else ''}) VALUES (%s, coalesce(%s, 'PENDING-' || gen_random_uuid()), %s, %s, 'installed', "
+                                    f"%s, %s, %s, %s{', %s' if spec else ''}) RETURNING id",
+                                    (model_id, sn, "vendor" if sn else "platform", own, s[3], station_id, did, P.user["id"],
+                                     *((spec[0],) if spec else ()))).fetchone()[0]
                     if not sn:
                         c.execute("UPDATE device_asset SET sn = asset_code WHERE id = %s", (aid,))
                     _asset_event(c, P, aid, "register", None, "installed", station_id, did, s[3],
@@ -628,7 +666,8 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                 c.execute("UPDATE device SET asset_id = %s WHERE id = %s", (aid, did))
                 _precreate_points(c, s[1], did, prof[1] if prof else None)
                 audit(c, request, "device_config.assign", "device", did, {"station_id": station_id, "asset_id": aid, "code": body.code,
-                                                                          **({"ownership": own, "via": "model"} if body.model else {})})
+                                                                          **({"ownership": own, "via": "model"} if body.model else {}),
+                                                                          **({"spec_id": spec[0]} if spec else {})})
                 return did
         did = _guard(go)
         return _dev_out(c, did, sc)
@@ -1018,6 +1057,7 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     dropped = sorted(set(ov.get("points") or {}) - set(pts))
                     if "points" in ov:
                         ov["points"] = pts
+                    _drop_spec_rated(c, device_id)
                     c.execute("UPDATE device SET model_id = %s, model = (SELECT model_no FROM device_model WHERE id = %s), profile_id = %s, overrides = %s "
                               "WHERE id = %s", (a[1], a[1], prof_id, Jsonb(ov), device_id))   # 型号文字跟着换（台账优先显示它）
                     _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)

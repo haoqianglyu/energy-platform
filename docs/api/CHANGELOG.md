@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P2-01b：规格接口、配入带规格（开关 `MODEL_SPEC`，默认关）
+
+- 新接口（分组「型号库」，开关关时整组 `404 feature_disabled`）：`GET/POST /api/admin/models/{model_id}/specs`（规格列表 / 新建）、`PATCH /api/admin/models/{model_id}/specs/{spec_id}`（修改）、`POST /api/admin/models/{model_id}/specs/batch`（批量粘贴，1–200 行，有一行不对整批不写，`422` 带 `rows: [{row, errors}]`）。权限同型号库：读 = 平台、代理商管理员（代理商只看启用的型号下启用的规格），写只给平台管理员；客户侧 403。写记审计 `model.spec_create` / `model.spec_update`。
+  - 规格 `{id, model_id, suffix, model_no, rated, variant_id, status, sort, is_default}`。默认规格（后缀空）跟随系列，`PATCH` 只能改 `sort`，其余字段 `422`。完整型号不填 = 系列型号号 + 后缀；同系列后缀、同品牌规格型号、同品牌系列型号之间都不能重复（忽略大小写、空白、`-`、`_`），撞了 `409 already_exists`。
+- `GET /api/admin/models/{model_id}`：开关开时多字段 `specs`；关时没有这个字段（响应与以前相同）。
+- `POST /api/admin/projects/{station_id}/config-devices`：`model` 里加可选 `spec_id`。给了要属于该型号且启用（否则 `422 config_invalid`）；非默认规格的 `rated` 抄到新设备的 rated；规格指定了点表用法时按它取点表（`profile_id` 给了别的用法的版本 → 422）。开关关时传 `spec_id` → `422 validation_failed`。不传 = 和以前一样。
+- `GET /api/admin/me` 的 `features` 多 `model_spec`。
+- 开关关着也变的（响应不变）：新建型号、`import-models`、`backfill-assets` 和登记网关（`POST /api/admin/gateways`）建的占位型号自动建默认规格；改型号的型号号 / 额定参数同步到默认规格；新建 / 改型号号时不能和同品牌已有的规格型号重复（库里有非默认规格时才可能，`409`；`import-models` 新建型号撞上时整批报错不写，占位型号撞上时改名）；原位更换换了型号时，从非默认规格抄来的设备 rated 清回 `{}`。改型号和并发配入撞锁时 `409 state_changed`（兜底，正常不会出现）。无破坏性变更。
+
 ## 2026-12-11 · P2-12c：问答专用全站只读账号 ai-chat
 
 接口形状不变，`openapi.json` 不变。只对登记在 `platform_reader` 表里的账号（迁移 99zt 建的 `ai-chat`）生效，其他账号的请求和响应与合并前相同。
