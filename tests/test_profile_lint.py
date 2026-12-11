@@ -3,6 +3,7 @@
 纯逻辑用例直接跑；库用例要 TEST_DB_DSN（scripts/test-db.sh / CI 建临时库）。
 """
 import copy
+import importlib.util
 import json
 import os
 import unittest
@@ -17,7 +18,8 @@ from newco.device_types import KEYS, NO_RANGE_KEYS, REQUIRED_KEYS
 from tests import test_registry as base   # 不能 import 类名：会被 discover 在本模块再跑一遍父类全部用例
 
 ROOT = Path(__file__).resolve().parent.parent
-SNAPSHOT = ROOT / "tests" / "fixtures" / "profile_lint_pointmap.json"
+FIX = ROOT / "tests" / "fixtures"
+SNAPSHOT = FIX / "profile_lint_pointmap.json"
 DSN = os.environ.get("TEST_DB_DSN")
 OFF = {"PROFILE_LINT": "0", "PROFILE_LINT_ENFORCE": "0"}
 # 合并前 ProfileOut 的字段（型号详情里每个点表版本）：开关关时不能多也不能少
@@ -85,6 +87,12 @@ class ProfileLintPureTest(unittest.TestCase):
         self.assertIn("energy_imp_kwh", got[0]["msg"])
         self.assertEqual(L.errors(got), got[:1])
         self.assertEqual(L.lint(c, "ai_module")[0]["rule"], "range_missing")   # 不在字典里的类别不查必填点
+        c["points"][1]["convert"] = {"kind": "ma_linear", "in": [4, 20], "out": [0, 1.6]}   # 换算输出量程算已写
+        self.assertNotIn("range_missing", [x["rule"] for x in L.lint(c, "ai_module")])
+        for bad in ({"out": [5, 1]}, {"out": "x"}, "x", {"kind": "ma_linear"}):
+            c["points"][1]["convert"] = bad
+            self.assertEqual(L.lint(c, "ai_module")[0]["rule"], "range_missing", bad)
+        del c["points"][1]["convert"]
         self.assertEqual(L.lint(c, None)[0]["rule"], "range_missing")
         c["manual"] = "DDSU666.004 使用说明书"
         self.assertEqual(L.lint(c, "ai_module")[-1]["rule"], "manual_version")
@@ -145,6 +153,19 @@ class ProfileLintDbTest(unittest.TestCase):
 
     def _publish(self, pid):
         return self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
+
+    def test_flags_off_match_main_baseline(self):
+        """两个开关都关：发布（成功 / 原有校验不过）、型号详情、/api/admin/me（平台、代理商）的完整响应和状态码，
+        和合并前 origin/main（c188f0a）代码实际跑出来的基线逐字相同。基线怎么生成见 fixtures/profile_lint_off_baseline_gen.py。"""
+        spec = importlib.util.spec_from_file_location("profile_lint_off_baseline_gen", FIX / "profile_lint_off_baseline_gen.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        want = json.loads((FIX / "profile_lint_off_baseline.json").read_text(encoding="utf-8"))
+        got = gen.scenario(lambda who, method, path, **kw: self.req(who, method, path, **kw))
+        self.assertEqual(list(got), list(want))
+        for k in want:
+            with self.subTest(k=k):
+                self.assertEqual(got[k], want[k])
 
     def test_admin_me_features(self):
         """关：features 没有 profile_lint 键，其余和开时逐字相同；开：profile_lint = true。"""

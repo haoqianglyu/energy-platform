@@ -6,7 +6,7 @@ level：error = 不合规范（PROFILE_LINT_ENFORCE=1 时发布拦；以后提�
 规则：
 - validate      发布校验 registry.validate_profile 的每一条问题，一律 error（不改那段校验，发布原有判定不变）
 - required_key  类别的必填测点（device_types.REQUIRED_KEYS）缺了，error
-- range_missing 模拟量测点没写量程（range），warn（量程写了但形状不对属于 validate）
+- range_missing 模拟量测点没写量程（range），warn（量程写了但形状不对属于 validate）；带 convert.out 的（如 4–20 mA 换算）算已写
 - manual_missing / manual_version  没写手册出处（manual），或出处里看不出版本，warn
 纯函数、不连库、不抛异常（型号详情对每个版本都调）。
 """
@@ -37,6 +37,12 @@ def _item(rule: str, level: str, where: str, msg: str) -> dict:
     return {"rule": rule, "level": level, "where": where, "msg": msg}
 
 
+def _convert_out(p: dict) -> bool:
+    """换算（convert）里写了输出量程 out: [下限, 上限]，等于写了物理量程。"""
+    out = p.get("convert").get("out") if isinstance(p.get("convert"), dict) else None
+    return isinstance(out, list) and len(out) == 2 and all(type(x) in (int, float) for x in out) and out[0] < out[1]
+
+
 def lint(content, category: str | None) -> list[dict]:
     out = [_item("validate", "error", "content", m) for m in registry.validate_profile(content)]
     if not isinstance(content, dict):
@@ -51,7 +57,7 @@ def lint(content, category: str | None) -> list[dict]:
         if not isinstance(p, dict):
             continue
         k = p.get("key")
-        if isinstance(k, str) and k in KEYS and k not in NO_RANGE_KEYS and p.get("range") is None:
+        if isinstance(k, str) and k in KEYS and k not in NO_RANGE_KEYS and p.get("range") is None and not _convert_out(p):
             out.append(_item("range_missing", "warn", f"points[{i}]", f"测点 {k} 没写量程 range: [下限, 上限]"))
     manual = content.get("manual")
     if not isinstance(manual, str) or not manual.strip():
