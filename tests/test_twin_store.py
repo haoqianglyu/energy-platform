@@ -215,6 +215,107 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(doc["title"], "1 号空压站 · 工艺流程")
 
 
+class HideBridgeTest(unittest.TestCase):
+    """问题 B = A（编辑器设计 §9）：隐藏恰好一进一出、介质相同的节点，前后两台自动接上；分支、介质不同、手工管道照旧。
+    底图：st-demo-01 + 过滤器 f1、冷干机 d1，罐 → f1 → d1 → 总管 → 车间 = p4、p5、p6、p7。"""
+
+    def chain(self):
+        code, devs, pts, stype = fixture("st-demo-01")
+        extra = [{"code": c, "name": c, "kind": "other", "model": None, "rated": {}, "measures": None, "retired": False,
+                  "device_type": t, "twin_template": tpl} for c, t, tpl in
+                 (("f1", "x_filter", "filter.line"), ("d1", "x_dryer", "dryer.refrigerated"))]
+        b = twin_auto.generate(code, devs + extra, pts, stype)
+        self.assertEqual([(p["id"], p["from"], p["to"]) for p in b["topology"]["pipes"][3:]],
+                         [("p4", "v1:out", "f1:in"), ("p5", "f1:out", "d1:in"), ("p6", "d1:out", "hdr:a"), ("p7", "hdr:b", "ws:a")])
+        return b
+
+    def pipes(self, doc):
+        return [(p["id"], p["from"], p["to"], p.get("medium")) for p in doc["topology"]["pipes"]]
+
+    def links(self, doc):
+        return twin_site.compile_site(doc)["links"]
+
+    def test_single_hide_in_chain(self):
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["f1"]},
+              "views": {"2d": {"pipes": {"p4": [[1, 1], [2, 2]], "p5": [[3, 3], [4, 4]], "p6": [[5, 5], [6, 6]]}}}}
+        doc, issues = twin_store.apply(b, ov)
+        self.assertEqual(issues, [])
+        self.assertEqual(self.pipes(doc)[3:], [("p4+p5", "v1:out", "d1:in", "air"), ("p6", "d1:out", "hdr:a", "air"),
+                                               ("p7", "hdr:b", "ws:a", "air")])
+        self.assertEqual(doc["views"]["2d"]["pipes"], {"p6": [[5, 5], [6, 6]]})   # 换掉的两根的走线拿掉，新管道自动走线
+        out = twin_site.compile_site(doc)
+        self.assertEqual([i for i in out["issues"] if i["level"] == "error" or i["code"] == "unknown_ref"], [])
+        self.assertIn(["v1", "d1"], out["links"])
+        self.assertFalse([lk for lk in out["links"] if "f1" in lk])
+        hdr = next(p for p in b["topology"]["pipes"] if p["id"] == "p6")
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["hdr"]}})   # 总管一进一出：罐后的 d1 直接到车间
+        self.assertIn(("p6+p7", "d1:out", "ws:a", "air"), self.pipes(doc))
+        self.assertEqual(hdr, next(p for p in b["topology"]["pipes"] if p["id"] == "p6"))   # 不改入参
+
+    def test_two_adjacent_hidden(self):
+        b = self.chain()
+        for hide in (["f1", "d1"], ["d1", "f1"]):   # 和隐藏顺序无关，id 一样
+            doc, issues = twin_store.apply(b, {"schema": OV, "assets": {"hide": hide}})
+            self.assertEqual(issues, [])
+            self.assertEqual(self.pipes(doc)[3:], [("p4+p5+p6", "v1:out", "hdr:a", "air"), ("p7", "hdr:b", "ws:a", "air")])
+            self.assertEqual(errors(doc), [])
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1", "d1", "hdr"]}})   # 一路隐藏到总管：罐直连车间
+        self.assertEqual(self.pipes(doc)[3:], [("p4+p5+p6+p7", "v1:out", "ws:a", "air")])
+
+    def test_branch_or_mixed_medium_not_bridged(self):
+        b = self.chain()
+        doc, issues = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["v1"]}})   # 罐三进一出：不接，连着的都去掉
+        self.assertEqual(issues, [])
+        self.assertEqual([p[0] for p in self.pipes(doc)], ["p5", "p6", "p7"])
+        self.assertEqual(errors(doc), [])
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"]}})   # 只有一根出管：照旧去掉
+        self.assertEqual([p[0] for p in self.pipes(doc)], ["p2", "p3", "p4", "p5", "p6", "p7"])
+        mixed = copy.deepcopy(b)
+        mixed["topology"]["pipes"][4]["medium"] = "water"   # p5（f1 → d1）换介质
+        doc, _ = twin_store.apply(mixed, {"schema": OV, "assets": {"hide": ["f1"]}})
+        self.assertEqual([p[0] for p in self.pipes(doc)][3:], ["p6", "p7"])
+        doc, _ = twin_store.apply(mixed, {"schema": OV, "assets": {"hide": ["f1", "v1"]}})   # 罐是分支、f1 前面没人可接
+        self.assertEqual([p[0] for p in self.pipes(doc)], ["p6", "p7"])
+
+    def test_restore_brings_pipes_back(self):
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["f1"], "patch": {"f1": {"name": "前置过滤器"}}},
+              "bindings": {"f1": {"dp": "ai8-01:p1"}},
+              "views": {"2d": {"nodes": {"f1": [500, 300]}}, "3d": {"place": {"f1": {"pos": [1, 2]}}}}}
+        _, issues = twin_store.apply(b, ov)
+        self.assertEqual(issues, [])   # 指向隐藏节点的项不报（§3.6），隐藏时编辑器不用拿掉
+        ov["assets"]["hide"] = []
+        doc, _ = twin_store.apply(b, ov)
+        self.assertEqual(doc["topology"], b["topology"])
+        self.assertEqual(next(a for a in doc["assets"] if a["id"] == "f1")["name"], "前置过滤器")
+        self.assertEqual(doc["views"]["2d"]["nodes"]["f1"], [500, 300])
+        _, issues = twin_store.apply(b, {"schema": OV, "assets": {"patch": {"gone-1": {"name": "x"}}}})
+        self.assertEqual([i["code"] for i in issues], ["overlay_orphan"])   # 真没有的节点照旧报
+
+    def test_manual_pipes_untouched(self):
+        b = self.chain()
+        manual = [{"id": "m1", "from": "v1:out", "to": "f1:in", "medium": "air"},
+                  {"id": "m2", "from": "f1:out", "to": "d1:in", "medium": "air"},
+                  {"id": "m3", "from": "d1:out", "to": "hdr:a", "medium": "air"}]
+        ov = {"schema": OV, "assets": {"hide": ["f1"]}, "topology": {"pipes_mode": "manual", "pipes": manual},
+              "views": {"2d": {"pipes": {"m1": [[1, 1], [2, 2]]}}}}
+        doc, issues = twin_store.apply(b, ov)
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m3"])   # 不自动接，连着 f1 的照旧去掉并报
+        self.assertEqual([(i["code"], i["path"]) for i in issues],
+                         [("overlay_orphan", "topology.pipes[0]"), ("overlay_orphan", "topology.pipes[1]")])
+        self.assertEqual(doc["views"]["2d"]["pipes"], {"m1": [[1, 1], [2, 2]]})   # 手工走线不动
+
+    def test_issues_do_not_leak_ids(self):
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["f1", "nope-x"], "patch": {"nope-y": {"name": "x"}}}}
+        doc, issues = twin_store.apply(b, ov)
+        self.assertEqual(len(issues), 2)
+        for i in issues:
+            self.assertFalse(any(x in i["msg"] + i["path"] for x in ("f1", "nope", "v1", "d1")), i)
+        self.assertEqual(errors(doc), [])
+
+
 class BuildTest(unittest.TestCase):
     @staticmethod
     def ident(d):

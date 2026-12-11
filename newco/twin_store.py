@@ -16,6 +16,9 @@ api._twin_layout 串起来；这里提供：
    "views": {"2d": {"size", "nodes": {id: [x, y(, 朝向)]}, "pipes", "labels", "notes", "areas"}, "3d": {"place": {…}}}}
 合并顺序：底图 → hide → patch → add → bindings → pipes → views。指向底图里已经没有的 id 的项忽略，记 overlay_orphan；
 类型不对的段整段忽略，记 overlay_bad。问题项只写位置（如 assets.hide[2]、views.2d.nodes 第 3 项），不写 id / 名称。
+隐藏（编辑器设计 §9 问题 B = A、§3.6）：指向隐藏节点的 patch / bindings / 坐标 / 3D 摆放静默忽略（不报 orphan），恢复后原样回来；
+管道是自动的时候，隐藏的节点恰好一进一出、介质相同，前一台直接连到后一台（_bridge），其余连着隐藏节点的管道照旧去掉；
+管道归人管（manual）时不自动接。
 
 2D 坐标（PR-1 评审建议 1）：改动层只存人摆过的节点；没摆过的跟着底图走。底图网格坐标会随设备增删变（删掉同排中间一台，
 后面的整体左移），所以合并时没摆过的节点如果和已摆的节点重叠，就沿同一行往右挪到空位；底图没给坐标的节点（空压站底图
@@ -119,6 +122,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     # ---- patch ----
     byid = {a.get("id"): a for a in assets}
     for n, (k, p) in enumerate(section(oa, "patch", dict, "assets.patch").items(), 1):
+        if k in hidden:   # 指向隐藏节点的项不报（§3.6）：隐藏时编辑器不用拿掉，恢复后名字原样回来
+            continue
         if k not in byid or not isinstance(p, dict):
             note("overlay_orphan", "assets.patch", f"第 {n} 项指向的节点底图里没有（或不是对象），已忽略")
             continue
@@ -141,6 +146,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
 
     # ---- bindings ----
     for n, (k, b) in enumerate(section(ov, "bindings", dict, "bindings").items(), 1):
+        if k in hidden:
+            continue
         if k not in ids or not isinstance(b, dict):
             note("overlay_orphan", "bindings", f"第 {n} 项指向的节点图上没有（或不是对象），已忽略")
             continue
@@ -187,8 +194,13 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
         topo["pipes"] = pipes
     elif isinstance(topo.get("pipes"), list):   # auto：底图的管道，去掉连着隐藏节点的；patch 换了模板后接口没了的也去掉
-        pipes = [p for p in topo["pipes"] if not (isinstance(p, dict) and any(
-            isinstance(e, str) and e.split(":", 1)[0] in hidden for e in (p.get("from"), p.get("to"))))]
+        # 问题 B = A：隐藏的节点恰好一进一出、介质相同 → 前一台直接连到后一台（_bridge）；其余连着隐藏节点的照旧去掉
+        gone = {p.get("id") for p in topo["pipes"] if _touches(p, hidden)}
+        pipes = [p for p in _bridge(topo["pipes"], hidden) if not _touches(p, hidden)]
+        for v in (ov.get("views"), doc.get("views")):   # 被换掉的管道的 2D 走线一起拿掉，新管道自动走线
+            v2 = v.get("2d") if isinstance(v, dict) else None
+            if isinstance(v2, dict) and isinstance(v2.get("pipes"), dict):
+                v2["pipes"] = {k: r for k, r in v2["pipes"].items() if k not in gone}
         topo["pipes"] = [p for p in pipes if ends_ok(p)]
         if len(topo["pipes"]) < len(pipes):
             note("overlay_orphan", "topology.pipes", f"{len(pipes) - len(topo['pipes'])} 根自动管道的接口在改过的模板里没有，已去掉")
@@ -203,7 +215,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     for n, (k, pos) in enumerate(section(ov2, "nodes", dict, "views.2d.nodes").items(), 1):
         if k in ids and _pos(pos):
             pinned[k] = pos
-        else:
+        elif k not in hidden:
             note("overlay_orphan", "views.2d.nodes", f"第 {n} 项的节点图上没有（或坐标不对），已忽略")
     v2d = {k: v for k, v in b2d.items() if k != "nodes"}
     for k in ("size", "pipes", "labels", "notes", "areas"):
@@ -230,8 +242,9 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             v3d = views["3d"]
             v3d["place"] = {k: v for k, v in place.items()
                             if k in ids and not (isinstance(v, dict) and v.get("on") is not None and v["on"] not in ids)}
-            if len(v3d["place"]) < len(place):
-                note("overlay_orphan", "views.3d.place", f"{len(place) - len(v3d['place'])} 项的节点图上没有，已忽略")
+            lost = len([k for k in place if k not in hidden]) - len(v3d["place"])
+            if lost:
+                note("overlay_orphan", "views.3d.place", f"{lost} 项的节点图上没有，已忽略")
         else:
             note("overlay_bad", "views.3d.place", "类型不对，整段忽略")
 
@@ -245,6 +258,37 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     if isinstance(ov.get("title"), str):
         doc["title"] = ov["title"]
     return doc, issues
+
+
+def _node(e) -> str | None:
+    return e.split(":", 1)[0] if isinstance(e, str) else None
+
+
+def _touches(p, hidden: set) -> bool:
+    return isinstance(p, dict) and (_node(p.get("from")) in hidden or _node(p.get("to")) in hidden)
+
+
+def _bridge(pipes: list, hidden: set) -> list:
+    """隐藏节点恰好一进一出（只连这两根管、介质相同、前后不是同一台）→ 两根换成一根：前一台的出口 → 后一台的进口。
+    新管道 id = 被换掉的管道 id 用「+」连起来（相邻两台都隐藏时三根并一根），和处理顺序无关；只带 id / from / to / medium，
+    kind 两根相同时保留。其余情况（分支、多进多出、介质不同）不动，由调用方照旧去掉。"""
+    out = list(pipes)
+    for h in sorted(hidden):
+        near = [p for p in out if _touches(p, {h})]
+        ins = [p for p in near if _node(p.get("to")) == h and _node(p.get("from")) != h]
+        outs = [p for p in near if _node(p.get("from")) == h and _node(p.get("to")) != h]
+        if len(near) != 2 or len(ins) != 1 or len(outs) != 1:
+            continue
+        a, b = ins[0], outs[0]
+        if a.get("medium") != b.get("medium") or _node(a.get("from")) == _node(b.get("to")):
+            continue
+        p = {"id": f"{a.get('id')}+{b.get('id')}", "from": a.get("from"), "to": b.get("to")}
+        if a.get("medium") is not None:
+            p["medium"] = a["medium"]
+        if a.get("kind") is not None and a.get("kind") == b.get("kind"):
+            p["kind"] = a["kind"]
+        out = [p if x is a else x for x in out if x is not b]
+    return out
 
 
 def _tpl(T: dict, a: dict) -> dict:
