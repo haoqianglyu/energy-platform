@@ -2,12 +2,12 @@
 // - 内容和上次存的一样（键的顺序不算）就不发请求；同一时间只发一个，期间再要存的排到这次之后，存的是那时的最新内容。
 // - 成功：换上返回的 draft_rev，「已存的内容」记成发出时的那份（发出后又改的仍算没保存）。
 // - 409 draft_conflict：本地改动不动，记下对方信息（status = 'conflict'），由界面弹冲突窗；「用我的覆盖」带 409 里给的 draft_rev 再存。
-// put(draft_rev, content) → { draft_rev, at }；current() → 当前改动层。
+// put(draft_rev, content) → { draft_rev, at }；current() → 当前改动层；sent()：真的发出请求那一刻调一下（E3b 记下发出时的改动序号）。
 import { shallowReactive } from 'vue'
 import { sameOverlay } from './model.js'
 import { draftConflict } from '../api.js'
 
-export function makeSaver(put, current) {
+export function makeSaver(put, current, sent = () => {}) {
   const s = shallowReactive({ rev: 0, saved: null, at: null, busy: false, again: false, status: 'idle', conflict: null, error: null })
   /** 打开 / 载入对方的：draft_rev 一律用草稿接口给的；saved = 打开时的改动层（没改过不存） */
   s.open = (rev, overlay, at = null) => Object.assign(s, { rev, saved: overlay, at, again: false, status: 'idle', conflict: null, error: null })
@@ -22,7 +22,7 @@ export function makeSaver(put, current) {
   async function run(rev) {
     const body = current()
     if (rev === s.rev && sameOverlay(body, s.saved)) return 'same'
-    s.busy = true
+    s.busy = true; sent()
     try {
       const r = await put(rev, body)
       Object.assign(s, { rev: r.draft_rev, saved: body, at: r.at || new Date().toISOString(), status: 'saved', conflict: null, error: null })

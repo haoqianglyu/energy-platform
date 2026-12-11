@@ -31,7 +31,11 @@ async function req(method, path, body, signal) {
     body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
-  if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters, detailInfo(json))
+  if (!res.ok) {
+    const e = new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters, detailInfo(json))
+    e.retryAfter = res.headers.get('retry-after')   // 429 / 503 时服务端让等多久（秒数或 HTTP 日期）；孪生编辑器的自动重试会照着等
+    throw e
+  }
   return json
 }
 
