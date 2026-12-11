@@ -16,7 +16,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 })
 import { me } from '../src/admin/me.js'
 import Models from '../src/admin/views/Models.vue'
-import { ratedBody, missing } from '../src/admin/modelForms.js'
+import { ratedBody, missing, specFields } from '../src/admin/modelForms.js'
 import CONTRACT from './fixtures/p2-05-rated-contract.json'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
@@ -174,5 +174,23 @@ describe('假数据（mockModels.js）：开关开时新建型号同后端 model
     } finally { store.clear() }
     expect(modelsApi('POST', '/admin/models', [], { ...base, category_code: 'power_meter', model_no: 'P5-E' }, pm).status).toBe(201)
     vi.unstubAllGlobals()
+  })
+})
+
+describe('P2-05 规格参数边界（评审第 1 轮）', () => {
+  const blank = () => ({ phase: '', ext_ct: null, lo: '', hi: '', spec: {} })
+  test('键名是原型上的名字（constructor）：没填就算没填，不把 Object 函数发出去', () => {
+    const schema = [{ key: 'constructor', name: '构造', unit: '', required: true }]
+    expect(missing('device', blank(), schema)).toEqual(['构造'])
+    expect(ratedBody('device', blank(), schema)).toBe(null)
+  })
+  test('重复键只出第一个', () => {
+    const schema = [{ key: 'a', name: '甲', unit: '' }, { key: 'a', name: '乙', unit: '' }, { key: 'b', name: '丙', unit: '' }]
+    expect(specFields('device', schema).map((s) => s.name)).toEqual(['甲', '丙'])
+  })
+  test('数字转换：前导零留字符串，负数、小数、0 转数', () => {
+    const schema = ['p', 'q', 'r', 's', 't'].map((key) => ({ key, name: key, unit: '' }))
+    const f = { ...blank(), spec: { p: '0402', q: '-5', r: '1.5', s: '0', t: 'R134a' } }
+    expect(ratedBody('device', f, schema)).toEqual({ p: '0402', q: -5, r: 1.5, s: 0, t: 'R134a' })
   })
 })
