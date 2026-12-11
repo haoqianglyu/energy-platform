@@ -216,6 +216,7 @@ services:
       LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 1 = 年费许可已停的站跳过巡检和日报
       PRODUCT_ENFORCE: ${PRODUCT_ENFORCE:-0}   # 1 = 没开通设备运维的项目跳过巡检和日报（和 api 的接口拦截同一个开关）
       AI_CHAT: ${AI_CHAT:-0}   # AI 问询总开关（和 api 同一个）：1 = serve 另起问答领取线程（newco/agent/chat.py）；0 = 不起，巡检照旧
+      PROFILE_AI_IMPORT: ${PROFILE_AI_IMPORT:-0}   # 点表 AI 导入（和 api 同一个）：1 = serve 另起导入领取线程，子进程解析上传的文件（newco/agent/importq.py）；0 = 不起
       TZ: Asia/Shanghai
       NEWCO_CONFIG_LOCAL: /app/config-local    # config-local/ai-sites.yaml 额外开启的站（与 api 界面开关同一份），启动时读
     volumes:
@@ -224,7 +225,7 @@ services:
       db: { condition: service_healthy }
       api: { condition: service_started }
     stop_grace_period: 5s
-    mem_limit: 200m
+    mem_limit: 512m   # 原 200m；点表导入的解析子进程另要内存（子进程地址空间上限 384 MB，问题 N7；部署前核对生产机内存）
 
   # 大模型中转（薄版，newco/llm_relay.py）：网关令牌 → 百炼 qwen-plus。同一镜像、单进程（限额 / 并发计数在进程内存）。
   # **暂缓（11-14 技术负责人决定）**：agent 先在云端跑，不部署中转。放在单独 profile llm-relay，默认不拉起；

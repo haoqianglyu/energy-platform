@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-28b：点表 AI 导入的文件抽取（开关 `PROFILE_AI_IMPORT`，默认 0）
+
+接口形状不变（`openapi.json` 无变化），开关开时任务的状态和字段开始有值（开关关时 agent 不领任务，行为同前）：
+- agent 领到任务：`uploaded` → `running`，`started_at` 有值。
+- 抽取成功：**状态仍是 `running`**（抽取和 AI 整理是同一次处理的两段，P2-29a 整理完才到 `need_review`），`GET /api/admin/profile-imports/{id}` 的 `extracted` 变成 `{"format": "xlsx" | "csv" | "docx" | "pdf", ...文件概况, "blocks": [{位置..., "text"}]}`。位置：xlsx `sheet` / `row` / `col`；csv `row` / `col`；docx 正文 `para`，表格 `table` / `row` / `col`；pdf `page` / `line`（都从 1 起）。`duration_s` 有值、`finished_at` 仍为空。
+- 文件不能用 → `failed`，`error` 是给人看的中文原因：文件损坏、PDF 加密、PDF 超过 200 页、CSV 编码不是 UTF-8 / GBK、没有文字（扫描件）、文字过多、解析超时（60 秒）、解析程序异常退出。
+- 处理中被取消的：状态保持 `cancelled`、不写 `extracted`，但 agent 照写 `tokens` / `cost_cny` / `duration_s`，当天的 2 元预占随即释放。
+
 ## 2026-12-11 · P2-06a：型号和品牌归属、可见范围
 
 库加型号 / 品牌归属（迁移 `99zw-model-owner`），所有读型号库的入口按「公共 + 自己私有」过滤（`newco/model_vis.py`）。现在库里没有私有型号（代理商建私有型号在 P2-06b，开关 `AGENT_MODELS`），除下面第一条外各接口响应和之前相同；响应形状不变。

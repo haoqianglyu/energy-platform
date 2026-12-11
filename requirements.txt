@@ -10,3 +10,6 @@ httpx==0.28.1
 openai==3.51.0
 cryptography==46.0.3
 pypinyin==0.55.0   # 找设备的拼音全拼 / 首字母（P2-11b）；纯 Python，自带词典，无编译依赖
+openpyxl==3.1.5      # 点表 AI 导入的文件抽取（P2-28b）：只有 agent 的解析子进程导入（newco/profile_extract.py）
+pypdf==7.3.1         # 同上；加密 PDF 要 cryptography（上面已有）
+python-docx==1.2.0   # 同上；带 lxml（manylinux 有现成 wheel）
