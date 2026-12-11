@@ -1,0 +1,32 @@
+{
+  "_doc": "P2-05 新建型号的 rated 前后端契约：web/tests/p2-05-model-forms.vitest.js 核对前端 ratedBody / missing 的输出（rated、front_ok），tests/test_p2_05_rated_contract.py 核对 newco/category_forms.model_issues 对同一个 rated 的结论（back_ok），并要求前端放行的后端一定收。",
+  "cases": [
+    {"name": "三相外接互感器电表 + 规格参数", "kind": "meter", "schema": [{"key": "i_max_a", "name": "最大电流", "unit": "A", "required": true}],
+     "form": {"phase": "3P", "ext_ct": true, "lo": "", "hi": "", "spec": {"i_max_a": " 6 "}}, "rated": {"i_max_a": 6, "phase": "3P", "ext_ct": true}, "front_ok": true, "back_ok": true},
+    {"name": "单相直接接入电表", "kind": "meter", "schema": [], "form": {"phase": "1P", "ext_ct": false, "lo": "", "hi": "", "spec": {}},
+     "rated": {"phase": "1P", "ext_ct": false}, "front_ok": true, "back_ok": true},
+    {"name": "电表没选相数", "kind": "meter", "schema": [], "form": {"phase": "", "ext_ct": true, "lo": "", "hi": "", "spec": {}},
+     "rated": {"phase": "", "ext_ct": true}, "front_ok": false, "back_ok": false},
+    {"name": "电表没选是否外接互感器", "kind": "meter", "schema": [], "form": {"phase": "3P", "ext_ct": null, "lo": "", "hi": "", "spec": {}},
+     "rated": {"phase": "3P", "ext_ct": null}, "front_ok": false, "back_ok": false},
+    {"name": "电表规格参数和固定字段同名：固定字段说了算", "kind": "meter", "schema": [{"key": "phase", "name": "相数", "unit": "", "required": true}],
+     "form": {"phase": "1P", "ext_ct": false, "lo": "", "hi": "", "spec": {"phase": "3P"}}, "rated": {"phase": "1P", "ext_ct": false}, "front_ok": true, "back_ok": true},
+    {"name": "压力传感器 0 ~ 1.6", "kind": "sensor", "schema": [], "form": {"phase": "", "ext_ct": null, "lo": "0", "hi": "1.6", "spec": {}},
+     "rated": {"range": [0, 1.6]}, "front_ok": true, "back_ok": true},
+    {"name": "温度传感器负下限", "kind": "sensor", "schema": [], "form": {"phase": "", "ext_ct": null, "lo": "-40", "hi": "120", "spec": {}},
+     "rated": {"range": [-40, 120]}, "front_ok": true, "back_ok": true},
+    {"name": "量程上下限相等", "kind": "sensor", "schema": [], "form": {"phase": "", "ext_ct": null, "lo": "5", "hi": "5", "spec": {}},
+     "rated": {"range": [5, 5]}, "front_ok": false, "back_ok": false},
+    {"name": "量程下限大于上限", "kind": "sensor", "schema": [], "form": {"phase": "", "ext_ct": null, "lo": "10", "hi": "2", "spec": {}},
+     "rated": {"range": [10, 2]}, "front_ok": false, "back_ok": false},
+    {"name": "量程只填了上限", "kind": "sensor", "schema": [], "form": {"phase": "", "ext_ct": null, "lo": "", "hi": "10", "spec": {}},
+     "rated": {"range": [null, 10]}, "front_ok": false, "back_ok": false},
+    {"name": "设备必填规格参数没填（后端不查 spec_schema，前端挡）", "kind": "device", "schema": [{"key": "cool_kw", "name": "额定制冷量", "unit": "kW", "required": true}],
+     "form": {"phase": "", "ext_ct": null, "lo": "", "hi": "", "spec": {}}, "rated": null, "front_ok": false, "back_ok": true},
+    {"name": "设备规格参数：数字存数、其余存字符串、空的不带", "kind": "device",
+     "schema": [{"key": "cool_kw", "name": "额定制冷量", "unit": "kW", "required": true}, {"key": "grade", "name": "能效等级", "unit": "", "required": false}, {"key": "note_x", "name": "说明", "unit": "", "required": false}],
+     "form": {"phase": "", "ext_ct": null, "lo": "", "hi": "", "spec": {"cool_kw": "500", "grade": "1 级", "note_x": "  "}}, "rated": {"cool_kw": 500, "grade": "1 级"}, "front_ok": true, "back_ok": true},
+    {"name": "温控器没有多填的", "kind": "thermostat", "schema": [], "form": {"phase": "", "ext_ct": null, "lo": "", "hi": "", "spec": {}}, "rated": null, "front_ok": true, "back_ok": true},
+    {"name": "网关没有多填的", "kind": "gateway", "schema": [], "form": {"phase": "", "ext_ct": null, "lo": "", "hi": "", "spec": {}}, "rated": null, "front_ok": true, "back_ok": true}
+  ]
+}
