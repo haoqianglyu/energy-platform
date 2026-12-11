@@ -158,7 +158,7 @@ function focusOn(id) {
   if (!b || !w) return
   const x0 = v.value.x, y0 = v.value.y, x1 = x0 + w / z, y1 = y0 + (h - 44) / z
   if (b.x - b.w / 2 >= x0 + m && b.x + b.w / 2 <= x1 - m && b.y - b.h / 2 >= y0 + m && b.y + b.h / 2 <= y1 - m) return
-  v.value = { ...v.value, x: b.x - w / 2 / z, y: b.y - h / 2 / z }
+  v.value = { ...v.value, x: b.x - w / 2 / z, y: b.y - (h - 44) / 2 / z }   // 对着上面判断用的同一块可见区的中心
 }
 defineExpose({ fit, zoomTo, focusOn })
 

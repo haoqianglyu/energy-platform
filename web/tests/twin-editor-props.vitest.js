@@ -242,3 +242,51 @@ describe('底栏和 ?select= 的边界', () => {
     expect(row('c2').dataset.state).toBe('hidden')
   })
 })
+
+// ---------- 第 1 轮评审（Codex / Opus）补的 ----------
+describe('隐藏存过、重新打开再恢复（§3.3：之前隐藏的恢复后先落到未摆放）', () => {
+  test('落到「未摆放」、名字回到台账里的叫法、画布按未摆放画；再保存时旧的位置 / 改名 / 绑定不会被带回来', async () => {
+    await open('/projects/21/twin?select=c2', { draft: DRAFT })
+    await key('h'); $('twin-save').click(); await settle()
+    const hiddenSaved = saved()
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+    const { cv } = await open('/projects/21/twin', { draft: hiddenSaved })   // 刷新：本次打开期间的 stash 没了
+    expect(row('c2').dataset.state).toBe('hidden'); expect(row('c2').textContent).toContain('2# 空压机')
+    $('twin-eye-c2').click(); await settle()
+    expect(row('c2').dataset.state).toBe('unplaced'); expect(row('c2').textContent).toContain('2# 空压机'); expect(row('c2').textContent).not.toContain('备用机')
+    expect(cv.props('unplaced')).toEqual(['c2']); expect(devOf(cv, 'c2').name).toBe('2# 空压机')
+    $('twin-save').click(); await settle()
+    const a = saved()
+    expect(a.assets?.hide).toBeUndefined(); expect(a.views['2d'].nodes.c2).toBeUndefined(); expect(a.assets?.patch?.c2).toBeUndefined(); expect(a.bindings?.c2).toBeUndefined()
+  })
+})
+
+test('边打名字边换选中：换的那一刻（还没失焦）就记一步「改名」在原来那台上，框里已经是新那台的名字', async () => {
+  const { cv } = await open('/projects/21/twin?select=c1')
+  await input('twin-name', '主机 A', null)
+  cv.vm.$emit('select', 'c2'); await settle()
+  expect(document.activeElement).toBe($('twin-name'))   // 还没失焦
+  expect($('twin-name').value).toBe('2# 空压机'); expect($('twin-undo').title).toBe('撤销：改名 1# 空压机（⌘Z）'); expect(devOf(cv, 'c1').name).toBe('主机 A')
+})
+
+test('「显示这台设备」几个字点了不触发隐藏；开关的名字来自这几个字（aria-labelledby）', async () => {
+  const { cv } = await open('/projects/21/twin?select=c1')
+  const sw = $('twin-show'), label = document.getElementById(sw.getAttribute('aria-labelledby'))
+  expect(label.textContent).toBe('显示这台设备'); expect(sw.closest('label')).toBeNull()
+  label.click(); await settle(); expect(devOf(cv, 'c1')).toBeDefined()
+  sw.click(); await settle(); expect(devOf(cv, 'c1')).toBeUndefined()
+})
+
+test('问题清单：焦点在「去摆放」上按回车不被整行拦下（链接照常跳转、不定位）；整行自己的回车 / 空格照样定位', async () => {
+  const { createRouter: cr } = await import('vue-router')
+  const router = cr({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
+  const rows = [{ level: 'warn', code: 'new_device', title: '4# 空压机', dev: 'c4' }]
+  const w = mount(TwinIssues, { props: { rows, locate: true, place: '/projects/21/twin' }, global: { plugins: [router] }, attachTo: document.body })
+  const link = w.find('[data-testid="twin-issue-place"]').element
+  const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); link.dispatchEvent(e)
+  expect(e.defaultPrevented).toBe(false); expect(w.emitted('locate')).toBeUndefined()
+  link.click(); await settle(); expect(router.currentRoute.value.fullPath).toBe('/projects/21/twin?select=c4')   // 回车在浏览器里就是这次点击（e2e 里用真键盘按）
+  const li = w.find('[data-testid="twin-issue"]')
+  await li.trigger('keydown', { key: 'Enter' }); await li.trigger('keydown', { key: ' ' })
+  expect(w.emitted('locate')).toEqual([['c4'], ['c4']]); w.unmount()
+})

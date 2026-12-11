@@ -110,7 +110,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
     <div v-else id="twin-tabpanel" role="tabpanel" aria-labelledby="twin-tab-dev" class="flex min-h-0 flex-1 flex-col" data-testid="twin-dev-props">
       <header class="border-b p-4">
         <b class="block truncate text-[15px] font-semibold">{{ dev.name }}</b>
-        <p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">本站设备 · {{ TYPE[dev.type] || dev.type }}
+        <p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">本站设备 · {{ [TYPE[dev.type] || dev.type, dev.rated_kw && `${dev.rated_kw} kW`].filter(Boolean).join(' ') }}
           <a v-if="cfgUrl" :href="cfgUrl" target="_blank" rel="noopener" class="ml-auto inline-flex items-center gap-0.5 font-medium text-primary hover:underline">设备配置<ExternalLink class="size-3" /></a></p>
       </header>
       <div class="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-[13px]">
@@ -133,9 +133,10 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
         </section>
         <section>
           <h4 class="mb-2 text-xs font-medium text-muted-foreground">在图上显示</h4>
-          <label class="flex items-center gap-2"><span class="flex-1">显示这台设备</span>
-            <button type="button" role="switch" :aria-checked="!hidden.includes(selected)" aria-label="在图上显示" class="relative h-5 w-9 rounded-full bg-primary" data-testid="twin-show" @click="emit('hide', selected)">
-              <span class="absolute top-0.5 right-0.5 size-4 rounded-full bg-primary-foreground shadow" /></button></label>
+          <!-- 文字不包 label：点字不会误触隐藏；开关用 aria-labelledby 拿名字 -->
+          <div class="flex items-center gap-2"><span id="twin-show-label" class="flex-1">显示这台设备</span>
+            <button type="button" role="switch" :aria-checked="!hidden.includes(selected)" aria-labelledby="twin-show-label" class="relative h-5 w-9 rounded-full bg-primary" data-testid="twin-show" @click="emit('hide', selected)">
+              <span class="absolute top-0.5 right-0.5 size-4 rounded-full bg-primary-foreground shadow" /></button></div>
           <p class="mt-2 text-xs leading-relaxed text-muted-foreground">关掉后进「已隐藏」，连着它的管道一起收起。不会删设备，随时能恢复。</p>
         </section>
         <section v-if="vals.length">
