@@ -405,3 +405,14 @@ describe('评审第 2 轮补的', () => {
     for (const p of shaped) expect(p.className, p.className).toContain('data-[state=inactive]:hidden')
   })
 })
+
+describe('问题清单「去摆放」（编辑器 E3a）', () => {
+  const NEW = [{ level: 'warn', code: 'new_device', msg: '本站有这台设备，图上还没摆。', device: 'c3', name: '3# 空压机' }]
+  const again = async (setup) => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; setup(); api.twinPreview.mockImplementation(async () => PREVIEW(NEW)); await route('/projects/9?tab=twin') }
+  test('能编辑、电脑宽度：「新设备没摆到图上」那行有「去摆放」，链到编辑器 ?select=；只读角色、手机宽度都没有', async () => {
+    await again(() => {})
+    expect($$('twin-issue-place').map((a) => a.getAttribute('href'))).toEqual(['/projects/9/twin?select=c3'])
+    await again(() => { as('viewer'); twinApi(STATUS({ can_edit: false })) }); expect($$('twin-issue-place')).toEqual([])
+    await again(() => { phone = true; as('platform_admin'); twinApi() }); expect($('twin-issue-list')).not.toBeNull(); expect($$('twin-issue-place')).toEqual([])
+  })
+})

@@ -3,23 +3,29 @@
 // - 这张图：标题（可改）、已上图 / 未摆放 / 已隐藏三个数、设备清单（点名字 = 选中并居中；眼睛 = 隐藏 / 恢复；未摆放琥珀虚线、已隐藏灰色划线）。
 // - 选中设备：名称、位号（问题 C：只改图上的显示，写明台账里叫什么 + 恢复原名 + 设备配置 ↗）、X / Y、在图上显示开关、读数（只看）、
 //   从图上隐藏 H、回到自动位置。名字随打字即时变（emit draft），回车 / 失焦才算一步改动（emit rename），Esc 取消。
-// 改动都抛给编辑器（它管撤销栈和改动层），这里不碰改动层。
+// 改动都抛给编辑器（它管撤销栈和改动层），这里不碰改动层。names：已隐藏设备隐藏前在图上的名字 / 位号（隐藏时从改动层拿掉、编辑器记着）。
+// 回车 / Esc 在中文输入法选词时（isComposing）不算：选词的回车不提交，取消候选的 Esc 不取消整个编辑。
 import { ref, computed, watch, nextTick } from 'vue'
 import { Eye, EyeOff, ExternalLink, Undo2, Gauge } from '@lucide/vue'
 import { fmtVal } from '@/twin/state.js'
 
 const props = defineProps({ layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
-  title: String, live: Object, cfgUrl: String })
+  title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset'])
 const tab = ref(props.selected ? 'dev' : 'map')
-watch(() => props.selected, (id) => { tab.value = id ? 'dev' : 'map' })
+watch(() => props.selected, (id, old) => {
+  // 正打着名字 / 位号 / 坐标就换了选中：先把这一笔记在原来那台上，框里再换成新那台的
+  if (editing.value && editing.value !== 'title' && old) done(editing.value)
+  tab.value = id ? 'dev' : 'map'
+}, { flush: 'sync' })
 
 const TYPE = { compressor: '空压机', tank: '储气罐', filter: '过滤器', dryer: '干燥机', header: '总管', workshop: '用气车间', controller: '联控柜', sensor: '传感器', meter: '电表', panel: '卡片' }
 const all = computed(() => (props.auto?.devices || []).filter((d) => d.view !== '3d'))
 const onMap = computed(() => new Map((props.layout?.devices || []).map((d) => [d.id, d])))
 const rows = computed(() => all.value.map((d) => {
   const hid = props.hidden.includes(d.id), un = props.unplaced.includes(d.id), cur = onMap.value.get(d.id) || d
-  return { id: d.id, name: hid ? d.name : cur.name, tag: hid ? d.tag : cur.tag, state: hid ? 'hidden' : un ? 'unplaced' : 'placed' }
+  const nm = hid ? { ...d, ...props.names[d.id] } : cur
+  return { id: d.id, name: nm.name, tag: nm.tag, state: hid ? 'hidden' : un ? 'unplaced' : 'placed' }
 }))
 const count = (s) => rows.value.filter((r) => r.state === s).length
 
@@ -46,10 +52,19 @@ function done(k) {
   refill()
 }
 function cancel(k, e) {
+  if (e.isComposing) return
   editing.value = null
   if (k === 'title') tf.value = props.title || ''
   else { refill(); emit('draft', null) }
   e.target.blur()
+}
+const enter = (e) => { if (!e.isComposing) e.target.blur() }
+// 页签：左右方向键切换（WAI-ARIA tabs），焦点跟着走
+const tabs = ref(null)
+function arrow(e) {
+  const next = tab.value === 'map' && dev.value ? 'dev' : 'map'
+  if (next === tab.value) return
+  tab.value = next; nextTick(() => tabs.value?.querySelector(`[aria-selected="true"]`)?.focus())
 }
 const typing = (k) => { if (!editing.value) eid = props.selected; editing.value = k; if (k === 'name') emit('draft', { id: eid, name: f.value.name }) }
 const nameInput = ref(null)
@@ -62,15 +77,15 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
 
 <template>
   <aside class="flex w-[300px] flex-none flex-col border-l bg-card" aria-label="属性" data-testid="twin-panel">
-    <div class="flex px-2" role="tablist">
-      <button type="button" role="tab" :aria-selected="tab === 'map'" :class="[TAB, tab === 'map' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground']" data-testid="twin-panel-map" @click="tab = 'map'">这张图</button>
-      <button type="button" role="tab" :aria-selected="tab === 'dev'" :disabled="!dev" :class="[TAB, tab === 'dev' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground', !dev && 'opacity-40']" data-testid="twin-panel-dev" @click="tab = 'dev'">选中设备</button>
+    <div ref="tabs" class="flex px-2" role="tablist" aria-label="属性" @keydown.left.prevent="arrow" @keydown.right.prevent="arrow">
+      <button type="button" role="tab" id="twin-tab-map" aria-controls="twin-tabpanel" :tabindex="tab === 'map' ? 0 : -1" :aria-selected="tab === 'map'" :class="[TAB, tab === 'map' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground']" data-testid="twin-panel-map" @click="tab = 'map'">这张图</button>
+      <button type="button" role="tab" id="twin-tab-dev" aria-controls="twin-tabpanel" :tabindex="tab === 'dev' ? 0 : -1" :aria-selected="tab === 'dev'" :disabled="!dev" :class="[TAB, tab === 'dev' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground', !dev && 'opacity-40']" data-testid="twin-panel-dev" @click="tab = 'dev'">选中设备</button>
     </div>
 
-    <div v-if="tab === 'map' || !dev" class="flex min-h-0 flex-1 flex-col">
+    <div v-if="tab === 'map' || !dev" id="twin-tabpanel" role="tabpanel" aria-labelledby="twin-tab-map" class="flex min-h-0 flex-1 flex-col">
       <section class="border-b p-4">
         <label class="mb-1.5 block text-xs font-medium text-muted-foreground" for="twin-title">标题</label>
-        <input id="twin-title" v-model="tf" :class="IN" data-testid="twin-title" placeholder="图上不写标题" @input="editing = 'title'" @keydown.enter="$event.target.blur()" @keydown.esc="cancel('title', $event)" @blur="editing === 'title' && done('title')" />
+        <input id="twin-title" v-model="tf" :class="IN" data-testid="twin-title" placeholder="留空 = 用自动图的标题" @input="editing = 'title'" @keydown.enter="enter" @keydown.esc="cancel('title', $event)" @blur="editing === 'title' && done('title')" />
         <div class="mt-3 grid grid-cols-3 gap-2 text-center" data-testid="twin-counts">
           <div v-for="[s, t] in [['placed', '已上图'], ['unplaced', '未摆放'], ['hidden', '已隐藏']]" :key="s" class="rounded-lg bg-muted/60 py-2">
             <b class="block font-mono text-[17px] font-semibold" :class="s === 'unplaced' && count(s) && 'text-warning-ink'">{{ count(s) }}</b><span class="text-xs text-muted-foreground">{{ t }}</span></div>
@@ -80,7 +95,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
         <li v-for="r in rows" :key="r.id" class="flex items-center gap-1 rounded-lg pr-1" :data-state="r.state" :data-id="r.id"
             :class="[r.state === 'unplaced' && 'border border-dashed border-warning/70 bg-warning/5', r.id === selected && 'bg-primary-soft']">
           <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-muted/60 disabled:cursor-default disabled:hover:bg-transparent"
-                  :disabled="r.state === 'hidden'" @click="emit('select', r.id, true)">
+                  :disabled="r.state === 'hidden'" :aria-current="r.id === selected ? 'true' : undefined" @click="emit('select', r.id, true)">
             <span class="truncate" :class="r.state === 'hidden' && 'text-muted-foreground line-through'">{{ r.name }}</span>
             <span v-if="r.tag" class="flex-none font-mono text-[11px] text-muted-foreground">{{ r.tag }}</span>
             <span v-if="r.state === 'unplaced'" class="ml-auto flex-none text-[11px] text-warning-ink">未摆放</span>
@@ -92,7 +107,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
       </ul>
     </div>
 
-    <div v-else class="flex min-h-0 flex-1 flex-col" data-testid="twin-dev-props">
+    <div v-else id="twin-tabpanel" role="tabpanel" aria-labelledby="twin-tab-dev" class="flex min-h-0 flex-1 flex-col" data-testid="twin-dev-props">
       <header class="border-b p-4">
         <b class="block truncate text-[15px] font-semibold">{{ dev.name }}</b>
         <p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">本站设备 · {{ TYPE[dev.type] || dev.type }}
@@ -102,9 +117,9 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
         <section>
           <h4 class="mb-2 text-xs font-medium text-muted-foreground">基本</h4>
           <label class="mb-2 grid grid-cols-[44px_1fr] items-center gap-2"><span>名称</span>
-            <input ref="nameInput" v-model="f.name" :class="IN" data-testid="twin-name" @input="typing('name')" @keydown.enter="$event.target.blur()" @keydown.esc="cancel('name', $event)" @blur="editing === 'name' && done('name')" /></label>
+            <input ref="nameInput" v-model="f.name" :class="IN" data-testid="twin-name" @input="typing('name')" @keydown.enter="enter" @keydown.esc="cancel('name', $event)" @blur="editing === 'name' && done('name')" /></label>
           <label class="grid grid-cols-[44px_1fr] items-center gap-2"><span>位号</span>
-            <input v-model="f.tag" :class="[IN, 'font-mono']" placeholder="不显示" data-testid="twin-tag" @input="typing('tag')" @keydown.enter="$event.target.blur()" @keydown.esc="cancel('tag', $event)" @blur="editing === 'tag' && done('tag')" /></label>
+            <input v-model="f.tag" :class="[IN, 'font-mono']" placeholder="不显示" data-testid="twin-tag" @input="typing('tag')" @keydown.enter="enter" @keydown.esc="cancel('tag', $event)" @blur="editing === 'tag' && done('tag')" /></label>
           <p class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">只改图上的显示。设备台账里仍叫「{{ led.name }}」。
             <button v-if="dev.name !== led.name || (dev.tag ?? '') !== (led.tag ?? '')" type="button" class="font-medium text-primary hover:underline" data-testid="twin-name-reset"
                     @click="emit('rename', selected, { name: led.name ?? '', tag: led.tag ?? '' })">恢复原名</button></p>
@@ -113,13 +128,13 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <h4 class="mb-2 text-xs font-medium text-muted-foreground">位置</h4>
           <div class="grid grid-cols-2 gap-2">
             <label v-for="k in ['x', 'y']" :key="k" class="flex items-center gap-2"><span class="w-3 uppercase text-muted-foreground">{{ k }}</span>
-              <input v-model="f[k]" type="number" step="10" :class="[IN, 'font-mono']" :data-testid="`twin-pos-${k}`" @input="typing(k)" @keydown.enter="$event.target.blur()" @keydown.esc="cancel(k, $event)" @blur="editing === k && done(k)" /></label>
+              <input v-model="f[k]" type="number" step="10" :class="[IN, 'font-mono']" :data-testid="`twin-pos-${k}`" @input="typing(k)" @keydown.enter="enter" @keydown.esc="cancel(k, $event)" @blur="editing === k && done(k)" /></label>
           </div>
         </section>
         <section>
           <h4 class="mb-2 text-xs font-medium text-muted-foreground">在图上显示</h4>
           <label class="flex items-center gap-2"><span class="flex-1">显示这台设备</span>
-            <button type="button" role="switch" aria-checked="true" aria-label="在图上显示" class="relative h-5 w-9 rounded-full bg-primary" data-testid="twin-show" @click="emit('hide', selected)">
+            <button type="button" role="switch" :aria-checked="!hidden.includes(selected)" aria-label="在图上显示" class="relative h-5 w-9 rounded-full bg-primary" data-testid="twin-show" @click="emit('hide', selected)">
               <span class="absolute top-0.5 right-0.5 size-4 rounded-full bg-primary-foreground shadow" /></button></label>
           <p class="mt-2 text-xs leading-relaxed text-muted-foreground">关掉后进「已隐藏」，连着它的管道一起收起。不会删设备，随时能恢复。</p>
         </section>

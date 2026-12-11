@@ -151,8 +151,15 @@ function wheel(e) {
 const zoomBy = (k) => { v.value = zoomAt(v.value, v.value.z * k, size.value.w / 2, size.value.h / 2) }
 const zoomTo = (z) => zoomBy(clampZ(z) / v.value.z)
 const fit = () => { if (props.layout && size.value.w) v.value = fitView(frame2D(props.layout), size.value.w, size.value.h - 44) }   // 底下 44 留给缩放条
-/** 把一台设备挪到画布正中（右栏清单点名字、问题条「定位」、?select= 进来），缩放不变 */
-function focusOn(id) { const b = boxOf(id); if (b && size.value.w) v.value = { ...v.value, x: b.x - size.value.w / 2 / v.value.z, y: b.y - (size.value.h - 44) / 2 / v.value.z } }
+/** 让一台设备露出来（右栏清单点名字、问题条「定位」、?select= 进来）：已经整个在可见区里（留 40 px 边，底下再让出缩放条）就不动，
+ *  否则挪到画布正中；缩放不变 */
+function focusOn(id) {
+  const b = boxOf(id), { w, h } = size.value, z = v.value.z, m = 40 / z
+  if (!b || !w) return
+  const x0 = v.value.x, y0 = v.value.y, x1 = x0 + w / z, y1 = y0 + (h - 44) / z
+  if (b.x - b.w / 2 >= x0 + m && b.x + b.w / 2 <= x1 - m && b.y - b.h / 2 >= y0 + m && b.y + b.h / 2 <= y1 - m) return
+  v.value = { ...v.value, x: b.x - w / 2 / z, y: b.y - h / 2 / z }
+}
 defineExpose({ fit, zoomTo, focusOn })
 
 const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || e.target?.isContentEditable

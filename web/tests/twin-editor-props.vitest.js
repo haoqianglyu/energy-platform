@@ -7,9 +7,10 @@ import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const api = vi.hoisted(() => ({}))
+const calls = vi.hoisted(() => [])
 const toasts = vi.hoisted(() => [])
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign((m) => toasts.push(m), { success: vi.fn(), error: vi.fn() }) }))
-vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
+vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (calls.push(k), k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
 import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA } from '../src/admin/twin-editor/model.js'
 import { freeze2D } from '../src/twin/state.js'
@@ -22,7 +23,7 @@ const settle = async () => { for (let i = 0; i < 10; i++) { await flushPromises(
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
 const mounted = []
 const anim = Element.prototype.animate
-beforeEach(() => { Element.prototype.animate = undefined; toasts.length = 0 })
+beforeEach(() => { Element.prototype.animate = undefined; toasts.length = 0; calls.length = 0 })
 afterEach(() => { Element.prototype.animate = anim; mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k]; globalThis.localStorage?.clear?.() })
 
 const P = { id: 21, code: 'st-21', name: '一号空压站', tenant: { id: 1, name: '华东精密' } }
@@ -33,7 +34,7 @@ function stub(o = {}) {
   Object.assign(api, {
     project: async () => P, twin: async () => ({ station_id: 21, source: 'db', published: { id: 7, seq: 7, mode: 'overlay' }, draft_rev: 3, draft: null, can_edit: true, issues: {}, devices: {} }),
     twinLive: async () => ({ devices: { c1: { state: 'LOAD', values: [{ key: 'p', name: '排气压力', value: 0.72, unit: 'MPa' }] } } }),
-    twinDraft: async () => ({ draft_rev: 5, mode: null, content: null }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }),
+    twinDraft: async () => (o.draft ? { draft_rev: 5, mode: 'overlay', content: o.draft } : { draft_rev: 5, mode: null, content: null }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }),
     twinPreview: vi.fn(async () => ({ layout: mockTwinLayout(), issues: o.issues || [] })),
     twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })),
   })
@@ -164,5 +165,80 @@ describe('底栏问题条和「去摆放」', () => {
     const w = mount(TwinIssues, { props: { rows, locate: true, place: '/projects/21/twin' }, global: { plugins: [router] } })
     expect(w.findAll('[data-testid="twin-issue-place"]').map((a) => a.attributes('href'))).toEqual(['/projects/21/twin?select=c4'])
     await w.setProps({ place: undefined }); expect(w.find('[data-testid="twin-issue-place"]').exists()).toBe(false); w.unmount()
+  })
+})
+
+// ---------- 自审（#160）补的 ----------
+const saved = (k = -1) => api.twinSaveDraft.mock.calls.at(k)[2]
+const writes = () => calls.filter((k) => !['project', 'twin', 'twinDraft', 'twinPreview', 'twinExport', 'twinLive'].includes(k))   // 打开时的读之外
+const nodes = Object.fromEntries(Object.entries(pos).map(([k, p]) => [k, [p[0], p[1]]]))
+const DRAFT = { schema: OVERLAY_SCHEMA, views: { '2d': { nodes } }, assets: { patch: { c2: { name: '备用机', tag: 'B-2' } } }, bindings: { c2: { p_kw: 'meter-c2:p_total' } } }
+
+describe('保存出去的内容（问题 C：只改图上的显示，不碰台账）', () => {
+  test('改名 / 改位号后保存：只发一次存草稿，内容里只多了 assets.patch.c1.{name, tag}，别的接口一个没调', async () => {
+    await open('/projects/21/twin?select=c1')
+    calls.length = 0
+    await input('twin-name', '主机 A'); await input('twin-tag', 'GA-01')
+    $('twin-save').click(); await settle()
+    expect(writes()).toEqual(['twinSaveDraft'])
+    expect(saved()).toEqual({ schema: OVERLAY_SCHEMA, assets: { patch: { c1: { name: '主机 A', tag: 'GA-01' } } } })
+  })
+  test('隐藏后保存：这台的位置、改名、绑定都从改动层拿掉，只在 assets.hide 里；恢复后再保存，三样原样回来', async () => {
+    await open('/projects/21/twin?select=c2', { draft: DRAFT })
+    await key('h'); $('twin-save').click(); await settle()
+    const a = saved()
+    expect(a.assets.hide).toEqual(['c2']); expect(a.views['2d'].nodes.c2).toBeUndefined(); expect(a.assets.patch?.c2).toBeUndefined(); expect(a.bindings?.c2).toBeUndefined()
+    expect(a.views['2d'].nodes.c1).toEqual(nodes.c1)   // 别的设备不动
+    $('twin-eye-c2').click(); await settle(); $('twin-save').click(); await settle()
+    expect(saved()).toEqual(DRAFT)
+    expect(writes().every((k) => k === 'twinSaveDraft')).toBe(true)
+  })
+  test('隐藏行显示隐藏前图上的名字（改过名的），恢复后图上也是这个名字', async () => {
+    const { cv } = await open('/projects/21/twin?select=c2', { draft: DRAFT })
+    await key('h')
+    expect(row('c2').textContent).toContain('备用机'); expect(row('c2').textContent).toContain('B-2')
+    $('twin-eye-c2').click(); await settle(); expect(devOf(cv, 'c2').name).toBe('备用机')
+  })
+})
+
+describe('输入法和无障碍', () => {
+  test('中文输入法选词的回车（isComposing）不提交改名；取消候选的 Esc 不取消编辑；正常回车才提交', async () => {
+    const { cv } = await open('/projects/21/twin?select=c1')
+    await input('twin-name', '主机', null)
+    const ime = (k) => { $('twin-name').dispatchEvent(new KeyboardEvent('keydown', { key: k, isComposing: true, bubbles: true })) }
+    ime('Enter'); ime('Escape'); await settle()
+    expect(document.activeElement).toBe($('twin-name')); expect($('twin-undo').disabled).toBe(true); expect(devOf(cv, 'c1').name).toBe('主机')
+    $('twin-name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await settle()
+    expect($('twin-undo').title).toBe('撤销：改名 1# 空压机（⌘Z）')
+  })
+  test('页签：tablist / tabpanel 对上，左右方向键切换；清单里选中的那台 aria-current；显示开关的 aria-checked 是实际状态', async () => {
+    await open('/projects/21/twin?select=c1')
+    const tabs = $('twin-panel-map').parentElement, panel = () => document.getElementById('twin-tabpanel')
+    expect(panel().getAttribute('role')).toBe('tabpanel'); expect(panel().getAttribute('aria-labelledby')).toBe('twin-tab-dev'); expect($('twin-panel-dev').getAttribute('aria-controls')).toBe('twin-tabpanel')
+    expect($('twin-show').getAttribute('aria-checked')).toBe('true')
+    tabs.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); await settle()
+    expect($('twin-panel-map').getAttribute('aria-selected')).toBe('true'); expect(document.activeElement).toBe($('twin-panel-map'))
+    expect(row('c1').querySelector('[aria-current]').getAttribute('aria-current')).toBe('true'); expect(row('c2').querySelector('[aria-current]')).toBeNull()
+    tabs.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); await settle()
+    expect($('twin-panel-dev').getAttribute('aria-selected')).toBe('true')
+  })
+})
+
+describe('底栏和 ?select= 的边界', () => {
+  test('错误 / 提醒 / 提示三个数加起来 = 翻页总数；标题用图上的名字（改过名就是新名字）', async () => {
+    await open('/projects/21/twin?select=f2', { issues: [...ISSUES, { level: 'info', code: 'point_gone', msg: '测点已不在本站' }] })
+    const b = $('twin-issue-bar').textContent
+    expect(b).toContain('1 错误'); expect(b).toContain('1 提醒'); expect($('twin-issue-info').textContent).toContain('1 提示'); expect(b).toContain('1 / 3')
+    await input('twin-name', '末端精滤')
+    $('twin-issue-bar').querySelector('[aria-label="下一条"]').click(); await settle()
+    expect($('twin-issue-cur').textContent).toContain('末端精滤')
+  })
+  test('?select= 重复给（数组）取第一个；指向不存在 / 已隐藏的设备：不选', async () => {
+    let { cv } = await open('/projects/21/twin?select=c1&select=c2'); expect(cv.props('selected')).toBe('c1')
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = '';
+    ({ cv } = await open('/projects/21/twin?select=nope')); expect(cv.props('selected')).toBeNull()
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = '';
+    ({ cv } = await open('/projects/21/twin?select=c2', { draft: { schema: OVERLAY_SCHEMA, assets: { hide: ['c2'] } } })); expect(cv.props('selected')).toBeNull()
+    expect(row('c2').dataset.state).toBe('hidden')
   })
 })

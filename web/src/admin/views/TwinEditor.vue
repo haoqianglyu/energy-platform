@@ -28,7 +28,7 @@ import '../twin-host.css'
 
 const route = useRoute(), router = useRouter(), sid = +route.params.id, tab = `/projects/${sid}?tab=twin`
 const phase = ref('loading'), err = ref(''), title = ref(''), st = ref(null), auto = shallowRef(null), fullLay = shallowRef(null), live = ref(null)
-const issues = shallowRef([]), h = shallowRef(initHistory(emptyOverlay())), savedAt = ref(0), since = ref(null), hasDraft = ref(false), sel = ref(route.query.select || null), preview = ref(false)
+const issues = shallowRef([]), h = shallowRef(initHistory(emptyOverlay())), savedAt = ref(0), since = ref(null), hasDraft = ref(false), sel = ref([route.query.select].flat()[0] || null), preview = ref(false)
 const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present)
 const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present))
 const ctx = computed(() => ({ auto: auto.value, layout: applied.value, freeze: freeze2D }))
@@ -62,6 +62,7 @@ async function load() {
     issues.value = (src && o.editable ? await api.twinPreview(sid, { source: src }).catch(() => a) : a).issues || []
     if (!o.editable) fullLay.value = (await api.twinPreview(sid, { source: d.content ? 'draft' : 'published' })).layout
     phase.value = a.layout?.devices?.length ? 'ready' : 'empty'
+    if (sel.value && !applied.value?.devices.some((x) => x.id === sel.value)) sel.value = null   // ?select= 指向不存在 / 已隐藏的设备：不选
   } catch (e) { err.value = errText(e); phase.value = 'error' }
 }
 
@@ -92,12 +93,14 @@ function onRestore(id) { if (editing.value) act(restoreNode(h.value.present, id,
 function onRename(id, v) { act(renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
 function onTitle(t) { act(setTitle(h.value.present, t, ctx.value), '改标题') }
 function onReset(id) { act(resetNode(h.value.present, id, ctx.value), `回到自动位置 ${nameOf(id)}`) }
+// 已隐藏设备在右栏清单里显示隐藏前图上的名字（改过名的话，名字在 stash 里）
+const hiddenNames = computed(() => Object.fromEntries(hidden.value.map((id) => [id, stash.get(id)?.patch]).filter(([, p]) => p)))
 const canvas = ref(null), panel = ref(null)
 function pick(id, center) { sel.value = id; if (center) canvas.value?.focusOn(id) }
 // 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
 const issueRows = computed(() => {
-  const devs = shown.value?.devices || []
-  const srv = issues.value.filter((i) => i.code !== 'new_device').map((i) => issueRow(i, auto.value?.devices)).filter((r) => !hidden.value.includes(r.dev))
+  const on = shown.value?.devices || [], devs = [...on, ...(auto.value?.devices || []).filter((d) => !on.some((x) => x.id === d.id))]   // 图上的名字（含改名）优先，隐藏的退回台账名
+  const srv = issues.value.filter((i) => i.code !== 'new_device').map((i) => issueRow(i, devs)).filter((r) => !hidden.value.includes(r.dev))
   const un = unplaced.value.map((id) => issueRow({ level: 'warn', code: 'new_device', msg: '新设备没摆到图上：从「未摆放」框拖到图上', device: id }, devs))
   return [...srv.filter((r) => r.level === 'error'), ...un, ...srv.filter((r) => r.level !== 'error')]
 })
@@ -233,7 +236,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
           <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
         <Canvas ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           @rename="(id) => { sel = id; panel?.focusName() }" />
-        <Panel v-if="editing && !preview" ref="panel" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :title="shown.title ?? ''" :live="live"
+        <Panel v-if="editing && !preview" ref="panel" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" />
       </template>
