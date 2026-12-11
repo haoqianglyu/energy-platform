@@ -346,11 +346,14 @@ TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d")
 
 
 def normalize(obj, ids: dict):
-    """id、资产编码、网关编号、时间戳这些每次运行都不同的值按首次出现的顺序换成占位符；其余原样比。"""
+    """id、资产编码、网关编号、时间戳这些每次运行都不同的值按首次出现的顺序换成占位符；其余原样比。
+    夹具写死的值（zz 开头的设备编码、序列号等）不归一化，原值比较。"""
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if ID_KEY.search(k) and isinstance(v, (int, str)) and not isinstance(v, bool):
+            if isinstance(v, str) and v.lower().startswith("zz"):
+                out[k] = v   # 夹具里写死的业务编码 / 序列号（都以 zz 开头）原值比，不当动态值
+            elif ID_KEY.search(k) and isinstance(v, (int, str)) and not isinstance(v, bool):
                 out[k] = ids.setdefault((k, str(v).lower()), f"<{len(ids)}>")   # 按字段名分开编号：不同实体的 id 数值可能碰巧相同
             else:
                 out[k] = normalize(v, ids)
@@ -360,6 +363,15 @@ def normalize(obj, ids: dict):
     if isinstance(obj, str) and TS.match(obj):
         return "<ts>"
     return obj
+
+
+class NormalizeTest(unittest.TestCase):
+    def test_fixed_values_compared_raw(self):
+        """夹具写死的 zz 编码 / 序列号原值比：值变了要能比出来；生成的 id / 编号仍按出现顺序归一。"""
+        self.assertNotEqual(normalize({"code": "zz-p1", "sn": "ZZAPI-SPARE"}, {}), normalize({"code": "wrong", "sn": "WRONG"}, {}))
+        self.assertNotEqual(normalize({"code": "zz-p1"}, {}), normalize({"code": "zz-p2"}, {}))
+        self.assertEqual(normalize({"id": 7, "code": "gw-abc123", "asset_code": "KD-GW-ABC123"}, {}),
+                         normalize({"id": 9, "code": "gw-xyz789", "asset_code": "KD-GW-XYZ789"}, {}))
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
