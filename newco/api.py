@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site, twin_store
-from . import alarm_lifecycle, diag, license
+from . import agent_chat, alarm_lifecycle, diag, license
 from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
 from .alarm_kinds import is_event, pending_sql, unacked_event_sql
@@ -397,9 +397,12 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
       和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）
     - energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）
     - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
+    - ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带
+      （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口
     """
     with pool.connection() as c:
-        vis = authz.principal(c, request).stations
+        P = authz.principal(c, request)
+        vis = P.stations
         rows = c.execute(
             f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.org_unit_id, {PENDING_SQL}, "
             "  (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
@@ -463,7 +466,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
             "tree": tree, "stations": flat, "license_enforced": license.enforce(),
             "product_enforced": product_mod.enforce(), "product_pages": dict(product_mod.PAGE_PRODUCT),
-            "energy_config": _energy_config()}
+            "energy_config": _energy_config(), **({"ai_chat": True} if P.is_platform_admin and agent_chat.enabled() else {})}
 
 
 def _energy_config() -> bool:

@@ -35,6 +35,84 @@ TA = "zz-chat-ta"   # 能写的租户管理员（demo-admin 是只读演示账�
 WRITE_CODE = {"demo-admin": "readonly_account"}
 ASK = "/api/sites/{site}/ai/chat"
 GET = "/api/sites/{site}/ai/chat/{id}"
+# 合并前（8c6380e，P2-12b 之后、P2-13a 之前）开关关时 /api/stations 的返回，按 stations_shape 归一后存成夹具（生成方法见 stations_shape）
+STATIONS_BASE = ROOT / "tests/fixtures/stations-8c6380e.json"
+BASE_LOGINS = ("platform-admin", *NOT_PLATFORM, "ai-chat")
+
+
+def stations_shape(d: dict) -> dict:
+    """/api/stations 返回里能和合并前基线比的部分。只动随环境变的值，字段一个不删：
+    - 别的用例自己建的站（站码 zz- 开头）去掉，因此变空的分厂 / 集团一起去掉；
+    - 站的 online（看网关 30 秒内有没有上报）、许可的 starts_on / ends_on / days_left（迁移补录的许可起始日 = 建库当天）
+      换成类型记号（"<bool>"、"<str>"、"<int>"；None 原样），字段在、类型对就算同；许可的 state、reminder、blocked、products 原值比；
+    - 分厂的 simulated（其下所有站都是模拟才为 true）：下面去掉过 zz- 站的，按留下的站重算（同接口的算法），没去掉的原值比。
+    夹具生成：在 8c6380e 的代码上、用同样的迁移建的空库里，平台管理员 / 代理商 / 客户侧四个角色 / ai-agent / ai-chat 各取一次
+    AI_CHAT=0 的 /api/stations，过本函数后按账号写进 STATIONS_BASE（本文件的函数原样拿去跑，不另写一份），每个账号压成一行。"""
+    import copy
+    d = copy.deepcopy(d)
+
+    def mark(v):
+        return v if v is None else f"<{type(v).__name__}>"
+
+    def norm(x):
+        if "online" in x:
+            x["online"] = mark(x["online"])
+        lic = x.get("license")
+        if isinstance(lic, dict):
+            for k in ("starts_on", "ends_on", "days_left"):
+                if k in lic:
+                    lic[k] = mark(lic[k])
+        return x
+
+    def keep(n):
+        """返回 (留不留, 留下的站的 simulated 列表, 去没去掉过站)"""
+        if n["type"] == "station":
+            norm(n)
+            return (not n["code"].startswith("zz-"), [n.get("simulated")], n["code"].startswith("zz-"))
+        kept, sims, cut = [], [], False
+        for c in n["children"]:
+            k, s, x = keep(c)
+            cut |= x or not k
+            if k:
+                kept.append(c)
+                sims += s
+        n["children"] = kept
+        if cut and n["type"] == "org_unit" and isinstance(n.get("simulated"), bool):
+            n["simulated"] = all(v is True for v in sims)
+        return bool(kept), sims, cut
+    d["tree"] = [t for t in d["tree"] if keep(t)[0]]
+    d["stations"] = [norm(x) for x in d["stations"] if not x["code"].startswith("zz-")]
+    return d
+
+
+
+class StationsShapeTest(unittest.TestCase):
+    """归一函数只抹掉随环境变的值：许可的稳定值、字段在不在、类型、分厂的 simulated 变了都比得出来。"""
+    ST = {"type": "station", "id": 2, "code": "st-lab-01", "online": False, "simulated": False,
+          "license": {"state": "internal", "starts_on": "2026-12-11", "ends_on": None, "days_left": None, "reminder": None,
+                      "blocked": False, "products": ["energy", "ops"]}}
+
+    def resp(self, **st):
+        import copy
+        s = {**copy.deepcopy(self.ST), **st}
+        zz = {**copy.deepcopy(self.ST), "code": "zz-x", "id": 99}
+        ou = {"type": "org_unit", "id": 1, "simulated": False, "children": [s, zz]}
+        return {"tree": [{"type": "tenant", "id": "t", "children": [ou]}], "stations": [copy.deepcopy(s)]}
+
+    def test_detects_changes(self):
+        base = stations_shape(self.resp())
+        self.assertEqual(stations_shape(self.resp(online=True, license={**self.ST["license"], "starts_on": "2027-01-01"})), base)
+        for k, v in (("state", "paid"), ("blocked", True), ("products", ["energy"]), ("ends_on", "2027-01-01"), ("days_left", 3)):
+            with self.subTest(k=k):
+                self.assertNotEqual(stations_shape(self.resp(license={**self.ST["license"], k: v})), base)
+        lic = dict(self.ST["license"])
+        del lic["starts_on"]
+        self.assertNotEqual(stations_shape(self.resp(license=lic)), base)
+        self.assertNotEqual(stations_shape(self.resp(online=None)), base)
+        r = self.resp()
+        del r["stations"][0]["online"]
+        self.assertNotEqual(stations_shape(r), base)
+        self.assertNotEqual(stations_shape(self.resp(simulated=True)), base)   # 分厂下只剩模拟站 → 重算成 true
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -62,7 +140,7 @@ class AgentChatDbTest(unittest.TestCase):
         cls.su.execute("DELETE FROM users WHERE login = %s", (TA,))
         uid = cls.q("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', %s, %s) RETURNING id", TA, TA)[0]
         cls.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, 't-demo', 'tenant_admin')", (uid,))
-        for login in ("platform-admin", cls.pa2, TA, *NOT_PLATFORM):
+        for login in ("platform-admin", cls.pa2, TA, *NOT_PLATFORM, "ai-chat"):
             tok = auth.new_token()
             cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
                            "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
@@ -241,6 +319,31 @@ class AgentChatDbTest(unittest.TestCase):
             self.assertEqual(self.req("platform-admin", "GET", "/api/admin/me").json()["features"],
                              {"project_device_config": False, "energy_config": True, "ai_chat": False, "model_spec": False, "project_stage_flow": False})
         self.assertEqual(self.count(), n)
+
+    def test_stations_ai_chat_entry(self):
+        self.maxDiff = None
+        """P2-13a 看板入口：/api/stations 只在 AI_CHAT=1 且是平台管理员时带 ai_chat=true；开关关时谁都不带，且与合并前（8c6380e）
+        逐字段相同（夹具）；代理商、客户侧四个角色、AI 巡检账号、ai-chat 全站只读账号开关开时拿到的返回与开关关时逐字段相同。"""
+        import json
+        def stations(who):
+            r = self.req(who, "GET", "/api/stations")
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()
+        with mock.patch.dict(os.environ, {"AI_CHAT": "0"}):
+            off = {who: stations(who) for who in ("platform-admin", TA, *NOT_PLATFORM, "ai-chat")}
+        base = json.loads(STATIONS_BASE.read_text())
+        self.assertEqual(sorted(base), sorted(BASE_LOGINS))
+        for who in BASE_LOGINS:
+            with self.subTest(base=who):
+                self.assertEqual(stations_shape(off[who]), base[who])
+        self.assertNotIn("ai_chat", off["platform-admin"])
+        on = stations("platform-admin")
+        self.assertIs(on.pop("ai_chat"), True)
+        self.assertEqual(on, off["platform-admin"])
+        for who in (TA, *NOT_PLATFORM, "ai-chat"):
+            with self.subTest(who=who):
+                self.assertEqual(stations(who), off[who])
+        self.assertEqual(self.req(None, "GET", "/api/stations").status_code, 401)
 
     def test_gates(self):
         """同日报：产品模块闸、年费许可闸。"""
