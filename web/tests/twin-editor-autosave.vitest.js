@@ -392,6 +392,45 @@ describe('离开以后、离开确认框开着时不再自动存（第 1 轮评�
   })
 })
 
+describe('离开确认框开着时的另外两条路（第 2 轮评审建议 1）', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+  afterEach(() => { delete document.hidden })
+  const cancel = async () => { [...$('twin-editor-ask').querySelectorAll('button')].find((b) => b.textContent.trim() === '取消').click(); await settle() }
+  test('框开着时切走标签页：不存；取消后从头计 30 秒再存', async () => {
+    const put = vi.fn(async (sid, rev) => ({ draft_rev: rev + 1 }))
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-editor-back').click(); await settle()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); await settle()
+    expect(put).not.toHaveBeenCalled(); expect(state()).toBe('dirty')
+    await cancel(); await vi.advanceTimersByTimeAsync(DELAY); await settle(); expect(put).toHaveBeenCalledTimes(1)
+  })
+  test('框打开前已有一次在途的保存、框开着时回 502：2 秒后不重试；取消后从头计 30 秒再存', async () => {
+    const d = deferred(), put = vi.fn().mockReturnValueOnce(d.p).mockResolvedValue({ draft_rev: 9 })
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle()
+    $('twin-editor-back').click(); await settle(); expect($('twin-editor-ask').textContent).toContain('离开就丢了')
+    d.rej(new ApiError(502, 'HTTP 502')); await settle()
+    await vi.advanceTimersByTimeAsync(RETRY[0] + 1000); await settle(); expect(put).toHaveBeenCalledTimes(1)
+    await cancel(); await vi.advanceTimersByTimeAsync(DELAY - 1); expect(put).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1); await settle(); expect(put).toHaveBeenCalledTimes(2); expect(state()).toBe('saved')
+  })
+})
+
+describe('「用我的覆盖」后旧预览作废（第 2 轮评审细节 1）', () => {
+  test('存上后预览 P1 还在途 → 发布时发现别人存过 → 用我的覆盖（没改动）→ P1 比覆盖后的 P2 晚回来：丢掉 P1', async () => {
+    const pv = []
+    const { cv } = await open({ twinVersions: async () => ({ items: [{ seq: 7 }] }) })
+    api.twinPreview.mockImplementation(() => { const d = deferred(); pv.push(d); return d.p })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle(); expect(pv.length).toBe(1)
+    api.twin.mockImplementation(async () => ST({ draft_rev: 9, draft: { by: '李工', at: '2026-12-10T06:00:00Z', changes: 2 } }))
+    $('twin-editor-publish').click(); await settle(); expect($('twin-conflict')).not.toBeNull()
+    $('twin-conflict-overwrite').click(); await settle(); expect(api.twinSaveDraft).toHaveBeenCalledTimes(2); expect(pv.length).toBe(2)
+    pv[1].res({ issues: [{ level: 'error', code: 'dangling_pipe', msg: '覆盖后的', ref: 'd1' }] }); await settle()
+    pv[0].res({ issues: [{ level: 'warn', code: 'unbound_point', msg: '覆盖前的', ref: 'f2' }] }); await settle()
+    expect(bar()).toContain('覆盖后的'); expect(bar()).not.toContain('覆盖前的')
+  })
+})
+
 describe('429 的 Retry-After（第 1 轮评审细节）', () => {
   test('秒数和 HTTP 日期都认，最多等 60 秒；不是 429 / 503、没有、看不懂就按 2、5、15 秒', () => {
     const e = (status, retryAfter) => Object.assign(new ApiError(status, 'x'), { retryAfter })
