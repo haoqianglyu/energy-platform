@@ -22,12 +22,17 @@ const projects = new Map()   // station_id -> { meters, areas }
 const blank = { configured: false, is_total: false, category_code: null, subitem_id: null, area_id: null, measures_device_id: null, max_kw: null, updated_at: null }
 // 设备：ctx.devices(sid) = 设备配置模拟里这个项目的设备（mock.js 接上，kind = meter 的并进电表）；没接时只有下面两台造出来的被计量设备
 const OTHERS = (sid) => [{ id: sid * 100 + 50, code: 'ch-1', name: '1 号冷机', kind: 'other', status: 'active' }, { id: sid * 100 + 51, code: 'ac-1', name: '1 号空压机', kind: 'compressor', status: 'active' }]
+// 温控器表单演示（P2-04b，newco.mockCategoryForms 开时）：1 号楼 3 层，房间 301–305（没有 306，演示「楼层下没有这间」）
+const floor3 = (sid, a1) => { try { if (localStorage.getItem('newco.mockCategoryForms') !== '1') return [] } catch { return [] }
+  const f = sid * 10 + 3; return [{ id: f, parent_id: a1, name: '3 层', kind: 'floor' }, ...[1, 2, 3, 4, 5].map((i) => ({ id: sid * 1000 + 300 + i, parent_id: f, name: `30${i}`, kind: 'room' }))] }
+/** 项目的区域 id（配入时校验 form.area_id，同后端查 station_area） */
+export const areaIdsOf = (sid, ctx) => new Set(project(sid, ctx).areas.map((a) => a.id))
 function project(sid, ctx = {}) {
   if (!projects.has(sid)) {
     const a1 = sid * 10 + 1, a2 = sid * 10 + 2, target = (ctx.devices?.(sid) || []).find((d) => d.kind !== 'meter')?.id ?? sid * 100 + 50
     const m = (k, code, name, cfg) => ({ device_id: sid * 100 + k, code, name, status: 'active', ...blank, ...(cfg && { configured: true, updated_at: T, ...cfg }) })
     projects.set(sid, {
-      areas: [{ id: a1, parent_id: null, name: '1 号楼', kind: 'building' }, { id: a2, parent_id: a1, name: '1 层', kind: 'floor' }],
+      areas: [{ id: a1, parent_id: null, name: '1 号楼', kind: 'building' }, { id: a2, parent_id: a1, name: '1 层', kind: 'floor' }, ...floor3(sid, a1)],
       meters: [m(1, 'meter-ch1', 'CH-1 电表', { category_code: 'hvac', subitem_id: 1, area_id: a2, measures_device_id: target, max_kw: 220 }),
         m(2, 'meter-main', '总进线电表', { is_total: true }), m(3, 'meter-new', '新装电表', null)],
     })

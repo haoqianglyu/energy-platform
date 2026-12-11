@@ -237,8 +237,9 @@ const twinCheck = (page, small) => page.evaluate((small) => {
   return bad
 }, small)
 // 清单里的一步操作：{ click: 选择器 } 点一下（只认看得见的第一个）；{ fill: 选择器, value } 往输入框里填字；
-// { upload: 选择器, file: 相对 web/ 的路径 } 给文件选择框塞一个文件（隐藏的 <input type=file> 也行）
+// { upload: 选择器, file: 相对 web/ 的路径 } 给文件选择框塞一个文件（隐藏的 <input type=file> 也行）；{ select: 选择器, value } 原生下拉选一项
 const doStep = (page, st) => (st.upload ? page.locator(st.upload).first().setInputFiles(join(HERE, '../..', st.file), { timeout: 10000 })
+  : st.select ? page.locator(st.select).first().selectOption(st.value, { timeout: 10000 })
   : st.fill ? page.locator(st.fill).filter({ visible: true }).first().fill(st.value, { timeout: 10000 })
   : page.locator(st.click).filter({ visible: true }).first().click({ timeout: 10000 }))
 const overflow = (w) => w.doc > w.docClient || w.main > w.mainClient || w.out > 0 || w.clip > 0

@@ -61,6 +61,10 @@ const MCF = { 'newco.mockCategoryForms': '1' }   // 同 P2-04a 的 CF（两个 P
 // 选完类别先填型号号、名称再开品牌下拉：类别下拉关掉时把焦点还给类别框（Combobox onCloseFocus），紧接着打开的品牌下拉会被这次焦点移出关掉（自动化点得太快才有）
 const newModel = (cat, brand = '阿特拉斯') => [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-cat]' }, { click: `[role=option]:has-text("${cat}")` },
   { fill: '#md-no', value: 'DTSU666-H' }, { fill: '#md-name', value: '三相导轨电表' }, { click: '[data-testid=md-brand]' }, { click: `[role=option]:has-text("${brand}")` }]
+const ADD_THERMO = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("房间温控器")' }, { click: '[data-testid=pick-brand]' },
+  { click: '[role=option]:has-text("通用")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("FCU-TH")' }]
+const ADD_SENSOR = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("温湿度传感器")' }, { click: '[data-testid=pick-brand]' },
+  { click: '[role=option]:has-text("建大仁科")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("温湿度大气压")' }]
 // AI 问答（P2-13a）：模拟 AI_CHAT 开（看板 mock.js 读 newco.mockAiChat）；标准视口 + 360
 const CHAT = { 'newco.mockAiChat': '1' }, V360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 // 孪生图工艺图在窄手机上不横滑（计划 §9.3）：看板模拟数据换站形（mock.js 的 newco.mock.twinBoard），360 / 375 / 390 三个宽度
@@ -272,6 +276,12 @@ export const PAGES = [
   { app: 'admin', path: '/models', name: '管理 型号库·新建型号·传感器表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-sensor]', strict: ['[data-testid=mf-sensor]'], steps: newModel('压力变送器') },
   { app: 'admin', path: '/models', name: '管理 型号库·新建型号·温控器表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-thermostat]', strict: ['[data-testid=mf-thermostat]'], steps: newModel('房间温控器') },
   { app: 'admin', path: '/models', name: '管理 型号库·新建型号（表单开关关）', viewports: W360, ready: '[data-testid=model-dialog]', steps: newModel('电表') },
+  // 温控器、传感器两套（P2-04b）：温控器「一次加一层楼」填好范围（假数据 1 号楼 3 层有 301–305）停在预览；传感器选「接在采集模块的通道上」（藏掉总线和地址）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·温控器一次加一层', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=tf-preview]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_THERMO, { fill: '[data-testid=dev-code]', value: 'rt' }, { fill: '[data-testid=dev-unit]', value: '11' }, { click: 'label:has([data-testid=tf-batch])' },
+      { select: '[data-testid=tf-floor]', value: { label: '1 号楼 / 3 层' } }, { fill: '[data-testid=tf-from]', value: '301' }, { fill: '[data-testid=tf-to]', value: '305' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·传感器表单', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=sf-ai-hint]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_SENSOR, { click: 'label:has([data-testid=sf-access-ai_channel])' }] },
   { app: 'admin', path: '/models', name: '管理 型号库（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }], ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],

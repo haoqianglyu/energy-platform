@@ -160,12 +160,10 @@ describe('开关开：带协议设备那套和其余表单族', () => {
     asMe(true, false); const w = await dialog(); await pick(w, 'pump', 5)
     expect($('df-area')).toBe(null); expect($('df-meter-hint')).not.toBe(null); expect(api.energyAreas).not.toHaveBeenCalled()
   })
-  test('传感器（P2-04b 才做）：说明下一版提供，不让配；网关类不多填', async () => {
-    asMe(true); let w = await dialog(); await pick(w, 'th_sensor', 6)
-    expect($('form-pending').textContent).toContain('传感器的专用表单'); expect($('add-save').disabled).toBe(true)
-    expect($('add-missing').textContent).toContain('传感器专用表单（下一版提供）')
+  test('网关类不多填（传感器、温控器两套见 p2-04b-forms）', async () => {
+    asMe(true); const w = await dialog(); await pick(w, 'th_sensor', 6)
     w.vm.$.setupState.cat = 'edge_gateway'; await settle(); w.vm.$.setupState.brand = '1'; await settle(); w.vm.$.setupState.model = '7'; await settle()
-    expect($('form-pending')).toBe(null); expect($('device-form')).toBe(null); expect($('meter-form')).toBe(null)
+    expect($('sensor-form')).toBe(null); expect($('device-form')).toBe(null); expect($('meter-form')).toBe(null)
     $('add-save').click(); await settle(); expect(lastBody()).not.toHaveProperty('form')
   })
 })

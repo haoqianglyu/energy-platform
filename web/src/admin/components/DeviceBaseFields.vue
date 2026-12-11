@@ -1,6 +1,6 @@
 <script setup>
 // 添加设备的公共部分（P2-04a）：类别 → 品牌 → 型号（→ 规格）、硬件归属 / 闲置硬件，位号、名称、总线、地址。四套表单（按类别的表单族）共用，
-// 各自多出来的字段在 MeterFormFields / DeviceFormFields（温控器、传感器在 P2-04b）。只管显示：状态、级联请求和校验都留在 AddDeviceDialog
+// 各自多出来的字段在 MeterFormFields / DeviceFormFields / ThermostatFormFields / SensorFormFields。只管显示：状态、级联请求和校验都留在 AddDeviceDialog
 // （s = 对话框传进来的那些 ref / 计算值 / 函数），已有测试和 P2-02 的快照都按对话框的状态驱动。
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
