@@ -275,7 +275,8 @@ class ApplyTest(unittest.TestCase):
                                         "chwp-2": [[0, 0, 90], [1, 1]], "cwp-1": "bad"}}}}
         doc, issues = twin_store.apply(base("st-chiller-01"), ov)
         self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": good})   # 隐藏的、图上没有的、两端坐标不对的都去掉
-        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")] * 6)
+        # 隐藏的 ct-1 静默忽略（问题 B = A：指向隐藏节点的都不报，恢复后原样回来），其余 5 项照报
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")] * 5)
         for i in issues:
             for mark in ("nope", "ct-1", "ch-2", "chwp", "cwp"):
                 self.assertNotIn(mark, i["msg"])   # 只写第几项，不写 id
@@ -461,13 +462,24 @@ class HideBridgeTest(unittest.TestCase):
 
     def test_bridged_ends_not_quiet(self):
         """接上了的两头不进 hidden_ends（隐藏搭桥 × E3d 的 quiet_ends：桥之后再减）"""
-        doc, issues = twin_store.apply(self.chain(), {"schema": OV, "assets": {"hide": ["f1"]}})
+        b = self.chain()
+        doc, issues = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1"]}})
         self.assertEqual(issues, [])
         self.assertNotIn("hidden_ends", doc["topology"])
-        # 隐藏空压机 c1 接不了（没有上游）→ 罐的进口进 hidden_ends，不报 open_port
-        doc, _ = twin_store.apply(self.chain(), {"schema": OV, "assets": {"hide": ["c1"]}})
-        self.assertIn("hidden_ends", doc["topology"])
-        self.assertEqual(errors(doc), [])
+        # 接不上（隐藏源头空压机 c1，没有上游）：罐的进口进 hidden_ends；走 build 时不报 open_port
+        ov = {"schema": OV, "assets": {"hide": ["c1"]}}
+        doc, _ = twin_store.apply(copy.deepcopy(b), ov)
+        self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
+        got = twin_store.build({"mode": "overlay", "content": ov}, lambda: copy.deepcopy(b), lambda d: d)["issues"]
+        self.assertEqual([i["msg"] for i in got if i["code"] == "open_port"], [])
+
+    def test_bars_on_hidden_node_silent(self):
+        """指向隐藏节点的 views.2d.bars 和 nodes 一样静默忽略（第 3 轮 Opus 建议）；真不存在的照旧报"""
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["hdr"]}, "views": {"2d": {"bars": {"hdr": [[0, 0], [100, 0]], "nope": [[0, 0], [1, 0]]}}}}
+        _, issues = twin_store.apply(b, ov)
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")])
+        self.assertIn("第 2 项", issues[0]["msg"])
 
     def test_issues_do_not_leak_ids(self):
         b = self.chain()

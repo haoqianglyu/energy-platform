@@ -243,7 +243,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         for n, (k, seg) in enumerate(ov2["bars"].items(), 1):
             if k in ids and isinstance(seg, list) and len(seg) == 2 and all(_pos(p) and len(p) == 2 for p in seg):
                 bars[k] = seg
-            else:
+            elif k not in hidden:            # 指向隐藏节点的静默忽略，恢复后原样回来（和 nodes 一样）
                 note("overlay_orphan", "views.2d.bars", f"第 {n} 项的节点图上没有（或两端坐标不对），已忽略")
         if bars or not ov2["bars"]:   # 显式给 {} = 清空底图的母管
             v2d["bars"] = bars
