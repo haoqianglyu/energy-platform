@@ -77,6 +77,8 @@ async function save() {
   else if (r === 'error') toast.error(SAVE_ERR[saver.error?.status] || `没保存上：${errText(saver.error)}`)
   return r
 }
+// 等存完再走：正好有一次在途（save 返回 queued）就等它连同排在后面的那次回来；冲突 / 出错由在途那次的 save() 弹窗、提示
+async function saveAll() { if ((await save()) === 'queued') await saver.settled() }
 // 冲突：再读一次状态，分清对方是存了草稿、发布了还是丢弃了（草稿接口上后两种长得一样，§3.4）
 const cf = ref(null), cfOpen = ref(false)
 async function conflict() {
@@ -106,7 +108,7 @@ onBeforeRouteLeave((to) => {
   if (bypass || !dirty.value) return true
   ask.value = { title: '有改动没保存', text: `你这 ${mine.value.count} 处改动还没存进草稿，离开就丢了。`, acts: [
     { label: '不保存，离开', variant: 'outline', run: () => go(to.fullPath) },
-    { label: '保存并离开', run: async () => { if ((await save()) === 'ok') go(to.fullPath) } }] }
+    { label: '保存并离开', run: async () => { await saveAll(); if (!dirty.value && saver.status === 'saved') go(to.fullPath) } }] }
   return false
 })
 // 跳转被别的守卫拦下（返回 NavigationFailure）时复位，之后离开照样先问
@@ -157,7 +159,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="!canUndo(h)" :title="UNDO" :aria-label="UNDO" data-testid="twin-undo" @click="doUndo"><Undo2 class="size-4" /></button>
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="!canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
-        <button type="button" :class="G" :disabled="!Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-lg:hidden">重新自动排布</span></button>
+        <button type="button" :class="G" :disabled="!Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-lg:hidden">重新自动排布</span></button>
       </template>
       <div class="ml-auto flex items-center gap-2">
         <span v-if="editing" class="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-muted-foreground" role="status" data-testid="twin-save-state" :data-state="state">

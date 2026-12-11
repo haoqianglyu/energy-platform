@@ -232,6 +232,31 @@ describe('编辑器（§3.3、§3.4）', () => {
     $('twin-conflict-keep').click(); await settle(); $('twin-editor-back').click(); await settle()
     expect($('twin-editor-ask').textContent).toContain('有改动没保存')   // 那次没走成，之后离开照样先问
   })
+  test('「保存并离开」时正好有一次保存在途：等它回来再走，不是点了没反应', async () => {
+    let done; const put = vi.fn(() => new Promise((r) => { done = r }))
+    const { cv, router } = await start({ api: { twinSaveDraft: put } })
+    cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+    $('twin-save').click(); await settle(); expect($('twin-save-state').dataset.state).toBe('saving')
+    $('twin-editor-back').click(); await settle(); $('twin-ask-保存并离开').click(); await settle()
+    expect(router.currentRoute.value.path).toBe('/projects/21/twin'); expect($('twin-editor-ask')).not.toBeNull()   // 还在等，确认框留着（按钮不可点）
+    done({ draft_rev: 6, at: '2026-12-10T06:40:00Z' }); await settle()
+    expect(put).toHaveBeenCalledTimes(1); expect(router.currentRoute.value.fullPath).toBe('/projects/21?tab=twin')
+  })
+  test('没有设备：「还没有设备，所以没有图」；第一次打开失败：写原因，点重试打开成功、出画布', async () => {
+    let r = await start({ api: { twinPreview: vi.fn(async () => ({ layout: { ...mockTwinLayout(), devices: [] }, issues: [] })) } })
+    expect($('twin-notice').textContent).toContain('还没有设备，所以没有图'); expect($('twin-canvas')).toBeNull()
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+    r = await start({ api: { twinDraft: vi.fn().mockRejectedValueOnce(new ApiError(502, '网关错误')).mockResolvedValue({ draft_rev: 5, mode: null, content: null }) } })
+    expect($('twin-notice').textContent).toContain('没打开'); expect($('twin-canvas')).toBeNull()
+    $('twin-editor-retry').click(); await settle()
+    expect($('twin-notice')).toBeNull(); expect($('twin-canvas')).not.toBeNull(); expect(r.cv.exists() || r.w.findComponent(Canvas).exists()).toBe(true)
+  })
+  test('冲突弹窗打开时焦点在「继续编辑」上（Enter / 空格就是最不丢东西的那个）', async () => {
+    const { cv } = await start({ api: { twinSaveDraft: vi.fn().mockRejectedValue(conflict409(9)) } })
+    cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+    $('twin-save').click(); await settle()
+    expect(document.activeElement).toBe($('twin-conflict-keep'))
+  })
   test('有改动没保存时离开先问；「不保存，离开」才走', async () => {
     const { cv, router } = await start()
     cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()

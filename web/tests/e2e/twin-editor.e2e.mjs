@@ -44,6 +44,8 @@ try {
   await go(p, '/projects/21?tab=twin'); await p.getByTestId('twin-edit').click(); await ready(p)
   check(p.url().includes('/projects/21/twin'), '页签「编辑孪生图」进 /projects/21/twin')
   check((await p.getByTestId('twin-tray').count()) === 1, '新录入的 4# 空压机在「未摆放」框里')
+  const trayTop = (await p.locator('[data-testid=twin-tray] rect').boundingBox()).y, cardTop = (await node(p, 'c4').locator(':scope > g').first().boundingBox()).y
+  check(cardTop - trayTop > 15 && cardTop - trayTop < 30, `未摆放框上沿贴着卡片（框到卡片 ${Math.round(cardTop - trayTop)} px，视觉稿 m1）`)
   const z0 = await p.getByTestId('twin-zoom').textContent()
   await p.getByRole('button', { name: '放大' }).click(); const z1 = await p.getByTestId('twin-zoom').textContent()
   await p.getByRole('button', { name: '适应窗口' }).click()

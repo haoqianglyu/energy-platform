@@ -2,7 +2,8 @@
 // 孪生图编辑器 E2a：画布（编辑器设计 §3.2，视觉稿 m1-main）。图用看板同一个坐标式渲染器 TwinSchematic2D 画，
 // viewBox 由这里管（view.js）：打开时适应窗口，左下浮条 − % + / 适应窗口。未摆放框画在它的 overlay 插槽里，和图同一套坐标。
 // 未摆放的设备不算在图上：画在未摆放框里、不画它们的管道（看板照旧画）。拖动、吸附、平移、滚轮缩放是 E2b。
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+// 框贴着图元本体画（视觉稿 m1）：本体（卡片 / 罐身，不含名称行）的大小从渲染出来的 DOM 量（每台设备 > g 的第一个 g），量不到（测试环境）退回占位。
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Hand } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { boxH, frame2D } from '@/twin/state.js'
@@ -18,10 +19,19 @@ const SVG_STYLE = { width: '100%', height: '100%' }
 const boxes = computed(() => { const V = props.layout?.view2d || {}
   return (props.layout?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => ({ id: d.id, name: d.name, x: +V.nodes[d.id][0], y: +V.nodes[d.id][1], ...boxH(d) })) })
 const shown = computed(() => dropPipes(props.layout, new Set(props.unplaced)))
+// 图元本体相对设备中心的框 { x, y, w, h }（不含名称行）：DOM 量，和类型、读数行数有关，和位置无关
+const bodies = shallowRef(new Map())
+function measure() {
+  const m = new Map()
+  el.value?.querySelectorAll('.tw-node[data-id]').forEach((g) => { const r = g.querySelector(':scope > g')?.getBBox?.(); if (r?.width) m.set(g.dataset.id, { x: r.x, y: r.y, w: r.width, h: r.height }) })
+  bodies.value = m
+}
+watch(() => [props.layout, size.value.w], measure, { flush: 'post' })
+const top = (b) => b.y + (bodies.value.get(b.id)?.y ?? -b.h / 2)
 const tray = computed(() => {
   const bs = props.preview ? [] : boxes.value.filter((b) => props.unplaced.includes(b.id))
   if (!bs.length) return null
-  const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map((b) => b.y - b.h / 2)) - 26   // 占位已含名称行；上面留出「未摆放 · N」
+  const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map(top)) - 30   // 上沿贴着本体，留出「未摆放 · N」一行
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2)) + 16 - x, h: Math.max(...bs.map((b) => b.y + b.h / 2)) + 10 - y, n: bs.length }
 })
 

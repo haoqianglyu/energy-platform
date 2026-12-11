@@ -6,14 +6,14 @@
 import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Monitor, Copy, Eye, Lock } from '@lucide/vue'
+import { ArrowLeft, Monitor, Copy, Eye, Lock, CircleAlert, RotateCw } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Toaster } from '@/components/ui/sonner'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import Notice from '../twin-editor/Notice.vue'
 import { can } from '../me.js'
-import { api } from '../api.js'
+import { api, errText } from '../api.js'
 import { canEditTwin } from '../twin.js'
 import { theme } from '../../theme.js'
 import '../twin-host.css'
@@ -22,14 +22,17 @@ const TwinEditor = defineAsyncComponent(() => import('./TwinEditor.vue'))
 const route = useRoute(), sid = computed(() => +route.params.id), tab = computed(() => `/projects/${sid.value}?tab=twin`)
 // 宽度只在进门时判断一次：编辑中把窗口拉窄不会把编辑器换掉（换掉就丢了没保存的改动）
 const phone = window.matchMedia('(max-width: 767.98px)').matches, rw = computed(() => can('twin_layout', 'rw'))
-const name = ref(''), pv = ref(null), draft = ref(false), live = ref(null)
-// 手机：项目名 + 能编辑的人看草稿（没有草稿看客户现在看到的），只读角色看客户现在看到的
-watch(() => (phone || !rw.value) && sid.value, async (id) => {
+const name = ref(''), pv = ref(null), draft = ref(false), live = ref(null), perr = ref('')
+// 手机：项目名 + 能编辑的人看草稿（没有草稿看客户现在看到的），只读角色看客户现在看到的；读失败写原因、给重试（不一直转骨架）
+async function preview(id) {
+  perr.value = ''; pv.value = null
+  try { const s = await api.twin(id); draft.value = canEditTwin(s) && !!s.draft; pv.value = await api.twinPreview(id, { source: draft.value ? 'draft' : 'current' }) } catch (e) { perr.value = errText(e); return }
+  live.value = await api.twinLive(id).catch(() => null)   // 和编辑器一样叠实时读数，取不到只画结构
+}
+watch(() => (phone || !rw.value) && sid.value, (id) => {
   if (!id) return
   api.project(id).then((p) => { name.value = [p.tenant?.name, p.name].filter(Boolean).join(' · ') }).catch(() => {})
-  if (!phone) return
-  try { const s = await api.twin(id); draft.value = canEditTwin(s) && !!s.draft; pv.value = await api.twinPreview(id, { source: draft.value ? 'draft' : 'current' }) } catch { pv.value = null }
-  live.value = await api.twinLive(id).catch(() => null)   // 和编辑器一样叠实时读数，取不到只画结构
+  if (phone) preview(id)
 }, { immediate: true })
 const copy = async () => { try { await navigator.clipboard.writeText(location.href); toast.success('链接已复制，到电脑上打开') } catch { toast.error('复制没成功，请手动复制地址栏') } }
 </script>
@@ -53,7 +56,11 @@ const copy = async () => { try { await navigator.clipboard.writeText(location.hr
       <section v-if="phone" class="twin-host overflow-hidden rounded-2xl border bg-card" data-testid="twin-phone-preview">
         <div class="flex items-center gap-2 border-b px-3.5 py-2.5 text-[13px] font-medium"><Eye class="size-4" />{{ draft ? '草稿' : '客户现在看到的' }} · 只读预览
           <Badge v-if="draft" variant="outline" class="ml-auto border-transparent bg-warning/15 text-warning-ink">未发布</Badge></div>
-        <div class="tw-canvas rounded-none! p-2"><TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="live" /><div v-else class="h-72 animate-pulse rounded-lg bg-muted/60" /></div>
+        <div class="tw-canvas rounded-none! p-2"><TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="live" />
+          <div v-else-if="perr" class="flex h-72 flex-col items-center justify-center gap-3 text-center text-[13.5px] text-muted-foreground" data-testid="twin-phone-error">
+            <span class="inline-flex items-center gap-1.5"><CircleAlert class="size-4 text-destructive" />没读到图：{{ perr }}</span>
+            <Button variant="outline" class="h-11" data-testid="twin-phone-retry" @click="preview(sid)"><RotateCw />重试</Button></div>
+          <div v-else class="h-72 animate-pulse rounded-lg bg-muted/60" /></div>
       </section>
     </main>
   </div>
