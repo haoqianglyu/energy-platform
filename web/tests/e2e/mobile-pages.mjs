@@ -54,6 +54,8 @@ const TWIN = [{ click: '[data-testid=tab-twin]' }]
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
   { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
+// AI 问答（P2-13a）：模拟 AI_CHAT 开（看板 mock.js 读 newco.mockAiChat）；标准视口 + 360
+const CHAT = { 'newco.mockAiChat': '1' }, V360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 // 孪生图工艺图在窄手机上不横滑（计划 §9.3）：看板模拟数据换站形（mock.js 的 newco.mock.twinBoard），360 / 375 / 390 三个宽度
 const NARROW = [{ name: '360', width: 360, height: 780 }, { name: '375', width: 375, height: 812 }, { name: '390', width: 390, height: 844 }]
 const TWIN_CASE = { c1: '1 台空压机', '': '3 台空压机（st-demo-01）', c4: '4 台空压机', c6: '6 台空压机', c7: '7 台空压机', dryers2: '两台并联冷干机' }
@@ -92,6 +94,14 @@ export const PAGES = [
   { app: 'board', path: '/energy', name: '看板 用能分析·超总表', storage: { ...EN, 'newco.mock.energyCase': 'over_total' }, ready: '[data-testid=energy-notice-over_total]', strict: ['[data-testid=energy-page]'] },
   { app: 'board', path: '/energy', name: '看板 用能分析·没有总表', storage: { ...EN, 'newco.mock.energyCase': 'no_total' }, ready: '[data-testid=energy-notice-no_point_meters]', strict: ['[data-testid=energy-page]'] },
   { app: 'board', path: '/energy', name: '看板 用能分析·未开启', ready: '[data-testid=energy-off]', strict: ['[data-testid=energy-page]'] },
+  // AI 问答抽屉（P2-13a）：CHAT = 模拟 AI_CHAT 开且是平台管理员（mock.js mockStations 读 newco.mockAiChat）；问题里的关键词决定假数据走哪条路（mockAiChat.js）。
+  // 标准视口之外加 360 宽（viewports 是替换，所以把标准的也列上）；手机上抽屉全屏，strict 量整个抽屉
+  { app: 'board', path: '/', name: '看板 总览·AI 问答按钮', storage: CHAT, ready: '[data-testid=ai-chat-open]', viewports: V360 },
+  ...[['提问中', '3 号车间昨天用了多少电', '[data-testid=ai-chat-steps] li'], ['候选点选', '空压机昨天用了多少电', '[data-testid=ai-chat-candidates]'],
+    ['回答和数据来源', '3 号车间昨天用了多少电', '[data-testid=ai-chat-sources]'], ['失败', '查数据出错了吗', '[data-testid=ai-chat-note]'],
+    ['限流', '限流测试', '[data-testid=ai-chat-note]']].map(([k, q, ready]) => (
+    { app: 'board', path: '/', name: `看板 AI 问答·${k}`, storage: CHAT, viewports: V360, ready, strict: ['[data-testid=ai-chat]'],
+      steps: [{ click: '[data-testid=ai-chat-open]' }, { fill: '[data-testid=ai-chat-input]', value: q }, { click: '[data-testid=ai-chat-send]' }] })),
   // —— 管理平台：菜单页 ——
   // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },

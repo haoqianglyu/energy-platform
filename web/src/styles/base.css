@@ -176,3 +176,8 @@ html,body{overflow-x:clip}
    scrollY 被夹到 0、关掉后也回不去（同 b0a03d4）。锁住期间改由 html 锁视口滚动，body 不再限高。 */
 html:has(> body[style*="overflow: hidden"]){overflow:hidden}
 body[style*="overflow: hidden"]{height:auto;min-height:100%}
+
+/* 看板 AI 问答悬浮按钮出现时（components/ai/AiChat.vue 给 body 加 has-ai-fab；只有平台管理员、AI_CHAT 开），
+   页面底部多留按钮的高度：滚到底时卡片右下角的按钮（如「展示模式」）不被盖住 */
+.has-ai-fab .app{padding-bottom:80px}
+@media (max-width:600px){.has-ai-fab .app{padding-bottom:calc(128px + env(safe-area-inset-bottom))}}

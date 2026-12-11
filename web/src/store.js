@@ -24,7 +24,8 @@ export const productEnforced = computed(() => !!stations.value?.product_enforced
 /** 当前项目能不能去某个看板页（按路由名；公共页总是能）：页面里指向别的页的入口（「实时监控」「诊断报告」）用它藏掉，和菜单同一口径 */
 export const pageOk = (name) => { const n = NAV.find((x) => x.name === name); return !n || (productOk(n, products.value, productPages.value) && featureOk(n, features.value)) }
 // 后端功能开关（P1-16）：/api/stations 顶层 energy_config = ENERGY_CONFIG（用能分析接口关时 404）；缺这个字段按关
-export const features = computed(() => ({ energy: stations.value?.energy_config === true }))
+// ai_chat（P2-13a）：AI_CHAT 开且是平台管理员时后端才带，只认 === true
+export const features = computed(() => ({ energy: stations.value?.energy_config === true, aiChat: stations.value?.ai_chat === true }))
 /** 最近手动选过的站（id，新的在前，最多 5 个；站点选择器 > 8 站时置顶前 3 个） */
 export const recentStations = ref(readRecent())
 function readRecent() {
