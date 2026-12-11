@@ -19,6 +19,9 @@ import { freeze2D } from '../src/twin/state.js'
 import { mockTwinLayout } from '../src/api/mock.js'
 import TwinEditor from '../src/admin/views/TwinEditor.vue'
 import Canvas from '../src/admin/twin-editor/Canvas.vue'
+// 快捷键按 Mac 的写法断言（⌘Z）；happy-dom 的 platform 随跑测试的机器变，钉成 Mac
+beforeEach(() => Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'MacIntel' }))
+afterEach(() => { delete navigator.platform })
 
 const settle = async () => { for (let i = 0; i < 10; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)

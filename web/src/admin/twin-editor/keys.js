@@ -1,6 +1,6 @@
 // 孪生图编辑器 E3c：快捷键的写法（编辑器设计 §3.3 快捷键表末行）。苹果电脑上写 ⌘ ⌥ ⇧ ↵，别的系统写 Ctrl / Alt / Shift / Enter。
-// 文案里一律按苹果的写，显示前过一遍 kbd()。Darwin：测试环境（happy-dom）的 platform 是「X11; Darwin arm64」，按苹果算。
-export const isMac = () => /Mac|iP(hone|ad|od)|Darwin/i.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '')
+// 文案里一律按苹果的写，显示前过一遍 kbd()。测试里要哪种写法自己定 navigator.platform（happy-dom 给的是「X11; 系统名」）。
+export const isMac = () => /Mac|iP(hone|ad|od)/i.test(globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform || '')
 
 export const kbd = (s, mac = isMac()) => (mac ? s : s.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘ /g, 'Ctrl ').replace(/⌘/g, 'Ctrl+')
   .replace(/⌥/g, 'Alt').replace(/⇧(?=\w)/g, 'Shift+').replace(/⇧/g, 'Shift').replace(/↵/g, 'Enter'))
