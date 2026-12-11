@@ -23,7 +23,7 @@ import { api, errText } from '../api.js'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, twinOptions } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, twinOptions, specOn } from '../models.js'
 import EnergyDictTab from '../components/EnergyDictTab.vue'
 import { me } from '../me.js'
 import { canSeeEnergy } from '../energy.js'
@@ -41,6 +41,18 @@ const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 2
   filters: { q: '', category: [], brand_id: [], status: [] }, facets: rw.value ? ['category', 'brand', 'status'] : ['category', 'brand'],
   fetch: (p) => api.models(p) })
 watch(tab, (t) => list.setQuery({ tab: t === 'models' ? null : t }))
+// 规格（P2-02，开关 MODEL_SPEC）：开时列表标题叫「系列」并多一列规格数。列表接口不带规格数，按本页逐个取规格列表（一页 ≤ 20 个）；
+// 关时不取、不显示，页面和以前一样
+const spec = computed(() => specOn(me.value))
+const specN = ref({})
+let specSeq = 0
+watch(() => [spec.value, list.items], async ([on, items]) => {
+  const my = ++specSeq
+  if (!on || !items?.length) return
+  // 失败的记 null 显示「—」，但不算缓存：翻页、筛选回来再取
+  const got = await Promise.all(items.map((m) => (specN.value[m.id] != null ? specN.value[m.id] : api.specs(m.id).then((r) => r.length, () => null))))
+  if (my === specSeq) specN.value = { ...specN.value, ...Object.fromEntries(items.map((m, i) => [m.id, got[i]])) }
+})
 const brands = ref(null), cats = ref(null), dictErr = ref('')
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : dictErr.value))
 async function load() {
@@ -197,7 +209,7 @@ const field = 'flex flex-col gap-1.5'
 
     <Tabs v-model="tab">
       <TabsList class="max-w-full overflow-x-auto">
-        <TabsTrigger value="models" data-testid="tab-models">型号 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ list.total ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger value="models" data-testid="tab-models">{{ spec ? '系列' : '型号' }} <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ list.total ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="brands" data-testid="tab-brands">品牌 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ brands?.length ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="categories" data-testid="tab-categories">类别 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ cats?.length ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="station_types" data-testid="tab-station-types">站房类型 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ stypes?.length ?? '–' }}</Badge></TabsTrigger>
@@ -218,25 +230,27 @@ const field = 'flex flex-col gap-1.5'
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead class="min-w-56">型号</TableHead><TableHead class="hidden md:table-cell">品牌</TableHead><TableHead class="hidden md:table-cell">类别</TableHead>
+                <TableHead class="min-w-56">{{ spec ? '系列' : '型号' }}</TableHead><TableHead class="hidden md:table-cell">品牌</TableHead><TableHead class="hidden md:table-cell">类别</TableHead>
+                <TableHead v-if="spec" class="hidden text-right sm:table-cell" data-testid="col-specs">规格</TableHead>
                 <TableHead class="text-right">点表用法</TableHead><TableHead class="hidden sm:table-cell">最新版本</TableHead><TableHead>状态</TableHead><TableHead class="hidden lg:table-cell">核实方式</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              <template v-if="!list.loaded && !list.error"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
+              <template v-if="!list.loaded && !list.error"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="spec ? 8 : 7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
               <TableRow v-for="m in list.items" v-else :key="m.id" class="cursor-pointer" tabindex="0" :data-testid="`model-row-${m.id}`" @click="router.push(`/models/${m.id}`)" @keydown.enter="router.push(`/models/${m.id}`)">
                 <TableCell class="whitespace-normal">
                   <div class="font-medium">{{ m.model_no }}</div>
-                  <div class="text-xs text-muted-foreground">{{ m.name }}<span class="md:hidden"> · {{ m.brand_name }} · {{ m.category_name }}</span></div>
+                  <div class="text-xs text-muted-foreground">{{ m.name }}<span class="md:hidden"> · {{ m.brand_name }} · {{ m.category_name }}</span><span v-if="spec && specN[m.id] != null" class="sm:hidden" :data-testid="`spec-n-sub-${m.id}`"> · {{ specN[m.id] }} 个规格</span></div>
                 </TableCell>
                 <TableCell class="hidden whitespace-nowrap md:table-cell">{{ m.brand_name }}</TableCell>
                 <TableCell class="hidden whitespace-nowrap md:table-cell">{{ m.category_name }}</TableCell>
+                <TableCell v-if="spec" class="hidden text-right tabular-nums sm:table-cell" :data-testid="`spec-n-${m.id}`">{{ !(m.id in specN) ? '…' : specN[m.id] ?? '—' }}</TableCell>
                 <TableCell class="text-right tabular-nums" :class="!m.variant_count && 'text-muted-foreground'">{{ m.variant_count || '—' }}</TableCell>
                 <TableCell class="hidden tabular-nums sm:table-cell"><span v-if="m.latest_version" class="font-mono text-xs">v{{ m.latest_version }}</span><span v-else class="text-muted-foreground">未发布</span></TableCell>
                 <TableCell><span class="ac-badge" :data-ac="MODEL_TONE[m.status]">{{ MODEL_STATUS[m.status] }}</span></TableCell>
                 <TableCell class="hidden whitespace-nowrap text-muted-foreground lg:table-cell">{{ VERIFY[m.verify] || m.verify }}</TableCell>
               </TableRow>
-              <TableRow v-if="(list.loaded || list.error) && !list.items.length"><TableCell :colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的型号' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
+              <TableRow v-if="(list.loaded || list.error) && !list.items.length"><TableCell :colspan="spec ? 8 : 7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的型号' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
             </TableBody>
           </Table>
         </div>

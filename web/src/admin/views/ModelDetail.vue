@@ -2,6 +2,7 @@
 // 型号详情（二期第 2 段）：点表用法（variant）→ 版本 → 点表 / 默认告警。草稿用 JSON 文本框新建（复制已有版本或从空白开始），
 // 或上传文件（Excel / CSV / JSON，P1-20：预览逐行问题、自动生成轮询块，见 PointmapUpload.vue），发布前后端再校验一次。
 // 写入口只对 can('models','rw') 显示；代理商管理员只读，接口只给已发布版本。
+// P2-02：开关 MODEL_SPEC 开时页面分「点表」「规格」两个页签（规格见 SpecsPanel.vue，页签进地址栏 ?tab=specs）；关时没有页签，和以前一样。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -17,9 +18,11 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems, profileStatus, twinOptions } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems, profileStatus, twinOptions, specOn } from '../models.js'
 import { keyLabel } from '../pointKeys.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
+import SpecsPanel from '../components/SpecsPanel.vue'
+import { me } from '../me.js'
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
@@ -34,6 +37,10 @@ async function load(keep) {
     if (!keep || !d.value.profiles.some((p) => p.id === pid.value)) pid.value = pickDefault()
   } catch (e) { loadErr.value = errText(e) }
 }
+// 规格页签：开关开、而且这次详情真带了 specs 才出（开关刚关上、后端没给就不出）
+const spec = computed(() => specOn(me.value) && Array.isArray(d.value?.specs))
+const view = computed({ get: () => (spec.value && route.query.tab === 'specs' ? 'specs' : 'profiles'),
+  set: (v) => router.replace({ query: { ...route.query, tab: v === 'specs' ? 'specs' : undefined } }) })
 const variant = computed(() => d.value?.variants.find((v) => v.id === vid.value) || null)
 const versions = computed(() => [...(variant.value?.profiles || [])].sort((a, b) => b.version - a.version))
 // 默认看最新的已发布版本，没有就看最新一版
@@ -157,6 +164,13 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
         <template v-if="d.model.note"><dt class="text-muted-foreground">备注</dt><dd class="min-w-0 break-words">{{ d.model.note }}</dd></template>
       </dl>
 
+      <div v-if="spec" class="flex w-fit max-w-full gap-1 rounded-lg bg-muted p-1" role="tablist" aria-label="型号详情" data-testid="detail-tabs">
+        <button type="button" role="tab" :aria-selected="view === 'profiles'" :class="segBtn(view === 'profiles')" data-testid="tab-profiles" @click="view = 'profiles'">点表</button>
+        <button type="button" role="tab" :aria-selected="view === 'specs'" :class="segBtn(view === 'specs')" data-testid="tab-specs" @click="view = 'specs'">规格<span class="ml-1.5 text-xs text-muted-foreground tabular-nums">{{ d.specs.length }}</span></button>
+      </div>
+      <SpecsPanel v-if="view === 'specs'" :model="d.model" :specs="d.specs" :variants="d.variants" :rw="rw" @changed="load(true)" />
+
+      <template v-else>
       <!-- 点表用法 -->
       <section class="flex flex-col gap-3" aria-labelledby="var-h">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -269,6 +283,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
           </section>
         </div>
       </div>
+      </template>
     </template>
 
     <!-- 新增用法 -->

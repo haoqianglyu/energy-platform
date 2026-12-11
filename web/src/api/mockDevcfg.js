@@ -2,7 +2,7 @@
 // /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
 import { energyTotalsOf, multiTotal409 } from './mockEnergy.js'
-import { modelRows, profileRows, modelInfo, categoryRows } from './mockModels.js'
+import { modelRows, profileRows, modelInfo, categoryRows, specRow } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
@@ -197,6 +197,11 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     } else {
       mid = nw.model_id
       if (!modelRows().some((x) => x.id === mid && x.status === 'active')) return err(422, '型号不存在或未启用', 'config_invalid')
+      // 规格（P2-01b）：开关关时传了 422；开时要属于该型号且启用
+      if (body.model?.spec_id != null) {
+        if (me?.features?.model_spec !== true) return err(422, '规格功能未开启（MODEL_SPEC），不能指定 spec_id', 'validation_failed')
+        const sp = specRow(body.model.spec_id); if (!sp || sp.model_id !== mid || sp.status !== 'active') return err(422, '规格不属于该型号或已停用', 'config_invalid')
+      }
     }
     const prof = pub(mid)[0]
     if (g && !prof) return err(422, '这个型号没有已发布的点表，不能接到网关上采集', 'config_invalid')

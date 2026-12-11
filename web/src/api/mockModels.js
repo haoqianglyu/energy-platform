@@ -30,7 +30,7 @@ const db = {
   brands: [[1, 'chint', '正泰', ['CHINT', 'CHNT']], [2, 'waveshare', '微雪', ['Waveshare']], [3, 'rika', '建大仁科', ['RIKA', '仁科']], [4, 'milesight', '星纵物联', ['Milesight', '星纵']],
     [5, 'xiaomi', '小米', ['Xiaomi', 'MI']], [6, 'generic', '通用（映射表）', []], [7, 'unregistered', '未登记', []], [8, 'atlascopco', '阿特拉斯·科普柯', ['Atlas Copco', '阿特拉斯']]]
     .map(([id, code, name, aliases]) => ({ id, code, name, aliases, status: 'active' })),
-  models: [], variants: [], profiles: [], seq: { model: 0, variant: 0, profile: 0, brand: 8 },
+  models: [], variants: [], profiles: [], specs: [], seq: { model: 0, variant: 0, profile: 0, brand: 8, spec: 0 },
 }
 db.categories.find((c) => c.code === 'power_supply').status = 'disabled'
 const ma = (out) => ({ kind: 'ma_linear', raw_div: 1000, in: [4, 20], out, bad_open_ma: 3.8, bad_over_ma: 20.5 })
@@ -83,6 +83,8 @@ const SEED = [
   [6, 'flow_meter', '电磁流量计 Modbus', '通用电磁流量计', 'active', 'manual', 'flowmeter.emf', '', [['default', '通用映射', 'emf_flowmeter', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }], points: [P('flow_m3h', 0, 'float32', 'm³/h'), P('vol_total_m3', 2, 'float32', 'm³')] }]]]]],
   [8, 'compressor', 'GA37 VSD+', '螺杆空压机 37 kW 变频', 'draft', 'manual', 'compressor', '客户原有设备，没有通信口，只当被测设备。', []],
 ]
+// 规格（P2-01b，开关 MODEL_SPEC）：每个型号一条默认规格（后缀空，跟随系列），用到时补；DTSU666（2 号）另带两条规格做演示
+const SPEC_SEED = { 2: [['-H', { ct_ratio: 100, i_max_a: 6 }], ['-M', { ct_ratio: 200, i_max_a: 6 }]] }
 const hash = (o) => { const s = JSON.stringify(o); let h = [0x811c9dc5, 0x1234567, 0x9e3779b9, 0x85ebca6b]; for (let i = 0; i < s.length; i++) h = h.map((x, j) => Math.imul(x ^ s.charCodeAt(i), 16777619 + j * 2)); return h.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('').repeat(2) }
 const day = (n) => new Date(Date.parse(T0) - n * 86400e3).toISOString()
 for (const [bid, cat, model_no, name, status, verify, twin, note, vars] of SEED) {
@@ -211,6 +213,7 @@ export function modelsApi(method, p, q, body, me) {
   const acc = me?.caps?.models?.access
   if (!acc || acc === 'none') return err(403, 'forbidden')
   const full = acc === 'rw' && me?.caps?.models?.scope === 'platform'
+  { const r = specsApi(method, p, body, me, full); if (r) return r }   // 规格：开关关时 404（在 403 之前，同后端）
   if (method !== 'GET' && !full) return err(403, 'forbidden')
   let m
   if (p === '/admin/models/categories') {
@@ -261,7 +264,7 @@ export function modelsApi(method, p, q, body, me) {
     if (method === 'GET') {
       const ps = db.profiles.filter((y) => y.model_id === x.id && (full || y.status === 'published')).sort((a, b) => b.id - a.id).map(profOut)
       const vs = db.variants.filter((v) => v.model_id === x.id && (full || ps.some((y) => y.variant_id === v.id))).map((v) => ({ ...v, profiles: ps.filter((y) => y.variant_id === v.id) }))
-      return ok({ model: modelOut(x, full), variants: vs, profiles: ps })
+      return ok({ model: modelOut(x, full), variants: vs, profiles: ps, ...(me?.features?.model_spec === true ? { specs: specsOf(x, full) } : {}) })
     }
     const ident = ['category_code', 'brand_id', 'model_no'].filter((k) => body[k] != null && body[k] !== x[k])
     if (ident.length && modelOut(x, true).locked) return err(409, '已有发布过的点表：类别、品牌、型号号不能改')
@@ -308,9 +311,74 @@ export function modelsApi(method, p, q, body, me) {
   return err(404, 'not found')
 }
 
+// ---------- 规格（同后端 api_admin_models.py 规格一节的简化版） ----------
+const specNorm = (s) => String(s || '').toLowerCase().replace(/[\s_-]+/g, '')
+const seeded = new Set()
+const specOut = (x) => ({ ...x, rated: { ...x.rated }, is_default: x.suffix === '' })
+function ensureSpecs(m) {
+  if (!db.specs.some((x) => x.model_id === m.id && x.suffix === '')) db.specs.push({ id: ++db.seq.spec, model_id: m.id, suffix: '', model_no: m.model_no, rated: { ...(m.rated || {}) }, variant_id: null, status: 'active', sort: 0 })
+  if (seeded.has(m.id)) return
+  seeded.add(m.id)
+  for (const [suffix, rated] of (SPEC_SEED[m.id] || [])) db.specs.push({ id: ++db.seq.spec, model_id: m.id, suffix, model_no: m.model_no + suffix, rated, variant_id: null, status: 'active', sort: 0 })
+}
+const specsOf = (m, full) => { ensureSpecs(m); return db.specs.filter((x) => x.model_id === m.id && (full || x.status === 'active')).sort((a, b) => (a.suffix !== '') - (b.suffix !== '') || a.sort - b.sort || a.id - b.id).map(specOut) }
+function specErrs(m, v, exceptId) {
+  const e = []
+  if ('suffix' in v && !specNorm(v.suffix)) e.push(`后缀 '${v.suffix}' 不能只有空白和 -、_`)
+  if ('suffix' in v && db.specs.some((x) => x.model_id === m.id && x.id !== exceptId && x.suffix && specNorm(x.suffix) === specNorm(v.suffix))) e.push(`本系列已有后缀 ${v.suffix}`)
+  if ('model_no' in v) {
+    const hit = db.models.find((y) => y.brand_id === m.brand_id && specNorm(y.model_no) === specNorm(v.model_no))
+    if (hit) e.push(`完整型号 ${v.model_no} 和该品牌的系列型号 ${hit.model_no} 重复`)
+    const sh = db.specs.find((x) => x.id !== exceptId && x.suffix && db.models.find((y) => y.id === x.model_id)?.brand_id === m.brand_id && specNorm(x.model_no) === specNorm(v.model_no))
+    if (sh) e.push(`该品牌下已有这个规格型号：${sh.model_no}`)
+  }
+  if (v.variant_id != null && !db.variants.some((y) => y.id === v.variant_id && y.model_id === m.id && y.status === 'active')) e.push(`点表用法 ${v.variant_id} 不属于该系列或已停用`)
+  return e
+}
+const specVals = (m, b) => ({ suffix: String(b.suffix || '').trim().split(/\s+/).filter(Boolean).join(' '), model_no: (b.model_no || '').trim() || m.model_no + String(b.suffix || '').trim().split(/\s+/).filter(Boolean).join(' '),
+  rated: b.rated || {}, variant_id: b.variant_id ?? null, sort: b.sort ?? 0 })
+export function specsApi(method, p, body, me, full) {
+  const m0 = p.match(/^\/admin\/models\/(\d+)\/specs(?:\/(batch|\d+))?$/)
+  if (!m0) return null
+  if (me?.features?.model_spec !== true) return { status: 404, json: { detail: '规格功能未开启（MODEL_SPEC）', code: 'feature_disabled' } }
+  const m = db.models.find((y) => y.id === +m0[1])
+  if (!m || (!full && m.status !== 'active')) return err(404, 'model not found')
+  if (method === 'GET' && !m0[2]) return ok({ items: specsOf(m, full) })
+  if (!full) return err(403, 'forbidden')
+  ensureSpecs(m)
+  if (method === 'POST' && (!m0[2] || m0[2] === 'batch') && m.status === 'retired') return err(409, '型号已停产，不能再加规格')
+  if (method === 'POST' && !m0[2]) {
+    const v = specVals(m, body || {}); const e = specErrs(m, v)
+    if (e.length) return err(e[0].includes('重复') || e[0].includes('已有') ? 409 : 422, e[0])
+    const x = { id: ++db.seq.spec, model_id: m.id, status: 'active', ...v }; db.specs.push(x); return ok(specOut(x), 201)
+  }
+  if (method === 'POST' && m0[2] === 'batch') {
+    const items = body?.items || []
+    if (!items.length || items.length > 200) return err(422, 'items: 1–200 行')
+    const vs = items.map((b) => specVals(m, b)), bad = [], seenS = {}, seenN = {}
+    vs.forEach((v, i) => {
+      const e = specErrs(m, v)
+      for (const [k, seen, what] of [[specNorm(v.suffix), seenS, '后缀'], [specNorm(v.model_no), seenN, '完整型号']]) { if (k in seen) e.push(`${what}和第 ${seen[k]} 行重复`); else seen[k] = i + 1 }
+      if (e.length) bad.push({ row: i + 1, errors: e })
+    })
+    if (bad.length) return { status: 422, json: { detail: `${bad.length} 行有问题，整批未写入：` + bad.slice(0, 5).map((b) => `第 ${b.row} 行 ${b.errors[0]}`).join('；'), code: 'validation_failed', rows: bad } }
+    return ok({ items: vs.map((v) => { const x = { id: ++db.seq.spec, model_id: m.id, status: 'active', ...v }; db.specs.push(x); return specOut(x) }) }, 201)
+  }
+  if (method === 'PATCH') {
+    const x = db.specs.find((y) => y.id === +m0[2] && y.model_id === m.id); if (!x) return err(404, 'spec not found')
+    const v = Object.fromEntries(Object.entries(body || {}).filter(([k, y]) => JSON.stringify(y) !== JSON.stringify(x[k])))
+    if (x.suffix === '' && Object.keys(v).some((k) => k !== 'sort')) return err(422, '默认规格跟随系列，只能改排序；型号号、额定参数请改系列')
+    const e = specErrs(m, v, x.id); if (e.length) return err(e[0].includes('重复') || e[0].includes('已有') ? 409 : 422, e[0])
+    Object.assign(x, v); return ok(specOut(x))   // 同后端：只改后缀时完整型号不重拼
+  }
+  return err(404, 'not found')
+}
+
 // 第 8 段：项目设备配置模拟要读点表
 export const modelRows = () => db.models
 export const categoryRows = () => db.categories
 /** 带类别名、品牌名的型号（硬件详情的假档案用） */
 export const modelInfo = (id) => { const m = db.models.find((x) => x.id === id); return m ? modelOut(m) : null }
 export const profileRows = () => db.profiles
+/** 配入时校验 spec_id 用（mockDevcfg.js） */
+export const specRow = (id) => db.specs.find((x) => x.id === id) || null
