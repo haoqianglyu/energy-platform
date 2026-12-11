@@ -32,7 +32,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import api as A
-from . import api_admin_models, authz, category_forms, diag_task, listing, siteconf, stage
+from . import api_admin_models, authz, category_forms, diag_task, listing, model_vis, siteconf, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -642,9 +642,11 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                         raise ApiError(409, "这台设备没有分配给本项目的代理商", "asset_unavailable")
                     model_id = a[1]
                 else:
+                    model_vis.require_model(c, sc, new.model_id)   # 代理商：看不见、不存在的型号 403（P2-06a）
                     if not c.execute("SELECT 1 FROM device_model WHERE id = %s AND status = 'active'", (new.model_id,)).fetchone():
                         raise ApiError(422, "型号不存在或未启用", "config_invalid")
                     model_id = new.model_id
+                model_vis.require_owner(c, s[3], [model_id])   # 私有型号只能配进归属代理商的站，平台也一样（P2-06a）
                 kind, model_no = c.execute("SELECT c.legacy_kind, m.model_no FROM device_model m JOIN device_category c ON c.code = m.category_code "
                                            "WHERE m.id = %s", (model_id,)).fetchone()
                 spec = _assign_spec(c, model_id, spec_id, body.asset_id)
@@ -1124,6 +1126,7 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     raise ApiError(404, "设备库里没有这台设备", "not_found")
                 if a[2] != "allocated" or a[3] != d["agent_id"]:
                     raise ApiError(409, "新设备必须是「已分配」给本项目代理商的", "asset_unavailable")
+                model_vis.require_owner(c, d["agent_id"], [a[1]])   # 私有型号只能换进归属代理商的站（P2-06a）
                 # 比实际类别（型号的 category_code），不比 legacy_kind：不同类别可能同落 other（关口 F Codex #5）
                 cur = c.execute("SELECT category_code FROM device_model WHERE id = %s", (d["model_id"],)).fetchone() if d["model_id"] else None
                 if (a[5] != cur[0]) if cur else (a[4] != d["kind"]):

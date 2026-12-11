@@ -49,3 +49,11 @@ def require_model(c, who, model_id: int | None) -> None:
 def require_brand(c, who, brand_id: int | None) -> None:
     _require(c, who, "device_brand b", brand_sql(), brand_id, "品牌")
 
+
+def require_owner(c, agent_id: int | None, model_ids) -> None:
+    """写侧：型号要配进 agent_id（目标站的代理商 / 分配给的代理商）名下时，私有型号的归属必须就是它，平台管理员也一样 → 否则 403。
+    这样「别家的私有型号落进某代理商名下」的状态造不出来，已经配在看得见的站里的设备、台账（device.model 等）读的时候就不用再过滤。"""
+    ids = sorted({i for i in model_ids if i is not None})
+    if ids and c.execute("SELECT 1 FROM device_model WHERE id = ANY(%s) AND visibility = 'private' "
+                         "AND owner_agent_id IS DISTINCT FROM %s LIMIT 1", (ids, agent_id)).fetchone():
+        raise ApiError(403, "私有型号只能配进所属代理商的项目", "out_of_scope")

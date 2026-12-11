@@ -7,9 +7,10 @@
 
 库加型号 / 品牌归属（迁移 `99zw-model-owner`），所有读型号库的入口按「公共 + 自己私有」过滤（`newco/model_vis.py`）。现在库里没有私有型号（代理商建私有型号在 P2-06b，开关 `AGENT_MODELS`），除下面第一条外各接口响应和之前相同；响应形状不变。
 
-- **状态码变化（非平台账号）**：`GET /api/admin/models/{model_id}`、`/api/admin/models/{model_id}/specs` 对不存在、未启用（草稿 / 停用）的型号由 404 改为 403 `out_of_scope`，和别家私有型号一样（同 `missing_status`：非平台账号看不出 id 存不存在）；`GET /api/admin/models?brand_id=`、`GET /api/admin/assets?model_id= / brand_id=` 给的 id 不存在时也是 403。平台管理员照旧 404。
+- **状态码变化（非平台账号）**：`GET /api/admin/models/{model_id}`、`/api/admin/models/{model_id}/specs` 对不存在、未启用（草稿 / 停用）的型号由 404 改为 403 `out_of_scope`，和别家私有型号一样（同 `missing_status`：非平台账号看不出 id 存不存在）；`GET /api/admin/models?brand_id=`、`GET /api/admin/assets?model_id= / brand_id=`、配入 `model` / `customer` 给的型号 id 不存在时也是 403。平台管理员照旧 404 / 422。
 - 有私有型号以后，`GET /api/admin/models`、`/categories`、`/brands`：代理商只看到公共型号和自己的私有型号，类别 / 品牌的 `model_count` 只数这些；品牌列表只列公共品牌和自己的私有品牌。别家私有型号按 id 请求 403；型号列表、设备库按别家私有品牌 / 型号筛选 403（多值里有一个就算）。
-- 孪生图自动底图只用本站代理商看得见的型号的 3D 模板和类别。
+- 写侧：私有型号只能进归属代理商名下，按目标站 / 目标代理商判，平台管理员也一样，否则 403 `out_of_scope`：配入（三种给法）、原位更换、`POST /api/admin/assets/allocate`、`POST /api/admin/gateways`（新建和现成资产两种）、项目换代理商 / 挂到代理商 / 移回直营（站上有原代理商的私有型号）。因此已配在看得见的站里的设备、台账读型号号时不再过滤。
+- 台账批量导入按名称对型号 / 品牌时，同名的先认公共的。孪生图自动底图只用本站代理商看得见的型号的 3D 模板和类别。
 - 已知限制（打开 `AGENT_MODELS` 前要改，见规划 P2-06b）：规格层唯一性（`model_spec_brand_no_key`、`spec_no_taken`）还不分归属。
 
 ## 2026-12-11 · P2-05 补：各类别规格参数种子、spec_schema 加 type（开关 `CATEGORY_FORMS`，默认 0）
