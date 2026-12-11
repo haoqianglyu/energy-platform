@@ -75,6 +75,7 @@ ACTION_LABELS = {
     "brand.update": "修改品牌设置", "brand.enable": "开通贴牌", "brand.disable": "关闭贴牌",
     "brand.image_set": "上传品牌图片", "brand.image_delete": "删除品牌图片",
     "device_alias.create": "添加设备别名", "device_alias.delete": "删除设备别名",
+    "ai.chat_ask": "AI 问答提问",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",
