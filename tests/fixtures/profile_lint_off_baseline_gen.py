@@ -1,8 +1,8 @@
 """P2-08a「两个开关都关」基线（#172 Codex 第 1 轮必须修 1）：型号详情、/api/admin/me、发布（成功 + 原有校验不过）的完整响应（含状态码）。
 
 基线 profile_lint_off_baseline.json 是用合并前的 origin/main（c188f0a）代码实际跑出来冻结的；tests/test_profile_lint.py 用当前代码、
-同样的输入（PROFILE_LINT=0、PROFILE_LINT_ENFORCE=0）再跑一遍，要求状态码和响应体逐字相同（响应体解析后按原键顺序重新序列化再比，
-所以空白、转义写法不在比较范围内；键顺序、值都比）。重新生成（只在有意改变基线时）：
+同样的输入（PROFILE_LINT=0、PROFILE_LINT_ENFORCE=0）再跑一遍，要求状态码和原始响应文本逐字相同（不解析再序列化：
+空白、转义写法、键顺序、值都比；只在原文上用正则换掉 id、时间、随机后缀，见 _snap）。重新生成（只在有意改变基线时）：
 
     mkdir /tmp/base && git archive c188f0a newco config deploy | tar -x -C /tmp/base
     # 临时库按 CI 顺序 initdb（10-schema → 20-roles.sh → 30-seed → [4-9]*.sql），再：
@@ -10,8 +10,8 @@
 
 本文件只用 c188f0a 上就有的接口；newco 从当前目录导入。输入：新建一个 zz 品牌 + 电表型号 + default 用法，导入一份缺
 energy_imp_kwh 的点表并发布（关时照样成功），再导入一份单位写错的点表并发布（原有校验 422）；然后平台管理员、代理商管理员
-各取一次型号详情和 /api/admin/me。会变的值归一：id 按 (表, 值) 首次出现编号 → "<model1>"、"<profile1>"…，时间里的数字 → 0，每次不同的后缀 → "<sfx>"；
-/api/admin/me 不归一。
+各取一次型号详情和 /api/admin/me。会变的值（只在原文上替换）：id 按 (表, 值) 首次出现编号 → "<model1>"、"<profile1>"…，
+时间里的数字 → 0、时区正负号 → ±，每次不同的后缀 → "<sfx>"；/api/admin/me 原文一字不换。
 """
 import json
 import os
@@ -33,30 +33,48 @@ BAD = {"polls": [{"fc": 3, "start": 0, "count": 4}],
                   {"key": "p_total", "addr": 2, "type": "float32", "unit": "kW"}]}
 
 
-def _norm(x, ids: dict, table: str):
-    """id 按 (表, 值) 首次出现编号（<model1>、<profile2>…：同一行在各处编号相同，钉住每个字段指向哪一行）；
-    时间只把数字换成 0、时区正负号换成 ±（库的时区本机是 -08:00、CI 是 +00:00；格式照样比）。table = 当前对象所在的表（它的 "id" 字段归这张表）。"""
-    def ref(t, v):
-        n = ids.setdefault((t, v), sum(1 for k in ids if k[0] == t) + 1)
-        return f"<{t}{n}>"
+def _id_refs(x, ids: dict, table: str, out: list) -> None:
+    """按原文顺序列出每个 id 字段（键, 值）该换成的占位：(表, 值) 首次出现编号，<model1>、<profile2>…
+    同一行在各处编号相同，钉住每个字段指向哪一行。table = 当前对象所在的表（它的 "id" 字段归这张表）。"""
     if isinstance(x, dict):
-        return {k: (ref(table if k == "id" else _IDS[k], v) if (k == "id" or k in _IDS) and isinstance(v, int)
-                    else re.sub(r"\d", "0", re.sub(r"[+-](?=\d\d:\d\d$)", "±", v)) if k in _TS and isinstance(v, str)
-                    else _norm(v, ids, _CTX.get(k, table))) for k, v in x.items()}
-    if isinstance(x, list):
-        return [_norm(v, ids, table) for v in x]
-    return x
+        for k, v in x.items():
+            if (k == "id" or k in _IDS) and type(v) is int:
+                t = table if k == "id" else _IDS[k]
+                n = ids.setdefault((t, v), sum(1 for key in ids if key[0] == t) + 1)
+                out.append((k, v, f"<{t}{n}>"))
+            else:
+                _id_refs(v, ids, _CTX.get(k, table), out)
+    elif isinstance(x, list):
+        for v in x:
+            _id_refs(v, ids, table, out)
+
+
+_ID_RE = re.compile(r'"(id|model_id|variant_id|brand_id)":(\d+)')
+_TS_RE = re.compile(r'"(created_at|published_at)":"([^"]*)"')
 
 
 def _snap(r, sfx=None, ids=None) -> dict:
-    """状态码 + 响应体（解析后按原键顺序重新序列化；ids 为 None 时整份不归一）。"""
+    """状态码 + 原始响应文本。只在原文上用正则换动态字段，其余字节原样保留：
+    随机后缀 → <sfx>；id 字段的数值 → "<表N>"（ids 为 None 时不换，/api/admin/me 用）；时间里的数字 → 0、时区正负号 → ±
+    （库的时区本机是 -08:00、CI 是 +00:00）。id 的表归属靠解析一遍 JSON 得到，替换次数和解析出的 id 个数对不上就报错。"""
     text = r.text.replace(sfx, "<sfx>") if sfx else r.text
-    body = json.loads(text)
-    return {"status": r.status_code, "body": json.dumps(body if ids is None else _norm(body, ids, "profile"), ensure_ascii=False)}
+    if ids is not None:
+        refs: list = []
+        _id_refs(json.loads(text), ids, "profile", refs)
+        it = iter(refs)
+
+        def sub(m):
+            k, v, ph = next(it)
+            assert (m.group(1), int(m.group(2))) == (k, v), (m.group(0), k, v)
+            return f'"{k}":"{ph}"'
+        text, n = _ID_RE.subn(sub, text)
+        assert n == len(refs), (n, len(refs))
+    text = _TS_RE.sub(lambda m: f'"{m.group(1)}":"{re.sub(r"[0-9]", "0", re.sub(r"[+-](?=[0-9][0-9]:[0-9][0-9]$)", "±", m.group(2)))}"', text)
+    return {"status": r.status_code, "text": text}
 
 
 def scenario(req) -> dict:
-    """req(who, method, path, json=None) -> 响应。返回 {名字: {status, body}}，body 是按原键顺序序列化的文本。"""
+    """req(who, method, path, json=None) -> 响应。返回 {名字: {status, text}}，text 是原始响应文本（只换了动态字段）。"""
     sfx = uuid.uuid4().hex[:8]
     out, ids = {}, {}
     with mock.patch.dict(os.environ, ENV):

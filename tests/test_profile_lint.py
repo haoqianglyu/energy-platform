@@ -9,6 +9,7 @@ import os
 import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from newco import api  # noqa: F401  先加载 api（api_admin_models 由它挂载）
@@ -115,6 +116,26 @@ class ProfileLintPureTest(unittest.TestCase):
                 got = L.lint(c, "power_meter")
                 self.assertTrue(any(x["level"] == "error" for x in got))
                 self.assertTrue(all(set(x) == {"rule", "level", "where", "msg"} and x["level"] in L.LEVELS for x in got))
+
+    def test_off_baseline_compares_raw_text(self):
+        """开关关基线比的是原始响应文本：空白、转义写法不同就判不同（#172 Codex 第 2 轮的复现做反例）；只有 id / 时间 / 后缀被换。"""
+        spec = importlib.util.spec_from_file_location("profile_lint_off_baseline_gen", FIX / "profile_lint_off_baseline_gen.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        R = SimpleNamespace
+        a, b = R(status_code=200, text='{"x":1}'), R(status_code=200, text='{ "x": 1 }')
+        self.assertNotEqual(a.text, b.text)
+        self.assertNotEqual(gen._snap(a), gen._snap(b))
+        self.assertNotEqual(gen._snap(a, ids={}), gen._snap(b, ids={}))
+        self.assertNotEqual(gen._snap(R(status_code=200, text='{"m":"电表"}')), gen._snap(R(status_code=200, text='{"m":"\\u7535\\u8868"}')))
+        self.assertNotEqual(gen._snap(R(status_code=200, text="{}")), gen._snap(R(status_code=201, text="{}")))
+        # 动态字段：同一行的 id 编号相同、时间只遮数字和正负号、后缀换掉；其余原样
+        one = R(status_code=200, text='{"id":7,"model_id":3,"variant_id":7,"created_at":"2026-12-11T07:00:00-08:00","n":"ZZ-ab12"}')
+        two = R(status_code=200, text='{"id":9,"model_id":5,"variant_id":2,"created_at":"2026-12-12T15:00:00+00:00","n":"ZZ-cd34"}')
+        want = '{"id":"<profile1>","model_id":"<model1>","variant_id":"<variant1>","created_at":"0000-00-00T00:00:00±00:00","n":"ZZ-<sfx>"}'
+        self.assertEqual(gen._snap(one, "ab12", {})["text"], want)
+        self.assertEqual(gen._snap(two, "cd34", {})["text"], want)
+        self.assertEqual(gen._snap(one)["text"], one.text.replace("2026-12-11T07:00:00-08:00", "0000-00-00T00:00:00±00:00"))
 
     def test_pointmap_snapshot(self):
         """验收：config/pointmap.yaml 每个模板过一遍 lint，和快照逐条相同；规则或点表变了重生成快照，diff 里看影响哪些点表。
