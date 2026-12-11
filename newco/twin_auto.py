@@ -158,7 +158,7 @@ def generate(station: str, devices: list[dict], points: Iterable[str], station_t
         n_in = min(len(comps), TANK_INLETS)
         tank = {"id": vid("v1"), "template": "tank.vertical", "name": "储气罐", "tag": "V-01",
                 "ports": [f"in{i}" for i in range(1, n_in + 1)] + ["out"]}
-        hdr = {"id": vid("hdr"), "template": "header.air", "name": "总管", "tag": "PT-101"}
+        hdr = {"id": vid("hdr"), "template": "header.air", "name": "总管", "tag": "PT-101", "ports": ["a", "b"]}   # 只接一个车间：多的出口不算敞口
         ws = {"id": vid("ws"), "template": "zone.workshop", "name": "用气车间"}
         assets += [tank, hdr, ws]
         bind(tank["id"], "tank.vertical", None)
