@@ -192,7 +192,7 @@ onMounted(() => {
   ro = new ResizeObserver(([e]) => { over.value = ownScroll.value && !props.fit && e.contentRect.width < minW.value - 1; nextTick(aim) })
   if (wrap.value) ro.observe(wrap.value)
 })
-watch(() => props.layout, () => nextTick(measure))
+watch(() => [props.layout, props.viewBox], () => nextTick(measure))   // 编辑器把 viewBox 拿掉后重新量
 watch(() => !!props.live, () => nextTick(() => { measure(); aim() }))
 onBeforeUnmount(() => ro?.disconnect())
 const clsColor = (c) => ({ good: 'var(--st-good)', crit: 'var(--st-crit)', warn: 'var(--st-warn)' }[c] || 'var(--st-off)')

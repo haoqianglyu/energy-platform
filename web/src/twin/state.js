@@ -73,7 +73,14 @@ export const waterLegend = (layout) => !!layout?.view2d && !autoLook(layout)
  *  有折线（view2d.pipes）的照折线画，没有折线、两端设备都有坐标（不是母管）的按接口自动走线（编辑器设计 §2.1） */
 export function pipes2D(layout) {
   const v = layout.view2d || {}, topo = layout.topology?.pipes || []
-  const all = topo.length ? topo : (layout.links || []).map(([a, b]) => ({ id: `${a}>${b}`, a: [a], b: [b] }))
+  let all = topo.length ? topo : (layout.links || []).map(([a, b]) => ({ id: `${a}>${b}`, a: [a], b: [b] }))
+  // 按自动排布样子画的图（autoLook）：自动走线只画工艺连线 links（同自动排布图；links 可能被站点文件覆盖、不等于拓扑），手画了折线的照旧画
+  if (topo.length && autoLook(layout)) {
+    const byPair = new Map()
+    for (const p of topo) if (!byPair.has(`${p.a?.[0]}>${p.b?.[0]}`)) byPair.set(`${p.a?.[0]}>${p.b?.[0]}`, p)
+    const out = [...new Set((layout.links || []).map(([a, b]) => `${a}>${b}`))].map((k) => byPair.get(k) || { id: k, a: [k.split('>')[0]], b: [k.split('>')[1]] })
+    all = [...out, ...topo.filter((p) => v.pipes?.[p.id] && !out.includes(p))]
+  }
   const on2d = new Set(layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => d.id))
   return all.filter((p) => v.pipes?.[p.id] || (on2d.has(p.a?.[0]) && on2d.has(p.b?.[0]) && p.a[0] !== p.b[0]))
 }
@@ -475,6 +482,8 @@ export function freeze2D(layout) {
 export function frame2D(layout) {
   const v = layout.view2d || {}, P = 20, flow = new Set((layout.links || []).flat())
   const bs = layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => ({ ...boxH(d), x: +v.nodes[d.id][0], y: +v.nodes[d.id][1], ex: !flow.has(d.id) }))
+  // 手画的母管 / 折线也包进来（固化出来的图没有这些，不影响和自动排布图一样）
+  for (const q of [...Object.values(v.bars || {}).flat(), ...Object.values(v.pipes || {}).flat()]) if (Array.isArray(q)) bs.push({ x: +q[0], y: +q[1], w: 0, h: 0 })
   if (!bs.length) return { x: 0, y: 0, w: 1400, h: 640 }
   const x = Math.min(0, ...bs.map((b) => b.x - b.w / 2 - P)), y = Math.min(0, ...bs.map((b) => b.y - b.h / 2 - P))
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2 + P)) - x, h: Math.max(...bs.map((b) => b.y + b.h / 2 + (b.ex ? 16 : P))) - y }

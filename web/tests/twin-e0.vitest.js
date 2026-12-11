@@ -50,7 +50,13 @@ const liveAir = {
     p1: { state: 'RUN', label: '运行', running: true, values: [V('f', '频率', 'Hz', 42.5)] },
   },
 }
-const SITES = { 'st-demo-01': v1(read('../config/twin/st-demo-01.json')), 'e0-air': air }
+// 名称长到折行、站点文件覆盖了 links（拓扑里多一根泵的水管，不在工艺连线里）：固化后同样只画 links
+const wrapAir = {
+  ...air,
+  devices: air.devices.map((d) => (d.id === 'f1' ? { ...d, name: '前置过滤器（一级除油除水精度一微米）' } : d)),
+  topology: { pipes: [...air.topology.pipes, { id: 'pw', a: ['p1', 'out'], b: ['c1', 'cw'], medium: 'water' }] },
+}
+const SITES = { 'st-demo-01': v1(read('../config/twin/st-demo-01.json')), 'e0-air': air, 'e0-wrap': wrapAir }
 
 let w
 afterEach(() => { w?.unmount(); w = null })
@@ -87,7 +93,7 @@ const parts = (wr) => {
   }
 }
 test.each(Object.keys(SITES).flatMap((k) => [[k, false], [k, true]]))('固化前后 %s（选中=%s）：图元、管道、压降、视窗逐项相同', async (name, pick) => {
-  const lay = SITES[name], live = name === 'e0-air' ? liveAir : null, selected = pick ? lay.devices[1].id : null
+  const lay = SITES[name], live = name.startsWith('e0-') ? liveAir : null, selected = pick ? lay.devices[1].id : null
   w = mount(TwinProcess2D, { props: { layout: lay, live, selected, orient: 'h' } })
   await flushPromises()
   const a = parts(w)
@@ -100,7 +106,8 @@ test.each(Object.keys(SITES).flatMap((k) => [[k, false], [k, true]]))('固化前
   expect(b).toEqual(a)
   expect(a.nodes.length).toBe(lay.devices.filter((d) => d.view !== '3d').length)
   expect(a.pipes.length).toBeGreaterThan(lay.links.length * 2 - 1)
-  if (name === 'e0-air') expect(a.drop.length).toBe(1)
+  if (name.startsWith('e0-')) expect(a.drop.length).toBe(1)
+  if (name === 'e0-wrap') expect(freeze2D(lay) && layout2D(lay, 'h').nodes.get('f1').wrap).toBe(true)
 })
 
 test('固化后的空压站（单元断言）：信息卡在图内且位置等于坐标、泵是卡片、有处理段压降、视窗按整幅', async () => {
@@ -156,6 +163,11 @@ test('没有折线的管道自动走线（同 state.js 的 route）；有折线�
   expect(legendMedia(wet)).toEqual(['air', 'chw_s'])
 })
 const segsOf = (pts) => pts.slice(1).map((q, i) => [pts[i], q])
+
+test('autoLook 的整幅也包住手画的母管 / 折线（编辑器以后能画）', () => {
+  const lay = freeze(air), f = frame2D(lay)
+  expect(frame2D({ ...lay, view2d: { ...lay.view2d, bars: { x: [[f.w + 100, 40], [f.w + 100, f.h + 200]] } } })).toMatchObject({ w: f.w + 120, h: f.h + 220 })
+})
 
 test('旧格式（只有 links、没有拓扑）固化后也有管道，图例仍是压缩空气、仍按空压站（不是水系统）', () => {
   const lay = freeze(SITES['st-demo-01'])
