@@ -32,11 +32,17 @@ const shown = computed(() => { const d = drag.value, L = dropPipes(props.layout,
   return d?.moved ? { ...L, devices: [...L.devices.filter((x) => x.id !== d.id), ...L.devices.filter((x) => x.id === d.id)],
     view2d: { ...V, nodes: { ...V.nodes, [d.id]: [d.x, d.y, ...V.nodes[d.id].slice(2)] } } } : L })
 // 图元本体相对设备中心的框 { x, y, w, h }（不含名称行）：DOM 量，和类型、读数行数有关，和位置无关
-const bodies = shallowRef(new Map())
+const bodies = shallowRef(new Map()), extents = shallowRef(new Map())   // extents：整台画出来的范围（含名称、状态行），小浮条避让用
 function measure() {
-  const m = new Map()
-  el.value?.querySelectorAll('.tw-node[data-id]').forEach((g) => { const r = g.querySelector(':scope > g')?.getBBox?.(); if (r?.width) m.set(g.dataset.id, { x: r.x, y: r.y, w: r.width, h: r.height }) })
-  bodies.value = m
+  const m = new Map(), x = new Map()
+  el.value?.querySelectorAll('.tw-node[data-id]').forEach((g) => { const r = g.querySelector(':scope > g')?.getBBox?.(); if (r?.width) m.set(g.dataset.id, { x: r.x, y: r.y, w: r.width, h: r.height })
+    // 屏幕上量（getBBox 不算子元素自己的 transform，名称行就量偏了），换回图的坐标、相对设备中心；不算透明的点击区
+    const rs = [...g.children].filter((c) => !c.classList.contains('tw-hit')).map((c) => c.getBoundingClientRect?.()).filter((r) => r?.width)
+    const S = el.value.getBoundingClientRect(), z = v.value.z, c = props.layout?.view2d?.nodes?.[g.dataset.id]
+    if (rs.length && c) { const X = (px) => (px - S.left) / z + v.value.x - c[0], Y = (py) => (py - S.top) / z + v.value.y - c[1]
+      const l = X(Math.min(...rs.map((r) => r.left))), t = Y(Math.min(...rs.map((r) => r.top)))
+      x.set(g.dataset.id, { x: l, y: t, w: X(Math.max(...rs.map((r) => r.right))) - l, h: Y(Math.max(...rs.map((r) => r.bottom))) - t }) } })
+  bodies.value = m; extents.value = x
 }
 watch(() => [props.layout, size.value.w], measure, { flush: 'post' })
 const top = (b) => b.y + (bodies.value.get(b.id)?.y ?? -b.h / 2)
@@ -92,7 +98,7 @@ const rect = () => el.value.getBoundingClientRect()
 const at = (e) => { const r = rect(); return toGraph(v.value, e.clientX - r.left, e.clientY - r.top) }
 function nodeDown(id, e) {
   if (props.preview || e.button !== 0 || space.value || !boxOf(id)) return
-  e.preventDefault(); nodeEl(id)?.focus({ preventScroll: true })   // 拦了默认行为焦点不会过来：手动给，点完就能用方向键挪、↵ 改名
+  e.preventDefault(); byPointer = true; nodeEl(id)?.focus({ preventScroll: true }); byPointer = false   // 拦了默认行为焦点不会过来：手动给，点完就能用方向键挪、↵ 改名
   const b = boxOf(id)
   drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], hits: [], ev: e, fr: frame2D(props.layout) }
   listen(true)
@@ -169,6 +175,22 @@ defineExpose({ fit, zoomTo, focusOn, focusNode: (id) => nodeEl(id)?.focus({ prev
 const order = () => [...boxes.value].sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1)).map((b) => b.id)
 const nodeEl = (id) => el.value?.querySelector(`.tw-node[data-id="${CSS.escape(id)}"]`)
 function pickKey(id) { emit('select', id); focusOn(id); nodeEl(id)?.focus({ preventScroll: true }) }
+// 画布里只有一台设备能被浏览器的 Tab 停到（roving tabindex）：选中的那台，没选中就是排序的第一台；别的都是 -1。
+// 这样从顶栏 Tab 进来落在第一台（不是 DOM 里的第一台），之后的 Tab 由 nav() 按坐标顺序走，到头了交还浏览器就直接出画布
+let byPointer = false
+function roving() {
+  const ids = order(), cur = ids.includes(props.selected) ? props.selected : ids[0]
+  el.value?.querySelectorAll('.tw-node').forEach((n) => n.setAttribute('tabindex', n.dataset.id === cur ? '0' : '-1'))
+}
+watch(() => [props.selected, boxes.value, size.value.w, props.preview], roving, { flush: 'post' })
+// 焦点进了某台设备：选中它（焦点和选中始终是同一台，进来就能用方向键）。从后面（右栏）⇧Tab 进来、还没选中时，落到排序的最后一台
+function focusIn(e) {
+  const n = e.target.closest?.('.tw-node'), id = n?.dataset.id
+  if (!id || byPointer || props.preview || !order().includes(id)) return
+  const from = e.relatedTarget, ids = order()
+  if (!props.selected && from && !from.closest?.('.tw-node') && (n.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) && id !== ids.at(-1)) return pickKey(ids.at(-1))
+  if (id !== props.selected) { emit('select', id); focusOn(id) }
+}
 // 焦点在某台设备或画布本身上（不含缩放按钮、小浮条这些按钮），或者没有焦点（body）时，选中 / 挪 / 改名这几个键归画布
 const onStage = (e) => e.target === el.value || !!(el.value?.contains(e.target) && e.target.closest?.('.tw-node'))
 const mine = (e) => onStage(e) || e.target === document.body || !e.target
@@ -216,15 +238,29 @@ onBeforeUnmount(() => { ro?.disconnect(); stop(); removeEventListener('keydown',
 const dots = computed(() => { if (!grid.value || props.preview) return { backgroundImage: 'none' }
   const s = 10 * (v.value.z < 0.75 ? 2 : 1) * v.value.z
   return { backgroundSize: `${s}px ${s}px`, backgroundPosition: `${-v.value.x * v.value.z}px ${-v.value.y * v.value.z}px` } })
-// 选中设备上方的小浮条（视觉稿 m3）：屏幕坐标，贴着选中框上沿；拖动中、预览时不出
-const bar = computed(() => { const b = sel.value; if (!b || drag.value?.moved || props.preview) return null
-  const left = (b.x - v.value.x) * v.value.z, top = (b.y - b.h / 2 - v.value.y) * v.value.z - 44
-  return { left: Math.min(Math.max(left, 60), size.value.w - 60), top: Math.max(top, 6) } })
+// 选中设备上方的小浮条（视觉稿 m3）：屏幕坐标，放在选中框上方、隔 8 px；会盖到别的设备（比如上面那台的状态行）或者出了画布顶，
+// 就依次试：这台整台（含名称、状态行）的下方、右边、左边；都会盖到时挑盖得最少的那个位置。拖动中、预览时不出
+const MINI = { w: 100, h: 36, gap: 8 }
+// 设备 b 整台画出来的框（中心 + 宽高）：量到了用量的（DOM），没量到（测试环境）用占位
+const full = (b) => { const r = extents.value.get(b.id); return r ? { ...b, x: b.x + r.x + r.w / 2, y: b.y + r.y + r.h / 2, w: r.w, h: r.h } : b }
+const bar = computed(() => { const b = sel.value, b0 = props.selected && boxOf(props.selected) && full(boxOf(props.selected)); if (!b || !b0 || drag.value?.moved || props.preview) return null
+  const z = v.value.z, sx = (x) => (x - v.value.x) * z, sy = (y) => (y - v.value.y) * z, W = size.value.w, H = size.value.h - 52, { w, h, gap } = MINI
+  const others = boxes.value.filter((o) => o.id !== b0.id && !(Math.abs(o.x - b.x) < b.w / 2 && Math.abs(o.y - b.y) < b.h / 2)).map(full)   // 中心落在这台本体里的（压住它的）不算
+  // 盖住别的设备的面积，出了画布算无穷大。设备下部 40%（名称、状态行，文字）盖住了加倍算：宁可压到别人卡片的上边框，也不压字
+  const area = (l1, r1, t1, b1, l2, r2, t2, b2) => Math.max(0, Math.min(r1, r2) - Math.max(l1, l2)) * Math.max(0, Math.min(b1, b2) - Math.max(t1, t2))
+  const cover = ({ left, top }) => (left - w / 2 < 4 || left + w / 2 > W - 4 || top < 6 || top + h > H ? Infinity
+    : others.reduce((a, o) => { const l = sx(o.x - o.w / 2), r = sx(o.x + o.w / 2), t = sy(o.y - o.h / 2), bt = sy(o.y + o.h / 2), lab = bt - (bt - t) * 0.4
+      return a + area(left - w / 2, left + w / 2, top, top + h, l, r, t, bt) + area(left - w / 2, left + w / 2, top, top + h, l, r, lab, bt) }, 0))
+  const cx = sx(b.x), cy = sy(b.y) - h / 2
+  const spots = [{ side: 'above', left: cx, top: sy(b.y - b.h / 2) - gap - h }, { side: 'below', left: cx, top: sy(b0.y + b0.h / 2) + gap },
+    { side: 'right', left: sx(b0.x + b0.w / 2) + gap + w / 2, top: cy }, { side: 'left', left: sx(b0.x - b0.w / 2) - gap - w / 2, top: cy }]
+  const s = spots.find((p) => cover(p) === 0) || spots.reduce((a, p) => (cover(p) < cover(a) ? p : a))   // 都会盖到（排得密）：挑盖得最少的
+  return { side: s.side, left: Math.min(Math.max(s.left, 60), W - 60), top: Math.max(s.top, 6) } })
 const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium hover:bg-muted'
 </script>
 
 <template>
-  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas"
+  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" @focusin="focusIn"
        @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="(e) => { const id = !preview && e.target.closest?.('.tw-node')?.dataset.id; if (id) emit('rename', id) }">
     <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="(id) => emit('select', id)" @node-pointerdown="nodeDown">
       <template #overlay>
@@ -258,7 +294,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
     </div></Transition>
     <p class="sr-only" aria-live="polite">{{ dragHint || '' }}</p>
     <div v-if="tip" class="ted-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }" data-testid="twin-drag-tip">{{ tip.text }}</div>
-    <div v-if="bar && selected" class="ted-mini" :style="{ left: bar.left + 'px', top: bar.top + 'px' }" role="toolbar" aria-label="选中的设备" data-testid="twin-mini" @pointerdown.stop>
+    <div v-if="bar && selected" class="ted-mini" :style="{ left: bar.left + 'px', top: bar.top + 'px' }" :data-side="bar.side" role="toolbar" aria-label="选中的设备" data-testid="twin-mini" @pointerdown.stop>
       <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('改名（↵ / F2）')" aria-label="改名" data-testid="twin-mini-rename" @click="emit('rename', selected)"><Pencil class="size-3.5" /></button>
       <button type="button" :class="BTN" class="w-7 justify-center px-0" title="从图上隐藏（H）" aria-label="从图上隐藏" data-testid="twin-mini-hide" @click="emit('hide', selected)"><EyeOff class="size-3.5" /></button>
       <button type="button" :class="BTN" class="w-7 justify-center px-0" title="回到自动位置" aria-label="回到自动位置" data-testid="twin-mini-reset" @click="emit('reset', selected)"><Undo2 class="size-3.5" /></button>

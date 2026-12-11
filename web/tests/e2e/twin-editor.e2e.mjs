@@ -232,6 +232,12 @@ try {
   await p.getByRole('button', { name: '适应窗口' }).click(); await node(p, 'c1').click(); await sleep(200)
   const mb = await p.getByTestId('twin-mini').boundingBox(), nb = await p.getByTestId('twin-sel').boundingBox()   // 选中框
   check(mb && mb.y + mb.height <= nb.y + 4 && Math.abs(mb.x + mb.width / 2 - (nb.x + nb.width / 2)) < 8, '选中 1#：小浮条在它正上方（视觉稿 m3）')
+  await node(p, 'c2').click(); await sleep(200)
+  const m2 = await p.getByTestId('twin-mini').boundingBox(), n1 = await node(p, 'c1').locator(':scope > g').first().boundingBox()
+  const lab1 = await p.evaluate(() => { const r = [...document.querySelectorAll('[data-testid=twin-canvas] [data-id="c1"] text')].map((t) => t.getBoundingClientRect()); return { top: Math.min(...r.map((x) => x.top)), bottom: Math.max(...r.map((x) => x.bottom)) } })
+  const clear = (a, t, b) => a.y >= b || a.y + a.height <= t
+  check(m2 && clear(m2, n1.y, lab1.bottom) && clear(m2, n1.y, n1.y + n1.height), `选中 2#：小浮条不盖住上面 1# 的卡片和名称 / 状态行（放在${await p.getByTestId('twin-mini').getAttribute('data-side') === 'below' ? '下方' : '上方'}）`)
+  await node(p, 'c1').click(); await sleep(200)
   const a0 = await at(p, 'c1')
   await p.keyboard.press('ArrowRight'); await p.keyboard.press('Shift+ArrowDown'); await sleep(200)
   const a1 = await at(p, 'c1')
@@ -262,6 +268,42 @@ try {
   await p.getByTestId('twin-panel-toggle').click(); await sleep(200)
   const pb = await p.getByTestId('twin-panel').boundingBox()
   check(pb && pb.x + pb.width <= 640 + 1 && (await noX()) && (await p.getByTestId('twin-editor-publish').isVisible()), '窄窗口展开右栏：盖在画布上，发布按钮还在，没有横向滚动')
+  check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
+  await close(p)
+  // 7b Tab 的顺序（真浏览器）：DOM 顺序和坐标顺序不一样（1# 挪到下面）、3# 整个压在 2# 上
+  p = await page({ 'newco.twinEditor.tipSeen': '1' }); await go(p, '/projects/21/twin'); await ready(p)
+  const place = async (id, x, y) => {
+    await p.locator('#twin-tab-map').click(); await sleep(100)
+    await p.locator(`[data-testid=twin-dev-list] [data-id="${id}"] button`).first().click(); await sleep(150)
+    await p.getByTestId('twin-pos-x').fill(String(x)); await p.keyboard.press('Enter'); await sleep(100)
+    await p.getByTestId('twin-pos-y').fill(String(y)); await p.keyboard.press('Enter'); await sleep(150)
+  }
+  const [c2x, c2y] = await at(p, 'c2'); await place('c1', 300, 560); await place('c3', c2x, c2y)
+  await p.keyboard.press('Escape'); await sleep(150)   // 取消选中：Tab 进来该落在排序的第一台
+  const expected = await p.evaluate(() => [...document.querySelectorAll('[data-testid=twin-canvas] .tw-node')]
+    .map((n) => { const [x, y] = n.getAttribute('transform').match(/[-\d.]+/g).map(Number); return { id: n.dataset.id, x, y } })
+    .sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1)).map((n) => n.id))
+  const domOrder = await p.evaluate(() => [...document.querySelectorAll('[data-testid=twin-canvas] .tw-node')].map((n) => n.dataset.id))
+  check(domOrder.join() !== expected.join() && expected.indexOf('c3') === expected.indexOf('c2') + 1, `夹具：DOM 顺序（${domOrder.join(' ')}）和坐标顺序（${expected.join(' ')}）不同，3# 压在 2# 上`)
+  const here = () => p.evaluate(() => ({ id: document.activeElement?.closest?.('.tw-node')?.dataset.id || null, pos: document.querySelector('[data-testid=twin-issue-bar]').textContent.match(/X (-?\d+) Y (-?\d+)/)?.slice(1).map(Number) || null }))
+  async function walk(key, start) {
+    await start.focus(); const seen = []; let sync = true, skipped = 0
+    for (let i = 0; i < expected.length + 12; i++) {
+      await p.keyboard.press(key); await sleep(60); const h = await here()
+      if (!h.id && !seen.length) { skipped++; continue }   // ⇧Tab 从右栏回来先经过画布自己的按钮（缩放条，DOM 在设备后面）
+      if (!h.id) break
+      seen.push(h.id); if (!near(h.pos || [NaN, NaN], await at(p, h.id), 0.01)) sync = false
+    }
+    return { seen, sync, skipped, out: await p.evaluate(() => ({ inNode: !!document.activeElement?.closest?.('.tw-node'), label: document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent?.trim().slice(0, 8) })) }
+  }
+  let w = await walk('Tab', p.getByTestId('twin-panel-toggle'))
+  check(w.seen.join() === expected.join() && w.sync && !w.out.inNode && w.skipped === 0, `从顶栏 Tab 进来：按坐标一台一台走，每台一次、焦点和选中一致，最后一台再 Tab 出了设备（到「${w.out.label}」）`)
+  await p.keyboard.press('Escape'); await sleep(100); await p.getByTestId('twin-panel-toggle').focus(); await p.keyboard.press('Tab'); await sleep(100)
+  const first = expected[0], f0 = await at(p, first); await p.keyboard.press('ArrowDown'); await sleep(150)
+  check((await here()).id === first && near(await at(p, first), [f0[0], f0[1] + 10], 0.01), `Tab 进画布后马上按方向键：挪的是第一台（${first}）`)
+  await p.keyboard.press(`${mod}+z`); await sleep(100); await p.keyboard.press('Escape'); await sleep(100)
+  w = await walk('Shift+Tab', p.locator('[data-testid=twin-panel] [role=tab]').first())
+  check(w.seen.join() === [...expected].reverse().join() && w.sync && !w.out.inNode, `从右栏 ⇧Tab 进来：落在最后一台，倒着每台一次，第一台再 ⇧Tab 出了设备（到「${w.out.label}」）`)
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
   await close(p)
   // 900 宽直接进：右栏默认收起，没有横向滚动

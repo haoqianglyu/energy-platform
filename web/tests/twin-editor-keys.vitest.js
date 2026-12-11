@@ -97,6 +97,22 @@ describe('键盘选设备和挪动（§3.3、§6）', () => {
     await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c2')).toEqual([x, y])   // 一串算一步
     expect($('twin-undo').disabled).toBe(true)
   })
+  test('来回挪（→ ← ←）不会撤掉之前无关的一步：先拖 1#、再拖 2#，1 秒内在 1# 上按 → ← ←，2# 还在 125；撤销一次回到拖完 2# 的样子', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('move', 'c1', [pos.c1[0] + 40, pos.c1[1]]); await settle()
+    cv.vm.$emit('move', 'c2', [pos.c2[0] + 30, pos.c2[1]]); await settle()
+    expect(xy(cv, 'c2')[0]).toBe(125)
+    const undo0 = $('twin-undo').getAttribute('title')
+    cv.vm.$emit('select', 'c1'); await settle(); node('c1').focus()
+    await press(node('c1'), 'ArrowRight'); await press(node('c1'), 'ArrowLeft')
+    expect($('twin-undo').getAttribute('title')).toBe(undo0)   // 挪回原处：撤销栈和这一串之前一样
+    await press(node('c1'), 'ArrowLeft')
+    expect(xy(cv, 'c2')).toEqual([125, pos.c2[1]]); expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 30, pos.c1[1]])
+    await press(null, 'z', { metaKey: true })
+    expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 40, pos.c1[1]]); expect(xy(cv, 'c2')).toEqual([125, pos.c2[1]]); expect($('twin-undo').getAttribute('title')).toBe(undo0)
+    await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c2')).toEqual(pos.c2)   // 再撤一次才撤掉「移动 2#」
+    expect($('twin-redo').disabled).toBe(false)
+  })
   test('隔了 1 秒以上、或者中间换了一台：各算一步', async () => {
     const { cv } = await open()
     cv.vm.$emit('select', 'c1'); await settle()
@@ -226,6 +242,13 @@ describe('焦点不丢、播报不啰嗦（自审建议 1–4、6）', () => {
     await press(node('c1'), 'Tab'); const second = cv.props('selected'); await press(node(second), 'Tab', { shiftKey: true })   // 拿到 c1 的下一台
     await press(node('c1'), 'h'); expect(node('c1')).toBeNull(); expect(document.activeElement).toBe(node(second))
     expect(ids.length).toBeGreaterThan(2)
+  })
+  test('隐藏后焦点落到的那台也选中：接着按方向键挪的就是它', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c1'); await settle(); node('c1').focus()
+    await press(node('c1'), 'h'); const id = document.activeElement?.closest?.('.tw-node')?.dataset.id
+    expect(id).toBeTruthy(); expect(cv.props('selected')).toBe(id)
+    const [x, y] = xy(cv, id); await press(document.activeElement, 'ArrowDown'); expect(xy(cv, id)).toEqual([x, y + 10])
   })
   test('小浮条「隐藏」：焦点也落到下一台，不掉回页面开头', async () => {
     const { cv } = await open()

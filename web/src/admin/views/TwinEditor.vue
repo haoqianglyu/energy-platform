@@ -99,17 +99,20 @@ function onMove(id, xy) {
   act(moveNode(h.value.present, id, xy, ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
   sel.value = id; say(`已移到 X ${xy[0]} Y ${xy[1]}`)
 }
-// 方向键挪：连续按同一台（中间没做别的、间隔不到 1 秒）算一步撤销——先退回这一串开始前，再从那里一次挪到新位置
-let nudged = null
+// 方向键挪：连续按同一台（中间没做别的、间隔不到 1 秒）算一步撤销。记下这一串开始前的历史 base，每按一次都从 base 重算一步
+// （h = base 再 act），不靠「再撤销一次」——来回按挪回原处时那一步没提交，再撤销就会撤掉之前无关的一步（第 1 轮评审必须修）。
+// 挪回原处（这一串的净结果是没动）：回到 base，这一串结束，下一次按重新开始
+let nudging = null
 function onNudge(id, dx, dy) {
   const cur = shown.value.view2d?.nodes?.[id]
   if (!editing.value || !cur) return
-  const xy = [cur[0] + dx, cur[1] + dy], again = nudged?.id === id && nudged.h === h.value && Date.now() - nudged.t < 1000
-  if (again) h.value = undo(h.value)
-  act(moveNode(h.value.present, id, xy, ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${nameOf(id)}`)
-  nudged = { id, h: h.value, t: Date.now() }; sayLater(`已移到 X ${xy[0]} Y ${xy[1]}`)
+  const xy = [cur[0] + dx, cur[1] + dy], again = nudging?.id === id && nudging.last === h.value && Date.now() - nudging.t < 1000
+  const base = again ? nudging.base : h.value, next = moveNode(base.present, id, xy, ctx.value)
+  sayLater(`已移到 X ${xy[0]} Y ${xy[1]}`)
+  if (sameOverlay(next, base.present)) { if (again) { h.value = base; changed() } nudging = null; return }
+  h.value = base; act(next, `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${nameOf(id)}`)
+  nudging = { id, base, last: h.value, t: Date.now() }
 }
-// 读屏播报区（§6）：挪动、隐藏、改名、保存、冲突的结果念一句。先清空再写，同一句话连说两次也会念
 // 按住方向键会连着触发：等停下 400 ms 再念最后的坐标，不一格一格念
 const said = ref('')
 let sayT = 0

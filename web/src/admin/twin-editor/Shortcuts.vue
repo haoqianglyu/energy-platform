@@ -8,12 +8,13 @@ const emit = defineEmits(['update:open'])
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-2xl" data-testid="twin-shortcuts">
+    <DialogContent class="sm:max-w-3xl" data-testid="twin-shortcuts">
       <DialogHeader><DialogTitle>快捷键</DialogTitle><DialogDescription>焦点在输入框里时这些键都不起作用。</DialogDescription></DialogHeader>
-      <dl class="grid grid-cols-1 gap-x-8 gap-y-2 text-[13px] sm:grid-cols-2">
-        <div v-for="[k, t] in SHORTCUTS" :key="k" class="flex items-center gap-3">
-          <dt class="w-44 flex-none"><kbd class="whitespace-nowrap rounded border bg-muted px-1.5 py-0.5 font-mono text-xs">{{ kbd(k) }}</kbd></dt><dd class="text-muted-foreground">{{ t }}</dd>
-        </div>
+      <!-- 键列按内容收窄（max-content），说明列占剩下的，说明不折行 -->
+      <dl class="grid grid-cols-[max-content_1fr] items-center gap-x-4 gap-y-2 text-[13px] sm:grid-cols-[max-content_1fr_max-content_1fr]">
+        <template v-for="[k, t] in SHORTCUTS" :key="k">
+          <dt><kbd class="whitespace-nowrap rounded border bg-muted px-1.5 py-0.5 font-mono text-xs">{{ kbd(k) }}</kbd></dt><dd class="text-muted-foreground">{{ t }}</dd>
+        </template>
       </dl>
     </DialogContent>
   </Dialog>
