@@ -7683,6 +7683,76 @@
         "title": "Item",
         "type": "object"
       },
+      "LibraryOut": {
+        "examples": [
+          {
+            "points": [
+              {
+                "age_s": 3.2,
+                "device": "meter-c1",
+                "device_name": "1 号机电表",
+                "key": "p_total",
+                "measures": "c1",
+                "name": "总有功功率",
+                "quality": "GOOD",
+                "ref": "meter-c1:p_total",
+                "status": "active",
+                "unit": "kW",
+                "value": 42.5
+              }
+            ],
+            "templates": [
+              {
+                "band": false,
+                "extra_points": false,
+                "label": "压缩空气总管",
+                "name": "header.air",
+                "points": [
+                  {
+                    "dp": 3,
+                    "key": "p",
+                    "label": "压力",
+                    "required": true,
+                    "unit": "MPa(G)"
+                  }
+                ],
+                "ports": [
+                  "a",
+                  "b",
+                  "b2",
+                  "b3",
+                  "b4"
+                ],
+                "type": "header"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "points": {
+            "description": "本站在用设备的全部测点（按设备、key 排序）；不含别的站、已移出的设备",
+            "items": {
+              "$ref": "#/components/schemas/StationPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "templates": {
+            "description": "图元模板清单（config/twin/templates.yaml，按文件顺序）",
+            "items": {
+              "$ref": "#/components/schemas/TplOut"
+            },
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates",
+          "points"
+        ],
+        "title": "LibraryOut",
+        "type": "object"
+      },
       "LicenseOut": {
         "description": "GET /api/admin/projects/{id}/license 的平台 / 代理商口径（客户侧没有 kind / note / license_id / history）。",
         "examples": [
@@ -11715,6 +11785,108 @@
         "title": "StageOut",
         "type": "object"
       },
+      "StationPoint": {
+        "properties": {
+          "age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最新值距现在几秒；没有为 null",
+            "title": "Age S"
+          },
+          "device": {
+            "description": "测点所在设备的编码",
+            "title": "Device",
+            "type": "string"
+          },
+          "device_name": {
+            "description": "测点所在设备的名称",
+            "title": "Device Name",
+            "type": "string"
+          },
+          "key": {
+            "description": "测点 key",
+            "title": "Key",
+            "type": "string"
+          },
+          "measures": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "这个测点量的是本站哪台设备（测点或所在设备的计量关联，如电表量的空压机）；没有为 null",
+            "title": "Measures"
+          },
+          "name": {
+            "description": "测点中文名（测点没填名称时用标准字典的说明，都没有为空串）",
+            "title": "Name",
+            "type": "string"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最新值的质量码（GOOD / STALE / BAD_OPEN …）；没有为 null",
+            "title": "Quality"
+          },
+          "ref": {
+            "description": "绑定写法「设备编码:key」",
+            "title": "Ref",
+            "type": "string"
+          },
+          "status": {
+            "description": "active = 已接入；pending = 已建未接（没有读数）",
+            "enum": [
+              "active",
+              "pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unit": {
+            "description": "单位",
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最新值（近 max(5 分钟, 3 × 预期周期) 内的最后一条）；没有为 null",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "ref",
+          "device",
+          "device_name",
+          "key",
+          "name",
+          "unit",
+          "status"
+        ],
+        "title": "StationPoint",
+        "type": "object"
+      },
       "StationTypeBody": {
         "additionalProperties": false,
         "examples": [
@@ -12108,6 +12280,106 @@
           "source"
         ],
         "title": "TotalFigure",
+        "type": "object"
+      },
+      "TplOut": {
+        "properties": {
+          "band": {
+            "description": "有没有压力带（储气罐类：加载 / 卸载 / 下限 / 上限，存在 assets.patch[id].band）",
+            "title": "Band",
+            "type": "boolean"
+          },
+          "extra_points": {
+            "description": "能不能绑模板外的测点（key 随现场）",
+            "title": "Extra Points",
+            "type": "boolean"
+          },
+          "label": {
+            "description": "中文名",
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "description": "模板名（assets[].template）",
+            "title": "Name",
+            "type": "string"
+          },
+          "points": {
+            "description": "标准测点，按模板里的顺序",
+            "items": {
+              "$ref": "#/components/schemas/TplPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "ports": {
+            "description": "管路接口名（管道两端只能接这些）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
+          "type": {
+            "description": "孪生语义类型（决定 2D 图元；part = 只在 3D 里画的部件）",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "type",
+          "ports",
+          "points",
+          "extra_points",
+          "band"
+        ],
+        "title": "TplOut",
+        "type": "object"
+      },
+      "TplPoint": {
+        "properties": {
+          "dp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "显示小数位",
+            "title": "Dp"
+          },
+          "key": {
+            "description": "标准测点名（绑定 bindings[节点][key]）",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "description": "中文名",
+            "title": "Label",
+            "type": "string"
+          },
+          "required": {
+            "description": "必绑：没绑时问题清单报「必绑测点未绑」（unbound_point）",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "unit": {
+            "description": "单位",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "required"
+        ],
+        "title": "TplPoint",
         "type": "object"
       },
       "TrendOut": {
@@ -23003,6 +23275,64 @@
           }
         },
         "summary": "导入孪生图 JSON",
+        "tags": [
+          "孪生图"
+        ],
+        "x-permission": {
+          "feature": "twin_layout",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/twin/library": {
+      "get": {
+        "description": "编辑器左栏设备库、右栏绑点位下拉用（编辑器设计 4.3 / 4.4）：图元模板清单（接口、标准测点及是否必绑、有没有压力带）+ 本站可绑的测点\n（设备、key、中文名、单位、量的是哪台、最新值）。只给能编辑这个项目的人（同草稿原文：平台管理员、本代理商名下项目的代理商管理员），\n只读角色和演示账号 403，看不到的项目 404。只列本站在用设备的测点。读接口，不记审计。",
+        "operationId": "twin_library",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "孪生图编辑器的模板和测点清单",
         "tags": [
           "孪生图"
         ],

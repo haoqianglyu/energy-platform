@@ -210,6 +210,42 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(errors(doc), [])                               # 罐换成过滤器：旧绑定 p 不在新模板里，去掉
         self.assertNotIn("v1", doc["bindings"])
 
+    def test_bars_kept_and_reach_compiled_layout(self):
+        # 编辑器 F0：改动层认 views.2d.bars（长母管）；以前合并时只抄 size / pipes / labels / notes / areas，母管条存不进去
+        bar = [[200, 300], [900, 300]]
+        doc, issues = twin_store.apply(base("st-chiller-01"), {"schema": OV, "views": {"2d": {"bars": {"ch-1": bar}}}})
+        self.assertEqual(issues, [])
+        self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": bar})
+        self.assertEqual(twin_site.compile_site(doc)["view2d"]["bars"], {"ch-1": bar})
+        # 空压站（底图不带坐标）：人摆过节点 + 母管，一起留下
+        doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "views": {"2d": {"nodes": {"hdr": [600, 300]}, "bars": {"hdr": bar}}}})
+        self.assertEqual(issues, [])
+        self.assertEqual(doc["views"]["2d"]["bars"], {"hdr": bar})
+        self.assertEqual(errors(doc), [])
+
+    def test_bars_orphans_and_bad_shapes_ignored_item_by_item(self):
+        good = [[0, 10], [500, 10]]
+        ov = {"schema": OV, "assets": {"hide": ["ct-1"]},
+              "views": {"2d": {"bars": {"ch-1": good, "nope-1": good, "ct-1": good, "ch-2": [[0, 0]], "chwp-1": [[0, 0], [1, "x"]],
+                                        "chwp-2": [[0, 0, 90], [1, 1]], "cwp-1": "bad"}}}}
+        doc, issues = twin_store.apply(base("st-chiller-01"), ov)
+        self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": good})   # 隐藏的、图上没有的、两端坐标不对的都去掉
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")] * 6)
+        for i in issues:
+            for mark in ("nope", "ct-1", "ch-2", "chwp", "cwp"):
+                self.assertNotIn(mark, i["msg"])   # 只写第几项，不写 id
+        # 全部无效 → 不留空的 bars；整段类型不对 → overlay_bad、底图的母管保留
+        doc, _ = twin_store.apply(base("st-chiller-01"), {"schema": OV, "views": {"2d": {"bars": {"nope": good}}}})
+        self.assertNotIn("bars", doc["views"]["2d"])
+        b = base("st-chiller-01")
+        b["views"]["2d"]["bars"] = {"ch-1": good}
+        doc, issues = twin_store.apply(b, {"schema": OV, "views": {"2d": {"bars": ["x"]}}})
+        self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": good})
+        self.assertEqual([i["code"] for i in issues], ["overlay_bad"])
+        doc, issues = twin_store.apply(b, {"schema": OV, "views": {"2d": {"bars": {}}}})   # 改动层给空的 = 把底图的母管都去掉
+        self.assertNotIn("bars", doc["views"]["2d"])
+        self.assertEqual(issues, [])
+
     def test_title(self):
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "title": "1 号空压站 · 工艺流程"})
         self.assertEqual(doc["title"], "1 号空压站 · 工艺流程")

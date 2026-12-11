@@ -13,7 +13,8 @@ api._twin_layout 串起来；这里提供：
    "assets": {"hide": [id…], "patch": {id: {字段: 值 | null}}, "add": [资产…]},
    "bindings": {id: {测点: "设备:key" | {point…} | null}},      # null = 解除自动绑定
    "topology": {"pipes_mode": "auto" | "manual", "pipes": [...]},  # manual：管道整体由这里给
-   "views": {"2d": {"size", "nodes": {id: [x, y(, 朝向)]}, "pipes", "labels", "notes", "areas"}, "3d": {"place": {…}}}}
+   "views": {"2d": {"size", "nodes": {id: [x, y(, 朝向)]}, "pipes", "labels", "notes", "areas",
+                     "bars": {id: [[x1, y1], [x2, y2]]}}, "3d": {"place": {…}}}}
 合并顺序：底图 → hide → patch → add → bindings → pipes → views。指向底图里已经没有的 id 的项忽略，记 overlay_orphan；
 类型不对的段整段忽略，记 overlay_bad。问题项只写位置（如 assets.hide[2]、views.2d.nodes 第 3 项），不写 id / 名称。
 
@@ -211,6 +212,18 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             v2d[k] = ov2[k]
     if isinstance(v2d.get("labels"), dict):
         v2d["labels"] = {k: v for k, v in v2d["labels"].items() if k in ids}
+    if isinstance(ov2.get("bars"), dict):   # 长母管（编辑器设计 4.3 / 4.6）：{节点 id: [[x1, y1], [x2, y2]]}，整段替换底图的；
+        bars = {}                            # 指向图上没有的节点 / 坐标不对的逐项忽略；整段类型不对记 overlay_bad，底图的保留
+        for n, (k, seg) in enumerate(ov2["bars"].items(), 1):
+            if k in ids and isinstance(seg, list) and len(seg) == 2 and all(_pos(p) and len(p) == 2 for p in seg):
+                bars[k] = seg
+            else:
+                note("overlay_orphan", "views.2d.bars", f"第 {n} 项的节点图上没有（或两端坐标不对），已忽略")
+        v2d["bars"] = bars
+        if not bars:
+            v2d.pop("bars")
+    elif "bars" in ov2:
+        note("overlay_bad", "views.2d.bars", "类型不对，整段忽略")
     if pinned or base_nodes:   # 底图带坐标（冷站等）时，人加的节点也要有坐标（否则坐标式渲染器画不出来）：一样走 _place
         flat = [a["id"] for a in assets if a.get("view") != "3d" and _tpl(T, a).get("type") != "part"]
         nodes = _place(flat, base_nodes, pinned)

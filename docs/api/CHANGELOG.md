@@ -3,6 +3,18 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · 孪生图编辑器 F0：模板和测点清单接口；改动层认母管条；模板补测点和出口
+
+- 新接口 `GET /api/admin/projects/{station_id}/twin/library`（分组「孪生图」），给孪生图编辑器的设备库和绑点位下拉用。读接口，不记审计。权限同草稿原文：能力 `twin_layout` 写（平台管理员：全部项目；代理商管理员：本代理商名下项目），只读角色（租户管理员、管理员、运维员、巡查员）和演示账号 403，看不到的项目 404。
+  - `templates`：图元模板清单（`config/twin/templates.yaml`，按文件顺序），每项 `{name, label, type, ports, points: [{key, label, unit, dp, required}], extra_points, band}`；`band` = 有压力带（储气罐类）。
+  - `points`：本站在用设备的全部测点，每项 `{ref: "设备:key", device, device_name, key, name, unit, status, measures, value, quality, age_s}`。`name` 测点没填时用标准字典的说明；`measures` = 这个测点（或所在设备）量的是本站哪台设备，指向别站或已移出的设备时为 `null`；最新值只看近 max(5 分钟, 3 × 预期周期)，同看板实时。不含别站、已移出设备的测点。
+- 改动层（`newco.twin.overlay/1`）多认一个键 `views.2d.bars`（长母管：`{节点 id: [[x1, y1], [x2, y2]]}`），整段替换底图的；指向图上没有的节点、两端坐标不对的逐项忽略（问题码 `overlay_orphan`，只写第几项），整段类型不对记 `overlay_bad`。以前合并时这个键被丢掉。存草稿 / 发布的接口形状不变；改动摘要把它算进「改标注 / 区域 / 3D」。
+- 图元模板（`templates.yaml`，`/twin/library` 和 `GET /api/admin/model-library` 都能看到）：
+  - `header.air`（压缩空气总管）接口从 `[a, b]` 加到 `[a, b, b2, b3, b4]`，一个总管能接几个车间。自动底图的总管收窄到 `[a, b]`，现有站不多出「接口没有连接」的提醒。
+  - `filter.line`（管道过滤器）加标准测点 `dp`（压差，kPa，必绑）。自动底图不自动绑它：底图里有过滤器（型号指定了这个模板）的站，问题清单多一条提醒「必绑测点 dp（压差）未绑」，不影响发布和看板显示。
+  - `zone.workshop`（用气车间）加标准测点 `flow`（用气流量，m³/h，选填）。
+- 无破坏性变更。
+
 ## 2026-12-10 · 孪生图 PR-9a：看板布局按编辑权限给提示、编辑链接；悬空引用逐项摘除
 
 - `GET /api/stations/{station}/twin/layout`（没有响应模型，`openapi.json` 只是描述多一段）：
