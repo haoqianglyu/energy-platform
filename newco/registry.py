@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from . import cfgcheck, pointmap
-from .device_types import KEYS
+from .device_types import keys
 
 ROOT = Path(__file__).resolve().parent.parent
 POINTMAP = ROOT / "config" / "pointmap.yaml"
@@ -84,13 +84,15 @@ def validate_profile(content) -> list[str]:
 
 
 def point_issues(p: dict) -> list[str]:
-    """单个测点的字典校验：key 在标准字典里、单位一致、range 形状。发布校验和点表上传预演（newco/pollplan.py）共用。"""
+    """单个测点的字典校验：key 在标准字典里、单位一致、range 形状。发布校验和点表上传预演（newco/pollplan.py）共用。
+    字典按开关取（device_types.keys()）：开关关着时就是 device_types.KEYS，温控器的新 key 照旧报「不在标准 key 字典」。"""
     errs: list[str] = []
     key = p.get("key")
-    if key not in KEYS:
+    ks = keys()
+    if key not in ks:
         errs.append(f"测点 {key!r} 不在标准 key 字典（device_types.KEYS）里")
-    elif str(p.get("unit", "")) != KEYS[key][0]:
-        errs.append(f"测点 {key} 的单位 {p.get('unit', '')!r} 与字典不一致（应为 {KEYS[key][0]!r}）")
+    elif str(p.get("unit", "")) != ks[key][0]:
+        errs.append(f"测点 {key} 的单位 {p.get('unit', '')!r} 与字典不一致（应为 {ks[key][0]!r}）")
     rng = p.get("range")
     if rng is not None and not (isinstance(rng, list) and len(rng) == 2
                                 and all(isinstance(x, (int, float)) for x in rng) and rng[0] < rng[1]):

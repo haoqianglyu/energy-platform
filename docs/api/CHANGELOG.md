@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P2-03a：类别表单族等三列、房间温控器类别种子（只改库 + 开关后面的字典）
+
+- 接口不变，`openapi.json` 不变。迁移 `99zu-category-forms.sql`：`device_category` 加 `form_kind` / `model_scope` / `spec_schema` 三列并按规划 4.2、4.3 对照表回填，`newco_api` 对 `point` 追加 `UPDATE (measures_device_id)`；类别接口不带新列（P2-03b 开关 `CATEGORY_FORMS` 打开时才带）。
+- 新类别「房间温控器」`room_thermostat` 不在迁移里，在 `deploy/db/seed/room-thermostat.sql`，打开 `CATEGORY_FORMS` 前手工执行。
+- 温控器的 4 个新测点键（`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed`；室温沿用 `temp_c`）和设备类型 `room_thermostat` 只在 `CATEGORY_FORMS=1` 时生效：开关关时点表发布校验、`POST /api/admin/models/profile-plan` 对这几个键照旧报「不在标准 key 字典」，设备列表 / 测点分组的 `type_name` 照旧。
+
 ## 2026-12-11 · P2-27a：点表数据类型 32 位整数、按位取值（开关 `POINT_TYPES_EXT`，默认关）
 
 - `POST /api/admin/models/profile-plan` 测点行加可选字段 `bit`（整数 0–15，超出 422）：取 16 位寄存器的第几位（0 = 最低位），值 0 / 1。`type` 字段说明补一句开关开时另收 `uint32` / `int32`。

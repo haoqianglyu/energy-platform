@@ -1,8 +1,11 @@
 """设备类型与标准测点 key 字典（方案 v3 修订 §2.2 / §2.3）。key 冻结、不引入别名；新增 key 必须先在这里登记。
 
 device.device_type 只允许下面这些值（90-generic.sql 显式回填；ingest / api 不按 kind 推断）。
+开关后面的新类型 / 新 key 不进 DEVICE_TYPES / KEYS，放 GATED_TYPES / GATED_KEYS，按开关取 types() / keys()（P2-03a）。
 """
 from __future__ import annotations
+
+import os
 
 DEVICE_TYPES = {
     "compressor": "空压机", "power_meter": "电表", "ai_module": "采集模块", "pressure_sensor": "压力变送器",
@@ -39,6 +42,40 @@ KEYS = {
     "freq_hz": ("Hz", "变频器输出频率"), "flow_m3h": ("m³/h", "瞬时流量"), "vol_total_m3": ("m³", "累计流量（计数器）"),
     "tower1_out_c": ("°C", "1# 冷却塔出水温度"), "tower2_out_c": ("°C", "2# 冷却塔出水温度"), "dp_kpa": ("kPa", "供回水压差"),
 }
+
+# ---------- 开关后面的类型和 key（P2-03a）----------
+# 按开关名分组；开关读法同 ENERGY_CONFIG（环境变量 == "1" 才算开，默认关）。关着时 types() / keys() 与 DEVICE_TYPES / KEYS 完全相同。
+# 不直接进 DEVICE_TYPES：tests/test_registry.py 的 test_device_types_in_seed 要求 DEVICE_TYPES 的每个类型都在 99p 的类别种子里，
+# 而 room_thermostat 的类别在 deploy/db/seed/room-thermostat.sql（打开 CATEGORY_FORMS 前手工执行），不在迁移里。
+GATED_TYPES: dict[str, dict[str, str]] = {
+    "CATEGORY_FORMS": {"room_thermostat": "房间温控器"},
+}
+# 房间温控器 5 个标准点：室温沿用已有的 temp_c，另外 4 个是新 key。值的约定（模式 / 风速各档的取值）写进《型号与点表规范》（P2-08a）。
+GATED_KEYS: dict[str, dict[str, tuple[str, str]]] = {
+    "CATEGORY_FORMS": {
+        "room_sp_c": ("°C", "房间设定温度"),
+        "on_off": ("", "开机 1 / 关机 0（温控器开关）"),
+        "hvac_mode": ("", "运行模式（制冷 / 制热 / 通风等，取值按规范）"),
+        "fan_speed": ("", "风速档位（取值按规范）"),
+    },
+}
+
+
+def enabled(flag: str) -> bool:
+    return os.environ.get(flag, "0") == "1"
+
+
+def types() -> dict[str, str]:
+    """DEVICE_TYPES 加上开关已打开的 GATED_TYPES。按类型取中文名用它（api.py 设备列表 / 测点分组）。"""
+    on = [v for f, v in GATED_TYPES.items() if enabled(f)]
+    return DEVICE_TYPES if not on else {**DEVICE_TYPES, **{k: n for v in on for k, n in v.items()}}
+
+
+def keys() -> dict[str, tuple[str, str]]:
+    """KEYS 加上开关已打开的 GATED_KEYS。点表的标准 key 校验用它（registry.point_issues：发布校验和上传预演）。"""
+    on = [v for f, v in GATED_KEYS.items() if enabled(f)]
+    return KEYS if not on else {**KEYS, **{k: u for v in on for k, u in v.items()}}
+
 
 STALE_MIN_S = 60
 
