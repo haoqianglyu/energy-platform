@@ -2004,6 +2004,7 @@ from . import api_energy  # noqa: E402
 from . import api_admin_twin  # noqa: E402
 from . import api_brand  # noqa: E402
 from . import api_admin_alias  # noqa: E402
+from . import api_devfind  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -2021,3 +2022,4 @@ app.include_router(api_energy.router)
 app.include_router(api_admin_twin.router)
 app.include_router(api_brand.router)
 app.include_router(api_admin_alias.router)
+app.include_router(api_devfind.router)

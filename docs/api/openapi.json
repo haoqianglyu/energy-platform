@@ -7090,6 +7090,171 @@
         "title": "Figure",
         "type": "object"
       },
+      "FindCandidate": {
+        "properties": {
+          "aliases": {
+            "description": "别名（手工的和学来的）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "area": {
+            "description": "所在区域，从上到下（没有为空）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Area",
+            "type": "array"
+          },
+          "code": {
+            "description": "位号",
+            "title": "Code",
+            "type": "string"
+          },
+          "device_id": {
+            "description": "设备（device.id）",
+            "title": "Device Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "设备名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "reasons": {
+            "description": "命中原因",
+            "items": {
+              "$ref": "#/components/schemas/FindReason"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "score": {
+            "description": "0–1，越高越像",
+            "title": "Score",
+            "type": "number"
+          },
+          "type_name": {
+            "description": "类型中文名（未知为空）",
+            "title": "Type Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "code",
+          "name",
+          "type_name",
+          "area",
+          "aliases",
+          "score",
+          "reasons"
+        ],
+        "title": "FindCandidate",
+        "type": "object"
+      },
+      "FindOut": {
+        "examples": [
+          {
+            "candidates": [
+              {
+                "aliases": [
+                  "老二"
+                ],
+                "area": [
+                  "1号楼",
+                  "3号车间"
+                ],
+                "code": "ac-2",
+                "device_id": 101,
+                "name": "2号空压机",
+                "reasons": [
+                  {
+                    "field": "alias",
+                    "match": "exact",
+                    "text": "老二"
+                  }
+                ],
+                "score": 1.0,
+                "type_name": "空压机"
+              }
+            ],
+            "status": "unique"
+          }
+        ],
+        "properties": {
+          "candidates": {
+            "description": "候选，分数从高到低，最多 5 个",
+            "items": {
+              "$ref": "#/components/schemas/FindCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "status": {
+            "description": "unique = 可以直接用第一名；ambiguous = 第一名分数不够或前两名接近，要让用户在候选里点；none = 没找到",
+            "enum": [
+              "unique",
+              "ambiguous",
+              "none"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "candidates"
+        ],
+        "title": "FindOut",
+        "type": "object"
+      },
+      "FindReason": {
+        "properties": {
+          "field": {
+            "description": "命中的是哪类信息：名称 / 别名 / 位号 / 类型 / 型号 / 区域",
+            "enum": [
+              "name",
+              "alias",
+              "code",
+              "type",
+              "model",
+              "area"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "match": {
+            "description": "怎么命中的：exact 完全一致；pinyin / initials 拼音全拼 / 首字母；pinyin_fuzzy 拼音有错字；homophone 同音字；contains 说的是它的一部分；fuzzy 错别字；part 是整句话里的一段（例：区域 + 类型）",
+            "enum": [
+              "exact",
+              "pinyin",
+              "initials",
+              "pinyin_fuzzy",
+              "homophone",
+              "contains",
+              "fuzzy",
+              "part"
+            ],
+            "title": "Match",
+            "type": "string"
+          },
+          "text": {
+            "description": "命中的那条信息原文",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "match",
+          "text"
+        ],
+        "title": "FindReason",
+        "type": "object"
+      },
       "GatewayConfigOut": {
         "examples": [
           {
@@ -26857,6 +27022,84 @@
             "viewer"
           ],
           "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/sites/{site}/devices/find": {
+      "get": {
+        "description": "按用户说的词在本站在用的设备里找（名称、位号、别名、类型、型号、区域；支持拼音全拼 / 首字母、中文数字、错别字），\n给出带分数的候选和是否歧义。只读，不写别名、不记审计。",
+        "operationId": "device_find",
+        "parameters": [
+          {
+            "description": "站 code 或 id",
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "description": "站 code 或 id",
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "description": "用户说的设备，例：「老二」「2 号空压机」「3 号车间的空压机」「kyj」；去首尾空白后 1–40 个字",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "用户说的设备，例：「老二」「2 号空压机」「3 号车间的空压机」「kyj」；去首尾空白后 1–40 个字",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "402": {
+            "description": "年费许可已停（license_suspended，LICENSE_ENFORCE=1 时）"
+          },
+          "403": {
+            "description": "不是平台管理员（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"
+          },
+          "404": {
+            "description": "功能未开启（AI_CHAT），或站不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "找设备（AI 问询）",
+        "tags": [
+          "AI 巡检与运行记录"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
