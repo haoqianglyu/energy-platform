@@ -17,7 +17,7 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
 </script>
 
 <template>
-  <div class="grid gap-3 sm:grid-cols-2">
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
     <div><span :class="label">类别</span>
       <Select v-model="cat"><SelectTrigger class="w-full max-md:h-10!" aria-label="类别" data-testid="pick-cat"><SelectValue placeholder="选类别" /></SelectTrigger>
         <SelectContent><SelectItem v-for="c in cats" :key="c.code" :value="c.code" class="max-md:min-h-10">{{ c.name }}</SelectItem></SelectContent></Select></div>
@@ -57,7 +57,7 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
       <Button type="button" variant="link" class="h-10 px-0 text-xs md:h-auto" data-testid="toggle-idle" @click="idle = !idle">{{ idle ? '不用闲置硬件，按型号新建' : '从闲置硬件选（把移出后闲置的硬件装回去）' }}</Button></div>
   </div>
 
-  <div class="grid gap-3 border-t pt-4 sm:grid-cols-2">
+  <div class="grid grid-cols-1 gap-3 border-t pt-4 sm:grid-cols-2">
     <div><span :class="label">位号</span><Input v-model="code" class="font-mono max-md:h-10 max-md:text-base" placeholder="如 meter-c2" aria-label="位号" data-testid="dev-code" /></div>
     <div><span :class="label">名称</span><Input v-model="name" class="max-md:h-10 max-md:text-base" placeholder="如 2 号机电表" aria-label="名称" data-testid="dev-name" /></div>
     <template v-if="gateway">

@@ -12,18 +12,19 @@ const energy = defineModel('energy', { type: Object, required: true })
 const props = defineProps({ rated: { type: Object, default: () => ({}) }, refs: { type: Object, required: true }, showEnergy: Boolean, disabled: Boolean, busy: Boolean })
 const SEL = 'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs disabled:cursor-not-allowed disabled:opacity-50 max-md:h-10 max-md:text-base dark:bg-input/30'
 const label = 'mb-1.5 block text-xs text-muted-foreground'
+const PHASE = { '1P': '单相', '3P': '三相' }   // 只认这两种（同 WIRING 的选项）；别的串（老型号手填的）不提示，免得和三种接线方式都给的说法对不上
 const opts = computed(() => wiringOptions(props.rated))
 const extCt = computed(() => props.rated?.ext_ct)
 const ctErr = computed(() => (form.value.ct_ratio === '' ? '' : ctError(form.value.ct_ratio, extCt.value)))
 </script>
 
 <template>
-  <fieldset :disabled="disabled" class="grid min-w-0 gap-3 border-t pt-4 disabled:opacity-60 sm:grid-cols-2" data-testid="meter-form">
+  <fieldset :disabled="disabled" class="grid min-w-0 grid-cols-1 gap-3 border-t pt-4 disabled:opacity-60 sm:grid-cols-2" data-testid="meter-form">
     <div><label :class="label" for="add-wiring">接线方式</label>
       <select id="add-wiring" v-model="form.wiring" :class="SEL" data-testid="mf-wiring">
         <option value="" disabled>选接线方式</option>
         <option v-for="k in opts" :key="k" :value="k">{{ WIRING[k] }}（{{ k }}）</option></select>
-      <span v-if="rated?.phase" class="mt-1 block text-xs text-muted-foreground">型号是{{ rated.phase === '1P' ? '单相' : '三相' }}表</span></div>
+      <span v-if="PHASE[rated?.phase]" class="mt-1 block text-xs text-muted-foreground" data-testid="mf-phase">型号是{{ PHASE[rated.phase] }}表</span></div>
     <div v-if="extCt !== false"><label :class="label" for="add-ct">互感器变比{{ extCt === true ? '' : '（选填）' }}</label>
       <Input id="add-ct" v-model="form.ct_ratio" type="number" inputmode="decimal" min="0" step="any" placeholder="如 200/5 填 40" class="tabular-nums max-md:h-10 max-md:text-base"
         :aria-invalid="!!ctErr" data-testid="mf-ct" />

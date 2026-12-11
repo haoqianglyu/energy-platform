@@ -37,7 +37,10 @@ const db = {
 db.categories.find((c) => c.code === 'power_supply').status = 'disabled'
 // 类别的表单族（P2-03b，开关 CATEGORY_FORMS 开时类别接口才带；回填同 99zu-category-forms.sql）
 const FORM_KIND = { power_meter: 'meter', pressure_sensor: 'sensor', th_sensor: 'sensor', flow_meter: 'sensor', edge_gateway: 'gateway', lora_gateway: 'gateway' }
-const catForms = (c) => (mockFlag('newco.mockCategoryForms') ? { form_kind: c.form_kind || FORM_KIND[c.code] || (c.role === 'gateway' ? 'gateway' : 'device'), model_scope: 'platform', spec_schema: [] } : {})
+const kindOfCat = (c) => c.form_kind || FORM_KIND[c.code] || (c.role === 'gateway' ? 'gateway' : 'device')
+const catForms = (c) => (mockFlag('newco.mockCategoryForms') ? { form_kind: kindOfCat(c), model_scope: 'platform', spec_schema: [] } : {})
+/** 类别的表单族（假数据的配入校验用，同 catForms 给前端的值） */
+export const formKindOf = (code) => { const c = db.categories.find((x) => x.code === code); return c ? kindOfCat(c) : null }
 const ma = (out) => ({ kind: 'ma_linear', raw_div: 1000, in: [4, 20], out, bad_open_ma: 3.8, bad_over_ma: 20.5 })
 const P = (key, addr, type, unit, x = {}) => ({ key, addr, type, unit, ...x })
 const F = (key, field, unit, x = {}) => ({ key, field, unit, ...x })

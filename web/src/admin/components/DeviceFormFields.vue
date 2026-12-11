@@ -12,7 +12,7 @@ const areas = computed(() => areaTree(props.refs.areas))
 </script>
 
 <template>
-  <div class="grid gap-3 border-t pt-4 sm:grid-cols-2" data-testid="device-form">
+  <div class="grid grid-cols-1 gap-3 border-t pt-4 sm:grid-cols-2" data-testid="device-form">
     <div v-if="showArea"><label class="mb-1.5 block text-xs text-muted-foreground" for="add-area">所在区域（选填）</label>
       <select id="add-area" v-model="area" :class="SEL" data-testid="df-area">
         <option value="">不填</option><option v-for="a in areas" :key="a.id" :value="String(a.id)">{{ a.path }}</option></select></div>
