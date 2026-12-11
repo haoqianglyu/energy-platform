@@ -134,8 +134,8 @@ class DevFindDbTest(unittest.TestCase):
                     with self.subTest(who=who, site=site):
                         r = self.req(who, site)
                         self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"))
-            r = self.req(who, self.a["code"], q=None)                       # q 不对也是先 403
-            self.assertEqual(r.status_code, 403)
+            for q in (None, "冷" * 41, "冷" * 201):                        # q 不对也是先 403
+                self.assertEqual(self.req(who, self.a["code"], q=q).status_code, 403)
         self.assertEqual(self.req(None, self.a["code"]).status_code, 401)
         for site in (self.a["code"], str(self.a["id"])):
             r = self.req("platform-admin", site)
@@ -148,14 +148,15 @@ class DevFindDbTest(unittest.TestCase):
         """AI_CHAT=0：所有人（含平台管理员）一律 404，q 缺失 / 不合格、站不存在也是 404；未登录仍 401（全局会话鉴权在前）。"""
         with mock.patch.dict(os.environ, {"AI_CHAT": "0"}):
             for who in ("platform-admin", *NOT_PLATFORM):
-                for site, q in ((self.a["code"], "老二"), (self.b["code"], None), ("zz-df-no-such-site", " "), (self.a["code"], "冷" * 41)):
+                for site, q in ((self.a["code"], "老二"), (self.b["code"], None), ("zz-df-no-such-site", " "), (self.a["code"], "冷" * 41),
+                                (self.a["code"], "冷" * 201)):
                     with self.subTest(who=who, site=site, q=q):
                         r = self.req(who, site, q)
                         self.assertEqual((r.status_code, r.json()["code"]), (404, "not_found"))
             self.assertEqual(self.req(None, self.a["code"]).status_code, 401)
 
     def test_q_validation(self):
-        for q in (None, "", "   ", "冷" * 41, "的"):
+        for q in (None, "", "   ", "冷" * 41, "冷" * 201, "的"):
             with self.subTest(q=q):
                 r = self.req("platform-admin", self.a["code"], q)
                 self.assertEqual((r.status_code, r.json()["code"]), (422, "validation_failed"))

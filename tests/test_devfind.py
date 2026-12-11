@@ -95,6 +95,23 @@ class DevFindCasesTest(unittest.TestCase):
             if len(got) > 1:
                 self.assertGreaterEqual(got[0].score - got[1].score, devfind.CLOSE)
 
+    def test_pinyin_before_numerals(self):
+        """名称里的「一 / 三 / 百」也按原字算拼音：一号冷机 yhlj、三通阀 stf、百叶窗 byc；转成数字后的 1hlj 也认。"""
+        devs = [D(1, "ch-1", "一号冷机"), D(2, "v-1", "三通阀"), D(3, "w-1", "百叶窗")]
+        for q, want in (("yhlj", 1), ("yihaolengji", 1), ("1hlj", 1), ("stf", 2), ("santongfa", 2), ("byc", 3)):
+            with self.subTest(q=q):
+                got = devfind.find(q, devs)
+                self.assertEqual((devfind.verdict(got), got[0].device.id), ("unique", want))
+
+    def test_description_alone_not_unique(self):
+        """只命中描述词条（区域、类型）的完全一致，就算站里只有这一台也不算认准：问的可能是这栋楼 / 这类设备本身。"""
+        devs = [D(1, "ac-1", "1号空压机", (), "空压机", (), ("1号楼",)), D(2, "m-1", "总表", (), "电表")]
+        for q in ("1号楼", "电表"):
+            with self.subTest(q=q):
+                got = devfind.find(q, devs)
+                self.assertEqual([c.device.id for c in got], [1 if q == "1号楼" else 2])
+                self.assertEqual(devfind.verdict(got), "ambiguous")
+
     def test_number_mismatch_never_fuzzy(self):
         """数字不同不算错别字：「2号空压机」不会因为只差一个字被当成「1号空压机」的错写。"""
         _, why = devfind.score("2号空压机", STATION[0])
@@ -134,6 +151,8 @@ class DevFindPartsTest(unittest.TestCase):
         self.assertEqual(devfind.verdict([c(1, devfind.SURE - 0.01)]), "ambiguous")          # 只有一个但分不够
         self.assertEqual(devfind.verdict([c(1, 0.9), c(2, 0.81)]), "ambiguous")              # 前两名接近
         self.assertEqual(devfind.verdict([c(1, 0.9), c(2, 0.79)]), "unique")
+        self.assertEqual(devfind.verdict([c(1, devfind.SURE)]), "unique")
+        self.assertGreater(devfind.SURE, max(devfind.WEIGHT[f] for f in ("type", "area")))
 
 
 if __name__ == "__main__":

@@ -106,7 +106,7 @@ _ERRS = {401: {"description": "未登录或会话过期"},
 @router.get("/api/sites/{site}/devices/find", tags=[T.AI], response_model=FindOut, summary="找设备（AI 问询）", responses=_ERRS,
             openapi_extra={**perm.platform(), "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
 def device_find(site: Annotated[str, Path(description="站 code 或 id")], request: Request,
-                q: str | None = Query(None, max_length=200, description=f"用户说的设备，例：「老二」「2 号空压机」「3 号车间的空压机」"
+                q: str | None = Query(None, description=f"用户说的设备，例：「老二」「2 号空压机」「3 号车间的空压机」"
                                                                        f"「kyj」；去首尾空白后 1–{devfind.MAX_Q} 个字")):
     """按用户说的词在本站在用的设备里找（名称、位号、别名、类型、型号、区域；支持拼音全拼 / 首字母、中文数字、错别字），
     给出带分数的候选和是否歧义。只读，不写别名、不记审计。"""

@@ -8,7 +8,9 @@
      词是词条的一部分（「空压」→「1 号空压机」）0.5–0.85；错别字（编辑距离，相似度 ≥ FUZZY、长度最多差 1，且两边的数字必须一样）≤ 0.85。
   2. 拼句：词条整段出现在句子里（「3 号车间的空压机」= 区域「3 号车间」+ 类型「空压机」），按词条盖住了句子的多少算分，上限 0.95。
 归一（两边都做）：别名的归一（devalias.norm：全角转半角、ASCII 小写）→「#」当「号」→ 去空白、标点和「的」→ 中文数字转阿拉伯数字
-（「二号」「两号」→「2号」，「十二」→「12」）→ 去掉数字前导零（「02」→「2」）。数字两边不能接着别的数字（「3号车间」不算出现在「13号车间」里）。
+（「二号」「两号」→「2号」，「十二」→「12」；只认「十」「百」两级，「三百五」这类省略说法不支持）→ 去掉数字前导零（「02」→「2」）。
+拼音按数字转换前后各算一份（「一号冷机」打 yhlj 或 1hlj 都行）。副作用：名称里不当数字用的「一 / 三 / 百」（三通阀、百叶窗）也会转，
+两边一起转所以中文照样对得上，只是「3通阀」也会算完全一致。数字两边不能接着别的数字（「3号车间」不算出现在「13号车间」里）。
 歧义（verdict）：没有候选 → none；第一名不到 SURE，或前两名差不到 CLOSE → ambiguous（问答要反问、列候选让用户点）；否则 unique。
 """
 from __future__ import annotations
@@ -20,7 +22,7 @@ from functools import lru_cache
 from . import devalias
 
 MIN_SCORE = 0.45      # 低于这个分不算候选
-SURE = 0.6            # 第一名低于这个分：不够把握，按歧义处理
+SURE = 0.65           # 第一名低于这个分：不够把握，按歧义处理（高于描述词条完全一致的 0.6：只说「1号楼」「空压机」不算认准了）
 CLOSE = 0.1           # 前两名差不到这个数：按歧义处理
 LIMIT = 5             # 默认最多返回几个候选
 MAX_Q = 40            # 用户的词最多几个字（同别名上限）
@@ -73,12 +75,15 @@ def _cn_num(run: str) -> str:
     return str(total + cur)
 
 
+def _base(s: str) -> str:
+    """归一的前半段（不转数字）：拼音另按它算一份，「三通阀」「一号冷机」的首字母才是 stf、yhlj。"""
+    return _DROP.sub("", devalias.norm(s or "").replace("#", "号"))
+
+
 @lru_cache(maxsize=4096)
 def key(s: str) -> str:
     """比对用的归一形式（见模块说明）。"""
-    s = devalias.norm(s or "").replace("#", "号")
-    s = _DROP.sub("", s)
-    s = _CN_RUN.sub(lambda m: _cn_num(m.group()), s)
+    s = _CN_RUN.sub(lambda m: _cn_num(m.group()), _base(s))
     return _LEAD0.sub("", s)
 
 
@@ -128,8 +133,8 @@ def _terms(d: Device) -> list[tuple[str, str, str]]:
     return [(f, t, k) for f, t in raw if t and (k := key(t))]
 
 
-def _direct(q: str, t: str) -> tuple[float, str] | None:
-    """整句 q 比一个词条 t（都已归一）：返回 (未加权的分, 命中方式)。"""
+def _direct(q: str, t: str, text: str) -> tuple[float, str] | None:
+    """整句 q 比一个词条 t（都已归一；text 是词条原文）：返回 (未加权的分, 命中方式)。"""
     if q == t:
         return 1.0, "exact"
     best: tuple[float, str] | None = None
@@ -139,16 +144,18 @@ def _direct(q: str, t: str) -> tuple[float, str] | None:
         if best is None or s > best[0]:
             best = (s, how)
 
-    tpy, tini = pinyin(t)
-    if _ASCII.fullmatch(q) and not q.isdigit():          # 用户直接打的拼音 / 首字母 / 位号的一部分
-        if q in (tpy, tini) and _CJK.search(t):
-            take(0.9, "pinyin" if q == tpy else "initials")
-        elif len(q) >= 2 and _CJK.search(t):
-            for form, how in ((tpy, "pinyin"), (tini, "initials")):
-                if (len(q) >= 4 or how == "initials") and _occurs(q, form):
-                    take(0.5 + 0.3 * len(q) / len(form), how)
-            if len(q) >= 5 and _DIGITS.findall(q) == _DIGITS.findall(tpy) and (r := _ratio(q, tpy)) >= 0.75:
-                take(0.8 * r, "pinyin_fuzzy")
+    tpy = pinyin(t)[0]
+    if _ASCII.fullmatch(q) and not q.isdigit() and _CJK.search(t):   # 用户直接打的拼音 / 首字母
+        # 数字转换前后各算一份拼音：「2号空压机」→ 2hkyj，「一号冷机」→ yhlj（转换后是 1hlj）
+        for py, ini in dict.fromkeys((pinyin(t), pinyin(_base(text)))):
+            if q in (py, ini):
+                take(0.9, "pinyin" if q == py else "initials")
+            elif len(q) >= 2:
+                for form, how in ((py, "pinyin"), (ini, "initials")):
+                    if (len(q) >= 4 or how == "initials") and _occurs(q, form):
+                        take(0.5 + 0.3 * len(q) / len(form), how)
+                if len(q) >= 5 and _DIGITS.findall(q) == _DIGITS.findall(py) and (r := _ratio(q, py)) >= 0.75:
+                    take(0.8 * r, "pinyin_fuzzy")
     elif _CJK.search(q) and pinyin(q)[0] == tpy:          # 同音错字
         take(0.88, "homophone")
     if len(q) >= 2 and _occurs(q, t):
@@ -167,7 +174,7 @@ def score(q_raw: str, d: Device) -> tuple[float, tuple[dict, ...]]:
     terms = _terms(d)
     best, why = 0.0, ()
     for f, text, t in terms:
-        hit = _direct(q, t)
+        hit = _direct(q, t, text)
         if hit and (s := hit[0] * WEIGHT[f]) > best:
             best, why = s, ({"field": f, "match": hit[1], "text": text},)
     # 拼句：词条整段出现在句子里，按盖住的字算
