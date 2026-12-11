@@ -201,6 +201,8 @@ test('给编辑器的接口：viewBox 参数（不自己量、不横滑）、ove
   w = mount(TwinSchematic2D, { props: { layout, live: null } })
   await flushPromises()
   expect(w.find('svg.tsc').attributes('style')).toContain('min-width')
+  // 冷站（默认、外面不管横滑）：内层 .tsc-wrap 仍是它自己的横滑框，不能带 tsc-ext（#148 第 2 轮 Opus 建议）
+  expect(w.find('.tsc-wrap').classes()).not.toContain('tsc-ext')
 })
 
 test('看板（TwinProcess2D）里固化后的空压站：横滑、限高的尺寸规则和自动排布图一样', async () => {

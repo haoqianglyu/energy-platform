@@ -55,7 +55,7 @@ const SAFE = ['device_gone', 'point_gone', 'pipe_dropped', 'overlay_orphan', 'ov
 const READER_MSG = { error: '这一份有错误，画不出来或不能发布（详情只给能编辑的人看）', warn: '有一处不完整（详情只给能编辑的人看）', info: '系统已自动处理一处（详情只给能编辑的人看）' }
 const forReader = (issues) => issues.map(({ ref, ...i }) => (SAFE.includes(i.code) ? i : { level: i.level, code: i.code, msg: READER_MSG[i.level] }))
 
-/** ctx: { stationOf(id) → {id, code, agent_id} | undefined, layout() → 看板布局, live() → 实时 } */
+/** ctx: { stationOf(id) → {id, code, agent_id, tenant} | undefined（mock.js 的 projDb：租户在 tenant 字段）, layout() → 看板布局, live() → 实时 } */
 export function twinApi(method, p, q, body, me, ctx) {
   let m
   if (method === 'GET' && (m = p.match(/^\/stations\/(\d+)\/twin\/live$/))) return ok(ctx.live())
@@ -103,7 +103,7 @@ export function twinApi(method, p, q, body, me, ctx) {
     const got = c?.schema === OVERLAY ? 'overlay' : Array.isArray(c?.assets) || Array.isArray(c?.devices) ? 'full' : null
     const bad = !got || got !== body.mode ? [{ level: 'error', code: got ? 'mode_mismatch' : 'unknown_format', msg: got ? `内容是 ${got} 格式，和 mode = ${body.mode} 对不上` : '认不出格式', path: 'schema' }] : []
     // 同后端 _shape：内容里带的 station / tenant 不是本项目 → 422（E1 Codex 第 1 轮建议 2）
-    for (const [k, want] of [['station', st.code], ['tenant', st.tenant_id]]) if (c?.[k] != null && want !== undefined && c[k] !== want) bad.push({ level: 'error', code: 'other_station', msg: `文件里的 ${k} 不是本项目（拷错文件了？）`, path: k })
+    for (const [k, want] of [['station', st.code], ['tenant', st.tenant_id ?? st.tenant]]) if (c?.[k] != null && want !== undefined && c[k] !== want) bad.push({ level: 'error', code: 'other_station', msg: `文件里的 ${k} 不是本项目（拷错文件了？）`, path: k })
     if (bad.length) return err(422, bad, 'twin_invalid')
     const k = caseOf(); if (k.startsWith('conflict') && !s.raced) {   // 模拟别人抢先一步（每个站只一次）
       s.raced = true; s.rev++; s.at = new Date(Date.now() - 4 * 60e3).toISOString()
