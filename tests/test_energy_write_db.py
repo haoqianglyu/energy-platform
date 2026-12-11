@@ -718,7 +718,8 @@ class EnergyWriteDbTest(unittest.TestCase):
 
     # ---------- 授权 ----------
     def test_db_grants(self):
-        """newco_api：不能写 parent_meter_id、不能删 energy_meter、不能建 / 删大类、device 只多了 area_id 和 measures_device_id。
+        """newco_api：不能写 parent_meter_id、不能删 energy_meter、不能建 / 删大类、device 只多了 area_id 和 measures_device_id
+        （99zm 这一步；之后 99zr（P2-01a）又给了 spec_id、rated）。
         反向 SQL 收回后写接口拿不到权限（在事务里做，最后回滚）。"""
         st = self.station()
         m, m2 = self.dev(st, "zz-m"), self.dev(st, "zz-m2")

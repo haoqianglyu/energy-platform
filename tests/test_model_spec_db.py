@@ -10,7 +10,9 @@
 import os
 import re
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 DSN = os.environ.get("TEST_DB_DSN")
 ROOT = Path(__file__).resolve().parents[1]
@@ -319,6 +321,134 @@ class ModelSpecDbTest(unittest.TestCase):
             self.assertEqual(snapshot(self.su), migrated)
             self.rollback()
             self.assertEqual(snapshot(self.su), pre)
+
+
+class _OnePool:
+    """把接口的连接池换成测试事务里的同一条连接（SET ROLE newco_api），接口的写在 savepoint 里，测完随外层事务一起回滚。"""
+    def __init__(self, conn):
+        self.conn, self.depth = conn, 0
+
+    @contextmanager
+    def connection(self, timeout=None):
+        if not self.depth:
+            self.conn.execute("SET ROLE newco_api")
+        self.depth += 1
+        try:
+            yield self.conn
+        finally:
+            self.depth -= 1
+            if not self.depth:
+                self.conn.execute("RESET ROLE")
+
+
+ID_KEY = re.compile(r"(^id$|_id$|^asset_code$|^display_code$|^code$|^sn$)")
+TS = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d")
+
+
+def normalize(obj, ids: dict):
+    """id、资产编码、网关编号、时间戳这些每次运行都不同的值按首次出现的顺序换成占位符；其余原样比。"""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if ID_KEY.search(k) and isinstance(v, (int, str)) and not isinstance(v, bool):
+                out[k] = ids.setdefault((k, str(v).lower()), f"<{len(ids)}>")   # 按字段名分开编号：不同实体的 id 数值可能碰巧相同
+            else:
+                out[k] = normalize(v, ids)
+        return out
+    if isinstance(obj, list):
+        return [normalize(x, ids) for x in obj]
+    if isinstance(obj, str) and TS.match(obj):
+        return "<ts>"
+    return obj
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class OldApiUnchangedDbTest(unittest.TestCase):
+    """迁移前后旧接口的状态码和响应逐字段相同（本 PR 没有开关，对应规划 2.1「关时响应与合并前相同」）。
+    同一组夹具（导入型号、两个同类型号、一个站、一台已分配的备件）分别在「反向 SQL 之后」（= 迁移前）和「正迁之后」各跑一遍：
+    型号列表 / 详情、登记网关、配入一台设备、项目设备配置列表、原位更换（换成另一型号）、设备台账列表、设备列表。
+    动态值（id、资产编码、网关编号、时间戳）由 normalize 按出现顺序换成占位符；新触发器 / 外键改了状态码、报错或响应字段就会红。
+    迁移后那一遍还核对库里设备 / 台账的 spec_id 跟着型号走。整个过程在 force_rollback 事务里，接口走同一条连接（newco_api）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+
+        from newco import api, auth
+        cls.api, cls.auth = api, auth
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.addClassCleanup(cls.su.close)
+        env = mock.patch.dict(os.environ, {"PROJECT_DEVICE_CONFIG": "1", "CONFIG_PUSH": "1"})
+        env.start()
+        cls.addClassCleanup(env.stop)
+
+    def q(self, sql, *a):
+        return self.su.execute(sql, a).fetchone()
+
+    def scenario(self, migrated: bool):
+        from fastapi.testclient import TestClient
+
+        from newco import registry
+        out, su, q = [], self.su, self.q
+        with su.transaction(force_rollback=True):
+            if not migrated:
+                ModelSpecDbTest.rollback(self)
+            registry.import_models(su, registry.load_templates())
+            tok = self.auth.new_token()
+            su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
+                       "FROM users WHERE login = 'platform-admin'", (self.auth.token_hash(tok),))
+            tenant, ou = q("SELECT tenant_id, org_unit_id FROM station WHERE code = 'st-demo-01'")
+            agent = q("SELECT s.agent_id FROM user_scopes s JOIN users u ON u.id = s.user_id "
+                      "WHERE u.login = 'agent_demo' AND s.role = 'agent_admin' LIMIT 1")[0]
+            sid = q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, 'zz-api-st', 'zz 旧接口', %s) "
+                    "RETURNING id", tenant, ou, agent)[0]
+            mk = lambda no: q("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, status) "   # noqa: E731
+                              "SELECT 'pump', id, %s, %s, '{\"rated_kw\": 11}', 'active' FROM device_brand WHERE code = 'generic' "
+                              "RETURNING id", no, f"zz {no}")[0]
+            m1, m2 = mk("ZZAPI-P1"), mk("ZZAPI-P2")
+            spare = q("INSERT INTO device_asset (model_id, sn) VALUES (%s, 'ZZAPI-SPARE') RETURNING id", m2)[0]
+            su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (agent, spare))
+            if migrated:
+                self.forward_backfill()
+            pool = _OnePool(su)
+            cl = TestClient(self.api.app)
+            cl.cookies.set(self.auth.COOKIE, tok)
+            with mock.patch.object(self.api, "pool", pool):
+                def call(method, path, **kw):
+                    r = cl.request(method, path, **kw)
+                    tpl = re.sub(r"/\d+(?=/|$)", "/<id>", path)   # 路径里的 id 每次不同
+                    out.append((method, tpl, r.status_code, r.json()))
+                    return r.json()
+                call("GET", "/api/admin/models", params={"q": "ZZAPI", "page_size": 100})
+                call("GET", f"/api/admin/models/{m1}")
+                call("POST", "/api/admin/gateways", json={"station_id": sid, "name": "zz 网关"})
+                d = call("POST", f"/api/admin/projects/{sid}/config-devices", json={"code": "zz-p1", "name": "zz 泵", "model": {"model_id": m1}})
+                call("GET", f"/api/admin/projects/{sid}/config-devices", params={"page_size": 100})
+                call("POST", f"/api/admin/config-devices/{d['id']}/replace", json={"asset_id": spare, "reason": "zz"})
+                call("GET", f"/api/admin/projects/{sid}/config-devices", params={"page_size": 100})
+                for m in (m1, m2):
+                    call("GET", "/api/admin/assets", params={"model_id": m, "page_size": 100})
+                call("GET", "/api/admin/devices", params={"q": "zz-p1", "page_size": 100})
+            if migrated:   # 库里：换型号后设备跟到新型号的默认规格；换下 / 换上的台账各是自己型号的默认规格
+                spec = lambda m: q("SELECT id FROM model_spec WHERE model_id = %s AND suffix = ''", m)[0]   # noqa: E731
+                self.assertEqual(q("SELECT model_id, spec_id FROM device WHERE id = %s", d["id"]), (m2, spec(m2)))
+                self.assertEqual(q("SELECT spec_id FROM device_asset WHERE id = %s", spare)[0], spec(m2))
+                self.assertEqual(q("SELECT count(*) FROM device_asset WHERE model_id IN (%s, %s) AND spec_id IS NULL", m1, m2)[0], 0)
+        return out
+
+    def forward_backfill(self):
+        """正迁（共用库已在迁移后状态，这里重跑一遍给夹具型号补默认规格、台账指过去，相当于这些夹具在迁移前就有）。"""
+        ModelSpecDbTest.forward(self)
+
+    def test_old_api_responses_unchanged(self):
+        before, after = self.scenario(migrated=False), self.scenario(migrated=True)
+        self.assertEqual([r[:3] for r in after], [r[:3] for r in before])
+        self.assertEqual([r[2] for r in before], [200, 200, 201, 201, 200, 200, 200, 200, 200, 200])
+        ib, ia = {}, {}
+        for b, a in zip(before, after):
+            with self.subTest(call=b[:2]):
+                self.assertEqual(normalize(a[3], ia), normalize(b[3], ib))
+        self.assertNotIn("spec", repr(after))
 
 
 if __name__ == "__main__":
