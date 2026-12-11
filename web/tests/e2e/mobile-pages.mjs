@@ -44,6 +44,8 @@ const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = 
 const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-energy]' }]
 // 点表上传（P1-20）：型号详情 1 号 → 新建草稿 → 来源选「上传文件」
 const UPLOAD = [{ click: '[data-testid=draft-new]' }, { click: '[data-testid=draft-from-upload]' }]
+// 点表上传认新类型（P2-27b）：模拟 POINT_TYPES_EXT 开（me.js devMe 和 mockModels.js 的预演读 newco.mockPointTypes），标准视口之外再量 360
+const PT = { 'newco.mockPointTypes': '1' }, PT_VIEWPORTS = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 // 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
 const TWIN = [{ click: '[data-testid=tab-twin]' }]
@@ -124,6 +126,10 @@ export const PAGES = [
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload.csv' }, { click: '[data-testid=upload-edit-6]' }] },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·不导入问题行', ready: '[data-testid=upload-dropped]', strict: ['[data-testid=draft-dialog]'],
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload.csv' }, { click: '[data-testid=upload-drop]' }] },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·新类型（开关开）', ready: '[data-testid=upload-summary]', strict: ['[data-testid=draft-dialog]'],
+    storage: PT, viewports: PT_VIEWPORTS, steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload-ext.csv' }] },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·新类型·改位号（开关开）', ready: '[data-testid=ed-bit]', strict: ['[data-testid=draft-dialog]'],
+    storage: PT, viewports: PT_VIEWPORTS, steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload-ext.csv' }, { click: '[data-testid=upload-edit-12]' }] },   // 第 12 行键短（u）：长键（fault_code）在 390 下输入框里放不下、改动前就这样，见 PR 说明
   // 硬件详情（P1-10，原设备库的设备详情）：1 = 设备库假数据里的硬件；1010 = 设备配置假数据里按型号一步建的台账（惠山一号 1 号网关第 1 台）
   { app: 'admin', path: '/hardware/1', name: '管理 硬件详情', ready: '[data-testid=asset-status]' },
   { app: 'admin', path: '/hardware/1010', name: '管理 硬件详情·按型号建的台账', ready: '[data-testid=asset-status]' },
