@@ -90,6 +90,18 @@ export function twinApi(method, p, q, body, me, ctx) {
     const c = seq ? s.versions.find((v) => v.seq === seq)?.content : src === 'draft' ? s.draft : src === 'published' ? pub?.content : { schema: 'newco.twin.site/2', station: st.code, assets: [] }
     return c ? ok(c) : err(404, '没有这一份', 'not_found')
   }
+  if (method === 'GET' && act === 'draft') {   // 编辑器打开 / 「载入对方的」：没草稿 content 为 null，draft_rev 照给
+    return ok({ draft_rev: s.rev, mode: s.draft ? s.draft_mode : null, content: s.draft, by: s.by, at: s.at, base_seq: s.draft ? pub?.seq ?? null : null })
+  }
+  if (method === 'PUT' && act === 'draft') {   // 存草稿：同后端 twin_draft_save，先查大小和格式，再比 draft_rev
+    const c = body?.content
+    if (new TextEncoder().encode(JSON.stringify(c)).length > 512 * 1024) return err(413, '内容超过上限 512 KB', 'too_large')
+    const got = c?.schema === OVERLAY ? 'overlay' : Array.isArray(c?.assets) || Array.isArray(c?.devices) ? 'full' : null
+    if (!got || got !== body.mode) return err(422, [{ level: 'error', code: got ? 'mode_mismatch' : 'unknown_format', msg: got ? `内容是 ${got} 格式，和 mode = ${body.mode} 对不上` : '认不出格式', path: 'schema' }], 'twin_invalid')
+    const cf = conflict(body.draft_rev); if (cf) return cf
+    Object.assign(s, { draft: c, draft_mode: got, rev: s.rev + 1, by: me?.display_name || '我', at: now })
+    return ok({ draft_rev: s.rev, at: now })
+  }
   if (method === 'DELETE' && act === 'draft') {
     const c = conflict(+q.get('draft_rev')); if (c) return c
     Object.assign(s, { draft: null, draft_mode: null, rev: s.rev + 1 }); return ok({ ok: true, draft_rev: s.rev })
