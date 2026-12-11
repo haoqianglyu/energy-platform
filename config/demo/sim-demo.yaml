@@ -1,4 +1,4 @@
-# 演示站模拟器配置（newco/sim_demo.py；deploy/demo/compose.yaml 的 demo-sim / demo-sim-b；2026-12-05 老板会现场演示用）。
+# 演示站模拟器配置（newco/sim_demo.py；deploy/demo/compose.yaml 的 demo-sim / demo-sim-c；2026-12-05 老板会现场演示用）。
 # 故意不放成 config/site-*.yaml：deploy.sh 会把 site-*.yaml 的总线 / 设备导入生产库。
 # 不是平台的站点配置：演示站的总线 / 设备由平台「项目设备配置」建、下发给虚拟网关 demo-gw（跑真网关程序 newco.gateway）。
 # 这里只定模拟器对外的从站地址（= 现场建设备时填的地址）和物理参数。
