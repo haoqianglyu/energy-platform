@@ -1,6 +1,8 @@
 // 组态孪生图 PR-6：管理平台孪生图页签的模拟（/api/admin/projects/{id}/twin*）。形状照 newco/api_admin_twin.py，后端才是最终裁决；状态存在内存里。
 // 种子：21（惠山一号）= 平台已发布第 7 版 + 一份草稿（2 个提醒、1 个提示）；其余站 = 从没发布过（自动图）。
 // localStorage['newco.mock.twinCase'] = 'error'：21 的草稿带 1 个错误（截图「问题清单有错误」「发布被拦」用）。
+// 编辑器（E2）：'conflict' / 'conflict-pub' / 'conflict-drop' = 第一次存草稿时先模拟李工 4 分钟前存了草稿 / 刚发布 / 刚丢弃，于是这次存出 409（冲突弹窗的截图和端到端用）。
+import { freeze2D } from '../twin/state.js'
 const err = (status, detail, code) => ({ status, json: { detail, code } })
 const ok = (json, status = 200) => ({ status, json })
 const OVERLAY = 'newco.twin.overlay/1'
@@ -9,14 +11,16 @@ const db = new Map()
 const caseOf = () => { try { return localStorage.getItem('newco.mock.twinCase') || '' } catch { return '' } }
 const NOTES = ['从仓库文件导入（整份）', '移动 3 台', '试连车间支管', '回滚到第 2 版', '第 4 版管道接反，先退回', '加干罐、精密过滤', '加干罐、精密过滤和两个车间支管']
 
-function seed(sid) {
+function seed(sid, ctx) {
   if (db.has(sid)) return db.get(sid)
   const s = { published: null, draft: null, rev: 0, by: null, at: null, versions: [] }
   if (sid === 21) {
     s.versions = NOTES.map((note, i) => ({ id: 300 + i, seq: i + 1, mode: i ? 'overlay' : 'full', note, created_at: ago(24 * (7 - i) + 3),
       created_by: i % 3 ? '周工' : '平台管理员', rollback_of_seq: i === 3 ? 2 : i === 4 ? 3 : null, content: { schema: OVERLAY, views: { '2d': { nodes: {} } } } }))
     s.published = 306
-    Object.assign(s, { draft: { schema: OVERLAY, views: { '2d': { nodes: { c1: [120, 200], c2: [120, 320], v1: [300, 260] } } } }, draft_mode: 'overlay', rev: 4, by: '周工', at: ago(2) })
+    // 草稿 = 固化过的默认图（编辑器第一次拖动后的样子），之后新录入的 4# 空压机不在里面 → 编辑器里落在「未摆放」
+    const nodes = freeze2D(ctx.layout())
+    Object.assign(s, { draft: { schema: OVERLAY, views: { '2d': { nodes } } }, draft_mode: 'overlay', rev: 4, by: '周工', at: ago(2) })
   }
   if (sid === 31) {   // 演示空压站（租户「刻度云演示」）：发布过两版、没有草稿——只读角色截图用
     s.versions = NOTES.slice(0, 2).map((note, i) => ({ id: 400 + i, seq: i + 1, mode: 'overlay', note, created_at: ago(30 - i * 20), created_by: '平台管理员', rollback_of_seq: null, content: { schema: OVERLAY } }))
@@ -64,7 +68,7 @@ export function twinApi(method, p, q, body, me, ctx) {
   // 写、草稿原文、导出草稿 / 版本原文只给能编辑的人；只读角色只能导出自动底图（同后端 twin_export）
   const rawExport = act === 'export' && (q.get('seq') || (q.get('source') || 'published') !== 'auto')
   if ((method !== 'GET' || act === 'draft' || rawExport) && !canEdit) return err(403, 'forbidden', 'forbidden')
-  const s = seed(st.id), pub = s.versions.find((v) => v.id === s.published), now = new Date().toISOString()
+  const s = seed(st.id, ctx), pub = s.versions.find((v) => v.id === s.published), now = new Date().toISOString()
   const conflict = (rev) => rev !== s.rev && err(409, { message: '别人刚改过这张图的草稿，两份不能自动合并', draft_rev: s.rev, by: '李工', at: s.at || now }, 'draft_conflict')
   const newVersion = (mode, content, note, rb) => { const v = { id: Math.max(0, ...s.versions.map((x) => x.id)) + 1, seq: s.versions.length + 1, mode, note, created_at: now, created_by: me?.display_name || '我', rollback_of_seq: rb, content }; s.versions.push(v); s.published = v.id; return v }
   if (method === 'GET' && act === '') {
@@ -101,6 +105,11 @@ export function twinApi(method, p, q, body, me, ctx) {
     // 同后端 _shape：内容里带的 station / tenant 不是本项目 → 422（E1 Codex 第 1 轮建议 2）
     for (const [k, want] of [['station', st.code], ['tenant', st.tenant_id]]) if (c?.[k] != null && want !== undefined && c[k] !== want) bad.push({ level: 'error', code: 'other_station', msg: `文件里的 ${k} 不是本项目（拷错文件了？）`, path: k })
     if (bad.length) return err(422, bad, 'twin_invalid')
+    const k = caseOf(); if (k.startsWith('conflict') && !s.raced) {   // 模拟别人抢先一步（每个站只一次）
+      s.raced = true; s.rev++; s.at = new Date(Date.now() - 4 * 60e3).toISOString()
+      if (k === 'conflict-pub' && s.draft) { newVersion(s.draft_mode, s.draft, '李工发布', null); s.draft = null } else if (k === 'conflict-drop') s.draft = null
+      else Object.assign(s, { draft: { schema: OVERLAY }, draft_mode: 'overlay', by: '李工' })
+    }
     const cf = conflict(body.draft_rev); if (cf) return cf
     Object.assign(s, { draft: c, draft_mode: got, rev: s.rev + 1, by: me?.display_name || '我', at: now })
     return ok({ draft_rev: s.rev, at: now })

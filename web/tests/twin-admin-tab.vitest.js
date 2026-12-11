@@ -84,18 +84,18 @@ describe('页签显隐：caps.twin_layout', () => {
 })
 
 describe('可写 / 只读', () => {
-  test('平台管理员有草稿：默认看草稿（黄条写明客户看到的仍是第 7 版），写按钮都在；「编辑孪生图」置灰说明', async () => {
+  test('平台管理员有草稿：默认看草稿（黄条写明客户看到的仍是第 7 版），写按钮都在；「编辑孪生图」和草稿行「继续编辑」可点（编辑器 E2）', async () => {
     await tab()
     expect(api.twinPreview).toHaveBeenCalledWith(9, { source: 'draft' })
     expect($('twin-draft-banner').textContent).toContain('客户看到的仍是第 7 版')
     for (const t of ['twin-publish', 'twin-import', 'twin-export', 'twin-export-7', 'twin-withdraw', 'twin-discard', 'twin-rollback-6']) expect($(t), t).not.toBeNull()
     expect($('twin-rollback-7')).toBeNull()   // 当前显示的那一版不能回滚到自己
-    expect($('twin-edit').disabled).toBe(true); expect($('twin-readonly')).toBeNull()
+    expect($('twin-edit').disabled).toBeFalsy(); expect($('twin-continue')).not.toBeNull(); expect($('twin-readonly')).toBeNull()
   })
   test.each([['tenant_admin', null, false], ['viewer', null, false], ['agent_admin', null, false], ['platform_admin', 'ro', true]])(
     '%s（能力 %s、can_edit %s）：没有任何写按钮，显示「只读」，默认看已发布', async (role, access, canEdit) => {
       as(role, access); twinApi(STATUS({ can_edit: canEdit })); await tab()
-      for (const t of WRITE) expect($(t), t).toBeNull()
+      for (const t of [...WRITE, 'twin-continue']) expect($(t), t).toBeNull()
       expect($('twin-readonly')).not.toBeNull()
       expect(api.twinPreview).toHaveBeenCalledWith(9, { source: 'published' })
       expect(document.body.textContent).not.toContain('回滚到这一版')

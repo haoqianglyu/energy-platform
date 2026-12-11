@@ -30,6 +30,7 @@ const AlarmDetail = () => import('./views/AlarmDetail.vue')
 const Maintenance = () => import('./views/Maintenance.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
 const BrandPage = () => import('./views/BrandPage.vue')
+const TwinEditor = () => import('./views/TwinEditorGate.vue')   // 孪生图编辑器：门口先看宽度和权限，编辑器本体再按需分包（编辑器设计 §5）
 
 const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance, brand: BrandPage }
 
@@ -41,6 +42,8 @@ export const router = createRouter({
   routes: [
     { path: '/login', name: 'login', component: Login, meta: { title: '登录', public: true } },
     { path: '/forbidden', name: 'forbidden', component: Forbidden, meta: { title: '没有有效授权', bare: true } },
+    // 孪生图编辑器：整页（没有侧栏），只读角色进来看到「没有编辑权限」
+    { path: '/projects/:id(\\d+)/twin', name: 'twin-editor', component: TwinEditor, meta: { title: '编辑孪生图', cap: 'twin_layout' } },
     { path: '/', component: AdminLayout, children: [
       { path: '', name: 'home', redirect: () => '/forbidden' },   // 守卫里改写成落地页
       ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: PAGES[n.name], meta: { title: n.title, nav: n, cap: n.cap } })),

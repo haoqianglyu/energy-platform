@@ -1,7 +1,7 @@
 <script setup>
 // 项目详情 →「孪生图」页签（组态孪生图 PR-6；界面设计 docs/platform-plan/组态孪生图-界面设计.md 第 1 节）。从上到下：状态条、预览、问题清单 + 版本记录。
 // 有草稿时能编辑的人默认看草稿（带黄条），只读角色默认看已发布（D3）。只读角色：没有写按钮，状态条右侧一枚「只读」（1.8）。
-// 手机（< 768）：发布 / 回滚两个大按钮，「编辑」换成一句提示；导入 / 导出不出现（1.9）。拖拽编辑器是 PR-7，这里「编辑孪生图」先置灰说明。
+// 手机（< 768）：发布 / 回滚两个大按钮，「编辑」换成一句提示；导入 / 导出不出现（1.9）。「编辑孪生图」和草稿行的「继续编辑」进编辑器 /projects/:id/twin（编辑器设计 §3.1）。
 // 预览用看板同一套 2D 组件（components/twin，只引用不改）；看板 token 由 twin-host.css 在 .twin-host 里补上。实时读数取看板接口，取不到只画结构。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
@@ -170,7 +170,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         <div v-if="!phone" class="flex flex-col justify-center gap-2 [&>*]:w-full">
           <template v-if="editor">
             <Button variant="outline" :disabled="!st.draft" :title="st.draft ? '' : '先编辑，才有东西可发布'" data-testid="twin-publish" @click="pubOpen = true"><Upload />发布草稿…</Button>
-            <Button disabled title="拖拽编辑器下一步上线；现在可以导出 JSON，改好再导入" data-testid="twin-edit"><Pencil />编辑孪生图</Button>
+            <Button as-child data-testid="twin-edit"><RouterLink :to="`/projects/${sid()}/twin`"><Pencil />编辑孪生图</RouterLink></Button>
           </template>
           <Badge v-else variant="outline" class="gap-1 text-muted-foreground" title="调整孪生图请联系服务商" data-testid="twin-readonly"><Eye class="size-3" />只读</Badge>
         </div>
@@ -248,6 +248,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
               <p class="text-muted-foreground">{{ st.draft.summary }}</p>
               <div class="flex gap-3">
                 <button type="button" :class="LINK" @click="view = 'draft'">查看</button>
+                <RouterLink v-if="editor && !phone" :to="`/projects/${sid()}/twin`" :class="LINK" data-testid="twin-continue">继续编辑</RouterLink>
                 <button v-if="editor && phone" type="button" :class="LINK" data-testid="twin-publish-row" @click="pubOpen = true">发布…</button>
                 <button v-if="editor" type="button" :class="[LINK, 'text-destructive']" data-testid="twin-discard" @click="reopen(); dc = true">丢弃草稿</button>
               </div>
@@ -263,7 +264,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
                 <button v-if="editor && !v.current" type="button" :class="LINK" :data-testid="`twin-rollback-${v.seq}`" @click="reopen(); rb = v">回滚到这一版</button>
               </div>
             </div>
-            <p v-if="!vers?.items?.length" class="px-4 py-6 text-muted-foreground" data-testid="twin-versions-empty">还没有发布过。现在客户看到的是{{ SOURCES[st.source] }}。{{ editor ? '想调整可以导入 JSON，拖拽编辑器下一步上线。' : '' }}</p>
+            <p v-if="!vers?.items?.length" class="px-4 py-6 text-muted-foreground" data-testid="twin-versions-empty">还没有发布过。现在客户看到的是{{ SOURCES[st.source] }}。{{ editor ? '不满意可以点「编辑孪生图」调整。' : '' }}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
             <span>{{ phone ? '导入 / 导出 JSON 请用电脑' : '回滚 = 用旧内容发一个新版本，中间的版本都还在' }}</span>
