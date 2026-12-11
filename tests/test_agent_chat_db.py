@@ -1,0 +1,552 @@
+"""P2-12a 问答任务通道：建任务 / 取结果接口（越权、只有提问人取得到、开关、费用 / 频率上限、校验、审计）和 agent 领取
+（并发不重复领、超时规则、条件写回、步骤进度写入和读取、状态文字不漏别站编码和原始错误、LISTEN 端到端）。
+
+    TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_agent_chat_db
+
+库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。接口走 newco_api 账号的连接池，领取走 newco_agent 账号的连接
+（同时验证两边的授权够用且不多给）。自己建两个站（借演示站的租户和组织节点），用完删掉（问答行随站级联删）。
+"""
+import os
+import re
+import threading
+import time
+import unittest
+import uuid
+from dataclasses import replace
+from datetime import datetime, timedelta
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from newco import api  # noqa: F401  先加载 api（路由由它挂载）
+from newco import agent_chat as AC
+
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+MIGRATION = ROOT / "deploy/db/init/99zs-agent-chat.sql"
+ROLLBACK = ROOT / "deploy/db/rollback/99zs-agent-chat.sql"
+
+
+def _strip_tx(sql: str) -> str:
+    return re.sub(r"^\s*(BEGIN|COMMIT);\s*$", "", sql, flags=re.M)
+
+
+DSN = os.environ.get("TEST_DB_DSN")
+NOT_PLATFORM = ("agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent")   # 代理商、租户管理员、管理员、运维员、巡查员、AI 巡检
+TA = "zz-chat-ta"   # 能写的租户管理员（demo-admin 是只读演示账号，写请求先被中间件 403 readonly_account）
+WRITE_CODE = {"demo-admin": "readonly_account"}
+ASK = "/api/sites/{site}/ai/chat"
+GET = "/api/sites/{site}/ai/chat/{id}"
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class AgentChatDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg_pool import ConnectionPool
+
+        from newco import auth
+        cls.psycopg, cls.auth = psycopg, auth
+        cls._flag = os.environ.get("AI_CHAT")
+        os.environ["AI_CHAT"] = "1"
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=4, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        cls._orig, api.pool = api.pool, cls.pool
+        cls.stations, cls.tokens, cls.queues = [], {}, []
+        cls.addClassCleanup(cls._finish)
+        cls.q = staticmethod(lambda sql, *a: cls.su.execute(sql, a).fetchone())
+        cls.pa2 = f"zz-chat-pa2-{uuid.uuid4().hex[:6]}"   # 另一个平台管理员
+        uid = cls.q("INSERT INTO users (login, display_name) VALUES (%s, '另一个平台管理员') RETURNING id", cls.pa2)[0]
+        cls.su.execute("INSERT INTO user_scopes (user_id, role) VALUES (%s, 'platform_admin')", (uid,))
+        cls.pa2_uid = uid   # 同时挂着代理商授权（setUpClass 末尾加），审计不能因此进那家代理商的操作日志
+        cls.su.execute("DELETE FROM users WHERE login = %s", (TA,))
+        uid = cls.q("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', %s, %s) RETURNING id", TA, TA)[0]
+        cls.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, 't-demo', 'tenant_admin')", (uid,))
+        for login in ("platform-admin", cls.pa2, TA, *NOT_PLATFORM):
+            tok = auth.new_token()
+            cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
+                           "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
+            cls.tokens[login] = tok
+        cls.uid = {r[0]: r[1] for r in cls.su.execute("SELECT login, id FROM users WHERE login = ANY(%s)",
+                                                        (list(cls.tokens),)).fetchall()}
+        cls.tenant, cls.ou = cls.q("SELECT tenant_id, org_unit_id FROM station WHERE code = 'st-demo-01'")
+        cls.agent_a = cls.q("SELECT agent_id FROM user_scopes s JOIN users u ON u.id = s.user_id "
+                            "WHERE u.login = 'agent_demo' AND s.role = 'agent_admin' LIMIT 1")[0]
+        cls.a, cls.b = cls.station(), cls.station()
+        cls.dev_a = cls.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by) "
+                          "VALUES (%s, %s, 'ac-1', '1号空压机', 'compressor', 'db') RETURNING id", cls.tenant, cls.a["id"])[0]
+        cls.dev_b = cls.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by) "
+                          "VALUES (%s, %s, 'ac-1', '1号空压机', 'compressor', 'db') RETURNING id", cls.tenant, cls.b["id"])[0]
+        cls.retired = cls.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, status) "
+                            "VALUES (%s, %s, 'ac-9', '9号空压机', 'compressor', 'db', 'retired') RETURNING id", cls.tenant, cls.a["id"])[0]
+        cls.su.execute("INSERT INTO user_scopes (user_id, role, agent_id) VALUES (%s, 'agent_admin', %s)", (cls.pa2_uid, cls.agent_a))
+
+    @classmethod
+    def _finish(cls):
+        try:
+            for qq in cls.queues:
+                qq.close()
+            if cls.stations:
+                cls.su.execute("DELETE FROM device WHERE station_id = ANY(%s)", (cls.stations,))
+                cls.su.execute("DELETE FROM station_license WHERE station_id = ANY(%s)", (cls.stations,))
+                cls.su.execute("DELETE FROM station WHERE id = ANY(%s)", (cls.stations,))   # agent_chat 随站级联删
+        finally:
+            cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([cls.auth.token_hash(t) for t in cls.tokens.values()],))
+            cls.su.execute("DELETE FROM users WHERE login = ANY(%s)", ([cls.pa2, TA],))   # audit_log 没有外键（只追加，留在临时库）
+            if cls._flag is None:
+                os.environ.pop("AI_CHAT", None)
+            else:
+                os.environ["AI_CHAT"] = cls._flag
+            api.pool = cls._orig
+            cls.pool.close()
+            cls.su.close()
+
+    def setUp(self):
+        self.su.execute("DELETE FROM agent_chat WHERE station_id = ANY(%s)", (self.stations,))
+
+    # ---------- 造数据 ----------
+    @classmethod
+    def station(cls):
+        code = f"zz-chat-{uuid.uuid4().hex[:8]}"
+        sid = cls.q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, %s, '测试站·问答', %s) "
+                    "RETURNING id", cls.tenant, cls.ou, code, cls.agent_a)[0]
+        cls.stations.append(sid)
+        return {"id": sid, "code": code}
+
+    def row(self, st=None, user="platform-admin", status="queued", age_s=0, cost=0, question="测试问题"):
+        """直接插一行（超级用户），created_at 往前推 age_s 秒。"""
+        return self.q("INSERT INTO agent_chat (station_id, user_id, question, status, cost_cny_est, created_at) "
+                      "VALUES (%s, %s, %s, %s, %s, now() - make_interval(secs => %s)) RETURNING id",
+                      (st or self.a)["id"], self.uid[user], question, status, cost, age_s)[0]
+
+    def get_row(self, cid):
+        return self.q("SELECT status, fail_reason, steps, answer, tokens, cost_cny_est FROM agent_chat WHERE id = %s", cid)
+
+    def count(self, st=None):
+        return self.q("SELECT count(*) FROM agent_chat WHERE station_id = %s", (st or self.a)["id"])[0]
+
+    def req(self, who, method, path, **kw):
+        from fastapi.testclient import TestClient
+        cl = TestClient(api.app)
+        if who:
+            cl.cookies.set(self.auth.COOKIE, self.tokens[who])
+        return cl.request(method, path, **kw)
+
+    def ask(self, who="platform-admin", st=None, **body):
+        return self.req(who, "POST", ASK.format(site=(st or self.a)["code"]), json={"question": "2号空压机昨天用了多少电", **body})
+
+    def fetch(self, cid, who="platform-admin", st=None):
+        return self.req(who, "GET", GET.format(site=(st or self.a)["code"], id=cid))
+
+    def agent_conn(self):
+        c = self.psycopg.connect(DSN, autocommit=True)
+        c.execute("SET ROLE newco_agent")
+        c.execute("SET lock_timeout = '2s'")   # 同 agent 的 Store 连接（3 s）：没有 SKIP LOCKED 时这里报错，不会挂住
+        return c
+
+    def queue(self, spec=None):
+        from newco.agent import chat
+        from newco.agent.taskq import TaskQueue
+        qq = TaskQueue(spec or chat.SPEC, self.agent_conn)
+        self.queues.append(qq)
+        return qq
+
+    # ---------- 权限 ----------
+    def test_only_platform_admin(self):
+        """代理商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，且不建行；取结果同样 403；未登录 401；平台管理员 202。"""
+        lab = {"code": "st-lab-01", "id": self.q("SELECT id FROM station WHERE code = 'st-lab-01'")[0]}
+        demo = {"code": "st-demo-01", "id": self.q("SELECT id FROM station WHERE code = 'st-demo-01'")[0]}
+        r = self.ask()
+        self.assertEqual(r.status_code, 202, r.text)
+        cid = r.json()["id"]
+        for who in (*NOT_PLATFORM, TA):
+            for st in (self.a, demo, lab):
+                with self.subTest(who=who, site=st["code"]):
+                    before = self.q("SELECT count(*) FROM agent_chat")[0]
+                    r = self.ask(who, st)
+                    self.assertEqual((r.status_code, r.json()["code"]), (403, WRITE_CODE.get(who, "forbidden")))
+                    self.assertEqual(self.q("SELECT count(*) FROM agent_chat")[0], before)
+            r = self.fetch(cid, who)
+            self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"), who)
+            self.assertEqual(self.ask(who, picked_device_id=self.dev_b).status_code, 403)   # 内容不对也是先 403
+        self.assertEqual(self.ask(None).status_code, 401)
+        self.assertEqual(self.fetch(cid, None).status_code, 401)
+        self.assertEqual(self.count(), 1)
+
+    def test_only_asker_reads(self):
+        """别的平台管理员取不到；换个站的路径取不到；不存在的 id 404。"""
+        cid = self.ask().json()["id"]
+        self.assertEqual(self.fetch(cid).status_code, 200)
+        for who, st in ((self.pa2, self.a), ("platform-admin", self.b)):
+            with self.subTest(who=who, st=st["code"]):
+                r = self.fetch(cid, who, st)
+                self.assertEqual((r.status_code, r.json()["code"]), (404, "not_found"))
+        self.assertEqual(self.fetch(cid + 10_000_000).status_code, 404)
+        self.assertEqual(self.ask(self.pa2).status_code, 202)   # 别的平台管理员自己能问
+
+    def test_create_row_audit_and_notify(self):
+        """建任务：行的内容（去首尾空白）、NOTIFY 在提交时发出 id、审计不挂站且不记问题原文；代理商 / 租户管理员的操作日志里看不到。"""
+        lc = self.psycopg.connect(DSN, autocommit=True)
+        self.addCleanup(lc.close)
+        lc.execute(f"LISTEN {AC.CHANNEL}")
+        r = self.ask(question="  3号车间空压机今天怎么样  ", session_id="s-1", picked_device_id=self.dev_a)
+        self.assertEqual(r.status_code, 202, r.text)
+        out = r.json()
+        self.assertEqual(out["status"], "queued")
+        self.assertTrue(out["created_at"].endswith("+08:00"))
+        got = [n.payload for n in lc.notifies(timeout=2, stop_after=1)]
+        self.assertEqual(got, [str(out["id"])])
+        self.assertEqual(self.q("SELECT station_id, user_id, question, session_id, picked_device_id, status, steps FROM agent_chat "
+                                "WHERE id = %s", out["id"]),
+                         (self.a["id"], self.uid["platform-admin"], "3号车间空压机今天怎么样", "s-1", self.dev_a, "queued", []))
+        a = self.q("SELECT action, target_type, target_id, station_id, agent_id, tenant_id, detail, actor_login FROM audit_log "
+                   "WHERE action = 'ai.chat_ask' AND target_id = %s", str(out["id"]))
+        self.assertEqual(a[:6], ("ai.chat_ask", "agent_chat", str(out["id"]), None, None, None))
+        self.assertEqual(a[6]["station_id"], self.a["id"])
+        self.assertEqual(a[6]["chat_id"], out["id"])
+        self.assertNotIn("3号车间", str(a[6]))
+        self.assertEqual(a[7], "platform-admin")
+        r = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "ai"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn(str(out["id"]), [i["target_id"] for i in r.json()["items"]])
+        self.assertEqual(r.json()["items"][0]["action_name"], "AI 问答提问")
+        # 同时挂着代理商授权的平台管理员问的：审计不记操作人所属代理商，那家代理商的管理员看不到
+        cid2 = self.ask(self.pa2).json()["id"]
+        self.assertEqual(self.q("SELECT actor_agent_id, station_id, agent_id FROM audit_log WHERE action = 'ai.chat_ask' "
+                                "AND target_id = %s", str(cid2)), (None, None, None))
+        for who in ("agent_demo", "demo-admin"):
+            with self.subTest(who=who):
+                r = self.req(who, "GET", "/api/admin/audit", params={"page_size": 100})
+                self.assertEqual(r.status_code, 200, r.text)
+                seen = {(i["action"], i["target_id"]) for i in r.json()["items"]}
+                self.assertFalse({("ai.chat_ask", str(out["id"])), ("ai.chat_ask", str(cid2))} & seen)
+
+    def test_flag_off(self):
+        """AI_CHAT=0：建任务 / 取结果对所有人 404（站不存在也是 404），不建行；操作日志的 ai 类别同合并前（未知类别 400）；
+        /api/admin/me 的 features 同合并前（11a 起就有 ai_chat=false）。"""
+        cid = self.ask().json()["id"]
+        n = self.count()
+        with mock.patch.dict(os.environ, {"AI_CHAT": "0", "PROJECT_DEVICE_CONFIG": "0", "ENERGY_CONFIG": "1", "PROJECT_STAGE_FLOW": "0"}):
+            for who in ("platform-admin", TA, *NOT_PLATFORM):
+                for st in (self.a, {"code": "zz-chat-no-such"}):
+                    with self.subTest(who=who, st=st["code"]):
+                        r = self.ask(who, st)
+                        self.assertEqual((r.status_code, r.json()["code"]),
+                                         (403, WRITE_CODE[who]) if who in WRITE_CODE else (404, "not_found"))
+                        r = self.fetch(cid, who, st)
+                        self.assertEqual((r.status_code, r.json()["code"]), (404, "not_found"))
+            self.assertEqual(self.ask(None).status_code, 401)
+            r = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "ai"})
+            self.assertEqual((r.status_code, r.json()["detail"]), (400, "category: 未知类别 ai"))
+            self.assertEqual(self.req("platform-admin", "GET", "/api/admin/me").json()["features"],
+                             {"project_device_config": False, "energy_config": True, "ai_chat": False, "project_stage_flow": False})
+        self.assertEqual(self.count(), n)
+
+    def test_gates(self):
+        """同日报：产品模块闸、年费许可闸。"""
+        lid = self.q("INSERT INTO station_license (station_id, kind, starts_on, products) VALUES (%s, 'internal', current_date, '{energy}') "
+                     "RETURNING id", self.b["id"])[0]
+        with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}):
+            r = self.ask(st=self.b)
+            self.assertEqual((r.status_code, r.json()["code"]), (403, "product_not_enabled"))
+        self.su.execute("DELETE FROM station_license WHERE id = %s", (lid,))
+        with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}):
+            self.assertEqual(self.ask(st=self.b).status_code, 402)
+        self.assertEqual(self.count(self.b), 0)
+
+    def test_validation(self):
+        for body in ({"question": ""}, {"question": "   "}, {"question": "问" * 501}, {"question": "a\x00b"}, {"question": "a‮b"},
+                     {"session_id": "有中文"}, {"session_id": "x" * 65}, {"picked_device_id": 0}, {"extra": 1},
+                     {"picked_device_id": self.dev_b}, {"picked_device_id": self.retired}):
+            with self.subTest(body=body):
+                r = self.ask(**body)
+                self.assertEqual((r.status_code, r.json()["code"]), (422, "validation_failed"))
+        self.assertEqual(self.count(), 0)
+        self.assertEqual(self.ask(question="问" * 500 + "  ").status_code, 202)
+        self.assertEqual(self.ask(question="第一行\n第二行\t完").status_code, 202)
+        self.assertEqual(self.ask(question="👨\u200d🔧 维修工问的").status_code, 202)   # 表情里的零宽连接符可以
+
+    # ---------- 费用 / 频率 ----------
+    def test_daily_cap_per_station(self):
+        """本站今天合计 ≥ 5 元 → 429 daily_quota_exceeded（Retry-After 到站本地次日 0 点）；昨天的、别站的、巡检的不算。"""
+        self.row(status="done", cost=4.99)
+        self.row(status="done", cost=50, age_s=86400 + 3600)   # 昨天（同一时刻往前 25 小时，一定不是今天）
+        self.row(st=self.b, status="done", cost=50)
+        self.assertEqual(self.ask().status_code, 202)
+        self.row(status="failed", cost=0.01)
+        r = self.ask()
+        self.assertEqual((r.status_code, r.json()["code"]), (429, "daily_quota_exceeded"))
+        now = datetime.now(ZoneInfo("Asia/Shanghai"))
+        to_midnight = (datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), now.tzinfo) - now).total_seconds()
+        self.assertAlmostEqual(int(r.headers["Retry-After"]), to_midnight, delta=5)
+        self.assertEqual(r.json()["retry_after_s"], int(r.headers["Retry-After"]))
+        self.assertEqual(self.ask(self.pa2).status_code, 429)   # 按站算，不按人
+        self.assertEqual(self.ask(st=self.b).status_code, 429)
+        self.su.execute("UPDATE agent_chat SET cost_cny_est = 0 WHERE station_id = %s", (self.b["id"],))
+        self.assertEqual(self.ask(st=self.b).status_code, 202)
+
+    def test_rate_per_user_minute(self):
+        """每人每 60 秒 6 问，第 7 问 429 rate_limited（带 Retry-After）；别人不受影响；60 秒前的不算。"""
+        for _ in range(AC.RATE_PER_MIN):
+            self.assertEqual(self.ask().status_code, 202)
+        r = self.ask()
+        self.assertEqual((r.status_code, r.json()["code"]), (429, "rate_limited"))
+        self.assertTrue(1 <= int(r.headers["Retry-After"]) <= 61)
+        self.assertEqual(self.ask(self.pa2, st=self.b).status_code, 202)
+        self.su.execute("UPDATE agent_chat SET created_at = created_at - interval '61 seconds' WHERE user_id = %s",
+                        (self.uid["platform-admin"],))
+        self.assertEqual(self.ask().status_code, 202)
+
+    def test_rate_concurrent(self):
+        """10 个请求同时到：advisory 锁让同一个人的建任务排队，正好 6 个 202。"""
+        codes = []
+        ts = [threading.Thread(target=lambda: codes.append(self.ask().status_code)) for _ in range(10)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(sorted(codes), [202] * AC.RATE_PER_MIN + [429] * (10 - AC.RATE_PER_MIN))
+        self.assertEqual(self.count(), AC.RATE_PER_MIN)
+
+    # ---------- 库账号 ----------
+    def test_grants(self):
+        """newco_api 只能查和按列插；newco_agent 只能查和按列改（改不了提问人、站、问题）、不能插。"""
+        cid = self.row()
+        with self.pool.connection() as c:
+            for sql in ("UPDATE agent_chat SET status = 'done' WHERE id = %s", "DELETE FROM agent_chat WHERE id = %s",
+                        "INSERT INTO agent_chat (station_id, user_id, question, status) SELECT station_id, user_id, 'x', 'done' "
+                        "FROM agent_chat WHERE id = %s"):
+                with self.subTest(sql=sql), self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                    c.execute(sql, (cid,))
+        ac = self.agent_conn()
+        self.addCleanup(ac.close)
+        for sql in ("UPDATE agent_chat SET question = 'x' WHERE id = %s", "UPDATE agent_chat SET user_id = 1 WHERE id = %s",
+                    "UPDATE agent_chat SET station_id = station_id WHERE id = %s", "DELETE FROM agent_chat WHERE id = %s",
+                    "INSERT INTO agent_chat (station_id, user_id, question) SELECT station_id, user_id, 'x' FROM agent_chat WHERE id = %s"):
+            with self.subTest(sql=sql), self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                ac.execute(sql, (cid,))
+        ac.execute("UPDATE agent_chat SET status = 'running' WHERE id = %s", (cid,))
+
+    # ---------- 迁移往返 ----------
+    def test_migration_rerun_rollback_and_reapply(self):
+        """在临时库里实际执行（事务里做，最后回滚）：正迁连跑两遍结果相同、不动已有行 → 反向 SQL → 表和台账行没了、备份表在 →
+        再正迁：表回来、授权回来（newco_api 能插、newco_agent 能领）。"""
+        cid = self.row(question="回滚前的问题")
+        E = self.psycopg.errors
+        grants_sql = ("SELECT grantee, privilege_type, string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.column_privileges "
+                      "WHERE table_name = 'agent_chat' AND grantee LIKE 'newco%%' GROUP BY 1, 2 ORDER BY 1, 2")
+        shape_sql = ("SELECT string_agg(column_name || ':' || data_type, ',' ORDER BY ordinal_position) FROM information_schema.columns "
+                     "WHERE table_name = 'agent_chat'")
+        fwd = _strip_tx(MIGRATION.read_text(encoding="utf-8"))
+        with self.su.transaction(force_rollback=True):
+            before = (self.su.execute(grants_sql).fetchall(), self.q(shape_sql))
+            self.su.execute(fwd)
+            self.su.execute(fwd)                                                   # 连跑两遍（幂等）
+            self.assertEqual((self.su.execute(grants_sql).fetchall(), self.q(shape_sql)), before)
+            self.assertEqual(self.get_row(cid)[0], "queued")                         # 重跑不动已有数据
+            self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "
+                            "applied_at timestamptz NOT NULL DEFAULT now(), run_count integer NOT NULL DEFAULT 1)")
+            self.su.execute("INSERT INTO schema_migrations (filename, sha256) VALUES ('99zs-agent-chat.sql', 'x') ON CONFLICT DO NOTHING")
+            self.su.execute(_strip_tx(ROLLBACK.read_text(encoding="utf-8")))
+            self.assertEqual(self.q("SELECT to_regclass('agent_chat'), to_regclass('agent_chat_id_seq')"), (None, None))
+            self.assertIsNone(self.q("SELECT 1 FROM schema_migrations WHERE filename = '99zs-agent-chat.sql'"))
+            self.assertEqual(self.q("SELECT question, status FROM agent_chat_backup_99zs WHERE id = %s", cid), ("回滚前的问题", "queued"))
+            self.su.execute(fwd)                                                   # 再正迁
+            with self.assertRaises(E.DuplicateTable), self.su.transaction():         # 旧备份表还在：反向 SQL 整个中止，表不动
+                self.su.execute(_strip_tx(ROLLBACK.read_text(encoding="utf-8")))
+            self.assertEqual(self.q("SELECT to_regclass('agent_chat')::text"), ("agent_chat",))
+            self.assertEqual((self.su.execute(grants_sql).fetchall(), self.q(shape_sql)), before)
+            self.assertEqual(self.q("SELECT count(*) FROM agent_chat"), (0,))
+            self.su.execute("SET LOCAL ROLE newco_api")
+            nid = self.q("INSERT INTO agent_chat (station_id, user_id, question) VALUES (%s, %s, '再正迁') RETURNING id",
+                         self.a["id"], self.uid["platform-admin"])[0]
+            self.su.execute("SET LOCAL ROLE newco_agent")
+            self.assertEqual(self.q("SELECT id FROM agent_chat WHERE status = 'queued' FOR UPDATE SKIP LOCKED"), (nid,))
+
+    def test_flag_off_audit_matches_base(self):
+        """AI_CHAT=0 时操作日志列表 / 类别筛选 / 导出和合并前逐字段相同。基线来自 origin/feat/p2-11b-devfind（0c165dc）的代码对同一
+        临时库的实际响应（脚本：对同一条 grant.create 记录请求这几个接口，两边输出 diff 为空），这里写死；at 随运行环境时区变，不比。"""
+        tid = f"zz-chat-baseline-{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO audit_log (actor_login, actor_role, action, target_type, target_id, detail, result, at) VALUES "
+                        "('platform-admin', 'platform_admin', 'grant.create', 'grant', %s, '{\"k\": 1}', 'ok', '2026-12-01T10:00:00+08:00')",
+                        (tid,))
+        item = {"action": "grant.create", "action_name": "新增授权", "actor_agent_id": None, "actor_id": None,
+                "actor_login": "platform-admin", "actor_role": "platform_admin", "agent_id": None, "detail": {"k": 1}, "ip": "",
+                "result": "ok", "station_id": None, "target_id": tid, "target_type": "grant", "tenant_id": None}
+        page = {"next_cursor": None, "page": 1, "page_size": 20, "total": 1}
+        with mock.patch.dict(os.environ, {"AI_CHAT": "0"}):
+            for params in ({"target_id": tid}, {"target_id": tid, "category": "grant"}):
+                with self.subTest(params=params):
+                    out = self.req("platform-admin", "GET", "/api/admin/audit", params=params).json()
+                    items = out.pop("items")
+                    self.assertEqual(out, page)
+                    self.assertEqual([{k: v for k, v in i.items() if k not in ("id", "at")} for i in items], [item])
+            r = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "ai"})
+            self.assertEqual((r.status_code, r.json()), (400, {"code": "bad_request", "detail": "category: 未知类别 ai"}))
+            r = self.req("platform-admin", "GET", "/api/admin/audit/export",
+                         params={"category": "ai", "since": "2026-12-01", "until": "2026-12-02"})
+            self.assertEqual((r.status_code, r.json()), (400, {"code": "bad_request", "detail": "category: 未知类别 ai"}))
+
+    # ---------- 领取 ----------
+    def test_claim_concurrent_no_duplicates(self):
+        """两个领取者同时领 8 个任务：各领各的，不重复、不漏；别人正锁着的行跳过（不等）。"""
+        ids = [self.row() for _ in range(8)]
+        q1, q2 = self.queue(), self.queue()
+        got = {1: [], 2: []}
+
+        def drain(n, qq):
+            while (t := qq.claim()) is not None:
+                got[n].append(t.id)
+                time.sleep(0.01)
+        ts = [threading.Thread(target=drain, args=(n, qq)) for n, qq in ((1, q1), (2, q2))]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(sorted(got[1] + got[2]), ids)
+        self.assertFalse(set(got[1]) & set(got[2]))
+        self.assertTrue(got[1] and got[2], got)
+        self.assertEqual(self.q("SELECT count(*) FROM agent_chat WHERE id = ANY(%s) AND status = 'running' AND started_at IS NOT NULL",
+                                ids)[0], 8)
+        first, second = self.row(), self.row()
+        lock = self.psycopg.connect(DSN)
+        self.addCleanup(lock.close)
+        lock.execute("SELECT 1 FROM agent_chat WHERE id = %s FOR UPDATE", (first,))
+        t0 = time.monotonic()
+        self.assertEqual(q1.claim().id, second)
+        self.assertLess(time.monotonic() - t0, 2)
+        lock.rollback()
+        self.assertEqual(q1.claim().id, first)
+
+    def test_timeouts(self):
+        """排队 50 秒后领到 → 预算 190 秒；排队超 60 秒 → queue_timeout；建任务起超 240 秒的 running → timeout；
+        预算不足 10 秒 → 直接 timeout、不交给处理函数。"""
+        qq = self.queue()
+        t50 = self.row(age_s=50)
+        t = qq.claim()
+        self.assertEqual(t.id, t50)
+        self.assertAlmostEqual(t.budget_s, 190, delta=1.5)
+        self.assertAlmostEqual(t.left_s(), 190, delta=1.5)
+        self.assertEqual(t.row["question"], "测试问题")
+        old_q, old_r, fresh_r, mid_q = self.row(age_s=61), self.row(status="running", age_s=241), self.row(status="running", age_s=200), \
+            self.row(age_s=30)
+        self.assertEqual(qq.reap(), 2)
+        self.assertEqual(self.get_row(old_q)[:2], ("failed", "queue_timeout"))
+        self.assertEqual(self.get_row(old_r)[:2], ("failed", "timeout"))
+        self.assertEqual(self.get_row(fresh_r)[:2], ("running", None))
+        self.assertEqual(self.get_row(mid_q)[:2], ("queued", None))
+        self.assertEqual(self.get_row(t50)[:2], ("running", None))
+        # claim 自己也挡：没清理时排队超时的不领（置 failed）、接着领下一个
+        self.su.execute("UPDATE agent_chat SET created_at = now() - interval '70 seconds' WHERE id = %s", (mid_q,))
+        nxt = self.row()
+        self.assertEqual(qq.claim().id, nxt)
+        self.assertEqual(self.get_row(mid_q)[:2], ("failed", "queue_timeout"))
+        # 预算不足 10 秒（放宽排队上限才走得到）
+        loose = self.queue(replace(qq.spec, queue_timeout_s=300))
+        late = self.row(age_s=235)
+        self.assertIsNone(loose.claim())
+        self.assertEqual(self.get_row(late)[:2], ("failed", "timeout"))
+
+    def test_conditional_write_back(self):
+        """被清理置成 failed 之后：步骤写不进、结果丢弃，只补记 tokens / 费用（只增不减）。"""
+        qq = self.queue()
+        cid = self.row()
+        t = qq.claim()
+        self.assertTrue(qq.add_step(t.id, AC.step_text("understand")))
+        self.su.execute("UPDATE agent_chat SET status = 'failed', fail_reason = 'timeout' WHERE id = %s", (cid,))
+        self.assertFalse(qq.add_step(t.id, AC.step_text("find")))
+        self.assertFalse(qq.finish(t.id, "done", answer="迟到的回答", tokens=1200, cost_cny_est=0.05))
+        st, reason, steps, answer, tokens, cost = self.get_row(cid)
+        self.assertEqual((st, reason, answer, tokens, float(cost)), ("failed", "timeout", None, 1200, 0.05))
+        self.assertEqual([s["text"] for s in steps], ["正在识别问题"])
+        self.assertFalse(qq.finish(t.id, "done", tokens=10, cost_cny_est=0.01))
+        self.assertEqual(self.get_row(cid)[4:], (1200, self.get_row(cid)[5]))
+        with self.assertRaises(ValueError):
+            qq.finish(t.id, "done", question="改问题")
+        # 用量只增不减：先补记过的，收尾时 fail() 的 0 不会把它盖掉
+        cid3 = self.row()
+        t3 = qq.claim()
+        qq.add_usage(t3.id, 800, 0.03)
+        self.assertTrue(qq.fail(t3.id, "timeout"))
+        self.assertEqual(self.get_row(cid3)[:2] + (self.get_row(cid3)[4], float(self.get_row(cid3)[5])), ("failed", "timeout", 800, 0.03))
+
+    def test_fake_answer_steps_and_read(self):
+        """假应答逐步写 5 条固定状态，最后 done；取结果带出步骤（时间换成站本地时间）和回答。"""
+        from newco.agent import chat
+        qq = self.queue()
+        cid = self.ask().json()["id"]
+        out = self.fetch(cid).json()
+        self.assertEqual((out["status"], out["steps"], out["answer"], out["error"]), ("queued", [], None, None))
+        seen = []
+        t = qq.claim()
+
+        def peek(_s):   # 每写一步就从接口读一次：轮询时逐行追加
+            seen.append([s["text"] for s in self.fetch(cid).json()["steps"]])
+        chat.fake_answer(qq, t, sleep=peek)
+        self.assertEqual(seen, [[AC.STEP_TEXTS[k] for k in chat.FAKE_STEPS[:i + 1]] for i in range(len(chat.FAKE_STEPS))])
+        out = self.fetch(cid).json()
+        self.assertEqual(out["status"], "done")
+        self.assertEqual(out["answer"], chat.FAKE_ANSWER)
+        self.assertEqual(out["sources"], [])
+        self.assertEqual([s["text"] for s in out["steps"]], ["正在识别问题", "正在找设备", "正在查数据", "正在汇总", "正在生成回答"])
+        self.assertTrue(all(s["at"].endswith("+08:00") for s in out["steps"]))
+        self.assertTrue(out["started_at"] and out["finished_at"])
+        self.assertEqual((out["fail_reason"], out["error"], out["tokens"], out["cost_cny_est"]), (None, None, 0, 0.0))
+
+    def test_errors_never_leak(self):
+        """处理函数出错：行置 failed（internal），库里和接口里都没有异常文本、别站编码；接口给固定说明。"""
+        qq = self.queue()
+        cid = self.ask().json()["id"]
+        secret = f"{self.b['code']} psycopg.errors.UndefinedColumn SELECT * FROM device WHERE station_id = {self.b['id']}"
+
+        def boom(q_, t):
+            q_.add_step(t.id, AC.step_text("understand"))
+            raise RuntimeError(secret)
+        with self.assertLogs("agent.taskq", "ERROR"):
+            qq.run_one(boom, qq.claim())
+        raw = self.q("SELECT row_to_json(c)::text FROM agent_chat c WHERE id = %s", cid)[0]
+        self.assertNotIn(self.b["code"], raw)
+        self.assertNotIn("UndefinedColumn", raw)
+        out = self.fetch(cid).json()
+        self.assertEqual((out["status"], out["fail_reason"], out["error"]), ("failed", "internal", AC.FAIL_TEXTS["internal"]))
+        self.assertNotIn(self.b["code"], str(out))
+        self.assertTrue(set(s["text"] for s in out["steps"]) <= set(AC.STEP_TEXTS.values()))
+        # 处理函数没写结果就返回 → 同样 internal
+        cid2 = self.ask().json()["id"]
+        qq.run_one(lambda q_, t: None, qq.claim())
+        self.assertEqual(self.get_row(cid2)[:2], ("failed", "internal"))
+
+    def test_read_overdue_as_failed(self):
+        """agent 没在跑：建任务超 240 秒的 queued / running、排队超 60 秒的 queued，取结果按 failed 返回，库里不改。"""
+        cases = ((self.row(age_s=241), "timeout"), (self.row(status="running", age_s=241), "timeout"),
+                 (self.row(age_s=61), "queue_timeout"), (self.row(status="running", age_s=100), None), (self.row(age_s=30), None))
+        for cid, reason in cases:
+            with self.subTest(cid=cid):
+                out = self.fetch(cid).json()
+                self.assertEqual(out["fail_reason"], reason)
+                if reason:
+                    self.assertEqual((out["status"], out["error"]), ("failed", AC.FAIL_TEXTS[reason]))
+                self.assertIn(self.get_row(cid)[0], ("queued", "running"))
+
+    def test_serve_end_to_end(self):
+        """serve 线程：LISTEN 收到通知就领（不等 1 秒轮询），假应答写完 done；关开关的 chat.start 不起线程。"""
+        from newco.agent import chat
+        stop = threading.Event()
+        qq = self.queue()
+        fast = lambda q_, t: chat.fake_answer(q_, t, step_delay_s=0)  # noqa: E731
+        th = threading.Thread(target=qq.serve, args=(fast, stop), kwargs={"poll_s": 30}, daemon=True)
+        th.start()
+        try:
+            time.sleep(0.5)   # 让线程先 LISTEN 上、进入等待
+            cid = self.ask().json()["id"]
+            deadline = time.monotonic() + 5     # poll_s=30：5 秒内完成只能是通知唤醒的
+            while time.monotonic() < deadline and self.fetch(cid).json()["status"] != "done":
+                time.sleep(0.1)
+            self.assertEqual(self.fetch(cid).json()["status"], "done")
+        finally:
+            stop.set()
+            self.su.execute(f"NOTIFY {AC.CHANNEL}")   # 叫醒等通知的线程
+            th.join(5)
+        self.assertFalse(th.is_alive())
+        with mock.patch.dict(os.environ, {"AI_CHAT": "0"}):
+            self.assertIsNone(chat.start(DSN, threading.Event()))

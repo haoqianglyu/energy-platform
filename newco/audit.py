@@ -34,12 +34,18 @@ def actor_fields(P: authz.Principal | None, user: dict | None) -> dict:
 
 def audit(c, request, action: str, target_type: str = "", target_id=None, detail: dict | None = None,
           station_id: int | None = None, *, agent_id: int | None = None, tenant_id: str | None = None,
-          result: str = "ok", actor: dict | None = None, principal: authz.Principal | None = None) -> int:
+          result: str = "ok", actor: dict | None = None, principal: authz.Principal | None = None,
+          platform_only: bool = False) -> int:
+    """platform_only：只给平台看的记录（如 ai.chat_ask）——不记操作人所属代理商，免得同时挂着代理商授权的平台账号的记录
+    经 actor_agent_id 出现在那家代理商的操作日志里（关联站、代理商也应留空，由调用方保证）。"""
     user = actor if actor is not None else getattr(request.state, "user", None)
     if principal is None and user and user.get("id") is not None:
         principal = authz.principal(c, request) if actor is None else authz.load(c, user)
+    fields = actor_fields(principal, user)
+    if platform_only:
+        fields["actor_agent_id"] = None
     row = c.execute(INSERT_SQL, {
-        **actor_fields(principal, user), "action": action, "target_type": target_type,
+        **fields, "action": action, "target_type": target_type,
         "target_id": "" if target_id is None else str(target_id), "agent_id": agent_id, "station_id": station_id,
         "tenant_id": tenant_id, "detail": json.dumps(detail or {}, ensure_ascii=False, default=str),
         "ip": auth.client_ip(request), "result": result}).fetchone()
@@ -75,6 +81,7 @@ ACTION_LABELS = {
     "brand.update": "修改品牌设置", "brand.enable": "开通贴牌", "brand.disable": "关闭贴牌",
     "brand.image_set": "上传品牌图片", "brand.image_delete": "删除品牌图片",
     "device_alias.create": "添加设备别名", "device_alias.delete": "删除设备别名",
+    "ai.chat_ask": "AI 问答提问",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",

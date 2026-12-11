@@ -69,7 +69,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import api_station_types, auth, authz, codes, dedup, license, listing, stage
+from . import agent_chat, api_station_types, auth, authz, codes, dedup, license, listing, stage
 from . import products as product_mod   # 请求体字段也叫 products，模块换个名字
 from . import audit as audit_labels
 from .regions import CITIES
@@ -471,7 +471,7 @@ def _like(prefixes) -> list[str]:
 AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
                     "agent": ("agent.", "brand."), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
                     "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
-                    "station_type": ("station_type.",), "maintenance": ("maintenance.",)}
+                    "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",)}
 CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "maintenance", "license")
 
 
@@ -487,7 +487,7 @@ def audit_filters(conds: list, args: dict, customer: bool, *, category: str | No
     """类别 / 结果 / 操作人三个筛选（纯逻辑，单测直接测）：只往 conds 里追加 AND 条件，不会放宽范围。
     full_sql：按行判定「这一行是否按平台 / 代理商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
     if category:
-        if category not in AUDIT_CATEGORIES:
+        if category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled()):   # ai（P2-12a）：开关关时同合并前，未知类别
             raise HTTPException(400, f"category: 未知类别 {category}")
         args["cat_like"] = _like(AUDIT_CATEGORIES[category])
         conds.append("l.action LIKE ANY(%(cat_like)s)")

@@ -6,6 +6,7 @@
   进程重启后只补当前这一个时段（当前小时的巡检、昨天的日报），不补更早的；遗留 running 超过 10 分钟标 failed。
 - 单次整体超时 insight.run_timeout_s（默认 180 s）：运行器的 deadline 提前 10 s，工具 / 模型请求都按剩余时间收紧、
   模型客户端不重试（max_retries=0）；守护线程到 180 s 整点判超时、通知运行器取消，迟到的结果丢弃。
+- AI_CHAT=1 时另起问答领取线程（newco/agent/chat.py，表 agent_chat），和巡检分线程、互不阻塞；关着时不起。
 - 计量：每次运行记 tokens 和估算费用（超时 / 输出不合格 / 崩溃也记已花的）；每站当日已花费 ≥ daily_cap_cny（默认 10 元）→ 跳过并记 skipped。
 """
 from __future__ import annotations
@@ -353,5 +354,11 @@ def main_serve(cfg) -> int:
     svc = build_service(cfg)
     signal.signal(signal.SIGTERM, lambda *_: svc.stop.set())
     signal.signal(signal.SIGINT, lambda *_: svc.stop.set())
+    from . import chat
+    th = chat.start(svc.store.conninfo, svc.stop)   # AI_CHAT=1：问答领取线程，和巡检分线程
+    if th is not None:
+        log.info("问答领取线程已启动（AI_CHAT=1）")
     svc.serve()
+    if th is not None:
+        th.join(3)   # 让手上的一问收尾（compose stop_grace_period 5 s）；没收完的由超时规则置 failed
     return 0
