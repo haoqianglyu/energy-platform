@@ -5,11 +5,13 @@
 每一级是「描述」词条，打折（同类型、同区域的设备往往不止一台，只凭它们不该排第一）。
 怎么比（两种取高的）：
   1. 整句比一个词条：完全一致 1.0；拼音全拼 / 首字母一致 0.9（用户直接打拼音）；同音（拼音相同字不同，输入法打错字最常见）0.88；
-     词是词条的一部分（「空压」→「1 号空压机」）0.5–0.85；错别字（编辑距离，相似度 ≥ FUZZY、长度最多差 1，且两边的数字必须一样）≤ 0.85。
-  2. 拼句：词条整段出现在句子里（「3 号车间的空压机」= 区域「3 号车间」+ 类型「空压机」），按词条盖住了句子的多少算分，上限 0.95。
+     词是词条的一部分（「空压」→「1 号空压机」、拼音只打了一段）0.45–0.6，单凭它不会 unique；错别字（编辑距离，相似度 ≥ FUZZY、长度最多差 1，且两边的数字必须一样）≤ 0.85。
+  2. 拼句：词条整段出现在句子里（「3 号车间的空压机」= 区域「3 号车间」+ 类型「空压机」），按词条盖住了句子的多少算分，上限 0.95；
+     句子里有没被盖住的数字（「2号总进线电表」「冷却塔2」：站里没有这个编号）时压到 SURE 以下，要反问。
 归一（两边都做）：别名的归一（devalias.norm：全角转半角、ASCII 小写）→「#」当「号」→ 去空白、标点和「的」→ 中文数字转阿拉伯数字
-（「二号」「两号」→「2号」，「十二」→「12」；只认「十」「百」两级，「三百五」这类省略说法不支持）→ 去掉数字前导零（「02」→「2」）。
-拼音按数字转换前后各算一份（「一号冷机」打 yhlj 或 1hlj 都行）。副作用：名称里不当数字用的「一 / 三 / 百」（三通阀、百叶窗）也会转，
+（「二号」「两号」→「2号」，「十二」→「12」；只认「十」「百」两级，「三百五」这类省略说法不支持）→ 去掉数字前导零（「02」→「2」）→ 去掉数字后面的「号」（「3号车间」「3车间」一样）。
+拼音按原字、数字转换后、阿拉伯数字读成中文各算一份（「一号冷机」打 yhlj 或 1lj，「2号空压机」打 2hkyj、ehkyj 或 erhaokongyaji 都行）；
+超过 PY_MAX 个字的词条不算拼音（长别名多时拼音和编辑距离会占满 CPU）。副作用：名称里不当数字用的「一 / 三 / 百」（三通阀、百叶窗）也会转，
 两边一起转所以中文照样对得上，只是「3通阀」也会算完全一致。数字两边不能接着别的数字（「3号车间」不算出现在「13号车间」里）。
 歧义（verdict）：没有候选 → none；第一名不到 SURE，或前两名差不到 CLOSE → ambiguous（问答要反问、列候选让用户点）；否则 unique。
 """
@@ -31,6 +33,9 @@ MAX_Q = 40            # 用户的词最多几个字（同别名上限）
 WEIGHT = {"name": 1.0, "alias": 1.0, "code": 1.0, "model": 0.7, "type": 0.6, "area": 0.6}
 COVER_DESC = 0.85     # 拼句时描述词条盖住的字按这个折算
 COVER_MAX = 0.95
+PART_MAX = 0.6        # 只说中一部分（contains、拼音片段）的最高分：低于 SURE
+UNSURE = 0.6          # 句子里有没盖住的数字时，分数压到这里（低于 SURE）
+PY_MAX = 20           # 超过这么多字的词条不算拼音
 FUZZY = 0.65          # 错别字：相似度（1 - 编辑距离 / 较长的长度）至少这么多，且长度最多差 1 个字（错字、多一个或少一个字）
 
 
@@ -58,6 +63,27 @@ _CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 
 _CN_RUN = re.compile("[零〇一二两三四五六七八九十百]+")
 _DROP = re.compile(r"[\s\W_的]+")             # 空白、标点、下划线和「的」（\W 不含中文和数字）
 _LEAD0 = re.compile(r"(?<!\d)0+(?=\d)")
+_HAO = re.compile(r"(?<=\d)号")
+
+
+_CN_OF = "零一二三四五六七八九"
+
+
+def _num_cn(m: re.Match) -> str:
+    """阿拉伯数字 → 中文读法（1 → 一、12 → 十二、20 → 二十、105 → 一百零五）；四位以上逐位读。"""
+    n = m.group()
+    if len(n) > 3 or (len(n) > 1 and n[0] == "0"):
+        return "".join(_CN_OF[int(c)] for c in n)
+    v = int(n)
+    h, t, u = v // 100, v // 10 % 10, v % 10
+    out = (_CN_OF[h] + "百") if h else ""
+    if t:
+        out += ("" if (t == 1 and not h) else _CN_OF[t]) + "十"
+    elif h and u:
+        out += "零"
+    if u or not out:
+        out += _CN_OF[u]
+    return out
 
 
 def _cn_num(run: str) -> str:
@@ -80,14 +106,19 @@ def _base(s: str) -> str:
     return _DROP.sub("", devalias.norm(s or "").replace("#", "号"))
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=16384)
+def key_hao(s: str) -> str:
+    """归一但保留数字后面的「号」：错别字的编辑距离和首字母（「1号冷机」1hlj）用它，「号」也算一个字。"""
+    return _LEAD0.sub("", _CN_RUN.sub(lambda m: _cn_num(m.group()), _base(s)))
+
+
+@lru_cache(maxsize=16384)
 def key(s: str) -> str:
     """比对用的归一形式（见模块说明）。"""
-    s = _CN_RUN.sub(lambda m: _cn_num(m.group()), _base(s))
-    return _LEAD0.sub("", s)
+    return _HAO.sub("", key_hao(s))
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=16384)
 def pinyin(k: str) -> tuple[str, str]:
     """归一后的串 → (全拼, 首字母)，都是连写小写；非中文部分（字母、数字）原样保留。"""
     from pypinyin import Style, lazy_pinyin   # 词典较大，用到时才加载
@@ -133,8 +164,13 @@ def _terms(d: Device) -> list[tuple[str, str, str]]:
     return [(f, t, k) for f, t in raw if t and (k := key(t))]
 
 
-def _direct(q: str, t: str, text: str) -> tuple[float, str] | None:
-    """整句 q 比一个词条 t（都已归一；text 是词条原文）：返回 (未加权的分, 命中方式)。"""
+def _part(n: int, total: int) -> float:
+    """只说中一部分：0.45 起、按说中的比例往上加，到不了 PART_MAX（单凭它不判 unique）。"""
+    return 0.45 + (PART_MAX - 0.45) * n / total * 0.99
+
+
+def _direct(q: str, t: str, q_raw: str, text: str) -> tuple[float, str] | None:
+    """整句 q 比一个词条 t（都已归一；q_raw、text 是原文）：返回 (未加权的分, 命中方式)。"""
     if q == t:
         return 1.0, "exact"
     best: tuple[float, str] | None = None
@@ -144,24 +180,29 @@ def _direct(q: str, t: str, text: str) -> tuple[float, str] | None:
         if best is None or s > best[0]:
             best = (s, how)
 
-    tpy = pinyin(t)[0]
-    if _ASCII.fullmatch(q) and not q.isdigit() and _CJK.search(t):   # 用户直接打的拼音 / 首字母
-        # 数字转换前后各算一份拼音：「2号空压机」→ 2hkyj，「一号冷机」→ yhlj（转换后是 1hlj）
-        for py, ini in dict.fromkeys((pinyin(t), pinyin(_base(text)))):
+    short = len(t) <= PY_MAX
+    if short and _ASCII.fullmatch(q) and not q.isdigit() and _CJK.search(t):   # 用户直接打的拼音 / 首字母
+        # 拼错（pinyin_fuzzy）只比第一份：编号还是阿拉伯数字，能要求两边数字一样（erhao… 不会拼错成 yihao…）
+        # 三份拼音：数字转换后（2kyj）、原字（「2号空压机」2hkyj、「一号冷机」yhlj）、阿拉伯数字读成中文（ehkyj / erhaokongyaji）
+        base = _base(text)
+        forms = dict.fromkeys((pinyin(key_hao(text)), pinyin(base), pinyin(_DIGITS.sub(_num_cn, base))))
+        for n, (py, ini) in enumerate(forms):
             if q in (py, ini):
                 take(0.9, "pinyin" if q == py else "initials")
             elif len(q) >= 2:
                 for form, how in ((py, "pinyin"), (ini, "initials")):
                     if (len(q) >= 4 or how == "initials") and _occurs(q, form):
-                        take(0.5 + 0.3 * len(q) / len(form), how)
-                if len(q) >= 5 and _DIGITS.findall(q) == _DIGITS.findall(py) and (r := _ratio(q, py)) >= 0.75:
+                        take(_part(len(q), len(form)), how)
+                if (n == 0 and len(q) >= 5 and abs(len(q) - len(py)) <= 0.25 * max(len(q), len(py))
+                        and _DIGITS.findall(q) == _DIGITS.findall(py) and (r := _ratio(q, py)) >= 0.75):
                     take(0.8 * r, "pinyin_fuzzy")
-    elif _CJK.search(q) and pinyin(q)[0] == tpy:          # 同音错字
+    elif short and _CJK.search(q) and pinyin(q)[0] == pinyin(t)[0]:   # 同音错字
         take(0.88, "homophone")
-    if len(q) >= 2 and _occurs(q, t):
-        take(0.5 + 0.35 * len(q) / len(t), "contains")
-    if (min(len(q), len(t)) >= 2 and abs(len(q) - len(t)) <= 1 and _DIGITS.findall(q) == _DIGITS.findall(t)
-            and (r := _ratio(q, t)) >= FUZZY):
+    if (len(q) >= 2 or q.isdigit()) and _occurs(q, t):
+        take(_part(len(q), len(t)), "contains")
+    q1, t1 = key_hao(q_raw), key_hao(text)
+    if (min(len(q1), len(t1)) >= 2 and abs(len(q1) - len(t1)) <= 1 and _DIGITS.findall(q1) == _DIGITS.findall(t1)
+            and (r := _ratio(q1, t1)) >= FUZZY):
         take(0.85 * r, "fuzzy")
     return best
 
@@ -174,7 +215,7 @@ def score(q_raw: str, d: Device) -> tuple[float, tuple[dict, ...]]:
     terms = _terms(d)
     best, why = 0.0, ()
     for f, text, t in terms:
-        hit = _direct(q, t, text)
+        hit = _direct(q, t, q_raw, text)
         if hit and (s := hit[0] * WEIGHT[f]) > best:
             best, why = s, ({"field": f, "match": hit[1], "text": text},)
     # 拼句：词条整段出现在句子里，按盖住的字算
@@ -192,6 +233,8 @@ def score(q_raw: str, d: Device) -> tuple[float, tuple[dict, ...]]:
             if not any(u["field"] == f and u["text"] == text for u in used):
                 used.append({"field": f, "match": "part", "text": text})
     s = COVER_MAX * sum(cover) / len(q)
+    if any(ch.isdigit() and not cover[i] for i, ch in enumerate(q)):   # 说了编号但没对上
+        s = min(s, UNSURE)
     if s > best + 1e-9:
         best, why = s, tuple(used)
     return round(best, 3), why

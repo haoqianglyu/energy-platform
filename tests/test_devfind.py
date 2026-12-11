@@ -45,25 +45,36 @@ CASES = [
     ("lqt", "unique", [8], ("name", "initials")),
     ("lengqueta", "unique", [8], ("name", "pinyin")),
     ("lengquta", "unique", [8], ("name", "pinyin_fuzzy")),
-    ("kyj", "ambiguous", [1, 2, 3], ("name", "initials")),          # 三台空压机都叫 kyj
+    ("kyj", "ambiguous", [1, 2, 3], ("type", "initials")),          # 三台空压机都叫 kyj
+    ("yhkyj", "unique", [1], ("name", "initials")),                  # 阿拉伯数字也按中文读：1 号 → yh
+    ("ehkyj", "unique", [2], ("name", "initials")),
+    ("erhaokongyaji", "unique", [2], ("name", "pinyin")),
     # 两台同名
     ("照明电表", "ambiguous", [6, 7], ("name", "exact")),            # 同分按名称、位号排
     # 区域 + 类型
-    ("3号车间的空压机", "ambiguous", [1, 2, 4], ("type", "part")),   # 3 号车间两台空压机，水泵只沾区域
+    ("3号车间的空压机", "ambiguous", [1, 2], ("type", "part")),      # 3 号车间两台空压机
+    ("3车间空压机", "ambiguous", [1, 2], ("type", "part")),          # 漏了「号」也一样
     ("5号车间的空压机", "unique", [3], ("type", "part")),
     ("1号楼3号车间2号空压机", "unique", [2], ("name", "part")),
     ("3号车间的老二", "unique", [2], ("alias", "part")),
     # 说的是名称的一部分 / 只说类型
     ("空压", "ambiguous", [1, 2, 3], ("name", "contains")),
-    ("冷机", "unique", [9], ("name", "contains")),                    # 站里只有一台冷机
-    ("空压机", "ambiguous", [1, 2, 3], ("name", "contains")),
+    ("那台", "ambiguous", [2], ("alias", "contains")),               # 只说中别名的一段：反问，不直接用
+    ("总进线", "ambiguous", [5], ("name", "contains")),
+    ("冷机", "ambiguous", [9], ("type", "exact")),                    # 站里只有一台冷机，但只说了类型：也反问
+    ("空压机", "ambiguous", [1, 2, 3], ("type", "exact")),
+    # 说了编号但站里没有这个编号：列出来反问，不能直接认成那台不带编号的
+    ("2号总进线电表", "ambiguous", [5], None),
+    ("冷却塔2", "ambiguous", [8], None),
+    ("1号冷机2", "ambiguous", [9], None),
+    ("2号冷却塔", "ambiguous", [8], None),
     # 型号
     ("SA55", "unique", [3], ("model", "exact")),
     # 不存在的设备
     ("冷冻泵", "none", [], None),
-    ("二号冷机", "none", [], None),                                  # 有 1 号冷机、有 2 号空压机，但没有 2 号冷机
+    ("二号冷机", "ambiguous", [9], None),                            # 没有 2 号冷机：列出 1 号冷机让用户确认
     ("13号车间空压机", "none", [], None),                            # 「3号车间」不算出现在「13号车间」里
-    ("erhao", "none", [], None),
+    ("erhao", "ambiguous", [2], ("name", "pinyin")),                 # 拼音只打了一段
     ("的", "none", [], None),
 ]
 
@@ -112,6 +123,27 @@ class DevFindCasesTest(unittest.TestCase):
                 self.assertEqual([c.device.id for c in got], [1 if q == "1号楼" else 2])
                 self.assertEqual(devfind.verdict(got), "ambiguous")
 
+    def test_single_device_type_or_part_not_unique(self):
+        """站里只有一台空压机：只说类型名、类型首字母、名称的一段都要反问；说全了名称才 unique。"""
+        one = [D(1, "ac-1", "1号空压机", (), "空压机")]
+        for q in ("空压机", "kyj", "空压", "压机"):
+            with self.subTest(q=q):
+                self.assertEqual(devfind.verdict(devfind.find(q, one)), "ambiguous")
+        self.assertEqual(devfind.verdict(devfind.find("1号空压机", one)), "unique")
+
+    def test_perf_long_aliases(self):
+        """粗性能：300 台、每台 20 个 40 字（别名上限）的长别名，单次 find 不到 1 秒（冷缓存；CI 机器慢，阈值留了余量）。"""
+        import time
+        filler = "东西南北上下左右前后里外高低大小新旧冷热"
+        devs = [D(i, f"d-{i}", f"{i}号空压机", tuple(f"{filler}{i:04d}{j:02d}{filler}"[:40] for j in range(20)), "空压机",
+                  ("GA37",), ("1号楼", f"{i % 9}号车间")) for i in range(300)]
+        for q in ("kyj", "abcdefghijklmnop", "a" * 40, "冷" * 40, "3号车间的2号空压机"):
+            devfind.key.cache_clear(), devfind.key_hao.cache_clear(), devfind.pinyin.cache_clear()
+            t = time.perf_counter()
+            devfind.find(q, devs)
+            with self.subTest(q=q):
+                self.assertLess(time.perf_counter() - t, 1.0)
+
     def test_number_mismatch_never_fuzzy(self):
         """数字不同不算错别字：「2号空压机」不会因为只差一个字被当成「1号空压机」的错写。"""
         _, why = devfind.score("2号空压机", STATION[0])
@@ -134,11 +166,17 @@ class DevFindCasesTest(unittest.TestCase):
 
 class DevFindPartsTest(unittest.TestCase):
     def test_key(self):
-        for raw, want in (("二号空压机", "2号空压机"), ("两号", "2号"), ("十二号", "12号"), ("二十号", "20号"), ("二十三", "23"),
-                          ("一百零五", "105"), ("二零二六", "2026"), ("2# 冷机", "2号冷机"), ("ＡＣ－０２", "ac2"),
-                          ("3号车间的空压机", "3号车间空压机"), ("No.10", "no10"), ("", "")):
+        for raw, want in (("二号空压机", "2空压机"), ("两号", "2"), ("十二号", "12"), ("二十号", "20"), ("二十三", "23"),
+                          ("一百零五", "105"), ("二零二六", "2026"), ("2# 冷机", "2冷机"), ("ＡＣ－０２", "ac2"),
+                          ("3号车间的空压机", "3车间空压机"), ("No.10", "no10"), ("信号灯", "信号灯"), ("", "")):
             with self.subTest(raw=raw):
                 self.assertEqual(devfind.key(raw), want)
+
+    def test_num_cn(self):
+        import re
+        for n, want in (("1", "一"), ("10", "十"), ("12", "十二"), ("20", "二十"), ("105", "一百零五"), ("110", "一百一十"),
+                        ("2026", "二零二六"), ("0", "零")):
+            self.assertEqual(devfind._num_cn(re.match(r"\d+", n)), want)
 
     def test_pinyin(self):
         self.assertEqual(devfind.pinyin("2号空压机"), ("2haokongyaji", "2hkyj"))
