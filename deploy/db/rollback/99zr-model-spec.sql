@@ -6,11 +6,12 @@
 -- 规格和设备 / 台账指向的规格先备份到 *_backup_99zr（确认不要了再手工 DROP）。device.rated 正向迁移没动，这里也不动
 --   （P2-01b 之后配入时抄进去的额定参数留在设备上，回退后的旧代码照常读）。
 -- 备份表已存在（以前回滚过、还没清）时整个事务报错中止，不覆盖也不跳过备份：先处理旧备份表再执行。
--- 锁：同正向，开头一次拿齐（device_model、model_variant SHARE ROW EXCLUSIVE；device、device_asset ACCESS EXCLUSIVE，挡读写，
+-- 锁：同正向的顺序，开头一次拿齐（device_model、model_variant SHARE ROW EXCLUSIVE；model_spec、device、device_asset ACCESS EXCLUSIVE，挡读写，
 --   持有到提交，毫秒级）。拿不到 5 秒放弃、整个事务中止（什么都没改），需要手工重跑。执行时间同部署，避开 REVIEW.md 12.3 第 6 条的时段。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 LOCK TABLE device_model, model_variant IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE model_spec IN ACCESS EXCLUSIVE MODE;
 LOCK TABLE device, device_asset IN ACCESS EXCLUSIVE MODE;
 CREATE TABLE model_spec_backup_99zr AS SELECT * FROM model_spec;
 CREATE TABLE device_spec_backup_99zr AS SELECT id AS device_id, spec_id FROM device WHERE spec_id IS NOT NULL;

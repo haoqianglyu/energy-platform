@@ -269,7 +269,10 @@ class ModelSpecDbTest(unittest.TestCase):
         newco_ingest、newco_agent 对 model_spec 没有任何权限。"""
         E = self.psycopg.errors
         priv = lambda role, p: self.q("SELECT has_table_privilege(%s, 'model_spec', %s)", role, p)[0]   # noqa: E731
-        self.assertEqual([priv("newco_api", p) for p in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")], [True, True, True, False, False])
+        self.assertEqual([priv("newco_api", p) for p in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")], [True, True, False, False, False])
+        cols = [r[0] for r in self.all("SELECT column_name FROM information_schema.column_privileges WHERE table_name = 'model_spec' "
+                                       "AND grantee = 'newco_api' AND privilege_type = 'UPDATE' ORDER BY 1")]
+        self.assertEqual(cols, ["model_no", "rated", "sort", "status", "suffix", "updated_at", "variant_id"])   # 改不了所属型号 / 品牌
         roles = [r[0] for r in self.all("SELECT rolname FROM pg_roles WHERE rolname IN ('newco_ingest', 'newco_agent')")]
         self.assertIn("newco_ingest", roles)
         for role in roles:
@@ -285,13 +288,14 @@ class ModelSpecDbTest(unittest.TestCase):
                           "RETURNING id, spec_id", tenant, sid, m)
             self.assertEqual(s, s0)
             self.su.execute("UPDATE device SET spec_id = %s, rated = '{\"rated_kw\": 9}' WHERE id = %s", (s1, d))
-            with self.assertRaises(E.InsufficientPrivilege), self.su.transaction():
-                self.su.execute("DELETE FROM model_spec WHERE id = %s", (s1,))
+            for sql in ("DELETE FROM model_spec WHERE id = %s", "UPDATE model_spec SET model_id = model_id WHERE id = %s"):
+                with self.subTest(sql=sql), self.assertRaises(E.InsufficientPrivilege), self.su.transaction():
+                    self.su.execute(sql, (s1,))
 
     # ---------- 反向 ----------
     def test_rollback_then_forward_again(self):
         """反向 SQL：先备份规格和设备 / 台账的 spec_id 到 *_backup_99zr，再删表、列、触发器、函数、索引，撤回 UPDATE (rated)，删台账行；
-        结构 = 迁移后的去掉 99zr 的对象。再正迁结构回到迁移后。device.rated 不动。"""
+        结构 = 迁移后的去掉 99zr 的对象。再正迁结构回到迁移后，再反向又回到第一次反向后的样子（正迁 + 反向不留别的改动）。device.rated 不动。"""
         with self.su.transaction(force_rollback=True):
             tenant, sid = self.station()
             m = self.model("ZZ-RB")
@@ -303,13 +307,18 @@ class ModelSpecDbTest(unittest.TestCase):
             self.assertIn(("device", "spec_id", "newco_api", "UPDATE"), migrated["column_privs"])
             self.rollback()
             self.assertEqual(snapshot(self.su), without_99zr(migrated))
+            self.assertNotIn(("device", "rated", "newco_api", "UPDATE"), snapshot(self.su)["column_privs"])   # 同 main：99u 没给
             self.assertIsNone(self.q("SELECT to_regclass('model_spec')")[0])
             self.assertIsNone(self.q("SELECT 1 FROM schema_migrations WHERE filename = '99zr-model-spec.sql'"))
             self.assertEqual(self.q("SELECT model_no FROM model_spec_backup_99zr WHERE id = %s", s)[0], "ZZ-RB")
             self.assertEqual(self.q("SELECT spec_id FROM device_spec_backup_99zr WHERE device_id = %s", d)[0], s)
             self.assertEqual(self.q("SELECT rated FROM device WHERE id = %s", d)[0], {"rated_kw": 5})
+            pre = snapshot(self.su)
+            self.su.execute("DROP TABLE model_spec_backup_99zr, device_spec_backup_99zr, device_asset_spec_backup_99zr")
             self.forward()
             self.assertEqual(snapshot(self.su), migrated)
+            self.rollback()
+            self.assertEqual(snapshot(self.su), pre)
 
 
 if __name__ == "__main__":

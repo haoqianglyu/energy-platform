@@ -729,7 +729,7 @@ class EnergyWriteDbTest(unittest.TestCase):
                   ("DELETE FROM energy_meter WHERE device_id = %s", (m,)),
                   ("DELETE FROM energy_category WHERE code = %s", ("zz",)),
                   ("INSERT INTO energy_category (code, name) VALUES ('zz', 'zz')", ()),
-                  ("UPDATE device SET rated = '{}' WHERE id = %s", (m,)),
+                  ("UPDATE device SET code = code WHERE id = %s", (m,)),   # 原来测 rated：99zr（P2-01a）按规划给了 UPDATE (rated)
                   ("UPDATE device SET station_id = station_id WHERE id = %s", (m,))]
         with self.pool.connection() as c:
             for sql, args in denied:

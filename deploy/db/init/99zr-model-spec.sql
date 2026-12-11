@@ -21,19 +21,21 @@
 --   spec_id 空着的设备（含已移出的）和台账指向本型号的默认规格。device.rated 不动。
 --   台账回填时临时停用 device_asset_guard（同一事务内，提交前恢复）：守卫拒改已报废的台账、会改 updated_at、会重查安装绑定，
 --   回填只写 spec_id，不该被它们拦下或留下痕迹。
+-- 默认规格是回填那一刻的快照：之后改系列的型号号 / 额定参数，默认规格不跟着变（库里不同步）。P2-01b 定配入时 rated 取规格还是系列、
+--   改系列时要不要同步默认规格（同步就放应用层，和「新建型号建默认规格」一起）。
 -- 迁移之后新建的型号（平台新建、import-models 导入新模板、backfill-assets 建占位型号）没有默认规格，由 P2-01b 在应用层补
 --   （新建型号时建默认规格，开关关着也建），并补一次「没有规格的型号」；本文件重跑时也会补上。在那之前这些型号的设备 spec_id 为空。
--- 锁：开头一次拿齐、不升级：device_model、model_variant SHARE ROW EXCLUSIVE（新外键、新唯一索引要；挡写不挡读），
+-- 锁：按 device_model、model_variant → model_spec → device、device_asset 的顺序各拿一次、不升级（P2-01b 的写法是先规格后设备，
+--   同序不会 40P01 死锁）：device_model、model_variant、model_spec SHARE ROW EXCLUSIVE（新外键、新唯一索引、重跑补规格要；挡写不挡读），
 --   device、device_asset ACCESS EXCLUSIVE（加列、加约束、停用 / 恢复触发器；挡读写，持有到提交，几百行，毫秒级）。
 --   拿不到 5 秒放弃，migrate.sh 按 55P03 重试。不碰 telemetry / point。
--- 授权：newco_api 对 model_spec 查 / 增 / 改（不给 DELETE：只停用不删），对 device 追加 UPDATE (spec_id, rated)（P2-01b 配入时把规格的
+-- 授权：newco_api 对 model_spec 查 / 增 / 改（UPDATE 按列，不含 model_id / brand_id / created_at；不给 DELETE：只停用不删），对 device 追加 UPDATE (spec_id, rated)（P2-01b 配入时把规格的
 --   rated 抄到设备上；99u 的授权清单里没有 rated）。device_asset 的 UPDATE 已是整表授权（99q），新列自动带上。
 --   newco_ingest 不读规格；newco_agent 不授权。
 -- 回滚：反向 SQL 在 deploy/db/rollback/99zr-model-spec.sql（不放 deploy/db/init/）；先按 DEPLOYED 回退代码，再用 psql -v ON_ERROR_STOP=1 执行。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 LOCK TABLE device_model, model_variant IN SHARE ROW EXCLUSIVE MODE;
-LOCK TABLE device, device_asset IN ACCESS EXCLUSIVE MODE;
 
 CREATE UNIQUE INDEX IF NOT EXISTS device_model_id_brand_key ON device_model (id, brand_id);   -- model_spec 复合外键的引用目标
 
@@ -55,6 +57,7 @@ CREATE TABLE IF NOT EXISTS model_spec (
     FOREIGN KEY (variant_id, model_id) REFERENCES model_variant (id, model_id) ON DELETE RESTRICT
 );
 LOCK TABLE model_spec IN SHARE ROW EXCLUSIVE MODE;   -- 重跑时挡住并发新建规格（下面按「没有规格」补默认规格）
+LOCK TABLE device, device_asset IN ACCESS EXCLUSIVE MODE;
 CREATE UNIQUE INDEX IF NOT EXISTS model_spec_model_suffix_key
     ON model_spec (model_id, lower(regexp_replace(suffix, '[[:space:]_-]+', '', 'g')));
 CREATE UNIQUE INDEX IF NOT EXISTS model_spec_brand_no_key
@@ -117,7 +120,10 @@ UPDATE device_asset a SET spec_id = s.id FROM model_spec s
 ALTER TABLE device_asset ENABLE TRIGGER device_asset_guard;
 
 -- ---------- 授权 ----------
-GRANT SELECT, INSERT, UPDATE ON model_spec TO newco_api;
+GRANT SELECT, INSERT ON model_spec TO newco_api;
+-- UPDATE 按列给。先撤整表 UPDATE（PG 撤表级权限时连同各列权限一起撤）再按列授，重跑结果相同
+REVOKE UPDATE ON model_spec FROM newco_api;
+GRANT UPDATE (suffix, model_no, rated, variant_id, status, sort, updated_at) ON model_spec TO newco_api;
 GRANT USAGE ON SEQUENCE model_spec_id_seq TO newco_api;
 GRANT UPDATE (spec_id, rated) ON device TO newco_api;
 COMMIT;
