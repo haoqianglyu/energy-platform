@@ -11,7 +11,7 @@ import { fmtVal } from '@/twin/state.js'
 
 const props = defineProps({ layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) } })
-const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset'])
+const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back'])
 const tab = ref(props.selected ? 'dev' : 'map')
 watch(() => props.selected, (id, old) => {
   // 正打着名字 / 位号 / 坐标就换了选中：先把这一笔记在原来那台上，框里再换成新那台的
@@ -56,9 +56,9 @@ function cancel(k, e) {
   editing.value = null
   if (k === 'title') tf.value = props.title || ''
   else { refill(); emit('draft', null) }
-  e.target.blur()
+  e.target.blur(); if (k !== 'title') emit('back')   // 设备的名称 / 位号 / 坐标改完：焦点回到图上这台（TwinEditor）
 }
-const enter = (e) => { if (!e.isComposing) e.target.blur() }
+const enter = (e) => { if (e.isComposing) return; e.target.blur(); if (e.target.id !== 'twin-title') emit('back') }
 // 页签：左右方向键切换（WAI-ARIA tabs），焦点跟着走
 const tabs = ref(null)
 function arrow(e) {

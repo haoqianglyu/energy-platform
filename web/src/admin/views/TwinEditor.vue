@@ -22,7 +22,7 @@ import Notice from '../twin-editor/Notice.vue'
 import Panel from '../twin-editor/Panel.vue'
 import IssueBar from '../twin-editor/IssueBar.vue'
 import Shortcuts from '../twin-editor/Shortcuts.vue'
-import { kbd } from '../twin-editor/keys.js'
+import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay } from '../twin-editor/model.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
@@ -107,21 +107,28 @@ function onNudge(id, dx, dy) {
   const xy = [cur[0] + dx, cur[1] + dy], again = nudged?.id === id && nudged.h === h.value && Date.now() - nudged.t < 1000
   if (again) h.value = undo(h.value)
   act(moveNode(h.value.present, id, xy, ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${nameOf(id)}`)
-  nudged = { id, h: h.value, t: Date.now() }; say(`已移到 X ${xy[0]} Y ${xy[1]}`)
+  nudged = { id, h: h.value, t: Date.now() }; sayLater(`已移到 X ${xy[0]} Y ${xy[1]}`)
 }
 // 读屏播报区（§6）：挪动、隐藏、改名、保存、冲突的结果念一句。先清空再写，同一句话连说两次也会念
+// 按住方向键会连着触发：等停下 400 ms 再念最后的坐标，不一格一格念
 const said = ref('')
-function say(t) { said.value = ''; nextTick(() => { said.value = t }) }
+let sayT = 0
+function say(t) { clearTimeout(sayT); said.value = ''; nextTick(() => { said.value = t }) }
+function sayLater(t) { clearTimeout(sayT); sayT = setTimeout(() => say(t), 400) }
 const doUndo = () => { if (canUndo(h.value)) { h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { h.value = redo(h.value); changed() } }
 const nameOf = (id) => auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
 // 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
 // 第一次固化前隐藏、之后又恢复的同理：固化时它不在图上，没有坐标可写，也进未摆放，由人摆。
 const stash = new Map()
-function onHide(id) {
+async function onHide(id) {
   if (!editing.value || !id || hidden.value.includes(id)) return
+  // 用键盘隐藏的（焦点在图上、小浮条上或者没有焦点）：被隐藏的节点会卸载，焦点改落到下一台（没有就上一台），不掉回页面开头
+  const cv = document.querySelector('[data-testid=twin-canvas]'), a = document.activeElement
+  const ids = canvas.value?.order?.() || [], i = ids.indexOf(id), next = ids[i + 1] ?? ids[i - 1]
   const r = hideNode(h.value.present, id); stash.set(id, r.stash)
   act(r.overlay, `隐藏 ${nameOf(id)}`); if (sel.value === id) sel.value = null; say(`已隐藏 ${nameOf(id)}，可在右栏恢复`)
+  if (!a || a === document.body || cv?.contains(a)) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
 }
 function onRestore(id) { if (editing.value) { act(restoreNode(h.value.present, id, stash.get(id)), `恢复 ${nameOf(id)}`); say(`已恢复 ${nameOf(id)}`) } }
 function onRename(id, v) { act(renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
@@ -133,6 +140,14 @@ const canvas = ref(null), panel = ref(null)
 // 右栏：窗口窄（< 1100，含电脑上放大到 200%）默认收起、展开时盖在画布上（不挤出横向滚动条）；] 或顶栏按钮切换
 const narrow = useMediaQuery('(max-width: 1099.98px)'), panelOpen = ref(true)
 watch(narrow, (n) => { panelOpen.value = !n }, { immediate: true })
+// 右栏里改完名称 / 位号 / 坐标（回车或 Esc）：焦点回到图上这台，接着能用方向键
+const backToNode = () => { if (sel.value) canvas.value?.focusNode(sel.value) }
+// ] 或顶栏按钮收起右栏时焦点在右栏里：落到切换按钮上，不掉回页面开头
+async function togglePanel() {
+  const inPanel = !!document.querySelector('[data-testid=twin-panel]')?.contains(document.activeElement)
+  panelOpen.value = !panelOpen.value
+  if (!panelOpen.value && inPanel) { await nextTick(); document.querySelector('[data-testid=twin-panel-toggle]')?.focus() }
+}
 async function renameKey(id) { sel.value = id; panelOpen.value = true; await nextTick(); panel.value?.focusName() }
 function pick(id, center) { sel.value = id; if (center) canvas.value?.focusOn(id) }
 // 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
@@ -153,7 +168,7 @@ async function save(quiet) {
   autos.stop(); if (quiet !== true) autos.reset()
   const r = await saver.save()
   if (!alive) return r   // 已经离开编辑器（比如选了「不保存，离开」）：在途那次回来什么都不做，不重试、不写本地副本
-  if (r === 'ok') { autos.reset(); saved() }
+  if (r === 'ok') { autos.reset(); saved(); if (quiet !== true) say('已保存') }   // 自动保存不念：顶栏的保存状态本来就会念
   else if (r === 'conflict') await conflict()
   else if (r === 'error') {
     if (retryable(saver.error)) autos.failed(retryAfterMs(saver.error))
@@ -166,7 +181,7 @@ async function save(quiet) {
 const autos = makeAutosave(() => (!alive || leaving() ? 'same' : saver.status === 'conflict' ? 'conflict' : save(true)))
 const leaving = () => !!ask.value?.leave
 let alive = true
-function saved() { say('已保存'); hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null; keepLocal(); reconcile(sentSeq) }
+function saved() { hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null; keepLocal(); reconcile(sentSeq) }
 // 存完取一次草稿预览，用服务端的问题清单替换底栏的；这期间又改了、载入了对方的（序号都会变），这份就丢掉。
 // 只看序号就够：普通保存成功前都改过（序号相同的内容存第二次会是 same，不发请求、不取预览）；唯一不改也会再存的是「用我的覆盖」
 // （带了新的 draft_rev），它成功时 cfOverwrite 让序号加 1，之前那份还在途的预览就对不上了。所以不会有两份同序号的预览在途
@@ -262,19 +277,19 @@ function hop(d) {
   const zones = ['header', '[data-testid=twin-canvas]', '[data-testid=twin-panel]', '[data-testid=twin-issue-bar]'].map((q) => document.querySelector(`[data-testid=twin-editor] ${q}`)).filter(Boolean)
   const i = zones.findIndex((z) => z.contains(document.activeElement)), z = zones[(i + d + zones.length) % zones.length]
   const first = (sel.value && z.querySelector(`.tw-node[data-id="${CSS.escape(sel.value)}"]`)) || z.querySelector('button:not([disabled]), input, a[href], [tabindex="0"]')
-  first?.focus()
+  ;(first || z).focus()   // 底栏没问题时一个按钮都没有：落到底栏本身（tabindex=-1），不然 F6 走不过去
 }
 function key(e) {
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return
+  if (e.isComposing || (typing(e) && e.key !== 'F6')) return   // 打字、输入法选词时快捷键都不管；F6 是跳区键，输入框里也放行
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase()
   if (ask.value || cfOpen.value || pubOpen.value || keysOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
   if (mod && k === 's') { e.preventDefault(); save() }
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value) { e.preventDefault(); doRedo() }
-  else if (e.key === 'Escape') sel.value = null
+  else if (e.key === 'Escape') { if (narrow.value && panelOpen.value) togglePanel(); else sel.value = null }   // 窄窗口：右栏盖在画布上，Esc 先关它
   else if (e.key === '?' && phase.value === 'ready') { e.preventDefault(); keysOpen.value = true }
-  else if (e.key === ']' && editing.value && !preview.value) { e.preventDefault(); panelOpen.value = !panelOpen.value }
+  else if (e.key === ']' && editing.value && !preview.value) { e.preventDefault(); togglePanel() }
   else if (e.key === 'F6') { e.preventDefault(); hop(e.shiftKey ? -1 : 1) }
   else if (!mod && editing.value && !preview.value && sel.value && (k === 'h' || k === 'delete' || k === 'backspace')) {
     e.preventDefault(); onHide(sel.value)
@@ -285,7 +300,7 @@ const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '
 let timer = 0
 async function poll() { try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
 onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload); document.addEventListener('visibilitychange', vis) })
-onBeforeUnmount(() => { alive = false; saver.again = false; clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
+onBeforeUnmount(() => { alive = false; clearTimeout(sayT); saver.again = false; clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
 const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40'
 </script>
 
@@ -320,7 +335,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
         <Button v-if="editing" variant="outline" size="sm" class="h-8 gap-1.5" :disabled="saver.busy" aria-label="保存" data-testid="twin-save" @click="save"><Save /><span class="max-md:hidden">保存</span><kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground max-lg:hidden">{{ kbd('⌘S') }}</kbd></Button>
         <Button v-if="editing" size="sm" class="h-8 gap-1.5" title="先存草稿，再发布" :aria-keyshortcuts="kbd('⌘↵')" aria-label="发布…" data-testid="twin-editor-publish" @click="publish"><Upload /><span class="max-md:hidden">发布…</span></Button>
         <button v-if="phase === 'ready'" type="button" :class="G" class="w-8 justify-center px-0 max-md:hidden" title="快捷键（?）" aria-label="快捷键" data-testid="twin-keys" @click="keysOpen = true"><Keyboard class="size-4" /></button>
-        <button v-if="editing && !preview" type="button" :class="G" class="w-8 justify-center px-0" :aria-expanded="panelOpen" :title="`${panelOpen ? '收起' : '展开'}右栏（]）`" :aria-label="`${panelOpen ? '收起' : '展开'}右栏`" data-testid="twin-panel-toggle" @click="panelOpen = !panelOpen"><component :is="panelOpen ? PanelRightClose : PanelRightOpen" class="size-4" /></button>
+        <button v-if="editing && !preview" type="button" :class="G" class="w-8 justify-center px-0" :aria-expanded="panelOpen" :title="`${panelOpen ? '收起' : '展开'}右栏（]）`" :aria-label="`${panelOpen ? '收起' : '展开'}右栏`" data-testid="twin-panel-toggle" @click="togglePanel"><component :is="panelOpen ? PanelRightClose : PanelRightOpen" class="size-4" /></button>
       </div>
     </header>
 
@@ -343,7 +358,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset" />
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
-          @hide="onHide" @restore="onRestore" @reset="onReset" />
+          @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />

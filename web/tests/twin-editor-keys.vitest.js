@@ -29,14 +29,14 @@ afterEach(() => { vi.unstubAllGlobals(); delete navigator.platform; Element.prot
 const P = { id: 21, code: 'st-21', name: '一号空压站', tenant: { id: 1, name: '华东精密' } }
 const pos = freeze2D(mockTwinLayout())
 const CTX = { auto: mockTwinLayout(), layout: mockTwinLayout(), freeze: freeze2D }
-async function open({ draft = null, narrow = false } = {}) {
+async function open({ draft = null, narrow = false, issues = [{ level: 'warn', code: 'unbound_point', msg: '必绑测点没有绑', ref: 'f2' }] } = {}) {
   window.matchMedia = (q) => ({ matches: narrow && q.includes('1099.98'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   me.value = fixtureMe('platform_admin')
   Object.assign(api, {
     project: async () => P, twin: async () => ({ station_id: 21, source: 'db', published: { id: 7, seq: 7, mode: 'overlay' }, draft_rev: 3, draft: null, can_edit: true, issues: {}, devices: {} }),
     twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }),
     twinDraft: async () => (draft ? { draft_rev: 5, mode: 'overlay', content: draft } : { draft_rev: 5, mode: null, content: null }),
-    twinPreview: vi.fn(async () => ({ layout: mockTwinLayout(), issues: [{ level: 'warn', code: 'unbound_point', msg: '必绑测点没有绑', ref: 'f2' }] })),
+    twinPreview: vi.fn(async () => ({ layout: mockTwinLayout(), issues })),
     twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })),
   })
   const routes = [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }]
@@ -92,7 +92,8 @@ describe('键盘选设备和挪动（§3.3、§6）', () => {
     await press(node('c2'), 'ArrowDown', { shiftKey: true }); expect(xy(cv, 'c2')).toEqual([x + 10, y + 1])
     await press(node('c2'), 'ArrowLeft', { shiftKey: true }); expect(xy(cv, 'c2')).toEqual([x + 9, y + 1])
     expect(xy(cv, 'c1')).toEqual(pos.c1)   // 上面那台没动
-    expect($('twin-save-state').dataset.state).toBe('dirty'); expect(said()).toBe(`已移到 X ${x + 9} Y ${y + 1}`)
+    expect($('twin-save-state').dataset.state).toBe('dirty'); expect(said()).toBe('')   // 连着按时不念，停下 400 ms 念最后的坐标
+    await new Promise((r) => setTimeout(r, 450)); await settle(); expect(said()).toBe(`已移到 X ${x + 9} Y ${y + 1}`)
     await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c2')).toEqual([x, y])   // 一串算一步
     expect($('twin-undo').disabled).toBe(true)
   })
@@ -149,6 +150,20 @@ describe('小浮条、播报、右栏收起', () => {
     await press(document.activeElement, 'F6', { shiftKey: true }); expect(zone()).toBe(3)
     await press(document.activeElement, 'F6', { shiftKey: true }); await press(document.activeElement, 'F6', { shiftKey: true }); expect(document.activeElement).toBe(node('c3'))
   })
+  test('F6：图没有问题（底栏一个按钮都没有）时也走得过底栏，落到底栏本身，再按回到顶栏', async () => {
+    const { cv } = await open({ issues: [], draft: moveNode(emptyOverlay(), 'c4', [pos.c3[0], pos.c3[1] + 300], CTX) })   // 4# 也摆上了：一条问题都没有
+    cv.vm.$emit('select', 'c3'); await settle()
+    expect($('twin-issue-bar').textContent).toContain('没有问题'); expect($('twin-issue-bar').querySelector('button')).toBeNull()
+    $('twin-panel').querySelector('button').focus()
+    await press(document.activeElement, 'F6'); expect(document.activeElement).toBe($('twin-issue-bar'))
+    expect($('twin-issue-bar').getAttribute('aria-label')).toBe('问题条')
+    await press(document.activeElement, 'F6'); expect($('twin-editor').querySelector('header').contains(document.activeElement)).toBe(true)
+  })
+  test('右栏输入框里 F6 也能跳出去（F6 是跳区键，不算打字）', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c1'); await settle(); $('twin-name').focus()
+    await press($('twin-name'), 'F6'); expect($('twin-issue-bar').contains(document.activeElement)).toBe(true)
+  })
   test('] 收起 / 展开右栏；窗口窄（含放大到 200%）时默认收起，展开是盖在画布上的', async () => {
     let { cv } = await open()
     expect($('twin-panel')).not.toBeNull(); await press(null, ']'); expect($('twin-panel')).toBeNull()
@@ -158,5 +173,105 @@ describe('小浮条、播报、右栏收起', () => {
     expect($('twin-panel')).toBeNull()
     cv.vm.$emit('select', 'c1'); await settle(); await press(node('c1'), 'F2')
     expect($('twin-panel').className).toContain('absolute'); expect(document.activeElement).toBe($('twin-name'))
+  })
+})
+
+describe('打字时快捷键不管、弹窗关掉焦点回原处（自审必须修 2、3）', () => {
+  const KEYS = [['?'], [']'], ['h'], ['Delete'], ['F2'], ['ArrowRight'], ['ArrowRight', { shiftKey: true }], ['z', { metaKey: true }], ['Enter']]
+  for (const field of ['twin-name', 'twin-tag', 'twin-pos-x']) {
+    test(`焦点在 ${field}（含输入法组字）：? ] H Del F2 方向键 ⌘Z ↵ 都不触发编辑器的快捷键`, async () => {
+      const { cv } = await open()
+      cv.vm.$emit('move', 'c1', [pos.c1[0] + 40, pos.c1[1]]); await settle()
+      cv.vm.$emit('select', 'c1'); await settle()
+      const undo0 = $('twin-undo').getAttribute('title')
+      for (const composing of [true, false]) for (const [k, o] of KEYS) {
+        if (!composing && k === 'Enter') continue   // 正常回车是确认输入，单独测
+        $(field).focus()
+        await press($(field), k, { ...o, isComposing: composing })
+        expect($('twin-shortcuts')).toBeNull(); expect($('twin-panel')).not.toBeNull()
+        expect(cv.props('selected')).toBe('c1'); expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 40, pos.c1[1]])
+        expect($('twin-undo').getAttribute('title')).toBe(undo0)
+        expect(document.activeElement).toBe($(field))   // 组字时的回车不让输入框失焦
+      }
+    })
+  }
+  test('画布里也一样：可编辑区（contenteditable）里按方向键不挪设备', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c1'); await settle()
+    const ed = document.createElement('div'); ed.contentEditable = 'true'; Object.defineProperty(ed, 'isContentEditable', { get: () => true }); $('twin-canvas').appendChild(ed); ed.focus()
+    await press(ed, 'ArrowRight'); await press(ed, '?')
+    expect(xy(cv, 'c1')).toEqual(pos.c1); expect($('twin-shortcuts')).toBeNull()
+  })
+  test('焦点在 1# 上按 ? → 关掉：焦点回到 1#，接着按方向键挪的是 1#', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c1'); await settle(); node('c1').focus()
+    await press(node('c1'), '?'); expect($('twin-shortcuts')).not.toBeNull(); expect($('twin-shortcuts').contains(document.activeElement)).toBe(true)
+    $('twin-shortcuts').querySelector('button').click(); await settle()   // 关闭按钮（happy-dom 里 reka 不响应 Esc，Esc 关在端到端里验）
+    expect(document.querySelector('[data-testid="twin-shortcuts"][data-state="open"]')).toBeNull(); expect(document.activeElement).toBe(node('c1'))
+    await press(document.activeElement, 'ArrowRight'); expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 10, pos.c1[1]])
+  })
+  test('从顶栏「快捷键」按钮打开 → 关掉：焦点回到按钮', async () => {
+    await open()
+    $('twin-keys').focus(); $('twin-keys').click(); await settle(); expect($('twin-shortcuts')).not.toBeNull()
+    $('twin-shortcuts').querySelector('button').click(); await settle()   // 关闭按钮（happy-dom 里 reka 不响应 Esc，Esc 关在端到端里验）
+    expect(document.querySelector('[data-testid="twin-shortcuts"][data-state="open"]')).toBeNull(); expect(document.activeElement).toBe($('twin-keys'))
+  })
+})
+
+describe('焦点不丢、播报不啰嗦（自审建议 1–4、6）', () => {
+  test('按 H 隐藏：焦点落到下一台；最后一台隐藏落到上一台', async () => {
+    const { cv } = await open()
+    const ids = [...document.querySelectorAll('[data-testid="twin-canvas"] .tw-node')].map((n) => n.dataset.id)
+    cv.vm.$emit('select', 'c1'); await settle(); node('c1').focus()
+    await press(node('c1'), 'Tab'); const second = cv.props('selected'); await press(node(second), 'Tab', { shiftKey: true })   // 拿到 c1 的下一台
+    await press(node('c1'), 'h'); expect(node('c1')).toBeNull(); expect(document.activeElement).toBe(node(second))
+    expect(ids.length).toBeGreaterThan(2)
+  })
+  test('小浮条「隐藏」：焦点也落到下一台，不掉回页面开头', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c1'); await settle(); $('twin-mini-hide').focus(); $('twin-mini-hide').click(); await settle()
+    expect(document.activeElement?.closest?.('.tw-node')).toBeTruthy()
+  })
+  test('右栏点「隐藏」眼睛（焦点在右栏）：焦点留在右栏', async () => {
+    await open()
+    const b = document.querySelector('[data-testid="twin-dev-list"] [data-id="c1"] button[aria-label^="隐藏"]'); b.focus(); b.click(); await settle()
+    expect($('twin-panel').contains(document.activeElement) || document.activeElement === document.body).toBe(true)
+    expect(document.activeElement?.closest?.('.tw-node')).toBeFalsy()
+  })
+  test('名称框里回车 / Esc 后焦点回到图上这台', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c1'); await settle(); node('c1').focus(); await press(node('c1'), 'Enter')
+    expect(document.activeElement).toBe($('twin-name'))
+    await press($('twin-name'), 'Enter'); expect(document.activeElement).toBe(node('c1'))
+    await press(node('c1'), 'F2'); await press($('twin-name'), 'Escape'); expect(document.activeElement).toBe(node('c1'))
+  })
+  test('焦点在右栏里按 ] 收起：焦点落到顶栏的切换按钮', async () => {
+    await open()
+    $('twin-panel').querySelector('button').focus(); await press(document.activeElement, ']')
+    expect($('twin-panel')).toBeNull(); expect(document.activeElement).toBe($('twin-panel-toggle'))
+  })
+  test('窄窗口展开的右栏盖在画布上：Esc 关掉，焦点落到切换按钮', async () => {
+    await open({ narrow: true })
+    $('twin-panel-toggle').click(); await settle(); $('twin-panel').querySelector('button').focus()
+    await press(document.activeElement, 'Escape'); expect($('twin-panel')).toBeNull(); expect(document.activeElement).toBe($('twin-panel-toggle'))
+  })
+  test('右栏点选了一台、焦点停在另一台上：Tab 从焦点那台往下走', async () => {
+    const { cv } = await open()
+    node('c1').focus(); await press(node('c1'), 'Tab'); const a = cv.props('selected'); await press(node(a), 'Tab'); const b = cv.props('selected')
+    cv.vm.$emit('select', b); await settle(); node('c1').focus()   // 选中的是 b，焦点在 c1
+    await press(node('c1'), 'Tab'); expect(cv.props('selected')).toBe(a)
+  })
+  test('连按 10 次方向键只念一次（最后的坐标）；自动保存不念「已保存」，手动保存才念', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c1'); await settle()
+    const writes = []; const ob = new MutationObserver(() => writes.push($('twin-said').textContent)); ob.observe($('twin-said'), { childList: true, characterData: true, subtree: true })
+    for (let i = 0; i < 10; i++) { await press(node('c1'), 'ArrowRight'); await vi.advanceTimersByTimeAsync(50) }
+    await vi.advanceTimersByTimeAsync(400); await settle(); ob.disconnect()
+    expect(writes.filter(Boolean)).toEqual([`已移到 X ${pos.c1[0] + 100} Y ${pos.c1[1]}`])
+    await vi.advanceTimersByTimeAsync(30000); await settle()
+    expect($('twin-save-state').dataset.state).toBe('saved'); expect(said()).not.toBe('已保存')
+    cv.vm.$emit('move', 'c1', pos.c1); await settle(); $('twin-save').click(); await settle(); expect(said()).toBe('已保存')
+    vi.useRealTimers()
   })
 })

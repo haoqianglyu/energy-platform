@@ -5,7 +5,7 @@
 // 拖动：按下设备就能拖，不用先选中；跟手移动，吸附 / 对齐线用 snap.js（⌥ 按住或关掉「吸附」不吸）；连着的管道由渲染器实时重走。
 // 松开抛 move(id, [x, y])，坐标和拖动中画的一样已取整；没挪动（点一下）不抛。Esc 回原位。拖到画布边上自动滚。
 // 缩放 25%–400%：⌘ / Ctrl + 滚轮或触控板捏合，以鼠标为中心；平移：滚轮 / 双指、空格 + 拖、中键拖；⌘0 适应窗口、⌘1 100%。
-// E3c 键盘（§6）：焦点在画布里时 Tab / ⇧Tab 按从上到下、从左到右逐台选中（被别的设备整个压住的也选得到）；方向键挪（抛 nudge，
+// E3c 键盘（§6）：焦点在画布里时 Tab / ⇧Tab 一行一行地选（先按 y 从上到下，同一行再按 x 从左到右；被别的设备整个压住的也选得到）；方向键挪（抛 nudge，
 // 单按 10 px 即一格、⇧ 微调 1 px）；↵ / F2 改名。选中的设备上方有小浮条：改名、隐藏、回到自动位置。
 // 框和选中框贴着图元本体画（视觉稿 m1 / m2）：本体（卡片 / 罐身，不含名称行）的大小从渲染出来的 DOM 量（每台设备 > g 的第一个 g），量不到（测试环境）退回占位；吸附、重叠仍按占位。
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
@@ -14,7 +14,7 @@ import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { boxH, frame2D, autoLook, pipes2D, routePts } from '@/twin/state.js'
 import { snapMove, TOL } from './snap.js'
 import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
-import { kbd } from './keys.js'
+import { kbd, typing } from './keys.js'
 
 const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean })
 const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset'])
@@ -163,9 +163,8 @@ function focusOn(id) {
   if (b.x - b.w / 2 >= x0 + m && b.x + b.w / 2 <= x1 - m && b.y - b.h / 2 >= y0 + m && b.y + b.h / 2 <= y1 - m) return
   v.value = { ...v.value, x: b.x - w / 2 / z, y: b.y - (h - 44) / 2 / z }   // 对着上面判断用的同一块可见区的中心
 }
-defineExpose({ fit, zoomTo, focusOn })
+defineExpose({ fit, zoomTo, focusOn, focusNode: (id) => nodeEl(id)?.focus({ preventScroll: true }), order: () => order() })
 
-const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || e.target?.isContentEditable
 // 键盘选设备的顺序：从上到下、从左到右（同一行按 x）；不看谁画在上面，所以被整个压住的设备也排得到
 const order = () => [...boxes.value].sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1)).map((b) => b.id)
 const nodeEl = (id) => el.value?.querySelector(`.tw-node[data-id="${CSS.escape(id)}"]`)
@@ -176,7 +175,8 @@ const mine = (e) => onStage(e) || e.target === document.body || !e.target
 function nav(e) {
   const k = e.key, id = props.selected
   if (k === 'Tab' && onStage(e)) {
-    const ids = order(), i = ids.indexOf(id ?? e.target.closest?.('.tw-node')?.dataset.id), j = i < 0 ? (e.shiftKey ? ids.length - 1 : 0) : i + (e.shiftKey ? -1 : 1)
+    const ids = order(), i = ids.indexOf(e.target.closest?.('.tw-node')?.dataset.id ?? id),   // 先看焦点在哪台：右栏点选的和焦点所在的不是同一台时，从焦点往下走
+    j = i < 0 ? (e.shiftKey ? ids.length - 1 : 0) : i + (e.shiftKey ? -1 : 1)
     if (j < 0 || j >= ids.length) return false   // 到头了：让 Tab 照常离开画布
     pickKey(ids[j]); return true
   }

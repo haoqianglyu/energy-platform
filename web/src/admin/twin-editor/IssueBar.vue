@@ -16,7 +16,7 @@ const B = 'inline-flex size-6 items-center justify-center rounded text-muted-for
 </script>
 
 <template>
-  <footer class="flex h-9 flex-none items-center gap-3 border-t bg-card px-3 text-[12.5px]" data-testid="twin-issue-bar">
+  <footer class="flex h-9 outline-offset-[-2px] flex-none items-center gap-3 border-t bg-card px-3 text-[12.5px]" tabindex="-1" aria-label="问题条" data-testid="twin-issue-bar">
     <span class="inline-flex items-center gap-1" :class="n('error') ? 'text-destructive-ink' : 'text-muted-foreground'"><CircleX class="size-3.5" />{{ n('error') }} 错误</span>
     <span class="inline-flex items-center gap-1" :class="n('warn') ? 'text-warning-ink' : 'text-muted-foreground'"><TriangleAlert class="size-3.5" />{{ n('warn') }} 提醒</span>
     <span v-if="n('info')" class="inline-flex items-center gap-1 text-muted-foreground" data-testid="twin-issue-info"><Info class="size-3.5" />{{ n('info') }} 提示</span>
