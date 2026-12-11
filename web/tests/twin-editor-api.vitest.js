@@ -62,6 +62,16 @@ describe('模拟后端：草稿读写', () => {
     expect(call('PUT', 43, { draft_rev: 0, mode: 'full', content: emptyOverlay() }).status).toBe(422)
     expect(call('GET', 43, undefined, '', { ...ME, caps: { twin_layout: { access: 'ro', scope: 'platform' } } }).status).toBe(403)
   })
+  test('内容里的 station / tenant 不是本项目 422（同后端 _shape），是本项目的照存', () => {
+    const tctx = { ...ctx, stationOf: (id) => ({ ...ctx.stationOf(id), tenant_id: 't-1' }) }
+    const put = (content) => twinApi('PUT', '/admin/projects/45/twin/draft', new URLSearchParams(), { draft_rev: 0, mode: 'overlay', content }, ME, tctx)
+    for (const extra of [{ station: 'st-other' }, { tenant: 't-2' }]) {
+      const r = put({ ...emptyOverlay(), ...extra })
+      expect(r.status).toBe(422)
+      expect(r.json.detail.map((i) => i.code)).toEqual(['other_station'])
+    }
+    expect(put({ ...emptyOverlay(), station: 'st-45', tenant: 't-1' }).status).toBe(200)
+  })
   test('打开时用草稿接口的 draft_rev：别人建了草稿又丢弃后第一次保存不冲突', () => {
     call('PUT', 44, { draft_rev: 0, mode: 'overlay', content: emptyOverlay() })
     const statusRev = twinApi('GET', '/admin/projects/44/twin', new URLSearchParams(), undefined, ME, ctx).json.draft_rev

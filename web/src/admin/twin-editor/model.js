@@ -4,7 +4,7 @@
 //
 // ctx（挪动 / 回到自动位置要用）：
 //   auto   自动底图编译后的布局（preview?source=auto）：全部设备的台账名称、位号，底图坐标 view2d.nodes（冷站有、空压站没有）
-//   layout 当前画布上的布局（固化用）
+//   layout 当前画布上的布局（固化用）。freeze 只按拓扑算自动位置、不看手工坐标（E0 freeze2D 即如此），所以已固化后也能用它算「回到自动位置」
 //   freeze (layout) => { 设备 id: [x, y] }：整张图当前的自动位置（E0 的 freeze2D）
 // 改动层里编辑器不管的部分（topology、bindings 的其他项、views.2d.labels / notes / areas、views.3d…）原样保留。
 
@@ -68,8 +68,8 @@ export function moveNode(ov, id, [x, y], ctx) {
 /** 回到自动位置（单台）：底图带坐标 → 删掉这一项；不带坐标且已固化 → 写回自动排布现在给它的位置；没固化 → 本来就是自动的 */
 export function resetNode(ov, id, ctx) {
   const base = baseXY(ctx)[id]
-  if (isPos(base)) return moveNode(ov, id, base, ctx)
   const o = clone(ov)
+  if (isPos(base)) { unsetIn(o, [...NODES, id]); return o }   // 连朝向一起回到底图（以前走 moveNode 会把改动层的朝向带回来，删不掉这一项）
   if (!Object.keys(pinnedOf(o)).length) return o
   const p = (ctx.freeze(ctx.layout) || {})[id]
   if (isPos(p)) setIn(o, [...NODES, id], [p[0], p[1], ...arr(getIn(o, [...NODES, id])).slice(2)])

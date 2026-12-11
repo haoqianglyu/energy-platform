@@ -97,7 +97,10 @@ export function twinApi(method, p, q, body, me, ctx) {
     const c = body?.content
     if (new TextEncoder().encode(JSON.stringify(c)).length > 512 * 1024) return err(413, '内容超过上限 512 KB', 'too_large')
     const got = c?.schema === OVERLAY ? 'overlay' : Array.isArray(c?.assets) || Array.isArray(c?.devices) ? 'full' : null
-    if (!got || got !== body.mode) return err(422, [{ level: 'error', code: got ? 'mode_mismatch' : 'unknown_format', msg: got ? `内容是 ${got} 格式，和 mode = ${body.mode} 对不上` : '认不出格式', path: 'schema' }], 'twin_invalid')
+    const bad = !got || got !== body.mode ? [{ level: 'error', code: got ? 'mode_mismatch' : 'unknown_format', msg: got ? `内容是 ${got} 格式，和 mode = ${body.mode} 对不上` : '认不出格式', path: 'schema' }] : []
+    // 同后端 _shape：内容里带的 station / tenant 不是本项目 → 422（E1 Codex 第 1 轮建议 2）
+    for (const [k, want] of [['station', st.code], ['tenant', st.tenant_id]]) if (c?.[k] != null && want !== undefined && c[k] !== want) bad.push({ level: 'error', code: 'other_station', msg: `文件里的 ${k} 不是本项目（拷错文件了？）`, path: k })
+    if (bad.length) return err(422, bad, 'twin_invalid')
     const cf = conflict(body.draft_rev); if (cf) return cf
     Object.assign(s, { draft: c, draft_mode: got, rev: s.rev + 1, by: me?.display_name || '我', at: now })
     return ok({ draft_rev: s.rev, at: now })

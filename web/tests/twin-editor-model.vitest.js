@@ -80,6 +80,9 @@ describe('挪动', () => {
     const ctx = airCtx(), air = moveNode(OV(), 'c1', [999, 999], ctx)
     expect(pinnedOf(resetNode(air, 'c1', ctx)).c1).toEqual(AUTO_XY.c1)
     expect(resetNode(OV(), 'c1', ctx)).toEqual(OV())
+    // 冷站带朝向的节点：连朝向一起回到底图，这一项删掉（自审建议 1：以前留下 [160, 490, 90]）
+    const rot = { schema: OVERLAY_SCHEMA, views: { '2d': { nodes: { 'chwp-1': [200, 500, 90] } } } }
+    expect(resetNode(rot, 'chwp-1', chCtx())).toEqual(OV())
   })
   test('重新自动排布：删掉整个 views.2d.nodes，其余（notes）不动', () => {
     const ov = { schema: OVERLAY_SCHEMA, views: { '2d': { nodes: { c1: [1, 2] }, notes: [{ at: [0, 0], text: 'x' }] } } }
