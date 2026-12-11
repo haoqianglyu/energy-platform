@@ -80,3 +80,25 @@ test('竖向绕行也避开别的设备（障碍换轴后一起传进去）', ()
   const pts = routePts(A, B, 'v', 'compressor', 'tank', [block])
   expect(pts[2][0]).not.toBe(lane); expect(crosses(block, pts)).toBe(false)
 })
+
+// 未摆放框（Canvas.vue tray）：几台未摆放设备一起撑开一个框，编辑器把整个框（画出来的那个）当一个障碍传进来，go = 40
+test('几台未摆放设备撑开的框：整个框当一个障碍，横道离框至少 40，不从两台之间的空地穿过去（Codex 第 3 轮复现）', () => {
+  const A = { x: 700, y: 395, w: 100, h: 100 }, B = { x: 500, y: 395, w: 100, h: 100 }
+  const parked = [{ x: 0, y: 465, w: 100, h: 100 }, { x: 1200, y: 465, w: 100, h: 100 }], above = { x: 600, y: 325, w: 100, h: 40 }
+  const l = -50 - 16, r = 1250 + 16, t = 415, b = 515 + 10, frame = { x: (l + r) / 2, y: (t + b) / 2, w: r - l, h: b - t, go: 40 }
+  expect(routePts(A, B, 'h', 'compressor', 'tank', [...parked, above])[2][1]).toBe(465)   // 只给单台设备：横道正好在框里
+  const pts = routePts(A, B, 'h', 'compressor', 'tank', [...parked, above, frame]), lane = pts[2][1]
+  expect(lane < t - 40 || lane > b + 40).toBe(true); expect(crosses(frame, pts)).toBe(false); expect(ortho(pts)).toBe(true)
+  // 竖向同理（框换轴后一起传进去，go 跟着走）
+  const sw = (o) => ({ ...o, x: o.y, y: o.x, w: o.h, h: o.w }), vpts = routePts(sw(A), sw(B), 'v', 'compressor', 'tank', [...parked, above, frame].map(sw))
+  expect(crosses(sw(frame), vpts)).toBe(false);
+  expect(vpts[2][0] < t - 40 || vpts[2][0] > b + 40).toBe(true)
+})
+
+test('只能往下绕、下面有一台设备：横道离它的未摆放框（占位下沿 + 10）至少 40', () => {
+  const A = { x: 700, y: 400, w: 100, h: 100 }, B = { x: 200, y: 400, w: 100, h: 100 }
+  const below = { x: 450, y: 500, w: 100, h: 100 }, wall = { x: 450, y: 0, w: 100, h: 600 }   // wall：上面整片挡住，只能往下
+  const pts = routePts(A, B, 'h', 'compressor', 'tank', [below, wall]), lane = pts[2][1]
+  expect(lane).toBeGreaterThan(below.y)   // 走的是下面
+  expect(lane - (below.y + below.h / 2 + 10)).toBeGreaterThanOrEqual(40)
+})

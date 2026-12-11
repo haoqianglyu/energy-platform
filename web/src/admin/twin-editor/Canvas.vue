@@ -43,6 +43,8 @@ const tray = computed(() => {
   const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map(top)) - 30   // 上沿贴着本体，留出「未摆放 · N」一行
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2)) + 16 - x, h: Math.max(...bs.map((b) => b.y + b.h / 2)) + 10 - y, n: bs.length }
 })
+// 未摆放框整个当一个障碍交给走线（绕行离它至少 40）：只按单台设备避，几台撑开的框中间的空地会被穿过去
+const trayObs = computed(() => { const t = tray.value; return t ? [{ x: t.x + t.w / 2, y: t.y + t.h / 2, w: t.w, h: t.h, go: 40 }] : [] })
 // 占位 b（中心）换成本体的框：选中框、原位虚框按它画
 const tight = (b) => { const r = b && bodies.value.get(b.id); return r ? { ...b, x: b.x + r.x + r.w / 2, y: b.y + r.y + r.h / 2, w: r.w, h: r.h } : b }
 const sel = computed(() => { const d = drag.value, b = boxOf(d?.id || props.selected); return tight(b && (d?.moved ? { ...b, x: d.x, y: d.y } : b)) })
@@ -59,7 +61,7 @@ const live2 = computed(() => { const d = drag.value; return d?.moved ? boxes.val
 const pipeSegs = computed(() => {
   const L = shown.value; if (!drag.value?.moved || !autoLook(L)) return []
   const bs = live2.value, m = new Map(bs.map((b) => [b.id, b])), type = Object.fromEntries(L.devices.map((x) => [x.id, x.type]))
-  return pipes2D(L).flatMap((p) => { const pts = L.view2d.pipes?.[p.id] || routePts(m.get(p.a[0]), m.get(p.b[0]), 'h', type[p.a[0]], type[p.b[0]], bs) || []
+  return pipes2D(L).flatMap((p) => { const pts = L.view2d.pipes?.[p.id] || routePts(m.get(p.a[0]), m.get(p.b[0]), 'h', type[p.a[0]], type[p.b[0]], [...bs, ...trayObs.value]) || []
     return pts.slice(1).map((q, i) => [pts[i], q]) })
 })
 // 对齐线文字放线的哪一头：竖线上端 / 下端，横线中间 / 左端 / 右端；避开设备、管道和坐标小黑条，都避不开就画成小胶囊（placeLabel）
@@ -185,7 +187,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 <template>
   <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas"
        @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent>
-    <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" @select="(id) => emit('select', id)" @node-pointerdown="nodeDown">
+    <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="(id) => emit('select', id)" @node-pointerdown="nodeDown">
       <template #overlay>
         <g class="ted-ov" pointer-events="none" :style="{ fontSize: `${11 / v.z}px`, '--ted-halo': `${3 / v.z}px` }">
           <g v-if="tray" data-testid="twin-tray"><rect class="ted-tray" :x="tray.x" :y="tray.y" :width="tray.w" :height="tray.h" :rx="12" />

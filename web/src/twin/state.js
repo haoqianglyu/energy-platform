@@ -442,20 +442,22 @@ export function layout2D(layout, orient = 'h', vspan = V_SPAN) {
 
 /** A 在 B 右边（横向）时的绕行：从 A 右侧出外框，走两台之外的一条横道（上下有空当走空当正中，没有就绕到两台的上面或下面、取近的），
  *  到 B 左边再拐进进口 x2。不从 A 身体底下往回穿，也不和两台之间的主干线重合。竖向用 flip 换轴后调它。
- *  obs：图上别的设备占位（编辑器的未摆放设备也在里面）：横道碰到就往外推到占位外 OBS_GO。
- *  OBS_GO = 40 + 16：编辑器的未摆放框比占位左右多 16、下多 10（上沿在占位里面），这样离框也至少 40 */
+ *  obs：要避开的框 { x, y, w, h, go? }（中心 + 宽高）：图上别的设备占位，加上编辑器画出来的未摆放框（整个框当一个障碍，go = 40）。
+ *  横道碰到就往外推到框外 go（没给就是 OBS_GO = 40 + 16：未摆放框比占位左右多 16、下多 10，单台设备也按离框 40 留）。
+ *  只看横道（竖段贴着 A、B 两台走，不避） */
 const GO = 20, OBS_GO = 56
 function around(A, B, x2, obs = []) {
   const ex = A.x + A.w / 2 + GO, bx = B.x - B.w / 2 - GO, at = A.y - A.h / 2, ab = A.y + A.h / 2, bt = B.y - B.h / 2, bb = B.y + B.h / 2
   const others = obs.filter((o) => o && o !== A && o !== B && !(o.x === A.x && o.y === A.y) && !(o.x === B.x && o.y === B.y))
-  const hit = (y) => others.find((o) => o.x + o.w / 2 + OBS_GO > bx && o.x - o.w / 2 - OBS_GO < ex && y > o.y - o.h / 2 - OBS_GO && y < o.y + o.h / 2 + OBS_GO)
-  const push = (y, dir) => { for (let o, n = 0; (o = hit(y)) && n < 50; n++) y = dir > 0 ? o.y + o.h / 2 + OBS_GO : o.y - o.h / 2 - OBS_GO; return y }
+  const g = (o) => o.go ?? OBS_GO
+  const hit = (y) => others.find((o) => o.x + o.w / 2 + g(o) > bx && o.x - o.w / 2 - g(o) < ex && y > o.y - o.h / 2 - g(o) && y < o.y + o.h / 2 + g(o))
+  const push = (y, dir) => { for (let o, n = 0; (o = hit(y)) && n < 50; n++) y = dir > 0 ? o.y + o.h / 2 + g(o) : o.y - o.h / 2 - g(o); return y }
   const up = push(Math.min(at, bt) - GO, -1), dn = push(Math.max(ab, bb) + GO, 1), cost = (y) => Math.abs(A.y - y) + Math.abs(B.y - y)
   const gap = bt - ab >= 2 * GO ? (ab + bt) / 2 : at - bb >= 2 * GO ? (bb + at) / 2 : null
   const ly = gap != null && !hit(gap) ? gap : cost(up) <= cost(dn) ? up : dn
   return [[A.x + A.w / 2, A.y], [ex, A.y], [ex, ly], [bx, ly], [bx, B.y], [x2, B.y]]
 }
-const flip = (o) => ({ x: o.y, y: o.x, w: o.h, h: o.w })
+const flip = (o) => ({ ...o, x: o.y, y: o.x, w: o.h, h: o.w })
 /** 管道走线（自动排布图和坐标式图共用，编辑器设计 §2.1）：A、B 是两端设备的占位 { x, y, w, h }（中心坐标），
  *  ta、tb 是类型（按 port() 取出口 / 进口偏移）。横向：同高直连，否则 Z 形（在两台中间拐）；A 跑到 B 右边（编辑器里拖过去）时绕行（around）。
  *  竖向同理（A 跑到 B 下面）。obs：绕行时要避开的别的设备占位（只在绕行时用）。返回折线点 [[x, y], …]，没有一端时返回 null */
