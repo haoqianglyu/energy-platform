@@ -4,8 +4,12 @@
 -- 前提：99zu-category-forms.sql 已执行（要用它加的 form_kind / model_scope / spec_schema 三列；没执行会报列不存在，什么都不改）。
 -- 用法：docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d newco < deploy/db/seed/room-thermostat.sql
 -- 可重复执行：种子建过的（form_kind = thermostat）就不动（ON CONFLICT DO NOTHING，界面上改过的名称 / 排序 / model_scope 保留，同 99p 的种子写法）。
--- 已有同名、但不是种子建的类别（合并前平台管理员可以在界面上建 room_thermostat，form_kind 回填成 device / gateway）：报错中止，什么都不改，
---   要人工处理（改掉那个类别的编码，或确认后手工把它改成温控器）。只认 form_kind：model_scope 以后可能按规划 4.3 有意放开，不当成冲突。
+-- 已有同名、但不是种子建的类别（合并前平台管理员可以在界面上建 room_thermostat，form_kind 回填成 device / gateway）：报错中止，什么都不改。
+--   只有两种处理办法：在型号库「类别」里把那个自建类别改掉编码，或删掉它，然后再执行本文件。不要把它手工改成温控器（form_kind = thermostat）：
+--   反向 SQL 认不出它不是种子建的。改编码和删除都只对没被型号引用过（locked = false）的类别有效；已锁定的两样都做不了
+--   （库层守卫拦改编码和删除），这时不要执行本文件，找平台负责人另定（例如温控器换一个类别编码，走代码 PR 改 GATED_TYPES 和本文件）。
+--   只认 form_kind：model_scope 以后可能按规划 4.3 有意放开，不当成冲突。
+-- 撤掉本种子：deploy/db/seed/room-thermostat-rollback.sql（回滚 99zu 之前必须先执行它）。
 -- 取值：被测设备（asset，同空压机：孪生图上图）、旧 kind other、资产编码前缀 RT、表单族 thermostat、只有平台能建型号（规划 4.3）；
 --   设备类型同名登记在 newco/device_types.py 的 GATED_TYPES，5 个标准点（室温沿用 temp_c，另 4 个新 key）在 GATED_KEYS。
 BEGIN;

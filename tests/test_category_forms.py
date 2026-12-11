@@ -20,6 +20,7 @@ MIGRATION = ROOT / "deploy" / "db" / "init" / "99zu-category-forms.sql"
 ROLLBACK = ROOT / "deploy" / "db" / "rollback" / "99zu-category-forms.sql"
 SEED_DIR = ROOT / "deploy" / "db" / "seed"
 SEED = SEED_DIR / "room-thermostat.sql"
+SEED_RB = SEED_DIR / "room-thermostat-rollback.sql"
 FLAG = "CATEGORY_FORMS"
 NEW_COLS = ("form_kind", "model_scope", "spec_schema")
 NEW_CONSTRAINTS = {"device_category_form_kind_chk", "device_category_model_scope_chk", "device_category_spec_schema_chk"}
@@ -171,8 +172,12 @@ class MigrationFileTest(unittest.TestCase):
         lines = [x for x in rb.splitlines() if x and not x.startswith("--")]
         self.assertEqual(lines[-2:], ["DELETE FROM schema_migrations WHERE filename = '99zu-category-forms.sql';", "COMMIT;"])
         self.assertIn("SET LOCAL lock_timeout = '5s';", lines)
-        self.assertLess(rb.index("device_category_backup_99zu AS SELECT"), rb.index("DELETE FROM device_category"))
+        self.assertNotIn("DELETE FROM device_category", rb)          # 99zu 反向不删类别行（种子由 room-thermostat-rollback.sql 撤）
         self.assertLess(rb.index("device_category_backup_99zu AS SELECT"), rb.index("DROP COLUMN"))
+        srb = SEED_RB.read_text(encoding="utf-8")
+        self.assertIn("SET LOCAL lock_timeout = '5s';", srb)
+        self.assertLess(srb.index("device_category_backup_room_thermostat AS"), srb.index("DELETE FROM device_category"))
+        self.assertLess(srb.index("DISABLE TRIGGER device_category_guard"), srb.index("ENABLE TRIGGER device_category_guard"))
         seed = SEED.read_text(encoding="utf-8")
         self.assertIn("ON CONFLICT (code) DO NOTHING", seed)
         self.assertIn("SET LOCAL lock_timeout = '5s';", seed)
@@ -234,6 +239,9 @@ class CategoryFormsDbTest(unittest.TestCase):
 
     def seed(self):
         self.su.execute(_strip_tx(SEED.read_text(encoding="utf-8")))
+
+    def seed_rollback(self):
+        self.su.execute(_strip_tx(SEED_RB.read_text(encoding="utf-8")))
 
     def cats(self):
         return self.all("SELECT * FROM device_category ORDER BY code")
@@ -336,17 +344,24 @@ class CategoryFormsDbTest(unittest.TestCase):
 
     # ---------- 反向 ----------
     def test_rollback_then_forward_again(self):
-        """反向 SQL：先备份整张类别表到 device_category_backup_99zu，删掉没被引用的温控器类别，删三列（连同约束），撤回 point 的列授权，
-        删台账行；结构 = 迁移后的去掉 99zu 的对象。再正迁结构回到迁移后，再反向又回到第一次反向后。测点的 measures_device_id 值不动。"""
+        """执行过种子：直接跑 99zu 反向 → 中止、什么都不改；先撤种子（备份到 device_category_backup_room_thermostat 再删）再跑 99zu 反向 → 成功。
+        99zu 反向：备份整张类别表到 device_category_backup_99zu，删三列（连同约束），撤回 point 的列授权，删台账行；结构 = 迁移后的去掉
+        99zu 的对象。再正迁结构回到迁移后，再反向又回到第一次反向后。测点的 measures_device_id 值不动。"""
         with self.su.transaction(force_rollback=True):
             self.seed()
             pid, mdid = self.q("SELECT id, measures_device_id FROM point WHERE measures_device_id IS NOT NULL ORDER BY id LIMIT 1")
             migrated = snapshot(self.su)
             self.assertIn(("point", "measures_device_id", "newco_api", "UPDATE"), migrated["column_privs"])
+            seeded = self.cats()
+            with self.assertRaisesRegex(self.psycopg.errors.RaiseException, "room-thermostat-rollback.sql"), self.su.transaction():
+                self.rollback()
+            self.assertEqual((snapshot(self.su), self.cats()), (migrated, seeded))
+            self.assertIsNone(self.q("SELECT to_regclass('device_category_backup_99zu')")[0])
+            self.seed_rollback()
+            self.assertIsNone(self.q("SELECT 1 FROM device_category WHERE code = 'room_thermostat'"))
+            self.assertEqual(self.q("SELECT form_kind FROM device_category_backup_room_thermostat")[0], "thermostat")
             self.rollback()
             self.assertEqual(snapshot(self.su), without_99zu(migrated))
-            self.assertIsNone(self.q("SELECT 1 FROM device_category WHERE code = 'room_thermostat'"))
-            self.assertEqual(self.q("SELECT form_kind FROM device_category_backup_99zu WHERE code = 'room_thermostat'")[0], "thermostat")
             self.assertEqual(self.q("SELECT model_scope FROM device_category_backup_99zu WHERE code = 'pump'")[0], "agent")
             self.assertIsNone(self.q("SELECT 1 FROM schema_migrations WHERE filename = '99zu-category-forms.sql'"))
             self.assertEqual(self.q("SELECT measures_device_id FROM point WHERE id = %s", pid)[0], mdid)
@@ -380,29 +395,51 @@ class CategoryFormsDbTest(unittest.TestCase):
             self.rollback()
             self.assertEqual(self.q("SELECT * FROM device_category WHERE code = 'room_thermostat'"), row)
 
-    def test_rollback_deletes_locked_unused_thermostat(self):
-        """温控器类别建过型号、型号又改成了别的类别（类别仍是 locked）：反向 SQL 照样删掉它，守卫恢复启用。"""
+    def test_rollback_refuses_preexisting_turned_thermostat(self):
+        """迁移前自建的同名类别被人工改成 thermostat（种子说明已禁止，Codex 第 2 轮的场景）：99zu 反向中止，这一行不删、什么都不改。"""
+        with self.su.transaction(force_rollback=True):
+            self.rollback()
+            self.su.execute("DROP TABLE device_category_backup_99zu")
+            self.cat("room_thermostat")
+            self.forward()
+            self.su.execute("UPDATE device_category SET form_kind = 'thermostat' WHERE code = 'room_thermostat'")
+            with self.su.transaction():   # 种子：同名行已是 thermostat，冲突时不插、不报错
+                self.seed()
+            before = snapshot(self.su), self.cats()
+            with self.assertRaisesRegex(self.psycopg.errors.RaiseException, "room_thermostat"), self.su.transaction():
+                self.rollback()
+            self.assertEqual((snapshot(self.su), self.cats()), before)
+            self.assertIsNotNone(self.q("SELECT 1 FROM device_category WHERE code = 'room_thermostat'"))
+
+    def test_seed_rollback_deletes_locked_unused(self):
+        """撤种子：温控器类别建过型号、型号又改成了别的类别（类别仍是 locked）也删掉，守卫恢复启用；没有这一行时什么都不删。"""
         with self.su.transaction(force_rollback=True):
             self.seed()
             mid = self.q("INSERT INTO device_model (category_code, brand_id, model_no) SELECT 'room_thermostat', id, 'ZZ-RT2' "
                          "FROM device_brand WHERE code = 'generic' RETURNING id")[0]
             self.su.execute("UPDATE device_model SET category_code = 'pump' WHERE id = %s", (mid,))
             self.assertTrue(self.q("SELECT locked FROM device_category WHERE code = 'room_thermostat'")[0])
-            self.rollback()
-            self.assertIsNone(self.q("SELECT 1 FROM device_category WHERE code = 'room_thermostat'"))
+            others = [r for r in self.cats() if r[0] != "room_thermostat"]
+            self.seed_rollback()
+            self.assertEqual(self.cats(), others)
             self.assertEqual(self.q("SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'device_category_guard'")[0], "O")
+            self.su.execute("DROP TABLE device_category_backup_room_thermostat")
+            self.seed_rollback()
+            self.assertEqual(self.cats(), others)
 
-    def test_rollback_refuses_when_thermostat_used(self):
-        """温控器类别已有型号用时，反向 SQL 整个中止（什么都没改）。"""
+    def test_seed_rollback_refuses_when_thermostat_used(self):
+        """温控器类别已有型号用时，撤种子整个中止（什么都没改，不留备份表）；99zu 反向也中止。"""
         with self.su.transaction(force_rollback=True):
             self.seed()
             self.su.execute("INSERT INTO device_model (category_code, brand_id, model_no) SELECT 'room_thermostat', id, 'ZZ-RT' "
                             "FROM device_brand WHERE code = 'generic'")
             before = snapshot(self.su), self.cats()
-            with self.assertRaisesRegex(self.psycopg.errors.RaiseException, "room_thermostat"), self.su.transaction():
-                self.rollback()
+            for run in (self.seed_rollback, self.rollback):
+                with self.subTest(run=run.__name__), self.assertRaisesRegex(self.psycopg.errors.RaiseException, "room"), \
+                        self.su.transaction():
+                    run()
             self.assertEqual((snapshot(self.su), self.cats()), before)
-            self.assertIsNone(self.q("SELECT to_regclass('device_category_backup_99zu')")[0])
+            self.assertIsNone(self.q("SELECT to_regclass('device_category_backup_room_thermostat')")[0])
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
