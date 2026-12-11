@@ -15,7 +15,7 @@ import { useTwin, webglAvailable } from '../twin/useTwin.js'
 import { stations, stationId, selectStation, now, pauseOverview, resumeOverview, products } from '../store.js'
 import { forceTheme } from '../theme.js'
 import { ymdhms, fmt } from '../format.js'
-import { fmtVal } from '../twin/state.js'
+import { fmtVal, waterLegend } from '../twin/state.js'
 import TwinProcess2D from '../components/twin/TwinProcess2D.vue'
 import TwinSidebar from '../components/twin/TwinSidebar.vue'
 import TwinLegend from '../components/twin/TwinLegend.vue'
@@ -167,7 +167,7 @@ onBeforeUnmount(() => {
     </nav>
 
     <div v-if="use3D && caption && !selDev" class="dsp-caption" aria-live="polite">{{ caption }}</div>
-    <TwinLegend v-if="ops && (!use3D || !caption || selDev)" class="dsp-legend" compact :water="!!layout?.view2d" :layout="layout" :is3d="use3D" />
+    <TwinLegend v-if="ops && (!use3D || !caption || selDev)" class="dsp-legend" compact :water="waterLegend(layout)" :layout="layout" :is3d="use3D" />
     <div v-if="glFailed" class="dsp-note" data-testid="dsp-3d-failed">3D 不可用（分包没加载出来、WebGL 出错或上下文丢失），已切换为 2D 工艺图</div>
     <TwinSidebar v-if="selDev" class="dsp-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
   </div>

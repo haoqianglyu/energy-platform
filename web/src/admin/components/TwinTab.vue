@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinLegend from '@/components/twin/TwinLegend.vue'
+import { waterLegend } from '@/twin/state.js'
 import ConfirmDanger from './ConfirmDanger.vue'
 import TwinIssues from './TwinIssues.vue'
 import TwinPublishDialog from './TwinPublishDialog.vue'
@@ -213,7 +214,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <p v-if="phone" class="mt-2 text-center text-xs text-muted-foreground">图比屏幕宽时，左右滑动看全图</p>
           </template>
         </div>
-        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="!!pv?.layout?.view2d" />
+        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="waterLegend(pv?.layout)" />
       </section>
 
       <div class="grid items-start gap-4 lg:grid-cols-12">
