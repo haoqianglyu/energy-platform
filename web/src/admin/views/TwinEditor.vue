@@ -5,7 +5,8 @@
 // 第一次拖动时 moveNode 先固化整张图再挪这一台，撤销栈里只算一步。状态没变（点一下没挪）不进撤销栈。
 // 保存：手动（顶栏 / ⌘S），saver.js 带 draft_rev；409 弹冲突窗。离开时有没保存的改动先问。
 // E3a：右栏（这张图 / 选中设备）、改名 / 位号 / 标题、隐藏 / 恢复（H、Del）、回到自动位置、底栏问题条、?select= 进来选中并居中。
-// 之后（E3b / E3c）：自动保存和本地恢复、保存后和服务端预览对账、发布弹窗；快捷键表、键盘选中和挪动、读屏播报。
+// E3b：自动保存（30 秒、重试、冲突时停）、本地副本和恢复、保存后取草稿预览更新底栏问题（按改动序号丢掉过期的）、编辑器里直接开发布弹窗（⌘↵）。
+// 之后（E3c）：快捷键表、键盘选中和挪动、读屏播报。
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -22,6 +23,9 @@ import IssueBar from '../twin-editor/IssueBar.vue'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay } from '../twin-editor/model.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
+import { makeAutosave, local } from '../twin-editor/autosave.js'
+import TwinPublishDialog from '../components/TwinPublishDialog.vue'
+import { me } from '../me.js'
 import { api, errText } from '../api.js'
 import { canEditTwin, SOURCES, shortTime, issueRow } from '../twin.js'
 import '../twin-host.css'
@@ -29,7 +33,10 @@ import '../twin-host.css'
 const route = useRoute(), router = useRouter(), sid = +route.params.id, tab = `/projects/${sid}?tab=twin`
 const phase = ref('loading'), err = ref(''), title = ref(''), st = ref(null), auto = shallowRef(null), fullLay = shallowRef(null), live = ref(null)
 const issues = shallowRef([]), h = shallowRef(initHistory(emptyOverlay())), savedAt = ref(0), since = ref(null), hasDraft = ref(false), sel = ref([route.query.select].flat()[0] || null), preview = ref(false)
-const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present)
+// 改动序号：每做 / 撤销 / 重做一步加 1；发保存时记下（sentSeq），保存后的预览只在序号没变时才用（§3.6「保存期间又改了」）
+const seq = ref(0); let sentSeq = 0
+const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present, () => { sentSeq = seq.value })
+const user = () => me.value?.username
 const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present))
 const ctx = computed(() => ({ auto: auto.value, layout: applied.value, freeze: freeze2D }))
 // 画布：整份导入的图（full）画服务端合并的结果、只能看；其余画即时合并，没坐标的按自动位置补上
@@ -57,6 +64,10 @@ async function load() {
     const o = openOverlay(d, pub)
     auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0
     h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
+    const lc = o.editable && local.read(sid, user())
+    if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
+    else if (lc) ask.value = { title: '有上次没保存上的改动', text: `上次（${shortTime(lc.at)}）有 ${lc.count} 处改动没保存上，要恢复吗？`, acts: [
+      { label: '不要了', variant: 'outline', run: () => local.clear(sid, user()) }, { label: '恢复', run: () => restoreLocal(lc) }] }
     // 底栏的问题按打开时这一份算（有草稿看草稿、发布过看已发布）；读不到就用自动底图的
     const src = d.content ? 'draft' : s.published ? 'published' : null
     issues.value = (src && o.editable ? await api.twinPreview(sid, { source: src }).catch(() => a) : a).issues || []
@@ -69,8 +80,13 @@ async function load() {
 // 一步操作：和现在一样（点一下没挪、拖回原处）就不进撤销栈
 function act(next, label) {
   if (sameOverlay(next, h.value.present)) return
-  h.value = commit(h.value, next, label); since.value ??= new Date().toISOString(); tipSeen()
+  h.value = commit(h.value, next, label); since.value ??= new Date().toISOString(); tipSeen(); changed()
 }
+// 每一步改动之后：序号加 1、本地副本跟上、30 秒后自动存（冲突没处理完时不自动存，等人在冲突窗里选）
+function changed() { seq.value++; keepLocal(); if (saver.status !== 'conflict') autos.touch() }
+const keepLocal = () => (dirty.value ? local.write(sid, user(), { overlay: h.value.present, rev: saver.rev, count: mine.value.count }) : local.clear(sid, user()))
+// 恢复本地副本：算一步改动。草稿在这期间被人存过（draft_rev 变大了）就带当时的 draft_rev 存，让服务端报冲突、弹冲突窗，不悄悄盖掉别人的
+function restoreLocal(lc) { act(lc.overlay, '恢复上次没保存的改动'); if (lc.rev != null && lc.rev < saver.rev) saver.rev = lc.rev }
 function onMove(id, xy) {
   const cur = shown.value.view2d?.nodes?.[id]
   if (cur && cur[0] === xy[0] && cur[1] === xy[1]) return   // 放回原处：连第一次的固化也不做（图没变，不该出草稿）
@@ -78,7 +94,7 @@ function onMove(id, xy) {
   act(moveNode(h.value.present, id, xy, ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
   sel.value = id
 }
-const doUndo = () => { h.value = undo(h.value) }, doRedo = () => { h.value = redo(h.value) }
+const doUndo = () => { if (canUndo(h.value)) { h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { h.value = redo(h.value); changed() } }
 const nameOf = (id) => auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
 // 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
@@ -109,13 +125,23 @@ const selPos = computed(() => (sel.value && shown.value?.view2d?.nodes?.[sel.val
 // 保存状态（§3.4 表）
 const state = computed(() => (saver.status === 'conflict' ? 'conflict' : saver.busy ? 'saving' : saver.status === 'error' ? 'error' : dirty.value ? 'dirty' : hasDraft.value && saver.at ? 'saved' : 'clean'))
 const SAVE_ERR = { 413: '草稿太大，保存不了', 422: '保存失败：内容格式不对（程序问题），本地改动还在' }
-async function save() {
+// quiet：自动保存，没存上只在顶栏显示（会自动重试），不弹提示
+async function save(quiet) {
   if (!editing.value) return
+  autos.stop()
   const r = await saver.save()
-  if (r === 'ok') { hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null }
+  if (r === 'ok') saved()
   else if (r === 'conflict') await conflict()
-  else if (r === 'error') toast.error(SAVE_ERR[saver.error?.status] || `没保存上：${errText(saver.error)}`)
+  else if (r === 'error' && quiet !== true) toast.error(SAVE_ERR[saver.error?.status] || `没保存上：${errText(saver.error)}`)
   return r
+}
+const autos = makeAutosave(() => save(true))
+function saved() { hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null; keepLocal(); reconcile(sentSeq) }
+// 存完取一次草稿预览，用服务端的问题清单替换底栏的；这期间又改了（序号变了）或者有更新的预览请求，这份就丢掉
+let pvTok = 0
+async function reconcile(at) {
+  const tok = ++pvTok, r = await api.twinPreview(sid, { source: 'draft' }).catch(() => null)
+  if (r && tok === pvTok && seq.value === at) issues.value = r.issues || []
 }
 // 等存完再走：正好有一次在途（save 返回 queued）就等它连同排在后面的那次回来；冲突 / 出错由在途那次的 save() 弹窗、提示
 async function saveAll() { if ((await save()) === 'queued') await saver.settled() }
@@ -131,10 +157,10 @@ const mine = computed(() => {
   const moved = new Set(ls.filter((l) => /^(移动|摆上图) /.test(l)).map((l) => l.replace(/^\S+ /, '')))
   return { count: Math.max(ls.length, dirty.value ? 1 : 0), since: since.value, summary: [moved.size && `挪了 ${moved.size} 台设备`, ls.includes('重新自动排布') && '重新自动排布'].filter(Boolean).join('，') }
 })
-async function cfLoad() { cfOpen.value = false; cf.value = null; await load(); toast.success('已载入最新的内容，撤销记录清空了') }
+async function cfLoad() { cfOpen.value = false; cf.value = null; local.clear(sid, user()); await load(); toast.success('已载入最新的内容，撤销记录清空了') }
 async function cfOverwrite() {
   const r = await saver.overwrite()
-  if (r === 'ok') { cfOpen.value = false; cf.value = null; hasDraft.value = true; savedAt.value = h.value.past.length; since.value = null; toast.success('已用你的改动保存'); st.value = await api.twin(sid).catch(() => st.value) }
+  if (r === 'ok') { cfOpen.value = false; cf.value = null; saved(); toast.success('已用你的改动保存'); st.value = await api.twin(sid).catch(() => st.value) }
   else if (r === 'conflict') await conflict()
   else if (r === 'error') toast.error(`没保存上：${errText(saver.error)}`)
 }
@@ -147,15 +173,35 @@ let bypass = false
 onBeforeRouteLeave((to) => {
   if (bypass || !dirty.value) return true
   ask.value = { title: '有改动没保存', text: `你这 ${mine.value.count} 处改动还没存进草稿，离开就丢了。`, acts: [
-    { label: '不保存，离开', variant: 'outline', run: () => go(to.fullPath) },
+    { label: '不保存，离开', variant: 'outline', run: () => { local.clear(sid, user()); go(to.fullPath) } },
     { label: '保存并离开', run: async () => { await saveAll(); if (!dirty.value && saver.status === 'saved') go(to.fullPath) } }] }
   return false
 })
 // 跳转被别的守卫拦下（返回 NavigationFailure）时复位，之后离开照样先问
 const go = async (to) => { bypass = true; if (await router.push(to).catch(() => true)) bypass = false }
 async function run(a) { busy.value = true; try { await a.run() } finally { busy.value = false; ask.value = null } }
-// 发布…：先把没存的存掉，回到页签用发布弹窗（E3 在编辑器里直接开）
-async function publish() { if (dirty.value && (await save()) !== 'ok') return; go(tab) }
+// 发布…（⌘↵）：先把没存的存掉，再读一次状态（draft_rev、改动摘要、线上第几版），在编辑器里开页签同一个发布弹窗；发布成功回页签
+const pubOpen = ref(false), nextSeq = ref(1)
+async function publish() {
+  if (!editing.value || pubOpen.value) return
+  await saveAll(); if (dirty.value || saver.status === 'conflict') return   // 没存上 / 冲突：不开（没存上的原因已经提示过）
+  try {
+    const [s, v] = await Promise.all([api.twin(sid), api.twinVersions(sid, { page_size: 5 }).catch(() => null)])
+    st.value = s
+    if (!s.draft) return toast('还没有草稿：先改点东西再发布')
+    nextSeq.value = Math.max(s.published?.seq || 0, ...(v?.items || []).map((x) => x.seq)) + 1; pubOpen.value = true
+  } catch (e) { toast.error(`没打开发布：${errText(e)}`) }
+}
+function onPublished(v) { local.clear(sid, user()); toast.success(`第 ${v.seq} 版已发布，看板已更新`); go(tab) }
+// 回滚、撤回发布不动 draft_rev，编辑器收不到冲突：窗口回到前台时读一次状态，线上换了版本就更新「基于第 N 版」并提示
+async function refresh() {
+  const s = await api.twin(sid).catch(() => null)
+  if (!s || !st.value) return
+  if ((s.published?.seq ?? null) !== (st.value.published?.seq ?? null)) toast(s.published ? `线上已经换成第 ${s.published.seq} 版` : '线上的发布已经撤回')
+  st.value = s
+}
+// 切走标签页：有没存的马上存；回来：读状态
+const vis = () => { if (document.hidden) { if (dirty.value && saver.status !== 'conflict') autos.now() } else if (phase.value === 'ready') refresh() }
 
 const UNDO = computed(() => (canUndo(h.value) ? `撤销：${undoLabel(h.value)}（⌘Z）` : '没有可撤销的'))
 const REDO = computed(() => (canRedo(h.value) ? `重做：${redoLabel(h.value)}（⇧⌘Z）` : '没有可重做的'))
@@ -168,8 +214,9 @@ const hint = computed(() => (editing.value && !preview.value && tip.value ? '拖
 function key(e) {
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase()
-  if (ask.value || cfOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
+  if (ask.value || cfOpen.value || pubOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
   if (mod && k === 's') { e.preventDefault(); save() }
+  else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value) { e.preventDefault(); doRedo() }
   else if (e.key === 'Escape') sel.value = null
@@ -181,8 +228,8 @@ function key(e) {
 const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '' } }   // returnValue：Safari 和较老的浏览器只认它
 let timer = 0
 async function poll() { try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
-onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload) })
-onBeforeUnmount(() => { clearInterval(timer); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
+onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload); document.addEventListener('visibilitychange', vis) })
+onBeforeUnmount(() => { clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
 const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40'
 </script>
 
@@ -215,7 +262,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
         </span>
         <button v-if="phase === 'ready'" type="button" :class="[G, preview && 'bg-primary-soft text-primary']" :aria-pressed="preview" title="只看效果，和看板同一套渲染" data-testid="twin-preview-toggle" @click="preview = !preview; sel = null"><Eye class="size-4" />预览</button>
         <Button v-if="editing" variant="outline" size="sm" class="h-8 gap-1.5" :disabled="saver.busy" data-testid="twin-save" @click="save"><Save />保存<kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground">⌘S</kbd></Button>
-        <Button v-if="editing" size="sm" class="h-8 gap-1.5" title="先存草稿，再回到页签发布" data-testid="twin-editor-publish" @click="publish"><Upload />发布…</Button>
+        <Button v-if="editing" size="sm" class="h-8 gap-1.5" title="先存草稿，再发布（⌘↵）" data-testid="twin-editor-publish" @click="publish"><Upload />发布…</Button>
       </div>
     </header>
 
@@ -245,6 +292,8 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
 
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="st?.published?.seq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
+    <TwinPublishDialog v-model:open="pubOpen" :project="{ id: sid }" :status="st" :next-seq="nextSeq" locate @published="onPublished" @conflict="refresh"
+      @locate="(id) => { pubOpen = false; pick(id, true) }" />
     <Dialog :open="!!ask" @update:open="(o) => !o && !busy && (ask = null)">
       <DialogContent class="sm:max-w-md" data-testid="twin-editor-ask">
         <DialogHeader><DialogTitle>{{ ask?.title }}</DialogTitle><DialogDescription>{{ ask?.text }}</DialogDescription></DialogHeader>

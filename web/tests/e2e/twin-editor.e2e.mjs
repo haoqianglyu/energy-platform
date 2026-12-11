@@ -6,6 +6,7 @@
 // E2b 画布：点一下不进撤销栈、从「未摆放」拖出 4#（一次拖动 = 一步撤销）、⌥ 暂时不吸附（松开当场吸回）、Esc 放回原处、
 // ⌘ + 滚轮以鼠标为中心缩放、空格 + 拖平移（切走窗口后空格不卡住）、拖到边上自动滚但不会把设备甩出去。
 // E3a：页签「去摆放」进编辑器选中（适应窗口后已经看得见就不挪；放大后看不见了，底栏「定位」挪到正中）、双击改名（图上即时变）、H 隐藏 / 眼睛恢复、底栏定位。
+// E3b：切走标签页马上存、存完底栏换成草稿预览的问题；刷新后问要不要恢复本地没存的改动；⌘↵ 在编辑器里开发布弹窗、发布后回页签。
 //   cd web && node tests/e2e/twin-editor.e2e.mjs                  # 自己起 dev server
 //   BASE=http://127.0.0.1:5173 node tests/e2e/twin-editor.e2e.mjs   # 用已经起着的
 // 不在 CI 跑（改 CI 工作流按高风险处理，另开 PR）；失败时退出码 1。
@@ -202,6 +203,24 @@ try {
   const [lx, ly] = await mid(p, 'c4'), lb = await p.getByTestId('twin-canvas').boundingBox()
   check((await p.getByTestId('twin-dev-props').textContent()).includes('4# 空压机') && Math.abs(lx - lb.x - lb.width / 2) < 40 && Math.abs(ly - lb.y - lb.height / 2) < 40,
     `放大后 4# 出了画布，底栏「定位」：选中 4#、挪到正中（离中心 ${Math.round(lx - lb.x - lb.width / 2)}, ${Math.round(ly - lb.y - lb.height / 2)} px）`)
+  check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
+  await close(p)
+
+  // 6 自动保存 / 本地恢复 / 发布（E3b）
+  p = await page({ 'newco.twinEditor.tipSeen': '1' }); await go(p, '/projects/21/twin'); await ready(p)
+  await relayout(p); check((await state(p)) === 'dirty', '改了：有改动没保存')
+  await p.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')) }); await sleep(600)
+  check((await state(p)) === 'saved' && (await p.getByTestId('twin-issue-bar').textContent()).includes('必绑测点'), '切走标签页：马上存上；底栏换成草稿预览的问题（F-02 必绑测点）')
+  await p.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')) })
+  await node(p, 'c1').dblclick(); await p.keyboard.type('主机 A'); await p.keyboard.press('Enter'); await sleep(150)   // 再改一处，不存，刷新（假数据在内存里，刷新后服务端回到初始草稿）
+  p.gotos++; await p.reload(); await ready(p); await sleep(300)
+  check((await p.getByTestId('twin-editor-ask').textContent()).includes('1 处改动没保存上'), '刷新后：问「上次有 1 处改动没保存上，要恢复吗」')
+  await p.getByTestId('twin-ask-恢复').click(); await sleep(150)
+  check((await state(p)) === 'dirty' && (await p.getByTestId('twin-undo').getAttribute('title')).includes('恢复上次没保存的改动'), '恢复：算一步改动，待保存')
+  await p.keyboard.press(`${mod}+Enter`); await p.waitForSelector('[data-testid=twin-publish-dialog]', { timeout: 5000 }); await sleep(300)
+  check((await state(p)) === 'saved' && (await p.getByTestId('twin-publish-dialog').textContent()).includes('发布为第'), `${mod === 'Meta' ? '⌘' : 'Ctrl'}↵：先存，再在编辑器里开发布弹窗`)
+  await p.getByTestId('twin-publish-ok').click(); await p.waitForSelector('[data-testid=twin-tab]', { timeout: 10000 }); await sleep(300)
+  check(p.url().includes('tab=twin') && !(await p.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith('newco.twinEditor.local.')))), '发布成功：回到页签，本地副本删掉')
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
   await close(p)
 

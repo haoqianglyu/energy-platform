@@ -1,5 +1,6 @@
 <script setup>
 // 发布草稿（界面设计 1.7、视觉稿 04 / 04b）：打开时重新取草稿的问题清单；有错误 = 「还不能发布」、发布按钮置灰；提醒可以带着发。
+// locate：从编辑器里打开时（编辑器设计 §3.6），点一条有设备的问题关掉弹窗、回图上定位。
 // 备注选填（D4），不填由后端用自动生成的改动摘要。409 draft_conflict（别人刚改过草稿）/ 422 twin_invalid（服务端重新校验出错误）在弹窗里说清楚，不关弹窗。
 import { ref, computed, watch } from 'vue'
 import { Upload, TriangleAlert, CircleX } from '@lucide/vue'
@@ -9,8 +10,8 @@ import { api } from '../api.js'
 import { twinErr, issueRow, SHEET } from '../twin.js'
 import TwinIssues from './TwinIssues.vue'
 
-const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number })
-const emit = defineEmits(['update:open', 'published', 'conflict'])
+const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number, locate: Boolean })
+const emit = defineEmits(['update:open', 'published', 'conflict', 'locate'])
 // stale：发布时遇到 409（别人改了 / 已经发布了），页签已重新载入，但这里的问题清单还是旧草稿的——发布按钮锁住，要关掉重开才能再发
 const issues = ref(null), note = ref(''), busy = ref(false), error = ref(''), devices = ref([]), stale = ref(false)
 watch(() => props.open, async (o) => {
@@ -52,7 +53,7 @@ async function go() {
           <div class="flex items-center gap-2 px-4 py-2 font-medium" :class="errors ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning-ink'">
             <component :is="errors ? CircleX : TriangleAlert" class="size-4" />{{ errors ? `${errors} 个错误 · 要先解决` : `${rows.length} 个提醒 · 可以带着发布` }}
           </div>
-          <TwinIssues :rows="rows" class="max-h-56 overflow-y-auto" />
+          <TwinIssues :rows="rows" :locate="locate" class="max-h-56 overflow-y-auto" @locate="(id) => emit('locate', id)" />
         </div>
         <label v-if="!errors" class="flex flex-col gap-1.5">
           <span><span class="font-medium">备注</span><span class="text-muted-foreground">（选填，写给以后翻版本记录的人；不填就用上面的改动摘要）</span></span>
