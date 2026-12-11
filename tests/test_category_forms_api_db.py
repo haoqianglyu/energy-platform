@@ -95,7 +95,7 @@ class PureTest(unittest.TestCase):
 class FlagOffBaselineDbTest(unittest.TestCase):
     def test_matches_pre_03b_baseline(self):
         """开关关：类别新建 / 修改（含显式 null 的新字段 422、跨网关改角色）、型号新建 / 修改 / 发布、成功配入、配入带 form（含 null）422、
-        /api/admin/me 的响应，以及类别 / 型号 / 点表 / 设备 / 测点 / 台账 / 审计的库写入，和 P2-03b 之前的代码（#163 HEAD 9bd8f94）
+        /api/admin/me 的响应，以及类别 / 型号 / 点表 / 设备 / 测点 / 台账 / 审计的库写入，和 P2-03b 之前的代码（新基底 b85a018）
         跑出来的基线逐条相同（基线怎么生成见 tests/category_forms_off_scenario.py）。"""
         import psycopg
 
@@ -286,10 +286,15 @@ class CategoryFormsApiDbTest(unittest.TestCase):
             thermo = self.ok(create(self.thermo_cat(), {}), 201)["id"]
             self.bad(publish(thermo, THERMO_POINTS[:3]), 422, "hvac_mode, fan_speed")
             self.ok(publish(thermo, THERMO_POINTS))
-            pump = self.ok(create("pump", {}), 201)["id"]
-            self.bad(publish(pump, [{"key": "run", "addr": 0, "type": "uint16", "unit": ""}]), 422, "规格")
+            run_pt = [{"key": "run", "addr": 0, "type": "uint16", "unit": ""}]
+            pump = self.ok(create("pump", {}), 201)["id"]   # #159 之后新建型号自动带一条默认规格：直接能发布
+            self.assertEqual(self.q("SELECT count(*) FROM model_spec WHERE model_id = %s AND suffix = '' AND status = 'active'", pump), (1,))
+            self.ok(publish(pump, run_pt))
+            pump = self.ok(create("pump", {}), 201)["id"]   # 没有规格的型号（接口走不到，只有库里数据缺规格时）：第一次发布 422
+            self.su.execute("DELETE FROM model_spec WHERE model_id = %s", (pump,))
+            self.bad(publish(pump, run_pt), 422, "规格")
             self.su.execute("INSERT INTO model_spec (model_id, brand_id, model_no) VALUES (%s, %s, 'ZZ-SPEC')", (pump, self.brand))
-            self.ok(publish(pump, [{"key": "run", "addr": 0, "type": "uint16", "unit": ""}]))
+            self.ok(publish(pump, run_pt))
         self.assertEqual(self.q("SELECT status FROM device_model WHERE id = %s", thermo), ("active",))
 
     # ---------- 配入 ----------
@@ -319,6 +324,54 @@ class CategoryFormsApiDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT area_id FROM device WHERE id = %s", t), (area,))
         self.assertEqual(self.q("SELECT detail->'form' FROM audit_log WHERE action = 'device_config.assign' AND target_id = %s", str(s)),
                          ({"measures_device_id": comp, "rated": {"access": "ai_channel"}},))
+
+    # ---------- 规格 × 表单族（MODEL_SPEC × CATEGORY_FORMS 四种组合） ----------
+    def test_spec_and_forms_cross(self):
+        """配入时规格（#159）和表单族（P2-03b）两套逻辑并在一起：显式非默认规格配入、移出后 asset_id 装回、原位更换成另一型号，
+        四种开关组合下 spec_id、rated（规格的 rated 先写，表单的同名键覆盖）、审计（spec_id 和 form 各自按开关带）都钉住。
+        原位更换换型号：开关 CATEGORY_FORMS 开时只清规格抄来的键、留表单写的现场装法（接线方式 / 变比），关时和以前一样清成 {}。"""
+        st = self.station()
+        m1, m2 = self.model("power_meter", '{"phase": "3P", "ext_ct": true}'), self.model("power_meter", '{"phase": "3P", "ext_ct": true}')
+        from newco import registry
+        for m in (m1, m2):
+            registry.ensure_default_specs(self.su, m)
+        dflt = {m: self.q("SELECT id FROM model_spec WHERE model_id = %s AND suffix = ''", m)[0] for m in (m1, m2)}
+        sp = self.q("INSERT INTO model_spec (model_id, suffix, model_no, rated) VALUES (%s, '-H', 'ZZ-H', %s) RETURNING id",
+                    m1, json.dumps({"phase": "3P", "ext_ct": True, "rated_a": 100, "ct_ratio": 5}))[0]
+        url = f"/api/admin/projects/{st}/config-devices"
+        audit = lambda did: self.q("SELECT detail FROM audit_log WHERE action = 'device_config.assign' AND target_id = %s",   # noqa: E731
+                                   str(did))[0]
+        row = lambda did: self.q("SELECT spec_id, rated FROM device WHERE id = %s", did)   # noqa: E731
+        for spec_on in (True, False):
+            for forms_on in (True, False):
+                with self.subTest(spec=spec_on, forms=forms_on), env(forms_on), mock.patch.dict(os.environ, {"MODEL_SPEC": "1" if spec_on else "0"}):
+                    tag = uuid.uuid4().hex[:5]
+                    spare = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", m2, f"ZZ-SP-{tag}")[0]
+                    self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (self.agent_a, spare))
+                    form = {"form": {"wiring": "3P4W", "ct_ratio": 40}} if forms_on else {}
+                    body = {"code": f"zz-a{tag}", "name": "zz", "model": {"model_id": m1, "spec_id": sp}, **form}
+                    if not spec_on:   # 规格关：指定 spec_id → 422，不带规格照常配
+                        self.bad(self.req("platform-admin", "POST", url, json=body), 422, "MODEL_SPEC")
+                        body["model"].pop("spec_id")
+                    d = self.ok(self.req("platform-admin", "POST", url, json=body), 201)
+                    spec_rated = {"phase": "3P", "ext_ct": True, "rated_a": 100, "ct_ratio": 5} if spec_on else {}
+                    form_rated = {"wiring": "3P4W", "ct_ratio": 40} if forms_on else {}
+                    self.assertEqual(row(d["id"]), (sp if spec_on else dflt[m1], {**spec_rated, **form_rated}))   # 同名 ct_ratio 以表单为准
+                    self.assertEqual(self.q("SELECT spec_id FROM device_asset WHERE id = %s", d["asset_id"])[0], sp if spec_on else dflt[m1])
+                    a = audit(d["id"])
+                    self.assertEqual((a.get("spec_id"), a.get("form")), (sp if spec_on else None, {"rated": form_rated} if forms_on else None))
+                    # 移出后用 asset_id 装回：规格开时沿用台账上的非默认规格（再叠这次表单填的）
+                    self.ok(self.req("platform-admin", "POST", f"/api/admin/config-devices/{d['id']}/remove", json={"confirm": f"zz-a{tag}"}))
+                    form = {"form": {"wiring": "3P3W", "ct_ratio": 50}} if forms_on else {}
+                    form_rated = {"wiring": "3P3W", "ct_ratio": 50} if forms_on else {}
+                    d2 = self.ok(self.req("platform-admin", "POST", url, json={"code": f"zz-b{tag}", "name": "zz", "asset_id": d["asset_id"],
+                                                                                 **form}), 201)["id"]
+                    self.assertEqual(row(d2), (sp if spec_on else dflt[m1], {**spec_rated, **form_rated}))
+                    a = audit(d2)
+                    self.assertEqual((a.get("spec_id"), a.get("form")), (sp if spec_on else None, {"rated": form_rated} if forms_on else None))
+                    # 原位更换成另一型号的备件：规格跟到新型号默认规格；规格抄来的键清掉，表单写的现场装法留下（表单关时整个清）
+                    self.ok(self.req("platform-admin", "POST", f"/api/admin/config-devices/{d2}/replace", json={"asset_id": spare, "reason": "zz"}))
+                    self.assertEqual(row(d2), (dflt[m2], form_rated))
 
     # ---------- 测点计量对象 ----------
     def test_point_measures(self):

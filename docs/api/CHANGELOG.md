@@ -12,6 +12,7 @@
   - 型号：`POST /api/admin/models`、`PATCH`（改了类别或额定参数时）按表单族查 `rated`：电表要 `phase`（`1P` / `3P`）和 `ext_ct`（bool），传感器要 `range: [下限, 上限]`；不过 → 422。
   - 发布点表：温控器表单族的点表要有 `temp_c`、`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed`；带协议设备（`device`）的型号第一次发布（草稿 → 启用）时要至少一条启用的规格（`model_spec`）。不过 → 422。
   - `POST /api/admin/projects/{id}/config-devices` 加 `form`：电表 `wiring`（必填，和相数对得上）、`ct_ratio`（外接互感器时必填）；温控器 `area_id`（必填）；传感器 `access`（必填；`lora_direct` / `lora_node` 暂拒）和 `measures_device_id` / `area_id` 至少一个；设备 `area_id` 可选。表单族不收的字段 → 422 `config_invalid`。接线方式、变比和传感器接入方式（`access`）写进 `device.rated`（不进配置包），审计 `form` 里也有，区域、计量对象写进 `device.area_id` / `measures_device_id`。
+  - 和规格（`MODEL_SPEC`）同开时：非默认规格的 `rated` 先写进设备，表单的同名键覆盖；审计同时带 `spec_id` 和 `form`。原位更换成另一型号时，只清规格抄来的键，表单写的 `wiring` / `ct_ratio` / `access` 保留（现场装法不随硬件型号变；`CATEGORY_FORMS` 关时和以前一样整个清成 `{}`）。
   - 新接口 `PATCH /api/admin/config-devices/{id}/points/{key}`（`{"measures_device_id": id | null}`）：写测点的计量对象，只能指本项目在用的设备、不能指自己；权限同设备配置写（平台 + 本代理商管理员，客户侧 403），还要 `PROJECT_DEVICE_CONFIG=1`；审计 `device_config.point_measures`（改前改后）。
   - `monitor.point_name` 按 `device_types.keys()` 取名，温控器 4 个新键显示字典里的中文名。
 

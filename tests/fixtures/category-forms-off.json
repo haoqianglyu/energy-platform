@@ -97,6 +97,8 @@
    "features": {
     "project_device_config": true,
     "energy_config": false,
+    "ai_chat": false,
+    "model_spec": false,
     "project_stage_flow": false
    }
   }

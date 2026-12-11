@@ -1,9 +1,9 @@
 """开关 CATEGORY_FORMS 关时的旧接口对照场景（P2-03b 评审第 1 轮）：同一串请求在 P2-03b 之前的代码和现在的代码上跑，
 响应、状态码和相关库写入（类别、型号、点表、设备、台账、审计）逐条相同。
 
-基线 tests/fixtures/category-forms-off.json 由 #163 的 HEAD（9bd8f94，P2-03b 之前）生成：
+基线 tests/fixtures/category-forms-off.json 由 P2-03b 的新基底 b85a018（已含 #159 规格、#151 AI 问询；P2-03b 之前）生成：
 
-    git worktree add /tmp/base 9bd8f94 && cp tests/category_forms_off_scenario.py /tmp/base/tests/
+    git worktree add --detach /tmp/base b85a018 && cp tests/category_forms_off_scenario.py /tmp/base/tests/
     cd /tmp/base && TEST_DB_DSN=... python -m tests.category_forms_off_scenario <本仓库>/tests/fixtures/category-forms-off.json
 
 本文件只用 P2-03b 之前就有的东西（newco.api、newco.auth、tests.test_model_spec_db._OnePool），两边都能跑。

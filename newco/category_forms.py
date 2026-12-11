@@ -25,6 +25,7 @@ ACCESS = ("rs485", "ai_channel", "lora_direct", "lora_node")
 ACCESS_PENDING = ("lora_direct", "lora_node")   # 待接入线（规划第 6 节），先拒
 FORM_FIELDS = {"meter": ("wiring", "ct_ratio", "area_id"), "device": ("area_id",), "thermostat": ("area_id",),
                "sensor": ("access", "measures_device_id", "area_id"), "gateway": ()}
+FORM_RATED_KEYS = ("wiring", "ct_ratio", "access")   # 配入时表单写进 device.rated 的键（现场装法，原位更换换型号时保留）
 
 
 def enabled() -> bool:

@@ -180,9 +180,14 @@ def _assign_spec(c, model_id: int, spec_id: int | None, asset_id: int | None) ->
 
 
 def _drop_spec_rated(c, device_id: int):
-    """原位更换换了型号：设备 rated 是从非默认规格抄来的（P2-01b 配入时），清回 {}，不把旧规格的额定参数留给新型号的设备。
-    规格由 99zr 的触发器换到新型号的默认规格。"""
-    c.execute("UPDATE device SET rated = '{}' WHERE id = %s AND spec_id IN (SELECT id FROM model_spec WHERE suffix <> '')", (device_id,))
+    """原位更换换了型号：设备 rated 是从非默认规格抄来的（P2-01b 配入时），清掉，不把旧规格的额定参数留给新型号的设备。
+    规格由 99zr 的触发器换到新型号的默认规格。开关 CATEGORY_FORMS 开时保留表单写的键（接线方式 / 变比 / 接入方式是现场装法，
+    不随硬件型号变；同名键配入时本就以表单为准）；关时和 P2-03b 之前一样整个清成 {}。"""
+    if not category_forms.enabled():
+        c.execute("UPDATE device SET rated = '{}' WHERE id = %s AND spec_id IN (SELECT id FROM model_spec WHERE suffix <> '')", (device_id,))
+        return
+    c.execute("UPDATE device SET rated = (SELECT coalesce(jsonb_object_agg(k, v), '{}') FROM jsonb_each(rated) e(k, v) WHERE k = ANY(%s)) "
+              "WHERE id = %s AND spec_id IN (SELECT id FROM model_spec WHERE suffix <> '')", (list(category_forms.FORM_RATED_KEYS), device_id))
 
 
 def _reserved(params: dict | None, keys: frozenset, what: str):
