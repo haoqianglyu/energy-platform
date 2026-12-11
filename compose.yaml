@@ -85,6 +85,7 @@ services:
       - ./deploy/db/init/99zs-agent-chat.sql:/docker-entrypoint-initdb.d/99zs-agent-chat.sql:ro    # 问答任务通道（P2-12a）：agent_chat 表
       - ./deploy/db/init/99zt-platform-reader.sql:/docker-entrypoint-initdb.d/99zt-platform-reader.sql:ro    # 问答专用全站只读账号 ai-chat + 登记表 platform_reader（P2-12c）
       - ./deploy/db/init/99zu-category-forms.sql:/docker-entrypoint-initdb.d/99zu-category-forms.sql:ro    # 类别表单族（P2-03a）：form_kind / model_scope / spec_schema，测点计量对象可写授权
+      - ./deploy/db/init/99zv-profile-import.sql:/docker-entrypoint-initdb.d/99zv-profile-import.sql:ro    # 点表 AI 导入（P2-28a）：profile_import 任务表、原始文件表，model_profile 加来源三列
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
