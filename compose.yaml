@@ -81,6 +81,7 @@ services:
       - ./deploy/db/init/99zn-twin-layout.sql:/docker-entrypoint-initdb.d/99zn-twin-layout.sql:ro    # 孪生图版本（组态孪生图 PR-3）：不可变版本 + 每站发布 / 草稿
       - ./deploy/db/init/99zp-agent-brand.sql:/docker-entrypoint-initdb.d/99zp-agent-brand.sql:ro    # 经销商贴牌（P1-17）：agent_brand 表
       - ./deploy/db/init/99zq-device-alias.sql:/docker-entrypoint-initdb.d/99zq-device-alias.sql:ro    # 设备别名（P2-11a）：device_alias 表 + 归一函数
+      - ./deploy/db/init/99zr-model-spec.sql:/docker-entrypoint-initdb.d/99zr-model-spec.sql:ro    # 型号规格（P2-01a）：model_spec 表、设备 / 台账 spec_id、默认规格回填
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
