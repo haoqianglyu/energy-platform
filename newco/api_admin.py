@@ -1028,8 +1028,11 @@ def _manage_user(user_id: int, request: Request, confirm: str | None, action: st
             u = c.execute("SELECT id, login, status FROM users WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
             if u is None:
                 raise HTTPException(P.missing_status(), "user not found")
+            # 全站只读账号（P2-12c，登记在 platform_reader）一律不能经管理平台停用 / 启用 / 重置密码：它没有授权，按现有规则
+            # 任何平台管理员都能管，不拦的话谁都能给它重置出一个自己知道的密码。紧急关闭走运维 SQL（规划 P2-12c）
+            reader = c.execute("SELECT 1 FROM platform_reader WHERE user_id = %s", (user_id,)).fetchone()
             grants = _active_grants(c, user_id)
-            if not P.can_manage_user(user_id, grants):
+            if reader or not P.can_manage_user(user_id, grants):
                 raise HTTPException(403, "cannot manage this account")
             if confirm != u[1]:
                 raise ApiError(400, "confirm: 请求体要带 confirm，值等于该账号登录名", code="confirm_required")

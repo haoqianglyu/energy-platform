@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-12c：问答专用全站只读账号 ai-chat
+
+接口形状不变，`openapi.json` 不变。只对登记在 `platform_reader` 表里的账号（迁移 99zt 建的 `ai-chat`）生效，其他账号的请求和响应与合并前相同。
+
+- 登记账号的可见站 = 当前全部站（跨租户，以后新建的站自动覆盖），`GET /api/stations` 里每个站的 `roles` 是 `["platform_reader"]`；看板读接口按站点可见放行。管理平台接口除 `GET /api/admin/me`（`role` 为空、`caps` 全 none）和 `GET /api/admin/settings/public` 外都是 403；按角色判的接口（确认告警、「谁能看我的数据」等）403。
+- 登记账号的所有非 GET 请求（退出除外）403 `readonly_account`。
+- `POST /api/auth/login`：登记账号带 `X-Forwarded-For` 的登录一律 401 `invalid_credentials`（和密码错一样），审计 `auth.login_failed` 的 `detail.reason = forwarded`。
+- `POST /api/admin/users/{user_id}/disable|enable|reset-password`：目标是登记账号时 403。
+
 ## 2026-12-10 · P2-12a：AI 问答任务通道（建任务 / 取结果，agent 先接假应答）
 
 - 新接口（分组「AI 巡检与运行记录」），只给平台管理员，开关 `AI_CHAT`（默认 0）关时对所有人 `404 not_found`（站不存在也是 404）。请求体格式错误（缺 `question`、类型不对、未知字段、`chat_id` 不是整数）先于开关和身份检查，返回 422 `validation_failed`（同 P2-11a；不建行、不泄漏数据）。例外：全局中间件更早——未登录一律 401，只读演示账号的 POST 一律 403：
