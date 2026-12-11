@@ -31,11 +31,13 @@ async function page(storage = {}, vp = { width: 1280, height: 800 }) {
   const ctx = await browser.newContext({ viewport: vp, reducedMotion: 'reduce' })
   await ctx.addInitScript((kv) => { localStorage.setItem('newco.adminMock', '1'); sessionStorage.setItem('newco.admin.alive', '1'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, storage)
   const p = await ctx.newPage(); p.errs = []; p.on('pageerror', (e) => p.errs.push(String(e)))
-  p.loads = 0; p.gotos = 0; p.on('load', () => p.loads++); return p
+  p.loads = 0; p.gotos = 0; p.on('load', () => p.loads++); live.add(p); return p
 }
+const live = new Set()   // 还没关的页面：中途抛错（重载后等元素超时）时也要核对重载
+const reloaded = (p) => { if (p.loads !== p.gotos) check(false, `页面被重载了 ${p.loads - p.gotos} 次（vite 现场构建依赖？假数据丢了，后面的断言不可信）`) }
 const go = async (p, path) => { p.gotos++; await p.goto(`${base}/admin.html#${path}`); await sleep(300) }
 // 关页面前确认没被整页重载过：假数据存在页面内存里，vite 现场构建依赖时会整页重载、把它清掉（vite.config.js optimizeDeps）
-async function close(p) { if (p.loads !== p.gotos) check(false, `页面被重载了 ${p.loads - p.gotos} 次（vite 现场构建依赖？假数据丢了，后面的断言不可信）`); await p.context().close() }
+async function close(p) { reloaded(p); live.delete(p); await p.context().close() }
 const node = (p, id) => p.locator(`[data-testid=twin-canvas] [data-id="${id}"]`)
 const at = async (p, id) => (await node(p, id).getAttribute('transform')).match(/[-\d.]+/g).map(Number)
 const mid = async (p, id) => { const b = await node(p, id).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2] }
@@ -183,6 +185,6 @@ try {
   p = await page({ 'newco.adminMockRole': 'viewer' }); await go(p, '/projects/21/twin'); await p.waitForSelector('[data-testid=twin-notice]', { timeout: 20000 })
   check((await p.getByTestId('twin-notice').textContent()).includes('没有编辑权限'), '只读角色：没有编辑权限')
   await close(p)
-} catch (e) { console.log('FAIL 跑不下去：' + e.message); failed++ }
+} catch (e) { console.log('FAIL 跑不下去：' + e.message); failed++ } finally { for (const p of live) reloaded(p) }   // 重载导致的超时也写明原因
 await browser.close(); dev?.kill()
 console.log(failed ? `${failed} 项失败` : '全部通过'); process.exit(failed ? 1 : 0)
