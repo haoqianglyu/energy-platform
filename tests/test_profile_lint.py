@@ -132,6 +132,15 @@ class ProfileLintPureTest(unittest.TestCase):
             self.assertEqual([x["msg"] for x in L.lint(thermostat(drop=("temp_c",)), "room_thermostat") if x["rule"] == "required_key"],
                              ["类别 room_thermostat 必须有标准测点 temp_c（温度）"])
 
+    def test_thermostat_each_required_key(self):
+        """CATEGORY_FORMS 开：5 个点缺哪个都单独报 required_key，且只报这一个。"""
+        with mock.patch.dict(os.environ, {"CATEGORY_FORMS": "1"}):
+            for k in ("temp_c", "room_sp_c", "on_off", "hvac_mode", "fan_speed"):
+                with self.subTest(key=k):
+                    got = L.lint(thermostat(drop=(k,)), "room_thermostat")
+                    self.assertEqual([x["rule"] for x in got], ["required_key"])
+                    self.assertIn(f"标准测点 {k}", got[0]["msg"])
+
     def test_validate_problems_are_errors(self):
         c = meter()
         c["points"][0]["key"] = "volt_zz"
@@ -284,6 +293,41 @@ class ProfileLintDbTest(unittest.TestCase):
                     lint = d.json()["profiles"][0]["lint"]
                     self.assertEqual(lint, L.lint(c, "room_thermostat"))
                     self.assertEqual([x["rule"] for x in lint], rules)
+
+    def test_publish_enforce_thermostat(self):
+        """PROFILE_LINT_ENFORCE=1 时温控器发布：CATEGORY_FORMS 关，只有 temp_c 的点表能发布、缺 temp_c 被拦；
+        开，5 个点齐全能发布、缺任一个被拦。整体回滚，不留数据。"""
+        import psycopg
+
+        from newco import api as A
+        from tests.test_category_forms import _strip_tx
+        from tests.test_model_spec_db import _OnePool
+        only_temp = thermostat(drop=("room_sp_c", "on_off", "hvac_mode", "fan_speed"))
+        no_temp = thermostat(drop=("temp_c", "room_sp_c", "on_off", "hvac_mode", "fan_speed"))
+        no_temp["points"] = [{"key": "rh_pct", "addr": 0, "type": "uint16", "unit": "%", "range": [0, 100]}]
+        with psycopg.connect(DSN, autocommit=True) as su, su.transaction(force_rollback=True), \
+                mock.patch.object(A, "pool", _OnePool(su)):
+            su.execute(_strip_tx(THERMO_SEED.read_text(encoding="utf-8")))
+            bid = su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+            with mock.patch.dict(os.environ, {"CATEGORY_FORMS": "1"}):
+                r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "room_thermostat", "brand_id": bid,
+                                                                                  "model_no": f"ZZ-RT-{uuid.uuid4().hex[:8]}"})
+                self.assertEqual(r.status_code, 201, r.text)
+                mid = r.json()["id"]
+                vid = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/variants", json={"code": "default"}).json()["id"]
+            for flag, content, want in (("0", no_temp, 422), ("0", only_temp, 200),
+                                        ("1", thermostat(drop=("hvac_mode",)), 422), ("1", thermostat(), 200)):
+                with self.subTest(CATEGORY_FORMS=flag, want=want), \
+                        mock.patch.dict(os.environ, {"CATEGORY_FORMS": flag, "PROFILE_LINT_ENFORCE": "1"}):
+                    r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": content})
+                    self.assertEqual(r.status_code, 201, r.text)
+                    pid = r.json()["id"]
+                    r = self._publish(pid)
+                    self.assertEqual(r.status_code, want, r.text)
+                    st = su.execute("SELECT status FROM model_profile WHERE id = %s", (pid,)).fetchone()[0]
+                    self.assertEqual(st, "published" if want == 200 else "draft")
+                    if want == 422:
+                        self.assertIn("temp_c" if flag == "0" else "hvac_mode", r.json()["detail"])
 
     def test_publish_enforce(self):
         mid, vid = self._model()
