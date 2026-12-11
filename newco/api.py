@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site, twin_store
-from . import agent_chat, alarm_lifecycle, diag, license
+from . import agent_chat, alarm_lifecycle, diag, license, model_vis
 from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
 from .alarm_kinds import is_event, pending_sql, unacked_event_sql
@@ -1006,10 +1006,12 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
                      "SELECT d.code, d.name, d.kind, d.model, d.rated, m.code, d.status = 'retired', "
                      "  coalesce(d.device_type, dm.category_code), dm.twin_template, dc.role FROM device d "
                      "LEFT JOIN device m ON m.id = d.measures_device_id "
-                     "LEFT JOIN device_model dm ON dm.id = d.model_id "
+                     # 型号只认本站代理商看得见的（公共 + 本站代理商私有，P2-06a）：别家的私有型号不给模板 / 类别
+                     "LEFT JOIN device_model dm ON dm.id = d.model_id AND "
+                     + model_vis.model_sql("dm", "ARRAY[(SELECT agent_id FROM station WHERE id = %(sid)s)]") + " "
                      "LEFT JOIN device_category dc ON dc.code = coalesce(d.device_type, dm.category_code) "
-                     "WHERE d.station_id = %s ORDER BY d.id",
-                     (st["id"],)).fetchall()]
+                     "WHERE d.station_id = %(sid)s ORDER BY d.id",
+                     {"sid": st["id"]}).fetchall()]
         every_pstat = {f"{r[0]}:{r[1]}": (r[2], r[3]) for r in c.execute(
             "SELECT d.code, p.key, p.status, d.status = 'retired' FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
             (st["id"],)).fetchall()}

@@ -376,7 +376,7 @@ class RegistryDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": bad})
         self.assertEqual((r.status_code, r.json()["version"], r.json()["errors"]), (201, 2, []), r.text)
         pid = r.json()["id"]
-        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)   # 草稿型号代理商看不到
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 403)   # 草稿型号代理商看不到（和不存在一样 403，P2-06a）
         r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
         self.assertEqual(r.json()["status"], "published", r.text)
         # 发布即启用型号，同一事务记两条审计
@@ -397,10 +397,10 @@ class RegistryDbTest(unittest.TestCase):
         self.assertEqual(r.json()["status"], "retired", r.text)
         r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
         self.assertEqual(r.status_code, 409, r.text)
-        # 代理商看详情和列表同一可见条件：品牌停用 → 404
+        # 代理商看详情和列表同一可见条件：品牌停用 → 403（同不存在，P2-06a）
         self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (bid,))
         try:
-            self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)
+            self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 403)
             self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/models/{mid}").status_code, 200)
         finally:
             self.su.execute("UPDATE device_brand SET status = 'active' WHERE id = %s", (bid,))

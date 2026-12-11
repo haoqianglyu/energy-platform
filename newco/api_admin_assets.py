@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from . import api as A
-from . import authz, codes, listing
+from . import authz, codes, listing, model_vis
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -375,6 +375,8 @@ def assets_list(request: Request,
     q = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = _scope(c, request)
+        model_vis.require_model(c, sc, model_id)   # 按别家的私有型号 / 品牌筛 → 403（P2-06a）
+        model_vis.require_brand(c, sc, brand_id)
         base, args = [], {"win": ONLINE_WINDOW_S}
         _vis(sc, base, args)
         filt: dict[str, str | None] = {}

@@ -102,6 +102,8 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 **P2-06b 代理商写型号。** 能力表新增一格 `models_own`（平台、代理商可写），**不动 `models` 这一格**（问题 N4）。代理商可以：在 `model_scope = agent` 的类别下建私有型号、规格、用法、点表草稿并发布；改自己的私有型号；建私有品牌。不可以：改公共型号、碰别家的、在 `platform` 类别下建。私有型号只能配到自己名下的项目。演示只读账号照旧降成只读。验收：6 个角色 × 每个写接口的越权矩阵；开关关时代理商的写请求和现在一样回 403。
 
+**打开 `AGENT_MODELS` 的前提（06a 评审定下）**：规格层的唯一性带上归属。现在 `model_spec_brand_no_key`（99zr，品牌 + 归一型号号，`suffix <> ''`）和 `registry.spec_no_taken` 都不分归属，代理商一建私有的非默认规格，就会让平台 pointmap 导入整批报错、让别家同号规格 409（泄露别家有什么）。06b 里给 `model_spec` 带上归属（冗余 `owner_agent_id`，`NULLS NOT DISTINCT`），`spec_no_taken` 只认同归属的；没改完不开开关。
+
 **P2-07 代理商型号库页。** `Models.vue` 对代理商显示「公共型号」「我的型号」两个页签和新建入口；品牌下拉支持「新建品牌」。
 
 **P2-08a 规范和自动检查。** 新文档 `docs/model-profile-spec.md`（规划 4.4 那张表的八项）。新文件 `newco/profile_lint.py`：`lint(content, category) -> [{rule, level, where, msg}]`，级别分错误和提醒；规则包括必填点、量程必填、出处必填，以及把 `validate_profile` 的结果归成「错误」。必填点字典 `REQUIRED_KEYS` 放 `newco/device_types.py`。型号详情接口多带一个 `lint` 字段（只读展示，受新开关 `PROFILE_LINT`（默认 0）控制，关时不带）。**不改 `validate_profile`，发布行为不变**；`PROFILE_LINT_ENFORCE=1` 时发布才额外拦「错误」级（问题 N9）。验收：`config/pointmap.yaml` 现有每个模板过一遍 lint，结果写成快照，以后规则变了能看出影响哪些现有点表。
@@ -184,7 +186,7 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 |---|---|---|---|
 | `MODEL_SPEC` | 规格接口、配入带规格、前端「规格」 | api | 01a–02 合完；演示型号整理好规格；#159「开关打开前必须完成」里的 4 条（第 5 条「演示型号整理好规格、01a–02 合完」即前面两项）：原位更换同型号不同规格时 spec_id / rated 不跟着变、移回不看规格、规格 rated 只在配入时抄一次（要不要「按规格重新同步」待定）、99zr 部署后、#159 部署前新建的型号没有默认规格，期间配入的设备和建的台账 `spec_id` 为空（`migrate.sh` 会跳过已登记且内容未变的 99zr，要补就在打开前用迁移账号、在一个事务里手工单独执行一次 99zr 的回填段（含停用 / 启用 `device_asset_guard` 的语句）并贴输出；或者接受「空 = 默认规格」） |
 | `CATEGORY_FORMS` | 按类别校验和四套表单 | api | 03a–05 合完、#159 已合（「设备至少一条规格」要靠它给新型号建默认规格）；手工执行 `deploy/db/seed/room-thermostat.sql`：执行前先查有没有 `room_thermostat` 行，执行后记下输出是 `INSERT 0 1` 还是 `INSERT 0 0`，都贴进部署记录（回滚时据此判断能不能撤种子）；手工执行 `deploy/db/seed/category-spec-schema.sql`（9 个类别的规格参数，只补 `spec_schema = '[]'` 的行），把输出 `UPDATE n` 贴进部署记录，开关打开后不要再整份重跑；#167「开关打开前」清单：原位更换 / 移回不走表单族校验、配入响应不回 area_id 等、计量对象指向已移出设备不清空、`THERMOSTAT_KEYS` 并进 P2-08a |
-| `AGENT_MODELS` | 代理商建私有型号和品牌 | api | 06a–07 合完；越权矩阵全过；问题 14 |
+| `AGENT_MODELS` | 代理商建私有型号和品牌 | api | 06a–07 合完；越权矩阵全过；问题 14；规格唯一性带归属（`model_spec_brand_no_key`、`spec_no_taken`，见 P2-06b） |
 | `PROFILE_LINT` | 型号详情带出 `lint` 检查结果 | api | 08a 合完 |
 | `PROFILE_LINT_ENFORCE` | 发布时拦规范「错误」级 | api | `PROFILE_LINT` 已开；现有点表 lint 快照里没有错误级 |
 | `MODEL_REVIEW` | 提交公共库和审核 | api | 09a–10 合完；`AGENT_MODELS` 已开；问题 15 |

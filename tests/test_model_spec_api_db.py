@@ -96,8 +96,9 @@ def off_scenario(t: _Db, with_default_spec: bool = False) -> list:
     out.append(("IMPORT", "result", 0, res, None))
     for tbl, ent in (("device_model", "model"), ("model_variant", "variant"), ("model_profile", "profile")):
         col = "id" if tbl == "device_model" else "model_id"
-        # P2-28a 给 model_profile 加的三列（source 默认 manual、import_id / verified_at 空）不在合并前的基线里，比库行时去掉
-        out.append(("ROW", tbl, 0, t.q(f"SELECT jsonb_agg(to_jsonb(x) - '{{source,import_id,verified_at}}'::text[] ORDER BY x.id) FROM {tbl} x WHERE {col} = "
+        # P2-28a 给 model_profile 加的三列（source 默认 manual、import_id / verified_at 空）、P2-06a 给 device_model 加的两列
+        # （owner_agent_id 空、visibility public）不在合并前的基线里，比库行时去掉
+        out.append(("ROW", tbl, 0, t.q(f"SELECT jsonb_agg(to_jsonb(x) - '{{source,import_id,verified_at,owner_agent_id,visibility}}'::text[] ORDER BY x.id) FROM {tbl} x WHERE {col} = "
                                        "(SELECT id FROM device_model WHERE model_no = 'ZZB-IMP')")[0], ent))
     f = t.fixture()
     cl = t.client("platform-admin")

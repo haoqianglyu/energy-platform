@@ -21918,7 +21918,7 @@
     },
     "/api/admin/models": {
       "get": {
-        "description": "型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。",
+        "description": "型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号，\n范围是公共型号加自己的私有型号（类别、品牌列表的型号数同样只数这些）。",
         "operationId": "models_list",
         "parameters": [
           {
@@ -22156,7 +22156,7 @@
     },
     "/api/admin/models/brands": {
       "get": {
-        "description": "型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的。",
+        "description": "型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的公共品牌和自己的私有品牌。",
         "operationId": "brands_list",
         "responses": {
           "200": {
@@ -22847,7 +22847,7 @@
     },
     "/api/admin/models/{model_id}": {
       "get": {
-        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。\n开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。\n开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。",
+        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本；\n别的代理商的私有型号 403（规格列表同）。\n开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。\n开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。",
         "operationId": "model_detail",
         "parameters": [
           {
@@ -22880,7 +22880,7 @@
             "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
           },
           "404": {
-            "description": "型号不存在（代理商看非启用型号也是 404）"
+            "description": "型号不存在（只对平台管理员；代理商对不存在、非启用、别家私有的型号都是 403）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

@@ -1,0 +1,1775 @@
+[
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-1",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    },
+    {
+     "id": "<id#1>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-2",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    },
+    {
+     "id": "<id#2>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-D",
+     "name": "",
+     "rated": {},
+     "status": "draft",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 3,
+   "facets": {
+    "category": {
+     "zz_ownb": 3
+    },
+    "brand": {
+     "<brand>": 3
+    },
+    "status": {
+     "active": 2,
+     "draft": 1
+    }
+   }
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-1",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    },
+    {
+     "id": "<id#1>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-2",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    },
+    {
+     "id": "<id#2>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-D",
+     "name": "",
+     "rated": {},
+     "status": "draft",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    }
+   ],
+   "page": 1,
+   "page_size": 20,
+   "total": 3,
+   "facets": null
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/categories",
+  200,
+  {
+   "items": [
+    {
+     "code": "zz_ownb",
+     "name": "zz 归属基线",
+     "group_name": "",
+     "role": "acq",
+     "legacy_kind": "meter",
+     "sort": 0,
+     "status": "active",
+     "locked": true,
+     "model_count": 3
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/brands",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "code": "zzownb",
+     "name": "zz 归属基线",
+     "aliases": [
+      "zz-ob"
+     ],
+     "status": "active",
+     "locked": true,
+     "model_count": 3
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/<n>",
+  200,
+  {
+   "model": {
+    "id": "<id#0>",
+    "category_code": "zz_ownb",
+    "category_name": "zz 归属基线",
+    "brand_id": "<brand_id#0>",
+    "brand_name": "zz 归属基线",
+    "model_no": "ZZ-OWNB-1",
+    "name": "",
+    "rated": {},
+    "status": "active",
+    "verify": "manual",
+    "twin_template": "meter",
+    "note": "",
+    "latest_version": 1,
+    "profile_count": 1,
+    "variant_count": 1
+   },
+   "variants": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "code": "default",
+     "name": "",
+     "note": "",
+     "source_template": null,
+     "status": "active",
+     "profiles": [
+      {
+       "id": "<id#0>",
+       "model_id": "<model_id#0>",
+       "variant_id": "<variant_id#0>",
+       "variant_code": "default",
+       "version": 1,
+       "transport": "modbus",
+       "content": {
+        "polls": [
+         {
+          "fc": 3,
+          "count": 2,
+          "start": 0,
+          "interval_s": 5
+         }
+        ],
+        "points": [
+         {
+          "key": "p_total",
+          "addr": 0,
+          "type": "float32",
+          "unit": "kW"
+         }
+        ]
+       },
+       "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+       "status": "published",
+       "note": "",
+       "created_at": "<ts>",
+       "published_at": "<ts>",
+       "errors": []
+      }
+     ]
+    }
+   ],
+   "profiles": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "variant_id": "<variant_id#0>",
+     "variant_code": "default",
+     "version": 1,
+     "transport": "modbus",
+     "content": {
+      "polls": [
+       {
+        "fc": 3,
+        "count": 2,
+        "start": 0,
+        "interval_s": 5
+       }
+      ],
+      "points": [
+       {
+        "key": "p_total",
+        "addr": 0,
+        "type": "float32",
+        "unit": "kW"
+       }
+      ]
+     },
+     "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+     "status": "published",
+     "note": "",
+     "created_at": "<ts>",
+     "published_at": "<ts>",
+     "errors": []
+    }
+   ],
+   "specs": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-1",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/<n>/specs",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-1",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/<n>",
+  200,
+  {
+   "model": {
+    "id": "<id#1>",
+    "category_code": "zz_ownb",
+    "category_name": "zz 归属基线",
+    "brand_id": "<brand_id#0>",
+    "brand_name": "zz 归属基线",
+    "model_no": "ZZ-OWNB-2",
+    "name": "",
+    "rated": {},
+    "status": "active",
+    "verify": "manual",
+    "twin_template": "meter",
+    "note": "",
+    "latest_version": 1,
+    "profile_count": 1,
+    "variant_count": 1
+   },
+   "variants": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "code": "default",
+     "name": "",
+     "note": "",
+     "source_template": null,
+     "status": "active",
+     "profiles": [
+      {
+       "id": "<id#1>",
+       "model_id": "<model_id#1>",
+       "variant_id": "<variant_id#1>",
+       "variant_code": "default",
+       "version": 1,
+       "transport": "modbus",
+       "content": {
+        "polls": [
+         {
+          "fc": 3,
+          "count": 2,
+          "start": 0,
+          "interval_s": 5
+         }
+        ],
+        "points": [
+         {
+          "key": "p_total",
+          "addr": 0,
+          "type": "float32",
+          "unit": "kW"
+         }
+        ]
+       },
+       "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+       "status": "published",
+       "note": "",
+       "created_at": "<ts>",
+       "published_at": "<ts>",
+       "errors": []
+      }
+     ]
+    }
+   ],
+   "profiles": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "variant_id": "<variant_id#1>",
+     "variant_code": "default",
+     "version": 1,
+     "transport": "modbus",
+     "content": {
+      "polls": [
+       {
+        "fc": 3,
+        "count": 2,
+        "start": 0,
+        "interval_s": 5
+       }
+      ],
+      "points": [
+       {
+        "key": "p_total",
+        "addr": 0,
+        "type": "float32",
+        "unit": "kW"
+       }
+      ]
+     },
+     "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+     "status": "published",
+     "note": "",
+     "created_at": "<ts>",
+     "published_at": "<ts>",
+     "errors": []
+    }
+   ],
+   "specs": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-2",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/<n>/specs",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-2",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/<n>",
+  200,
+  {
+   "model": {
+    "id": "<id#2>",
+    "category_code": "zz_ownb",
+    "category_name": "zz 归属基线",
+    "brand_id": "<brand_id#0>",
+    "brand_name": "zz 归属基线",
+    "model_no": "ZZ-OWNB-D",
+    "name": "",
+    "rated": {},
+    "status": "draft",
+    "verify": "manual",
+    "twin_template": "meter",
+    "note": "",
+    "latest_version": 1,
+    "profile_count": 1,
+    "variant_count": 1
+   },
+   "variants": [
+    {
+     "id": "<id#2>",
+     "model_id": "<model_id#2>",
+     "code": "default",
+     "name": "",
+     "note": "",
+     "source_template": null,
+     "status": "active",
+     "profiles": [
+      {
+       "id": "<id#2>",
+       "model_id": "<model_id#2>",
+       "variant_id": "<variant_id#2>",
+       "variant_code": "default",
+       "version": 1,
+       "transport": "modbus",
+       "content": {
+        "polls": [
+         {
+          "fc": 3,
+          "count": 2,
+          "start": 0,
+          "interval_s": 5
+         }
+        ],
+        "points": [
+         {
+          "key": "p_total",
+          "addr": 0,
+          "type": "float32",
+          "unit": "kW"
+         }
+        ]
+       },
+       "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+       "status": "published",
+       "note": "",
+       "created_at": "<ts>",
+       "published_at": "<ts>",
+       "errors": []
+      }
+     ]
+    }
+   ],
+   "profiles": [
+    {
+     "id": "<id#2>",
+     "model_id": "<model_id#2>",
+     "variant_id": "<variant_id#2>",
+     "variant_code": "default",
+     "version": 1,
+     "transport": "modbus",
+     "content": {
+      "polls": [
+       {
+        "fc": 3,
+        "count": 2,
+        "start": 0,
+        "interval_s": 5
+       }
+      ],
+      "points": [
+       {
+        "key": "p_total",
+        "addr": 0,
+        "type": "float32",
+        "unit": "kW"
+       }
+      ]
+     },
+     "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+     "status": "published",
+     "note": "",
+     "created_at": "<ts>",
+     "published_at": "<ts>",
+     "errors": []
+    }
+   ],
+   "specs": [
+    {
+     "id": "<id#2>",
+     "model_id": "<model_id#2>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-D",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/<n>/specs",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#2>",
+     "model_id": "<model_id#2>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-D",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/models/<n>",
+  404,
+  {
+   "detail": "model not found",
+   "code": "not_found"
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/assets",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    },
+    {
+     "id": "<id#1>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    }
+   ],
+   "page": 1,
+   "page_size": 20,
+   "total": 2,
+   "facets": null
+  }
+ ],
+ [
+  "platform-admin",
+  "GET",
+  "/api/admin/assets",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    },
+    {
+     "id": "<id#2>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#1>",
+      "model_no": "ZZ-OWNB-2",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    },
+    {
+     "id": "<id#1>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    }
+   ],
+   "page": 1,
+   "page_size": 20,
+   "total": 3,
+   "facets": null
+  }
+ ],
+ [
+  "platform-admin",
+  "POST",
+  "/api/admin/assets",
+  201,
+  {
+   "id": "<id#0>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "sn_source": "vendor",
+   "ownership": "platform",
+   "status": "in_stock",
+   "status_name": "在库",
+   "online": null,
+   "last_data_at": null,
+   "model": {
+    "id": "<id#0>",
+    "model_no": "ZZ-OWNB-2",
+    "name": ""
+   },
+   "category": {
+    "code": "zz_ownb",
+    "name": "zz 归属基线"
+   },
+   "brand": {
+    "id": "<id#0>",
+    "name": "zz 归属基线",
+    "code": "zzownb"
+   },
+   "agent": null,
+   "project": null,
+   "device_id": null,
+   "gateway_id": null,
+   "hw": {},
+   "mfg_date": null,
+   "warranty_until": null,
+   "batch_id": null,
+   "note": "",
+   "created_at": "<ts>",
+   "updated_at": "<ts>"
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-1",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    },
+    {
+     "id": "<id#1>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-2",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 2,
+   "facets": {
+    "category": {
+     "zz_ownb": 2
+    },
+    "brand": {
+     "<brand>": 2
+    },
+    "status": {
+     "active": 2
+    }
+   }
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-1",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    },
+    {
+     "id": "<id#1>",
+     "category_code": "zz_ownb",
+     "category_name": "zz 归属基线",
+     "brand_id": "<brand_id#0>",
+     "brand_name": "zz 归属基线",
+     "model_no": "ZZ-OWNB-2",
+     "name": "",
+     "rated": {},
+     "status": "active",
+     "verify": "manual",
+     "twin_template": "meter",
+     "note": "",
+     "latest_version": 1,
+     "profile_count": 1,
+     "variant_count": 1
+    }
+   ],
+   "page": 1,
+   "page_size": 20,
+   "total": 2,
+   "facets": null
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/categories",
+  200,
+  {
+   "items": [
+    {
+     "code": "zz_ownb",
+     "name": "zz 归属基线",
+     "group_name": "",
+     "role": "acq",
+     "legacy_kind": "meter",
+     "sort": 0,
+     "status": "active",
+     "locked": true,
+     "model_count": 2
+    }
+   ]
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/brands",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "code": "zzownb",
+     "name": "zz 归属基线",
+     "aliases": [
+      "zz-ob"
+     ],
+     "status": "active",
+     "locked": true,
+     "model_count": 2
+    }
+   ]
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/<n>",
+  200,
+  {
+   "model": {
+    "id": "<id#0>",
+    "category_code": "zz_ownb",
+    "category_name": "zz 归属基线",
+    "brand_id": "<brand_id#0>",
+    "brand_name": "zz 归属基线",
+    "model_no": "ZZ-OWNB-1",
+    "name": "",
+    "rated": {},
+    "status": "active",
+    "verify": "manual",
+    "twin_template": "meter",
+    "note": "",
+    "latest_version": 1,
+    "profile_count": 1,
+    "variant_count": 1
+   },
+   "variants": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "code": "default",
+     "name": "",
+     "note": "",
+     "source_template": null,
+     "status": "active",
+     "profiles": [
+      {
+       "id": "<id#0>",
+       "model_id": "<model_id#0>",
+       "variant_id": "<variant_id#0>",
+       "variant_code": "default",
+       "version": 1,
+       "transport": "modbus",
+       "content": {
+        "polls": [
+         {
+          "fc": 3,
+          "count": 2,
+          "start": 0,
+          "interval_s": 5
+         }
+        ],
+        "points": [
+         {
+          "key": "p_total",
+          "addr": 0,
+          "type": "float32",
+          "unit": "kW"
+         }
+        ]
+       },
+       "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+       "status": "published",
+       "note": "",
+       "created_at": "<ts>",
+       "published_at": "<ts>",
+       "errors": []
+      }
+     ]
+    }
+   ],
+   "profiles": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "variant_id": "<variant_id#0>",
+     "variant_code": "default",
+     "version": 1,
+     "transport": "modbus",
+     "content": {
+      "polls": [
+       {
+        "fc": 3,
+        "count": 2,
+        "start": 0,
+        "interval_s": 5
+       }
+      ],
+      "points": [
+       {
+        "key": "p_total",
+        "addr": 0,
+        "type": "float32",
+        "unit": "kW"
+       }
+      ]
+     },
+     "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+     "status": "published",
+     "note": "",
+     "created_at": "<ts>",
+     "published_at": "<ts>",
+     "errors": []
+    }
+   ],
+   "specs": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-1",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/<n>/specs",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "model_id": "<model_id#0>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-1",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/<n>",
+  200,
+  {
+   "model": {
+    "id": "<id#1>",
+    "category_code": "zz_ownb",
+    "category_name": "zz 归属基线",
+    "brand_id": "<brand_id#0>",
+    "brand_name": "zz 归属基线",
+    "model_no": "ZZ-OWNB-2",
+    "name": "",
+    "rated": {},
+    "status": "active",
+    "verify": "manual",
+    "twin_template": "meter",
+    "note": "",
+    "latest_version": 1,
+    "profile_count": 1,
+    "variant_count": 1
+   },
+   "variants": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "code": "default",
+     "name": "",
+     "note": "",
+     "source_template": null,
+     "status": "active",
+     "profiles": [
+      {
+       "id": "<id#1>",
+       "model_id": "<model_id#1>",
+       "variant_id": "<variant_id#1>",
+       "variant_code": "default",
+       "version": 1,
+       "transport": "modbus",
+       "content": {
+        "polls": [
+         {
+          "fc": 3,
+          "count": 2,
+          "start": 0,
+          "interval_s": 5
+         }
+        ],
+        "points": [
+         {
+          "key": "p_total",
+          "addr": 0,
+          "type": "float32",
+          "unit": "kW"
+         }
+        ]
+       },
+       "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+       "status": "published",
+       "note": "",
+       "created_at": "<ts>",
+       "published_at": "<ts>",
+       "errors": []
+      }
+     ]
+    }
+   ],
+   "profiles": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "variant_id": "<variant_id#1>",
+     "variant_code": "default",
+     "version": 1,
+     "transport": "modbus",
+     "content": {
+      "polls": [
+       {
+        "fc": 3,
+        "count": 2,
+        "start": 0,
+        "interval_s": 5
+       }
+      ],
+      "points": [
+       {
+        "key": "p_total",
+        "addr": 0,
+        "type": "float32",
+        "unit": "kW"
+       }
+      ]
+     },
+     "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+     "status": "published",
+     "note": "",
+     "created_at": "<ts>",
+     "published_at": "<ts>",
+     "errors": []
+    }
+   ],
+   "specs": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-2",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/<n>/specs",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#1>",
+     "suffix": "",
+     "model_no": "ZZ-OWNB-2",
+     "rated": {},
+     "variant_id": null,
+     "status": "active",
+     "sort": 0,
+     "is_default": true
+    }
+   ]
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/<n>",
+  404,
+  {
+   "detail": "model not found",
+   "code": "not_found"
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/<n>/specs",
+  404,
+  {
+   "detail": "model not found",
+   "code": "not_found"
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/models/<n>",
+  404,
+  {
+   "detail": "model not found",
+   "code": "not_found"
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/assets",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    },
+    {
+     "id": "<id#1>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    }
+   ],
+   "page": 1,
+   "page_size": 20,
+   "total": 2,
+   "facets": null
+  }
+ ],
+ [
+  "agent_demo",
+  "GET",
+  "/api/admin/assets",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    },
+    {
+     "id": "<id#2>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#1>",
+      "model_no": "ZZ-OWNB-2",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    },
+    {
+     "id": "<id#1>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "sn_source": "vendor",
+     "ownership": "platform",
+     "status": "allocated",
+     "status_name": "已分配",
+     "online": null,
+     "last_data_at": null,
+     "model": {
+      "id": "<id#0>",
+      "model_no": "ZZ-OWNB-1",
+      "name": ""
+     },
+     "category": {
+      "code": "zz_ownb",
+      "name": "zz 归属基线"
+     },
+     "brand": {
+      "id": "<id#0>",
+      "name": "zz 归属基线",
+      "code": "zzownb"
+     },
+     "agent": {
+      "id": "<id#0>",
+      "name": "示例代理商（无锡）"
+     },
+     "project": null,
+     "device_id": null,
+     "gateway_id": null,
+     "hw": {},
+     "mfg_date": null,
+     "warranty_until": null,
+     "batch_id": null,
+     "note": "",
+     "created_at": "<ts>",
+     "updated_at": "<ts>"
+    }
+   ],
+   "page": 1,
+   "page_size": 20,
+   "total": 3,
+   "facets": null
+  }
+ ],
+ [
+  "agent_demo",
+  "POST",
+  "/api/admin/assets",
+  403,
+  {
+   "detail": "只有平台管理员能做这一步（录入 / 导入 / 分配 / 收回 / 报废）",
+   "code": "forbidden"
+  }
+ ],
+ [
+  "agent_demo",
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  201,
+  {
+   "id": "<id#0>",
+   "code": "zz-ob-1",
+   "name": "基线 1",
+   "kind": "meter",
+   "status": "active",
+   "managed_by": "db",
+   "asset_id": "<asset_id#0>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "model_id": "<model_id#0>",
+   "gateway_id": null,
+   "bus": null,
+   "conn": {},
+   "params": {},
+   "overrides": {},
+   "profile_id": "<profile_id#0>",
+   "prev_asset": null
+  }
+ ],
+ [
+  "agent_demo",
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  201,
+  {
+   "id": "<id#1>",
+   "code": "zz-ob-2",
+   "name": "基线 2",
+   "kind": "meter",
+   "status": "active",
+   "managed_by": "db",
+   "asset_id": "<asset_id#1>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "model_id": "<model_id#1>",
+   "gateway_id": null,
+   "bus": null,
+   "conn": {},
+   "params": {},
+   "overrides": {},
+   "profile_id": "<profile_id#1>",
+   "prev_asset": null
+  }
+ ],
+ [
+  "agent_demo",
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  201,
+  {
+   "id": "<id#2>",
+   "code": "zz-ob-3",
+   "name": "基线 3",
+   "kind": "meter",
+   "status": "active",
+   "managed_by": "db",
+   "asset_id": "<asset_id#2>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "model_id": "<model_id#0>",
+   "gateway_id": null,
+   "bus": null,
+   "conn": {},
+   "params": {},
+   "overrides": {},
+   "profile_id": "<profile_id#0>",
+   "prev_asset": null
+  }
+ ],
+ [
+  "agent_demo",
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  422,
+  {
+   "detail": "型号不存在或未启用",
+   "code": "config_invalid"
+  }
+ ],
+ [
+  "platform-admin",
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  201,
+  {
+   "id": "<id#0>",
+   "code": "zz-ob-5",
+   "name": "基线 5",
+   "kind": "meter",
+   "status": "active",
+   "managed_by": "db",
+   "asset_id": "<asset_id#3>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "model_id": "<model_id#1>",
+   "gateway_id": null,
+   "bus": null,
+   "conn": {},
+   "params": {},
+   "overrides": {},
+   "profile_id": "<profile_id#1>",
+   "prev_asset": null
+  }
+ ],
+ [
+  "agent_demo",
+  "POST",
+  "/api/admin/config-devices/<n>/replace",
+  200,
+  {
+   "id": "<id#0>",
+   "code": "zz-ob-1",
+   "name": "基线 1",
+   "kind": "meter",
+   "status": "active",
+   "managed_by": "db",
+   "asset_id": "<asset_id#4>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "model_id": "<model_id#1>",
+   "gateway_id": null,
+   "bus": null,
+   "conn": {},
+   "params": {},
+   "overrides": {},
+   "profile_id": "<profile_id#1>",
+   "prev_asset": null
+  }
+ ],
+ [
+  "agent_demo",
+  "POST",
+  "/api/admin/config-devices/<n>/replace",
+  200,
+  {
+   "id": "<id#0>",
+   "code": "zz-ob-1",
+   "name": "基线 1",
+   "kind": "meter",
+   "status": "active",
+   "managed_by": "db",
+   "asset_id": "<asset_id#5>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "model_id": "<model_id#0>",
+   "gateway_id": null,
+   "bus": null,
+   "conn": {},
+   "params": {},
+   "overrides": {},
+   "profile_id": "<profile_id#0>",
+   "prev_asset": null
+  }
+ ],
+ [
+  "twin",
+  "ctx.every",
+  [
+   {
+    "code": "zz-ob-1",
+    "name": "基线 1",
+    "kind": "meter",
+    "model": "ZZ-OWNB-1",
+    "rated": {},
+    "measures": null,
+    "retired": false,
+    "device_type": "zz_ownb",
+    "twin_template": "meter",
+    "role": "acq"
+   },
+   {
+    "code": "zz-ob-2",
+    "name": "基线 2",
+    "kind": "meter",
+    "model": "ZZ-OWNB-2",
+    "rated": {},
+    "measures": null,
+    "retired": false,
+    "device_type": "zz_ownb",
+    "twin_template": "meter",
+    "role": "acq"
+   },
+   {
+    "code": "zz-ob-3",
+    "name": "基线 3",
+    "kind": "meter",
+    "model": "ZZ-OWNB-1",
+    "rated": {},
+    "measures": null,
+    "retired": false,
+    "device_type": "zz_ownb",
+    "twin_template": "meter",
+    "role": "acq"
+   },
+   {
+    "code": "zz-ob-5",
+    "name": "基线 5",
+    "kind": "meter",
+    "model": "ZZ-OWNB-2",
+    "rated": {},
+    "measures": null,
+    "retired": false,
+    "device_type": "zz_ownb",
+    "twin_template": "meter",
+    "role": "acq"
+   }
+  ]
+ ]
+]
