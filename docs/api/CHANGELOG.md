@@ -3,6 +3,19 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P2-03b：按表单族校验、测点计量对象可写（开关 `CATEGORY_FORMS`，默认 0）
+
+- **开关关时响应逐条不变**：类别接口不带新字段；带了新字段（类别的 `form_kind` / `model_scope` / `spec_schema`、配入的 `form`，显式 `null` 也算）→ 422，按 P2-03b 之前的请求体模型校验，响应和以前逐字相同（pydantic 的 `extra_forbidden` 列表）；新接口 404；`GET /api/admin/me` 的 `features` 里**没有** `category_forms` 这个键。前端只认 `features.category_forms === true`，缺这个键按关。
+- 关着也变的一处（不进响应）：`POST /api/admin/models/categories` 按角色显式写 `form_kind`（网关角色 → `gateway`，其余 → `device`）；`PATCH` 改角色跨了网关 / 非网关时表单族跟着换。以前网关角色的新类别会取列默认值 `device`。开关关时审计 `model.category_create` / `model.category_update` 的 detail 不带 `form_kind`（和以前相同）；**开关开时** detail 会多 `form_kind`。
+- 开关开时：
+  - 类别：`GET/POST/PATCH /api/admin/models/categories` 每项多 `form_kind`、`model_scope`、`spec_schema`；新建 / 修改可写这三项。`form_kind` 不能写成 `thermostat`（422，只由种子建），`thermostat` 的类别也不能改走、不能改编码（409；改编码这条**开关关时也拦**，只有执行过温控器种子的库才会碰到）；被型号引用后不能改表单族（409）；网关角色和 `gateway` 表单族要对应（400）。
+  - 型号：`POST /api/admin/models`、`PATCH`（改了类别或额定参数时）按表单族查 `rated`：电表要 `phase`（`1P` / `3P`）和 `ext_ct`（bool），传感器要 `range: [下限, 上限]`；不过 → 422。
+  - 发布点表：温控器表单族的点表要有 `temp_c`、`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed`；带协议设备（`device`）的型号第一次发布（草稿 → 启用）时要至少一条启用的规格（`model_spec`）。不过 → 422。
+  - `POST /api/admin/projects/{id}/config-devices` 加 `form`：电表 `wiring`（必填，和相数对得上）、`ct_ratio`（外接互感器时必填）；温控器 `area_id`（必填）；传感器 `access`（必填；`lora_direct` / `lora_node` 暂拒）和 `measures_device_id` / `area_id` 至少一个；设备 `area_id` 可选。表单族不收的字段 → 422 `config_invalid`。接线方式、变比和传感器接入方式（`access`）写进 `device.rated`（不进配置包），审计 `form` 里也有，区域、计量对象写进 `device.area_id` / `measures_device_id`。
+  - 和规格（`MODEL_SPEC`）同开时：非默认规格的 `rated` 先写进设备，表单的同名键覆盖；审计同时带 `spec_id` 和 `form`。原位更换成另一型号时，只清规格抄来的键，表单写的 `wiring` / `ct_ratio` / `access` 保留（现场装法不随硬件型号变；`CATEGORY_FORMS` 关时和以前一样整个清成 `{}`）。
+  - 新接口 `PATCH /api/admin/config-devices/{id}/points/{key}`（`{"measures_device_id": id | null}`）：写测点的计量对象，只能指本项目在用的设备、不能指自己；权限同设备配置写（平台 + 本代理商管理员，客户侧 403），还要 `PROJECT_DEVICE_CONFIG=1`；审计 `device_config.point_measures`（改前改后）。
+  - `monitor.point_name` 按 `device_types.keys()` 取名，温控器 4 个新键显示字典里的中文名。
+
 ## 2026-12-11 · P2-08a：《型号与点表规范》自动检查（型号详情 lint 字段、发布拦截开关）
 
 - `GET /api/admin/models/{model_id}`（型号详情）：开关 `PROFILE_LINT=1` 时，`variants[].profiles[]` 和 `profiles[]` 的每个点表版本多一个字段 `lint: [{rule, level, where, msg}]`，按型号类别跑《型号与点表规范》（`docs/model-profile-spec.md`）检查，只读展示。`level` 是 `error`（不合规范）或 `warn`（提醒）；`rule` 有 `validate`（发布校验原有的问题，原文照搬）、`required_key`（缺类别必填测点）、`range_missing`（模拟量没写量程）、`manual_missing` / `manual_version`（没写出处 / 出处看不出版本）。开关关（默认）时没有这个键，响应和以前逐字相同；`openapi.json` 里点表版本的模型换成 `ProfileLintOut`（`ProfileOut` 加可选的 `lint`）。

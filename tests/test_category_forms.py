@@ -450,7 +450,7 @@ class CategoryFormsDbTest(unittest.TestCase):
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class OldApiUnchangedDbTest(unittest.TestCase):
-    """开关关、没执行种子：迁移前（反向 SQL 之后）和迁移后，平台管理员和代理商的类别列表、/api/admin/me、新建 / 修改类别的
+    """开关关、没执行种子：迁移前（反向 SQL 之后）和迁移后，平台管理员和代理商的类别列表、/api/admin/me、修改类别（新建见 test_category_forms_api_db）的
     状态码和响应逐字段相同（类别接口不带新列，也没有温控器类别）。整个过程在 force_rollback 事务里，接口走同一条连接（newco_api）。"""
 
     @classmethod
@@ -488,7 +488,10 @@ class OldApiUnchangedDbTest(unittest.TestCase):
                     call("GET", "/api/admin/me")
                     call("GET", "/api/admin/models/categories")
                     if login == "platform-admin":
-                        call("POST", "/api/admin/models/categories", json={"code": "zz_cf", "name": "zz 类别", "role": "acq"})
+                        # P2-03b 起新建类别按角色显式写 form_kind，迁移前的库没有这一列（代码总在迁移之后部署、回滚先回退代码），
+                        # 这里照 P2-03b 之前的语句直接插；新建接口开关关时的响应由 tests/test_category_forms_api_db.py 钉住。
+                        su.execute("INSERT INTO device_category (code, name, group_name, role, legacy_kind, sort) "
+                                   "VALUES ('zz_cf', 'zz 类别', '', 'acq', 'other', 0)")
                         call("PATCH", "/api/admin/models/categories/zz_cf", json={"name": "zz 类别 2", "status": "disabled"})
                         call("GET", "/api/admin/models/categories")
                     else:
@@ -498,7 +501,7 @@ class OldApiUnchangedDbTest(unittest.TestCase):
     def test_old_api_responses_unchanged(self):
         before, after = self.scenario(migrated=False), self.scenario(migrated=True)
         self.assertEqual([r[:4] for r in after], [r[:4] for r in before])
-        self.assertEqual([r[3] for r in before], [200, 200, 201, 200, 200, 200, 200, 403])
+        self.assertEqual([r[3] for r in before], [200, 200, 200, 200, 200, 200, 403])
         for b, a in zip(before, after):
             with self.subTest(call=b[:3]):
                 self.assertEqual(a[4], b[4])

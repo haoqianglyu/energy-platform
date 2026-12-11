@@ -59,6 +59,8 @@ GATED_KEYS: dict[str, dict[str, tuple[str, str]]] = {
         "fan_speed": ("", "风速档位（取值按规范）"),
     },
 }
+# 温控器点表必须带的 5 个点（室温、设定温度、开关、模式、风速）：CATEGORY_FORMS 开时发布 thermostat 表单族的点表要齐（P2-03b）。
+THERMOSTAT_KEYS = ("temp_c", "room_sp_c", "on_off", "hvac_mode", "fan_speed")
 
 
 def enabled(flag: str) -> bool:

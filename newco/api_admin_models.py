@@ -40,10 +40,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, Request
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from . import api as A
-from . import authz, listing, pollplan, profile_lint, registry, twin_site
+from . import authz, category_forms, listing, pollplan, profile_lint, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -84,6 +84,17 @@ class CategoryOut(BaseModel):
     status: str = _F("active / disabled")
     locked: bool = _F("已被型号引用：只能改名称、分组、排序、启停")
     model_count: int = _F("引用它的型号数")
+    form_kind: str | None = _F("表单族 meter / device / thermostat / sensor / gateway（开关 CATEGORY_FORMS 开时才有这个字段）", default=None)
+    model_scope: str | None = _F("型号谁能建 platform / agent（开关开时才有）", default=None)
+    spec_schema: list[dict] | None = _F("规格额定参数的表单定义（开关开时才有）", default=None)
+
+
+class SpecField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = _F("额定参数键名", pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    name: str = _F("显示名", min_length=1, max_length=40)
+    unit: str = _F("单位", default="", max_length=20)
+    required: bool = _F("是否必填", default=False)
 
 
 class CategoriesOut(BaseModel):
@@ -91,7 +102,7 @@ class CategoriesOut(BaseModel):
     items: list[CategoryOut] = _F("类别，按排序（字典，不分页）")
 
 
-class CategoryBody(BaseModel):
+class CategoryBodyV0(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
         {"code": "air_dryer", "name": "冷干机", "group_name": "空压站", "role": "asset", "legacy_kind": "other", "sort": 15}]})
     code: str = _F("类别编码：小写字母开头，字母 / 数字 / 下划线，2–40 位", max_length=40)
@@ -102,7 +113,7 @@ class CategoryBody(BaseModel):
     sort: int = _F("排序", default=0, ge=0, le=100000)
 
 
-class CategoryPatch(BaseModel):
+class CategoryPatchV0(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "电能表", "sort": 55}]})
     code: str | None = _F("新编码（只有未锁定的类别能改）", default=None, max_length=40)
     name: str | None = _F("中文名", default=None, min_length=1, max_length=40)
@@ -111,6 +122,34 @@ class CategoryPatch(BaseModel):
     legacy_kind: Literal["compressor", "meter", "ai_module", "sensor", "other"] | None = _F("device.kind 旧值（锁定后不能改）", default=None)
     sort: int | None = _F("排序", default=None, ge=0, le=100000)
     status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后也能改）", default=None)
+
+
+class CategoryBody(CategoryBodyV0):
+    """开关 CATEGORY_FORMS 开时才收三列（P2-03b）。关时带了其中任何一个（显式 null 也算），整个请求体按 P2-03b 之前的模型
+    （extra="forbid"）重新校验，422 的响应和以前逐字相同。表单族不能写成 thermostat（只由种子建）。"""
+    form_kind: Literal["meter", "device", "sensor", "gateway"] | None = _F(
+        "表单族（开关开时才收）；新建不填按角色取：gateway → gateway，其余 → device。网关角色和 gateway 表单族要对应", default=None)
+    model_scope: Literal["platform", "agent"] | None = _F("型号谁能建（开关开时才收）", default=None)
+    spec_schema: list[SpecField] | None = _F("规格额定参数的表单定义（开关开时才收）", default=None, max_length=50)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _off_gate(cls, data, handler):
+        return category_forms.off_gate(cls.__mro__[1], data, handler)
+
+
+class CategoryPatch(CategoryPatchV0):
+    """开关 CATEGORY_FORMS 开时才收三列（P2-03b）。关时带了其中任何一个（显式 null 也算），整个请求体按 P2-03b 之前的模型
+    （extra="forbid"）重新校验，422 的响应和以前逐字相同。表单族不能写成 thermostat（只由种子建）。"""
+    form_kind: Literal["meter", "device", "sensor", "gateway"] | None = _F(
+        "表单族（开关开时才收）；新建不填按角色取：gateway → gateway，其余 → device。网关角色和 gateway 表单族要对应", default=None)
+    model_scope: Literal["platform", "agent"] | None = _F("型号谁能建（开关开时才收）", default=None)
+    spec_schema: list[SpecField] | None = _F("规格额定参数的表单定义（开关开时才收）", default=None, max_length=50)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _off_gate(cls, data, handler):
+        return category_forms.off_gate(cls.__mro__[1], data, handler)
 
 
 class BrandOut(BaseModel):
@@ -368,9 +407,12 @@ def _iso(v):
     return v.isoformat(timespec="seconds") if v else None
 
 
-CAT_SQL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
-           "(SELECT count(*) FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.category_code = c.code "
-           "AND (%(full)s OR (m.status = 'active' AND b.status = 'active'))) FROM device_category c")   # 代理商只数看得见的（关口 E Codex 建议）
+_CAT_SEL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
+            "(SELECT count(*) FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.category_code = c.code "
+            "AND (%(full)s OR (m.status = 'active' AND b.status = 'active')))")   # 代理商只数看得见的（关口 E Codex 建议）
+CAT_SQL = _CAT_SEL + " FROM device_category c"
+_CAT_NEW = ("form_kind", "model_scope", "spec_schema")
+CAT_FORMS_SQL = _CAT_SEL + ", c.form_kind, c.model_scope, c.spec_schema FROM device_category c"   # 开关开时带出三列（P2-03b）
 BRAND_SQL = ("SELECT b.id, b.code, b.name, b.aliases, b.status, b.locked, "
              "(SELECT count(*) FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.brand_id = b.id "
              "AND (%(full)s OR (m.status = 'active' AND c.status = 'active'))) FROM device_brand b")
@@ -401,11 +443,41 @@ def _profile(r) -> dict:
     return d
 
 
+def _cat_sql() -> tuple[str, tuple]:
+    """开关关时 SQL 和响应都与 P2-03b 之前一字不差；开时多带三列。"""
+    return (CAT_FORMS_SQL, _CAT_COLS + _CAT_NEW) if category_forms.enabled() else (CAT_SQL, _CAT_COLS)
+
+
 def _category(c, code: str) -> dict:
-    r = c.execute(CAT_SQL + " WHERE c.code = %(code)s", {"code": code, "full": True}).fetchone()
+    sql, cols = _cat_sql()
+    r = c.execute(sql + " WHERE c.code = %(code)s", {"code": code, "full": True}).fetchone()
     if not r:
         raise ApiError(404, "category not found", "not_found")
-    return dict(zip(_CAT_COLS, r))
+    return dict(zip(cols, r))
+
+
+def _form_kind(c, code: str | None) -> str | None:
+    r = c.execute("SELECT form_kind FROM device_category WHERE code = %s", (code,)).fetchone() if code is not None else None
+    return r[0] if r else None
+
+
+def _forms_gate(body: CategoryBody | CategoryPatch) -> dict:
+    """新三列（开关开时）：返回给了且非 null 的那几个（spec_schema 转成普通列表）。开关关时带了新字段在请求体校验时就按
+    P2-03b 之前的模型报 422（category_forms.off_gate），到不了这里。"""
+    v = {k: getattr(body, k) for k in sorted(body.model_fields_set & set(_CAT_NEW)) if getattr(body, k) is not None}
+    if "spec_schema" in v:
+        v["spec_schema"] = [f.model_dump() for f in body.spec_schema]
+    return v
+
+
+def _audit_v(v: dict) -> dict:
+    """开关关时审计 detail 不带 form_kind（和合并前一致；库里照旧按角色写）。"""
+    return v if category_forms.enabled() else {k: x for k, x in v.items() if k != "form_kind"}
+
+
+def _forms_check(role: str, form_kind: str):
+    if (role == "gateway") != (form_kind == "gateway"):
+        raise ApiError(400, "网关角色的类别表单族要是 gateway，其余角色不能是 gateway", "bad_request")
 
 
 def _brand(c, bid: int) -> dict:
@@ -424,13 +496,14 @@ def _model(c, mid: int, full: bool = True) -> dict:
 
 
 @router.get("/api/admin/models/categories", tags=[T.MODELS], response_model=CategoriesOut, summary="类别列表",
-            responses=_errs(), openapi_extra=_doc())
+            responses=_errs(), openapi_extra=_doc(), response_model_exclude_unset=True)
 def categories_list(request: Request):
-    """型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。"""
+    """型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。开关 CATEGORY_FORMS 开时每项多 form_kind、model_scope、spec_schema。"""
+    sql, cols = _cat_sql()
     with A.pool.connection() as c:
         sc = _scope(c, request)
-        rows = c.execute(CAT_SQL + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code", {"full": _full(sc)}).fetchall()
-    return {"items": [dict(zip(_CAT_COLS, r)) for r in rows]}
+        rows = c.execute(sql + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code", {"full": _full(sc)}).fetchall()
+    return {"items": [dict(zip(cols, r)) for r in rows]}
 
 
 @router.get("/api/admin/models/brands", tags=[T.MODELS], response_model=BrandsOut, summary="品牌列表",
@@ -527,49 +600,77 @@ def _cat_check(c, code: str):
 
 
 @router.post("/api/admin/models/categories", status_code=201, tags=[T.MODELS], response_model=CategoryOut,
-             summary="新建类别", responses=_errs((400, "编码格式不对"), (409, "编码已存在")), openapi_extra=_doc(True))
+             summary="新建类别", responses=_errs((400, "编码格式不对；网关角色和表单族对不上"), (409, "编码已存在"), (422, "开关关时带了表单族等新字段")),
+             openapi_extra=_doc(True), response_model_exclude_unset=True)
 def category_create(body: CategoryBody, request: Request):
-    """新建一个设备类别。新类别不在标准 key 字典的设备类型里时，点表照样按 KEYS 校验测点。记审计 model.category_create。"""
+    """新建一个设备类别。新类别不在标准 key 字典的设备类型里时，点表照样按 KEYS 校验测点。记审计 model.category_create。
+    表单族按角色写（网关角色 → gateway，其余 → device），开关关着也写，免得网关类别取到列默认值 device；开关开时可以显式给。"""
     with A.pool.connection() as c:
         _scope(c, request, True)
         _cat_check(c, body.code)
-        v = body.model_dump()
+        forms = _forms_gate(body)
+        v = {**body.model_dump(exclude=set(_CAT_NEW)), "form_kind": category_forms.default_form_kind(body.role), **forms}
+        _forms_check(v["role"], v["form_kind"])
+        cols = list(v)
         try:
             with c.transaction():
-                c.execute("INSERT INTO device_category (code, name, group_name, role, legacy_kind, sort) "
-                          "VALUES (%(code)s, %(name)s, %(group_name)s, %(role)s, %(legacy_kind)s, %(sort)s)", v)
-                audit(c, request, "model.category_create", "device_category", None, v)
+                c.execute(f"INSERT INTO device_category ({', '.join(cols)}) VALUES ({', '.join(f'%({k})s' for k in cols)})",
+                          {**v, **({"spec_schema": Jsonb(v["spec_schema"])} if "spec_schema" in v else {})})
+                audit(c, request, "model.category_create", "device_category", None, _audit_v(v))
         except pg_errors.UniqueViolation:
             raise ApiError(409, "category code already exists", "already_exists") from None
         return _category(c, body.code)
 
 
-LOCKED_CAT_FIELDS = ("code", "role", "legacy_kind")   # 停用 / 启用不受锁定限制
+LOCKED_CAT_FIELDS = ("code", "role", "legacy_kind", "form_kind")   # 停用 / 启用不受锁定限制
 
 
 @router.patch("/api/admin/models/categories/{code}", tags=[T.MODELS], response_model=CategoryOut, summary="修改类别",
-              responses=_errs((400, "编码格式不对"), (404, "类别不存在"), (409, "已被型号引用，不能改编码 / 角色；或新编码已存在")),
-              openapi_extra=_doc(True))
+              responses=_errs((400, "编码格式不对；网关角色和表单族对不上"), (404, "类别不存在"),
+                              (409, "已被型号引用，不能改编码 / 角色 / 表单族；温控器类别不能改表单族；或新编码已存在"),
+                              (422, "开关关时带了表单族等新字段")),
+              openapi_extra=_doc(True), response_model_exclude_unset=True)
 def category_update(code: Annotated[str, Path(description="类别编码")], body: CategoryPatch, request: Request):
-    """改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind → 409（库层触发器另有兜底）。"""
-    v = body.model_dump(exclude_unset=True, exclude_none=True)
+    """改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind、表单族 → 409（改编码库层触发器另有兜底；
+    改表单族在写的事务里锁住类别行再查一次 locked，挡住并发新建第一个型号）。
+    表单族不能改成 thermostat，温控器类别（thermostat）也不能改走、不能改编码（P2-03a 的回滚 / 撤种子按编码加表单族认种子行）；
+    改角色跨了网关 / 非网关时表单族跟着按角色换。"""
+    v = {k: x for k, x in body.model_dump(exclude_unset=True, exclude_none=True).items() if k not in _CAT_NEW}
     with A.pool.connection() as c:
         _scope(c, request, True)
+        v.update(_forms_gate(body))
         old = _category(c, code)
         if "code" in v:
             _cat_check(c, v["code"])
             if v["code"] == code:
                 v.pop("code")
+        if "role" in v or "form_kind" in v or "code" in v:   # 表单族要跟角色对得上；关着时也要读（改角色时跟着换），不进响应
+            fk = _form_kind(c, code)
+            new_fk = v.get("form_kind") or (fk if (fk == "gateway") == (v.get("role", old["role"]) == "gateway")
+                                            else category_forms.default_form_kind(v["role"]))
+            # 温控器类别不能改编码：开关关着也拦（裁定，#167 第 2 轮）。form_kind = thermostat 的行只有种子
+            # deploy/db/seed/room-thermostat.sql 会建，种子是打开开关前人工执行的；没执行种子的库（开关关着的正常状态）这里和以前逐字相同。
+            # 执行了种子、开关还没开的那段时间，也要保证 99zu 回滚 / 撤种子能按编码加表单族认出这一行（close-163）。
+            if fk == "thermostat" and (new_fk != "thermostat" or "code" in v):
+                raise ApiError(409, f"类别 {code} 是温控器表单族，不能改编码、表单族或改成网关角色", "conflict")
+            _forms_check(v.get("role", old["role"]), new_fk)
+            v.pop("form_kind", None)
+            if new_fk != fk:
+                v["form_kind"] = new_fk
+            old = {**old, "form_kind": fk}
         if old["locked"] and any(k in v and v[k] != old[k] for k in LOCKED_CAT_FIELDS):
             raise ApiError(409, f"类别 {code} 已被型号引用，只能改名称、分组、排序和启停", "conflict")
         if not v:
-            return old
+            return _category(c, code)
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         try:
             with c.transaction():
-                c.execute(f"UPDATE device_category SET {sets}, updated_at = now() WHERE code = %(_old)s", {**v, "_old": code})
+                if "form_kind" in v and c.execute("SELECT locked FROM device_category WHERE code = %s FOR UPDATE", (code,)).fetchone()[0]:
+                    raise ApiError(409, f"类别 {code} 已被型号引用，只能改名称、分组、排序和启停", "conflict")
+                c.execute(f"UPDATE device_category SET {sets}, updated_at = now() WHERE code = %(_old)s",
+                          {**v, "_old": code, **({"spec_schema": Jsonb(v["spec_schema"])} if "spec_schema" in v else {})})
                 audit(c, request, "model.category_update", "device_category", None,
-                      {"code": code, "before": {k: old[k] for k in v}, "after": v})
+                      {"code": code, "before": _audit_v({k: old[k] for k in v}), "after": _audit_v(v)})
         except pg_errors.UniqueViolation:
             raise ApiError(409, "category code already exists", "already_exists") from None
         except (pg_errors.RestrictViolation, pg_errors.ForeignKeyViolation):
@@ -703,6 +804,14 @@ def _same_no(c, brand_id: int, model_no: str) -> str:
     return r[0] if r else model_no
 
 
+def _rated_check(c, category_code: str, rated: dict | None):
+    """开关开时按类别的表单族查额定参数必填项（电表的相数、是否外接互感器；传感器的量程）。"""
+    if category_forms.enabled():
+        errs = category_forms.model_issues(_form_kind(c, category_code), rated)
+        if errs:
+            raise ApiError(422, "；".join(errs), "validation_failed")
+
+
 def _refs_active(c, category_code: str | None, brand_id: int | None):
     if category_code is not None and not c.execute(
             "SELECT 1 FROM device_category WHERE code = %s AND status = 'active'", (category_code,)).fetchone():
@@ -725,6 +834,7 @@ def model_create(body: ModelBody, request: Request):
         P.require_admin_scope(FEATURE, True)
         _refs_active(c, body.category_code, body.brand_id)
         _check_twin_template(v["twin_template"])
+        _rated_check(c, body.category_code, v["rated"])
         try:
             with c.transaction():
                 registry.brand_lock(c, body.brand_id)
@@ -795,6 +905,8 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
                                (model_id,)).fetchone():   # 曾发布过就永久锁定（全部停用后也不放开）
             raise ApiError(409, "型号已有发布的点表版本，不能改类别 / 品牌 / 厂家型号", "conflict")
         _refs_active(c, v.get("category_code"), v.get("brand_id"))
+        if "category_code" in v or "rated" in v:
+            _rated_check(c, v.get("category_code", old["category_code"]), v.get("rated", old["rated"]))
         if not v:
             return old
         args = {**v, "_id": model_id}
@@ -927,6 +1039,10 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
             if st and (st[0] == "retired" or st[1] == "retired"):   # 第 2 段遗留：停产型号 / 已停用用法下的旧草稿不能再发布
                 raise ApiError(409, "型号已停产或该用法已停用，草稿不能发布", "state_changed")
             errs = registry.validate_profile(r[4])
+            if category_forms.enabled():   # 按表单族多查的（P2-03b）：温控器 5 个标准点、带协议设备第一次发布要有规格
+                fk = c.execute("SELECT c.form_kind, m.status FROM device_model m JOIN device_category c ON c.code = m.category_code "
+                               "WHERE m.id = %s", (r[1],)).fetchone()
+                errs += category_forms.publish_issues(c, fk[0], r[1], fk[1], r[4])
             if errs:
                 raise ApiError(422, "点表校验不通过：" + "；".join(errs), "validation_failed")
             if profile_lint.enforce():   # 规划问题 N9：默认不拦；开了才按规范拦 error 级（validate 那部分上面已经拦过）

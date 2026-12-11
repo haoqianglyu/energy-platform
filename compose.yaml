@@ -147,6 +147,7 @@ services:
       PROJECT_DEVICE_CONFIG: ${PROJECT_DEVICE_CONFIG:-0}   # 项目设备配置总开关（newco/api_admin_devcfg.py）：0 = 整组接口 404；1 = 可配设备、提交 / 下发版本
       ENERGY_CONFIG: ${ENERGY_CONFIG:-0}   # 用电分类管理接口总开关（newco/api_admin_energy.py）：0 = 整组接口 404；看板的总表口径不受它影响
       AI_CHAT: ${AI_CHAT:-0}   # AI 问询总开关（第二期 AI 线）：0 = 设备别名、找设备、问答建任务 / 取结果接口整组 404；agent 服务里同名一行
+      CATEGORY_FORMS: ${CATEGORY_FORMS:-0}   # 按类别表单族校验（newco/category_forms.py，P2-03b）：0 = 类别接口不带新列、不做新校验、测点计量对象接口 404；打开前先手工执行房间温控器类别种子（P2-03a）
       PROFILE_LINT: ${PROFILE_LINT:-0}   # 型号详情带《型号与点表规范》检查结果 lint（newco/profile_lint.py，P2-08a）：0 = 不带这个字段
       PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}   # 1 = 发布点表时另拦规范 error 级（缺类别必填测点）；0 = 发布判定同合并前
       ALARM_RULES_SOURCE: ${ALARM_RULES_SOURCE:-yaml}   # 告警规则读哪边（newco/alarm_rules.py）：yaml = 同上线前；db = 读库（关口 H 后再切）
