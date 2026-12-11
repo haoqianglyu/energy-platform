@@ -28,7 +28,7 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 - 三条线各自内部串行，线与线之间并行。两个人手时：一人型号线，一人先 AI 线再接点表线。
 - 改同一块界面的 PR 不并行，按这个顺序串：P2-02 → P2-04a → P2-04b → P2-11c（都改项目详情的设备配置和添加设备对话框）；P2-02 → P2-05 → P2-07 → P2-10 → P2-30b（都改型号库列表和详情）。
-- 迁移文件名按**实际合并顺序**取号，谁先合谁占下一个号。下面写的是按建议顺序排出来的暂定名。
+- 迁移文件名按**实际合并顺序**取号，谁先合谁占下一个号。标「（实际）」的是已开 PR 占用的号（99zq 别名、99zr 规格、99zs 问答通道、99zt 只读账号、99zu 类别三列），其余是按这个顺序顺延的暂定名，开工前再查一次 main 和在途 PR。
 
 ## 2. PR 清单
 
@@ -36,37 +36,37 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 | 编号 | 内容 | 行数 | 风险 | 依赖 | 迁移（暂定名） | 开关（默认） |
 |---|---|---|---|---|---|---|
-| P2-01a | 规格表和回填（库） | 250 | 高（迁移、compose） | 无 | `99zr-model-spec.sql` | — |
+| P2-01a | 规格表和回填（库） | 250 | 高（迁移、compose） | 无 | `99zr-model-spec.sql`（实际） | — |
 | P2-01b | 规格接口、配入带规格（后端） | 550 | 高（api_admin*、registry.py） | 01a | — | `MODEL_SPEC`=0 |
 | P2-02 | 系列 / 规格页面、添加设备选规格（前端） | 500 | 中 | 01b | — | 同上 |
-| P2-03a | 类别加表单族等三列、房间温控器类别（库） | 250 | 高（迁移） | 01a | `99zs-category-forms.sql` | — |
+| P2-03a | 类别加表单族等三列、房间温控器类别（库） | 250 | 高（迁移） | 01a | `99zu-category-forms.sql`（实际） | — |
 | P2-03b | 按表单族校验、测点计量对象可写（后端） | 450 | 高（api_admin*） | 03a | — | `CATEGORY_FORMS`=0 |
 | P2-04a | 添加设备：公共部分抽组件 + 电表、设备两套（前端） | 550 | 中 | 03b、02 | — | 同上 |
 | P2-04b | 添加设备：温控器、传感器两套（前端） | 500 | 中 | 04a | — | 同上 |
 | P2-05 | 新建型号按类别分表单（前端） | 400 | 中 | 03b、02 | — | 同上 |
-| P2-06a | 型号和品牌归属、可见范围过滤（库 + 后端只读侧） | 500 | 高（迁移、api_admin*） | 01b | `99zu-model-owner.sql` | `AGENT_MODELS`=0 |
+| P2-06a | 型号和品牌归属、可见范围过滤（库 + 后端只读侧） | 500 | 高（迁移、api_admin*） | 01b | `99zv-model-owner.sql` | `AGENT_MODELS`=0 |
 | P2-06b | 代理商写型号、私有品牌、越权测试（后端） | 550 | 高（authz.py、api_admin*） | 06a、03a | — | 同上 |
 | P2-07 | 代理商型号库页：公共 / 我的（前端） | 450 | 中 | 06b、05 | — | 同上 |
 | P2-08a | 《型号与点表规范》、必填点字典、自动检查（后端） | 450 | 高（api_admin* 发布路径） | 无（建议 06b 后） | — | `PROFILE_LINT_ENFORCE`=0 |
 | P2-08b | 型号详情默认告警字段名对齐（前端小修） | 80 | 中 | 无 | — | — |
-| P2-09a | 提交单、自动检查、实测取证（库 + 后端） | 550 | 高（迁移、api_admin*） | 06b、08a | `99zv-model-submission.sql` | `MODEL_REVIEW`=0 |
+| P2-09a | 提交单、自动检查、实测取证（库 + 后端） | 550 | 高（迁移、api_admin*） | 06b、08a | `99zw-model-submission.sql` | `MODEL_REVIEW`=0 |
 | P2-09b | 审核、原地转公共、复制为私有（后端） | 450 | 高（api_admin*） | 09a | — | 同上 |
 | P2-10 | 提交到公共库、型号审核页（前端） | 500 | 中 | 09b、07 | — | 同上 |
 | P2-27a | 点表数据类型：32 位整数、按位取值（网关 + 校验） | 500 | 高（数据链路、cfgcheck.py 配置下发、siteconf.py 站点配置） | 无 | — | `POINT_TYPES_EXT`=0 |
 | P2-27b | 点表上传认新类型（前端） | 150 | 中 | 27a | — | 同上 |
 | P2-32 | 自定义点（`x_` 前缀，后端） | 400 | 高（registry.py） | 08a | — | `CUSTOM_POINTS`=0 |
-| P2-28a | 导入任务表、上传、费用上限（库 + 后端） | 550 | 高（迁移、api_admin*） | 08a、12a | `99zw-profile-import.sql` | `PROFILE_AI_IMPORT`=0 |
+| P2-28a | 导入任务表、上传、费用上限（库 + 后端） | 550 | 高（迁移、api_admin*） | 08a、12a | `99zx-profile-import.sql` | `PROFILE_AI_IMPORT`=0 |
 | P2-28b | 文件抽取（agent 容器，子进程） | 500 | 高（compose、依赖进镜像） | 28a | — | 同上 |
 | P2-29a | AI 整理：提示词、结构化输出、两遍对比 | 500 | 中 | 28b | — | 同上 |
 | P2-29b | 程序检查、评测集 | 550 | 中 | 29a、32 | — | 同上 |
 | P2-30a | 确认、存草稿、「未实测」标记（后端） | 400 | 高（api_admin*） | 29b | — | 同上 |
 | P2-30b | 导入向导（前端） | 600 | 中 | 30a、27b | — | 同上 |
 | P2-31 | 截图和扫描件（看图模型） | 350 | 中 | 30b、问题 N10 | — | `PROFILE_AI_VISION`=0 |
-| P2-11a | 设备别名表和接口（库 + 后端） | 350 | 高（迁移、api_admin*） | 无 | `99zq-device-alias.sql` | `AI_CHAT`=0 |
+| P2-11a | 设备别名表和接口（库 + 后端） | 350 | 高（迁移、api_admin*） | 无 | `99zq-device-alias.sql`（实际） | `AI_CHAT`=0 |
 | P2-11b | 「找设备」：打分函数和只读接口（后端） | 400 | 中 | 11a | — | 同上 |
 | P2-11c | 设备配置里编辑别名（前端） | 200 | 中 | 11a | — | 同上 |
-| P2-12a | 问答任务通道：表、建任务 / 取结果接口、agent 领任务 | 550 | 高（迁移、api_ai.py） | 11b | `99zt-agent-chat.sql` | 同上 |
-| P2-12c | 问答专用全站只读账号 `ai-chat`（库 + 鉴权） | 450 | 高（迁移、authz.py、api.py 登录和写拦截、compose、seed 脚本） | 无（12b 之前合） | `99zx-platform-reader.sql` | 账号没设密码 = 关 |
+| P2-12a | 问答任务通道：表、建任务 / 取结果接口、agent 领任务 | 550 | 高（迁移、api_ai.py） | 11b | `99zs-agent-chat.sql`（实际） | 同上 |
+| P2-12c | 问答专用全站只读账号 `ai-chat`（库 + 鉴权） | 450 | 高（迁移、authz.py、api.py 登录和写拦截、compose、seed 脚本） | 无（12b 之前合） | `99zt-platform-reader.sql`（实际） | 账号没设密码 = 关 |
 | P2-12b | 问答逻辑：去掉实验台硬编码、候选约束、反问、补位号 | 550 | 中 | 12a、12c | — | 同上 |
 | P2-13a | 看板对话抽屉、候选点选（前端） | 500 | 中 | 12b | — | 同上 |
 | P2-13b | 问法评测集和回归脚本 | 300 | 低 | 12b | — | — |
@@ -146,7 +146,7 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 **P2-11a 别名表和接口。** 新表 `device_alias`（`device_id`、`alias`、`source` manual / learned、`created_by`、`created_at`；同一设备下别名归一后唯一）。管理平台接口：列表、加、删，权限跟设备配置一样（平台、代理商可写，限本代理商项目），写审计。
 
-**P2-11b 找设备。** 新文件 `newco/devfind.py`：纯函数，输入用户说的词和一个站的设备清单（名称、位号、别名、类型、型号、区域路径），输出带分数的候选；支持拼音全拼和首字母（新依赖 pypinyin，纯 Python）。只读接口 `GET /api/sites/{site}/devices/find?q=`，按站点可见范围鉴权。区域用第一期的 `station_area`。验收：一组固定用例（别名、错别字、首字母、「2 号」对「二号」、两台同名）钉住排序。
+**P2-11b 找设备。** 新文件 `newco/devfind.py`：纯函数，输入用户说的词和一个站的设备清单（名称、位号、别名、类型、型号、区域路径），输出带分数的候选；支持拼音全拼和首字母（新依赖 pypinyin，纯 Python）。只读接口 `GET /api/sites/{site}/devices/find?q=`，只给平台管理员、且站点在其可见范围内（比原写的「按站点可见范围」更严，和 P2-12a「只有平台能问」一致，#155 实现）。区域用第一期的 `station_area`。验收：一组固定用例（别名、错别字、首字母、「2 号」对「二号」、两台同名）钉住排序。
 
 **P2-11c 前端。** `DeviceConfigTab.vue` 的设备行详情里加「别名」一栏，学来的别名带「学习」标记，可删。
 
@@ -160,7 +160,7 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 **P2-12c 问答专用全站只读账号（追加拍板，高风险：权限模型改动）。** 取舍见 4.2 节「N3 的做法」。不依赖别的 PR，要在 12b 之前合。
 
-- **迁移** `99zx-platform-reader.sql`：新表 `platform_reader`（`user_id` 主键、外键指向 `users`，`note`，`created_at`）；建平台侧账号 `ai-chat`（`tenant_id` 为空，和租户账号 `ai-agent` 不是一类；不设密码）并登记进表，两条插入都用 `ON CONFLICT DO NOTHING`。`newco_api` 只给 `SELECT`——api 进程被利用也造不出第二个全站只读账号，登记和撤销只能走迁移或运维 SQL；`newco_agent` 不授权。不动 `user_scopes` 的表、约束、触发器，不改任何旧迁移，不动 `ai-agent` 的账号和授权。反向 SQL：删该账号的会话 → 删登记行 → 停用账号 → 删表 → 删台账行。回滚后重新合入时，迁移不会把停用的账号改回启用，要手工启用，写进 PR 描述。
+- **迁移** `99zt-platform-reader.sql`：新表 `platform_reader`（`user_id` 主键、外键指向 `users`，`note`，`created_at`）；建平台侧账号 `ai-chat`（`tenant_id` 为空，和租户账号 `ai-agent` 不是一类；不设密码）并登记进表，两条插入都用 `ON CONFLICT DO NOTHING`。`newco_api` 只给 `SELECT`——api 进程被利用也造不出第二个全站只读账号，登记和撤销只能走迁移或运维 SQL；`newco_agent` 不授权。不动 `user_scopes` 的表、约束、触发器，不改任何旧迁移，不动 `ai-agent` 的账号和授权。反向 SQL：删该账号的会话 → 删登记行 → 停用账号 → 删表 → 删台账行。回滚后重新合入时，迁移不会把停用的账号改回启用，要手工启用，写进 PR 描述。
 - **鉴权**（`newco/authz.py` 的 `load`，仍是权限唯一入口）：账号在 `platform_reader` 里 → 可见站 = 当前全部站（「在不在表里」由会话校验 `_session_user` 那条 SQL 顺带查出来放进 `request.state.user`，写拦截也要用它，不多一次查询；不并进 `SCOPE_SQL`，免得它和反查 `STATION_USERS_SQL` 跟着改），站上的角色记成 `platform_reader`。这个记号不进 `roles` 表、`ROLE_ORDER`、`ADMIN_CAPS`、`ACK_ROLES`，所以管理平台按能力表判的接口全部拒绝（不做能力检查的两个 GET 是例外，见验收①），确认 / 指派 / 处置告警这些按角色判的接口也全部拒绝；看板的读接口按「站点可见」放行，问答工具现在用到的 `/api/overview`、`realtime`、`history`、`runs`、`alarms`、`stations` 都属于这一类。站是每次请求现查的，以后新建的站自动覆盖。
 - **三道限制**：① 登记账号的所有非 GET 请求在登录校验中间件里直接 403（同 `READONLY_LOGINS` 的做法，放行登录和退出）——有些写接口只看站点可见不看角色（例如日报反馈），不能靠角色表兜；② 这类账号只能从内网直连登录：带 `X-Forwarded-For` 的登录请求（经 Caddy 进来的都带）在验密码之前直接拒绝，回和密码错误一样的 401，记一条失败审计，**只计 IP 的限流键、不计账号的限流键**（`api.py:150-160`；计了的话公网连打 10 次就能让内网的 agent 登录被 429），密码泄露了从公网也登不上（待核实：线上 Caddy 确实给每个请求加这个头，合并前在实验环境抓一次）；③ 密码 `AGENT_CHAT_API_PASSWORD` 只写在 `.env`、只注入 agent 容器（`NEWCO_CHAT_API_USER` / `NEWCO_CHAT_API_PASSWORD`），`scripts/seed-test-users.sh` 写哈希，没配这个变量就不写，账号登不上。
 - **agent 侧**：问答线程里一个 `PlatformApi` 实例，用 `ai-chat` 登录一次、401 时重登（现有做法），整个线程共用；每个任务在外面包一层锁站（P2-12b），不是每问一次新建实例、登录一次。巡检、日报、命令行照旧用 `NEWCO_API_USER`（`ai-agent`）的实例，两边不共用会话。
@@ -182,13 +182,13 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 | 开关 | 管什么 | 谁读 | 打开的前提 |
 |---|---|---|---|
-| `MODEL_SPEC` | 规格接口、配入带规格、前端「规格」 | api | 01a–02 合完；演示型号整理好规格 |
-| `CATEGORY_FORMS` | 按类别校验和四套表单 | api | 03a–05 合完；已手工执行 `deploy/db/seed/room-thermostat.sql` 插入温控器类别 |
+| `MODEL_SPEC` | 规格接口、配入带规格、前端「规格」 | api | 01a–02 合完；演示型号整理好规格；#159「开关打开前必须完成」5 条：原位更换同型号不同规格时 spec_id / rated 不跟着变、移回不看规格、规格 rated 只在配入时抄一次（要不要「按规格重新同步」待定）、99zr 之后新建的型号 spec_id 为空（重跑 99zr 补齐或接受「空 = 默认规格」） |
+| `CATEGORY_FORMS` | 按类别校验和四套表单 | api | 03a–05 合完、#159 已合（「设备至少一条规格」要靠它给新型号建默认规格）；执行种子前先查有没有 `room_thermostat` 行、贴进部署记录，再手工执行 `deploy/db/seed/room-thermostat.sql`；#167「开关打开前」清单：原位更换 / 移回不走表单族校验、配入响应不回 area_id 等、计量对象指向已移出设备不清空、`THERMOSTAT_KEYS` 并进 P2-08a |
 | `AGENT_MODELS` | 代理商建私有型号和品牌 | api | 06a–07 合完；越权矩阵全过；问题 14 |
 | `PROFILE_LINT` | 型号详情带出 `lint` 检查结果 | api | 08a 合完 |
 | `PROFILE_LINT_ENFORCE` | 发布时拦规范「错误」级 | api | `PROFILE_LINT` 已开；现有点表 lint 快照里没有错误级 |
 | `MODEL_REVIEW` | 提交公共库和审核 | api | 09a–10 合完；`AGENT_MODELS` 已开；问题 15 |
-| `POINT_TYPES_EXT` | 点表可用 32 位整数和按位取值 | api | 目标网关已手工升到 0.3.0（强哥同意） |
+| `POINT_TYPES_EXT` | 点表可用 32 位整数和按位取值 | api（网关本地 YAML 另读网关进程自己的同名变量） | 目标网关已手工升到 0.3.0（强哥同意）；`/api/admin/me` 关时不出现 `point_types_ext` 键，前端只认 `=== true`（`CATEGORY_FORMS` 同） |
 | `CUSTOM_POINTS` | `x_` 自定义点可发布 | api | 问题 24 |
 | `PROFILE_AI_IMPORT` | 点表 AI 导入全流程 | api、agent | 28a–30b 合完；评测集有准确率；问题 25、26 |
 | `PROFILE_AI_VISION` | 截图和扫描件 | agent | 问题 N10 |
@@ -259,7 +259,7 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 | # | 原规划怎么说 | 现在的代码 | 影响 |
 |---|---|---|---|
-| 1 | 迁移从 `99zh-` 起取号 | 已用到 `99zp-agent-brand.sql`（`99zo` 空着但不能用，新文件必须排在最后一个之后） | 本期从 `99zq-` 起。到 `99zz-` 共 10 个号，本期用 8 个。用完后接 `99zza-`、`99zzb-`……：`scripts/migrate.sh` 强制 `LC_ALL=C` 按字节序排，`-`（0x2D）小于字母，所以 `99zz-x.sql` 排在 `99zza-y.sql` 前面，已用 `LC_ALL=C sort` 实测；`scripts/test-db.sh` 和 CI 用的是同一个通配 `[4-9]*.sql`，但没设 `LC_ALL=C`，顺序取决于区域设置（ubuntu 运行器默认 C.UTF-8，结果相同）；依赖前一个文件的迁移不要跨 `99zz-` / `99zza-` 这个边界 |
+| 1 | 迁移从 `99zh-` 起取号 | 已用到 `99zp-agent-brand.sql`（`99zo` 空着但不能用，新文件必须排在最后一个之后） | 本期从 `99zq-` 起。到 `99zz-` 共 10 个号，本期用 8 个（实际顺序见第 2 节表格）。用完后接 `99zza-`、`99zzb-`……：`scripts/migrate.sh` 强制 `LC_ALL=C` 按字节序排，`-`（0x2D）小于字母，所以 `99zz-x.sql` 排在 `99zza-y.sql` 前面，已用 `LC_ALL=C sort` 实测；`scripts/test-db.sh` 和 CI 用的是同一个通配 `[4-9]*.sql`，但没设 `LC_ALL=C`，顺序取决于区域设置（ubuntu 运行器默认 C.UTF-8，结果相同）；依赖前一个文件的迁移不要跨 `99zz-` / `99zza-` 这个边界 |
 | 2 | 点表只能粘 JSON（第二章 #13） | 第一期已做模板上传（`POST /api/admin/models/profile-plan`、`PointmapUpload.vue`、`newco/pollplan.py`），发布校验已加网关上限和倍率 0 | AI 导入存草稿时复用 `pollplan` 生成轮询块，不重写 |
 | 3 | 「最低网关版本这个机制已经有了」 | 只有一半：协议字段和网关端检查有（`gwconfig.py:146、540`，`configd.py:166`），但 `siteconf.build_pack` 从不写这个字段，一直是 `"0"`；平台也不存网关上报的程序版本 | P2-27a 要补上写入；提交前预检做不了，留给 OTA |
 | 4 | P2-27「最好等 OTA 做完再推到现场」 | OTA 不在本期 | 合并但开关关住，见 P2-27a 和问题 N1 |
@@ -274,10 +274,12 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 | 13 | 手机端靠人看，脚本不在 CI | 第一期已接进 CI（`web-mobile`），标准视口是 390 / 430 / 横屏；360 只有孪生图在跑 | 本期新页面在清单里另加 360 |
 | 14 | 默认告警字段名前后端不一致，「写规范时统一」 | 仍然不一致 | 单独小 PR P2-08b，不等规范 |
 | 15 | 规划 8.2 型号线 + AI 线共 18 个 PR | 按 600 行上限和前后端分开重拆 | 34 个。多出来的主要是「库 / 后端」拆两个、AI 导入的后端拆细、新增 P2-32 自定义点和 P2-12c 问答账号 |
+| 16 | 4.2：`smart_plug`、`lora_node`「先归传感器」 | 传感器表单族要量程、接入方式只放 485 / 采集模块通道；这两类都没有量程，LoRa 节点和 `ai_module` 是同一种东西 | 改归 `device`（#167 评审时 Fable 裁定，改在 99zu 回填，#163 的 9bd8f94）。已经跑过旧版 99zu 的库要手工 `UPDATE device_category SET form_kind='device' WHERE code IN ('lora_node','smart_plug') AND form_kind='sensor'` |
+| 17 | 2.1：管理平台的开关放进 `/api/admin/me` 的 `features` | 已有三个开关关时写 `false` | 本期新开关关时**不出现键**，保证关时响应逐字不变；前端一律 `=== true`（不能照 `devcfg.js` 的 `!== false`） |
 
 ## 6. 不在本文范围、但会碰到的
 
 - 接入线回来时：传感器表单里置灰的两种 LoRa 接入方式（P2-04b）、网关程序版本入库和提交前预检（P2-27a 留的口子）要接上。
 - 告警线暂停中。`x_` 自定义点不参与默认告警；告警线恢复后要不要支持，那时再定。
 - **以后把问答开放给代理商或客户时**（强哥：现阶段不做）：做「委托令牌」——agent 以提问人的身份读数据，提问人看得见什么就只能问什么，要改 `newco/auth.py`（登录和会话），单独开高风险 PR；同时把建任务 / 取结果的「平台身份」检查换成按角色和按站的入口条件，费用上限改成按代理商或按客户计。`ai-chat` 全站只读只留给平台内部用，不能直接拿来给非平台账号答题：它不知道提问人能看哪些站。
-- 本文全部 PR 只合并不部署。第一次部署时 8 个迁移会一次跑完，部署 PR 里要列出文件清单和各自的锁（`99zq` 新表外键指向 `device`；`99zr` 改 `device`、`device_asset`；`99zs` 给 `point` 加授权；`99zu` 改 `device_model`、`device_brand`；`99zw` 改 `model_profile`；`99zx` 新表外键指向 `users`，不碰 `user_scopes`；都是加可空列或外键，正常毫秒级），并按 `REVIEW.md` 12.3 第 6 条选时段。
+- 本文全部 PR 只合并不部署。第一次部署时 8 个迁移会一次跑完，部署 PR 里要列出文件清单和各自的锁（`99zq` 新表外键指向 `device`；`99zr` 改 `device`、`device_asset`；`99zs` 问答任务新表；`99zt` 新表外键指向 `users`，不碰 `user_scopes`；`99zu` 改 `device_category`、给 `point` 加列级授权；`99zv` 改 `device_model`、`device_brand`；`99zx` 改 `model_profile`；都是加可空列或外键，正常毫秒级），并按 `REVIEW.md` 12.3 第 6 条选时段。
