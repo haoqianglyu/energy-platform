@@ -180,10 +180,10 @@ try {
 
   // 5 右栏、隐藏 / 恢复、底栏（E3a）：页签问题清单「去摆放」→ 编辑器选中 4#、居中；双击改名；H 隐藏、眼睛恢复；底栏定位
   p = await page({ 'newco.twinEditor.tipSeen': '1' }); await go(p, '/projects/21?tab=twin')
-  await p.getByTestId('twin-issue-place').first().click(); await ready(p); await sleep(300)
+  await p.getByTestId('twin-issue-place').first().focus(); await p.keyboard.press('Enter'); await ready(p); await sleep(300)   // 用键盘：回车不被整行拦下
   const cb = await p.getByTestId('twin-canvas').boundingBox(), ub = await node(p, 'c4').boundingBox()
-  check(p.url().includes('select=c4') && (await p.getByTestId('twin-dev-props').textContent()).includes('4# 空压机') && ub.x >= cb.x && ub.x + ub.width <= cb.x + cb.width && ub.y >= cb.y && ub.y + ub.height <= cb.y + cb.height,
-    '「去摆放」进编辑器：选中 4#、右栏是它、4# 整个在画布里（适应窗口后已经看得见，不再挪）')
+  check(p.url().includes('/twin?select=c4') && (await p.getByTestId('twin-dev-props').textContent()).includes('4# 空压机') && ub.x >= cb.x && ub.x + ub.width <= cb.x + cb.width && ub.y >= cb.y && ub.y + ub.height <= cb.y + cb.height,
+    '「去摆放」（键盘回车）进编辑器：选中 4#、右栏是它、4# 整个在画布里（适应窗口后已经看得见，不再挪）')
   await p.getByRole('button', { name: '适应窗口' }).click(); await sleep(150); await node(p, 'c1').dblclick(); await sleep(150)
   check(await p.getByTestId('twin-name').evaluate((el) => el === document.activeElement), '双击设备：焦点进右栏名称框')
   await p.keyboard.type('主机 A'); await sleep(100)
@@ -200,8 +200,8 @@ try {
   await p.keyboard.press('Escape'); await sleep(100)   // 先取消选中，再从底栏定位回 4#
   await p.getByTestId('twin-issue-locate').click(); await sleep(150)
   const [lx, ly] = await mid(p, 'c4'), lb = await p.getByTestId('twin-canvas').boundingBox()
-  check((await p.getByTestId('twin-dev-props').textContent()).includes('4# 空压机') && Math.abs(lx - lb.x - lb.width / 2) < 40 && Math.abs(ly - lb.y - lb.height / 2) < 40,
-    `放大后 4# 出了画布，底栏「定位」：选中 4#、挪到正中（离中心 ${Math.round(lx - lb.x - lb.width / 2)}, ${Math.round(ly - lb.y - lb.height / 2)} px）`)
+  check((await p.getByTestId('twin-dev-props').textContent()).includes('4# 空压机') && Math.abs(lx - lb.x - lb.width / 2) < 40 && Math.abs(ly - lb.y - (lb.height - 44) / 2) < 40,
+    `放大后 4# 出了画布，底栏「定位」：选中 4#、挪到可见区正中（缩放条上面那块；离中心 ${Math.round(lx - lb.x - lb.width / 2)}, ${Math.round(ly - lb.y - (lb.height - 44) / 2)} px）`)
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
   await close(p)
 
