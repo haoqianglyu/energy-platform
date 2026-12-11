@@ -9,8 +9,9 @@
 
 - 登记账号的可见站 = 当前全部站（跨租户，以后新建的站自动覆盖），`GET /api/stations` 里每个站的 `roles` 是 `["platform_reader"]`；看板读接口按站点可见放行。管理平台接口除 `GET /api/admin/me`（`role` 为空、`caps` 全 none）和 `GET /api/admin/settings/public` 外都是 403；按角色判的接口（确认告警、「谁能看我的数据」等）403。
 - 登记账号的所有非 GET 请求（退出除外）403 `readonly_account`。
-- `POST /api/auth/login`：登记账号带 `X-Forwarded-For` 的登录一律 401 `invalid_credentials`（和密码错一样），审计 `auth.login_failed` 的 `detail.reason = forwarded`。
+- `POST /api/auth/login`：登记账号带 `X-Forwarded-For` 的登录一律 401 `invalid_credentials`（和密码错一样），审计 `auth.login_failed` 的 `detail.reason = forwarded`；登录名和登记账号只差大小写时同样处理（只计 IP 限流键）。
 - `POST /api/admin/users/{user_id}/disable|enable|reset-password`：目标是登记账号时 403。
+- `POST /api/admin/users`、`POST /api/admin/agents/{agent_id}/users`：登录名和登记账号只差大小写（如 `AI-Chat`）时 409 `already_exists`。
 
 ## 2026-12-10 · P2-12a：AI 问答任务通道（建任务 / 取结果，agent 先接假应答）
 
