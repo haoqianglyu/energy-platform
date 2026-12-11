@@ -1,4 +1,6 @@
--- 各类别的规格参数表单定义（device_category.spec_schema，P2-05 补；裁定见规划 P2-05「类别规格参数」）。不是迁移：不放 deploy/db/init/，
+-- 各类别的规格参数表单定义（device_category.spec_schema，P2-05 补）。依据：docs/platform-plan/phase2-model-ai.md 的 P2-05 条目
+--   （规格参数表单按 spec_schema 生成）和第 3 节开关清单 CATEGORY_FORMS 一行（何时执行）；9 个类别、各项参数和 type 的裁定见本 PR 描述，
+--   清单同 tests/test_category_spec_seed.py 的 EXPECTED_ROWS。不是迁移：不放 deploy/db/init/，
 --   migrate.sh / test-db.sh / CI 都不会跑它，compose.yaml 也不挂载。
 -- 什么时候执行：99zu 之后、打开开关 CATEGORY_FORMS 之前手工执行一次（和 room-thermostat.sql 同一批，先后无所谓）。
 --   开关关着时类别接口不带 spec_schema，执行后对线上没有可见影响；开关开着时执行，新建型号对话框立刻多出这些输入框（必填项挡提交），先跟业务方说一声。

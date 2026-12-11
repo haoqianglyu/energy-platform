@@ -23,20 +23,27 @@ ROOT = Path(__file__).resolve().parents[1]
 SEED = SEED_DIR / "category-spec-schema.sql"
 SEED_RB = SEED_DIR / "category-spec-schema-rollback.sql"
 RESERVED = {"phase", "ext_ct", "range", *FORM_RATED_KEYS, "load_mpa", "unload_mpa", "target_mpa", "min_speed", "drive"}
-# 裁定第 2 节的清单：类别 → [(key, 必填, type)]
-EXPECTED = {
-    "compressor": [("rated_kw", True, "number"), ("fad_m3min", True, "number"), ("rated_mpa", False, "number"),
-                   ("sp_kw_per_m3min", False, "number"), ("cooling", False, "text")],
-    "chiller": [("cap_kw", True, "number"), ("rated_kw", True, "number"), ("cop", False, "number"), ("iplv", False, "number"),
-                ("chw_m3h", False, "number"), ("cw_m3h", False, "number"), ("refrigerant", False, "text")],
-    "pump": [("rated_kw", True, "number"), ("flow_m3h", False, "number"), ("head_m", False, "number"), ("speed_rpm", False, "number")],
-    "cooling_tower": [("rated_kw", True, "number"), ("flow_m3h", False, "number")],
-    "vfd": [("rated_kw", True, "number"), ("rated_a", False, "number")],
-    "power_meter": [("i_max_a", False, "number"), ("accuracy", False, "text")],
-    "pressure_sensor": [("output", False, "text"), ("accuracy", False, "text")],
-    "th_sensor": [("accuracy", False, "text")],
-    "flow_meter": [("dn_mm", False, "number"), ("output", False, "text"), ("accuracy", False, "text")],
+# 裁定第 2 节的清单，照裁定表格手抄、不从种子读（种子里中文名、单位写错要在这里失败）：类别 → [(key, 中文名, 单位, 必填, type)]
+EXPECTED_ROWS = {
+    "compressor": [("rated_kw", "额定功率", "kW", True, "number"), ("fad_m3min", "额定排气量", "m³/min", True, "number"),
+                   ("rated_mpa", "额定排气压力", "MPa", False, "number"), ("sp_kw_per_m3min", "机组比功率", "kW/(m³/min)", False, "number"),
+                   ("cooling", "冷却方式", "", False, "text")],
+    "chiller": [("cap_kw", "额定制冷量", "kW", True, "number"), ("rated_kw", "额定输入功率", "kW", True, "number"),
+                ("cop", "额定 COP", "", False, "number"), ("iplv", "IPLV", "", False, "number"),
+                ("chw_m3h", "冷冻水额定流量", "m³/h", False, "number"), ("cw_m3h", "冷却水额定流量", "m³/h", False, "number"),
+                ("refrigerant", "制冷剂", "", False, "text")],
+    "pump": [("rated_kw", "电机额定功率", "kW", True, "number"), ("flow_m3h", "额定流量", "m³/h", False, "number"),
+             ("head_m", "额定扬程", "m", False, "number"), ("speed_rpm", "额定转速", "r/min", False, "number")],
+    "cooling_tower": [("rated_kw", "风机功率", "kW", True, "number"), ("flow_m3h", "额定水流量", "m³/h", False, "number")],
+    "vfd": [("rated_kw", "适配电机功率", "kW", True, "number"), ("rated_a", "额定输出电流", "A", False, "number")],
+    "power_meter": [("i_max_a", "最大电流", "A", False, "number"), ("accuracy", "精度等级", "", False, "text")],
+    "pressure_sensor": [("output", "输出信号", "", False, "text"), ("accuracy", "精度", "", False, "text")],
+    "th_sensor": [("accuracy", "精度", "", False, "text")],
+    "flow_meter": [("dn_mm", "口径", "mm", False, "number"), ("output", "输出信号", "", False, "text"), ("accuracy", "精度", "", False, "text")],
 }
+# 落库 / 接口返回的形状（键序同种子）
+EXPECTED = {c: [{"key": k, "name": n, "unit": u, "required": r, "type": t} for k, n, u, r, t in rows] for c, rows in EXPECTED_ROWS.items()}
+TEXT_BASELINE = ROOT / "tests" / "fixtures" / "category-forms-off-text.json"
 
 
 def values_block(text: str) -> str:
@@ -54,8 +61,14 @@ def env(on: bool):
 class SeedContentTest(unittest.TestCase):
     """不连库：种子内容。"""
     def test_matches_ruling(self):
+        """种子和回滚两份 VALUES 解析出来，逐类逐项（key、中文名、单位、必填、type，含顺序）等于手抄的预期值。"""
         got = seed_values()
-        self.assertEqual({c: [(f["key"], f["required"], f["type"]) for f in v] for c, v in got.items()}, EXPECTED)
+        self.assertEqual(list(got), list(EXPECTED))
+        for code, fields in EXPECTED.items():
+            with self.subTest(code=code):
+                self.assertEqual(got[code], fields)
+        rb = {c: json.loads(x) for c, x in re.findall(r"\('([a-z_]+)', '(\[[^']*\])'\)", values_block(SEED_RB.read_text(encoding="utf-8")))}
+        self.assertEqual(rb, EXPECTED)
 
     def test_each_field_valid_and_round_trips(self):
         """每项都过 SpecField 校验，且「读出来再 PATCH 回去」写进库的（model_dump(exclude_none=True)）和种子值相同。"""
@@ -138,7 +151,7 @@ class SeedDbTest(unittest.TestCase):
         once = self.table()
         self.assertEqual(self.seed(), 0)
         self.assertEqual(self.table(), once)                                  # 跑两遍逐行相同
-        want = seed_values()
+        want = EXPECTED                                                       # 手抄的预期值，不是种子自己
         self.assertEqual({c: s for c, s in self.schema().items() if c in want}, want)
         self.assertTrue(all(s == [] for c, s in self.schema().items() if c not in want))
         strip = lambda rows: [{k: v for k, v in r.items() if k != "spec_schema"} for r in rows]   # noqa: E731
@@ -148,7 +161,8 @@ class SeedDbTest(unittest.TestCase):
         self.su.execute("UPDATE device_category SET spec_schema = '[]'")
         manual = [{"key": "x_kw", "name": "人工", "unit": "kW", "required": False}]
         self.su.execute("UPDATE device_category SET spec_schema = %s WHERE code = 'pump'", (json.dumps(manual),))
-        # 界面上删掉的类别：共用测试库里别的测试可能留下引用它的型号，在本事务里临时关掉触发器（含外键）删掉，随外层回滚
+        # 验的是「库里没有这个编码时更新 0 行、不建回来」，不是界面删类别的流程：种子的 9 个编码写死，没法换成临时类别；
+        # 共用测试库里别的测试可能留下引用它的型号，在本事务里临时关掉触发器（含外键）删掉，随外层回滚
         gone = "th_sensor"
         self.su.execute("SET LOCAL session_replication_role = replica")
         self.su.execute("DELETE FROM device_category WHERE code = %s", (gone,))
@@ -206,8 +220,18 @@ class SeedApiDbTest(unittest.TestCase):
         return cl
 
     def test_flag_off_unchanged(self):
+        """开关关：在跑过种子的库上，旧接口对照场景各请求的响应原文和基底 c5f8acd（未跑种子）生成的基线逐字相同
+        （只把动态 id、时间、生成的编码就地换成占位符，类别列表只留场景建的几项，见 tests/category_forms_off_scenario.py）；
+        P2-03b 之前的解析后基线也照旧相同。"""
         from tests.category_forms_off_scenario import run
         from tests.test_category_forms_api_db import BASELINE
+        with open(TEXT_BASELINE, encoding="utf-8") as f:
+            base_text = json.load(f)
+        got = run(self.su, text=True)
+        self.assertEqual(len(got), len(base_text))
+        for b, g in zip(base_text, got):
+            with self.subTest(call=b[:3]):
+                self.assertEqual(g, b)                                        # 响应原文是 str，逐字比
         with open(BASELINE, encoding="utf-8") as f:
             base = json.load(f)
         self.assertEqual(run(self.su), base)
@@ -222,7 +246,7 @@ class SeedApiDbTest(unittest.TestCase):
 
     def test_flag_on_get_and_patch_back(self):
         from tests.test_model_spec_db import _OnePool
-        want = seed_values()
+        want = EXPECTED
         with mock.patch.object(api, "pool", _OnePool(self.su)), env(True):
             cl = self.client()
             items = {i["code"]: i for i in cl.get("/api/admin/models/categories").json()["items"]}
@@ -235,6 +259,27 @@ class SeedApiDbTest(unittest.TestCase):
             self.assertEqual(stored, want)
             r = cl.patch("/api/admin/models/categories/pump", json={"spec_schema": [{"key": "a", "name": "甲", "type": "int"}]})
             self.assertEqual(r.status_code, 422, r.text)
+
+    def test_flag_on_patch_without_type_stores_no_type_key(self):
+        """开关开：PATCH 不带 type 的 spec_schema，库里每项没有 type 这个键（不写 null，api_admin_models._forms_gate 的
+        model_dump(exclude_none=True)）；GET 读出来原样 PATCH 回去 200，库里不变。"""
+        from tests.test_model_spec_db import _OnePool
+        sent = [{"key": "a", "name": "甲"}, {"key": "b_kw", "name": "乙", "unit": "kW", "required": True}]
+        stored_want = [{"key": "a", "name": "甲", "unit": "", "required": False}, {"key": "b_kw", "name": "乙", "unit": "kW", "required": True}]
+
+        def stored():
+            return self.su.execute("SELECT spec_schema FROM device_category WHERE code = 'pump'").fetchone()[0]
+        with mock.patch.object(api, "pool", _OnePool(self.su)), env(True):
+            cl = self.client()
+            r = cl.patch("/api/admin/models/categories/pump", json={"spec_schema": sent})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(stored(), stored_want)
+            self.assertTrue(all("type" not in f for f in stored()))
+            got = {i["code"]: i for i in cl.get("/api/admin/models/categories").json()["items"]}["pump"]["spec_schema"]
+            self.assertEqual(got, stored_want)
+            r = cl.patch("/api/admin/models/categories/pump", json={"spec_schema": got})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(stored(), stored_want)
 
 
 if __name__ == "__main__":

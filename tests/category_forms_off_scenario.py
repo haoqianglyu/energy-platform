@@ -9,6 +9,16 @@
 本文件只用 P2-03b 之前就有的东西（newco.api、newco.auth、tests.test_model_spec_db._OnePool），两边都能跑。
 整个场景在 force_rollback 的事务里，接口走同一条连接（SET ROLE newco_api）。动态值（自增 id、生成的资产编码 / SN、时间戳）
 按首次出现的顺序换成占位符再比，其余原值比。
+
+逐字版（P2-05 补评审第 1 轮）：run(su, text=True) 只回各请求的 [方法, 路径, 状态码, 响应原文]，原文就是 r.text，只做两处改动：
+  1. 类别列表 GET 只留本场景建的 zz_off* 几项：从原文里把其余各项（连同它前面的逗号）整段切掉，留下的各项原样；
+  2. 动态值就地换成占位符：按 normalize 的规则（和上面同一套，占位符编号也相同）找出要换的叶子值，在原文里只替换那个值本身的
+     字符（数字或带引号的字符串），换成 json.dumps(占位符)。
+  键的顺序、空白、转义（含中文是否转义）、数字写法、没被换的值都按原文逐字比。基线 tests/fixtures/category-forms-off-text.json
+  由 P2-05 补的基底 c5f8acd 生成（库里没跑规格参数种子；测试在跑过种子的库上比）：
+
+    git worktree add --detach /tmp/base c5f8acd && cp tests/category_forms_off_scenario.py /tmp/base/tests/
+    cd /tmp/base && TEST_DB_DSN=... python -m tests.category_forms_off_scenario --text <本仓库>/tests/fixtures/category-forms-off-text.json
 """
 import json
 import os
@@ -41,7 +51,88 @@ def normalize(x, ids=None, key="", ctx=""):
     return x
 
 
-def run(su) -> list:
+_TOK = re.compile(r'\s*(?:("(?:[^"\\]|\\.)*")|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)|([{}\[\]:,]))')
+
+
+def spans(text: str):
+    """按原文解析出带位置的树：叶子 ("leaf", 起, 止)；对象 ("obj", 起, 止, [(键, 子)])；数组 ("arr", 起, 止, [子])。"""
+    toks, pos = [], 0
+    while pos < len(text.rstrip()):
+        m = _TOK.match(text, pos)
+        if not m:
+            raise ValueError(f"bad json at {pos}")
+        pos = m.end()
+        toks.append((m.group(1) or m.group(2) or m.group(3), m.start(m.lastindex), pos, m.lastindex == 3))
+    i = 0
+
+    def node():
+        nonlocal i
+        tok, a, b, punct = toks[i]
+        i += 1
+        if not punct:
+            return ("leaf", a, b)
+        kids = []
+        close = "}" if tok == "{" else "]"
+        while toks[i][0] != close:
+            if toks[i][0] == ",":
+                i += 1
+            if tok == "{":
+                key = json.loads(toks[i][0])
+                i += 2                                          # 键和冒号
+                kids.append((key, node()))
+            else:
+                kids.append(node())
+        i += 1
+        return ("obj" if tok == "{" else "arr", a, toks[i - 1][2], kids)
+    tree = node()
+    assert i == len(toks)
+    return tree
+
+
+def leaves(t):
+    """原文里的叶子位置，按文档顺序。"""
+    if t[0] == "leaf":
+        yield t[1], t[2]
+    for k in t[3] if t[0] != "leaf" else ():
+        yield from leaves(k[1] if t[0] == "obj" else k)
+
+
+def values(x):
+    """解析后的叶子值，按同一顺序（dict 保留原文键序）。"""
+    if isinstance(x, dict):
+        for v in x.values():
+            yield from values(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from values(v)
+    else:
+        yield x
+
+
+def only_zz_items(text: str) -> str:
+    """类别列表原文里只留 zz_off* 几项，其余各项连同分隔的逗号整段切掉。"""
+    tree = spans(text)
+    arr = dict(tree[3])["items"]
+    keep = [k for k in arr[3] if json.loads(text[dict(k[3])["code"][1]:dict(k[3])["code"][2]]).startswith("zz_off")]
+    return text[:arr[1] + 1] + ",".join(text[k[1]:k[2]] for k in keep) + text[arr[2] - 1:]
+
+
+def normalize_text(text: str, ids: dict, ctx: str) -> str:
+    """原文里按 normalize 换掉的叶子就地换成占位符，其余字节不动。"""
+    body = json.loads(text)
+    new = list(values(normalize(body, ids, ctx=ctx)))
+    old = list(values(body))
+    pos = list(leaves(spans(text)))
+    assert len(new) == len(old) == len(pos)
+    out, last = [], 0
+    for (a, b), o, n in zip(pos, old, new):
+        if n != o or type(n) is not type(o):
+            out += [text[last:a], json.dumps(n, ensure_ascii=False)]
+            last = b
+    return "".join(out) + text[last:]
+
+
+def run(su, text: bool = False) -> list:
     from fastapi.testclient import TestClient
 
     from newco import api, auth
@@ -61,12 +152,16 @@ def run(su) -> list:
         cl = TestClient(api.app)
         cl.cookies.set(auth.COOKIE, tok)
 
+        raw = []
+
         def call(method, path, full=True, **kw):
             r = cl.request(method, path, **kw)
-            body = r.json()
+            body, txt = r.json(), r.text
             if path.endswith("/categories") and method == "GET":   # 全表随共用测试库变，只比本场景建的
                 body = {**body, "items": [i for i in body["items"] if i["code"].startswith("zz_off")]}
+                txt = only_zz_items(txt)
             out.append([method, re.sub(r"/\d+", "/<n>", path), r.status_code, body if full else body.get("code")])
+            raw.append([method, re.sub(r"/\d+", "/<n>", path), r.status_code, txt])
             return body
 
         call("GET", "/api/admin/me")
@@ -113,16 +208,20 @@ def run(su) -> list:
                                                "WHERE station_id = %s", sid)])
         out.append(["db", "audit_log", rows("SELECT action, target_type, target_id, detail, station_id, result, actor_login FROM audit_log "
                                             "WHERE id > %s ORDER BY id", a0)])
+    if text:
+        ids: dict = {}
+        return [[m, p, st, normalize_text(t, ids, f"{m} {p}")] for m, p, st, t in raw]
     out = json.loads(json.dumps(out, ensure_ascii=False, default=str))
-    ids: dict = {}
+    ids = {}
     return [normalize(e, ids, ctx=f"{e[0]} {e[1]}") for e in out]
 
 
 if __name__ == "__main__":
     import psycopg
+    text = sys.argv[1] == "--text"
     with psycopg.connect(os.environ["TEST_DB_DSN"], autocommit=True) as su:
-        res = run(su)
-    with open(sys.argv[1], "w", encoding="utf-8") as f:
+        res = run(su, text=text)
+    with open(sys.argv[-1], "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
         f.write("\n")
-    print(f"wrote {sys.argv[1]}: {len(res)} entries")
+    print(f"wrote {sys.argv[-1]}: {len(res)} entries")
