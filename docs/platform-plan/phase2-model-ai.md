@@ -146,7 +146,7 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 **P2-11a 别名表和接口。** 新表 `device_alias`（`device_id`、`alias`、`source` manual / learned、`created_by`、`created_at`；同一设备下别名归一后唯一）。管理平台接口：列表、加、删，权限跟设备配置一样（平台、代理商可写，限本代理商项目），写审计。
 
-**P2-11b 找设备。** 新文件 `newco/devfind.py`：纯函数，输入用户说的词和一个站的设备清单（名称、位号、别名、类型、型号、区域路径），输出带分数的候选；支持拼音全拼和首字母（新依赖 pypinyin，纯 Python）。只读接口 `GET /api/sites/{site}/devices/find?q=`，只给平台管理员、且站点在其可见范围内（比原写的「按站点可见范围」更严，和 P2-12a「只有平台能问」一致，#155 实现）。区域用第一期的 `station_area`。验收：一组固定用例（别名、错别字、首字母、「2 号」对「二号」、两台同名）钉住排序。
+**P2-11b 找设备。** 新文件 `newco/devfind.py`：纯函数，输入用户说的词和一个站的设备清单（名称、位号、别名、类型、型号、区域路径），输出带分数的候选；支持拼音全拼和首字母（新依赖 pypinyin，纯 Python）。只读接口 `GET /api/sites/{site}/devices/find?q=`，只给平台管理员、且站点在其可见范围内（比原写的「按站点可见范围」更严，和 P2-12a「只有平台能问」一致，#155 实现）；和其他 AI / 日报接口一样还要过产品模块闸（诊断报告）和年费许可闸。区域用第一期的 `station_area`。验收：一组固定用例（别名、错别字、首字母、「2 号」对「二号」、两台同名）钉住排序。
 
 **P2-11c 前端。** `DeviceConfigTab.vue` 的设备行详情里加「别名」一栏，学来的别名带「学习」标记，可删。
 
@@ -182,13 +182,13 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 | 开关 | 管什么 | 谁读 | 打开的前提 |
 |---|---|---|---|
-| `MODEL_SPEC` | 规格接口、配入带规格、前端「规格」 | api | 01a–02 合完；演示型号整理好规格；#159「开关打开前必须完成」5 条：原位更换同型号不同规格时 spec_id / rated 不跟着变、移回不看规格、规格 rated 只在配入时抄一次（要不要「按规格重新同步」待定）、99zr 之后新建的型号 spec_id 为空（重跑 99zr 补齐或接受「空 = 默认规格」） |
-| `CATEGORY_FORMS` | 按类别校验和四套表单 | api | 03a–05 合完、#159 已合（「设备至少一条规格」要靠它给新型号建默认规格）；执行种子前先查有没有 `room_thermostat` 行、贴进部署记录，再手工执行 `deploy/db/seed/room-thermostat.sql`；#167「开关打开前」清单：原位更换 / 移回不走表单族校验、配入响应不回 area_id 等、计量对象指向已移出设备不清空、`THERMOSTAT_KEYS` 并进 P2-08a |
+| `MODEL_SPEC` | 规格接口、配入带规格、前端「规格」 | api | 01a–02 合完；演示型号整理好规格；#159「开关打开前必须完成」5 条：原位更换同型号不同规格时 spec_id / rated 不跟着变、移回不看规格、规格 rated 只在配入时抄一次（要不要「按规格重新同步」待定）、99zr 部署后、#159 部署前新建的型号没有默认规格，期间配入的设备和建的台账 `spec_id` 为空（`migrate.sh` 会跳过已登记且内容未变的 99zr，要补就在打开前手工单独执行一次 99zr 的回填段并贴输出；或者接受「空 = 默认规格」） |
+| `CATEGORY_FORMS` | 按类别校验和四套表单 | api | 03a–05 合完、#159 已合（「设备至少一条规格」要靠它给新型号建默认规格）；手工执行 `deploy/db/seed/room-thermostat.sql`：执行前先查有没有 `room_thermostat` 行，执行后记下输出是 `INSERT 0 1` 还是 `INSERT 0 0`，都贴进部署记录（回滚时据此判断能不能撤种子）；#167「开关打开前」清单：原位更换 / 移回不走表单族校验、配入响应不回 area_id 等、计量对象指向已移出设备不清空、`THERMOSTAT_KEYS` 并进 P2-08a |
 | `AGENT_MODELS` | 代理商建私有型号和品牌 | api | 06a–07 合完；越权矩阵全过；问题 14 |
 | `PROFILE_LINT` | 型号详情带出 `lint` 检查结果 | api | 08a 合完 |
 | `PROFILE_LINT_ENFORCE` | 发布时拦规范「错误」级 | api | `PROFILE_LINT` 已开；现有点表 lint 快照里没有错误级 |
 | `MODEL_REVIEW` | 提交公共库和审核 | api | 09a–10 合完；`AGENT_MODELS` 已开；问题 15 |
-| `POINT_TYPES_EXT` | 点表可用 32 位整数和按位取值 | api（网关本地 YAML 另读网关进程自己的同名变量） | 目标网关已手工升到 0.3.0（强哥同意）；`/api/admin/me` 关时不出现 `point_types_ext` 键，前端只认 `=== true`（`CATEGORY_FORMS` 同） |
+| `POINT_TYPES_EXT` | 点表可用 32 位整数和按位取值 | api（网关本地 YAML 另读网关进程自己的同名变量） | 目标网关已手工升到 0.3.0（强哥同意）；`/api/admin/me` 关时不出现 `point_types_ext` 键，前端只认 `=== true`（`CATEGORY_FORMS` 同；`ai_chat`、`model_spec` 关时是 `false`，前端也只认 `=== true`） |
 | `CUSTOM_POINTS` | `x_` 自定义点可发布 | api | 问题 24 |
 | `PROFILE_AI_IMPORT` | 点表 AI 导入全流程 | api、agent | 28a–30b 合完；评测集有准确率；问题 25、26 |
 | `PROFILE_AI_VISION` | 截图和扫描件 | agent | 问题 N10 |
@@ -275,11 +275,11 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 | 14 | 默认告警字段名前后端不一致，「写规范时统一」 | 仍然不一致 | 单独小 PR P2-08b，不等规范 |
 | 15 | 规划 8.2 型号线 + AI 线共 18 个 PR | 按 600 行上限和前后端分开重拆 | 34 个。多出来的主要是「库 / 后端」拆两个、AI 导入的后端拆细、新增 P2-32 自定义点和 P2-12c 问答账号 |
 | 16 | 4.2：`smart_plug`、`lora_node`「先归传感器」 | 传感器表单族要量程、接入方式只放 485 / 采集模块通道；这两类都没有量程，LoRa 节点和 `ai_module` 是同一种东西 | 改归 `device`（#167 评审时 Fable 裁定，改在 99zu 回填，#163 的 9bd8f94）。已经跑过旧版 99zu 的库要手工 `UPDATE device_category SET form_kind='device' WHERE code IN ('lora_node','smart_plug') AND form_kind='sensor'` |
-| 17 | 2.1：管理平台的开关放进 `/api/admin/me` 的 `features` | 已有三个开关关时写 `false` | 本期新开关关时**不出现键**，保证关时响应逐字不变；前端一律 `=== true`（不能照 `devcfg.js` 的 `!== false`） |
+| 17 | 2.1：管理平台的开关放进 `/api/admin/me` 的 `features` | 第一期三个开关和本期的 `ai_chat`（#151）、`model_spec`（#159）关时写 `false` | `point_types_ext`（#161）、`category_forms`（#167）关时**不出现键**，保证关时响应逐字不变。两种写法前端都一律 `=== true`（不能照 `devcfg.js` 的 `!== false`，键缺失会被当成开） |
 
 ## 6. 不在本文范围、但会碰到的
 
 - 接入线回来时：传感器表单里置灰的两种 LoRa 接入方式（P2-04b）、网关程序版本入库和提交前预检（P2-27a 留的口子）要接上。
 - 告警线暂停中。`x_` 自定义点不参与默认告警；告警线恢复后要不要支持，那时再定。
 - **以后把问答开放给代理商或客户时**（强哥：现阶段不做）：做「委托令牌」——agent 以提问人的身份读数据，提问人看得见什么就只能问什么，要改 `newco/auth.py`（登录和会话），单独开高风险 PR；同时把建任务 / 取结果的「平台身份」检查换成按角色和按站的入口条件，费用上限改成按代理商或按客户计。`ai-chat` 全站只读只留给平台内部用，不能直接拿来给非平台账号答题：它不知道提问人能看哪些站。
-- 本文全部 PR 只合并不部署。第一次部署时 8 个迁移会一次跑完，部署 PR 里要列出文件清单和各自的锁（`99zq` 新表外键指向 `device`；`99zr` 改 `device`、`device_asset`；`99zs` 问答任务新表；`99zt` 新表外键指向 `users`，不碰 `user_scopes`；`99zu` 改 `device_category`、给 `point` 加列级授权；`99zv` 改 `device_model`、`device_brand`；`99zx` 改 `model_profile`；都是加可空列或外键，正常毫秒级），并按 `REVIEW.md` 12.3 第 6 条选时段。
+- 本文全部 PR 只合并不部署。第一次部署时 8 个迁移会一次跑完，部署 PR 里要列出文件清单和各自的锁（`99zq` 新表外键指向 `device`；`99zr` 改 `device`、`device_asset`；`99zs` 问答任务新表；`99zt` 新表外键指向 `users`，不碰 `user_scopes`；`99zu` 改 `device_category`、给 `point` 加列级授权；`99zv` 改 `device_model`、`device_brand`；`99zw` 提交单新表（外键指向型号，锁在实现时核实）；`99zx` 改 `model_profile`；都是加可空列或外键，正常毫秒级），并按 `REVIEW.md` 12.3 第 6 条选时段。
