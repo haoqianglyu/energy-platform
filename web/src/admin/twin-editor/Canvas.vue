@@ -5,16 +5,19 @@
 // 拖动：按下设备就能拖，不用先选中；跟手移动，吸附 / 对齐线用 snap.js（⌥ 按住或关掉「吸附」不吸）；连着的管道由渲染器实时重走。
 // 松开抛 move(id, [x, y])，坐标和拖动中画的一样已取整；没挪动（点一下）不抛。Esc 回原位。拖到画布边上自动滚。
 // 缩放 25%–400%：⌘ / Ctrl + 滚轮或触控板捏合，以鼠标为中心；平移：滚轮 / 双指、空格 + 拖、中键拖；⌘0 适应窗口、⌘1 100%。
+// E3c 键盘（§6）：焦点在画布里时 Tab / ⇧Tab 按从上到下、从左到右逐台选中（被别的设备整个压住的也选得到）；方向键挪（抛 nudge，
+// 单按 1 px、⇧ 10 px）；↵ / F2 改名。选中的设备上方有小浮条：改名、隐藏、回到自动位置。
 // 框和选中框贴着图元本体画（视觉稿 m1 / m2）：本体（卡片 / 罐身，不含名称行）的大小从渲染出来的 DOM 量（每台设备 > g 的第一个 g），量不到（测试环境）退回占位；吸附、重叠仍按占位。
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Minus, Plus, Grid3x3, Magnet, Hand } from '@lucide/vue'
+import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2 } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { boxH, frame2D, autoLook, pipes2D, routePts } from '@/twin/state.js'
 import { snapMove, TOL } from './snap.js'
 import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
+import { kbd } from './keys.js'
 
 const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean })
-const emit = defineEmits(['move', 'select', 'rename'])
+const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset'])
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
 const drag = shallowRef(null), pan = shallowRef(null), space = ref(false)
 const vb = computed(() => [v.value.x, v.value.y, size.value.w / v.value.z, size.value.h / v.value.z])
@@ -89,7 +92,7 @@ const rect = () => el.value.getBoundingClientRect()
 const at = (e) => { const r = rect(); return toGraph(v.value, e.clientX - r.left, e.clientY - r.top) }
 function nodeDown(id, e) {
   if (props.preview || e.button !== 0 || space.value || !boxOf(id)) return
-  e.preventDefault()
+  e.preventDefault(); nodeEl(id)?.focus({ preventScroll: true })   // 拦了默认行为焦点不会过来：手动给，点完就能用方向键挪、↵ 改名
   const b = boxOf(id)
   drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], hits: [], ev: e, fr: frame2D(props.layout) }
   listen(true)
@@ -163,6 +166,26 @@ function focusOn(id) {
 defineExpose({ fit, zoomTo, focusOn })
 
 const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || e.target?.isContentEditable
+// 键盘选设备的顺序：从上到下、从左到右（同一行按 x）；不看谁画在上面，所以被整个压住的设备也排得到
+const order = () => [...boxes.value].sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1)).map((b) => b.id)
+const nodeEl = (id) => el.value?.querySelector(`.tw-node[data-id="${CSS.escape(id)}"]`)
+function pickKey(id) { emit('select', id); focusOn(id); nodeEl(id)?.focus({ preventScroll: true }) }
+// 焦点在某台设备或画布本身上（不含缩放按钮、小浮条这些按钮），或者没有焦点（body）时，选中 / 挪 / 改名这几个键归画布
+const onStage = (e) => e.target === el.value || !!(el.value?.contains(e.target) && e.target.closest?.('.tw-node'))
+const mine = (e) => onStage(e) || e.target === document.body || !e.target
+function nav(e) {
+  const k = e.key, id = props.selected
+  if (k === 'Tab' && onStage(e)) {
+    const ids = order(), i = ids.indexOf(id ?? e.target.closest?.('.tw-node')?.dataset.id), j = i < 0 ? (e.shiftKey ? ids.length - 1 : 0) : i + (e.shiftKey ? -1 : 1)
+    if (j < 0 || j >= ids.length) return false   // 到头了：让 Tab 照常离开画布
+    pickKey(ids[j]); return true
+  }
+  if (!id || !mine(e)) return false
+  const st = e.shiftKey ? 10 : 1, D = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[k]
+  if (D) { emit('nudge', id, ...D); return true }
+  if (k === 'Enter' || k === 'F2') { emit('rename', id); return true }
+  return false
+}
 function key(e) {
   if (typing(e)) return
   const mod = e.metaKey || e.ctrlKey
@@ -171,6 +194,7 @@ function key(e) {
   else if (e.key === 'Alt' && d?.moved) track({ clientX: d.ev.clientX, clientY: d.ev.clientY, altKey: down })   // ⌥ 按下 / 松开：当场重算吸附
   else if (!down) return
   else if (e.key === 'Escape' && d) { e.stopImmediatePropagation(); stop() }
+  else if (!mod && !e.altKey && !d && !props.preview && nav(e)) { e.preventDefault(); e.stopImmediatePropagation() }
   else if (mod && e.key === '0') { e.preventDefault(); fit() }
   else if (mod && e.key === '1') { e.preventDefault(); zoomTo(1) }
   else if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomBy(1.25) }
@@ -191,6 +215,10 @@ onBeforeUnmount(() => { ro?.disconnect(); stop(); removeEventListener('keydown',
 const dots = computed(() => { if (!grid.value || props.preview) return { backgroundImage: 'none' }
   const s = 10 * (v.value.z < 0.75 ? 2 : 1) * v.value.z
   return { backgroundSize: `${s}px ${s}px`, backgroundPosition: `${-v.value.x * v.value.z}px ${-v.value.y * v.value.z}px` } })
+// 选中设备上方的小浮条（视觉稿 m3）：屏幕坐标，贴着选中框上沿；拖动中、预览时不出
+const bar = computed(() => { const b = sel.value; if (!b || drag.value?.moved || props.preview) return null
+  const left = (b.x - v.value.x) * v.value.z, top = (b.y - b.h / 2 - v.value.y) * v.value.z - 44
+  return { left: Math.min(Math.max(left, 60), size.value.w - 60), top: Math.max(top, 6) } })
 const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium hover:bg-muted'
 </script>
 
@@ -224,26 +252,31 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
       </template>
     </TwinSchematic2D>
     <Transition name="ted-fade"><div v-if="dragHint !== null ? true : hint" class="ted-hint" data-testid="twin-hint">
-      <template v-if="dragHint !== null"><span v-if="dragHint">{{ dragHint }}</span><span class="opacity-70">按住</span><kbd>⌥</kbd><span class="opacity-70">暂时不吸附 · Esc 放回原处</span></template>
+      <template v-if="dragHint !== null"><span v-if="dragHint">{{ dragHint }}</span><span class="opacity-70">按住</span><kbd>{{ kbd('⌥') }}</kbd><span class="opacity-70">暂时不吸附 · Esc 放回原处</span></template>
       <template v-else><Hand class="size-4" />{{ hint }}</template>
     </div></Transition>
     <p class="sr-only" aria-live="polite">{{ dragHint || '' }}</p>
     <div v-if="tip" class="ted-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }" data-testid="twin-drag-tip">{{ tip.text }}</div>
+    <div v-if="bar && selected" class="ted-mini" :style="{ left: bar.left + 'px', top: bar.top + 'px' }" role="toolbar" aria-label="选中的设备" data-testid="twin-mini" @pointerdown.stop>
+      <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('改名（↵ / F2）')" aria-label="改名" data-testid="twin-mini-rename" @click="emit('rename', selected)"><Pencil class="size-3.5" /></button>
+      <button type="button" :class="BTN" class="w-7 justify-center px-0" title="从图上隐藏（H）" aria-label="从图上隐藏" data-testid="twin-mini-hide" @click="emit('hide', selected)"><EyeOff class="size-3.5" /></button>
+      <button type="button" :class="BTN" class="w-7 justify-center px-0" title="回到自动位置" aria-label="回到自动位置" data-testid="twin-mini-reset" @click="emit('reset', selected)"><Undo2 class="size-3.5" /></button>
+    </div>
     <div class="ted-float" @pointerdown.stop>
       <button type="button" :class="BTN" class="w-7 justify-center px-0 text-muted-foreground" aria-label="缩小" @click="zoomBy(0.8)"><Minus class="size-3.5" /></button>
       <span class="min-w-11 text-center font-mono text-xs" data-testid="twin-zoom">{{ Math.round(v.z * 100) }}%</span>
       <button type="button" :class="BTN" class="w-7 justify-center px-0 text-muted-foreground" aria-label="放大" @click="zoomBy(1.25)"><Plus class="size-3.5" /></button>
-      <span class="ted-sep" /><button type="button" :class="BTN" title="⌘0" @click="fit">适应窗口</button>
+      <span class="ted-sep" /><button type="button" :class="BTN" :title="kbd('⌘0')" @click="fit">适应窗口</button>
       <template v-if="!preview"><span class="ted-sep" />
         <button type="button" :class="[BTN, grid && 'ted-on']" :aria-pressed="grid" @click="grid = !grid"><Grid3x3 class="size-3.5" />网格</button>
-        <button type="button" :class="[BTN, snapOn && 'ted-on']" :aria-pressed="snapOn" title="按住 ⌥ 暂时不吸附" @click="snapOn = !snapOn"><Magnet class="size-3.5" />吸附</button></template>
+        <button type="button" :class="[BTN, snapOn && 'ted-on']" :aria-pressed="snapOn" :title="kbd('按住 ⌥ 暂时不吸附')" @click="snapOn = !snapOn"><Magnet class="size-3.5" />吸附</button></template>
     </div>
   </div>
 </template>
 
 <style>
-.ted-stage{--ted-guide:#d6338a;--ted-sel-soft:rgb(8 39 86/.05)}
-:root[data-theme="dark"] .ted-stage{--ted-guide:#ff5fb0;--ted-sel-soft:rgb(255 255 255/.07)}
+.ted-stage{--ted-guide:var(--tw-guide);--ted-sel-soft:rgb(8 39 86/.05)}   /* 对齐线色 --tw-guide 在 tailwind.css，三套主题进 contrast.mjs */
+:root[data-theme="dark"] .ted-stage{--ted-sel-soft:rgb(255 255 255/.07)}
 .ted-stage{position:relative;flex:1;min-width:0;overflow:hidden;touch-action:none;user-select:none;background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px)}
 .ted-stage .tsc-root,.ted-stage .tsc-wrap{height:100%}
 .ted-stage .tw-node,.ted-stage .tsc-node{cursor:grab}
@@ -262,13 +295,14 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 .ted-guide-pill{fill:var(--ui-card);stroke:var(--ted-guide);stroke-width:1;vector-effect:non-scaling-stroke}
 /* 渲染器悬停时给整个占位（含名称行）铺一层浅底：编辑器有自己贴着卡片的选中框，这层会盖住下面那台的名字，不要 */
 .ted-stage .tw-node>.tw-hit{fill:transparent!important}
-.ted-warn .ted-sel,.ted-warn .ted-sel-h{stroke:var(--ui-warning)}.ted-warn .ted-sel{fill:color-mix(in srgb,var(--ui-warning) 10%,transparent)}
+.ted-warn .ted-sel,.ted-warn .ted-sel-h{stroke:var(--ui-warning-ink)}.ted-warn .ted-sel{fill:color-mix(in srgb,var(--ui-warning) 10%,transparent)}   /* 描边用 ink：warning 在浅色画布上不到 3:1 */
 .ted-hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--ui-foreground);color:var(--ui-background);font-size:12.5px;font-weight:500;box-shadow:0 4px 14px rgb(0 0 0/.18);white-space:nowrap;pointer-events:none;z-index:2}
 .ted-hint kbd{display:inline-flex;min-width:18px;height:18px;align-items:center;justify-content:center;border-radius:4px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);font:500 10.5px var(--font-mono)}
 .ted-tip{position:absolute;transform:translateX(-50%);padding:3px 8px;border-radius:6px;background:var(--ui-foreground);color:var(--ui-background);font:500 11px var(--font-mono);white-space:nowrap;pointer-events:none;z-index:2}
 .ted-float{position:absolute;left:14px;bottom:14px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--ui-card);border:1px solid var(--ui-border);box-shadow:0 2px 8px rgb(0 0 0/.08);z-index:2}
 .ted-float .ted-on{background:var(--ui-primary-soft);color:var(--ui-primary)}
 :root[data-theme="dark"] .ted-float .ted-on{color:#8fd6cb}
+.ted-mini{position:absolute;transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--ui-card);border:1px solid var(--ui-border);box-shadow:0 4px 12px rgb(0 0 0/.12);z-index:3}
 .ted-sep{width:1px;height:16px;background:var(--ui-border);margin:0 3px}
 .ted-fade-enter-active,.ted-fade-leave-active{transition:opacity .15s}.ted-fade-enter-from,.ted-fade-leave-to{opacity:0}
 @media (prefers-reduced-motion:reduce){.ted-fade-enter-active,.ted-fade-leave-active{transition:none}}

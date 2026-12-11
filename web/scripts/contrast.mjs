@@ -47,6 +47,9 @@ export const PAIRS = [
   // 孪生图画布（组态孪生图-界面设计 3.2）：图元里的字对图元底、画布上的字对画布底；告警字红；符号线对图标底、选中框 / 管道边对画布 ≥ 3
   ...['tw-ink', 'tw-ink2', 'tw-muted', 'tw-crit-ink', 'warning-ink'].flatMap((f) => [[f, 'tw-tile', 4.5], [f, 'tw-bg', 4.5], [f, 'tw-chip', 4.5]]),
   ['tw-sym', 'tw-well', 3], ['tw-sym', 'tw-tile', 3], ['tw-sel', 'tw-bg', 3],
+  // 编辑器叠加层（编辑器设计 §6）：对齐线和它的字（等间距的数字也是这个色）对画布底 / 胶囊底（card）是字 ≥ 4.5；
+  // 选中框角上的小方块描边对设备卡底 ≥ 3。拖到别的设备上时选中框换成 warning-ink（warning 在浅色画布上只有 2.95），上面 warning-ink / tw-bg 已经查 4.5
+  ['tw-guide', 'tw-bg', 4.5], ['tw-guide', 'card', 4.5], ['tw-sel', 'tw-tile', 3],
   // 管道：浅色 / 暖色靠深一档的外沿、深色靠内芯从画布上分出来
   ['tw-air-edge', 'tw-bg', 3, ['light', 'warm']], ['tw-air', 'tw-bg', 3, ['dark']],
   ['foreground', 'background', 4.5], ['foreground', 'card', 4.5], ['popover-foreground', 'popover', 4.5],

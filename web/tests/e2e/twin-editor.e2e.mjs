@@ -227,6 +227,41 @@ try {
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
   await close(p)
 
+  // 7 键盘、小浮条、快捷键表、窄窗口（E3c）
+  p = await page({ 'newco.twinEditor.tipSeen': '1' }); await go(p, '/projects/21/twin'); await ready(p)
+  await p.getByRole('button', { name: '适应窗口' }).click(); await node(p, 'c1').click(); await sleep(200)
+  const mb = await p.getByTestId('twin-mini').boundingBox(), nb = await p.getByTestId('twin-sel').boundingBox()   // 选中框
+  check(mb && mb.y + mb.height <= nb.y + 4 && Math.abs(mb.x + mb.width / 2 - (nb.x + nb.width / 2)) < 8, '选中 1#：小浮条在它正上方（视觉稿 m3）')
+  const a0 = await at(p, 'c1')
+  await p.keyboard.press('ArrowRight'); await p.keyboard.press('Shift+ArrowDown'); await sleep(200)
+  const a1 = await at(p, 'c1')
+  check(near(a1, [a0[0] + 1, a0[1] + 10], 0.01) && (await state(p)) === 'dirty', `方向键挪 1、⇧ + 方向键挪 10（${a0} → ${a1}）`)
+  check((await p.getByTestId('twin-said').textContent()).startsWith('已移到 X'), '读屏播报新坐标')
+  await p.keyboard.press(`${mod}+z`); await sleep(150)
+  check(near(await at(p, 'c1'), a0, 0.01), '连着按的两下一次撤销')
+  await p.keyboard.press('Tab'); await sleep(150)
+  const tabbed = await p.evaluate(() => document.activeElement?.closest?.('.tw-node')?.dataset.id)
+  const tb0 = tabbed && await at(p, tabbed); await p.keyboard.press('ArrowLeft'); await sleep(150)
+  check(tabbed && tabbed !== 'c1' && near(await at(p, tabbed), [tb0[0] - 1, tb0[1]], 0.01), `Tab 选下一台（${tabbed}），焦点跟着，方向键挪的是它`)
+  await p.keyboard.press('F2'); await sleep(150)
+  check(await p.evaluate(() => document.activeElement?.dataset.testid === 'twin-name'), 'F2：光标进名称框')
+  await p.keyboard.press('Escape'); await node(p, tabbed).focus(); await p.keyboard.press('?'); await sleep(250)
+  const keysTxt = await p.getByTestId('twin-shortcuts').textContent()
+  check(keysTxt.includes(mod === 'Meta' ? '⌘Z / ⇧⌘Z' : 'Ctrl+Z / Ctrl+Shift+Z'), '? 打开快捷键表（按系统写 ⌘ 或 Ctrl）')
+  await p.keyboard.press('Escape'); await sleep(200)
+  await p.keyboard.press(']'); await sleep(150); const shut = (await p.getByTestId('twin-panel').count()) === 0
+  await p.keyboard.press(']'); await sleep(150)
+  check(shut && (await p.getByTestId('twin-panel').count()) === 1, '] 收起、再按展开右栏')
+  // 640 宽 = 1280 的屏放大到 200%：右栏收起、没有横向滚动条；展开时盖在画布上，也不出横向滚动条
+  await p.setViewportSize({ width: 640, height: 800 }); await sleep(400)
+  const noX = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.body.scrollWidth <= innerWidth)
+  check((await p.getByTestId('twin-panel').count()) === 0 && (await noX()), '640 宽（放大 200%）：右栏收起，没有横向滚动')
+  await p.getByTestId('twin-panel-toggle').click(); await sleep(200)
+  const pb = await p.getByTestId('twin-panel').boundingBox()
+  check(pb && pb.x + pb.width <= 640 + 1 && (await noX()) && (await p.getByTestId('twin-editor-publish').isVisible()), '窄窗口展开右栏：盖在画布上，发布按钮还在，没有横向滚动')
+  check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
+  await close(p)
+
   // 3 手机：不加载编辑器代码；只读角色：没有编辑权限
   p = await page({}, { width: 390, height: 844 }); const urls = []; p.on('request', (r) => urls.push(r.url()))
   await go(p, '/projects/21/twin'); await p.waitForSelector('[data-testid=twin-phone-preview] svg', { timeout: 20000 })

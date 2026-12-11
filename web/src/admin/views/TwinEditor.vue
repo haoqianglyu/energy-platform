@@ -6,11 +6,12 @@
 // 保存：手动（顶栏 / ⌘S），saver.js 带 draft_rev；409 弹冲突窗。离开时有没保存的改动先问。
 // E3a：右栏（这张图 / 选中设备）、改名 / 位号 / 标题、隐藏 / 恢复（H、Del）、回到自动位置、底栏问题条、?select= 进来选中并居中。
 // E3b：自动保存（30 秒、重试、冲突时停）、本地副本和恢复、保存后取草稿预览更新底栏问题（按改动序号丢掉过期的）、编辑器里直接开发布弹窗（⌘↵）。
-// 之后（E3c）：快捷键表、键盘选中和挪动、读屏播报。
-import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+// E3c：? 快捷键表（Windows 写 Ctrl / Alt）、方向键挪（连续按算一步）、↵ / F2 改名、读屏播报区、] 收起右栏（窄屏 / 放大 200% 默认收起）、F6 在四块之间跳。
+import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box } from '@lucide/vue'
+import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, Keyboard } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -20,6 +21,8 @@ import ConflictDialog from '../twin-editor/ConflictDialog.vue'
 import Notice from '../twin-editor/Notice.vue'
 import Panel from '../twin-editor/Panel.vue'
 import IssueBar from '../twin-editor/IssueBar.vue'
+import Shortcuts from '../twin-editor/Shortcuts.vue'
+import { kbd } from '../twin-editor/keys.js'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay } from '../twin-editor/model.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
@@ -94,8 +97,21 @@ function onMove(id, xy) {
   if (cur && cur[0] === xy[0] && cur[1] === xy[1]) return   // 放回原处：连第一次的固化也不做（图没变，不该出草稿）
   const name = applied.value.devices.find((d) => d.id === id)?.name || id
   act(moveNode(h.value.present, id, xy, ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
-  sel.value = id
+  sel.value = id; say(`已移到 X ${xy[0]} Y ${xy[1]}`)
 }
+// 方向键挪：连续按同一台（中间没做别的、间隔不到 1 秒）算一步撤销——先退回这一串开始前，再从那里一次挪到新位置
+let nudged = null
+function onNudge(id, dx, dy) {
+  const cur = shown.value.view2d?.nodes?.[id]
+  if (!editing.value || !cur) return
+  const xy = [cur[0] + dx, cur[1] + dy], again = nudged?.id === id && nudged.h === h.value && Date.now() - nudged.t < 1000
+  if (again) h.value = undo(h.value)
+  act(moveNode(h.value.present, id, xy, ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${nameOf(id)}`)
+  nudged = { id, h: h.value, t: Date.now() }; say(`已移到 X ${xy[0]} Y ${xy[1]}`)
+}
+// 读屏播报区（§6）：挪动、隐藏、改名、保存、冲突的结果念一句。先清空再写，同一句话连说两次也会念
+const said = ref('')
+function say(t) { said.value = ''; nextTick(() => { said.value = t }) }
 const doUndo = () => { if (canUndo(h.value)) { h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { h.value = redo(h.value); changed() } }
 const nameOf = (id) => auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
@@ -105,15 +121,19 @@ const stash = new Map()
 function onHide(id) {
   if (!editing.value || !id || hidden.value.includes(id)) return
   const r = hideNode(h.value.present, id); stash.set(id, r.stash)
-  act(r.overlay, `隐藏 ${nameOf(id)}`); if (sel.value === id) sel.value = null
+  act(r.overlay, `隐藏 ${nameOf(id)}`); if (sel.value === id) sel.value = null; say(`已隐藏 ${nameOf(id)}，可在右栏恢复`)
 }
-function onRestore(id) { if (editing.value) act(restoreNode(h.value.present, id, stash.get(id)), `恢复 ${nameOf(id)}`) }
+function onRestore(id) { if (editing.value) { act(restoreNode(h.value.present, id, stash.get(id)), `恢复 ${nameOf(id)}`); say(`已恢复 ${nameOf(id)}`) } }
 function onRename(id, v) { act(renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
 function onTitle(t) { act(setTitle(h.value.present, t, ctx.value), '改标题') }
-function onReset(id) { act(resetNode(h.value.present, id, ctx.value), `回到自动位置 ${nameOf(id)}`) }
+function onReset(id) { act(resetNode(h.value.present, id, ctx.value), `回到自动位置 ${nameOf(id)}`); say(`${nameOf(id)} 回到了自动位置`) }
 // 已隐藏设备在右栏清单里显示隐藏前图上的名字（改过名的话，名字在 stash 里）
 const hiddenNames = computed(() => Object.fromEntries(hidden.value.map((id) => [id, stash.get(id)?.patch]).filter(([, p]) => p)))
 const canvas = ref(null), panel = ref(null)
+// 右栏：窗口窄（< 1100，含电脑上放大到 200%）默认收起、展开时盖在画布上（不挤出横向滚动条）；] 或顶栏按钮切换
+const narrow = useMediaQuery('(max-width: 1099.98px)'), panelOpen = ref(true)
+watch(narrow, (n) => { panelOpen.value = !n }, { immediate: true })
+async function renameKey(id) { sel.value = id; panelOpen.value = true; await nextTick(); panel.value?.focusName() }
 function pick(id, center) { sel.value = id; if (center) canvas.value?.focusOn(id) }
 // 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
 const issueRows = computed(() => {
@@ -144,7 +164,7 @@ async function save(quiet) {
 // 冲突没处理完：自动保存什么都不做（保存在途时改的东西会挂上 30 秒计时，那次保存回 409 后计时也不该再发）
 const autos = makeAutosave(() => (!alive ? 'same' : saver.status === 'conflict' ? 'conflict' : save(true)))
 let alive = true
-function saved() { hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null; keepLocal(); reconcile(sentSeq) }
+function saved() { say('已保存'); hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null; keepLocal(); reconcile(sentSeq) }
 // 存完取一次草稿预览，用服务端的问题清单替换底栏的；这期间又改了、载入了对方的（序号都会变），这份就丢掉。
 // 只看序号就够：每次保存成功前都改过（序号相同的内容存第二次会是 same，不发请求、不取预览），所以不会有两份同序号的预览在途
 async function reconcile(at) {
@@ -158,7 +178,7 @@ async function saveAll() { if ((await save()) === 'queued') await saver.settled(
 const cf = ref(null), cfOpen = ref(false)
 const baseSeq = ref(null)
 async function conflict() {
-  autos.stop()
+  autos.stop(); say('别人刚改过这张图')
   const c = saver.conflict, s = await api.twin(sid).catch(() => null)
   if (!alive) return
   const kind = !s || s.draft ? 'draft' : (s.published?.seq ?? null) !== baseSeq.value ? 'published' : 'discarded'
@@ -180,7 +200,7 @@ async function cfOverwrite() {
 
 // 确认框：重新自动排布、离开时有没保存的改动
 const ask = ref(null), busy = ref(false)
-const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', text: '所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。可以撤销（⌘Z）。',
+const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '重新排布', run: () => act(relayout(h.value.present), '重新自动排布') }] } }
 let bypass = false
 onBeforeRouteLeave((to) => {
@@ -223,23 +243,34 @@ async function refresh() {
 // 没存上（error）时不在这里再发：自动重试在排着，每切一次标签页就打一次服务端没意义
 const vis = () => { if (document.hidden) { if (dirty.value && !['conflict', 'error'].includes(saver.status)) autos.now() } else if (phase.value === 'ready') refresh() }
 
-const UNDO = computed(() => (canUndo(h.value) ? `撤销：${undoLabel(h.value)}（⌘Z）` : '没有可撤销的'))
-const REDO = computed(() => (canRedo(h.value) ? `重做：${redoLabel(h.value)}（⇧⌘Z）` : '没有可重做的'))
+const UNDO = computed(() => (canUndo(h.value) ? `撤销：${undoLabel(h.value)}（${kbd('⌘Z')}）` : '没有可撤销的'))
+const REDO = computed(() => (canRedo(h.value) ? `重做：${redoLabel(h.value)}（${kbd('⇧⌘Z')}）` : '没有可重做的'))
 const TIP_KEY = 'newco.twinEditor.tipSeen'
 const ls = (f) => { try { return f(globalThis.localStorage) } catch { return null } }   // 存不了（隐私模式）就每次都提示
 const tip = ref(!ls((s) => s.getItem(TIP_KEY)))
 function tipSeen() { if (tip.value) { tip.value = false; ls((s) => s.setItem(TIP_KEY, '1')) } }
-const hint = computed(() => (editing.value && !preview.value && tip.value ? '拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移' : ''))
+const hint = computed(() => (editing.value && !preview.value && tip.value ? kbd('拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移 · ? 快捷键') : ''))
 
+// F6：顶栏 → 画布 → 右栏 → 底栏之间跳（§6），焦点落到那一块的第一个能聚焦的东西（画布落到选中的那台或第一台）
+const keysOpen = ref(false)
+function hop(d) {
+  const zones = ['header', '[data-testid=twin-canvas]', '[data-testid=twin-panel]', '[data-testid=twin-issue-bar]'].map((q) => document.querySelector(`[data-testid=twin-editor] ${q}`)).filter(Boolean)
+  const i = zones.findIndex((z) => z.contains(document.activeElement)), z = zones[(i + d + zones.length) % zones.length]
+  const first = (sel.value && z.querySelector(`.tw-node[data-id="${CSS.escape(sel.value)}"]`)) || z.querySelector('button:not([disabled]), input, a[href], [tabindex="0"]')
+  first?.focus()
+}
 function key(e) {
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase()
-  if (ask.value || cfOpen.value || pubOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
+  if (ask.value || cfOpen.value || pubOpen.value || keysOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
   if (mod && k === 's') { e.preventDefault(); save() }
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value) { e.preventDefault(); doRedo() }
   else if (e.key === 'Escape') sel.value = null
+  else if (e.key === '?' && phase.value === 'ready') { e.preventDefault(); keysOpen.value = true }
+  else if (e.key === ']' && editing.value && !preview.value) { e.preventDefault(); panelOpen.value = !panelOpen.value }
+  else if (e.key === 'F6') { e.preventDefault(); hop(e.shiftKey ? -1 : 1) }
   else if (!mod && editing.value && !preview.value && sel.value && (k === 'h' || k === 'delete' || k === 'backspace')) {
     e.preventDefault(); onHide(sel.value)
     if (k !== 'h') toast('已隐藏，可在右栏恢复')
@@ -257,12 +288,12 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
   <div class="ui-scope twin-host flex h-svh flex-col bg-background text-foreground" data-testid="twin-editor">
     <!-- 顶栏 52：返回 | 站名 草稿 基于第 N 版 | 撤销 重做 · 重新自动排布（居中）· 保存状态 预览 保存 发布… -->
     <header class="flex h-[52px] flex-none items-center gap-2 border-b bg-card px-3">
-      <button type="button" :class="G" data-testid="twin-editor-back" @click="router.push(tab)"><ArrowLeft class="size-4" />返回项目</button>
+      <button type="button" :class="G" aria-label="返回项目" data-testid="twin-editor-back" @click="router.push(tab)"><ArrowLeft class="size-4" /><span class="max-md:hidden">返回项目</span></button>
       <span class="mx-0.5 h-5 w-px bg-border" />
       <template v-if="phase === 'loading'"><Skeleton class="h-5 w-56" /></template>
       <template v-else>
-        <b class="truncate text-[14.5px] font-semibold" data-testid="twin-editor-title">{{ title }}</b>
-        <span v-if="hasDraft" class="rounded-md bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-ink">草稿</span>
+        <b class="min-w-0 truncate text-[14.5px] font-semibold" data-testid="twin-editor-title">{{ title }}</b>
+        <span v-if="hasDraft" class="flex-none rounded-md bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-ink">草稿</span>
         <span v-if="st" class="whitespace-nowrap text-[12.5px] text-muted-foreground max-lg:hidden">{{ st.published ? `基于第 ${st.published.seq} 版` : `基于${SOURCES[st.source] || '自动图'}` }}</span>
       </template>
       <template v-if="editing">
@@ -272,17 +303,19 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
         <span class="mx-0.5 h-5 w-px bg-border" />
         <button type="button" :class="G" :disabled="!Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-lg:hidden">重新自动排布</span></button>
       </template>
-      <div class="ml-auto flex items-center gap-2">
+      <div class="ml-auto flex flex-none items-center gap-2">
         <span v-if="editing" class="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-muted-foreground" role="status" data-testid="twin-save-state" :data-state="state">
-          <template v-if="state === 'saved'"><CloudCheck class="size-4 text-success" />已保存 {{ shortTime(saver.at).slice(6) }}</template>
-          <template v-else-if="state === 'dirty'"><span class="size-1.5 rounded-full bg-muted-foreground" />有改动没保存</template>
-          <template v-else-if="state === 'saving'"><LoaderCircle class="size-4 animate-spin" />保存中…</template>
+          <template v-if="state === 'saved'"><CloudCheck class="size-4 text-success" /><span class="max-md:sr-only">已保存 {{ shortTime(saver.at).slice(6) }}</span></template>
+          <template v-else-if="state === 'dirty'"><span class="size-1.5 rounded-full bg-muted-foreground" /><span class="max-md:sr-only">有改动没保存</span></template>
+          <template v-else-if="state === 'saving'"><LoaderCircle class="size-4 animate-spin" /><span class="max-md:sr-only">保存中…</span></template>
           <template v-else-if="state === 'error'"><CircleAlert class="size-4 text-destructive" /><span class="text-destructive-ink">没保存上</span><button type="button" class="font-medium text-primary hover:underline" @click="save">重试</button></template>
           <template v-else-if="state === 'conflict'"><TriangleAlert class="size-4 text-warning" /><button type="button" class="font-medium text-warning-ink hover:underline" @click="cfOpen = true">别人刚改过这张图</button></template>
         </span>
-        <button v-if="phase === 'ready'" type="button" :class="[G, preview && 'bg-primary-soft text-primary']" :aria-pressed="preview" title="只看效果，和看板同一套渲染" data-testid="twin-preview-toggle" @click="preview = !preview; sel = null"><Eye class="size-4" />预览</button>
-        <Button v-if="editing" variant="outline" size="sm" class="h-8 gap-1.5" :disabled="saver.busy" data-testid="twin-save" @click="save"><Save />保存<kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground">⌘S</kbd></Button>
-        <Button v-if="editing" size="sm" class="h-8 gap-1.5" title="先存草稿，再发布（⌘↵）" data-testid="twin-editor-publish" @click="publish"><Upload />发布…</Button>
+        <button v-if="phase === 'ready'" type="button" :class="[G, preview && 'bg-primary-soft text-primary']" :aria-pressed="preview" title="只看效果，和看板同一套渲染" aria-label="预览" data-testid="twin-preview-toggle" @click="preview = !preview; sel = null"><Eye class="size-4" /><span class="max-md:hidden">预览</span></button>
+        <Button v-if="editing" variant="outline" size="sm" class="h-8 gap-1.5" :disabled="saver.busy" aria-label="保存" data-testid="twin-save" @click="save"><Save /><span class="max-md:hidden">保存</span><kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground max-lg:hidden">{{ kbd('⌘S') }}</kbd></Button>
+        <Button v-if="editing" size="sm" class="h-8 gap-1.5" title="先存草稿，再发布" :aria-keyshortcuts="kbd('⌘↵')" aria-label="发布…" data-testid="twin-editor-publish" @click="publish"><Upload /><span class="max-md:hidden">发布…</span></Button>
+        <button v-if="phase === 'ready'" type="button" :class="G" class="w-8 justify-center px-0 max-md:hidden" title="快捷键（?）" aria-label="快捷键" data-testid="twin-keys" @click="keysOpen = true"><Keyboard class="size-4" /></button>
+        <button v-if="editing && !preview" type="button" :class="G" class="w-8 justify-center px-0" :aria-expanded="panelOpen" :title="`${panelOpen ? '收起' : '展开'}右栏（]）`" :aria-label="`${panelOpen ? '收起' : '展开'}右栏`" data-testid="twin-panel-toggle" @click="panelOpen = !panelOpen"><component :is="panelOpen ? PanelRightClose : PanelRightOpen" class="size-4" /></button>
       </div>
     </header>
 
@@ -302,13 +335,15 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
         <p v-if="fullLay" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
           <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
         <Canvas ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
-          @rename="(id) => { sel = id; panel?.focusName() }" />
-        <Panel v-if="editing && !preview" ref="panel" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
+          @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset" />
+        <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />
+    <p class="sr-only" aria-live="polite" data-testid="twin-said">{{ said }}</p>
+    <Shortcuts v-model:open="keysOpen" />
 
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
