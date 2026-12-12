@@ -236,10 +236,12 @@ def _precreate_points(c, tenant: str, did: int, content: dict | None):
             c.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, %s, %s) ON CONFLICT (device_id, key) DO NOTHING",
                       (tenant, did, p["key"], p.get("unit", "")))
             continue
-        # 自定义点（P2-32）：名称不在字典里，实时页 / 历史曲线按 point.name 显示，换点表版本时跟着改
+        # 自定义点（P2-32）：名称、单位不在字典里，实时页 / 历史曲线按 point.name / unit 显示，归点表管（平台没有改测点名的入口），
+        # 换点表版本时跟着改。newco_api 的 UPDATE (name, unit) 权限见迁移 99zy
         c.execute("INSERT INTO point (tenant_id, device_id, key, unit, name) VALUES (%s, %s, %s, %s, %s) "
-                  "ON CONFLICT (device_id, key) DO UPDATE SET name = EXCLUDED.name WHERE point.name <> EXCLUDED.name",
-                  (tenant, did, p["key"], p.get("unit", ""), str(p.get("name") or "")))
+                  "ON CONFLICT (device_id, key) DO UPDATE SET name = EXCLUDED.name, unit = EXCLUDED.unit "
+                  "WHERE (point.name, point.unit) IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.unit)",
+                  (tenant, did, p["key"], str(p.get("unit") or ""), str(p.get("name") or "").strip()))
     # 预期周期按测点所在 poll 的实际周期写（缺省 1 s 会让看板误报「未更新」）；同口径见 siteconf.point_intervals
     siteconf.sync_point_intervals(c, did)
 

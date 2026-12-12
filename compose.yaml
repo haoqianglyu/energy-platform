@@ -88,6 +88,7 @@ services:
       - ./deploy/db/init/99zv-profile-import.sql:/docker-entrypoint-initdb.d/99zv-profile-import.sql:ro    # 点表 AI 导入（P2-28a）：profile_import 任务表、原始文件表，model_profile 加来源三列
       - ./deploy/db/init/99zw-model-owner.sql:/docker-entrypoint-initdb.d/99zw-model-owner.sql:ro    # 型号和品牌归属（P2-06a）：device_model 加 owner_agent_id / visibility，device_brand 加 owner_agent_id，型号唯一索引带归属
       - ./deploy/db/init/99zx-rename-service-provider.sql:/docker-entrypoint-initdb.d/99zx-rename-service-provider.sql:ro    # 改名：代理商 → 服务商（roles 显示名、示例数据）
+      - ./deploy/db/init/99zy-custom-point-names.sql:/docker-entrypoint-initdb.d/99zy-custom-point-names.sql:ro    # P2-32 自定义点：api 写 point.name / unit
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

@@ -84,6 +84,18 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual([p.get("name") for p in r["content"]["points"]], [None, "电机温度", ""])   # 标准点不写 name
         self.assertEqual(r["gateway_errors"], [])   # 网关白名单没有 name：预演按下发时的形状查
 
+    def test_plan_row_name_needs_switch(self):
+        """开关关：PlanRow 多带 name 同 main 按多余字段 422；开时收（评审 r1）。"""
+        from pydantic import ValidationError
+        from newco.api_admin_models import PlanRow
+        with env(False):
+            with self.assertRaises(ValidationError) as cm:
+                PlanRow(addr=0, key="p_total", name="x")
+            self.assertEqual(cm.exception.errors()[0]["type"], "extra_forbidden")
+            self.assertIsNone(PlanRow(addr=0, key="p_total").name)
+        with env(True):
+            self.assertEqual(PlanRow(addr=0, key="x_a", name="甲").name, "甲")
+
     def test_admin_me_features(self):
         class P:
             def admin_me(self):
@@ -185,8 +197,30 @@ class RealtimeDbTest(unittest.TestCase):
         self.assertEqual(rt["p_total"][1], "kW")   # 标准点照旧按字典
         self.assertEqual(self.su.execute("SELECT name FROM point WHERE device_id = %s AND key = 'p_total'", (self.did,)).fetchone()[0], "")
         # 换点表版本改了名称：跟着改；标准点不受影响
-        devcfg._precreate_points(self.su, self.tenant, self.did, content(STD, dict(X, name="电机绕组温度")))
-        self.assertEqual(shown()[0]["x_motor_temp"], ("电机绕组温度", "°C"))
+        devcfg._precreate_points(self.su, self.tenant, self.did, content(STD, dict(X, name=" 电机绕组温度 ", unit="K")))
+        self.assertEqual(shown()[0]["x_motor_temp"], ("电机绕组温度", "K"))   # 名称去空白存；单位跟着点表改（评审 r1）
+
+    def test_api_role_can_upsert(self):
+        """生产 api 账号 newco_api 只有 point 的 INSERT 和几列 UPDATE：ON CONFLICT DO UPDATE SET name, unit 要迁移 99zy 的权限（Codex r1）。"""
+        from newco import api_admin_devcfg as devcfg
+        with self.su.transaction():
+            self.su.execute("SET LOCAL ROLE newco_api")
+            devcfg._precreate_points(self.su, self.tenant, self.did, content(STD, dict(X, name="角色测试")))
+            devcfg._precreate_points(self.su, self.tenant, self.did, content(STD, dict(X, name="角色测试 2")))
+        self.assertEqual(self.su.execute("SELECT name FROM point WHERE device_id = %s AND key = 'x_motor_temp'", (self.did,)).fetchone()[0], "角色测试 2")
+
+    def test_stale_skips_custom(self):
+        """自定义点不参与诊断和告警：超时快照（diag_task）里没有 x_ 点（Codex r1）。"""
+        from newco import api_admin_devcfg as devcfg
+        from newco import diag_task
+        devcfg._precreate_points(self.su, self.tenant, self.did, content(STD, X))
+        self.su.execute("DELETE FROM telemetry WHERE point_id IN (SELECT id FROM point WHERE device_id = %s)", (self.did,))   # 别的用例写过新数
+        self.su.execute("UPDATE point SET status = 'active', expected_interval_s = 1 WHERE device_id = %s", (self.did,))
+        self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT now() - interval '2 hours', %s, id, 1, "
+                        "'GOOD', 'GOOD' FROM point WHERE device_id = %s", (self.tenant, self.did))
+        out = {"stale": {}}
+        diag_task.stale_snapshot(self.su, {"id": self.st["id"]}, {"point_stale": {"max_age_s": 60}, "lora_offline": {}}, out)
+        self.assertEqual(out["stale"].get(self.DEV), ["p_total"])   # 标准点照旧判超时，x_ 点不判
 
 
 if __name__ == "__main__":

@@ -10634,11 +10634,17 @@
             "type": "string"
           },
           "name": {
-            "default": "",
-            "description": "测点名称：只有 x_ 自定义点用（必填），标准测点按字典显示、忽略这一格",
-            "maxLength": 60,
-            "title": "Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "测点名称：只有 x_ 自定义点用（必填），标准测点按字典显示、忽略这一格；开关 CUSTOM_POINTS 关时不收（同多余字段 422）",
+            "title": "Name"
           },
           "note": {
             "default": "",

@@ -5,10 +5,10 @@
 
 ## 2026-12-12 · P2-32：自定义点 `x_`（开关 `CUSTOM_POINTS`，默认 0）
 
-- `POST /api/admin/models/profile-plan`（点表上传预演）的测点行 `PlanRow` 加可选字段 `name`（≤ 60 字，缺省空串）：只有 `x_` 自定义点用，标准测点忽略。`key`、`unit` 的说明跟着改。开关关时预演结果和之前相同（`x_` 行照旧报「不在标准 key 字典」，拼出的点表不带 `name`）。
+- `POST /api/admin/models/profile-plan`（点表上传预演）的测点行 `PlanRow` 加可选字段 `name`（≤ 60 字）：只有 `x_` 自定义点用，标准测点忽略。`key`、`unit` 的说明跟着改。开关关时和之前相同：带 `name` 按多余字段 422（`extra_forbidden`），`x_` 行照旧报「不在标准 key 字典」。
 - 开关开时：发布校验和预演放行 `x_` 开头的测点，键名须是 `x_` + 1–40 位小写字母 / 数字 / 下划线，必须带 `name`（1–40 字）和 `unit`（字符串，无量纲写空串，≤ 32 字），不查标准字典；型号默认告警（点表 `alarms`）不能引用 `x_` 点。`GET /api/admin/me` 的 `features` 多一个 `custom_points: true`（关时没有这个键，响应和之前逐字相同）。
-- 配入设备时 `x_` 点的名称写进测点（换点表版本时跟着改），`GET /api/realtime`、`/api/history`、`/api/history/points` 的测点 `name` / `unit` 按点表里写的显示；接口形状不变。下发给网关的配置包去掉 `x_` 点的 `name`（网关白名单没有它），网关程序不用升级。
-- `x_` 点不参与诊断、型号默认告警、孪生图自动取点。
+- 配入设备时 `x_` 点的名称、单位写进测点（换点表版本时跟着改；迁移 `99zy-custom-point-names` 给 api 账号放开 `point` 的 name / unit 两列），`GET /api/realtime`、`/api/history`、`/api/history/points` 的测点 `name` / `unit` 按点表里写的显示；接口形状不变。下发给网关的配置包去掉 `x_` 点的 `name`（网关白名单没有它），网关程序不用升级。
+- `x_` 点不参与诊断、告警（型号默认告警、测点超时 / 传感器断线都不判）、孪生图自动取点。
 
 ## 2026-12-12 · 用能分项加「按电表」切分（`by=meter`）
 
