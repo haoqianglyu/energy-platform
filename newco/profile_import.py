@@ -18,6 +18,7 @@ import zipfile
 MAX_BYTES = 8 * 1024 * 1024
 CHANNEL = "profile_import"        # NOTIFY 频道名，payload = 任务 id（P2-28b 的 agent 线程 LISTEN）
 STATUSES = ("uploaded", "running", "need_review", "saved", "failed", "cancelled")
+AI_MARK = "AI 整理，未实测"    # 型号和点表版本带出的标记；第一次在真网关上试读通过后摘掉（verified_at）
 CANCELLABLE = ("uploaded", "running", "need_review")    # 存成草稿、失败、已取消的不能再取消
 # 按单次上限预占的行：没结束的，和处理中被取消、agent 还没记下实际费用的（见模块说明）
 HELD_SQL = ("(status IN ('uploaded', 'running') OR (status = 'cancelled' AND started_at IS NOT NULL AND duration_s IS NULL))")
