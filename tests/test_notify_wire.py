@@ -73,6 +73,14 @@ class WhitelistTest(unittest.TestCase):
             raise OSError("nxdomain")
         with self.assertRaises(w.WireError):
             w.check_url("wecom", WECOM, resolve=boom)
+        with self.assertRaises(w.WireError):   # 解析结果不是 IP：也是 WireError，不是 ValueError
+            w.check_url("wecom", WECOM, resolve=lambda h: ["not-an-ip"])
+
+    def test_token_must_match_whole(self):
+        # 前 8 位合法、后面带编码字符：令牌要整串匹配（评审 M28）
+        for tail in ("%23x", "%2Fx", "%40evil.com", "%0a"):
+            with self.subTest(tail=tail), self.assertRaises(w.WireError):
+                w.check_url("wecom", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abcdefgh" + tail, resolve=PUBLIC)
 
     def test_error_message_has_no_url(self):
         with self.assertRaises(w.WireError) as cm:
@@ -239,6 +247,10 @@ class RenderTest(unittest.TestCase):
             w.render(self.msg(alarm_id="1"), "a.example.com")
         with self.assertRaises(w.WireError):
             w.render(self.msg(at=dt.datetime(2026, 1, 1)), "a.example.com")
+        with self.assertRaises(w.WireError):   # 超出 bigint
+            w.render(self.msg(alarm_id=2**63), "a.example.com")
+        self.assertLessEqual(len(w.render(self.msg(alarm_id=2**63 - 1, description="长" * 2000), "a" * 60 + ".example.com")
+                                 .encode()), w.MAX_BYTES)
 
     def test_render_test(self):
         self.assertEqual(w.render_test("运维群", self.AT), "刻度云通知测试：运维群，2026-12-11 10:03:04")
@@ -252,6 +264,7 @@ class SendTest(unittest.TestCase):
             seen.append(req)
             return handler(req)
         url, secret = (WECOM, None) if kind == "wecom" else (DING, SECRET)
+        url = kw.pop("url", url)
         o = w.send(kind, url, w.build_payload(kind, "测试"), secret=kw.pop("secret", secret), now_ms=NOW_MS,
                    transport=httpx.MockTransport(h), resolve=PUBLIC, **kw)
         return o, seen
@@ -327,6 +340,102 @@ class SendTest(unittest.TestCase):
     def test_big_body_capped(self):
         o, _ = self.run_send("wecom", lambda r: httpx.Response(200, content=b'{"errcode":0,' + b" " * 100000 + b"}"))
         self.assertEqual((o.status, o.retryable), ("failed", True))   # 超 4 KB 只读前 4 KB，不是完整 JSON
+        # 前 4 KB 是合法 JSON、全文不是：只有真的截在 4 KB 才判 sent（评审 M25）
+        pulled = []
+
+        def chunks():   # 第一块就超 4 KB；读到上限后不能再往下读（无限的慢返回体不会被读完）
+            for i in range(1000):
+                pulled.append(i)
+                yield b'{"errcode":0}' + b" " * 5000 if i == 0 else b"x" * 5000
+        o, _ = self.run_send("wecom", lambda r: httpx.Response(200, content=chunks()))
+        self.assertEqual(o.status, "sent")   # 前 4 KB 是合法 JSON、全文不是
+        self.assertEqual(len(pulled), 1)
+
+    # ---- 必须修 1（第 1 轮）：远端回显 / 异常里的本次凭据一律打码；令牌和密钥故意用通用正则盖不住的短格式 ----
+    SHORT_TOK = "Abcdefgh_ijkl"
+    SHORT_URLS = {"wecom": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=" + SHORT_TOK,
+                  "dingtalk": "https://oapi.dingtalk.com/robot/send?access_token=" + SHORT_TOK}
+
+    def echoes(self, kind):
+        sign = w.dingtalk_sign("SECshort", NOW_MS)
+        out = [self.SHORT_TOK, self.SHORT_URLS[kind]]
+        if kind == "dingtalk":
+            out += ["SECshort", sign, urllib.parse.unquote_plus(sign)]
+        return out
+
+    def test_errmsg_echo_redacted(self):
+        for kind in w.KINDS:
+            for code in (93000, 310000, -1, 45009, 410100):   # 失败和限频两个出口
+                for echo in self.echoes(kind):
+                    with self.subTest(kind=kind, code=code, echo=echo):
+                        o, _ = self.run_send(kind, lambda r, c=code, e=echo: httpx.Response(
+                            200, json={"errcode": c, "errmsg": "bad " + e}), url=self.SHORT_URLS[kind], secret="SECshort")
+                        self.assertIn(o.status, ("failed", "rate_limited"))
+                        self.assertNotIn(echo, o.error)
+                        self.assertIn("***", o.error)
+
+    def test_exception_echo_redacted(self):
+        for kind in w.KINDS:
+            for exc in (httpx.ConnectError, httpx.ReadTimeout):
+                def h(req, exc=exc, kind=kind):
+                    raise exc("refused " + " ".join(self.echoes(kind)) + " " + str(req.url), request=req)
+                o, _ = self.run_send(kind, h, url=self.SHORT_URLS[kind], secret="SECshort")
+                self.assertEqual((o.status, o.retryable), ("failed", True))
+                for echo in self.echoes(kind):
+                    self.assertNotIn(echo, o.error, (kind, exc))
+
+    def test_classify_known_direct(self):
+        o = w.classify("wecom", 200, json.dumps({"errcode": 93000, "errmsg": "x " + self.SHORT_TOK}), known=[self.SHORT_TOK])
+        self.assertNotIn(self.SHORT_TOK, o.error)
+        o = w.classify("wecom", None, exc=httpx.ConnectError("x " + self.SHORT_TOK), known=[self.SHORT_TOK])
+        self.assertNotIn(self.SHORT_TOK, o.error)
+        o = w.classify("wecom", 200, '{"errcode":93000,"errmsg":"key=abcdefgh123 13800001111"}')   # 通用正则
+        self.assertNotIn("abcdefgh123", o.error)
+        self.assertNotIn("13800001111", o.error)
+
+    # ---- 建议 ①：连接钉在校验过的 IP 上，Host / SNI 仍是官方域名 ----
+    def test_connection_pinned_to_checked_ip(self):
+        for kind, host in (("wecom", "qyapi.weixin.qq.com"), ("dingtalk", "oapi.dingtalk.com")):
+            for ips, want in ((["203.119.0.10"], "203.119.0.10"), (["2400:da00::1", "203.119.0.11"], "203.119.0.11"),
+                              (["2400:da00::1"], "2400:da00::1")):
+                seen = []
+                url, secret = (WECOM, None) if kind == "wecom" else (DING, SECRET)
+                o = w.send(kind, url, w.build_payload(kind, "x"), secret=secret, now_ms=NOW_MS, resolve=lambda h, i=ips: i,
+                           transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200, json={"errcode": 0})))
+                self.assertEqual(o.status, "sent")
+                req = seen[0]
+                self.assertEqual(req.url.host, want)
+                self.assertEqual(req.headers["host"], host)
+                self.assertEqual(req.extensions["sni_hostname"], host)
+
+    def test_resolution_checked_once_and_used(self):
+        # 解析只做一次：第二次解析变成内网也不会被用到（旧实现由 httpx 再解析，这里钉住不再解析）
+        calls = []
+
+        def flip(h):
+            calls.append(h)
+            return ["203.119.0.10"] if len(calls) == 1 else ["10.0.0.1"]
+        seen = []
+        o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=flip,
+                   transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200, json={"errcode": 0})))
+        self.assertEqual((o.status, len(calls), seen[0].url.host), ("sent", 1, "203.119.0.10"))
+        o = w.send("wecom", WECOM, {"msgtype": "text"}, now_ms=NOW_MS, resolve=lambda h: ["not-an-ip"],
+                   transport=httpx.MockTransport(lambda r: httpx.Response(200)))
+        self.assertEqual((o.status, o.retryable, o.error), ("failed", False, "域名解析到非法地址"))
+
+    # ---- 建议 ②：整次发送总时长上限 ----
+    def test_total_deadline(self):
+        t = [100.0]
+
+        def slow():   # 每块之间过 3 秒（每次读都没触发 5 秒读超时）
+            for _ in range(100):
+                t[0] += 3.0
+                yield b" "
+        o, _ = self.run_send("wecom", lambda r: httpx.Response(200, content=slow()), clock=lambda: t[0])
+        self.assertEqual((o.status, o.retryable), ("failed", True))
+        self.assertIn("总时长", o.error)
+        self.assertLessEqual(t[0] - 100.0, w.SEND_DEADLINE_S + 3.0)
+        self.assertLess(w.SEND_DEADLINE_S, 60)
 
     def test_client_options(self):
         got = {}

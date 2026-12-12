@@ -44,6 +44,7 @@ import re
 import secrets
 import socket
 import sys
+import time
 import urllib.parse
 from dataclasses import dataclass
 
@@ -83,10 +84,25 @@ def _system_resolve(host: str) -> list[str]:
     return [i[4][0] for i in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
 
 
+def _resolve_public(host: str, resolve) -> list[str]:
+    """解析并要求每个地址都是公网地址，返回地址列表。"""
+    try:
+        ips = list(resolve(host))
+    except OSError:
+        raise WireError("域名解析失败") from None
+    try:
+        ok = bool(ips) and all(_public_ip(ip) for ip in ips)
+    except (ValueError, TypeError, AttributeError):
+        raise WireError("域名解析到非法地址") from None
+    if not ok:
+        raise WireError("域名解析到内网或保留地址")
+    return ips
+
+
 def check_url(kind: str, url: str, *, resolve=_system_resolve) -> str:
     """保存时、发送前各调一次（§6.8）。合规返回规范写法 https://<官方域名><路径>?<令牌参数>=<令牌>，否则抛 WireError。
     resolve=None 跳过 DNS 检查（只在单元测试的纯格式用例里用）；解析出的任一地址不是公网地址就拒。
-    注：httpx 发送时会再解析一次（DNS 重绑定窗口），这里的域名是写死的两个官方域名，残余风险可接受。"""
+    send 不再让 httpx 自己解析：实际连接钉在这里校验过的 IP 上（SNI 和证书校验仍按官方域名），没有重绑定窗口。"""
     if kind not in _ENDPOINTS:
         raise WireError("渠道类型只能是企业微信或钉钉")
     if not isinstance(url, str) or len(url) > 512 or any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url):
@@ -114,12 +130,7 @@ def check_url(kind: str, url: str, *, resolve=_system_resolve) -> str:
     if len(q) != 1 or q[0][0] != param or not _TOKEN_RE.fullmatch(q[0][1]):
         raise WireError("地址参数不对")
     if resolve is not None:
-        try:
-            ips = resolve(host)
-        except OSError:
-            raise WireError("域名解析失败") from None
-        if not ips or not all(_public_ip(ip) for ip in ips):
-            raise WireError("域名解析到内网或保留地址")
+        _resolve_public(host, resolve)
     return f"https://{host}{path}?{param}={q[0][1]}"
 
 
@@ -305,7 +316,7 @@ def render(msg: dict, admin_domain: str) -> str:
     if not _DOMAIN_RE.fullmatch(admin_domain or ""):
         raise WireError("ADMIN_DOMAIN 不是合法域名")
     aid = msg.get("alarm_id")
-    if not isinstance(aid, int) or isinstance(aid, bool) or aid <= 0:
+    if not isinstance(aid, int) or isinstance(aid, bool) or not 0 < aid < 2**63:   # bigint
         raise WireError("alarm_id 不对")
     sev = _SEVERITY.get(msg.get("severity"), "")
     title = _KIND_TITLE.get(msg.get("kind", "alarm"), "告警")
@@ -341,11 +352,14 @@ class Outcome:
     error: str = ""                # 已脱敏、≤ 300 字
 
 
-def classify(kind: str, http_status: int | None, body: bytes | str | None = None, exc: BaseException | None = None) -> Outcome:
-    """把一次 HTTP 结果分成三类。限频：HTTP 429 或官方限频错误码；跳转（3xx）一律失败不重试（不跟随）。"""
+def classify(kind: str, http_status: int | None, body: bytes | str | None = None, exc: BaseException | None = None,
+             known=()) -> Outcome:
+    """把一次 HTTP 结果分成三类。限频：HTTP 429 或官方限频错误码；跳转（3xx）一律失败不重试（不跟随）。
+    known：本次已知的明文（完整地址、令牌、密钥、sign），远端回显或异常里带出来的一律按它们打码。"""
+    known = tuple(known)
     if exc is not None:
         name = "超时" if _is_timeout(exc) else "网络错误"
-        return Outcome("failed", True, None, None, redact(f"{name}：{type(exc).__name__}: {exc}"))
+        return Outcome("failed", True, None, None, redact(f"{name}：{type(exc).__name__}: {exc}", *known))
     if http_status == 429:
         return Outcome("rate_limited", False, 429, None, "HTTP 429")
     if http_status is None or http_status >= 500:
@@ -360,15 +374,15 @@ def classify(kind: str, http_status: int | None, body: bytes | str | None = None
         code = int(code) if code is not None and not isinstance(code, bool) else None
     except (ValueError, TypeError, AttributeError):
         return Outcome("failed", True, http_status, None, "返回不是 JSON")
-    msg = redact(str(data.get("errmsg") or ""))
+    msg = str(data.get("errmsg") or "")   # 下面两处出口统一 redact（带本次凭据）
     if code == 0:
         return Outcome("sent", False, http_status, 0, "")
     if code in RATE_LIMIT_ERRCODES.get(kind, ()):
-        return Outcome("rate_limited", False, http_status, code, redact(f"限频 {code} {msg}"))
+        return Outcome("rate_limited", False, http_status, code, redact(f"限频 {code} {msg}", *known))
     if code is None:
         return Outcome("failed", True, http_status, None, "返回缺 errcode")
     # -1 系统繁忙（两家都有）可重试；其余（地址失效、机器人停用、加签不对、内容不合规）重试也没用
-    return Outcome("failed", code == -1, http_status, code, redact(f"{code} {msg}"))
+    return Outcome("failed", code == -1, http_status, code, redact(f"{code} {msg}", *known))
 
 
 def _is_timeout(exc) -> bool:
@@ -399,34 +413,54 @@ def redact(text, *known, limit: int = 300) -> str:
 
 
 # ---------------- 发送 ----------------
+SEND_DEADLINE_S = 10.0   # 整次发送的总时长上限（读返回体的循环里查；远小于 N3 的 60 秒租约）
+MAX_RESPONSE_BYTES = 4096
+
+
 def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_ms: int, transport=None,
-         resolve=_system_resolve, timeout: float = SEND_TIMEOUT_S) -> Outcome:
+         resolve=_system_resolve, timeout: float = SEND_TIMEOUT_S, deadline_s: float = SEND_DEADLINE_S,
+         clock=time.monotonic) -> Outcome:
     """发一条（§6.6 第 ③ 步，事务外）。发前再过白名单和 DNS 检查；钉钉必须有加签密钥（§6.8 强制加签）。
-    超时 5 秒（httpx 按连接 / 写 / 读各计，不是总时长；对方只会是两个官方域名，卡住由 N3 的 60 秒租约兜底）、
-    不跟随跳转、不读代理环境变量、返回体最多读 4 KB。now_ms 用库的 now()（§11.1）。不抛异常，结果都在 Outcome 里。"""
+    连接钉在刚校验过的公网 IP 上（URL 用 IP，Host 头和 TLS 的 SNI / 证书校验用官方域名），httpx 不再自己解析，
+    堵住「校验后 DNS 变了」的窗口。超时：连接 / 写 / 读各 5 秒；另有总时长上限 deadline_s（读返回体时逐块查，
+    最坏 = 上限 + 一次读超时 = 15 秒）。不跟随跳转、不读代理环境变量、返回体最多读 4 KB。
+    now_ms 用库的 now()（§11.1）。不抛异常，结果都在 Outcome 里；所有错误文本按本次地址、令牌、密钥、sign 打码。"""
     import httpx
+    known = [url, secret or ""]
     try:
-        u = check_url(kind, url, resolve=resolve)
+        canon = check_url(kind, url, resolve=None)
+        host = _ENDPOINTS[kind][0]
+        token = canon.split("=", 1)[1]
+        known += [canon, token]
+        ips = _resolve_public(host, resolve)
+        ip = next((i for i in ips if ":" not in i), ips[0])
+        target = canon.replace(f"https://{host}", "https://" + (f"[{ip}]" if ":" in ip else ip), 1)
         if kind == "dingtalk":
             if not secret or not secret.startswith("SEC"):
                 raise WireError("钉钉机器人必须开加签并填密钥")
-            u += f"&timestamp={int(now_ms)}&sign={dingtalk_sign(secret, int(now_ms))}"
+            sign = dingtalk_sign(secret, int(now_ms))
+            known += [sign, urllib.parse.unquote_plus(sign)]
+            target += f"&timestamp={int(now_ms)}&sign={sign}"
+        known.append(target)
         body = json.dumps(payload, ensure_ascii=False).encode()
     except (WireError, TypeError, ValueError) as e:   # TypeError / ValueError：payload 不能序列化
         msg = str(e) if isinstance(e, WireError) else "报文不能序列化"
-        return Outcome("failed", False, None, None, redact(msg, url, secret or ""))
+        return Outcome("failed", False, None, None, redact(msg, *known))
+    start = clock()
     try:
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False, transport=transport) as c:
-            with c.stream("POST", u, content=body, headers={"Content-Type": "application/json; charset=utf-8"}) as r:
+            with c.stream("POST", target, content=body, extensions={"sni_hostname": host},
+                          headers={"Host": host, "Content-Type": "application/json; charset=utf-8"}) as r:
                 data = b""
                 for chunk in r.iter_bytes():
+                    if clock() - start > deadline_s:
+                        return Outcome("failed", True, r.status_code, None, f"超过总时长 {deadline_s:g} 秒")
                     data += chunk
-                    if len(data) >= 4096:
+                    if len(data) >= MAX_RESPONSE_BYTES:
                         break
-            return classify(kind, r.status_code, data[:4096])
+            return classify(kind, r.status_code, data[:MAX_RESPONSE_BYTES], known=known)
     except (httpx.HTTPError, OSError) as e:
-        name = "超时" if _is_timeout(e) else "网络错误"
-        return Outcome("failed", True, None, None, redact(f"{name}：{type(e).__name__}: {e}", u, url, secret or ""))
+        return classify(kind, None, exc=e, known=known)
 
 
 def main(argv=None) -> int:
