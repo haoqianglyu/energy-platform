@@ -1,0 +1,15 @@
+{
+  "manual": "汇川 MD520 系列通用变频器 用户手册·附录 Modbus-RTU 通讯协议：监视参数 1001H–100BH、故障代码 8000H、功能码 Fx-yy 通讯地址 0xFxyy（yy 按十进制换算）。水泵接法：AI1 = 进口压力变送器、AI2 = 出口压力变送器（0–10 V ↔ 0–1.0 MPa），DO1（F5-04）设为「变频器运行中」。地址按手册整理，接实物前以随机手册复核。",
+  "polls": [{"fc": 3, "start": 4097, "count": 11, "interval_s": 1}, {"fc": 3, "start": 32768, "count": 1, "interval_s": 5}, {"fc": 3, "start": 63241, "count": 1, "interval_s": 60}, {"fc": 3, "start": 63246, "count": 1, "interval_s": 60}],
+  "points": [
+    {"key": "run", "addr": 4105, "type": "uint16", "unit": "", "scale": 1, "note": "运行状态（1009H DO 输出状态，DO1 = 运行中：1 运行 / 0 停机）"},
+    {"key": "freq_hz", "addr": 4097, "type": "uint16", "unit": "Hz", "scale": 0.01, "note": "运行频率（1001H，0.01 Hz）", "range": [0, 50]},
+    {"key": "i", "addr": 4100, "type": "uint16", "unit": "A", "scale": 0.01, "note": "输出电流（1004H，0.01 A）"},
+    {"key": "p_total", "addr": 4101, "type": "uint16", "unit": "kW", "scale": 0.1, "note": "输出功率（1005H，0.1 kW）"},
+    {"key": "p_suction", "addr": 4106, "type": "uint16", "unit": "MPa", "scale": 0.001, "note": "进口压力（100AH AI1 电压 0.01 V；0–10 V ↔ 0–1.0 MPa）", "range": [0, 1]},
+    {"key": "p_discharge", "addr": 4107, "type": "uint16", "unit": "MPa", "scale": 0.001, "note": "出口压力（100BH AI2 电压 0.01 V；0–10 V ↔ 0–1.0 MPa）", "range": [0, 1]},
+    {"key": "fault_code", "addr": 32768, "type": "uint16", "unit": "", "scale": 1, "note": "故障代码（8000H，0 = 无故障，其余见手册故障表）"},
+    {"key": "run_hours", "addr": 63241, "type": "uint16", "unit": "h", "scale": 1, "note": "累计运行时间（F7-09，1 h）", "counter": true},
+    {"key": "energy_imp_kwh", "addr": 63246, "type": "uint16", "unit": "kWh", "scale": 1, "note": "累计耗电量（F7-14，1 kWh）", "counter": true}
+  ]
+}

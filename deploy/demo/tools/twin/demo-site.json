@@ -1,0 +1,335 @@
+{
+ "version": 1,
+ "station": "__STATION__",
+ "tenant": "__TENANT__",
+ "title": "演示空压站 · 工艺流程",
+ "note": "演示站手写布局（twin v1）。坐标单位 m：pos = [x 沿工艺方向, z 横向]；size = [长, 宽, 高]。设备编码 / 测点键与现场建出来的完全一致（demo-1205/tools/demo_data.py）。",
+ "floor": {
+  "size": [
+   16,
+   12
+  ],
+  "center": [
+   5.0,
+   0.5
+  ]
+ },
+ "devices": [
+  {
+   "id": "c1",
+   "type": "compressor",
+   "device": "c1",
+   "tag": "C-01",
+   "pos": [
+    0,
+    -1.5
+   ],
+   "size": [
+    1.6,
+    1.0,
+    1.6
+   ],
+   "points": {
+    "p_kw": "meter-c1:p_total",
+    "energy": "meter-c1:energy_imp_kwh"
+   },
+   "meter_tag": "EM-01"
+  },
+  {
+   "id": "v1",
+   "type": "tank",
+   "role": "wet",
+   "name": "储气罐",
+   "tag": "V-01",
+   "volume_m3": 3,
+   "pos": [
+    3.4,
+    0
+   ],
+   "size": [
+    1.2,
+    1.2,
+    2.6
+   ],
+   "points": {
+    "p": "ai8-01:p_tank"
+   },
+   "band": {
+    "low_mpa": 0.55,
+    "high_mpa": 0.75,
+    "load_mpa": 0.63,
+    "unload_mpa": 0.7,
+    "low_note": "下限 = 末端最低需求压力（演示设定 0.55）",
+    "scale": [
+     0.45,
+     0.85
+    ]
+   }
+  },
+  {
+   "id": "pt1",
+   "type": "sensor",
+   "device": "pt-1",
+   "name": "储气罐压力变送器",
+   "tag": "PT-01",
+   "pos": [
+    3.4,
+    1.4
+   ],
+   "size": [
+    0.2,
+    0.2,
+    0.5
+   ],
+   "points": {
+    "p": "ai8-01:p_tank"
+   },
+   "values_meta": {
+    "p": {
+     "label": "罐压",
+     "unit": "MPa",
+     "dp": 3
+    }
+   }
+  },
+  {
+   "id": "r1",
+   "type": "regulator",
+   "name": "调压过滤器",
+   "tag": "FR-01",
+   "pos": [
+    5.6,
+    0
+   ],
+   "size": [
+    0.4,
+    0.4,
+    1.0
+   ]
+  },
+  {
+   "id": "hdr",
+   "type": "header",
+   "name": "出口总管",
+   "tag": "PT-02",
+   "pos": [
+    7.8,
+    0
+   ],
+   "size": [
+    1.6,
+    0.3,
+    1.2
+   ],
+   "points": {
+    "p": "ai8-01:p_outlet"
+   }
+  },
+  {
+   "id": "pt2",
+   "type": "sensor",
+   "device": "pt-2",
+   "name": "出口总管压力变送器",
+   "tag": "PT-02",
+   "pos": [
+    7.8,
+    1.2
+   ],
+   "size": [
+    0.2,
+    0.2,
+    0.5
+   ],
+   "points": {
+    "p": "ai8-01:p_outlet"
+   },
+   "values_meta": {
+    "p": {
+     "label": "出口压力",
+     "unit": "MPa",
+     "dp": 3
+    }
+   }
+  },
+  {
+   "id": "ws",
+   "type": "workshop",
+   "name": "用气车间",
+   "pos": [
+    10.4,
+    0
+   ],
+   "size": [
+    0.4,
+    3.0,
+    2.2
+   ]
+  },
+  {
+   "id": "pump1",
+   "type": "pump",
+   "device": "pump-1",
+   "name": "1# 冷却水泵（变频）",
+   "tag": "CWP-01",
+   "pos": [
+    0,
+    2.6
+   ],
+   "size": [
+    1.0,
+    0.6,
+    0.8
+   ],
+   "points": {
+    "run": "pump-1:run",
+    "freq_hz": "pump-1:freq_hz",
+    "p_kw": "pump-1:p_total",
+    "p_out": "pump-1:p_discharge"
+   },
+   "values_meta": {
+    "freq_hz": {
+     "label": "频率",
+     "unit": "Hz",
+     "dp": 1
+    },
+    "p_kw": {
+     "label": "功率",
+     "unit": "kW",
+     "dp": 2
+    },
+    "p_out": {
+     "label": "出口压力",
+     "unit": "MPa",
+     "dp": 3
+    }
+   }
+  },
+  {
+   "id": "pb",
+   "type": "panel",
+   "device": "meter-c1",
+   "name": "配电柜（1# 空压机电表）",
+   "tag": "EM-01",
+   "pos": [
+    0,
+    -4.2
+   ],
+   "size": [
+    0.8,
+    0.4,
+    1.8
+   ],
+   "points": {
+    "p_total": "meter-c1:p_total",
+    "energy": "meter-c1:energy_imp_kwh"
+   },
+   "values_meta": {
+    "p_total": {
+     "label": "有功功率",
+     "unit": "kW",
+     "dp": 1
+    },
+    "energy": {
+     "label": "正向电能",
+     "unit": "kWh",
+     "dp": 0
+    }
+   }
+  },
+  {
+   "id": "ai8",
+   "type": "module",
+   "device": "ai8-01",
+   "name": "压力采集模块（8CH）",
+   "tag": "AI-01",
+   "pos": [
+    5.6,
+    -3.2
+   ],
+   "size": [
+    0.4,
+    0.2,
+    0.4
+   ],
+   "points": {
+    "p_tank": "ai8-01:p_tank",
+    "p_outlet": "ai8-01:p_outlet"
+   },
+   "values_meta": {
+    "p_tank": {
+     "label": "CH1 罐压",
+     "unit": "mA",
+     "dp": 2,
+     "ma": [
+      0,
+      1.6
+     ]
+    },
+    "p_outlet": {
+     "label": "CH2 出口",
+     "unit": "mA",
+     "dp": 2,
+     "ma": [
+      0,
+      1.6
+     ]
+    }
+   }
+  },
+  {
+   "id": "gw",
+   "type": "gateway",
+   "name": "边缘网关",
+   "tag": "GW-01",
+   "pos": [
+    5.6,
+    -4.4
+   ],
+   "size": [
+    0.4,
+    0.3,
+    0.2
+   ]
+  }
+ ],
+ "links": [
+  [
+   "c1",
+   "v1"
+  ],
+  [
+   "v1",
+   "r1"
+  ],
+  [
+   "r1",
+   "hdr"
+  ],
+  [
+   "hdr",
+   "ws"
+  ]
+ ],
+ "signals": [
+  [
+   "gw",
+   "ai8"
+  ],
+  [
+   "gw",
+   "pb"
+  ],
+  [
+   "gw",
+   "pump1"
+  ],
+  [
+   "ai8",
+   "pt1"
+  ],
+  [
+   "ai8",
+   "pt2"
+  ]
+ ]
+}
