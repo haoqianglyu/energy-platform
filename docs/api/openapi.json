@@ -8219,6 +8219,178 @@
         "title": "ImportError_",
         "type": "object"
       },
+      "ImportReviewBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "cells": [
+              {
+                "field": "addr",
+                "row": 4,
+                "v": "0x0012"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "cells": {
+            "description": "要确认 / 修改的格",
+            "items": {
+              "$ref": "#/components/schemas/ImportReviewCell"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Cells",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cells"
+        ],
+        "title": "ImportReviewBody",
+        "type": "object"
+      },
+      "ImportReviewCell": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "description": "字段",
+            "enum": [
+              "key",
+              "name",
+              "addr",
+              "fc",
+              "type",
+              "order",
+              "scale",
+              "unit",
+              "rw",
+              "range"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "行下标（从 0 起，同 rows）；null = 整表问题，只能确认",
+            "title": "Row"
+          },
+          "sig": {
+            "default": "",
+            "description": "确认时必带：pending 里这格的 sig（用户看到的样子），锁内和现在的比，对不上 409；改值时不带",
+            "maxLength": 16,
+            "title": "Sig",
+            "type": "string"
+          },
+          "v": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "给了 = 改成这个值（null = 清空；改完还黄的要再确认）；不给 = 确认（之前改过的值保留）",
+            "title": "V"
+          }
+        },
+        "required": [
+          "row",
+          "field"
+        ],
+        "title": "ImportReviewCell",
+        "type": "object"
+      },
+      "ImportReviewOut": {
+        "examples": [
+          {
+            "errors": [],
+            "issues": [],
+            "pending": [
+              {
+                "field": "unit",
+                "row": 0,
+                "sig": "3f2a9c0d1e7b4a55"
+              }
+            ],
+            "review": {},
+            "rows": [],
+            "status": "need_review"
+          }
+        ],
+        "properties": {
+          "errors": {
+            "description": "error 级问题（必须改到没有才能存草稿）",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "issues": {
+            "description": "整表问题（row 为空）",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "pending": {
+            "description": "标黄还没确认的格 {row（空 = 整表问题）, field, sig}；确认时带回 sig；都确认完才能存草稿（P2-30a-2）",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pending",
+            "type": "array"
+          },
+          "review": {
+            "additionalProperties": true,
+            "description": "review 记录（没有时为 {}）：`{\"cells\": {\"行:字段\": {\"by\", \"at\", \"v\"?: 改成的值, \"sig\"?: 确认时的签名}}}`，整表问题的行写 `*`。标黄 = 格上有 AI 的 flag，或程序检查（profile_checks）报 warn；签名 = flag + warn 的 (code, msg) + 参与检查的值，变了就重新标黄（宁可多标）；error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。",
+            "title": "Review",
+            "type": "object"
+          },
+          "rows": {
+            "description": "套上人改的值后的点表：每行 {cells（人改过的格带 edited: true）, issues, point}，issues 每条 {code, level: error / warn / info / skip, row, field, msg}，point 是换算好的测点（skip 行为空）",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "status": {
+            "description": "任务状态（只有 need_review 能确认）",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "rows",
+          "issues",
+          "pending",
+          "errors",
+          "review"
+        ],
+        "title": "ImportReviewOut",
+        "type": "object"
+      },
       "ImportRow": {
         "additionalProperties": false,
         "properties": {
@@ -23886,6 +24058,132 @@
           }
         },
         "summary": "点表 AI 导入：取消任务",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/profile-imports/{import_id}/review": {
+      "get": {
+        "description": "套上人改的值后跑程序检查的结果、还没确认的标黄格和必须改的问题。不加锁、不改库。",
+        "operationId": "import_review_get",
+        "parameters": [
+          {
+            "description": "导入任务 id",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "description": "导入任务 id",
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员（AI 导入目前只给平台用），或只读账号写"
+          },
+          "404": {
+            "description": "功能未开启（PROFILE_AI_IMPORT），或任务 / 型号不存在"
+          },
+          "409": {
+            "description": "没有整理结果：还没整理完、已失败或已取消（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "点表 AI 导入：确认进度",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "先改值，再确认：带来的 sig 和改完后现在的签名一致才存（否则 409，请刷新），写进 review，返回最新的确认进度。请求体超过 256 KB → 413 too_large。审计 `model.import_review`（只记格数）。",
+        "operationId": "import_review",
+        "parameters": [
+          {
+            "description": "导入任务 id",
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "description": "导入任务 id",
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportReviewBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员（AI 导入目前只给平台用），或只读账号写"
+          },
+          "404": {
+            "description": "功能未开启（PROFILE_AI_IMPORT），或任务 / 型号不存在"
+          },
+          "409": {
+            "description": "任务不在 need_review；要确认的格已变化或已不黄（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "点表 AI 导入：逐格确认 / 修改",
         "tags": [
           "型号库"
         ],

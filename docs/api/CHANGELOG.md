@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-12 · P2-30a-1：点表 AI 导入逐格确认（开关 `PROFILE_AI_IMPORT`，默认 0；只给平台管理员，关时 404）
+
+新增 `GET /api/admin/profile-imports/{id}/review`（确认进度：套上人改的值跑程序检查，返回 `status`、每行 `cells`（改过的带 `edited: true`）/ `issues` / `point`、整表 `issues`、还没确认的标黄格 `pending`（`{row, field, sig}`，`row` 空 = 整表）、error 级 `errors`、`review`（没有时 `{}`）；没有整理结果 → 409，已失败 / 已取消另有提示）和 `POST .../review`（`{"cells": [{"row", "field", "v"? , "sig"?}]}`，≤ 500 格，请求体 ≤ 256 KB 否则 413：先按带 `v` 的改值（`v` 只收字符串 / 数字 / null，改完还黄的要再确认），再确认带 `sig` 的格：`sig` 要等于 pending 里给的、且在锁内和改完后的现在签名一致，否则 409「已变化，请刷新」；确认不带 sig、改值带 sig、同一格出现两次 → 422。签名 = flag + warn 的 code、msg + 参与检查的值（行级为本行全部值，整表为本列等几列），变了就重新标黄，宁可多标；任务不在 `need_review` → 409；审计 `model.import_review`）。标黄 = 格上有 AI 的 `flag` 或程序检查报 warn；skip 的行不用确认。存草稿和「AI 整理，未实测」标记在 P2-30a-2。
+
 ## 2026-12-12 · P2-29a：点表 AI 整理（开关 `PROFILE_AI_IMPORT`，默认 0）
 
 接口形状不变（`openapi.json` 无变化），开关开时任务的状态和字段变了（开关关时 agent 不领任务，行为同前）：
