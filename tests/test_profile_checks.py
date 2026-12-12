@@ -179,6 +179,50 @@ class SkipTest(unittest.TestCase):
         self.assertNotIn("addr_overlap", codes(out[2]))
 
 
+class ReviewR1Test(unittest.TestCase):
+    def test_negative_addr_custom_key_terminates(self):   # 1
+        self.assertEqual(PC._custom_key("中文", -1, 0, set()), "x_r_1")
+
+    def test_addr_full_match_only(self):   # 2
+        self.assertEqual([PC.parse_addr(x) for x in ("12xyz", "1.5", "4x0001", float("inf"), float("nan"), "40001~40002", "0x10-0x11")],
+                         [None, None, None, None, None, ("bare", "40001"), ("hex", 16)])
+
+    def test_fc_words_prefix_and_bad(self):   # 3
+        self.assertEqual([PC.parse_fc(x) for x in ("FC04", "FC4", "Read Input Registers", "input register", "输入", "Holding", "0")],
+                         [4, 4, 4, 4, 4, 3, 0])
+        out, _ = run([row(addr=0, type="uint16", fc="garbage"), row(addr=1, type="uint16", fc="0")])
+        self.assertEqual([[x["level"] for x in r["issues"] if x["code"] == "fc_bad"] for r in out], [["error"], ["error"]])
+
+    def test_modicon_table_with_coils(self):   # 4
+        out, table = run([row(addr="00001", type="bit"), row(addr="10001", type="bit"), row(addr="40001", type="uint16"),
+                          row(addr="30001", type="uint16"), row(addr="40002", type="uint16", rw="W")])
+        self.assertEqual([x["code"] for x in table], ["addr_plc"])
+        self.assertEqual([codes(r)[0] for r in out[:2]], ["coil", "coil"])
+        self.assertEqual([(r["point"]["addr"], r["point"]["fc"]) for r in out[2:4]], [(0, 3), (0, 4)])
+
+    def test_unit_with_leading_digit(self):   # 5
+        out, _ = run([row(addr=0, type="uint16", unit="1/min", scale=0.1)])
+        self.assertEqual((out[0]["point"]["unit"], out[0]["point"]["scale"]), ("1/min", 0.1))
+        self.assertNotIn("scale_conflict", codes(out[0]))
+        self.assertEqual((PC.norm_unit("mW"), PC.norm_unit("kwh")), ("mW", "kWh"))
+
+    def test_overlap_against_covering_point(self):   # 6
+        out, _ = run([row(addr=10, type="float32", order="ABCD"), row(addr=10, type="uint16"), row(addr=11, type="uint16")])
+        self.assertEqual(["addr_overlap" in codes(r) for r in out], [False, True, True])
+
+    def test_wide_point_must_fit(self):   # 7
+        out, _ = run([row(addr=65535, type="float32", order="ABCD"), row(addr=65535, type="uint16")])
+        self.assertEqual(["addr_bad" in codes(r) for r in out], [True, False])
+
+    def test_little_ambiguous_and_custom_off(self):
+        out, _ = run([row(addr=0, type="float32", order="LITTLE")])
+        self.assertEqual((out[0]["point"]["order"], "order_ambiguous" in codes(out[0])), (None, True))
+        self.assertIn("custom_off", codes(out[0]))
+        with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "1"}):
+            out, _ = run([row(addr=0, type="bit"), row(addr=2, type="bit")])
+        self.assertNotIn("type_spacing", codes(out[0]))
+
+
 class ResultTest(unittest.TestCase):
     def test_check_result_keeps_rest_and_does_not_mutate(self):
         res = {"version": 1, "model": "m", "rows": [row(addr="40001", type="uint16", key="u_a", unit="V", scale=0.1)], "calls": []}
