@@ -15,7 +15,7 @@ from unittest import mock
 from newco import profile_extract as PE
 from newco import profile_import as PI
 from newco.agent import importq as IQ
-from newco.agent.llm import ModelReply
+from newco.agent.llm import ModelError, ModelReply
 
 ROWS = '{"rows": [{"name": ["A 相电压", 0.95, []], "addr": ["40001", 0.95, []], "scale": [0.1, 0.9, []]}]}'
 
@@ -150,6 +150,12 @@ class ImportQueueDbTest(unittest.TestCase):
             q.run_one(handler(), q.claim())
         st, _, _, _, err, tokens, cost, _ = self.row(tid)
         self.assertEqual((st, err, tokens, float(cost)), ("failed", IQ.INTERNAL, 1200, 0.0012))
+        tid, q, m = self.upload("points.csv"), self.queue(), FakeModel()   # 评审 r3：模型调用失败（按最坏记），收尾写库又失败一次
+        m.complete = mock.Mock(side_effect=ModelError("超时"))
+        with mock.patch.object(q, "stop_task", wraps=q.stop_task, side_effect=[self.psycopg.OperationalError("闪断"), mock.DEFAULT]):
+            with self.assertLogs("agent.importq", "ERROR"):
+                q.run_one(handler(model=m), q.claim())
+        self.assertEqual((self.row(tid)[4], self.row(tid)[6] > 0), (IQ.INTERNAL, True))
 
     def test_cancelled_midway_keeps_status_but_writes_usage(self):
         tid = self.upload("points.csv")

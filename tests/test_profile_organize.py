@@ -175,9 +175,13 @@ class OrganizeTest(unittest.TestCase):
         same = PO.parse_rows(json.dumps({"rows": [{"addr": ["40002", 0.9, [3]], "scale": [1, 0.9, [3]]}]}), {3})
         cell = PO.compare(bl, one, same)[0]["cells"]["scale"]
         self.assertEqual(([s["b"] for s in cell["src"]], "alt_src" in cell), ([3], False))   # 值一致才借第二遍的出处
+        bare = PO.parse_rows(json.dumps({"rows": [{"addr": ["40002", 0.9, []], "scale": [1, 0.9, []]}]}), {3})
+        alt = PO.parse_rows(json.dumps({"rows": [{"addr": ["40002", 0.9, []], "scale": [2, 0.9, [3]]}]}), {3})
+        self.assertEqual(PO.compare(bl, bare, alt)[0]["flag"], ["no_source"])   # 只有备选值有出处，行仍算没出处
 
     def test_cost_not_rounded_down(self):   # 评审 r2：累计不向下舍入，上报向上进位
-        self.assertEqual((PO._up(0.000011), PO._up(0.00002), PO._up(0.0)), (0.00002, 0.00002, 0.0))
+        self.assertEqual([PO._up(x) for x in (0.000011, 0.00002, 0.0, 0.0018, 0.000020000001, 1e-12)],
+                         [0.00002, 0.00002, 0.0, 0.0018, 0.00003, 0.00001])
         tiny = ModelReply(content="坏的", finish_reason="stop", usage={"prompt_tokens": 1, "completion_tokens": 0})   # 0.0000008 元
         seen = []
         run(FakeModel(tiny), on_call=lambda tok, cost: seen.append(cost) or True)

@@ -18,6 +18,7 @@ import re
 import time
 from collections import Counter
 from dataclasses import dataclass
+from decimal import ROUND_CEILING, Decimal
 
 from .llm import ModelError
 
@@ -213,7 +214,8 @@ def _raw_cny(u: dict, ic) -> float:
 
 def _up(x: float) -> float:
     """上报 / 入库的费用保留 5 位小数，向上进位（宁多记不少记）。"""
-    return math.ceil(round(x * 1e5, 6)) / 1e5
+    d = Decimal(repr(x)).quantize(Decimal("1e-12"))   # 先去掉浮点噪声（0.0012000000000000001），1e-12 元以上的零头照样进位
+    return float(d.quantize(Decimal("1e-5"), rounding=ROUND_CEILING))
 
 
 def compare(blocks: list[dict], one: list[dict], two: list[dict]) -> list[dict]:
@@ -228,9 +230,10 @@ def compare(blocks: list[dict], one: list[dict], two: list[dict]) -> list[dict]:
             other = next((by2[k] for k in ks if rows is one and c1[k] == c2[k] == 1), None)
             used.add(id(other))
             flag = [] if other else ["ambiguous" if not ks or mine[ks[0]] > 1 or theirs[ks[0]] > 1 else "one_pass"]
-            if not any(c[2] for c in r.values()) and not (other and any(c[2] for c in other.values())):
-                flag.append("no_source")
             cells = {f: _cell(blocks, r[f], other[f] if other else None, flag) for f in FIELDS}
+            if not any(c["src"] for c in cells.values()):   # 按展示值的出处判断（第二遍备选值的出处不算）
+                flag.append("no_source")
+                cells = {f: _cell(blocks, r[f], other[f] if other else None, flag) for f in FIELDS}
             out.append({"cells": cells, "flag": flag} if flag else {"cells": cells})
     return out
 

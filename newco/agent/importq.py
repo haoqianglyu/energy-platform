@@ -125,6 +125,7 @@ class Handler:
             return row is not None and row[0] == "running"
 
         out = PO.organize(extracted, r[1], model, self.config().insight, PI.caps()["run_cap_cny"], on_call)
+        task.row["usage"] = (out.tokens, out.cost)   # 含最后一次调用失败时的最坏估算；下面写库失败时异常收尾用它
         if out.error:
             q.stop_task(task, "failed", out.tokens, out.cost, extracted=extracted, error=out.error)
         else:
