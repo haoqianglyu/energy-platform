@@ -85,7 +85,11 @@ const INIT = (theme) => {
 }
 const MIN_TEXT = 20
 // 清单里的 storage：这一页加载前写进 localStorage。每一页都是新开的浏览器上下文，量完不用删，带不到别的页
-const withStorage = (page, pg) => (pg.storage ? page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, pg.storage) : null)
+// 清单里的 cores：报给页面的 CPU 核数（手机 3D 要 ≥ 6 核才开，twin/quality.js；CI 机器 4 核，要量 3D 的页按 8 核报）
+const withStorage = async (page, pg) => {
+  if (pg.cores) await page.addInitScript((n) => Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => n }), pg.cores)
+  if (pg.storage) await page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, pg.storage)
+}
 
 // 量横向溢出，三种办法都用：
 // ① 文档和 <main> 的 scrollWidth > clientWidth；
