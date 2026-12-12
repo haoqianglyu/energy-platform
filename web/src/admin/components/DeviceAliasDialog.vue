@@ -33,7 +33,7 @@ async function reloadList(note = '') {
   try {
     const r = await api.deviceAliases(props.projectId, did)
     if (my !== seq || props.device?.id !== did) return
-    if (w0 !== wseq) return reloadList()   // 读的途中这里又加 / 删过：这份是旧快照，再读一次
+    if (w0 !== wseq) return reloadList(note)   // 读的途中这里又加 / 删过：这份是旧快照，再读一次
     items.value = r.items
   } catch (e) { if (my === seq && props.device?.id === did && !note) addErr.value = failText(e) }
 }
@@ -48,7 +48,7 @@ async function add() {
   const my = seq, did = props.device.id, raw = text.value; adding.value = true
   try {
     const a = await api.addDeviceAlias(props.projectId, did, value); if (my !== seq) return settle(did)
-    wseq++; items.value = [...items.value, a]
+    wseq++; items.value = [...items.value.filter((x) => x.id !== a.id), a]   // 重读的快照里可能已有这条（Fable 建议）
     if (text.value === raw) text.value = ''   // 等回包时又改了输入框：留着新写的（Codex r3）
   }
   catch (e) { if (my === seq) addErr.value = failText(e); else settle(did, `刚才添加「${value}」没成功：${failText(e)}`) }
