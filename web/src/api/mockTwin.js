@@ -37,7 +37,8 @@ function evaluate(s, kind, base) {
     lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', meter_tag: 'EM-04', points: { p_kw: { point: 'meter-c4:p_total', status: 'active' } } }); lay.links.push(['c4', 'v1'])
   }
   if (kind === 'draft') {
-    issues.push({ level: 'warn', code: 'unbound_point', msg: 'f2（F-02）：必绑测点 dp（压差）未绑。图上显示为「无测点」。', ref: 'f2', path: 'bindings.f2.dp' },
+    // msg 和后端 twin_site 一样带位置前缀，界面上由 issueText 换成人话
+    issues.push({ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' },
       { level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
     // 草稿固化过整张图（有手工坐标）却没有 4#：后端报「新设备没摆到图上」（页签上出「去摆放」）
     const nodes = s.draft?.views?.['2d']?.nodes

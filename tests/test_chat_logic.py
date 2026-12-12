@@ -343,7 +343,7 @@ class StepsAndSourcesTest(unittest.TestCase):
         status, out, q, model, plat = run([calls(("find_device", {"q": "2号"})),
                                            calls(("get_history", {"site": CODE, "points": ["ac-2:p_total"], "hours": 24})),
                                            final("查不到")], plat=plat)
-        self.assertIn(AC.step_text("error"), q.steps)
+        self.assertEqual(q.steps, ["正在识别问题", "正在找设备", "正在查「2号空压机（ac-2）」的数据", "正在汇总", "正在生成回答"])   # 工具出错不进步骤（12/12）
         self.assertNotRegex(json.dumps(q.steps, ensure_ascii=False), r"SELECT|secret|st-b|500")
         self.assertEqual(out["sources"], [])
         status, out, q, model, plat = run([ModelError(f"模型接口返回 500：{OTHER} sk-xxx")])
@@ -896,7 +896,16 @@ class OpRequestTest(unittest.TestCase):
                    "打开状态的空压机有几台", "设定压力是多少", "2号空压机现在功率多少",
                    # 评审 r1 列的 8 句
                    "请分析2号空压机停机原因", "请问2号空压机今天启动时间", "请问昨天为什么停机", "帮我看一下开机以来的能耗",
-                   "帮我分析一下停机原因", "请帮我查一下2号空压机启动后的电流", "把昨天2号停机前的压力给我", "请问设置为加载的压力"):
+                   "帮我分析一下停机原因", "请帮我查一下2号空压机启动后的电流", "把昨天2号停机前的压力给我", "请问设置为加载的压力",
+                   # 12/12 线上：纯查询被当成操作
+                   "请告诉我1号空压机今天启动了几次", "请告诉我2号空压机昨天停机多久", "请统计一下本周2号空压机启动次数",
+                   "麻烦说下1号空压机启动过几次", "帮我算一下昨天开机多长时间", "请问1号空压机启动了没有"):
+            self.assertFalse(chat.is_op(qs), qs)
+        for qs in ("请启动多台空压机，然后查看功率", "请启动过载保护，然后查看状态", "请打开过滤器，然后看一下压力",   # 评审 r1：仍是操作
+                   "帮我打开多功能电表看看数据", "请启动几台空压机，查一下功率", "请把告警复位，再查一下", "请统一关掉空压机后查看功率",
+                   "请把计算机房空调关掉，然后看下温度", "请帮我启动后查看功率"):
+            self.assertTrue(chat.is_op(qs), qs)
+        for qs in ():
             self.assertFalse(chat.is_op(qs), qs)
 
     def test_op_answers(self):
@@ -916,17 +925,17 @@ class OpRequestTest(unittest.TestCase):
 
 class CounterTest(unittest.TestCase):
     """第二次复测问 3：「1号空压机昨天用了多少电」拿电表累计读数 2626.1 作答，真值 804.9 kWh。收口裁定（close-12b-counter.md）：
-    agent 不再拿读数相减，电能测点的按天电量取用能分析接口 breakdown（by=category 取大类，再按大类 by=device 找这块表），
+    agent 不再拿读数相减，电能测点的按天电量取用能分析接口 breakdown（12/12 起 by=meter 一天一次，总表、未归类分表也在），
     读平台的 coverage / incomplete / jumps / estimated 标记；拿不到的、其余累计量统一降级。"""
 
     ITEM = {"key": "ac-2", "name": "2号空压机", "kwh": 804.9, "share": 1.0, "meters": 1, "incomplete": False, "coverage": 1.0,
             "estimated": False, "jumps": 0, "meter_code": "ac-2", "device_code": "ac-2", "avg_kw": 33.5, "parent_id": None}
 
     class Energy(FakePlatform):
-        def __init__(self, items=None, status=200, cats=("power", "light")):
+        def __init__(self, items=None, status=200):
             super().__init__()
-            self.items = items if items is not None else {"power": [CounterTest.ITEM]}   # 大类 → 设备层各项
-            self.status, self.cats, self.energy = status, cats, []
+            self.items = items if items is not None else [CounterTest.ITEM]   # by=meter 的各项（每块在用电表一项）
+            self.status, self.energy = status, []
 
         def __call__(self, req):
             if "/energy/" in req.url.path:
@@ -934,9 +943,7 @@ class CounterTest(unittest.TestCase):
                 self.energy.append(req)
                 if self.status != 200:
                     return httpx.Response(self.status, json={"detail": "x", "code": "feature_disabled" if self.status == 404 else "product_not_enabled"})
-                if req.url.params["by"] == "category":
-                    return httpx.Response(200, json={"items": [{"key": c} for c in self.cats] + [{"key": "_unclassified"}]})
-                return httpx.Response(200, json={"items": self.items.get(req.url.params["category"], [])})
+                return httpx.Response(200, json={"items": self.items if req.url.params.get("by") == "meter" else []})
             if req.url.path == "/api/history":
                 self.reqs.append(req)
                 return httpx.Response(200, json={"series": [
@@ -964,9 +971,7 @@ class CounterTest(unittest.TestCase):
         self.assertEqual(out["sources"][0]["points"], ["ac-2:energy_imp_kwh"])
         d = str(datetime.now(TZ).date() - timedelta(days=1))
         self.assertEqual([(r.url.path, dict(r.url.params)) for r in plat.energy],
-                         [(f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "category"}),
-                          (f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "device", "category": "power"}),
-                          (f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "device", "category": "light"})])
+                         [(f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "meter"})])
         self.assertTrue(all(r.headers["x-chat-task"] == "42" for r in plat.energy))
         desc = chat.chat_registry(lock(FakePlatform()), chat.Turn(SID, CODE, None), cfg()).tools["get_daily"].description
         for word in ("用能分析页同一口径", "notes", "no_daily"):
@@ -978,7 +983,7 @@ class CounterTest(unittest.TestCase):
                             ({"incomplete": True, "coverage": 0.6667, "kwh": 15.0}, ["数据不全（覆盖率 67%）"]),
                             ({"estimated": True}, [chat.COUNTER_ESTIMATED])):
             with self.subTest(patch=patch):
-                ((energy,),), out, _ = self.daily(self.Energy({"power": [{**self.ITEM, **patch}]}), answer="昨天 1 kWh")
+                ((energy,),), out, _ = self.daily(self.Energy([{**self.ITEM, **patch}]), answer="昨天 1 kWh")
                 self.assertEqual(energy["kwh"], patch.get("kwh", 804.9))
                 self.assertEqual(len(energy["notes"]), len(want))
                 for n, w in zip(energy["notes"], want):
@@ -986,16 +991,16 @@ class CounterTest(unittest.TestCase):
                 self.assertEqual(out["answer"], "昨天 1 kWh")
         for cov in (0, 0.0, None):
             with self.subTest(coverage=cov):
-                ((energy,),), out, _ = self.daily(self.Energy({"power": [{**self.ITEM, "kwh": 0.0, "incomplete": True, "coverage": cov}]}),
+                ((energy,),), out, _ = self.daily(self.Energy([{**self.ITEM, "kwh": 0.0, "incomplete": True, "coverage": cov}]),
                                                   answer="2号空压机昨天用电 0 kWh")
                 self.assertEqual((energy["kwh"], energy["no_daily"]), (None, chat.COUNTER_EMPTY))
                 self.assertEqual(out["answer"], AC.NO_DATA_TEXT)                 # 没有有值来源：「用了 0」换掉
 
     def test_degrade(self):
-        """404（ENERGY_CONFIG 关）、403（没开通能源模块）、表不在任何大类的设备层里（总表、未归类分表）、其余累计量：统一降级，
+        """404（ENERGY_CONFIG 关）、403（没开通能源模块）、表不在用（by=meter 里没有）、其余累计量：统一降级，
         同一次调用里的其他测点照常返回；其余累计量不发 breakdown 请求。"""
         pts = ("ac-2:energy_imp_kwh", "ac-2:p_total")
-        for plat in (self.Energy(status=404), self.Energy(status=403), self.Energy(items={"power": []})):
+        for plat in (self.Energy(status=404), self.Energy(status=403), self.Energy(items=[])):
             with self.subTest(status=plat.status, items=plat.items):
                 ((energy, power),), out, plat = self.daily(plat, points=pts)
                 self.assertEqual(energy["no_daily"], chat.COUNTER_DEGRADE)
@@ -1007,14 +1012,33 @@ class CounterTest(unittest.TestCase):
         self.assertEqual(plat.energy, [])
 
     def test_request_counts(self):
-        """请求数：单日 = 1 次 history + 1 + C 次 breakdown；7 天 = 7 + 1 + C + 6k（C = 本站有表的大类数 2，k = 所问电表的大类数 1）。"""
+        """请求数：每天 1 次 history + 1 次 breakdown（by=meter）。"""
         today = datetime.now(TZ).date()
-        for n, want in ((1, 1 + 1 + 2), (7, 7 + 1 + 2 + 6 * 1)):
+        for n, want in ((1, 2), (7, 14)):
             with self.subTest(days=n):
                 dates = [str(today - timedelta(days=i)) for i in range(1, n + 1)]
                 series, out, plat = self.daily(self.Energy(), dates)
                 self.assertEqual(len([r for r in plat.reqs if r.url.path == "/api/history" or "/energy/" in r.url.path]), want)
                 self.assertEqual([s[0]["kwh"] for s in series], [804.9] * n)
+
+    def test_total_and_uncategorized_meters(self):
+        """12/12：总表、未归类分表（不在任何大类的设备层里）以前只能降级；by=meter 里有它们，照常给当天电量。"""
+        items = [{**self.ITEM, "key": "ac-2", "meter_code": "ac-2", "kwh": 804.9},
+                 {**self.ITEM, "key": "main", "name": "总进线", "meter_code": "main", "device_code": None, "kwh": 3600.0},
+                 {**self.ITEM, "key": "m-unc", "name": "照明分表", "meter_code": "m-unc", "device_code": None, "kwh": 120.5}]
+        plat = self.Energy(items)
+        ((a, b),), out, plat = self.daily(plat, points=("ac-2:energy_imp_kwh", "ac-2:p_total"))
+        self.assertEqual(a["kwh"], 804.9)
+        for code, kwh in (("main", 3600.0), ("m-unc", 120.5)):
+            with self.subTest(code=code):
+                e = chat.EnergyDays(lock(self.Energy(items)), [code])
+                self.assertEqual(e.day("2026-12-11")[code]["kwh"], kwh)
+        self.assertEqual(chat.EnergyDays(lock(self.Energy(items)), ["nope"]).day("2026-12-11"), {})
+        got = chat.EnergyDays(lock(self.Energy(items)), ["main", "m-unc", "ac-2"]).day("2026-12-11")   # 多块表按 meter_code 精确取
+        self.assertEqual({k: v["kwh"] for k, v in got.items()}, {"main": 3600.0, "m-unc": 120.5, "ac-2": 804.9})
+        plat = self.Energy(items, status=404)   # 第一天就失败：之后的日期不再请求，全部降级
+        e = chat.EnergyDays(lock(plat), ["main"])
+        self.assertEqual((e.day("2026-12-10"), e.day("2026-12-11"), len(plat.energy)), ({}, {}, 1))
 
     def test_energy_path_site_locked(self):
         """SiteLock：breakdown 路径里的别站站码 / 别站 id 不发请求；本站的用站 id 重拼；trend 和其他 /api/stations/… 仍拒；站参数丢掉。"""
@@ -1089,6 +1113,67 @@ class ScrubSitesCloseTest(unittest.TestCase):
                     for a, b in occ(seg, o):
                         self.assertTrue(any(s0 <= a and b <= e0 for s0, e0 in mine), (text, own, others, seg, o))
 
+class LiveFixesTest(unittest.TestCase):
+    """12/12 线上问答：名称自带括号（「1# 空压机（75 kW 定频）」）时回答不套两层括号。"""
+    NAMES = {"c1": "1# 空压机（75 kW 定频）", "c2": "2# 空压机（75 kW 定频）", "meter-c1": "1# 电表"}
+
+    def test_label_merges_paren(self):
+        self.assertEqual(chat.device_label("1# 空压机（75 kW 定频）", "c1"), "1# 空压机（75 kW 定频，c1）")
+        self.assertEqual(chat.device_label("2号空压机(GA37)", "c2"), "2号空压机（GA37，c2）")
+        self.assertEqual(chat.device_label("2号空压机", "ac-2"), "2号空压机（ac-2）")
+
+    def post(self, text, devices=None):
+        devices = devices or {"c1": self.NAMES["c1"]}
+        return chat.tag_devices(chat.fix_codes(text, {**self.NAMES, **devices}), devices)
+
+    def test_no_double_paren(self):
+        want = "1# 空压机（75 kW 定频，c1）昨天用电 1576.76 kWh"
+        for said in ("1号空压机（75 kW 定频）（c1）昨天用电 1576.76 kWh",      # 线上原样：曾变成「…（1# 空压机（75 kW 定频）（c1））」
+                     "1# 空压机（75 kW 定频）（c1）昨天用电 1576.76 kWh",
+                     "1# 空压机（75 kW 定频，c1）昨天用电 1576.76 kWh",
+                     "1号空压机（75 kW 定频，c1）昨天用电 1576.76 kWh",
+                     "1# 空压机（75 kW 定频）昨天用电 1576.76 kWh",
+                     "1# 空压机昨天用电 1576.76 kWh",
+                     "c1昨天用电 1576.76 kWh"):
+            with self.subTest(said=said):
+                self.assertEqual(self.post(said), want)
+
+    def test_code_in_paren_left_alone(self):
+        # 名称对不上的说法：括号里已有位号，不再往里套「名称（位号）」
+        self.assertEqual(self.post("东边那台（c1）昨天停了"), "东边那台（c1）昨天停了")
+        self.assertEqual(chat.tag_devices("老大（ac-2）在跑", {"ac-2": "2号空压机"}), "老大（ac-2）在跑")
+
+    def test_base_name_needs_single_owner(self):
+        # 本轮两台去掉括号后同名：只写「1# 空压机」不知道是哪台，不补
+        devs = {"c1": "1# 空压机（75 kW 定频）", "c9": "1# 空压机（备用）"}
+        self.assertEqual(chat.tag_devices("1# 空压机停了", devs), "1# 空压机停了")
+
+    def test_review_r1_brackets(self):
+        """评审 r1：括号里的名称、「名称（说明，位号）」、括号里多个位号、只写括号前那段 + 位号。"""
+        d = {"c1": "1# 空压机（75 kW 定频）"}
+        self.assertEqual(chat.tag_devices("设备状态（1# 空压机）正常", d), "设备状态（1# 空压机）正常")
+        self.assertEqual(chat.tag_devices("（c1，c2）都在跑", {**d, "c2": "2# 空压机"}), "（c1，c2）都在跑")
+        self.assertEqual(chat.tag_devices("（c2，c1）都在跑", {**d, "c2": "2# 空压机"}), "（c2，c1）都在跑")
+        self.assertEqual(chat.tag_devices("2号空压机（启停，c2）在跑", {"c2": "2号空压机"}), "2号空压机（启停，c2）在跑")
+        self.assertEqual(chat.tag_devices("运行中：c1、c2", {**d, "c2": "2# 空压机"}), "运行中：1# 空压机（75 kW 定频，c1）、2# 空压机（c2）")
+        self.assertEqual(self.post("1# 空压机（c1）在跑"), "1# 空压机（75 kW 定频，c1）在跑")
+        self.assertEqual(chat.tag_devices("状态（2号空压机）正常", {"ac-2": "2号空压机"}), "状态（2号空压机）正常")
+        # Codex r2
+        self.assertEqual(chat.fix_codes("1号空压机（b2）运行", {"a1": "1号空压机", "b2": "1号空压机（备用）"}), "1号空压机（b2）运行")
+        self.assertEqual(chat.tag_devices("1号空压机（b2）运行", {"a1": "1号空压机", "b2": "1号空压机（备用）"}), "1号空压机（b2）运行")
+        self.assertEqual(chat.tag_devices("状态（详情（温度），c1）正常", {"c1": "1号空压机"}), "状态（详情（温度），c1）正常")
+        self.assertEqual(chat.tag_devices("1号空压机（启停状态正常，设备位号为c1）运行", {"c1": "1号空压机"}),
+                         "1号空压机（启停状态正常，设备位号为c1）运行")
+        self.assertEqual(chat.tag_devices("（备注）1号空压机在跑", {"c1": "1号空压机"}), "（备注）1号空压机（c1）在跑")
+
+    def test_steps_hide_guessed_point_error(self):
+        """模型和 find_device 同一批猜了个不存在的测点：失败只给模型，步骤里不出「出错」。"""
+        status, out, q, model, plat = run([calls(("find_device", {"q": "2号"}),
+                                                 ("get_realtime", {"site": CODE, "points": ["AC02:p_total"]})),
+                                           calls(("get_realtime", {"site": CODE, "points": ["ac-2:p_total"]})),
+                                           final("2号空压机功率 45 kW")])
+        self.assertEqual(status, "done")
+        self.assertFalse(any("出错" in s or "跳过" in s for s in q.steps), q.steps)
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic_core import PydanticCustomError
 
 from . import api as A
 from . import authz, category_forms, listing, model_vis, pollplan, profile_lint, registry, twin_site
@@ -1113,9 +1114,11 @@ class PlanRow(BaseModel):
     row: int | None = _F("文件里的行号（回报问题用；不给按顺序 1、2、3…）", default=None, ge=1, le=100000)
     fc: int | None = _F("功能码：3 保持寄存器 / 4 输入寄存器；不给按 3", default=None, ge=0, le=255)
     addr: int | None = _F("寄存器地址（十进制，0–65535）；解析不出时给 null，该行报问题", default=None, ge=-(2**31), le=2**31)
-    key: str = _F("平台测点键（device_types.KEYS）", default="", max_length=60)
+    key: str = _F("平台测点键（device_types.KEYS）；开关 CUSTOM_POINTS 开时另收 x_ 开头的自定义点", default="", max_length=60)
+    name: str | None = _F("测点名称：只有 x_ 自定义点用（必填），标准测点按字典显示、忽略这一格；开关 CUSTOM_POINTS 关时不收（同多余字段 422）",
+                          default=None, max_length=60)
     type: str = _F("数据类型：float32 / uint16 / int16（开关 POINT_TYPES_EXT 开时另收 uint32 / int32；其余标「暂不支持」）", default="", max_length=20)
-    unit: str = _F("单位（须和字典一致）", default="", max_length=20)
+    unit: str = _F("单位（标准测点须和字典一致；自定义点自填，无量纲留空）", default="", max_length=20)
     scale: float | None = _F("倍率；不给 = 1", default=None, allow_inf_nan=False)
     interval_s: float | None = _F("读周期（秒）；不给 = 网关缺省周期。不同读周期分到不同轮询块；小于 0.1 s 的行报问题", default=None, gt=0, le=86400)
     range: list[Annotated[float, Field(allow_inf_nan=False)]] | None = _F("量程 [下限, 上限]", default=None, min_length=2, max_length=2)
@@ -1123,6 +1126,12 @@ class PlanRow(BaseModel):
     note: str = _F("说明（名称 + 说明，进点表的 note）", default="", max_length=300)
     bit: int | None = _F("按位取值：取这个 16 位寄存器的第几位（0 = 最低位），值 0 / 1；只用于 uint16 / int16。"
                          "开关 POINT_TYPES_EXT 关时标「暂不支持」", default=None, ge=0, le=15)
+
+    @model_validator(mode="after")
+    def _name_needs_switch(self):
+        if "name" in self.model_fields_set and not registry.custom_points():   # 关时同 main：带了 name（含 null）按多余字段拒
+            raise PydanticCustomError("extra_forbidden", "Extra inputs are not permitted")
+        return self
 
 
 class PlanBody(BaseModel):

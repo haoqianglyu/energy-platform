@@ -18,6 +18,7 @@ import { ApiError } from '../src/admin/api.js'
 import ProjectDetail from '../src/admin/views/ProjectDetail.vue'
 import TwinTab from '../src/admin/components/TwinTab.vue'
 import TwinIssues from '../src/admin/components/TwinIssues.vue'
+import IssueBar from '../src/admin/twin-editor/IssueBar.vue'
 import { parseImport, issueRow, twinErr, canEditTwin } from '../src/admin/twin.js'
 import { mockTwinLayout } from '../src/api/mock.js'
 
@@ -313,6 +314,35 @@ describe('问题清单 / 纯函数', () => {
     expect(issueRow({ level: 'warn', code: 'new_device', msg: '', device: 'c9', name: '9# 空压机' }, devs).title).toBe('9# 空压机')
     await tab()
     expect($('twin-issue').textContent).toContain('精密过滤器 F-02')
+    // 页签问题清单：只靠位置区分的行带小字位置，对上设备的行不带
+    const w = mount(TwinIssues, { props: { rows: [issueRow({ level: 'info', code: 'point_gone', msg: 'bindings.c3.t_out：绑定的测点已不在本站', path: 'bindings.c3.t_out' }, devs),
+      issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' }, devs)] } })
+    const [info, named] = w.findAll('[data-testid=twin-issue]')
+    expect(info.find('[data-testid=twin-issue-where]').text()).toBe('bindings.c3.t_out'); expect(named.find('[data-testid=twin-issue-where]').exists()).toBe(false)
+    w.unmount()
+  })
+  test('问题说明是人话：不露位置代码（bindings.f-01.dp：）和设备 id，必绑测点 / 接口用中文名（强哥 12-11）', () => {
+    const devs = [{ id: 'f-01', name: '精密过滤器', tag: 'F-01' }, { id: 'h1', name: '分水器' }]
+    const ub = issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.f-01.dp：f-01（F-01）：必绑测点 dp（压差）未绑', ref: 'f-01', path: 'bindings.f-01.dp' }, devs)
+    expect(ub).toMatchObject({ title: '精密过滤器 F-01', msg: '必绑测点「压差」还没绑' })
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'h1：接口 out2 没有连接（管路敞口或漏配拓扑）', ref: 'h1' }, devs).msg).toBe('出口 2 没接管道（管道敞口，或拓扑里漏了这根管）')
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'h1：接口 bp 没有连接（管路敞口或漏配拓扑）', ref: 'h1' }, devs).msg).toMatch(/^旁通口没接管道/)
+    expect(issueRow({ level: 'warn', code: 'unknown_ref', msg: 'assets[2].part_of：h1.part_of 指向不存在的设备 zz', ref: 'h1', path: 'assets[2].part_of' }, devs).msg).toBe('所属设备指向不存在的设备 zz')
+    // 找不到设备（标题是问题码的中文）：只去位置前缀，保留设备 id 好排查
+    expect(issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.x9.dp：x9（）：必绑测点 dp（）未绑', ref: 'x9', path: 'bindings.x9.dp' }, devs).msg).toBe('x9（）：必绑测点「dp」还没绑')
+    expect(issueRow({ level: 'warn', code: 'unknown_ref', msg: 'assets[2].part_of：h9.part_of 指向不存在的设备 zz', ref: 'h9', path: 'assets[2].part_of' }, devs).msg).toBe('h9 的所属设备指向不存在的设备 zz')
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'h1：接口 foo 没有连接（管路敞口或漏配拓扑）', ref: 'h1' }, devs).msg).toMatch(/^接口 foo 没接管道/)
+    // 对上了设备但它没有名称和位号（标题退回问题码的中文）：正文保留设备 id，不然分不清是哪台
+    const bare = issueRow({ level: 'warn', code: 'open_port', ref: 'h1', msg: 'h1：接口 out 没有连接（管路敞口或漏配拓扑）' }, [{ id: 'h1' }])
+    expect(bare.title).toBe('设备没有接管道'); expect(bare.msg).toBe('h1：出口没接管道（管道敞口，或拓扑里漏了这根管）')
+    expect(issueRow({ level: 'warn', code: 'unknown_ref', ref: 'h1', msg: 'h1.part_of 指向不存在的设备 zz' }, [{ id: 'h1' }]).msg).toBe('h1 的所属设备指向不存在的设备 zz')
+    // 没有设备的结构问题：位置前缀照去，正文不动
+    expect(issueRow({ level: 'error', code: 'bad_type', msg: 'topology.pipes[0]：管路应为对象', path: 'topology.pipes[0]' }).msg).toBe('管路应为对象')
+    // 只靠位置区分的问题（对不上有名字的设备）：位置挪到 where 单独显示，几条一样的错误分得出来；对上有名字的设备时不给 where
+    expect(issueRow({ level: 'error', code: 'device_gone', msg: 'assets[3]：引用了不在本站的设备，不能发布', path: 'assets[3]' }, devs)).toMatchObject({ msg: '引用了不在本站的设备，不能发布', where: 'assets[3]' })
+    expect(ub.where).toBeNull()
+    // id 里带正则特殊字符也不炸
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'a.(1：接口 in 没有连接（管路敞口或漏配拓扑）', ref: 'a.(1' }, [{ id: 'a.(1', name: '罐' }]).msg).toMatch(/^进口没接管道/)
   })
   test('报错翻译不露出对象 / 英文', () => {
     expect(twinErr(new ApiError(413, '内容 600 KB', 'too_large'))).toBe('文件太大：超过 512 KB')
@@ -422,5 +452,22 @@ describe('问题清单「去摆放」（编辑器 E3a）', () => {
     expect($$('twin-issue-place').map((a) => a.getAttribute('href'))).toEqual(['/projects/9/twin?select=c3'])
     await again(() => { as('viewer'); twinApi(STATUS({ can_edit: false })) }); expect($$('twin-issue-place')).toEqual([])
     await again(() => { phone = true; as('platform_admin'); twinApi() }); expect($('twin-issue-list')).not.toBeNull(); expect($$('twin-issue-place')).toEqual([])
+  })
+})
+
+describe('编辑器底栏问题条的位置小字（#196）', () => {
+  test('标题不是设备名的行显示位置，翻到下一条跟着换；对上有名字设备的行不显示', async () => {
+    const devs = mockTwinLayout().devices
+    const rows = [issueRow({ level: 'error', code: 'device_gone', msg: 'assets[3]：引用了不在本站的设备，不能发布', path: 'assets[3]' }, devs),
+      issueRow({ level: 'error', code: 'device_gone', msg: 'assets[5]：引用了不在本站的设备，不能发布', path: 'assets[5]' }, devs),
+      issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' }, devs)]
+    const w = mount(IssueBar, { props: { rows } })
+    const cur = () => w.find('[data-testid=twin-issue-cur]').text()
+    expect(cur()).toContain('assets[3]'); expect(cur()).toContain('引用了不在本站的设备，不能发布')
+    await w.find('button[aria-label=下一条]').trigger('click')
+    expect(cur()).toContain('assets[5]'); expect(cur()).not.toContain('assets[3]')
+    await w.find('button[aria-label=下一条]').trigger('click')
+    expect(cur()).toContain('精密过滤器 F-02'); expect(cur()).not.toMatch(/bindings|assets\[/)
+    w.unmount()
   })
 })

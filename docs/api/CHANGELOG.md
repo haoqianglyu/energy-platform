@@ -3,6 +3,33 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-12 · P2-29a：点表 AI 整理（开关 `PROFILE_AI_IMPORT`，默认 0）
+
+接口形状不变（`openapi.json` 无变化），开关开时任务的状态和字段变了（开关关时 agent 不领任务，行为同前）：
+- 抽取成功后接着由模型整理：成功 → `need_review`（`finished_at` 有值），`result` 有值；失败 → `failed`，`extracted` 照写，`error` 是给人看的中文原因。不再停在 `running`。
+- `result`：`{"version": 1, "model", "passes": 2, "chunks", "rows": [...], "calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}`（`est` = 费用未知、按最坏估算记）。每行 `{"cells": {字段: 格}}`，要核对的行多 `"flag"`：`one_pass`（只在一遍里出现）、`ambiguous`（两遍对不上号：地址重复或没有地址和名称）、`no_source`（没有出处），这些标记也加到该行有值的格的 `flag` 上（标黄）。字段 `key`（建议的标准点名，未校验）、`name`、`addr`（照原文写法）、`fc`、`type`、`order`（原文没写为 null）、`scale`、`unit`、`rw`、`range`。格 `{"v": 字符串 / 数字 / null, "conf": 0–1, "src": [{"b": extracted.blocks 的下标, ...位置}]}`，标黄的格多 `"flag": ["disagree" | "low_conf"]`（两遍不一致 / 把握低于 0.6），两遍不一致时 `"alt"` 是第二遍的值。程序检查、对到标准点名在 P2-29b，形状可能加字段（`version` 递增）。
+- 圈的范围 `scope`：完整工作表名或页码（如「12-15」「3、5」，1–10000），逗号顿号分隔；有一项认不出或筛完为空 → `failed`，`error` 说明（不再整份处理）。
+- `tokens` / `cost_cny` 每次调用后累加写进任务（按 `config/agent.yaml` 的 insight 单价估算；超时、出错或没回用量的调用按调用前的最坏费用记）。开工前估算或调用中已花加下一次（含重试）的最坏费用超过单次上限（2 元，输入按 UTF-8 字节数估上界）→ 停下，`failed`，`error` 提示圈页码或拆文件。其他 `error`：整理超时（15 分钟）、模型调用失败、模型输出格式不对（重试一次后）、内容太密模型写不完、没整理出测点、模型没配置好。
+- 整理中被取消的：正在跑的那次调用结束后停下（最多多花这一次），状态保持 `cancelled`，已花的 `tokens` / `cost_cny` 照记。
+
+## 2026-12-12 · P2-32：自定义点 `x_`（开关 `CUSTOM_POINTS`，默认 0）
+
+- `POST /api/admin/models/profile-plan`（点表上传预演）的测点行 `PlanRow` 加可选字段 `name`（≤ 60 字）：只有 `x_` 自定义点用，标准测点忽略。`key`、`unit` 的说明跟着改。开关关时和之前相同：带 `name` 按多余字段 422（`extra_forbidden`），`x_` 行照旧报「不在标准 key 字典」。
+- 开关开时：发布校验和预演放行 `x_` 开头的测点，键名须是 `x_` + 1–40 位小写字母 / 数字 / 下划线，必须带 `name`（1–40 字）和 `unit`（字符串，无量纲写空串，≤ 32 字），不查标准字典；型号默认告警（点表 `alarms`）不能引用 `x_` 点。`GET /api/admin/me` 的 `features` 多一个 `custom_points: true`（关时没有这个键，响应和之前逐字相同）。
+- 配入设备时 `x_` 点的名称、单位写进测点（换点表版本时跟着改；迁移 `99zy-custom-point-names` 给 api 账号放开 `point` 的 name / unit 两列），`GET /api/realtime`、`/api/history`、`/api/history/points` 的测点 `name` / `unit` 按点表里写的显示；接口形状不变。下发给网关的配置包去掉 `x_` 点的 `name`（网关白名单没有它），网关程序不用升级。
+- `x_` 点不参与诊断、告警（型号默认告警、测点超时 / 传感器断线都不判）、孪生图自动取点。
+
+## 2026-12-12 · 用能分项加「按电表」切分（`by=meter`）
+
+`GET /api/stations/{station}/energy/breakdown` 的 `by` 多一个取值 `meter`：每块在用电表一项（总表、已归类和未归类的分表都在，不分大类），不带 `category` / `subitem`（带了 400，同 `by=category` / `area`；超出长度上限的照旧先被通用参数校验拦成 422）。各项的 `meter_code` / `device_code` / `avg_kw` 同 `by=device`，`share` 的分母同 `by=area`；总表和分表会重复计量同一部分用电，各项 `share` 加起来可能超过 1，不可相加。AI 问询查某块表的按天电量改用它（一天一次请求），总表和未归类分表不再降级成「请到用能分析页查看」。只加取值，没有破坏性变更。
+
+## 2026-12-12 · AI 问询线上修正（找设备、步骤、设备写法）
+
+接口形状不变（`openapi.json` 无变化）：
+- `GET /api/sites/{site}/devices/find`：名称 / 别名带括号说明的（「1# 空压机（75 kW 定频）」），去掉括号的那段也算名称词条，「1号空压机」能唯一命中、`status` 为 `unique`。
+- 问答任务的 `steps` 不再出现「查数据出错，已跳过」：工具出错只给模型看。
+- 问答 `answer` 和看板候选里，名称自己以括号结尾的设备写成「名称（说明，位号）」，不再套两层括号。
+
 ## 2026-12-12 · 改名：代理商 / 经销商 → 服务商，项目报备 → 项目登记
 
 只改给人看的文字：接口说明、字段说明、分组名（`APPS` 分组改叫「项目登记」、`AGENTS` 分组「服务商」）、错误提示 `message`、审计动作的中文名（`project.submit` 等显示为「提交登记」「撤回登记」「通过登记」「驳回登记」）。路径、字段名、错误码、枚举值都不变，没有破坏性变更。角色 `agent_admin` 的显示名由迁移 `99zx-rename-service-provider` 改为「服务商管理员」。下面旧条目里的旧说法保持原样，不回改。

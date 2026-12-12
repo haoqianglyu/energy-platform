@@ -1,7 +1,7 @@
 // 手机端检查的并发工具（tests/e2e/pool.mjs）
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pool, concurrency, inListOrder } from './e2e/pool.mjs'
+import { pool, concurrency, inListOrder, runSplit, readyTimeout } from './e2e/pool.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -85,4 +85,49 @@ test('inListOrder：失败行按清单顺序排，同一页的几行和对不上
 
 test('inListOrder：tag 只认整段匹配（「390 看板 登录」不会被当成「390 看板」）', () => {
   assert.deepEqual(inListOrder(['390 看板 登录：x', '390 看板：y'], ['390 看板', '390 看板 登录']), ['390 看板：y', '390 看板 登录：x'])
+})
+
+test('runSplit：要 WebGL 的页一次只跑一个，和普通页同时跑；普通页照样并发到 n；每个都正好跑一次', async () => {
+  let gl = 0, glMax = 0, other = 0, otherMax = 0, both = false
+  const ran = []
+  const mk = (isGl, i) => ({ gl: isGl, run: async () => {
+    if (isGl) { gl++; glMax = Math.max(glMax, gl) } else { other++; otherMax = Math.max(otherMax, other) }
+    if (gl && other) both = true
+    await new Promise((r) => setTimeout(r, 15))
+    if (isGl) gl--; else other--
+    ran.push(`${isGl ? 'g' : 'o'}${i}`)
+  } })
+  const jobs = [...Array.from({ length: 3 }, (_, i) => mk(true, i)), ...Array.from({ length: 8 }, (_, i) => mk(false, i))]
+  await runSplit(jobs, 4)
+  assert.equal(glMax, 1)
+  assert.equal(otherMax, 4)
+  assert.ok(both, 'GL 队列和普通队列应同时在跑')
+  assert.deepEqual(ran.filter((x) => x[0] === 'g'), ['g0', 'g1', 'g2'])   // GL 页按清单顺序一个接一个
+  assert.equal(ran.length, 11)
+})
+
+test('readyTimeout：要 WebGL 的页等 45 秒，其余 15 秒', () => {
+  assert.equal(readyTimeout({ gl: true }), 45000)
+  assert.equal(readyTimeout({}), 15000)
+  assert.equal(readyTimeout(undefined), 15000)
+})
+
+test('runSplit：一队抛错时等另一队跑完再抛（不打断另一队在跑的检查）', async () => {
+  let glDone = false
+  const jobs = [{ gl: false, run: async () => { throw new Error('普通页出错') } },
+    { gl: true, run: async () => { await new Promise((r) => setTimeout(r, 30)); glDone = true } }]
+  await assert.rejects(runSplit(jobs, 4), /普通页出错/)
+  assert.ok(glDone, '抛错前 GL 队应已跑完')
+})
+
+test('runSplit：n = 1 时两队也不重叠（MOBILE_CONCURRENCY=1 一页一页来）', async () => {
+  let live = 0, max = 0
+  const mk = (gl) => ({ gl, run: async () => { live++; max = Math.max(max, live); await new Promise((r) => setTimeout(r, 10)); live-- } })
+  await runSplit([mk(true), mk(false), mk(true), mk(false)], 1)
+  assert.equal(max, 1)
+})
+
+test('runSplit：两队都抛错时抛普通队的', async () => {
+  const jobs = [{ gl: true, run: async () => { throw new Error('GL 页出错') } }, { gl: false, run: async () => { await new Promise((r) => setTimeout(r, 10)); throw new Error('普通页出错') } }]
+  await assert.rejects(runSplit(jobs, 4), /普通页出错/)
 })
