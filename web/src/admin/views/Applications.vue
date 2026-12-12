@@ -213,7 +213,7 @@ import { todayYmd, plusYear } from '../../license.js'
         </Dialog>
 
         <ConfirmDanger v-if="cur" :open="act === 'reject'" :expect="cur.project_name" expect-label="项目名" :busy="busy" :error="actErr" :blocked="!comment.trim()"
-          :title="`驳回「${cur.project_name}」？`" description="驳回后服务商在「我的登记」里看到你的意见；要改了再报，得重新提交。" confirm-text="驳回"
+          :title="`驳回「${cur.project_name}」？`" description="驳回后服务商在「我的登记」里看到你的意见；改好后得重新提交一张登记单。" confirm-text="驳回"
           @update:open="(o) => !o && (act = null)" @confirm="run">
           <label for="reject-comment">驳回意见 <span class="text-destructive">*</span></label>
           <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，服务商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />

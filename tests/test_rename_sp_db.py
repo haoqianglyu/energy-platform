@@ -74,12 +74,26 @@ class RenameMigrationDbTest(unittest.TestCase):
         self.assertEqual(self.q(self.SHAPE), new)
 
     def test_custom_names_untouched(self):
-        self.su.execute("UPDATE roles SET name = '区域伙伴', description = 'd' WHERE code = 'agent_admin'")
-        self.su.execute("UPDATE agent SET name = '无锡某公司' WHERE code = 'ag-wuxi-demo'")
+        """名称和说明分开判：只改了说明的，名称照改、说明不动；正反都一样。"""
         self.su.execute(self.rb)
+        self.su.execute("UPDATE roles SET description = '自定义说明' WHERE code = 'agent_admin'")
+        self.su.execute("UPDATE agent SET name = '无锡某公司' WHERE code = 'ag-wuxi-demo'")
         self.su.execute(self.fwd)
-        self.assertEqual(self.q(self.SHAPE)[:2], ("区域伙伴|d", "无锡某公司"))
+        self.assertEqual(self.q(self.SHAPE)[:2], ("服务商管理员|自定义说明", "无锡某公司"))
+        self.su.execute("UPDATE roles SET name = '区域伙伴' WHERE code = 'agent_admin'")
+        self.su.execute(self.rb)
+        self.assertEqual(self.q(self.SHAPE)[:2], ("区域伙伴|自定义说明", "无锡某公司"))
 
+    def test_demo_accounts(self):
+        """演示服务商（prep_accounts.py 建的，按 code 认）也只在旧名时改。"""
+        old, new = "\u676d\u5dde\u667a\u80fd\u8282\u80fd\u79d1\u6280\uff08\u6f14\u793a\u4ee3\u7406\u5546\uff09", "杭州智能节能科技（演示服务商）"
+        self.su.execute("INSERT INTO agent (code, name) VALUES ('demo-hz', %s) ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name", (old,))
+        self.su.execute("INSERT INTO agent (code, name) VALUES ('demo-hz2', '蓝湾节能（演示）') ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name")
+        self.su.execute(self.fwd)
+        self.assertEqual(self.q("SELECT name FROM agent WHERE code = 'demo-hz'")[0], new)
+        self.assertEqual(self.q("SELECT name FROM agent WHERE code = 'demo-hz2'")[0], "蓝湾节能（演示）")
+        self.su.execute(self.rb)
+        self.assertEqual(self.q("SELECT name FROM agent WHERE code = 'demo-hz'")[0], old)
 
 if __name__ == "__main__":
     unittest.main()

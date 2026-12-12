@@ -53,7 +53,7 @@ function resolveAddr() {
 }
 const pickProv = () => { f.city_code = ''; city.picked = true; city.auto = false }
 const pickCity = () => { city.picked = true; city.auto = false }
-// epoch：抽屉重开 / 再报一个时 +1，等待中的旧提交作废、busy 复位
+// epoch：抽屉重开 / 再登记一个时 +1，等待中的旧提交作废、busy 复位
 let epoch = 0
 // 提交中（等解析 + 提交请求）不让关抽屉，免得结果没人看到。等解析最多 5 秒×2；提交请求没有超时，最多锁 15 秒，
 // 之后放开关闭（防请求卡住时关不掉），关掉后请求才返回的，结果用 toast 告诉用户
@@ -248,7 +248,7 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
 
       <SheetFooter class="flex-row items-center justify-between border-t px-6 py-3">
         <template v-if="done">
-          <Button variant="ghost" type="button" data-testid="ap-again" @click="done = null; resetForm(); submitted = false">再报一个</Button>
+          <Button variant="ghost" type="button" data-testid="ap-again" @click="done = null; resetForm(); submitted = false">再登记一个</Button>
           <Button type="button" data-testid="ap-view" @click="emit('view', done); emit('update:open', false)">查看登记</Button>
         </template>
         <template v-else>
