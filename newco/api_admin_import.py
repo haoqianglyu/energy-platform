@@ -271,7 +271,7 @@ ORDER_LEVEL = {"order_ambiguous": {"level": "error"}, "order_unknown": {"level":
 
 
 SIG_COLS = {"type_spacing": ("addr", "type", "fc", "rw"),   # 相邻的点
-            "order_missing": ("order", "type")}            # 没写的按表里别的行的字节序
+            "order_missing": ("order", "type", "rw", "fc")}   # 没写的按表里别的行的字节序（rw / fc 决定别行进不进点表）
 
 
 def _ck(row: int | None, field: str | None) -> str:

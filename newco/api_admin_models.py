@@ -962,7 +962,7 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
 # 某次下发（1）status = applied（回执 applied + 收到新版本数据；观察窗内回滚会改成 failed），且 ack 已过 VERIFY_AFTER_S；
 # （2）这份配置的 data_source 是现场；（3）用这个版本的设备一定进了试读：同网关上一份生效的配置里没有这台设备（按设备 id），
 # 或它那时用的点表内容（templates 里的整份）和现在不同——gwconfig.changed_devices 也比这些，另外比的总线、连接参数这里不看
-# （只会少标）；（4）版本是 modbus（推送型的试读是 skipped）。设备实例覆盖（byte_order、测点 scale 等）会让试读跑的是覆盖后的
+# （只会少标）；两次生效之间夹着别的下发（superseded / failed 等，网关实际基线说不准）就不算；（4）版本是 modbus（推送型的试读是 skipped）。设备实例覆盖（byte_order、测点 scale 等）会让试读跑的是覆盖后的
 # 点表，这里不区分。「已实测」只说明现场读通了，不代表倍率、字节序这些数值核对过。只写 verified_at 为空的，写过不再改。
 VERIFY_AFTER_S = 3600   # 网关的观察窗 gwconfig.WATCH_S（300 秒）只算进程实际运行的时间，断电不计：墙上时间放宽到 1 小时（tests 核对）
 _PROFILES = "jsonb_each(CASE WHEN jsonb_typeof({0}.content->'profiles') = 'object' THEN {0}.content->'profiles' END)"
@@ -971,9 +971,11 @@ _VERIFY_SQL = f"""
 UPDATE model_profile p SET verified_at = v.at FROM (
     SELECT (e.value->>'profile_id') AS pid, min(cp.ack_applied_at) AS at
     FROM gateway_config_push cp JOIN gateway_config gc ON gc.id = cp.config_id CROSS JOIN LATERAL {_PROFILES.format("gc")} e
-    LEFT JOIN LATERAL (SELECT k.content FROM gateway_config_push x JOIN gateway_config k ON k.id = x.config_id
+    LEFT JOIN LATERAL (SELECT x.id, k.content FROM gateway_config_push x JOIN gateway_config k ON k.id = x.config_id
                        WHERE x.gateway_id = cp.gateway_id AND x.id < cp.id AND x.status = 'applied' ORDER BY x.id DESC LIMIT 1) pc ON true
-    WHERE cp.status = 'applied' AND cp.ack_applied_at < now() - make_interval(secs => {VERIFY_AFTER_S})
+    WHERE cp.status = 'applied' AND NOT EXISTS (SELECT 1 FROM gateway_config_push y WHERE y.gateway_id = cp.gateway_id
+                                                AND y.id < cp.id AND y.id > coalesce(pc.id, 0))
+      AND cp.ack_applied_at < now() - make_interval(secs => {VERIFY_AFTER_S})
       AND coalesce(gc.content->>'data_source', 'field') = 'field' AND e.value->>'profile_id' = ANY(%(ids)s)
       AND EXISTS (SELECT 1 FROM {_DEVICES.format("gc.content")} d WHERE d->>'template' = e.key
                   AND NOT EXISTS (SELECT 1 FROM {_DEVICES.format("pc.content")} od WHERE od->>'id' = d->>'id'

@@ -63,6 +63,8 @@ class ReviewStatePureTest(unittest.TestCase):
         self.assertIn((0, "type"), self.pend(edit(edit(r3, 1, "fc", "04"), 2, "fc", "03"), ok(r3, {}, "0:type")))   # r3：别行 fc 换了「下一个点」
         r4 = [{"cells": {**ROWS[0]["cells"], "order": cell("CDAB")}}, {"cells": {k: v for k, v in ROWS[3]["cells"].items() if k != "order"}}]
         self.assertIn((1, "order"), self.pend(edit(r4, 0, "order", "ABCD"), ok(r4, {}, "1:order")))   # 没写字节序的行跟着别行变了
+        r4 = edit(r4, 0, "rw", "w")   # Codex r3：别行从「写、跳过」改回可读，整表字节序跟着变
+        self.assertIn((1, "order"), self.pend(edit(r4, 0, "rw", "r"), ok(r4, {}, "1:order")))
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -182,6 +184,7 @@ class ProfileReviewDbTest(unittest.TestCase):
             [("simulated", "applied", 9000, "P"), ("field", "applied", 5000, "P")],   # 模拟改现场：设备没变，不试读
             [("field", "failed", 5000, "P")], [("field", "received", 5000, "P")],   # 观察窗内回滚 / 没等到新版本数据
             [("field", "applied", 9000, "A"), ("field", "applied", 5000, "P")],   # 换到内容一样的版本：试读输入没变，不试读
+            [("field", "applied", 9000, "o"), ("simulated", "superseded", 8000, "P"), ("field", "applied", 5000, "P")],   # 中间夹一次：基线说不准
             [("field", "applied", 9000, "o"), ("field", "applied", 5000, "P")])   # 点表内容变了、现场、已生效且过了 1 小时
         for n, case in enumerate(cases):
             gid = f"gw-zr{uuid.uuid4().hex[:6]}"
