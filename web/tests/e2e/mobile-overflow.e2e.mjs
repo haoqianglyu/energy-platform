@@ -24,7 +24,7 @@ import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PAGES, VIEWPORTS } from './mobile-pages.mjs'
-import { pool, concurrency, inListOrder } from './pool.mjs'
+import { pool, concurrency, inListOrder, runSplit, readyTimeout } from './pool.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright')
@@ -315,8 +315,7 @@ async function main() {
     const pairs = [...vps.flatMap((vp) => pages.filter((p) => !p.viewports).map((pg) => [vp, pg])),
       ...pages.filter((p) => p.viewports).flatMap((pg) => pg.viewports.filter((v) => !process.env.VP || v.name === process.env.VP).map((vp) => [vp, pg]))]
     measured = pairs.length
-    const glJobs = []   // 要 WebGL 的页（swiftshader 软渲染，很吃 CPU）单独排成一队、一次一个：4 核机器上几个一起跑，3D 建场景会拖过等待时间（12-11 偶发超时）
-    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), (pg.gl ? glJobs : jobs).push(() => inCtx({ ...mobile(vp), gl: pg.gl }, 'light', async (page) => {
+    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push({ gl: !!pg.gl, run: () => inCtx({ ...mobile(vp), gl: pg.gl }, 'light', async (page) => {
       const tag = `${vp.name} ${pg.name}`
       await withStorage(page, pg)
       const errors = []
@@ -327,7 +326,7 @@ async function main() {
         await page.goto(url(pg), { waitUntil: 'domcontentloaded' })
         await settle(page, contentSel(pg))
         for (const s of pg.steps || []) { await doStep(page, s); await settle(page, contentSel(pg)) }
-        if (pg.ready) { await page.locator(pg.ready).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: pg.gl ? 45000 : 15000 }); await sleep(400) }   // 多等一下：对话框的进场动画带缩放，没放完量出来的尺寸偏小
+        if (pg.ready) { await page.locator(pg.ready).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: readyTimeout(pg) }); await sleep(400) }   // 多等一下：对话框的进场动画带缩放，没放完量出来的尺寸偏小
         // 没有被守卫踢到别的页面（踢走了量的就不是这一页）
         const at = pg.app === 'admin' ? new URL(page.url()).hash.slice(1).split('?')[0] : new URL(page.url()).pathname
         if (at !== pg.path) throw new Error(`打开的是 ${pg.path}，停在了 ${at || '/'}`)
@@ -377,7 +376,7 @@ async function main() {
         await page.screenshot({ path: join(SHOTS, `${tag.replace(/[^\w一-龥]+/g, '-')}.png`) }).catch(() => {})
         fail(`${tag}：${String(e.message || e).split('\n')[0]}`)
       }
-    }))
+    }) })
     // ② 自检：故意造出问题，检查必须都能量出来；量不出来说明这个检查本身失效了，前面的「ok」都不可信。每个视口都做，每一项单独一页。
     // 溢出 6 种：A 往内容区塞一个 2000px 宽的块；B 把内容区自己撑到 900px（外层 overflow-x: clip 会把它裁掉，scrollWidth 不变）；
     //   C overflow: hidden 的卡片里放 900px 宽的表（表格外层丢了滚动）；D 滚动容器里再套一层 hidden 卡片；
@@ -396,7 +395,7 @@ async function main() {
       ['不该报：滚动容器和省略号', 'none', (sel) => { const c = document.createElement('div'); c.innerHTML = '<div style="overflow-x:auto;width:300px"><div style="width:900px;height:20px">x</div></div><div style="width:300px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span>' + '长'.repeat(200) + '</span></div><div style="width:300px;overflow:hidden"><p style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + '长'.repeat(200) + '</p></div>'; document.querySelector(sel).prepend(c) }],
     ]
     // 自检的一项：出异常（页面打不开等）也算失败，不能悄悄跳过
-    const selftest = (vp, tag, fn) => tags.push({ vp, tag }) && jobs.push(() => inCtx(mobile(vp), 'light', fn).catch((e) => fail(`${tag}：${String(e.message || e).split('\n')[0]}，自检没法做`)))
+    const selftest = (vp, tag, fn) => tags.push({ vp, tag }) && jobs.push({ run: () => inCtx(mobile(vp), 'light', fn).catch((e) => fail(`${tag}：${String(e.message || e).split('\n')[0]}，自检没法做`)) })
     if (!ONLY) for (const vp of vps) for (const app of ['board', 'admin']) for (const [kind, expect, inject] of CASES) {
       const pg = PAGES.find((p) => p.app === app && !p.public)
       const sel = contentSel(pg), tag = `${vp.name} 自检（${pg.name}·${kind}）`
@@ -431,7 +430,7 @@ async function main() {
       })
     }
     order = vps.flatMap((vp) => tags.filter((t) => t.vp === vp).map((t) => t.tag))
-    await Promise.all([pool(jobs, N, (job) => job()), pool(glJobs, 1, (job) => job())])
+    await runSplit(jobs, N)   // 要 WebGL 的页单独一队、一次一个（见 pool.mjs）
   } finally {
     if (glBrowser !== browser) await glBrowser.close(); await browser.close(); await srv.stop()
   }

@@ -31,3 +31,12 @@ export function inListOrder(lines, tags) {
   const at = (line) => { const k = line.indexOf('：'); const i = k < 0 ? undefined : pos.get(line.slice(0, k)); return i === undefined ? tags.length : i }
   return lines.map((line, i) => ({ line, i, p: at(line) })).sort((a, b) => a.p - b.p || a.i - b.i).map((x) => x.line)
 }
+
+// 要 WebGL 的页（swiftshader 软渲染，很吃 CPU）单独排一队、一次一个，和其余页（并发 n）同时跑。
+// 4 核的 CI 机器上几个 3D 页一起跑，建场景会拖过等待时间（12-11 #196 的 CI 偶发超时）
+export const GL_READY_MS = 45000, READY_MS = 15000
+export const readyTimeout = (pg) => (pg?.gl ? GL_READY_MS : READY_MS)
+export function runSplit(jobs, n) {
+  const gl = jobs.filter((j) => j.gl), other = jobs.filter((j) => !j.gl)
+  return Promise.all([pool(other, n, (j) => j.run()), pool(gl, 1, (j) => j.run())])
+}
