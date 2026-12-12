@@ -35,10 +35,12 @@ class AlarmRulesDbTest(unittest.TestCase):
 
     def test_migration_twice(self):
         sql = MIGRATION.read_text(encoding="utf-8")
+        esc = self.su.execute("SELECT escalate_min FROM alarm_level WHERE severity = 'critical'").fetchone()[0]
         for _ in range(2):   # 和 migrate.sh 一样整文件直接执行（文件自带 BEGIN / COMMIT，不在外面再包事务）
             self.su.execute(sql)
         self.assertEqual(self.su.execute("SELECT count(*) FROM alarm_level").fetchone()[0], 3)
-        self.assertEqual(self.su.execute("SELECT escalate_min FROM alarm_level WHERE severity = 'critical'").fetchone()[0], [10, 30])
+        # 重跑不覆盖已有值（种子 {10,30} 已被 99zz 改成 {30,120}，见 test_notify_channels_db）
+        self.assertEqual(self.su.execute("SELECT escalate_min FROM alarm_level WHERE severity = 'critical'").fetchone()[0], esc)
 
     def test_seed_idempotent_and_equivalent(self):
         r = self.AR.seed(self.api, "yaml")
