@@ -39,6 +39,10 @@ class PointmapTemplateTest(unittest.TestCase):
 class PointmapTemplateExtTest(unittest.TestCase):
     """P2-27b：开关 POINT_TYPES_EXT 开时前端给 pointmap-template-ext.xlsx；关时用的老模板逐字节不变。"""
 
+    def test_api_env_passes_switch(self):   # 以前 compose 没把开关传进 api 容器，.env 里打开也不生效
+        api = (ROOT / "compose.yaml").read_text(encoding="utf-8").split("\n  api:\n", 1)[1].split("\n  configd:\n", 1)[0]
+        self.assertIn("POINT_TYPES_EXT: ${POINT_TYPES_EXT:-0}", api)
+
     def test_base_template_unchanged(self):
         import hashlib
         # 5c1b2c6（P2-27b 之前）的 web/public/templates/pointmap-template.xlsx
