@@ -958,19 +958,24 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         return _model(c, model_id)
 
 
-# 问题 N12：「未实测」不改 configd，读详情时推算。网关正在跑的配置（gateway_config_state 的序号 + 版本对上的那份）里含这个点表版本、
-# 那份配置的下发已 applied（网关先按新配置试读，过了才切换，gwconfig.py）、数据来源是现场（不是模拟）→ 记下那次生效的时间。
-_VERIFY_SQL = """
+# 问题 N12：「未实测」不改 configd，读详情时推算。库里没有逐台的试读结果（configd 不存回执里的 checks），按宁少勿错的条件推：
+# 某次下发（1）status = applied（回执 applied + 收到新版本数据；观察窗内回滚会改成 failed），且 ack 已过网关观察窗 WATCH_S；
+# （2）这份配置的 data_source 是现场；（3）这个版本是在这次下发里第一次出现：同网关上一份生效的配置里没有它，用到它的设备就一定在
+# changed_devices 里，切换前试读过（gwconfig.py）；（4）版本是 modbus（推送型的试读是 skipped）。设备实例覆盖（byte_order、
+# 测点 scale 等）会让试读跑的是覆盖后的点表，这里不区分。记下那次生效的时间；只写 verified_at 为空的，写过不再改。
+WATCH_S = 300   # 同 gwconfig.WATCH_S（tests 核对）
+_PROFILES = "jsonb_each(CASE WHEN jsonb_typeof({0}.content->'profiles') = 'object' THEN {0}.content->'profiles' END)"
+_VERIFY_SQL = f"""
 UPDATE model_profile p SET verified_at = v.at FROM (
-    SELECT (e.value->>'profile_id') AS pid, min(coalesce(cp.ack_applied_at, cp.finished_at, now())) AS at
-    FROM gateway_config_state s
-    JOIN gateway_config gc ON gc.gateway_id = s.gateway_id AND gc.seq = s.running_seq AND gc.cfg_version = s.running_cfg_version
-    JOIN gateway_config_push cp ON cp.config_id = gc.id AND cp.status = 'applied'
-    CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(gc.content->'profiles') = 'object' THEN gc.content->'profiles' END) e
-    WHERE coalesce(gc.content->>'data_source', 'field') = 'field' AND jsonb_typeof(e.value) = 'object'
-      AND e.value->>'profile_id' = ANY(%(ids)s)
+    SELECT (e.value->>'profile_id') AS pid, min(cp.ack_applied_at) AS at
+    FROM gateway_config_push cp JOIN gateway_config gc ON gc.id = cp.config_id CROSS JOIN LATERAL {_PROFILES.format("gc")} e
+    WHERE cp.status = 'applied' AND cp.ack_applied_at < now() - make_interval(secs => {WATCH_S})
+      AND coalesce(gc.content->>'data_source', 'field') = 'field' AND e.value->>'profile_id' = ANY(%(ids)s)
+      AND NOT EXISTS (SELECT 1 FROM gateway_config_push pp JOIN gateway_config pc ON pc.id = pp.config_id, {_PROFILES.format("pc")} e2
+                      WHERE pp.id = (SELECT max(x.id) FROM gateway_config_push x WHERE x.gateway_id = cp.gateway_id AND x.id < cp.id
+                                     AND x.status = 'applied') AND e2.value->>'profile_id' = e.value->>'profile_id')
     GROUP BY 1) v
-WHERE p.id::text = v.pid AND p.verified_at IS NULL"""
+WHERE p.id::text = v.pid AND p.verified_at IS NULL AND p.transport = 'modbus'"""
 
 
 def _ai_marks(c, model_id: int) -> dict[int, tuple]:

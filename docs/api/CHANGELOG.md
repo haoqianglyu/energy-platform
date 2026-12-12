@@ -5,8 +5,8 @@
 
 ## 2026-12-12 · P2-30a-2：点表 AI 导入存草稿、「AI 整理，未实测」标记（开关 `PROFILE_AI_IMPORT`，默认 0）
 
-- 新增 `POST /api/admin/profile-imports/{id}/draft`（`{"confirm": true, "note"?}`，只给平台管理员，开关关时 404）：确认完的结果按程序检查换算好的测点拼成点表（轮询块按地址自动生成，同点表上传预演；量程不进点表），存成该用法的新**草稿**版本（`source = ai_import`、`import_id`），任务 → `saved`，返回任务。还有 error 级问题、字节序不止一种、没有可导入的测点、拼成的点表有行放不进或装不到网关上 → 422；标黄的格没确认完 → 409 `review_incomplete`（新错误码，响应顶层 `pending` 列出前 100 个）；任务不在 `need_review`、型号已停产 / 用法已停用 → 409。没有直接发布的入口，发布照常走点表发布。审计 `model.import_save`、`model.profile_create`。
-- `GET /api/admin/models/{id}`：开关开时每个点表版本多 `source`、`verified_at`、`ai_mark`，顶层多 `ai_mark`（有可见版本是 AI 导入且没实测时为「AI 整理，未实测」）；开关关时响应不变。`verified_at`（问题 N12，不改 configd）：读详情时，网关正在跑的配置（序号和版本都对上）含这个版本、那次下发已 applied、数据来源是现场，就写上那次生效的时间；只写空的，写过不再改。
+- 新增 `POST /api/admin/profile-imports/{id}/draft`（`{"confirm": true, "note"?}`，只给平台管理员，开关关时 404）：确认完的结果按程序检查换算好的测点拼成点表（轮询块按地址自动生成，同点表上传预演；量程不进点表），存成该用法的新**草稿**版本（`source = ai_import`、`import_id`；`x_` 自定义点总带名称，不管 `CUSTOM_POINTS` 开没开，发布时再由开关决定），任务 → `saved`，返回任务。确认进度里字节序认不出或有歧义（如「小端」）改成 error（存不了，否则网关会按 ABCD 读），原文没写字节序改成要确认的 warn。还有 error 级问题、字节序不止一种、没有可导入的测点、拼成的点表有行放不进或装不到网关上 → 422；标黄的格没确认完 → 409 `review_incomplete`（新错误码，响应顶层 `pending` 列出前 100 个）；任务不在 `need_review`、型号已停产 / 用法已停用 → 409。没有直接发布的入口，发布照常走点表发布。审计 `model.import_save`、`model.profile_create`。
+- `GET /api/admin/models/{id}`：开关开时每个点表版本多 `source`、`verified_at`、`ai_mark`，顶层多 `ai_mark`（有可见版本是 AI 导入且没实测时为「AI 整理，未实测」）；开关关时响应不变。`verified_at`（问题 N12，不改 configd；库里没有逐台试读结果，宁少勿错）：某次下发已 `applied`（回执 + 新版本数据）且 ack 已过网关观察窗 300 秒、配置的数据来源是现场、这个版本是这次下发第一次出现（同网关上一份生效的配置里没有，用到它的设备切换前一定试读过）、版本是 modbus → 写上那次生效的时间；只写空的，写过不再改。设备实例覆盖（字节序、倍率）会让试读跑的是覆盖后的点表，这里不区分。
 
 ## 2026-12-12 · P2-30a-1：点表 AI 导入逐格确认（开关 `PROFILE_AI_IMPORT`，默认 0；只给平台管理员，关时 404）
 

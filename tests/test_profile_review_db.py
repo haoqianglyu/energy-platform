@@ -157,7 +157,7 @@ class ProfileReviewDbTest(unittest.TestCase):
         self.assertLessEqual({"model.import_save", "model.profile_create"}, acts)
 
     def test_mark_and_verify(self):
-        """问题 N12：网关正在跑（序号 + 版本对上）、下发已 applied、现场数据 → 写 verified_at、摘标记；模拟数据、没生效的不算。"""
+        """问题 N12：宁少勿错地推「试读通过」，每种排除情况各一台网关；最后一台满足全部条件 → 写 verified_at、摘标记。"""
         from psycopg.types.json import Jsonb
         iid = self.job()
         self.review(iid, {"row": 1, "field": "unit", "v": "kW"})
@@ -169,24 +169,48 @@ class ProfileReviewDbTest(unittest.TestCase):
             d = self.req("GET", url).json()
             self.assertFalse({"ai_mark"} & set(d) or {"source", "verified_at", "ai_mark"} & set(d["profiles"][0]))
         self.assertTrue(self.q("SELECT has_column_privilege('newco_api', 'model_profile', 'verified_at', 'UPDATE')")[0])
+        from newco import gwconfig
+        from newco.api_admin_models import WATCH_S
+        self.assertEqual(WATCH_S, gwconfig.WATCH_S)
         tenant, sid = self.q("SELECT tenant_id, id FROM station ORDER BY id LIMIT 1")
-        gid = f"gw-zr{uuid.uuid4().hex[:6]}"
-        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, %s, %s, 'rev', 'active')", (gid, tenant, sid))
-        for seq, src, st in ((1, "simulated", "applied"), (2, "field", "sent"), (3, "field", "applied")):
-            cid = self.q("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s) RETURNING id",
-                         gid, seq, f"{seq:012x}", Jsonb({"data_source": src, "profiles": {"m": {"profile_id": pid}}}))[0]
-            self.su.execute("INSERT INTO gateway_config_push (gateway_id, config_id, seq, status, initiator_role, ack_applied_at) "
-                            "VALUES (%s, %s, %s, %s, 'platform', CASE WHEN %s = 'applied' THEN now() END)", (gid, cid, seq, st, st))
-            self.su.execute("INSERT INTO gateway_config_state (gateway_id, online, running_seq, running_cfg_version) VALUES (%s, true, %s, %s) "
-                            "ON CONFLICT (gateway_id) DO UPDATE SET running_seq = EXCLUDED.running_seq, running_cfg_version = EXCLUDED.running_cfg_version",
-                            (gid, seq, f"{seq:012x}"))
+        cases = (  # 每台网关按顺序的下发：(data_source, 状态, ack 几秒前, 带不带这个版本)；只有最后一台算实测
+            [("field", "applied", 10, 1)],                                  # 还在观察窗里（可能回滚）
+            [("simulated", "applied", 900, 1)],                             # 模拟数据
+            [("simulated", "applied", 900, 1), ("field", "applied", 400, 1)],   # 模拟改现场：设备没变，不试读
+            [("field", "failed", 400, 1)], [("field", "received", 400, 1)],   # 观察窗内回滚 / 没等到新版本数据
+            [("field", "applied", 900, 0), ("field", "applied", 400, 1)])   # 第一次出现、现场、已生效且过了观察窗
+        for n, case in enumerate(cases):
+            gid = f"gw-zr{uuid.uuid4().hex[:6]}"
+            self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, %s, %s, 'rev', 'active')", (gid, tenant, sid))
+            for seq, (src, st, age, has) in enumerate(case, 1):
+                cid = self.q("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s) RETURNING id", gid, seq,
+                             f"{seq:012x}", Jsonb({"data_source": src, "profiles": {"m": {"profile_id": pid}} if has else {}}))[0]
+                self.su.execute("INSERT INTO gateway_config_push (gateway_id, config_id, seq, status, initiator_role, ack_applied_at) "
+                                "VALUES (%s, %s, %s, %s, 'platform', now() - make_interval(secs => %s))", (gid, cid, seq, st, age))
             self.req("GET", url)
             at = self.q("SELECT verified_at FROM model_profile WHERE id = %s", pid)[0]
-            self.assertEqual(at is not None, seq == 3, seq)
+            self.assertEqual(at is not None, n == len(cases) - 1, case)
         p = next(p for p in self.req("GET", url).json()["profiles"] if p["id"] == pid)   # 型号上的标记看全部版本（别的用例还留着未实测的草稿）
         self.assertEqual((p["ai_mark"], p["verified_at"] is not None), (None, True))
         self.req("GET", url)   # 幂等：已写过的不再改
         self.assertEqual(self.q("SELECT verified_at FROM model_profile WHERE id = %s", pid)[0], at)
+
+    def test_draft_order_and_custom_names(self):
+        """字节序认不出（小端）→ error，存不了；原文没写 → 标黄要确认；CUSTOM_POINTS 关时 x_ 点的名称照样进草稿。"""
+        rows = [{"cells": {**r["cells"], "order": cell("小端")}} for r in (ROWS[0], ROWS[1], ROWS[3])]
+        iid = self.job(rows=rows)
+        self.assertEqual({x["code"] for x in self.req("GET", f"{URL}/{iid}/review").json()["errors"]}, {"order_ambiguous"})
+        self.assertEqual(self.draft(iid).status_code, 422)
+        rows = [{"cells": {k: v for k, v in r["cells"].items() if k != "order"}} for r in ROWS[:2] + ROWS[3:]]
+        iid = self.job(rows=[*edit(rows, 1, "key", "p_total"), {"cells": {"name": cell("柜内温度"), "addr": cell("6"), "type": cell("uint16"), "unit": cell("°C")}}])
+        with mock.patch.dict(os.environ, {"CUSTOM_POINTS": "0"}):
+            pend = self.req("GET", f"{URL}/{iid}/review").json()["pending"]
+            self.assertEqual({(p["row"], p["field"]) for p in pend}, {(0, "order"), (1, "order"), (1, "unit"), (2, "order"), (3, "key")})   # 3：custom_off
+            self.review(iid, *[{"row": p["row"], "field": p["field"], "sig": p["sig"]} for p in pend])
+            r = self.draft(iid)
+        pts = self.q("SELECT content FROM model_profile WHERE id = %s", r.json()["profile_id"])[0]["points"]
+        self.assertEqual([(p["key"][:2], p.get("name")) for p in pts], [("u_", None), ("p_", None), ("en", None), ("x_", "柜内温度")])
+        self.assertEqual((pts[1]["unit"], pts[1]["scale"]), ("kW", 0.001))   # 原文 W：确认换算后倍率乘 0.001 进了草稿
 
     def test_gate(self):
         iid = self.job()

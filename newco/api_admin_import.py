@@ -266,6 +266,10 @@ _REVIEW_DOC = ("review 记录（没有时为 {}）：`{\"cells\": {\"行:字段\
                "error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。")
 
 
+ORDER_LEVEL = {"order_ambiguous": {"level": "error"}, "order_unknown": {"level": "error"},
+               "order_missing": {"level": "warn", "msg": "字节序原文没写：存成草稿后按表里别的行的字节序，都没写就按网关默认 ABCD 读，请核对手册或改成具体字节序"}}
+
+
 def _ck(row: int | None, field: str | None) -> str:
     return f"{'*' if row is None else row}:{field or ''}"
 
@@ -287,6 +291,8 @@ def review_state(result, review, category: str | None) -> dict:
                 cells[f] = {**{k: x for k, x in old.items() if k != "flag"}, "v": done[_ck(i, f)]["v"], "edited": True}
         rows.append({**r, "cells": cells})
     chk = PC.check_result(rows, category)
+    for r in [*chk["rows"], chk]:   # 字节序：认不出 / 有歧义的不让存（草稿不带字节序，网关会按 ABCD 读）；原文没写的要人确认
+        r["issues"] = [{**x, **ORDER_LEVEL[x["code"]]} if x["code"] in ORDER_LEVEL else x for x in r["issues"]]
     sigs, pending, errors = {}, [], []
 
     def col(*gs):
@@ -419,6 +425,9 @@ def import_draft(import_id: ImportId, body: ImportDraftBody, request: Request):
                            "validation_failed")
         plan = pollplan.plan([{"row": i + 1, **{k: p.get(k) for k in ("key", "name", "addr", "fc", "type", "unit", "scale", "bit")}}
                               for i, p in pts], next(iter(orders), None), f"AI 导入：{filename}")
+        names = {p["key"]: p["name"] for _, p in pts if "name" in p}
+        for x in plan["content"]["points"]:   # x_ 点总带名称（CUSTOM_POINTS 关时 pollplan 不写）：草稿照存，发布时由开关决定
+            x.update({"name": names[x["key"]]} if x["key"] in names else {})
         bad = [f"第 {r['row']} 行 {'；'.join(r['errors'])}" for r in plan["rows"] if not r["included"]] + plan["gateway_errors"]
         if bad:
             raise ApiError(422, "拼成的点表有问题：" + "；".join(bad[:20]), "validation_failed")
