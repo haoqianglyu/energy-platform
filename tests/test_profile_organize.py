@@ -1,5 +1,5 @@
 """P2-29a 点表 AI 整理（假模型，不连库、不调真模型）：分片不拆行、表头参考、提示词把文件文字当数据、两遍对比标黄、
-格式不对重试一次、截断 / 模型出错 / 超时 / 取消、单次费用上限（开工前估、调用中守）、圈范围。"""
+重试一次、截断 / 出错 / 超时 / 取消、费用上限（开工前估、调用中守、未知按最坏记）、两遍按可证明的键配对、圈范围。"""
 import json
 import re
 import unittest
@@ -81,8 +81,6 @@ class OrganizeTest(unittest.TestCase):
         self.assertEqual(rows[0]["cells"]["scale"]["alt"], 0.01)
         self.assertNotIn("flag", rows[0]["cells"]["unit"])
         self.assertEqual([r.get("flag") for r in rows], [None, None, ["one_pass"], ["one_pass"]])   # 40004 只在第一遍，40099 只在第二遍
-
-    def test_number_and_text_compare_equal(self):
         out = run(FakeModel(rows_for, lambda p: rows_for(p, lambda r: {**r, "scale": ["0.1", 0.9, []], "unit": [" v ", 0.9, []]})))
         self.assertNotIn("flag", out.result["rows"][0]["cells"]["scale"])
         self.assertNotIn("flag", out.result["rows"][0]["cells"]["unit"])
@@ -110,9 +108,7 @@ class OrganizeTest(unittest.TestCase):
                 PO.parse_rows(bad, set())
 
     def test_bad_output_retries_once_then_fails(self):
-        out = run(FakeModel("不好意思", rows_for))
-        self.assertIsNone(out.error)
-        self.assertEqual(len(out.result["calls"]), 3)
+        self.assertEqual(len(run(FakeModel("不好意思", rows_for)).result["calls"]), 3)
         out = run(FakeModel("不好意思"))
         self.assertEqual((out.result, out.error, out.tokens), (None, PO.BAD_OUTPUT, 3000))
 
@@ -136,8 +132,7 @@ class OrganizeTest(unittest.TestCase):
         m = FakeModel(rows_for)
         out = run(m, bl=blocks(2000), cap=0.05)
         self.assertGreater(len(PO.chunk(blocks(2000), list(range(4002)))), 5)
-        self.assertIn("超过单次 0.05 元上限", out.error)
-        self.assertIn("圈出点表所在的页码", out.error)
+        self.assertRegex(out.error, "超过单次 0.05 元上限.*圈出点表所在的页码")
         self.assertEqual((m.prompts, out.tokens), ([], 0))   # 一次都没调
         pricey = ModelReply(content=None, finish_reason="stop", usage={"prompt_tokens": 10**6, "completion_tokens": 0})
         m = FakeModel(pricey)
@@ -145,25 +140,51 @@ class OrganizeTest(unittest.TestCase):
         self.assertIn("超过单次 0.81 元上限", out.error)
         self.assertEqual((len(m.prompts), out.cost), (1, 0.8))
 
-    def test_chunks_keep_rows_together_and_carry_header(self):
-        bl = blocks(400)
-        parts = PO.chunk(bl, list(range(len(bl))))
-        self.assertGreater(len(parts), 1)
-        for a, b in zip(parts, parts[1:]):
-            self.assertNotEqual(bl[a[-1]]["row"], bl[b[0]]["row"])
-        m = FakeModel(rows_for)
-        out = run(m, bl=bl)
-        self.assertEqual(len(out.result["rows"]), 400)   # 表头参考里的行不重复出
-        self.assertIn("表头参考", m.prompts[2][1]["content"])
-        self.assertIn('"名称"', m.prompts[2][1]["content"])
-
-    def test_scope_filters_pages_and_sheets(self):
+    def test_scope_exact_sheet_no_match_and_absurd_range(self):
         pdf = [{"page": p, "line": 1, "text": f"p{p}"} for p in range(1, 21)]
         self.assertEqual([pdf[i]["page"] for i in PO.apply_scope(pdf, "第 12-14 页、第 3 页")], [3, 12, 13, 14])
-        xl = blocks(1, "封面") + blocks(1, "寄存器表")
-        self.assertEqual({xl[i]["sheet"] for i in PO.apply_scope(xl, "寄存器表")}, {"寄存器表"})
-        self.assertEqual(len(PO.apply_scope(xl, "随便写的")), len(xl))
-        self.assertIn("没有找到内容", run(FakeModel(rows_for), bl=pdf, scope="第 50 页").error)
+        xl = blocks(1, "表1") + blocks(1, "表10")
+        self.assertEqual({xl[i]["sheet"] for i in PO.apply_scope(xl, "表10")}, {"表10"})   # 不是子串匹配
+        for scope, bl, msg in (("随便写的", xl, "认不出"), ("表1, 表2", xl, "认不出"), ("1-1000000000", pdf, "认不出"),
+                               ("15-3", pdf, "认不出"), ("第 50 页", pdf, "没有找到内容")):
+            m = FakeModel(rows_for)
+            self.assertIn(msg, run(m, bl=bl, scope=scope).error)
+            self.assertEqual(m.prompts, [])
+
+    def test_unknown_cost_charged_at_worst_case(self):
+        m = FakeModel(ModelError("模型请求超时"))   # 超时：服务端可能已计费
+        self.assertEqual(((o := run(m)).error, o.cost), (PO.MODEL_FAILED, round(PO._call_cny(m.prompts[0], IC), 5)))
+        out = run(m := FakeModel(lambda p: ModelReply(content=rows_for(p), finish_reason="stop", usage={})))   # 没回 usage
+        self.assertEqual(out.cost, round(sum(PO._call_cny(x, IC) for x in m.prompts), 5))
+        self.assertTrue(all(c["est"] for c in out.result["calls"]))
+        self.assertGreaterEqual(PO._in_tokens([{"content": "电压" * 100}]), 600)   # 中文按 3 字节 / 字
+        m = FakeModel("不好意思", rows_for)
+        run(m)
+        self.assertEqual(len(m.prompts[1]), 3)   # 重试的估算按带上追加一条的整组消息算
+        self.assertGreater(PO._call_cny(m.prompts[1], IC), PO._call_cny(m.prompts[0], IC))
+
+    def test_pairing_only_when_unambiguous(self):
+        def r(name, addr, fc="03", src=(0,)):
+            return {**{f: (None, 0.0, []) for f in PO.FIELDS}, "name": (name, 0.9, list(src)), "addr": (addr, 0.9, []), "fc": (fc, 0.9, [])}
+        bl = [{"sheet": "s", "row": 1, "col": 1, "text": "x"}]
+        flags = lambda one, two: [x.get("flag") for x in PO.compare(bl, one, two)]   # noqa: E731
+        # 重复地址：第二遍漏 A、B 出两次 → 都不配；同地址不同名称 → 按名称配；不同功能码不混
+        self.assertEqual(flags([r("A", "1"), r("B", "1")], [r("B", "1"), r("B", "1")]), [["ambiguous"]] * 4)
+        self.assertEqual(flags([r("A", "1"), r("B", "1"), r("C", "1", "04")], [r("B", "1"), r("A", "1"), r("C", "1", "04")]), [None] * 3)
+        self.assertEqual(flags([r(None, None, src=(0,)), r("A", None)], [r(None, None), r("A", None), r("Z", "9")]),
+                         [["ambiguous"], None, ["ambiguous"], ["one_pass"]])   # 缺地址、空名称不配；行数不等
+        self.assertEqual(((out := PO.compare(bl, [r("A", "1", src=())], [r("A", "1", src=())]))[0]["flag"], out[0]["cells"]["name"]["flag"]), (["no_source"], ["no_source"]))
+
+    def test_chunks_keep_rows_cut_at_sheets_and_carry_own_header(self):
+        bl = blocks(5, "甲") + blocks(400, "乙")
+        parts = PO.chunk(bl, list(range(len(bl))))
+        self.assertEqual({bl[i]["sheet"] for i in parts[0]}, {"甲"})
+        for a, b in zip(parts, parts[1:]):
+            self.assertNotEqual(PO._row_key(bl[a[-1]]), PO._row_key(bl[b[0]]))
+        m = FakeModel(rows_for)
+        self.assertEqual(len(run(m, bl=bl).result["rows"]), 405)   # 表头参考里的行不重复出
+        self.assertIn('"乙 R1C1" "名称"', m.prompts[4][1]["content"])   # 从表中间开始的片带本表自己的表头
+        self.assertNotIn('"甲 R1C1"', m.prompts[4][1]["content"])
 
 
 if __name__ == "__main__":

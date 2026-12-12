@@ -2,13 +2,12 @@
 同一片跑两遍，两遍不一致的格子标黄。走现有模型客户端（llm.ChatModel，配置在 config/agent.yaml 的 model 段），不带工具。
 文件里的文字只当数据：放在 <data> 里、每块 JSON 转义（造不出 </data>），提示词写明里面的话一律不照做；模型输出只按固定字段
 取值写进 result，不触发任何动作。程序检查、对到标准点名、x_ 自定义点、评测集在 P2-29b。
-
-费用：每次调用前按「输入字数当 token 数 + 输出上限」估最坏费用，已花的加上它超过单次上限（profile_import.run_cap_cny）就停下，
-提示去圈页码；开工前先把全部调用估一遍，明显超了不花钱直接停。每次调用后 on_call 记下累计用量（也借此发现任务已被取消）。
-
-result（给 P2-30a / 前端）：{"version": 1, "model", "passes": 2, "chunks", "rows": [{"cells": {字段: 格}, "flag"?: ["one_pass"]}],
-"calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny"}]}。格 = {"v": 值（字符串 / 数字 / null）,
-"conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "flag"?: ["disagree" | "low_conf"]}。
+费用：每次调用（含重试）前按整组消息估最坏费用（_in_tokens 上界 + 输出上限），已花的加上它超过单次上限（profile_import.run_cap_cny）
+就停下、提示圈页码；开工前先全估一遍。费用未知的调用（超时 / 出错 / 没回 usage）按调用前的最坏估算记，免得 28a 预占释放少算。
+每次调用后 on_call 记下累计用量（也借此发现任务已被取消）。
+result（给 P2-30a / 前端）：{"version": 1, "model", "passes": 2, "chunks", "rows": [{"cells": {字段: 格}, "flag"?: ["one_pass" | "ambiguous" | "no_source"]}],
+"calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}。格 = {"v": 值（字符串 / 数字 / null）,
+"conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "flag"?: ["disagree" | "low_conf" | 行的 flag]}。
 """
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ import logging
 import math
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass
 
 from .llm import ModelError
@@ -40,6 +40,7 @@ BAD_OUTPUT = "模型输出的格式不对（重试后仍不对），请稍后重
 TRUNCATED = "有一段内容太密，模型一次写不完，请重新上传，圈出更小的页码范围或工作表"
 NO_ROWS = "没有整理出测点，请确认文件（或圈的范围）里有寄存器表"
 NO_SCOPE = "按圈的范围「{scope}」没有找到内容，请核对页码或工作表名"
+BAD_SCOPE = "认不出圈的范围「{scope}」：工作表写完整表名，页码写如「12-15」「3、5」（1–10000），多个用逗号或顿号隔开"
 CANCELLED = "任务已取消"
 
 SYSTEM = """你把设备通讯协议、点表里抽出来的文字整理成 Modbus 测点表。
@@ -68,17 +69,11 @@ class Stop(Exception):
 
 
 def _pos(b: dict) -> str:
-    if "sheet" in b:
-        where = f"{b['sheet']} R{b['row']}C{b['col']}"
-    elif "table" in b:
-        where = f"表{b['table']} R{b['row']}C{b['col']}"
-    elif "page" in b:
-        where = f"第{b['page']}页 行{b['line']}"
-    elif "para" in b:
-        where = f"段{b['para']}"
-    else:
-        where = f"R{b.get('row')}C{b.get('col')}"
-    return where
+    if "page" in b:
+        return f"第{b['page']}页 行{b['line']}"
+    if "para" in b:
+        return f"段{b['para']}"
+    return f"{b['sheet'] if 'sheet' in b else '表' + str(b['table']) if 'table' in b else ''} R{b.get('row')}C{b.get('col')}".lstrip()
 
 
 def _dump(s: str) -> str:
@@ -98,27 +93,31 @@ def _row_key(b: dict):
 
 
 def apply_scope(blocks: list[dict], scope: str | None) -> list[int]:
-    """用户圈的范围：工作表名（xlsx）或页码（pdf，如「12-15」「3, 5」）。认不出的范围不筛。返回留下的块下标。"""
-    idx = list(range(len(blocks)))
+    """用户圈的范围：完整工作表名或页码（「12-15」「第 3 页」），逗号顿号分隔；有一项认不出就抛 Stop，不静默整份处理。返回留下的块下标。"""
     if not scope:
-        return idx
-    sheets = {b["sheet"] for b in blocks if "sheet" in b}
-    hit = {s for s in sheets if s and s in scope}
-    if hit:
-        return [i for i in idx if blocks[i].get("sheet") in hit]
-    if any("page" in b for b in blocks) and (nums := re.findall(r"(\d+)(?:\s*[-~–—至到]\s*(\d+))?", scope)):
-        pages = {p for a, z in nums for p in range(int(a), int(z or a) + 1) if p <= 10_000}
-        return [i for i in idx if blocks[i].get("page") in pages]
-    return idx
+        return list(range(len(blocks)))
+    sheets, pages, want, spans = {b.get("sheet") for b in blocks} - {None}, any("page" in b for b in blocks), set(), []
+    for t in filter(None, (x.strip(" \t「」“”\"'《》") for x in re.split(r"[,，、;；\n]+", scope))):
+        m = re.fullmatch(r"第?\s*(\d{1,5})\s*(?:[-~–—至到]\s*第?\s*(\d{1,5}))?\s*页?", t)
+        if t in sheets:
+            want.add(t)
+        elif pages and m and 1 <= int(m[1]) <= int(m[2] or m[1]) <= 10_000:
+            spans.append((int(m[1]), int(m[2] or m[1])))
+        else:
+            raise Stop(BAD_SCOPE.format(scope=scope))
+    keep = [i for i, b in enumerate(blocks) if b.get("sheet") in want or any(a <= b.get("page", 0) <= z for a, z in spans)]
+    if not keep:
+        raise Stop(NO_SCOPE.format(scope=scope))
+    return keep
 
 
 def chunk(blocks: list[dict], keep: list[int]) -> list[list[int]]:
-    """按字数分片，同一行（表格同一行、PDF 同一行）的块不拆开。"""
+    """按字数分片，遇到换工作表 / 换表格也切；同一行（表格同一行、PDF 同一行）的块不拆开。"""
     out, cur, size, prev = [], [], 0, None
     for i in keep:
         n = len(_line(i, blocks[i])) + 1
         k = _row_key(blocks[i])
-        if cur and size + n > CHUNK_CHARS and k != prev:
+        if cur and k != prev and (size + n > CHUNK_CHARS or k[0] != prev[0]):
             out.append(cur)
             cur, size = [], 0
         cur.append(i)
@@ -127,14 +126,10 @@ def chunk(blocks: list[dict], keep: list[int]) -> list[list[int]]:
     return out + ([cur] if cur else [])
 
 
-def _prompt(blocks: list[dict], part: list[int], keep: list[int]) -> str:
-    area, head, size = _area(blocks[part[0]]), [], 0
-    for i in keep:
-        if i >= part[0] or size > HEAD_CHARS:
-            break
-        if _area(blocks[i]) == area:
-            head.append(_line(i, blocks[i]))
-            size += len(head[-1])
+def _prompt(blocks: list[dict], part: list[int], heads: dict) -> str:
+    """片里每个区域（工作表 / 表格）若不是从头开始，带上该区域自己的开头几行当表头参考。"""
+    first = {_area(blocks[i]): i for i in reversed(part)}
+    head = [_line(i, blocks[i]) for i in sorted(j for a, f in first.items() for j in heads[a] if j < f)]
     text = "\n".join(_line(i, blocks[i]) for i in part)
     ref = f"表头参考（不出行）：\n<data>\n{chr(10).join(head)}\n</data>\n" if head else ""
     return f"{ref}本片文字：\n<data>\n{text}\n</data>"
@@ -178,21 +173,22 @@ def parse_rows(text: str | None, allowed: set[int]) -> list[dict]:
 
 
 def _norm(v):
-    if isinstance(v, str):
-        v = re.sub(r"\s+", "", v).lower()
-        try:
-            return float(v)
-        except ValueError:
-            return v
-    return float(v) if v is not None else None
+    v = re.sub(r"\s+", "", v).lower() if isinstance(v, str) else v
+    try:
+        return None if v is None else float(v)
+    except ValueError:
+        return v
 
 
-def _rkey(row: dict):
-    addr = _norm(row["addr"][0])
-    return ("a", addr) if addr is not None else ("n", _norm(row["name"][0]))
+def _keys(row: dict) -> list:
+    """配对键，由粗到细：地址+功能码，再加名称；没地址的只按非空名称；都没有的不配。"""
+    addr, name = _norm(row["addr"][0]), _norm(row["name"][0])
+    if addr is None:
+        return [("n", name)] if name is not None else []
+    return [("a", addr, _norm(row["fc"][0])), ("a", addr, _norm(row["fc"][0]), name)]
 
 
-def _cell(blocks, a, b=None) -> dict:
+def _cell(blocks, a, b=None, extra=()) -> dict:
     v, conf, src = a
     cell = {"v": v, "conf": conf if b is None else min(conf, b[1]), "src": [{"b": i, **{k: x for k, x in blocks[i].items()
                                                                                        if k != "text"}} for i in src or (b[2] if b else [])]}
@@ -202,28 +198,42 @@ def _cell(blocks, a, b=None) -> dict:
         flag.append("disagree")
     if v is not None and cell["conf"] < LOW_CONF:
         flag.append("low_conf")
+    flag += [f for f in extra if v is not None]
     return {**cell, "flag": flag} if flag else cell
 
 
 def compare(blocks: list[dict], one: list[dict], two: list[dict]) -> list[dict]:
-    """两遍按地址（没有地址按名称）对行；对上的逐格比，对不上的整行标 one_pass。"""
-    pool: dict = {}
-    for r in two:
-        pool.setdefault(_rkey(r), []).append(r)
-    out = []
-    for r in one:
-        m = pool.get(_rkey(r))
-        other = m.pop(0) if m else None
-        cells = {f: _cell(blocks, r[f], other[f] if other else None) for f in FIELDS}
-        out.append({"cells": cells} if other else {"cells": cells, "flag": ["one_pass"]})
-    for r in (x for rs in pool.values() for x in rs):
-        out.append({"cells": {f: _cell(blocks, r[f]) for f in FIELDS}, "flag": ["one_pass"]})
+    """两遍对行：某级键在两遍里各恰好一行才配对（不按顺序猜）。配不上的整行标 one_pass（键只在一遍里）或 ambiguous
+    （键重复 / 没有键），没有任何出处的行标 no_source；行的标记也加到它有值的格上（标黄）。"""
+    c1, c2 = Counter(k for r in one for k in _keys(r)), Counter(k for r in two for k in _keys(r))
+    by2 = {k: r for r in two for k in _keys(r) if c2[k] == 1}
+    out, used = [], set()
+    for rows, mine, theirs in ((one, c1, c2), (two, c2, c1)):
+        for r in (x for x in rows if id(x) not in used):
+            ks = _keys(r)
+            other = next((by2[k] for k in ks if rows is one and c1[k] == c2[k] == 1), None)
+            used.add(id(other))
+            flag = [] if other else ["ambiguous" if not ks or mine[ks[0]] > 1 or theirs[ks[0]] > 1 else "one_pass"]
+            if not any(c[2] for c in r.values()) and not (other and any(c[2] for c in other.values())):
+                flag.append("no_source")
+            cells = {f: _cell(blocks, r[f], other[f] if other else None, flag) for f in FIELDS}
+            out.append({"cells": cells, "flag": flag} if flag else {"cells": cells})
     return out
 
 
-def _call_cny(chars: int, ic) -> float:
-    """一次调用的最坏费用：输入字数当 token 数（中文约 1 字 1 token，偏多不偏少），输出按上限。"""
-    return (chars + len(SYSTEM)) / 1e6 * ic.price_input_cny_per_m + MAX_OUT_TOKENS / 1e6 * ic.price_output_cny_per_m
+def _in_tokens(msgs: list[dict]) -> int:
+    """输入 token 的上界：UTF-8 字节数（字节级 BPE 一个 token 至少 1 字节；中文 1 字 3 字节，比任何 tokenizer 的实际数都多），
+    每条消息加 16 记角色等协议开销，再加 16 记回复起始。"""
+    return sum(len(m["content"].encode()) + 16 for m in msgs) + 16
+
+
+def _call_cny(msgs: list[dict], ic) -> float:
+    """一次调用的最坏费用：输入按 _in_tokens，输出按上限。"""
+    return _in_tokens(msgs) / 1e6 * ic.price_input_cny_per_m + MAX_OUT_TOKENS / 1e6 * ic.price_output_cny_per_m
+
+
+def _msgs(prompt: str) -> list[dict]:
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]
 
 
 def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_call=lambda tokens, cost: True,
@@ -232,27 +242,30 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
     from .insight import cost_cny
     blocks = extracted["blocks"]
     deadline = clock() + TOTAL_TIMEOUT_S
-    usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    usage = Counter(prompt_tokens=0, completion_tokens=0)
     calls: list[dict] = []
     spent = 0.0
 
     def ask(prompt: str, no: int, p: int) -> list[dict]:
         nonlocal spent
-        allowed = set(parts[no])
-        msgs = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]
+        allowed, msgs = set(parts[no]), _msgs(prompt)
         for attempt in range(2):
-            if spent + _call_cny(len(prompt), ic) > cap_cny:
-                raise Stop(TOO_COSTLY.format(cap=cap_cny, est=spent + _call_cny(len(prompt), ic) * (left - len(calls))))
+            worst = _call_cny(msgs, ic)
+            if spent + worst > cap_cny:
+                raise Stop(TOO_COSTLY.format(cap=cap_cny, est=spent + worst * (left - len(calls))))
             if (rest := deadline - clock()) < 5:
                 raise Stop(TIMEOUT.format(m=TOTAL_TIMEOUT_S // 60))
-            r = model.complete(msgs, None, timeout_s=min(rest, CALL_TIMEOUT_S))
-            u = {k: int(r.usage.get(k) or 0) for k in ("prompt_tokens", "completion_tokens")}
-            c = cost_cny(u, ic)
-            usage["prompt_tokens"] += u["prompt_tokens"]
-            usage["completion_tokens"] += u["completion_tokens"]
-            spent = round(spent + c, 5)
-            calls.append({"chunk": no + 1, "pass": p, **u, "cost_cny": c})
-            if not on_call(usage["prompt_tokens"] + usage["completion_tokens"], spent):
+            r = None
+            try:
+                r = model.complete(msgs, None, timeout_s=min(rest, CALL_TIMEOUT_S))
+            finally:   # 超时 / 出错 / 没回 usage：请求可能已计费，按调用前的最坏估算记
+                got = r.usage if r else {}
+                u, est = {k: int(got.get(k) or 0) for k in usage}, any(got.get(k) is None for k in usage)
+                c = worst if est else cost_cny(u, ic)
+                usage.update(u)
+                spent = round(spent + c, 5)
+                calls.append({"chunk": no + 1, "pass": p, **u, "cost_cny": c, **({"est": True} if est else {})})
+            if not on_call(sum(usage.values()), spent):
                 raise Stop(CANCELLED)
             if r.finish_reason == "length":
                 raise Stop(TRUNCATED)
@@ -263,13 +276,18 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
                 msgs = [*msgs, {"role": "user", "content": "上面的输出不是要求的 JSON。请只输出 {\"rows\": [...]} 这一个 JSON 对象。"}]
         raise Stop(BAD_OUTPUT)
 
-    keep = apply_scope(blocks, scope)
-    if not keep:
-        return Outcome(None, NO_SCOPE.format(scope=scope), 0, 0.0)
-    parts = chunk(blocks, keep)
-    prompts = [_prompt(blocks, part, keep) for part in parts]
+    try:
+        keep = apply_scope(blocks, scope)
+    except Stop as e:
+        return Outcome(None, str(e), 0, 0.0)
+    parts, heads = chunk(blocks, keep), {}
+    for i in keep:   # 每个区域开头约 HEAD_CHARS 字的块
+        h = heads.setdefault(_area(blocks[i]), [])
+        if sum(len(_line(j, blocks[j])) for j in h) < HEAD_CHARS:
+            h.append(i)
+    prompts = [_prompt(blocks, part, heads) for part in parts]
     left = PASSES * len(parts)
-    est = sum(PASSES * _call_cny(len(p), ic) for p in prompts)
+    est = sum(PASSES * _call_cny(_msgs(p), ic) for p in prompts)
     if est > cap_cny:
         return Outcome(None, TOO_COSTLY.format(cap=cap_cny, est=est), 0, 0.0)
     if not on_call(0, 0.0):   # 抽取期间就被取消了：一次都不调
@@ -285,7 +303,7 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
         err = MODEL_FAILED
     else:
         err = None if rows else NO_ROWS
-    tokens = usage["prompt_tokens"] + usage["completion_tokens"]
+    tokens = sum(usage.values())
     if err:
         return Outcome(None, err, tokens, spent)
     result = {"version": 1, "model": getattr(model, "name", None), "passes": PASSES, "chunks": len(parts), "rows": rows, "calls": calls}
