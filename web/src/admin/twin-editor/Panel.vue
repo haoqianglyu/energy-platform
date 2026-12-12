@@ -9,21 +9,22 @@
 // 选中 ≥ 2 个（group）时换成多选：已选 N 个、六个对齐 + 两个等距按钮（AlignBar）、现在的间距、「从图上拿掉」。
 import { ref, computed, watch, nextTick } from 'vue'
 import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info } from '@lucide/vue'
-import { fmtVal, boxH } from '@/twin/state.js'
+import { fmtVal } from '@/twin/state.js'
 import AlignBar from './AlignBar.vue'
 import { gaps } from './align.js'
 import { kbd } from './keys.js'
 
 const props = defineProps({ layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
-  group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) } })
+  group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
+  boxes: { type: Array, default: () => [] } })   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
 const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many'])
 const isEl = computed(() => props.added.includes(props.selected))
 const multi = computed(() => props.group.length > 1)
 const gDevs = computed(() => props.group.map((id) => onMap.value.get(id)).filter(Boolean))
 // 现在的间距（视觉稿 f4「现在上下间距是 56、56，已经相等」）：选中 3 个以上才写；取横、竖里排得更开的那个方向
 const gapText = computed(() => {
-  const V = props.layout?.view2d?.nodes || {}, bs = gDevs.value.filter((d) => V[d.id]).map((d) => ({ id: d.id, x: V[d.id][0], y: V[d.id][1], ...boxH(d) }))
+  const bs = props.boxes
   if (bs.length < 3) return ''
   const span = (k) => Math.max(...bs.map((b) => b[k])) - Math.min(...bs.map((b) => b[k])), ax = span('x') >= span('y') ? 'x' : 'y', g = gaps(bs, ax)
   if (g.some((x) => x < 0)) return ''   // 有叠在一起的：间距说不清，不写

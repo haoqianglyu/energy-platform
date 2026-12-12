@@ -251,6 +251,35 @@ describe('多选、对齐、等距（§4.5，视觉稿 f4）', () => {
     $('twin-align-y').click(); await settle()
     expect(xy(cv, 'c2')).toEqual(pos.c2)   // 三台同样大，等距 = 中间那台回到正中
   })
+  // 真实的图元框：本体（卡片）比吸附占位小、偏上（下面是名称行）。占位 170 高、三台正好隔 170，用占位算间距全是 0
+  test('间距、等距按图上画出来的本体算（同选中框），不按占位：三台空压机上下隔 170，本体 70 高 → 间距 100、100', async () => {
+    const BODY = { x: -50, y: -55, width: 120, height: 70 }
+    const spy = vi.spyOn(SVGGraphicsElement.prototype, 'getBBox').mockImplementation(() => ({ ...BODY }))
+    try {
+      const { cv } = await open()
+      cv.vm.$emit('group', ['c1', 'c2', 'c3']); await settle()
+      expect($('twin-gaps').textContent).toBe('现在上下间距是 100、100，已经相等。')
+      // 多选的框就是本体（和单选框同一个来源），不是罩着名称行的大框
+      const r = document.querySelector('[data-testid="twin-group"] .ted-sel[data-id="c3"]')
+      expect([+r.getAttribute('x'), +r.getAttribute('y'), +r.getAttribute('width'), +r.getAttribute('height')]).toEqual([pos.c3[0] - 50 - 4, pos.c3[1] - 55 - 4, 128, 78])
+      cv.vm.$emit('move', 'c2', [pos.c2[0] + 7, pos.c2[1] + 30]); await settle()
+      cv.vm.$emit('group', ['c1', 'c2', 'c3']); await settle()
+      expect($('twin-gaps').textContent).toBe('现在上下间距是 130、70。')
+      $('twin-palign-y').click(); await settle()
+      expect(xy(cv, 'c2')).toEqual([pos.c2[0] + 7, pos.c2[1]])   // 换回节点坐标：本体偏上 20，节点照样回到正中
+      $('twin-palign-left').click(); await settle()
+      expect(xy(cv, 'c2')).toEqual(pos.c2)
+      expect($('twin-gaps').textContent).toBe('现在上下间距是 100、100，已经相等。')
+    } finally { spy.mockRestore() }
+  })
+  test('焦点框：编辑器不画渲染器罩整台的焦点圈，焦点那台的选中框加粗（单选、多选同一个框）', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('group', ['c1', 'c2']); await settle()
+    node('c2').focus(); await settle()
+    expect(document.querySelector('[data-testid="twin-group"] .ted-sel[data-id="c2"]').classList.contains('ted-focus')).toBe(true)
+    expect(document.querySelector('[data-testid="twin-group"] .ted-sel[data-id="c1"]').classList.contains('ted-focus')).toBe(false)
+    expect(cv.props('group')).toEqual(['c1', 'c2'])
+  })
   test('多选后方向键一起挪（相对位置不变，连着按算一步）；整体拖动松开抛 moveMany 一步', async () => {
     const { cv } = await open()
     cv.vm.$emit('group', ['c1', 'v1']); await settle()

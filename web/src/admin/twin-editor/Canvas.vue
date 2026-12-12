@@ -254,9 +254,12 @@ function focusOn(id) {
   if (b.x - b.w / 2 >= x0 + m && b.x + b.w / 2 <= x1 - m && b.y - b.h / 2 >= y0 + m && b.y + b.h / 2 <= y1 - m) return
   v.value = { ...v.value, x: b.x - w / 2 / z, y: b.y - (h - 44) / 2 / z }   // 对着上面判断用的同一块可见区的中心
 }
+/** 对齐 / 等距 / 间距用的框：图元本体（卡片、罐身，不含名称行；同选中框 tight，DOM 量不到时退回占位）。
+ *  x / y 是本体的中心，dx / dy = 本体中心 − 节点坐标（换回节点坐标用） */
+const drawn = (ids) => ids.map(boxOf).filter(Boolean).map((b) => { const t = tight(b); return { id: b.id, x: t.x, y: t.y, w: t.w, h: t.h, dx: t.x - b.x, dy: t.y - b.y } })
 /** 可见区中心（图上的坐标）：键盘放示意图元放这里 */
 const center = () => { const { w, h } = size.value, z = v.value.z; return [v.value.x + w / 2 / z, v.value.y + (h - 44) / 2 / z] }
-defineExpose({ fit, zoomTo, focusOn, focusNode: (id) => nodeEl(id)?.focus({ preventScroll: true }), order: () => order(), startLib, center })
+defineExpose({ fit, zoomTo, focusOn, focusNode: (id) => nodeEl(id)?.focus({ preventScroll: true }), order: () => order(), startLib, center, drawn })
 
 // 键盘选设备的顺序：从上到下、从左到右（同一行按 x）；不看谁画在上面，所以被整个压住的设备也排得到
 const order = () => [...boxes.value].sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1)).map((b) => b.id)
@@ -273,8 +276,12 @@ function roving() {
 }
 watch(() => [props.selected, boxes.value, size.value.w, props.preview], roving, { flush: 'post' })
 // 焦点进了某台设备：选中它（焦点和选中始终是同一台，进来就能用方向键）。从后面（右栏）⇧Tab 进来、还没选中时，落到排序的最后一台
+// 焦点在哪台（画布里的选中框给它加粗，当焦点框用；渲染器自己的焦点圈在编辑器里不画，见 style）
+const focusId = ref(null)
+const focusOut = () => { focusId.value = null }
 function focusIn(e) {
   const n = e.target.closest?.('.tw-node'), id = n?.dataset.id
+  focusId.value = id || null
   if (!id || byPointer || props.preview || !order().includes(id) || props.group.includes(id)) return   // 多选里的：焦点进来不拆掉多选（方向键接着整体挪）
   const from = e.relatedTarget, ids = order()
   if (!props.selected && from && !from.closest?.('.tw-node') && (n.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) && id !== ids.at(-1)) return pickKey(ids.at(-1))
@@ -389,7 +396,7 @@ function mmKey(e) {
 </script>
 
 <template>
-  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview, 'ted-placing': placing && !preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" tabindex="-1" @focusin="focusIn" @pointerdown.capture="ptrDown"
+  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview, 'ted-placing': placing && !preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" tabindex="-1" @focusin="focusIn" @focusout="focusOut" @pointerdown.capture="ptrDown"
        @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="(e) => { const id = !preview && e.target.closest?.('.tw-node')?.dataset.id; if (id) emit('rename', id) }">
     <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="nodeSel" @node-pointerdown="nodeDown">
       <template #overlay>
@@ -413,11 +420,11 @@ function mmKey(e) {
           <g v-for="g in ghostsAt" :key="'gh' + g.id" data-testid="twin-align-ghost"><rect class="ted-ghost ted-ghost-a" :x="g.x - g.w / 2" :y="g.y - g.h / 2" :width="g.w" :height="g.h" rx="10" /></g>
           <g v-if="grouped && !preview" data-testid="twin-group" :data-n="grouped.bs.length">
             <rect class="ted-group" :x="grouped.x" :y="grouped.y" :width="grouped.w" :height="grouped.h" rx="14" />
-            <rect v-for="b in grouped.bs" :key="b.id" class="ted-sel" :x="b.x - b.w / 2 - 4" :y="b.y - b.h / 2 - 4" :width="b.w + 8" :height="b.h + 8" rx="12" />
+            <rect v-for="b in grouped.bs" :key="b.id" class="ted-sel" :class="b.id === focusId && 'ted-focus'" :data-id="b.id" :x="b.x - b.w / 2 - 4" :y="b.y - b.h / 2 - 4" :width="b.w + 8" :height="b.h + 8" rx="12" />
           </g>
           <rect v-if="boxRect" class="ted-marquee" :x="boxRect.x" :y="boxRect.y" :width="boxRect.w" :height="boxRect.h" data-testid="twin-marquee" />
           <g v-if="sel && !preview" data-testid="twin-sel" :class="drag?.hits?.length && 'ted-warn'">
-            <rect class="ted-sel" :x="sel.x - sel.w / 2 - 4" :y="sel.y - sel.h / 2 - 4" :width="sel.w + 8" :height="sel.h + 8" rx="12" />
+            <rect class="ted-sel" :class="sel.id === focusId && 'ted-focus'" :x="sel.x - sel.w / 2 - 4" :y="sel.y - sel.h / 2 - 4" :width="sel.w + 8" :height="sel.h + 8" rx="12" />
             <rect v-for="(c, i) in [[-1, -1], [1, -1], [-1, 1], [1, 1]]" :key="i" class="ted-sel-h" :x="sel.x + c[0] * (sel.w / 2 + 4) - 3.5 / v.z" :y="sel.y + c[1] * (sel.h / 2 + 4) - 3.5 / v.z" :width="7 / v.z" :height="7 / v.z" :rx="1.5 / v.z" />
           </g>
         </g>
@@ -493,6 +500,9 @@ function mmKey(e) {
 .ted-mini{position:absolute;transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--ui-card);border:1px solid var(--ui-border);box-shadow:0 4px 12px rgb(0 0 0/.12);z-index:3}
 .ted-sep{width:1px;height:16px;background:var(--ui-border);margin:0 3px}
 .ted-stage .tw-node[data-id="__twin-new__"]{opacity:.6}
+/* 渲染器的焦点圈罩着整台（含名称行），和编辑器贴着本体的选中框叠成两个框：编辑器里不画它，焦点那台的选中框加粗当焦点框（§6 的 2 px 焦点框） */
+.ted-stage .tw2d .tw-node:focus-visible>.tw-ring,.ted-stage .tw2d .tw-node:focus-visible>.tw-hit{stroke-opacity:0!important;fill-opacity:0!important}
+.ted-stage .ted-sel.ted-focus{stroke-width:2.25}
 .ted-stage.ted-placing,.ted-stage.ted-placing .tw-node{cursor:crosshair}
 .ted-group{fill:none;stroke:var(--tw-sel);stroke-width:1.25;stroke-dasharray:5 4;vector-effect:non-scaling-stroke}
 .ted-marquee{fill:color-mix(in srgb,var(--tw-sel) 8%,transparent);stroke:var(--tw-sel);stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}

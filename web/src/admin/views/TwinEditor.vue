@@ -255,9 +255,14 @@ function onRemoveMany() {
   act(o, `从图上拿掉 ${ids.length} 个`); setPick([]); say(`已从图上拿掉 ${ids.length} 个，${kbd('⌘Z')} 可以撤销`)
 }
 // 对齐 / 等距：按画布上的占位（同吸附的 boxH）算；悬停按钮时画布上画虚框预告
+// 框用画布上画出来的图元本体（同选中框；名称行不算），不用吸附的占位：占位把名称、状态行都算进去，三台空压机上下排时占位正好挨着，间距全算成 0
 const gBoxes = computed(() => { const L = shown.value, N = L?.view2d?.nodes || {}
-  return group.value.map((id) => L?.devices.find((d) => d.id === id)).filter((d) => d && N[d.id]).map((d) => ({ id: d.id, x: N[d.id][0], y: N[d.id][1], ...boxH(d) })) })
-const alignMoves = (k) => (k === 'x' || k === 'y' ? distribute(gBoxes.value, k) : align(gBoxes.value, k))
+  if (canvas.value?.drawn) return canvas.value.drawn(group.value)
+  return group.value.map((id) => L?.devices.find((d) => d.id === id)).filter((d) => d && N[d.id]).map((d) => ({ id: d.id, x: N[d.id][0], y: N[d.id][1], ...boxH(d), dx: 0, dy: 0 })) })
+// 对齐 / 等距按本体算出的是本体中心，换回节点坐标（减去本体相对节点的偏移）；没挪的不出现
+const alignMoves = (k) => { const N = shown.value?.view2d?.nodes || {}, m = k === 'x' || k === 'y' ? distribute(gBoxes.value, k) : align(gBoxes.value, k)
+  return Object.fromEntries(Object.entries(m).map(([id, p]) => { const b = gBoxes.value.find((x) => x.id === id); return [id, [Math.round(p[0] - b.dx) + 0, Math.round(p[1] - b.dy) + 0]] })
+    .filter(([id, p]) => p[0] !== N[id]?.[0] || p[1] !== N[id]?.[1])) }
 const alignLabel = (k) => [...ALIGNS, ...DISTS].find((a) => a.k === k)?.label
 const alignTips = computed(() => { const nm = Object.fromEntries(gBoxes.value.map((b) => [b.id, nameOf(b.id)]))
   return group.value.length > 1 ? Object.fromEntries([...ALIGNS, ...DISTS].map((a) => [a.k, alignPreview(gBoxes.value, a.k, nm)])) : {} })
@@ -546,7 +551,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
-          :group="group" :added="added" :tips="alignTips" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany" />
+          :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />
