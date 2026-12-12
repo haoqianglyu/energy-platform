@@ -102,6 +102,7 @@ function aliasApi(method, sid, did, aliasId, body, me, visible, gwsOf) {
     if (error) return /已有别名/.test(error) ? err(409, error, 'already_exists') : /手工别名/.test(error) ? err(409, error, 'limit_reached') : err(422, [{ loc: ['body', 'alias'], msg: error }], 'validation_failed')
     const a = { id: ++db.aid, alias: value, source: 'manual', created_at: new Date().toISOString() }; list.push(a); return ok(clone(a), 201)
   }
+  if (method !== 'DELETE' || !aliasId) return err(405, 'method not allowed')
   const i = list.findIndex((x) => x.id === aliasId); if (i < 0) return err(404, '这台设备没有这个别名', 'not_found')
   return ok(list.splice(i, 1)[0])
 }

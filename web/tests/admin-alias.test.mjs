@@ -57,3 +57,10 @@ test('模拟接口：开关关 404、播种含学来的、加 / 重名 / 删、�
   assert.equal(call('GET', base).json.items.length, items.length)
   assert.equal(call('GET', '/admin/projects/21/devices/1/aliases').status, 404)
 })
+
+test('去首尾空白同 Python str.strip（Codex r1）：U+0085、U+001C 去掉，U+FEFF 不去（后端按格式字符拒）', () => {
+  assert.deepEqual(checkAlias('\u0085冷机\u0085'), { value: '冷机', error: '' })
+  assert.deepEqual(checkAlias('\u001c冷机'), { value: '冷机', error: '' })
+  assert.match(checkAlias('\ufeff冷机').error, /格式字符/)
+  assert.deepEqual(checkAlias('\u3000冷机 '), { value: '冷机', error: '' })
+})

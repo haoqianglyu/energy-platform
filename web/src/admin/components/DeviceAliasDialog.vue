@@ -1,7 +1,7 @@
 <script setup>
 // P2-11c 设备别名（设备配置页签的「别名」）：AI 问询按别名找设备。手工加的和问答里学来的（标「学习」）都能删；
 // 不进网关配置，保存即生效，YAML 管理的、已移出的设备也能加。只读账号只看列表。
-// 换设备（或关掉再开）时 seq 变：在途的读 / 加 / 删晚到一律丢弃，不写进下一台设备的列表。
+// 换设备（或关掉再开）时 seq 变：在途的读 / 加 / 删晚到不写进这一轮的列表；加 / 删晚到时开着的还是同一台就重读一次。
 import { ref, watch } from 'vue'
 import { Plus, Trash2 } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -28,20 +28,26 @@ async function load() {
 }
 watch(() => props.device?.id, load, { immediate: true })
 
+// 写请求晚到（关掉再开同一台、或开着别的设备时）：这一轮的列表不是写之前读的，不能自己拼；若现在开着的还是同一台，重读一次（Codex r1）
+const settle = (did) => { if (props.device?.id === did) load() }
 async function add() {
   if (adding.value || !items.value) return
   const { value, error } = checkAlias(text.value, items.value)
   addErr.value = error; if (error) return
-  const my = seq; adding.value = true
-  try { const a = await api.addDeviceAlias(props.projectId, props.device.id, value); if (my !== seq) return; items.value = [...items.value, a]; text.value = '' }
-  catch (e) { if (my === seq) addErr.value = failText(e) }
+  const my = seq, did = props.device.id; adding.value = true
+  try { const a = await api.addDeviceAlias(props.projectId, did, value); if (my !== seq) return settle(did); items.value = [...items.value, a]; text.value = '' }
+  catch (e) { if (my === seq) addErr.value = failText(e); else settle(did) }
   finally { if (my === seq) adding.value = false }
 }
 async function remove(a) {
   if (deleting.value) return
-  const my = seq; deleting.value = a.id; addErr.value = ''
-  try { await api.deleteDeviceAlias(props.projectId, props.device.id, a.id); if (my === seq) items.value = items.value.filter((x) => x.id !== a.id) }
-  catch (e) { if (my === seq) addErr.value = failText(e) }
+  const my = seq, did = props.device.id; deleting.value = a.id; addErr.value = ''
+  try { await api.deleteDeviceAlias(props.projectId, did, a.id); if (my !== seq) return settle(did); items.value = items.value.filter((x) => x.id !== a.id) }
+  catch (e) {
+    if (my !== seq) settle(did)
+    else if (e?.status === 404) { items.value = items.value.filter((x) => x.id !== a.id); addErr.value = `别名「${a.alias}」已不存在（可能别人刚删掉）` }   // Opus r1 建议 1
+    else addErr.value = `删除「${a.alias}」没成功：${failText(e)}`
+  }
   finally { if (my === seq) deleting.value = null }
 }
 </script>
@@ -63,10 +69,10 @@ async function remove(a) {
         </li>
       </ul>
       <form v-if="editable && items" class="flex gap-2" @submit.prevent="add">
-        <Input v-model="text" :maxlength="ALIAS_MAX_LEN + 20" placeholder="如：1 号冷机、东边那台空压机" class="h-10 min-w-0 flex-1 md:h-9" aria-label="新别名" data-testid="alias-input" @input="addErr = ''" />
+        <Input v-model="text" :maxlength="ALIAS_MAX_LEN + 20" placeholder="如：1 号冷机、东边那台空压机" class="h-10 min-w-0 flex-1 md:h-9" aria-label="新别名" :aria-invalid="!!addErr" :aria-describedby="addErr ? 'alias-error' : undefined" data-testid="alias-input" @input="addErr = ''" />
         <Button type="submit" class="h-10 shrink-0 md:h-9" :disabled="adding || !!deleting" data-testid="alias-add"><Plus />添加</Button>
       </form>
-      <p v-if="addErr" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="alias-error">{{ addErr }}</p>
+      <p v-if="addErr" class="text-sm text-destructive [overflow-wrap:anywhere]" id="alias-error" role="alert" data-testid="alias-error">{{ addErr }}</p>
     </DialogContent>
   </Dialog>
 </template>

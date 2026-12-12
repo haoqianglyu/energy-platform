@@ -82,4 +82,22 @@ describe('设备别名', () => {
     slow.res({ device_id: 101, items: LIST[101] }); await settle()
     expect($('alias-dialog').textContent).toContain('pump-01'); expect($$('alias-item').map((e) => e.textContent.trim())).toEqual(['一号泵'])
   })
+  test('加 / 删在途时切走再回到同一台：写完后重读这台的列表（Codex r1）', async () => {
+    const slow = defer(), server = LIST[101].map((x) => ({ ...x }))
+    api.deviceAliases.mockImplementation(async (sid, did) => ({ device_id: did, items: (did === 101 ? server : LIST[did]).map((x) => ({ ...x })) }))
+    api.addDeviceAlias.mockImplementationOnce(() => slow.p)
+    await mountTab(); $$('alias-device')[0].click(); await settle()
+    await typeAlias('1号冷机'); await submit()
+    $$('alias-device')[1].click(); await settle(); $$('alias-device')[0].click(); await settle()   // 回到同一台：读到的是写之前的列表
+    expect($$('alias-item')).toHaveLength(2)
+    server.push({ id: 9, alias: '1号冷机', source: 'manual' }); slow.res({ id: 9, alias: '1号冷机', source: 'manual' }); await settle()
+    expect($$('alias-item').map((e) => e.textContent.trim())).toContain('1号冷机')
+    expect(api.deviceAliases).toHaveBeenLastCalledWith(7, 101)
+  })
+  test('删除回 404（别人已删）：从列表拿掉并说明', async () => {
+    api.deleteDeviceAlias.mockRejectedValueOnce(new ApiError(404, 'gone', 'not_found'))
+    await mountTab(); $$('alias-device')[0].click(); await settle()
+    $$('alias-delete')[0].click(); await settle()
+    expect($$('alias-item')).toHaveLength(1); expect($('alias-error').textContent).toContain('已不存在')
+  })
 })

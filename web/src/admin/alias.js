@@ -12,9 +12,14 @@ export const canEditAlias = (me) => canSeeAlias(me) && me.caps.devices.access ==
 export const aliasNorm = (s) => String(s ?? '').replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
   .replace(/　/g, ' ').replace(/[A-Z]/g, (c) => c.toLowerCase()).replace(/^ +| +$/g, '')
 
+// Python str.strip() 去的空白（和 JS trim 不同：含 U+001C–001F、U+0085，不含 U+FEFF）；后端 devalias.clean 用的是它（Codex r1）
+const PY_WS = '\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000'
+const PY_STRIP = new RegExp(`^[${PY_WS}]+|[${PY_WS}]+$`, 'g')
+export const pyStrip = (s) => s.replace(PY_STRIP, '')
+
 /** 同 devalias.clean + 查重：返回 { value, error }，error 为空才能提交 */
 export function checkAlias(raw, items = []) {
-  const value = String(raw ?? '').trim()   // trim 去的空白含全角空格
+  const value = pyStrip(String(raw ?? ''))
   if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) return { value, error: '别名不能含控制字符、换行或不可见的格式字符' }
   if (!aliasNorm(value)) return { value, error: '别名不能为空' }
   if ([...value].length > ALIAS_MAX_LEN) return { value, error: `别名最多 ${ALIAS_MAX_LEN} 个字` }
