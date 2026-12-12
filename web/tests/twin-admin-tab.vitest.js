@@ -314,6 +314,20 @@ describe('问题清单 / 纯函数', () => {
     await tab()
     expect($('twin-issue').textContent).toContain('精密过滤器 F-02')
   })
+  test('问题说明是人话：不露位置代码（bindings.f-01.dp：）和设备 id，必绑测点 / 接口用中文名（强哥 12-11）', () => {
+    const devs = [{ id: 'f-01', name: '精密过滤器', tag: 'F-01' }, { id: 'h1', name: '分水器' }]
+    const ub = issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.f-01.dp：f-01（F-01）：必绑测点 dp（压差）未绑', ref: 'f-01', path: 'bindings.f-01.dp' }, devs)
+    expect(ub).toMatchObject({ title: '精密过滤器 F-01', msg: '必绑测点「压差」还没绑' })
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'h1：接口 out2 没有连接（管路敞口或漏配拓扑）', ref: 'h1' }, devs).msg).toBe('出口 2 没接管道（管道敞口，或拓扑里漏了这根管）')
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'h1：接口 bp 没有连接（管路敞口或漏配拓扑）', ref: 'h1' }, devs).msg).toMatch(/^旁通口没接管道/)
+    expect(issueRow({ level: 'warn', code: 'unknown_ref', msg: 'assets[2].part_of：h1.part_of 指向不存在的设备 zz', ref: 'h1', path: 'assets[2].part_of' }, devs).msg).toBe('所属设备指向不存在的设备 zz')
+    // 找不到设备（标题是问题码的中文）：只去位置前缀，保留设备 id 好排查
+    expect(issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.x9.dp：x9（）：必绑测点 dp（）未绑', ref: 'x9', path: 'bindings.x9.dp' }, devs).msg).toBe('x9（）：必绑测点「dp」还没绑')
+    // 没有设备的结构问题：位置前缀照去，正文不动
+    expect(issueRow({ level: 'error', code: 'bad_type', msg: 'topology.pipes[0]：管路应为对象', path: 'topology.pipes[0]' }).msg).toBe('管路应为对象')
+    // id 里带正则特殊字符也不炸
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'a.(1：接口 in 没有连接（管路敞口或漏配拓扑）', ref: 'a.(1' }, [{ id: 'a.(1', name: '罐' }]).msg).toMatch(/^进口没接管道/)
+  })
   test('报错翻译不露出对象 / 英文', () => {
     expect(twinErr(new ApiError(413, '内容 600 KB', 'too_large'))).toBe('文件太大：超过 512 KB')
     expect(twinErr(new ApiError(409, 'HTTP 409', 'draft_conflict', undefined, undefined, { by: null }))).toContain('别人')

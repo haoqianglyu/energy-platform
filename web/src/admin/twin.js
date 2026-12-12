@@ -25,7 +25,28 @@ export const SHEET = 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:le
 export function issueRow(i, devices = []) {
   const d = devices.find((x) => x.id === (i.device || i.ref) || (i.device && x.device === i.device))
   const name = d ? [d.name, d.tag].filter(Boolean).join(' ') : i.name
-  return { ...i, title: name || (i.level === 'error' && ERROR_TITLE[i.code]) || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
+  return { ...i, msg: issueText(i, !!d), title: name || (i.level === 'error' && ERROR_TITLE[i.code]) || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
+}
+
+// 接口代号 → 叫法（模板 ports；没列的照原样，前面加「接口」）
+const PORT = { in: '进口', out: '出口', bp: '旁通口', a: 'A 口', b: 'B 口', suction: '吸入口', discharge: '排出口', process: '取压口',
+  condIn: '冷凝进水口', condOut: '冷凝出水口', evapIn: '蒸发进水口', evapOut: '蒸发出水口' }
+const portName = (p) => PORT[p] || (/^(in|out|b)(\d+)$/.test(p) ? `${PORT[p.replace(/\d+$/, '')]} ${p.match(/\d+$/)[0]}` : `接口 ${p}`)
+const REF_KEY = { part_of: '所属设备', select: '点选联动的设备', status_of: '状态跟随的设备' }
+/** 问题说明换成人话（强哥 12-11：发布提醒前面别露「bindings.f-01.dp：」这种内部代码）。
+ *  后端 msg 带「位置：」前缀给导入文件排错用；界面上去掉位置前缀，标题已是设备名时再去掉开头的设备 id，常见两条提醒改写。 */
+export function issueText(i, named = false) {
+  let m = String(i.msg ?? '')
+  if (i.path && m.startsWith(`${i.path}：`)) m = m.slice(i.path.length + 1)
+  const ref = i.ref || i.device
+  if (named && ref) {
+    const esc = ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    m = m.replace(new RegExp(`^${esc}(（[^）]*）)?：`), '')
+    m = m.replace(new RegExp(`^${esc}\\.(part_of|select|status_of) `), (_, k) => `${REF_KEY[k]}`)
+  }
+  if (i.code === 'unbound_point') m = m.replace(/必绑测点 (\S+?)（(.*?)）未绑/, (_, k, label) => `必绑测点「${label || k}」还没绑`)
+  if (i.code === 'open_port') m = m.replace(/接口 (\S+) 没有连接（管路敞口或漏配拓扑）/, (_, p) => `${portName(p).replace(/\d$/, '$& ')}没接管道（管道敞口，或拓扑里漏了这根管）`)
+  return m
 }
 
 /** 版本行的徽标 */
