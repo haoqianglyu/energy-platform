@@ -1,0 +1,33 @@
+{
+  "file": "victron-pvinverter.xlsx",
+  "category": null,
+  "scope": null,
+  "note": "同 victron-grid；光伏逆变器没有对应的设备类别，不查必填点",
+  "rows": [
+    {"addr": 1026, "name": "Position", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 1027, "name": "L1 Voltage", "key": "u_a", "type": "uint16", "scale": 0.1, "unit": ["V", "V AC"], "rw": "r", "fc": "*", "order": null, "range": "0 to 6553.5"},
+    {"addr": 1028, "name": "L1 Current", "key": "i_a", "type": "int16", "scale": 0.1, "unit": ["A", "A AC"], "rw": "r", "fc": "*", "order": null, "range": "-3276.8 to 3276.7"},
+    {"addr": 1029, "name": "L1 Power", "key": ["p_a", null], "type": "uint16", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 1030, "name": "L1 Energy", "key": null, "type": "uint16", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 655.35"},
+    {"addr": 1031, "name": "L2 Voltage", "key": "u_b", "type": "uint16", "scale": 0.1, "unit": ["V", "V AC"], "rw": "r", "fc": "*", "order": null, "range": "0 to 6553.5"},
+    {"addr": 1032, "name": "L2 Current", "key": "i_b", "type": "int16", "scale": 0.1, "unit": ["A", "A AC"], "rw": "r", "fc": "*", "order": null, "range": "-3276.8 to 3276.7"},
+    {"addr": 1033, "name": "L2 Power", "key": ["p_b", null], "type": "uint16", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 1034, "name": "L2 Energy", "key": null, "type": "uint16", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 655.35"},
+    {"addr": 1035, "name": "L3 Voltage", "key": "u_c", "type": "uint16", "scale": 0.1, "unit": ["V", "V AC"], "rw": "r", "fc": "*", "order": null, "range": "0 to 6553.5"},
+    {"addr": 1036, "name": "L3 Current", "key": "i_c", "type": "int16", "scale": 0.1, "unit": ["A", "A AC"], "rw": "r", "fc": "*", "order": null, "range": "-3276.8 to 3276.7"},
+    {"addr": 1037, "name": "L3 Power", "key": ["p_c", null], "type": "uint16", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 1038, "name": "L3 Energy", "key": null, "type": "uint16", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 655.35"},
+    {"addr": 1039, "name": "Serial", "key": null, "type": "string[7]", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "Max 14 characters"},
+    {"addr": 1046, "name": "L1 Energy", "key": null, "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
+    {"addr": 1048, "name": "L2 Energy", "key": null, "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
+    {"addr": 1050, "name": "L3 Energy", "key": null, "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
+    {"addr": 1052, "name": "Total Power", "key": "p_total", "type": "int32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "- 2147483648 to 2147483647"},
+    {"addr": 1054, "name": "Maximum Power Capacity", "key": null, "type": "uint32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "0 to 4294967295"},
+    {"addr": 1056, "name": "Power limit", "key": null, "type": "uint32", "scale": 1, "unit": "W", "rw": "rw", "fc": "*", "order": null, "range": "0 to 4294967295"},
+    {"addr": 1058, "name": "L1 Power", "key": ["p_a", null], "type": "uint32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "0 to 4294967295"},
+    {"addr": 1060, "name": "L2 Power", "key": ["p_b", null], "type": "uint32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "0 to 4294967295"},
+    {"addr": 1062, "name": "L3 Power", "key": ["p_c", null], "type": "uint32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "0 to 4294967295"},
+    {"addr": 1064, "name": "AC Frequency", "key": "freq", "type": "uint16", "scale": 0.01, "unit": "Hz", "rw": "r", "fc": "*", "order": null, "range": "0 to 655.35"},
+    {"addr": 1070, "name": "Custom Name", "key": null, "type": "string[8]", "scale": 1, "unit": null, "rw": "rw", "fc": "*", "order": null, "range": null}
+  ]
+}
