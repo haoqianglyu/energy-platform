@@ -212,11 +212,6 @@ class DevFindPartsTest(unittest.TestCase):
         self.assertEqual(devfind.verdict([c(1, devfind.SURE)]), "unique")
         self.assertGreater(devfind.SURE, max(devfind.WEIGHT[f] for f in ("type", "area")))
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ParenNameTest(unittest.TestCase):
     """12/12 线上：名称带规格括号，「1号空压机」只算部分说中、三台都 0.6 要点选。去掉括号那段另算一个名称词条。"""
     DEVS = [devfind.Device(1, "c1", "1# 空压机（75 kW 定频）", type_name="空压机"),
@@ -237,6 +232,21 @@ class ParenNameTest(unittest.TestCase):
         self.assertEqual(devfind.verdict(devfind.find("75 kW 定频", self.DEVS)), "ambiguous")
 
     def test_paren_alias(self):
-        d = [devfind.Device(1, "c1", "甲", aliases=("老大（东边那台）",)), devfind.Device(2, "c2", "乙")]
-        c = devfind.find("老大", d)
+        d = [devfind.Device(1, "c1", "甲", aliases=("3号机（东边那台）",)), devfind.Device(2, "c2", "乙")]
+        c = devfind.find("3号机", d)
         self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "c1"))
+
+    def test_review_r1(self):
+        """评审 r1：泛称去括号后不能认定一台；全名和「全名（说明）」都在时说全名的那台胜出。"""
+        D = devfind.Device
+        devs = [D(1, "a", "空压机（备用）", type_name="空压机"), D(2, "b", "1号空压机", type_name="空压机"), D(3, "c", "2号空压机", type_name="空压机")]
+        self.assertEqual(devfind.verdict(devfind.find("空压机", devs)), "ambiguous")
+        for devs, q, want in (([D(1, "a", "1# 空压机"), D(2, "b", "1# 空压机（备用）")], "1号空压机", "a"),
+                              ([D(1, "a", "冷却塔"), D(2, "b", "冷却塔(东)")], "冷却塔", "a"),
+                              ([D(1, "a", "1# 空压机"), D(2, "b", "1# 空压机（备用）")], "1# 空压机（备用）", "b")):
+            with self.subTest(q=q, want=want):
+                c = devfind.find(q, devs)
+                self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", want))
+
+if __name__ == "__main__":
+    unittest.main()

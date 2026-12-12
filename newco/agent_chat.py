@@ -24,7 +24,7 @@ CHANNEL = "agent_chat"          # NOTIFY / LISTEN 频道名，payload = 任务 i
 STATUSES = ("queued", "running", "done", "need_pick", "failed", "refused")
 OPEN = ("queued", "running")
 
-# 步骤进度的固定句（键 → 文字）。P2-12a 的假应答按顺序走一遍；
+# 步骤进度的固定句（键 → 文字）。P2-12a 的假应答按顺序走一遍。
 STEP_TEXTS = {
     "understand": "正在识别问题",
     "find": "正在找设备",

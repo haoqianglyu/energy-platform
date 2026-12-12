@@ -901,6 +901,11 @@ class OpRequestTest(unittest.TestCase):
                    "请告诉我1号空压机今天启动了几次", "请告诉我2号空压机昨天停机多久", "请统计一下本周2号空压机启动次数",
                    "麻烦说下1号空压机启动过几次", "帮我算一下昨天开机多长时间", "请问1号空压机启动了没有"):
             self.assertFalse(chat.is_op(qs), qs)
+        for qs in ("请启动多台空压机，然后查看功率", "请启动过载保护，然后查看状态", "请打开过滤器，然后看一下压力",   # 评审 r1：仍是操作
+                   "帮我打开多功能电表看看数据", "请启动几台空压机，查一下功率", "请把告警复位，再查一下", "请统一关掉空压机后查看功率"):
+            self.assertTrue(chat.is_op(qs), qs)
+        for qs in ():
+            self.assertFalse(chat.is_op(qs), qs)
 
     def test_op_answers(self):
         got = []
@@ -1092,11 +1097,6 @@ class ScrubSitesCloseTest(unittest.TestCase):
                     for a, b in occ(seg, o):
                         self.assertTrue(any(s0 <= a and b <= e0 for s0, e0 in mine), (text, own, others, seg, o))
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class LiveFixesTest(unittest.TestCase):
     """12/12 线上问答：名称自带括号（「1# 空压机（75 kW 定频）」）时回答不套两层括号。"""
     NAMES = {"c1": "1# 空压机（75 kW 定频）", "c2": "2# 空压机（75 kW 定频）", "meter-c1": "1# 电表"}
@@ -1132,6 +1132,17 @@ class LiveFixesTest(unittest.TestCase):
         devs = {"c1": "1# 空压机（75 kW 定频）", "c9": "1# 空压机（备用）"}
         self.assertEqual(chat.tag_devices("1# 空压机停了", devs), "1# 空压机停了")
 
+    def test_review_r1_brackets(self):
+        """评审 r1：括号里的名称、「名称（说明，位号）」、括号里多个位号、只写括号前那段 + 位号。"""
+        d = {"c1": "1# 空压机（75 kW 定频）"}
+        self.assertEqual(chat.tag_devices("设备状态（1# 空压机）正常", d), "设备状态（1# 空压机）正常")
+        self.assertEqual(chat.tag_devices("（c1，c2）都在跑", {**d, "c2": "2# 空压机"}), "（c1，c2）都在跑")
+        self.assertEqual(chat.tag_devices("（c2，c1）都在跑", {**d, "c2": "2# 空压机"}), "（c2，c1）都在跑")
+        self.assertEqual(chat.tag_devices("2号空压机（启停，c2）在跑", {"c2": "2号空压机"}), "2号空压机（启停，c2）在跑")
+        self.assertEqual(chat.tag_devices("运行中：c1、c2", {**d, "c2": "2# 空压机"}), "运行中：1# 空压机（75 kW 定频，c1）、2# 空压机（c2）")
+        self.assertEqual(self.post("1# 空压机（c1）在跑"), "1# 空压机（75 kW 定频，c1）在跑")
+        self.assertEqual(chat.tag_devices("状态（2号空压机）正常", {"ac-2": "2号空压机"}), "状态（2号空压机）正常")
+
     def test_steps_hide_guessed_point_error(self):
         """模型和 find_device 同一批猜了个不存在的测点：失败只给模型，步骤里不出「出错」。"""
         status, out, q, model, plat = run([calls(("find_device", {"q": "2号"}),
@@ -1140,3 +1151,6 @@ class LiveFixesTest(unittest.TestCase):
                                            final("2号空压机功率 45 kW")])
         self.assertEqual(status, "done")
         self.assertFalse(any("出错" in s or "跳过" in s for s in q.steps), q.steps)
+
+if __name__ == "__main__":
+    unittest.main()

@@ -171,9 +171,11 @@ _OP_SAID = re.compile(r"(不能|无法|不支持).{0,12}(操作|远程|控制)")
 
 # 明确的祈使操作结构（「把 / 帮我 / 请 / 麻烦 … 操作动词」，中间不隔标点和 看 / 查 / 分析，动词后面不是 以来 / 前后 / 时间 / 原因 …）：
 # 后面跟着查询也算操作请求（「请启动2号空压机，然后查看功率」）。查询词只用来排除没有这种结构的句子。
-# 线上 12/12：「请告诉我1号空压机今天启动了几次」被当成操作。动词后面接「了 / 过 / 几 / 多」是在问发生过的事，中间有「告诉 / 统计 / 算」是让平台报数，都不算。
-_OP_STRONG = re.compile(r"(?:把|帮我|帮忙|请(?!问)|麻烦)[^，。,；;？?！!看查析告统算问]{0,15}?(?:" + _OP_VERB.pattern +
-                        r")(?!以来|之前|之后|前|后|时间|原因|记录|次数|多久|的|了|过|几|多)")
+# 线上 12/12：「请告诉我1号空压机今天启动了几次」被当成操作。动词后面接「了几 / 过几 / 了没 / 多少 / 多久」是在问发生过的事，
+# 中间有「告诉 / 统计 / 计算」是让平台报数，都不算。只排除这些词，不排除单字（「打开过滤器」「复位告警」「启动几台」仍是操作，评审 r1）。
+_OP_MID = r"(?:(?!告诉|统计|计算)[^，。,；;？?！!看查析]){0,15}?"
+_OP_STRONG = re.compile(r"(?:把|帮我|帮忙|请(?!问)|麻烦)" + _OP_MID + r"(?:" + _OP_VERB.pattern +
+                        r")(?!以来|之前|之后|前|后|时间|原因|记录|次数|多久|多少|多长|的|了[吗没几多]|过[吗没几多的]|几次)")
 
 
 def is_op(question: str) -> bool:
@@ -266,9 +268,13 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
     后面 tag_devices 也不会再套一层）。对不上、或括号内容不像位号（380V、24h、m3、T1、GA37VSD、估算）→ 一律不动。
     names = 位号 → 名称。"""
     from .. import devfind
-    keys = {}
+    keys, core = {}, {}
     for c, n in names.items():
         keys.setdefault(devfind.key(n), set()).add(c)
+        if m := _TAIL_PAREN.match(n):   # 「1# 空压机（c1）」：只写了括号前那段，也认（只对得上一台时）
+            core.setdefault(devfind.key(m.group(1)), set()).add(c)
+    for k, cs in core.items():
+        keys.setdefault(k, cs)
 
     def sub(m):
         head = m.group(1) + (f"（{m.group(2)}）" if m.group(2) else "")
@@ -283,30 +289,37 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
     return _PAREN_CODE.sub(sub, text)
 
 
+def _in_paren(text: str, i: int) -> bool:
+    """text[i] 是不是在一对括号里面（前面最近的左括号在最近的右括号之后）。"""
+    head = text[:i]
+    return max(head.rfind("（"), head.rfind("(")) > max(head.rfind("）"), head.rfind(")"))
+
+
 def tag_devices(text: str, devices: dict[str, str]) -> str:
     """回答里的设备统一成「名称（位号）」：只写了名称、只写了位号、半角括号的都补齐（devices = 位号 → 名称，本轮确定的设备）。
     一次替换（换过的字不会再被扫到）；同一位置长的优先；两台同名时名称不知道是哪台，只补位号那一种写法。
-    括号里已经写了位号的（「东边那台（c1）」「…（75 kW 定频，c1）」）不再补：补了就是两层括号（12/12 线上）。"""
+    已经在括号里的位号、名称（「东边那台（c1）」「…（75 kW 定频，c1）」「状态（1# 空压机）」），和后面括号里已带位号的名称
+    （「2号空压机（启停，c2）」）不再补：补了就是两层括号（12/12 线上）。"""
     names = list(devices.values())
-    alts = []   # (优先级, 正则, 名称, 位号)：完整写法最先，其次按字面长度（「2号空压机2」先于「2号空压机」）
+    alts = []   # (优先级, 正则, 名称, 位号, 完整写法？)：完整写法最先，其次按字面长度（「2号空压机2」先于「2号空压机」）
     for c, n in devices.items():
         full = [re.escape(device_label(n, c)), rf"{re.escape(n)}\s*[（(]\s*{re.escape(c)}\s*[)）]"]
-        alts.append((1000, "|".join(full), n, c))
-        alts.append((999, rf"(?<=[（(，,])\s*{re.escape(c)}\s*(?=[)）])", None, c))   # 括号里的位号：原样留着
-        alts.append((len(c), rf"(?<![{CODE_CH}]){re.escape(c)}(?![{CODE_CH}])", n, c))
+        alts.append((1000, "|".join(full), n, c, True))
+        alts.append((len(c), rf"(?<![{CODE_CH}]){re.escape(c)}(?![{CODE_CH}])", n, c, False))
+        has_code = rf"(?!\s*[（(][^（()）\n]{{0,20}}?[，,、]\s*{re.escape(c)}\s*[)）])"   # 后面的括号里已写了位号
         if names.count(n) == 1:
-            alts.append((len(n), NAME_LEFT + re.escape(n) + NAME_RIGHT, n, c))
+            alts.append((len(n), NAME_LEFT + re.escape(n) + has_code + NAME_RIGHT, n, c, False))
             if (m := _TAIL_PAREN.match(n)) and [x for x in names if _TAIL_PAREN.sub(r"\1", x) == m.group(1)] == [n]:
                 # 只写了括号前那段（「1# 空压机」）：本轮只有这一台叫这个时补；后面已经跟着括号的不动（上面几条管）
-                alts.append((len(m.group(1)), NAME_LEFT + re.escape(m.group(1)) + r"(?!\s*[（(])" + NAME_RIGHT, n, c))
+                alts.append((len(m.group(1)), NAME_LEFT + re.escape(m.group(1)) + r"(?!\s*[（(])" + NAME_RIGHT, n, c, False))
     if not alts:
         return text
     alts.sort(key=lambda x: -x[0])
     pat = re.compile("|".join(f"({x[1]})" for x in alts))
 
     def sub(m):
-        _, _, n, c = alts[m.lastindex - 1]
-        return m.group(0) if n is None else device_label(n, c)
+        _, _, n, c, whole = alts[m.lastindex - 1]
+        return device_label(n, c) if whole or not _in_paren(text, m.start()) else m.group(0)
     return pat.sub(sub, text)
 
 
