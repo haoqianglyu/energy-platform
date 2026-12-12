@@ -448,6 +448,58 @@ class SendTest(unittest.TestCase):
             self.run_send("wecom", lambda r: httpx.Response(200, json={"errcode": 0}))
         self.assertEqual((got["timeout"], got["follow_redirects"], got["trust_env"]), (5.0, False, False))
 
+    def test_tls_context_verifies(self):
+        import ssl
+        ctx = w._ssl_context()
+        self.assertTrue(ctx.check_hostname)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        # 不注入 transport 时，send 用的就是校验证书的上下文
+        got = {}
+
+        def spy(left, ctx):
+            got["ctx"] = ctx
+            return httpx.MockTransport(lambda r: httpx.Response(200, json={"errcode": 0}))
+        with mock.patch.object(w, "_pinned_transport", spy):
+            o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=PUBLIC)
+        self.assertEqual(o.status, "sent")
+        self.assertTrue(got["ctx"].check_hostname)
+        self.assertEqual(got["ctx"].verify_mode, ssl.CERT_REQUIRED)
+
+    # ---- 第 2 轮必须修 1：总时长覆盖 DNS、响应头、空正文 ----
+    def test_deadline_includes_response_headers_and_empty_body(self):
+        for status in (429, 200):
+            t = [0.0]
+
+            def handler(req, status=status):
+                t[0] = 61.0   # 等响应头期间超过总时长
+                return httpx.Response(status, content=b"")
+            o, _ = self.run_send("wecom", handler, clock=lambda: t[0])
+            self.assertEqual((o.status, o.retryable), ("failed", True))
+            self.assertIn("总时长", o.error)
+
+    def test_slow_dns(self):
+        import time
+
+        def slow(h):
+            time.sleep(1.5)
+            return ["203.119.0.10"]
+        seen = []
+        t0 = time.monotonic()
+        o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=slow, deadline_s=0.3,
+                   transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200, json={"errcode": 0})))
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertEqual((o.status, o.retryable, seen), ("failed", True, []))
+        self.assertIn("总时长", o.error)
+
+    def test_ip_redacted(self):
+        for ips, echo in ((["203.119.0.10"], "203.119.0.10"), (["2400:da00::1"], "2400:da00::1"),
+                          (["2400:da00::1"], "[2400:da00::1]")):
+            o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=lambda h, i=ips: i,
+                       transport=httpx.MockTransport(lambda r, e=echo: httpx.Response(
+                           200, json={"errcode": 93000, "errmsg": "from " + e})))
+            self.assertEqual(o.status, "failed")
+            self.assertNotIn(echo, o.error)
+
     def test_checks_before_sending(self):
         for kind, url, secret in (("dingtalk", DING, None), ("dingtalk", DING, "nosec"),
                                   ("wecom", WECOM.replace("https", "http"), None)):
@@ -462,6 +514,145 @@ class SendTest(unittest.TestCase):
         o = w.send("wecom", WECOM, {"msgtype": "text"}, now_ms=NOW_MS, resolve=lambda h: ["10.1.2.3"],
                    transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200)))
         self.assertEqual((o.status, seen), ("failed", []))
+
+
+class LocalTLSTest(unittest.TestCase):
+    """本机 TLS 端到端（不外发）：测试 CA + 两张证书现生成；send 经注入的解析器连 127.0.0.1，走真实 httpx / httpcore / ssl。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+        cls.tmp = tempfile.TemporaryDirectory()
+        d = cls.tmp.name
+        now = dt.datetime.now(dt.timezone.utc)
+
+        def name(cn):
+            return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+
+        def pem_key(k):
+            return k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                   serialization.NoEncryption())
+        ca_key = ec.generate_private_key(ec.SECP256R1())
+        ca = (x509.CertificateBuilder().subject_name(name("n2 test ca")).issuer_name(name("n2 test ca"))
+              .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
+              .not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=1))
+              .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+              .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
+              .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
+              .sign(ca_key, hashes.SHA256()))
+        cls.ca_path = os.path.join(d, "ca.pem")
+        with open(cls.ca_path, "wb") as f:
+            f.write(ca.public_bytes(serialization.Encoding.PEM))
+        cls.leaf = {}
+        for tag, sans in (("good", ["qyapi.weixin.qq.com", "oapi.dingtalk.com"]), ("bad", ["evil.example.com"])):
+            k = ec.generate_private_key(ec.SECP256R1())
+            c = (x509.CertificateBuilder().subject_name(name(sans[0])).issuer_name(ca.subject)
+                 .public_key(k.public_key()).serial_number(x509.random_serial_number())
+                 .not_valid_before(now - dt.timedelta(days=1)).not_valid_after(now + dt.timedelta(days=1))
+                 .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in sans]), critical=False)
+                 .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                 .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                 .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+                 .sign(ca_key, hashes.SHA256()))
+            cp, kp = os.path.join(d, tag + ".pem"), os.path.join(d, tag + ".key")
+            with open(cp, "wb") as f:
+                f.write(c.public_bytes(serialization.Encoding.PEM))
+            with open(kp, "wb") as f:
+                f.write(pem_key(k))
+            cls.leaf[tag] = (cp, kp)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def serve(self, tag, mode):
+        """起一个只接一次连接的 https 服务。mode：ok = 正常回 errcode 0；slow = 每 50 ms 吐一个响应头字节。"""
+        import re
+        import socket
+        import ssl
+        import threading
+        import time
+        info = {}
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(*self.leaf[tag])
+        ctx.sni_callback = lambda sock, sni, c: info.__setitem__("sni", sni)
+        ls = socket.socket()
+        ls.bind(("127.0.0.1", 0))
+        ls.listen(1)
+        ls.settimeout(5)
+
+        def run():
+            try:
+                conn, _ = ls.accept()
+                with ctx.wrap_socket(conn, server_side=True) as tls:
+                    tls.settimeout(5)
+                    buf = b""
+                    while b"\r\n\r\n" not in buf:
+                        buf += tls.recv(4096)
+                    head, rest = buf.split(b"\r\n\r\n", 1)
+                    n = int(re.search(rb"(?i)content-length: *(\d+)", head).group(1))
+                    while len(rest) < n:
+                        rest += tls.recv(4096)
+                    info["head"] = head.decode()
+                    if mode == "ok":
+                        body = b'{"errcode":0,"errmsg":"ok"}'
+                        tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                                    b"Content-Length: %d\r\n\r\n" % len(body) + body)
+                    else:
+                        for b in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"a" * 400:
+                            tls.sendall(bytes([b]))
+                            time.sleep(0.05)
+            except (OSError, ssl.SSLError, AttributeError):
+                pass
+            finally:
+                ls.close()
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        self.addCleanup(th.join, 10)
+        return ls.getsockname()[1], info
+
+    def send_local(self, kind, port, **kw):
+        url, secret = (WECOM, None) if kind == "wecom" else (DING, SECRET)
+        with mock.patch.object(w, "_CONNECT_PORT", port), mock.patch.object(w, "_public_ip", lambda ip: True):
+            return w.send(kind, url, w.build_payload(kind, "x"), secret=secret, now_ms=NOW_MS,
+                          resolve=lambda h: ["127.0.0.1"], ssl_context=w._ssl_context(cafile=self.ca_path), **kw)
+
+    def test_right_certificate_ok(self):
+        for kind, host in (("wecom", "qyapi.weixin.qq.com"), ("dingtalk", "oapi.dingtalk.com")):
+            port, info = self.serve("good", "ok")
+            o = self.send_local(kind, port)
+            self.assertEqual(o.status, "sent", o.error)
+            self.assertEqual(info["sni"], host)   # 连的是 IP，SNI 是官方域名
+            self.assertIn(f"host: {host}", info["head"].lower())
+
+    def test_wrong_certificate_rejected(self):
+        for kind in w.KINDS:
+            port, info = self.serve("bad", "ok")
+            o = self.send_local(kind, port)
+            self.assertEqual((o.status, o.retryable), ("failed", True))
+            self.assertNotIn("head", info)   # 握手就断了，请求没发出去
+
+    def test_untrusted_ca_rejected(self):
+        port, info = self.serve("good", "ok")
+        url = WECOM
+        with mock.patch.object(w, "_CONNECT_PORT", port), mock.patch.object(w, "_public_ip", lambda ip: True):
+            o = w.send("wecom", url, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=lambda h: ["127.0.0.1"])
+        self.assertEqual(o.status, "failed")
+        self.assertNotIn("head", info)
+
+    def test_slow_response_headers_bounded(self):
+        import time
+        port, _ = self.serve("good", "slow")
+        t0 = time.monotonic()
+        o = self.send_local("wecom", port, deadline_s=0.8)   # 每次读都远不到 5 秒，靠总时长截住
+        took = time.monotonic() - t0
+        self.assertEqual((o.status, o.retryable), ("failed", True))
+        self.assertIn("总时长", o.error)
+        self.assertLess(took, 1.5)
 
 
 class RedactTest(unittest.TestCase):

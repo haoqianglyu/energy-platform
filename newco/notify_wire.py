@@ -44,6 +44,7 @@ import re
 import secrets
 import socket
 import sys
+import threading
 import time
 import urllib.parse
 from dataclasses import dataclass
@@ -413,53 +414,167 @@ def redact(text, *known, limit: int = 300) -> str:
 
 
 # ---------------- 发送 ----------------
-SEND_DEADLINE_S = 10.0   # 整次发送的总时长上限（读返回体的循环里查；远小于 N3 的 60 秒租约）
+SEND_DEADLINE_S = 10.0   # 整次发送（DNS + 连接 + TLS + 写 + 响应头 + 正文）的总时长上限，远小于 N3 的 60 秒租约
 MAX_RESPONSE_BYTES = 4096
+_CONNECT_PORT = 443      # 只有本机 TLS 测试会改它
+
+
+class _Late(Exception):
+    """总时长用完。"""
+
+
+def _resolve_in_time(host: str, resolve, limit: float) -> list[str]:
+    """带超时的解析：getaddrinfo 本身不能设超时，放到守护线程里等 limit 秒；到点不等（线程自己结束，无副作用）。"""
+    if limit <= 0:
+        raise _Late
+    box: dict = {}
+
+    def run():
+        try:
+            box["ips"] = _resolve_public(host, resolve)
+        except BaseException as e:   # noqa: BLE001  原样带回调用线程
+            box["err"] = e
+    t = threading.Thread(target=run, name="notify-dns", daemon=True)
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise _Late
+    if "err" in box:
+        raise box["err"]
+    return box["ips"]
+
+
+def _ssl_context(cafile: str | None = None):
+    """证书必须校验、且按官方域名（SNI）校验主机名；不读 SSL_CERT_FILE 等环境变量。cafile 只给本机 TLS 测试用。"""
+    import ssl
+    import certifi
+    ctx = ssl.create_default_context(cafile=cafile or certifi.where())
+    if not ctx.check_hostname or ctx.verify_mode != ssl.CERT_REQUIRED:   # 防将来默认值被改
+        raise RuntimeError("TLS 上下文没有校验证书")
+    return ctx
+
+
+def _pinned_transport(left, ssl_context):
+    """httpx 传输层：网络后端里每次连接 / TLS 握手 / 读 / 写的超时都取 min(本次超时, 剩余总时长)，剩余用完直接按超时报错。
+    这样慢慢吐响应头（每次读都不到 5 秒）也拖不过总时长。用的是 httpcore 的公开接口 ConnectionPool(network_backend=)；
+    换到 httpx 传输层上要替换它的 _pool（httpx 0.28.1 没有公开参数），本机 TLS 测试会钉住这条路径。"""
+    import httpcore
+    import httpx
+
+    def clamp(timeout, exc):
+        r = left()
+        if r <= 0:
+            raise exc("超过总时长")
+        return r if timeout is None else min(timeout, r)
+
+    class Stream(httpcore.NetworkStream):
+        def __init__(self, inner):
+            self._s = inner
+
+        def read(self, max_bytes, timeout=None):
+            return self._s.read(max_bytes, clamp(timeout, httpcore.ReadTimeout))
+
+        def write(self, buffer, timeout=None):
+            return self._s.write(buffer, clamp(timeout, httpcore.WriteTimeout))
+
+        def close(self):
+            self._s.close()
+
+        def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            return Stream(self._s.start_tls(ssl_context, server_hostname, clamp(timeout, httpcore.ConnectTimeout)))
+
+        def get_extra_info(self, info):
+            return self._s.get_extra_info(info)
+
+    class Backend(httpcore.NetworkBackend):
+        def __init__(self):
+            self._b = httpcore.SyncBackend()
+
+        def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+            return Stream(self._b.connect_tcp(host, port, clamp(timeout, httpcore.ConnectTimeout), local_address,
+                                              socket_options))
+
+        def connect_unix_socket(self, path, timeout=None, socket_options=None):
+            raise httpcore.ConnectError("不支持")
+
+        def sleep(self, seconds):
+            self._b.sleep(seconds)
+
+    t = httpx.HTTPTransport(verify=ssl_context, trust_env=False, retries=0)
+    if not isinstance(getattr(t, "_pool", None), httpcore.ConnectionPool):
+        raise RuntimeError("httpx 传输层结构变了，不能套总时长")
+    t._pool = httpcore.ConnectionPool(ssl_context=ssl_context, max_connections=1, retries=0, network_backend=Backend())
+    return t
 
 
 def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_ms: int, transport=None,
          resolve=_system_resolve, timeout: float = SEND_TIMEOUT_S, deadline_s: float = SEND_DEADLINE_S,
-         clock=time.monotonic) -> Outcome:
+         clock=time.monotonic, ssl_context=None) -> Outcome:
     """发一条（§6.6 第 ③ 步，事务外）。发前再过白名单和 DNS 检查；钉钉必须有加签密钥（§6.8 强制加签）。
-    连接钉在刚校验过的公网 IP 上（URL 用 IP，Host 头和 TLS 的 SNI / 证书校验用官方域名），httpx 不再自己解析，
-    堵住「校验后 DNS 变了」的窗口。超时：连接 / 写 / 读各 5 秒；另有总时长上限 deadline_s（读返回体时逐块查，
-    最坏 = 上限 + 一次读超时 = 15 秒）。不跟随跳转、不读代理环境变量、返回体最多读 4 KB。
-    now_ms 用库的 now()（§11.1）。不抛异常，结果都在 Outcome 里；所有错误文本按本次地址、令牌、密钥、sign 打码。"""
+
+    - 防重绑定：只解析一次，连接钉在校验过的那个公网 IP 上（URL 用 IP，Host 头和 TLS 的 SNI / 证书校验用官方域名）。
+      只连一个 IP（优先 IPv4），不轮询其他地址；连不上就 failed / 可重试，由 N3 的重试再解析一次。
+    - 时长：每次 IO 的超时是 min(5 秒, 剩余总时长)；DNS 也限在剩余时长内。总时长 deadline_s（10 秒）覆盖 DNS、连接、
+      TLS、写、响应头、正文全过程，到点返回 failed / 可重试「超过总时长」。真实上限 = deadline_s + 本地计算的毫秒级开销。
+    - 不跟随跳转、不读代理和证书环境变量、证书必须校验、返回体最多读 4 KB。
+    now_ms 用库的 now()（§11.1）。不抛异常，结果都在 Outcome 里；所有错误文本按本次地址、令牌、密钥、sign、IP 打码。
+    transport 只给测试注入（注入时不套 IO 级总时长，只做阶段检查）。"""
     import httpx
+    start = clock()
+
+    def left() -> float:
+        return deadline_s - (clock() - start)
+
+    def late(status=None) -> Outcome:
+        return Outcome("failed", True, status, None, f"超过总时长 {deadline_s:g} 秒")
+
     known = [url, secret or ""]
     try:
         canon = check_url(kind, url, resolve=None)
         host = _ENDPOINTS[kind][0]
         token = canon.split("=", 1)[1]
         known += [canon, token]
-        ips = _resolve_public(host, resolve)
+        if kind == "dingtalk" and (not secret or not secret.startswith("SEC")):
+            raise WireError("钉钉机器人必须开加签并填密钥")
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        ips = _resolve_in_time(host, resolve, min(timeout, left()))
         ip = next((i for i in ips if ":" not in i), ips[0])
-        target = canon.replace(f"https://{host}", "https://" + (f"[{ip}]" if ":" in ip else ip), 1)
+        netloc = f"[{ip}]" if ":" in ip else ip
+        known += [ip, netloc]
+        if _CONNECT_PORT != 443:
+            netloc += f":{_CONNECT_PORT}"
+        target = canon.replace(f"https://{host}", "https://" + netloc, 1)
         if kind == "dingtalk":
-            if not secret or not secret.startswith("SEC"):
-                raise WireError("钉钉机器人必须开加签并填密钥")
             sign = dingtalk_sign(secret, int(now_ms))
             known += [sign, urllib.parse.unquote_plus(sign)]
             target += f"&timestamp={int(now_ms)}&sign={sign}"
         known.append(target)
-        body = json.dumps(payload, ensure_ascii=False).encode()
+    except _Late:
+        return late()
     except (WireError, TypeError, ValueError) as e:   # TypeError / ValueError：payload 不能序列化
         msg = str(e) if isinstance(e, WireError) else "报文不能序列化"
         return Outcome("failed", False, None, None, redact(msg, *known))
-    start = clock()
     try:
+        if transport is None:
+            transport = _pinned_transport(left, ssl_context or _ssl_context())
         with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False, transport=transport) as c:
+            if left() <= 0:
+                return late()
             with c.stream("POST", target, content=body, extensions={"sni_hostname": host},
                           headers={"Host": host, "Content-Type": "application/json; charset=utf-8"}) as r:
                 data = b""
                 for chunk in r.iter_bytes():
-                    if clock() - start > deadline_s:
-                        return Outcome("failed", True, r.status_code, None, f"超过总时长 {deadline_s:g} 秒")
+                    if left() <= 0:
+                        return late(r.status_code)
                     data += chunk
                     if len(data) >= MAX_RESPONSE_BYTES:
                         break
+            if left() <= 0:   # 响应头 / 空正文阶段超时也算
+                return late(r.status_code)
             return classify(kind, r.status_code, data[:MAX_RESPONSE_BYTES], known=known)
     except (httpx.HTTPError, OSError) as e:
+        if left() <= 0.01:   # IO 超时取的是剩余时长，到点抛出的超时按「超过总时长」报
+            return late()
         return classify(kind, None, exc=e, known=known)
 
 
