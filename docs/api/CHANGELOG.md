@@ -7,8 +7,8 @@
 
 接口形状不变（`openapi.json` 无变化），开关开时任务的状态和字段开始有值（开关关时 agent 不领任务，行为同前）：
 - agent 领到任务：`uploaded` → `running`，`started_at` 有值。
-- 抽取成功：**状态仍是 `running`**（抽取和 AI 整理是同一次处理的两段，P2-29a 整理完才到 `need_review`），`GET /api/admin/profile-imports/{id}` 的 `extracted` 变成 `{"format": "xlsx" | "csv" | "docx" | "pdf", ...文件概况, "blocks": [{位置..., "text"}]}`。位置：xlsx `sheet` / `row` / `col`；csv `row` / `col`；docx 正文 `para`，表格 `table` / `row` / `col`；pdf `page` / `line`（都从 1 起）。`duration_s` 有值、`finished_at` 仍为空。
-- 文件不能用 → `failed`，`error` 是给人看的中文原因：文件损坏、PDF 加密、PDF 超过 200 页、CSV 编码不是 UTF-8 / GBK、没有文字（扫描件）、文字过多、解析超时（60 秒）、解析程序异常退出。
+- 抽取成功：**状态仍是 `running`**（抽取和 AI 整理是同一次处理的两段，P2-29a 整理完才到 `need_review`），`GET /api/admin/profile-imports/{id}` 的 `extracted` 变成 `{"format": "xlsx" | "csv" | "docx" | "pdf", ...文件概况, "blocks": [{位置..., "text"}]}`。位置：xlsx `sheet` / `row` / `col`；csv `row` / `col`；docx 正文 `para`，表格 `table` / `row` / `col`（单元格里套的表格 `table` 是字符串 `"1.1"`、`"1.1.1"`，紧跟在外层那格之后）；pdf `page` / `line`（都从 1 起）。文字里的 NUL 等控制字符去掉。`duration_s` 有值、`finished_at` 仍为空。
+- 文件不能用 → `failed`，`error` 是给人看的中文原因：文件损坏、PDF 加密（含只设了权限密码、打开不用密码的：「PDF 加密（含只限权限的），暂不支持」）、PDF 超过 200 页、CSV 编码不是 UTF-8 / GBK、没有文字（扫描件）、文字过多、解析超时（60 秒）、解析时超出内存上限、解析程序异常退出、原始文件不见了、处理中断（内部错误）。
 - 处理中被取消的：状态保持 `cancelled`、不写 `extracted`，但 agent 照写 `tokens` / `cost_cny` / `duration_s`，当天的 2 元预占随即释放。
 
 ## 2026-12-11 · P2-06a：型号和品牌归属、可见范围

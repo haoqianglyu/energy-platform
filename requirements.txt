@@ -13,3 +13,4 @@ pypinyin==0.55.0   # 找设备的拼音全拼 / 首字母（P2-11b）；纯 Pyth
 openpyxl==3.1.5      # 点表 AI 导入的文件抽取（P2-28b）：只有 agent 的解析子进程导入（newco/profile_extract.py）
 pypdf==7.3.1         # 同上；加密 PDF 要 cryptography（上面已有）
 python-docx==1.2.0   # 同上；带 lxml（manylinux 有现成 wheel）
+lxml==6.2.1          # python-docx / openpyxl 的 XML 解析，是抽取的主要攻击面：单独钉住，安全修复从这里升

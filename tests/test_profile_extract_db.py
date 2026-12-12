@@ -2,6 +2,7 @@
 状态留 running；坏文件 → failed 带原因；处理中被取消的不改状态和结果，但 tokens / cost_cny / duration_s 照写（释放预占）；
 处理函数抛异常 → failed（固定说明）；开关开时起线程，LISTEN 端到端。
 全程用 newco_agent 连接（授权够用；不多给的反向用例在 test_profile_import_migration_db.py）。库用例要 TEST_DB_DSN，没设时跳过。"""
+import importlib.util
 import os
 import threading
 import time
@@ -52,8 +53,8 @@ class ImportQueueDbTest(unittest.TestCase):
         self.addCleanup(q.close)
         return q
 
-    def upload(self, name: str) -> int:
-        data = (FIX / name).read_bytes()
+    def upload(self, name: str, data: bytes | None = None) -> int:
+        data = data if data is not None else (FIX / name).read_bytes()
         tid = self.q("INSERT INTO profile_import (model_id, variant_id, filename, mime, size, sha256) "
                      "VALUES (%s, %s, %s, %s, %s, repeat('a', 64)) RETURNING id", self.mid, self.vid, name, PI.check_file(name, data),
                      len(data))[0]
@@ -82,6 +83,16 @@ class ImportQueueDbTest(unittest.TestCase):
         self.assertIsNotNone(dur)   # 写下了 duration_s：这次处理停了（等 P2-29a 接着整理）
         self.assertEqual(ext["format"], "xlsx")
         self.assertIn({"sheet": "点表", "row": 2, "col": 2, "text": "40001"}, ext["blocks"])
+
+    def test_nul_in_pdf_text_is_stored(self):   # 评审第 1 轮：jsonb 不收 \u0000，以前整份落成「内部错误」
+        spec = importlib.util.spec_from_file_location("make_fixtures", FIX / "make_fixtures.py")
+        mf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mf)
+        tid = self.upload("nul.pdf", mf.text_pdf([["40001\0Ua"]]))
+        q = self.queue()
+        q.run_one(IQ.handle, q.claim())
+        st, _, _, ext, err, *_ = self.row(tid)
+        self.assertEqual((st, err, ext["blocks"]), ("running", None, [{"page": 1, "line": 1, "text": "40001Ua"}]))
 
     def test_bad_files_fail_with_reason(self):
         q = self.queue()
