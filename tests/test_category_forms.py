@@ -334,7 +334,7 @@ class CategoryFormsDbTest(unittest.TestCase):
         cols = lambda role: [r[0] for r in self.all(   # noqa: E731
             "SELECT column_name FROM information_schema.column_privileges WHERE table_name = 'point' AND grantee = %s "
             "AND privilege_type = 'UPDATE' ORDER BY 1", role)]
-        self.assertEqual(cols("newco_api"), ["expected_interval_s", "measures_device_id"])
+        self.assertEqual(cols("newco_api"), ["expected_interval_s", "measures_device_id", "name", "unit"])   # name / unit：99zy（P2-32 自定义点）
         self.assertNotIn("measures_device_id", cols("newco_ingest"))
         self.assertNotIn("measures_device_id", cols("newco_agent"))
         self.assertFalse(self.q("SELECT has_table_privilege('newco_api', 'point', 'UPDATE')")[0])

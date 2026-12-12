@@ -554,6 +554,8 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
         "LEFT JOIN LATERAL (SELECT time, quality, value FROM telemetry t WHERE t.point_id = p.id "
         "  AND t.time > now() - interval '10 minutes' ORDER BY time DESC LIMIT 1) l ON true "
         f"WHERE d.station_id = %s AND p.status = 'active' AND {IN_USE.format(d='d')} "
+        # 自定义点（x_，P2-32）只显示和画曲线，不参与诊断和告警（超时、传感器断线都不判）
+        r"AND p.key NOT LIKE 'x\_%%' "
         # 测点量的那台设备已移出（通道型模块上接着它的传感器）：这一路也不判。传感器断线告警的对象是被测设备，
         # 不排除的话移出时刚关掉的告警下一轮又会开一条
         f"AND (m.id IS NULL OR {IN_USE.format(d='m')}) "

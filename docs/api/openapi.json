@@ -10628,10 +10628,23 @@
           },
           "key": {
             "default": "",
-            "description": "平台测点键（device_types.KEYS）",
+            "description": "平台测点键（device_types.KEYS）；开关 CUSTOM_POINTS 开时另收 x_ 开头的自定义点",
             "maxLength": 60,
             "title": "Key",
             "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "测点名称：只有 x_ 自定义点用（必填），标准测点按字典显示、忽略这一格；开关 CUSTOM_POINTS 关时不收（同多余字段 422）",
+            "title": "Name"
           },
           "note": {
             "default": "",
@@ -10692,7 +10705,7 @@
           },
           "unit": {
             "default": "",
-            "description": "单位（须和字典一致）",
+            "description": "单位（标准测点须和字典一致；自定义点自填，无量纲留空）",
             "maxLength": 20,
             "title": "Unit",
             "type": "string"

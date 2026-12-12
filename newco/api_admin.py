@@ -199,6 +199,8 @@ def admin_me(request: Request):
                                                                         **({"category_forms": True} if category_forms.enabled() else {}),
                                                                         # 型号详情带 lint（P2-08a）：关时不出这个键，和合并前逐字相同
                                                                         **({"profile_lint": True} if profile_lint.enabled() else {}),
+                                                                        # 自定义点 x_（P2-32）：关时不出这个键，和合并前逐字相同
+                                                                        **({"custom_points": True} if registry.custom_points() else {}),
                                                                         # 点表 AI 导入（P2-28a）：关时不出这个键，和合并前逐字相同
                                                                         **({"profile_ai_import": True} if profile_import.enabled() else {})}}
 
