@@ -90,11 +90,28 @@ class ProfileEvalTest(unittest.TestCase):
         self.assertEqual((r1["addr"], r1["type"]), ([0, 2], [2, 2]))
         self.assertEqual({k: v for k, v in r1.items() if k != "issues"}, {k: v for k, v in r2.items() if k != "issues"})
 
+    def test_same_name_pairs_globally_nearest(self):
+        gold = {"category": None, "rows": [{"addr": 2600, "name": "Power", "type": "int16"}, {"addr": 2638, "name": "Power", "type": "int32"}]}
+        r = ev.score(gold, self.result({"name": "Power", "addr": "2637", "type": "int32"}))
+        self.assertEqual((r["rows"], r["type"], r["addr"]), ([1, 2], [1, 2], [0, 2]))   # 配给 2638，不是排在前面的 2600
+
     def test_extra_row_with_other_notation_keeps_addresses(self):
         gold = {"category": None, "rows": [{"addr": 1, "name": "A"}, {"addr": 2, "name": "B"}]}
         r = ev.score(gold, self.result({"name": "A", "addr": 1, "type": "uint16"}, {"name": "B", "addr": 2, "type": "uint16"},
                                        {"name": "extra", "addr": "0x3", "type": "uint16"}))
-        self.assertEqual((r["addr"], r["extra"], r["addr_unsure"]), ([2, 2], 1, True))
+        self.assertEqual((r["addr"], r["extra"], r["addr_unsure"]), ([2, 2], 1, False))
+        gold2 = {"category": None, "rows": [{"addr": 2600, "name": "A"}, {"addr": 2601, "name": "B"}]}
+        r = ev.score(gold2, self.result({"name": "A", "addr": "2600"}, {"name": "B", "addr": "2601"}, {"name": "x", "addr": "0x3"}))
+        self.assertEqual((r["addr"], r["addr_unsure"]), ([2, 2], False))   # 十进制字符串表多出 0x3：写法只按配上的行判断
+        plc = {"category": None, "rows": [{"addr": i, "name": f"P{i}"} for i in range(10)]}
+        r = ev.score(plc, self.result(*({"name": f"P{i}", "addr": str(40001 + i), "type": "uint16"} for i in range(10)),
+                                      {"name": "从站地址", "addr": "1", "type": "uint16"}))
+        self.assertEqual((r["addr"], r["extra"]), ([10, 10], 1))
+        hexg = {"category": None, "rows": [{"addr": 16 + i, "name": f"H{i}"} for i in range(4)]}
+        r = ev.score(hexg, self.result(*({"name": f"H{i}", "addr": f"0x{16 + i:X}"} for i in range(4)), {"name": "波特率", "addr": 9600}))
+        self.assertEqual(r["addr"], [4, 4])
+        r = ev.score({"category": None, "rows": [{"addr": 1, "name": "A"}]}, self.result({"name": "zzz", "addr": "1"}))
+        self.assertEqual((r["rows"], r["addr"], r["name"], r["addr_unsure"]), ([1, 1], [1, 1], [0, 1], True))   # 没有按名称配上的行
         self.assertIn("地址写法判断不了", ev.table([({"id": "x"}, {**r, "error": None})]))
 
     def test_only_placeholder_names_are_reserved(self):
@@ -119,10 +136,8 @@ class ProfileEvalTest(unittest.TestCase):
     def test_normalisation_matches_checks(self):
         self.assertTrue(ev.ok("unit", "V AC", ["V", "V AC"], None) and ev.ok("unit", "kwh", "kWh", None))
         self.assertTrue(ev.ok("type", "Unsigned", "uint16", None))
-        self.assertTrue(ev.ok("scale", "0.1", 0.1, None))
-        self.assertTrue(ev.ok("scale", None, 1, None))
-        self.assertTrue(ev.ok("rw", "R/W", "rw", None))
-        self.assertTrue(ev.ok("rw", None, ["r", None], None))
+        self.assertTrue(ev.ok("scale", "0.1", 0.1, None) and ev.ok("scale", None, 1, None))
+        self.assertTrue(ev.ok("rw", "R/W", "rw", None) and ev.ok("rw", None, ["r", None], None))
         self.assertTrue(ev.ok("fc", "FC03", 3, None))
         self.assertTrue(ev.ok("order", "高字在前", "ABCD", None))
         self.assertFalse(ev.ok("order", "ABCD", None, None))   # 原文没写字节序：猜了就算错

@@ -3,18 +3,16 @@
 跑 抽取（28b）→ AI 整理（29a）→ 程序检查（29b-1），和同名 .gold.json 的人工标准答案逐格比，按格子类型算准确率。
 
   python scripts/profile-eval.py            假模型：照标准答案应答，只验证整条流程和打分（CI 里 tests/test_profile_eval.py 跑这一遍）
-  python scripts/profile-eval.py --real     真模型：config/agent.yaml 的 model 段（密钥读 api_key_env），花钱，只手工跑
-  python scripts/profile-eval.py --only victron-grid -v
+  python scripts/profile-eval.py --real     真模型：config/agent.yaml 的 model 段（密钥读 api_key_env），花钱，只手工跑；--only 只跑几份
 
 标准答案：每行一个测点 {"addr", "name", "key", "type", "scale", "unit", "rw", "fc", "order", "range"?}；值写成列表 = 几种都算对，
 "*" = 这格不评，null = 原文没有、应当给空（模型写了但认不出的值不算空，只有空白的算空）。key 的口径：不在标准字典里的建议点名
 （程序检查会转成 x_ 自定义点）一律按「没对上」算，等于 null。
-配行和模型输出的顺序无关，三轮：名称和地址都对上 → 名称对上（同名几行按地址差最小、再按类型一致挑）→ 剩下的按地址对上
-（这时 name 记错）；地址另外单独评分，整体错位时 addr 记 0。配不上的标准行每格都算错。全表地址写法判断不了时（比如多出一行
-写法不同），每格地址按自己的写法单独解析（纯数字按十进制），报告里标出来。
+配行和模型输出的顺序无关：先按名称配，同名的所有候选对放在一起按 地址差 → 类型是否一致 → 整行内容 排序后贪心选；剩下的标准行
+再按地址配（这时 name 记错）。地址另外单独评分，整体错位时 addr 记 0。配不上的标准行每格都算错。全表地址写法（十进制 / 十六进制 /
+40001）只用按名称配上的行判断，多出的行不带偏；配上的行判断不了时，每格按自己的写法解析（纯数字按十进制），报告里标出来。
 格子准确率 = 对的格数 / 参评的标准行数（召回口径）；另报多出的行数和行精确率（配上的行 / 模型出的行，名称是 RESERVED / 保留 / 预留的行不算）。
-比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。
-公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
+比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
 """
 from __future__ import annotations
 
@@ -112,31 +110,38 @@ def ok(field: str, got, want, mode) -> bool:
 # ---------- 打分 ----------
 
 def score(gold: dict, result: dict | None) -> dict:
-    """result = organize 的 result（None = 整理失败）。返回 {字段: [对, 参评], "rows": [配上, 标准], "pred": 模型出的行（不含保留行）,
-    "extra": 多出的行, "issues": {level: n}}。"""
+    """result（None = 整理失败）→ {字段: [对, 参评], "rows": [配上, 标准], "pred": 模型出的行（不含保留行）, "extra", "issues", "addr_unsure"}。"""
     rows = (result or {}).get("rows") or []
     cells = [{f: (r["cells"].get(f) or {}).get("v") for f in SCORED} for r in rows]
-    mode = PC.address_mode(rows)[0]
     checked = PC.check_result(result, gold.get("category")) if result else {"rows": [], "issues": []}
     issues: dict[str, int] = {}
     for x in checked["issues"] + [i for r in checked["rows"] for i in r["issues"]]:
         issues[x["level"]] = issues.get(x["level"], 0) + 1
-    pairs, used = {}, set()
+    G = gold["rows"]
 
-    def dist(c, g):   # 地址差；认不出的排最后
-        n = norm("addr", c["addr"], mode)
-        return abs(n - g["addr"]) if isinstance(n, int) else float("inf")
+    def pair(match, mode, pairs=None, used=None) -> tuple[dict, set]:
+        """全局贪心：所有符合 match 的（标准行, 模型行）按 地址差 → 类型是否一致 → 整行内容 → 标准行号 排好，从头选，每行只用一次。"""
+        pairs, used = dict(pairs or {}), set(used or ())
 
-    rounds = (lambda c, g: ok("name", c["name"], g["name"], mode) and ok("addr", c["addr"], g["addr"], mode),
-              lambda c, g: ok("name", c["name"], g["name"], mode), lambda c, g: ok("addr", c["addr"], g["addr"], mode))
-    for match in rounds:
-        for gi, g in enumerate(gold["rows"]):
-            cands = [ci for ci, c in enumerate(cells) if gi not in pairs and ci not in used and match(c, g)]
-            if cands:   # 和输出顺序无关：地址差最小、类型一致、再按整行内容
-                ci = min(cands, key=lambda ci: (dist(cells[ci], g), "type" not in g or not ok("type", cells[ci]["type"], g["type"], mode),
-                                               json.dumps(cells[ci], ensure_ascii=False, sort_keys=True, default=str)))
+        def rank(gi, ci):
+            n, g, c = norm("addr", cells[ci]["addr"], mode), G[gi], cells[ci]
+            return (abs(n - g["addr"]) if isinstance(n, int) else float("inf"), "type" not in g or not ok("type", c["type"], g["type"], mode),
+                    json.dumps(c, ensure_ascii=False, sort_keys=True, default=str), gi)
+        for _, gi, ci in sorted((rank(gi, ci), gi, ci) for gi in range(len(G)) if gi not in pairs
+                                for ci in range(len(cells)) if ci not in used and match(cells[ci], G[gi], mode)):
+            if gi not in pairs and ci not in used:
                 pairs[gi] = ci
                 used.add(ci)
+        return pairs, used
+
+    def by_name(c, g, mode):
+        return ok("name", c["name"], g["name"], mode)
+
+    # 全表地址写法只用按名称配上的行判断（多出的行不带偏）：先按单格解析配一遍，判出写法后重配
+    pairs, _ = pair(by_name, None)
+    mode = PC.address_mode([rows[ci] for ci in sorted(pairs.values())])[0] if pairs else None
+    pairs, used = pair(by_name, mode)
+    pairs, used = pair(lambda c, g, mode: ok("addr", c["addr"], g["addr"], mode), mode, pairs, used)   # 名称对不上的按地址兜底，name 记错
     out = {f: [0, 0] for f in SCORED}
     for gi, g in enumerate(gold["rows"]):
         got = cells[pairs[gi]] if gi in pairs else None
