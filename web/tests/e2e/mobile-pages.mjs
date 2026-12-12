@@ -171,6 +171,9 @@ export const PAGES = [
   // 位号 ai-01、power-03 是假数据（mockDevcfg.js 的种子）里 1 号网关第 1、3 台设备的位号，种子变了这里跟着改
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移出后的提示', ready: '[data-testid=devcfg-notice]', strict: ['[data-testid=devcfg-notice]'],
     steps: [...DEVCFG, { click: REMOVE }, { fill: '[data-testid=remove-confirm-input]', value: 'ai-01' }, { click: '[data-testid=remove-ok]' }] },
+  // 设备别名（P2-11c）：模拟 AI_CHAT 开（me.js devMe 读 newco.mockAiChat），卡片上多一个「别名」；对话框里有学来的（mockDevcfg.js 种子）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·别名', storage: { 'newco.mockAiChat': '1' }, steps: DEVCFG, ready: '[data-testid=card-alias], [data-testid=alias-device]', strict: ['[data-testid=devcfg-device-section]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·别名对话框', storage: { 'newco.mockAiChat': '1' }, steps: [...DEVCFG, { click: '[data-testid=card-alias], [data-testid=alias-device]' }], ready: '[data-testid=alias-learned]', strict: ['[data-testid=alias-dialog]'] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·已移出', steps: [...DEVCFG, ...RETIRED], ready: RESTORE, strict: ['[data-testid=devcfg-device-section]'] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回对话框', ready: '[data-testid=restore-conn-unit_id]', strict: ['[data-testid=restore-dialog]'],
     steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }] },

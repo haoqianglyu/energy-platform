@@ -4,11 +4,12 @@ import { assetRows } from './mockAssets.js'
 import { energyTotalsOf, multiTotal409, areaIdsOf } from './mockEnergy.js'
 import { modelRows, profileRows, modelInfo, categoryRows, specRow, formKindOf } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
+import { checkAlias } from '../admin/alias.js'
 
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
 const ok = (json, status = 200) => ({ status, json })
 const clone = (o) => JSON.parse(JSON.stringify(o))
-const db = { gws: new Map(), devs: [], seeded: new Set(), did: 5000, cid: 900 }
+const db = { gws: new Map(), devs: [], seeded: new Set(), did: 5000, cid: 900, aliases: new Map(), aid: 300 }
 const YAML_STATIONS = new Set([11])   // 实验台空压站：YAML 管理，只读
 const hash = (o) => { const s = JSON.stringify(o); let h = 0x811c9dc5, g = 0x1234567; for (let i = 0; i < s.length; i++) { h = Math.imul(h ^ s.charCodeAt(i), 16777619); g = Math.imul(g ^ s.charCodeAt(i), 16777633) } return ((h >>> 0).toString(16).padStart(8, '0') + (g >>> 0).toString(16).padStart(8, '0')).slice(0, 12) }
 const sees = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) && me.caps.devices.access !== 'none'
@@ -85,6 +86,26 @@ function seed(sid, gwsOf) {
 /** 用电分类的模拟用：一个项目的设备（按需播种），{ id, code, name, kind, status } */
 export function devcfgDevices(sid, gwsOf) { seed(sid, gwsOf); return db.devs.filter((d) => d.station_id === sid).map(({ id, code, name, kind, status }) => ({ id, code, name, kind, status })) }
 
+// P2-11a 设备别名（api_admin_alias.py）：AI_CHAT 关（me.features.ai_chat 不是 true）整组 404；每台设备第一次读时播两条（一条学来的）
+function aliasApi(method, sid, did, aliasId, body, me, visible, gwsOf) {
+  if (me?.features?.ai_chat !== true) return err(404, 'AI 问询未开启', 'not_found')
+  if (!sees(me)) return err(403, 'forbidden')
+  if (method !== 'GET' && !writes(me)) return err(403, 'forbidden')
+  if (visible().includes(sid)) seed(sid, gwsOf)
+  const d = visible().includes(sid) && db.devs.find((x) => x.id === did && x.station_id === sid); if (!d) return err(404, '本项目没有这台设备', 'not_found')
+  if (!db.aliases.has(did)) db.aliases.set(did, [{ id: ++db.aid, alias: d.name.replace(/\s+/g, ''), source: 'manual', created_at: '2026-12-01T10:00:00+08:00' },
+    { id: ++db.aid, alias: `${d.code.split('-').at(-1)}号机`, source: 'learned', created_at: '2026-12-05T15:30:00+08:00' }])
+  const list = db.aliases.get(did)
+  if (method === 'GET') return ok({ device_id: did, items: clone(list) })
+  if (method === 'POST') {
+    const { value, error } = checkAlias(body?.alias, list)
+    if (error) return /已有别名/.test(error) ? err(409, error, 'already_exists') : /手工别名/.test(error) ? err(409, error, 'limit_reached') : err(422, [{ loc: ['body', 'alias'], msg: error }], 'validation_failed')
+    const a = { id: ++db.aid, alias: value, source: 'manual', created_at: new Date().toISOString() }; list.push(a); return ok(clone(a), 201)
+  }
+  const i = list.findIndex((x) => x.id === aliasId); if (i < 0) return err(404, '这台设备没有这个别名', 'not_found')
+  return ok(list.splice(i, 1)[0])
+}
+
 function page(rows, q) {
   const size = Math.min(100, +q.get('page_size') || 20), pg = Math.max(1, +q.get('page') || 1)
   return { items: rows.slice((pg - 1) * size, pg * size), page: pg, page_size: size, total: rows.length }
@@ -135,6 +156,7 @@ function checkCfg(g, busCode, conn, ov, params, profileId) {
 /** stations：可见的项目 id 集合（同 projectsApi 的可见范围）；gwsOf(sid)：项目的网关（同 /admin/gateways） */
 export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, agents = [] }) {
   let m
+  if ((m = p.match(/^\/admin\/projects\/(\d+)\/devices\/(\d+)\/aliases(?:\/(\d+))?$/))) return aliasApi(method, +m[1], +m[2], m[3] && +m[3], body, me, visible, gwsOf)
   const isCfg = /^\/admin\/(gateways\/[^/]+\/(device-config|buses|configs)|projects\/\d+\/config-devices|config-devices\/)/.test(p)
   if (!isCfg) return null
   if (!sees(me)) return err(403, 'forbidden')

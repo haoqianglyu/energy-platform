@@ -5,11 +5,12 @@
 // PROJECT_STAGE_ENFORCE 开没开（me 里没有），所以已有网关时（开关关着时登记的）照常显示、照常可用，真拦由后端 409 project_lead 说。
 // P1-01：在用设备行上「移出」、已移出筛选下「移回」（都要写权限，YAML 设备没有）；设备表在手机上是卡片。另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动。
 // P1-14：电表的「配置」对话框里带用电配置（总表 / 大类 / 细分 / 区域 / 计量对象 / max_kw），先存设备、再存用电配置；后一步失败时说清楚设备已存、用电配置没存。
+// P2-11c：AI_CHAT 开时（me.features.ai_chat）每台设备（在用、已移出、YAML 管理的都算）多一个「别名」，不看写权限；只读账号只看不改。
 // P1-10：「SN」列改成资产编码（点进硬件详情），已移出的行显示移出前那台硬件和它的去向（HardwareCode）。
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X } from '@lucide/vue'
+import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X, Tags } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -26,6 +27,8 @@ import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import HardwareCode from './HardwareCode.vue'
+import DeviceAliasDialog from './DeviceAliasDialog.vue'
+import { canSeeAlias, canEditAlias } from '../alias.js'
 import EnergyFields from './EnergyFields.vue'
 import { canSeeEnergy, useEnergyRefs, formOf, meterBody, energyErr, kwError, withMultiTotal } from '../energy.js'
 import { api, errText } from '../api.js'
@@ -75,7 +78,7 @@ const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的�
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
 watch(gid, async (g) => { if (gidFromUrl) gidFromUrl = false; else { wantPage = 1; if (devs.page === 1) patchQuery(router, { page: '' }) }   // 已在第 1 页（要恢复的页还没翻过去）时 page 不会变、page 的 watcher 不写，地址栏里留着的 ?page= 在这里清；不在第 1 页的由 page 的 watcher 清
   cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++; eBusy.value = false
-  removing.value = null; restoring.value = null; notice.value = null
+  removing.value = null; restoring.value = null; notice.value = null; aliasing.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const gwOf = (g) => (g && g !== gws.value?.[0]?.id ? g : '')
 watch(gid, (g) => patchQuery(router, { gw: gwOf(g) }))
@@ -103,6 +106,7 @@ const conn = (d) => (d.bus ? `${d.bus} · ${addrText(d.conn)}` : d.status === 'r
 // 按钮只给有写权限的人（editable）；YAML 管理的设备只读。notice = 成功后留在页面上的提示（要不要提交版本、草稿有什么问题）
 const removing = ref(null), restoring = ref(null), notice = ref(null)
 const canAct = (d) => !!editable.value && d.managed_by !== 'yaml'
+const aliasOn = computed(() => canSeeAlias(me.value)), aliasEdit = computed(() => canEditAlias(me.value)), aliasing = ref(null)   // aliasing = 别名对话框里的设备
 const curGw = computed(() => gws.value?.find((g) => g.id === gid.value) || null)
 const PUSH_HINT = '下发在「网关状态」里这台网关的「配置下发」操作。'
 // 回包可能晚到：这时确认框也许已经换成了别的设备（不能把别人的框关掉），页面也许已经切到别的网关
@@ -284,12 +288,13 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
               <dt class="text-muted-foreground">总线 · 地址</dt><dd class="break-all font-mono">{{ conn(d) }}</dd>
               <template v-if="ovCount(d.overrides)"><dt class="text-muted-foreground">覆盖</dt><dd class="tabular-nums">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</dd></template>
             </dl>
-            <div v-if="canAct(d)" class="mt-1.5 flex gap-2">
-              <template v-if="d.status === 'active'">
+            <div v-if="canAct(d) || aliasOn" class="mt-1.5 flex gap-2">
+              <template v-if="canAct(d) && d.status === 'active'">
                 <Button variant="outline" class="h-10 flex-1" :disabled="eBusy" data-testid="card-edit" @click="openEdit(d)"><Settings2 />配置</Button>
                 <Button variant="outline" class="h-10 flex-1 text-destructive hover:text-destructive" data-testid="card-remove" @click="removing = d"><CircleMinus />移出</Button>
               </template>
-              <Button v-else variant="outline" class="h-10 flex-1" data-testid="card-restore" @click="restoring = d"><Undo2 />移回</Button>
+              <Button v-else-if="canAct(d)" variant="outline" class="h-10 flex-1" data-testid="card-restore" @click="restoring = d"><Undo2 />移回</Button>
+              <Button v-if="aliasOn" variant="outline" class="h-10 min-w-0 flex-1" data-testid="card-alias" @click="aliasing = d"><Tags />别名</Button>
             </div>
           </div>
           <div v-if="devs.loaded && !devs.items.length" class="p-8 text-center text-sm text-muted-foreground">{{ devs.filters.status === 'retired' ? '没有移出的设备' : '这个网关下还没有设备' }}</div>
@@ -304,12 +309,13 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
                 <TableCell class="max-w-56 text-xs"><HardwareCode :device="d" /></TableCell>
                 <TableCell class="whitespace-nowrap font-mono text-xs">{{ conn(d) }}</TableCell>
                 <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
-                <TableCell><div v-if="canAct(d)" class="flex justify-end gap-1">
-                  <template v-if="d.status === 'active'">
+                <TableCell><div v-if="canAct(d) || aliasOn" class="flex justify-end gap-1">
+                  <template v-if="canAct(d) && d.status === 'active'">
                     <Button size="sm" variant="ghost" :disabled="eBusy" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button>
                     <Button size="sm" variant="ghost" class="text-destructive hover:text-destructive" data-testid="remove-device" @click="removing = d"><CircleMinus />移出</Button>
                   </template>
-                  <Button v-else size="sm" variant="ghost" data-testid="restore-device" @click="restoring = d"><Undo2 />移回</Button>
+                  <Button v-else-if="canAct(d)" size="sm" variant="ghost" data-testid="restore-device" @click="restoring = d"><Undo2 />移回</Button>
+                  <Button v-if="aliasOn" size="sm" variant="ghost" data-testid="alias-device" @click="aliasing = d"><Tags />别名</Button>
                 </div></TableCell>
               </TableRow>
               <TableRow v-if="devs.loaded && !devs.items.length"><TableCell colspan="6" class="py-8 text-center text-sm text-muted-foreground">{{ devs.filters.status === 'retired' ? '没有移出的设备' : '这个网关下还没有设备' }}</TableCell></TableRow>
@@ -348,6 +354,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
     <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${devText(d)} 已配入草稿`); refresh() }"
       @batch-saved="(n) => { toast.success(`${n} 台温控器已配入草稿`); refresh() }" />
     <DeviceRemoveDialog :device="removing" @close="removing = null" @done="onRemoved" @stale="devs.reload()" />
+    <DeviceAliasDialog v-if="aliasOn" :device="aliasing" :project-id="project.id" :editable="aliasEdit" @close="aliasing = null" />
     <DeviceRestoreDialog :device="restoring" :project="project" :gateway="curGw" :buses="cfg?.buses || []" @close="restoring = null" @done="onRestored" @stale="refresh()" />
 
     <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && !eBusy && (edit = null)">
