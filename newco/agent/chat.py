@@ -563,7 +563,7 @@ class Turn:
 
 
 def daily_series(x: dict, energy: dict | None = None) -> dict:
-    """按日结果里的一条测点：计数器不给读数统计；电能测点给用能分析的当天电量（energy = breakdown 按设备那一项，None = 拿不到），
+    """按日结果里的一条测点：计数器不给读数统计；电能测点给用能分析的当天电量（energy = breakdown 按电表（by=meter）那一项，None = 拿不到），
     其余累计量（累计运行小时、启动次数、累计流量）和拿不到的电表统一降级；其余测点给统计。"""
     if x.get("missing"):
         return {"id": x["id"], "error": "测点不存在"}
