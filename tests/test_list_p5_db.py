@@ -1,4 +1,4 @@
-"""列表分页 P5（代理商、报备单、账号）数据库测试。没设 TEST_DB_DSN 时跳过（服务器临时库跑）。
+"""列表分页 P5（服务商、登记单、账号）数据库测试。没设 TEST_DB_DSN 时跳过（服务器临时库跑）。
 逐页翻到底每行恰好一次、越界页 total、facets 不应用本维度、view=brief / ids、账号按账号分页（多条授权只占一行）、待审核角标 total。"""
 import os
 import unittest
@@ -123,7 +123,7 @@ class ListP5DbTest(unittest.TestCase):
         self.get("/api/admin/applications", 400, status="nope")
 
     def test_applications_refill_keeps_scope_after_agent_change(self):
-        """项目换代理商后旧代理商看不到报备单；先取 id、补全前被转走（竞态）也不能把详情给旧代理商。"""
+        """项目换服务商后旧服务商看不到登记单；先取 id、补全前被转走（竞态）也不能把详情给旧服务商。"""
         from unittest import mock
 
         from newco import api_admin, listing
@@ -153,7 +153,7 @@ class ListP5DbTest(unittest.TestCase):
             race = app()
             orig = listing.fetch_page
 
-            def fetch_then_move(*a, **kw):   # 第一次查询（取本页 id）之后、补全之前，项目换了代理商
+            def fetch_then_move(*a, **kw):   # 第一次查询（取本页 id）之后、补全之前，项目换了服务商
                 res = orig(*a, **kw)
                 self.su.execute("UPDATE project_application SET agent_id = %s WHERE id = %s", (a_new, race))
                 return res

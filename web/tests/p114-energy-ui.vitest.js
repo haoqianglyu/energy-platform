@@ -31,7 +31,7 @@ const check = async (el, on = true) => { el.checked = on; el.dispatchEvent(new E
 // 对话框关的时候有退场动画，节点会多留一会儿：按 data-state 判断
 const shown = (s) => { const el = $(s); return !!el && el.getAttribute('data-state') !== 'closed' }
 const opts = (s) => [...$(s).options].map((o) => o.textContent.trim())
-// 角色：caps.devices 照后端 authz.py（平台、代理商管理员 rw；fixture 里平台还是 ro，这里按后端改）
+// 角色：caps.devices 照后端 authz.py（平台、服务商管理员 rw；fixture 里平台还是 ro，这里按后端改）
 const as = (role, { flag = true, devices } = {}) => {
   const m = fixtureMe(role)
   if (role === 'platform_admin' || role === 'agent_admin') m.caps.devices = { access: 'rw', scope: role === 'platform_admin' ? 'platform' : 'agent' }
@@ -73,7 +73,7 @@ async function route(path, comp, pattern = path.split('?')[0]) {
   router.push(path); await router.isReady()
   const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w
 }
-const P9 = { id: 9, code: 'st-9', name: '项目 9', tenant: { id: 1, name: '客户' }, agent: { id: 2, name: '代理商', is_direct: false }, status: 'online', stage: null, created_at: '2026-11-01T00:00:00+08:00' }
+const P9 = { id: 9, code: 'st-9', name: '项目 9', tenant: { id: 1, name: '客户' }, agent: { id: 2, name: '服务商', is_direct: false }, status: 'online', stage: null, created_at: '2026-11-01T00:00:00+08:00' }
 const row = (code) => document.body.querySelector(`[data-testid=energy-table] [data-code="${code}"]`)
 const editRow = async (code) => { row(code).querySelector('[data-testid=energy-edit]').click(); await settle() }
 let anim

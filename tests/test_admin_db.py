@@ -52,7 +52,7 @@ class AdminDbTest(unittest.TestCase):
     @classmethod
     def clean(cls):
         c = cls.su
-        if c.execute("SELECT to_regclass('project_application')").fetchone()[0]:   # 第 10 段：报备单及其建出的站 / 组织 / 客户
+        if c.execute("SELECT to_regclass('project_application')").fetchone()[0]:   # 第 10 段：登记单及其建出的站 / 组织 / 客户
             made = c.execute("SELECT station_id, tenant_id FROM project_application WHERE customer_name LIKE 'zz-t5%' "
                              "AND station_id IS NOT NULL").fetchall()
             c.execute("DELETE FROM project_application WHERE customer_name LIKE 'zz-t5%' "
@@ -96,7 +96,7 @@ class AdminDbTest(unittest.TestCase):
 
     def new_agent(self, code="zz-t5-a", **extra):
         r = self.req("platform-admin", "POST", "/api/admin/agents",
-                     json={"code": code, "name": f"测试代理商 {code}", "region": "无锡", "region_codes": ["320200", "320500"],
+                     json={"code": code, "name": f"测试服务商 {code}", "region": "无锡", "region_codes": ["320200", "320500"],
                            "contact_name": "张三", "contact_phone": "13800000000", **extra})
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()
@@ -168,7 +168,7 @@ class AdminDbTest(unittest.TestCase):
         self.assertEqual(log[10]["before"]["region_codes"], ["320200", "320500"])
         self.assertEqual(self.req("platform-admin", "POST", "/api/admin/agents",
                                   json={"code": "zz-t5-b", "name": "b", "credit_code": CREDIT}).status_code, 409)
-        # 代理商管理员：列表只有自己；看别人的详情 403；不能写
+        # 服务商管理员：列表只有自己；看别人的详情 403；不能写
         r = self.req("agent_demo", "GET", "/api/admin/agents")
         self.assertEqual([x["code"] for x in r.json()["items"]], ["ag-wuxi-demo"])
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/agents/{a['id']}").status_code, 403)
@@ -181,7 +181,7 @@ class AdminDbTest(unittest.TestCase):
     def test_audit_events(self):
         c = self.client
         uid = self.su.execute("SELECT id FROM users WHERE login = 'platform-admin'").fetchone()[0]
-        # 代理商写接口
+        # 服务商写接口
         a = self.new_agent("zz-t5-ev")
         aid, st3 = a["id"], self.sid["st-demo-03"]
         self.assertEqual(self.req("platform-admin", "PATCH", f"/api/admin/agents/{aid}", json={"note": "改备注"}).status_code, 200)
@@ -274,7 +274,7 @@ class AdminDbTest(unittest.TestCase):
         self.assertEqual(self.req("platform-admin", "GET", "/api/admin/audit", params={"since": future}).json()["total"], 0)
         r = self.req("platform-admin", "GET", "/api/admin/audit", params={"target_type": "agent", "target_id": str(a["id"])})
         self.assertEqual(r.json()["total"], 1)
-        # 代理商管理员：看不到别的代理商的记录，即使带 agent_id 参数
+        # 服务商管理员：看不到别的服务商的记录，即使带 agent_id 参数
         demo_ag = self.su.execute("SELECT id FROM agent WHERE code = 'ag-wuxi-demo'").fetchone()[0]
         self.req("agent_demo", "POST", "/api/alarms/ack", json={"ids": [0]})   # 无审计（skipped），只是确认接口通
         r = self.req("agent_demo", "GET", "/api/admin/audit", params={"page_size": 200})
@@ -362,7 +362,7 @@ class AdminDbTest(unittest.TestCase):
                 self.assertEqual(r.status_code, 200, r.text)
                 mine = {i for i, (a, st, w, ag) in ids.items() if w == login and a.startswith(("auth.", "alarm.ack"))}
                 self.assertEqual({i["id"] for i in r.json()["items"]}, mine)
-        # 具体口径：lab（无锡实验室管理员）看到本站告警确认和账号操作，看不到本站的换代理商 / 报备审核和别的站
+        # 具体口径：lab（无锡实验室管理员）看到本站告警确认和账号操作，看不到本站的换服务商 / 登记审核和别的站
         lab = {i["action"] for i in self.req("lab", "GET", "/api/admin/audit", params={"target_id": "zz-t5b"}).json()["items"]}
         self.assertEqual(lab, {"alarm.ack", "user.create"})
 
@@ -413,9 +413,9 @@ class AccountsDbTest(AdminDbTest):
         a = self.last_audit("grant.create", target_id=str(out["grant"]["id"]))
         self.assertEqual((a[1], a[8], a[9]), ("zz-t5-sm", self.sid["st-demo-01"], "t-demo"))
         self.assertIsNotNone(self.last_audit("user.create", target_id=str(out["id"])))
-        # 代理商管理员：只能在本代理商的站（实验台、冷站属于无锡示例代理商；st-demo-01 属于直营）
+        # 服务商管理员：只能在本服务商的站（实验台、冷站属于无锡示例服务商；st-demo-01 属于直营）
         self.mk("agent_demo", "zz-t5-ag1", "st-lab-01", "site_manager")
-        self.mk("agent_demo", "zz-t5-ag2", "st-demo-01", "viewer", status=403)          # 代理商甲给别人的站授权 → 403
+        self.mk("agent_demo", "zz-t5-ag2", "st-demo-01", "viewer", status=403)          # 服务商甲给别人的站授权 → 403
         # 租户管理员（非演示账号）：本租户任一站，三个项目角色
         self.mk("zz-t5-ta", "zz-t5-ta1", "st-chiller-01", "site_manager")
         # 平台管理员：任意站
@@ -482,7 +482,7 @@ class AccountsDbTest(AdminDbTest):
         self.assertIn("zz-t5-l1", got)
         self.assertTrue(got["zz-t5-l1"]["manageable"])
         self.assertFalse(got["zz-t5-sm"]["manageable"])            # 自己
-        self.assertNotIn("agent_demo", got)                        # 代理商管理员不在客户的账号列表里
+        self.assertNotIn("agent_demo", got)                        # 服务商管理员不在客户的账号列表里
         self.assertTrue(all(g["station_id"] in (self.sid["st-demo-01"], None) for u in got.values() for g in u["grants"]))
         self.assertEqual(self.req("zz-t5-sm", "GET", f"/api/admin/users?station_id={self.sid['st-lab-01']}").status_code, 403)
         for who, code in (("viewer", 403), ("demo-operator", 403), ("demo-admin", 200), ("agent_demo", 200), ("platform-admin", 200)):
@@ -586,7 +586,7 @@ for _n in [n for n in vars(AdminDbTest) if n.startswith("test_")]:
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class ProjectsDbTest(AdminDbTest):
-    """第 10 段：99f-project.sql + 报备 / 审核 / 换代理商 / 项目列表。"""
+    """第 10 段：99f-project.sql + 登记 / 审核 / 换服务商 / 项目列表。"""
     CUSTOMERS = ("demo-admin", "lab", "demo-operator", "viewer")
 
     def submit(self, who="agent_demo", status=201, **kw):
@@ -606,11 +606,11 @@ class ProjectsDbTest(AdminDbTest):
     def test_submit_scope_and_flags(self):
         mine = self.demo_agent()
         other = self.new_agent("zz-t5-p1")["id"]
-        a = self.submit(credit_code=CREDIT)                               # 只管一个代理商：可省 agent_id
+        a = self.submit(credit_code=CREDIT)                               # 只管一个服务商：可省 agent_id
         self.assertEqual((a["agent_id"], a["status"], a["city_code"]), (mine, "pending", "320200"))
         self.assertEqual(a["flags"]["city_source"], "address")
-        self.submit(agent_id=other, status=403)                           # 代理商管理员不能以别家提交
-        for who in self.CUSTOMERS:                                        # 客户侧：报备 / 列表 / 详情一律 403
+        self.submit(agent_id=other, status=403)                           # 服务商管理员不能以别家提交
+        for who in self.CUSTOMERS:                                        # 客户侧：登记 / 列表 / 详情一律 403
             with self.subTest(who=who):
                 self.submit(who, status=403)
                 self.assertEqual(self.req(who, "GET", "/api/admin/applications").status_code, 403)
@@ -619,7 +619,7 @@ class ProjectsDbTest(AdminDbTest):
         b = self.submit("platform-admin", agent_id=direct, credit_code=CREDIT, address="上海市浦东新区张江路 1 号",
                         project_name="zz-t5 直营冷站", station_type="chiller", city_code="310100")
         self.assertFalse(b["flags"]["cross_region"])                      # 直营不判跨区
-        dups = b["flags"]["duplicates"]                                   # 平台看得到命中的是哪条在审报备
+        dups = b["flags"]["duplicates"]                                   # 平台看得到命中的是哪条在审登记
         hit = next(x for x in dups if x["kind"] == "application" and x["id"] == a["id"])
         self.assertEqual(hit["level"], "strong")
         self.assertIn("zz-t5 客户甲", hit["name"])
@@ -634,7 +634,7 @@ class ProjectsDbTest(AdminDbTest):
         d = self.submit("platform-admin", agent_id=other, address="江阴市澄江街道 zz-t5", city_code="320200",
                         project_name="zz-t5 手选市")
         self.assertEqual((d["city_code"], d["flags"]["city_source"], d["flags"]["cross_region"]), ("320200", "manual", False))
-        # 代理商看自己的单子：被别家报备命中时只显示提示，不给对方名称
+        # 服务商看自己的单子：被别家登记命中时只显示提示，不给对方名称
         e = self.submit(address="江苏省无锡市新吴区长江路7号zz-t5 二期", project_name="zz-t5 二期", credit_code=CREDIT)
         self.assertEqual(e["flags"]["duplicate_hint"], "与已有项目疑似重复")
         self.assertNotIn("duplicates", e["flags"])
@@ -646,8 +646,8 @@ class ProjectsDbTest(AdminDbTest):
         self.assertIsNotNone(self.last_audit("project.submit", target_id=str(a["id"])))
 
     def test_city_selected_wins_and_mismatch(self):
-        """P1-04 / 问题 21 按建议 A：以所选为准入库并建站，记 city_mismatch + address_city，跨区两个市都算；代理商也看得到这两项。"""
-        other = self.new_agent("zz-t5-p104")["id"]   # 新代理商负责无锡 / 苏州
+        """P1-04 / 问题 21 按建议 A：以所选为准入库并建站，记 city_mismatch + address_city，跨区两个市都算；服务商也看得到这两项。"""
+        other = self.new_agent("zz-t5-p104")["id"]   # 新服务商负责无锡 / 苏州
         a = self.submit("platform-admin", agent_id=other, address="江苏省常州市武进区 zz-t5 路 2 号", city_code="320200",
                         project_name="zz-t5 不一致站")
         self.assertEqual((a["city_code"], a["flags"]["city_mismatch"], a["flags"]["address_city"], a["flags"]["city_source"]),
@@ -656,7 +656,7 @@ class ProjectsDbTest(AdminDbTest):
         self.assertTrue(self.last_audit("project.submit", target_id=str(a["id"]))[10]["city_mismatch"])
         row = self.su.execute("SELECT city_code, flags->>'city_mismatch' FROM project_application WHERE id = %s", (a["id"],)).fetchone()
         self.assertEqual(row, ("320200", "true"))
-        mine = self.submit(address="江苏省常州市武进区 zz-t5 路 3 号", project_name="zz-t5 不一致站乙")   # 代理商自己的单子
+        mine = self.submit(address="江苏省常州市武进区 zz-t5 路 3 号", project_name="zz-t5 不一致站乙")   # 服务商自己的单子
         got = self.req("agent_demo", "GET", f"/api/admin/applications/{mine['id']}").json()["flags"]
         self.assertEqual((got["city_mismatch"], got["address_city"]), (True, "320400"))
         out = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json=LIC).json()
@@ -665,7 +665,7 @@ class ProjectsDbTest(AdminDbTest):
                            project_name="zz-t5 一致站")
         self.assertEqual((same["flags"]["city_mismatch"], same["flags"]["cross_region"], same["flags"]["city_source"]),
                          (False, False, "address"))
-        # 地址解析接口：平台 / 代理商可用，客户侧 403
+        # 地址解析接口：平台 / 服务商可用，客户侧 403
         r = self.req("agent_demo", "GET", "/api/admin/applications/resolve-city", params={"address": "江苏省常州市武进区"})
         self.assertEqual((r.status_code, r.json()), (200, {"city_code": "320400"}))
         r = self.req("platform-admin", "GET", "/api/admin/applications/resolve-city", params={"address": "江阴市澄江街道"})
@@ -697,7 +697,7 @@ class ProjectsDbTest(AdminDbTest):
         out2 = self.req("platform-admin", "POST", f"/api/admin/applications/{b['id']}/approve", json=LIC).json()
         self.assertEqual(out2["tenant_id"], out["tenant_id"])
         self.assertTrue(self.last_audit("project.approve", target_id=str(b["id"]))[10]["tenant_reused"])
-        # 代理商能看到自己的项目和审核意见
+        # 服务商能看到自己的项目和审核意见
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{a['id']}").json()["review_comment"], "资料齐全")
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/projects/{out['station_id']}").status_code, 200)
         # 驳回：要意见 + confirm
@@ -764,20 +764,20 @@ class ProjectsDbTest(AdminDbTest):
         self.assertEqual(r.json()["agent"]["id"], other)
         d = self.last_audit("project.change_agent", target_id=str(sid))[10]
         self.assertEqual((d["from_agent_id"], d["to_agent_id"]), (mine, other))
-        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/projects/{sid}").status_code, 403)   # 原代理商立即看不到
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/projects/{sid}").status_code, 403)   # 原服务商立即看不到
         self.assertEqual(d["applications_moved"], 1)
         self.assertEqual(self.su.execute("SELECT agent_id FROM project_application WHERE id = %s", (a["id"],)).fetchone()[0], other)
-        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{a['id']}").status_code, 403)   # 报备单跟着走
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{a['id']}").status_code, 403)   # 登记单跟着走
         self.assertNotIn(a["id"], [x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications", params={"page_size": 100}).json()["items"]])
         self.assertNotIn(sid, [p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects?page_size=100").json()["items"]])
-        # 旧接口 PUT 挂站：从非直营代理商改挂也要 confirm（第 5 段遗留）
+        # 旧接口 PUT 挂站：从非直营服务商改挂也要 confirm（第 5 段遗留）
         put = f"/api/admin/agents/{mine}/stations/{sid}"
         self.assertEqual(self.req("platform-admin", "PUT", put).status_code, 400)
         self.assertEqual(self.req("platform-admin", "PUT", put, json={"confirm": code}).status_code, 200)
-        r = self.req("agent_demo", "GET", f"/api/admin/projects/{sid}")             # 新代理商打开详情：200，带报备单
+        r = self.req("agent_demo", "GET", f"/api/admin/projects/{sid}")             # 新服务商打开详情：200，带登记单
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["application"]["id"], a["id"])
-        # 项目列表范围：平台全部；代理商本代理商；客户侧本租户 / 本项目，字段裁剪
+        # 项目列表范围：平台全部；服务商本服务商；客户侧本租户 / 本项目，字段裁剪
         allp = {p["id"]: p for p in self.req("platform-admin", "GET", "/api/admin/projects?page_size=100").json()["items"]}
         self.assertIn(sid, allp)
         self.assertIn("application_id", allp[sid])
@@ -881,8 +881,8 @@ class AdminMatrixDbTest(AdminDbTest):
         super().setUpClass()
         su = cls.su
         cls.ag = dict(su.execute("SELECT code, id FROM agent").fetchall())
-        cls.B = su.execute("INSERT INTO agent (code, name) VALUES ('zz-t5-mxb', '矩阵代理商乙') RETURNING id").fetchone()[0]
-        cls.S, cls.D = cls.sid["st-lab-01"], cls.sid["st-demo-01"]   # S 属无锡示例代理商、lab 管；D 属直营（「项目 B」）
+        cls.B = su.execute("INSERT INTO agent (code, name) VALUES ('zz-t5-mxb', '矩阵服务商乙') RETURNING id").fetchone()[0]
+        cls.S, cls.D = cls.sid["st-lab-01"], cls.sid["st-demo-01"]   # S 属无锡示例服务商、lab 管；D 属直营（「项目 B」）
 
         def user(login, role, station, tenant="t-demo"):
             uid = su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES (%s, %s, %s) RETURNING id",
@@ -974,7 +974,7 @@ class AdminMatrixDbTest(AdminDbTest):
              {"P", "AG", "TA", "SM", "RO"}, None),
             ("POST applications", "POST", lambda c: "/api/admin/applications", {"P", "AG"},
              lambda c: {"customer_name": "zz-t5 矩阵客户", "address": "江苏省无锡市新吴区长江路 9 号 zz-t5",
-                        "project_name": f"zz-t5 矩阵新报备 {c}", "station_type": "air_compressor", "contact_name": "李四",
+                        "project_name": f"zz-t5 矩阵新登记 {c}", "station_type": "air_compressor", "contact_name": "李四",
                         "contact_phone": "13900000000", "city_code": "320200", **({"agent_id": wuxi} if c == "P" else {})}),
             ("GET applications", "GET", lambda c: "/api/admin/applications", {"P", "AG"}, None),
             ("GET applications/{id}", "GET", lambda c: f"/api/admin/applications/{A1}", {"P", "AG"}, None),
@@ -1045,7 +1045,7 @@ class AdminMatrixDbTest(AdminDbTest):
                 if not good:
                     fails.append(f"{row} | {col}({who}) {path}: expected {cell_ok[0]}, got {r.status_code} {r.text[:160]}")
 
-        # (a) 代理商甲碰代理商乙 / 直营的对象
+        # (a) 服务商甲碰服务商乙 / 直营的对象
         for row, method, path, body in (
                 ("(a) GET agents/{B}", "GET", f"/api/admin/agents/{B}", None),
                 ("(a) GET agents/{direct}", "GET", f"/api/admin/agents/{direct}", None),
@@ -1086,7 +1086,7 @@ class AdminMatrixDbTest(AdminDbTest):
                  {"confirm": "zz-t5-mx-u2", "password": PW}),
                 ("(b) GET stations/{D}/access", "GET", f"/api/stations/{code[D]}/access", None)):
             cell(row, "SM", "lab", method, path, deny, body)
-        # (c) 管理员授管理员 / 租户管理员 / 代理商管理员（在自己的站）；后两者角色校验先拦 → 400
+        # (c) 管理员授管理员 / 租户管理员 / 服务商管理员（在自己的站）；后两者角色校验先拦 → 400
         for role, want in (("site_manager", deny), ("tenant_admin", rej), ("agent_admin", rej)):
             cell(f"(c) POST users role={role} @S", "SM", "lab", "POST", "/api/admin/users",
                  want, {"login": f"zz-t5-mx-c-{role[:2]}", "display_name": "x", "password": PW, "station_id": S, "role": role})

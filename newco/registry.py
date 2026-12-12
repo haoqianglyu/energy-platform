@@ -240,7 +240,7 @@ def import_models(c, templates: dict[str, dict]) -> dict:
                 raise ValueError(f"模板 {name}：类别 {cat!r} 不在 device_category 里")
             model_no = norm_model_no(td["model"])
             row = c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')} "
-                            "AND owner_agent_id IS NULL", (brand[0], model_no)).fetchone()   # 只认平台型号：代理商私有的可以同号（99zw）
+                            "AND owner_agent_id IS NULL", (brand[0], model_no)).fetchone()   # 只认平台型号：服务商私有的可以同号（99zw）
             if not row:
                 brand_lock(c, brand[0])
                 hit = spec_no_taken(c, brand[0], model_no)
@@ -331,7 +331,7 @@ def _legacy_gw_sn(gid: str) -> str:
 
 def backfill_assets(c) -> dict:
     """现有 device / gateway 各建一条 device_asset（sn = LEGACY-<站码>-<设备码>-D<设备 id>（网关 LEGACY-GW-<网关 id>，过长补摘要；保证唯一），sn_source = legacy，状态已安装，
-    代理商 = station.agent_id），device.asset_id / gateway.asset_id 指过去。幂等：只处理 asset_id 为空的行。
+    服务商 = station.agent_id），device.asset_id / gateway.asset_id 指过去。幂等：只处理 asset_id 为空的行。
     有模板的设备按 model_variant.source_template 对上型号；没有的在「未登记」品牌下建草稿型号。
     归属：类别 role = asset（空压机、冷机这类被测设备）→ customer，其余 → platform（§8 第 1 项）；
     未分类（unknown）一律 platform——归 customer 的话移出即报废、回不了在库，改类别的口子就没了（Fable 建议）。
@@ -339,7 +339,7 @@ def backfill_assets(c) -> dict:
     out = {"expected": 0, "created": 0, "skipped": 0}
     with c.transaction():
         c.execute("SET LOCAL lock_timeout = '5s'")   # 拿不到锁就失败（deploy 记 backfill-failed），不长时间堵住 ingest（关口 E Codex 建议）
-        # 锁顺序和换代理商一致（先站、后资产；Codex 复审必修 1）：站行加共享锁，回填期间换代理商排队，读到的 agent_id 不会过期
+        # 锁顺序和换服务商一致（先站、后资产；Codex 复审必修 1）：站行加共享锁，回填期间换服务商排队，读到的 agent_id 不会过期
         c.execute("SELECT id FROM station ORDER BY id FOR SHARE")
         brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()[0]
         brand_lock(c, brand)   # 先于台账表锁拿（P2-01b）：登记网关建占位型号也是先这把锁、后写台账，两边同序不死锁

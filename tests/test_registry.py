@@ -314,7 +314,7 @@ class RegistryDbTest(unittest.TestCase):
             self.su.execute("UPDATE model_profile SET status = 'draft' WHERE id = %s", (pid,))
 
     def test_twin_template_select(self):
-        # P1-05：模板清单接口要型号库写（只有平台管理员，代理商管理员 403）；保存只收清单里的名字；库里已有的清单外旧值不改就不报错
+        # P1-05：模板清单接口要型号库写（只有平台管理员，服务商管理员 403）；保存只收清单里的名字；库里已有的清单外旧值不改就不报错
         for who, role in ROLES6.items():
             with self.subTest(role=role):
                 r = self.req(who, "GET", "/api/admin/models/twin-templates")
@@ -376,7 +376,7 @@ class RegistryDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": bad})
         self.assertEqual((r.status_code, r.json()["version"], r.json()["errors"]), (201, 2, []), r.text)
         pid = r.json()["id"]
-        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 403)   # 草稿型号代理商看不到（和不存在一样 403，P2-06a）
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 403)   # 草稿型号服务商看不到（和不存在一样 403，P2-06a）
         r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
         self.assertEqual(r.json()["status"], "published", r.text)
         # 发布即启用型号，同一事务记两条审计
@@ -386,7 +386,7 @@ class RegistryDbTest(unittest.TestCase):
         r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(self.su.execute("SELECT locked FROM device_brand WHERE id = %s", (bid,)).fetchone()[0], True)
-        # 代理商：型号已随发布启用，只看到已发布版本
+        # 服务商：型号已随发布启用，只看到已发布版本
         d = self.req("agent_demo", "GET", f"/api/admin/models/{mid}").json()
         self.assertEqual([p["status"] for p in d["profiles"]], ["published"])
         # 草稿能作废；全部已发布版本停用后型号身份仍锁定
@@ -397,7 +397,7 @@ class RegistryDbTest(unittest.TestCase):
         self.assertEqual(r.json()["status"], "retired", r.text)
         r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
         self.assertEqual(r.status_code, 409, r.text)
-        # 代理商看详情和列表同一可见条件：品牌停用 → 403（同不存在，P2-06a）
+        # 服务商看详情和列表同一可见条件：品牌停用 → 403（同不存在，P2-06a）
         self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (bid,))
         try:
             self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 403)
@@ -419,7 +419,7 @@ class RegistryDbTest(unittest.TestCase):
         self.assertTrue(ms and all(m["status"] == "active" for m in ms))
         r = self.req("agent_demo", "GET", "/api/admin/models", params={"status": "draft"}).json()["items"]
         self.assertEqual(r, [])
-        # 计数和详情同一可见条件（关口 E Codex 建议）：类别 / 品牌 model_count = 代理商列表里看得见的型号数；用法 / 版本数 = 详情里的
+        # 计数和详情同一可见条件（关口 E Codex 建议）：类别 / 品牌 model_count = 服务商列表里看得见的型号数；用法 / 版本数 = 详情里的
         ms = self.req("agent_demo", "GET", "/api/admin/models", params={"page_size": 100}).json()["items"]
         for path, key, field in (("/api/admin/models/categories", "items", "category_code"),
                                  ("/api/admin/models/brands", "items", "brand_id")):

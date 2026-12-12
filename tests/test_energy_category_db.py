@@ -392,7 +392,7 @@ class EnergyDbTest(unittest.TestCase):
         return cl.get(path)
 
     def test_read_api_roles(self):
-        """平台管理员看全部；代理商管理员只看本代理商项目（别家的 404）、字典只看启用的；客户侧四个角色和 AI 巡检账号 403；
+        """平台管理员看全部；服务商管理员只看本服务商项目（别家的 404）、字典只看启用的；客户侧四个角色和 AI 巡检账号 403；
         未登录 401；开关关着 404。"""
         st, other = self.station(self.agent_a), self.station(self.agent_b)
         m, comp = self.dev(st, "zz-m"), self.dev(st, "zz-comp", kind="compressor")

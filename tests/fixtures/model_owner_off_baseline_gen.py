@@ -1,5 +1,5 @@
 """P2-06a「开关 AGENT_MODELS 关着时响应与合并前相同」的基线：可见范围过滤用到的每个入口（型号列表 / 详情 / 规格、类别 / 品牌列表、
-设备库按型号 / 品牌筛、建台账、配入三种给法、原位更换、孪生自动底图取的型号字段），平台管理员和代理商管理员各跑一遍。
+设备库按型号 / 品牌筛、建台账、配入三种给法、原位更换、孪生自动底图取的型号字段），平台管理员和服务商管理员各跑一遍。
 基线 model_owner_off_baseline.json 用合并前 main（29cb0c1）的代码实际跑出来冻结（只在有意改变基线时重新生成）：
 
     mkdir /tmp/base && git archive 29cb0c1 | tar -x -C /tmp/base && cp tests/fixtures/model_owner_off_baseline_gen.py /tmp/base/tests/fixtures/

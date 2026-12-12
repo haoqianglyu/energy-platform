@@ -207,7 +207,7 @@ class ProfileImportDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT count(*) FROM profile_import")[0], 0)
 
     def test_daily_cap_platform_wide(self):
-        """当天已花 + 没结束的按 2 元预占 + 这一次 2 元 > 10 元就拒；昨天的、代理商的不算；换一个平台管理员也拒。"""
+        """当天已花 + 没结束的按 2 元预占 + 这一次 2 元 > 10 元就拒；昨天的、服务商的不算；换一个平台管理员也拒。"""
         self.row(cost=5.5)
         self.row(status="running", cost=0.5)                  # 预占 2 元
         self.row(cost=50, age_h=25), self.row(cost=50, agent=True)
@@ -247,7 +247,7 @@ class ProfileImportDbTest(unittest.TestCase):
         self.assertEqual((self.q("SELECT count(*) FROM profile_import WHERE status = 'uploaded'")[0], self.held()), (1, 10.0))
 
     def test_daily_upload_count(self):
-        """每天全平台最多 50 次（不论成败、取消，没花钱的也算）；昨天的、代理商的不算。"""
+        """每天全平台最多 50 次（不论成败、取消，没花钱的也算）；昨天的、服务商的不算。"""
         self.row(age_h=25), self.row(agent=True)
         self.su.execute("INSERT INTO profile_import (model_id, variant_id, filename, mime, size, sha256, status) "
                         "SELECT %s, %s, 'a.csv', 'text/csv', 1, repeat('0', 64), 'failed' FROM generate_series(1, 49)", (self.mid, self.vid))

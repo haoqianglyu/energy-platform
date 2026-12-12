@@ -71,8 +71,8 @@ async function submit() {
         <li>看板和告警评估不再计入这台设备；它名下还没恢复的告警会自动关闭，备注「设备已移出」。</li>
         <li v-if="own === 'loading'"><Skeleton class="h-5 w-48" data-testid="remove-own-loading" /></li>
         <li v-else-if="own === 'customer'" class="font-medium text-destructive" data-testid="remove-customer">这是客户自有设备：移出后台账记录直接报废，报废不能撤销（以后移回会新建一条台账记录）。原因必填。</li>
-        <li v-else-if="own === 'platform'" data-testid="remove-platform">硬件 <span class="break-all font-mono text-xs">{{ asset?.asset_code || cur?.asset_code }}</span> 回到「已分配」，可以再配到本代理商的其他项目。</li>
-        <li v-else-if="own === 'unknown'" data-testid="remove-unknown">没查到这台设备的台账归属，两种情况都可能：<span class="font-medium text-destructive">如果是客户自有设备，移出后台账记录直接报废、不能撤销，并且必须填原因；</span>如果是平台硬件，移出后回到「已分配」，可以再配到本代理商的其他项目。</li>
+        <li v-else-if="own === 'platform'" data-testid="remove-platform">硬件 <span class="break-all font-mono text-xs">{{ asset?.asset_code || cur?.asset_code }}</span> 回到「已分配」，可以再配到本服务商的其他项目。</li>
+        <li v-else-if="own === 'unknown'" data-testid="remove-unknown">没查到这台设备的台账归属，两种情况都可能：<span class="font-medium text-destructive">如果是客户自有设备，移出后台账记录直接报废、不能撤销，并且必须填原因；</span>如果是平台硬件，移出后回到「已分配」，可以再配到本服务商的其他项目。</li>
         <li>移出只改草稿：之后还要「提交版本」并下发，网关才会停止采集。</li>
       </ul>
       <div class="flex flex-col gap-3 text-sm">

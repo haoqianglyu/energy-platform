@@ -1,17 +1,17 @@
-"""管理平台接口（第 5 段：代理商 + 操作审计）。名词：agent = 代理商（agent 表 / agent_admin），不是 AI 巡检。
+"""管理平台接口（第 5 段：服务商 + 操作审计）。名词：agent = 服务商（agent 表 / agent_admin），不是 AI 巡检。
 
 GET    /api/admin/me                           当前用户在管理平台的能力：caps[功能] = {access: rw | ro | none, scope}（前端菜单只认它）
-GET    /api/admin/overview                     运营概览（管理平台首页）：待办汇总 + 告警 / 网关 / 年费 / 项目状态；平台全部，代理商本代理商
-GET    /api/admin/agents                       代理商列表（档案字段 + 项目数 + 账号数）；平台管理员看全部，代理商管理员只看自己
-GET    /api/admin/agents/{id}                  代理商详情 + 名下项目（站）+ 代理商管理员账号
+GET    /api/admin/overview                     运营概览（管理平台首页）：待办汇总 + 告警 / 网关 / 年费 / 项目状态；平台全部，服务商本服务商
+GET    /api/admin/agents                       服务商列表（档案字段 + 项目数 + 账号数）；平台管理员看全部，服务商管理员只看自己
+GET    /api/admin/agents/{id}                  服务商详情 + 名下项目（站）+ 服务商管理员账号
 POST   /api/admin/agents                       新建（平台管理员）
 PATCH  /api/admin/agents/{id}                  改档案（不能改编码）
-POST   /api/admin/agents/{id}/disable|enable   停用 / 启用，body {"confirm": 代理商编码}（G15）；直营不能停用
-PUT    /api/admin/agents/{id}/stations/{sid}   把站挂到该代理商
+POST   /api/admin/agents/{id}/disable|enable   停用 / 启用，body {"confirm": 服务商编码}（G15）；直营不能停用
+PUT    /api/admin/agents/{id}/stations/{sid}   把站挂到该服务商
 DELETE /api/admin/agents/{id}/stations/{sid}   把站移回直营（ag-direct）
-POST   /api/admin/agents/{id}/users            给代理商建管理员账号（agent_admin）
-GET    /api/admin/audit                        操作日志（计划 §1.3 细则 3）：平台管理员全部；代理商管理员本代理商范围；
-                                               客户侧四个角色只看本项目 / 本租户站上的「客户可见类」动作，去掉 ip / 代理商字段；
+POST   /api/admin/agents/{id}/users            给服务商建管理员账号（agent_admin）
+GET    /api/admin/audit                        操作日志（计划 §1.3 细则 3）：平台管理员全部；服务商管理员本服务商范围；
+                                               客户侧四个角色只看本项目 / 本租户站上的「客户可见类」动作，去掉 ip / 服务商字段；
                                                ?mine=1 = 本人的登录 / 退出 / 改密 / 告警确认记录（我的账号，所有角色）
 GET    /api/admin/users[?station_id=]          账号列表（第 8 段）：按能力表「用户与权限」分范围；授权带 editable，账号带 manageable
 POST   /api/admin/users                        建账号并授一个项目角色；登录名已在同租户 → 只追加授权（200）；别的租户 → 409
@@ -19,23 +19,23 @@ POST   /api/admin/users/{id}/grants            给已有账号追加项目授权
 PATCH  /api/admin/grants/{id}                  改授权到期日
 POST   /api/admin/grants/{id}/revoke           撤销（expires_at = now），body {"confirm": 登录名}
 POST   /api/admin/users/{id}/disable|enable|reset-password   body {"confirm": 登录名[, "password"]}；清掉该账号全部会话
-POST   /api/admin/applications                 报备（第 10 段）：代理商管理员以自己的代理商；平台管理员代任一代理商（含直营）。存跨区 / 查重标记
+POST   /api/admin/applications                 登记（第 10 段）：服务商管理员以自己的服务商；平台管理员代任一服务商（含直营）。存跨区 / 查重标记
                                                city_code 必填且在省市字典里（P1-04），以所选为准；与地址解析的市不同记 city_mismatch
-GET    /api/admin/applications/resolve-city?address=  报备表单用：从地址解析所在市（P1-04；前端不复制解析逻辑）
-GET    /api/admin/applications[?status=&agent_id=]  报备单列表；/{id} 详情（代理商看不到查重命中的别家项目名称）
+GET    /api/admin/applications/resolve-city?address=  登记表单用：从地址解析所在市（P1-04；前端不复制解析逻辑）
+GET    /api/admin/applications[?status=&agent_id=]  登记单列表；/{id} 详情（服务商看不到查重命中的别家项目名称）
 POST   /api/admin/applications/{id}/withdraw   撤回（在审的）
 POST   /api/admin/applications/{id}/approve    通过（平台）：PROJECT_STAGE_FLOW 关（默认）= body 必须带 license_starts_on / license_ends_on，
                                                approve_project_application（5 参数）一次事务建客户 / 组织节点 / 站 / 一条 paid 许可；
                                                开 = approve_project_lead，项目阶段 = 跟进，不建许可（P1-07；许可在「标记已签合同」时建）
 POST   /api/admin/applications/{id}/reject     驳回（平台）：body {"comment", "confirm": 项目名}
 GET    /api/admin/projects[?agent_id=&status=] 项目（= 站）列表，按能力表「项目」分范围；客户侧按 §1.3 细则 5 裁字段；/{id} 详情
-POST   /api/admin/projects/{id}/agent          换代理商（平台）：body {"agent_id", "confirm": 站码}
+POST   /api/admin/projects/{id}/agent          换服务商（平台）：body {"agent_id", "confirm": 站码}
 POST   /api/admin/projects/{id}/sign           标记已签合同（平台）：跟进 → 已签合同，同一事务建一条 paid 许可（sign_project）；
                                                products 可选（产品模块，缺省两个都开，P1-11）
 POST   /api/admin/projects/{id}/deliver        标记已交付（平台）：已签合同 → 已交付；没有网关在线不拦，响应里带提示
 GET    /api/admin/licenses[?state=]          年费许可（第 13 段）：每个可见项目的当前许可；按能力表「年费许可」分范围，
                                                客户侧只有状态、起止日期、剩余天数（§1.3 细则 4）
-GET    /api/admin/projects/{id}/license       当前许可（带 products 产品模块，客户侧也有）；平台 / 代理商另带历史（每次续费 / 改期一行）
+GET    /api/admin/projects/{id}/license       当前许可（带 products 产品模块，客户侧也有）；平台 / 服务商另带历史（每次续费 / 改期一行）
 POST   /api/admin/projects/{id}/license/renew    续费（平台）：body {"starts_on", "ends_on", "products"?, "note"?, "confirm": 站码}，追加一行 paid
 POST   /api/admin/projects/{id}/license/end-date 改到期日（平台）：body {"ends_on", "products"?, "note"?, "confirm": 站码}，追加一行（起始日沿用）
                                                不带 products 时沿用当前那一行的模块（P1-11）
@@ -46,7 +46,7 @@ GET    /api/admin/gateways[?station_id=&status=] 网关状态：在线 / 离线 
 PATCH  /api/admin/projects/{id}/retention     改所属客户的原始数据保留天数（平台）：body {"days" ≥ 90, "confirm": 站码}；审计 tenant.retention
 GET    /api/stations/{站码或 id}/access          谁能看这个站的数据（平台合并一行「刻度云平台运维」）
 
-权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用代理商：清掉其管理员的会话，authz 也不再认停用代理商的授权；
+权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用服务商：清掉其管理员的会话，authz 也不再认停用服务商的授权；
 名下项目不动（站的 agent_id 不变，数据照常采集）。
 """
 from __future__ import annotations
@@ -167,7 +167,7 @@ def _get_agent(c, agent_id: int) -> dict:
 
 def _hide_note(d: dict) -> dict:
     """备注只给平台管理员看（档案和审计 detail 里的 note / before.note / after.note 都去掉）；
-    审计 detail 的 platform_only（如移回时代理商看不见的原硬件的现状，决策 8）同样只给平台管理员。"""
+    审计 detail 的 platform_only（如移回时服务商看不见的原硬件的现状，决策 8）同样只给平台管理员。"""
     if isinstance(d, dict):
         d.pop("note", None)
         d.pop("platform_only", None)
@@ -177,7 +177,7 @@ def _hide_note(d: dict) -> dict:
 
 
 def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
-    """能力表「代理商」一格（客户侧 403）；平台管理员：不存在 404；代理商管理员：只能看自己的，其他一律 403。"""
+    """能力表「服务商」一格（客户侧 403）；平台管理员：不存在 404；服务商管理员：只能看自己的，其他一律 403。"""
     sc = P.require_admin_scope("agents")
     if sc.kind != "platform" and agent_id not in sc.agent_ids:
         raise HTTPException(403, "not your agent")
@@ -237,9 +237,9 @@ def agents_list(request: Request,
                 view: str | None = Query(None, description="brief = 只要下拉用的精简字段（id、code、name、status、is_direct、region_codes）"),
                 sort: str | None = Query(None, description="default（直营在前，再按创建时间倒序）/ name / -name / created_at / -created_at / project_count / -project_count"),
                 facets: str | None = Query(None, description="逗号分隔：status,province。每个维度不应用自己的筛选"),
-                summary: bool = Query(False, description="1 = 另带 summary（可见范围内的代理商数、启用 / 停用数、名下项目数、直营项目数、代理商账号数；不受筛选影响）"),
+                summary: bool = Query(False, description="1 = 另带 summary（可见范围内的服务商数、启用 / 停用数、名下项目数、直营项目数、服务商账号数；不受筛选影响）"),
                 params: listing.PageParams = Depends(listing.page_params)):
-    """代理商列表，页码分页。平台管理员看全部；代理商管理员只看自己那一家（前端用 page_size=1 取到后跳详情）。"""
+    """服务商列表，页码分页。平台管理员看全部；服务商管理员只看自己那一家（前端用 page_size=1 取到后跳详情）。"""
     status_f = listing.parse_multi(status, "status", allowed=("active", "disabled"))
     prov_f = listing.parse_multi(province, "province")
     if prov_f and any(not _PROV_RE.match(x) for x in prov_f):
@@ -356,13 +356,13 @@ def _set_status(agent_id: int, body: ConfirmBody, request: Request, status: str)
         authz.principal(c, request).require_platform_admin()
         a = _get_agent(c, agent_id)
         if body.confirm != a["code"]:
-            raise ApiError(400, "confirm: 请求体要带 confirm，值等于代理商编码", code="confirm_required")
+            raise ApiError(400, "confirm: 请求体要带 confirm，值等于服务商编码", code="confirm_required")
         if a["is_direct"] and status == "disabled":
             raise HTTPException(400, "直营不能停用")
         with c.transaction():
             c.execute("UPDATE agent SET status = %s, updated_at = now() WHERE id = %s", (status, agent_id))
             killed = 0
-            if status == "disabled":   # 该代理商管理员的会话全部清掉（他们只靠这条授权进管理平台）
+            if status == "disabled":   # 该服务商管理员的会话全部清掉（他们只靠这条授权进管理平台）
                 killed = c.execute("DELETE FROM auth_session WHERE user_id IN (SELECT user_id FROM user_scopes "
                                    "WHERE role = 'agent_admin' AND agent_id = %s)", (agent_id,)).rowcount
             audit(c, request, f"agent.{'disable' if status == 'disabled' else 'enable'}", "agent", agent_id,
@@ -381,19 +381,19 @@ def agent_enable(agent_id: int, body: ConfirmBody, request: Request):
 
 
 def _move_applications(c, station_id: int, agent_id: int) -> int:
-    """站换了代理商：已通过的报备单跟着改归属（原代理商读不到，新代理商打开项目详情不 403）。返回改了几张。"""
+    """站换了服务商：已通过的登记单跟着改归属（原服务商读不到，新服务商打开项目详情不 403）。返回改了几张。"""
     return c.execute("UPDATE project_application SET agent_id = %s, updated_at = now() WHERE station_id = %s AND status = 'approved'", (agent_id, station_id)).rowcount
 
 
 def _move_assets(c, request, station_id: int, agent_id: int) -> int:
-    """站换了代理商：设备库里装在这个站的设备 agent_id 同事务跟着走（设备库第 3 段，Fable 必修 1）。"""
+    """站换了服务商：设备库里装在这个站的设备 agent_id 同事务跟着走（设备库第 3 段，Fable 必修 1）。"""
     from .api_admin_assets import move_station_assets   # 延迟导入：api_admin_assets 依赖 api 先加载
     return move_station_assets(c, request, station_id, agent_id)
 
 
 @router.put("/api/admin/agents/{agent_id}/stations/{station_id}", tags=[T.AGENTS])
 def agent_attach(agent_id: int, station_id: int, request: Request, body: ConfirmBody | None = None):
-    """把站挂到该代理商。原来挂在另一个非直营代理商下 = 换代理商，body 要带 {"confirm": 站码}。"""
+    """把站挂到该服务商。原来挂在另一个非直营服务商下 = 换服务商，body 要带 {"confirm": 站码}。"""
     with A.pool.connection() as c:
         authz.principal(c, request).require_platform_admin()
         _get_agent(c, agent_id)
@@ -403,7 +403,7 @@ def agent_attach(agent_id: int, station_id: int, request: Request, body: Confirm
             if r is None:
                 raise HTTPException(404, f"station {station_id} not found")
             if r[0] != agent_id and not r[2] and (body is None or body.confirm != r[1]):
-                raise ApiError(400, "confirm: 站已属于另一个代理商，换代理商要带 confirm，值等于站码", code="confirm_required")
+                raise ApiError(400, "confirm: 站已属于另一个服务商，换服务商要带 confirm，值等于站码", code="confirm_required")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent_id, station_id))
             moved = _move_applications(c, station_id, agent_id)
             assets = _move_assets(c, request, station_id, agent_id)
@@ -415,7 +415,7 @@ def agent_attach(agent_id: int, station_id: int, request: Request, body: Confirm
 
 @router.delete("/api/admin/agents/{agent_id}/stations/{station_id}", tags=[T.AGENTS])
 def agent_detach(agent_id: int, station_id: int, request: Request):
-    """把站移出该代理商 = 移回直营。站不在该代理商下 → 404；本来就在直营 → 400。"""
+    """把站移出该服务商 = 移回直营。站不在该服务商下 → 404；本来就在直营 → 400。"""
     with A.pool.connection() as c:
         authz.principal(c, request).require_platform_admin()
         a = _get_agent(c, agent_id)
@@ -436,7 +436,7 @@ def agent_detach(agent_id: int, station_id: int, request: Request):
 
 @router.post("/api/admin/agents/{agent_id}/users", status_code=201, tags=[T.AGENTS])
 def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
-    """给代理商建管理员账号（agent_admin，只授权该代理商）。平台侧账号：tenant_id 为空。"""
+    """给服务商建管理员账号（agent_admin，只授权该服务商）。平台侧账号：tenant_id 为空。"""
     login, display = body.login.strip(), body.display_name.strip()
     if not LOGIN_RE.match(login):
         raise HTTPException(400, "login: 字母、数字、_ . -，3–40 位")
@@ -465,7 +465,7 @@ def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
 # ---------- 操作日志 ----------
 # 客户可见类动作（§1.3 细则 3）：账号 / 授权（第 8 段起用 user.* / grant.* 命名）、告警确认和处置（二期第 16 段，§6.2 细则 4）、
 # 维护窗口、许可（第 13 段 license.*）。按前缀 LIKE 匹配；告警和维护窗口逐个列动作全名（全名也是自己的前缀）。
-# 报备审核（project.*）、换代理商 / 代理商档案（agent.*）不在里面。新增动作要客户可见就加进来，默认不可见。
+# 登记审核（project.*）、换服务商档案（agent.*）不在里面。新增动作要客户可见就加进来，默认不可见。
 CUSTOMER_AUDIT_PREFIXES = ("user.", "grant.", "alarm.ack", "alarm.assign", "alarm.note", "alarm.close",
                            "maintenance.create", "maintenance.end", "license.")
 MINE_AUDIT_PREFIXES = ("auth.", "alarm.ack")        # 我的账号：本人的登录 / 退出 / 改密（auth.*）和告警确认
@@ -495,7 +495,7 @@ AUDIT_FAIL_RESULTS = ("failed", "denied")   # 「失败」= 库里的 failed + d
 def audit_filters(conds: list, args: dict, customer: bool, *, category: str | None, result: str | None, actor: str | None,
                   full_sql: str | None = None) -> None:
     """类别 / 结果 / 操作人三个筛选（纯逻辑，单测直接测）：只往 conds 里追加 AND 条件，不会放宽范围。
-    full_sql：按行判定「这一行是否按平台 / 代理商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
+    full_sql：按行判定「这一行是否按平台 / 服务商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
     if category:
         if category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled()):   # ai（P2-12a）：开关关时同合并前，未知类别
             raise HTTPException(400, f"category: 未知类别 {category}")
@@ -530,7 +530,7 @@ def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
     parts, args = [], {}
     if sc.agent_ids:
         args["mine"] = list(sc.agent_ids)
-        # 有对象的记录按对象所属代理商放行；操作人所属代理商只用于没有对象归属的记录（登录 / 退出等），
+        # 有对象的记录按对象所属服务商放行；操作人所属服务商只用于没有对象归属的记录（登录 / 退出等），
         # 否则同时管 A、B 的账号在 B 上的操作会被只管 A 的人看到（Codex 关口 B 第 1 条）
         parts.append("(l.agent_id = ANY(%(mine)s) OR "
                      "l.station_id IN (SELECT id FROM station WHERE agent_id = ANY(%(mine)s)) OR "
@@ -544,7 +544,7 @@ def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
 
 def audit_full_view(P: authz.Principal, mine: bool) -> str:
     """按行判定是否完整展示（不裁 ip / 不脱敏平台操作人）的 SQL 表达式，配合 audit_scope 已放进 args 的参数用。
-    代理商管理员同时是别家客户侧角色时，只有经代理商范围看到的行才完整展示，经客户侧范围看到的行照客户侧裁（Codex 第 17 段 1）。"""
+    服务商管理员同时是别家客户侧角色时，只有经服务商范围看到的行才完整展示，经客户侧范围看到的行照客户侧裁（Codex 第 17 段 1）。"""
     if mine:
         return "TRUE" if (P.is_platform_admin or P.agent_ids) else "FALSE"
     sc = P.require_admin_scope("audit")
@@ -592,7 +592,7 @@ def _audit_where(P: authz.Principal, *, mine: bool, agent_id, target_type, targe
 
 
 def customer_view(it: dict) -> dict:
-    """客户侧看到的行：去掉 ip / 代理商字段；操作人是平台管理员时只显示「刻度云平台运维」。"""
+    """客户侧看到的行：去掉 ip / 服务商字段；操作人是平台管理员时只显示「刻度云平台运维」。"""
     for k in CUSTOMER_HIDDEN_FIELDS:
         it.pop(k, None)
     if it.get("actor_role") == "platform_admin":
@@ -610,7 +610,7 @@ AUDIT_COLS = ("l.id, l.at, l.actor_id, l.actor_login, l.actor_role, l.actor_agen
 
 @router.get("/api/admin/audit", tags=[T.AUDIT])
 def audit_list(request: Request,
-               agent_id: int | None = Query(None, description="关联代理商（对象所属或操作人所属）"),
+               agent_id: int | None = Query(None, description="关联服务商（对象所属或操作人所属）"),
                target_type: str | None = Query(None, max_length=40),
                target_id: str | None = Query(None, max_length=80),
                station_id: int | None = Query(None, description="关联项目（项目详情页用）"),
@@ -843,14 +843,14 @@ USER_SORTS = {
 
 @router.get("/api/admin/users", tags=[T.USERS])
 def users_list(request: Request, station_id: int | None = Query(None, description="只看在这个站上有授权的账号，grants 也只带这个站的"),
-               agent_id: int | None = Query(None, description="只看挂在这个代理商上的授权（代理商管理员），grants 也只带这些"),
+               agent_id: int | None = Query(None, description="只看挂在这个服务商上的授权（服务商管理员），grants 也只带这些"),
                role: str | None = Query(None, description="角色编码，逗号分隔多值：账号有任一可见授权是该角色即命中"),
                status: str | None = Query(None, description="active / disabled，逗号分隔多值"),
                q: str | None = Query(None, description="搜索登录名、姓名（不分大小写的包含匹配）"),
                sort: str | None = Query(None, description="id（默认）/ login / -login / last_login_at / -last_login_at（从未登录的算最早）"),
                facets: str | None = Query(None, description="role = 每个角色的账号数（不应用 role 筛选）；同时另给 total_all（不带 role 筛选的账号数）"),
                params: listing.PageParams = Depends(listing.page_params)):
-    """账号列表：按账号分页（一个账号有几条授权都只占一行）。平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。
+    """账号列表：按账号分页（一个账号有几条授权都只占一行）。平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本服务商的服务商管理员，只读）。
     每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。"""
     status_f = listing.parse_multi(status, "status", allowed=("active", "disabled"))
     sname = listing.parse_sort(sort, USER_SORTS, "id")
@@ -1093,8 +1093,8 @@ ACCESS_ROLES = frozenset({"platform_admin", "agent_admin", "tenant_admin", "site
 
 @router.get("/api/stations/{station}/access", tags=[T.USERS])
 def station_access(station: str, request: Request):
-    """谁能看我的数据：该站当前有效的全部授权（含租户 / 组织节点 / 代理商级），平台管理员合并成一行「刻度云平台运维」，
-    代理商管理员只列名字。站的管理员、租户管理员、代理商管理员、平台管理员可调。station = 站码或 id。"""
+    """谁能看我的数据：该站当前有效的全部授权（含租户 / 组织节点 / 服务商级），平台管理员合并成一行「刻度云平台运维」，
+    服务商管理员只列名字。站的管理员、租户管理员、服务商管理员、平台管理员可调。station = 站码或 id。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         by_id = station.isdigit() and len(station) <= 18
@@ -1119,7 +1119,7 @@ def station_access(station: str, request: Request):
                    OR (us.tenant_id = s.tenant_id AND us.station_id IS NULL AND us.org_unit_id IS NULL AND us.agent_id IS NULL))
             ORDER BY array_position(%(order)s, us.role), u.id""", {"sid": sid, "order": list(authz.ROLE_ORDER)}).fetchall()
     out, platform = [], False
-    customer = not P.is_platform_admin and not P.agent_ids   # 客户侧：代理商管理员授的只显示代理商名称（Codex 低7）
+    customer = not P.is_platform_admin and not P.agent_ids   # 客户侧：服务商管理员授的只显示服务商名称（Codex 低7）
     for g in rows:
         if g[4] == "platform_admin":
             if not platform:
@@ -1132,22 +1132,22 @@ def station_access(station: str, request: Request):
                 "scope": scope, "expires_at": _iso(g[10]),
                 "granted_by": PLATFORM_LABEL if g[12] and not P.is_platform_admin
                 else g[13] if g[13] and customer else g[11]}
-        if g[4] == "agent_admin":   # 代理商管理员只列名字
+        if g[4] == "agent_admin":   # 服务商管理员只列名字
             item = {"role": g[4], "role_name": g[5], "display_name": g[3], "agent": g[9], "scope": scope,
                     "expires_at": _iso(g[10]), "granted_by": None}
         out.append(item)
     return {"station_id": sid, "access": out}
 
 
-# ---------- 项目报备与审核（第 10 段，计划 §1.2 G1 / G7–G9，§1.3 细则 5）。项目 = station ----------
-# 报备单只给平台管理员和代理商管理员（客户侧四个角色：报备 / 审核 / 换代理商一律 403）。
-# 代理商管理员看自己代理商的单子：状态、审核意见、跨区标记都能看；查重命中只显示「与已有项目疑似重复」，不给别家项目名称。
+# ---------- 项目登记与审核（第 10 段，计划 §1.2 G1 / G7–G9，§1.3 细则 5）。项目 = station ----------
+# 登记单只给平台管理员和服务商管理员（客户侧四个角色：登记 / 审核 / 换服务商一律 403）。
+# 服务商管理员看自己服务商的单子：状态、审核意见、跨区标记都能看；查重命中只显示「与已有项目疑似重复」，不给别家项目名称。
 DUP_HIDDEN_LABEL = "与已有项目疑似重复"
 
 
 class ApplicationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    agent_id: int | None = None                       # 平台管理员必填（可代直营）；代理商管理员只管一个代理商时可省
+    agent_id: int | None = None                       # 平台管理员必填（可代直营）；服务商管理员只管一个服务商时可省
     customer_name: str = Field(min_length=1, max_length=100)
     credit_code: str | None = Field(None, max_length=18)
     address: str = Field(min_length=4, max_length=200)
@@ -1194,7 +1194,7 @@ class EndDateBody(BaseModel):
 class ProductsBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"products": ["energy", "ops"], "confirm": "st-3f9a1c2e"}]})
     products: list[Product] = Field(min_length=1, description="改成开通这些产品模块（energy 能源管理 / ops 设备运维，至少一个）")
-    note: str | None = Field(None, max_length=500, description="备注（只给平台和代理商看）")
+    note: str | None = Field(None, max_length=500, description="备注（只给平台和服务商看）")
     confirm: str | None = Field(None, description="二次确认：站码")
 
 
@@ -1210,7 +1210,7 @@ class LicenseRowOut(BaseModel):
 
 
 class LicenseOut(BaseModel):
-    """GET /api/admin/projects/{id}/license 的平台 / 代理商口径（客户侧没有 kind / note / license_id / history）。"""
+    """GET /api/admin/projects/{id}/license 的平台 / 服务商口径（客户侧没有 kind / note / license_id / history）。"""
     model_config = ConfigDict(json_schema_extra={"examples": [{
         "station_id": 12, "code": "st-3f9a1c2e", "name": "一号空压站", "enforced": False, "state": "active",
         "starts_on": "2026-12-09", "ends_on": "2027-12-08", "days_left": 364, "reminder": None, "blocked": False,
@@ -1262,7 +1262,7 @@ def _app_json(r, platform: bool) -> dict:
     d.update(agent={"id": d["agent_id"], "name": r[-5], "code": r[-4]}, submitted_by_login=r[-3],
              reviewed_by_login=r[-2], station_code=r[-1], station_type_name=r[len(APP_COLS)])
     flags = dict(d["flags"] or {})
-    if not platform:   # 代理商：查重只给强弱和条数，不给命中对象
+    if not platform:   # 服务商：查重只给强弱和条数，不给命中对象
         dups = flags.pop("duplicates", [])
         flags["duplicate_hint"] = DUP_HIDDEN_LABEL if dups else None
         d.pop("reviewed_by_login")
@@ -1318,14 +1318,14 @@ def application_submit(body: ApplicationBody, request: Request):
             if aid is None and len(sc.agent_ids) == 1:
                 aid = next(iter(sc.agent_ids))
             if aid not in sc.agent_ids:
-                raise HTTPException(403, "只能以自己的代理商提交")
+                raise HTTPException(403, "只能以自己的服务商提交")
         if aid is None:
             raise HTTPException(400, "agent_id required")
         ag = c.execute("SELECT region_codes, is_direct, status FROM agent WHERE id = %s", (aid,)).fetchone()
         if ag is None:
             raise HTTPException(P.missing_status(), f"agent {aid} not found")
         if ag[2] != "active":
-            raise HTTPException(400, "代理商已停用，不能报备")
+            raise HTTPException(400, "服务商已停用，不能登记")
         dups = dedup.find_duplicates(v["credit_code"], v["address"], _dup_candidates(c))
         flags = {**dedup.city_flags(city, v["address"], ag[0], ag[1]),
                  "dup_level": dups[0]["level"] if dups else None, "duplicates": dups}
@@ -1351,12 +1351,12 @@ class ResolvedCityOut(BaseModel):
 
 # 写在 /applications/{app_id} 之前：否则 resolve-city 会被当成 app_id 匹配走
 @router.get("/api/admin/applications/resolve-city", tags=[T.APPS], response_model=ResolvedCityOut, summary="从地址解析所在市",
-            responses={401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员或代理商管理员"}},
+            responses={401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员或服务商管理员"}},
             openapi_extra={"x-permission": {"kind": "admin", "roles": ["platform_admin", "agent_admin"], "feature": "projects",
-                                            "write": False, "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）。"},
+                                            "write": False, "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）。"},
                            "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
-def application_resolve_city(request: Request, address: str = Query(max_length=200, description="项目地址（报备表单里填的原文）")):
-    """报备表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交报备时判「所选与地址不一致」用的是同一套规则。
+def application_resolve_city(request: Request, address: str = Query(max_length=200, description="项目地址（登记表单里填的原文）")):
+    """登记表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交登记时判「所选与地址不一致」用的是同一套规则。
     只读、不写库、不记审计。"""
     with A.pool.connection() as c:
         _app_scope(authz.principal(c, request))
@@ -1372,13 +1372,13 @@ _APP_DUP = "(jsonb_typeof(p.flags->'duplicates') = 'array' AND jsonb_array_lengt
 
 @router.get("/api/admin/applications", tags=[T.APPS])
 def applications_list(request: Request, status: str | None = Query(None, description="pending / approved / rejected / withdrawn，逗号分隔多值"),
-                      agent_id: str | None = Query(None, description="代理商 id，逗号分隔多值"),
+                      agent_id: str | None = Query(None, description="服务商 id，逗号分隔多值"),
                       q: str | None = Query(None, description="搜索项目名、客户名（不分大小写的包含匹配）"),
                       sort: str | None = Query(None, description="-id（默认，新提交在前）/ created_at / -created_at"),
                       facets: str | None = Query(None, description="status = 各状态的单数（不应用 status 筛选）"),
                       summary: bool = Query(False, description="1 = 另带 summary：待审核数、其中跨区、其中疑似重复（只看可见范围，不受筛选影响）"),
                       params: listing.PageParams = Depends(listing.page_params)):
-    """报备单列表，页码分页。平台管理员看全部；代理商管理员只看本代理商的。侧栏待审核角标用 status=pending&page_size=1 读 total。"""
+    """登记单列表，页码分页。平台管理员看全部；服务商管理员只看本服务商的。侧栏待审核角标用 status=pending&page_size=1 读 total。"""
     status_f = listing.parse_multi(status, "status", allowed=APP_STATUSES)
     agent_f = listing.parse_multi(agent_id, "agent_id", cast=int)
     sname = listing.parse_sort(sort, APP_SORTS, "-id")
@@ -1404,7 +1404,7 @@ def applications_list(request: Request, status: str | None = Query(None, descrip
         res = listing.fetch_page(c, cols="p.id", from_sql="project_application p", conds=[*base, *filt.values()], args=args,
                                  keys=APP_SORTS[sname], params=params, row=lambda r: r[0])
         pid = res["items"]
-        # 补全行时重新套上可见范围（同 P4 设备库）：两次查询之间项目换了代理商，报备单跟着转走，不能再给原代理商看
+        # 补全行时重新套上可见范围（同 P4 设备库）：两次查询之间项目换了服务商，登记单跟着转走，不能再给原服务商看
         rows = {r[0]: _app_json(r, sc.kind == "platform")
                 for r in c.execute(APP_SQL + listing._where(["p.id = ANY(%(ids)s)", *base]), {**args, "ids": pid})} if pid else {}
         res["items"] = [rows[i] for i in pid if i in rows]
@@ -1428,7 +1428,7 @@ def application_detail(app_id: int, request: Request):
 
 @router.post("/api/admin/applications/{app_id}/withdraw", tags=[T.APPS])
 def application_withdraw(app_id: int, request: Request):
-    """撤回：提交方（本代理商管理员或平台管理员）把在审的单子收回。"""
+    """撤回：提交方（本服务商管理员或平台管理员）把在审的单子收回。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = _app_scope(P, write=True)
@@ -1478,7 +1478,7 @@ def application_approve(app_id: int, body: ApproveBody, request: Request):
                        "tenant_reused": reused, "comment": comment, **extra},
                       station_id=sid, tenant_id=tid, agent_id=d["agent_id"], principal=P)
         except pg_errors.ObjectNotInPrerequisiteState:
-            raise ApiError(409, "报备单已审核或已撤回", code="state_changed") from None
+            raise ApiError(409, "登记单已审核或已撤回", code="state_changed") from None
         except pg_errors.UniqueViolation:
             raise HTTPException(409, "同信用代码的客户正在被另一张单子创建，请重试") from None
         return _load_app(c, P, sc, app_id)
@@ -1502,7 +1502,7 @@ def application_reject(app_id: int, body: ReviewBody, request: Request):
                           "review_comment = %s, updated_at = now() WHERE id = %s AND status = 'pending' RETURNING id",
                           (P.user["id"], comment, app_id)).fetchone()
             if r is None:
-                raise ApiError(409, "报备单已审核或已撤回", code="state_changed")
+                raise ApiError(409, "登记单已审核或已撤回", code="state_changed")
             audit(c, request, "project.reject", "application", app_id,
                   {"project_name": d["project_name"], "comment": comment}, agent_id=d["agent_id"], principal=P)
         return _load_app(c, P, sc, app_id)
@@ -1528,12 +1528,12 @@ def _project_json(r, sc: authz.AdminScope) -> dict:
          "station_type": r[6], "station_type_name": r[24], "status": status, "online": bool(r[16]),
          "agent": {"name": r[10], "contact_name": r[12], "contact_phone": r[13]}}
     priv = _privileged(sc, r[9])   # 按站判，混合角色时乙站仍按客户口径
-    if priv:   # 客户侧（细则 5）：没有代理商 id / 编码、区划码、报备单
+    if priv:   # 客户侧（细则 5）：没有服务商 id / 编码、区划码、登记单
         d["agent"].update(id=r[9], code=r[11], is_direct=r[14])
         d.update(city_code=r[7], created_at=_iso(r[8]), application_id=r[17])
     on = license.today()
     d["license"] = license.info(on, _lic(r), customer=not priv, lead=r[25] == "lead")
-    d.update(stage.info(r[25], r[26], r[27], r[28], r[29], on, internal=priv))   # 项目阶段（P1-07）：合同编号只给平台 / 本代理商
+    d.update(stage.info(r[25], r[26], r[27], r[28], r[29], on, internal=priv))   # 项目阶段（P1-07）：合同编号只给平台 / 本服务商
     d["retention_days"] = r[23]   # 所属客户的原始数据保留天数（细则 5：客户侧也能看，只读）
     return d
 
@@ -1595,7 +1595,7 @@ def _int_multi(raw: str | None, name: str) -> list[int] | None:
 @router.get("/api/admin/projects", tags=[T.PROJECTS])
 def projects_list(request: Request,
                   q: str | None = Query(None, description="搜索项目名、站码、客户名、地址（不分大小写的包含匹配）"),
-                  agent_id: str | None = Query(None, description="代理商 id，逗号分隔多值（客户侧忽略）"),
+                  agent_id: str | None = Query(None, description="服务商 id，逗号分隔多值（客户侧忽略）"),
                   status: str | None = Query(None, description="pending / online / offline，逗号分隔多值"),
                   license_state: str | None = Query(None, description="active / expiring / grace / suspended / archive_due / not_activated（未开通），逗号分隔多值"),
                   station_type: str | None = Query(None, description="站房类型编码，逗号分隔多值"),
@@ -1625,7 +1625,7 @@ def projects_list(request: Request,
         if sc.station_ids is not None:
             args["vis"] = list(sc.station_ids)
             base.append("x.id = ANY(%(vis)s)")
-        if ag_f and sc.kind in ("platform", "agent"):   # 客户侧没有代理商筛选
+        if ag_f and sc.kind in ("platform", "agent"):   # 客户侧没有服务商筛选
             args["f_agent"] = ag_f
             base.append("x.agent_id = ANY(%(f_agent)s)")
         filt = {"status": listing.multi_condition("x.st", st_f, args, "f_st"),
@@ -1674,14 +1674,14 @@ def project_detail(station_id: int, request: Request):
         if d.get("application_id"):
             try:
                 d["application"] = _load_app(c, P, _app_scope(P), d["application_id"])
-            except HTTPException:   # 兜底：报备单不归自己时只是不带，不让整页 403
+            except HTTPException:   # 兜底：登记单不归自己时只是不带，不让整页 403
                 d["application"] = None
         return d
 
 
 @router.post("/api/admin/projects/{station_id}/agent", tags=[T.PROJECTS])
 def project_change_agent(station_id: int, body: ChangeAgentBody, request: Request):
-    """换代理商：只有平台管理员，body {"agent_id", "confirm": 站码}。只改 station.agent_id；原代理商管理员立即看不到。"""
+    """换服务商：只有平台管理员，body {"agent_id", "confirm": 站码}。只改 station.agent_id；原服务商管理员立即看不到。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_platform_admin()
@@ -1689,7 +1689,7 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
         if new is None:
             raise HTTPException(404, f"agent {body.agent_id} not found")
         if new[2] != "active":
-            raise HTTPException(400, "不能换到已停用的代理商")
+            raise HTTPException(400, "不能换到已停用的服务商")
         with c.transaction():
             r = c.execute("SELECT s.code, s.agent_id, a.name, s.tenant_id FROM station s JOIN agent a ON a.id = s.agent_id "
                           "WHERE s.id = %s FOR UPDATE OF s", (station_id,)).fetchone()
@@ -1698,7 +1698,7 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
             if body.confirm != r[0]:
                 raise ApiError(400, "confirm: 请求体要带 confirm，值等于站码", code="confirm_required")
             if r[1] == new[0]:
-                raise HTTPException(400, "已经属于该代理商")
+                raise HTTPException(400, "已经属于该服务商")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (new[0], station_id))
             moved = _move_applications(c, station_id, new[0])
             assets = _move_assets(c, request, station_id, new[0])
@@ -1846,11 +1846,11 @@ def project_deliver(body: DeliverBody, request: Request, station_id: int = Path(
     return out
 
 
-# ---------------- 年费许可（第 13 段）：能力表「年费许可」——平台写、代理商本代理商只读、客户侧只读且裁字段 ----------------
+# ---------------- 年费许可（第 13 段）：能力表「年费许可」——平台写、服务商本服务商只读、客户侧只读且裁字段 ----------------
 
 def _privileged(sc: authz.AdminScope, agent_id: int | None) -> bool:
-    """备注 / 历史 / 代理商内部字段按站判（Codex 关口 D）：平台，或该站属于自己管辖的代理商。
-    一个账号在甲站是代理商管理员、在乙站只是巡查员时，sc.kind 是 agent，但乙站仍按客户口径裁字段。"""
+    """备注 / 历史 / 服务商内部字段按站判（Codex 关口 D）：平台，或该站属于自己管辖的服务商。
+    一个账号在甲站是服务商管理员、在乙站只是巡查员时，sc.kind 是 agent，但乙站仍按客户口径裁字段。"""
     return sc.kind == "platform" or (sc.kind == "agent" and agent_id is not None and agent_id in (sc.agent_ids or ()))
 
 
@@ -2054,9 +2054,9 @@ def devices_list(request: Request,
     qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("devices")
-        # 台账（硬件详情入口）按行判，同 _privileged：平台，或这台设备的站归自己管辖的代理商（混合角色时别的站按客户口径给 null）；
-        # 台账本身也要在自己名下，不然硬件详情是 404（项目换过代理商、原硬件还在原代理商名下）
-        # 按行判（同 _privileged）。「台账也归这个代理商」这半句按 99q 的 device_asset_check_binding 是多余的（已安装台账的代理商必须等于站的代理商），
+        # 台账（硬件详情入口）按行判，同 _privileged：平台，或这台设备的站归自己管辖的服务商（混合角色时别的站按客户口径给 null）；
+        # 台账本身也要在自己名下，不然硬件详情是 404（项目换过服务商、原硬件还在原服务商名下）
+        # 按行判（同 _privileged）。「台账也归这个服务商」这半句按 99q 的 device_asset_check_binding 是多余的（已安装台账的服务商必须等于站的服务商），
         # 留着只是兜底：万一哪天不一致，宁可不给链接也不给指向 404 的死链
         hw = lambda sagent, aagent: _privileged(sc, sagent) and (sc.kind == "platform" or aagent in (sc.agent_ids or ()))   # noqa: E731
         args: dict = {"_order": _station_order()}
@@ -2177,14 +2177,14 @@ def project_retention(station_id: int, body: RetentionBody, request: Request):
 
 
 # =====================================================================
-# 运营概览（管理平台首页；能力表 overview：平台管理员全平台、代理商管理员本代理商名下项目；客户侧无）
+# 运营概览（管理平台首页；能力表 overview：平台管理员全平台、服务商管理员本服务商名下项目；客户侧无）
 # =====================================================================
 def _F(desc: str, **kw):
     return Field(description=desc, **kw)
 
 
 class OvSummary(BaseModel):
-    applications_pending: int = _F("待审报备数（平台 = 全部在审；代理商 = 本代理商提交的在审报备）")
+    applications_pending: int = _F("待审登记数（平台 = 全部在审；服务商 = 本服务商提交的在审登记）")
     gateways_offline: int = _F("离线网关数，口径同 GET /api/admin/gateways?status=offline")
     licenses_expiring_30d: int = _F("年费 30 天内到期的项目数（许可状态 expiring）")
     alarms_critical_active: int = _F("严重级别且未恢复（ended_at 为空）的告警数")
@@ -2280,7 +2280,7 @@ _OV_ERRORS = {401: {"description": "未登录或会话过期"},
 def admin_overview(request: Request):
     """管理平台首页数据，一次返回五块：顶部待办汇总；告警 30 天逐日按级别计数（直接聚合 alarm 表，按北京时间切天）
     与告警最多的 5 个项目；网关最近 7 天在线率（由 ingest_batch 按「网关 × 小时」重建）与当前离线数；
-    年费许可三类计数与最快到期 5 个；项目状态分布。平台管理员看全平台，代理商管理员只看本代理商名下项目。
+    年费许可三类计数与最快到期 5 个；项目状态分布。平台管理员看全平台，服务商管理员只看本服务商名下项目。
     口径与各列表页的筛选一致：项目状态同 `/api/admin/projects?status=`，许可状态同 `?license_state=`，离线同 `/api/admin/gateways?status=offline`。"""
     from . import overview as ov
     now = datetime.now(ov.TZ)

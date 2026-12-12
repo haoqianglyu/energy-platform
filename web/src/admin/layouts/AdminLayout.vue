@@ -18,9 +18,9 @@ import { usePolling } from '@/lib/usePolling.js'
 import SiteFooter from '@/components/icp/SiteFooter.vue'
 
 const route = useRoute()
-// 详情页（meta.nav 指向的菜单不是本页）：管理平台 / 代理商 / 某代理商名
+// 详情页（meta.nav 指向的菜单不是本页）：管理平台 / 服务商 / 某服务商名
 const parent = computed(() => (route.meta.nav && route.meta.nav.name !== route.name ? route.meta.nav : null))
-// 只有平台范围才有列表可回（代理商管理员进 /agents 会被送回自己的详情），其他人只显示文字
+// 只有平台范围才有列表可回（服务商管理员进 /agents 会被送回自己的详情），其他人只显示文字
 const parentLink = computed(() => parent.value && me.value?.caps?.[parent.value.cap]?.scope === 'platform')
 const title = computed(() => (parent.value && crumb.value) || route.meta.title || '')
 // 顶栏未处理告警数：每 60 秒取一次，页面隐藏时停、回前台立即取、失败退避（不弹错，角标不显示）

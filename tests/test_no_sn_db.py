@@ -192,7 +192,7 @@ class NoSnDbTest(unittest.TestCase):
     # ================= 登记网关 =================
     def test_register_generates_platform_code(self):
         """不给 asset_id：平台生成 kd-gw-6 位编号；同事务建好台账记录，资产编码 = 编号大写（不是触发器另生成的）、SN 同、平台供货、
-        已安装、绑定到该网关和项目、代理商 = 项目代理商；gateway.asset_id 指过去；履历 register；审计 asset_source = new。
+        已安装、绑定到该网关和项目、服务商 = 项目服务商；gateway.asset_id 指过去；履历 register；审计 asset_source = new。
         响应带 display_code（大写）。不给 model_id 记在「未登记网关」占位型号下，给了就用它。
         钉的是 _new_gateway 的整段（去掉它就回到「asset_id 必填」，422）和 INSERT 里显式写的 asset_code。"""
         g = self.registered()
@@ -284,7 +284,7 @@ class NoSnDbTest(unittest.TestCase):
         self.rejected(lambda: self.register(asset_id=a2[0]), 409, "already_exists", "已被占用")
 
     def test_register_permissions(self):
-        """登记网关只给平台管理员：代理商管理员和客户侧四个角色 403，未登录 401，库不变。钉的是 _platform。"""
+        """登记网关只给平台管理员：服务商管理员和客户侧四个角色 403，未登录 401，库不变。钉的是 _platform。"""
         self.rejected(lambda: self.register(None), 401)
         for who in ("agent_demo", *CUSTOMER_SIDE):
             with self.subTest(who=who):
@@ -382,7 +382,7 @@ class NoSnDbTest(unittest.TestCase):
         self.assertIn("gw-lab-01", found("gw-lab"))
 
     def hw_device(self, code_tail: str, sn: str, sid=None, agent=None):
-        """一台在用的设备，台账资产编码 KD-EM-<code_tail>（直接写库，资产编码由我们指定，好测归一化）。sid / agent 缺省本站、代理商甲。"""
+        """一台在用的设备，台账资产编码 KD-EM-<code_tail>（直接写库，资产编码由我们指定，好测归一化）。sid / agent 缺省本站、服务商甲。"""
         sid, agent = sid or self.sid, agent or self.agent_a
         did = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, model_id) "
                      "VALUES (%s, %s, %s, '搜索用电表', 'meter', 'db', %s) RETURNING id", self.tenant, sid, f"s{uuid.uuid4().hex[:6]}", self.mid)[0]
@@ -411,7 +411,7 @@ class NoSnDbTest(unittest.TestCase):
         self.assertEqual(hits("/api/admin/devices", "KD-EM-UUUU"), set())
 
     def test_ledger_row_asset(self):
-        """设备台账每行带台账 {id, asset_code}（P1-10 硬件详情的入口）：平台、代理商给，客户侧（没有硬件详情）为 null。
+        """设备台账每行带台账 {id, asset_code}（P1-10 硬件详情的入口）：平台、服务商给，客户侧（没有硬件详情）为 null。
         钉的是 devices_list 的 asset 字段和 hw 判定：去掉字段，平台这条红；去掉 hw 判定，客户侧这条红。"""
         t = tail()
         did, aid = self.hw_device(t, f"zz-{uuid.uuid4().hex[:8]}")
@@ -423,9 +423,9 @@ class NoSnDbTest(unittest.TestCase):
         self.assertIsNone(row("demo-admin")["asset"])                          # 租户管理员看得到这台设备，但不给台账
 
     def test_ledger_row_asset_per_row(self):
-        """台账 asset 按行判（同 _privileged）：混合角色账号（代理商甲的管理员，兼乙站巡查员）看甲站的行带 asset，乙站的行为 null，平台照给。
+        """台账 asset 按行判（同 _privileged）：混合角色账号（服务商甲的管理员，兼乙站巡查员）看甲站的行带 asset，乙站的行为 null，平台照给。
         钉的是 devices_list 的 hw：改回按账号 sc.kind 判，乙站那条红。（「站在甲名下、台账在乙名下」库里造不出来：
-        99q device_asset_check_binding 要求已安装台账的代理商等于站的代理商，所以不测。）"""
+        99q device_asset_check_binding 要求已安装台账的服务商等于站的服务商，所以不测。）"""
         sid_b = self.new_station(self.agent_b)
         ta, tb = tail(), tail()
         da, aa = self.hw_device(ta, f"zz-{uuid.uuid4().hex[:8]}")
@@ -458,9 +458,9 @@ class NoSnDbTest(unittest.TestCase):
 
     # ================= 配入直选型号 =================
     def test_assign_by_model(self):
-        """直接给型号配入：一步建台账（资产编码库里生成 KD-EM-6 位、SN = 资产编码、平台供货缺省、已安装、代理商 = 项目代理商），
+        """直接给型号配入：一步建台账（资产编码库里生成 KD-EM-6 位、SN = 资产编码、平台供货缺省、已安装、服务商 = 项目服务商），
         device.asset_id 指过去；履历 register（via model）、审计带 ownership。客户自有 + 铭牌序列号 → customer / vendor。
-        代理商管理员在自己的项目里也能用。三种给法同时给 / 都不给 → 422；型号未启用 → 422。移出后硬件回到「已分配」，移回装回原硬件。
+        服务商管理员在自己的项目里也能用。三种给法同时给 / 都不给 → 422；型号未启用 → 422。移出后硬件回到「已分配」，移回装回原硬件。
         钉的是 config_device_assign 里 new = body.model or body.customer 那一支。"""
         gid = self.gw_sql()
         bus = self.bus(gid)
@@ -497,7 +497,7 @@ class NoSnDbTest(unittest.TestCase):
                                                                             "model": {"model_id": self.mid, "ownership": "agent"}}), 422)
 
     def test_assign_by_model_permissions(self):
-        """直选型号配入的权限同原来：客户侧四个角色 403、未登录 401；代理商管理员对别家代理商的项目 404；库不变。"""
+        """直选型号配入的权限同原来：客户侧四个角色 403、未登录 401；服务商管理员对别家服务商的项目 404；库不变。"""
         sid_b = self.new_station(self.agent_b)
         url = lambda sid: f"/api/admin/projects/{sid}/config-devices"   # noqa: E731
         body = {"code": "zz-p", "name": "x", "model": {"model_id": self.mid}}

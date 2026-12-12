@@ -1,7 +1,7 @@
 <script setup>
 // 型号详情（二期第 2 段）：点表用法（variant）→ 版本 → 点表 / 默认告警。草稿用 JSON 文本框新建（复制已有版本或从空白开始），
 // 或上传文件（Excel / CSV / JSON，P1-20：预览逐行问题、自动生成轮询块，见 PointmapUpload.vue），发布前后端再校验一次。
-// 写入口只对 can('models','rw') 显示；代理商管理员只读，接口只给已发布版本。
+// 写入口只对 can('models','rw') 显示；服务商管理员只读，接口只给已发布版本。
 // P2-02：开关 MODEL_SPEC 开时页面分「点表」「规格」两个页签（规格见 SpecsPanel.vue，页签进地址栏 ?tab=specs）；关时没有页签，和以前一样。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
@@ -331,7 +331,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
       <DialogContent class="sm:max-w-md" data-testid="act-dialog">
         <DialogHeader>
           <DialogTitle>{{ ACT[act.kind]?.[0] }} v{{ prof?.version }}？</DialogTitle>
-          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。' + (d?.model.status === 'draft' ? '这个型号现在是草稿，发布后会一起启用，代理商就能看到。' : '') : act.kind === 'void' ? '作废后这一版不能再发布，版本号不回收。要改内容请另建草稿。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
+          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。' + (d?.model.status === 'draft' ? '这个型号现在是草稿，发布后会一起启用，服务商就能看到。' : '') : act.kind === 'void' ? '作废后这一版不能再发布，版本号不回收。要改内容请另建草稿。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
         </DialogHeader>
         <div v-if="act.problems.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm" role="alert" data-testid="publish-problems">
           <p class="font-medium text-destructive">校验没通过，没有发布：</p>

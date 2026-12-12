@@ -2,8 +2,8 @@
 
     TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_brand_db
 
-库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。自己建租户、两家代理商、直营项目和各角色账号，用完删掉；
-接口走 newco_api 账号的连接池（同时验证 99zp 的授权够用、不多给）。不碰种子里的示例代理商。
+库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。自己建租户、两家服务商、直营项目和各角色账号，用完删掉；
+接口走 newco_api 账号的连接池（同时验证 99zp 的授权够用、不多给）。不碰种子里的示例服务商。
 """
 import os
 import re
@@ -71,7 +71,7 @@ class BrandDbTest(unittest.TestCase):
         user("vwA", [("viewer", cls.sA)])
         user("vwB", [("viewer", cls.sB)])
         user("vwD", [("viewer", cls.sD)])
-        user("mix", [("viewer", cls.sA), ("viewer", cls.sB)])   # 跨两家代理商
+        user("mix", [("viewer", cls.sA), ("viewer", cls.sB)])   # 跨两家服务商
         for login in ("platform-admin", *SEED_CUSTOMERS):
             cls.login(login, login)
         cls.customers = ("tadm", "sm", "op", "vwA", "vwB", "vwD", "mix", *SEED_CUSTOMERS)
@@ -145,8 +145,8 @@ class BrandDbTest(unittest.TestCase):
 
     # ---------- 越权 ----------
     def test_admin_permissions(self):
-        """客户侧（含只读演示账号、AI 账号）全部 403、未登录 401；代理商乙读写甲 → 403、不改库；平台改不存在的代理商 404、代理商 403；
-        请求体不合法时也先按权限拒（客户侧给坏图 / 超长名称仍是 403）。代理商甲、平台对甲都能读写。"""
+        """客户侧（含只读演示账号、AI 账号）全部 403、未登录 401；服务商乙读写甲 → 403、不改库；平台改不存在的服务商 404、服务商 403；
+        请求体不合法时也先按权限拒（客户侧给坏图 / 超长名称仍是 403）。服务商甲、平台对甲都能读写。"""
         self.enable(self.agA, tagline="原副标题")
         before, n_audit = self.row(self.agA), len(self.audits(self.agA))
         bad = [("PATCH", f"/api/admin/agents/{self.agA}/brand", {"brand_name": "字" * 30}),
@@ -175,7 +175,7 @@ class BrandDbTest(unittest.TestCase):
                     self.assertEqual(self.req(who, m, p, json=b).status_code, 200)
 
     def test_only_platform_sets_enabled_and_powered_by(self):
-        """代理商改 enabled / show_powered_by 的值 → 403，整个请求不生效（连同一起给的名称）；带了但值没变 → 照常保存、不多记日志
+        """服务商改 enabled / show_powered_by 的值 → 403，整个请求不生效（连同一起给的名称）；带了但值没变 → 照常保存、不多记日志
         （设置页整表提交，决策 P1-17 第 1 条）。平台开通要先有名称；开通后不能清空名称。"""
         p = f"/api/admin/agents/{self.agA}/brand"
         d = self.ok(self.req("admA", "PATCH", p, json={"brand_name": "甲方节能", "show_powered_by": True, "enabled": False}))
@@ -202,8 +202,8 @@ class BrandDbTest(unittest.TestCase):
             self.assertEqual((r.status_code, r.json()["code"]), (422, "brand_invalid"), who)
         self.assertEqual(self.row(self.agA)[:2], (True, "甲方节能"))
         acts = [a for a, _, _ in self.audits(self.agA)]
-        self.assertEqual(acts, ["brand.update", "brand.enable", "brand.update"])   # 名称（代理商）→ 开通 → 关「技术支持」
-        # 开通后代理商按 GET 的结果整表回填提交：值都没变的两项忽略，只改副标题
+        self.assertEqual(acts, ["brand.update", "brand.enable", "brand.update"])   # 名称（服务商）→ 开通 → 关「技术支持」
+        # 开通后服务商按 GET 的结果整表回填提交：值都没变的两项忽略，只改副标题
         full = {k: d[k] for k in ("brand_name", "enabled", "show_powered_by")} | {"tagline": "整表提交"}
         self.assertEqual(self.ok(self.req("admA", "PATCH", p, json=full))["tagline"], "整表提交")
         self.assertEqual(self.row(self.agA)[:3], (True, "甲方节能", "整表提交"))
@@ -252,7 +252,7 @@ class BrandDbTest(unittest.TestCase):
 
     # ---------- 谁看到谁的牌子 ----------
     def test_resolution(self):
-        """未开通 → 缺省；开通后甲的客户、甲的管理员看到甲；平台始终缺省；直营缺省；跨两家按 station_id；看不到的项目 403；代理商停用 → 缺省。"""
+        """未开通 → 缺省；开通后甲的客户、甲的管理员看到甲；平台始终缺省；直营缺省；跨两家按 station_id；看不到的项目 403；服务商停用 → 缺省。"""
         for who in ("vwA", "admA", "platform-admin", "vwD", "mix"):
             with self.subTest(off=who):
                 b = self.brand(who)
@@ -292,9 +292,9 @@ class BrandDbTest(unittest.TestCase):
         self.assertEqual(self.req(None, "GET", f"/api/brand/logo/{self.agA}/icon").status_code, 401)
 
     def test_agent_admin_of_two_follows_dashboard_default(self):
-        """同时管两家代理商的管理员，不传 station_id：按看板缺省选中的项目，不按代理商 id 小的那家（决策 P1-17 第 4 条）。
-        （库里不允许一个账号既是代理商管理员又是客户侧角色：user_scopes_owner_chk，所以跨两家只能是管两家。）
-        造法：新代理商 Y（id 比乙大）接手 sA（id 比 sB 小，是看板缺省），账号管乙和 Y：min(代理商 id) = 乙，看板缺省 = sA = Y。"""
+        """同时管两家服务商的管理员，不传 station_id：按看板缺省选中的项目，不按服务商 id 小的那家（决策 P1-17 第 4 条）。
+        （库里不允许一个账号既是服务商管理员又是客户侧角色：user_scopes_owner_chk，所以跨两家只能是管两家。）
+        造法：新服务商 Y（id 比乙大）接手 sA（id 比 sB 小，是看板缺省），账号管乙和 Y：min(服务商 id) = 乙，看板缺省 = sA = Y。"""
         agY = self.q("INSERT INTO agent (code, name) VALUES (%s, '测试代理戊') RETURNING id", f"zz-br-y-{self.tag}")[0]
         self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agY, self.sA))
         try:
@@ -318,7 +318,7 @@ class BrandDbTest(unittest.TestCase):
             self.su.execute("DELETE FROM agent WHERE id = %s", (agY,))
 
     def test_agent_admin_without_projects_previews_own(self):
-        """名下还没有项目的代理商管理员（看不到任何项目）：不传 station_id 时看自己代理商的牌子（预览）。"""
+        """名下还没有项目的服务商管理员（看不到任何项目）：不传 station_id 时看自己服务商的牌子（预览）。"""
         ag = self.q("INSERT INTO agent (code, name) VALUES (%s, '测试代理丙') RETURNING id", f"zz-br-c-{self.tag}")[0]
         try:
             uid = self.q("INSERT INTO users (login, display_name) VALUES (%s, %s) RETURNING id", f"zz-br-admC-{self.tag}", "丙")[0]
@@ -334,7 +334,7 @@ class BrandDbTest(unittest.TestCase):
             self.su.execute("DELETE FROM agent WHERE id = %s", (ag,))
 
     def test_agent_disable_enable_keeps_brand(self):
-        """走真实的停用 / 启用代理商接口：停用时客户看到刻度云、品牌数据不动；重新启用后原样恢复（决策 P1-17 第 2 条）。"""
+        """走真实的停用 / 启用服务商接口：停用时客户看到刻度云、品牌数据不动；重新启用后原样恢复（决策 P1-17 第 2 条）。"""
         self.enable(self.agA, "甲方节能", tagline="甲副标题", support_phone="0510-1")
         self.ok(self.req("admA", "PUT", f"/api/admin/agents/{self.agA}/brand/images/icon", json={"png_base64": b64(make_png(64, 64))}))
         before_brand, before_row = self.brand("vwA"), self.row(self.agA)
@@ -352,7 +352,7 @@ class BrandDbTest(unittest.TestCase):
             self.assertEqual(self.row(self.agA), before_row)
             self.assertEqual(self.req("vwA", "GET", before_brand["icon_url"]).status_code, 200)
         finally:
-            self.login("admA", f"zz-br-admA-{self.tag}")   # 停用会清掉该代理商管理员的会话，后面的用例要重新登录
+            self.login("admA", f"zz-br-admA-{self.tag}")   # 停用会清掉该服务商管理员的会话，后面的用例要重新登录
 
     def test_default_support_from_platform_settings(self):
         old = self.su.execute("SELECT value FROM platform_setting WHERE key = 'support.phone'").fetchone()
@@ -369,7 +369,7 @@ class BrandDbTest(unittest.TestCase):
     # ---------- 图片 ----------
     def test_images(self):
         """上传 → 摘要 / 地址带版本；取图：Content-Type、nosniff、ETag、带当前版本长期缓存、If-None-Match 304；
-        没开通时只有平台和本代理商管理员能看（预览），开通后本代理商名下项目的账号能看，别家 403；坏图 422；删图；审计不含内容。"""
+        没开通时只有平台和本服务商管理员能看（预览），开通后本服务商名下项目的账号能看，别家 403；坏图 422；删图；审计不含内容。"""
         logo = make_png(480, 120)
         p = f"/api/admin/agents/{self.agA}/brand/images/logo_light"
         d = self.ok(self.req("admA", "PUT", p, json={"png_base64": b64(logo)}))
@@ -450,7 +450,7 @@ class BrandDbTest(unittest.TestCase):
         self.assertEqual((det["before"], det["after"]), ({"tagline": "先到的"}, {"tagline": "后到的"}))
 
     def test_audit_visibility(self):
-        """brand.* 记在代理商甲名下：甲的管理员在操作日志里看得到，乙的看不到；客户侧看不到（内部类）。"""
+        """brand.* 记在服务商甲名下：甲的管理员在操作日志里看得到，乙的看不到；客户侧看不到（内部类）。"""
         self.ok(self.req("admA", "PATCH", f"/api/admin/agents/{self.agA}/brand", json={"tagline": "zz 可见性"}))
         for who, want in (("admA", 1), ("admB", 0), ("vwA", 0), ("platform-admin", 1)):
             with self.subTest(who=who):

@@ -1,12 +1,12 @@
-"""权限唯一入口：一次查 user_scopes 算出当前用户的 Principal（可见站 → 角色、是否平台管理员、管辖的代理商、me 的范围列表）。
+"""权限唯一入口：一次查 user_scopes 算出当前用户的 Principal（可见站 → 角色、是否平台管理员、管辖的服务商、me 的范围列表）。
 
-名词：这里的 agent = 代理商（agent 表 / agent_admin），不是 AI 巡检（newco/agent/）。「项目」= station。
+名词：这里的 agent = 服务商（agent 表 / agent_admin），不是 AI 巡检（newco/agent/）。「项目」= station。
 接口里不要手写角色判断，一律用 Principal 的断言：
     P = authz.principal(c, request)
     P.require_platform_admin("...")                         # 非平台管理员 403
     roles = P.require_station(sid_or_None, "...", ACK_ROLES)  # 对象不存在：平台管理员 404、其他人 403；越权 403
-授权范围：org_unit_id = 该节点及所有下级；station_id = 单站；agent_id = 该代理商名下全部站（station.agent_id，可跨租户）；
-都空 = 整个租户；platform_admin = 整个平台。expires_at 非空且不晚于 now() 的授权不生效（撤销 = 把 expires_at 设为当前时间）；挂在已停用代理商上的授权也不生效。
+授权范围：org_unit_id = 该节点及所有下级；station_id = 单站；agent_id = 该服务商名下全部站（station.agent_id，可跨租户）；
+都空 = 整个租户；platform_admin = 整个平台。expires_at 非空且不晚于 now() 的授权不生效（撤销 = 把 expires_at 设为当前时间）；挂在已停用服务商上的授权也不生效。
 全站只读账号（P2-12c，登记在 platform_reader 表，例如问答专用的 ai-chat）是 user_scopes 之外唯一的权限来源，只在 load 里处理，见 PLATFORM_READER。
 """
 from __future__ import annotations
@@ -25,25 +25,25 @@ CUSTOMER_ROLES = frozenset({"tenant_admin", "site_manager", "operator", "viewer"
 PLATFORM_READER = "platform_reader"
 
 # 管理平台能力表 = 计划 §1.3 角色 × 菜单矩阵（11-15 二改：租户管理员用户与权限可写；运维员 / 巡查员可看操作日志）：{功能: {角色: "rw" | "ro"}}。表里没有的格 = 403（默认拒绝）。
-# 范围（kind）不在表里，由角色决定：platform_admin = 全部；agent_admin = 本代理商；tenant_admin = 本租户；其余 = 本项目。
+# 范围（kind）不在表里，由角色决定：platform_admin = 全部；agent_admin = 本服务商；tenant_admin = 本租户；其余 = 本项目。
 _ALL_RO = {r: "ro" for r in ROLE_ORDER}
 ADMIN_CAPS: dict[str, dict[str, str]] = {
     "overview": {"platform_admin": "ro", "agent_admin": "ro"},                    # 运营概览：两种管理角色的落地页；客户侧无
-    "agents":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 代理商：agent_admin 只有自己的档案页
-    "projects": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},          # 项目（审核 / 换代理商仍只给平台）
+    "agents":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 服务商：agent_admin 只有自己的档案页
+    "projects": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},          # 项目（审核 / 换服务商仍只给平台）
     "users":    {"platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw"},  # 客户侧受限，见细则 2
-    "devices":  {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},           # 设备台账：二期第 7 段起平台 / 代理商写项目设备配置（代理商限本代理商，接口里判）
-    "gateways": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},         # 网关：平台登记 / 生成账号 / 停用（第 6 段，接口里判只给平台）；代理商下发 / 回滚限本代理商项目（第 11 段）
+    "devices":  {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},           # 设备台账：二期第 7 段起平台 / 服务商写项目设备配置（服务商限本服务商，接口里判）
+    "gateways": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},         # 网关：平台登记 / 生成账号 / 停用（第 6 段，接口里判只给平台）；服务商下发 / 回滚限本服务商项目（第 11 段）
     "audit":    dict(_ALL_RO),                                                     # 操作日志；客户侧只看本范围的客户可见类（细则 3）
     "licenses": {**_ALL_RO, "platform_admin": "rw"},                               # 年费许可（项目列表 / 详情里）
-    "models":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 型号库（二期第 1 段）+ 站房类型字典（P7）：代理商只读已启用的
-    "registry": {"platform_admin": "rw", "agent_admin": "rw"},                     # 设备库（二期第 3 段）：代理商写受限（本代理商名下，接口里判）
+    "models":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 型号库（二期第 1 段）+ 站房类型字典（P7）：服务商只读已启用的
+    "registry": {"platform_admin": "rw", "agent_admin": "rw"},                     # 设备库（二期第 3 段）：服务商写受限（本服务商名下，接口里判）
     "twin_models": {"platform_admin": "ro"},                                       # 旧「模型库」页（3D 图元模板清单）：仍只给平台管理员
-    "twin_layout": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},     # 孪生图（组态孪生图计划 §2.2）：平台 / 代理商可编辑发布（代理商限本代理商，接口里判），客户侧只读
+    "twin_layout": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},     # 孪生图（组态孪生图计划 §2.2）：平台 / 服务商可编辑发布（服务商限本服务商，接口里判），客户侧只读
     "alarms":   {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 告警中心（二期第 16 段，§6.2）：巡查员 / AI 巡检账号只读
     "maintenance": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 维护窗口：时长上限按角色在接口里判（alarm_lifecycle.MAINT_MAX_S）
     "settings": {"platform_admin": "rw"},                                          # 平台设置（占位）
-    "brand":    {"platform_admin": "rw", "agent_admin": "rw"},                     # 品牌（贴牌，P1-17）：代理商只能读写自己的（接口里判）；开通 / 关闭只给平台
+    "brand":    {"platform_admin": "rw", "agent_admin": "rw"},                     # 品牌（贴牌，P1-17）：服务商只能读写自己的（接口里判）；开通 / 关闭只给平台
     "account":  {r: "rw" for r in ROLE_ORDER},                                     # 我的账号（本人）
 }
 # 只读账号：能力表里的 rw 一律降成 ro（含本人改密）。演示账号 demo-admin 的密码是公开的（§1.3 细则 2 末句），
@@ -109,7 +109,7 @@ class Principal:
     user: dict
     stations: dict[int, frozenset[str]]   # 可见站 id → 授予该站的角色集合
     is_platform_admin: bool
-    agent_ids: frozenset[int]             # agent_admin 管辖的代理商 id
+    agent_ids: frozenset[int]             # agent_admin 管辖的服务商 id
     scopes: list[dict] = field(default_factory=list)   # /api/auth/me 的 scopes
 
     def roles(self, station_id: int | None) -> frozenset[str] | None:
@@ -222,7 +222,7 @@ def _scope_json(role, role_name, tid, tname, ou, st_code, st_name, ag_id, ag_nam
     if role == "platform_admin":
         kind, label = "platform", "全部（整个平台）"
     elif ag_id is not None:
-        kind, label = "agent", f"代理商「{ag_name}」名下全部站点"
+        kind, label = "agent", f"服务商「{ag_name}」名下全部站点"
     elif st_code:
         kind, label = "station", f"{tname} / {st_name}"
     elif ou:
@@ -251,7 +251,7 @@ def from_rows(user: dict, rows) -> Principal:
 
 
 def platform_reader(user: dict, station_ids) -> Principal:
-    """全站只读账号的 Principal（纯逻辑）：可见站 = 传入的全部站，每站角色只有 PLATFORM_READER；不是平台管理员、没有代理商、
+    """全站只读账号的 Principal（纯逻辑）：可见站 = 传入的全部站，每站角色只有 PLATFORM_READER；不是平台管理员、没有服务商、
     scopes 为空（/api/admin/me 的 role 为空、caps 全 none）。它在 user_scopes 里即使有行也不看——登记表优先，权限只有这一种。"""
     return Principal(user=user, stations={sid: frozenset({PLATFORM_READER}) for sid in station_ids},
                      is_platform_admin=False, agent_ids=frozenset(), scopes=[])
@@ -266,7 +266,7 @@ def load(c, user: dict) -> Principal:
 
 
 # SCOPE_SQL 的反查：某站上有哪些人、各持什么角色（指派候选人用，GET /api/admin/alarms/{id}/assignees）。条件逐条对应 SCOPE_SQL 的
-# sc / ou / vis：过期授权、挂在停用代理商上的授权不算；组织节点授权 = 站所在节点及其所有上级；另外只要启用中的账号（停用账号登录不了，
+# sc / ou / vis：过期授权、挂在停用服务商上的授权不算；组织节点授权 = 站所在节点及其所有上级；另外只要启用中的账号（停用账号登录不了，
 # 指派接口也不收）。和正查的等价由 tests/test_alarm_assignees_db.py 逐账号 × 逐站钉住：改 SCOPE_SQL 时两处一起改。
 # 全站只读账号（platform_reader）不在这里：它不是站上的人（不进用户列表、人数统计、指派候选人），等价测试把它排除在外。
 STATION_USERS_SQL = """

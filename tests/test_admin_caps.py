@@ -16,7 +16,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "projects": (W, W, R, R, R, R),
     "users":    (W, W, W, W, N, N),
     "devices":  (W, W, R, R, R, R),
-    "gateways": (W, W, R, R, R, R),   # 二期第 6 段：平台登记 / 生成账号 / 停用；第 11 段：代理商下发（本代理商项目）
+    "gateways": (W, W, R, R, R, R),   # 二期第 6 段：平台登记 / 生成账号 / 停用；第 11 段：服务商下发（本服务商项目）
     "audit":    (R, R, R, R, R, R),
     "licenses": (W, R, R, R, R, R),
     "models":   (W, R, N, N, N, N),
@@ -24,9 +24,9 @@ EXPECTED = {   # 列顺序同 ROLES
     "alarms":   (W, W, W, W, W, R),   # 二期第 16 段 §6.2：告警中心；巡查员（含 AI 巡检账号）只读
     "maintenance": (W, W, W, W, W, R),   # 维护窗口（时长上限按角色在接口里判）
     "settings": (W, N, N, N, N, N),
-    "brand":    (W, W, N, N, N, N),   # P1-17 贴牌：代理商只能写自己的（接口里判），开通 / 关闭只给平台
+    "brand":    (W, W, N, N, N, N),   # P1-17 贴牌：服务商只能写自己的（接口里判），开通 / 关闭只给平台
     "twin_models": (R, N, N, N, N, N),
-    "twin_layout": (W, W, R, R, R, R),   # 组态孪生图计划 §2.1 / §2.2（Q2 = B）：平台 + 代理商编辑发布，客户侧只读
+    "twin_layout": (W, W, R, R, R, R),   # 组态孪生图计划 §2.1 / §2.2（Q2 = B）：平台 + 服务商编辑发布，客户侧只读
     "account":  (W, W, W, W, W, W),
 }
 KIND = {"platform_admin": "platform", "agent_admin": "agent", "tenant_admin": "tenant",
@@ -37,7 +37,7 @@ USER = {"id": 7, "login": "u", "display_name": "U", "tenant_id": "t-demo"}
 def row(role, tid="t-demo", st_code=None, ag_id=None, sids=()):
     tid = None if role in ("platform_admin", "agent_admin") else tid
     return (role, role + "-name", tid, "示例集团" if tid else None, None, st_code, st_code, ag_id,
-            "示例代理商" if ag_id else None, list(sids))
+            "示例服务商" if ag_id else None, list(sids))
 
 
 def principal(role, sids=(1, 2)):
@@ -175,7 +175,7 @@ class GrantMatrixTest(unittest.TestCase):
         self.assertFalse(ta.can_grant("tenant_admin", 3) or ta.can_grant("site_manager", 9))
         ag = self.p({5: {"agent_admin"}}, ["agent_admin"], agents=[1])
         self.assertTrue(ag.can_grant("site_manager", 5))
-        self.assertFalse(ag.can_grant("site_manager", 6) or ag.can_grant("agent_admin", None))   # 代理商甲给乙的站
+        self.assertFalse(ag.can_grant("site_manager", 6) or ag.can_grant("agent_admin", None))   # 服务商甲给乙的站
         pa = self.p({1: {"platform_admin"}}, ["platform_admin"])
         self.assertTrue(pa.can_grant("agent_admin", None) and pa.can_grant("viewer", 99))
         self.assertFalse(pa.can_grant("platform_admin", None) or pa.can_grant("tenant_admin", 1))
@@ -199,7 +199,7 @@ class GrantMatrixTest(unittest.TestCase):
 
 
 class PrivilegedLicenceFieldsTest(unittest.TestCase):
-    """关口 D（Codex 高）：许可备注 / 历史 / 代理商内部字段按站判，混合角色的乙站按客户口径。"""
+    """关口 D（Codex 高）：许可备注 / 历史 / 服务商内部字段按站判，混合角色的乙站按客户口径。"""
 
     def sc(self, kind, agent_ids=()):
         return authz.AdminScope("licenses", "ro", kind, None if kind == "platform" else frozenset({1, 2}),
@@ -208,7 +208,7 @@ class PrivilegedLicenceFieldsTest(unittest.TestCase):
     def test_per_station(self):
         self.assertTrue(api_admin._privileged(self.sc("platform"), None))
         self.assertTrue(api_admin._privileged(self.sc("agent", {3}), 3))
-        self.assertFalse(api_admin._privileged(self.sc("agent", {3}), 4))     # 甲站代理商管理员看乙站（只是巡查员）
+        self.assertFalse(api_admin._privileged(self.sc("agent", {3}), 4))     # 甲站服务商管理员看乙站（只是巡查员）
         self.assertFalse(api_admin._privileged(self.sc("agent", {3}), None))
         for k in ("tenant", "station"):
             self.assertFalse(api_admin._privileged(self.sc(k, {3}), 3))

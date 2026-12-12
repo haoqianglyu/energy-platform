@@ -70,7 +70,7 @@ def check(c, station_id: int | None) -> None:
 
 def info(stage: str, since: datetime | None, contract_no: str | None, signed_on: date | None, delivered_on: date | None,
          today: date, internal: bool) -> dict:
-    """项目接口里的阶段字段。lead_days = 进入跟进阶段到今天（北京时间）的天数，只在跟进阶段给；合同编号只给平台 / 本代理商。"""
+    """项目接口里的阶段字段。lead_days = 进入跟进阶段到今天（北京时间）的天数，只在跟进阶段给；合同编号只给平台 / 本服务商。"""
     lead_days = None
     if stage == "lead" and since is not None:
         from .license import TZ

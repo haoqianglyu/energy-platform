@@ -1,7 +1,7 @@
 <script setup>
 // 项目设备列表里的「资产编码」一格（P1-10，代替原来的 SN 列）：在用的行是现在这台硬件；已移出的行是移出前那台（prev_asset）和它的去向
 // （闲置 / 维修中 / 已报废 / 已装到别的设备上）。能看设备库（registry 能力）就点进硬件详情。
-// 代理商看已不在自己名下的硬件时后端不给状态（status = null），这里既不出状态标签也不给链接（硬件详情会 404）。
+// 服务商看已不在自己名下的硬件时后端不给状态（status = null），这里既不出状态标签也不给链接（硬件详情会 404）。
 import { computed } from 'vue'
 import { can } from '../me.js'
 import { rowHardware, PREV_TONE } from '../devcfg.js'

@@ -1,6 +1,6 @@
 <script setup>
-// 一家代理商的贴牌设置（P1-18，接口 P1-17：GET / PATCH /api/admin/agents/{id}/brand、PUT / DELETE …/brand/images/{kind}）。
-// 代理商管理员在「品牌设置」页改自己的；平台管理员在代理商详情的「品牌」页签里开通 / 关闭、改「技术支持：刻度云」、也能编辑。
+// 一家服务商的贴牌设置（P1-18，接口 P1-17：GET / PATCH /api/admin/agents/{id}/brand、PUT / DELETE …/brand/images/{kind}）。
+// 服务商管理员在「品牌设置」页改自己的；平台管理员在服务商详情的「品牌」页签里开通 / 关闭、改「技术支持：刻度云」、也能编辑。
 // 开通和技术支持字样只看接口给的 can_set_enabled / can_set_powered_by：不能改的只读显示，提交时也不带（决策记录 2026-12-10 第 1 条）。
 // 图片：上传前先在前端查 PNG 和大小给好懂的提示（brandImage.js），最终以后端 422 brand_invalid 的原话为准。
 import { ref, computed, watch } from 'vue'
@@ -100,7 +100,7 @@ const pvContact = computed(() => supportText({ name: form.value.support_name, ph
         <div class="border-b px-4 py-3 sm:px-5"><h2 class="font-medium">开通状态</h2></div>
         <div class="flex flex-col gap-3 px-4 py-4 text-sm sm:px-5">
           <template v-if="d.can_set_enabled">
-            <TickBox :checked="form.enabled" :disabled="!rw" data-testid="brand-enabled" @change="form.enabled = $event.target.checked">开通贴牌（客户登录后看到这家代理商的牌子）</TickBox>
+            <TickBox :checked="form.enabled" :disabled="!rw" data-testid="brand-enabled" @change="form.enabled = $event.target.checked">开通贴牌（客户登录后看到这家服务商的牌子）</TickBox>
           </template>
           <p v-else data-testid="brand-enabled-ro"><span class="text-muted-foreground">贴牌：</span>{{ d.enabled ? '已开通' : '未开通' }}<span class="text-muted-foreground">（由平台开通）</span></p>
           <template v-if="d.can_set_powered_by">

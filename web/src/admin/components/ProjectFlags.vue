@@ -1,6 +1,6 @@
 <script setup>
-// 报备单的标记：跨区、疑似重复（暖色软底 + 图标，不闪不抖）；省市不一致（P1-04，所选与地址解析的市不同）用红色，审核时要先核对。
-// 平台管理员拿到 flags.duplicates（命中对象）；代理商只有 flags.duplicate_hint（「与已有项目疑似重复」，不说是谁）。
+// 登记单的标记：跨区、疑似重复（暖色软底 + 图标，不闪不抖）；省市不一致（P1-04，所选与地址解析的市不同）用红色，审核时要先核对。
+// 平台管理员拿到 flags.duplicates（命中对象）；服务商只有 flags.duplicate_hint（「与已有项目疑似重复」，不说是谁）。
 import { computed } from 'vue'
 import { MapPinned, Copy, MapPinX } from '@lucide/vue'
 

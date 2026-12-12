@@ -4,7 +4,7 @@
 
 纯逻辑用例直接跑；库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。
 
-库用例自己建一个站（只借演示站的租户和组织节点，归 agent_demo 的代理商），设备走真实的配入 / 移出接口
+库用例自己建一个站（只借演示站的租户和组织节点，归 agent_demo 的服务商），设备走真实的配入 / 移出接口
 （接口用 newco_api 账号）。场景配置用假的（只替换这个测试站的那一份，别的站照旧读仓库里的文件）。
 """
 import os
@@ -87,10 +87,10 @@ class RemoveSceneDbTest(unittest.TestCase):
         cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
                        "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = 'platform-admin'", (auth.token_hash(cls.token),))
         cls.client = TestClient(api.app)
-        # 越权用的账号：别的代理商的管理员（自建，看不到这个测试站）；本站所在租户的巡查员、租户管理员（种子账号，没有设备写能力）
+        # 越权用的账号：别的服务商的管理员（自建，看不到这个测试站）；本站所在租户的巡查员、租户管理员（种子账号，没有设备写能力）
         tag = uuid.uuid4().hex[:6]
         cls.other_agent = q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-sc-{tag}", f"测试代理乙 {tag}")[0]
-        cls.other_uid = q("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, %s, '别的代理商管理员') RETURNING id",
+        cls.other_uid = q("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, %s, '别的服务商管理员') RETURNING id",
                           f"zz-sc-agadm-{tag}")[0]
         cls.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'agent_admin', %s)",
                        (cls.other_uid, cls.other_agent))
@@ -197,9 +197,9 @@ class RemoveSceneDbTest(unittest.TestCase):
             self.assertEqual(self.snap(), before, "被拒的请求不能改库")
             self.assertEqual(self.q("SELECT d.status, a.status, (SELECT ended_at FROM alarm WHERE id = %s) FROM device d "
                                     "JOIN device_asset a ON a.id = d.asset_id WHERE d.id = %s", al, used["id"]), ("active", "installed", None))
-            # 越权：场景引用检查排在可见范围校验（_device 里的 _visible）之后。看不到这个站的人（别的代理商的管理员）拿到的是
+            # 越权：场景引用检查排在可见范围校验（_device 里的 _visible）之后。看不到这个站的人（别的服务商的管理员）拿到的是
             # 和「设备不存在」一样的 404，没有写能力的本站角色是 403；两种响应里都没有场景配置的内容，库不变。
-            # 钉的是顺序：把 _scene_refs 的调用挪到 _device(...) 之前，别的代理商的管理员就会拿到 409 和角色名 / 测点 / 趋势图标题 / 规则名。
+            # 钉的是顺序：把 _scene_refs 的调用挪到 _device(...) 之前，别的服务商的管理员就会拿到 409 和角色名 / 测点 / 趋势图标题 / 规则名。
             leaks = (used["code"], "p_zz", "p_total", "测试趋势", "zz_fault", "场景")
             for who, status, code in (("other-agent", 404, "not_found"), ("viewer", 403, None), ("demo-admin", 403, None)):
                 with self.subTest(who=who):

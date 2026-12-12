@@ -1,4 +1,4 @@
-// P1-14 用电分类字典页（型号库「用电大类」页签）：平台管理员能改大类和预置细分，代理商只读；页签按开关显隐。真组件，只 mock 接口。
+// P1-14 用电分类字典页（型号库「用电大类」页签）：平台管理员能改大类和预置细分，服务商只读；页签按开关显隐。真组件，只 mock 接口。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
@@ -65,7 +65,7 @@ describe('字典页（型号库「用电大类」）', () => {
     done(); await settle()
     expect($('ecat-row-hvac').textContent).toContain('停用'); expect(api.updateEnergyCategory).toHaveBeenCalledTimes(1)
   })
-  test('代理商：只读，没有编辑按钮', async () => {
+  test('服务商：只读，没有编辑按钮', async () => {
     as('agent_admin')
     await mnt(EnergyDictTab)
     expect($('ecat-row-hvac')).not.toBeNull(); expect($('ecat-edit-hvac')).toBeNull(); expect($('ecat-toggle-hvac')).toBeNull()

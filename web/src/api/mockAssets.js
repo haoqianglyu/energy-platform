@@ -1,5 +1,5 @@
-// 本地模拟：设备库接口（/api/admin/assets*，契约见 newco/api_admin_assets.py）。型号从 mockModels 取，代理商从 mock.js 的 adminDb 取。
-// 平台管理员看全部；代理商管理员只看本代理商名下（看不到在库的和别家的）；录入 / 导入 / 分配 / 收回 / 报废只给平台。
+// 本地模拟：设备库接口（/api/admin/assets*，契约见 newco/api_admin_assets.py）。型号从 mockModels 取，服务商从 mock.js 的 adminDb 取。
+// 平台管理员看全部；服务商管理员只看本服务商名下（看不到在库的和别家的）；录入 / 导入 / 分配 / 收回 / 报废只给平台。
 import { modelsApi } from './mockModels.js'
 import { ASSET_STATUS } from '../admin/assets.js'
 import { mockList, MockListError } from '../lib/listing.js'
@@ -35,9 +35,9 @@ function init(agents) {
     db.list.push(a)
     ev(a, 'create', null, 'in_stock', '平台管理员', {}, a.created_at)
     if (agent) ev(a, 'allocate', 'in_stock', 'allocated', '平台管理员', { agent_id: agent.id }, iso((38 - k) * 24 * H))
-    if (inst || st === 'repair' || st === 'scrapped') ev(a, 'install', 'allocated', 'installed', '代理商管理员', { station_id: (inst ? a.project : PROJ[0]).id }, iso((30 - k) * 24 * H))
-    if (st === 'repair' || st === 'scrapped') ev(a, 'remove', 'installed', 'allocated', '代理商管理员', { station_id: PROJ[0].id }, iso(4 * 24 * H))
-    if (st === 'repair') ev(a, 'repair', 'allocated', 'repair', '代理商管理员', { note: '485 口不通，返厂' }, iso(3 * 24 * H))
+    if (inst || st === 'repair' || st === 'scrapped') ev(a, 'install', 'allocated', 'installed', '服务商管理员', { station_id: (inst ? a.project : PROJ[0]).id }, iso((30 - k) * 24 * H))
+    if (st === 'repair' || st === 'scrapped') ev(a, 'remove', 'installed', 'allocated', '服务商管理员', { station_id: PROJ[0].id }, iso(4 * 24 * H))
+    if (st === 'repair') ev(a, 'repair', 'allocated', 'repair', '服务商管理员', { note: '485 口不通，返厂' }, iso(3 * 24 * H))
     if (st === 'scrapped') ev(a, 'scrap', 'allocated', 'scrapped', '平台管理员', { reason: '雷击烧毁' }, iso(2 * 24 * H))
   }
 }
@@ -136,8 +136,8 @@ export function assetsApi(method, p, q, body, me, agents) {
     if (body.confirm !== true) return err(400, 'confirm: 必须为 true')
     const as = body.asset_ids.map((id) => db.list.find((a) => a.id === id)); if (as.some((a) => !a)) return err(404, '设备不存在')
     if (m[1] === 'allocate') {
-      const g = agents.find((y) => y.id === body.agent_id); if (!g) return err(404, '代理商不存在')
-      if (g.status !== 'active') return err(409, '代理商已停用')
+      const g = agents.find((y) => y.id === body.agent_id); if (!g) return err(404, '服务商不存在')
+      if (g.status !== 'active') return err(409, '服务商已停用')
       if (as.some((a) => a.status !== 'in_stock')) return err(409, '有设备不在库')
       for (const a of as) { a.status = 'allocated'; a.agent = { id: g.id, name: g.name }; ev(a, 'allocate', 'in_stock', 'allocated', actor, { agent_id: g.id }) }
     } else {

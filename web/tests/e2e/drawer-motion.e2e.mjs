@@ -5,7 +5,7 @@
 // 只读：只打开抽屉、取消，不提交任何写操作。不在 CI 跑（要浏览器 + 账号），发版前后手动跑：
 //   ADMIN_PW=... [ADMIN_USER=admin] [AGENT_USER=demo-agent AGENT_PW=...] [ADMIN_BASE=...] [DASH_BASE=...] [LOCAL_DIST=$PWD/dist] \
 //   PLAYWRIGHT=/path/to/node_modules/playwright node tests/e2e/drawer-motion.e2e.mjs
-// 没给代理商账号就跳过需要代理商的场景；失败时退出码 1。
+// 没给服务商账号就跳过需要服务商的场景；失败时退出码 1。
 import { createRequire } from 'node:module'
 import { readFile } from 'node:fs/promises'
 import { join, extname } from 'node:path'
@@ -19,13 +19,13 @@ const USERS = {
 }
 if (!USERS.admin.pw) { console.error('ADMIN_PW is required'); process.exit(1) }
 
-// as：admin / agent（代理商）；mobile：390×844 + 触屏；vw：桌面视口宽（默认 1440）
+// as：admin / agent（服务商）；mobile：390×844 + 触屏；vw：桌面视口宽（默认 1440）
 // instantClose：SheetContent 跟着选中项 v-if 挂 / 卸，关闭即卸载、本来就没有退出动画（Applications.vue、Alarms.vue），关闭只查「消失」
 const SCENARIOS = [
-  { name: '管理平台·项目·报备项目', base: ADMIN, as: 'agent', path: '/projects', trigger: '[data-testid=project-apply]', drawer: '[data-testid=application-drawer]' },
-  { name: '管理平台·我的报备·报备项目', base: ADMIN, as: 'agent', path: '/projects/applications', trigger: '[data-testid=project-apply]', drawer: '[data-testid=application-drawer]' },
-  { name: '管理平台·报备审核抽屉（点报备单）', base: ADMIN, as: 'admin', path: '/projects/applications', pre: ['[role=tab]:has-text("全部")'], trigger: '[data-testid^=app-row-]', drawer: '[data-testid=app-sheet]', instantClose: true },
-  { name: '管理平台·新建代理商', base: ADMIN, as: 'admin', path: '/agents', trigger: '[data-testid=agent-new]', drawer: '[data-testid=agent-drawer]' },
+  { name: '管理平台·项目·登记项目', base: ADMIN, as: 'agent', path: '/projects', trigger: '[data-testid=project-apply]', drawer: '[data-testid=application-drawer]' },
+  { name: '管理平台·我的登记·登记项目', base: ADMIN, as: 'agent', path: '/projects/applications', trigger: '[data-testid=project-apply]', drawer: '[data-testid=application-drawer]' },
+  { name: '管理平台·登记审核抽屉（点登记单）', base: ADMIN, as: 'admin', path: '/projects/applications', pre: ['[role=tab]:has-text("全部")'], trigger: '[data-testid^=app-row-]', drawer: '[data-testid=app-sheet]', instantClose: true },
+  { name: '管理平台·新建服务商', base: ADMIN, as: 'admin', path: '/agents', trigger: '[data-testid=agent-new]', drawer: '[data-testid=agent-drawer]' },
   { name: '管理平台·新建账号', base: ADMIN, as: 'admin', path: '/users', trigger: '[data-testid=user-new]', drawer: '[data-testid=user-drawer]' },
   { name: '管理平台·项目行详情抽屉（ListDrawer）', base: ADMIN, as: 'admin', path: '/projects', trigger: '[data-open-id]:visible', drawer: '[data-testid=list-drawer]' },
   { name: '管理平台·设备台账行详情抽屉（ListDrawer）', base: ADMIN, as: 'admin', path: '/devices', trigger: '[data-open-id]:visible', drawer: '[data-testid=list-drawer]' },

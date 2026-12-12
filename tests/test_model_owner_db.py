@@ -127,7 +127,7 @@ class ModelOwnerMigrationDbTest(unittest.TestCase):
         with self.assertRaises(self.psycopg.errors.UniqueViolation), self.su.transaction():   # 两条同号的平台型号仍报重复
             self.model(no.lower().replace("-", " "))
         self.model(no, a, "private")                       # 私有和公共同号：库里放行（提示「公共库已有」是 P2-06b 接口的事）
-        self.model(no, b, "private")                       # 两家代理商各自私有：不互相撞号
+        self.model(no, b, "private")                       # 两家服务商各自私有：不互相撞号
         with self.assertRaises(self.psycopg.errors.UniqueViolation), self.su.transaction():
             self.model(no + "_", a, "private")             # 同一家自己重复
         with self.assertRaises(self.psycopg.errors.CheckViolation), self.su.transaction():
@@ -136,7 +136,7 @@ class ModelOwnerMigrationDbTest(unittest.TestCase):
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class ModelOwnerIsolationDbTest(unittest.TestCase):
-    """代理商 A = agent_demo 的代理商；B = 新建的代理商。A 看得见公共 + A 私有，B 的私有在每个入口都 403；平台全看得见。"""
+    """服务商 A = agent_demo 的服务商；B = 新建的服务商。A 看得见公共 + A 私有，B 的私有在每个入口都 403；平台全看得见。"""
     @classmethod
     def setUpClass(cls):
         import psycopg
@@ -215,7 +215,7 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
                 brands = {b["id"]: b["model_count"] for b in self.st(self.req(who, "GET", "/api/admin/models/brands"), 200)["items"]}
                 self.assertEqual(brands.get(self.bA), 1)
                 self.assertEqual(self.bB in brands, plat)
-                self.assertEqual(brands[self.pub], self.q(   # 公共品牌的计数：代理商不含 bg（B 挂在公共品牌下的私有型号）
+                self.assertEqual(brands[self.pub], self.q(   # 公共品牌的计数：服务商不含 bg（B 挂在公共品牌下的私有型号）
                     "SELECT count(*) FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.brand_id = %s "
                     "AND (%s OR (m.status = 'active' AND c.status = 'active' AND m.id <> %s))", self.pub, plat, m["bg"])[0])
                 for k in ("pub", "a", "b", "bg"):
@@ -228,14 +228,14 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
                 self.st(self.req(who, "GET", "/api/admin/models", params={"brand_id": self.bA}), 200)
                 self.st(self.req(who, "GET", "/api/admin/assets", params={"brand_id": self.bB}), 200 if plat else 403)
                 self.st(self.req(who, "GET", "/api/admin/assets", params={"brand_id": self.bA}), 200)
-                # 不存在的 id：代理商和看不见的一样 403（missing_status），平台照旧 404 / 空列表
+                # 不存在的 id：服务商和看不见的一样 403（missing_status），平台照旧 404 / 空列表
                 for path, params in (("/api/admin/models/999999999", {}), ("/api/admin/models/999999999/specs", {}),
                                      ("/api/admin/models", {"brand_id": 999999999}), ("/api/admin/assets", {"model_id": 999999999}),
                                      ("/api/admin/assets", {"brand_id": 999999999})):
                     self.st(self.req(who, "GET", path, params=params), 403 if not plat else (404 if "999999999" in path else 200))
 
     def test_write_assign_replace(self):
-        """配入（三种给法）、原位更换：私有型号只能进归属代理商的站，代理商和平台一样（Codex 必修 1，写侧）。"""
+        """配入（三种给法）、原位更换：私有型号只能进归属服务商的站，服务商和平台一样（Codex 必修 1，写侧）。"""
         dev = f"/api/admin/projects/{self.sid}/config-devices"
         for i, body in enumerate(({"model": {"model_id": self.m["b"]}}, {"customer": {"model_id": self.m["b"]}}, {"asset_id": self.asset["b"]})):
             with self.subTest(body=body):
@@ -250,7 +250,7 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT count(*) FROM device WHERE model_id = %s", self.m["b"])[0], 1)
 
     def test_write_allocate_gateway_station(self):
-        """平台分配台账、登记网关（新建 / 现成资产）、项目换代理商：同样按目标代理商判。"""
+        """平台分配台账、登记网关（新建 / 现成资产）、项目换服务商：同样按目标服务商判。"""
         P = "platform-admin"
         fresh = [self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", self.m[k], f"ZZ-OWN-NEW-{k}")[0] for k in ("b", "gw")]
         alloc = lambda ids, ag: self.req(P, "POST", "/api/admin/assets/allocate", json={"asset_ids": ids, "agent_id": ag, "confirm": True})   # noqa: E731
@@ -316,7 +316,7 @@ class ModelOwnerIsolationDbTest(unittest.TestCase):
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class ModelOwnerFlagOffBaselineDbTest(unittest.TestCase):
     def test_matches_pre_merge_baseline(self):
-        """AGENT_MODELS 关（库里只有公共型号）：可见范围过滤用到的每个入口，平台管理员和代理商管理员的状态码和完整响应、孪生底图取到的
+        """AGENT_MODELS 关（库里只有公共型号）：可见范围过滤用到的每个入口，平台管理员和服务商管理员的状态码和完整响应、孪生底图取到的
         型号字段，和合并前 main（29cb0c1）跑出来的基线逐条相同（下面改写的 3 条是有意的 404 → 403，基线文件本身不动）。基线怎么生成见 fixtures/model_owner_off_baseline_gen.py。"""
         import psycopg
         spec = importlib.util.spec_from_file_location("model_owner_off_baseline_gen", FIX / "model_owner_off_baseline_gen.py")
@@ -325,7 +325,7 @@ class ModelOwnerFlagOffBaselineDbTest(unittest.TestCase):
         want = json.loads((FIX / "model_owner_off_baseline.json").read_text(encoding="utf-8"))
         with psycopg.connect(DSN, autocommit=True) as su:
             got = gen.run(su)
-        for w in want:   # 有意的变化（评审第 1 轮）：代理商按 id 请求不存在 / 看不见（草稿）的型号 404 → 403，同 missing_status
+        for w in want:   # 有意的变化（评审第 1 轮）：服务商按 id 请求不存在 / 看不见（草稿）的型号 404 → 403，同 missing_status
             if w[0] == "agent_demo" and w[2].startswith("/api/admin/models/<n>") and w[3] == 404:
                 w[3:] = [403, {"detail": "没有权限使用这个型号", "code": "out_of_scope"}]
         self.assertEqual(len(got), len(want))

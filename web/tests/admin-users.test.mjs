@@ -10,7 +10,7 @@ const u = (over = {}) => ({ id: 9, login: 'x', status: 'active', manageable: tru
 test('平台管理员：任一站可授三个项目角色', () => {
   assert.deepEqual(grantableRoles(fixtureMe('platform_admin'), { roles: [] }), ['site_manager', 'operator', 'viewer'])
 })
-test('代理商管理员 / 租户管理员：自己持有角色的站上可授三个项目角色', () => {
+test('服务商管理员 / 租户管理员：自己持有角色的站上可授三个项目角色', () => {
   assert.deepEqual(grantableRoles(fixtureMe('agent_admin'), ST[2]), ['site_manager', 'operator', 'viewer'])
   assert.deepEqual(grantableRoles(fixtureMe('tenant_admin'), ST[3]), ['site_manager', 'operator', 'viewer'])
 })

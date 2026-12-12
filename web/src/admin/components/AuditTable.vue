@@ -16,9 +16,9 @@ const props = defineProps({ params: { type: Object, default: () => ({}) }, pageS
 const emit = defineEmits(['loaded'])
 const open = ref(new Set())
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '')
-// 对象列：优先名称，其次登录名 / 编码；都没有时写「代理商 12」这类中文类型 + id，不露 agent #12
-const TYPE = { application: '报备单', agent: '代理商', user: '账号', alarm: '告警', station: '项目', settings: '平台设置', audit: '操作日志', grant: '授权', tenant: '客户' }
-const ROLE = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
+// 对象列：优先名称，其次登录名 / 编码；都没有时写「服务商 12」这类中文类型 + id，不露 agent #12
+const TYPE = { application: '登记单', agent: '服务商', user: '账号', alarm: '告警', station: '项目', settings: '平台设置', audit: '操作日志', grant: '授权', tenant: '客户' }
+const ROLE = { platform_admin: '平台管理员', agent_admin: '服务商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const d = (it, k) => it.detail?.[k] || it.detail?.after?.[k] || it.detail?.before?.[k]
 const target = (it) => it.detail?.station_name || (it.target_type === 'station' && props.stationNames[it.target_id]) || d(it, 'name') || d(it, 'login') || d(it, 'code') || d(it, 'agent_name') ||
   (it.target_type ? `${TYPE[it.target_type] || it.target_type}${it.target_id ? ' ' + it.target_id : ''}` : '—')
@@ -33,7 +33,7 @@ const who = (it) => (it.actor_name || it.actor_login || '—') + (ROLE[it.actor_
 const detailText = (it) => (it.detail && Object.keys(it.detail).length ? JSON.stringify(it.detail, null, 2) : '')
 
 // 游标分页（列表分页规范 §4、§7）：筛选由父组件经 params 传入，进请求不在前端过滤；params 变化 → 回第一页（anchor 保留）。
-// full + url：操作日志页顶层，sort / anchor / page_size 写地址栏；详情页里的嵌入表（代理商 / 项目详情、我的账号）不写地址栏。
+// full + url：操作日志页顶层，sort / anchor / page_size 写地址栏；详情页里的嵌入表（服务商 / 项目详情、我的账号）不写地址栏。
 const list = useServerList({
   fetch: (p, { signal }) => api.audit({ ...props.params, ...p }, { signal }),
   mode: 'cursor', sort: '-at', pageSize: props.pageSize, timeSort: { desc: '-at', asc: 'at' },

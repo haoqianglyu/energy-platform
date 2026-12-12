@@ -1,9 +1,9 @@
 <script setup>
-// 项目详情的年费许可卡片：状态、起止日期、剩余天数。平台 / 代理商另看类型、备注和历史；只有平台管理员能续费、改到期日
+// 项目详情的年费许可卡片：状态、起止日期、剩余天数。平台 / 服务商另看类型、备注和历史；只有平台管理员能续费、改到期日
 // （ConfirmDanger 输入站码确认，对应后端 confirm）。客户侧只读，接口本来就不给类型 / 备注 / 历史（§1.3 细则 4）。
 // 未开通（not_activated，P1-08）：项目在跟进阶段、还没有许可行——只写一句什么时候开通，不出起止日期，也不给续费（后端跟进阶段续费 409）。
 // 产品模块（P1-12）：卡片上写开通了哪些（客户侧也写）；续费对话框勾模块（缺省沿用当前）；平台管理员另有「改开通模块」（加购 / 减购，
-// POST license/products，到期日不变），代理商、客户没有这个入口。未开通的项目不写模块。
+// POST license/products，到期日不变），服务商、客户没有这个入口。未开通的项目不写模块。
 import { bjDay } from '@/format.js'
 import { ref, computed, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -30,10 +30,10 @@ const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.lice
 async function load() { err.value = ''; try { l.value = await api.projectLicense(props.project.id) } catch (e) { err.value = errText(e) } }
 watch(() => props.project.id, load, { immediate: true })
 loadSupport()
-// 客户侧的「续费请联系服务商」后面接谁的客服：按这个项目取品牌（跨两家代理商的账号也对得上，P1-18）；取失败不显示客服行
+// 客户侧的「续费请联系服务商」后面接谁的客服：按这个项目取品牌（跨两家服务商的账号也对得上，P1-18）；取失败不显示客服行
 const projBrand = ref(null)
 watch(() => props.project.id, async (id) => { projBrand.value = null; if (inner.value) return; const b = await api.currentBrand(id).catch(() => false); if (id === props.project.id) projBrand.value = b }, { immediate: true })
-const contact = computed(() => (projBrand.value ? contactLine(projBrand.value, support.value) : ''))   // 品牌没取到前、取失败都不显示（只留原文案），免得给经销商的客户看平台客服
+const contact = computed(() => (projBrand.value ? contactLine(projBrand.value, support.value) : ''))   // 品牌没取到前、取失败都不显示（只留原文案），免得给服务商的客户看平台客服
 const KIND = { paid: '付费', internal: '内部' }
 const inactive = computed(() => l.value?.state === 'not_activated')
 const rows = computed(() => {

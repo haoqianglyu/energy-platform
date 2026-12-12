@@ -4,7 +4,7 @@ import { errText } from './api.js'
 
 /** 页签：caps.twin_layout 不是 none 就显示（6 个角色都能读；后端 authz.ADMIN_CAPS） */
 export const canSeeTwin = () => can('twin_layout')
-/** 写按钮：能力 rw 且后端说这个项目能编辑（代理商只限本代理商名下，演示账号能力已降成 ro） */
+/** 写按钮：能力 rw 且后端说这个项目能编辑（服务商只限本服务商名下，演示账号能力已降成 ro） */
 export const canEditTwin = (status) => can('twin_layout', 'rw') && !!status?.can_edit
 
 // 客户现在看到的来源（界面设计 1.2）：界面上不出现 config-local 这类词

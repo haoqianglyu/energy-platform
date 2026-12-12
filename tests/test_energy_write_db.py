@@ -54,7 +54,7 @@ def rollback_sql() -> str:
 
 class EnergyWritePureTest(unittest.TestCase):
     def test_endpoint_permissions_documented(self):
-        """项目里的写 = devices 写（平台 + 代理商管理员）；字典和平台预置细分只给平台管理员；全是「设备与网关」分组。"""
+        """项目里的写 = devices 写（平台 + 服务商管理员）；字典和平台预置细分只给平台管理员；全是「设备与网关」分组。"""
         spec = api.app.openapi()
         for m, p in PROJECT_WRITES:
             perm = spec["paths"][p][m]["x-permission"]
@@ -205,9 +205,9 @@ class EnergyWriteDbTest(unittest.TestCase):
             "SELECT id, area_id, measures_device_id FROM device WHERE station_id = %s ORDER BY 1")]
 
     def test_roles_and_scope(self):
-        """表驱动，覆盖全部 8 个项目写接口：客户侧和 AI 账号 403、未登录 401、开关关 404、代理商对别家项目 404，被拒的都不改库；
+        """表驱动，覆盖全部 8 个项目写接口：客户侧和 AI 账号 403、未登录 401、开关关 404、服务商对别家项目 404，被拒的都不改库；
         请求体本身不对（重复 device_id、parent_meter_id）时也先按权限 / 开关 / 可见范围拒。字典和平台预置细分只给平台管理员。
-        平台管理员任意项目、代理商本代理商项目全部能写。"""
+        平台管理员任意项目、服务商本服务商项目全部能写。"""
         st, other = self.station(self.agent_a), self.station(self.agent_b)
         mine, mine_bad = self.writes(st)
         theirs, theirs_bad = self.writes(other)
@@ -236,7 +236,7 @@ class EnergyWriteDbTest(unittest.TestCase):
             with self.subTest(agent="plat", m=m_, p=p):
                 self.assertEqual(self.req("agent_demo", m_, p, json=b).status_code, 403)
         self.assertEqual(self.req("agent_demo", "PATCH", f"/api/admin/projects/{st}/energy-subitems/{host}", json={"name": "x"}).status_code,
-                         404)                                                    # 代理商也不能从项目路径改平台预置细分
+                         404)                                                    # 服务商也不能从项目路径改平台预置细分
         self.assertEqual((self.state(st), self.state(other)), (before, before_o))  # 上面被拒的请求都没改库
         self.assertEqual(self.su.execute("SELECT id, name FROM energy_subitem WHERE station_id IS NULL ORDER BY id").fetchall(), presets)
         self.assertEqual(self.su.execute("SELECT code, name, sort, status FROM energy_category ORDER BY code").fetchall(), cats)
@@ -633,7 +633,7 @@ class EnergyWriteDbTest(unittest.TestCase):
 
     # ---------- 细分和大类 ----------
     def test_subitems_and_categories(self):
-        """项目自建细分增删改（重名 409、被电表用着删不了 409）；平台预置细分只给平台管理员增改；大类改名 / 停用（字典里代理商看不到停用的）。"""
+        """项目自建细分增删改（重名 409、被电表用着删不了 409）；平台预置细分只给平台管理员增改；大类改名 / 停用（字典里服务商看不到停用的）。"""
         st = self.station()
         base = f"/api/admin/projects/{st}/energy-subitems"
         s = self.ok(self.req("agent_demo", "POST", base, json={"category_code": "production", "name": "zz 注塑", "std_code": ""}), 201)

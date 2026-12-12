@@ -1,5 +1,5 @@
 // 项目阶段（P1-08 前端；后端 newco/stage.py，P1-07）：跟进 lead → 已签合同 signed → 已交付 delivered。
-// 接口每个项目带 stage / stage_name / stage_since / signed_on / delivered_on / lead_days / lead_overdue（contract_no 只给平台和本代理商）。
+// 接口每个项目带 stage / stage_name / stage_since / signed_on / delivered_on / lead_days / lead_overdue（contract_no 只给平台和本服务商）。
 // 跟进超期只提醒、不自动处理；天数是后端配置（PROJECT_LEAD_REMIND_DAYS），前端只认 lead_overdue，不写死天数。
 export const STAGE = { lead: '跟进', signed: '已签合同', delivered: '已交付' }
 export const STAGE_KEYS = ['lead', 'signed', 'delivered']

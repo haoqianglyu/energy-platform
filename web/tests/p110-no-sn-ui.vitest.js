@@ -71,7 +71,7 @@ describe('添加设备：直选型号 + 硬件归属', () => {
     for (const t of ['sn-input', 'sn-lookup', 'mode-library', 'mode-customer', 'pick-asset']) expect($(t)).toBe(null)
     expect($('ownership')).toBeTruthy(); expect($('dev-sn')).toBeTruthy()
   })
-  test('有代理商的项目：默认平台供货；铭牌序列号选填，填了才带；可改成客户自有', async () => {
+  test('有服务商的项目：默认平台供货；铭牌序列号选填，填了才带；可改成客户自有', async () => {
     dlgApi(); await dlg({ id: 1, agent: { id: 3, is_direct: false } })
     expect($('own-platform').checked).toBe(true); expect($('own-customer').checked).toBe(false)
     $('add-save').click(); await settle()
@@ -98,7 +98,7 @@ describe('添加设备：直选型号 + 硬件归属', () => {
     await w.setProps({ open: false }); await w.setProps({ open: true }); await settle()
     expect(w.vm.$.setupState.ownership).toBe('platform')
   })
-  test('次要入口「从闲置硬件选」：按型号拉本项目代理商名下已分配的硬件，选一台后提交 asset_id，不带 model；能切回按型号新建', async () => {
+  test('次要入口「从闲置硬件选」：按型号拉本项目服务商名下已分配的硬件，选一台后提交 asset_id，不带 model；能切回按型号新建', async () => {
     dlgApi(); const w = await dlg({ id: 1, agent: { id: 3, is_direct: false } }); const st = w.vm.$.setupState
     expect(api.assets).not.toHaveBeenCalled()
     $('toggle-idle').click(); await settle()
@@ -161,9 +161,9 @@ describe('项目设备列表：资产编码列和原硬件', () => {
     tabApi([]); await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2, is_direct: false } } })
     expect(cells()[0].textContent).toContain('KD-EM-7Q3K9D'); expect(cells()[0].querySelector('[data-testid=hw-link]')).toBe(null)
   })
-  test('已移出的行：显示移出前那台硬件和去向（闲置 / 维修中 / 已报废 / 装到别处）；代理商看不到状态的不出空标签、不给链接', async () => {
+  test('已移出的行：显示移出前那台硬件和去向（闲置 / 维修中 / 已报废 / 装到别处）；服务商看不到状态的不出空标签、不给链接', async () => {
     const rows = [OUT(PREV('allocated', 'idle', '闲置', 61), 'a1'), OUT(PREV('repair', 'repair', '维修中', 62), 'a22'), OUT(PREV('scrapped', 'scrapped', '已报废', 63), 'a333'),
-      OUT(PREV('installed', 'installed', '已装到别的设备上', 64), 'a4444'), OUT({ id: 65, asset_code: 'KD-EM-PREV65', status: null, state: 'elsewhere', state_name: '已不在本代理商名下' }, 'a55555'), OUT(null, 'a666666')]
+      OUT(PREV('installed', 'installed', '已装到别的设备上', 64), 'a4444'), OUT({ id: 65, asset_code: 'KD-EM-PREV65', status: null, state: 'elsewhere', state_name: '已不在本服务商名下' }, 'a55555'), OUT(null, 'a666666')]
     tabApi(rows); const w = await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2, is_direct: false } } })
     w.vm.$.setupState.devs.filters.status = 'retired'; await settle()
     const r = cells()
@@ -177,7 +177,7 @@ describe('项目设备列表：资产编码列和原硬件', () => {
     expect(rowHardware(ACTIVE)).toMatchObject({ id: 57, code: 'KD-EM-7Q3K9D', prev: false, stateName: '' })
     expect(rowHardware({ ...ACTIVE, asset_id: null })).toBe(null)
     expect(rowHardware(OUT(PREV('repair', 'repair', '维修中')))).toMatchObject({ id: 60, prev: true, state: 'repair', stateName: '维修中', hidden: false })
-    expect(rowHardware(OUT({ id: 9, asset_code: 'X', status: null, state: 'elsewhere', state_name: '已不在本代理商名下' }))).toMatchObject({ hidden: true, stateName: '' })
+    expect(rowHardware(OUT({ id: 9, asset_code: 'X', status: null, state: 'elsewhere', state_name: '已不在本服务商名下' }))).toMatchObject({ hidden: true, stateName: '' })
   })
 })
 
@@ -217,7 +217,7 @@ describe('移回：后端自动建台账，只有 409 才弹「换一台硬件�
   })
   test('409 asset_unavailable（原硬件在库 / 装到别处）：才露出「换一台硬件」并拉同型号的已分配硬件', async () => {
     Object.assign(api, { assets: vi.fn(async () => page([{ id: 88, sn: 'EM-88', asset_code: 'KD-EM-88' }])),
-      restoreConfigDevice: vi.fn(async () => { throw new ApiError(409, '原硬件 KD-EM-PREV60 现在是「在库」（实物可能还在用，不自动新建台账），不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件', 'asset_unavailable') }) })
+      restoreConfigDevice: vi.fn(async () => { throw new ApiError(409, '原硬件 KD-EM-PREV60 现在是「在库」（实物可能还在用，不自动新建台账），不能装回；可带 asset_id 换一台已分配给本项目服务商的同型号硬件', 'asset_unavailable') }) })
     const { done } = await open()
     expect($('restore-asset')).toBe(null)
     $('restore-ok').click(); await settle()
@@ -227,20 +227,20 @@ describe('移回：后端自动建台账，只有 409 才弹「换一台硬件�
   test('文案对齐后端：型号已停用的客户自有设备换不了硬件（不露选择）；平台硬件可以换', () => {
     const cust = restoreError(new ApiError(409, '设备的型号已停用，不能按型号新建台账记录（要接着用这台设备，请平台重新启用这个型号）', 'asset_unavailable'))
     expect(cust.pickAsset).toBeFalsy(); expect(cust.text).toContain('请平台重新启用这个型号')
-    const plat = restoreError(new ApiError(409, '设备的型号已停用，不能按型号新建台账记录；可带 asset_id 换一台已分配给本项目代理商的同型号硬件，或请平台重新启用这个型号', 'asset_unavailable'))
+    const plat = restoreError(new ApiError(409, '设备的型号已停用，不能按型号新建台账记录；可带 asset_id 换一台已分配给本项目服务商的同型号硬件，或请平台重新启用这个型号', 'asset_unavailable'))
     expect(plat.pickAsset).toBe(true); expect(plat.text).not.toContain('asset_id')
   })
 })
 
 // ---------- 假数据 ----------
 describe('假数据：登记网关、设备台账带台账', () => {
-  test('登记网关不带 asset_id：平台生成 kd-gw- + 6 位，display_code 大写；代理商不能登记', async () => {
+  test('登记网关不带 asset_id：平台生成 kd-gw- + 6 位，display_code 大写；服务商不能登记', async () => {
     const { mockAdmin } = await import('../src/api/mock.js')
     const r = mockAdmin('POST', '/api/admin/gateways', { station_id: 21, name: '新网关', config_source: 'yaml' }, fixtureMe('platform_admin'))
     expect(r.status).toBe(201); expect(r.json.id).toMatch(/^kd-gw-[0-9a-hjkmnp-tv-z]{6}$/); expect(r.json.display_code).toBe(r.json.id.toUpperCase())
     expect(mockAdmin('POST', '/api/admin/gateways', { station_id: 21, name: 'x' }, fixtureMe('agent_admin')).status).toBe(403)
   })
-  test('设备台账：平台 / 代理商的行带 asset，客户侧为 null；按资产编码能搜到', async () => {
+  test('设备台账：平台 / 服务商的行带 asset，客户侧为 null；按资产编码能搜到', async () => {
     const { mockAdmin } = await import('../src/api/mock.js')
     const rows = mockAdmin('GET', '/api/admin/devices?page_size=100', null, fixtureMe('platform_admin')).json.items
     const one = rows.find((d) => d.asset); expect(one.asset).toEqual({ id: expect.any(Number), asset_code: expect.stringMatching(/^KD-/) })
@@ -249,7 +249,7 @@ describe('假数据：登记网关、设备台账带台账', () => {
     const cust = mockAdmin('GET', '/api/admin/devices?page_size=100', null, fixtureMe('tenant_admin')).json.items
     expect(cust.every((d) => d.asset === null)).toBe(true)
   })
-  test('设备台账假数据按行判 asset（同后端）：巡查员看得到的行里平台有台账的，它拿到的也是 null；代理商自己站上的行和平台一样', async () => {
+  test('设备台账假数据按行判 asset（同后端）：巡查员看得到的行里平台有台账的，它拿到的也是 null；服务商自己站上的行和平台一样', async () => {
     const { mockAdmin } = await import('../src/api/mock.js')
     const rows = (role) => mockAdmin('GET', '/api/admin/devices?page_size=100', null, fixtureMe(role)).json.items
     const plat = new Map(rows('platform_admin').map((d) => [d.id, d.asset]))
@@ -265,8 +265,8 @@ describe('假数据：登记网关、设备台账带台账', () => {
 // ---------- 硬件详情「返回」：真路由（浏览器历史），点进去再点返回 ----------
 describe('硬件详情的返回：回到来的那一页，带着页签 / 网关 / 筛选', () => {
   const ASSET = { id: 57, asset_code: 'KD-EM-7Q3K9D', sn: 'EM-1', sn_source: 'vendor', ownership: 'platform', status: 'installed', online: null, model: { id: 12, model_no: 'M12', name: '电表' },
-    category: { code: 'power_meter', name: '电表' }, brand: { id: 1, name: '正泰' }, agent: { id: 2, name: '代理商' }, project: { id: 1, name: '一号站' }, hw: {}, created_at: '2026-11-01T00:00:00+08:00', events: [] }
-  const PROJECT = { id: 1, code: 'st-1', name: '一号站', status: 'online', tenant: { id: 't', name: '客户' }, agent: { id: 2, name: '代理商', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00' }
+    category: { code: 'power_meter', name: '电表' }, brand: { id: 1, name: '正泰' }, agent: { id: 2, name: '服务商' }, project: { id: 1, name: '一号站' }, hw: {}, created_at: '2026-11-01T00:00:00+08:00', events: [] }
+  const PROJECT = { id: 1, code: 'st-1', name: '一号站', status: 'online', tenant: { id: 't', name: '客户' }, agent: { id: 2, name: '服务商', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00' }
   let router
   async function app(path) {
     Object.assign(api, { project: async () => PROJECT, projectLicense: async () => null, asset: async () => ASSET, assetEvents: async () => ({ items: [], next_cursor: null }),

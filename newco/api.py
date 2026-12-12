@@ -1,7 +1,7 @@
 """api：查测点、时序、总览。只读数据库账号；所有数据接口按当前用户的管辖范围（user_scopes）过滤。
 
 站点参数：数据接口都接受 ?station_id=<站 id 或 code>（旧参数 ?station=<code> 仍可用），缺省 = 可见的第一个站；
-不在管辖范围内 → 403。platform_admin 看全部；tenant_admin 看本租户；agent_admin 看其代理商名下全部站（station.agent_id）；
+不在管辖范围内 → 403。platform_admin 看全部；tenant_admin 看本租户；agent_admin 看其服务商名下全部站（station.agent_id）；
 其余角色看授予的 org_unit（含下级）或站。
 
 GET /api/health
@@ -10,7 +10,7 @@ GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
 GET /api/admin/model-library    设备模型库页数据（设备模板清单），只给平台管理员（其他 403）
-/api/admin/agents*、/api/admin/audit   代理商管理 + 操作日志，见 newco/api_admin.py（写操作都记审计，newco/audit.py）
+/api/admin/agents*、/api/admin/audit   服务商管理 + 操作日志，见 newco/api_admin.py（写操作都记审计，newco/audit.py）
 GET /api/stations/{id}/twin/layout 数字孪生静态布局（设备、工艺连接、坐标、测点映射）；/twin/live 状态 + 最新值
 GET /api/overview                 总览（含 diag 近 1 h / 今日指标、waste 每年浪费估算、今日 alarms）
 POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
@@ -216,12 +216,12 @@ def login(body: LoginBody, request: Request):
         limiter.reset(("user", uname.lower()))
         user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3], **({"platform_reader": True} if r[5] else {})}
         P = authz.load(c, user)
-        # 只靠停用代理商的授权进来的账号：不发会话（authz 已不认停用代理商的 agent_admin 授权）
+        # 只靠停用服务商的授权进来的账号：不发会话（authz 已不认停用服务商的 agent_admin 授权）
         dis = None if P.scopes else c.execute(
             "SELECT min(a.id) FROM user_scopes us JOIN agent a ON a.id = us.agent_id "
             "WHERE us.user_id = %s AND a.status = 'disabled'", (user["id"],)).fetchone()[0]
         if dis is not None:
-            # 审计归到被停用的代理商（有效授权已为空，角色写进 detail），启用后其管理员能查到
+            # 审计归到被停用的服务商（有效授权已为空，角色写进 detail），启用后其管理员能查到
             audit_mod.audit(c, request, "auth.login_failed", "user", user["id"],
                             {"login": uname[:100], "reason": "agent_disabled", "role": "agent_admin"},
                             result="denied", actor=user, principal=P, agent_id=dis, tenant_id=user["tenant_id"])
@@ -1006,7 +1006,7 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
                      "SELECT d.code, d.name, d.kind, d.model, d.rated, m.code, d.status = 'retired', "
                      "  coalesce(d.device_type, dm.category_code), dm.twin_template, dc.role FROM device d "
                      "LEFT JOIN device m ON m.id = d.measures_device_id "
-                     # 型号只认本站代理商看得见的（公共 + 本站代理商私有，P2-06a）：别家的私有型号不给模板 / 类别
+                     # 型号只认本站服务商看得见的（公共 + 本站服务商私有，P2-06a）：别家的私有型号不给模板 / 类别
                      "LEFT JOIN device_model dm ON dm.id = d.model_id AND "
                      + model_vis.model_sql("dm", "ARRAY[(SELECT agent_id FROM station WHERE id = %(sid)s)]") + " "
                      "LEFT JOIN device_category dc ON dc.code = coalesce(d.device_type, dm.category_code) "
@@ -1092,7 +1092,7 @@ def model_library(request: Request):
     return {"templates": twin_site.load_templates(), "schema": twin_site.SCHEMA_V2}
 
 
-# 代理商管理接口（/api/admin/agents*、/api/admin/audit）在 newco/api_admin.py。
+# 服务商管理接口（/api/admin/agents*、/api/admin/audit）在 newco/api_admin.py。
 
 
 @app.get("/api/stations/{station}/twin/layout", tags=[T.TWIN])

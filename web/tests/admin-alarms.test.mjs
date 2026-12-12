@@ -191,7 +191,7 @@ test('模拟写操作规则同后端；响应和 OpenAPI 对齐（AckOut / Assig
   assert.equal(t1.length, 1); assert.equal(t1[0].actor_login, 'admin')
   assert.equal(call('POST', '/admin/alarms/1/ack').json.acked_at, a1.json.acked_at)
   assert.equal(detail('1').events.filter((e) => e.kind === 'acked').length, 1)
-  // 候选人：平台看得到平台管理员；客户侧（运维员）不列平台 / 代理商的人；当前登录的人在里面且只出一次
+  // 候选人：平台看得到平台管理员；客户侧（运维员）不列平台 / 服务商的人；当前登录的人在里面且只出一次
   const cp = call('GET', '/admin/alarms/3/assignees')
   check(spec.AssigneeList, cp.json, 'AssigneeList')
   assert.ok(cp.json.items.some((c) => c.role === 'platform_admin'))

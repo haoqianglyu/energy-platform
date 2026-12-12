@@ -47,7 +47,7 @@ def acl_by_user(text: str) -> dict:
 class MqttAuthPureTest(unittest.TestCase):
     def test_caps_compose_docker(self):
         self.assertEqual(authz.ADMIN_CAPS["gateways"]["platform_admin"], "rw")
-        self.assertEqual({r: v for r, v in authz.ADMIN_CAPS["gateways"].items() if v == "rw"}, {"platform_admin": "rw", "agent_admin": "rw"})   # 第 11 段：代理商下发；登记等写接口仍只给平台（_platform）
+        self.assertEqual({r: v for r, v in authz.ADMIN_CAPS["gateways"].items() if v == "rw"}, {"platform_admin": "rw", "agent_admin": "rw"})   # 第 11 段：服务商下发；登记等写接口仍只给平台（_platform）
         comp = (ROOT / "compose.yaml").read_text(encoding="utf-8")
         for s in ("99r-gateway-config.sql", "mqttauth:/mosquitto/gen:ro", "mqttauth:/var/lib/newco/mqttauth", "MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}"):
             self.assertIn(s, comp)
@@ -415,11 +415,11 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertIn("topic read lora/ug65-lab-01/uplink", (self.dir / "acl").read_text())
 
     def test_register_serialized_with_move_to_direct(self):
-        """登记读项目 FOR SHARE：另一事务把项目移回直营（未提交）时登记等它；提交后登记读到直营（触发器把 NULL 补成直营代理商），
-        在库资产分配给直营而不是旧代理商。"""
+        """登记读项目 FOR SHARE：另一事务把项目移回直营（未提交）时登记等它；提交后登记读到直营（触发器把 NULL 补成直营服务商），
+        在库资产分配给直营而不是旧服务商。"""
         import psycopg
         aid = self.asset()
-        # 种子里 st-demo-02 本来就在直营下：先挂到一个临时普通代理商，再由 mover 移回直营
+        # 种子里 st-demo-02 本来就在直营下：先挂到一个临时普通服务商，再由 mover 移回直营
         old_ag = self.q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-gw-ag-{uuid.uuid4().hex[:6]}", "网关并发测试代理")
         mover = psycopg.connect(DSN)
         res = {}
@@ -472,7 +472,7 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertEqual((gid, gw["display_code"]), (gw["asset"]["asset_code"].lower(), gw["asset"]["asset_code"]))
         self.assertEqual((gw["lifecycle"], gw["config_source"], gw["credentials"]), ("pending", "yaml", []))
         self.assertEqual(self.q("SELECT status FROM device_asset WHERE gateway_id = %s", gid), "installed")
-        # 确认码错 → 400；代理商 / 客户 → 403
+        # 确认码错 → 400；服务商 / 客户 → 403
         self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": "x"}).status_code, 400)
         for who in ("agent_demo", "demo-admin"):
             r = self.req(who, "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid})
@@ -562,7 +562,7 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertEqual(self.req("platform-admin", "POST", "/api/admin/gateways", json={"station_id": 999999, "asset_id": 1, "name": "x"}).status_code, 404)
 
     def test_mixed_role_no_cross_project_credentials(self):
-        """甲项目代理商管理员 + 乙项目 viewer：读乙项目网关看不到凭据历史 / 账号开关 / broker 同步（Codex 关口 F #6）。"""
+        """甲项目服务商管理员 + 乙项目 viewer：读乙项目网关看不到凭据历史 / 账号开关 / broker 同步（Codex 关口 F #6）。"""
         gid = self.register()["id"]
         self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid}).status_code, 200)
         # 库约束 user_scopes_owner_chk 目前禁止同一账号同时持有平台侧（agent_admin）和租户内角色；接口层仍按项目逐个判，防约束放宽后越权
@@ -573,7 +573,7 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertFalse(G._cred_visible(mixed, self.sid))
         self.assertTrue(G._cred_visible(mixed, -1))
         self.assertFalse(G._cred_visible(None, self.sid))
-        # 接口：平台能看到；客户侧看不到（种子里 st-demo-02 不在 agent_demo 名下，代理商可见性由上面的纯逻辑断言覆盖）
+        # 接口：平台能看到；客户侧看不到（种子里 st-demo-02 不在 agent_demo 名下，服务商可见性由上面的纯逻辑断言覆盖）
         self.assertEqual(len(self.req("platform-admin", "GET", f"/api/admin/gateways/{gid}").json()["credentials"]), 1)
         for k in ("credentials", "mqtt_db_auth", "broker_sync"):
             self.assertNotIn(k, self.req("demo-admin", "GET", f"/api/admin/gateways/{gid}").json(), k)

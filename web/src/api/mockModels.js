@@ -1,5 +1,5 @@
 // 本地模拟：型号库接口（/api/admin/models*，契约见 newco/api_admin_models.py + 第 2 段更正）。
-// 代理商（models = ro）只看启用的类别 / 品牌 / 型号和已发布的版本；写操作一律 403。校验规则是后端 registry 的简化版。
+// 服务商（models = ro）只看启用的类别 / 品牌 / 型号和已发布的版本；写操作一律 403。校验规则是后端 registry 的简化版。
 import { mockList, MockListError } from '../lib/listing.js'
 import { KEYS } from '../admin/pointKeys.js'
 

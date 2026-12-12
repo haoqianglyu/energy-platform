@@ -1,5 +1,5 @@
 <script setup>
-// 代理商抽屉：负责市、联系人 / 手机（打码）、项目数、账号数、创建时间；操作只有「编辑资料」。
+// 服务商抽屉：负责市、联系人 / 手机（打码）、项目数、账号数、创建时间；操作只有「编辑资料」。
 // 账号与授权、名下项目清单、完整日志、停用 / 启用只在详情页（决定第 8 条）。
 import { bjDay } from '@/format.js'
 import { computed } from 'vue'
@@ -19,7 +19,7 @@ const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 </script>
 
 <template>
-  <ListDrawer :open="!!a" kind="代理商" :title="a?.name" :code="a?.code" code-label="编码" :narrow="narrow" :detail-to="a && `/agents/${a.id}`" @close="$emit('close')" @step="(d) => $emit('step', d)">
+  <ListDrawer :open="!!a" kind="服务商" :title="a?.name" :code="a?.code" code-label="编码" :narrow="narrow" :detail-to="a && `/agents/${a.id}`" @close="$emit('close')" @step="(d) => $emit('step', d)">
     <template #status>
       <Badge v-if="a?.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge>
       <Badge variant="outline" class="gap-1.5"><span class="size-1.5 rounded-full" :class="a?.status === 'active' ? 'bg-[var(--ui-success)]' : 'bg-muted-foreground/50'" />{{ a?.status === 'active' ? '启用' : '停用' }}</Badge>

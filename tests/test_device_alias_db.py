@@ -1,9 +1,9 @@
 """P2-11a 设备别名：归一规则（Python 和库里的 device_alias_norm 对拍）、迁移 99zq 的形状 / 授权 / 反向 SQL、
-管理平台三个接口的越权（6 个角色 + AI 巡检账号）、跨代理商隔离、开关关 404、归一后重名 409。
+管理平台三个接口的越权（6 个角色 + AI 巡检账号）、跨服务商隔离、开关关 404、归一后重名 409。
 
     TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_device_alias_db
 
-库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。自己建站（借演示站的租户和组织节点）和代理商，用完删掉；
+库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。自己建站（借演示站的租户和组织节点）和服务商，用完删掉；
 接口走 newco_api 账号的连接池（同时验证 99zq 的授权够用、不多给）。
 """
 import os
@@ -32,7 +32,7 @@ SAMPLES = ("".join(chr(c) for c in range(0xFF01, 0xFF5F)), "　ＣＨ－１　",
 
 # 合并前（origin/main 9455de7）/api/admin/me 的实际响应，PROJECT_DEVICE_CONFIG=0、ENERGY_CONFIG=1、PROJECT_STAGE_FLOW=0。
 # 来源：git archive 9455de7 导出到临时目录，在 CI 同样的种子库上用 TestClient 以 platform-admin / agent_demo 登录取 GET /api/admin/me，
-# 原样写在这里（caps 写成 {功能: (access, scope)}；代理商的 id / 名称由夹具从种子里查，见 _me_baseline）。
+# 原样写在这里（caps 写成 {功能: (access, scope)}；服务商的 id / 名称由夹具从种子里查，见 _me_baseline）。
 ME_CAPS_BASELINE = {
     "platform-admin": {
         "account": ("rw", "self"), "agents": ("rw", "platform"), "alarms": ("rw", "platform"), "audit": ("ro", "platform"),
@@ -78,7 +78,7 @@ class AliasPureTest(unittest.TestCase):
                 self.assertIs(devalias.enabled(), want)
 
     def test_endpoints_documented(self):
-        """读写都是能力表 devices（写 = 平台 + 代理商管理员），分组「设备与网关」，错误码写进了文档。"""
+        """读写都是能力表 devices（写 = 平台 + 服务商管理员），分组「设备与网关」，错误码写进了文档。"""
         spec = api.app.openapi()
         p, pd = spec["paths"][BASE], spec["paths"][BASE + "/{alias_id}"]
         for op, write in ((p["get"], False), (p["post"], True), (pd["delete"], True)):
@@ -151,7 +151,7 @@ class AliasDbTest(unittest.TestCase):
         tag = uuid.uuid4().hex[:6]
         cls.agent_b = q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-al-{tag}", f"测试代理乙 {tag}")[0]
         cls.tenant, cls.ou = q("SELECT tenant_id, org_unit_id FROM station WHERE code = 'st-demo-01'")
-        # 种子里的租户管理员 demo-admin 是只读演示账号：另建一个能写的租户管理员；再建代理商乙的管理员（跨代理商隔离两个方向都测）
+        # 种子里的租户管理员 demo-admin 是只读演示账号：另建一个能写的租户管理员；再建服务商乙的管理员（跨服务商隔离两个方向都测）
         cls.users = []
         for login, sql, arg in (("tadm", "INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, %s, 'tenant_admin')", cls.tenant),
                                 ("agB", "INSERT INTO user_scopes (user_id, role, agent_id) VALUES (%s, 'agent_admin', %s)", cls.agent_b)):
@@ -228,8 +228,8 @@ class AliasDbTest(unittest.TestCase):
 
     # ---------- 权限 ----------
     def test_roles_and_scope(self):
-        """客户侧四个角色和 AI 巡检账号 403、未登录 401、代理商对别家项目 404（跨代理商隔离）、项目路径里塞别的项目的设备 / 别名 404，
-        被拒的都不改库、不记审计。平台管理员任意项目、代理商本代理商项目都能读写。"""
+        """客户侧四个角色和 AI 巡检账号 403、未登录 401、服务商对别家项目 404（跨服务商隔离）、项目路径里塞别的项目的设备 / 别名 404，
+        被拒的都不改库、不记审计。平台管理员任意项目、服务商本服务商项目都能读写。"""
         st, other = self.station(self.agent_a), self.station(self.agent_b)
         d, d_o = self.dev(st), self.dev(other)
         a, a_o = self.add_raw(d, "zz 甲"), self.add_raw(d_o, "zz 乙")
@@ -248,13 +248,13 @@ class AliasDbTest(unittest.TestCase):
             with self.subTest(agent="other", m=m, p=p):
                 r = self.req("agent_demo", m, p, json=b)
                 self.assertEqual((r.status_code, r.json()["code"]), (404, "not_found"))
-        for m, p, b in mine:                                                     # 反方向：代理商乙看不到甲的项目
+        for m, p, b in mine:                                                     # 反方向：服务商乙看不到甲的项目
             with self.subTest(agent="B", m=m, p=p):
                 self.assertEqual(self.req("agB", m, p, json=b).status_code, 404)
         self.assertEqual(self.req("platform-admin", "DELETE", self.url(st, d, a_o)).status_code, 404)   # 平台也不能跨设备删
         self.assertEqual(self.aliases(d, d_o), before)
         self.assertEqual((self.audits(st), self.audits(other)), ([], []))
-        # 允许的：代理商本代理商项目、平台任意项目
+        # 允许的：服务商本服务商项目、平台任意项目
         for who, sid, did in (("agent_demo", st, d), ("platform-admin", other, d_o)):
             with self.subTest(ok=who):
                 r = self.req(who, "GET", self.url(sid, did))
@@ -297,14 +297,14 @@ class AliasDbTest(unittest.TestCase):
                     "scopes": [{"kind": "platform", "label": "全部（整个平台）", "org_unit": None, "role": "platform_admin",
                                 "role_name": "平台管理员", "station": None, "tenant_id": None}]}
         name = self.q("SELECT name FROM agent WHERE id = %s", self.agent_a)[0]
-        return {"username": "agent_demo", "display_name": "示例代理商管理员", "tenant_id": None, "roles": ["agent_admin"],
-                "role": "agent_admin", "role_name": "代理商管理员", "customer_side": False, "caps": caps, "features": features,
-                "scopes": [{"agent": {"id": self.agent_a, "name": name}, "kind": "agent", "label": f"代理商「{name}」名下全部站点",
-                            "org_unit": None, "role": "agent_admin", "role_name": "代理商管理员", "station": None, "tenant_id": None}]}
+        return {"username": "agent_demo", "display_name": "示例服务商管理员", "tenant_id": None, "roles": ["agent_admin"],
+                "role": "agent_admin", "role_name": "服务商管理员", "customer_side": False, "caps": caps, "features": features,
+                "scopes": [{"agent": {"id": self.agent_a, "name": name}, "kind": "agent", "label": f"服务商「{name}」名下全部站点",
+                            "org_unit": None, "role": "agent_admin", "role_name": "服务商管理员", "station": None, "tenant_id": None}]}
 
     def test_flag_off_old_responses_match_baseline(self):
         """开关关着时旧接口和合并前（origin/main 9455de7）逐字段相同，对照写死的基线，不是本分支开 / 关互比：
-        /api/admin/me（平台管理员、代理商管理员）除 features.ai_chat = false 外整份和合并前相同；
+        /api/admin/me（平台管理员、服务商管理员）除 features.ai_chat = false 外整份和合并前相同；
         设备有别名时，项目用电配置（电表）的响应仍是合并前的字段和值。"""
         st = self.station()
         meter = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by) "
@@ -314,7 +314,7 @@ class AliasDbTest(unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             me = {who: self.req(who, "GET", "/api/admin/me").json() for who in ("platform-admin", "agent_demo")}
             meters = self.req("platform-admin", "GET", f"/api/admin/projects/{st}/energy-meters").json()
-        # /api/admin/me：除 features.ai_chat 外，整份响应和合并前的基线逐字段相同（平台管理员、代理商管理员各一份）
+        # /api/admin/me：除 features.ai_chat 外，整份响应和合并前的基线逐字段相同（平台管理员、服务商管理员各一份）
         for who in ("platform-admin", "agent_demo"):
             with self.subTest(who=who):
                 self.assertEqual(me[who]["features"].pop("ai_chat"), False)

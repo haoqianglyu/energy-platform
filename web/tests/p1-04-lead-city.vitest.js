@@ -1,5 +1,5 @@
-// P1-04 报备省市必填（规划条目 23 省市部分；问题 21 按建议 A）：
-// 报备抽屉：省市必填；地址失焦后调后端解析，把省市预先选上；用户改过就不再覆盖，只提示不一致；提交带 city_code。
+// P1-04 登记省市必填（规划条目 23 省市部分；问题 21 按建议 A）：
+// 登记抽屉：省市必填；地址失焦后调后端解析，把省市预先选上；用户改过就不再覆盖，只提示不一致；提交带 city_code。
 // 审核页：所选与地址不一致标红，两个市都显示；跨区文字两个市都写。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -50,7 +50,7 @@ async function drawer() {
 }
 const typeAddr = async (vm, addr) => { vm.f.address = addr; await nextTick(); $('ap-address').dispatchEvent(new Event('blur')); await settle() }
 
-describe('报备抽屉 · 所在省市', () => {
+describe('登记抽屉 · 所在省市', () => {
   test('省市必填：不选不提交，显示必填提示', async () => {
     const vm = await drawer()
     await typeAddr(vm, '江阴市澄江街道 1 号')            // 解析不出市
@@ -155,7 +155,7 @@ describe('报备抽屉 · 所在省市', () => {
 })
 
 // Codex 第 2 轮必须修 1：解析请求一直不返回时提交不能一直「提交中」；建议 1：等待期间地址框只读，等完地址变了再解析
-describe('报备抽屉 · 提交时等解析', () => {
+describe('登记抽屉 · 提交时等解析', () => {
   afterEach(() => { vi.useRealTimers() })
   const hang = () => new Promise(() => {})   // 永不 resolve / reject
 
@@ -205,7 +205,7 @@ describe('报备抽屉 · 提交时等解析', () => {
     expect(vm.busy).toBe(false)
     expect([vm.f.address, vm.f.city_code, vm.formErr]).toEqual(['', '', ''])
     expect($('ap-submit').disabled).toBe(false)
-    expect($('ap-submit').textContent).toContain('提交报备')
+    expect($('ap-submit').textContent).toContain('提交登记')
     // 新表单正常提交
     api.resolveCity = vi.fn(async () => '320200')
     Object.assign(vm.f, { customer_name: '客户', project_name: '一号站' })
@@ -259,7 +259,7 @@ describe('报备抽屉 · 提交时等解析', () => {
 })
 
 // #99 第 3 轮评审遗留：过时结果清缓存；代次守卫（seq / epoch，防旧请求回写）的时序用例；提交中不让关抽屉
-describe('报备抽屉 · 过时结果与代次守卫', () => {
+describe('登记抽屉 · 过时结果与代次守卫', () => {
   afterEach(() => { vi.useRealTimers() })
   const pending = () => { const pend = []; api.resolveCity = vi.fn((a) => new Promise((ok, no) => pend.push({ a, ok, no }))); return pend }
   const reopen = async () => { await w.setProps({ open: false }); await settle(); await w.setProps({ open: true }); await settle() }   // 父组件关再开（界面上提交中关不掉）
@@ -386,7 +386,7 @@ describe('报备抽屉 · 过时结果与代次守卫', () => {
   })
 })
 
-describe('报备抽屉 · 提交中不让关', () => {
+describe('登记抽屉 · 提交中不让关', () => {
   afterEach(() => { vi.useRealTimers() })
   const close = () => document.body.querySelector('[data-slot="sheet-close"]')
   const tryClose = async () => {
@@ -458,7 +458,7 @@ describe('报备抽屉 · 提交中不让关', () => {
   })
 })
 
-const APP = { id: 7, status: 'pending', agent_id: 3, agent: { id: 3, name: '测试代理商', code: 'ag-3' }, customer_name: '客户', project_name: '一号站',
+const APP = { id: 7, status: 'pending', agent_id: 3, agent: { id: 3, name: '测试服务商', code: 'ag-3' }, customer_name: '客户', project_name: '一号站',
   credit_code: null, address: '江苏省常州市武进区', city_code: '320200', station_type: 'air_compressor', station_type_name: '空压站', contact_name: null, contact_phone: null, note: null,
   flags: { cross_region: true, city_source: 'manual', address_city: '320400', city_mismatch: true, duplicates: [] }, created_at: '2026-12-09T01:00:00Z', updated_at: '2026-12-09T01:00:00Z',
   reviewed_at: null, submitted_by_login: 'agent', station_code: null }
@@ -490,7 +490,7 @@ describe('假数据 · resolve-city 与提交', () => {
     for (const [a, want] of cases) expect([a, resolve('platform_admin', a).json.city_code]).toEqual([a, want])
   })
 
-  test('客户侧 403，平台 / 代理商 200', () => {
+  test('客户侧 403，平台 / 服务商 200', () => {
     for (const who of ['tenant_admin', 'site_manager', 'operator', 'viewer']) expect(resolve(who, '江苏省无锡市').status).toBe(403)
     for (const who of ['platform_admin', 'agent_admin']) expect(resolve(who, '江苏省无锡市').status).toBe(200)
   })

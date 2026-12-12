@@ -5,7 +5,7 @@ export const TRANSPORT_BUS = { modbus: ['modbus_tcp', 'modbus_rtu'], lorawan: ['
 export const POINT_OV_KEYS = ['scale', 'range', 'interval_s', 'disabled']
 export const DRIVER = { modbus_rtu: 'Modbus RTU', modbus_tcp: 'Modbus TCP', lorawan_ug65: 'LoRaWAN（UG65）', miot_plug: '米家插座' }
 
-/** 「设备配置」页签只给平台 / 代理商侧（客户侧这组接口 403，看不到连接参数和配置内容）；PROJECT_DEVICE_CONFIG 关时（me.features）隐藏 */
+/** 「设备配置」页签只给平台 / 服务商侧（客户侧这组接口 403，看不到连接参数和配置内容）；PROJECT_DEVICE_CONFIG 关时（me.features）隐藏 */
 export const canSeeDevcfg = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) && (me?.caps?.devices?.access || 'none') !== 'none'
   && me?.features?.project_device_config !== false
 export const canEditDevcfg = (me) => canSeeDevcfg(me) && me.caps.devices.access === 'rw'
@@ -124,7 +124,7 @@ export const ovCount = (ov) => Object.keys(ov?.points || {}).length + Object.key
 export const devText = (d) => (d?.name && d.name !== d.code ? `${d.name}（${d.code}）` : d?.code || '')
 
 // ---- 移出 / 移回（P1-01）----
-// 报错翻译不走 api.js 的 errText：它按关键词翻（409 + detail 里有 code → 「代理商编码已存在」），会误伤这里的 detail。
+// 报错翻译不走 api.js 的 errText：它按关键词翻（409 + detail 里有 code → 「服务商编码已存在」），会误伤这里的 detail。
 // 后端的 detail 写明了是哪台设备、哪几处，原样带上，前后再补一句该怎么办。
 const said = (e) => (typeof e?.detail === 'string' && e.detail) || ''
 const RETRY = '和别人同时进行的操作撞上了，这次没有生效，直接再点一次即可。'
@@ -209,7 +209,7 @@ export const DIALOG_TOUCH = 'max-md:[&>[data-slot=dialog-close]]:top-2 max-md:[&
 
 // ---- 资产编码列（P1-10）----
 /** 项目设备一行的硬件：在用 → 现在绑着的台账；已移出 → 移出前那台（prev_asset）。
- *  → { id, code, prev, state, stateName, hidden } 或 null；hidden = 代理商看不到它的现状（后端 status = null），不出状态、不给链接 */
+ *  → { id, code, prev, state, stateName, hidden } 或 null；hidden = 服务商看不到它的现状（后端 status = null），不出状态、不给链接 */
 export function rowHardware(d) {
   if (d?.status === 'retired') {
     const p = d.prev_asset; if (!p) return null

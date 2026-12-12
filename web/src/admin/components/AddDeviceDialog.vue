@@ -1,12 +1,12 @@
 <script setup>
 // 添加设备（二期第 8 段，P1-10 去 SN）：类别 → 品牌 → 型号 → 位号、名称、总线、地址。不用先在设备库入库：
 // 主路径直接选型号（POST /api/admin/projects/{id}/config-devices 的 model: {model_id, ownership, sn?}），后端一步建台账、自动生成资产编码。
-// 硬件归属：平台供货 / 客户自有。直营项目（项目的代理商是直营，agent.is_direct）默认客户自有，其他默认平台供货（产品决策 P1-09 第 7 条末尾）。
-// 铭牌序列号选填。次要入口「从闲置硬件选」：把移出后闲置、已分配给本项目代理商的同型号硬件装回去（asset_id），直营项目没有这条路。
+// 硬件归属：平台供货 / 客户自有。直营项目（项目的服务商是直营，agent.is_direct）默认客户自有，其他默认平台供货（产品决策 P1-09 第 7 条末尾）。
+// 铭牌序列号选填。次要入口「从闲置硬件选」：把移出后闲置、已分配给本项目服务商的同型号硬件装回去（asset_id），直营项目没有这条路。
 // 后端 422 / 409 就地显示。
 // P1-14：选的类别是电表（legacy_kind = meter）且用电分类开着时，带用电配置字段；配入成功后再存用电配置，
 // 这一步失败时设备已经配进草稿（列表照常刷新），对话框留着说清楚只差用电配置，可以重试或去「用电分类」页签补配。
-// P2-02：开关 MODEL_SPEC 开时型号下面多一级「规格」（GET /api/admin/models/{id}/specs，代理商只拿到启用的）。只有一条（默认规格）时自动选上、
+// P2-02：开关 MODEL_SPEC 开时型号下面多一级「规格」（GET /api/admin/models/{id}/specs，服务商只拿到启用的）。只有一条（默认规格）时自动选上、
 // 不显示；选了非默认规格才在 model 里带 spec_id（默认规格不带，请求和以前一样）。从闲置硬件装回不选规格（后端沿用台账上的）。开关关时没有这一级。
 // P2-04a：公共部分（类别到地址）的模板抽到 DeviceBaseFields，状态和级联请求仍在这里。开关 CATEGORY_FORMS 开时按类别的表单族多一块：
 // 电表 = 接线方式、互感器变比 + 用电配置（MeterFormFields），带协议设备 = 区域 + 电表提示（DeviceFormFields），多填的放进请求体的 form；
@@ -43,7 +43,7 @@ const ownership = ref('platform'), sn = ref('')
 const code = ref(''), name = ref(''), bus = ref(''), conn = ref({}), autoName = ref('')
 const busy = ref(false), err = ref('')
 const agentId = computed(() => props.project.agent?.id)
-// 直营项目：后端每个项目都给 agent（没归属代理商的落在「刻度云直营」），按 is_direct 判，不按有没有 agent
+// 直营项目：后端每个项目都给 agent（没归属服务商的落在「刻度云直营」），按 is_direct 判，不按有没有 agent
 const direct = computed(() => props.project.agent?.is_direct === true)
 const defaultOwnership = () => (direct.value ? 'customer' : 'platform')
 // 地址字段跟着总线驱动走：Modbus 要 unit_id、LoRaWAN 要 dev_eui、米家插座要 host（照 siteconf.check_conn）

@@ -1,7 +1,7 @@
 <script setup>
-// 代理商详情：头部 + 页签（项目 / 账号 / 操作日志 / 品牌 / 设置）。设置页签（危险区：停用 / 启用）只对 can('agents','rw') 显示。
-// 品牌页签（P1-18）：有「品牌」能力就显示（平台开通 / 关闭、编辑；代理商看自己的），直营不能贴牌、不显示。
-// 一期不做「以代理商视角查看」、许可列、配额。
+// 服务商详情：头部 + 页签（项目 / 账号 / 操作日志 / 品牌 / 设置）。设置页签（危险区：停用 / 启用）只对 can('agents','rw') 显示。
+// 品牌页签（P1-18）：有「品牌」能力就显示（平台开通 / 关闭、编辑；服务商看自己的），直营不能贴牌、不显示。
+// 一期不做「以服务商视角查看」、许可列、配额。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onUnmounted } from 'vue'
@@ -36,8 +36,8 @@ const isPlatform = computed(() => me.value?.caps?.agents?.scope === 'platform')
 const mask = (p) => (p && p.length === 11 ? `${p.slice(0, 3)} **** ${p.slice(7)}` : p || '—')
 const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '从未登录')
-// 账号页签复用用户与权限的表格：取 /api/admin/users 里挂在本代理商上的授权（角色名取接口 role_name）
-// 服务端分页（列表分页规范第 19 项）：/api/admin/users?agent_id= 只回挂在本代理商上的授权，嵌入表每页 10
+// 账号页签复用用户与权限的表格：取 /api/admin/users 里挂在本服务商上的授权（角色名取接口 role_name）
+// 服务端分页（列表分页规范第 19 项）：/api/admin/users?agent_id= 只回挂在本服务商上的授权，嵌入表每页 10
 const users = useServerList({ mode: 'page', pageSize: 10, filters: { agent_id: String(route.params.id) }, fetch: (p) => api.users(p) })
 watch(() => route.params.id, (id) => { if (id) users.filters.agent_id = String(id) })
 // 项目页签（列表分页规范第 19 项）：详情不再带 stations，改用 /api/admin/projects?agent_id= 服务端分页，搜索发请求，嵌入表每页 10
@@ -61,7 +61,7 @@ onUnmounted(() => { crumb.value = '' })
 
 <template>
   <div class="flex flex-col gap-6" data-testid="agent-detail">
-    <button v-if="isPlatform" type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/agents')"><ArrowLeft class="size-4" />代理商</button>
+    <button v-if="isPlatform" type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/agents')"><ArrowLeft class="size-4" />服务商</button>
     <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">加载失败：{{ err }}</p>
     <div v-else-if="!a" class="flex flex-col gap-3"><Skeleton class="h-14 w-96 max-w-full" /><Skeleton class="h-64 w-full" /></div>
     <template v-else>
@@ -115,7 +115,7 @@ onUnmounted(() => { crumb.value = '' })
         </TabsContent>
 
         <TabsContent value="users" class="mt-4 flex flex-col gap-2">
-          <UsersTable v-if="tab === 'users'" :users="users.items" :actions="false" empty="还没有代理商管理员账号" />
+          <UsersTable v-if="tab === 'users'" :users="users.items" :actions="false" empty="还没有服务商管理员账号" />
           <ListPager v-if="tab === 'users'" :list="users" embedded />
           <p class="text-xs text-muted-foreground">停用、重置密码在「用户与权限」里操作。</p>
         </TabsContent>
@@ -129,8 +129,8 @@ onUnmounted(() => { crumb.value = '' })
             <div class="border-b border-destructive/30 px-5 py-3 text-sm font-medium text-destructive">危险区</div>
             <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
               <div class="text-sm">
-                <div class="font-medium">{{ a.status === 'active' ? '停用代理商' : '启用代理商' }}</div>
-                <p class="mt-1 text-muted-foreground">{{ a.is_direct ? '直营是未归属项目的默认去处，不能停用，编码也不能改。' : a.status === 'active' ? '停用后该代理商的管理员立即退出且无法登录；名下项目不受影响，数据照常采集。' : '启用后该代理商的管理员可重新登录。' }}</p>
+                <div class="font-medium">{{ a.status === 'active' ? '停用服务商' : '启用服务商' }}</div>
+                <p class="mt-1 text-muted-foreground">{{ a.is_direct ? '直营是未归属项目的默认去处，不能停用，编码也不能改。' : a.status === 'active' ? '停用后该服务商的管理员立即退出且无法登录；名下项目不受影响，数据照常采集。' : '启用后该服务商的管理员可重新登录。' }}</p>
               </div>
               <Button v-if="!a.is_direct" :variant="a.status === 'active' ? 'destructive' : 'outline'" data-testid="status-btn" @click="Object.assign(danger, { open: true, error: '' })">{{ a.status === 'active' ? '停用…' : '启用…' }}</Button>
             </div>
@@ -141,7 +141,7 @@ onUnmounted(() => { crumb.value = '' })
       <AgentDrawer v-model:open="drawer" :agent="a" @saved="onSaved" />
       <ConfirmDanger v-model:open="danger.open" :expect="a.code" :busy="danger.busy" :error="danger.error"
         :title="a.status === 'active' ? `停用「${a.name}」？` : `启用「${a.name}」？`"
-        :description="a.status === 'active' ? '停用后该代理商的管理员立即退出且无法登录；名下项目不受影响，数据照常采集。' : '启用后该代理商的管理员可重新登录。'"
+        :description="a.status === 'active' ? '停用后该服务商的管理员立即退出且无法登录；名下项目不受影响，数据照常采集。' : '启用后该服务商的管理员可重新登录。'"
         :confirm-text="a.status === 'active' ? '停用' : '启用'" @confirm="doStatus" />
     </template>
   </div>

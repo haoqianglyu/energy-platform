@@ -343,7 +343,7 @@ class PlatformReaderDbTest(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(again, before)
         lost = {k[0]: v for k, v in after.items() if k[1] == "/api/admin/alarms"}
-        for who in ("pa", "ta", "sm"):   # 代理商 agent_demo 管不到这个直营外的测试站，列表为空
+        for who in ("pa", "ta", "sm"):   # 服务商 agent_demo 管不到这个直营外的测试站，列表为空
             self.assertEqual(lost[who], (200, [(str(self.alarm), False)]), who)
         self.assertEqual(authz.station_users(self.su, self.sA).get(self.reader), None)
         self.assertEqual(self.q("SELECT count(*) FROM user_scopes WHERE user_id = %s", self.reader)[0], 0)

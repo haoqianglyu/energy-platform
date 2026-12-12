@@ -1,4 +1,4 @@
-// 12-04 强哥两处小改：① 报备审核通过的提示显示项目名称（没有名称才退回站码）；② 年费许可「正常」用绿色（--ui-success），不再是灰色。
+// 12-04 强哥两处小改：① 登记审核通过的提示显示项目名称（没有名称才退回站码）；② 年费许可「正常」用绿色（--ui-success），不再是灰色。
 import { test, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { approvedText } from '../src/admin/projects.js'

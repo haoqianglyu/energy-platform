@@ -30,7 +30,7 @@ def _strip_tx(sql: str) -> str:
 
 
 DSN = os.environ.get("TEST_DB_DSN")
-NOT_PLATFORM = ("agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent")   # 代理商、租户管理员、管理员、运维员、巡查员、AI 巡检
+NOT_PLATFORM = ("agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent")   # 服务商、租户管理员、管理员、运维员、巡查员、AI 巡检
 TA = "zz-chat-ta"   # 能写的租户管理员（demo-admin 是只读演示账号，写请求先被中间件 403 readonly_account）
 WRITE_CODE = {"demo-admin": "readonly_account"}
 ASK = "/api/sites/{site}/ai/chat"
@@ -46,7 +46,7 @@ def stations_shape(d: dict) -> dict:
     - 站的 online（看网关 30 秒内有没有上报）、许可的 starts_on / ends_on / days_left（迁移补录的许可起始日 = 建库当天）
       换成类型记号（"<bool>"、"<str>"、"<int>"；None 原样），字段在、类型对就算同；许可的 state、reminder、blocked、products 原值比；
     - 分厂的 simulated（其下所有站都是模拟才为 true）：下面去掉过 zz- 站的，按留下的站重算（同接口的算法），没去掉的原值比。
-    夹具生成：在 8c6380e 的代码上、用同样的迁移建的空库里，平台管理员 / 代理商 / 客户侧四个角色 / ai-agent / ai-chat 各取一次
+    夹具生成：在 8c6380e 的代码上、用同样的迁移建的空库里，平台管理员 / 服务商 / 客户侧四个角色 / ai-agent / ai-chat 各取一次
     AI_CHAT=0 的 /api/stations，过本函数后按账号写进 STATIONS_BASE（本文件的函数原样拿去跑，不另写一份），每个账号压成一行。"""
     import copy
     d = copy.deepcopy(d)
@@ -136,7 +136,7 @@ class AgentChatDbTest(unittest.TestCase):
         cls.pa2 = f"zz-chat-pa2-{uuid.uuid4().hex[:6]}"   # 另一个平台管理员
         uid = cls.q("INSERT INTO users (login, display_name) VALUES (%s, '另一个平台管理员') RETURNING id", cls.pa2)[0]
         cls.su.execute("INSERT INTO user_scopes (user_id, role) VALUES (%s, 'platform_admin')", (uid,))
-        cls.pa2_uid = uid   # 同时挂着代理商授权（setUpClass 末尾加），审计不能因此进那家代理商的操作日志
+        cls.pa2_uid = uid   # 同时挂着服务商授权（setUpClass 末尾加），审计不能因此进那家服务商的操作日志
         cls.su.execute("DELETE FROM users WHERE login = %s", (TA,))
         uid = cls.q("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', %s, %s) RETURNING id", TA, TA)[0]
         cls.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, 't-demo', 'tenant_admin')", (uid,))
@@ -231,7 +231,7 @@ class AgentChatDbTest(unittest.TestCase):
 
     # ---------- 权限 ----------
     def test_only_platform_admin(self):
-        """代理商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，且不建行；取结果同样 403；未登录 401；平台管理员 202。"""
+        """服务商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，且不建行；取结果同样 403；未登录 401；平台管理员 202。"""
         lab = {"code": "st-lab-01", "id": self.q("SELECT id FROM station WHERE code = 'st-lab-01'")[0]}
         demo = {"code": "st-demo-01", "id": self.q("SELECT id FROM station WHERE code = 'st-demo-01'")[0]}
         r = self.ask()
@@ -263,7 +263,7 @@ class AgentChatDbTest(unittest.TestCase):
         self.assertEqual(self.ask(self.pa2).status_code, 202)   # 别的平台管理员自己能问
 
     def test_create_row_audit_and_notify(self):
-        """建任务：行的内容（去首尾空白）、NOTIFY 在提交时发出 id、审计不挂站且不记问题原文；代理商 / 租户管理员的操作日志里看不到。"""
+        """建任务：行的内容（去首尾空白）、NOTIFY 在提交时发出 id、审计不挂站且不记问题原文；服务商 / 租户管理员的操作日志里看不到。"""
         lc = self.psycopg.connect(DSN, autocommit=True)
         self.addCleanup(lc.close)
         lc.execute(f"LISTEN {AC.CHANNEL}")
@@ -288,7 +288,7 @@ class AgentChatDbTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertIn(str(out["id"]), [i["target_id"] for i in r.json()["items"]])
         self.assertEqual(r.json()["items"][0]["action_name"], "AI 问答提问")
-        # 同时挂着代理商授权的平台管理员问的：审计不记操作人所属代理商，那家代理商的管理员看不到
+        # 同时挂着服务商授权的平台管理员问的：审计不记操作人所属服务商，那家服务商的管理员看不到
         cid2 = self.ask(self.pa2).json()["id"]
         self.assertEqual(self.q("SELECT actor_agent_id, station_id, agent_id FROM audit_log WHERE action = 'ai.chat_ask' "
                                 "AND target_id = %s", str(cid2)), (None, None, None))
@@ -323,7 +323,7 @@ class AgentChatDbTest(unittest.TestCase):
     def test_stations_ai_chat_entry(self):
         self.maxDiff = None
         """P2-13a 看板入口：/api/stations 只在 AI_CHAT=1 且是平台管理员时带 ai_chat=true；开关关时谁都不带，且与合并前（8c6380e）
-        逐字段相同（夹具）；代理商、客户侧四个角色、AI 巡检账号、ai-chat 全站只读账号开关开时拿到的返回与开关关时逐字段相同。"""
+        逐字段相同（夹具）；服务商、客户侧四个角色、AI 巡检账号、ai-chat 全站只读账号开关开时拿到的返回与开关关时逐字段相同。"""
         import json
         def stations(who):
             r = self.req(who, "GET", "/api/stations")

@@ -28,7 +28,7 @@ const click = async (s) => { $(s).click(); await settle() }
 const type = async (el, v) => { el.value = v; el.dispatchEvent(new Event('input')); await settle() }
 const as = (role, access) => { const m = fixtureMe(role); if (access) m.caps.twin_layout = { access, scope: access === 'none' ? null : m.caps.twin_layout.scope }; me.value = m }
 let phone = false
-const P9 = { id: 9, code: 'st-9', name: '项目 9', tenant: { id: 1, name: '客户' }, agent: { id: 2, name: '代理商', is_direct: false }, status: 'online', stage: null, created_at: '2026-11-01T00:00:00+08:00' }
+const P9 = { id: 9, code: 'st-9', name: '项目 9', tenant: { id: 1, name: '客户' }, agent: { id: 2, name: '服务商', is_direct: false }, status: 'online', stage: null, created_at: '2026-11-01T00:00:00+08:00' }
 const V = (seq, o = {}) => ({ id: 30 + seq, seq, mode: 'overlay', note: `第 ${seq} 版备注`, created_at: '2026-12-09T08:00:00+08:00', created_by: '周工', rollback_of_seq: null, current: false, ...o })
 const STATUS = (o = {}) => ({ station_id: 9, station_code: 'st-9', twin_auto: true, source: 'db', fallback: null, published: V(7, { current: true }), draft_rev: 4,
   draft: { mode: 'overlay', by: '周工', at: '2026-12-10T06:00:00+08:00', base_seq: 7, changes: 3, summary: '移动 3 台' }, issues: { of: 'draft', error: 0, warn: 1, info: 0 },

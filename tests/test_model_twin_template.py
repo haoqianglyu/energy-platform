@@ -51,7 +51,7 @@ class TwinTemplateApi(unittest.TestCase):
         self.assertTrue(all(set(t) == {"name", "label", "type"} for t in items))   # 不带测点 / 3D 参数
 
     def test_list_permission_models_write(self):
-        # 最小权限：只有能新建 / 编辑型号的人（型号库写）用得到；代理商管理员只读 → 403
+        # 最小权限：只有能新建 / 编辑型号的人（型号库写）用得到；服务商管理员只读 → 403
         for role in authz.ROLE_ORDER:
             with self.subTest(role=role):
                 want = 200 if authz.ADMIN_CAPS["models"].get(role) == "rw" else 403

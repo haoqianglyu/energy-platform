@@ -450,7 +450,7 @@ class CategoryFormsDbTest(unittest.TestCase):
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class OldApiUnchangedDbTest(unittest.TestCase):
-    """开关关、没执行种子：迁移前（反向 SQL 之后）和迁移后，平台管理员和代理商的类别列表、/api/admin/me、修改类别（新建见 test_category_forms_api_db）的
+    """开关关、没执行种子：迁移前（反向 SQL 之后）和迁移后，平台管理员和服务商的类别列表、/api/admin/me、修改类别（新建见 test_category_forms_api_db）的
     状态码和响应逐字段相同（类别接口不带新列，也没有温控器类别）。整个过程在 force_rollback 事务里，接口走同一条连接（newco_api）。"""
 
     @classmethod

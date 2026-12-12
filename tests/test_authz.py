@@ -38,11 +38,11 @@ class PrincipalTest(unittest.TestCase):
         self.assertNotIn("agent", p.scopes[0])
 
     def test_agent_and_platform(self):
-        p = authz.from_rows(USER, [row("agent_admin", "代理商管理员", ag_id=3, ag_name="示例代理商", sids=[2, 5])])
+        p = authz.from_rows(USER, [row("agent_admin", "服务商管理员", ag_id=3, ag_name="示例服务商", sids=[2, 5])])
         self.assertEqual(p.agent_ids, frozenset({3}))
         self.assertEqual(p.scopes[0]["kind"], "agent")
-        self.assertEqual(p.scopes[0]["agent"], {"id": 3, "name": "示例代理商"})
-        self.assertEqual(p.scopes[0]["label"], "代理商「示例代理商」名下全部站点")
+        self.assertEqual(p.scopes[0]["agent"], {"id": 3, "name": "示例服务商"})
+        self.assertEqual(p.scopes[0]["label"], "服务商「示例服务商」名下全部站点")
         a = authz.from_rows(USER, [row("platform_admin", "平台管理员", sids=[1, 2])])
         self.assertTrue(a.is_platform_admin)
         self.assertEqual(a.scopes[0]["label"], "全部（整个平台）")

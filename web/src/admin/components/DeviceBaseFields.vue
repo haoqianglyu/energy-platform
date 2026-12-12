@@ -48,7 +48,7 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
       <div class="sm:col-span-2"><label :class="label" for="add-sn">铭牌序列号（选填）</label>
         <Input id="add-sn" v-model="sn" maxlength="100" class="font-mono max-md:h-10 max-md:text-base" placeholder="铭牌上的序列号，不填用资产编码" data-testid="dev-sn" /></div>
     </template>
-    <div v-else class="sm:col-span-2" data-testid="idle-pick"><span :class="label">闲置硬件（本项目代理商名下、已分配的同型号）</span>
+    <div v-else class="sm:col-span-2" data-testid="idle-pick"><span :class="label">闲置硬件（本项目服务商名下、已分配的同型号）</span>
       <Select v-model="asset" :disabled="!model || !assets.length"><SelectTrigger class="w-full max-md:h-10!" aria-label="闲置硬件" data-testid="pick-asset"><SelectValue :placeholder="!model ? '先选型号' : assetsLoaded && !assets.length ? '没有闲置的同型号硬件' : '选硬件'" /></SelectTrigger>
         <SelectContent><SelectItem v-for="a in assets" :key="a.id" :value="String(a.id)" class="max-md:min-h-10"><span class="font-mono">{{ a.asset_code }}</span><span v-if="a.sn && a.sn !== a.asset_code" class="text-muted-foreground"> · {{ a.sn }}</span></SelectItem></SelectContent></Select>
       <Input v-if="model && (assetsMore || assetQ)" v-model="assetQ" class="mt-1.5 h-8 font-mono text-xs max-md:h-10 max-md:text-base" placeholder="搜资产编码或铭牌序列号" aria-label="搜索硬件" data-testid="asset-q" />

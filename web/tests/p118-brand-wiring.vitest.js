@@ -71,7 +71,7 @@ afterEach(() => {
 
 describe('看板', () => {
   const header = async () => mnt(AppHeader, { global: { plugins: [await boardRouter()], stubs: { SiteSwitcher: true, MobileMenu: true, ThemeMenu: true, ChangePassword: true, StationAccess: true } } })
-  test('页头：经销商没有横版 logo → 首字方块 + 名称；有横版 logo → 只出 logo；平台缺省 → 刻度云', async () => {
+  test('页头：服务商没有横版 logo → 首字方块 + 名称；有横版 logo → 只出 logo；平台缺省 → 刻度云', async () => {
     user.value = { username: 'u', roles: [], scopes: [] }
     applyBrand(AGENT)
     const w = await header()
@@ -92,7 +92,7 @@ describe('看板', () => {
     expect(document.title).toBe('告警 · 锡能云')
     expect(boardTitle({ meta: {} })).toBe('锡能云 · 空压站节能服务')
   })
-  test('续费横幅：当前项目是经销商的、填了联系方式 → 接在「请联系服务商续费」后面', async () => {
+  test('续费横幅：当前项目是服务商的、填了联系方式 → 接在「请联系服务商续费」后面', async () => {
     st.getBrand = async () => AGENT
     stations.value = { stations: [{ id: 1, name: '甲站', roles: ['site_manager'], license: { state: 'expiring', kind: 'paid', ends_on: '2027-01-01', days_left: 10 } }] }
     stationId.value = 1; await settle()
@@ -117,7 +117,7 @@ describe('看板', () => {
 })
 
 describe('日报打印页眉（只在打印时显示，happy-dom 里查 DOM）', () => {
-  test('平台缺省没有这一行；经销商没横版 logo → 首字 + 名称；有横版 logo → 只有图、alt 是品牌名', async () => {
+  test('平台缺省没有这一行；服务商没横版 logo → 首字 + 名称；有横版 logo → 只有图、alt 是品牌名', async () => {
     stationId.value = 1
     await mnt(Report, { global: { plugins: [await boardRouter()] } })
     expect(document.body.textContent).toContain('运行正常')            // 日报出来了
@@ -155,7 +155,7 @@ describe('上次品牌的缓存', () => {
     expect(store.size).toBe(0)
     primeBrand('a1'); expect(brand.name).toBe('刻度云')
   })
-  test('看板启动时先用这个账号的缓存：品牌和站点请求都还没回来，页头已是经销商的牌子（Codex 第 1 轮必须修）', async () => {
+  test('看板启动时先用这个账号的缓存：品牌和站点请求都还没回来，页头已是服务商的牌子（Codex 第 1 轮必须修）', async () => {
     primeBrand('a1'); await loadBrand(async () => AGENT)
     applyBrand(null, false)                       // 模拟刷新页面
     user.value = { username: 'a1', roles: [], scopes: [] }
@@ -214,7 +214,7 @@ describe('管理平台', () => {
     expect([brand.name, brand.ready]).toEqual(['刻度云', false])
     expect(document.title).toBe('登录 · 刻度云管理平台')
   })
-  test('管理平台登录后先用这个账号的缓存：品牌请求还没回来已是经销商的牌子（Codex 第 1 轮必须修）', async () => {
+  test('管理平台登录后先用这个账号的缓存：品牌请求还没回来已是服务商的牌子（Codex 第 1 轮必须修）', async () => {
     const { router } = await import('../src/admin/router.js')
     primeBrand('d4'); await loadBrand(async () => AGENT)
     applyBrand(null, false)
@@ -226,7 +226,7 @@ describe('管理平台', () => {
     Object.assign(st, { authUser: null, me: null })
     await router.push('/login'); await settle()
   })
-  test('无授权页客服行：经销商 → 经销商客服；经销商没填 → 不显示；品牌没定下来前 / 取失败不显示（不给贴牌客户看平台客服）；平台缺省 → 平台客服', async () => {
+  test('无授权页客服行：服务商 → 服务商客服；服务商没填 → 不显示；品牌没定下来前 / 取失败不显示（不给贴牌客户看平台客服）；平台缺省 → 平台客服', async () => {
     const r = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
     r.push('/'); await r.isReady()
     setSupport({ name: '平台客服', phone: '400-820-1234', email: '', hours: '' })
@@ -248,13 +248,13 @@ describe('管理平台', () => {
     const P = { id: 21, code: 'wx-hs-01', name: '惠山一号', stage: 'delivered' }
     const LIC = { station_id: 21, state: 'active', starts_on: '2026-01-01', ends_on: '2027-01-01', days_left: 200, products: ['ops'] }
     beforeEach(() => { me.value = { ...fixtureMe('site_manager') }; api.projectLicense = async () => LIC; setSupport({ name: '平台客服', phone: '400-820-1234', email: '', hours: '' }) })
-    test('带项目 id 取；经销商填了联系方式 → 经销商客服', async () => {
+    test('带项目 id 取；服务商填了联系方式 → 服务商客服', async () => {
       api.currentBrand = vi.fn(async () => AGENT)
       await mnt(LicenseCard, { props: { project: P } })
       expect(api.currentBrand.mock.calls).toEqual([[21]])
       expect($('lic-support').textContent).toBe('锡能云客服：客服中心 0510-8000 0512')
     })
-    test('经销商没填 / 取失败 → 不显示客服、只留原文案（不给经销商的客户看平台客服）', async () => {
+    test('服务商没填 / 取失败 → 不显示客服、只留原文案（不给服务商的客户看平台客服）', async () => {
       for (const f of [async () => NO_CONTACT, async () => { throw new Error('HTTP 403') }]) {
         api.currentBrand = vi.fn(f)
         const w = await mnt(LicenseCard, { props: { project: P } })
@@ -263,7 +263,7 @@ describe('管理平台', () => {
         w.unmount(); mounted.pop()
       }
     })
-    test('平台 / 代理商（inner）不取品牌', async () => {
+    test('平台 / 服务商（inner）不取品牌', async () => {
       me.value = { ...fixtureMe('platform_admin'), username: 'admin' }
       api.currentBrand = vi.fn(async () => AGENT)
       await mnt(LicenseCard, { props: { project: P } })

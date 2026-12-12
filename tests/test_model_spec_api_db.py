@@ -54,7 +54,7 @@ class _Db:
         return cl
 
     def fixture(self):
-        """一个站（演示代理商名下）、两个同类启用型号（各有默认规格，相当于迁移前就有的型号），各一台已分配给该代理商的备件。"""
+        """一个站（演示服务商名下）、两个同类启用型号（各有默认规格，相当于迁移前就有的型号），各一台已分配给该服务商的备件。"""
         q = self.q
         tenant, ou = q("SELECT tenant_id, org_unit_id FROM station WHERE code = 'st-demo-01'")
         agent = q("SELECT s.agent_id FROM user_scopes s JOIN users u ON u.id = s.user_id "
@@ -226,7 +226,7 @@ class OffBaselineDbTest(_Db, unittest.TestCase):
 
 class SpecPureTest(unittest.TestCase):
     def test_permissions_documented_and_default_off(self):
-        """规格读 = 型号库读（平台、代理商管理员），写只给平台管理员；开关默认关；配入的 spec_id 在 OpenAPI 里。"""
+        """规格读 = 型号库读（平台、服务商管理员），写只给平台管理员；开关默认关；配入的 spec_id 在 OpenAPI 里。"""
         from newco import api, api_admin_models
         spec = api.app.openapi()
         base = "/api/admin/models/{model_id}/specs"
@@ -346,7 +346,7 @@ class SpecApiDbTest(_Db, unittest.TestCase):
         self.assertEqual(self.q("SELECT rated FROM model_spec WHERE id = %s", h["id"])[0], {"rated_kw": 18})
 
     def test_roles(self):
-        """代理商管理员：只读，看不到停用的规格；写 403。客户侧 4 个角色和 ai-agent：读写都 403。"""
+        """服务商管理员：只读，看不到停用的规格；写 403。客户侧 4 个角色和 ai-agent：读写都 403。"""
         f = self.run_in_tx(on=True)
         pa = self.client("platform-admin")
         base = f"/api/admin/models/{f['m1']}/specs"

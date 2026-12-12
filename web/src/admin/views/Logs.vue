@@ -1,7 +1,7 @@
 <script setup>
 import Combobox from '@/components/form/Combobox.vue'
 import { useAgentOptions } from '../agentOptions.js'
-// 操作日志（第 17 段）：范围由后端 audit_scope 决定（平台全部 / 代理商本代理商 / 客户侧本项目的客户可见类动作），
+// 操作日志（第 17 段）：范围由后端 audit_scope 决定（平台全部 / 服务商本服务商 / 客户侧本项目的客户可见类动作），
 // 这里的筛选只会在范围内再收窄。筛选都同步到地址栏；导出 CSV 用同一组筛选（跨度 ≤ 92 天、≤ 5000 条，超出后端报错不截断）。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onMounted } from 'vue'
@@ -19,7 +19,7 @@ import { me } from '../me.js'
 const route = useRoute(), router = useRouter()
 const scope = computed(() => me.value?.caps?.audit?.scope)
 const inner = computed(() => ['platform', 'agent'].includes(scope.value))
-const CATS = { user: '账号', grant: '授权', auth: '登录', project: '报备', agent: '代理商', license: '许可', alarm: '告警', tenant: '客户', settings: '平台设置', audit: '日志导出', model: '型号库', station_type: '站房类型' }
+const CATS = { user: '账号', grant: '授权', auth: '登录', project: '登记', agent: '服务商', license: '许可', alarm: '告警', tenant: '客户', settings: '平台设置', audit: '日志导出', model: '型号库', station_type: '站房类型' }
 const catOpts = computed(() => Object.entries(CATS).filter(([k]) => inner.value || ['user', 'grant', 'alarm', 'license'].includes(k)))
 const RANGES = [['today', '今天', 0], ['7d', '近 7 天', 6], ['30d', '近 30 天', 29], ['custom', '自定义']]
 
@@ -56,7 +56,7 @@ watch(() => route.query, (q) => {
 })
 
 const stations = ref([])
-const agOpt = useAgentOptions()   // 代理商下拉远程搜索（列表分页规范第 7 项）
+const agOpt = useAgentOptions()   // 服务商下拉远程搜索（列表分页规范第 7 项）
 const agentOpts = agOpt.options(computed(() => (ag.value === ALL ? null : ag.value)), (a) => ({ value: a.id, label: a.name }))
 onMounted(async () => {
   api.stations().then((s) => (stations.value = s)).catch(() => {})
@@ -117,7 +117,7 @@ async function doExport() {
           <SelectTrigger class="w-full sm:w-44" data-testid="logs-project"><SelectValue placeholder="项目" /></SelectTrigger>
           <SelectContent><SelectItem :value="ALL">全部项目</SelectItem><SelectItem v-for="s in stations" :key="s.id" :value="String(s.id)">{{ s.name }}</SelectItem></SelectContent>
         </Select>
-        <Combobox v-if="scope === 'platform'" :model-value="ag === ALL ? null : Number(ag)" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商"
+        <Combobox v-if="scope === 'platform'" :model-value="ag === ALL ? null : Number(ag)" :options="agentOpts" placeholder="全部服务商" search-placeholder="搜索服务商…" clear-text="全部服务商"
           class="w-full sm:w-48" remote data-testid="logs-agent" @update:model-value="(v) => (ag = v == null || v === '' ? ALL : String(v))" @search="agOpt.search" />
         <Button v-if="anyFilter" variant="ghost" size="sm" class="col-span-2 h-9 sm:col-span-1" data-testid="logs-reset" @click="reset">重置<X /></Button>
       </div>

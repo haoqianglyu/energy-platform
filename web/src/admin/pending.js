@@ -1,10 +1,10 @@
-// 侧栏「项目」的待审核角标（只给平台管理员）。审核 / 报备 / 撤回后调 refreshPending()。
+// 侧栏「项目」的待审核角标（只给平台管理员）。审核 / 登记 / 撤回后调 refreshPending()。
 import { ref } from 'vue'
 import { api } from './api.js'
 import { me } from './me.js'
 
 export const pending = ref(0)
-/** 30 天内到期的项目数（平台 / 代理商侧；侧栏「项目」角标，只在站内提醒） */
+/** 30 天内到期的项目数（平台 / 服务商侧；侧栏「项目」角标，只在站内提醒） */
 export const expiring = ref(0)
 /** 离线网关数（侧栏「网关状态」角标，所有能看网关的角色） */
 export const offline = ref(0)

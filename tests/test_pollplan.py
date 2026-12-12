@@ -289,7 +289,7 @@ class PlanApiDbTest(unittest.TestCase):
                                              {"row": 5, "addr": 4098, "key": "i", "type": "uint16", "unit": "A"}]}
 
     def test_six_roles(self):
-        """权限同导入点表草稿：只有平台管理员；代理商（型号库只读）和客户侧 403；未登录 401。不写库、不记审计。"""
+        """权限同导入点表草稿：只有平台管理员；服务商（型号库只读）和客户侧 403；未登录 401。不写库、不记审计。"""
         audits = self.su.execute("SELECT count(*) FROM audit_log").fetchone()[0]
         for who, role in ROLES6.items():
             with self.subTest(role=role):

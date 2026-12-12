@@ -254,7 +254,7 @@ class DevcfgDbTest(unittest.TestCase):
 
     def test_assign_flow(self):
         bus = f"b{self.tag}"
-        # 总线：本项目代理商有 devices 写、网关在自己项目下 → 可以加
+        # 总线：本项目服务商有 devices 写、网关在自己项目下 → 可以加
         r = self.req("agent_demo", "POST", f"/api/admin/gateways/{self.gid}/buses",
                      json={"code": bus, "driver": "modbus_rtu", "params": {"link": "tcp", "host": "sim", "port": 5021}})
         self.assertEqual(r.status_code, 201, r.text)
@@ -281,7 +281,7 @@ class DevcfgDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
                      json={**base, "asset_id": a1, "code": f"m9-{self.tag}", "conn": {"unit_id": 9}})
         self.assertEqual((r.status_code, r.json()["code"]), (409, "asset_unavailable"))
-        # 不属于本项目代理商 → 409
+        # 不属于本项目服务商 → 409
         r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
                      json={**base, "asset_id": a3, "code": f"m3-{self.tag}", "conn": {"unit_id": 3}})
         self.assertEqual((r.status_code, r.json()["code"]), (409, "asset_unavailable"))

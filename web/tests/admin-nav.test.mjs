@@ -9,13 +9,13 @@ const writable = (m) => NAV.filter((i) => can(m, i.cap, 'rw')).map((i) => i.titl
 // 计划 §1.3 矩阵：六个角色各一条（菜单、落地页、可写菜单、侧栏顶部的角色与范围）
 test('平台管理员：全部菜单，落地运营概览', () => {
   const m = fixtureMe('platform_admin')
-  assert.deepEqual(titles(m), NAV.filter((i) => !i.only).map((i) => i.title))   // 品牌设置只给代理商范围（P1-18），平台在代理商详情里改
+  assert.deepEqual(titles(m), NAV.filter((i) => !i.only).map((i) => i.title))   // 品牌设置只给服务商范围（P1-18），平台在服务商详情里改
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '型号库', '告警中心', '维护窗口', '平台设置', '品牌设置'])
+  assert.deepEqual(writable(m), ['服务商', '项目', '用户与权限', '型号库', '告警中心', '维护窗口', '平台设置', '品牌设置'])
   assert.deepEqual([roleLabel(m), scopeLabel(m)], ['平台管理员', '全部项目'])
 })
 // P1-10：设备库菜单删掉了，registry 能力还在（硬件详情、台账接口用它），只是不再对应菜单
-test('设备库不在菜单里：平台和代理商都有 registry 能力，但菜单里没有设备库、没有 /registry', () => {
+test('设备库不在菜单里：平台和服务商都有 registry 能力，但菜单里没有设备库、没有 /registry', () => {
   for (const role of ['platform_admin', 'agent_admin']) {
     const m = fixtureMe(role)
     assert.equal(can(m, 'registry', 'rw'), true)
@@ -23,12 +23,12 @@ test('设备库不在菜单里：平台和代理商都有 registry 能力，但�
     assert.ok(!NAV.some((i) => i.cap === 'registry' || i.path.startsWith('/registry')))
   }
 })
-test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备台账可写 + 网关 / 型号库 / 日志只读', () => {
+test('服务商管理员：服务商只读 + 项目 / 用户可写 + 设备台账可写 + 网关 / 型号库 / 日志只读', () => {
   const m = fixtureMe('agent_admin')
-  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备台账', '网关状态', '型号库', '告警中心', '维护窗口', '操作日志', '品牌设置'])
+  assert.deepEqual(titles(m), ['运营概览', '服务商', '项目', '用户与权限', '设备台账', '网关状态', '型号库', '告警中心', '维护窗口', '操作日志', '品牌设置'])
   assert.equal(homePath(m), '/overview')
   assert.deepEqual(writable(m), ['项目', '用户与权限', '设备台账', '告警中心', '维护窗口', '品牌设置'])
-  assert.equal(scopeLabel(m), '示例代理商（无锡）')
+  assert.equal(scopeLabel(m), '示例服务商（无锡）')
 })
 test('租户管理员：用户与权限、告警中心可写，其余只读', () => {
   const m = fixtureMe('tenant_admin')
@@ -72,7 +72,7 @@ test('第 17 段：三个占位菜单已有页面，平台设置不再带「保�
   assert.ok(!NAV.some((x) => x.action === '保存设置'))
 })
 
-test('二期第 2 段：型号库菜单认 models 能力（代理商只读），3D 图元库仍是看板的 twin_models', () => {
+test('二期第 2 段：型号库菜单认 models 能力（服务商只读），3D 图元库仍是看板的 twin_models', () => {
   const n = NAV.find((x) => x.name === 'models')
   assert.deepEqual([n.title, n.cap, n.path], ['型号库', 'models', '/models'])
   assert.ok(can(fixtureMe('platform_admin'), 'models', 'rw'))

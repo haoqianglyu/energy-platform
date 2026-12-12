@@ -268,7 +268,7 @@
 
 /* ---------- 加色稿（docs/design/accent-pass/tokens.md §2）----------
    颜色只上四种小面积元素：标题图标块、统计卡图标块 + 顶部细色条、状态徽标 / 圆点、分段条 / 进度条。
-   对象色 obj-* 与看板类别色 cat-* 同一条色序（代理商 = 压力湖青 … 网关 = 泄漏雾蓝），告警玫红是第 6 色。 */
+   对象色 obj-* 与看板类别色 cat-* 同一条色序（服务商 = 压力湖青 … 网关 = 泄漏雾蓝），告警玫红是第 6 色。 */
 :root {
   --ui-obj-agent: var(--ui-cat-pressure);
   --ui-obj-agent-soft: var(--ui-cat-pressure-soft);

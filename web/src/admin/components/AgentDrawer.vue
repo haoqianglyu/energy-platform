@@ -1,5 +1,5 @@
 <script setup>
-// 新建 / 编辑代理商（右侧抽屉）。一期按计划删减：没有短信邀请、配额、合作到期、AI 开关；新建时直接给初始管理员账号（登录名 + 初始密码）。
+// 新建 / 编辑服务商（右侧抽屉）。一期按计划删减：没有短信邀请、配额、合作到期、AI 开关；新建时直接给初始管理员账号（登录名 + 初始密码）。
 // 新建 = POST /api/admin/agents，再 POST /api/admin/agents/{id}/users；编辑 = PATCH（只发改过的字段，编码不能改）。
 import { ref, reactive, computed, watch } from 'vue'
 import { Info } from '@lucide/vue'
@@ -27,7 +27,7 @@ watch(() => props.open, (o) => {
 
 const errors = computed(() => {
   const e = {}, credit = f.credit_code.trim().toUpperCase(), phone = f.contact_phone.replace(/\s/g, '')
-  if (!f.name.trim()) e.name = '请填写代理商名称'
+  if (!f.name.trim()) e.name = '请填写服务商名称'
   if (!editing.value && !/^[a-z0-9][a-z0-9-]{1,39}$/.test(f.code.trim())) e.code = f.code.trim() ? '只能用小写字母、数字、连字符，2–40 位' : '请填写编码'
   if (!f.region_codes.length) e.region_codes = '至少选一个负责的市'
   if (credit && credit.length !== 18) e.credit_code = `应为 18 位，当前 ${credit.length} 位`
@@ -57,7 +57,7 @@ async function submit() {
     } else {
       saved = await api.createAgent({ ...body, code: f.code.trim() })
       try { await api.createAgentUser(saved.id, { login: f.login.trim(), display_name: body.contact_name, password: f.password }) }
-      catch (e) { formErr.value = `代理商已创建，但管理员账号没建成：${errText(e)}。可在详情页「账号」里补建。`; emit('saved', saved); return }
+      catch (e) { formErr.value = `服务商已创建，但管理员账号没建成：${errText(e)}。可在详情页「账号」里补建。`; emit('saved', saved); return }
     }
     emit('saved', saved); emit('update:open', false)
   } catch (e) { formErr.value = errText(e) } finally { busy.value = false }
@@ -69,13 +69,13 @@ const field = 'flex flex-col gap-1.5', lab = 'text-sm font-medium', req = 'text-
   <Sheet :open="open" @update:open="emit('update:open', $event)">
     <SheetContent side="right" class="flex w-full flex-col gap-0 p-0 sm:max-w-xl" data-testid="agent-drawer">
       <SheetHeader class="border-b px-6 py-4">
-        <SheetTitle>{{ editing ? '编辑代理商' : '新建代理商' }}</SheetTitle>
-        <SheetDescription>{{ editing ? `编码 ${agent.code} 不能修改。` : '创建后即可用初始管理员账号登录管理平台，只能看到分配给本代理商的项目。' }}</SheetDescription>
+        <SheetTitle>{{ editing ? '编辑服务商' : '新建服务商' }}</SheetTitle>
+        <SheetDescription>{{ editing ? `编码 ${agent.code} 不能修改。` : '创建后即可用初始管理员账号登录管理平台，只能看到分配给本服务商的项目。' }}</SheetDescription>
       </SheetHeader>
       <form id="agent-form" class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5" novalidate @submit.prevent="submit">
         <div class="flex items-center gap-3 text-sm font-medium">基本信息<span class="h-px flex-1 bg-border" /></div>
         <div :class="field">
-          <label for="ag-name" :class="lab">代理商名称 <span :class="req">*</span></label>
+          <label for="ag-name" :class="lab">服务商名称 <span :class="req">*</span></label>
           <Input id="ag-name" v-model="f.name" placeholder="如：冀中节能服务（石家庄）" :aria-invalid="!!show('name') || undefined" @blur="blur('name')" />
           <p v-if="show('name')" class="text-sm text-destructive">{{ show('name') }}</p>
           <p v-else class="text-xs text-muted-foreground">建议「简称（城市）」，显示在项目和报告抬头；信用代码会查重。</p>

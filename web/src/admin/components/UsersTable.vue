@@ -1,6 +1,6 @@
 <script setup>
 // 账号表格（照设计稿 admin-detail-accounts）：成员、角色、可见项目、最近登录、状态、「更多」。
-// 用户与权限页和代理商详情的「账号」页签共用。行内只有「更多」菜单，危险项进确认框（由父组件处理 emit('act')）。
+// 用户与权限页和服务商详情的「账号」页签共用。行内只有「更多」菜单，危险项进确认框（由父组件处理 emit('act')）。
 import { bjDay } from '@/format.js'
 import { computed } from 'vue'
 import { MoreHorizontal } from '@lucide/vue'

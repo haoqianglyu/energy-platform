@@ -1,4 +1,4 @@
-// P6 项目 / 网关 / 设备台账 / 代理商详情项目页签 / 换代理商下拉（列表分页规范 §8 P6）：真 vue-router（内存历史）+ 真 useServerList / ListPager，只 mock 接口。
+// P6 项目 / 网关 / 设备台账 / 服务商详情项目页签 / 换服务商下拉（列表分页规范 §8 P6）：真 vue-router（内存历史）+ 真 useServerList / ListPager，只 mock 接口。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
@@ -21,9 +21,9 @@ import ChangeAgentDialog from '../src/admin/components/ChangeAgentDialog.vue'
 
 const lic = { state: 'active', starts_on: '2026-01-01', ends_on: '2027-01-01', days_left: 60, reminder: null, blocked: false, kind: 'paid' }
 const PJ = Array.from({ length: 45 }, (_, i) => ({ id: i + 1, code: `st-${i}`, name: `项目 ${i}`, tenant: { id: 1, name: '客户' }, address: '地址', station_type: 'air_compressor', station_type_name: '空压站',
-  status: 'online', online: true, agent: { id: 1, name: '代理商', code: 'ag-1', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00', license: lic }))
+  status: 'online', online: true, agent: { id: 1, name: '服务商', code: 'ag-1', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00', license: lic }))
 const GW = Array.from({ length: 30 }, (_, i) => ({ id: `gw-${i}`, name: `网关 ${i}`, project: { id: 1, code: 'st-1', name: '一号站' }, tenant_name: '客户', status: i < 5 ? 'offline' : 'online', last_seen_at: null, devices: 2 }))
-const AG = Array.from({ length: 10 }, (_, i) => ({ id: i + 1, code: `code-${i}`, name: `代理商 ${i}`, status: 'active', is_direct: false, region_codes: [] }))
+const AG = Array.from({ length: 10 }, (_, i) => ({ id: i + 1, code: `code-${i}`, name: `服务商 ${i}`, status: 'active', is_direct: false, region_codes: [] }))
 const pageOf = (rows, p, extra = {}) => { const size = Number(p.page_size || 20), page = Number(p.page || 1); return { items: rows.slice((page - 1) * size, page * size), page, page_size: size, total: rows.length, ...(p.facets ? extra : {}) } }
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const last = (fn) => fn.mock.calls.at(-1)[0]
@@ -44,7 +44,7 @@ beforeEach(() => {
   api.gateways = vi.fn(async (p) => { const l = p.status ? GW.filter((g) => p.status.split(',').includes(g.status)) : GW; return { ...pageOf(l, p), counts: { online: 25, offline: 5, pending: 0 }, stale_s: 15 } })
   api.devices = vi.fn(async (p) => pageOf([], p, { facets: { kind: {}, station_id: {} } }))
   api.agents = vi.fn(async (p) => pageOf(p.q ? AG.filter((a) => [a.code, a.name, `联系人${a.id}`].some((v) => v.includes(p.q))) : AG, p))   // 后端也按联系人搜（不在选项文字里）
-  api.agent = vi.fn(async (id) => ({ id: +id, code: 'ag-9', name: '代理商九', status: 'active', region_codes: [], project_count: 12, user_count: 0, created_at: '2026-11-01T00:00:00+08:00' }))
+  api.agent = vi.fn(async (id) => ({ id: +id, code: 'ag-9', name: '服务商九', status: 'active', region_codes: [], project_count: 12, user_count: 0, created_at: '2026-11-01T00:00:00+08:00' }))
   api.users = vi.fn(async (p) => ({ ...pageOf([], p), role_names: {} }))
   api.audit = vi.fn(async () => ({ items: [], next_cursor: null }))
   api.project = vi.fn(async () => ({}))
@@ -97,7 +97,7 @@ describe('设备台账', () => {
   })
 })
 
-describe('代理商详情 · 项目页签', () => {
+describe('服务商详情 · 项目页签', () => {
   test('按 agent_id 服务端分页（每页 10），徽标用 project_count（搜索时不变），搜索发请求', async () => {
     const { w } = await setup('/agents/9')
     expect(api.projects.mock.calls[0][0]).toMatchObject({ agent_id: '9', page: 1, page_size: 10 })
@@ -108,12 +108,12 @@ describe('代理商详情 · 项目页签', () => {
   })
 })
 
-describe('换代理商下拉', () => {
+describe('换服务商下拉', () => {
   test('输入后发 q 远程请求；按联系人命中的项（选项文字里没有搜索词）照样显示', async () => {
     // 弹窗动画：happy-dom 的 Animation.cancel 会抛 AbortError（未处理），同 p3：让 motion 走 JS 动画
     const anim = Element.prototype.animate; Element.prototype.animate = undefined
     try {
-    const w = mount(ChangeAgentDialog, { props: { open: false, project: { id: 1, code: 'st-1', name: '一号站', agent: { id: 1, name: '代理商 0' } } }, attachTo: document.body })
+    const w = mount(ChangeAgentDialog, { props: { open: false, project: { id: 1, code: 'st-1', name: '一号站', agent: { id: 1, name: '服务商 0' } } }, attachTo: document.body })
     mounted.push(w)
     await w.setProps({ open: true }); await settle()
     document.querySelector('[data-testid="change-agent-to"]').click(); await settle()
@@ -124,7 +124,7 @@ describe('换代理商下拉', () => {
     const opt = document.querySelector('[data-testid="opt-8"]')
     expect(opt).not.toBeNull()
     expect(opt.hidden || opt.style.display === 'none').toBe(false)
-    expect(opt.textContent).toContain('代理商 7')
+    expect(opt.textContent).toContain('服务商 7')
     } finally { Element.prototype.animate = anim }
   })
 })

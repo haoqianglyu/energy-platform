@@ -1,5 +1,5 @@
 // P1-18 贴牌前端：brand.js 被 /api/brand 覆盖 / 回退、切项目重取（旧响应不覆盖新的）、联系方式为空保留原文案、「技术支持：刻度云」、
-// 品牌设置页权限（代理商看不到开通 / 技术支持字样的可改控件，提交也不带）、上传前检查和后端 422 原话、mock 接口口径。
+// 品牌设置页权限（服务商看不到开通 / 技术支持字样的可改控件，提交也不带）、上传前检查和后端 422 原话、mock 接口口径。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -43,7 +43,7 @@ beforeEach(() => { resetBrand(); for (const k of Object.keys(api)) delete api[k]
 afterEach(() => { while (mounted.length) { try { mounted.pop().unmount() } catch { /* 已卸载 */ } } document.body.innerHTML = '' })
 
 describe('brand.js：接口覆盖与回退', () => {
-  test('经销商的牌子覆盖名称 / 副标题 / logo / 客服；平台缺省或结果不像样 → 刻度云', () => {
+  test('服务商的牌子覆盖名称 / 副标题 / logo / 客服；平台缺省或结果不像样 → 刻度云', () => {
     applyBrand(AGENT)
     expect([brand.source, brand.name, brand.en, brandTitle(), brand.logo_light_url]).toEqual(['agent', '锡能云', '', '锡能云 · 空压站节能服务', AGENT.logo_light_url])
     applyBrand({ ...AGENT, tagline: null })
@@ -69,7 +69,7 @@ describe('brand.js：接口覆盖与回退', () => {
     a.res(AGENT); expect(await pa).toBe(false)
     expect(brand.source).toBe('default')
   })
-  test('「技术支持：刻度云」只在经销商贴牌且没关掉时显示', () => {
+  test('「技术支持：刻度云」只在服务商贴牌且没关掉时显示', () => {
     applyBrand(AGENT); expect(showPoweredBy()).toBe(true)
     applyBrand({ ...AGENT, show_powered_by: false }); expect(showPoweredBy()).toBe(false)
     applyBrand({ source: 'default', name: '刻度云', show_powered_by: true }); expect(showPoweredBy()).toBe(false)
@@ -96,7 +96,7 @@ describe('看板：切项目带 station_id 重取', () => {
   })
 })
 
-describe('续费提示：经销商联系方式', () => {
+describe('续费提示：服务商联系方式', () => {
   test('LicenseNote：有联系方式接在后面；为空保留原文案、不出空行；平台缺省也是原文案', async () => {
     applyBrand(AGENT)
     let w = await mnt(LicenseNote, { what: '日报' })
@@ -114,7 +114,7 @@ describe('续费提示：经销商联系方式', () => {
     applyBrand(NO_CONTACT); expect(renewContact()).toBe('')
     applyBrand({ source: 'default', name: '刻度云', support: { phone: '400-820-1234' } }); expect(renewContact()).toBe('')   // 平台缺省：现有页面不变
   })
-  test('管理平台客服行：经销商 →「品牌名客服：…」；经销商没填 → 不显示（不回退平台）；平台缺省 → 平台客服', () => {
+  test('管理平台客服行：服务商 →「品牌名客服：…」；服务商没填 → 不显示（不回退平台）；平台缺省 → 平台客服', () => {
     const plat = { name: '平台客服', phone: '400-820-1234', email: '', hours: '' }
     expect(contactLine(AGENT, plat)).toBe('锡能云客服：客服中心 0510-8000 0512 · 工作日 9:00–18:00')
     expect(contactLine(NO_CONTACT, plat)).toBe('')
@@ -139,7 +139,7 @@ describe('续费提示：经销商联系方式', () => {
     applyBrand(AGENT); await settle()
     expect(w.find('[data-testid=powered-by]').text()).toBe(POWERED_BY)
   })
-  test('BrandLogo：平台缺省是 K；经销商有横版 logo 用 logo，没有用图标，都没有用首字；platform 固定 K', async () => {
+  test('BrandLogo：平台缺省是 K；服务商有横版 logo 用 logo，没有用图标，都没有用首字；platform 固定 K', async () => {
     const mode = (w) => w.find('[data-brand-mode]').attributes('data-brand-mode')
     expect(mode(await mnt(BrandLogo, { wide: true }))).toBe('platform')
     applyBrand(AGENT); expect(mode(await mnt(BrandLogo, { wide: true }))).toBe('wide')
@@ -150,13 +150,13 @@ describe('续费提示：经销商联系方式', () => {
 })
 
 describe('品牌设置页', () => {
-  const D = (o = {}) => ({ agent_id: 2, agent_name: '示例代理商', is_direct: false, configured: true, enabled: true, brand_name: '锡能云', tagline: null,
+  const D = (o = {}) => ({ agent_id: 2, agent_name: '示例服务商', is_direct: false, configured: true, enabled: true, brand_name: '锡能云', tagline: null,
     support: { name: null, phone: '0510-8000 0512', email: null, hours: null }, show_powered_by: true, images: { logo_light: null, logo_dark: null, icon: null },
     updated_at: null, updated_by: null, can_set_enabled: false, can_set_powered_by: false, ...o })
   const type = async (id, v) => { const el = $(id); el.value = v; el.dispatchEvent(new Event('input')); await settle() }
   const upload = async (kind, bytes) => { const el = $(`brand-file-${kind}`); Object.defineProperty(el, 'files', { configurable: true, value: [new File([bytes], 'x.png', { type: 'image/png' })] }); el.dispatchEvent(new Event('change')); await settle() }
 
-  test('代理商：开通 / 技术支持字样只读显示、没有可改的控件；保存体不带这两项', async () => {
+  test('服务商：开通 / 技术支持字样只读显示、没有可改的控件；保存体不带这两项', async () => {
     me.value = { ...fixtureMe('agent_admin') }
     api.agentBrand = vi.fn(async () => D())
     api.saveAgentBrand = vi.fn(async (_, b) => D({ tagline: b.tagline }))
@@ -219,7 +219,7 @@ describe('品牌设置页', () => {
 })
 
 describe('mock 接口口径（同 newco/api_brand.py）', () => {
-  test('代理商：别家 403；改开通 403、带原值照常保存；直营 409；图片不过 422 brand_invalid', () => {
+  test('服务商：别家 403；改开通 403、带原值照常保存；直营 409；图片不过 422 brand_invalid', () => {
     const ag = fixtureMe('agent_admin'), plat = fixtureMe('platform_admin')
     expect(mockAdmin('GET', '/admin/agents/3/brand', undefined, ag).status).toBe(403)
     expect(mockAdmin('PATCH', '/admin/agents/2/brand', { enabled: false }, ag).status).toBe(403)
@@ -241,7 +241,7 @@ describe('mock 接口口径（同 newco/api_brand.py）', () => {
     for (const id of extra) expect(mockAdmin('GET', `/brand?station_id=${id}`, undefined, ag).status).toBe(200)
     expect(extra.length).toBeGreaterThan(0)
   })
-  test('mock：代理商停用 → 其客户看到缺省；重新启用原样恢复', () => {
+  test('mock：服务商停用 → 其客户看到缺省；重新启用原样恢复', () => {
     const ag = fixtureMe('agent_admin'), plat = { ...fixtureMe('platform_admin'), username: 'admin' }
     expect(mockAdmin('POST', '/admin/agents/2/disable', { confirm: 'agt-wuxi' }, plat).status).toBe(200)
     expect(mockAdmin('GET', '/brand', undefined, ag).json.source).toBe('default')

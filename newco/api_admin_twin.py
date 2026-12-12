@@ -13,7 +13,7 @@ POST   /api/admin/projects/{id}/twin/publish    发布草稿：服务端重新�
 POST   /api/admin/projects/{id}/twin/rollback   回滚（confirm = 站码）：用旧版本的内容发一个新版本，rollback_of 指向它
 POST   /api/admin/projects/{id}/twin/withdraw   撤回发布（confirm = 站码）：看板回到仓库文件 / 主机文件 / 自动图
 
-权限：能力 twin_layout（authz.ADMIN_CAPS）。读：6 个角色都有（客户侧只读）；写：平台管理员（全部项目）、代理商管理员（本代理商名下
+权限：能力 twin_layout（authz.ADMIN_CAPS）。读：6 个角色都有（客户侧只读）；写：平台管理员（全部项目）、服务商管理员（本服务商名下
 项目）；演示账号（只读名单）写一律 403。草稿 / 版本原文（GET draft、export 草稿 / 版本）没经过逐项核对，也只给有写权限的人；
 只读角色看布局走预览（已逐项核对），问题清单只留不含外部信息的项（_for_reader）。看不到的项目一律 404（同 api_admin_devcfg._station）。写操作都记审计 twin_layout.*。
 问题清单（逐项）只在这里下发；看板布局接口仍只给一句 layout_warning（计划 §4.3）。
@@ -60,8 +60,8 @@ def _doc(write: bool = False) -> dict:
 
 def _errs(*extra: tuple[int, str]) -> dict:
     out = {401: {"description": "未登录或会话过期"},
-           403: {"description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"},
-           404: {"description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"}}
+           403: {"description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"},
+           404: {"description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"}}
     out.update({c: {"description": d} for c, d in extra})
     return out
 
@@ -267,7 +267,7 @@ class LibraryOut(BaseModel):
 
 # ---------- 范围、读写的共用部分 ----------
 def _station(c, request, write: bool, lock: bool = False) -> tuple[dict, authz.AdminScope]:
-    """能力 + 站可见范围。写的范围只含持有可写角色的站：代理商管理员 = 本代理商名下项目，混合角色在别处只是客户 / 巡查员的站
+    """能力 + 站可见范围。写的范围只含持有可写角色的站：服务商管理员 = 本服务商名下项目，混合角色在别处只是客户 / 巡查员的站
     不算（authz.admin_scope 按「对该功能有所需权限的角色」算 station_ids，同 api_admin_devcfg._visible 的效果）。"""
     sid = request.path_params["station_id"]
     sc = authz.principal(c, request).require_admin_scope(FEATURE, write)
@@ -631,7 +631,7 @@ def _templates() -> list[dict]:
             responses=_errs(), openapi_extra=_doc(True))
 def twin_library(station_id: Sid, request: Request):
     """编辑器左栏设备库、右栏绑点位下拉用（编辑器设计 4.3 / 4.4）：图元模板清单（接口、标准测点及是否必绑、有没有压力带）+ 本站可绑的测点
-    （设备、key、中文名、单位、量的是哪台、最新值）。只给能编辑这个项目的人（同草稿原文：平台管理员、本代理商名下项目的代理商管理员），
+    （设备、key、中文名、单位、量的是哪台、最新值）。只给能编辑这个项目的人（同草稿原文：平台管理员、本服务商名下项目的服务商管理员），
     只读角色和演示账号 403，看不到的项目 404。只列本站在用设备的测点。读接口，不记审计。"""
     with A.pool.connection() as c:
         st, _ = _station(c, request, True)

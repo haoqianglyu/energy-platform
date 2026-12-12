@@ -119,4 +119,4 @@ def check(c, station_id: int) -> None:
     if st in BLOCKED:
         raise ApiError(402, {"code": ERROR_CODE, "state": st,
                                   "ends_on": lic["ends_on"].isoformat() if lic and lic.get("ends_on") else None,
-                                  "message": "项目年费许可已到期，AI 巡检和报告已暂停；实时数据、历史曲线和告警照常。请联系代理商续费。"}, ERROR_CODE)
+                                  "message": "项目年费许可已到期，AI 巡检和报告已暂停；实时数据、历史曲线和告警照常。请联系服务商续费。"}, ERROR_CODE)

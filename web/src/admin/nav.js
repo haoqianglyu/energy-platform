@@ -1,13 +1,13 @@
 // 管理平台菜单与能力判断（纯数据 / 纯函数，tests/admin-nav.test.mjs 覆盖）。
 // 菜单和按钮只认 GET /api/admin/me 的 caps（后端 newco/authz.py ADMIN_CAPS），这里不写任何角色列表。
 // caps[功能] = { access: 'rw' | 'ro' | 'none', scope: 'platform' | 'agent' | 'tenant' | 'station' | 'self' | null }
-// 注意：这里的 agent = 代理商（agent_admin），与 AI 巡检（newco/agent/）无关。
+// 注意：这里的 agent = 服务商（agent_admin），与 AI 巡检（newco/agent/）无关。
 
 export const NAV_GROUPS = [
   { label: '运营', items: [
     { name: 'overview', path: '/overview', title: '运营概览', icon: 'gauge', cap: 'overview', desc: '待处理事项与近 30 天运行趋势。' },
-    { name: 'agents', path: '/agents', title: '代理商', icon: 'building', cap: 'agents', desc: '管理代理商及其名下项目与账号。', action: '新建代理商' },
-    { name: 'projects', path: '/projects', title: '项目', icon: 'folder', cap: 'projects', desc: '项目报备、审核与归属。', action: '报备项目' },
+    { name: 'agents', path: '/agents', title: '服务商', icon: 'building', cap: 'agents', desc: '管理服务商及其名下项目与账号。', action: '新建服务商' },
+    { name: 'projects', path: '/projects', title: '项目', icon: 'folder', cap: 'projects', desc: '项目登记、审核与归属。', action: '登记项目' },
     { name: 'users', path: '/users', title: '用户与权限', icon: 'users', cap: 'users', desc: '账号、角色与可见范围。', action: '新建账号' },
   ] },
   { label: '设备', items: [
@@ -25,7 +25,7 @@ export const NAV_GROUPS = [
   { label: '系统', items: [
     { name: 'logs', path: '/logs', title: '操作日志', icon: 'scroll', cap: 'audit', desc: '管理操作审计记录。' },
     { name: 'settings', path: '/settings', title: '平台设置', icon: 'settings', cap: 'settings', desc: '服务联系方式与平台运行参数。' },
-    // 贴牌（P1-18）：代理商管理员改自己的牌子。平台管理员不进这个菜单，在代理商详情的「品牌」页签里开通 / 关闭、编辑（only = 只给这个范围）
+    // 贴牌（P1-18）：服务商管理员改自己的牌子。平台管理员不进这个菜单，在服务商详情的「品牌」页签里开通 / 关闭、编辑（only = 只给这个范围）
     { name: 'brand', path: '/brand', title: '品牌设置', icon: 'palette', cap: 'brand', only: 'agent', desc: '你的客户登录后看到的名称、logo 和客服联系方式。' },
   ] },
 ]
@@ -43,7 +43,7 @@ export const visibleGroups = (me) => NAV_GROUPS.map((g) => ({ ...g, items: g.ite
 export const homePath = (me) => (me?.scopes?.length ? visibleGroups(me)[0]?.items[0]?.path : null) || '/forbidden'
 export const roleLabel = (me) => me?.role_name || '无有效授权'
 
-// 一条授权的简短范围名：代理商名 / 租户名 / 组织节点 / 站名
+// 一条授权的简短范围名：服务商名 / 租户名 / 组织节点 / 站名
 const short = (s) => {
   if (s.kind === 'platform') return '全部项目'
   if (s.kind === 'agent') return s.agent?.name || s.label

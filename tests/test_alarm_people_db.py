@@ -2,8 +2,8 @@
 没设 TEST_DB_DSN 时跳过（CI python-tests 有临时库）。编号对应方案 s18-design §2.6 的验收 1–7（5 的「成功集合 = 候选人」在
 test_alarm_assignees_db 的 test_02；8 = test_openapi / test_admin_caps / test_authz / 旧库测试）。
 
-写的东西都带 zz-s18g 前缀（账号、代理商、站、告警规则 zz_s18g*、窗口原因），整类结束删掉；审计只追加，留在临时库。
-「项目甲」= st-lab-01（无锡示例代理商 agent_demo 管），「项目乙」= st-demo-01（直营），「丙站」= 新建的站，属新建的代理商（管理员 la）。"""
+写的东西都带 zz-s18g 前缀（账号、服务商、站、告警规则 zz_s18g*、窗口原因），整类结束删掉；审计只追加，留在临时库。
+「项目甲」= st-lab-01（无锡示例服务商 agent_demo 管），「项目乙」= st-demo-01（直营），「丙站」= 新建的站，属新建的服务商（管理员 la）。"""
 import json
 import os
 import unittest
@@ -34,7 +34,7 @@ class AlarmPeopleDbTest(unittest.TestCase):
         sid = dict(su.execute("SELECT code, id FROM station").fetchall())
         cls.SA, cls.SB = sid["st-lab-01"], sid["st-demo-01"]
         cls.tenant = su.execute("SELECT tenant_id FROM station WHERE id = %s", (cls.SA,)).fetchone()[0]
-        cls.agC = su.execute("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", (QL + "-ag", QL + " 丙代理商")).fetchone()[0]
+        cls.agC = su.execute("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", (QL + "-ag", QL + " 丙服务商")).fetchone()[0]
         ou = su.execute("SELECT org_unit_id FROM station WHERE id = %s", (cls.SA,)).fetchone()[0]
         cls.SC = su.execute("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
                             (cls.tenant, ou, QL + "-sc", QL + " 丙站", cls.agC)).fetchone()[0]
@@ -54,7 +54,7 @@ class AlarmPeopleDbTest(unittest.TestCase):
         agA = su.execute("SELECT agent_id FROM station WHERE id = %s", (cls.SA,)).fetchone()[0]
         user("pa", [("platform_admin", "station_id", None, N)], tenant="platform", name=QL + " 平台张")
         user("fpa", [("platform_admin", "station_id", None, "now() - interval '1 day'")], tenant="platform", name=QL + " 前平台李")
-        # 前平台管理员后来改当代理商管理员：平台授权已撤、代理商授权有效。仍按平台账号遮（不看授权是否过期）
+        # 前平台管理员后来改当服务商管理员：平台授权已撤、服务商授权有效。仍按平台账号遮（不看授权是否过期）
         user("fpa2", [("platform_admin", "station_id", None, "now() - interval '1 day'"), ("agent_admin", "agent_id", cls.agC, N)],
              tenant="platform", name=QL + " 前平台李")
         user("ta", [("tenant_admin", "station_id", None, N)])
@@ -62,8 +62,8 @@ class AlarmPeopleDbTest(unittest.TestCase):
         user("op", [("operator", "station_id", cls.SA, N)])
         user("vw", [("viewer", "station_id", cls.SA, N)])
         user("lo", [("operator", "station_id", cls.SA, N)])                         # assignee_lost 用的负责人
-        user("la", [("agent_admin", "agent_id", cls.agC, N)], tenant="platform")   # 丙代理商的管理员（丙站的负责人）
-        # 混合角色：甲站代理商管理员（agent_demo 名下）兼乙站运维员。99c 归属触发器不许平台侧账号有客户侧角色，
+        user("la", [("agent_admin", "agent_id", cls.agC, N)], tenant="platform")   # 丙服务商的管理员（丙站的负责人）
+        # 混合角色：甲站服务商管理员（agent_demo 名下）兼乙站运维员。99c 归属触发器不许平台侧账号有客户侧角色，
         # 这里跳过触发器造出来，钉住「按站判客户侧」（不能按账号的租户或 sc.kind 一刀切）
         user("mix", [("agent_admin", "agent_id", agA, N)], tenant="platform")
         su.execute("SET session_replication_role = replica")
@@ -217,11 +217,11 @@ class AlarmPeopleDbTest(unittest.TestCase):
         self.assertEqual((r["acked_by"], r["assignee"]), (LABEL, MASKED))
 
     def test_01b_agent_people_shown(self):
-        """代理商的人对客户照常显示（操作日志里本来就看得到）。"""
+        """服务商的人对客户照常显示（操作日志里本来就看得到）。"""
         a = self.ins()
         w = self.ok("ag", "POST", "/api/admin/maintenance-windows",
-                    json={"station_id": self.SA, "ends_at": self.later(1), "reason": REASON + " 代理商建"})["id"]
-        self.handle("ag", a, [self.uid["ag"]], "代理商的备注")
+                    json={"station_id": self.SA, "ends_at": self.later(1), "reason": REASON + " 服务商建"})["id"]
+        self.handle("ag", a, [self.uid["ag"]], "服务商的备注")
         ref = {"id": self.uid["ag"], "login": "agent_demo",
                "display_name": self.su.execute("SELECT display_name FROM users WHERE id = %s", (self.uid["ag"],)).fetchone()[0]}
         for who in CUSTOMERS:
@@ -233,7 +233,7 @@ class AlarmPeopleDbTest(unittest.TestCase):
             self.assertEqual(asg["detail"], {"from": None, "to": self.uid["ag"], "from_user": None, "to_user": ref}, who)
             self.assertEqual({x["id"]: x["created_by_login"] for x in v["windows"]}, {w: "agent_demo"}, who)
 
-    # ---------- 2. 平台、该站代理商管理员看：全部真名 ----------
+    # ---------- 2. 平台、该站服务商管理员看：全部真名 ----------
     def test_02_privileged_see_real(self):
         a, w1, w2 = self.platform_world()
         pa = {"id": self.uid["pa"], "login": self.login["pa"], "display_name": QL + " 平台张"}
@@ -254,7 +254,7 @@ class AlarmPeopleDbTest(unittest.TestCase):
             self.assertEqual(v["det_windows"][0]["created_by_login"], self.login["pa"], who)
             self.assertIn(self.login["pa"], json.dumps(v, ensure_ascii=False))
 
-    # ---------- 3. 混合角色：甲站代理商管理员不遮，乙站运维员遮 ----------
+    # ---------- 3. 混合角色：甲站服务商管理员不遮，乙站运维员遮 ----------
     def test_03_mixed_role_per_station(self):
         a, _, _ = self.platform_world()
         b = self.ins(station=self.SB)
@@ -312,7 +312,7 @@ class AlarmPeopleDbTest(unittest.TestCase):
         self.assertEqual((v["row"]["acked_by"], v["row"]["assignee"]["id"]), (self.login["fpa"], self.uid["fpa"]))
         self.assertEqual(self.views("ag", g, self.SA)["row"]["acked_by"], QL + "-ghost")
 
-    # ---------- 5. 客户侧指派给平台 / 代理商的人 → 422，什么都不写；取消指派照常 ----------
+    # ---------- 5. 客户侧指派给平台 / 服务商的人 → 422，什么都不写；取消指派照常 ----------
     def test_05_customer_cannot_assign_internal(self):
         a = self.ins()
 
@@ -329,10 +329,10 @@ class AlarmPeopleDbTest(unittest.TestCase):
                 self.assertEqual((r.status_code, r.json()["code"]), (422, "invalid_assignee"), f"{who} → {to}: {r.text}")
                 self.assertNotIn(self.login[to], r.text)
                 self.assertEqual(state(), before, f"{who} → {to}")
-        # 平台 / 本站代理商可以指派给内部的人
+        # 平台 / 本站服务商可以指派给内部的人
         self.ok("ag", "POST", f"/api/admin/alarms/{a}/assign", json={"assignee_id": self.uid["pa"]})
         self.ok("pa", "POST", f"/api/admin/alarms/{a}/assign", json={"assignee_id": self.uid["ag"]})
-        # 取消指派不受限（负责人是代理商的人也能取消）
+        # 取消指派不受限（负责人是服务商的人也能取消）
         n = state()[1]
         r = self.ok("op", "POST", f"/api/admin/alarms/{a}/assign", json={"assignee_id": None})
         self.assertIsNone(r["assignee"])
@@ -372,13 +372,13 @@ class AlarmPeopleDbTest(unittest.TestCase):
             self.assertEqual(r["assignee"]["id"], lo, f"{name}：负责人不清")
             su.execute(on, (lo,))
             self.assertFalse(lost(a), f"{name} 恢复后")
-        # 所属代理商停用：丙站负责人（丙代理商管理员）失权
+        # 所属服务商停用：丙站负责人（丙服务商管理员）失权
         su.execute("UPDATE agent SET status = 'disabled' WHERE id = %s", (self.agC,))
         try:
-            self.assertTrue(lost(c), "代理商停用")
+            self.assertTrue(lost(c), "服务商停用")
         finally:
             su.execute("UPDATE agent SET status = 'active' WHERE id = %s", (self.agC,))
-        self.assertFalse(lost(c), "代理商恢复后")
+        self.assertFalse(lost(c), "服务商恢复后")
         # 已关闭的恒为 false（负责人照样失权）
         su.execute("UPDATE users SET status = 'disabled' WHERE id = %s", (lo,))
         try:

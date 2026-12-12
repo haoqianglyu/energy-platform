@@ -1,5 +1,5 @@
 <script setup>
-// 代理商列表（平台管理员）。代理商管理员按矩阵「只有自己的档案页，没有列表和按钮」：直接跳到自己的详情。
+// 服务商列表（平台管理员）。服务商管理员按矩阵「只有自己的档案页，没有列表和按钮」：直接跳到自己的详情。
 // 写按钮只认 can('agents', 'rw')（GET /api/admin/me）。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
@@ -38,7 +38,7 @@ const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 2
   fetch: async (p) => { const r = await api.agents(p.facets ? { ...p, summary: 1 } : p); if (r.summary) summary.value = r.summary; return r } })
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
-// 代理商管理员按矩阵没有列表：取自己那一家（page_size=1）直接跳详情
+// 服务商管理员按矩阵没有列表：取自己那一家（page_size=1）直接跳详情
 onMounted(async () => {
   if (platform.value) return
   try { const r = await api.agents({ page_size: 1 }); if (r.items.length) router.replace(`/agents/${r.items[0].id}`) } catch { /* 列表照常显示错误 */ }
@@ -81,17 +81,17 @@ async function doStatus(confirm) {
   <div class="flex flex-col gap-6" data-testid="agents-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />代理商</h1>
-        <p class="mt-1 text-sm text-muted-foreground">管理代理商及其名下项目与账号。代理商管理员只能看到分配给自己的项目。</p>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />服务商</h1>
+        <p class="mt-1 text-sm text-muted-foreground">管理服务商及其名下项目与账号。服务商管理员只能看到分配给自己的项目。</p>
       </div>
-      <Button v-if="rw" data-testid="agent-new" @click="openNew"><Plus />新建代理商</Button>
+      <Button v-if="rw" data-testid="agent-new" @click="openNew"><Plus />新建服务商</Button>
     </div>
 
     <div class="grid gap-4 sm:grid-cols-3">
       <Card v-for="c in [
-        { k: '代理商', v: stats.n, icon: Building2, tone: 'agent', sub: `启用 ${stats.on} · 停用 ${stats.off}` },
+        { k: '服务商', v: stats.n, icon: Building2, tone: 'agent', sub: `启用 ${stats.on} · 停用 ${stats.off}` },
         { k: '名下项目', v: stats.projects, icon: FolderClosed, tone: 'project', sub: `其中直营 ${stats.direct}` },
-        { k: '代理商账号', v: stats.users, icon: Users, tone: 'account', sub: '代理商管理员（有效）' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="!c.tone ? undefined : !c.st || (rows && c.v) ? c.tone : 'none'">
+        { k: '服务商账号', v: stats.users, icon: Users, tone: 'account', sub: '服务商管理员（有效）' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="!c.tone ? undefined : !c.st || (rows && c.v) ? c.tone : 'none'">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<span class="ac-ico -my-1"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
@@ -168,7 +168,7 @@ async function doStatus(confirm) {
               </DropdownMenu>
             </TableCell>
           </TableRow>
-          <TableRow v-if="rows && !rows.length"><TableCell colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || '没有符合条件的代理商' }}</TableCell></TableRow>
+          <TableRow v-if="rows && !rows.length"><TableCell colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || '没有符合条件的服务商' }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>
@@ -178,7 +178,7 @@ async function doStatus(confirm) {
     <AgentDrawer v-model:open="drawer.open" :agent="drawer.agent" @saved="onSaved" />
     <ConfirmDanger v-if="danger.agent" v-model:open="danger.open" :expect="danger.agent.code" :busy="danger.busy" :error="danger.error"
       :title="danger.agent.status === 'active' ? `停用「${danger.agent.name}」？` : `启用「${danger.agent.name}」？`"
-      :description="danger.agent.status === 'active' ? '停用后该代理商的管理员立即退出且无法登录；名下项目不受影响，数据照常采集。' : '启用后该代理商的管理员可重新登录。'"
+      :description="danger.agent.status === 'active' ? '停用后该服务商的管理员立即退出且无法登录；名下项目不受影响，数据照常采集。' : '启用后该服务商的管理员可重新登录。'"
       :confirm-text="danger.agent.status === 'active' ? '停用' : '启用'" @confirm="doStatus" />
   </div>
 </template>

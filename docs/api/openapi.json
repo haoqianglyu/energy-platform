@@ -237,12 +237,12 @@
         ],
         "properties": {
           "agent_id": {
-            "description": "代理商 id",
+            "description": "服务商 id",
             "title": "Agent Id",
             "type": "integer"
           },
           "agent_name": {
-            "description": "代理商名称",
+            "description": "服务商名称",
             "title": "Agent Name",
             "type": "string"
           },
@@ -379,7 +379,7 @@
                 "type": "null"
               }
             ],
-            "description": "开通 / 关闭贴牌（只有平台管理员能改；代理商带了但值没变时忽略）",
+            "description": "开通 / 关闭贴牌（只有平台管理员能改；服务商带了但值没变时忽略）",
             "title": "Enabled"
           },
           "show_powered_by": {
@@ -391,7 +391,7 @@
                 "type": "null"
               }
             ],
-            "description": "是否显示「技术支持：刻度云」（只有平台管理员能改；代理商带了但值没变时忽略）",
+            "description": "是否显示「技术支持：刻度云」（只有平台管理员能改；服务商带了但值没变时忽略）",
             "title": "Show Powered By"
           },
           "support_email": {
@@ -813,7 +813,7 @@
                 "type": "null"
               }
             ],
-            "description": "所属代理商 id；客户侧角色一律为 null",
+            "description": "所属服务商 id；客户侧角色一律为 null",
             "title": "Agent Id"
           },
           "assignee": {
@@ -828,7 +828,7 @@
             "description": "负责人"
           },
           "assignee_lost": {
-            "description": "true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属代理商停用）；只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派",
+            "description": "true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属服务商停用）；只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派",
             "title": "Assignee Lost",
             "type": "boolean"
           },
@@ -1324,7 +1324,7 @@
                 "type": "null"
               }
             ],
-            "description": "所属代理商 id；客户侧角色一律为 null",
+            "description": "所属服务商 id；客户侧角色一律为 null",
             "title": "Agent Id"
           },
           "assignee": {
@@ -1339,7 +1339,7 @@
             "description": "负责人"
           },
           "assignee_lost": {
-            "description": "true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属代理商停用）；只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派",
+            "description": "true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属服务商停用）；只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派",
             "title": "Assignee Lost",
             "type": "boolean"
           },
@@ -1814,7 +1814,7 @@
         ],
         "properties": {
           "agent_id": {
-            "description": "目标代理商 id",
+            "description": "目标服务商 id",
             "title": "Agent Id",
             "type": "integer"
           },
@@ -2133,7 +2133,7 @@
                 "type": "null"
               }
             ],
-            "description": "归属代理商 {id, name}；在库为 null",
+            "description": "归属服务商 {id, name}；在库为 null",
             "title": "Agent"
           },
           "asset_code": {
@@ -2405,7 +2405,7 @@
                 "type": "null"
               }
             ],
-            "description": "归属代理商 {id, name}；在库为 null",
+            "description": "归属服务商 {id, name}；在库为 null",
             "title": "Agent"
           },
           "asset_code": {
@@ -2768,7 +2768,7 @@
                 "type": "null"
               }
             ],
-            "description": "设备库里已分配给本项目代理商的设备（把移出后闲置的硬件再装回去）",
+            "description": "设备库里已分配给本项目服务商的设备（把移出后闲置的硬件再装回去）",
             "title": "Asset Id"
           },
           "bus": {
@@ -4993,7 +4993,7 @@
             "type": "boolean"
           },
           "source": {
-            "description": "agent = 经销商贴牌；default = 平台缺省（没开通、直营、平台管理员）",
+            "description": "agent = 服务商贴牌；default = 平台缺省（没开通、直营、平台管理员）",
             "enum": [
               "agent",
               "default"
@@ -5003,7 +5003,7 @@
           },
           "support": {
             "$ref": "#/components/schemas/BrandSupportOut",
-            "description": "客服联系方式：经销商的；缺省品牌时是平台设置里的服务联系方式"
+            "description": "客服联系方式：服务商的；缺省品牌时是平台设置里的服务联系方式"
           },
           "tagline": {
             "anyOf": [
@@ -6537,7 +6537,7 @@
                 "type": "null"
               }
             ],
-            "description": "启用 / 停用。停用后已配置的电表保留原大类（读接口标 category_status = disabled），新配置、新建细分不能再选它；代理商的字典里看不到",
+            "description": "启用 / 停用。停用后已配置的电表保留原大类（读接口标 category_status = disabled），新配置、新建细分不能再选它；服务商的字典里看不到",
             "title": "Status"
           },
           "std_code": {
@@ -6756,7 +6756,7 @@
                 "type": "null"
               }
             ],
-            "description": "大类显示名（大类停用后照样给出，代理商的字典里看不到停用的大类）",
+            "description": "大类显示名（大类停用后照样给出，服务商的字典里看不到停用的大类）",
             "title": "Category Name"
           },
           "category_status": {
@@ -7372,7 +7372,7 @@
       "EventOut": {
         "properties": {
           "action": {
-            "description": "create / import / backfill / allocate / recall / transfer（随项目换代理商）/ install / remove / replace / repair / return / scrap / register",
+            "description": "create / import / backfill / allocate / recall / transfer（随项目换服务商）/ install / remove / replace / repair / return / scrap / register",
             "title": "Action",
             "type": "string"
           },
@@ -7397,7 +7397,7 @@
                 "type": "null"
               }
             ],
-            "description": "当时的代理商（代理商管理员看时，别家的显示为 null）",
+            "description": "当时的服务商（服务商管理员看时，别家的显示为 null）",
             "title": "Agent Id"
           },
           "at": {
@@ -7990,7 +7990,7 @@
                 "type": "null"
               }
             ],
-            "description": "broker 账号文件同步状态（本 api 进程）；只给平台 / 代理商管理员，且开启库生成账号时才有。停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试"
+            "description": "broker 账号文件同步状态（本 api 进程）；只给平台 / 服务商管理员，且开启库生成账号时才有。停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试"
           },
           "config_source": {
             "description": "采集配置来源：yaml（网关本机 YAML，现状）/ db（管理平台下发，第 11 段起）",
@@ -8014,7 +8014,7 @@
                 "type": "null"
               }
             ],
-            "description": "最近 10 条凭据签发记录（新在前）；只给平台 / 代理商管理员，客户侧不返回",
+            "description": "最近 10 条凭据签发记录（新在前）；只给平台 / 服务商管理员，客户侧不返回",
             "title": "Credentials"
           },
           "display_code": {
@@ -8031,7 +8031,7 @@
                 "type": "null"
               }
             ],
-            "description": "首次连上平台 broker 的时间（mosquitto 连接日志）；只给平台 / 代理商管理员",
+            "description": "首次连上平台 broker 的时间（mosquitto 连接日志）；只给平台 / 服务商管理员",
             "title": "First Seen At"
           },
           "first_seen_ip": {
@@ -8043,7 +8043,7 @@
                 "type": "null"
               }
             ],
-            "description": "首次连上时的来源 IP；只给平台 / 代理商管理员",
+            "description": "首次连上时的来源 IP；只给平台 / 服务商管理员",
             "title": "First Seen Ip"
           },
           "id": {
@@ -8060,7 +8060,7 @@
                 "type": "null"
               }
             ],
-            "description": "最近一次连上的来源 IP（换了没见过的公网 IP 会开平台告警 gateway_new_ip，每天最多一条）；只给平台 / 代理商管理员",
+            "description": "最近一次连上的来源 IP（换了没见过的公网 IP 会开平台告警 gateway_new_ip，每天最多一条）；只给平台 / 服务商管理员",
             "title": "Last Ip"
           },
           "last_ip_at": {
@@ -8072,7 +8072,7 @@
                 "type": "null"
               }
             ],
-            "description": "最近一次连上的时间；只给平台 / 代理商管理员",
+            "description": "最近一次连上的时间；只给平台 / 服务商管理员",
             "title": "Last Ip At"
           },
           "lifecycle": {
@@ -8094,7 +8094,7 @@
                 "type": "null"
               }
             ],
-            "description": "服务端是否开启库生成账号（MQTT_DB_AUTH）；只给平台 / 代理商管理员",
+            "description": "服务端是否开启库生成账号（MQTT_DB_AUTH）；只给平台 / 服务商管理员",
             "title": "Mqtt Db Auth"
           },
           "name": {
@@ -8627,7 +8627,7 @@
         "type": "object"
       },
       "LicenseOut": {
-        "description": "GET /api/admin/projects/{id}/license 的平台 / 代理商口径（客户侧没有 kind / note / license_id / history）。",
+        "description": "GET /api/admin/projects/{id}/license 的平台 / 服务商口径（客户侧没有 kind / note / license_id / history）。",
         "examples": [
           {
             "blocked": false,
@@ -9496,7 +9496,7 @@
             "description": "型号"
           },
           "profiles": {
-            "description": "全部点表版本（扁平），新的在前（代理商只看已发布的）",
+            "description": "全部点表版本（扁平），新的在前（服务商只看已发布的）",
             "items": {
               "$ref": "#/components/schemas/ProfileLintOut"
             },
@@ -9515,11 +9515,11 @@
                 "type": "null"
               }
             ],
-            "description": "规格（开关 MODEL_SPEC 开时才有这个字段；代理商只看启用的）",
+            "description": "规格（开关 MODEL_SPEC 开时才有这个字段；服务商只看启用的）",
             "title": "Specs"
           },
           "variants": {
-            "description": "点表用法及其版本（代理商只看启用且有已发布版本的）",
+            "description": "点表用法及其版本（服务商只看启用且有已发布版本的）",
             "items": {
               "$ref": "#/components/schemas/VariantDetailOut"
             },
@@ -9607,7 +9607,7 @@
             "type": "string"
           },
           "profile_count": {
-            "description": "点表版本数（代理商只计已发布的）",
+            "description": "点表版本数（服务商只计已发布的）",
             "title": "Profile Count",
             "type": "integer"
           },
@@ -9635,7 +9635,7 @@
             "title": "Twin Template"
           },
           "variant_count": {
-            "description": "点表用法数（代理商只计启用的）",
+            "description": "点表用法数（服务商只计启用的）",
             "title": "Variant Count",
             "type": "integer"
           },
@@ -10179,7 +10179,7 @@
             "type": "integer"
           },
           "applications_pending": {
-            "description": "待审报备数（平台 = 全部在审；代理商 = 本代理商提交的在审报备）",
+            "description": "待审登记数（平台 = 全部在审；服务商 = 本服务商提交的在审登记）",
             "title": "Applications Pending",
             "type": "integer"
           },
@@ -10899,7 +10899,7 @@
             "type": "integer"
           },
           "state": {
-            "description": "给列表看的去向：idle 闲置（在库 / 已分配）/ repair 维修中 / scrapped 已报废 / installed 已装到别的设备上 / elsewhere 已不在本代理商名下（只对代理商，不给现状）",
+            "description": "给列表看的去向：idle 闲置（在库 / 已分配）/ repair 维修中 / scrapped 已报废 / installed 已装到别的设备上 / elsewhere 已不在本服务商名下（只对服务商，不给现状）",
             "title": "State",
             "type": "string"
           },
@@ -10917,7 +10917,7 @@
                 "type": "null"
               }
             ],
-            "description": "台账状态 in_stock / allocated / installed / repair / scrapped；代理商看已不在自己名下的硬件时为 null",
+            "description": "台账状态 in_stock / allocated / installed / repair / scrapped；服务商看已不在自己名下的硬件时为 null",
             "title": "Status"
           }
         },
@@ -11083,7 +11083,7 @@
                 "type": "null"
               }
             ],
-            "description": "备注（只给平台和代理商看）",
+            "description": "备注（只给平台和服务商看）",
             "title": "Note"
           },
           "products": {
@@ -12478,7 +12478,7 @@
                 "type": "null"
               }
             ],
-            "description": "可选：设备库里现成的网关资产 id（类别 edge_gateway，在库或已分配给该项目的代理商），网关编号 = 它的资产编码小写。不填 = 平台生成编号并同事务建台账记录；和 model_id 不能同时填",
+            "description": "可选：设备库里现成的网关资产 id（类别 edge_gateway，在库或已分配给该项目的服务商），网关编号 = 它的资产编码小写。不填 = 平台生成编号并同事务建台账记录；和 model_id 不能同时填",
             "title": "Asset Id"
           },
           "config_source": {
@@ -12747,7 +12747,7 @@
         ],
         "properties": {
           "asset_id": {
-            "description": "换上的设备（已分配给本项目代理商、同类别）",
+            "description": "换上的设备（已分配给本项目服务商、同类别）",
             "title": "Asset Id",
             "type": "integer"
           },
@@ -12965,7 +12965,7 @@
                 "type": "null"
               }
             ],
-            "description": "选填，一般不用：原硬件已不可用时不填 = 按型号自动新建台账记录；填了 = 换一台已分配给本项目代理商的同型号硬件。原硬件还能用时带了就 409（带原台账 id 也一样）；客户自有设备不能填（自动新建台账记录）",
+            "description": "选填，一般不用：原硬件已不可用时不填 = 按型号自动新建台账记录；填了 = 换一台已分配给本项目服务商的同型号硬件。原硬件还能用时带了就 409（带原台账 id 也一样）；客户自有设备不能填（自动新建台账记录）",
             "title": "Asset Id"
           },
           "bus": {
@@ -13620,7 +13620,7 @@
         ],
         "properties": {
           "items": {
-            "description": "规格：默认规格在前，其余按排序、id（代理商只看启用的）",
+            "description": "规格：默认规格在前，其余按排序、id（服务商只看启用的）",
             "items": {
               "$ref": "#/components/schemas/SpecOut"
             },
@@ -13996,7 +13996,7 @@
                 "type": "null"
               }
             ],
-            "description": "已被项目或报备单引用：不能改编码（只给平台管理员）",
+            "description": "已被项目或登记单引用：不能改编码（只给平台管理员）",
             "title": "Locked"
           },
           "name": {
@@ -14810,7 +14810,7 @@
             "type": "string"
           },
           "profiles": {
-            "description": "该用法的点表版本，新的在前（代理商只看已发布的）",
+            "description": "该用法的点表版本，新的在前（服务商只看已发布的）",
             "items": {
               "$ref": "#/components/schemas/ProfileLintOut"
             },
@@ -15568,7 +15568,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系代理商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 404 | `feature_disabled` | 功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG） | 显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口 |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权；每台设备 20 个手工别名） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表 | 先移出（或改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `multi_total_confirm` | 本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表 | 向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `draft_conflict` | 孪生图草稿已被别人改过（draft_rev 和库里的不一致）；detail 是对象（message、draft_rev、by、at） | 先取最新草稿：用自己的覆盖就带新的 draft_rev 再存，用对方的就载入它 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `twin_invalid` | 孪生图内容校验不通过：格式不认识、引用了不属于本站的设备 / 测点、编译有 error；detail 是问题清单（level、code、path、msg） | 按清单修正后再导入 / 发布 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `brand_invalid` | 品牌设置校验不通过：名称 / 副标题 / 联系方式超长或格式不对，开通时没有品牌名称，图片不是 PNG、超过 256 KB 或尺寸不在范围内 | 按 detail 修正后重试 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 413 | `too_large` | 内容超过上限（孪生图 JSON 512 KB；点表上传预演请求体 256 KB；点表 AI 导入文件 8 MB） | 精简内容（如去掉不用的 3D 部件）后重试 |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 429 | `rate_limited` | 调用太频繁（点表上传预演：每个账号 60 秒内 30 次；AI 问答：每个账号 60 秒内 6 问） | 等 Retry-After 秒 |\n| 429 | `daily_quota_exceeded` | 当天的费用上限已到（AI 问答：每站每天估算 5 元；点表 AI 导入：全平台每天 10 元、50 次） | 等 Retry-After 秒（到站本地 / 北京时间次日 0 点） |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系服务商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系服务商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 服务商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属服务商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 404 | `feature_disabled` | 功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG） | 显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口 |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 登记选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（登记单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权；每台设备 20 个手工别名） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目服务商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表 | 先移出（或改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `multi_total_confirm` | 本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表 | 向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `draft_conflict` | 孪生图草稿已被别人改过（draft_rev 和库里的不一致）；detail 是对象（message、draft_rev、by、at） | 先取最新草稿：用自己的覆盖就带新的 draft_rev 再存，用对方的就载入它 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `twin_invalid` | 孪生图内容校验不通过：格式不认识、引用了不属于本站的设备 / 测点、编译有 error；detail 是问题清单（level、code、path、msg） | 按清单修正后再导入 / 发布 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 服务商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；服务商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `brand_invalid` | 品牌设置校验不通过：名称 / 副标题 / 联系方式超长或格式不对，开通时没有品牌名称，图片不是 PNG、超过 256 KB 或尺寸不在范围内 | 按 detail 修正后重试 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 413 | `too_large` | 内容超过上限（孪生图 JSON 512 KB；点表上传预演请求体 256 KB；点表 AI 导入文件 8 MB） | 精简内容（如去掉不用的 3D 部件）后重试 |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 429 | `rate_limited` | 调用太频繁（点表上传预演：每个账号 60 秒内 30 次；AI 问答：每个账号 60 秒内 6 问） | 等 Retry-After 秒 |\n| 429 | `daily_quota_exceeded` | 当天的费用上限已到（AI 问答：每站每天估算 5 元；点表 AI 导入：全平台每天 10 元、50 次） | 等 Retry-After 秒（到站本地 / 北京时间次日 0 点） |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -15576,7 +15576,7 @@
   "paths": {
     "/api/admin/agents": {
       "get": {
-        "description": "代理商列表，页码分页。平台管理员看全部；代理商管理员只看自己那一家（前端用 page_size=1 取到后跳详情）。",
+        "description": "服务商列表，页码分页。平台管理员看全部；服务商管理员只看自己那一家（前端用 page_size=1 取到后跳详情）。",
         "operationId": "agents_list",
         "parameters": [
           {
@@ -15706,13 +15706,13 @@
             }
           },
           {
-            "description": "1 = 另带 summary（可见范围内的代理商数、启用 / 停用数、名下项目数、直营项目数、代理商账号数；不受筛选影响）",
+            "description": "1 = 另带 summary（可见范围内的服务商数、启用 / 停用数、名下项目数、直营项目数、服务商账号数；不受筛选影响）",
             "in": "query",
             "name": "summary",
             "required": false,
             "schema": {
               "default": false,
-              "description": "1 = 另带 summary（可见范围内的代理商数、启用 / 停用数、名下项目数、直营项目数、代理商账号数；不受筛选影响）",
+              "description": "1 = 另带 summary（可见范围内的服务商数、启用 / 停用数、名下项目数、直营项目数、服务商账号数；不受筛选影响）",
               "title": "Summary",
               "type": "boolean"
             }
@@ -15767,7 +15767,7 @@
         },
         "summary": "Agents List",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       },
       "post": {
@@ -15803,7 +15803,7 @@
         },
         "summary": "Agent Create",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       }
     },
@@ -15842,7 +15842,7 @@
         },
         "summary": "Agent Detail",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       },
       "patch": {
@@ -15889,22 +15889,22 @@
         },
         "summary": "Agent Update",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       }
     },
     "/api/admin/agents/{agent_id}/brand": {
       "get": {
-        "description": "一家代理商的贴牌设置（没保存过时给缺省值，configured = false）。图片只给摘要和地址，不给内容。",
+        "description": "一家服务商的贴牌设置（没保存过时给缺省值，configured = false）。图片只给摘要和地址，不给内容。",
         "operationId": "agent_brand_get",
         "parameters": [
           {
-            "description": "代理商 id",
+            "description": "服务商 id",
             "in": "path",
             "name": "agent_id",
             "required": true,
             "schema": {
-              "description": "代理商 id",
+              "description": "服务商 id",
               "title": "Agent Id",
               "type": "integer"
             }
@@ -15925,10 +15925,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）"
+            "description": "客户侧账号（forbidden）；服务商管理员访问别家服务商（out_of_scope）"
           },
           "404": {
-            "description": "代理商不存在（只有平台管理员会看到 404）"
+            "description": "服务商不存在（只有平台管理员会看到 404）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -15936,7 +15936,7 @@
         },
         "summary": "品牌设置",
         "tags": [
-          "代理商"
+          "服务商"
         ],
         "x-permission": {
           "feature": "brand",
@@ -15945,22 +15945,22 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "只改给了的字段；文字字段空串 / null = 清空。enabled、show_powered_by 只有平台管理员能改：代理商带了但值和现在一样时忽略这两项、\n其余照常保存（设置页整表提交不被误拦）；值不一样 → 整个请求 403，什么都不改。\n开通时必须已有品牌名称。审计：开通 / 关闭单独记 brand.enable / brand.disable，其余改动记 brand.update（before / after，只记变了的）。",
+        "description": "只改给了的字段；文字字段空串 / null = 清空。enabled、show_powered_by 只有平台管理员能改：服务商带了但值和现在一样时忽略这两项、\n其余照常保存（设置页整表提交不被误拦）；值不一样 → 整个请求 403，什么都不改。\n开通时必须已有品牌名称。审计：开通 / 关闭单独记 brand.enable / brand.disable，其余改动记 brand.update（before / after，只记变了的）。",
         "operationId": "agent_brand_patch",
         "parameters": [
           {
-            "description": "代理商 id",
+            "description": "服务商 id",
             "in": "path",
             "name": "agent_id",
             "required": true,
             "schema": {
-              "description": "代理商 id",
+              "description": "服务商 id",
               "title": "Agent Id",
               "type": "integer"
             }
@@ -15991,13 +15991,13 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）；代理商管理员要改 enabled / show_powered_by 的值（forbidden；带了但值没变不算）"
+            "description": "客户侧账号（forbidden）；服务商管理员访问别家服务商（out_of_scope）；服务商管理员要改 enabled / show_powered_by 的值（forbidden；带了但值没变不算）"
           },
           "404": {
-            "description": "代理商不存在（只有平台管理员会看到 404）"
+            "description": "服务商不存在（只有平台管理员会看到 404）"
           },
           "409": {
-            "description": "直营代理商不能设置贴牌（conflict）"
+            "description": "直营服务商不能设置贴牌（conflict）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -16005,7 +16005,7 @@
         },
         "summary": "修改品牌设置",
         "tags": [
-          "代理商"
+          "服务商"
         ],
         "x-permission": {
           "feature": "brand",
@@ -16014,7 +16014,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -16026,12 +16026,12 @@
         "operationId": "agent_brand_image_delete",
         "parameters": [
           {
-            "description": "代理商 id",
+            "description": "服务商 id",
             "in": "path",
             "name": "agent_id",
             "required": true,
             "schema": {
-              "description": "代理商 id",
+              "description": "服务商 id",
               "title": "Agent Id",
               "type": "integer"
             }
@@ -16068,13 +16068,13 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）"
+            "description": "客户侧账号（forbidden）；服务商管理员访问别家服务商（out_of_scope）"
           },
           "404": {
-            "description": "代理商不存在（只有平台管理员会看到 404）"
+            "description": "服务商不存在（只有平台管理员会看到 404）"
           },
           "409": {
-            "description": "直营代理商不能设置贴牌（conflict）"
+            "description": "直营服务商不能设置贴牌（conflict）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -16082,7 +16082,7 @@
         },
         "summary": "删除品牌图片",
         "tags": [
-          "代理商"
+          "服务商"
         ],
         "x-permission": {
           "feature": "brand",
@@ -16091,7 +16091,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -16101,12 +16101,12 @@
         "operationId": "agent_brand_image_put",
         "parameters": [
           {
-            "description": "代理商 id",
+            "description": "服务商 id",
             "in": "path",
             "name": "agent_id",
             "required": true,
             "schema": {
-              "description": "代理商 id",
+              "description": "服务商 id",
               "title": "Agent Id",
               "type": "integer"
             }
@@ -16153,13 +16153,13 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）"
+            "description": "客户侧账号（forbidden）；服务商管理员访问别家服务商（out_of_scope）"
           },
           "404": {
-            "description": "代理商不存在（只有平台管理员会看到 404）"
+            "description": "服务商不存在（只有平台管理员会看到 404）"
           },
           "409": {
-            "description": "直营代理商不能设置贴牌（conflict）"
+            "description": "直营服务商不能设置贴牌（conflict）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -16167,7 +16167,7 @@
         },
         "summary": "上传品牌图片",
         "tags": [
-          "代理商"
+          "服务商"
         ],
         "x-permission": {
           "feature": "brand",
@@ -16176,7 +16176,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -16227,7 +16227,7 @@
         },
         "summary": "Agent Disable",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       }
     },
@@ -16276,13 +16276,13 @@
         },
         "summary": "Agent Enable",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       }
     },
     "/api/admin/agents/{agent_id}/stations/{station_id}": {
       "delete": {
-        "description": "把站移出该代理商 = 移回直营。站不在该代理商下 → 404；本来就在直营 → 400。",
+        "description": "把站移出该服务商 = 移回直营。站不在该服务商下 → 404；本来就在直营 → 400。",
         "operationId": "agent_detach",
         "parameters": [
           {
@@ -16325,11 +16325,11 @@
         },
         "summary": "Agent Detach",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       },
       "put": {
-        "description": "把站挂到该代理商。原来挂在另一个非直营代理商下 = 换代理商，body 要带 {\"confirm\": 站码}。",
+        "description": "把站挂到该服务商。原来挂在另一个非直营服务商下 = 换服务商，body 要带 {\"confirm\": 站码}。",
         "operationId": "agent_attach",
         "parameters": [
           {
@@ -16389,13 +16389,13 @@
         },
         "summary": "Agent Attach",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       }
     },
     "/api/admin/agents/{agent_id}/users": {
       "post": {
-        "description": "给代理商建管理员账号（agent_admin，只授权该代理商）。平台侧账号：tenant_id 为空。",
+        "description": "给服务商建管理员账号（agent_admin，只授权该服务商）。平台侧账号：tenant_id 为空。",
         "operationId": "agent_user_create",
         "parameters": [
           {
@@ -16439,7 +16439,7 @@
         },
         "summary": "Agent User Create",
         "tags": [
-          "代理商"
+          "服务商"
         ]
       }
     },
@@ -16480,7 +16480,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -16488,7 +16488,7 @@
     },
     "/api/admin/alarms": {
       "get": {
-        "description": "跨项目告警列表，游标分页（同看板 /api/alarms、操作日志）。范围按角色：平台全部、代理商本代理商、租户管理员本租户、其余本项目。\n每行在看板字段之外带处置状态、负责人、屏蔽和维护窗口标记、重复次数、上一条，以及本人能否处置（can_write）。",
+        "description": "跨项目告警列表，游标分页（同看板 /api/alarms、操作日志）。范围按角色：平台全部、服务商本服务商、租户管理员本租户、其余本项目。\n每行在看板字段之外带处置状态、负责人、屏蔽和维护窗口标记、重复次数、上一条，以及本人能否处置（can_write）。",
         "operationId": "admin_alarms",
         "parameters": [
           {
@@ -16510,7 +16510,7 @@
             }
           },
           {
-            "description": "代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
+            "description": "服务商 id（只给平台和服务商管理员；服务商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -16523,7 +16523,7 @@
                   "type": "null"
                 }
               ],
-              "description": "代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
+              "description": "服务商 id（只给平台和服务商管理员；服务商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
               "title": "Agent Id"
             }
           },
@@ -16886,7 +16886,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -16948,7 +16948,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -17009,7 +17009,7 @@
             "site_manager",
             "operator"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -17083,7 +17083,7 @@
             "site_manager",
             "operator"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -17091,7 +17091,7 @@
     },
     "/api/admin/alarms/{alarm_id}/assignees": {
       "get": {
-        "description": "这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色的账号，不含只读账号（demo-admin）。\n要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。\n客户侧调用者（对该项目不是平台、也不是它所属代理商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，\n不列平台管理员和代理商管理员。列表和指派接口接受的集合相同（二期第 18 段 PR-G 起，两处共用一个函数）。\n已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。",
+        "description": "这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色的账号，不含只读账号（demo-admin）。\n要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。\n客户侧调用者（对该项目不是平台、也不是它所属服务商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，\n不列平台管理员和服务商管理员。列表和指派接口接受的集合相同（二期第 18 段 PR-G 起，两处共用一个函数）。\n已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。",
         "operationId": "admin_alarm_assignees",
         "parameters": [
           {
@@ -17144,7 +17144,7 @@
             "site_manager",
             "operator"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -17218,7 +17218,7 @@
             "site_manager",
             "operator"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -17289,7 +17289,7 @@
             "site_manager",
             "operator"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -17297,7 +17297,7 @@
     },
     "/api/admin/applications": {
       "get": {
-        "description": "报备单列表，页码分页。平台管理员看全部；代理商管理员只看本代理商的。侧栏待审核角标用 status=pending&page_size=1 读 total。",
+        "description": "登记单列表，页码分页。平台管理员看全部；服务商管理员只看本服务商的。侧栏待审核角标用 status=pending&page_size=1 读 total。",
         "operationId": "applications_list",
         "parameters": [
           {
@@ -17319,7 +17319,7 @@
             }
           },
           {
-            "description": "代理商 id，逗号分隔多值",
+            "description": "服务商 id，逗号分隔多值",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -17332,7 +17332,7 @@
                   "type": "null"
                 }
               ],
-              "description": "代理商 id，逗号分隔多值",
+              "description": "服务商 id，逗号分隔多值",
               "title": "Agent Id"
             }
           },
@@ -17452,7 +17452,7 @@
         },
         "summary": "Applications List",
         "tags": [
-          "项目报备"
+          "项目登记"
         ]
       },
       "post": {
@@ -17488,22 +17488,22 @@
         },
         "summary": "Application Submit",
         "tags": [
-          "项目报备"
+          "项目登记"
         ]
       }
     },
     "/api/admin/applications/resolve-city": {
       "get": {
-        "description": "报备表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交报备时判「所选与地址不一致」用的是同一套规则。\n只读、不写库、不记审计。",
+        "description": "登记表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交登记时判「所选与地址不一致」用的是同一套规则。\n只读、不写库、不记审计。",
         "operationId": "application_resolve_city",
         "parameters": [
           {
-            "description": "项目地址（报备表单里填的原文）",
+            "description": "项目地址（登记表单里填的原文）",
             "in": "query",
             "name": "address",
             "required": true,
             "schema": {
-              "description": "项目地址（报备表单里填的原文）",
+              "description": "项目地址（登记表单里填的原文）",
               "maxLength": 200,
               "title": "Address",
               "type": "string"
@@ -17525,7 +17525,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "不是平台管理员或代理商管理员"
+            "description": "不是平台管理员或服务商管理员"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -17533,7 +17533,7 @@
         },
         "summary": "从地址解析所在市",
         "tags": [
-          "项目报备"
+          "项目登记"
         ],
         "x-permission": {
           "feature": "projects",
@@ -17542,7 +17542,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -17583,7 +17583,7 @@
         },
         "summary": "Application Detail",
         "tags": [
-          "项目报备"
+          "项目登记"
         ]
       }
     },
@@ -17633,7 +17633,7 @@
         },
         "summary": "Application Approve",
         "tags": [
-          "项目报备"
+          "项目登记"
         ]
       }
     },
@@ -17683,13 +17683,13 @@
         },
         "summary": "Application Reject",
         "tags": [
-          "项目报备"
+          "项目登记"
         ]
       }
     },
     "/api/admin/applications/{app_id}/withdraw": {
       "post": {
-        "description": "撤回：提交方（本代理商管理员或平台管理员）把在审的单子收回。",
+        "description": "撤回：提交方（本服务商管理员或平台管理员）把在审的单子收回。",
         "operationId": "application_withdraw",
         "parameters": [
           {
@@ -17723,13 +17723,13 @@
         },
         "summary": "Application Withdraw",
         "tags": [
-          "项目报备"
+          "项目登记"
         ]
       }
     },
     "/api/admin/assets": {
       "get": {
-        "description": "设备库：一行一台实物，页码分页。平台管理员看全部；代理商管理员只看分配给本代理商的（看不到在库的和别家的）。\n「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。\n在线状态只对当前页的行计算；按 online / offline 筛选时要先给符合其他条件的所有已安装设备算一遍，成本随已安装数增长。",
+        "description": "设备库：一行一台实物，页码分页。平台管理员看全部；服务商管理员只看分配给本服务商的（看不到在库的和别家的）。\n「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。\n在线状态只对当前页的行计算；按 online / offline 筛选时要先给符合其他条件的所有已安装设备算一遍，成本随已安装数增长。",
         "operationId": "assets_list",
         "parameters": [
           {
@@ -17805,7 +17805,7 @@
             }
           },
           {
-            "description": "代理商 id（平台管理员用；代理商只看得到自己的）",
+            "description": "服务商 id（平台管理员用；服务商只看得到自己的）",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -17818,7 +17818,7 @@
                   "type": "null"
                 }
               ],
-              "description": "代理商 id（平台管理员用；代理商只看得到自己的）",
+              "description": "服务商 id（平台管理员用；服务商只看得到自己的）",
               "title": "Agent Id"
             }
           },
@@ -17997,7 +17997,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -18014,7 +18014,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18047,7 +18047,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "404": {
             "description": "型号不存在"
@@ -18070,7 +18070,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18078,7 +18078,7 @@
     },
     "/api/admin/assets/allocate": {
       "post": {
-        "description": "平台管理员把「在库」的平台硬件分配给一个代理商：单事务，逐台写履历 allocate，一条审计 asset.allocate。有一台不在库就整批不动。",
+        "description": "平台管理员把「在库」的平台硬件分配给一个服务商：单事务，逐台写履历 allocate，一条审计 asset.allocate。有一台不在库就整批不动。",
         "operationId": "assets_allocate",
         "requestBody": {
           "content": {
@@ -18108,19 +18108,19 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "不是平台管理员（forbidden）；或有设备的型号是别的代理商的私有型号（out_of_scope）"
+            "description": "不是平台管理员（forbidden）；或有设备的型号是别的服务商的私有型号（out_of_scope）"
           },
           "404": {
-            "description": "设备或代理商不存在"
+            "description": "设备或服务商不存在"
           },
           "409": {
-            "description": "有设备不在库，或代理商已停用"
+            "description": "有设备不在库，或服务商已停用"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
           }
         },
-        "summary": "分配给代理商",
+        "summary": "分配给服务商",
         "tags": [
           "设备库"
         ],
@@ -18131,7 +18131,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18166,7 +18166,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -18183,7 +18183,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18191,7 +18191,7 @@
     },
     "/api/admin/assets/recall": {
       "post": {
-        "description": "平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall；审计 asset.recall 按原代理商各一条（各家只看到自己的）。",
+        "description": "平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall；审计 asset.recall 按原服务商各一条（各家只看到自己的）。",
         "operationId": "assets_recall",
         "requestBody": {
           "content": {
@@ -18221,7 +18221,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "404": {
             "description": "设备不存在"
@@ -18233,7 +18233,7 @@
             "$ref": "#/components/responses/ValidationFailed"
           }
         },
-        "summary": "从代理商收回",
+        "summary": "从服务商收回",
         "tags": [
           "设备库"
         ],
@@ -18244,7 +18244,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18282,7 +18282,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "404": {
             "description": "设备不存在或不在你的范围内"
@@ -18302,7 +18302,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18413,7 +18413,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "404": {
             "description": "设备不存在或不在你的范围内"
@@ -18433,7 +18433,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18441,7 +18441,7 @@
     },
     "/api/admin/assets/{asset_id}/repair": {
       "post": {
-        "description": "在库 / 已分配的设备转「维修中」。代理商管理员只能报修本代理商名下、已分配（未安装）的设备。已安装的先移出项目或走「更换」（第 7 段）。",
+        "description": "在库 / 已分配的设备转「维修中」。服务商管理员只能报修本服务商名下、已分配（未安装）的设备。已安装的先移出项目或走「更换」（第 7 段）。",
         "operationId": "asset_repair",
         "parameters": [
           {
@@ -18481,7 +18481,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "404": {
             "description": "设备不存在或不在你的范围内"
@@ -18504,7 +18504,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18512,7 +18512,7 @@
     },
     "/api/admin/assets/{asset_id}/return": {
       "post": {
-        "description": "「维修中」的设备修好：有归属代理商的回「已分配」（原代理商），没有的回「在库」。代理商管理员限本代理商名下的。",
+        "description": "「维修中」的设备修好：有归属服务商的回「已分配」（原服务商），没有的回「在库」。服务商管理员限本服务商名下的。",
         "operationId": "asset_return",
         "parameters": [
           {
@@ -18552,7 +18552,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "404": {
             "description": "设备不存在或不在你的范围内"
@@ -18575,7 +18575,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18623,7 +18623,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；服务商只能动本服务商名下的设备"
           },
           "404": {
             "description": "设备不存在"
@@ -18646,7 +18646,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18658,7 +18658,7 @@
         "operationId": "audit_list",
         "parameters": [
           {
-            "description": "关联代理商（对象所属或操作人所属）",
+            "description": "关联服务商（对象所属或操作人所属）",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -18671,7 +18671,7 @@
                   "type": "null"
                 }
               ],
-              "description": "关联代理商（对象所属或操作人所属）",
+              "description": "关联服务商（对象所属或操作人所属）",
               "title": "Agent Id"
             }
           },
@@ -19236,7 +19236,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -19319,7 +19319,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -19393,7 +19393,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -19464,7 +19464,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -19472,7 +19472,7 @@
     },
     "/api/admin/config-devices/{device_id}/restore": {
       "post": {
-        "description": "把已移出（status = retired）的设备移回项目：status 改回 active，重新挂总线（移出时清掉了），接回设备库台账。\n权限和可见范围同「移出项目」。总线 / 地址 / 点表的校验同「配入设备」；地址被占用时带 conn 换地址。\n台账：原硬件仍是「已分配」就装回；平台硬件报修、报废或项目换过代理商 → 按型号自动新建一条台账记录（型号已停用则 409）；\n原硬件被收回入库或装到了别的设备上 → 409，要带 asset_id 换一台同型号（任何不可用的情形都可以这样换）；客户自有设备新建一条台账记录。\n代理商看不见原硬件（不在其名下）时不按状态分，一律按型号新建（不泄露范围外硬件的状态），带原台账 id 404；型号只拦已停用（retired），草稿照常。\n移出时关掉的告警不重开、不补报：下一轮告警评估按现状重新判，设备没在上数会新开一条「测点无数据」。\n只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发\n（草稿和最新版本相同才是 false；网关从没提交过版本、草稿拼不出来、或移回成功后读草稿出错，都是 true）。\n设备库履历 install / register（detail.restore = true），审计 device_config.restore。\n已知限制：移出后本站又配入了一台有同名测点的设备（比如换了新模块）时，旧设备移回后，站级按测点名取数的地方（告警 / 诊断的站级量）\n会指回设备 id 更小的那台，也就是旧的；接口不拦也不提示（误移出再移回时指回原来那台正是想要的，接口分不出这两种情况），由界面的确认框提示。",
+        "description": "把已移出（status = retired）的设备移回项目：status 改回 active，重新挂总线（移出时清掉了），接回设备库台账。\n权限和可见范围同「移出项目」。总线 / 地址 / 点表的校验同「配入设备」；地址被占用时带 conn 换地址。\n台账：原硬件仍是「已分配」就装回；平台硬件报修、报废或项目换过服务商 → 按型号自动新建一条台账记录（型号已停用则 409）；\n原硬件被收回入库或装到了别的设备上 → 409，要带 asset_id 换一台同型号（任何不可用的情形都可以这样换）；客户自有设备新建一条台账记录。\n服务商看不见原硬件（不在其名下）时不按状态分，一律按型号新建（不泄露范围外硬件的状态），带原台账 id 404；型号只拦已停用（retired），草稿照常。\n移出时关掉的告警不重开、不补报：下一轮告警评估按现状重新判，设备没在上数会新开一条「测点无数据」。\n只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发\n（草稿和最新版本相同才是 false；网关从没提交过版本、草稿拼不出来、或移回成功后读草稿出错，都是 true）。\n设备库履历 install / register（detail.restore = true），审计 device_config.restore。\n已知限制：移出后本站又配入了一台有同名测点的设备（比如换了新模块）时，旧设备移回后，站级按测点名取数的地方（告警 / 诊断的站级量）\n会指回设备 id 更小的那台，也就是旧的；接口不拦也不提示（误移出再移回时指回原来那台正是想要的，接口分不出这两种情况），由界面的确认框提示。",
         "operationId": "config_device_restore",
         "parameters": [
           {
@@ -19535,7 +19535,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -19710,7 +19710,7 @@
     },
     "/api/admin/energy-categories": {
       "get": {
-        "description": "用电大类和平台预置细分。平台管理员看全部（含停用）；代理商管理员只看启用的。",
+        "description": "用电大类和平台预置细分。平台管理员看全部（含停用）；服务商管理员只看启用的。",
         "operationId": "energy_categories_list",
         "responses": {
           "200": {
@@ -19727,7 +19727,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（只给平台和代理商管理员）"
+            "description": "客户侧账号（只给平台和服务商管理员）"
           },
           "404": {
             "description": "功能未开启（ENERGY_CONFIG）或项目不存在 / 不在管辖范围"
@@ -19748,7 +19748,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20087,7 +20087,7 @@
         ]
       },
       "post": {
-        "description": "登记一台网关。不给 asset_id（主路径）：平台生成编号 kd-gw-<6 位>（Crockford base32 随机），同一事务建好台账记录\n（资产编码 = 编号大写，平台供货、已安装、绑定到该网关，履历 register）；编号撞号（网关编号或资产编码已存在）自动换号，最多 5 次，仍撞 409。\n给 asset_id：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，编号 = 它的资产编码小写；资产同事务改为已安装、\n绑定到该网关并写履历。两种都是状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。\n响应带只读的 display_code（大写编号）。审计 `gateway.register`。",
+        "description": "登记一台网关。不给 asset_id（主路径）：平台生成编号 kd-gw-<6 位>（Crockford base32 随机），同一事务建好台账记录\n（资产编码 = 编号大写，平台供货、已安装、绑定到该网关，履历 register）；编号撞号（网关编号或资产编码已存在）自动换号，最多 5 次，仍撞 409。\n给 asset_id：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的服务商）的资产，编号 = 它的资产编码小写；资产同事务改为已安装、\n绑定到该网关并写履历。两种都是状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。\n响应带只读的 display_code（大写编号）。审计 `gateway.register`。",
         "operationId": "gateway_register",
         "requestBody": {
           "content": {
@@ -20120,7 +20120,7 @@
             "description": "项目或资产不存在"
           },
           "409": {
-            "description": "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，已绑定别的网关，编号已被占用或连续撞号（already_exists），或选了 db 但 CONFIG_PUSH=0（not_enabled）"
+            "description": "资产不是网关类别、不在库 / 已分配、服务商和项目不一致，已绑定别的网关，编号已被占用或连续撞号（already_exists），或选了 db 但 CONFIG_PUSH=0（not_enabled）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -20137,7 +20137,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20145,7 +20145,7 @@
     },
     "/api/admin/gateways/{gateway_id}": {
       "get": {
-        "description": "生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 代理商管理员另带最近 10 条凭据签发记录（不含哈希）。\n编号输入容错：不分大小写、可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认；老网关编号原样匹配。返回里的 id 是库里的编号。",
+        "description": "生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 服务商管理员另带最近 10 条凭据签发记录（不含哈希）。\n编号输入容错：不分大小写、可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认；老网关编号原样匹配。返回里的 id 是库里的编号。",
         "operationId": "gateway_detail",
         "parameters": [
           {
@@ -20200,7 +20200,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20271,7 +20271,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20343,7 +20343,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20423,7 +20423,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20461,7 +20461,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「网关」写能力、项目不在管辖范围，或代理商对未经平台首次下发的网关下发"
+            "description": "没有「网关」写能力、项目不在管辖范围，或服务商对未经平台首次下发的网关下发"
           },
           "404": {
             "description": "功能未开启（CONFIG_PUSH）或网关不存在"
@@ -20485,7 +20485,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20534,7 +20534,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「网关」写能力、项目不在管辖范围，或代理商对未经平台首次下发的网关下发"
+            "description": "没有「网关」写能力、项目不在管辖范围，或服务商对未经平台首次下发的网关下发"
           },
           "404": {
             "description": "功能未开启（CONFIG_PUSH）或网关不存在"
@@ -20560,7 +20560,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20611,7 +20611,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有「网关」写能力、项目不在管辖范围，或代理商对未经平台首次下发的网关下发"
+            "description": "没有「网关」写能力、项目不在管辖范围，或服务商对未经平台首次下发的网关下发"
           },
           "404": {
             "description": "功能未开启（CONFIG_PUSH）或网关不存在"
@@ -20634,7 +20634,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20709,7 +20709,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20820,7 +20820,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20889,7 +20889,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -20962,7 +20962,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21040,7 +21040,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21102,7 +21102,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21177,7 +21177,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21252,7 +21252,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21388,7 +21388,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21739,13 +21739,13 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不计入统计，也不进未处理数；到期自动恢复。没有永久窗口：\n时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。\n带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；\n该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。\n窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。",
+        "description": "新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不计入统计，也不进未处理数；到期自动恢复。没有永久窗口：\n时长上限按本人在该项目上的最高角色——平台管理员 30 天，服务商 / 租户管理员、管理员 7 天，运维员 24 小时。\n带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；\n该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。\n窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。",
         "operationId": "maintenance_create",
         "requestBody": {
           "content": {
@@ -21795,7 +21795,7 @@
             "site_manager",
             "operator"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21859,7 +21859,7 @@
             "site_manager",
             "operator"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -21918,7 +21918,7 @@
     },
     "/api/admin/models": {
       "get": {
-        "description": "型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号，\n范围是公共型号加自己的私有型号（类别、品牌列表的型号数同样只数这些）。",
+        "description": "型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；服务商管理员只看已启用（active）且类别 / 品牌都启用的型号，\n范围是公共型号加自己的私有型号（类别、品牌列表的型号数同样只数这些）。",
         "operationId": "models_list",
         "parameters": [
           {
@@ -21958,7 +21958,7 @@
             }
           },
           {
-            "description": "按状态筛选：draft / active / retired，逗号分隔多值（代理商只有 active）",
+            "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只有 active）",
             "in": "query",
             "name": "status",
             "required": false,
@@ -21971,7 +21971,7 @@
                   "type": "null"
                 }
               ],
-              "description": "按状态筛选：draft / active / retired，逗号分隔多值（代理商只有 active）",
+              "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只有 active）",
               "title": "Status"
             }
           },
@@ -22093,7 +22093,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -22156,7 +22156,7 @@
     },
     "/api/admin/models/brands": {
       "get": {
-        "description": "型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的公共品牌和自己的私有品牌。",
+        "description": "型号库的品牌码表，带别名。平台管理员看全部；服务商管理员只看已启用的公共品牌和自己的私有品牌。",
         "operationId": "brands_list",
         "responses": {
           "200": {
@@ -22187,7 +22187,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -22381,7 +22381,7 @@
     },
     "/api/admin/models/categories": {
       "get": {
-        "description": "型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。开关 CATEGORY_FORMS 开时每项多 form_kind、model_scope、spec_schema。",
+        "description": "型号库的类别码表，按排序。平台管理员看全部；服务商管理员只看已启用的。开关 CATEGORY_FORMS 开时每项多 form_kind、model_scope、spec_schema。",
         "operationId": "categories_list",
         "responses": {
           "200": {
@@ -22412,7 +22412,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -22809,7 +22809,7 @@
     },
     "/api/admin/models/twin-templates": {
       "get": {
-        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。\n只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；代理商管理员 403。",
+        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。\n只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；服务商管理员 403。",
         "operationId": "twin_templates_list",
         "responses": {
           "200": {
@@ -22847,7 +22847,7 @@
     },
     "/api/admin/models/{model_id}": {
       "get": {
-        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本；\n别的代理商的私有型号 403（规格列表同）。\n开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。\n开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。",
+        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。服务商管理员只看启用的型号、启用的用法和已发布的版本；\n别的服务商的私有型号 403（规格列表同）。\n开关 MODEL_SPEC 开时另带 specs（规格；服务商只看启用的），关时没有这个字段。\n开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。",
         "operationId": "model_detail",
         "parameters": [
           {
@@ -22880,7 +22880,7 @@
             "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
           },
           "404": {
-            "description": "型号不存在（只对平台管理员；代理商对不存在、非启用、别家私有的型号都是 403）"
+            "description": "型号不存在（只对平台管理员；服务商对不存在、非启用、别家私有的型号都是 403）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -22897,7 +22897,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -23046,7 +23046,7 @@
     },
     "/api/admin/models/{model_id}/specs": {
       "get": {
-        "description": "系列下的规格，默认规格在前。平台管理员看全部；代理商管理员只看启用的型号下启用的规格（配设备时选）。",
+        "description": "系列下的规格，默认规格在前。平台管理员看全部；服务商管理员只看启用的型号下启用的规格（配设备时选）。",
         "operationId": "specs_list",
         "parameters": [
           {
@@ -23096,7 +23096,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -23477,7 +23477,7 @@
     },
     "/api/admin/overview": {
       "get": {
-        "description": "管理平台首页数据，一次返回五块：顶部待办汇总；告警 30 天逐日按级别计数（直接聚合 alarm 表，按北京时间切天）\n与告警最多的 5 个项目；网关最近 7 天在线率（由 ingest_batch 按「网关 × 小时」重建）与当前离线数；\n年费许可三类计数与最快到期 5 个；项目状态分布。平台管理员看全平台，代理商管理员只看本代理商名下项目。\n口径与各列表页的筛选一致：项目状态同 `/api/admin/projects?status=`，许可状态同 `?license_state=`，离线同 `/api/admin/gateways?status=offline`。",
+        "description": "管理平台首页数据，一次返回五块：顶部待办汇总；告警 30 天逐日按级别计数（直接聚合 alarm 表，按北京时间切天）\n与告警最多的 5 个项目；网关最近 7 天在线率（由 ingest_batch 按「网关 × 小时」重建）与当前离线数；\n年费许可三类计数与最快到期 5 个；项目状态分布。平台管理员看全平台，服务商管理员只看本服务商名下项目。\n口径与各列表页的筛选一致：项目状态同 `/api/admin/projects?status=`，许可状态同 `?license_state=`，离线同 `/api/admin/gateways?status=offline`。",
         "operationId": "admin_overview",
         "responses": {
           "200": {
@@ -23508,7 +23508,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -23911,7 +23911,7 @@
             }
           },
           {
-            "description": "代理商 id，逗号分隔多值（客户侧忽略）",
+            "description": "服务商 id，逗号分隔多值（客户侧忽略）",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -23924,7 +23924,7 @@
                   "type": "null"
                 }
               ],
-              "description": "代理商 id，逗号分隔多值（客户侧忽略）",
+              "description": "服务商 id，逗号分隔多值（客户侧忽略）",
               "title": "Agent Id"
             }
           },
@@ -24149,7 +24149,7 @@
     },
     "/api/admin/projects/{station_id}/agent": {
       "post": {
-        "description": "换代理商：只有平台管理员，body {\"agent_id\", \"confirm\": 站码}。只改 station.agent_id；原代理商管理员立即看不到。",
+        "description": "换服务商：只有平台管理员，body {\"agent_id\", \"confirm\": 站码}。只改 station.agent_id；原服务商管理员立即看不到。",
         "operationId": "project_change_agent",
         "parameters": [
           {
@@ -24229,7 +24229,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（只给平台和代理商管理员）"
+            "description": "客户侧账号（只给平台和服务商管理员）"
           },
           "404": {
             "description": "功能未开启（ENERGY_CONFIG）或项目不存在 / 不在管辖范围"
@@ -24253,7 +24253,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -24319,7 +24319,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -24391,7 +24391,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -24468,7 +24468,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -24639,13 +24639,13 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "建 device 行（managed_by = db），按点表预建测点。三种给法：\nmodel（主路径）= 直接选型号，一步建台账记录（自动生成资产编码，硬件归属按 ownership，缺省平台供货）并直接算已安装，不经过入库和分配；\nasset_id = 设备库里已分配给本项目代理商的硬件（已分配 → 已安装），用来把闲置的硬件再装回去；customer = 客户原有设备（同 model + customer）。\n每台设备都有台账记录，REGISTRY_ENFORCE 照旧按它判断收不收数。记两条：设备库履历 install / register、审计 device_config.assign。",
+        "description": "建 device 行（managed_by = db），按点表预建测点。三种给法：\nmodel（主路径）= 直接选型号，一步建台账记录（自动生成资产编码，硬件归属按 ownership，缺省平台供货）并直接算已安装，不经过入库和分配；\nasset_id = 设备库里已分配给本项目服务商的硬件（已分配 → 已安装），用来把闲置的硬件再装回去；customer = 客户原有设备（同 model + customer）。\n每台设备都有台账记录，REGISTRY_ENFORCE 照旧按它判断收不收数。记两条：设备库履历 install / register、审计 device_config.assign。",
         "operationId": "config_device_assign",
         "parameters": [
           {
@@ -24691,7 +24691,7 @@
             "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
           },
           "409": {
-            "description": "设备不是已分配给本项目代理商、已装到别处、网关由 YAML 管理、位号重复"
+            "description": "设备不是已分配给本项目服务商、已装到别处、网关由 YAML 管理、位号重复"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -24708,7 +24708,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -24829,7 +24829,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（只给平台和代理商管理员），或没有「设备台账」写能力（演示账号）"
+            "description": "客户侧账号（只给平台和服务商管理员），或没有「设备台账」写能力（演示账号）"
           },
           "404": {
             "description": "功能未开启（AI_CHAT）、项目不存在 / 不在管辖范围，或设备不属于该项目"
@@ -24853,7 +24853,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -24910,7 +24910,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（只给平台和代理商管理员），或没有「设备台账」写能力（演示账号）"
+            "description": "客户侧账号（只给平台和服务商管理员），或没有「设备台账」写能力（演示账号）"
           },
           "404": {
             "description": "功能未开启（AI_CHAT）、项目不存在 / 不在管辖范围，或设备不属于该项目"
@@ -24933,7 +24933,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -24993,7 +24993,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（只给平台和代理商管理员），或没有「设备台账」写能力（演示账号）"
+            "description": "客户侧账号（只给平台和服务商管理员），或没有「设备台账」写能力（演示账号）"
           },
           "404": {
             "description": "功能未开启（AI_CHAT）、项目不存在 / 不在管辖范围，或设备不属于该项目"
@@ -25013,7 +25013,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25051,7 +25051,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（只给平台和代理商管理员）"
+            "description": "客户侧账号（只给平台和服务商管理员）"
           },
           "404": {
             "description": "功能未开启（ENERGY_CONFIG）或项目不存在 / 不在管辖范围"
@@ -25075,7 +25075,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25147,7 +25147,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25232,7 +25232,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25294,7 +25294,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25363,7 +25363,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25435,7 +25435,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25515,7 +25515,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25885,10 +25885,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -25909,7 +25909,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -25959,10 +25959,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "409": {
             "description": "draft_rev 不一致（draft_conflict）"
@@ -25982,7 +25982,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26018,10 +26018,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -26038,7 +26038,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26084,10 +26084,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "409": {
             "description": "draft_rev 不一致（draft_conflict，detail 带对方和时间）"
@@ -26110,7 +26110,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26224,7 +26224,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26272,10 +26272,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "409": {
             "description": "draft_rev 不一致（draft_conflict）"
@@ -26298,7 +26298,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26306,7 +26306,7 @@
     },
     "/api/admin/projects/{station_id}/twin/library": {
       "get": {
-        "description": "编辑器左栏设备库、右栏绑点位下拉用（编辑器设计 4.3 / 4.4）：图元模板清单（接口、标准测点及是否必绑、有没有压力带）+ 本站可绑的测点\n（设备、key、中文名、单位、量的是哪台、最新值）。只给能编辑这个项目的人（同草稿原文：平台管理员、本代理商名下项目的代理商管理员），\n只读角色和演示账号 403，看不到的项目 404。只列本站在用设备的测点。读接口，不记审计。",
+        "description": "编辑器左栏设备库、右栏绑点位下拉用（编辑器设计 4.3 / 4.4）：图元模板清单（接口、标准测点及是否必绑、有没有压力带）+ 本站可绑的测点\n（设备、key、中文名、单位、量的是哪台、最新值）。只给能编辑这个项目的人（同草稿原文：平台管理员、本服务商名下项目的服务商管理员），\n只读角色和演示账号 403，看不到的项目 404。只列本站在用设备的测点。读接口，不记审计。",
         "operationId": "twin_library",
         "parameters": [
           {
@@ -26336,10 +26336,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -26356,7 +26356,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26431,7 +26431,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
             "description": "项目不存在 / 没有草稿 / 没发布过 / 版本不存在"
@@ -26455,7 +26455,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26503,10 +26503,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "409": {
             "description": "没有草稿（state_changed）或 draft_rev 不一致（draft_conflict）"
@@ -26526,7 +26526,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26577,7 +26577,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
             "description": "项目或版本不存在"
@@ -26600,7 +26600,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26666,10 +26666,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -26690,7 +26690,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26741,10 +26741,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力（写：只给平台 / 服务商管理员；演示账号不能写）"
           },
           "404": {
-            "description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"
+            "description": "项目不存在或不在管辖范围（服务商只能看本服务商名下项目）"
           },
           "409": {
             "description": "没有已发布的版本（state_changed）"
@@ -26764,7 +26764,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26858,7 +26858,7 @@
     },
     "/api/admin/station-types": {
       "get": {
-        "description": "站房类型字典，按排序。平台管理员看全部（带在用项目数和锁定标记）；代理商管理员只看已启用的、不带引用数。",
+        "description": "站房类型字典，按排序。平台管理员看全部（带在用项目数和锁定标记）；服务商管理员只看已启用的、不带引用数。",
         "operationId": "station_types_list",
         "responses": {
           "200": {
@@ -26889,7 +26889,7 @@
             "platform_admin",
             "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -26952,7 +26952,7 @@
     },
     "/api/admin/station-types/{code}": {
       "patch": {
-        "description": "改名称、排序；未被引用时可改编码。被项目或报备单引用后（locked）改编码 → 409（外键 ON UPDATE RESTRICT 兜底）。记审计 station_type.update。",
+        "description": "改名称、排序；未被引用时可改编码。被项目或登记单引用后（locked）改编码 → 409（外键 ON UPDATE RESTRICT 兜底）。记审计 station_type.update。",
         "operationId": "station_type_update",
         "parameters": [
           {
@@ -27001,7 +27001,7 @@
             "description": "类型不存在"
           },
           "409": {
-            "description": "已被项目或报备单引用，不能改编码；或新编码已存在"
+            "description": "已被项目或登记单引用，不能改编码；或新编码已存在"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -27025,7 +27025,7 @@
     },
     "/api/admin/station-types/{code}/disable": {
       "post": {
-        "description": "停用：新报备选不到，已有项目和报备单的名称照常显示，项目筛选里仍能筛。至少保留一个启用的。记审计 station_type.disable。",
+        "description": "停用：新登记选不到，已有项目和登记单的名称照常显示，项目筛选里仍能筛。至少保留一个启用的。记审计 station_type.disable。",
         "operationId": "station_type_disable",
         "parameters": [
           {
@@ -27142,7 +27142,7 @@
     },
     "/api/admin/users": {
       "get": {
-        "description": "账号列表：按账号分页（一个账号有几条授权都只占一行）。平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。\n每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。",
+        "description": "账号列表：按账号分页（一个账号有几条授权都只占一行）。平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本服务商的服务商管理员，只读）。\n每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。",
         "operationId": "users_list",
         "parameters": [
           {
@@ -27164,7 +27164,7 @@
             }
           },
           {
-            "description": "只看挂在这个代理商上的授权（代理商管理员），grants 也只带这些",
+            "description": "只看挂在这个服务商上的授权（服务商管理员），grants 也只带这些",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -27177,7 +27177,7 @@
                   "type": "null"
                 }
               ],
-              "description": "只看挂在这个代理商上的授权（代理商管理员），grants 也只带这些",
+              "description": "只看挂在这个服务商上的授权（服务商管理员），grants 也只带这些",
               "title": "Agent Id"
             }
           },
@@ -28075,11 +28075,11 @@
     },
     "/api/brand": {
       "get": {
-        "description": "登录后取当前账号该看到的品牌。平台管理员始终是平台缺省；直营项目缺省；项目所属代理商开通了贴牌（且代理商没停用）时返回经销商的\n名称、副标题、logo 地址、客服联系方式和是否显示「技术支持：刻度云」，否则返回缺省（客服是平台设置里的服务联系方式）。\n一个账号跨两家代理商时按 station_id。logo 地址带内容版本，换图后地址就变。",
+        "description": "登录后取当前账号该看到的品牌。平台管理员始终是平台缺省；直营项目缺省；项目所属服务商开通了贴牌（且服务商没停用）时返回服务商的\n名称、副标题、logo 地址、客服联系方式和是否显示「技术支持：刻度云」，否则返回缺省（客服是平台设置里的服务联系方式）。\n一个账号跨两家服务商时按 station_id。logo 地址带内容版本，换图后地址就变。",
         "operationId": "brand_get",
         "parameters": [
           {
-            "description": "当前选中的项目（站 id 或站码），同看板各接口；不给时：能看到项目的账号按看板缺省选中的项目；名下还没有项目的代理商管理员按自己的代理商",
+            "description": "当前选中的项目（站 id 或站码），同看板各接口；不给时：能看到项目的账号按看板缺省选中的项目；名下还没有项目的服务商管理员按自己的服务商",
             "in": "query",
             "name": "station_id",
             "required": false,
@@ -28093,7 +28093,7 @@
                   "type": "null"
                 }
               ],
-              "description": "当前选中的项目（站 id 或站码），同看板各接口；不给时：能看到项目的账号按看板缺省选中的项目；名下还没有项目的代理商管理员按自己的代理商",
+              "description": "当前选中的项目（站 id 或站码），同看板各接口；不给时：能看到项目的账号按看板缺省选中的项目；名下还没有项目的服务商管理员按自己的服务商",
               "title": "Station Id"
             }
           }
@@ -28145,12 +28145,12 @@
         "operationId": "brand_logo",
         "parameters": [
           {
-            "description": "代理商 id",
+            "description": "服务商 id",
             "in": "path",
             "name": "agent_id",
             "required": true,
             "schema": {
-              "description": "代理商 id",
+              "description": "服务商 id",
               "title": "Agent Id",
               "type": "integer"
             }
@@ -28212,10 +28212,10 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "看不到这家代理商的牌子（out_of_scope；不暴露代理商是否存在）"
+            "description": "看不到这家服务商的牌子（out_of_scope；不暴露服务商是否存在）"
           },
           "404": {
-            "description": "这张图没传（平台管理员另有：代理商不存在）"
+            "description": "这张图没传（平台管理员另有：服务商不存在）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -28235,7 +28235,7 @@
             "operator",
             "viewer"
           ],
-          "text": "已登录，且是：平台管理员；该代理商的代理商管理员（没开通也能看，预览用）；或能看到该代理商名下项目、且贴牌已开通的账号。"
+          "text": "已登录，且是：平台管理员；该服务商的服务商管理员（没开通也能看，预览用）；或能看到该服务商名下项目、且贴牌已开通的账号。"
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
@@ -29070,7 +29070,7 @@
     },
     "/api/sites/{site}/ai/chat": {
       "post": {
-        "description": "问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。\n上一轮是 need_pick 时，用户点了候选：带 picked_device_id 和 pick_from 重新问，api 先把那一轮的说法记成这台设备的学来的别名。\n审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（代理商、客户的操作日志里看不到平台在问他们的项目）。",
+        "description": "问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。\n上一轮是 need_pick 时，用户点了候选：带 picked_device_id 和 pick_from 重新问，api 先把那一轮的说法记成这台设备的学来的别名。\n审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（服务商、客户的操作日志里看不到平台在问他们的项目）。",
         "operationId": "ai_chat_ask",
         "parameters": [
           {
@@ -29676,7 +29676,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -29828,7 +29828,7 @@
     },
     "/api/stations/{station}/access": {
       "get": {
-        "description": "谁能看我的数据：该站当前有效的全部授权（含租户 / 组织节点 / 代理商级），平台管理员合并成一行「刻度云平台运维」，\n代理商管理员只列名字。站的管理员、租户管理员、代理商管理员、平台管理员可调。station = 站码或 id。",
+        "description": "谁能看我的数据：该站当前有效的全部授权（含租户 / 组织节点 / 服务商级），平台管理员合并成一行「刻度云平台运维」，\n服务商管理员只列名字。站的管理员、租户管理员、服务商管理员、平台管理员可调。station = 站码或 id。",
         "operationId": "station_access",
         "parameters": [
           {
@@ -30043,7 +30043,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）；预设范围（range）同一项目同样的参数 60 秒内返回缓存结果，自定义 start / end 每次现算。"
@@ -30186,7 +30186,7 @@
             "operator",
             "viewer"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）；预设范围（range）同一项目同样的参数 60 秒内返回缓存结果，自定义 start / end 每次现算。"
@@ -30316,7 +30316,7 @@
       "name": "AI 巡检与运行记录"
     },
     {
-      "description": "登录后当前账号看到的品牌（经销商贴牌或平台缺省）和 logo 图片",
+      "description": "登录后当前账号看到的品牌（服务商贴牌或平台缺省）和 logo 图片",
       "name": "品牌"
     },
     {
@@ -30328,19 +30328,19 @@
       "name": "运营概览"
     },
     {
-      "description": "代理商档案、启停、名下站点与代理商账号",
-      "name": "代理商"
+      "description": "服务商档案、启停、名下站点与服务商账号",
+      "name": "服务商"
     },
     {
       "description": "账号、授权、启停、重置密码，以及站点访问名单",
       "name": "账号与授权"
     },
     {
-      "description": "代理商提交项目报备与平台审核",
-      "name": "项目报备"
+      "description": "服务商提交项目登记与平台审核",
+      "name": "项目登记"
     },
     {
-      "description": "项目列表与详情、更换代理商、数据保留天数",
+      "description": "项目列表与详情、更换服务商、数据保留天数",
       "name": "项目"
     },
     {
@@ -30397,9 +30397,9 @@
       "tags": [
         "本人与能力",
         "运营概览",
-        "代理商",
+        "服务商",
         "账号与授权",
-        "项目报备",
+        "项目登记",
         "项目",
         "年费许可",
         "设备与网关",
