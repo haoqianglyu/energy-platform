@@ -1,7 +1,10 @@
 # 点表导入评测集来源（P2-29b-2，问题 N11）
 
 `eval/` 里的文件是网上公开的厂家点表，每份配一个同名的 `.gold.json` 人工标准答案，`scripts/profile-eval.py` 用它们算各类格子的准确率。
-本目录其余文件（`points.*`、`bad.xlsx`、加密 / 超页数 PDF）是 P2-28b 自己生成的抽取夹具，不属于评测集。
+本目录其余文件（`points.*`、`bad.xlsx`、加密 / 超页数 PDF）是 P2-28b 自己生成的抽取夹具，不属于评测集；`LICENSES/` 是进仓库文件的许可原文。
+
+**这是首批**：只有 4 份、全是 xlsx，规划要的 10 到 20 份（含几份 PDF）还没凑齐。版权文件现在只记地址；要不要把版权文件放进
+本地 gitignore 目录、只把我们自己做的标准答案提交进仓库，等强哥定，后续 PR 再补。
 
 收录口径（保守）：许可明确允许转存的才进仓库，并配标准答案；没有许可、或只写了版权的厂家文件**不进仓库、也不提交标准答案**，
 只记地址，以后要量时手工下载到本地、另做标准答案。下载日期都是 2026-12-11，sha256 是当天下载的文件。
@@ -10,20 +13,17 @@
 
 | 文件 | 设备 | 厂家 / 来源 | 许可 |
 |---|---|---|---|
-| `eval/victron-grid.xlsx` | 电网电表（三相） | Victron Energy，[dbus_modbustcp](https://github.com/victronenergy/dbus_modbustcp) 仓库的 `CCGX-Modbus-TCP-register-list.xlsx`（提交 744e228，sha256 a72cf4a7…） | MIT，见下 |
+| `eval/victron-grid.xlsx` | 电网电表（三相） | Victron Energy，[dbus_modbustcp](https://github.com/victronenergy/dbus_modbustcp) 仓库的 `CCGX-Modbus-TCP-register-list.xlsx`（提交 744e228，sha256 a72cf4a7…），节选 | MIT，全文 `LICENSES/MIT-victronenergy-dbus_modbustcp.txt` |
 | `eval/victron-pvinverter.xlsx` | 光伏逆变器 | 同上 | MIT |
 | `eval/victron-temperature.xlsx` | 温湿度传感器 | 同上 | MIT |
-| `eval/sunspec-models_workbook.xlsx` | 逆变器（SunSpec 标准模型，评第 103 号「三相逆变器」那张表） | SunSpec Alliance，[sunspec/models](https://github.com/sunspec/models) 的 `models_workbook.xlsx`（提交 d11009f，sha256 e500daef…），原样未改 | Apache-2.0（全文见 [LICENSE](https://github.com/sunspec/models/blob/master/LICENSE)） |
+| `eval/sunspec-103.xlsx` | 三相逆变器（SunSpec 标准模型 103） | SunSpec Alliance，[sunspec/models](https://github.com/sunspec/models) 的 `models_workbook.xlsx`（提交 d11009f，sha256 e500daef…），已改动，见下 | Apache-2.0，全文 `LICENSES/Apache-2.0.txt` |
 
 Victron 三份是原表的节选（改动过，MIT 允许）：只留「Field list」工作表的第 1–2 行（说明和表头）和 `dbus-service-name` 分别是
 `com.victronenergy.grid` / `.pvinverter` / `.temperature` 的行，前 10 列单元格的值原样照抄，没改字。节选是为了一份一类设备、
-真模型跑一次几毛钱以内。原表的许可声明：
+真模型跑一次几毛钱以内。
 
-> Copyright (c) 2014 Victron Energy BV. Permission is hereby granted, free of charge, to any person obtaining a copy of this software
-> and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
-> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom
-> the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be
-> included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+`sunspec-103.xlsx` 的改动说明（Apache-2.0 第 4(b) 条）：由 SunSpec Alliance 的 `models_workbook.xlsx` 改成，**已删去其余工作表**，
+只留「103」一张（单元格内容未改），文件从 505 KB 缩到 11 KB。
 
 ## 只记地址的（不进仓库、没有标准答案）
 

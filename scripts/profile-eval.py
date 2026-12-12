@@ -7,8 +7,10 @@
   python scripts/profile-eval.py --only victron-grid -v
 
 标准答案：每行一个测点 {"addr", "name", "key", "type", "scale", "unit", "rw", "fc", "order", "range"?}；值写成列表 = 几种都算对，
-"*" = 这格不评，null = 原文没有、应当给空。按地址配行（同一地址有几行时取名称对得上的那行）；配不上的标准行每格都算错。
-准确率 = 对的格数 / 参评的标准行数。比之前先用程序检查的同一套归一（类型别名、单位大小写、倍率写法、功能码写法）。
+"*" = 这格不评，null = 原文没有、应当给空（模型写了但认不出的值不算空）。按名称配行，同名的几行再用地址区分（地址另外单独评分，
+地址整体错位时 addr 记 0、其余格照样按名称配上的行比）；配不上的标准行每格都算错。
+格子准确率 = 对的格数 / 参评的标准行数（召回口径）；另报多出的行数和行精确率（配上的行 / 模型出的行，名称是 RESERVED / 保留 / 预留的行不算）。
+比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。
 公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
 """
 from __future__ import annotations
@@ -51,8 +53,8 @@ def validate(golds: list[dict]) -> list[str]:
         if Path(g["file"]).suffix not in PI.TYPES:
             errs.append(f"{g['id']}：{g['file']} 不是能导入的格式")
         for i, r in enumerate(g["rows"]):
-            if set(r) - set(SCORED) or "addr" not in r or not isinstance(r["addr"], int):
-                errs.append(f"{g['id']} 第 {i + 1} 行：字段不对或 addr 不是整数")
+            if set(r) - set(SCORED) or "addr" not in r or not isinstance(r["addr"], int) or not r.get("name"):
+                errs.append(f"{g['id']} 第 {i + 1} 行：字段不对、addr 不是整数或没有 name")
         if len({r["addr"] for r in g["rows"]}) != len(g["rows"]):
             errs.append(f"{g['id']}：标准答案里有重复地址")
     return errs
@@ -64,11 +66,20 @@ def _squash(v) -> str:
     return re.sub(r"[\s\-_–]", "", str(v)).lower()
 
 
-def norm(field: str, v, mode=None):
+RESERVED = re.compile(r"reserved|保留|预留|备用", re.I)
+
+
+def norm(field: str, v, mode=None, gold: bool = False):
+    """gold=True：标准答案的值（地址是整数、直接用）；否则是模型输出，写了但认不出的返回 ("?", 原文)，不会等于 null。"""
     if v is None or v == "":
         return 1.0 if field == "scale" else None
+    n = _norm(field, v, mode, gold)
+    return ("?", str(v)) if n is None and not gold and field != "key" else n
+
+
+def _norm(field: str, v, mode, gold: bool):
     if field == "addr":
-        return v if isinstance(v, int) else PC.resolve_addr(v, mode)[0]
+        return v if gold else PC.resolve_addr(v, mode)[0]   # 整数和字符串地址走同一套解析（40001 写法要减偏移）
     if field == "fc":
         return PC.parse_fc(v)
     if field == "type":
@@ -89,13 +100,14 @@ def norm(field: str, v, mode=None):
 
 def ok(field: str, got, want, mode) -> bool:
     alts = want if isinstance(want, list) else [want]
-    return any(norm(field, got, mode) == norm(field, a) for a in alts)
+    return any(norm(field, got, mode) == norm(field, a, gold=True) for a in alts)
 
 
 # ---------- 打分 ----------
 
 def score(gold: dict, result: dict | None) -> dict:
-    """result = organize 的 result（None = 整理失败）。返回 {字段: [对, 参评], "rows": [配上, 标准], "extra": n, "issues": {level: n}}。"""
+    """result = organize 的 result（None = 整理失败）。返回 {字段: [对, 参评], "rows": [配上, 标准], "pred": 模型出的行（不含保留行）,
+    "extra": 多出的行, "issues": {level: n}}。"""
     rows = (result or {}).get("rows") or []
     cells = [{f: (r["cells"].get(f) or {}).get("v") for f in SCORED} for r in rows]
     mode = PC.address_mode(rows)[0]
@@ -103,21 +115,25 @@ def score(gold: dict, result: dict | None) -> dict:
     issues: dict[str, int] = {}
     for x in checked["issues"] + [i for r in checked["rows"] for i in r["issues"]]:
         issues[x["level"]] = issues.get(x["level"], 0) + 1
-    by_addr: dict = {}
-    for c in cells:
-        by_addr.setdefault(norm("addr", c["addr"], mode), []).append(c)
+    pairs, used = {}, set()
+    for strict in (True, False):   # 先配名称和地址都对上的，剩下的再只按名称配（地址错了照样配上，addr 记错）
+        for gi, g in enumerate(gold["rows"]):
+            if gi in pairs:
+                continue
+            ci = next((ci for ci, c in enumerate(cells) if ci not in used and ok("name", c["name"], g["name"], mode)
+                       and (not strict or ok("addr", c["addr"], g["addr"], mode))), None)
+            if ci is not None:
+                pairs[gi] = ci
+                used.add(ci)
     out = {f: [0, 0] for f in SCORED}
-    matched = set()
-    for g in gold["rows"]:
-        cands = by_addr.get(g["addr"], [])
-        got = next((c for c in cands if ok("name", c["name"], g.get("name"), mode)), cands[0] if cands else None)
-        if got is not None:
-            matched.add(id(got))
+    for gi, g in enumerate(gold["rows"]):
+        got = cells[pairs[gi]] if gi in pairs else None
         for f in SCORED:
             if f in g and g[f] != "*":
                 out[f][1] += 1
                 out[f][0] += got is not None and ok(f, got[f], g[f], mode)
-    return {**out, "rows": [len(matched), len(gold["rows"])], "extra": len(cells) - len(matched), "issues": issues}
+    pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.search(str(c["name"] or ""))]
+    return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues}
 
 
 # ---------- 假模型：照标准答案应答 ----------
@@ -180,15 +196,17 @@ def pct(a: int, n: int) -> str:
 
 
 def table(res: list[tuple[dict, dict]]) -> str:
-    head = f"{'文件':<22}{'行':>9}{'多出':>5}" + "".join(f"{f:>8}" for f in SCORED) + "  检查问题"
+    head = f"{'文件':<22}{'配上/标准':>10}{'多出':>5}{'行精确率':>8}" + "".join(f"{f:>8}" for f in SCORED) + "  检查问题"
     lines, tot = [head], {f: [0, 0] for f in (*SCORED, "rows")}
     for g, r in res:
         for f in tot:
             tot[f] = [tot[f][0] + r[f][0], tot[f][1] + r[f][1]]
         iss = " ".join(f"{k}{v}" for k, v in sorted(r["issues"].items()))
-        lines.append(f"{g['id']:<22}{r['rows'][0]:>4}/{r['rows'][1]:<4}{r['extra']:>5}" + "".join(f"{pct(*r[f]):>8}" for f in SCORED)
-                     + f"  {iss}" + (f"  失败：{r['error']}" if r["error"] else ""))
-    lines.append(f"{'合计':<22}{tot['rows'][0]:>4}/{tot['rows'][1]:<4}{'':>5}" + "".join(f"{pct(*tot[f]):>8}" for f in SCORED))
+        lines.append(f"{g['id']:<22}{r['rows'][0]:>5}/{r['rows'][1]:<4}{r['extra']:>5}{pct(r['rows'][0], r['pred']):>10}"
+                     + "".join(f"{pct(*r[f]):>8}" for f in SCORED) + f"  {iss}" + (f"  失败：{r['error']}" if r["error"] else ""))
+    extra, pred = sum(r["extra"] for _, r in res), sum(r["pred"] for _, r in res)
+    lines.append(f"{'合计':<22}{tot['rows'][0]:>5}/{tot['rows'][1]:<4}{extra:>5}{pct(tot['rows'][0], pred):>10}"
+                 + "".join(f"{pct(*tot[f]):>8}" for f in SCORED))
     return "\n".join(lines)
 
 
