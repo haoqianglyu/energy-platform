@@ -36,7 +36,9 @@ def main():
     for r in ROWS:
         ws.append(r)
     wb.save(HERE / "points.xlsx")
-    (HERE / "points.csv").write_bytes("\n".join(",".join(map(str, r)) for r in ROWS).encode("gbk") + b"\n")
+    # 最后一行是给 web/scripts/check-dist 用的 ASCII 标记：GBK 内容按 UTF-8 读是乱码，取不到标记，check-dist 的测试会失败
+    csv_rows = ROWS + [["p2-28b-gbk-csv-fixture"]]
+    (HERE / "points.csv").write_bytes("\n".join(",".join(map(str, r)) for r in csv_rows).encode("gbk") + b"\n")
     d = docx.Document()
     d.add_paragraph("Modbus 点表说明")
     t = d.add_table(rows=len(ROWS), cols=4)
