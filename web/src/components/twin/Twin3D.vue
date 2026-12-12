@@ -234,7 +234,7 @@ function clearPlant() {
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
   S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null; S.obstSkip = null; S.L = null; S.byId = new Map(); S.derived = false
   S.perf = { t: 0, n: 0, calm: 0, warmUntil: performance.now() + 3000 }
-  S.slow = null; S.statusSig = ''
+  S.slow = null; S.statusSig = ''; S.homeWall = false
 }
 
 // ---------------- 取景：view offset + 包围盒二分 ----------------
@@ -308,7 +308,8 @@ const homeBoxes = () => {   // 推出来的站：落地设备 + 有测点的 + �
 // 细长的站（长 > 2 × 宽）从长轴一端斜着看，长条在画面里斜放，不缩成中间一条细带
 const DIR_DERIVED = new THREE.Vector3(0.55, 1.15, 1), DIR_LONG = new THREE.Vector3(1, 1.2, 0.62)
 const derivedDir = () => (S.long ? DIR_LONG : DIR_DERIVED)   // 细长与否按落地设备算（scene.js derivedView），管尾不算
-const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
+const homeDir = () => {   // 每次先清 homeWall（只有 bestDerivedDir 换了方向才置上）；schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
+  S.homeWall = false
   // 竖屏（手机）：站房尺度的站从长轴一端斜着看，长条竖在画面里（横着放只剩中间一条细带）；货架类小场景照旧
   if (S.v2 && S.W / S.H < 0.8 && S.plant.size.x > 5) {
     const u = new THREE.Box3(); homeBoxes().forEach((b) => u.union(b))
@@ -322,12 +323,14 @@ const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 
 // 细长站放进宽画框（电脑看板 / 管理平台 3D 预览）时，从一端斜看会斜成一条对角线、两边大片空白（Fable 12-12 评审），正面看反而更满；
 // 画框窄的时候仍是从一端看更满。差不多大（10% 以内）时按站形（derivedDir）定，不来回跳
 // 换方向时连整块车间墙一起框（取景平时只框墙上的标签点，墙身贴着总管；换个方向墙身会出画）：带着墙还明显更大才换
+const SWITCH_GAIN = 0.9   // 换方向要镜头近 10% 以上，差不多大时不换（不来回跳）
 function bestDerivedDir() {
-  S.homeWall = false
-  const pref = derivedDir(), other = pref === DIR_LONG ? DIR_DERIVED : DIR_LONG, boxes = homeBoxes()
+  const pref = derivedDir()
+  if (!S.long) return pref                                     // 只改细长站；宽站照旧
+  const other = DIR_DERIVED, boxes = homeBoxes()
   const walls = [...S.plant.devices.values()].map((x) => x.wallBox).filter(Boolean)
   const a = frame(boxes, pref), b = frame([...boxes, ...walls], other)
-  if (!(b.pos.distanceTo(b.target) < a.pos.distanceTo(a.target) * 0.9)) return pref
+  if (!(b.pos.distanceTo(b.target) < a.pos.distanceTo(a.target) * SWITCH_GAIN)) return pref
   S.homeWall = walls.length > 0
   return other
 }
