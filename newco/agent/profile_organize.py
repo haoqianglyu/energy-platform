@@ -286,7 +286,7 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
                 return parse_rows(r.content, allowed)
             except (ValueError, AttributeError):
                 log.warning("第 %d 片第 %d 遍输出不是要的 JSON（第 %d 次）", no + 1, p, attempt + 1)
-                msgs = [*msgs, {"role": "user", "content": "上面的输出不是要求的 JSON。请只输出 {\"rows\": [...]} 这一个 JSON 对象。"}]
+                msgs = [*msgs, {"role": "assistant", "content": r.content or ""}, {"role": "user", "content": "上面的输出不是要求的 JSON。请只输出 {\"rows\": [...]} 这一个 JSON 对象。"}]
         raise Stop(BAD_OUTPUT)
 
     try:
@@ -311,8 +311,8 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
             rows += compare(blocks, *(ask(prompt, no, p) for p in range(1, PASSES + 1)))
     except Stop as e:
         err = str(e)
-    except ModelError as e:
-        log.warning("模型调用失败：%s", e)
+    except Exception as e:  # noqa: BLE001  非 ModelError 的异常（SDK 未包装、解析返回出错）也要把已花的费用带出去
+        log.warning("模型调用失败：%s", e, exc_info=not isinstance(e, ModelError))
         err = MODEL_FAILED
     else:
         err = None if rows else NO_ROWS

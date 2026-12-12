@@ -10,7 +10,7 @@
 - `result`：`{"version": 1, "model", "passes": 2, "chunks", "rows": [...], "calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}`（`est` = 费用未知、按最坏估算记）。每行 `{"cells": {字段: 格}}`，要核对的行多 `"flag"`：`one_pass`（只在一遍里出现）、`ambiguous`（两遍对不上号：地址重复或没有地址和名称）、`no_source`（没有出处），这些标记也加到该行有值的格的 `flag` 上（标黄）。字段 `key`（建议的标准点名，未校验）、`name`、`addr`（照原文写法）、`fc`、`type`、`order`（原文没写为 null）、`scale`、`unit`、`rw`、`range`。格 `{"v": 字符串 / 数字 / null, "conf": 0–1, "src": [{"b": extracted.blocks 的下标, ...位置}]}`，标黄的格多 `"flag": ["disagree" | "low_conf"]`（两遍不一致 / 把握低于 0.6），两遍不一致时 `"alt"` 是第二遍的值。程序检查、对到标准点名在 P2-29b，形状可能加字段（`version` 递增）。
 - 圈的范围 `scope`：完整工作表名或页码（如「12-15」「3、5」，1–10000），逗号顿号分隔；有一项认不出或筛完为空 → `failed`，`error` 说明（不再整份处理）。
 - `tokens` / `cost_cny` 每次调用后累加写进任务（按 `config/agent.yaml` 的 insight 单价估算；超时、出错或没回用量的调用按调用前的最坏费用记）。开工前估算或调用中已花加下一次（含重试）的最坏费用超过单次上限（2 元，输入按 UTF-8 字节数估上界）→ 停下，`failed`，`error` 提示圈页码或拆文件。其他 `error`：整理超时（15 分钟）、模型调用失败、模型输出格式不对（重试一次后）、内容太密模型写不完、没整理出测点、模型没配置好。
-- 整理中被取消的：下一次调用前停下，状态保持 `cancelled`，已花的 `tokens` / `cost_cny` 照记。
+- 整理中被取消的：正在跑的那次调用结束后停下（最多多花这一次），状态保持 `cancelled`，已花的 `tokens` / `cost_cny` 照记。
 
 ## 2026-12-12 · P2-32：自定义点 `x_`（开关 `CUSTOM_POINTS`，默认 0）
 

@@ -116,6 +116,9 @@ class OrganizeTest(unittest.TestCase):
         trunc = ModelReply(content='{"rows": [', finish_reason="length", usage={"prompt_tokens": 10})
         self.assertEqual(run(FakeModel(trunc)).error, PO.TRUNCATED)
         self.assertEqual(run(FakeModel(ModelError("模型接口返回 500：secret"))).error, PO.MODEL_FAILED)
+        with self.assertLogs(PO.log, "WARNING"):   # 评审：未包装的异常也按最坏费用带出去，不逃到外层按 0 记
+            o = run(m := FakeModel(RuntimeError("sdk")))
+        self.assertEqual((o.error, o.cost), (PO.MODEL_FAILED, PO._up(PO._call_cny(m.prompts[0], IC))))
         self.assertEqual(run(FakeModel('{"rows": []}')).error, PO.NO_ROWS)
         t = iter([0, 0, PO.TOTAL_TIMEOUT_S])
         self.assertIn("整理超时", run(FakeModel(rows_for), clock=lambda: next(t)).error)
@@ -160,7 +163,7 @@ class OrganizeTest(unittest.TestCase):
         self.assertGreaterEqual(PO._in_tokens([{"content": "电压" * 100}]), 600)   # 中文按 3 字节 / 字
         m = FakeModel("不好意思", rows_for)
         run(m)
-        self.assertEqual(len(m.prompts[1]), 3)   # 重试的估算按带上追加一条的整组消息算
+        self.assertEqual([x["role"] for x in m.prompts[1]][-2:], ["assistant", "user"])   # 带上模型上次的输出   # 重试的估算按带上追加一条的整组消息算
         self.assertGreater(PO._call_cny(m.prompts[1], IC), PO._call_cny(m.prompts[0], IC))
 
     def test_sources_follow_the_shown_value(self):   # 评审 r2：第二遍的出处不能安到第一遍的值上
