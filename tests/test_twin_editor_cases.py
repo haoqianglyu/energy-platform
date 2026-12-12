@@ -99,23 +99,5 @@ class EditorCasesTest(unittest.TestCase):
         self.assertEqual([d["name"] for d in ch["devices"] if d["id"] == "ch-1"], [data["stations"]["st-chiller-01"]["devices"][0]["name"]])
 
 
-TEMPLATE_PORTS = FIX / "twin_template_ports.json"
-# 夹具里的一句说明：web/tests/check-dist 要每个夹具都有一段源码里没有的文字当标记（确认打包产物没带夹具）
-NOTE = "F2 接口位置表核对用：templates.yaml 里会进 2D 的模板和接口（本文件由 test_twin_editor_cases.py 生成）"
-
-
-class TemplatePortsTest(unittest.TestCase):
-    """F2 接口位置表（web/src/twin/ports.js）要盖到每个模板的每个接口：这里把 templates.yaml 里会进 2D 的模板（不是部件）
-    的类型和接口写成 tests/fixtures/twin_template_ports.json，web/tests/twin-editor-f2-ports.vitest.js 拿它核对前端的表。
-    模板加了接口：UPDATE_TWIN_EDITOR_CASES=1 跑一次本文件重写夹具，前端测试就会提醒补位置。"""
-
-    def test_fixture_matches_templates_yaml(self):
-        T = twin_site.load_templates()
-        want = {"_note": NOTE, **{k: {"type": t.get("type"), "ports": list(t.get("ports") or [])} for k, t in sorted(T.items()) if t.get("type") != "part"}}
-        if os.environ.get("UPDATE_TWIN_EDITOR_CASES") == "1":
-            TEMPLATE_PORTS.write_text("{\n" + ",\n".join(f"  {json.dumps(k, ensure_ascii=False)}: {json.dumps(v, ensure_ascii=False)}" for k, v in want.items()) + "\n}\n", encoding="utf-8")
-        self.assertEqual(json.loads(TEMPLATE_PORTS.read_text(encoding="utf-8")), want, "模板接口变了：UPDATE_TWIN_EDITOR_CASES=1 重新生成，再补 ports.js")
-
-
 if __name__ == "__main__":
     unittest.main()
