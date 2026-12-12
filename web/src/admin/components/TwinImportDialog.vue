@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '../api.js'
 import { twinErr, parseImport, issueRow, SHEET } from '../twin.js'
 import TwinIssues from './TwinIssues.vue'
+import FileDropZone from './FileDropZone.vue'
 
 const props = defineProps({ open: Boolean, project: Object, status: Object })
 const emit = defineEmits(['update:open', 'imported', 'conflict'])
@@ -17,6 +18,7 @@ const reset = () => { file.value = ''; content.value = null; issues.value = []; 
 watch(() => props.open, (o) => { if (o) { reset(); stale.value = false } })
 const rows = computed(() => issues.value.map((i) => issueRow(i)))
 const errors = computed(() => issues.value.filter((i) => i.level === 'error').length)
+const onDrop = (f) => pick({ target: { files: [f] } })   // 拖进来的文件走同一个流程
 async function pick(ev) {
   const f = ev.target.files?.[0]; if (!f) return
   reset(); file.value = f.name; busy.value = true
@@ -52,12 +54,14 @@ async function save() {
         <DialogDescription>{{ status?.draft ? `现在的草稿（${status.draft.changes} 处改动）会被替换。` : '' }}导入后只是草稿，要点发布才生效。认得改动层、整份文档和旧格式。</DialogDescription>
       </DialogHeader>
       <div class="flex min-w-0 flex-col gap-3 text-sm">
-        <label class="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed px-4 py-3 hover:bg-muted/50">
+        <FileDropZone accept=".json,application/json" :disabled="stale || busy" class="p-0" @file="onDrop">
+        <label class="flex cursor-pointer items-center gap-3 rounded-lg px-4 py-3 hover:bg-muted/50">
           <FileJson class="size-5 text-muted-foreground" />
-          <span class="min-w-0 flex-1 truncate">{{ file || '选择 .json 文件' }}</span>
+          <span class="min-w-0 flex-1 truncate">{{ file || '选择或拖入 .json 文件' }}</span>
           <span class="text-primary">{{ file ? '换一个' : '选择' }}</span>
           <input type="file" accept=".json,application/json" :disabled="stale" class="sr-only" data-testid="twin-import-file" @change="pick" />
         </label>
+        </FileDropZone>
         <p v-if="busy && !checked" class="text-muted-foreground">正在检查…</p>
         <div v-if="checked && rows.length" class="overflow-hidden rounded-lg border" :class="errors ? 'border-destructive/40' : 'border-warning/50'" data-testid="twin-import-issues">
           <div class="px-4 py-2 font-medium" :class="errors ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning-ink'">

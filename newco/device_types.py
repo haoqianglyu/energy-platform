@@ -1,8 +1,11 @@
 """设备类型与标准测点 key 字典（方案 v3 修订 §2.2 / §2.3）。key 冻结、不引入别名；新增 key 必须先在这里登记。
 
 device.device_type 只允许下面这些值（90-generic.sql 显式回填；ingest / api 不按 kind 推断）。
+开关后面的新类型 / 新 key 不进 DEVICE_TYPES / KEYS，放 GATED_TYPES / GATED_KEYS，按开关取 types() / keys()（P2-03a）。
 """
 from __future__ import annotations
+
+import os
 
 DEVICE_TYPES = {
     "compressor": "空压机", "power_meter": "电表", "ai_module": "采集模块", "pressure_sensor": "压力变送器",
@@ -40,9 +43,64 @@ KEYS = {
     "tower1_out_c": ("°C", "1# 冷却塔出水温度"), "tower2_out_c": ("°C", "2# 冷却塔出水温度"), "dp_kpa": ("kPa", "供回水压差"),
 }
 
+# ---------- 开关后面的类型和 key（P2-03a）----------
+# 按开关名分组；开关读法同 ENERGY_CONFIG（环境变量 == "1" 才算开，默认关）。关着时 types() / keys() 与 DEVICE_TYPES / KEYS 完全相同。
+# 不直接进 DEVICE_TYPES：tests/test_registry.py 的 test_device_types_in_seed 要求 DEVICE_TYPES 的每个类型都在 99p 的类别种子里，
+# 而 room_thermostat 的类别在 deploy/db/seed/room-thermostat.sql（打开 CATEGORY_FORMS 前手工执行），不在迁移里。
+GATED_TYPES: dict[str, dict[str, str]] = {
+    "CATEGORY_FORMS": {"room_thermostat": "房间温控器"},
+}
+# 房间温控器 5 个标准点：室温沿用已有的 temp_c，另外 4 个是新 key。值的约定（模式 / 风速各档的取值）写进《型号与点表规范》（P2-08a）。
+GATED_KEYS: dict[str, dict[str, tuple[str, str]]] = {
+    "CATEGORY_FORMS": {
+        "room_sp_c": ("°C", "房间设定温度"),
+        "on_off": ("", "开机 1 / 关机 0（温控器开关）"),
+        "hvac_mode": ("", "运行模式（制冷 / 制热 / 通风等，取值按规范）"),
+        "fan_speed": ("", "风速档位（取值按规范）"),
+    },
+}
+# 温控器点表必须带的 5 个点（室温、设定温度、开关、模式、风速）：CATEGORY_FORMS 开时发布 thermostat 表单族的点表要齐（P2-03b）。
+# 只此一份：REQUIRED_KEYS["room_thermostat"] 引用它（P2-08a 补）。
+THERMOSTAT_KEYS = ("temp_c", "room_sp_c", "on_off", "hvac_mode", "fan_speed")
+
+
+def enabled(flag: str) -> bool:
+    return os.environ.get(flag, "0") == "1"
+
+
+def types() -> dict[str, str]:
+    """DEVICE_TYPES 加上开关已打开的 GATED_TYPES。按类型取中文名用它（api.py 设备列表 / 测点分组）。"""
+    on = [v for f, v in GATED_TYPES.items() if enabled(f)]
+    return DEVICE_TYPES if not on else {**DEVICE_TYPES, **{k: n for v in on for k, n in v.items()}}
+
+
+def keys() -> dict[str, tuple[str, str]]:
+    """KEYS 加上开关已打开的 GATED_KEYS。点表的标准 key 校验用它（registry.point_issues：发布校验和上传预演）。"""
+    on = [v for f, v in GATED_KEYS.items() if enabled(f)]
+    return KEYS if not on else {**KEYS, **{k: u for v in on for k, u in v.items()}}
+
+
 STALE_MIN_S = 60
 
 
 def stale_s(expected_interval_s: float | None) -> float:
     """测点超时阈值 = max(60, 3 × 预期周期)（方案 v3 修订 §3.4：旧测点周期 1 s，阈值仍是 60 s，行为不变）。"""
     return max(STALE_MIN_S, 3 * float(expected_interval_s or 1))
+
+
+# 每个型号类别必须有的标准测点（《型号与点表规范》docs/model-profile-spec.md 第 3 项；规划问题 N8：放代码、不加库列）。
+# 不在表里的类别（采集模块、LoRa 节点等通用采集件、网关、暂无点表的资产类）不查。改这里要同一个 PR 改规范文档和 lint 快照。
+REQUIRED_KEYS = {
+    "power_meter": ("p_total", "energy_imp_kwh"),   # 有功功率、正向有功电能
+    "th_sensor": ("temp_c", "rh_pct"),               # 温度、湿度
+    "flow_meter": ("flow_m3h",),
+    "smart_plug": ("power_on",),
+    "vfd": ("run", "freq_hz"),
+    "chiller": ("run", "chw_supply_c", "chw_return_c"),
+    # 开关后面的类别：只查当前字典 keys() 里有的点（CATEGORY_FORMS 关时 4 个新 key 本来就过不了发布校验，lint 不再要求，只剩 temp_c）
+    "room_thermostat": THERMOSTAT_KEYS,
+}
+
+# 不要求写量程的标准测点（规范第 5 项「模拟量」之外）：开关量、状态 / 故障码、累计计数器、档位 / 模式
+NO_RANGE_KEYS = frozenset({"run", "fault", "fault_code", "power_on", "on_off", "hvac_mode", "fan_speed",
+                           "energy_imp_kwh", "run_hours", "starts", "vol_total_m3"})

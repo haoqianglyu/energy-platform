@@ -44,9 +44,29 @@ const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = 
 const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-energy]' }]
 // 点表上传（P1-20）：型号详情 1 号 → 新建草稿 → 来源选「上传文件」
 const UPLOAD = [{ click: '[data-testid=draft-new]' }, { click: '[data-testid=draft-from-upload]' }]
+// 点表上传认新类型（P2-27b）：模拟 POINT_TYPES_EXT 开（me.js devMe 和 mockModels.js 的预演读 newco.mockPointTypes），标准视口之外再量 360
+const PT = { 'newco.mockPointTypes': '1' }, PT_VIEWPORTS = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 // 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
 const TWIN = [{ click: '[data-testid=tab-twin]' }]
+// 系列 / 规格（P2-02）：模拟 MODEL_SPEC 开（me.js 读 newco.mockModelSpec）。2 号型号 DTSU666 在假数据里有三条规格。
+// viewports 会替换标准视口，所以把标准三个和 360 一起列上（规划 2.1：另加 360 宽）
+const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
+const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
+  { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
+const CF = { 'newco.mockCategoryForms': '1' }
+const ADD_CHILLER = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("冷机")' }, { click: '[data-testid=pick-brand]' },
+  { click: '[role=option]:has-text("通用")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("冷水机组")' }]
+const MCF = { 'newco.mockCategoryForms': '1' }   // 同 P2-04a 的 CF（两个 PR 各自定义，免得合并冲突）
+// 选完类别先填型号号、名称再开品牌下拉：类别下拉关掉时把焦点还给类别框（Combobox onCloseFocus），紧接着打开的品牌下拉会被这次焦点移出关掉（自动化点得太快才有）
+const newModel = (cat, brand = '阿特拉斯') => [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-cat]' }, { click: `[role=option]:has-text("${cat}")` },
+  { fill: '#md-no', value: 'DTSU666-H' }, { fill: '#md-name', value: '三相导轨电表' }, { click: '[data-testid=md-brand]' }, { click: `[role=option]:has-text("${brand}")` }]
+const ADD_THERMO = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("房间温控器")' }, { click: '[data-testid=pick-brand]' },
+  { click: '[role=option]:has-text("通用")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("FCU-TH")' }]
+const ADD_SENSOR = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("温湿度传感器")' }, { click: '[data-testid=pick-brand]' },
+  { click: '[role=option]:has-text("建大仁科")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("温湿度大气压")' }]
+// AI 问答（P2-13a）：模拟 AI_CHAT 开（看板 mock.js 读 newco.mockAiChat）；标准视口 + 360
+const CHAT = { 'newco.mockAiChat': '1' }, V360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 // 孪生图工艺图在窄手机上不横滑（计划 §9.3）：看板模拟数据换站形（mock.js 的 newco.mock.twinBoard），360 / 375 / 390 三个宽度
 const NARROW = [{ name: '360', width: 360, height: 780 }, { name: '375', width: 375, height: 812 }, { name: '390', width: 390, height: 844 }]
 const TWIN_CASE = { c1: '1 台空压机', '': '3 台空压机（st-demo-01）', c4: '4 台空压机', c6: '6 台空压机', c7: '7 台空压机', dryers2: '两台并联冷干机' }
@@ -85,6 +105,14 @@ export const PAGES = [
   { app: 'board', path: '/energy', name: '看板 用能分析·超总表', storage: { ...EN, 'newco.mock.energyCase': 'over_total' }, ready: '[data-testid=energy-notice-over_total]', strict: ['[data-testid=energy-page]'] },
   { app: 'board', path: '/energy', name: '看板 用能分析·没有总表', storage: { ...EN, 'newco.mock.energyCase': 'no_total' }, ready: '[data-testid=energy-notice-no_point_meters]', strict: ['[data-testid=energy-page]'] },
   { app: 'board', path: '/energy', name: '看板 用能分析·未开启', ready: '[data-testid=energy-off]', strict: ['[data-testid=energy-page]'] },
+  // AI 问答抽屉（P2-13a）：CHAT = 模拟 AI_CHAT 开且是平台管理员（mock.js mockStations 读 newco.mockAiChat）；问题里的关键词决定假数据走哪条路（mockAiChat.js）。
+  // 标准视口之外加 360 宽（viewports 是替换，所以把标准的也列上）；手机上抽屉全屏，strict 量整个抽屉
+  { app: 'board', path: '/', name: '看板 总览·AI 问答按钮', storage: CHAT, ready: '[data-testid=ai-chat-open]', viewports: V360 },
+  ...[['提问中', '3 号车间昨天用了多少电', '[data-testid=ai-chat-steps] li'], ['候选点选', '空压机昨天用了多少电', '[data-testid=ai-chat-candidates]'],
+    ['回答和数据来源', '3 号车间昨天用了多少电', '[data-testid=ai-chat-sources]'], ['失败', '查数据出错了吗', '[data-testid=ai-chat-note]'],
+    ['限流', '限流测试', '[data-testid=ai-chat-note]']].map(([k, q, ready]) => (
+    { app: 'board', path: '/', name: `看板 AI 问答·${k}`, storage: CHAT, viewports: V360, ready, strict: ['[data-testid=ai-chat]'],
+      steps: [{ click: '[data-testid=ai-chat-open]' }, { fill: '[data-testid=ai-chat-input]', value: q }, { click: '[data-testid=ai-chat-send]' }] })),
   // —— 管理平台：菜单页 ——
   // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },
@@ -101,7 +129,7 @@ export const PAGES = [
   { app: 'admin', path: '/logs', name: '管理 操作日志' },
   { app: 'admin', path: '/settings', name: '管理 平台设置' },
   // 品牌设置（P1-18）：只给代理商范围，storage 切成代理商管理员的样例账号（me.js 读 newco.adminMockRole）；假数据里代理商 2 有演示牌子
-  { app: 'admin', path: '/brand', name: '管理 品牌设置', storage: AGENT, ready: '[data-testid=brand-preview]', strict: ['[data-testid=brand-panel]'] },
+  { app: 'admin', path: '/brand', name: '管理 品牌设置', storage: AGENT, ready: '[data-testid=brand-preview]', strict: ['[data-testid=brand-panel]'], viewports: PT_VIEWPORTS },
   // —— 管理平台：详情页和页签 ——
   { app: 'admin', path: '/account', name: '管理 我的账号' },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
@@ -111,14 +139,21 @@ export const PAGES = [
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
+  // P2-08b：2 号（DTSU666）的已发布版带默认告警；标准视口之外加 360
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·默认告警', ready: '[data-testid=alarms] tbody tr', viewports: [...VIEWPORTS, NARROW[0]] },
   // 点表普通上传（P1-20）：新建草稿 → 上传文件；用标准模板（全对）和 tests/fixtures/pointmap-upload.csv（有问题行）各传一次，再就地改一行
-  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传文件', ready: '[data-testid=upload-panel]', strict: ['[data-testid=draft-dialog]'], steps: UPLOAD },
+  // 上传处拖放（FileDropZone）：上传区域整块成了虚线框，标准视口之外再量 360（PT_VIEWPORTS 就是标准 + 360）
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传文件', ready: '[data-testid=upload-panel]', strict: ['[data-testid=draft-dialog]'], steps: UPLOAD, viewports: PT_VIEWPORTS },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览', ready: '[data-testid=upload-summary]', strict: ['[data-testid=draft-dialog]'],
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'public/templates/pointmap-template.xlsx' }] },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·改一行', ready: '[data-testid=upload-form-6]', strict: ['[data-testid=draft-dialog]'],
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload.csv' }, { click: '[data-testid=upload-edit-6]' }] },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·不导入问题行', ready: '[data-testid=upload-dropped]', strict: ['[data-testid=draft-dialog]'],
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload.csv' }, { click: '[data-testid=upload-drop]' }] },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·新类型（开关开）', ready: '[data-testid=upload-summary]', strict: ['[data-testid=draft-dialog]'],
+    storage: PT, viewports: PT_VIEWPORTS, steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload-ext.csv' }] },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·新类型·改位号（开关开）', ready: '[data-testid=ed-bit]', strict: ['[data-testid=draft-dialog]'],
+    storage: PT, viewports: PT_VIEWPORTS, steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload-ext.csv' }, { click: '[data-testid=upload-edit-12]' }] },   // 第 12 行键短（u）：长键（fault_code）在 390 下输入框里放不下、改动前就这样，见 PR 说明
   // 硬件详情（P1-10，原设备库的设备详情）：1 = 设备库假数据里的硬件；1010 = 设备配置假数据里按型号一步建的台账（惠山一号 1 号网关第 1 台）
   { app: 'admin', path: '/hardware/1', name: '管理 硬件详情', ready: '[data-testid=asset-status]' },
   { app: 'admin', path: '/hardware/1010', name: '管理 硬件详情·按型号建的台账', ready: '[data-testid=asset-status]' },
@@ -215,6 +250,42 @@ export const PAGES = [
     steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-twin]' }] },
   { app: 'admin', path: '/models/10', name: '管理 型号详情·编辑·3D 模板清单外旧值', ready: '[data-testid=me-twin-field]', strict: ['[data-testid=me-twin-field]'],
     steps: [{ click: '[data-testid=model-edit]' }] },
+  // 系列 / 规格（P2-02）：开关开时的列表、型号详情「规格」页签（平台管理员 / 代理商只读）、加一条 / 编辑 / 粘贴对话框、添加设备选规格；关时的三处见上面原有条目，另补 360
+  { app: 'admin', path: '/models', name: '管理 型号库·系列（规格开）', storage: MS, viewports: W360, ready: '[data-testid=spec-n-2], [data-testid=spec-n-sub-2]' },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格', storage: MS, viewports: W360, ready: '[data-testid=specs-panel]', strict: ['[data-testid=specs-panel]'], steps: [{ click: '[data-testid=tab-specs]' }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·代理商只读', storage: { ...MS, ...AGENT }, viewports: W360, ready: '[data-testid=specs-panel]', steps: [{ click: '[data-testid=tab-specs]' }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·编辑（第 2 条，非默认）', storage: MS, viewports: W360, ready: '[data-testid=sd-suffix]', strict: ['[data-testid=spec-dialog]'],
+    steps: [{ click: '[data-testid=tab-specs]' }, { click: '[data-testid=specs-cards] li:nth-child(2) button, [data-testid=specs-table] tbody tr:nth-child(2) button' }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·粘贴预览', storage: MS, viewports: W360, ready: '[data-testid=paste-row-2]', strict: ['[data-testid=spec-paste-dialog]'],
+    steps: [{ click: '[data-testid=tab-specs]' }, { click: '[data-testid=spec-paste]' }, { fill: '[data-testid=paste-text]', value: '后缀\t完整型号\tct_ratio\ti_max_a\n-H\t\t300\t6\n-LONG-SUFFIX-FOR-WIDTH\tDTSU666-LONG-SUFFIX-FOR-WIDTH-CHECK\t400\t6' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·选规格', storage: MS, viewports: W360, ready: '[data-testid=spec-pick]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_DTSU] },
+  // 按表单族分添加设备表单（P2-04a）：模拟 CATEGORY_FORMS 开（me.js、mockModels.js 读 newco.mockCategoryForms），用电分类也开（电表表单带用电配置、设备表单带区域）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·电表表单', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=meter-form]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_DTSU] },
+  // 量整个对话框：冷机的假型号名很长（「冷水机组控制器 Modbus 映射 · 螺杆机控制器（经 BMS 网关）」），合并前公共部分的 grid 被它撑宽、要横着滑（P2-04a 评审第 1 轮）；开关关时也量一遍
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·设备表单', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=df-area]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_CHILLER] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·长型号名（表单开关关）', storage: EN, viewports: W360, ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_CHILLER] },
+  // 新建型号按表单族分表单（P2-05）：模拟 CATEGORY_FORMS 开（me.js、mockModels.js 读 newco.mockCategoryForms）。整个对话框按页面量溢出（品牌在没有型号的类别里选名字最长的
+  // 「阿特拉斯·科普柯」，有型号的类别里它排在长列表下面、横屏点不到，选本类别已有的；冷机的假规格参数里有一个长显示名，量窄屏下标签换行）。strict 只量新加的那一块：对话框原有部分（36px 输入框、32px 核实方式按钮）
+  // 没按 strict 改过，改了开关关时就不是「和现在一样」。输入框里不填长字：输入框自己横向裁字是正常的，③ 会把它当成被裁掉。开关关的同一路径也量一遍
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·电表表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-meter]', strict: ['[data-testid=mf-meter]'], steps: newModel('电表', '正泰') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·设备表单（长规格参数名）', storage: MCF, viewports: W360, ready: '[data-testid=mf-device]', strict: ['[data-testid=mf-device]'], steps: newModel('冷机', '通用') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·传感器表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-sensor]', strict: ['[data-testid=mf-sensor]'], steps: newModel('压力变送器') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·温控器表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-thermostat]', strict: ['[data-testid=mf-thermostat]'], steps: newModel('房间温控器') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号（表单开关关）', viewports: W360, ready: '[data-testid=model-dialog]', steps: newModel('电表') },
+  // 温控器、传感器两套（P2-04b）：温控器「一次加一层楼」填好范围（假数据 1 号楼 3 层有 301–305）停在预览；传感器选「接在采集模块的通道上」（藏掉总线和地址）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·温控器一次加一层', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=tf-preview]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_THERMO, { fill: '[data-testid=dev-code]', value: 'rt' }, { fill: '[data-testid=dev-unit]', value: '11' }, { click: 'label:has([data-testid=tf-batch])' },
+      { select: '[data-testid=tf-floor]', value: { label: '1 号楼 / 3 层' } }, { fill: '[data-testid=tf-from]', value: '301' }, { fill: '[data-testid=tf-to]', value: '305' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·传感器表单', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=sf-ai-hint]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_SENSOR, { click: 'label:has([data-testid=sf-access-ai_channel])' }] },
+  { app: 'admin', path: '/models', name: '管理 型号库（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }], ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, { click: '[data-testid=add-device]' }] },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
   // 会被路由守卫送回首页；它是一张居中的小卡片，没有表格。等假数据支持无授权角色后再加。
 ]

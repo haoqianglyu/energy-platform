@@ -1,9 +1,9 @@
-import test from 'node:test'
+import test, { describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { canSeeDevcfg, diffConfigs, buildOverrides } from '../src/admin/devcfg.js'
 import { devcfgApi, devcfgAsset } from '../src/api/mockDevcfg.js'
 import { assetRows } from '../src/api/mockAssets.js'
-import { modelRows } from '../src/api/mockModels.js'
+import { modelRows, profileRows } from '../src/api/mockModels.js'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const plat = fixtureMe('platform_admin'); plat.caps.devices = { access: 'rw', scope: 'platform' }
@@ -178,4 +178,54 @@ test('P1-09 假数据：配入直接选型号，一步建台账；三种给法�
     assert.deepEqual([r.status, r.json.code], [422, 'validation_failed'])
   }
   assert.equal(add({ code: 'm-x', conn: { unit_id: 73 }, model: { model_id: 999999 } }).status, 422)
+})
+
+// 配入时同一总线上的地址冲突（Codex r1 必须修 2、Opus r1 建议 3）：照后端 api_admin_devcfg._addr_conflict —— 地址键按总线驱动取
+// （siteconf.ADDR_KEY：modbus_rtu / modbus_tcp → unit_id，lorawan_ug65 → dev_eui，miot_plug → host），只看同网关同总线的在用设备，不分大小写。
+// 用单独的项目 31（两台网关），不受上面用例改过的种子影响
+describe('配入的同总线地址冲突（假数据，同后端 _addr_conflict）', () => {
+  const ctx2 = { ...ctx, visible: () => [11, 21, 31], gwsOf: (sid) => (sid === 31 ? [{ id: 'gw-p1' }, { id: 'gw-p2' }] : ctx.gwsOf(sid)) }
+  const flagOff = { ...plat, features: { project_device_config: true } }   // 没有 category_forms：开关关时的既有添加设备流程
+  const post = (body, who = flagOff) => { const u = new URL('/admin/projects/31/config-devices', 'http://x'); return devcfgApi('POST', u.pathname, u.searchParams, body, who, ctx2) }
+  const midOf = (t) => profileRows().find((p) => p.status === 'published' && (p.content.transport || 'modbus') === t && modelRows().some((m) => m.id === p.model_id && m.status === 'active')).model_id
+  let n = 0
+  const add = (gateway_id, bus, conn, t = 'modbus') => post({ code: `ac-${++n}`, name: `冲突 ${n}`, gateway_id, bus, conn, model: { model_id: midOf(t) } })
+  const st = (r) => [r.status, r.status >= 400 ? r.json.code : 'ok']
+
+  test('Modbus（unit_id）：同网关同总线已有在用设备 → 422 并说出被谁占；不同地址、不同总线、不同网关都能配', () => {
+    // 种子：gw-p1 的 rs485-a 上在用 unit_id 1、2；gw-p2 的 rs485-a 上 unit_id 5
+    const r = add('gw-p1', 'rs485-a', { unit_id: 1 })
+    assert.deepEqual(st(r), [422, 'config_invalid']); assert.match(r.json.detail, /同一总线上 unit_id=1 已被设备 \S+ 占用/)
+    assert.deepEqual(st(add('gw-p1', 'rs485-a', { unit_id: 9 })), [201, 'ok'])          // 不同地址
+    assert.deepEqual(st(add('gw-p1', 'tcp-1', { unit_id: 1 })), [201, 'ok'])            // 同网关不同总线（modbus_tcp 也按 unit_id）
+    assert.deepEqual(st(add('gw-p2', 'rs485-a', { unit_id: 1 })), [201, 'ok'])          // 不同网关同名总线
+    assert.deepEqual(st(add('gw-p1', 'tcp-1', { unit_id: 1 })), [422, 'config_invalid']) // 刚配的也算
+    assert.deepEqual(st(add('gw-p1', 'rs485-a', { unit_id: 9 })), [422, 'config_invalid'])
+  })
+  test('已移出的设备不占地址：移出后同地址能再配', () => {
+    const a = add('gw-p1', 'rs485-a', { unit_id: 30 }); assert.equal(a.status, 201)
+    assert.deepEqual(st(add('gw-p1', 'rs485-a', { unit_id: 30 })), [422, 'config_invalid'])
+    const u = new URL(`/admin/config-devices/${a.json.id}/remove`, 'http://x')
+    assert.equal(devcfgApi('POST', u.pathname, u.searchParams, { confirm: a.json.code }, flagOff, ctx2).status, 200)
+    assert.deepEqual(st(add('gw-p1', 'rs485-a', { unit_id: 30 })), [201, 'ok'])
+  })
+  test('LoRaWAN（dev_eui）和米家插座（host）：字符串不分大小写', () => {
+    assert.deepEqual(st(add('gw-p1', 'lora-1', { dev_eui: '24E124128C147502' }, 'lorawan')), [201, 'ok'])
+    const r = add('gw-p1', 'lora-1', { dev_eui: '24e124128c147502' }, 'lorawan')
+    assert.deepEqual(st(r), [422, 'config_invalid']); assert.match(r.json.detail, /dev_eui=24e124128c147502/)
+    assert.deepEqual(st(add('gw-p1', 'lora-1', { dev_eui: '24e124128c147503' }, 'lorawan')), [201, 'ok'])
+    assert.deepEqual(st(add('gw-p2', 'lora-1', { dev_eui: '24e124128c147502' }, 'lorawan')), [201, 'ok'])
+    assert.deepEqual(st(add('gw-p1', 'miot-1', { host: 'Plug-1.Local' }, 'miot')), [201, 'ok'])
+    assert.match(add('gw-p1', 'miot-1', { host: 'plug-1.local', port: 54321 }, 'miot').json.detail, /host=plug-1\.local/)   // 只比 host，端口不同也算冲突
+    assert.deepEqual(st(add('gw-p1', 'miot-1', { host: 'plug-2.local' }, 'miot')), [201, 'ok'])
+  })
+  test('开关关时的既有添加设备流程照常：不冲突就配入、进列表；冲突的不落库', () => {
+    const r = add('gw-p1', 'rs485-a', { unit_id: 40 })
+    assert.equal(r.status, 201); assert.equal('form' in r.json, false)
+    const u = new URL('/admin/projects/31/config-devices?status=active&page_size=100', 'http://x')
+    const codes = () => devcfgApi('GET', u.pathname, u.searchParams, null, flagOff, ctx2).json.items.map((x) => x.code)
+    assert.ok(codes().includes(r.json.code))
+    const before = codes().length
+    assert.deepEqual(st(add('gw-p1', 'rs485-a', { unit_id: 40 })), [422, 'config_invalid']); assert.equal(codes().length, before)
+  })
 })

@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site, twin_store
-from . import alarm_lifecycle, diag, license
+from . import agent_chat, alarm_lifecycle, diag, license, model_vis
 from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
 from .alarm_kinds import is_event, pending_sql, unacked_event_sql
@@ -105,10 +105,39 @@ def _session_user(token: str | None) -> dict | None:
         return None
     with pool.connection() as c:
         r = c.execute(
-            "SELECT u.id, u.login, u.display_name, u.tenant_id FROM auth_session s JOIN users u ON u.id = s.user_id "
+            "SELECT u.id, u.login, u.display_name, u.tenant_id, "
+            "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = u.id) "   # 全站只读账号（P2-12c）：authz.load 和写拦截都用它
+            "FROM auth_session s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = %s AND s.expires_at > now() AND u.status = 'active'",
             (auth.token_hash(token),)).fetchone()
-    return None if r is None else {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+    if r is None:
+        return None
+    user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+    if r[4]:
+        user["platform_reader"] = True   # 只给登记账号加这个键：其他账号的 request.state.user 与合并前逐字段相同
+    return user
+
+
+# 全站只读账号的请求日志（P2-12c「审计」）：GET 不进审计表，这个账号的会话发出的每个请求在 api 日志里记一行（路径、站、任务 id）。
+# 问答的锁站客户端每个请求带 X-Chat-Task: <任务 id>；没带（或不是数字）的记成警告级「任务外读取」，正常应为 0 条。
+reader_log = logging.getLogger("newco.platform_reader")
+_TASK_ID_RE = re.compile(r"\d{1,18}")
+_PATH_STATION_RE = re.compile(r"/api/(?:sites|stations)/([^/]+)/")   # 站在路径里的接口（/api/sites/{site}/ai/*、/api/stations/{station}/*）
+
+
+def _log_reader_request(request: Request, user: dict) -> None:
+    q = request.query_params
+    m = _PATH_STATION_RE.match(request.url.path)
+    station = (q.get("station_id") or q.get("station") or (m.group(1) if m else ""))[:64]
+    task = request.headers.get("x-chat-task") or ""
+    task = task if _TASK_ID_RE.fullmatch(task) else None
+    if task is None or request.method not in ("GET", "HEAD"):   # 先看方法：写请求不计入「任务外读取」的口径
+        reader_log.warning("%s login=%r method=%s path=%r station=%r task=%s",
+                           ("退出" if request.url.path == "/api/auth/logout" else "写请求（已拒绝）") if request.method not in ("GET", "HEAD") else "任务外读取", user["login"], request.method,
+                           request.url.path[:200], station, task)
+    else:
+        reader_log.info("login=%r method=%s path=%r station=%r task=%s", user["login"], request.method,
+                        request.url.path[:200], station, task)
 
 
 # 写请求来源校验（计划 §1.2 G17）：管理域和看板域同属一个注册域，SameSite=Lax 挡不住子域之间的请求。
@@ -129,6 +158,10 @@ async def require_login(request: Request, call_next):
         if (request.method not in ("GET", "HEAD", "OPTIONS") and user["login"] in authz.READONLY_LOGINS
                 and path != "/api/auth/logout"):   # 只读名单（演示账号）：所有写接口按只读处理（Codex 高2）
             return errors.response(403, "read-only account", "readonly_account")
+        if user.get("platform_reader"):   # 全站只读账号（P2-12c）：每个请求记日志；非 GET 一律 403（退出除外；登录不经过这里）
+            _log_reader_request(request, user)
+            if request.method not in ("GET", "HEAD") and path != "/api/auth/logout":
+                return errors.response(403, "read-only account", "readonly_account")
     return await call_next(request)
 
 
@@ -154,8 +187,25 @@ def login(body: LoginBody, request: Request):
         return errors.response(429, "too many failed attempts", "too_many_attempts", retry_after_s=wait,
                                headers={"Retry-After": str(wait)})
     with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
-        r = c.execute("SELECT id, login, display_name, tenant_id, password_hash FROM users "
+        r = c.execute("SELECT id, login, display_name, tenant_id, password_hash, "
+                      "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = users.id) FROM users "
                       "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
+        fwd = "x-forwarded-for" in request.headers
+        reader = (r[0], r[3]) if r is not None and r[5] else None
+        if fwd and reader is None:
+            # 账号限流键是小写：和登记账号只差大小写的登录名（不存在、已停用，或另一个真实账号如 AI-Chat）也按登记账号算，
+            # 否则公网换个大小写打 10 次就能把它的账号键记满，内网 agent 登录被 429
+            reader = c.execute("SELECT u.id, u.tenant_id FROM platform_reader pr JOIN users u ON u.id = pr.user_id "
+                               "WHERE lower(u.login) = lower(%s) ORDER BY u.id LIMIT 1", (uname,)).fetchone()
+        if fwd and reader is not None:
+            # 全站只读账号只能内网直连登录（P2-12c）：经 Caddy 进来的请求都带 X-Forwarded-For，不认密码直接拒绝，回和密码错一样的 401。
+            # 只计 IP 的限流键、不计账号的：否则公网连打 10 次就能让内网 agent 的登录被 429。照样跑一次哈希校验（结果不用），
+            # 响应时间和密码错一样，不从时序上暴露这是登记账号
+            auth.verify_password(None, body.password)
+            limiter.fail(("ip", ip))
+            audit_mod.audit(c, request, "auth.login_failed", "user", reader[0], {"login": uname[:100], "reason": "forwarded"},
+                            result="failed", actor={"id": reader[0], "login": uname[:100]}, tenant_id=reader[1])
+            return errors.response(401, "invalid username or password", "invalid_credentials")
         ok = auth.verify_password(r[4] if r else None, body.password)
         if not ok:
             limiter.fail(*keys)
@@ -164,7 +214,7 @@ def login(body: LoginBody, request: Request):
                             tenant_id=r[3] if r else None)
             return errors.response(401, "invalid username or password", "invalid_credentials")
         limiter.reset(("user", uname.lower()))
-        user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+        user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3], **({"platform_reader": True} if r[5] else {})}
         P = authz.load(c, user)
         # 只靠停用代理商的授权进来的账号：不发会话（authz 已不认停用代理商的 agent_admin 授权）
         dis = None if P.scopes else c.execute(
@@ -347,9 +397,12 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
       和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）
     - energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）
     - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
+    - ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带
+      （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口
     """
     with pool.connection() as c:
-        vis = authz.principal(c, request).stations
+        P = authz.principal(c, request)
+        vis = P.stations
         rows = c.execute(
             f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.org_unit_id, {PENDING_SQL}, "
             "  (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
@@ -413,7 +466,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
             "tree": tree, "stations": flat, "license_enforced": license.enforce(),
             "product_enforced": product_mod.enforce(), "product_pages": dict(product_mod.PAGE_PRODUCT),
-            "energy_config": _energy_config()}
+            "energy_config": _energy_config(), **({"ai_chat": True} if P.is_platform_admin and agent_chat.enabled() else {})}
 
 
 def _energy_config() -> bool:
@@ -953,10 +1006,12 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
                      "SELECT d.code, d.name, d.kind, d.model, d.rated, m.code, d.status = 'retired', "
                      "  coalesce(d.device_type, dm.category_code), dm.twin_template, dc.role FROM device d "
                      "LEFT JOIN device m ON m.id = d.measures_device_id "
-                     "LEFT JOIN device_model dm ON dm.id = d.model_id "
+                     # 型号只认本站代理商看得见的（公共 + 本站代理商私有，P2-06a）：别家的私有型号不给模板 / 类别
+                     "LEFT JOIN device_model dm ON dm.id = d.model_id AND "
+                     + model_vis.model_sql("dm", "ARRAY[(SELECT agent_id FROM station WHERE id = %(sid)s)]") + " "
                      "LEFT JOIN device_category dc ON dc.code = coalesce(d.device_type, dm.category_code) "
-                     "WHERE d.station_id = %s ORDER BY d.id",
-                     (st["id"],)).fetchall()]
+                     "WHERE d.station_id = %(sid)s ORDER BY d.id",
+                     {"sid": st["id"]}).fetchall()]
         every_pstat = {f"{r[0]}:{r[1]}": (r[2], r[3]) for r in c.execute(
             "SELECT d.code, p.key, p.status, d.status = 'retired' FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
             (st["id"],)).fetchall()}
@@ -1120,10 +1175,15 @@ def _twin_live(st: dict) -> dict:
 # 数据监控：实时监控 / 历史曲线 / 告警（11-12，设计稿 design/monitoring/，口径见 newco/monitor.py）
 # =====================================================================
 from . import monitor  # noqa: E402
-from .device_types import DEVICE_TYPES  # noqa: E402
+from . import device_types  # noqa: E402
 from .diag_task import rules_for  # noqa: E402
 
 KIND_NAME = {"compressor": "空压机", "meter": "电表", "ai_module": "采集模块", "sensor": "传感器", "other": "其他"}
+
+
+def _type_name(dtype: str | None, kind: str) -> str:
+    """设备类型的中文名：类型字典按开关取（device_types.types()，P2-03a），不认识的按 kind。"""
+    return device_types.types().get(dtype or "", KIND_NAME.get(kind, kind))
 
 
 def _limits_cfg() -> dict:
@@ -1235,7 +1295,7 @@ def _realtime(st: dict) -> dict:
                     "drive": (mrated or {}).get("drive")}
             machines[mcode] = mach
         out_devs.append({"code": code, "name": name, "kind": kind, "kind_name": KIND_NAME.get(kind, kind),
-                         "device_type": dtype, "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)),
+                         "device_type": dtype, "type_name": _type_name(dtype, kind),
                          "model": model, "gateway": gwid, "gateway_online": gon, "status": dst, "status_text": txt,
                          "last_good": last_good, "machine": mach, "points": rows,
                          "n_over": n_over})
@@ -1527,7 +1587,7 @@ def history_points(st: StationDep):
     n_meters = 0
     for dcode, dname, kind, dtype, key, pname, unit, status, retired in rows:
         g = groups.setdefault(dcode, {"device": dcode, "name": dname, "kind": kind,
-                                      "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)), "retired": retired,
+                                      "type_name": _type_name(dtype, kind), "retired": retired,
                                       "points": []})
         g["points"].append({"id": f"{dcode}:{key}", "key": key, "name": monitor.point_name(key, pname), "unit": unit,
                             "status": status, "primary": key in order})
@@ -2003,6 +2063,9 @@ from . import api_admin_energy_write  # noqa: E402
 from . import api_energy  # noqa: E402
 from . import api_admin_twin  # noqa: E402
 from . import api_brand  # noqa: E402
+from . import api_admin_alias  # noqa: E402
+from . import api_devfind  # noqa: E402
+from . import api_admin_import  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -2019,3 +2082,6 @@ app.include_router(api_admin_energy_write.router)
 app.include_router(api_energy.router)
 app.include_router(api_admin_twin.router)
 app.include_router(api_brand.router)
+app.include_router(api_admin_alias.router)
+app.include_router(api_devfind.router)
+app.include_router(api_admin_import.router)

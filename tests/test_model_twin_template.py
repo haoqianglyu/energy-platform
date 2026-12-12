@@ -30,7 +30,9 @@ class TwinTemplateApi(unittest.TestCase):
         self.pool = mock.MagicMock()
         with mock.patch.object(api, "_session_user", return_value=USER), mock.patch.object(api, "pool", self.pool), \
              mock.patch.object(authz, "load", return_value=principal(role)), \
-             mock.patch.object(M, "_model", return_value=dict(OLD)):
+             mock.patch.object(M, "_model", return_value=dict(OLD)), \
+             mock.patch.object(M, "_clash", return_value=None), \
+             mock.patch.object(M.registry, "spec_no_taken", return_value=None):   # 规格型号查重（P2-01b）：假连接上查不出东西
             self.client.cookies.clear()
             return self.client.request(method, path, cookies={auth.COOKIE: "x"}, **kw)
 

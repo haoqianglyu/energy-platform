@@ -10,6 +10,8 @@ const MobileTabbar = defineAsyncComponent(() => import('./components/MobileTabba
 // 和上面「数据层登录后才加载」的做法相反；登录后它和页头同一批加载
 const ProductGate = defineAsyncComponent(() => import('./components/ProductGate.vue'))
 // 复制编码等提示（CopyCode 用 toast）：登录后才加载
+// 右下角 AI 问答（P2-13a）：/api/stations 返回 ai_chat === true 时才出按钮，否则什么都不渲染
+const AiChat = defineAsyncComponent(() => import('./components/ai/AiChat.vue'))
 const Toaster = defineAsyncComponent(() => import('@/components/ui/sonner').then((m) => m.Toaster))
 // 只在登录后轮询；退出 / 会话失效时停掉并清空数据
 let store = null
@@ -29,6 +31,7 @@ watch(user, async (u) => {
     <ProductGate><router-view /></ProductGate>
     <SiteFooter />
     <MobileTabbar />
+    <AiChat />
   </div>
   <Toaster v-if="user" position="top-center" :duration="2500" rich-colors />
 </template>

@@ -24,4 +24,20 @@ UPDATE users SET password_hash = :'hash' WHERE login = :'login' AND password_has
 SQL
   echo "seed-test-users: $login seeded"
 done
+# ai-chat = 看板问答的全站只读账号（99zt 登记），密码 AGENT_CHAT_API_PASSWORD 只注入 agent 容器。和上面不同：.env 没配就不生成、
+# 不写哈希，账号登不上（没密码 = 关，规划 P2-12c）。同样只在账号还没有密码时写，不覆盖。
+PW=$(sed -n "s/^AGENT_CHAT_API_PASSWORD=//p" .env | tail -n 1)
+if [ -z "$PW" ] || [ "$PW" = "CHANGE_ME" ]; then
+  echo "seed-test-users: AGENT_CHAT_API_PASSWORD not set, ai-chat stays without password"
+else
+  HAS=$(docker compose exec -T db psql -qtA -U postgres -d newco \
+    -c "SELECT count(*) FROM users WHERE login = 'ai-chat' AND password_hash IS NOT NULL")
+  if [ "$HAS" != "0" ]; then echo "seed-test-users: ai-chat already has a password, keep it"; else
+    HASH=$(printf '%s' "$PW" | docker compose run --rm --no-deps -T api python -m newco.auth hash)
+    docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres -d newco -v hash="$HASH" <<'SQL'
+UPDATE users SET password_hash = :'hash' WHERE login = 'ai-chat' AND password_hash IS NULL;
+SQL
+    echo "seed-test-users: ai-chat seeded"
+  fi
+fi
 chmod 600 .env

@@ -69,7 +69,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import api_station_types, auth, authz, codes, dedup, license, listing, stage
+from . import agent_chat, api_station_types, auth, authz, codes, dedup, license, listing, stage
 from . import products as product_mod   # 请求体字段也叫 products，模块换个名字
 from . import audit as audit_labels
 from .regions import CITIES
@@ -186,11 +186,21 @@ def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
 @router.get("/api/admin/me", tags=[T.ADMIN_ME])
 def admin_me(request: Request):
     with A.pool.connection() as c:
-        from . import api_admin_devcfg, api_admin_energy   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
+        from . import api_admin_devcfg, api_admin_energy, api_admin_models, category_forms, devalias, profile_import, profile_lint, registry   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
         return {**authz.principal(c, request).admin_me(), "features": {"project_device_config": api_admin_devcfg.enabled(),
                                                                         "energy_config": api_admin_energy.enabled(),
+                                                                        "ai_chat": devalias.enabled(),   # 设备别名（P2-11a）
+                                                                        "model_spec": api_admin_models.spec_enabled(),
                                                                         # 审核通过 = 跟进（P1-07）：开时审核抽屉不要许可日期
-                                                                        "project_stage_flow": stage.flow()}}
+                                                                        "project_stage_flow": stage.flow(),
+                                                                        # 点表新类型（P2-27a）：只在开时出现，关时响应与改动前一字不差
+                                                                        **({"point_types_ext": True} if registry.point_types_ext() else {}),
+                                                                        # 按表单族分表单（P2-03b）：只在开时出现，关时响应与改动前一字不差
+                                                                        **({"category_forms": True} if category_forms.enabled() else {}),
+                                                                        # 型号详情带 lint（P2-08a）：关时不出这个键，和合并前逐字相同
+                                                                        **({"profile_lint": True} if profile_lint.enabled() else {}),
+                                                                        # 点表 AI 导入（P2-28a）：关时不出这个键，和合并前逐字相同
+                                                                        **({"profile_ai_import": True} if profile_import.enabled() else {})}}
 
 
 _PC = "(SELECT count(*) FROM station s WHERE s.agent_id = a.id)"
@@ -436,6 +446,7 @@ def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
         P = authz.principal(c, request)
         P.require_platform_admin()
         _get_agent(c, agent_id)
+        _reject_reader_login(c, login)
     pw_hash = auth.hash_password(body.password)
     with A.pool.connection() as c:
         try:
@@ -470,7 +481,7 @@ def _like(prefixes) -> list[str]:
 AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
                     "agent": ("agent.", "brand."), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
                     "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
-                    "station_type": ("station_type.",), "maintenance": ("maintenance.",)}
+                    "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",)}
 CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "maintenance", "license")
 
 
@@ -486,7 +497,7 @@ def audit_filters(conds: list, args: dict, customer: bool, *, category: str | No
     """类别 / 结果 / 操作人三个筛选（纯逻辑，单测直接测）：只往 conds 里追加 AND 条件，不会放宽范围。
     full_sql：按行判定「这一行是否按平台 / 代理商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
     if category:
-        if category not in AUDIT_CATEGORIES:
+        if category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled()):   # ai（P2-12a）：开关关时同合并前，未知类别
             raise HTTPException(400, f"category: 未知类别 {category}")
         args["cat_like"] = _like(AUDIT_CATEGORIES[category])
         conds.append("l.action LIKE ANY(%(cat_like)s)")
@@ -816,6 +827,13 @@ def _clean_login(login: str) -> str:
     return login
 
 
+def _reject_reader_login(c, login: str) -> None:
+    """新登录名和全站只读账号（P2-12c，platform_reader）只差大小写 → 409：登录限流的账号键是小写，同名异写的账号会和它共用一个键。"""
+    if c.execute("SELECT 1 FROM platform_reader pr JOIN users u ON u.id = pr.user_id WHERE lower(u.login) = lower(%s)",
+                 (login,)).fetchone():
+        raise ApiError(409, f"login {login} already exists", code="already_exists")
+
+
 USER_SORTS = {
     "id": (_SK("u.id"),), "login": (_SK("u.login", kind="str"), _SK("u.id")), "-login": (_SK("u.login", True, "str"), _SK("u.id", True)),
     "last_login_at": (_SK("COALESCE(u.last_login_at, '-infinity'::timestamptz)", kind="time"), _SK("u.id")),
@@ -926,6 +944,7 @@ def user_create(body: UserCreateBody, request: Request):
         P.require_admin_scope("users", write=True)
         st = _station_row(c, body.station_id)
         _check_grant(P, body.role, body.station_id, st is not None)
+        _reject_reader_login(c, login)
         old = c.execute("SELECT id, tenant_id FROM users WHERE login = %s", (login,)).fetchone()
     pw_hash = None if old else auth.hash_password(body.password)
     with A.pool.connection() as c:
@@ -1027,8 +1046,11 @@ def _manage_user(user_id: int, request: Request, confirm: str | None, action: st
             u = c.execute("SELECT id, login, status FROM users WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
             if u is None:
                 raise HTTPException(P.missing_status(), "user not found")
+            # 全站只读账号（P2-12c，登记在 platform_reader）一律不能经管理平台停用 / 启用 / 重置密码：它没有授权，按现有规则
+            # 任何平台管理员都能管，不拦的话谁都能给它重置出一个自己知道的密码。紧急关闭走运维 SQL（规划 P2-12c）
+            reader = c.execute("SELECT 1 FROM platform_reader WHERE user_id = %s", (user_id,)).fetchone()
             grants = _active_grants(c, user_id)
-            if not P.can_manage_user(user_id, grants):
+            if reader or not P.can_manage_user(user_id, grants):
                 raise HTTPException(403, "cannot manage this account")
             if confirm != u[1]:
                 raise ApiError(400, "confirm: 请求体要带 confirm，值等于该账号登录名", code="confirm_required")

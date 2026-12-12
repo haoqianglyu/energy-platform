@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-from .device_types import KEYS, stale_s
+from .device_types import keys, stale_s
 
 STALE_MIN_S = 15
 BAD_COMM_GRACE_CYCLES = 3   # 最近 3 个周期（含最新这条 BAD_COMM 所在周期）里有过有效值：不判「通讯失败」
@@ -41,7 +41,7 @@ BAD_OFFLINE = {"BAD_OPEN": "传感器断线（< 3.8 mA）", "BAD_OVER": "超量�
 def point_name(key: str, name: str | None) -> str:
     if name and name != key:
         return name
-    return KEY_NAME.get(key) or (KEYS.get(key, ("", ""))[1] or key)
+    return KEY_NAME.get(key) or (keys().get(key, ("", ""))[1] or key)   # 按开关取：温控器新键开关开时显示字典里的名字
 
 
 def stale_after_s(expected_interval_s: float | None) -> float:

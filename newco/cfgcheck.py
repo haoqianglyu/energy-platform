@@ -162,7 +162,8 @@ POLL = {"fc": lambda v: type(v) is int and v in (3, 4), "start": _int(0, 65535),
         "interval_s": _num(0.1, 86400)}
 POINT = {"key": _str(64, re.compile(r"^[A-Za-z0-9_.-]{1,64}$")), "addr": _int(-1, 65535), "type": _enum(*pointmap.REG_COUNT),
          "unit": _str(32), "scale": _num(-1e9, 1e9), "convert": lambda v: True, "counter": _bool,
-         "expected_interval_s": _num(0.1, 86400), "field": _str(64), "note": _str(500), "range": _pair}
+         "expected_interval_s": _num(0.1, 86400), "field": _str(64), "note": _str(500), "range": _pair,
+         "bit": _int(0, 15)}   # 0.3.0 起（P2-27a）：只能用在 16 位类型上，见 check_config
 CONVERT = {"kind": _enum("ma_linear"), "raw_div": _num(1e-9, 1e9), "in": _pair, "out": _pair,
            "bad_open_ma": _num(-1e6, 1e6), "bad_over_ma": _num(-1e6, 1e6)}
 PROFILE = {"profile_id": _int(1, INT_MAX), "model_id": lambda v: v is None or _int(1, INT_MAX)(v),
@@ -232,6 +233,8 @@ def check_config(c: dict, identity: dict) -> list[str]:
         for j, pt in enumerate(t.get("points") or []):
             if _obj(errs, f"{p}.points[{j}]", pt, POINT, required=("key",)) and pt.get("convert") is not None:
                 _obj(errs, f"{p}.points[{j}].convert", pt["convert"], CONVERT, required=("kind", "raw_div", "in", "out"))
+            if isinstance(pt, dict) and "bit" in pt and pt.get("type", "float32") not in pointmap.BIT_TYPES:
+                errs.append(f"{p}.points[{j}].bit 只能用在 {' / '.join(pointmap.BIT_TYPES)} 上")
     if errs:
         return errs[:50]
     for k, v in (c.get("profiles") or {}).items():

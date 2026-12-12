@@ -7,6 +7,8 @@ GET  /api/sites/{site}/ai/daily?date=        某天的日报（缺省 = 最近�
 GET  /api/sites/{site}/ai/reports            日报目录，游标分页（报告日期倒序 / 正序，anchor）
 POST /api/sites/{site}/ai/feedback           {"insight_id", "finding_key"?, "useful"}：「有用 / 没用」，同一人同一条可改
 GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原始功率「停机 → 运行」跳变（≤ 7 天）
+POST /api/sites/{site}/ai/chat               AI 问答建任务（P2-12a，AI_CHAT=1 才有，只给平台管理员）→ 202 {id}
+GET  /api/sites/{site}/ai/chat/{id}          AI 问答取结果：状态、步骤进度、回答（只有提问人本人取得到）
 
 年费许可：上面四个 AI / 日报接口在 LICENSE_ENFORCE=1 且站已停（suspended / archive_due）时返回 402 {"detail": {"code": "license_suspended", ...}}；/api/runs 是原始数据，不拦。
 权限：{site} = 站 code 或 id，按 user_scopes 校验（同 ?station_id=，越权 403）；反馈要求能看到该站（viewer 也可以反馈）。
@@ -17,7 +19,9 @@ label / range / error / note）出现本站站码时，返回前换成项目名�
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Annotated
+import re
+import unicodedata
+from typing import Annotated, Literal
 from datetime import date as date_cls, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -28,7 +32,8 @@ from .errors import ApiError
 from pydantic import BaseModel, Field
 
 from . import api as A
-from . import cfglocal, diag, license, listing, site_names
+from . import agent_chat as AC
+from . import cfglocal, devalias, devfind, diag, license, listing, site_names
 from .diag_task import load_yaml, machine_window
 
 router = APIRouter()
@@ -452,3 +457,221 @@ def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int |
             "runs": out_runs[:500], **({"runs_truncated": True} if len(out_runs) > 500 else {}),
             "method": (f"1 s 原始功率（GOOD 样本，相邻样本时间差有界积分）；功率 ≥ {A.STOP_RATIO:.0%} 额定（{thr * 1000:.0f} W）为运行，"
                        "启动 = 停机 → 运行的跳变；与平台诊断（diag_hourly / 总览今日启停）同一口径")}
+
+
+# =====================================================================
+# 看板 AI 问答的任务通道（P2-12a，规划 phase2-model-ai.md 2.4 节、问题 N2）。由 AI_CHAT=1 打开，默认关（关时 404）。
+# api 只插一行 agent_chat（queued）并 NOTIFY，agent 容器领走、写步骤进度和回答；看板每秒轮询取结果。百炼密钥不进 api。
+# 现阶段只给平台账号（拍板 20①）：两个接口都先查开关、再查平台管理员（服务端查），再过 _site()（站点可见、产品模块闸、年费许可闸）。
+# 时限、费用、频率的数字在 newco/agent_chat.py（和 agent 同一份）。
+# =====================================================================
+CHAT_LOCK = 7206   # pg_advisory_xact_lock(7206, hashtext(user_id))：同一个人的建任务排队（每分钟次数不会被并发冲破）
+ALIAS_LOCK = 7205  # 同 api_admin_alias.ALIAS_LOCK：同一台设备的别名写（手工的和学来的）排队，每台上限不会被并发冲破；总在 CHAT_LOCK 之后拿
+
+
+class ChatAskBody(BaseModel):
+    model_config = {"extra": "forbid", "json_schema_extra": {"examples": [
+        {"question": "2 号空压机昨天用了多少电", "session_id": "s-20261210-1"}]}}
+    question: str = Field(min_length=1, max_length=1000, description="问题，去首尾空白后 1–500 字，不能含控制字符（换行、制表符除外）")
+    session_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,64}$", description="前端的会话标识（同一个对话里的连续提问），可不传")
+    picked_device_id: int | None = Field(None, ge=1, description="用户在上一轮候选里点选的设备（本站在用的设备），可不传")
+    pick_from: int | None = Field(None, ge=1, description="点选来自哪一轮：上一轮 need_pick 的任务 id（本人在本站问的）。和 picked_device_id 一起传时，"
+                                                         "把那一轮找设备用的说法记成这台设备的学来的别名（learned），再带着选中的设备重新问")
+
+
+class ChatCreated(BaseModel):
+    model_config = {"json_schema_extra": {"examples": [{"id": 1024, "status": "queued", "created_at": "2026-12-10T10:00:00+08:00"}]}}
+    id: int = Field(description="任务 id，用它轮询取结果")
+    status: str = Field(description="固定 queued")
+    created_at: str = Field(description="建任务时刻（站本地时间）；超时从这里起算")
+
+
+class ChatStep(BaseModel):
+    at: str | None = Field(description="写这一步的时刻（站本地时间）")
+    text: str = Field(description="简短中文状态，由程序按固定模板生成（例：正在找设备），不含模型原文、别站编码、原始错误")
+
+
+class ChatOut(BaseModel):
+    model_config = {"json_schema_extra": {"examples": [{
+        "id": 1024, "site": "st-lab-01", "status": "done", "question": "2 号空压机昨天用了多少电", "session_id": "s-1",
+        "picked_device_id": None, "answer": "……", "candidates": None, "sources": [],
+        "steps": [{"at": "2026-12-10T10:00:01+08:00", "text": "正在识别问题"}], "fail_reason": None, "error": None,
+        "tokens": 0, "cost_cny_est": 0.0, "created_at": "2026-12-10T10:00:00+08:00", "started_at": "2026-12-10T10:00:01+08:00",
+        "finished_at": "2026-12-10T10:00:04+08:00"}]}}
+    id: int = Field(description="任务 id")
+    site: str = Field(description="站 code")
+    status: Literal["queued", "running", "done", "need_pick", "failed", "refused"] = Field(
+        description="queued 排队中 / running 回答中 / done 已回答 / need_pick 要在候选里点选 / failed 失败 / refused 拒答（如超费用）；"
+                    f"建任务起超过 {AC.TOTAL_TIMEOUT_S} 秒仍未结束、或排队超过 {AC.QUEUE_TIMEOUT_S} 秒仍没开始的，按 failed 返回")
+    question: str = Field(description="问题原文")
+    session_id: str | None = Field(description="会话标识")
+    picked_device_id: int | None = Field(description="点选的设备")
+    answer: str | None = Field(description="回答（done / refused 时有）")
+    candidates: list[dict] | None = Field(description="候选设备（need_pick 时有）")
+    sources: list[dict] | dict | None = Field(description="数据来源（由程序汇总，不在 answer 里）")
+    steps: list[ChatStep] = Field(description="步骤进度，按时间先后；轮询时逐行追加")
+    fail_reason: Literal["queue_timeout", "timeout", "internal"] | None = Field(description="failed 的原因码")
+    error: str | None = Field(description="failed 时给人看的固定说明（不含原始错误文本）")
+    tokens: int = Field(description="已花 token（输入 + 输出）")
+    cost_cny_est: float = Field(description="估算费用（元）")
+    created_at: str = Field(description="建任务时刻")
+    started_at: str | None = Field(description="agent 领走的时刻")
+    finished_at: str | None = Field(description="结束时刻")
+
+
+_CHAT_ERRS = {401: {"description": "未登录或会话过期"},
+              402: {"description": "年费许可已停（license_suspended，LICENSE_ENFORCE=1 时）"},
+              403: {"description": "不是平台管理员（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"},
+              404: {"description": "功能未开启（AI_CHAT），站不存在，或任务不存在 / 不是本人在本站问的"}}
+CHAT_RATE_DOC = (f"每站每天（站本地日期）问答估算费用合计满 {AC.DAILY_CAP_CNY:g} 元后 429 daily_quota_exceeded（Retry-After 到站本地次日 0 点）；"
+                 f"每个账号每 {AC.RATE_WINDOW_S} 秒最多 {AC.RATE_PER_MIN} 问，超了 429 rate_limited（带 Retry-After）。")
+
+
+def _chat_gate(request: Request, site: str) -> dict:
+    """开关 → 平台管理员 → 站点（可见、产品模块闸、年费许可闸）。"""
+    from . import authz
+    if not AC.enabled():
+        raise ApiError(404, "AI 问询未开启", "not_found")
+    with A.pool.connection() as c:
+        authz.principal(c, request).require_platform_admin("AI 问询目前只给平台管理员")
+    return _site(request, site)
+
+
+def _clean_question(s: str) -> str:
+    s = s.strip()
+    if not s or len(s) > 500 or any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") and ch not in "\n\t\u200d" for ch in s):
+        raise ApiError(422, [{"loc": ["body", "question"], "msg": "问题去首尾空白后要 1–500 字，不能含控制字符", "type": "value_error"}], "validation_failed")
+    return s
+
+
+@router.post("/api/sites/{site}/ai/chat", tags=[T.AI], status_code=202, response_model=ChatCreated, summary="AI 问答：建任务",
+             responses={**_CHAT_ERRS, 422: {"description": "问题为空 / 超过 500 字 / 含控制字符，session_id 格式不对，带了未知字段，"
+                                                         "picked_device_id 不是本站在用的设备，或 pick_from 不对（validation_failed）"},
+                        429: {"description": "当日费用上限（daily_quota_exceeded）或每分钟次数（rate_limited）"}},
+             openapi_extra={**perm.platform(write=True), "x-rate-limit": CHAT_RATE_DOC})
+def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body: ChatAskBody, request: Request):
+    """问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。
+    上一轮是 need_pick 时，用户点了候选：带 picked_device_id 和 pick_from 重新问，api 先把那一轮的说法记成这台设备的学来的别名。
+    审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（代理商、客户的操作日志里看不到平台在问他们的项目）。"""
+    from . import audit
+    st = _chat_gate(request, site)
+    q = _clean_question(body.question)
+    user = request.state.user
+    tz = ZoneInfo(st["tz"])
+    with limited() as c:
+        if body.picked_device_id is not None and c.execute(
+                "SELECT 1 FROM device WHERE id = %s AND station_id = %s AND status <> 'retired'",
+                (body.picked_device_id, st["id"])).fetchone() is None:
+            raise ApiError(422, [{"loc": ["body", "picked_device_id"], "msg": "不是本站在用的设备", "type": "value_error"}],
+                           "validation_failed")
+        term = _pick_term(c, body, st["id"], user["id"])
+        c.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s::text))", (CHAT_LOCK, user["id"]))
+        now = c.execute("SELECT now()").fetchone()[0].astimezone(tz)
+        day0 = datetime.combine(now.date(), time(0), tz)
+        spent = float(c.execute("SELECT coalesce(sum(cost_cny_est), 0) FROM agent_chat WHERE station_id = %s AND created_at >= %s",
+                                (st["id"], day0)).fetchone()[0])
+        if spent >= AC.DAILY_CAP_CNY:
+            wait = max(1, int((day0 + timedelta(days=1) - now).total_seconds()) + 1)
+            raise ApiError(429, AC.REFUSED_TEXT, "daily_quota_exceeded",
+                           headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
+        n, oldest = c.execute("SELECT count(*), min(created_at) FROM agent_chat WHERE user_id = %s "
+                              "AND created_at > now() - make_interval(secs => %s)", (user["id"], AC.RATE_WINDOW_S)).fetchone()
+        if n >= AC.RATE_PER_MIN:
+            wait = max(1, int(AC.RATE_WINDOW_S - (now - oldest).total_seconds()) + 1)
+            raise ApiError(429, f"问得太快了，{wait} 秒后再问（每分钟最多 {AC.RATE_PER_MIN} 问）", "rate_limited",
+                           headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
+        alias_id = None
+        if term is not None:   # 用户点了候选：那一轮的说法记成学来的别名（由 api 写，agent 不写业务表）；已有同名别名就不重复写
+            # 每台上限：同一事务里按设备串行（先锁再数再插），并发点选也不会超过 MAX_LEARNED；满了不学、不报错
+            c.execute("SELECT pg_advisory_xact_lock(%s, %s)", (ALIAS_LOCK, body.picked_device_id))
+            n = c.execute("SELECT count(*) FROM device_alias WHERE device_id = %s AND source = 'learned'",
+                          (body.picked_device_id,)).fetchone()[0]
+            r = None if n >= devalias.MAX_LEARNED else c.execute(
+                "INSERT INTO device_alias (device_id, alias, source, created_by) VALUES (%s, %s, 'learned', %s) "
+                "ON CONFLICT DO NOTHING RETURNING id", (body.picked_device_id, term, user["id"])).fetchone()
+            alias_id = r and r[0]
+        cid, created = c.execute(
+            "INSERT INTO agent_chat (station_id, user_id, session_id, question, picked_device_id) VALUES (%s, %s, %s, %s, %s) "
+            "RETURNING id, created_at", (st["id"], user["id"], body.session_id, q, body.picked_device_id)).fetchone()
+        c.execute("SELECT pg_notify(%s, %s)", (AC.CHANNEL, str(cid)))   # 提交时才发出
+        audit.audit(c, request, "ai.chat_ask", "agent_chat", cid,
+                    {"station_id": st["id"], "site": st["code"], "chat_id": cid, "chars": len(q),
+                     "picked_device_id": body.picked_device_id, "pick_from": body.pick_from, "learned_alias_id": alias_id},
+                    platform_only=True)
+    return {"id": cid, "status": "queued", "created_at": created.astimezone(tz).isoformat(timespec="seconds")}
+
+
+def _pick_term(c, body: ChatAskBody, station_id: int, user_id: int) -> str | None:
+    """pick_from 校验：要和 picked_device_id 一起传，指向本人在本站的一轮 need_pick，选中的设备在那一轮的候选里，否则 422。
+    通过后返回要学的说法；下面几种照样建任务、只是不学（返回 None）：
+    - 说法（agent 找设备用的词）归一后不是那一轮原问题里的连续片段（模型改写过的说法不学）；不合别名规则；
+    - 泛称：等于候选的类型名、区域名，或别的候选的名称 / 位号；组合说法：同时含区域名和类型名（「3号车间的空压机」）；
+    - 纯序号：只有编号、没有类型词（「二号」「2号」「1#」「2号机」，按 devfind.key 归一后只剩数字，或数字 + 「机 / 台」）；
+    每台上限（devalias.MAX_LEARNED）在写入时按设备加锁再数，见 ai_chat_ask。"""
+    if body.pick_from is None:
+        return None
+    r = None if body.picked_device_id is None else c.execute(
+        "SELECT candidates, question FROM agent_chat WHERE id = %s AND station_id = %s AND user_id = %s AND status = 'need_pick'",
+        (body.pick_from, station_id, user_id)).fetchone()
+    cands = r[0] if r and isinstance(r[0], list) else []
+    hit = next((x for x in cands if isinstance(x, dict) and x.get("device_id") == body.picked_device_id), None)
+    if hit is None:
+        raise ApiError(422, [{"loc": ["body", "pick_from"], "msg": "不是本人在本站的一轮候选，或选中的设备不在那一轮的候选里",
+                              "type": "value_error"}], "validation_failed")
+    try:
+        term = devalias.clean(str(hit.get("term") or ""))
+    except ValueError:
+        return None
+    k = lambda x: devalias.norm(str(x)).replace(" ", "")  # noqa: E731
+    cs = [x for x in cands if isinstance(x, dict)]
+    types = {k(x.get("type_name") or "") for x in cs} - {""}
+    areas = {k(a) for x in cs for a in x.get("area") or []} - {""}
+    others = {k(v) for x in cs if x is not hit for v in (x.get("name") or "", x.get("code") or "")} - {""}
+    t = k(term)
+    if (devalias.norm(term) not in devalias.norm(str(r[1]))   # 连续片段按原问题的字符比（只做大小写 / 全半角归一，不去内部空格）
+            or t in types | areas | others or (any(a in t for a in areas) and any(y in t for y in types))
+            or re.fullmatch(r"\d+[机台]?", devfind.key(term))):
+        return None
+    return term
+
+
+CHAT_COLS = ("SELECT id, status, question, session_id, picked_device_id, answer, candidates, sources, steps, fail_reason, tokens, "
+             "cost_cny_est, created_at, started_at, finished_at, "
+             "status IN ('queued', 'running') AND created_at < now() - make_interval(secs => %(total)s), "
+             "status = 'queued' AND created_at < now() - make_interval(secs => %(queue)s) FROM agent_chat ")
+
+
+def _iso(v, tz) -> str | None:
+    if isinstance(v, str):
+        try:
+            v = datetime.fromisoformat(v)
+        except ValueError:
+            return None
+    return v.astimezone(tz).isoformat(timespec="seconds") if isinstance(v, datetime) else None
+
+
+@router.get("/api/sites/{site}/ai/chat/{chat_id}", tags=[T.AI], response_model=ChatOut, summary="AI 问答：取结果",
+            responses=_CHAT_ERRS, openapi_extra={**perm.platform(), "x-rate-limit": "无单独限流（走全局会话鉴权）；前端每秒一次、最长 240 秒。"})
+def ai_chat_get(site: Annotated[str, Path(description="站 code 或 id")],
+                chat_id: Annotated[int, Path(description="任务 id（建任务返回的 id）")], request: Request):
+    """取一次提问的状态、步骤进度和回答。只有提问人本人在同一个站上取得到（别人的任务、别站的任务一律 404）。
+    agent 没在跑时：建任务起超过 240 秒仍未结束、或排队超过 60 秒仍没被领走的，这里按 failed 返回（只算，不写库）。"""
+    st = _chat_gate(request, site)
+    tz = ZoneInfo(st["tz"])
+    with limited() as c:
+        r = c.execute(CHAT_COLS + "WHERE id = %(id)s AND station_id = %(sid)s AND user_id = %(uid)s",
+                      {"id": chat_id, "sid": st["id"], "uid": request.state.user["id"],
+                       "total": AC.TOTAL_TIMEOUT_S, "queue": AC.QUEUE_TIMEOUT_S}).fetchone()
+    if r is None:
+        raise ApiError(404, "chat not found", "not_found")
+    (cid, status, question, session_id, picked, answer, cands, sources, steps, reason, tokens, cost,
+     created, started, finished, overdue, queue_overdue) = r
+    if overdue or queue_overdue:
+        status, reason = "failed", "timeout" if overdue else "queue_timeout"
+    return {"id": cid, "site": st["code"], "status": status, "question": question, "session_id": session_id,
+            "picked_device_id": picked, "answer": answer, "candidates": cands, "sources": sources,
+            "steps": [{"at": _iso(s.get("at"), tz), "text": str(s.get("text") or "")} for s in steps or [] if isinstance(s, dict)],
+            "fail_reason": reason if status == "failed" else None,
+            "error": AC.FAIL_TEXTS.get(reason) if status == "failed" else None,
+            "tokens": int(tokens or 0), "cost_cny_est": float(cost or 0), "created_at": _iso(created, tz),
+            "started_at": _iso(started, tz), "finished_at": _iso(finished, tz)}
