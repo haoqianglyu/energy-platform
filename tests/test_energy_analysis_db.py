@@ -208,6 +208,29 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         self.assertEqual(self.bd(start="2026-01-06", end="2026-01-05").json()["code"], "invalid_time_range")
         self.assertEqual(self.bd(range="today", start="2026-01-05").status_code, 400)
 
+    def test_breakdown_by_meter(self):
+        """by=meter：每块在用电表一项，总表、没有配置行的分表（未归类）也在；不带 category / subitem（AI 问询查按天电量用）。"""
+        d = self.bd(by="meter").json()
+        got = {i["meter_code"]: i for i in d["items"]}
+        self.assertEqual(sorted(got), sorted(["main-1", "main-2", "m-ch", "m-hv2", "m-pw", "m-unc", "m-est"]))
+        self.assertAlmostEqual(got["main-1"]["kwh"], 2400.0, places=2)
+        self.assertAlmostEqual(got["m-unc"]["kwh"], 120.0, places=2)
+        self.assertEqual((got["m-ch"]["device_code"], got["m-unc"]["device_code"]), ("zz-ch-1", None))
+        self.assertEqual((got["m-hv2"]["incomplete"], got["m-pw"]["jumps"], got["m-est"]["estimated"]), (True, 1, True))
+        self.assertAlmostEqual(got["main-2"]["avg_kw"], 50.0, places=2)
+        self.assertEqual(d["by"], "meter")
+        denom = max(d["total"]["kwh"], sum(i["kwh"] for k, i in got.items() if not k.startswith("main-")))   # 同 by=area
+        self.assertAlmostEqual(got["m-unc"]["share"], round(got["m-unc"]["kwh"] / denom, 4), places=4)
+        self.assertGreater(sum(i["share"] for i in d["items"]), 1)                 # 总表和分表都在：各项不可相加
+        # 已移出的电表不出现（同其他切分：只算在用的）
+        st = self.station()
+        a, b = self.dev(st, "r-a"), self.dev(st, "r-b")
+        self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (b,))
+        self.assertEqual([i["meter_code"] for i in self.bd(st=st, by="meter").json()["items"]], ["r-a"])
+        for bad in ({"by": "meter", "category": "hvac"}, {"by": "meter", "subitem": "none"}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.bd(**bad).status_code, 400)
+
     def test_trend_day_and_hour(self):
         r = self.get(f"/api/stations/{self.st['code']}/energy/trend", start="2026-01-04", end="2026-01-05", interval="day")
         self.assertEqual(r.status_code, 200, r.text)

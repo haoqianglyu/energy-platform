@@ -72,19 +72,19 @@ class Unclassified(BaseModel):
 
 
 class Item(BaseModel):
-    key: str = _F("切分键：大类编码 / 细分 id / 电表位号 / 区域 id；_uncategorized = 未归类分表（只在没有总表时按大类出现）；"
+    key: str = _F("切分键：大类编码 / 细分 id / 电表位号（按设备、按电表）/ 区域 id；_uncategorized = 未归类分表（只在没有总表时按大类出现）；"
                   "none = 没有细分 / 没有区域（按细分时可原样作为 subitem=none 下钻）")
     name: str = _F("显示名；按设备时有计量对象显示设备名，没有显示电表名")
     kwh: float = _F("电量 kWh")
-    share: float | None = _F("占比（0–1）：按大类 / 区域时分母 = 总用电和分项合计中较大的一个；按细分 / 设备时分母 = 本层各项之和")
+    share: float | None = _F("占比（0–1）：按大类 / 区域 / 电表时分母 = 总用电和分表之和（按大类是分项合计）中较大的一个；按细分 / 设备时分母 = 本层各项之和")
     meters: int = _F("电表块数")
     incomplete: bool = _F("数据不全")
     coverage: float | None = _F("覆盖率（0–1）")
     estimated: bool = _F("按功率估算")
     jumps: int = _F("读数回退 / 跳变不计的次数")
-    meter_code: str | None = _F("按设备时：电表位号（点进去看这块表的历史曲线）；其他切分为 null")
-    device_code: str | None = _F("按设备时：计量对象的设备位号；没有计量对象为 null")
-    avg_kw: float | None = _F("按设备时：平均功率 kW = 电量 / 有数据的实际时长（当前小时按已过时长）")
+    meter_code: str | None = _F("按设备、按电表时：电表位号（点进去看这块表的历史曲线）；其他切分为 null")
+    device_code: str | None = _F("按设备、按电表时：计量对象的设备位号；没有计量对象为 null")
+    avg_kw: float | None = _F("按设备、按电表时：平均功率 kW = 电量 / 有数据的实际时长（当前小时按已过时长）")
     parent_id: int | None = _F("按区域时：上级区域 id（前端可按它汇总到上级）")
 
 
@@ -113,7 +113,7 @@ class BreakdownOut(BaseModel):
     tz: str = _F("站点时区（自然日按它切）")
     start: datetime = _F("统计开始（含）")
     end: datetime = _F("统计结束（不含；不晚于现在）")
-    by: str = _F("切分方式 category / subitem / device / area")
+    by: str = _F("切分方式 category / subitem / device / area / meter")
     category: str | None = _F("下钻用的大类编码")
     subitem: str | None = _F("下钻用的细分（id 或 none）")
     total: TotalFigure = _F("总用电：有总表 = 总表之和（多块相加）；没有总表 = 全部分表之和")
@@ -256,6 +256,12 @@ def breakdown_data(c, st: dict, tz, now, t0, t1, p0, p1, by: str, category: str 
             unc = [m for m in subs if not m.category]
             if unc:
                 items.append(_item(E.UNCATEGORIZED, E.NAMES[E.UNCATEGORIZED], E.agg(unc, calcs), denom))
+    elif by == "meter":   # 每块在用电表一项：总表、已归类和未归类的分表都在（AI 问询查某块表的按天电量用）；分母同按区域
+        denom = max(total.kwh, E.agg(subs, calcs).kwh)
+        for m in meters:
+            a = E.agg([m], calcs)
+            items.append(_item(m.code, m.label, a, denom, meter_code=m.code, device_code=m.measures_code,
+                               avg_kw=round(a.kwh / a.hours, 3) if a.hours > 0 else None))
     elif by == "area":   # 全部分表（归类与否都算），分母不小于它们的和
         denom = max(total.kwh, E.agg(subs, calcs).kwh)
         for aid, ms in _group(subs, lambda m: m.area_id).items():
@@ -289,7 +295,7 @@ def breakdown_data(c, st: dict, tz, now, t0, t1, p0, p1, by: str, category: str 
 def _check_drill(c, st: dict, by: str, category: str | None, subitem: str | None) -> str | None:
     """校验下钻参数，返回规范的 subitem（none 或不带前导零的十进制 id）：过滤和缓存键都用它，
     「01」这类别名和「1」是同一个键；只认 ASCII 数字，全角 / 其它文字的数字报 400。category 按库里编码原样精确匹配，没有别名。"""
-    if by in ("category", "area"):
+    if by in ("category", "area", "meter"):
         if category is not None or subitem is not None:
             raise ApiError(400, f"by={by} 不带 category / subitem", "bad_request")
         return None
@@ -320,7 +326,7 @@ EndQ = Query(None, description="自定义结束日期 YYYY-MM-DD（含当天；�
 def energy_breakdown(station: Annotated[str, Path(description="站码或站 id")], request: Request,
                      range: Literal["today", "yesterday", "7d", "this_month", "last_month"] | None = RangeQ,  # noqa: A002
                      start: date | None = StartQ, end: date | None = EndQ,
-                     by: Literal["category", "subitem", "device", "area"] = Query("category", description="切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）"),
+                     by: Literal["category", "subitem", "device", "area", "meter"] = Query("category", description="切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类；总表和分表会重复计量，各项 share 不可相加）"),
                      category: str | None = Query(None, max_length=40, description="下钻的大类编码（by = subitem / device）"),
                      subitem: str | None = Query(None, max_length=20, description="下钻的细分 id，none = 这个大类里没填细分的表（by = device）")):
     """总用电、分项合计、未分项和各项电量 / 占比 / 数据不全标记，以及上一个同长周期的总用电（环比）。
