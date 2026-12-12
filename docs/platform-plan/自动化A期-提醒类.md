@@ -66,7 +66,7 @@
 |---|---|---|
 | 告警评估 | api 进程里的线程 `diag`，`Worker.run` 四个任务：诊断 60 s、告警 10 s、每日快照、归档 60 s；咨询锁 `LOCK_DIAG / LOCK_ALARM / LOCK_LIFECYCLE`（`0x6E6463_01..03`） | `diag_task.py:39`、`:816-830`；`api.py:80`（`DIAG_WORKER=0` 可关） |
 | 规则读取 | `rules_for` 合并全局 + 场景 + 站级覆盖；来源 `ALARM_RULES_SOURCE`（缺省 yaml）；参数变了防抖清零 | `diag_task.py:83`；`alarm_rules.py:30、225、266-287` |
-| 写告警 | `apply_alarms`：最短持续（内存单调时钟）、恢复 `clear_after_s`（缺省 30 s）、合并窗口重开、`prev_alarm_id`、`module` | `diag_task.py:607-664`（重开查询 `:633`，INSERT `:648`，恢复 `:660`） |
+| 写告警 | `apply_alarms`：最短持续（内存单调时钟）、恢复 `clear_after_s`（缺省 30 s）、合并窗口重开、`prev_alarm_id`、`module` | `diag_task.py:607-664`（重开查询 `:634`，INSERT `:648`，恢复 `:660`） |
 | 未恢复告警 | `open_alarms` 取本站全部未恢复告警，只排除 `EXTERNAL_RULES`；不在本轮 `active` 里的按 `clear_after_s` 恢复 | `diag_task.py:598-605`、`:657-663` |
 | 重启 | 已开的告警先满 30 s 不成立才恢复 | `diag_task.py:759` |
 | 场景规则 | 判定读场景 YAML，三态 | `diag_task.py:767-773`；`scene.py:307` |
@@ -189,7 +189,7 @@ sentence(content, names) -> str
 
 | 字段 | 取值 | 为什么不会坏现有的 |
 |---|---|---|
-| `rule` | `ur_<id>` | 内置规则 code 都不以 `ur_` 开头；R1 在 `alarm_rules.seed_rows` 加断言拒 `ur_` 前缀（同 `alarm_rules.py:66-68` 的断言写法） |
+| `rule` | `ur_<id>` | 内置规则 code 都不以 `ur_` 开头；R1 在 `alarm_rules.seed_rows` 加断言拒 `ur_` 前缀（同 `alarm_rules.py:66-68` 的 `raise ValueError` 写法） |
 | `subject` | 设备 code / 空 | `alarm_lifecycle_bi` 按 subject 填 `device_id`（`99zc:146-148`），设备级维护窗口自然生效 |
 | `module` | `automation` | 只写不读 |
 | 去重 | `alarm_open_uniq`（`40-diag-alarm.sql:57`） | 不动 |
@@ -255,7 +255,7 @@ sentence(content, names) -> str
 |---|---|
 | 严重 | 全天即时；@ `mention_mobiles`；未确认 30 分钟、2 小时各提醒一次 |
 | 重要 | 非静默时段即时；静默时段 → `held`，静默结束合成一条「夜间告警汇总」 |
-| 一般 | 不即时发（触发器本来不入队）；每天 08:00 每渠道一条「昨日一般告警汇总」，按 `alarm` 表查过去 24 小时 `severity = 'info' AND NOT suppressed`，**同样套「`ur_` 规则没有 `notify` 动作就不发」和模拟站排除**；订阅 `digest_info = false` 可关 |
+| 一般 | 不即时发（触发器本来不入队）；每天 08:00 每渠道一条「昨日提示级告警汇总」，按 `alarm` 表查过去 24 小时 `severity = 'info' AND NOT suppressed`，**同样套「`ur_` 规则没有 `notify` 动作就不发」和模拟站排除**；订阅 `digest_info = false` 可关 |
 
 ### 6.4 防刷屏
 
@@ -356,7 +356,7 @@ sentence(content, names) -> str
 | 开关 | 谁读 | 关着时 | 打开的前提 |
 |---|---|---|---|
 | compose `profiles: [automation]` | deploy | 服务不起 | `newco_auto` 已设密码；`.env` 配好 `AUTO_DB_PASSWORD`、`NOTIFY_SECRET_KEY`、`NOTIFY_HASH_KEY`；**生产机内存核实**（`free -m` 和现有 `mem_limit` 合计，新容器 200 MB） |
-| `ALARM_NOTIFY` | automation | 只把到点 `pending` 标 `skipped/disabled` | N1 上线并核对积压为 0；**先以 0 上线至少一天**；兜底群已配并测通；**N6 合入前只许兜底群和实验台的订阅启用**（N3 在开关开、N6 未合时拒绝启用其他订阅：代码里一个常量 `FULL_SPAM_GUARD = False`，N6 改成 True） |
+| `ALARM_NOTIFY` | automation | 只把到点 `pending` 标 `skipped/disabled` | N1 上线并核对积压为 0；**先以 0 上线至少一天**；兜底群已配并测通；**N6 合入前只许兜底群和实验台的订阅启用**（N3 在开关开、N6 未合时拒绝启用其他订阅：代码里一个常量 `FULL_SPAM_GUARD = False`，N6b 改成 True） |
 | `NOTIFY_CHANNELS` | api | 渠道 / 订阅接口整组 404 | N4、N5 合完；`NOTIFY_PUBLIC_KEY`、`NOTIFY_HASH_KEY` 已配 |
 | `AUTOMATION_RULES` | api、automation | 规则接口 404；规则线程不起；不会有 `ur_` 告警 | R1 已上线；R2–R6 合完；R5 的显示名核实项已做 |
 | `AUTOMATION_REPLAY` | api、automation | 回放接口 404；`jobs` 线程不起 | `AUTOMATION_RULES` 已开；看一周库负载 |
@@ -401,7 +401,7 @@ sentence(content, names) -> str
 | 8 | R3 | 判定核心 + 校验（四种触发） | A-11 | 高（告警判定） | 550 | 无 | — | — |
 | 9 | R4 | 规则接口：草稿、发布、版本、回滚、停用 | A-12 | 高（api_admin*、authz） | 600 | R2、R3 | — | `AUTOMATION_RULES` |
 | 10 | R5 | 评估线程 + 规则告警通知路由 + 显示名 | A-13 + A-14 通知部分 | 高（告警写入） | 600 | N3、R1、R4 | — | `AUTOMATION_RULES` |
-| 11 | R6 | 项目「自动化」页签 + 搭建页（存草稿、发布） | A-18 + A-19 精简 | 中 | 600 | R4 | — | `AUTOMATION_RULES` |
+| 11 | R6 | 项目「自动化」页签 + 搭建页（存草稿、发布） | A-18 + A-19 精简 | 中 | 600 | R4、R5、N5 | — | `AUTOMATION_RULES` |
 | 12 | N6a | 防刷屏（一）：合并、超额合并、排队转汇总、静默、汇总 | A-04 | 高（通知行为） | 450 | N3、R5 | — | `ALARM_NOTIFY` |
 | 13 | N6b | 防刷屏（二）：升级提醒、恢复通知 | A-04 | 高（通知行为） | 380 | N6a | — | `ALARM_NOTIFY` |
 | 14 | R7 | 版本 / 回滚 / 运行记录页 | A-20 部分 | 中 | 400 | R6 | — | `AUTOMATION_RULES` |
@@ -418,12 +418,12 @@ sentence(content, names) -> str
       N2 ┘   N4（要 N1、N2）→ N5（要 N3）
 规则  R1 ┐
       R2 ┼→ R4 → R5 → R6 → R7 → R8
-      R3 ┘          └→ R9      R6 → R10
+      R3 ┘          └→ R9      R6 → R10     N5 → R6（界面串行）
 节点  N1–N5 =「配一个群 → 现有告警进群」     N1–N5 + R1–R6 = 最小可演示集
 尾包  R1 → T1（切库，强哥点头）→ T2
 ```
 
-两个人手：一人 N1–N5，一人 R1、R3（不依赖通知线；R2 要等 N1 的迁移先合以免撞号，R4 依赖 R2），之后合流。依赖以总表为准：R6 依赖 R4、R5（页签要显示规则线程心跳）和 N5（界面串行）。改同一块界面的串行：N5 → R6 → R7 → R8 → R10。
+两个人手：一人 N1–N5，一人 R1、R3（不依赖通知线；R2 依赖 N1——N1 建 `newco_auto` 角色，R2 要给它授权；R4 依赖 R2），之后合流。依赖以总表为准：R6 依赖 R4、R5（页签要显示规则线程心跳）和 N5（界面串行）。改同一块界面的串行：N5 → R6 → R7 → R8 → R10。
 
 ### 11.1 每个 PR 都要满足的
 
@@ -441,7 +441,7 @@ sentence(content, names) -> str
 
 **N2 适配器。** `newco/notify_wire.py`：`check_url`、`seal` / `open_sealed`、`url_hash`、`dingtalk_sign`、`build_payload`、`render`（≤ 1500 字节）、`render_test`、`classify`、`redact`、`send`；命令 `python -m newco.notify_wire keygen`。开工前核实：两家限频错误码、加签算法、`text` 消息 @ 手机号字段（按官方文档，链接写进代码注释）。关键测试：`httpx.MockTransport` 两家成功 / 限频 / 4xx / 5xx / 超时 / 302；白名单 20 个反例；加签对官方样例；加解密往返、篡改、错钥；同一地址不同写法（大小写、参数顺序）哈希相同；`redact`。回退：删文件。
 
-**N3 服务骨架 + 基础发送循环。** 部署：`scripts/deploy.sh` 缺省服务列表不含 `automation`（它在 profile 里），N3 同时改部署说明：开通知时用 `SERVICES="... automation"` 并带 `--profile automation`，PR 写清怎么让它随代码更新。 `newco/automation/__main__.py`、`notify_loop.py`；compose `automation` 服务（`profiles: [automation]`、`DB_USER: newco_auto`、`mem_limit: 200m`、`restart: unless-stopped`）。做 6.6 全部、6.2 路由（含模拟站排除、发送时再判归属）、6.4 里标 N3 的四行；`FULL_SPAM_GUARD` 拦非兜底群 / 非实验台订阅（§9）。开工前核实生产机内存（`free -m`、各容器 `mem_limit` 合计），结果贴 PR。关键测试：开关关零外发且积压被标掉；同一任务只发一次；租约过期重发；换服务商后不发旧群；被屏蔽不发；同一机器人两个渠道合计限频 15 条 / 分；3 次失败 → `failed` + 时间线；连续 5 次失败停用 + 审计 + 兜底群；`ur_` 告警在没有 R5 时一律 `skipped/rule_no_notify`（防止 R5 前出现的规则告警被按订阅发出）。回退：`ALARM_NOTIFY=0` 或去掉 profile；投递行留着无害。
+**N3 服务骨架 + 基础发送循环。** 部署：`scripts/deploy.sh` 缺省服务列表不含 `automation`（它在 profile 里），N3 同时改部署说明：照 `sim` / `lab-sim` 的做法在服务器 `.env` 的 `COMPOSE_PROFILES` 里加 `automation`，部署时 `SERVICES` 带上 `automation`，PR 写清怎么让它随代码更新。N6b 合入前，N3 对 `recovered` / `escalate` 任务一律标 `skipped/before_n6`、不发（加一条测试）。 `newco/automation/__main__.py`、`notify_loop.py`；compose `automation` 服务（`profiles: [automation]`、`DB_USER: newco_auto`、`mem_limit: 200m`、`restart: unless-stopped`）。做 6.6 全部、6.2 路由（含模拟站排除、发送时再判归属）、6.4 里标 N3 的四行；`FULL_SPAM_GUARD` 拦非兜底群 / 非实验台订阅（§9）。开工前核实生产机内存（`free -m`、各容器 `mem_limit` 合计），结果贴 PR。关键测试：开关关零外发且积压被标掉；同一任务只发一次；租约过期重发；换服务商后不发旧群；被屏蔽不发；同一机器人两个渠道合计限频 15 条 / 分；3 次失败 → `failed` + 时间线；连续 5 次失败停用 + 审计 + 兜底群；`ur_` 告警在没有 R5 时一律 `skipped/rule_no_notify`（防止 R5 前出现的规则告警被按订阅发出）。回退：`ALARM_NOTIFY=0` 或去掉 profile；投递行留着无害。
 
 **N4 渠道 / 订阅接口。** `newco/api_admin_notify.py`：渠道增改、替换地址、启停、一键作废、发送测试（调 `notify_request_test`）与结果、订阅增删改、发送记录、「自动停用渠道数」。`ADMIN_CAPS` 加 `notify_channels`；`features.notify_channels`；`ACTION_LABELS`；api 环境变量 `NOTIFY_PUBLIC_KEY`、`NOTIFY_HASH_KEY`、`NOTIFY_CHANNELS`。关键测试：全部响应 JSON 字符串扫描不含明文地址和密钥，审计 detail 也没有；重复机器人返回提示（不拒）；越权矩阵；站点经理只能建本站渠道；服务商只能订名下站；没测通启用 409；改地址后 `verified_at` 清空并转停用；开关关 404。回退：开关关。
 
@@ -459,7 +459,7 @@ sentence(content, names) -> str
 
 **R6 「自动化」页签 + 搭建页。** `components/automation/AutomationTab.vue`、`views/RuleBuilder.vue`、`{TriggerBlock,ConditionGroup,ConditionCard,ActionList,SentenceBar,PublishDialog}.vue`；自动保存带 `draft_rev`。关键验收：选「提示」级显示「只进 08:00 汇总」；未加「通知」动作时发布对话框提醒「这条规则的告警不会发到群」；规则线程心跳过期时页签顶部提示；截图 390 / 360。回退：开关关。
 
-**N6a / N6b 防刷屏。** 6.3、6.4 标 N6 的各行；**N6b 合入时**才把 `FULL_SPAM_GUARD` 改成 True（与 §0、§9 一致：整套防刷屏合完才放开）。N6 之前 N3 对 `recovered` / `escalate` 任务一律标 `skipped/before_n6`，不发。关键测试（每条规格一条，时钟取库 `now()`，测试里用可注入的「库时间」）：60 秒第 3 条起合并；第 16 条排队、超额合成「另有 N 条」；静默时段重要级攒到 07:00；08:00 一般级汇总（含「`ur_` 无通知动作不进汇总」「模拟站不进」）；排队 30 分钟转汇总；严重未确认 30 分钟 / 2 小时各一次、确认后不提醒；**规则线程心跳过期时 `ur_` 严重告警不升级**；恢复 5 分钟内重开不发、没发过的不发；**停用规则导致的恢复不发恢复通知**。回退同 N3。
+**N6a / N6b 防刷屏。** 6.3、6.4 标 N6 的各行；**N6b 合入时**才把 `FULL_SPAM_GUARD` 改成 True（与 §0、§9 一致：整套防刷屏合完才放开）。N6b 合入前 N3 对 `recovered` / `escalate` 任务一律标 `skipped/before_n6`（见 N3 段）。关键测试（每条规格一条，时钟取库 `now()`，测试里用可注入的「库时间」）：60 秒第 3 条起合并；第 16 条排队、超额合成「另有 N 条」；静默时段重要级攒到 07:00；08:00 一般级汇总（含「`ur_` 无通知动作不进汇总」「模拟站不进」）；排队 30 分钟转汇总；严重未确认 30 分钟 / 2 小时各一次、确认后不提醒；**规则线程心跳过期时 `ur_` 严重告警不升级**；恢复 5 分钟内重开不发、没发过的不发；**停用规则导致的恢复不发恢复通知**。回退同 N3。
 
 **R7 版本 / 回滚 / 运行记录页。** `VersionsDrawer.vue`、`RunTable.vue`。截图：回滚确认、运行记录展开。回退：开关关。
 
