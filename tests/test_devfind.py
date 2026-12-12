@@ -215,3 +215,28 @@ class DevFindPartsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParenNameTest(unittest.TestCase):
+    """12/12 线上：名称带规格括号，「1号空压机」只算部分说中、三台都 0.6 要点选。去掉括号那段另算一个名称词条。"""
+    DEVS = [devfind.Device(1, "c1", "1# 空压机（75 kW 定频）", type_name="空压机"),
+            devfind.Device(2, "c2", "2# 空压机（75 kW 定频）", type_name="空压机"),
+            devfind.Device(3, "c3", "3# 空压机（55 kW 变频）", type_name="空压机"),
+            devfind.Device(4, "meter-c1", "1# 空压机电表", type_name="电表")]
+
+    def test_unique(self):
+        for q in ("1号空压机", "1# 空压机", "一号空压机", "#1空压机", "1#空压机", "1号空气压缩机"):
+            with self.subTest(q=q):
+                c = devfind.find(q, self.DEVS)
+                self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "c1"))
+
+    def test_full_name_and_paren_part(self):
+        c = devfind.find("1# 空压机（75 kW 定频）", self.DEVS)
+        self.assertEqual((devfind.verdict(c), c[0].device.code, c[0].score), ("unique", "c1", 1.0))
+        # 只说规格：三台里两台一样，照样反问
+        self.assertEqual(devfind.verdict(devfind.find("75 kW 定频", self.DEVS)), "ambiguous")
+
+    def test_paren_alias(self):
+        d = [devfind.Device(1, "c1", "甲", aliases=("老大（东边那台）",)), devfind.Device(2, "c2", "乙")]
+        c = devfind.find("老大", d)
+        self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "c1"))

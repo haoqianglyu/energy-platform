@@ -343,7 +343,7 @@ class StepsAndSourcesTest(unittest.TestCase):
         status, out, q, model, plat = run([calls(("find_device", {"q": "2号"})),
                                            calls(("get_history", {"site": CODE, "points": ["ac-2:p_total"], "hours": 24})),
                                            final("查不到")], plat=plat)
-        self.assertIn(AC.step_text("error"), q.steps)
+        self.assertEqual(q.steps, ["正在识别问题", "正在找设备", "正在查「2号空压机（ac-2）」的数据", "正在汇总", "正在生成回答"])   # 工具出错不进步骤（12/12）
         self.assertNotRegex(json.dumps(q.steps, ensure_ascii=False), r"SELECT|secret|st-b|500")
         self.assertEqual(out["sources"], [])
         status, out, q, model, plat = run([ModelError(f"模型接口返回 500：{OTHER} sk-xxx")])
@@ -896,7 +896,10 @@ class OpRequestTest(unittest.TestCase):
                    "打开状态的空压机有几台", "设定压力是多少", "2号空压机现在功率多少",
                    # 评审 r1 列的 8 句
                    "请分析2号空压机停机原因", "请问2号空压机今天启动时间", "请问昨天为什么停机", "帮我看一下开机以来的能耗",
-                   "帮我分析一下停机原因", "请帮我查一下2号空压机启动后的电流", "把昨天2号停机前的压力给我", "请问设置为加载的压力"):
+                   "帮我分析一下停机原因", "请帮我查一下2号空压机启动后的电流", "把昨天2号停机前的压力给我", "请问设置为加载的压力",
+                   # 12/12 线上：纯查询被当成操作
+                   "请告诉我1号空压机今天启动了几次", "请告诉我2号空压机昨天停机多久", "请统计一下本周2号空压机启动次数",
+                   "麻烦说下1号空压机启动过几次", "帮我算一下昨天开机多长时间", "请问1号空压机启动了没有"):
             self.assertFalse(chat.is_op(qs), qs)
 
     def test_op_answers(self):
@@ -1092,3 +1095,48 @@ class ScrubSitesCloseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveFixesTest(unittest.TestCase):
+    """12/12 线上问答：名称自带括号（「1# 空压机（75 kW 定频）」）时回答不套两层括号。"""
+    NAMES = {"c1": "1# 空压机（75 kW 定频）", "c2": "2# 空压机（75 kW 定频）", "meter-c1": "1# 电表"}
+
+    def test_label_merges_paren(self):
+        self.assertEqual(chat.device_label("1# 空压机（75 kW 定频）", "c1"), "1# 空压机（75 kW 定频，c1）")
+        self.assertEqual(chat.device_label("2号空压机(GA37)", "c2"), "2号空压机（GA37，c2）")
+        self.assertEqual(chat.device_label("2号空压机", "ac-2"), "2号空压机（ac-2）")
+
+    def post(self, text, devices=None):
+        devices = devices or {"c1": self.NAMES["c1"]}
+        return chat.tag_devices(chat.fix_codes(text, {**self.NAMES, **devices}), devices)
+
+    def test_no_double_paren(self):
+        want = "1# 空压机（75 kW 定频，c1）昨天用电 1576.76 kWh"
+        for said in ("1号空压机（75 kW 定频）（c1）昨天用电 1576.76 kWh",      # 线上原样：曾变成「…（1# 空压机（75 kW 定频）（c1））」
+                     "1# 空压机（75 kW 定频）（c1）昨天用电 1576.76 kWh",
+                     "1# 空压机（75 kW 定频，c1）昨天用电 1576.76 kWh",
+                     "1号空压机（75 kW 定频，c1）昨天用电 1576.76 kWh",
+                     "1# 空压机（75 kW 定频）昨天用电 1576.76 kWh",
+                     "1# 空压机昨天用电 1576.76 kWh",
+                     "c1昨天用电 1576.76 kWh"):
+            with self.subTest(said=said):
+                self.assertEqual(self.post(said), want)
+
+    def test_code_in_paren_left_alone(self):
+        # 名称对不上的说法：括号里已有位号，不再往里套「名称（位号）」
+        self.assertEqual(self.post("东边那台（c1）昨天停了"), "东边那台（c1）昨天停了")
+        self.assertEqual(chat.tag_devices("老大（ac-2）在跑", {"ac-2": "2号空压机"}), "老大（ac-2）在跑")
+
+    def test_base_name_needs_single_owner(self):
+        # 本轮两台去掉括号后同名：只写「1# 空压机」不知道是哪台，不补
+        devs = {"c1": "1# 空压机（75 kW 定频）", "c9": "1# 空压机（备用）"}
+        self.assertEqual(chat.tag_devices("1# 空压机停了", devs), "1# 空压机停了")
+
+    def test_steps_hide_guessed_point_error(self):
+        """模型和 find_device 同一批猜了个不存在的测点：失败只给模型，步骤里不出「出错」。"""
+        status, out, q, model, plat = run([calls(("find_device", {"q": "2号"}),
+                                                 ("get_realtime", {"site": CODE, "points": ["AC02:p_total"]})),
+                                           calls(("get_realtime", {"site": CODE, "points": ["ac-2:p_total"]})),
+                                           final("2号空压机功率 45 kW")])
+        self.assertEqual(status, "done")
+        self.assertFalse(any("出错" in s or "跳过" in s for s in q.steps), q.steps)

@@ -13,6 +13,7 @@
 拼音按原字、数字转换后、阿拉伯数字读成中文各算一份（「一号冷机」打 yhlj 或 1lj，「2号空压机」打 2hkyj、ehkyj 或 erhaokongyaji 都行）；
 超过 PY_MAX 个字的词条不算拼音（长别名多时拼音和编辑距离会占满 CPU）。副作用：名称里不当数字用的「一 / 三 / 百」（三通阀、百叶窗）也会转，
 两边一起转所以中文照样对得上，只是「3通阀」也会算完全一致。数字两边不能接着别的数字（「3号车间」不算出现在「13号车间」里）。
+名称 / 别名带括号说明的（「1# 空压机（75 kW 定频）」），去掉括号的那段也算一个词条（12/12 线上补）。
 同义词（P2-12b 演示补）：「空气压缩机」「压缩机」归一成「空压机」（_base 里换，两边都换；拼音另按原字算一份，原名的拼音 / 首字母不失效）。「N号机」「N#机」（归一后「N机」，
 只有编号和「机」）：名称 / 别名归一后以同一编号开头、以「机」结尾的算说中（SERIAL_MACHINE 分，够 unique；1 号空压机和 1 号冷机都在时照样反问）。
 歧义（verdict）：没有候选 → none；第一名不到 SURE，或前两名差不到 CLOSE → ambiguous（问答要反问、列候选让用户点）；否则 unique。
@@ -166,11 +167,25 @@ def _ratio(a: str, b: str) -> float:
     return 1 - _lev(a, b) / max(len(a), len(b))
 
 
+_PAREN = re.compile(r"[（(][^（）()]*[)）]")
+
+
+def _core(t: str) -> str:
+    """去掉括号里的补充说明：「1# 空压机（75 kW 定频）」→「1# 空压机」（12/12 线上：用户说「1号空压机」，名称带规格时只算部分说中、要点选）。"""
+    return _PAREN.sub("", t).strip() if t else ""
+
+
 def _terms(d: Device) -> list[tuple[str, str, str]]:
-    """(类别, 原文, 归一) ；归一后为空的不要。"""
+    """(类别, 原文, 归一) ；归一后为空的不要。名称、别名带括号说明的，去掉括号的那段另算一个同类词条（同样是「认人」的）。"""
     raw = [("name", d.name), ("code", d.code), *(("alias", a) for a in d.aliases), ("type", d.type_name),
            *(("model", m) for m in d.model), *(("area", a) for a in d.area_path)]
-    return [(f, t, k) for f, t in raw if t and (k := key(t))]
+    raw += [(f, c) for f, t in raw if f in ("name", "alias") and (c := _core(t)) and c != t]
+    out, seen = [], set()
+    for f, t in raw:
+        if t and (k := key(t)) and (f, k) not in seen:
+            seen.add((f, k))
+            out.append((f, t, k))
+    return out
 
 
 def _part(n: int, total: int) -> float:

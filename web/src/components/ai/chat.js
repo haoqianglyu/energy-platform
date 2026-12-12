@@ -44,7 +44,12 @@ export function askError(e, picking = false) {
 }
 
 /** 候选设备：名称（位号） */
-export const deviceLabel = (c) => (c?.code ? `${c.name || ''}（${c.code}）` : c?.name || '')
+// 「名称（位号）」；名称自己以括号结尾（「1# 空压机（75 kW 定频）」）时并进同一个括号，不套两层（同 newco/agent/chat.py device_label）
+export const deviceLabel = (c) => {
+  if (!c?.code) return c?.name || ''
+  const m = /^(.+?)\s*[（(]([^（）()]+)[)）]\s*$/.exec(c.name || '')
+  return m ? `${m[1]}（${m[2]}，${c.code}）` : `${c.name || ''}（${c.code}）`
+}
 /** 区域路径：数组用「 / 」连 */
 export const areaText = (a) => (Array.isArray(a) ? a : [a]).filter(Boolean).join(' / ')
 // agent 写的是站本地「YYYY-MM-DD HH:MM」，原样显示；带时区的时间戳按北京时间显示
