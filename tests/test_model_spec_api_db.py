@@ -129,7 +129,9 @@ def off_scenario(t: _Db, with_default_spec: bool = False) -> list:
         call("GET", url, "device", params={"page_size": 100})
         for m in (f["m1"], f["m2"]):
             call("GET", "/api/admin/assets", "asset", params={"model_id": m, "page_size": 100})
-        call("GET", "/api/admin/devices", "device", params={"q": "zz-b", "page_size": 100})
+        # 限定本用例自己的站：q 也搜铭牌序列号（去横杠后包含），共用测试库里别的用例提交的台账 sn 是 zz-<随机 hex>，
+        # 开头是 b 时（约 1/16）会混进来（CI 偶发 total 3）。基线里两台设备都在这个站，加 station_id 不改变比较内容
+        call("GET", "/api/admin/devices", "device", params={"q": "zz-b", "station_id": str(f["sid"]), "page_size": 100})
     for d in (d1, d2):
         out.append(("ROW", "device", 0, t.q("SELECT to_jsonb(d) FROM device d WHERE id = %s", d["id"])[0], "device"))
     for a in (d1["asset_id"], f["spare1"], f["spare2"]):
