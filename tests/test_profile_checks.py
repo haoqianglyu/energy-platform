@@ -213,7 +213,9 @@ class ReviewTest(unittest.TestCase):   # 评审 r1 / r2 的回归
         self.assertEqual([(r["point"]["scale"], r["point"]["unit"]) for r in out], [(0.1, "1/min"), (0.1, ""), (1, "A"), (1, ""), (0.1, "V")])
         self.assertEqual([has(out, c) for c in ("scale_from_unit", "scale_bad", "unit_conflict")],
                          [[False, True, True, False, False], [False, False, True, True, False], [False] * 4 + [True]])
-        self.assertEqual([PC.norm_unit(u) for u in ("mW", "kwh", "mpa")], ["mW", "kWh", "MPa"])
+        self.assertEqual([PC.norm_unit(u) for u in ("mW", "kwh", "mpa", "MPA", "mPa")], ["mW", "kWh", "MPa", "MPa", "mPa"])
+        self.assertEqual([PC.parse_scale(x)[0] for x in ("10⁻¹", "×10^-2", "10^-2", "2×10⁻¹", "10^", "0.1倍")], [0.1, 0.01, 0.01, 0.2, None, 0.1])
+        self.assertEqual(run([row(addr=0, type="uint16", unit=0.1)])[0][0]["point"]["scale"], 0.1)   # 数字单位格
 
     def test_overlap_order_custom(self):
         out, _ = run([row(addr=10, type="float32", order="LITTLE"), row(addr=10, type="uint16"), row(addr=11, type="uint16")])

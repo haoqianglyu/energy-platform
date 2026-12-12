@@ -31,7 +31,7 @@ ORDER_ALIASES = {"ABCD": ("1234", "BIG", "BIGENDIAN", "大端", "高字在前", 
                  "BADC": ("2143", "BYTESWAP", "字节交换"), "DCBA": ("4321",)}
 ORDER_AMBIGUOUS = ("LITTLE", "LITTLEENDIAN", "小端")   # 有的厂家指 DCBA、有的指 CDAB，不猜
 ORDERS = {a: o for o, al in ORDER_ALIASES.items() for a in (o, *al)}
-UNIT_ALIASES = {"℃": "°C", "摄氏度": "°C", "m3/h": "m³/h", "m3": "m³", "hz": "Hz", "%rh": "%", "mpa": "MPa"}
+UNIT_ALIASES = {"℃": "°C", "摄氏度": "°C", "m3/h": "m³/h", "m3": "m³", "hz": "Hz", "%rh": "%"}
 # 原文单位 → (标准单位, 乘数)：对到标准点名时单位不同要再换一次（瓦换成千瓦）
 UNIT_CONV = {("W", "kW"): 1e-3, ("MW", "kW"): 1e3, ("var", "kvar"): 1e-3, ("Wh", "kWh"): 1e-3, ("MWh", "kWh"): 1e3,
              ("kV", "V"): 1e3, ("mA", "A"): 1e-3, ("kA", "A"): 1e3, ("kPa", "MPa"): 1e-3, ("Pa", "MPa"): 1e-6,
@@ -140,16 +140,18 @@ def parse_fc(v) -> int | None:
 
 
 def parse_scale(v) -> tuple[float | None, str | None]:
-    """倍率格 → (倍率, 顺带写着的单位)。「0.1」「×0.1」「1/10」「÷100」「0.1A」；认不出返回 (None, None)。"""
+    """倍率格 → (倍率, 顺带写着的单位)。「0.1」「×0.1」「1/10」「÷100」「0.1A」「0.1倍」「10⁻¹」「2×10^-2」；认不出返回 (None, None)。"""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return float(v), None
-    s = str(v).strip().replace(" ", "")
+    s = re.sub(r"[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+", lambda m: "^" + m[0].translate(str.maketrans("⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹", "-+0123456789")),
+               str(v).strip().replace(" ", "").removesuffix("倍"))   # 上标指数 → ^-1
     if m := re.fullmatch(rf"(?:1)?[/÷]({NUM})", s):
         d = float(m[1])
         return (1 / d if d else None), None
-    if m := re.fullmatch(rf"[×xX*]?({NUM})([^\d].*)?", s):
-        return float(m[1]), m[2]
-    return None, None
+    if m := re.fullmatch(rf"[×xX*]?(?:({NUM})[×xX*])?10(?:\^|\*\*)([-+]?\d+)", s):
+        return float(m[1] or 1) * float(f"1e{m[2]}"), None
+    m = re.fullmatch(rf"[×xX*]?({NUM})([^\d].*)?", s)
+    return (float(m[1]), m[2]) if m and not (m[2] or " ")[0] in "^-+×xX*" else (None, None)   # 「10^-2」这类没认出的不拆成单位
 
 
 def _units() -> set[str]:
@@ -157,10 +159,10 @@ def _units() -> set[str]:
 
 
 def norm_unit(u) -> str:
-    """大小写不同才归一（kwh → kWh）；m / M 是毫和兆，不互换（mW 不会变 MW）。"""
+    """大小写不同才归一（kwh → kWh）；m / M 是毫和兆，只有全小写 / 全大写才互换（mpa、MPA → MPa；mW、mPa 不动）。"""
     s = str(u or "").strip()
     s = UNIT_ALIASES.get(s.lower(), s)
-    hit = [x for x in _units() if x.lower() == s.lower() and {x[:1], s[:1]} != {"m", "M"}]
+    hit = [x for x in _units() if x.lower() == s.lower() and ({x[:1], s[:1]} != {"m", "M"} or s.islower() or s.isupper())]
     return s if s in _units() or len(hit) != 1 else hit[0]
 
 
@@ -233,6 +235,7 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
 
     # 倍率和单位
     sc_cell, unit_cell = _v(row, "scale"), _v(row, "unit")
+    unit_cell = None if unit_cell is None else str(unit_cell)   # 29a 原样保留的数字单位格（0.1）也要拆倍率
     scale, unit_in_scale = (1.0, None) if sc_cell is None else parse_scale(sc_cell)
     if scale is None:
         out.append(issue("scale_bad", "error", i, "scale", f"倍率「{sc_cell}」认不出，请改成数字"))
