@@ -13,11 +13,15 @@
 //   从左栏拖上画布 / 点格子再点画布 / 键盘放到可见区中间；示意图元进改动层 assets.add（id = m- + 8 位，不和设备编码、已有 id 撞），
 //   Del 真删除（连着它的管道、绑定一起删），本站设备 Del 仍是隐藏；⌘D 再来一个；多选（框选、⇧ 点、⌘A）、对齐和等距（一次一步撤销）、
 //   整体拖动 / 方向键整体挪；东西放到图幅边上时 views.2d.size 跟着加大（model.growSize）。
+// F2（完整档 §4.2、§4.6，视觉稿 f1-pipe）画管道：顶栏「选择 V / 管道 P」工具；接口显形、从接口拖到接口连管（Canvas），介质（右栏六个色块，默认上一次的）、
+//   流向（对调 X）、删管道（Del）、⇧P 用键盘连。第一次动管道先确认一次，再把图上现在的全部管道（id 不变）抄进改动层、之后整套归人管
+//   （model.takeover，和这次改动算撤销栈里一步）；右栏「这张图」里「把管道交还自动」。拖一进一出的图元到管道上 = 串进去，删掉它两段并回一根。
+//   接口收窄过的（自动底图的总管只给 [a, b]）从 export?source=auto 读，用到收窄掉的口时加回 assets.patch.ports。
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Keyboard } from '@lucide/vue'
+import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Keyboard, MousePointer2, Spline } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -30,11 +34,15 @@ import IssueBar from '../twin-editor/IssueBar.vue'
 import Shortcuts from '../twin-editor/Shortcuts.vue'
 import Library from '../twin-editor/Library.vue'
 import AlignBar from '../twin-editor/AlignBar.vue'
+import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
 import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
-  addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize } from '../twin-editor/model.js'
+  addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
+  isManual, manualPipes, pipesNow, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, endOf, newPipeId, allowedPorts } from '../twin-editor/model.js'
+import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D } from '@/twin/ports.js'
+import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
 import { makeAutosave, local, retryable, retryAfterMs } from '../twin-editor/autosave.js'
@@ -55,13 +63,21 @@ const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.valu
 const user = () => me.value?.username
 // 模板清单（F0 GET …/twin/library）：左栏示意图元格子、即时画 assets.add 用；读不到按内置表
 const tpls = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value)), types = computed(() => typesOf(tpls.value))
-const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value))
+// 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
+const own = shallowRef(null)
+const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value, own.value))
 // 图上的示意图元（改动层 assets.add 里、合并后真画出来的）
 const added = computed(() => { const on = new Set((applied.value?.devices || []).map((d) => d.id)); return addedOf(h.value.present).map((a) => a.id).filter((id) => on.has(id)) })
 const isEl = (id) => added.value.includes(id)
 // 多选（≥ 2 个）：和单选 sel 互斥；setPick 统一进出。placing：点了左栏格子、等着在画布上点位置的那个图元
 const group = ref([]), placing = ref(null), hoverAlign = ref(null)
-watch(sel, (id) => { if (id && group.value.length) group.value = [] })
+// F2：工具（select 选择 / pipe 管道）、选中的管道（和选中设备、多选互斥）、新管道的介质（记住上次选的）
+const tool = ref('select'), selPipe = ref(null), keyPipe = ref(false)
+const MED_KEY = 'newco.twinEditor.medium'
+const medium = ref((() => { try { const m = localStorage.getItem(MED_KEY); return m in MEDIA ? m : 'air' } catch { return 'air' } })())
+watch(medium, (m) => { try { localStorage.setItem(MED_KEY, m) } catch { /* 隐私模式 */ } })
+watch(sel, (id) => { if (id && group.value.length) group.value = []; if (id) selPipe.value = null })
+watch(group, (g) => { if (g.length) selPipe.value = null })
 function setPick(ids) { ids = [...new Set(ids)]; if (ids.length > 1) { sel.value = null; group.value = ids } else { group.value = []; sel.value = ids[0] ?? null } }
 // 看哪种：edit 编辑 / 2d 预览（和看板同一套 2D）/ 3d 预览。整份导入的图不能编辑，只有 2d / 3d
 const mode = ref('edit'), preview = computed(() => mode.value !== 'edit'), can3d = twin3dOk(), fb3d = ref('')
@@ -74,7 +90,7 @@ function setMode(m) {
   if (m === '3d' && mode.value !== '3d') before3d = mode.value
   if (m !== '3d') fromPub.value = false
   if (!(m === 'edit' && mode.value === '3d')) sel.value = null
-  group.value = []; placing.value = null; hoverAlign.value = null
+  group.value = []; placing.value = null; hoverAlign.value = null; selPipe.value = null; tool.value = 'select'; keyPipe.value = false
   mode.value = m; fb3d.value = ''
 }
 function leave3d(why = '') { setMode(before3d); fb3d.value = why }
@@ -115,6 +131,7 @@ async function load() {
     if (!canEditTwin(s)) { phase.value = 'denied'; return }
     if (['repo', 'local'].includes(s.source)) { phase.value = 'file'; return }   // 客户看到的是文件：平台发布会盖掉手写内容（§3.5）
     api.twinLibrary(sid).then((r) => { if (alive && Array.isArray(r?.templates)) tpls.value = r.templates }).catch(() => {})   // 读不到：格子按内置表出
+    api.twinExport(sid, { source: 'auto' }).then((r) => { if (alive && Array.isArray(r?.assets)) own.value = Object.fromEntries(r.assets.filter((a) => a && Array.isArray(a.ports)).map((a) => [a.id, a.ports])) }).catch(() => {})
     const [d, a] = await Promise.all([api.twinDraft(sid), api.twinPreview(sid, { source: 'auto' })])
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
@@ -148,16 +165,19 @@ function prune() {
   const has = (id) => applied.value?.devices.some((d) => d.id === id)
   if (sel.value && !has(sel.value)) sel.value = null
   if (group.value.some((id) => !has(id))) setPick(group.value.filter(has))
+  if (selPipe.value && !pipeInfo.value) selPipe.value = null
 }
 const keepLocal = () => (dirty.value ? local.write(sid, user(), { overlay: h.value.present, rev: saver.rev, count: mine.value.count }) : local.clear(sid, user()))
 // 恢复本地副本：算一步改动。草稿在这期间被人存过（draft_rev 变大了）就带当时的 draft_rev 存，让服务端报冲突、弹冲突窗，不悄悄盖掉别人的
 // 先改 draft_rev 再 act：act 会马上把本地副本重写一遍，要写进去的是旧的 draft_rev，不然再崩一次、再恢复就带着新的 draft_rev 悄悄盖掉对方
 function restoreLocal(lc) { if (lc.rev != null && lc.rev < saver.rev) saver.rev = lc.rev; act(lc.overlay, '恢复上次没保存的改动') }
-function onMove(id, xy) {
+function onMove(id, xy, pipeId) {
   const cur = shown.value.view2d?.nodes?.[id]
   if (cur && cur[0] === xy[0] && cur[1] === xy[1]) return   // 放回原处：连第一次的固化也不做（图没变，不该出草稿）
   const name = applied.value.devices.find((d) => d.id === id)?.name || id
-  act(growSize(moveNode(h.value.present, id, xy, ctx.value), [id], ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
+  const next = growSize(moveNode(h.value.present, id, xy, ctx.value), [id], ctx.value)
+  if (pipeId && isEl(id)) { insertInto(pipeId, id, next, `${name} 串进管道`, `${name} 串进了这根管道`); sel.value = id; return }
+  act(next, `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
   sel.value = id; say(`已移到 X ${xy[0]} Y ${xy[1]}`)
 }
 // 多选整体拖动 / 对齐 / 等距：一次一步
@@ -218,12 +238,14 @@ function onRename(id, v) { act(isEl(id) ? renameElement(h.value.present, id, v) 
 // ---------- F1：示意图元 ----------
 // 放下（左栏拖上来、点格子再点画布、键盘）：本站设备 = 摆上图（同拖动）；示意图元 = 加进 assets.add，自动选中，右栏马上能改名
 const takenIds = () => new Set([...(auto.value?.devices || []).flatMap((d) => [d.id, d.device].filter(Boolean)), ...addedOf(h.value.present).map((a) => a.id)])
-function onPlace(item, xy) {
+function onPlace(item, xy, pipeId) {
   placing.value = null
   if (!editing.value || preview.value) return
   if (item.kind === 'device') return onMove(item.id, xy)
   const id = newElementId(takenIds()), name = nextName(item.name || item.label, (applied.value?.devices || []).map((d) => d.name))
-  act(growSize(addElement(h.value.present, { id, template: item.template, name }, xy, ctx.value), [id], ctx.value), `加 ${name}`)
+  const next = growSize(addElement(h.value.present, { id, template: item.template, name }, xy, ctx.value), [id], ctx.value)
+  if (pipeId) insertInto(pipeId, id, next, `加 ${name}，串进管道`, `已加上 ${name}，串进了这根管道`)
+  else act(next, `加 ${name}`)
   sel.value = id; say(`已加上 ${name}，在 X ${xy[0]} Y ${xy[1]}`)
   return id
 }
@@ -291,6 +313,71 @@ async function toggleLib() {
   if (!libOpen.value && inLib) { await nextTick(); document.querySelector('[data-testid=twin-lib-toggle]')?.focus() }
 }
 async function findInLib() { libOpen.value = true; await nextTick(); lib.value?.focusSearch() }
+// ---------- F2：管道 ----------
+const pipes = computed(() => (applied.value ? pipesNow(h.value.present, applied.value) : []))
+const used = computed(() => [...usedPorts(pipes.value)])
+const manual = computed(() => isManual(h.value.present))
+const devOf = (id) => applied.value?.devices.find((d) => d.id === id)
+const endName = (e) => { const m = endOf(e), d = m && devOf(m[0]); return d ? `${d.name} · ${portLabel(d, m[1])}` : e }
+// 右栏的管道属性：选中的那根（图上画得出来的）
+const pipeInfo = computed(() => { const p = selPipe.value && pipes.value.find((x) => x.id === selPipe.value)
+  return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air' } : null })
+// 悬空管道（人管的管道里一端的设备或接口图上没有，服务端会去掉它）：还接着的那一端画红圈
+const dangling = computed(() => { if (!manual.value || !shown.value) return []
+  const N = shown.value.view2d?.nodes || {}, out = []
+  for (const p of manualPipes(h.value.present)) {
+    const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && templatePorts(d).includes(m[1]) && allowedPorts(d, h.value.present, own.value).includes(m[1]) ? m : null })
+    if (ends[0] && ends[1]) continue
+    const ok = ends.find(Boolean)
+    if (ok && N[ok[0]]) out.push({ x: N[ok[0]][0], y: N[ok[0]][1] })
+  }
+  return out })
+let asked = false
+/** 动管道的一步：管道还是自动的，先确认一次（之后整套归人管），继续了再做；这一步（接管 + 这次改动）撤销栈里算一步 */
+function pipeEdit(run, label, text) {
+  if (!editing.value || preview.value) return
+  const go = () => { act(run(h.value.present), label); if (text) say(text) }
+  if (manual.value || asked) return go()
+  ask.value = { title: '管道改成你来管？', text: '动了管道以后，管道就全部由你来管，以后新加的设备要自己连。继续？', acts: [{ label: '继续', run: () => { asked = true; go() } }] }
+}
+const WHY = { used: '这个接口已经接了管。要分支，拖一个「分气块」上来', self: '不能接到同一台设备上', port: '这台设备没有这个接口', missing: '设备不在图上' }
+function onConnect({ from, to }) {
+  const c = canConnect(h.value.present, applied.value, from, to)
+  if (!c.ok) { toast(WHY[c.why]); say(WHY[c.why]); return }
+  const id = newPipeId(pipes.value.map((p) => p.id)), A = endName(`${from.id}:${from.port}`), B = endName(`${to.id}:${to.port}`)
+  pipeEdit((o) => connectPipe(o, applied.value, { id, from, to, medium: medium.value }, own.value), `连管道 ${nameOf(from.id)} → ${nameOf(to.id)}`, `已连上：${A} 到 ${B}，${MEDIA[medium.value]}`)
+  return id
+}
+function pickPipe(id) { selPipe.value = id; if (id) { sel.value = null; group.value = []; say(`已选中管道：${pipeInfo.value?.from} 到 ${pipeInfo.value?.to}`) } }
+function onDeletePipe() { const p = pipeInfo.value; if (!p) return
+  pipeEdit((o) => deletePipe(o, applied.value, p.id), '删管道', `已删除管道，${kbd('⌘Z')} 可以撤销`) }
+function onSwap() { const p = pipeInfo.value; if (!p) return
+  pipeEdit((o) => swapPipe(o, applied.value, p.id), '对调流向', `已对调：现在从 ${p.to} 流到 ${p.from}`) }
+function onMedium(m) {
+  medium.value = m
+  const p = pipeInfo.value
+  if (p && p.medium !== m) pipeEdit((o) => setPipeMedium(o, applied.value, p.id, m), '改介质', `介质改成 ${MEDIA[m]}`)
+}
+function askGiveBack() { ask.value = { title: '把管道交还自动？', text: `手画的管道会全部丢掉，管道回到按设备清单自动连。可以撤销（${kbd('⌘Z')}）。`,
+  acts: [{ label: '交还自动', variant: 'destructive', run: () => { act(giveBackPipes(h.value.present), '把管道交还自动'); selPipe.value = null; say('管道已交还自动') } }] } }
+function setTool(t) { if (!editing.value || preview.value) return; tool.value = t; if (t === 'pipe') { placing.value = null; say('管道工具：从一个接口拖到另一个接口') } else say('选择工具') }
+// 串进管道：放下的示意图元（左栏拖来的 / 图上挪过去的）压在一根管道上 → 加 / 挪 + 断管串进去，一步
+function insertInto(pipeId, id, base, label, text) {
+  const dev = { id, template: addedOf(base).find((a) => a.id === id)?.template }
+  if (!inlinePorts(dev)) return act(base, label)
+  const nid = newPipeId(pipes.value.map((p) => p.id))
+  pipeEdit(() => splitPipe(base, applied.value, pipeId, dev, nid), label, text)
+}
+// ⇧P：选中设备后用键盘连管道（§6）
+function openKeyPipe() { if (!editing.value || preview.value) return; if (!sel.value) { toast('先选中一台设备，再按 ⇧P 连管道'); return } keyPipe.value = true }
+const keyOpts = computed(() => { if (!keyPipe.value || !shown.value) return { from: [], to: [] }
+  const N = shown.value.view2d?.nodes || {}, u = new Set(used.value), on = (shown.value.devices || []).filter((d) => N[d.id] && d.view !== '3d' && !unplaced.value.includes(d.id))
+  // 一个接入点一项（同画布上的圈：储气罐 in1–in8 合成「进口」，接到第一个空着的口）
+  const free = (d) => anchorsOf(d, [0, 0], box2D(d, autoLook(shown.value))).map((a) => ({ ...a, free: a.ports.filter((p) => !u.has(`${d.id}:${p}`)) }))
+    .filter((a) => a.free.length).map((a) => ({ id: d.id, port: a.free[0], label: `${d.name} · ${a.label}` }))
+  const me = on.find((d) => d.id === sel.value)
+  return { from: me ? free(me) : [], to: on.filter((d) => d.id !== sel.value).flatMap(free) } })
+async function onKeyConnect(from, to) { keyPipe.value = false; onConnect({ from, to }); await nextTick(); if (sel.value) canvas.value?.focusNode(sel.value) }
 function onTitle(t) { act(setTitle(h.value.present, t, ctx.value), '改标题') }
 function onReset(id) { act(resetNode(h.value.present, id, ctx.value), `回到自动位置 ${nameOf(id)}`); say(`${nameOf(id)} 回到了自动位置`) }
 // 已隐藏设备在右栏清单里显示隐藏前图上的名字（改过名的话，名字在 stash 里）
@@ -431,7 +518,7 @@ function tipSeen() { if (tip.value) { tip.value = false; ls((s) => s.setItem(TIP
 // 画布顶上的提示条：悬停对齐按钮时写预告（「点『左对齐』后 2# 会左移 18」），多选时写怎么挪
 const canvasHint = computed(() => (hoverAlign.value && alignTips.value[hoverAlign.value]) || (group.value.length > 1 && editing.value && !preview.value
   ? kbd(`已选 ${group.value.length} 个 · 整体拖动或用方向键挪 · 对齐按钮在顶栏和右栏`) : hint.value))
-const hint = computed(() => (editing.value && !preview.value && tip.value ? kbd('拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移 · ? 快捷键') : ''))
+const hint = computed(() => (editing.value && !preview.value && tip.value && tool.value !== 'pipe' ? kbd('拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移 · ? 快捷键') : ''))
 
 // F6：顶栏 → 画布 → 右栏 → 底栏之间跳（§6），焦点落到那一块的第一个能聚焦的东西（画布落到选中的那台或第一台）
 const keysOpen = ref(false)
@@ -444,15 +531,21 @@ function hop(d) {
 function key(e) {
   if (e.isComposing || (typing(e) && e.key !== 'F6')) return   // 打字、输入法选词时快捷键都不管；F6 是跳区键，输入框里也放行
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase()
-  if (ask.value || cfOpen.value || pubOpen.value || keysOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
+  if (ask.value || cfOpen.value || pubOpen.value || keysOpen.value || keyPipe.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
   if (mod && k === 's') { e.preventDefault(); save() }
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value && !preview.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value && !preview.value) { e.preventDefault(); doRedo() }
   else if (mod && k === 'a' && editing.value && !preview.value) { e.preventDefault(); selectAll() }
   else if (mod && k === 'd' && editing.value && !preview.value) { e.preventDefault(); if (sel.value) onDuplicate(sel.value) }
+  else if (!mod && !e.altKey && editing.value && !preview.value && k === 'p') { e.preventDefault(); e.shiftKey ? openKeyPipe() : setTool('pipe') }   // F2：P 管道工具，⇧P 用键盘连
+  else if (!mod && !e.altKey && !e.shiftKey && editing.value && !preview.value && k === 'v') { e.preventDefault(); setTool('select') }
+  else if (!mod && !e.altKey && editing.value && !preview.value && k === 'x' && pipeInfo.value) { e.preventDefault(); onSwap() }
+  else if (!mod && editing.value && !preview.value && pipeInfo.value && (k === 'delete' || k === 'backspace')) { e.preventDefault(); onDeletePipe() }
   else if (e.key === 'Escape') {
     if (placing.value) { placing.value = null; return }
+    if (selPipe.value) { selPipe.value = null; return }
+    if (tool.value === 'pipe') { setTool('select'); return }
     if (narrow.value && panelOpen.value) return togglePanel()
     if (narrowL.value && libOpen.value && document.querySelector('[data-testid=twin-library]')?.contains(document.activeElement)) return toggleLib()
     sel.value = null; group.value = []
@@ -501,6 +594,13 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
         <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-2xl:hidden">重新自动排布</span></button>
+        <span class="mx-0.5 h-5 w-px bg-border" />
+        <div class="inline-flex h-8 flex-none items-center gap-0.5 rounded-lg bg-muted p-0.75" role="group" aria-label="工具" data-testid="twin-tools">
+          <button v-for="t in [{ k: 'select', label: '选择', key: 'V', icon: MousePointer2 }, { k: 'pipe', label: '管道', key: 'P', icon: Spline }]" :key="t.k" type="button" :disabled="preview"
+            :class="['inline-flex h-full items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium disabled:opacity-40 [&_svg]:size-3.5', tool === t.k && !preview ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground']"
+            :aria-pressed="tool === t.k && !preview" :aria-keyshortcuts="t.key" :title="`${t.label}（${t.key}）`" :data-testid="`twin-tool-${t.k}`" @click="setTool(t.k)">
+            <component :is="t.icon" /><span class="max-xl:hidden">{{ t.label }}</span><kbd class="rounded border border-current/40 px-1 font-mono text-[10.5px] opacity-80 max-2xl:hidden">{{ t.key }}</kbd></button>
+        </div>
         <span class="mx-0.5 h-5 w-px bg-border max-[1399.98px]:hidden" />
         <AlignBar class="max-[1399.98px]:hidden" :n="preview ? 0 : group.length" :tips="alignTips" @run="onAlign" @hover="(k) => (hoverAlign = k)" />
       </template>
@@ -555,16 +655,19 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <Canvas v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
           @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
-          @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset" />
+          @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
+          :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" />
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
-          :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany" />
+          :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
+          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="pipes.length" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @give-back="askGiveBack" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />
     <p class="sr-only" aria-live="polite" data-testid="twin-said">{{ said }}</p>
     <Shortcuts v-model:open="keysOpen" />
+    <PipeKeys v-model:open="keyPipe" :from="keyOpts.from" :to="keyOpts.to" :name="sel ? nameOf(sel) : ''" @connect="onKeyConnect" />
 
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
