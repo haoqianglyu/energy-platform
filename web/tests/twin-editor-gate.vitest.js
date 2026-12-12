@@ -62,7 +62,7 @@ test('横过来的大屏手机（触屏、短边 < 760，宽度过 768）也按�
     twinPreview: vi.fn(async () => ({ layout: mockTwinLayout() })), twinLive: async () => null })
   const sw = Object.getOwnPropertyDescriptor(window.screen, 'width'), sh = Object.getOwnPropertyDescriptor(window.screen, 'height')
   Object.defineProperty(window.screen, 'width', { configurable: true, get: () => 932 }); Object.defineProperty(window.screen, 'height', { configurable: true, get: () => 430 })
-  const n0 = loaded.n
+  const n0 = loaded.n, mm = window.matchMedia
   try {
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }] })
     window.matchMedia = (q) => ({ matches: /pointer: coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })   // 宽度不算窄，只有触屏
@@ -73,5 +73,6 @@ test('横过来的大屏手机（触屏、短边 < 760，宽度过 768）也按�
     w.unmount(); document.body.innerHTML = ''
   } finally {
     for (const [k, d] of [['width', sw], ['height', sh]]) d ? Object.defineProperty(window.screen, k, d) : delete window.screen[k]
+    window.matchMedia = mm
   }
 })

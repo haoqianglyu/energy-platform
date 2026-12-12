@@ -8,10 +8,10 @@ import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const api = vi.hoisted(() => ({}))
-const gl = vi.hoisted(() => ({ ok: true, last: null }))
+const gl = vi.hoisted(() => ({ ok: true, last: null, weakPhone: false }))
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign(() => {}, { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }) }))
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.resolve({ items: [], total: 0 })) }) }))
-vi.mock('../src/admin/twin3d.js', () => ({ twin3dOk: () => gl.ok, env3d: () => (gl.ok ? { phone: false, webgl2: true, dpr: 1 } : null) }))
+vi.mock('../src/admin/twin3d.js', () => ({ twin3dOk: (ph) => gl.ok && !(ph && gl.weakPhone), env3d: () => (gl.ok ? { phone: false, webgl2: true, dpr: 1 } : null) }))
 vi.mock('../src/components/twin/Twin3D.vue', () => ({ __esModule: true,
   default: defineComponent({
     props: ['layout', 'live', 'selected', 'theme', 'quality', 'views'], emits: ['select', 'error', 'slow', 'shot'],
@@ -30,11 +30,14 @@ import TwinPublishDialog from '../src/admin/components/TwinPublishDialog.vue'
 const settle = async () => { for (let i = 0; i < 12; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
 const mounted = []
-let anim, mm, phone = false
+let anim, mm, phone = false, mqls = []
 beforeEach(() => {
-  gl.ok = true; gl.last = null; phone = false
+  gl.ok = true; gl.last = null; gl.weakPhone = false; phone = false; mqls = []
   anim = Element.prototype.animate; Element.prototype.animate = undefined; mm = window.matchMedia
-  window.matchMedia = (q) => ({ matches: phone && /max-width/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+  window.matchMedia = (q) => {   // 记下 change 回调：测试里改 phone 后 flip() 通知（useMediaQuery 跟着变）
+    const m = { get matches() { return phone && /max-width/.test(q) }, media: q, fns: [], addEventListener(_, f) { m.fns.push(f) }, removeEventListener() {}, addListener(f) { m.fns.push(f) }, removeListener() {} }
+    mqls.push(m); return m
+  }
   me.value = fixtureMe('platform_admin')
 })
 afterEach(() => {
@@ -215,6 +218,12 @@ describe('孪生图页签：预览「2D / 3D」', () => {
     expect($('twin3d-stub')).toBeNull(); expect(pressed('twin-dim-2d')).toBe('true'); expect($('twin-3d-fallback')).not.toBeNull()
     mounted.pop().unmount(); document.body.innerHTML = ''
     gl.ok = false; await tab(); expect($('twin-dim')).toBeNull()
+  })
+  test('3D 时窗口缩成手机宽度、这台设备手机档不够 3D：直接回 2D、开关收起，不转圈也不报「网络太慢」（Opus #192 第 2 轮）', async () => {
+    gl.weakPhone = true; await tab()
+    $('twin-dim-3d').click(); await settle(); expect($('twin3d-stub')).not.toBeNull()
+    phone = true; for (const m of mqls) for (const f of m.fns) f({ matches: m.matches, media: m.media }); await settle()
+    expect($('twin3d-stub')).toBeNull(); expect($('twin-3d-loading')).toBeNull(); expect($('twin-3d-fallback')).toBeNull(); expect($('twin-dim')).toBeNull()
   })
   test('手机宽度：3D 用低档画质', async () => {
     phone = true; await tab()
