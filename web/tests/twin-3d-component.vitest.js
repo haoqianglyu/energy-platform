@@ -327,3 +327,83 @@ describe('3D 取色：看板读根上的 token 不变，管理平台读 .twin-ho
     expect(pick(S.colors)).toEqual(['#0ca30c', '#fab219', '#d03b3b', '#6b747c', '#8d98a5', '#a3abb3', '#ffffff', '#1a9e93', '#3aa7bf'])
   })
 })
+
+// 看板总览卡片的 3D 画框约 1310 × 460（电脑 1440 宽）、管理平台编辑器 3D 预览约 1440 × 750
+const viewport = (W, H) => {
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.classList?.contains('tw3') ? W : 0 } })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return this.classList?.contains('tw3') ? H : 0 } })
+}
+test('细长站放进宽画框（看板卡片 1310 × 460）：全景改从正面斜看，不斜成对角线；用气车间墙整块在画内（Fable 12-12 评审）', async () => {
+  const L = read('tests/fixtures/twin-long-site.json')
+  viewport(1310, 460)
+  const { S } = await mount3d(L, { devices: {} }).finally(() => viewport(1280, 800))
+  expect(S.v2).toBe(true); expect(S.derived).toBe(true)
+  expect(S.long).toBe(true)                                     // 站形仍是细长站（手机竖屏照旧从一端看）
+  const dir = S.camera.position.clone().sub(S.controls.target).normalize()
+  const want = new THREE.Vector3(0.55, 1.15, 1).normalize()      // DIR_DERIVED：正面斜看
+  expect(dir.angleTo(want), `全景方向 ${dir.toArray().map((v) => v.toFixed(2))}`).toBeLessThan(0.05)
+  workshopInView(S, '细长站')
+})
+
+// 默认镜头不变的范围（#193 Codex 第 1 轮）：宽站任何画框、细长站竖屏和「收益不到 10%」的画框，镜头位置 / 目标和合并前（1294a54）逐位一致。
+// 基线是在合并前那一版上用同一 fixture、同一画框跑出来的
+const camAt = (S) => [...S.camera.position.toArray(), ...S.controls.target.toArray()].map((v) => +v.toFixed(3))
+const BEFORE = {
+  'demo 1280×800': [8.21, 15.064, 11.802, 1.719, 1.492, 0],
+  'demo 1440×750': [7.218, 12.989, 9.998, 1.719, 1.492, 0],
+  'demo 390×700': [18.391, 24.832, 6.335, 1.719, 1.492, 0],
+  'long 390×700': [11.898, 14.813, 3.687, 2.196, 1.23, 0],
+  'long 1280×800': [9.595, 10.108, 4.587, 2.196, 1.23, 0],
+}
+test.each(Object.keys(BEFORE))('默认镜头和合并前一致：%s（宽站 / 竖屏 / 细长站换方向收益不到 10%）', async (k) => {
+  const [site, size] = k.split(' '), [W, H] = size.split('×').map(Number)
+  viewport(W, H)
+  const { S } = await mount3d(site === 'demo' ? demo() : read('tests/fixtures/twin-long-site.json'), { devices: {} }).finally(() => viewport(1280, 800))
+  expect(S.homeWall).toBe(false)
+  camAt(S).forEach((v, i) => expect(v, `${k} 第 ${i} 位`).toBeCloseTo(BEFORE[k][i], 2))
+})
+
+// homeWall 只在「这一次取景换了方向」时为真：同一个实例上 宽 → 竖屏 → 宽 → 不够 10% 的画框 → 手写 home → 换宽站，每一步都重新算，不留旧值
+test('细长站换方向的状态不残留：竖屏、收益不够、手写 home、换站都清掉 homeWall，取景跟着变', async () => {
+  const L = read('tests/fixtures/twin-long-site.json')
+  const dirOf = (S) => S.camera.position.clone().sub(S.controls.target).normalize()
+  const FRONT = new THREE.Vector3(0.55, 1.15, 1).normalize(), END = new THREE.Vector3(1, 1.2, 0.62).normalize()
+  const step = async (W, H) => { viewport(W, H); window.__twin3d.resize(); await flushPromises() }
+  viewport(1310, 460)
+  const { x, S } = await mount3d(L, { devices: {} })
+  try {
+    expect(S.homeWall).toBe(true); expect(dirOf(S).angleTo(FRONT)).toBeLessThan(0.05)
+    await step(390, 700)                                             // 竖屏：专门的竖屏方向，不连墙
+    expect(S.homeWall).toBe(false)
+    camAt(S).forEach((v, i) => expect(v, `竖屏第 ${i} 位`).toBeCloseTo(BEFORE['long 390×700'][i], 2))   // 和直接竖屏打开一样
+    await step(1440, 750)                                            // 回到宽画框：再换一次
+    expect(S.homeWall).toBe(true); expect(dirOf(S).angleTo(FRONT)).toBeLessThan(0.05)
+    workshopInView(S, '细长站 1440 × 750')
+    await step(1280, 800)                                            // 收益不到 10%：照旧从一端看
+    expect(S.homeWall).toBe(false); expect(dirOf(S).angleTo(END)).toBeLessThan(0.05)
+    await step(1310, 460)
+    expect(S.homeWall).toBe(true)
+    await x.setProps({ layout: { ...L, scene: { ...L.scene, shots: [{ id: 'home', dir: [-0.45, 0.72, 1] }] } } }); await flushPromises()
+    expect(S.homeWall).toBe(false)                                   // 手写 home 方向优先，不连墙
+    expect(dirOf(S).angleTo(new THREE.Vector3(-0.45, 0.72, 1).normalize())).toBeLessThan(0.05)
+    await x.setProps({ layout: demo() }); await flushPromises()
+    expect(S.homeWall).toBe(false); expect(S.long).toBe(false)       // 换成宽站
+  } finally { viewport(1280, 800) }
+})
+
+// 带视角条（views）时的默认镜头和 view offset 也和合并前（1294a54）逐位一致：手机低档画质（视角条避让 58 px）、电脑高档（50 px）（Codex #193 第 2 轮）
+const LOWQ = { tier: 'low', pixelRatio: 1.5, shadows: false, fps: 30, labels: 8 }
+const BEFORE_VIEWS = {
+  'long 390×700 low': [11.898, 14.813, 3.687, 2.196, 1.23, 0, 27.969, 47.284],
+  'demo 390×700 low': [18.391, 24.832, 6.335, 1.719, 1.492, 0, -23.482, 37.601],
+  'demo 1280×800 high': [8.21, 15.064, 11.802, 1.719, 1.492, 0, 11.992, 1.229],
+  'long 1280×800 high': [10.012, 10.609, 4.846, 2.196, 1.23, 0, 83.853, 56.581],
+}
+test.each(Object.keys(BEFORE_VIEWS))('带视角条的默认镜头和合并前一致：%s', async (k) => {
+  const [site, size, tier] = k.split(' '), [W, H] = size.split('×').map(Number)
+  viewport(W, H)
+  const { S } = await mount3d(site === 'demo' ? demo() : read('tests/fixtures/twin-long-site.json'), { devices: {} }, { views: true, ...(tier === 'low' ? { quality: LOWQ } : {}) }).finally(() => viewport(1280, 800))
+  expect(S.homeWall).toBe(false)
+  const got = [...camAt(S), +S.offset.x.toFixed(3), +S.offset.y.toFixed(3)]
+  got.forEach((v, i) => expect(v, `${k} 第 ${i} 位`).toBeCloseTo(BEFORE_VIEWS[k][i], 2))
+})

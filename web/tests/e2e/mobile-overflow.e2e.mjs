@@ -85,7 +85,11 @@ const INIT = (theme) => {
 }
 const MIN_TEXT = 20
 // 清单里的 storage：这一页加载前写进 localStorage。每一页都是新开的浏览器上下文，量完不用删，带不到别的页
-const withStorage = (page, pg) => (pg.storage ? page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, pg.storage) : null)
+// 清单里的 cores：报给页面的 CPU 核数（手机 3D 要 ≥ 6 核才开，twin/quality.js；CI 机器 4 核，要量 3D 的页按 8 核报）
+const withStorage = async (page, pg) => {
+  if (pg.cores) await page.addInitScript((n) => Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => n }), pg.cores)
+  if (pg.storage) await page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, pg.storage)
+}
 
 // 量横向溢出，三种办法都用：
 // ① 文档和 <main> 的 scrollWidth > clientWidth；
@@ -260,6 +264,12 @@ async function main() {
   const srv = await devServer()
   let browser
   try { browser = await chromium.launch({ channel: process.env.CH || undefined }) } catch (e) { await srv.stop(); throw e }
+  // 清单里带 gl 的页（要量 3D 的）：CI（Linux、没有 GPU）上另起一个带 ANGLE + SwiftShader 软件 WebGL 的浏览器，只给这几页用（#193）。
+  // 不给所有页用：软件合成慢，别的页弹窗进场动画会被量在半路（CI 上 39px 高的按钮、伸出视口的表单）。本机有 GPU，同一个浏览器
+  let glBrowser = browser
+  if (process.platform === 'linux' && PAGES.some((p) => p.gl && (!ONLY || p.name.includes(ONLY)))) {
+    glBrowser = await chromium.launch({ channel: process.env.CH || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+  }
   // 起着的确实是本项目的 dev server（不是别的东西占着这个地址）
   const home = await (await fetch(srv.base + '/admin.html')).text().catch(() => '')
   if (!home.includes('/src/admin/main.js')) { await browser.close(); await srv.stop(); throw new Error(`${srv.base} 不是本项目的 dev server（/admin.html 里没有 /src/admin/main.js）`) }
@@ -268,8 +278,8 @@ async function main() {
   if (!pages.length) fail(`清单里没有名字带「${ONLY}」的页面`)
   // 每一页（预热、量、自检的每一项）都在自己新开的浏览器上下文里：并发时页面之间不共用 localStorage / sessionStorage / 假数据状态，
   // 也就不需要量完再把清单里的 storage 删掉。手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 list-layout.e2e.mjs）
-  const inCtx = async (opts, theme, fn) => {
-    const ctx = await browser.newContext(opts)
+  const inCtx = async ({ gl, ...opts }, theme, fn) => {
+    const ctx = await (gl ? glBrowser : browser).newContext(opts)
     try { await ctx.addInitScript(INIT, theme); return await fn(await ctx.newPage()) } finally { await ctx.close().catch(() => {}) }
   }
   const mobile = (vp) => ({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
@@ -283,7 +293,7 @@ async function main() {
       await pool(todo, N, async (pg) => {
         let err = null
         const note = (e) => { err = err || e }
-        await inCtx({ viewport: { width: 390, height: 844 } }, null, async (page) => {
+        await inCtx({ viewport: { width: 390, height: 844 }, gl: pg.gl }, null, async (page) => {
           await withStorage(page, pg)
           if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
           await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(note)
@@ -305,7 +315,7 @@ async function main() {
     const pairs = [...vps.flatMap((vp) => pages.filter((p) => !p.viewports).map((pg) => [vp, pg])),
       ...pages.filter((p) => p.viewports).flatMap((pg) => pg.viewports.filter((v) => !process.env.VP || v.name === process.env.VP).map((vp) => [vp, pg]))]
     measured = pairs.length
-    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx(mobile(vp), 'light', async (page) => {
+    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx({ ...mobile(vp), gl: pg.gl }, 'light', async (page) => {
       const tag = `${vp.name} ${pg.name}`
       await withStorage(page, pg)
       const errors = []
@@ -339,6 +349,23 @@ async function main() {
           else if (/\btw2d-scroll\b/.test(r.cls) || r.sw > r.cw) problems.push(`${s} 要横向滚动：内容宽 ${r.sw} / 可见 ${r.cw}${/\btw2d-scroll\b/.test(r.cls) ? '，进了横滑模式（tw2d-scroll）' : ''}`)
         }
         if (pg.twin) for (const m of await twinCheck(page, TWIN_SMALL)) problems.push(m)
+        if (pg.corner) {   // 这块缩在画框右下角（手机 3D 视角条，#193）：贴右、贴底（≤ 16 px），宽不超过画框的 maxW；画面上的设备标签一个都不压
+          const { el, box, maxW } = pg.corner
+          const r = await page.evaluate(({ el, box }) => {
+            const e = document.querySelector(el), b = e?.closest(box)
+            if (!e || !b) return null
+            const q = e.getBoundingClientRect(), f = b.getBoundingClientRect()
+            const hit = [...b.querySelectorAll('.tw3-lbl')].filter((l) => l.offsetParent && getComputedStyle(l).visibility !== 'hidden' && getComputedStyle(l).opacity !== '0').map((l) => [l.textContent.trim(), l.getBoundingClientRect()])
+              .filter(([, a]) => a.right > q.left && a.left < q.right && a.bottom > q.top && a.top < q.bottom).map(([t]) => t)
+            return { right: f.right - q.right, bottom: f.bottom - q.bottom, w: q.width / f.width, hit }
+          }, { el, box })
+          if (!r) problems.push(`找不到 ${el}（或它不在 ${box} 里）`)
+          else {
+            if (r.right < 0 || r.right > 16 || r.bottom < 0 || r.bottom > 16) problems.push(`${el} 应贴在画框右下角：离右 ${Math.round(r.right)} px、离底 ${Math.round(r.bottom)} px`)
+            if (r.w > maxW) problems.push(`${el} 宽占画框 ${Math.round(r.w * 100)}%，应 ≤ ${Math.round(maxW * 100)}%（缩成右下角小条，不横贯底部）`)
+            if (r.hit.length) problems.push(`${el} 压住了设备标签：${r.hit.join('、')}`)
+          }
+        }
         if (pg.minH) {   // 这块的高度下限（1280 展示模式的工艺图，组态孪生图-3D方案 §4）
           const h = await page.locator(pg.minH[0]).first().evaluate((el) => el.getBoundingClientRect().height).catch(() => 0)
           if (h < pg.minH[1]) problems.push(`${pg.minH[0]} 高 ${Math.round(h)} px，应 ≥ ${pg.minH[1]} px`)
@@ -405,7 +432,7 @@ async function main() {
     order = vps.flatMap((vp) => tags.filter((t) => t.vp === vp).map((t) => t.tag))
     await pool(jobs, N, (job) => job())
   } finally {
-    await browser.close(); await srv.stop()
+    if (glBrowser !== browser) await glBrowser.close(); await browser.close(); await srv.stop()
   }
   if (fails.length) { console.log('\n失败汇总（按清单顺序：视口 → 页 → 自检）：'); for (const m of inListOrder(fails, order)) console.log('FAIL ' + m) }
   console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页，共量了 ${measured} 个「页 × 视口」）`)

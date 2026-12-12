@@ -285,6 +285,7 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     x.anchor = wall.position.clone().setY(H + 0.1)
     x.box.union(new THREE.Box3().setFromObject(wall))
     x.wall = new THREE.Box3().setFromCenterAndSize(x.anchor, new THREE.Vector3(0.6, 0.3, 0.6))   // 全景要把「用气车间」标签框进来（Twin3D homeBoxes）
+    x.wallBox = new THREE.Box3().setFromObject(wall)                // 整块墙（Twin3D 选全景方向时要求它整块在画内）
   }
   // 一体机里的件（自带储气罐）：宿主模型里 userData.part = 槽名 的网格归它
   for (const d of layout.devices) {
