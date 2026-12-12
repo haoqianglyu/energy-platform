@@ -315,7 +315,8 @@ async function main() {
     const pairs = [...vps.flatMap((vp) => pages.filter((p) => !p.viewports).map((pg) => [vp, pg])),
       ...pages.filter((p) => p.viewports).flatMap((pg) => pg.viewports.filter((v) => !process.env.VP || v.name === process.env.VP).map((vp) => [vp, pg]))]
     measured = pairs.length
-    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx({ ...mobile(vp), gl: pg.gl }, 'light', async (page) => {
+    const glJobs = []   // 要 WebGL 的页（swiftshader 软渲染，很吃 CPU）单独排成一队、一次一个：4 核机器上几个一起跑，3D 建场景会拖过等待时间（12-11 偶发超时）
+    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), (pg.gl ? glJobs : jobs).push(() => inCtx({ ...mobile(vp), gl: pg.gl }, 'light', async (page) => {
       const tag = `${vp.name} ${pg.name}`
       await withStorage(page, pg)
       const errors = []
@@ -326,7 +327,7 @@ async function main() {
         await page.goto(url(pg), { waitUntil: 'domcontentloaded' })
         await settle(page, contentSel(pg))
         for (const s of pg.steps || []) { await doStep(page, s); await settle(page, contentSel(pg)) }
-        if (pg.ready) { await page.locator(pg.ready).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 15000 }); await sleep(400) }   // 多等一下：对话框的进场动画带缩放，没放完量出来的尺寸偏小
+        if (pg.ready) { await page.locator(pg.ready).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: pg.gl ? 45000 : 15000 }); await sleep(400) }   // 多等一下：对话框的进场动画带缩放，没放完量出来的尺寸偏小
         // 没有被守卫踢到别的页面（踢走了量的就不是这一页）
         const at = pg.app === 'admin' ? new URL(page.url()).hash.slice(1).split('?')[0] : new URL(page.url()).pathname
         if (at !== pg.path) throw new Error(`打开的是 ${pg.path}，停在了 ${at || '/'}`)
@@ -430,7 +431,7 @@ async function main() {
       })
     }
     order = vps.flatMap((vp) => tags.filter((t) => t.vp === vp).map((t) => t.tag))
-    await pool(jobs, N, (job) => job())
+    await Promise.all([pool(jobs, N, (job) => job()), pool(glJobs, 1, (job) => job())])
   } finally {
     if (glBrowser !== browser) await glBrowser.close(); await browser.close(); await srv.stop()
   }
