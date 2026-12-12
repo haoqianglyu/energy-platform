@@ -274,7 +274,7 @@ export function deleteElement(ov, id) {
   const left = arr(getIn(o, ADD)).filter((a) => !(isObj(a) && a.id === id))
   if (left.length) setIn(o, ADD, left)
   else unsetIn(o, ADD)
-  for (const path of [NODES, ['assets', 'patch'], ['bindings'], ['views', '2d', 'labels'], ['views', '2d', 'bars'], ['views', '3d', 'place']]) unsetIn(o, [...path, id])
+  for (const path of [NODES, ['assets', 'patch'], ['bindings'], ['views', '2d', 'labels'], ['views', '2d', 'bars'], AUTO, ['views', '3d', 'place']]) unsetIn(o, [...path, id])
   // 3D 里放在它上面的（place.X.on === id）：位置是相对它的，它没了就一起拿掉，回到自动摆放（留着服务端会忽略并报 overlay_orphan）
   const P = getIn(o, ['views', '3d', 'place'])
   if (isObj(P)) for (const [k, v] of Object.entries(P)) if (isObj(v) && v.on === id) unsetIn(o, ['views', '3d', 'place', k])
