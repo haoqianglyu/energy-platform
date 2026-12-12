@@ -170,8 +170,10 @@ class ExtractTest(unittest.TestCase):
         self.assertIsNone(run("points.csv")[1])   # 本进程照常，下一份照常抽
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "RLIMIT_AS 只在 Linux 上收紧（macOS 不支持，本机开发时不限）")
-    def test_memory_limit(self):   # 走真实的 main：mem_mb 一路传到 setrlimit。40 MB 连 openpyxl 都导入不了
-        got, err = PE.extract((FIX / "points.xlsx").read_bytes(), XLSX, mem_mb=40)
+    def test_memory_limit(self):   # 走真实的 main：mem_mb 一路传到 setrlimit
+        # 上限压到 1 MB（比解释器起来后已占的地址空间还小）：之后任何新的内存映射都失败，导入 openpyxl 必然出错。
+        # 40 MB 在 CI 的 Linux 上不够小，openpyxl 照样能导入（CI 第一次跑时发现），所以不用一个「看起来够小」的数
+        got, err = PE.extract((FIX / "points.xlsx").read_bytes(), XLSX, mem_mb=1)
         self.assertIsNone(got)
         self.assertIn(err, (PE.OOM, PE.CRASHED))
         self.assertIsNone(PE.extract((FIX / "points.xlsx").read_bytes(), XLSX)[1])   # 默认上限照常抽
