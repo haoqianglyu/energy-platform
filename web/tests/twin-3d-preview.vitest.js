@@ -75,10 +75,24 @@ describe('编辑器：编辑 / 2D 预览 / 3D 预览', () => {
     expect(gl.last.p.layout.view2d.nodes.c1).toEqual([x + 40, y])
     expect(gl.last.p.layout.devices.map((d) => d.id)).toEqual(mockTwinLayout().devices.map((d) => d.id))
     expect(gl.last.p.live.devices.c1.state).toBe('LOAD'); expect(gl.last.p.quality.tier).toBe('high')
-    expect($('twin-3d-banner').textContent).toContain('含没发布的改动')
-    // 回到编辑：画布回来，刚才那步还能撤销
+    expect($('twin-3d-banner').textContent).toContain('草稿，客户还看不到'); expect($('twin-3d-banner').dataset.state).toBe('draft')
+    // 只看不改：撤销 / 重做 / 自动排布置灰，⌘Z、Delete、H 都不动历史
+    expect($('twin-undo').disabled).toBe(true); expect($('twin-relayout').disabled).toBe(true)
+    const key = async (k, o = {}) => { window.dispatchEvent(new KeyboardEvent('keydown', { key: k, cancelable: true, ...o })); await settle() }
+    gl.last.emit('select', 'c1'); await settle()
+    await key('z', { metaKey: true }); await key('Delete'); await key('h')
+    expect(gl.last.p.layout.view2d.nodes.c1).toEqual([x + 40, y]); expect(gl.last.p.layout.devices.some((d) => d.id === 'c1')).toBe(true)
+    // 回到编辑：画布回来，3D 里选中的那台还选着，刚才那步还能撤销
     $('twin-mode-edit').click(); await settle()
-    expect($('twin3d-stub')).toBeNull(); expect(cv().props('preview')).toBe(false); expect($('twin-undo').disabled).toBe(false)
+    expect($('twin3d-stub')).toBeNull(); expect(cv().props('preview')).toBe(false); expect(cv().props('selected')).toBe('c1'); expect($('twin-undo').disabled).toBe(false)
+  })
+  test('没改动时提示条是灰的，写「和已发布的第 N 版一样」', async () => {
+    await editor()
+    $('twin-mode-3d').click(); await settle()
+    expect($('twin-3d-banner').dataset.state).toBe('same'); expect($('twin-3d-banner').textContent).toContain('和已发布的第 7 版一样')
+    // 加载完：没有转圈；左下角操作提示，第一次动手后消失
+    expect($('twin-3d-loading')).toBeNull(); expect($('twin-3d-hint').textContent).toContain('拖动旋转')
+    $('twin-3d-preview').dispatchEvent(new Event('pointerdown')); await settle(); expect($('twin-3d-hint')).toBeNull()
   })
   test('3D 里点设备选中，再点取消；2D 预览照旧（画布只读）', async () => {
     const { cv } = await editor()
@@ -88,12 +102,44 @@ describe('编辑器：编辑 / 2D 预览 / 3D 预览', () => {
     $('twin-mode-2d').click(); await settle()
     expect($('twin3d-stub')).toBeNull(); expect(cv().props('preview')).toBe(true); expect(pressed('twin-mode-2d')).toBe('true')
   })
-  test('3D 出错 / 太卡：退回 2D 预览并写原因；再点 3D 原因消失', async () => {
+  test('3D 出错 / 太卡：回到进 3D 之前的那一态并写原因，「再试一次」回 3D；换模式原因消失', async () => {
     await editor()
     $('twin-mode-3d').click(); await settle(); gl.last.emit('error', new Error('lost')); await settle()
-    expect($('twin3d-stub')).toBeNull(); expect(pressed('twin-mode-2d')).toBe('true'); expect($('twin-3d-fallback').textContent).toContain('WebGL')
-    $('twin-mode-3d').click(); await settle(); expect($('twin-3d-fallback')).toBeNull()
-    gl.last.emit('slow', 80); await settle(); expect($('twin-3d-fallback').textContent).toContain('80 ms')
+    expect($('twin3d-stub')).toBeNull(); expect(pressed('twin-mode-edit')).toBe('true'); expect($('twin-3d-fallback').textContent).toContain('WebGL')
+    expect($('twin-3d-fallback').textContent).not.toContain('刷新')
+    $('twin-3d-retry').click(); await settle(); expect($('twin3d-stub')).not.toBeNull(); expect($('twin-3d-fallback')).toBeNull()
+    $('twin-mode-2d').click(); await settle(); $('twin-mode-3d').click(); await settle()
+    gl.last.emit('slow', 80); await settle()
+    expect(pressed('twin-mode-2d')).toBe('true'); expect($('twin-3d-fallback').textContent).toContain('这台设备'); expect($('twin-3d-fallback').textContent).toContain('80 ms')
+    $('twin-mode-edit').click(); await settle(); expect($('twin-3d-fallback')).toBeNull()
+  })
+  test('发布弹窗「看 3D 效果」→ 3D，提示条「继续发布」回弹窗，备注还在；弹窗里「定位」回到编辑', async () => {
+    await editor()
+    api.twin = async () => ({ ...ST, draft_rev: 6, draft: { mode: 'overlay', changes: 1, summary: '移动 1 台' } })
+    api.twinVersions = async () => ({ items: [{ seq: 7 }] })
+    const { cv } = { cv: () => mounted[0].findComponent(Canvas) }
+    const [x, y] = freeze2D(mockTwinLayout()).c1
+    cv().vm.$emit('move', 'c1', [x + 40, y]); await settle()
+    $('twin-editor-publish').click(); await settle()
+    const note = $('twin-publish-note'); note.value = '收一下'; note.dispatchEvent(new Event('input')); await settle()
+    $('twin-publish-3d').click(); await settle()
+    expect($('twin-publish-dialog')?.dataset.state).not.toBe('open'); expect(pressed('twin-mode-3d')).toBe('true')
+    $('twin-3d-continue').click(); await settle()
+    expect($('twin-publish-dialog')).not.toBeNull(); expect($('twin-publish-note').value).toBe('收一下')
+    // 弹窗里点「定位」：回到编辑、画布选中那台
+    mounted[0].findComponent(TwinPublishDialog).vm.$emit('locate', 'c1'); await settle()
+    expect(pressed('twin-mode-edit')).toBe('true'); expect(cv().props('selected')).toBe('c1')
+  })
+  test('整份导入的图：只有 2D / 3D 两项，2D 按下', async () => {
+    await editor(); api.twinPreview = vi.fn(async () => ({ layout: mockTwinLayout(), issues: [] }))
+    mounted.pop().unmount(); document.body.innerHTML = ''
+    stub(); api.twinDraft = async () => ({ draft_rev: 5, mode: 'full', content: { schema: 'x' } })
+    const routes = [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }]
+    const router = createRouter({ history: createMemoryHistory(), routes }); router.push('/projects/21/twin'); await router.isReady()
+    mounted.push(mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })); await settle()
+    expect($('twin-full-banner')).not.toBeNull(); expect($('twin-mode-edit')).toBeNull(); expect(pressed('twin-mode-2d')).toBe('true')
+    $('twin-mode-3d').click(); await settle()
+    expect($('twin-full-banner')).toBeNull(); expect($('twin-3d-banner').textContent).toContain('整份导入的图')
   })
   test('设备不够（没有 WebGL 等）：不出「3D 预览」', async () => {
     gl.ok = false; await editor()
@@ -101,7 +147,7 @@ describe('编辑器：编辑 / 2D 预览 / 3D 预览', () => {
   })
 })
 
-describe('发布弹窗「先看 3D」', () => {
+describe('发布弹窗「看 3D 效果」', () => {
   const dlg = (props) => { const w = mount(TwinPublishDialog, { props: { open: true, project: { id: 21 }, status: { ...ST, draft: { changes: 1 } }, nextSeq: 8, ...props }, attachTo: document.body }); mounted.push(w); return w }
   test('编辑器里给（view3d）：点了抛 view3d；页签里不给', async () => {
     stub()

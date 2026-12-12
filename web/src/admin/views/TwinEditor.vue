@@ -13,7 +13,7 @@ import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount 
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, Keyboard } from '@lucide/vue'
+import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, Keyboard } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -48,11 +48,32 @@ const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.pr
 // 看哪种：edit 编辑 / 2d 预览（和看板同一套 2D）/ 3d 预览。整份导入的图不能编辑，只有 2d / 3d
 const mode = ref('edit'), preview = computed(() => mode.value !== 'edit'), can3d = twin3dOk(), fb3d = ref('')
 const active = computed(() => (fullLay.value && mode.value === 'edit' ? '2d' : mode.value))
-function setMode(m) { mode.value = m; sel.value = null; if (m === '3d') fb3d.value = '' }
-function on3dFallback(why) { fb3d.value = why; mode.value = '2d' }
-const modes = computed(() => [...(fullLay.value ? [] : [{ k: 'edit', label: '编辑', icon: Pencil, tip: '拖设备调位置' }]),
-  { k: '2d', label: fullLay.value ? '2D' : '2D 预览', icon: Eye, tip: '只看效果，和看板同一套 2D' },
-  ...(can3d ? [{ k: '3d', label: '3D 预览', icon: Box, tip: '这份图在看板 3D 孪生里的样子（含没发布的改动）' }] : [])])
+// 切模式：3D 里选中的那台回到编辑时留着（编辑 ↔ 2D 预览照旧清掉）；退回 2D 的原因只在刚退回的那次显示。
+// 3D 没出来（出错 / 太卡 / 加载中点「回到 2D」）回到进 3D 之前的那一态（Fable 12-12）；从发布弹窗「看 3D 效果」来的，提示条上有「继续发布」
+let before3d = 'edit'
+const fromPub = ref(false)
+function setMode(m) {
+  if (m === '3d' && mode.value !== '3d') before3d = mode.value
+  if (m !== '3d') fromPub.value = false
+  if (!(m === 'edit' && mode.value === '3d')) sel.value = null
+  mode.value = m; fb3d.value = ''
+}
+function leave3d(why = '') { setMode(before3d); fb3d.value = why }
+// 有没有客户还看不到的改动：草稿、没存上的、这次打开后做过的
+const unpublished = computed(() => hasDraft.value || dirty.value || h.value.past.length > 0)
+const banner3d = computed(() => (fullLay.value ? '3D 预览 · 整份导入的图 · 只看不改'
+  : unpublished.value ? '3D 预览 · 草稿，客户还看不到 · 只看不改'
+  : `3D 预览 · 和${st.value?.published ? `已发布的第 ${st.value.published.seq} 版` : '客户现在看到的'}一样 · 只看不改`))
+const modes = computed(() => [...(fullLay.value ? [] : [{ k: 'edit', label: '编辑', short: '编辑', icon: Pencil, tip: '拖设备调位置' }]),
+  { k: '2d', label: fullLay.value ? '2D' : '2D 预览', short: '2D', icon: Layers, tip: '只看效果，和看板同一套 2D' },
+  ...(can3d ? [{ k: '3d', label: '3D 预览', short: '3D', icon: Box, tip: '这份图在看板 3D 孪生里的样子（含没发布的改动）' }] : [])])
+// 编辑器就绪后浏览器空闲时先把 3D 分包取下来（电脑才进得了编辑器；手机门口不预取），点 3D 时就不用等下载
+let prefetched = false
+function prefetch3d() {
+  if (prefetched) return; prefetched = true
+  const go = () => import('@/components/twin/Twin3D.vue').catch(() => {})   // 失败不管：点 3D 时会再取、再报
+  globalThis.requestIdleCallback ? requestIdleCallback(go, { timeout: 5000 }) : setTimeout(go, 2000)
+}
 const ctx = computed(() => ({ auto: auto.value, layout: applied.value, freeze: freeze2D }))
 // 画布：整份导入的图（full）画服务端合并的结果、只能看；其余画即时合并，没坐标的按自动位置补上
 // 右栏正在打的名字（还没回车）先画到图上
@@ -89,6 +110,7 @@ async function load() {
     issues.value = (src && o.editable ? await api.twinPreview(sid, { source: src }).catch(() => a) : a).issues || []
     if (!o.editable) fullLay.value = (await api.twinPreview(sid, { source: d.content ? 'draft' : 'published' })).layout
     phase.value = a.layout?.devices?.length ? 'ready' : 'empty'
+    if (can3d && phase.value === 'ready') prefetch3d()
     if (sel.value && !applied.value?.devices.some((x) => x.id === sel.value)) sel.value = null   // ?select= 指向不存在 / 已隐藏的设备：不选
   } catch (e) { err.value = errText(e); phase.value = 'error' }
 }
@@ -306,8 +328,8 @@ function key(e) {
   if (ask.value || cfOpen.value || pubOpen.value || keysOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
   if (mod && k === 's') { e.preventDefault(); save() }
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
-  else if (mod && k === 'z' && editing.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
-  else if (mod && k === 'y' && editing.value) { e.preventDefault(); doRedo() }
+  else if (mod && k === 'z' && editing.value && !preview.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
+  else if (mod && k === 'y' && editing.value && !preview.value) { e.preventDefault(); doRedo() }
   else if (e.key === 'Escape') {
     if (narrow.value && panelOpen.value) return togglePanel()
     sel.value = null
@@ -344,10 +366,10 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
       </template>
       <template v-if="editing">
         <span class="mx-0.5 h-5 w-px bg-border" />
-        <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="!canUndo(h)" :title="UNDO" :aria-label="UNDO" data-testid="twin-undo" @click="doUndo"><Undo2 class="size-4" /></button>
-        <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="!canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
+        <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canUndo(h)" :title="UNDO" :aria-label="UNDO" data-testid="twin-undo" @click="doUndo"><Undo2 class="size-4" /></button>
+        <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
-        <button type="button" :class="G" :disabled="!Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-lg:hidden">重新自动排布</span></button>
+        <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-lg:hidden">重新自动排布</span></button>
       </template>
       <div class="ml-auto flex flex-none items-center gap-2">
         <span v-if="editing" class="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-muted-foreground" role="status" data-testid="twin-save-state" :data-state="state">
@@ -360,7 +382,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
 <div v-if="phase === 'ready'" class="inline-flex h-8 flex-none items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="编辑还是预览" data-testid="twin-mode">
           <button v-for="m in modes" :key="m.k" type="button" :class="['inline-flex h-full items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-3.5',
             active === m.k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground']"
-            :aria-pressed="active === m.k" :title="m.tip" :aria-label="m.label" :data-testid="`twin-mode-${m.k}`" @click="setMode(m.k)"><component :is="m.icon" /><span class="max-lg:hidden">{{ m.label }}</span></button>
+            :aria-pressed="active === m.k" :title="m.tip" :aria-label="m.label" :data-testid="`twin-mode-${m.k}`" @click="setMode(m.k)"><component :is="m.icon" /><span class="max-lg:hidden">{{ m.label }}</span><span class="lg:hidden">{{ m.short }}</span></button>
         </div>
         <Button v-if="editing" variant="outline" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" :disabled="saver.busy" aria-label="保存" data-testid="twin-save" @click="save"><Save /><span class="max-md:hidden">保存</span><kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground max-lg:hidden">{{ kbd('⌘S') }}</kbd></Button>
         <Button v-if="editing" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" title="先存草稿，再发布" :aria-keyshortcuts="kbd('⌘↵')" aria-label="发布…" data-testid="twin-editor-publish" @click="publish"><Upload /><span class="max-md:hidden">发布…</span></Button>
@@ -382,14 +404,16 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         </div>
       </div>
       <template v-else>
-        <p v-if="fb3d && mode === '2d'" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" role="status" data-testid="twin-3d-fallback">
-          <TriangleAlert class="size-4" />{{ fb3d }}</p>
-        <p v-else-if="fullLay" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
+        <p v-if="fb3d && mode !== '3d'" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" role="status" data-testid="twin-3d-fallback">
+          <TriangleAlert class="size-4" />{{ fb3d }}<button type="button" class="font-medium text-primary hover:underline" data-testid="twin-3d-retry" @click="setMode('3d')">再试一次</button></p>
+        <p v-else-if="fullLay && mode !== '3d'" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
           <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
         <div v-if="mode === '3d'" class="relative flex min-w-0 flex-1 flex-col bg-[var(--tw-bg)]">
-          <p class="flex flex-none items-center justify-center gap-2 border-b bg-card px-4 py-1.5 text-[12.5px] text-muted-foreground" data-testid="twin-3d-banner">
-            <Box class="size-3.5" />3D 预览 · {{ fullLay ? '整份导入的图' : hasDraft || dirty || h.past.length ? '含没发布的改动' : '和客户现在看到的一样' }} · 只看不改 · 拖动旋转、滚轮缩放</p>
-          <TwinView3D class="min-h-0 flex-1" :layout="shown" :live="live" :selected="sel" @select="(id) => (sel = sel === id ? null : id)" @fallback="on3dFallback" />
+          <p class="flex h-9 flex-none items-center justify-center gap-2 border-b px-4 text-[12.5px]" :class="unpublished && !fullLay ? 'bg-warning/15 font-medium text-warning-ink' : 'bg-card text-muted-foreground'"
+             :data-state="unpublished && !fullLay ? 'draft' : 'same'" data-testid="twin-3d-banner">
+            <Box class="size-3.5" />{{ banner3d }}
+            <Button v-if="fromPub && editing" size="sm" class="ml-3 h-7 gap-1.5" data-testid="twin-3d-continue" @click="publish"><Upload />继续发布</Button></p>
+          <TwinView3D class="min-h-0 flex-1" :layout="shown" :live="live" :selected="sel" @select="(id) => (sel = sel === id ? null : id)" @fallback="leave3d" @back="leave3d()" />
         </div>
         <Canvas v-else ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset" />
@@ -405,7 +429,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
     <TwinPublishDialog v-model:open="pubOpen" :project="{ id: sid }" :status="st" :next-seq="nextSeq" locate @published="onPublished" @conflict="refresh"
-      @locate="(id) => { pubOpen = false; pick(id, true) }" :view3d="can3d" @view3d="pubOpen = false; setMode('3d')" />
+      @locate="async (id) => { pubOpen = false; if (preview) { setMode('edit'); await nextTick() } pick(id, true) }" :view3d="can3d" @view3d="pubOpen = false; setMode('3d'); fromPub = true" />
     <Dialog :open="!!ask" @update:open="(o) => !o && !busy && !ask?.must && (ask = null)">
       <DialogContent class="sm:max-w-md" :show-close-button="!ask?.must" data-testid="twin-editor-ask">
         <DialogHeader><DialogTitle>{{ ask?.title }}</DialogTitle><DialogDescription>{{ ask?.text }}</DialogDescription></DialogHeader>

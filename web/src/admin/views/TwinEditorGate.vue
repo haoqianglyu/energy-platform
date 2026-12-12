@@ -62,11 +62,12 @@ const copy = async () => { try { await navigator.clipboard.writeText(location.hr
         <div class="flex items-center gap-2 border-b px-3.5 py-2.5 text-[13px] font-medium"><Eye class="size-4" />{{ draft ? '草稿' : '客户现在看到的' }} · 只读预览
           <Badge v-if="draft" variant="outline" class="border-transparent bg-warning/15 text-warning-ink">未发布</Badge>
           <div v-if="can3d && pv?.layout" class="ml-auto inline-flex h-9 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="2D 还是 3D" data-testid="twin-dim">
-            <button type="button" :class="seg(dim === '2d')" :aria-pressed="dim === '2d'" data-testid="twin-dim-2d" @click="dim = '2d'"><Layers />2D</button>
+            <button type="button" :class="seg(dim === '2d')" :aria-pressed="dim === '2d'" data-testid="twin-dim-2d" @click="dim = '2d'; fb3d = ''"><Layers />2D</button>
             <button type="button" :class="seg(dim === '3d')" :aria-pressed="dim === '3d'" data-testid="twin-dim-3d" @click="dim = '3d'; fb3d = ''"><Box />3D</button>
           </div></div>
-        <TwinView3D v-if="dim === '3d' && pv?.layout" class="h-[min(70vh,480px)]" :layout="pv.layout" :live="live" phone @fallback="(why) => { fb3d = why; dim = '2d' }" />
-        <div v-else class="tw-canvas rounded-none! p-2"><p v-if="fb3d" class="mb-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink" role="status" data-testid="twin-3d-fallback">{{ fb3d }}</p>
+        <TwinView3D v-if="dim === '3d' && pv?.layout" class="h-[min(56vh,440px)]" :layout="pv.layout" :live="live" phone @fallback="(why) => { fb3d = why; dim = '2d' }" @back="dim = '2d'" />
+        <div v-else class="tw-canvas rounded-none! p-2"><p v-if="fb3d" class="mb-2 flex flex-wrap items-center gap-x-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink" role="status" data-testid="twin-3d-fallback">{{ fb3d }}
+            <button type="button" class="min-h-8 font-medium text-primary" data-testid="twin-3d-retry" @click="dim = '3d'; fb3d = ''">再试一次</button></p>
           <TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="live" />
           <div v-else-if="perr" class="flex h-72 flex-col items-center justify-center gap-3 text-center text-[13.5px] text-muted-foreground" data-testid="twin-phone-error">
             <span class="inline-flex items-center gap-1.5"><CircleAlert class="size-4 text-destructive" />没读到图：{{ perr }}</span>

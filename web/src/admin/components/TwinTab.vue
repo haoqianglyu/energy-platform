@@ -33,7 +33,7 @@ const phone = useMediaQuery('(max-width: 767.98px)')
 const st = ref(null), err = ref(''), vers = ref(null), verPages = ref(0), view = ref(null), pv = ref(null), pErr = ref(''), live = ref(null), liveAt = ref(0), now = ref(Date.now())
 const editor = computed(() => canEditTwin(st.value))
 const dim = ref('2d'), fb3d = ref(''), can3d = computed(() => twin3dOk(phone.value))
-function set3d(on) { dim.value = on ? '3d' : '2d'; if (on) fb3d.value = '' }
+function set3d(on) { dim.value = on ? '3d' : '2d'; fb3d.value = '' }
 const nextSeq = computed(() => Math.max(0, ...(vers.value?.items || []).map((v) => v.seq)) + 1)
 // 版本记录：先给最近 5 版；点「更早的 N 个版本」按每页 100 版往前翻，翻过的页重新载入时一起取（后端 page_size 最多 100）
 async function versions() {
@@ -197,14 +197,14 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <div class="inline-flex h-8 max-w-full items-center overflow-x-auto rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="看哪一份">
             <button v-for="o in options" :key="o.key" type="button" :class="seg(view === o.key)" :aria-pressed="view === o.key" :data-testid="`twin-view-${o.key}`" @click="view = o.key">{{ o.label }}</button>
           </div>
-          <div v-if="can3d" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-md:h-10" role="group" aria-label="2D 还是 3D" data-testid="twin-dim">
+          <div v-if="can3d" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-md:order-3 max-md:h-10" role="group" aria-label="2D 还是 3D" data-testid="twin-dim">
             <button type="button" :class="seg(dim === '2d')" :aria-pressed="dim === '2d'" data-testid="twin-dim-2d" @click="set3d(false)"><Layers class="size-3.5" />2D</button>
             <button type="button" :class="seg(dim === '3d')" :aria-pressed="dim === '3d'" data-testid="twin-dim-3d" @click="set3d(true)"><Box class="size-3.5" />3D</button>
           </div>
-          <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+          <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] max-md:order-2">
             <span class="flex items-center gap-1.5 text-muted-foreground max-md:hidden"><span class="size-1.5 rounded-full" :class="live ? 'bg-success' : 'bg-muted-foreground/50'" />{{ fresh }}</span>
             <button v-if="!phone" type="button" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-phone-preview" @click="phoneOpen = true"><Smartphone class="size-3.5" />手机效果</button>
-            <a :href="twinUrl" target="_blank" rel="noopener" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-open-board"><ExternalLink class="size-3.5" />在看板打开</a>
+            <a :href="twinUrl" target="_blank" rel="noopener" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-open-board" :aria-label="phone ? '在看板打开' : undefined" :title="phone ? '在看板打开' : undefined"><ExternalLink class="size-3.5 max-md:size-4" /><span class="max-md:hidden">在看板打开</span></a>
           </div>
         </div>
         <div class="relative min-h-72 px-0 py-3 md:p-4">
@@ -218,15 +218,16 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <div v-else-if="!pv" class="h-80 animate-pulse rounded-lg bg-muted/60" />
           <div v-else-if="!pv.layout?.devices?.length" class="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" data-testid="twin-empty">
             还没有设备，所以没有图<Button v-if="devcfg && editor" size="sm" variant="outline" @click="emit('goto', 'devcfg')">去设备配置</Button></div>
-          <TwinView3D v-else-if="dim === '3d'" class="h-[520px] rounded-lg border max-md:mx-3 max-md:h-[min(70vh,480px)]" :layout="pv.layout" :live="shownLive" :selected="sel" :phone="phone"
-            @select="(id) => { clearTimeout(selT); sel = sel === id ? null : id }" @fallback="(why) => { fb3d = why; dim = '2d' }" />
+          <TwinView3D v-else-if="dim === '3d'" class="h-[520px] rounded-lg border max-md:mx-3 max-md:h-[min(56vh,440px)]" :layout="pv.layout" :live="shownLive" :selected="sel" :phone="phone"
+            @select="(id) => { clearTimeout(selT); sel = sel === id ? null : id }" @fallback="(why) => { set3d(false); fb3d = why }" @back="set3d(false)" />
           <template v-else>
-            <p v-if="fb3d" class="mb-3 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink max-md:mx-3" role="status" data-testid="twin-3d-fallback">{{ fb3d }}</p>
+            <p v-if="fb3d" class="mb-3 flex flex-wrap items-center gap-x-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink max-md:mx-3" role="status" data-testid="twin-3d-fallback">{{ fb3d }}
+              <button type="button" class="font-medium text-primary hover:underline" data-testid="twin-3d-retry" @click="set3d(true)">再试一次</button></p>
             <TwinProcess2D :layout="pv.layout" :live="shownLive" :selected="sel" :min-scale="phone ? 0 : 0.7" :max-h="phone ? 0 : 620" @select="locate" />
             <p v-if="phone" class="mt-2 text-center text-xs text-muted-foreground">图比屏幕宽时，左右滑动看全图</p>
           </template>
         </div>
-        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="waterLegend(pv?.layout)" />
+        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="waterLegend(pv?.layout)" :is3d="dim === '3d'" />
       </section>
 
       <div class="grid items-start gap-4 lg:grid-cols-12">

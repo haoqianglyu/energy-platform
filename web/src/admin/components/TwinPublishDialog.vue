@@ -16,9 +16,12 @@ const emit = defineEmits(['update:open', 'published', 'conflict', 'locate', 'vie
 const issues = ref(null), note = ref(''), busy = ref(false), error = ref(''), devices = ref([]), stale = ref(false)
 watch(() => props.open, async (o) => {
   if (!o) return
-  issues.value = null; note.value = ''; error.value = ''; stale.value = false
+  issues.value = null; note.value = held ?? ''; held = null; error.value = ''; stale.value = false
   try { const r = await api.twinPreview(props.project.id, { source: 'draft' }); devices.value = r.layout?.devices || []; issues.value = r.issues } catch (e) { error.value = twinErr(e); issues.value = [] }
 })
+// 「看 3D 效果」（编辑器里，Fable 12-12）：关掉弹窗去看 3D，已经写的备注留着，从 3D 提示条「继续发布」回来时填回去
+let held = null
+function look3d() { held = note.value; emit('view3d') }
 const rows = computed(() => (issues.value || []).filter((i) => i.level !== 'info').map((i) => issueRow(i, devices.value)))
 const errors = computed(() => rows.value.filter((i) => i.level === 'error').length)
 const cur = computed(() => props.status?.published?.seq)
@@ -46,7 +49,8 @@ async function go() {
       <div class="flex min-w-0 flex-col gap-4 text-sm">
         <div v-if="status?.draft" class="rounded-lg bg-muted/60 px-4 py-3" data-testid="twin-publish-summary">
           <div class="text-xs text-muted-foreground">相对{{ cur ? `第 ${cur} 版` : '现在客户看到的' }}改了 {{ status.draft.changes }} 处</div>
-          <div class="mt-0.5 font-medium">{{ status.draft.summary }}</div>
+          <div class="mt-0.5 flex flex-wrap items-baseline gap-x-3 font-medium">{{ status.draft.summary }}
+            <button v-if="view3d" type="button" class="ml-auto inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline [&_svg]:size-3.5" data-testid="twin-publish-3d" @click="look3d"><Box />看 3D 效果</button></div>
         </div>
         <div v-if="issues === null" class="h-16 animate-pulse rounded-lg bg-muted" />
         <div v-else-if="rows.length" class="overflow-hidden rounded-lg border" :class="errors ? 'border-destructive/40' : 'border-warning/50'">
@@ -66,7 +70,6 @@ async function go() {
       <DialogFooter class="gap-2 sm:items-center sm:justify-between">
         <span class="text-xs text-muted-foreground max-sm:hidden">会记一条操作日志</span>
         <div class="flex gap-2 max-sm:w-full max-sm:flex-col-reverse max-sm:[&>*]:h-11 max-sm:[&>*]:w-full">
-          <Button v-if="view3d" variant="ghost" data-testid="twin-publish-3d" @click="emit('view3d')"><Box />先看 3D</Button>
           <Button variant="outline" @click="emit('update:open', false)">取消</Button>
           <Button :disabled="busy || stale || issues === null || !!errors" data-testid="twin-publish-ok" @click="go"><Upload />{{ busy ? '发布中…' : `发布第 ${nextSeq} 版` }}</Button>
         </div>
