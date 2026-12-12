@@ -1,6 +1,6 @@
 // 接口位置表（编辑器设计 §4.6「接口位置表」，F2）：每个模板的每个接口在 2D 图元上的位置和朝向。画管道（接口圈、吸附）、
-// 自动走线（TwinSchematic2D 按接口走线）都靠它。和 config/twin/templates.yaml 的 ports 一一对应：
-// web/tests/twin-editor-f2-ports.vitest.js 拿后端生成的 tests/fixtures/twin_template_ports.json 核对，模板加了接口而这里没有 → 测试失败。
+// 手画管道的图（pipes_mode = manual）的自动走线（routes2D）都靠它。和 config/twin/templates.yaml 的 ports 一一对应：
+// web/tests/twin-ports.vitest.js 拿后端生成的 tests/fixtures/twin_template_ports.json 核对，模板加了接口而这里没有 → 测试失败。
 //
 // 每个接口：side = in（管道从这里进）/ out（从这里出）；x = 相对设备中心的横向偏移（不写 = 按类型：空压站画好的图元用渲染器原来的
 // 进 / 出偏移 state.port()，其余贴着占位的左右边），dy = 纵向偏移（不写 = 0）。只有左右两侧，接口朝向就是 side（进口朝左、出口朝右）。
@@ -40,7 +40,7 @@ export const PORTS = {
 export const TYPE_TPL = { compressor: 'compressor.screw', tank: 'tank.vertical', dryer: 'dryer.refrigerated', filter: 'filter.line', regulator: 'regulator.frl',
   header: 'header.air', workshop: 'zone.workshop', vent: 'valve.vent', chiller: 'chiller.screw', pump: 'pump.vsd', tower: 'tower.crossflow',
   water_header: 'header.water', zone: 'zone.ahu' }
-export const tplOf = (dev) => (dev?.template && dev.template in PORTS ? dev.template : dev?.template ? dev.template : TYPE_TPL[dev?.type] || null)
+export const tplOf = (dev) => dev?.template || TYPE_TPL[dev?.type] || null
 const specs = (dev) => PORTS[tplOf(dev)] || {}
 /** 模板的全部接口（模板顺序） */
 export const templatePorts = (dev) => Object.keys(specs(dev))
@@ -99,8 +99,9 @@ export function inlinePorts(dev) {
 
 /**
  * 坐标式图要画的每根管道的折线（TwinSchematic2D 画、编辑器点选 / 串进管道判断用同一份）：[{ p, pts }]。
- * 有折线（view2d.pipes）照折线；没有的按两端接口自动走线（L / Z 形，routePts）：接口位置来自本表，
- * 管道从一台的进口画到另一台的出口（流向对调过的）时按正常方向走线再倒过来，路线不变、只是流向反了。
+ * 有折线（view2d.pipes）照折线；没有的自动走线（routePts）。管道是手画的图（topology.pipes_mode = manual）按接口走：
+ * 接口位置来自本表，从一台的进口画到另一台的出口（流向对调过的）时按正常方向走线再倒过来，路线不变、只是流向反了；
+ * 其余的图照看板原来的走法（两端类型的进 / 出偏移，不看接口），现有的图不变（twin-routes-golden 钉住）。
  * 同一对设备之间没有折线的多根管道只画一根（自动走线会重合，同自动排布图的 links）。
  */
 export function routes2D(layout, avoid = []) {
@@ -108,6 +109,9 @@ export function routes2D(layout, avoid = []) {
   const devs = new Map(layout.devices.map((d) => [d.id, d]))
   const boxes = new Map(layout.devices.filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => [d.id, { x: V.nodes[d.id][0], y: V.nodes[d.id][1], ...box2D(d, look) }]))
   const obs = [...boxes.values(), ...avoid], seen = new Set(), out = []
+  // 按接口走线（接口位置表的位置、从进口画到出口的管道倒过来走、上下错开时的 L / Z）只用于管道是在编辑器里手画的图（topology.pipes_mode = manual）；
+  // 别的图（站点文件、自动底图、没动过管道的改动层）照看板原来的走法：按两端类型的进 / 出偏移（state.port），看板现有的图一个点都不变
+  const byPort = layout.topology?.pipes_mode === 'manual'
   for (const p of pipes2D(layout)) {
     const ab = `${p.a[0]}>${p.b[0]}`
     if (!V.pipes?.[p.id] && seen.has(ab)) continue
@@ -115,6 +119,7 @@ export function routes2D(layout, avoid = []) {
     if (!pts) {
       seen.add(ab)
       const A = boxes.get(p.a[0]), B = boxes.get(p.b[0]), da = devs.get(p.a[0]), db = devs.get(p.b[0])
+      if (!byPort) { pts = routePts(A, B, 'h', da?.type, db?.type, obs); if (pts) out.push({ p, pts }); continue }
       const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B) : null
       if (portSide(da, p.a[1]) === 'in' && portSide(db, p.b[1]) === 'out') pts = routePts(B, A, 'h', db.type, da.type, obs, { o: ob, i: oa })?.reverse()
       else pts = routePts(A, B, 'h', da?.type, db?.type, obs, (oa || ob) && { o: oa, i: ob })

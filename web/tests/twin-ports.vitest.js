@@ -58,14 +58,15 @@ describe('按接口走线（ports.routes2D，渲染器和编辑器共用）', ()
     expect(r.length).toBe(pipes2D(L).length)
     for (const { p, pts } of r) expect(pts).toEqual(routePts(B(p.a[0]), B(p.b[0]), 'h', T[p.a[0]].type, T[p.b[0]].type, obs))
   })
-  test('流向对调过的管道（从进口画到出口）：路线不变，只是倒过来（流向动画跟着反）', () => {
-    const L = frozen(), before = routes2D(L).find((x) => x.p.id === 'p4').pts
+  test('手画管道的图（pipes_mode = manual）：流向对调过的管道（从进口画到出口）路线不变，只是倒过来（流向动画跟着反）', () => {
+    const L = frozen(); L.topology.pipes_mode = 'manual'
+    const before = routes2D(L).find((x) => x.p.id === 'p4').pts
     const q = L.topology.pipes.find((p) => p.id === 'p4'); [q.a, q.b] = [q.b, q.a]; L.links = L.links.map(([a, b]) => (a === 'v1' && b === 'hdr' ? ['hdr', 'v1'] : [a, b]))
     expect(routes2D(L).find((x) => x.p.id === 'p4').pts).toEqual([...before].reverse())
   })
 })
 
-describe('串进竖着的管道不绕圈（走线：上下错开的两台先试 L、再试缝里的 Z；看板现有的图不变见 twin-routes-golden）', () => {
+describe('手画管道的图里串进竖着的管道不绕圈（走线：上下错开的两台先试 L、再试缝里的 Z）', () => {
   const A = { x: 100, y: 100, w: 80, h: 40 }
   test('侧口可以竖着进出：对得上直接竖着下去；进口在出口左边就从两台之间的缝里横过去；不给接口表（按类型画）照旧绕行', () => {
     expect(routePts(A, { x: 150, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toEqual([[140, 100], [140, 177.5], [130, 177.5], [130, 250]])
@@ -78,12 +79,12 @@ describe('串进竖着的管道不绕圈（走线：上下错开的两台先试 
   test('拖过滤器到总管 → 车间那根竖段上：放到两半都走得直的位置，串进去以后两根管都不出两端围成的框', () => {
     const devs = [{ id: 'hdr', type: 'header', template: 'header.air', name: '总管' }, { id: 'shop', type: 'workshop', template: 'zone.workshop', name: '车间' }, { id: 'f', template: 'filter.line', type: 'filter', name: '过滤器' }]
     const P = (id, a, b) => ({ id, from: a.join(':'), to: b.join(':'), a, b, medium: 'air', kind: 'pipe' })
-    const before = { devices: devs.slice(0, 2), links: [['hdr', 'shop']], topology: { pipes: [P('p1', ['hdr', 'b'], ['shop', 'a'])] }, view2d: { nodes: { hdr: [300, 100], shop: [500, 640] } } }
+    const before = { devices: devs.slice(0, 2), links: [['hdr', 'shop']], topology: { pipes_mode: 'manual', pipes: [P('p1', ['hdr', 'b'], ['shop', 'a'])] }, view2d: { nodes: { hdr: [300, 100], shop: [500, 640] } } }
     const seg = routes2D(before)[0].pts
     expect(seg[1][0]).toBe(seg[2][0])   // 有一段竖的
     const at = insertSpot(before, 'p1', devs[2], [seg[1][0] + 3, 190])
     expect(at[1]).toBeGreaterThan(190)   // 离总管太近：往下挪出缝
-    const after = { devices: devs, links: [['hdr', 'f'], ['f', 'shop']], topology: { pipes: [P('p1', ['hdr', 'b'], ['f', 'in']), P('p2', ['f', 'out'], ['shop', 'a'])] }, view2d: { nodes: { ...before.view2d.nodes, f: at } } }
+    const after = { devices: devs, links: [['hdr', 'f'], ['f', 'shop']], topology: { pipes_mode: 'manual', pipes: [P('p1', ['hdr', 'b'], ['f', 'in']), P('p2', ['f', 'out'], ['shop', 'a'])] }, view2d: { nodes: { ...before.view2d.nodes, f: at } } }
     for (const { pts } of routes2D(after)) {
       expect(pts.length).toBeLessThanOrEqual(4)
       for (const [x, y] of pts) { expect(x).toBeGreaterThanOrEqual(seg[0][0]); expect(x).toBeLessThanOrEqual(seg[3][0]); expect(y).toBeGreaterThanOrEqual(100); expect(y).toBeLessThanOrEqual(640) }
@@ -99,5 +100,20 @@ describe('串进竖着的管道不绕圈（走线：上下错开的两台先试 
     // 落在横段上：上下对齐到那一段
     expect(insertSpot(before, 'p1', devs[2], [320, 108])).toEqual([320, 100])
     expect(insertSpot(before, 'nope', devs[2], [1, 2])).toEqual([1, 2])
+  })
+})
+
+describe('看板现有的图不按接口走（只有手画管道的图按接口）', () => {
+  const lay = (manual) => ({
+    devices: [{ id: 'ch', type: 'chiller', template: 'chiller.screw', name: '冷机' }, { id: 'pu', type: 'pump', template: 'pump.vsd', name: '泵' }],
+    links: [['ch', 'pu']], view2d: { nodes: { ch: [100, 100], pu: [500, 300] } },
+    topology: { ...(manual && { pipes_mode: 'manual' }), pipes: [{ id: 'w1', from: 'ch:evapOut', to: 'pu:suction', a: ['ch', 'evapOut'], b: ['pu', 'suction'], medium: 'chw', kind: 'pipe' }] },
+  })
+  test('冷机没有折线的管道：照看板原来按类型的进 / 出偏移走；手画的图从冷冻水出口（下面 24）出来', () => {
+    const L = lay(false), B = (id) => ({ x: L.view2d.nodes[id][0], y: L.view2d.nodes[id][1], ...box2D(L.devices.find((d) => d.id === id), false) })
+    expect(routes2D(L)[0].pts).toEqual(routePts(B('ch'), B('pu'), 'h', 'chiller', 'pump', [B('ch'), B('pu')]))
+    const m = routes2D(lay(true))[0].pts
+    expect(m[0]).toEqual([100 + 98, 100 + 24])
+    expect(m).not.toEqual(routes2D(L)[0].pts)
   })
 })

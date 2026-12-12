@@ -19,8 +19,8 @@ test('现有的图（自动排布固化、手摆过的、前后端共用样例�
   const cur = Object.fromEntries(goldenLayouts([['mockTwinLayout', mockTwinLayout()]]).map(([name, lay]) => [name, draw(lay)]))
   if (process.env.TWIN_GOLDEN) writeFileSync(FILE, JSON.stringify({ _note: 'main 上改走线之前的看板 2D 组件画出的管道路径（见 twin-routes-golden.vitest.js）', ...cur }, null, 1) + '\n')
   const { _note, ...gold } = JSON.parse(readFileSync(FILE, 'utf8'))
-  expect(Object.keys(gold).length).toBeGreaterThanOrEqual(19)
-  expect(Object.values(gold).flat().length).toBeGreaterThanOrEqual(83)
+  expect(Object.keys(gold).length).toBeGreaterThanOrEqual(21)
+  expect(Object.values(gold).flat().length).toBeGreaterThanOrEqual(96)
   // 金样里的每张图都还在、逐字一样（以后夹具里新加的图不在金样里，不比）
   expect(Object.fromEntries(Object.keys(gold).map((k) => [k, cur[k]]))).toEqual(gold)
 })
