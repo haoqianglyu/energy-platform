@@ -242,7 +242,7 @@ function clearPlant() {
 function insets() {
   const i = props.insets || {}
   if (!props.views || !shownViews.value.length) return i
-  return { ...i, bottom: Math.max(i.bottom || 0, S.q?.tier === 'low' ? 52 : 50) }
+  return { ...i, bottom: Math.max(i.bottom || 0, S.q?.tier === 'low' ? 58 : 50) }
 }
 function safeRect() {
   const W = S.W, H = S.H, i = insets()
@@ -971,7 +971,7 @@ onMounted(init)
 onBeforeUnmount(dispose)
 defineExpose({ goHome, flyToDevice })
 // 开发 / 截图用：window.__twin3d.shot('power') 直接切分镜；线上构建不暴露
-if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S, watchSlow, pickView }
+if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S, watchSlow, pickView, resize }
 </script>
 
 <template>
@@ -1033,7 +1033,7 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-low .tw3-lbl .tw3-tag,.tw3-low .tw3-compact .tw3-tag,.tw3-low .tw3-v small,.tw3-low .tw3-compact .tw3-v .num{font-size:12px}
 .tw3-low .tw3-lbl:not(.tw3-compact) .tw3-n{display:inline-block;max-width:7em;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 .tw3-low .tw3-views{right:8px;bottom:8px}
-.tw3-low .tw3-views button{height:36px;padding:0 10px;font-size:13px}
+.tw3-low .tw3-views button{height:40px;min-width:44px;padding:0 10px;font-size:13px}   /* 手机上可点的 ≥ 40 px（mobile e2e strict 量） */
 .tw3-low .tw3-views .tw3-home{padding:0 9px;justify-content:center}
 .tw3-lbl.tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>
