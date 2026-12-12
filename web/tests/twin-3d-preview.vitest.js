@@ -86,6 +86,44 @@ describe('编辑器：编辑 / 2D 预览 / 3D 预览', () => {
     $('twin-mode-edit').click(); await settle()
     expect($('twin3d-stub')).toBeNull(); expect(cv().props('preview')).toBe(false); expect(cv().props('selected')).toBe('c1'); expect($('twin-undo').disabled).toBe(false)
   })
+  test('预览里 ⌘Y 不重做（Opus #192 第 1 轮必须修 2）：拖一台、撤销后进 3D 按 ⌘Y，3D 里还是撤销后的位置；回编辑「重做」还可用', async () => {
+    const { cv } = await editor()
+    const [x, y] = freeze2D(mockTwinLayout()).c1
+    cv().vm.$emit('move', 'c1', [x + 40, y]); await settle()
+    $('twin-undo').click(); await settle(); expect($('twin-redo').disabled).toBe(false)
+    $('twin-mode-3d').click(); await settle()
+    expect(gl.last.p.layout.view2d.nodes.c1).toEqual([x, y])
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', metaKey: true, cancelable: true })); await settle()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, cancelable: true })); await settle()
+    expect(gl.last.p.layout.view2d.nodes.c1).toEqual([x, y])
+    $('twin-mode-2d').click(); await settle()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', metaKey: true, cancelable: true })); await settle()
+    $('twin-mode-edit').click(); await settle()
+    expect(cv().props('layout').view2d.nodes.c1).toEqual([x, y]); expect($('twin-redo').disabled).toBe(false)
+  })
+  test('没发布过、客户看的是默认图：3D 提示条不说「一样」，是黄的「还没发布过，客户还看不到」（Opus 建议 1）', async () => {
+    stub(); const st0 = ST
+    api.twin = async () => ({ ...st0, source: 'default', published: null })
+    const routes = [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }]
+    const router = createRouter({ history: createMemoryHistory(), routes }); router.push('/projects/21/twin'); await router.isReady()
+    mounted.push(mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })); await settle()
+    $('twin-mode-3d').click(); await settle()
+    expect($('twin-3d-banner').textContent).not.toContain('一样'); expect($('twin-3d-banner').textContent).toContain('还没发布过，客户还看不到')
+    expect($('twin-3d-banner').dataset.state).toBe('draft')
+  })
+  test('编辑器就绪后空闲时预取 3D 分包（只取一次）', async () => {
+    const ric = vi.fn(); globalThis.requestIdleCallback = ric
+    try { await editor(); expect(ric).toHaveBeenCalledTimes(1) } finally { delete globalThis.requestIdleCallback }
+  })
+  test('没发布过的自动图：提示条照旧「和客户现在看到的一样」', async () => {
+    stub(); const st0 = ST
+    api.twin = async () => ({ ...st0, source: 'auto', published: null })
+    const routes = [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }]
+    const router = createRouter({ history: createMemoryHistory(), routes }); router.push('/projects/21/twin'); await router.isReady()
+    mounted.push(mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })); await settle()
+    $('twin-mode-3d').click(); await settle()
+    expect($('twin-3d-banner').textContent).toContain('和客户现在看到的一样'); expect($('twin-3d-banner').dataset.state).toBe('same')
+  })
   test('没改动时提示条是灰的，写「和已发布的第 N 版一样」', async () => {
     await editor()
     $('twin-mode-3d').click(); await settle()
@@ -129,6 +167,8 @@ describe('编辑器：编辑 / 2D 预览 / 3D 预览', () => {
     // 弹窗里点「定位」：回到编辑、画布选中那台
     mounted[0].findComponent(TwinPublishDialog).vm.$emit('locate', 'c1'); await settle()
     expect(pressed('twin-mode-edit')).toBe('true'); expect(cv().props('selected')).toBe('c1')
+    // 离开 3D 后「继续发布」复位：自己再点 3D 没有这个按钮
+    $('twin-mode-3d').click(); await settle(); expect($('twin-3d-continue')).toBeNull()
   })
   test('整份导入的图：只有 2D / 3D 两项，2D 按下', async () => {
     await editor(); api.twinPreview = vi.fn(async () => ({ layout: mockTwinLayout(), issues: [] }))
@@ -167,8 +207,10 @@ describe('孪生图页签：预览「2D / 3D」', () => {
   test('点 3D 画正在看的那一份；出错退回 2D 写原因；设备不够不出开关', async () => {
     await tab()
     expect(pressed('twin-dim-2d')).toBe('true'); expect($('twin3d-stub')).toBeNull()
+    expect($('twl-unload')).toBeNull()
     $('twin-dim-3d').click(); await settle()
     expect($('twin3d-stub')).not.toBeNull(); expect(gl.last.p.layout.devices.length).toBe(mockTwinLayout().devices.length)
+    expect($('twl-unload')).not.toBeNull()                                   // 3D 图例：卸载的黄灯带
     gl.last.emit('error', new Error('x')); await settle()
     expect($('twin3d-stub')).toBeNull(); expect(pressed('twin-dim-2d')).toBe('true'); expect($('twin-3d-fallback')).not.toBeNull()
     mounted.pop().unmount(); document.body.innerHTML = ''

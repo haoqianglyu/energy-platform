@@ -59,10 +59,10 @@ function setMode(m) {
   mode.value = m; fb3d.value = ''
 }
 function leave3d(why = '') { setMode(before3d); fb3d.value = why }
-// 有没有客户还看不到的改动：草稿、没存上的、这次打开后做过的
-const unpublished = computed(() => hasDraft.value || dirty.value || h.value.past.length > 0)
+// 有没有客户还看不到的改动：草稿、没存上的、这次打开后做过的；没发布过、客户看的也不是这张自动图（默认图 / 文件）时，整张都算客户还看不到（Opus #192 建议 1）
+const unpublished = computed(() => hasDraft.value || dirty.value || h.value.past.length > 0 || !!(st.value && !st.value.published && st.value.source !== 'auto'))
 const banner3d = computed(() => (fullLay.value ? '3D 预览 · 整份导入的图 · 只看不改'
-  : unpublished.value ? '3D 预览 · 草稿，客户还看不到 · 只看不改'
+  : unpublished.value ? `3D 预览 · ${hasDraft.value || dirty.value || h.value.past.length ? '草稿' : '还没发布过'}，客户还看不到 · 只看不改`
   : `3D 预览 · 和${st.value?.published ? `已发布的第 ${st.value.published.seq} 版` : '客户现在看到的'}一样 · 只看不改`))
 const modes = computed(() => [...(fullLay.value ? [] : [{ k: 'edit', label: '编辑', short: '编辑', icon: Pencil, tip: '拖设备调位置' }]),
   { k: '2d', label: fullLay.value ? '2D' : '2D 预览', short: '2D', icon: Layers, tip: '只看效果，和看板同一套 2D' },

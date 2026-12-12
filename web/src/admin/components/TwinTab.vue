@@ -35,6 +35,7 @@ const editor = computed(() => canEditTwin(st.value))
 const writable = computed(() => editor.value && !phone.value)   // 写操作入口：能编辑的人、在电脑上
 const dim = ref('2d'), fb3d = ref(''), can3d = computed(() => twin3dOk(phone.value))
 function set3d(on) { dim.value = on ? '3d' : '2d'; fb3d.value = '' }
+watch(can3d, (ok) => { if (!ok && dim.value === '3d') set3d(false) })   // 窗口缩成手机档、这台设备手机档不够 3D：开关没了，直接回 2D（不转 15 秒再报「网络太慢」）
 const nextSeq = computed(() => Math.max(0, ...(vers.value?.items || []).map((v) => v.seq)) + 1)
 // 版本记录：先给最近 5 版；点「更早的 N 个版本」按每页 100 版往前翻，翻过的页重新载入时一起取（后端 page_size 最多 100）
 async function versions() {
