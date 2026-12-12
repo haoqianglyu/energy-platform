@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
-import { checkAlias, aliasErrText, ALIAS_MAX_LEN } from '../alias.js'
+import { checkAlias, aliasErrText } from '../alias.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
 
 const props = defineProps({ device: { type: Object, default: null }, projectId: { type: Number, required: true }, editable: { type: Boolean, default: false } })
@@ -26,17 +26,24 @@ async function load() {
   try { const r = await api.deviceAliases(props.projectId, d.id); if (my === seq) items.value = r.items }
   catch (e) { if (my === seq) loadErr.value = failText(e) }
 }
+// 只重读列表：输入框里正在写的不清、本轮在途的加 / 删不作废（Codex r2）；note = 要告诉用户的那句（之前那次写的结果）
+async function reloadList(note = '') {
+  const my = seq, did = props.device?.id
+  if (note) addErr.value = note
+  try { const r = await api.deviceAliases(props.projectId, did); if (my === seq && props.device?.id === did) items.value = r.items }
+  catch (e) { if (my === seq && props.device?.id === did && !note) addErr.value = failText(e) }
+}
 watch(() => props.device?.id, load, { immediate: true })
 
 // 写请求晚到（关掉再开同一台、或开着别的设备时）：这一轮的列表不是写之前读的，不能自己拼；若现在开着的还是同一台，重读一次（Codex r1）
-const settle = (did) => { if (props.device?.id === did) load() }
+const settle = (did, note = '') => { if (props.device?.id === did) reloadList(note) }
 async function add() {
   if (adding.value || !items.value) return
   const { value, error } = checkAlias(text.value, items.value)
   addErr.value = error; if (error) return
   const my = seq, did = props.device.id; adding.value = true
   try { const a = await api.addDeviceAlias(props.projectId, did, value); if (my !== seq) return settle(did); items.value = [...items.value, a]; text.value = '' }
-  catch (e) { if (my === seq) addErr.value = failText(e); else settle(did) }
+  catch (e) { if (my === seq) addErr.value = failText(e); else settle(did, `刚才添加「${value}」没成功：${failText(e)}`) }
   finally { if (my === seq) adding.value = false }
 }
 async function remove(a) {
@@ -44,9 +51,10 @@ async function remove(a) {
   const my = seq, did = props.device.id; deleting.value = a.id; addErr.value = ''
   try { await api.deleteDeviceAlias(props.projectId, did, a.id); if (my !== seq) return settle(did); items.value = items.value.filter((x) => x.id !== a.id) }
   catch (e) {
-    if (my !== seq) settle(did)
-    else if (e?.status === 404) { items.value = items.value.filter((x) => x.id !== a.id); addErr.value = `别名「${a.alias}」已不存在（可能别人刚删掉）` }   // Opus r1 建议 1
-    else addErr.value = `删除「${a.alias}」没成功：${failText(e)}`
+    if (my !== seq) settle(did, `刚才删除「${a.alias}」没成功：${failText(e)}`)
+    // 只有后端明说「这台设备没有这个别名」才当成已被删（Opus r1 建议 1）；AI 问询关了、设备看不到也是 404，那时不下结论，重读（Codex r2）
+    else if (e?.status === 404 && /没有这个别名/.test(e.detail || '')) { items.value = items.value.filter((x) => x.id !== a.id); addErr.value = `别名「${a.alias}」已不存在（可能别人刚删掉）` }
+    else { addErr.value = `删除「${a.alias}」没成功：${failText(e)}`; if (e?.status === 404) reloadList() }
   }
   finally { if (my === seq) deleting.value = null }
 }
@@ -69,7 +77,7 @@ async function remove(a) {
         </li>
       </ul>
       <form v-if="editable && items" class="flex gap-2" @submit.prevent="add">
-        <Input v-model="text" :maxlength="ALIAS_MAX_LEN + 20" placeholder="如：1 号冷机、东边那台空压机" class="h-10 min-w-0 flex-1 md:h-9" aria-label="新别名" :aria-invalid="!!addErr" :aria-describedby="addErr ? 'alias-error' : undefined" data-testid="alias-input" @input="addErr = ''" />
+        <Input v-model="text" placeholder="如：1 号冷机、东边那台空压机" class="h-10 min-w-0 flex-1 md:h-9" aria-label="新别名" :aria-invalid="!!addErr" :aria-describedby="addErr ? 'alias-error' : undefined" data-testid="alias-input" @input="addErr = ''" />
         <Button type="submit" class="h-10 shrink-0 md:h-9" :disabled="adding || !!deleting" data-testid="alias-add"><Plus />添加</Button>
       </form>
       <p v-if="addErr" class="text-sm text-destructive [overflow-wrap:anywhere]" id="alias-error" role="alert" data-testid="alias-error">{{ addErr }}</p>

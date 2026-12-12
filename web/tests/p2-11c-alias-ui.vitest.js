@@ -95,9 +95,32 @@ describe('设备别名', () => {
     expect(api.deviceAliases).toHaveBeenLastCalledWith(7, 101)
   })
   test('删除回 404（别人已删）：从列表拿掉并说明', async () => {
-    api.deleteDeviceAlias.mockRejectedValueOnce(new ApiError(404, 'gone', 'not_found'))
+    api.deleteDeviceAlias.mockRejectedValueOnce(new ApiError(404, '这台设备没有这个别名', 'not_found'))
     await mountTab(); $$('alias-device')[0].click(); await settle()
     $$('alias-delete')[0].click(); await settle()
     expect($$('alias-item')).toHaveLength(1); expect($('alias-error').textContent).toContain('已不存在')
+  })
+  test('删除回 404 但不是「没有这个别名」（AI 问询关了等）：不当成已删，重读（Codex r2）', async () => {
+    api.deleteDeviceAlias.mockRejectedValueOnce(new ApiError(404, 'AI 问询未开启', 'not_found'))
+    await mountTab(); $$('alias-device')[0].click(); await settle(); const before = api.deviceAliases.mock.calls.length
+    $$('alias-delete')[0].click(); await settle()
+    expect($$('alias-item')).toHaveLength(2); expect($('alias-error').textContent).toContain('没成功')
+    expect(api.deviceAliases.mock.calls.length).toBe(before + 1)
+  })
+  test('旧的添加晚到失败：重读列表、留住正在写的草稿，并说明那次没成功（Codex r2）', async () => {
+    const slow = defer()
+    api.addDeviceAlias.mockImplementationOnce(() => slow.p)
+    await mountTab(); $$('alias-device')[0].click(); await settle()
+    await typeAlias('1号冷机'); await submit()
+    $$('alias-device')[1].click(); await settle(); $$('alias-device')[0].click(); await settle()
+    await typeAlias('西边那台')
+    slow.res(Promise.reject(new ApiError(409, 'conflict', 'limit_reached'))); await settle()
+    expect($('alias-input').value).toBe('西边那台'); expect($('alias-error').textContent).toContain('刚才添加「1号冷机」没成功')
+  })
+  test('输入框不按 UTF-16 截断（Codex r2）', async () => {
+    await mountTab(); $$('alias-device')[0].click(); await settle()
+    expect($('alias-input').getAttribute('maxlength')).toBeNull()
+    await typeAlias('😀'.repeat(40)); await submit()
+    expect(api.addDeviceAlias).toHaveBeenCalledWith(7, 101, '😀'.repeat(40))
   })
 })
