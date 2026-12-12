@@ -31,11 +31,33 @@ function seed(sid, ctx) {
 
 // 预览的布局：看板模拟的空压站图（mockTwinLayout）加一台新录入的 4# 空压机。本站有这台设备，所以每一份（草稿 / 已发布 / 自动图）都画它；
 // 没有手工坐标时前端自动排布，后端不会对它报「未摆放」（api_admin_twin._evaluate），这里也不报；草稿固化过整张图（见上面 sid 21）而没有 4# 时才报
+// 编译后的布局像后端那样带模板和管道拓扑（F2 画管道要接口）：设备按类型给模板，管道按工艺连线补，
+// 罐的进口依次 in1、in2…，其余接 out → in（总管 a / b、车间 a），介质都是压缩空气。管道 id p1、p2…（同 twin_auto）
+const TPL = { compressor: 'compressor.screw', tank: 'tank.vertical', filter: 'filter.line', dryer: 'dryer.refrigerated', header: 'header.air', workshop: 'zone.workshop', controller: 'cabinet.control' }
+const IN = { header: 'a', workshop: 'a' }, OUT = { header: 'b' }
+export function withTopology(lay) {
+  if (lay.topology?.pipes || lay.view2d?.bars) return lay
+  for (const d of lay.devices) if (!d.template && TPL[d.type]) d.template = TPL[d.type]
+  const type = Object.fromEntries(lay.devices.map((d) => [d.id, d.type])), n = {}
+  lay.topology = { pipes: (lay.links || []).map(([a, b], i) => {
+    const pin = type[b] === 'tank' ? `in${(n[b] = (n[b] || 0) + 1)}` : IN[type[b]] || 'in', pout = OUT[type[a]] || 'out'
+    return { id: `p${i + 1}`, from: `${a}:${pout}`, to: `${b}:${pin}`, medium: 'air', a: [a, pout], b: [b, pin], kind: 'pipe' }
+  }) }
+  return lay
+}
+/** 自动底图原文（export?source=auto）里收窄过接口的资产：储气罐按空压机台数，总管只给 [a, b]（同 twin_auto） */
+function autoAssets(lay) {
+  return withTopology(lay).devices.filter((d) => d.view !== '3d').map((d) => ({ id: d.id, template: d.template, name: d.name,
+    ...(d.type === 'tank' && { ports: [...lay.topology.pipes.filter((p) => p.b[0] === d.id && /^in\d/.test(p.b[1])).map((p) => p.b[1]), 'out'] }),
+    ...(d.type === 'header' && { ports: ['a', 'b'] }) }))
+}
+
 function evaluate(s, kind, base) {
   const lay = base(), issues = []
   if (!lay.devices.some((d) => d.id === 'c4')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
     lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', meter_tag: 'EM-04', points: { p_kw: { point: 'meter-c4:p_total', status: 'active' } } }); lay.links.push(['c4', 'v1'])
   }
+  withTopology(lay)
   if (kind === 'draft') {
     // msg 和后端 twin_site 一样带位置前缀，界面上由 issueText 换成人话
     issues.push({ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' },
@@ -101,7 +123,7 @@ export function twinApi(method, p, q, body, me, ctx) {
   }
   if (method === 'GET' && act === 'export') {
     const seq = +q.get('seq') || null, src = q.get('source') || 'published'
-    const c = seq ? s.versions.find((v) => v.seq === seq)?.content : src === 'draft' ? s.draft : src === 'published' ? pub?.content : { schema: 'newco.twin.site/2', station: st.code, assets: [] }
+    const c = seq ? s.versions.find((v) => v.seq === seq)?.content : src === 'draft' ? s.draft : src === 'published' ? pub?.content : { schema: 'newco.twin.site/2', station: st.code, assets: autoAssets(evaluate(s, 'auto', ctx.layout).layout) }
     return c ? ok(c) : err(404, '没有这一份', 'not_found')
   }
   if (method === 'GET' && act === 'library') return ok({ templates: LIB_TPL, points: [] })   // F0 模板清单（只给编辑器用到的字段；测点清单 F4 再补）
