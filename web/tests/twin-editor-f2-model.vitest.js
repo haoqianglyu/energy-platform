@@ -4,7 +4,7 @@
 import { describe, test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { PORTS, templatePorts, portSide, portOffset, anchorsOf, inlinePorts, routes2D, box2D, portLabel } from '../src/twin/ports.js'
+import { PORTS, templatePorts, portSide, portOffset, anchorsOf, inlinePorts, routes2D, box2D, portLabel, insertSpot } from '../src/twin/ports.js'
 import { freeze2D, routePts, pipes2D, port } from '../src/twin/state.js'
 import {
   OVERLAY_SCHEMA, emptyOverlay, applyOverlay, takeover, isManual, currentPipes, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium,
@@ -180,5 +180,42 @@ describe('删设备连带删管道；串进管道 = 一根变两根，删掉 = �
     expect(back.topology.pipes).toEqual(takeover(emptyOverlay(), lay()).topology.pipes)
     // 储气罐这种多口的不串：原样
     expect(splitPipe(add, lay(add), 'p4', { id: 'v9', template: 'tank.vertical' }, 'p-x').topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5'])
+  })
+})
+
+describe('串进竖着的管道不绕圈（走线：上下错开的两台先试 L、再试缝里的 Z；看板现有的图不变见 twin-routes-golden）', () => {
+  const A = { x: 100, y: 100, w: 80, h: 40 }
+  test('侧口可以竖着进出：对得上直接竖着下去；进口在出口左边就从两台之间的缝里横过去；不给接口表（按类型画）照旧绕行', () => {
+    expect(routePts(A, { x: 150, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toEqual([[140, 100], [140, 177.5], [130, 177.5], [130, 250]])
+    expect(routePts(A, { x: 180, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toBeTruthy()   // 不重叠：照旧 Z
+    expect(routePts(A, { x: 150, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [])).toHaveLength(6)   // 没给接口：绕行
+    // 左右并排（上下有重叠）、或者缝里有别的设备：绕行
+    expect(routePts(A, { x: 90, y: 120, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toHaveLength(6)
+    expect(routePts(A, { x: 150, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [{ x: 135, y: 177, w: 60, h: 20 }], { o: [40, 0], i: [-20, 0] })).toHaveLength(6)
+  })
+  test('拖过滤器到总管 → 车间那根竖段上：放到两半都走得直的位置，串进去以后两根管都不出两端围成的框', () => {
+    const devs = [{ id: 'hdr', type: 'header', template: 'header.air', name: '总管' }, { id: 'shop', type: 'workshop', template: 'zone.workshop', name: '车间' }, { id: 'f', template: 'filter.line', type: 'filter', name: '过滤器' }]
+    const P = (id, a, b) => ({ id, from: a.join(':'), to: b.join(':'), a, b, medium: 'air', kind: 'pipe' })
+    const before = { devices: devs.slice(0, 2), links: [['hdr', 'shop']], topology: { pipes: [P('p1', ['hdr', 'b'], ['shop', 'a'])] }, view2d: { nodes: { hdr: [300, 100], shop: [500, 640] } } }
+    const seg = routes2D(before)[0].pts
+    expect(seg[1][0]).toBe(seg[2][0])   // 有一段竖的
+    const at = insertSpot(before, 'p1', devs[2], [seg[1][0] + 3, 190])
+    expect(at[1]).toBeGreaterThan(190)   // 离总管太近：往下挪出缝
+    const after = { devices: devs, links: [['hdr', 'f'], ['f', 'shop']], topology: { pipes: [P('p1', ['hdr', 'b'], ['f', 'in']), P('p2', ['f', 'out'], ['shop', 'a'])] }, view2d: { nodes: { ...before.view2d.nodes, f: at } } }
+    for (const { pts } of routes2D(after)) {
+      expect(pts.length).toBeLessThanOrEqual(4)
+      for (const [x, y] of pts) { expect(x).toBeGreaterThanOrEqual(seg[0][0]); expect(x).toBeLessThanOrEqual(seg[3][0]); expect(y).toBeGreaterThanOrEqual(100); expect(y).toBeLessThanOrEqual(640) }
+    }
+    // 左右放不下（车间就在总管右下方不远）：出口对着车间进口，和总管之间留缝；两半都不超过两个弯、不出框
+    const tight = { ...before, view2d: { nodes: { hdr: [300, 100], shop: [430, 560] } } }
+    const ts = routes2D(tight)[0].pts, at2 = insertSpot(tight, 'p1', devs[2], [ts[1][0], 200])
+    const after2 = { ...after, view2d: { nodes: { ...tight.view2d.nodes, f: at2 } } }
+    for (const { pts } of routes2D(after2)) {
+      expect(pts.length).toBeLessThanOrEqual(4)
+      for (const [x, y] of pts) { expect(x).toBeGreaterThanOrEqual(at2[0] - 30); expect(x).toBeLessThanOrEqual(ts[ts.length - 1][0]); expect(y).toBeGreaterThanOrEqual(100); expect(y).toBeLessThanOrEqual(560) }
+    }
+    // 落在横段上：上下对齐到那一段
+    expect(insertSpot(before, 'p1', devs[2], [320, 108])).toEqual([320, 100])
+    expect(insertSpot(before, 'nope', devs[2], [1, 2])).toEqual([1, 2])
   })
 })

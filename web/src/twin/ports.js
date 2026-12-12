@@ -123,3 +123,31 @@ export function routes2D(layout, avoid = []) {
   }
   return out
 }
+
+/** 串进管道时图元放哪（F2）：at 是松手的位置。落在横段上 → 上下对齐到那一段（进出口正好在线上，直着串进去）；
+ *  落在竖段上 → 左右挪到「进口不在上游出口左边、出口不在下游进口右边」，两半各是一个弯的 L；左右放不下就让出口对着下游、
+ *  和上游之间上下留缝（上游那半从缝里横过去）。
+ *  找不到这根管 / 不是一进一出 → 原样返回 */
+export function insertSpot(layout, pipeId, dev, at) {
+  const r = routes2D(layout).find((x) => x.p.id === pipeId), inl = inlinePorts(dev)
+  if (!r || !inl || r.pts.length < 2) return at
+  const box = box2D(dev, autoLook(layout)), oi = portOffset(dev, inl.in, box), oo = portOffset(dev, inl.out, box)
+  let best = null
+  for (let i = 1; i < r.pts.length; i++) {
+    const [p, q] = [r.pts[i - 1], r.pts[i]], t = Math.max(0, Math.min(1, ((at[0] - p[0]) * (q[0] - p[0]) + (at[1] - p[1]) * (q[1] - p[1])) / ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 || 1)))
+    const d = Math.hypot(p[0] + t * (q[0] - p[0]) - at[0], p[1] + t * (q[1] - p[1]) - at[1])
+    if (!best || d < best.d) best = { d, p, q }
+  }
+  const { p, q } = best, [x1] = r.pts[0], [x2] = r.pts[r.pts.length - 1]
+  if (p[1] === q[1]) return [Math.round(at[0]), Math.round(p[1] - oi[1])]
+  if (p[0] !== q[0] || x1 > x2) return at
+  const lo = x1 - oi[0], hi = x2 - oo[0], mid = p[0] - (oi[0] + oo[0]) / 2
+  // 上下：夹在两台中间、上下都留出缝（放得下的话），两半才能从缝里走
+  const N = layout.view2d?.nodes || {}, look = autoLook(layout), ext = (id) => { const d = layout.devices.find((x) => x.id === id); return d && N[id] && [N[id][1], box2D(d, look).h / 2] }
+  const ea = ext(r.p.a[0]), eb = ext(r.p.b[0]), G = 8
+  let y = at[1]
+  const t = ea && eb && ea[0] < eb[0] ? ea[0] + ea[1] + box.h / 2 + G : null, b = t != null ? eb[0] - eb[1] - box.h / 2 - G : null
+  if (lo <= hi) { if (t != null && t <= b) y = Math.max(t, Math.min(b, y)); return [Math.round(Math.max(lo, Math.min(hi, mid))), Math.round(y)] }
+  // 左右放不下：出口对着下游（下游那半是 L），往下挪到和上游之间有缝（上游那半从缝里横过去）
+  return [Math.round(hi), Math.round(t != null ? Math.max(t, y) : y)]
+}

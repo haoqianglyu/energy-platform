@@ -41,7 +41,7 @@ import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
   isManual, manualPipes, pipesNow, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, endOf, newPipeId, allowedPorts } from '../twin-editor/model.js'
-import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D } from '@/twin/ports.js'
+import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, insertSpot } from '@/twin/ports.js'
 import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
@@ -175,6 +175,7 @@ function onMove(id, xy, pipeId) {
   const cur = shown.value.view2d?.nodes?.[id]
   if (cur && cur[0] === xy[0] && cur[1] === xy[1]) return   // 放回原处：连第一次的固化也不做（图没变，不该出草稿）
   const name = applied.value.devices.find((d) => d.id === id)?.name || id
+  if (pipeId && isEl(id)) xy = insertSpot(applied.value, pipeId, applied.value.devices.find((d) => d.id === id) || { id }, xy)
   const next = growSize(moveNode(h.value.present, id, xy, ctx.value), [id], ctx.value)
   if (pipeId && isEl(id)) { insertInto(pipeId, id, next, `${name} 串进管道`, `${name} 串进了这根管道`); sel.value = id; return }
   act(next, `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
@@ -243,6 +244,7 @@ function onPlace(item, xy, pipeId) {
   if (!editing.value || preview.value) return
   if (item.kind === 'device') return onMove(item.id, xy)
   const id = newElementId(takenIds()), name = nextName(item.name || item.label, (applied.value?.devices || []).map((d) => d.name))
+  if (pipeId) xy = insertSpot(applied.value, pipeId, { id, template: item.template, type: item.type }, xy)
   const next = growSize(addElement(h.value.present, { id, template: item.template, name }, xy, ctx.value), [id], ctx.value)
   if (pipeId) insertInto(pipeId, id, next, `加 ${name}，串进管道`, `已加上 ${name}，串进了这根管道`)
   else act(next, `加 ${name}`)
@@ -599,10 +601,10 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           <button v-for="t in [{ k: 'select', label: '选择', key: 'V', icon: MousePointer2 }, { k: 'pipe', label: '管道', key: 'P', icon: Spline }]" :key="t.k" type="button" :disabled="preview"
             :class="['inline-flex h-full items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium disabled:opacity-40 [&_svg]:size-3.5', tool === t.k && !preview ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground']"
             :aria-pressed="tool === t.k && !preview" :aria-keyshortcuts="t.key" :title="`${t.label}（${t.key}）`" :data-testid="`twin-tool-${t.k}`" @click="setTool(t.k)">
-            <component :is="t.icon" /><span class="max-xl:hidden">{{ t.label }}</span><kbd class="rounded border border-current/40 px-1 font-mono text-[10.5px] opacity-80 max-2xl:hidden">{{ t.key }}</kbd></button>
+            <component :is="t.icon" /><span class="max-2xl:sr-only">{{ t.label }}</span><kbd class="rounded border border-current/40 px-1 font-mono text-[10.5px] opacity-80 max-2xl:hidden">{{ t.key }}</kbd></button>
         </div>
-        <span class="mx-0.5 h-5 w-px bg-border max-[1399.98px]:hidden" />
-        <AlignBar class="max-[1399.98px]:hidden" :n="preview ? 0 : group.length" :tips="alignTips" @run="onAlign" @hover="(k) => (hoverAlign = k)" />
+        <span class="mx-0.5 h-5 w-px bg-border max-2xl:hidden" />
+        <AlignBar class="max-2xl:hidden" :n="preview ? 0 : group.length" :tips="alignTips" @run="onAlign" @hover="(k) => (hoverAlign = k)" />
       </template>
       <div class="ml-auto flex flex-none items-center gap-2">
         <span v-if="editing" class="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-muted-foreground" role="status" data-testid="twin-save-state" :data-state="state">
