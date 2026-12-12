@@ -1,0 +1,23 @@
+{
+  "file": "victron-temperature.xlsx",
+  "category": "th_sensor",
+  "scope": null,
+  "note": "同 victron-grid；3310 原表把 uint32 误写成 unit32，标准答案按 uint32；大气压原表是 hPa，标准点 p_atm_kpa 换算不了，对不对都算对",
+  "rows": [
+    {"addr": 3300, "name": "Product ID", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 3301, "name": "Temperature scale factor", "key": null, "type": "uint16", "scale": 0.01, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "0 to 655.35"},
+    {"addr": 3302, "name": "Temperature offset", "key": null, "type": "int16", "scale": 0.01, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "-327.68 to 327.67"},
+    {"addr": 3303, "name": "Temperature type", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 3304, "name": "Temperature", "key": "temp_c", "type": "int16", "scale": 0.01, "unit": ["°C", "Degrees celsius"], "rw": "r", "fc": "*", "order": null, "range": "-327.68 to 327.67"},
+    {"addr": 3305, "name": "Temperature status", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 3306, "name": "Humidity", "key": "rh_pct", "type": "uint16", "scale": 0.1, "unit": "%", "rw": "r", "fc": "*", "order": null, "range": "0 to 6553.3"},
+    {"addr": 3307, "name": "Sensor battery voltage", "key": null, "type": "uint16", "scale": 0.01, "unit": "V", "rw": "r", "fc": "*", "order": null, "range": "0 to 655.35"},
+    {"addr": 3308, "name": "Atmospheric pressure", "key": ["p_atm_kpa", null], "type": "uint16", "scale": 1, "unit": "hPa", "rw": "r", "fc": "*", "order": null, "range": "0 to 65535"},
+    {"addr": 3309, "name": "CO2 concentration", "key": null, "type": "uint16", "scale": 1, "unit": "ppm", "rw": "r", "fc": "*", "order": null, "range": "0 to 40000"},
+    {"addr": 3310, "name": "Light level in lux", "key": null, "type": "uint32", "scale": 1, "unit": "lux", "rw": "r", "fc": "*", "order": null, "range": "0 to 144284"},
+    {"addr": 3312, "name": "Nitrogen Oxides index", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "o to 500"},
+    {"addr": 3313, "name": "PM2.5 particulate matter concentration", "key": null, "type": "uint16", "scale": 1, "unit": "µg/m³", "rw": "r", "fc": "*", "order": null, "range": "0 to 1000"},
+    {"addr": 3314, "name": "Volatile Organic Compounds index", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "0 to 500"},
+    {"addr": 3320, "name": "Custom Name", "key": null, "type": ["string[8]", "string"], "scale": 1, "unit": null, "rw": "rw", "fc": "*", "order": null, "range": null}
+  ]
+}
