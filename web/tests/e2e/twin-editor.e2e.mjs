@@ -331,11 +331,34 @@ try {
   // 3 手机：不加载编辑器代码；只读角色：没有编辑权限
   p = await page({}, { width: 390, height: 844 }); const urls = []; p.on('request', (r) => urls.push(r.url()))
   await go(p, '/projects/21/twin'); await p.waitForSelector('[data-testid=twin-phone-preview] svg', { timeout: 20000 })
-  check((await p.getByTestId('twin-notice').textContent()).includes('编辑请用电脑打开') && !urls.some((u) => /TwinEditor(\.vue|-[\w-]+\.js)/.test(u)), '手机：编辑请用电脑打开，没请求编辑器代码')
+  check((await p.getByTestId('twin-notice').textContent()).includes('请在电脑上编辑') && !urls.some((u) => /TwinEditor(\.vue|-[\w-]+\.js)/.test(u)), '手机：请在电脑上编辑，没请求编辑器代码')
   check(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机 390：没有横向滚动')
   await close(p)
   p = await page({ 'newco.adminMockRole': 'viewer' }); await go(p, '/projects/21/twin'); await p.waitForSelector('[data-testid=twin-notice]', { timeout: 20000 })
   check((await p.getByTestId('twin-notice').textContent()).includes('没有编辑权限'), '只读角色：没有编辑权限')
+  await close(p)
+
+  // 4 3D 预览（#192）：拖一台没保存 → 点「3D 预览」时 three 分包请求失败 → 回编辑、写原因 +「再试一次」，位置不变；
+  // 网恢复后点「再试一次」→ 重新取分包、3D 画出来（不刷新页面）；回编辑位置不变、还能撤销
+  p = await page({ 'newco.twinEditor.tipSeen': '1' }); let block = true, hits = 0
+  await p.route(/\/Twin3D(\.vue|-[\w-]+\.js)/, (r) => { hits++; return block ? r.abort('internetdisconnected') : r.continue() })
+  await go(p, '/projects/21/twin'); await ready(p)
+  const was3d = await at(p, 'c1'); await press(p, 'c1', 0, 80); await p.mouse.up(); await sleep(200)
+  const moved3d = await at(p, 'c1')
+  await p.getByTestId('twin-mode-3d').click()
+  await p.getByTestId('twin-3d-retry').waitFor({ timeout: 20000 })
+  check(hits > 0 && (await p.getByTestId('twin-mode-edit').getAttribute('aria-pressed')) === 'true' && near(await at(p, 'c1'), moved3d, 0.01) && !near(moved3d, was3d),
+    `3D 分包没加载出来（请求 ${hits} 次）：回到编辑、有「再试一次」，拖过没保存的位置还在`)
+  block = false; const hits0 = hits
+  await p.getByTestId('twin-3d-retry').click()
+  await p.locator('[data-testid=twin-3d-preview] canvas').waitFor({ timeout: 30000 })
+  await p.getByTestId('twin-3d-loading').waitFor({ state: 'detached', timeout: 30000 })
+  check(hits > hits0 && (await p.getByTestId('twin-mode-3d').getAttribute('aria-pressed')) === 'true', `网恢复后「再试一次」：重新取了分包（${hits - hits0} 次），3D 画出来，没刷新页面`)
+  await p.getByTestId('twin-mode-edit').click(); await ready(p)
+  check(near(await at(p, 'c1'), moved3d, 0.01), '回编辑：位置还是拖过的')
+  await p.keyboard.press(`${mod}+z`); await sleep(200)
+  check(near(await at(p, 'c1'), was3d, 0.01), '回编辑：⌘Z 撤销拖动（历史还在）')
+  check(p.errs.length === 0, `3D 重试：没有 JS 报错 ${p.errs.join(' | ')}`)
   await close(p)
 } catch (e) { console.log('FAIL 跑不下去：' + e.message); failed++ } finally { for (const p of live) reloaded(p) }   // 重载导致的超时也写明原因
 await browser.close(); dev?.kill()

@@ -47,12 +47,14 @@ const S = markRaw({
 })
 const HOLD_MS = 8000, IDLE_MS = 20000
 
+// 颜色变量从画布容器上取（继承根上的）：管理平台里看板 token（--q-flow / --sel 等）只补在 .twin-host 容器内（admin/twin-host.css），根上没有
+const hostVar = (n) => (host.value && getComputedStyle(host.value).getPropertyValue(n).trim()) || cssVar(n)
 function colors() {
-  const c = (n, f) => new THREE.Color(cssVar(n) || f)
+  const c = (n, f) => new THREE.Color(hostVar(n) || f)
   return {
     good: c('--st-good', '#0ca30c'), warn: c('--st-warn', '#fab219'), crit: c('--st-crit', '#d03b3b'), off: c('--st-off', '#6b747c'),
     unknown: c('--st-off', '#6b747c'), none: c('--st-off', '#6b747c'), neutral: c('--ink-2', '#a3abb3'), info: c('--st-info', '#8d98a5'),
-    sel: c('--sel', '#ffffff'), flow: cssVar('--q-flow') || '#1a9e93', air: cssVar('--tw-air') || '#3aa7bf',
+    sel: c('--sel', '#ffffff'), flow: hostVar('--q-flow') || '#1a9e93', air: hostVar('--tw-air') || '#3aa7bf',
   }
 }
 const isDark = () => props.theme === 'dark'

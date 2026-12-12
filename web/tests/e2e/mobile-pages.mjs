@@ -219,19 +219,16 @@ export const PAGES = [
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·设备配置（跟进）', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg-lead]', strict: ['[data-testid=devcfg-lead]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },
-  // 孪生图（组态孪生图 PR-6）：21 = 平台已发布第 7 版 + 草稿（mockTwin.js 种子）；手机上发布 / 回滚两个大按钮、「编辑请用电脑打开」；
+  // 孪生图（组态孪生图 PR-6）：21 = 平台已发布第 7 版 + 草稿（mockTwin.js 种子）；手机上只看（没有发布 / 回滚）、「请在电脑上编辑」；
   // 31 用租户管理员看（只读：没有写按钮，手机上只有提示语）。工艺图本身宽于屏幕时在图自己的横向滚动容器里（TwinProcess2D）
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图', steps: TWIN, ready: '[data-testid=twin-issue], [data-testid=twin-issues] p' },
   // 页签预览的工艺图在窄手机上不横滑（计划 §9.3 第 2 条）：预览 = 看板模拟图 + 4# 空压机；6 台、两台并联冷干机两种站形
   ...['', 'c6', 'dryers2'].map((k) => ({ app: 'admin', path: '/projects/21', name: `管理 项目详情·孪生图·预览不横滑（${k ? TWIN_CASE[k] : '4 台空压机'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
     steps: TWIN, viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
-  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框', steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]' },
-  // 底部面板满宽贴边：390 竖屏，和 640–767 宽（大屏手机横屏）：页签按手机排，弹窗自带的 sm:max-w-* 不能把底部面板压窄、贴在左边（Opus 第 2 轮建议 1）
-  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框（底部面板满宽）', viewports: [{ name: '390', width: 390, height: 844 }, { name: '700×400', width: 700, height: 400 }], steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]', fullWidth: ['[data-testid=twin-publish-dialog]'] },
-  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布被拦（有错误）', storage: { 'newco.mock.twinCase': 'error' }, steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-dialog] [data-level=error]' },
-  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·回滚选版本', steps: [...TWIN, { click: '[data-testid=twin-rollback-pick], [data-testid=twin-rollback-6]' }], ready: '[data-testid=twin-rollback-picker], [data-testid=confirm-danger]' },
-  // 编辑器路由在手机上（编辑器设计 §5）：「编辑请用电脑打开」+ 草稿只读预览，不加载编辑器；整页没有侧栏，内容区是 <main>。横屏 844 ≥ 768 是电脑宽度，会进编辑器，不在这里量
-  { app: 'admin', path: '/projects/21/twin', name: '管理 孪生图编辑器·手机（编辑请用电脑打开）', viewports: VIEWPORTS.slice(0, 2), content: 'main', ready: '[data-testid=twin-phone-preview] svg' },
+  // 手机上只看不改（强哥 12-12）：发布 / 回滚 / 撤销草稿都不在手机上，只有「请在电脑上编辑」提示 + 2D / 3D 和版本记录（没有写入口由 twin-admin-tab.vitest 断言）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·手机只看（请在电脑上编辑）', steps: TWIN, ready: '[data-testid=twin-edit-hint]' },
+  // 编辑器路由在手机上（编辑器设计 §5）：「请在电脑上编辑」+ 草稿只读预览，不加载编辑器；整页没有侧栏，内容区是 <main>。横屏 844 宽也按手机（触屏、短边 < 760，twin-editor-gate.vitest 有一条），这里只量竖屏两档
+  { app: 'admin', path: '/projects/21/twin', name: '管理 孪生图编辑器·手机（请在电脑上编辑）', viewports: VIEWPORTS.slice(0, 2), content: 'main', ready: '[data-testid=twin-phone-preview] svg' },
   { app: 'admin', path: '/projects/31', name: '管理 项目详情·孪生图·只读（租户管理员）', storage: { 'newco.adminMockRole': 'tenant_admin' }, steps: TWIN, ready: '[data-testid=twin-readonly], [data-testid=twin-edit-hint]' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },

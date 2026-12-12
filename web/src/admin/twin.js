@@ -59,3 +59,7 @@ export function downloadJson(obj, name) {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' })), download: name })
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
+
+// 手机：只看，不给编辑 / 发布 / 回滚（强哥 12-12「手机上不要有编辑功能 只要看就行」）。
+// 窄屏（< 768）之外，横过来的大屏手机（触屏、短边 < 760）也算手机——横屏宽度可能过 768，不能只看宽度
+export const phoneDevice = () => { try { return matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 760 } catch { return false } }

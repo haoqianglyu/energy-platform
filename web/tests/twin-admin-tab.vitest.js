@@ -114,12 +114,25 @@ describe('可写 / 只读', () => {
 })
 
 describe('手机宽度（< 768）', () => {
-  test('「编辑」变成提示语；导入 / 导出不出现；发布、回滚是两个大按钮', async () => {
+  test('手机只看（强哥 12-12）：能编辑的人也没有编辑 / 发布 / 回滚 / 丢弃 / 撤回 / 导入导出，只有「请在电脑上编辑」', async () => {
     phone = true; await tab()
-    expect($('twin-edit')).toBeNull(); expect($('twin-edit-hint').textContent).toContain('编辑请用电脑打开')
-    expect($('twin-import')).toBeNull(); expect($('twin-export')).toBeNull()
-    expect($('twin-publish')).not.toBeNull(); expect($('twin-rollback-pick')).not.toBeNull(); expect($('twin-publish-row')).not.toBeNull(); expect($('twin-export-7')).toBeNull()
-    expect(document.body.textContent).toContain('导入 / 导出 JSON 请用电脑')
+    expect($('twin-edit-hint').textContent).toContain('请在电脑上编辑'); expect($('twin-edit-hint').textContent).not.toContain('发布和回滚')
+    for (const t of WRITE) expect($(t), t).toBeNull()
+    expect($('twin-continue')).toBeNull()
+    expect(document.body.textContent).toContain('编辑、发布、回滚请用电脑')
+    // 看还在：版本「查看」、草稿「查看」、2D 预览
+    expect($('twin-look-6')).not.toBeNull(); expect($('twin-version-draft').textContent).toContain('查看'); expect($('twin-preview')).not.toBeNull()
+  })
+  test('横过来的大屏手机（触屏、短边 < 760，宽度过 768）也按手机：只看', async () => {
+    const sw = Object.getOwnPropertyDescriptor(window.screen, 'width'), sh = Object.getOwnPropertyDescriptor(window.screen, 'height')
+    Object.defineProperty(window.screen, 'width', { configurable: true, get: () => 932 }); Object.defineProperty(window.screen, 'height', { configurable: true, get: () => 430 })
+    window.matchMedia = (q) => ({ matches: /pointer: coarse/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+    try {
+      await tab()
+      expect($('twin-edit-hint')).not.toBeNull(); for (const t of WRITE) expect($(t), t).toBeNull()
+    } finally {
+      for (const [k, d] of [['width', sw], ['height', sh]]) d ? Object.defineProperty(window.screen, k, d) : delete window.screen[k]
+    }
   })
   test('只读角色在手机上：只有提示语，没有发布 / 回滚', async () => {
     phone = true; as('viewer'); twinApi(STATUS({ can_edit: false })); await tab()
@@ -133,15 +146,6 @@ describe('手机宽度（< 768）', () => {
     expect(s.textContent).toContain('第 7 版'); expect($('twin-draft').textContent).toContain('草稿 3 处改动')
     const cells = [...s.querySelector('.grid-cols-3').children].map((c) => c.textContent.replace(/\s+/g, ''))
     expect(cells).toEqual(['1个提醒草稿', '5台已上图客户看到的', '0台未摆放客户看到的'])   // 上图台数是客户看到那一版的（Opus 第 2 轮细节 2）
-  })
-  test('确认 / 发布弹窗在手机上是从底部升起的面板，按钮占满宽度', async () => {
-    phone = true; await tab()
-    await click('twin-publish')
-    const d = $('twin-publish-dialog')
-    expect(d.className).toContain('max-md:bottom-0'); expect(d.className).toContain('max-md:data-[state=open]:slide-in-from-bottom')
-    expect($('twin-publish-ok').parentElement.className).toContain('max-sm:w-full')
-    await click('twin-rollback-pick'); document.body.querySelector('[data-testid=twin-rollback-picker] button').click(); await settle()
-    expect($('confirm-danger').className).toContain('max-md:bottom-0')
   })
 })
 

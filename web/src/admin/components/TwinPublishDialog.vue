@@ -3,22 +3,25 @@
 // locate：从编辑器里打开时（编辑器设计 §3.6），点一条有设备的问题关掉弹窗、回图上定位。
 // 备注选填（D4），不填由后端用自动生成的改动摘要。409 draft_conflict（别人刚改过草稿）/ 422 twin_invalid（服务端重新校验出错误）在弹窗里说清楚，不关弹窗。
 import { ref, computed, watch } from 'vue'
-import { Upload, TriangleAlert, CircleX } from '@lucide/vue'
+import { Upload, TriangleAlert, CircleX, Box } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { api } from '../api.js'
 import { twinErr, issueRow, SHEET } from '../twin.js'
 import TwinIssues from './TwinIssues.vue'
 
-const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number, locate: Boolean })
-const emit = defineEmits(['update:open', 'published', 'conflict', 'locate'])
+const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number, locate: Boolean, view3d: Boolean })   // view3d：编辑器里给「先看 3D」（关掉弹窗切到 3D 预览）
+const emit = defineEmits(['update:open', 'published', 'conflict', 'locate', 'view3d'])
 // stale：发布时遇到 409（别人改了 / 已经发布了），页签已重新载入，但这里的问题清单还是旧草稿的——发布按钮锁住，要关掉重开才能再发
 const issues = ref(null), note = ref(''), busy = ref(false), error = ref(''), devices = ref([]), stale = ref(false)
 watch(() => props.open, async (o) => {
   if (!o) return
-  issues.value = null; note.value = ''; error.value = ''; stale.value = false
+  issues.value = null; note.value = held ?? ''; held = null; error.value = ''; stale.value = false
   try { const r = await api.twinPreview(props.project.id, { source: 'draft' }); devices.value = r.layout?.devices || []; issues.value = r.issues } catch (e) { error.value = twinErr(e); issues.value = [] }
 })
+// 「看 3D 效果」（编辑器里，Fable 12-12）：关掉弹窗去看 3D，已经写的备注留着，从 3D 提示条「继续发布」回来时填回去
+let held = null
+function look3d() { held = note.value; emit('view3d') }
 const rows = computed(() => (issues.value || []).filter((i) => i.level !== 'info').map((i) => issueRow(i, devices.value)))
 const errors = computed(() => rows.value.filter((i) => i.level === 'error').length)
 const cur = computed(() => props.status?.published?.seq)
@@ -46,7 +49,8 @@ async function go() {
       <div class="flex min-w-0 flex-col gap-4 text-sm">
         <div v-if="status?.draft" class="rounded-lg bg-muted/60 px-4 py-3" data-testid="twin-publish-summary">
           <div class="text-xs text-muted-foreground">相对{{ cur ? `第 ${cur} 版` : '现在客户看到的' }}改了 {{ status.draft.changes }} 处</div>
-          <div class="mt-0.5 font-medium">{{ status.draft.summary }}</div>
+          <div class="mt-0.5 flex flex-wrap items-baseline gap-x-3 font-medium">{{ status.draft.summary }}
+            <button v-if="view3d" type="button" class="ml-auto inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline [&_svg]:size-3.5" data-testid="twin-publish-3d" @click="look3d"><Box />看 3D 效果</button></div>
         </div>
         <div v-if="issues === null" class="h-16 animate-pulse rounded-lg bg-muted" />
         <div v-else-if="rows.length" class="overflow-hidden rounded-lg border" :class="errors ? 'border-destructive/40' : 'border-warning/50'">
