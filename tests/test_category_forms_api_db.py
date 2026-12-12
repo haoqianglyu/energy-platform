@@ -388,7 +388,7 @@ class CategoryFormsApiDbTest(unittest.TestCase):
                 with self.subTest(who=who):
                     self.bad(self.req(who, "PATCH", path, json={"measures_device_id": pt}), 403)
             self.bad(self.req(None, "PATCH", path, json={"measures_device_id": pt}), 401)
-            self.bad(self.req("agent_demo", "PATCH", path_o, json={"measures_device_id": pt_o}), 404)   # 别家代理商的项目
+            self.bad(self.req("agent_demo", "PATCH", path_o, json={"measures_device_id": pt_o}), 404)   # 别家服务商的项目
             for target, text in ((pt_o, "不属于本项目"), (gone, "已移出"), (ai, "自己"), (10 ** 12, "不存在")):
                 self.bad(self.req("platform-admin", "PATCH", path, json={"measures_device_id": target}), 422, text)
             self.bad(self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{ai}/points/nope", json={"measures_device_id": pt}),

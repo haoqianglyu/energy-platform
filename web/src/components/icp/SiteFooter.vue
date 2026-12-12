@@ -1,5 +1,5 @@
 <script setup>
-// 主框架页脚：备案号（跟域名走，不随贴牌换）；经销商贴牌且没关掉时另有「技术支持：刻度云」（P1-18）。两样都没有时整块不渲染（不留空白）
+// 主框架页脚：备案号（跟域名走，不随贴牌换）；服务商贴牌且没关掉时另有「技术支持：刻度云」（P1-18）。两样都没有时整块不渲染（不留空白）
 import { computed } from 'vue'
 import { icpFor, currentHost } from '../../icp.js'
 import { showPoweredBy, POWERED_BY } from '../../brand.js'

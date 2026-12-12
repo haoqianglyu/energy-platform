@@ -36,7 +36,7 @@ const type = async (el, v) => { el.value = v; el.dispatchEvent(new Event('input'
 const asRole = (role, extra = {}) => { me.value = { ...fixtureMe(role), ...extra } }
 const lic = { state: 'active', starts_on: '2026-01-01', ends_on: '2027-01-01', days_left: 60, reminder: null, blocked: false, kind: 'paid' }
 const P = (id, stage, o = {}) => ({ id, code: `st-${id}`, name: `项目 ${id}`, tenant: { id: 1, name: '客户' }, address: '地址', station_type: 'air_compressor', station_type_name: '空压站',
-  status: 'pending', online: false, agent: { id: 1, name: '代理商', code: 'ag-1', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00', license: lic,
+  status: 'pending', online: false, agent: { id: 1, name: '服务商', code: 'ag-1', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00', license: lic,
   stage, stage_name: { lead: '跟进', signed: '已签合同', delivered: '已交付' }[stage], stage_since: '2026-08-01T00:00:00+08:00', signed_on: null, delivered_on: null,
   lead_days: null, lead_overdue: false, ...o })
 const page = (items, p = {}, extra = {}) => ({ items, page: 1, page_size: Number(p.page_size || 20), total: items.length, ...(p.facets ? extra : {}) })
@@ -202,7 +202,7 @@ describe('阶段对话框的边角', () => {
 })
 
 describe('审核抽屉：按 features.project_stage_flow 显隐许可日期', () => {
-  const APP = { id: 7, status: 'pending', agent_id: 3, agent: { id: 3, name: '代理商甲', code: 'ag-3' }, customer_name: '客户甲', project_name: '甲 1 号站', credit_code: null, address: '地址',
+  const APP = { id: 7, status: 'pending', agent_id: 3, agent: { id: 3, name: '服务商甲', code: 'ag-3' }, customer_name: '客户甲', project_name: '甲 1 号站', credit_code: null, address: '地址',
     city_code: '330110', station_type: 'air_compressor', station_type_name: '空压站', contact_name: null, contact_phone: null, note: null, flags: {}, created_at: '2026-12-04T07:00:00Z',
     updated_at: '2026-12-04T07:00:00Z', reviewed_at: null, submitted_by_login: 'x', station_code: null }
   beforeEach(() => {
@@ -288,7 +288,7 @@ describe('运营概览：跟进超期', () => {
     api.overview = async () => OV
     api.projects = () => new Promise(() => {})
     await route('/overview', Overview)
-    expect($('ov-summary').textContent).toContain('个报备待审')
+    expect($('ov-summary').textContent).toContain('个项目登记待审')
     expect($('ov-projects')).not.toBeNull(); expect($('ov-refresh').disabled).toBe(false)
     expect($('ov-leads')).toBeNull(); expect($('ov-leads-err')).toBeNull(); expect(document.body.textContent).not.toContain('加载失败（')
   })
@@ -297,7 +297,7 @@ describe('运营概览：跟进超期', () => {
     let fail = true
     api.projects = vi.fn(async (p) => { if (fail) throw new ApiError(500, 'boom'); return page([P(1, 'lead', { lead_days: 130, lead_overdue: true })], p) })
     await route('/overview', Overview)
-    expect($('ov-summary').textContent).toContain('个报备待审'); expect(document.body.textContent).not.toContain('加载失败（')
+    expect($('ov-summary').textContent).toContain('个项目登记待审'); expect(document.body.textContent).not.toContain('加载失败（')
     expect($('ov-leads-err').textContent).toContain('跟进项目加载失败'); expect($('ov-leads')).toBeNull()
     fail = false
     $('ov-leads-retry').click(); await settle()

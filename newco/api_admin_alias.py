@@ -4,7 +4,7 @@ GET    /api/admin/projects/{id}/devices/{device_id}/aliases              一台�
 POST   /api/admin/projects/{id}/devices/{device_id}/aliases              加一个手工别名
 DELETE /api/admin/projects/{id}/devices/{device_id}/aliases/{alias_id}   删一个别名（学来的也能删）
 
-权限同项目设备配置（api_admin_devcfg.py）：P.require_admin_scope("devices", write)，平台管理员全部项目、代理商管理员本代理商名下项目
+权限同项目设备配置（api_admin_devcfg.py）：P.require_admin_scope("devices", write)，平台管理员全部项目、服务商管理员本服务商名下项目
 （看不到的项目和不属于该项目的设备按不存在 404）；客户侧四个角色和 AI 巡检账号一律 403，演示账号写 403。
 别名只给 AI 找设备用，不进网关配置：YAML 管理的设备、已移出的设备也能加（不像设备配置那样 409）。
 同一台设备下按归一后的值唯一（规则见 newco/devalias.py），重名 409 already_exists；每台设备最多 MAX_MANUAL 个手工别名，超了 409 limit_reached。
@@ -46,7 +46,7 @@ def _doc(write: bool = False) -> dict:
 
 def _errs(*extra: tuple[int, str]) -> dict:
     out = {401: {"description": "未登录或会话过期"},
-           403: {"description": "客户侧账号（只给平台和代理商管理员），或没有「设备台账」写能力（演示账号）"},
+           403: {"description": "客户侧账号（只给平台和服务商管理员），或没有「设备台账」写能力（演示账号）"},
            404: {"description": "功能未开启（AI_CHAT）、项目不存在 / 不在管辖范围，或设备不属于该项目"}}
     out.update({c: {"description": d} for c, d in extra})
     return out
@@ -57,7 +57,7 @@ def _scope(c, request, write: bool = False) -> authz.AdminScope:
         raise ApiError(404, "AI 问询未开启", "not_found")
     sc = authz.principal(c, request).require_admin_scope(FEATURE, write)
     if sc.kind not in ("platform", "agent"):
-        raise ApiError(403, "设备别名只给平台和代理商管理员", "forbidden")
+        raise ApiError(403, "设备别名只给平台和服务商管理员", "forbidden")
     return sc
 
 

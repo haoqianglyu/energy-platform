@@ -1,5 +1,5 @@
 <script setup>
-// 运营概览：平台管理员 / 代理商管理员的落地页（能力 overview）。一行待办 + 四块：告警 30 天、网关在线率 7 天、年费、项目状态。
+// 运营概览：平台管理员 / 服务商管理员的落地页（能力 overview）。一行待办 + 四块：告警 30 天、网关在线率 7 天、年费、项目状态。
 // P1-08：跟进超过提醒天数的项目在这里标出来（只显示，不自动处理）。概览接口没有阶段字段，前端另取 /api/admin/projects?stage=lead
 // （按页取全，带 facets=license_state 顺便得到「未开通」数），超期只认后端的 lead_overdue（天数是后端配置）。
 // ECharts 只在这一页按需加载（tree-shake 后的 core + Bar/Line），不进管理平台首屏。颜色读 CSS 变量，换主题重绘。
@@ -51,7 +51,7 @@ const LEAD_SHOW = 8
 const alarmsUrl = (q) => dashboardUrl('/alarms?' + new URLSearchParams(q))
 const s = computed(() => data.value?.summary)
 const SUMMARY = computed(() => s.value ? [
-  { k: 'apps', n: s.value.applications_pending, t: '个报备待审', to: '/projects/applications' },
+  { k: 'apps', n: s.value.applications_pending, t: '个项目登记待审', to: '/projects/applications' },
   { k: 'gw', n: s.value.gateways_offline, t: '台网关离线', to: '/gateways?status=offline' },
   { k: 'lic', n: s.value.licenses_expiring_30d, t: '个项目年费 30 天内到期', to: '/projects?license_state=expiring' },
   { k: 'alarm', n: s.value.alarms_critical_active, t: '条严重告警未恢复', href: alarmsUrl({ status: 'active', severity: 'critical', scope: 'all' }) },

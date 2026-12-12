@@ -3,8 +3,8 @@
 test_admin_caps / test_authz；第 16 段的 test_admin_alarms_db 不改断言）。test_01 和它的夹具从 #58（feat/p2-17b1-notify-loop，
 8e32924）的 test_notify_db.py test_b01 搬来。
 
-写的东西都带 zz-s17f 前缀（账号、组织 / 站 / 代理商 / 租户、告警规则 zz_s17f*），整类结束删掉；指派写的审计只追加，留在临时库。
-「项目甲」= st-lab-01（无锡示例代理商，agent_demo 管），「项目乙」= st-demo-01（直营），「深层站」挂在三级组织树最底下、属停用代理商，
+写的东西都带 zz-s17f 前缀（账号、组织 / 站 / 服务商 / 租户、告警规则 zz_s17f*），整类结束删掉；指派写的审计只追加，留在临时库。
+「项目甲」= st-lab-01（无锡示例服务商，agent_demo 管），「项目乙」= st-demo-01（直营），「深层站」挂在三级组织树最底下、属停用服务商，
 「乙租户站」在另一个租户。"""
 import os
 import unittest
@@ -33,10 +33,10 @@ class AlarmAssigneesDbTest(unittest.TestCase):
         sid = dict(su.execute("SELECT code, id FROM station").fetchall())
         cls.SA, cls.SB = sid["st-lab-01"], sid["st-demo-01"]
         cls.tenant = su.execute("SELECT tenant_id FROM station WHERE id = %s", (cls.SA,)).fetchone()[0]
-        # 组织树多级（甲 → 乙 → 丙，站挂在丙）、停用代理商、另一个租户
+        # 组织树多级（甲 → 乙 → 丙，站挂在丙）、停用服务商、另一个租户
         direct = su.execute("SELECT id FROM agent WHERE code = 'ag-direct'").fetchone()[0]
         dis_ag = su.execute("INSERT INTO agent (code, name, status) VALUES (%s, %s, 'disabled') RETURNING id",
-                            (QL + "-ag", QL + " 停用代理商")).fetchone()[0]
+                            (QL + "-ag", QL + " 停用服务商")).fetchone()[0]
         ou = []
         for i in range(3):
             ou.append(su.execute("INSERT INTO org_unit (tenant_id, name, kind, parent_id) VALUES (%s, %s, 'site', %s) RETURNING id",
@@ -71,9 +71,9 @@ class AlarmAssigneesDbTest(unittest.TestCase):
         user("exp", [("operator", "station_id", cls.SA, "now() - interval '1 minute'"),
                      ("viewer", "station_id", cls.SB, "now() + interval '1 day'")])
         user("ou", [("operator", "org_unit_id", ou[0], G), ("viewer", "org_unit_id", ou[1], G)])
-        user("agd", [("agent_admin", "agent_id", dis_ag, G)], tenant="platform")   # 代理商管理员是平台侧账号
-        # 另一个代理商（直营，项目乙和乙租户站都属它，跨租户）的管理员。平台侧账号只能有平台 / 代理商角色（99c 归属触发器），
-        # 所以代理商管理员看得到的站都是本代理商的，候选人按代理商口径（不做客户侧过滤）
+        user("agd", [("agent_admin", "agent_id", dis_ag, G)], tenant="platform")   # 服务商管理员是平台侧账号
+        # 另一个服务商（直营，项目乙和乙租户站都属它，跨租户）的管理员。平台侧账号只能有平台 / 服务商角色（99c 归属触发器），
+        # 所以服务商管理员看得到的站都是本服务商的，候选人按服务商口径（不做客户侧过滤）
         user("agx", [("agent_admin", "agent_id", direct, G)], tenant="platform")
         cls.tokens = {}
         for k in CALLERS:
@@ -155,14 +155,14 @@ class AlarmAssigneesDbTest(unittest.TestCase):
         # 钉几个关键格，防止两边一起错
         u = self.uid
         self.assertEqual(rev[self.SX].get(u["ou"]), frozenset({"operator", "viewer"}))   # 组织树多级：两个上级节点的授权
-        self.assertNotIn(u["agd"], rev[self.SX])                                         # 停用代理商
+        self.assertNotIn(u["agd"], rev[self.SX])                                         # 停用服务商
         self.assertNotIn(u["exp"], rev[self.SA])                                         # 过期授权
         self.assertEqual(rev[self.SB].get(u["exp"]), frozenset({"viewer"}))              # 未过期的照常
         self.assertNotIn(u["dis"], rev[self.SA])                                         # 停用账号
         self.assertEqual(rev[self.SA].get(u["ta"]), frozenset({"tenant_admin"}))          # 整租户
         self.assertNotIn(u["ta2"], rev[self.SA])                                         # 别的租户
         self.assertEqual(rev[self.ST2].get(u["ta2"]), frozenset({"tenant_admin"}))
-        self.assertEqual(rev[self.SA].get(u["ag"]), frozenset({"agent_admin"}))           # 代理商（甲站属 agent_demo）
+        self.assertEqual(rev[self.SA].get(u["ag"]), frozenset({"agent_admin"}))           # 服务商（甲站属 agent_demo）
         self.assertNotIn(u["ag"], rev[self.SB])
         self.assertEqual(rev[self.ST2].get(u["pa"]), frozenset({"platform_admin"}))
 
@@ -195,18 +195,18 @@ class AlarmAssigneesDbTest(unittest.TestCase):
 
     # ---------- 3. 客户侧过滤；不该出现的人不出现在任何人的列表里；角色 = 该站最高角色 ----------
     def test_03_customer_side_and_exclusions(self):
-        # 平台 / 本代理商：内部账号照列，角色取该站上的最高角色
+        # 平台 / 本服务商：内部账号照列，角色取该站上的最高角色
         for who in ("pa", "ag"):
             got = self.cands(who, "A")
             self.assertEqual({k: got.get(k) for k in ("pa", "ag", "agx", "ta", "sm", "op", "mix", "lab")},
                              {"pa": "platform_admin", "ag": "agent_admin", "agx": None, "ta": "tenant_admin",
                               "sm": "site_manager", "op": "operator", "mix": "site_manager", "lab": "site_manager"}, who)
-        # 客户侧（租户管理员、管理员、运维员）在项目甲：没有平台管理员和代理商管理员
+        # 客户侧（租户管理员、管理员、运维员）在项目甲：没有平台管理员和服务商管理员
         for who in ("ta", "sm", "op"):
             got = self.cands(who, "A")
             self.assertEqual(got, {"ta": "tenant_admin", "sm": "site_manager", "op": "operator", "mix": "site_manager",
                                    "lab": "site_manager"}, who)
-        # 项目乙：直营代理商管理员看得到平台管理员和自己；运维员乙看不到这两个
+        # 项目乙：直营服务商管理员看得到平台管理员和自己；运维员乙看不到这两个
         for who in ("pa", "agx"):
             got = self.cands(who, "B")
             self.assertEqual({k: got.get(k) for k in ("pa", "agx", "ag", "op2", "op", "ta")},
@@ -215,7 +215,7 @@ class AlarmAssigneesDbTest(unittest.TestCase):
         got = self.cands("op2", "B")
         self.assertEqual({k: got.get(k) for k in ("pa", "agx", "op2", "ta")}, {"pa": None, "agx": None, "op2": "operator",
                                                                            "ta": "tenant_admin"})
-        # 深层站（停用代理商）：经两级组织节点授权的运维员在；停用代理商的管理员不在；租户管理员看不到平台管理员
+        # 深层站（停用服务商）：经两级组织节点授权的运维员在；停用服务商的管理员不在；租户管理员看不到平台管理员
         self.assertEqual(self.cands("ta", "X").get("ou"), "operator")
         self.assertNotIn("pa", self.cands("ta", "X"))
         got = self.cands("pa", "X")
@@ -224,7 +224,7 @@ class AlarmAssigneesDbTest(unittest.TestCase):
         # 乙租户站：只有乙租户的人（和平台给平台看）
         self.assertEqual(self.cands("ta2", "T2"), {"ta2": "tenant_admin"})
         self.assertEqual(self.cands("agx", "T2"), {"pa": "platform_admin", "agx": "agent_admin", "ta2": "tenant_admin"})
-        # 巡查员、AI 巡检账号、别的项目的运维员、停用账号、过期授权、只读账号、停用代理商的管理员不在任何人的列表里
+        # 巡查员、AI 巡检账号、别的项目的运维员、停用账号、过期授权、只读账号、停用服务商的管理员不在任何人的列表里
         never = {"vw", "ai", "dis", "exp", "ro", "agd"}
         for who in ("pa", "ag", "agx", "ta", "ta2", "sm", "op", "mix", "op2", "ou"):
             for key in self.alarm:

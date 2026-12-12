@@ -47,7 +47,7 @@ test('改 CT → 提交 → 新版本；A→B→A 哈希一致；保留字段当
   assert.equal(call('POST', '/admin/gateways/gw-yaml/configs', {}).json.code, 'yaml_managed')
 })
 
-test('配入只认本代理商已分配的', () => {
+test('配入只认本服务商已分配的', () => {
   const mine = assetRows(AG).find((a) => a.status === 'allocated' && a.agent?.id === 2), other = assetRows(AG).find((a) => a.status === 'allocated' && a.agent?.id !== 2)
   const base = { name: 'x', gateway_id: 'gw-a', bus: 'rs485-a', conn: { unit_id: 77 } }
   assert.equal(call('POST', '/admin/projects/21/config-devices', { ...base, code: 'o1', asset_id: other.id }).json.code, 'asset_unavailable')
@@ -112,8 +112,8 @@ test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后
   assert.deepEqual([r.status, r.json.code], [409, 'asset_unavailable']); assert.match(r.json.detail, /维修中/)
   assert.equal(call('POST', url, { bus: 'rs485-a', asset_id: 99999 }).status, 404)
   const other = assetRows(AG).find((a) => a.status === 'allocated' && a.agent?.id !== 2)
-  assert.match(call('POST', url, { bus: 'rs485-a', asset_id: other.id }).json.detail, /必须是「已分配」给本项目代理商的/)
-  // 代理商自己操作时，别的代理商名下的硬件不在他的范围里：和不存在一样是 404（同后端 _restore_asset 按范围判）
+  assert.match(call('POST', url, { bus: 'rs485-a', asset_id: other.id }).json.detail, /必须是「已分配」给本项目服务商的/)
+  // 服务商自己操作时，别的服务商名下的硬件不在他的范围里：和不存在一样是 404（同后端 _restore_asset 按范围判）
   const agent2 = { caps: { devices: { access: 'rw', scope: 'agent' } }, scopes: [{ kind: 'agent', agent: { id: 2 } }] }
   assert.deepEqual([call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).status, call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).json.code], [404, 'not_found'])
   assert.equal(list('retired').some((x) => x.id === broken.id), true)      // 被拒的都没生效
@@ -121,10 +121,10 @@ test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后
   assert.deepEqual([auto.status, auto.json.status, auto.json.prev_asset], [200, 'active', null]); assert.match(auto.json.asset_code, /^AS-P/)
   // 从设备库配入的（台账在 mockAssets 里）：台账详情归 mockAssets 答；移出后硬件被别的设备用掉，旧设备就装不回去了
   const mk = (code, unit, aid) => call('POST', '/admin/projects/21/config-devices', { name: code, code, gateway_id: 'gw-a', bus: 'rs485-a', conn: { unit_id: unit }, asset_id: aid })
-  // 本代理商已分配的硬件里挑一台能挂到 Modbus 总线上的（型号点表不是 modbus 的配入本身就 422）
+  // 本服务商已分配的硬件里挑一台能挂到 Modbus 总线上的（型号点表不是 modbus 的配入本身就 422）
   let mine, d1
   for (const a of assetRows(AG).filter((a) => a.status === 'allocated' && a.agent?.id === 2)) { d1 = mk('lib-1', 91, a.id); if (d1.status === 201) { mine = a; break } }
-  assert.ok(mine, '假数据里应该有一台本代理商已分配、点表是 modbus 的硬件')
+  assert.ok(mine, '假数据里应该有一台本服务商已分配、点表是 modbus 的硬件')
   assert.equal(devcfgAsset(mine.id, plat, AG), null)
   call('POST', `/admin/config-devices/${d1.json.id}/remove`, { confirm: 'lib-1' })
   assert.equal(mine.status, 'allocated'); assert.equal(devcfgAsset(mine.id, plat, AG), null)
@@ -154,7 +154,7 @@ test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后
     const off = call('POST', url3, { bus: 'rs485-a' })
     assert.deepEqual([off.status, off.json.code], [409, 'asset_unavailable']); assert.match(off.json.detail, /型号已停用.*asset_id/)
   } finally { m3.status = 'active' }
-  // 代理商看不见原硬件（不在其名下）：带原台账 id 404；不带就一律新建，在库也一样（决策 8）
+  // 服务商看不见原硬件（不在其名下）：带原台账 id 404；不带就一律新建，在库也一样（决策 8）
   mine.status = 'in_stock'
   assert.equal(call('POST', url3, { bus: 'rs485-a', asset_id: mine.id }, agent2).status, 404)
   const auto3 = call('POST', url3, { bus: 'rs485-a' }, agent2)

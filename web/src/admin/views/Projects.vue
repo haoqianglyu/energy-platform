@@ -1,6 +1,6 @@
 <script setup>
-// 项目（= 站）列表。按 §1.3：平台管理员全部 + 代理商筛选 + 换代理商；代理商管理员本代理商（没有代理商列）、可报备；
-// 客户侧（租户管理员 / 管理员 / 运维员 / 巡查员）只读，接口已裁掉代理商 id / 编码、区划码、创建时间、报备单。
+// 项目（= 站）列表。按 §1.3：平台管理员全部 + 服务商筛选 + 换服务商；服务商管理员本服务商（没有服务商列）、可登记；
+// 客户侧（租户管理员 / 管理员 / 运维员 / 巡查员）只读，接口已裁掉服务商 id / 编码、区划码、创建时间、登记单。
 // P1-08：加「阶段」列和筛选（跟进 / 已签合同 / 已交付）；原「状态」改名「运行状态」免得两个「状态」混。跟进阶段写「已跟进 N 天」，
 // 超过提醒天数（后端 lead_overdue，天数是后端配置）标出来。
 import { bjDay } from '@/format.js'
@@ -39,7 +39,7 @@ const scope = computed(() => me.value?.caps?.projects?.scope)
 const platform = computed(() => scope.value === 'platform'), agentSide = computed(() => scope.value === 'agent')
 const canApply = computed(() => can('projects', 'rw') && (platform.value || agentSide.value))
 const drawer = ref(false), change = ref(null)
-// 服务端页码分页（列表分页规范第 8 项）：搜索 / 状态 / 许可 / 代理商 / 站房类型 / 排序 / 页码都进请求和地址栏。
+// 服务端页码分页（列表分页规范第 8 项）：搜索 / 状态 / 许可 / 服务商 / 站房类型 / 排序 / 页码都进请求和地址栏。
 // 运营概览跳过来带 ?status= / ?license_state=（逗号分隔），由 useServerList 从地址栏读进筛选；统计卡和提醒来自 facets
 // 站房类型（P7）：名称、停用标记、排序随 facets 返回（facet_labels），客户侧不用调字典接口
 const typeLabels = ref({})
@@ -58,7 +58,7 @@ const facetDefs = computed(() => [
   { key: 'license_state', label: '许可', opts: LIC_STATES.map((v) => ({ v, t: LIC_LABEL[v], n: fc('license_state')[v] || 0 })).filter((o) => o.n || list.filters.license_state.includes(o.v)) },
   { key: 'station_type', label: '站房类型', opts: [...new Set([...Object.keys(fc('station_type')), ...list.filters.station_type])].sort((a, b) => (typeLabels.value[a]?.sort ?? 1e9) - (typeLabels.value[b]?.sort ?? 1e9) || a.localeCompare(b))
     .map((v) => ({ v, t: typeName(v) + (typeLabels.value[v]?.status === 'disabled' ? '（已停用）' : ''), n: fc('station_type')[v] || 0 })) }])
-// 代理商筛选（只有平台管理员）：远程搜索下拉，单选
+// 服务商筛选（只有平台管理员）：远程搜索下拉，单选
 const ag = useAgentOptions()
 const agentOpts = ag.options(computed(() => list.filters.agent_id), (a) => ({ value: String(a.id), label: a.name, hint: a.code }))
 onMounted(() => { if (platform.value) { ag.search(''); if (list.filters.agent_id) ag.ensure(list.filters.agent_id) } })
@@ -82,13 +82,13 @@ const onSaved = () => list.reload()
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />项目</h1>
-        <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '全部项目。新项目先由代理商报备，平台审核通过后建站。' : agentSide ? '你名下的项目。新项目先报备，平台审核通过后出现在这里。' : '你能查看的项目。项目信息由代理商和平台维护。' }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '全部项目。新项目先由服务商登记，平台审核通过后建站。' : agentSide ? '你名下的项目。新项目先登记，平台审核通过后出现在这里。' : '你能查看的项目。项目信息由服务商和平台维护。' }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
         <Button v-if="platform || agentSide" variant="outline" data-testid="go-applications" @click="router.push('/projects/applications')">
-          <ClipboardList />{{ platform ? '报备审核' : '我的报备' }}<Badge v-if="platform && pending" class="ml-0.5 rounded-full bg-[var(--ui-warning)]/15 px-1.5 text-[var(--ui-warning-ink)] tabular-nums" variant="secondary">{{ pending }}</Badge>
+          <ClipboardList />{{ platform ? '登记审核' : '我的登记' }}<Badge v-if="platform && pending" class="ml-0.5 rounded-full bg-[var(--ui-warning)]/15 px-1.5 text-[var(--ui-warning-ink)] tabular-nums" variant="secondary">{{ pending }}</Badge>
         </Button>
-        <Button v-if="canApply" data-testid="project-apply" @click="drawer = true"><Plus />报备项目</Button>
+        <Button v-if="canApply" data-testid="project-apply" @click="drawer = true"><Plus />登记项目</Button>
         <Badge v-if="!can('projects', 'rw')" variant="outline" class="h-9 gap-1.5 px-3 text-muted-foreground"><Eye class="size-3.5" />只读</Badge>
       </div>
     </div>
@@ -111,7 +111,7 @@ const onSaved = () => list.reload()
         <Input v-model="list.filters.q" placeholder="搜索项目、站码、客户或地址…" class="pl-8" data-testid="project-search" />
       </div>
       <FacetFilter v-for="f in facetDefs" :key="f.key" :fkey="f.key" :label="f.label" :opts="f.opts" :sel="list.filters[f.key]" @update:sel="(v) => (list.filters[f.key] = v)" />
-      <Combobox v-if="platform" v-model="list.filters.agent_id" :options="agentOpts" remote placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商" empty="没有匹配的代理商" class="h-9 w-full border-dashed sm:w-48" data-testid="facet-agent" @search="ag.search" />
+      <Combobox v-if="platform" v-model="list.filters.agent_id" :options="agentOpts" remote placeholder="全部服务商" search-placeholder="搜索服务商…" clear-text="全部服务商" empty="没有匹配的服务商" class="h-9 w-full border-dashed sm:w-48" data-testid="facet-agent" @search="ag.search" />
       <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="resetFilters">重置<X /></Button>
     </div>
 
@@ -127,7 +127,7 @@ const onSaved = () => list.reload()
         <TableHeader>
           <TableRow>
             <TableHead class="min-w-52"><SortHead :list="list" field="name" label="项目" /></TableHead><TableHead class="min-w-40">客户</TableHead>
-            <TableHead v-if="!agentSide">{{ platform ? '代理商' : '服务商' }}</TableHead><TableHead>站房类型</TableHead><TableHead>阶段</TableHead><TableHead>运行状态</TableHead><TableHead><SortHead :list="list" field="license_end" label="年费许可" /></TableHead>
+            <TableHead v-if="!agentSide">服务商</TableHead><TableHead>站房类型</TableHead><TableHead>阶段</TableHead><TableHead>运行状态</TableHead><TableHead><SortHead :list="list" field="license_end" label="年费许可" /></TableHead>
             <TableHead v-if="platform || agentSide"><SortHead :list="list" field="created_at" label="创建时间" first="desc" /></TableHead><TableHead class="w-10" />
           </TableRow>
         </TableHeader>
@@ -156,12 +156,12 @@ const onSaved = () => list.reload()
                 <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" class="size-8" aria-label="操作" :data-testid="`project-menu-${p.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem @select="router.push(`/projects/${p.id}`)">查看详情</DropdownMenuItem>
-                  <template v-if="platform && can('projects', 'rw')"><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" data-testid="menu-change-agent" @select="change = p">换代理商…</DropdownMenuItem></template>
+                  <template v-if="platform && can('projects', 'rw')"><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" data-testid="menu-change-agent" @select="change = p">换服务商…</DropdownMenuItem></template>
                 </DropdownMenuContent>
               </DropdownMenu>
             </TableCell>
           </TableRow>
-          <TableRow v-if="rows && !rows.length"><TableCell :colspan="cols" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的项目' : canApply ? '还没有项目。点「报备项目」提交第一个。' : '还没有可查看的项目') }}</TableCell></TableRow>
+          <TableRow v-if="rows && !rows.length"><TableCell :colspan="cols" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的项目' : canApply ? '还没有项目。点「登记项目」提交第一个。' : '还没有可查看的项目') }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>

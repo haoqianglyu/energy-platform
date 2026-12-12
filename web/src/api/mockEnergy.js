@@ -101,12 +101,12 @@ function applyMeter(sid, p, did, b, confirm = false) {
   return null
 }
 
-/** visible()：可见的项目 id（同 devcfgApi 的可见范围：平台全部、代理商本代理商名下） */
+/** visible()：可见的项目 id（同 devcfgApi 的可见范围：平台全部、服务商本服务商名下） */
 export function energyApi(method, p, me, ctx, body = {}) {
   const { visible } = ctx
   const hit = /^\/admin\/(energy-categories(\/[a-z0-9_]+(\/subitems)?)?|energy-subitems\/\d+|projects\/\d+\/(energy-meters|areas|energy-subitems)(\/\d+)?)$/.test(p)
   if (!hit) return null
-  if (!sees(me)) return err(403, '用电分类只给平台和代理商管理员', 'forbidden')
+  if (!sees(me)) return err(403, '用电分类只给平台和服务商管理员', 'forbidden')
   const plat = me.caps.devices.scope === 'platform'
   if (method !== 'GET' && !writes(me)) return err(403, 'no write access to devices', 'forbidden')
   if (/^\/admin\/(energy-categories\/|energy-subitems\/)/.test(p)) {   // 字典：只给平台管理员改

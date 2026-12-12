@@ -27,7 +27,7 @@ watch(() => props.mode, (m) => {
   products.value = [...PRODUCTS]
   contract.value = ''; signedOn.value = t; starts.value = t; ends.value = plusYear(t); deliveredOn.value = t; typed.value = ''; err.value = ''; busy.value = false
 }, { immediate: true })
-// 改签约日期时，许可起始日没手动改过就跟着走；改起始日时，到期日没手动改过就顺延一年（同报备审核）
+// 改签约日期时，许可起始日没手动改过就跟着走；改起始日时，到期日没手动改过就顺延一年（同登记审核）
 watch(signedOn, (v, old) => { if (v && old && starts.value === old) starts.value = v })
 watch(starts, (v, old) => { if (v && old && ends.value === plusYear(old)) ends.value = plusYear(v) })
 const missing = computed(() => {

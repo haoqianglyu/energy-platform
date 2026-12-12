@@ -216,7 +216,7 @@ class ProfileLintDbTest(unittest.TestCase):
         return self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
 
     def test_flags_off_match_main_baseline(self):
-        """两个开关都关：发布（成功 / 原有校验不过）、型号详情、/api/admin/me（平台、代理商）的完整响应和状态码，
+        """两个开关都关：发布（成功 / 原有校验不过）、型号详情、/api/admin/me（平台、服务商）的完整响应和状态码，
         和合并前 origin/main（c188f0a）代码实际跑出来的基线逐字相同。基线怎么生成见 fixtures/profile_lint_off_baseline_gen.py。"""
         spec = importlib.util.spec_from_file_location("profile_lint_off_baseline_gen", FIX / "profile_lint_off_baseline_gen.py")
         gen = importlib.util.module_from_spec(spec)

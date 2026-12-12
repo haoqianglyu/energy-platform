@@ -1,6 +1,6 @@
 <script setup>
 // 型号库「用电大类」页签（P1-14，规划 3.5 条目 8）：大类字典（名称、分项编码 std_code、排序、启用 / 停用）和平台预置细分。
-// 全平台统一，只有平台管理员能改（接口 require_platform_admin）；代理商只读，后端只给它启用的大类。大类不新建、不删除（P1-13b）；
+// 全平台统一，只有平台管理员能改（接口 require_platform_admin）；服务商只读，后端只给它启用的大类。大类不新建、不删除（P1-13b）；
 // 预置细分只增改、不删（没有停用列）。停用大类后已配置的电表保留原大类、标「已停用」，新配置选不到它。
 import { ref, reactive, computed } from 'vue'
 import { toast } from 'vue-sonner'
@@ -102,7 +102,7 @@ const IN = 'h-9 max-md:h-10 max-md:text-base'
     <Dialog :open="!!tg.c" :modal="false" @update:open="(o) => !o && !tg.busy && (tg.c = null)">
       <DialogContent :class="['sm:max-w-md', DIALOG_TOUCH]" data-testid="ecat-off-dialog">
         <DialogHeader><DialogTitle>停用大类「{{ tg.c?.name }}」？</DialogTitle>
-          <DialogDescription>全平台生效：已配置这个大类的电表保留原大类、标「已停用」，所有项目新配置都选不到它，代理商的字典里也看不到。可以再启用。</DialogDescription></DialogHeader>
+          <DialogDescription>全平台生效：已配置这个大类的电表保留原大类、标「已停用」，所有项目新配置都选不到它，服务商的字典里也看不到。可以再启用。</DialogDescription></DialogHeader>
         <p v-if="tg.err" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="ecat-off-error">{{ tg.err }}</p>
         <DialogFooter><Button variant="ghost" class="max-md:h-10" :disabled="tg.busy" @click="tg.c = null">取消</Button>
           <Button variant="destructive" class="max-md:h-10" :disabled="tg.busy" data-testid="ecat-off-ok" @click="setStatus(tg.c, 'disabled')">停用</Button></DialogFooter>

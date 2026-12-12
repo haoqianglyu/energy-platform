@@ -75,7 +75,7 @@ describe('许可卡片', () => {
     await mnt(LicenseCard, { project: P(9, 'lead') })
     expect($('lic-模块')).toBeNull(); expect($('lic-products')).toBeNull()
   })
-  test('「改开通模块」只给平台管理员：代理商看不到', async () => {
+  test('「改开通模块」只给平台管理员：服务商看不到', async () => {
     api.projectLicense = async () => LIC()
     await mnt(LicenseCard, { project: P(9, 'delivered') })
     expect($('lic-products')).not.toBeNull()

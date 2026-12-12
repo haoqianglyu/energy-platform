@@ -1,6 +1,6 @@
 """网关登记接口（设备与告警管理计划第 6 段，§2.4、§4.5、§6.2 网关行）。能力表 ADMIN_CAPS["gateways"]：
-本段写接口只给平台管理员（登记、生成 / 重置账号、停用、启用）；代理商管理员和客户侧只读（详情里不给凭据和账号信息）。
-代理商的「提交版本 / 下发 / 回滚」在第 11 段，届时 agent_admin 才升为 rw。
+本段写接口只给平台管理员（登记、生成 / 重置账号、停用、启用）；服务商管理员和客户侧只读（详情里不给凭据和账号信息）。
+服务商的「提交版本 / 下发 / 回滚」在第 11 段，届时 agent_admin 才升为 rw。
 
 GET  /api/admin/gateways/{id}               网关详情（生命周期状态、配置来源、绑定的设备库资产；内部账号另带最近 10 条凭据签发记录）
 POST /api/admin/gateways                    登记网关（平台）：平台生成 kd-gw-<6 位> 编号并同事务建台账记录；也可选一台在库 / 已分配的网关资产（编号 = 它的资产编码小写）
@@ -37,7 +37,7 @@ from . import api as A
 from . import authz, codes, listing, model_vis, mqttauth, stage
 from .apidoc import T, perm
 from .audit import audit
-from .errors import ApiError
+from .errors import ApiError, db_msg
 
 log = logging.getLogger(__name__)
 
@@ -128,20 +128,20 @@ class GatewayOut(BaseModel):
     project: Ref = _F("所在项目")
     asset: AssetRef | None = _F("绑定的设备库资产")
     created_at: str = _F("登记时间")
-    credentials: list[CredentialOut] | None = _F("最近 10 条凭据签发记录（新在前）；只给平台 / 代理商管理员，客户侧不返回", default=None)
-    mqtt_db_auth: bool | None = _F("服务端是否开启库生成账号（MQTT_DB_AUTH）；只给平台 / 代理商管理员", default=None)
-    first_seen_at: str | None = _F("首次连上平台 broker 的时间（mosquitto 连接日志）；只给平台 / 代理商管理员", default=None)
-    first_seen_ip: str | None = _F("首次连上时的来源 IP；只给平台 / 代理商管理员", default=None)
-    last_ip: str | None = _F("最近一次连上的来源 IP（换了没见过的公网 IP 会开平台告警 gateway_new_ip，每天最多一条）；只给平台 / 代理商管理员", default=None)
-    last_ip_at: str | None = _F("最近一次连上的时间；只给平台 / 代理商管理员", default=None)
-    broker_sync: BrokerSync | None = _F("broker 账号文件同步状态（本 api 进程）；只给平台 / 代理商管理员，且开启库生成账号时才有。"
+    credentials: list[CredentialOut] | None = _F("最近 10 条凭据签发记录（新在前）；只给平台 / 服务商管理员，客户侧不返回", default=None)
+    mqtt_db_auth: bool | None = _F("服务端是否开启库生成账号（MQTT_DB_AUTH）；只给平台 / 服务商管理员", default=None)
+    first_seen_at: str | None = _F("首次连上平台 broker 的时间（mosquitto 连接日志）；只给平台 / 服务商管理员", default=None)
+    first_seen_ip: str | None = _F("首次连上时的来源 IP；只给平台 / 服务商管理员", default=None)
+    last_ip: str | None = _F("最近一次连上的来源 IP（换了没见过的公网 IP 会开平台告警 gateway_new_ip，每天最多一条）；只给平台 / 服务商管理员", default=None)
+    last_ip_at: str | None = _F("最近一次连上的时间；只给平台 / 服务商管理员", default=None)
+    broker_sync: BrokerSync | None = _F("broker 账号文件同步状态（本 api 进程）；只给平台 / 服务商管理员，且开启库生成账号时才有。"
                                         "停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试", default=None)
 
 
 class RegisterBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"station_id": 3, "name": "1 号站房网关", "config_source": "db"}]})
     station_id: int = _F("项目（站）id")
-    asset_id: int | None = _F("可选：设备库里现成的网关资产 id（类别 edge_gateway，在库或已分配给该项目的代理商），网关编号 = 它的资产编码小写。"
+    asset_id: int | None = _F("可选：设备库里现成的网关资产 id（类别 edge_gateway，在库或已分配给该项目的服务商），网关编号 = 它的资产编码小写。"
                               "不填 = 平台生成编号并同事务建台账记录；和 model_id 不能同时填", default=None)
     model_id: int | None = _F("可选：网关硬件型号（类别 edge_gateway、已启用），只在不填 asset_id 时用；不填记在「未登记网关」占位型号下", default=None)
     name: str = _F("名称", min_length=1, max_length=60)
@@ -166,8 +166,8 @@ FROM gateway g JOIN station s ON s.id = g.station_id LEFT JOIN device_asset a ON
 
 
 def _cred_visible(P, station_id: int) -> bool:
-    """MQTT 账号信息（凭据历史 / 开关 / broker 同步）按网关所属项目逐个判：平台管理员，或在该项目上持有代理商管理员角色。
-    不看 sc.kind：混合角色（甲项目代理商管理员、乙项目 viewer）读乙网关时不能看到乙的凭据（Codex 关口 F #6）。"""
+    """MQTT 账号信息（凭据历史 / 开关 / broker 同步）按网关所属项目逐个判：平台管理员，或在该项目上持有服务商管理员角色。
+    不看 sc.kind：混合角色（甲项目服务商管理员、乙项目 viewer）读乙网关时不能看到乙的凭据（Codex 关口 F #6）。"""
     return P is not None and (P.is_platform_admin or "agent_admin" in P.stations.get(station_id, ()))
 
 
@@ -202,7 +202,7 @@ def _confirm(body: ConfirmBody, gid: str):
 @router.get("/api/admin/gateways/{gateway_id}", tags=[T.DEVICES], response_model=GatewayOut, response_model_exclude_unset=True,
             summary="网关详情", responses=_errs((404, "网关不存在或不在可见范围")), openapi_extra=_doc())
 def gateway_detail(request: Request, gateway_id: str = GwLookup):
-    """生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 代理商管理员另带最近 10 条凭据签发记录（不含哈希）。
+    """生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 服务商管理员另带最近 10 条凭据签发记录（不含哈希）。
     编号输入容错：不分大小写、可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认；老网关编号原样匹配。返回里的 id 是库里的编号。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -279,14 +279,14 @@ def _new_gateway(c, P, st, name: str, src: str, model_id: int) -> tuple[str, int
 
 @router.post("/api/admin/gateways", status_code=201, tags=[T.DEVICES], response_model=GatewayOut,
              response_model_exclude_unset=True, summary="登记网关",
-             responses=_errs((404, "项目或资产不存在"), (409, "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，已绑定别的网关，"
+             responses=_errs((404, "项目或资产不存在"), (409, "资产不是网关类别、不在库 / 已分配、服务商和项目不一致，已绑定别的网关，"
                                                              "编号已被占用或连续撞号（already_exists），或选了 db 但 CONFIG_PUSH=0（not_enabled）"),
                              (422, "asset_id 和 model_id 同时给了，或型号不存在 / 未启用 / 不是网关类别（validation_failed）")),
              openapi_extra=_doc(True))
 def gateway_register(body: RegisterBody, request: Request):
     """登记一台网关。不给 asset_id（主路径）：平台生成编号 kd-gw-<6 位>（Crockford base32 随机），同一事务建好台账记录
     （资产编码 = 编号大写，平台供货、已安装、绑定到该网关，履历 register）；编号撞号（网关编号或资产编码已存在）自动换号，最多 5 次，仍撞 409。
-    给 asset_id：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，编号 = 它的资产编码小写；资产同事务改为已安装、
+    给 asset_id：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的服务商）的资产，编号 = 它的资产编码小写；资产同事务改为已安装、
     绑定到该网关并写履历。两种都是状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。
     响应带只读的 display_code（大写编号）。审计 `gateway.register`。"""
     with A.pool.connection() as c:
@@ -295,7 +295,7 @@ def gateway_register(body: RegisterBody, request: Request):
             sc = _platform(c, request)
             if body.asset_id is not None and body.model_id is not None:   # 鉴权之后再判（未登录照样 401，Opus 评审细节 3）
                 raise ApiError(422, "asset_id 和 model_id 不能同时给（选了现成资产就用它的型号）", "validation_failed")
-            # FOR SHARE：与「项目移回直营 / 换代理商」（先 UPDATE station 再迁资产）串行，不会读到旧代理商把资产留在那边（Codex 审 PR #33）
+            # FOR SHARE：与「项目移回直营 / 换服务商」（先 UPDATE station 再迁资产）串行，不会读到旧服务商把资产留在那边（Codex 审 PR #33）
             st = c.execute("SELECT id, tenant_id, agent_id FROM station WHERE id = %s FOR SHARE", (body.station_id,)).fetchone()
             if not st:
                 raise ApiError(404, "project not found", "not_found")
@@ -305,13 +305,13 @@ def gateway_register(body: RegisterBody, request: Request):
                 if src == "db" and os.environ.get("CONFIG_PUSH", "0") != "1":
                     raise ApiError(409, "配置下发未开启（CONFIG_PUSH=0），只能登记为本机 YAML", "not_enabled")
                 mid = _gw_model(c, body.model_id)
-                model_vis.require_owner(c, st[2], [mid])   # 私有型号只能登记进归属代理商的站（P2-06a）
+                model_vis.require_owner(c, st[2], [mid])   # 私有型号只能登记进归属服务商的站（P2-06a）
                 try:
                     gid, aid = _new_gateway(c, P, st, body.name.strip(), src, mid)
                 except pg_errors.UniqueViolation as e:
                     raise ApiError(409, f"和已有记录冲突（{e.diag.constraint_name}）", "already_exists") from None   # 编号在 _new_gateway 里，这里只给约束名
                 except pg_errors.CheckViolation as e:
-                    raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
+                    raise ApiError(409, db_msg(e), "state_changed") from None
                 audit(c, request, "gateway.register", "gateway", gid, {"asset_id": aid, "name": body.name.strip(), "config_source": src,
                                                                        "asset_source": "new", "model_id": mid},
                       station_id=st[0], agent_id=st[2], tenant_id=st[1], principal=P)
@@ -326,7 +326,7 @@ def gateway_register(body: RegisterBody, request: Request):
             if a[1] not in ("in_stock", "allocated"):
                 raise ApiError(409, "只有在库或已分配的资产能登记成网关", "state_changed")
             if st[2] is None or (a[1] == "allocated" and a[2] != st[2]):
-                raise ApiError(409, "资产已分配给别的代理商，和项目的代理商不一致", "state_changed")
+                raise ApiError(409, "资产已分配给别的服务商，和项目的服务商不一致", "state_changed")
             src = body.config_source or "yaml"
             if src == "db" and os.environ.get("CONFIG_PUSH", "0") != "1":
                 raise ApiError(409, "配置下发未开启（CONFIG_PUSH=0），只能登记为本机 YAML", "not_enabled")
@@ -338,7 +338,7 @@ def gateway_register(body: RegisterBody, request: Request):
             try:
                 c.execute("INSERT INTO gateway (id, tenant_id, station_id, name, asset_id, status, config_source) "
                           "VALUES (%s, %s, %s, %s, %s, 'pending', %s)", (gid, st[1], st[0], body.name.strip(), a[0], src))
-                if a[1] == "in_stock":   # 状态机：在库 → 已分配（项目的代理商）→ 已安装
+                if a[1] == "in_stock":   # 状态机：在库 → 已分配（项目的服务商）→ 已安装
                     c.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (st[2], a[0]))
                     c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, detail) "
                               "VALUES (%s, %s, 'allocate', 'in_stock', 'allocated', %s, %s)",
@@ -352,7 +352,7 @@ def gateway_register(body: RegisterBody, request: Request):
                     raise ApiError(409, f"网关编号 {gid} 已被占用", "already_exists") from None
                 raise ApiError(409, _unique_msg(e, gid), "already_exists") from None
             except pg_errors.CheckViolation as e:
-                raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
+                raise ApiError(409, db_msg(e), "state_changed") from None
             audit(c, request, "gateway.register", "gateway", gid, {"asset_id": a[0], "name": body.name.strip(), "config_source": src,
                                                                    "asset_source": "asset"},
                   station_id=st[0], agent_id=st[2], tenant_id=st[1], principal=P)

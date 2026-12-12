@@ -4,8 +4,8 @@ GET /api/admin/energy-categories                 用电大类字典，带平台�
 GET /api/admin/projects/{id}/energy-meters       项目用电配置：项目所有电表（含已移出的）和各自的总表 / 大类 / 细分 / 区域 / 计量对象
 GET /api/admin/projects/{id}/areas               项目区域（不分页，前端按 parent_id 拼树）
 
-权限同项目设备配置的读：P.require_admin_scope("devices", False)，只给平台管理员和代理商管理员（代理商限本代理商名下项目，
-看不到的项目按不存在 404）；客户侧一律 403。字典给平台管理员全部、代理商管理员只看启用的。
+权限同项目设备配置的读：P.require_admin_scope("devices", False)，只给平台管理员和服务商管理员（服务商限本服务商名下项目，
+看不到的项目按不存在 404）；客户侧一律 403。字典给平台管理员全部、服务商管理员只看启用的。
 看板的总表口径（energy_meter.is_total，newco/api.py 的 IS_TOTAL）不受这个开关影响。
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _doc() -> dict:
 
 
 def _errs(*extra: tuple[int, str]) -> dict:
-    out = {401: {"description": "未登录或会话过期"}, 403: {"description": "客户侧账号（只给平台和代理商管理员）"},
+    out = {401: {"description": "未登录或会话过期"}, 403: {"description": "客户侧账号（只给平台和服务商管理员）"},
            404: {"description": "功能未开启（ENERGY_CONFIG）或项目不存在 / 不在管辖范围"}}
     out.update({c: {"description": d} for c, d in extra})
     return out
@@ -52,7 +52,7 @@ def _scope(c, request, write: bool = False) -> authz.AdminScope:
         raise ApiError(404, "用电分类未开启", "not_found")
     sc = authz.principal(c, request).require_admin_scope(FEATURE, write)
     if sc.kind not in ("platform", "agent"):
-        raise ApiError(403, "用电分类只给平台和代理商管理员", "forbidden")
+        raise ApiError(403, "用电分类只给平台和服务商管理员", "forbidden")
     return sc
 
 
@@ -95,7 +95,7 @@ class EnergyMeterOut(BaseModel):
     configured: bool = _F("有没有用电配置行；false 时下面各项都是缺省值（分表、未归类）")
     is_total: bool = _F("是不是总表（总表没有大类和细分）")
     category_code: str | None = _F("用电大类；分表为空 = 未归类")
-    category_name: str | None = _F("大类显示名（大类停用后照样给出，代理商的字典里看不到停用的大类）")
+    category_name: str | None = _F("大类显示名（大类停用后照样给出，服务商的字典里看不到停用的大类）")
     category_status: str | None = _F("大类状态 active / disabled：大类停用后已配置的电表保留原大类，界面标「已停用」；新配置不能再选它")
     subitem_id: int | None = _F("细分 id（平台预置或本项目自建）")
     subitem_name: str | None = _F("细分名称")
@@ -129,7 +129,7 @@ class EnergyAreasOut(BaseModel):
 @router.get("/api/admin/energy-categories", tags=[T.DEVICES], response_model=EnergyCategoriesOut, summary="用电大类字典",
             responses=_errs(), openapi_extra=_doc())
 def energy_categories_list(request: Request):
-    """用电大类和平台预置细分。平台管理员看全部（含停用）；代理商管理员只看启用的。"""
+    """用电大类和平台预置细分。平台管理员看全部（含停用）；服务商管理员只看启用的。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
         cats = c.execute("SELECT code, name, std_code, sort, status FROM energy_category "

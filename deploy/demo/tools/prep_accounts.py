@@ -1,4 +1,4 @@
-"""演示账号准备（只跑一次；重复跑会跳过已有的）：两家演示代理商 + 管理员。密码随机生成直接进钥匙串。"""
+"""演示账号准备（只跑一次；重复跑会跳过已有的）：两家演示服务商 + 管理员。密码随机生成直接进钥匙串。"""
 import secrets
 import string
 import subprocess
@@ -8,8 +8,8 @@ sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from kd import ApiError, Client  # noqa: E402
 
 AGENTS = [  # (code, name, region_codes, admin login, display, 钥匙串条目)
-    ("demo-hz", "杭州智能节能科技（演示代理商）", ["330100"], "demo-agent", "演示代理商管理员", "keduyun-demo-agent"),
-    ("demo-hz2", "浙江远航能源服务（第二代理商·演示）", ["330100"], "demo-agent2", "第二代理商管理员", "keduyun-demo-agent2"),
+    ("demo-hz", "杭州智能节能科技（演示服务商）", ["330100"], "demo-agent", "演示服务商管理员", "keduyun-demo-agent"),
+    ("demo-hz2", "浙江远航能源服务（第二服务商·演示）", ["330100"], "demo-agent2", "第二服务商管理员", "keduyun-demo-agent2"),
 ]
 
 

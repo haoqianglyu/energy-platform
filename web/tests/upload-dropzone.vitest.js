@@ -122,7 +122,7 @@ test('忙着（读文件 / 预演中）或禁用时拖进来不高亮、不收',
 
 test('贴牌图片：拖到缩略图上，不是 PNG → 该图那行提示、不上传；PNG 走原来的校验流程', async () => {
   me.value = { ...fixtureMe('agent_admin') }
-  api.agentBrand = vi.fn(async () => ({ agent_id: 2, agent_name: '示例代理商', is_direct: false, configured: true, enabled: true, brand_name: '锡能云', tagline: null,
+  api.agentBrand = vi.fn(async () => ({ agent_id: 2, agent_name: '示例服务商', is_direct: false, configured: true, enabled: true, brand_name: '锡能云', tagline: null,
     support: { name: null, phone: '0510-8000 0512', email: null, hours: null }, show_powered_by: true, images: { logo_light: null, logo_dark: null, icon: null },
     updated_at: null, updated_by: null, can_set_enabled: false, can_set_powered_by: false }))
   api.putBrandImage = vi.fn()
@@ -139,7 +139,7 @@ test('贴牌图片：拖到缩略图上，不是 PNG → 该图那行提示、�
 
 test('贴牌图片：只读账号的缩略图不收拖放', async () => {
   const m = fixtureMe('agent_admin'); m.caps.brand = { access: 'ro', scope: 'agent' }; me.value = m
-  api.agentBrand = vi.fn(async () => ({ agent_id: 2, agent_name: '示例代理商', is_direct: false, configured: true, enabled: true, brand_name: '锡能云', tagline: null,
+  api.agentBrand = vi.fn(async () => ({ agent_id: 2, agent_name: '示例服务商', is_direct: false, configured: true, enabled: true, brand_name: '锡能云', tagline: null,
     support: { name: null, phone: null, email: null, hours: null }, show_powered_by: true, images: { logo_light: null, logo_dark: null, icon: null }, updated_at: null, updated_by: null }))
   await mnt(BrandPanel, { props: { agentId: 2 } })
   const zone = $('[data-testid=brand-img-icon] [data-testid=dropzone]')

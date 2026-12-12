@@ -75,7 +75,7 @@ const TXT = { repair: ['报修', '设备进入「维修中」，修好后回到�
           <dt class="text-muted-foreground">型号</dt><dd><RouterLink v-if="can('models')" :to="`/models/${a.model.id}`" class="underline-offset-4 hover:underline">{{ a.model.model_no }}</RouterLink><span v-else>{{ a.model.model_no }}</span><span v-if="a.model.name" class="text-muted-foreground"> · {{ a.model.name }}</span></dd>
           <dt class="text-muted-foreground">铭牌序列号</dt><dd><span class="font-mono text-[13px] break-all">{{ a.sn }}</span><span class="ml-2 text-xs text-muted-foreground">{{ SN_SOURCE[a.sn_source] }}</span></dd>
           <dt class="text-muted-foreground">归属</dt><dd>{{ OWNERSHIP[a.ownership] || a.ownership }}</dd>
-          <dt class="text-muted-foreground">代理商</dt><dd :class="!a.agent && 'text-muted-foreground'">{{ a.agent?.name || '未分配' }}</dd>
+          <dt class="text-muted-foreground">服务商</dt><dd :class="!a.agent && 'text-muted-foreground'">{{ a.agent?.name || '未分配' }}</dd>
           <dt class="text-muted-foreground">所在项目</dt><dd :class="!a.project && 'text-muted-foreground'"><RouterLink v-if="a.project && can('projects')" :to="`/projects/${a.project.id}`" class="underline-offset-4 hover:underline">{{ a.project.name }}</RouterLink><template v-else>{{ a.project?.name || '—' }}</template></dd>
           <template v-if="a.status === 'installed'"><dt class="text-muted-foreground">最近数据</dt><dd>{{ a.last_data_at ? `${ago(a.last_data_at)}（${stamp(a.last_data_at)}）` : '—' }}</dd></template>
           <dt class="text-muted-foreground">出厂日期</dt><dd class="tabular-nums">{{ a.mfg_date || '—' }}</dd>

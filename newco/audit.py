@@ -3,8 +3,8 @@
     audit.audit(c, request, "agent.create", "agent", aid, {"code": code}, agent_id=aid)
 
 记什么见计划 §1.2 G14：管理平台全部写操作、登录成功 / 失败、退出、告警确认。普通查询不记。
-操作人取 request.state.user（登录失败等没有会话的场合用 actor= 传 {"login": ...}）；角色 / 所属代理商从 authz.Principal 算。
-关联站给了而租户 / 代理商没给时，按站当前的归属补上（SQL 里一并取，不多一次往返）。
+操作人取 request.state.user（登录失败等没有会话的场合用 actor= 传 {"login": ...}）；角色 / 所属服务商从 authz.Principal 算。
+关联站给了而租户 / 服务商没给时，按站当前的归属补上（SQL 里一并取，不多一次往返）。
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ RETURNING id
 
 
 def actor_fields(P: authz.Principal | None, user: dict | None) -> dict:
-    """操作人快照：id / 登录名 / 最高角色 / 所属代理商（多个时取最小 id）。"""
+    """操作人快照：id / 登录名 / 最高角色 / 所属服务商（多个时取最小 id）。"""
     roles = {s["role"] for s in P.scopes} if P else set()
     role = next((r for r in ROLE_ORDER if r in roles), "")
     return {"actor_id": (user or {}).get("id"), "actor_login": (user or {}).get("login", ""), "actor_role": role,
@@ -36,8 +36,8 @@ def audit(c, request, action: str, target_type: str = "", target_id=None, detail
           station_id: int | None = None, *, agent_id: int | None = None, tenant_id: str | None = None,
           result: str = "ok", actor: dict | None = None, principal: authz.Principal | None = None,
           platform_only: bool = False) -> int:
-    """platform_only：只给平台看的记录（如 ai.chat_ask）——不记操作人所属代理商，免得同时挂着代理商授权的平台账号的记录
-    经 actor_agent_id 出现在那家代理商的操作日志里（关联站、代理商也应留空，由调用方保证）。"""
+    """platform_only：只给平台看的记录（如 ai.chat_ask）——不记操作人所属服务商，免得同时挂着服务商授权的平台账号的记录
+    经 actor_agent_id 出现在那家服务商的操作日志里（关联站、服务商也应留空，由调用方保证）。"""
     user = actor if actor is not None else getattr(request.state, "user", None)
     if principal is None and user and user.get("id") is not None:
         principal = authz.principal(c, request) if actor is None else authz.load(c, user)
@@ -54,14 +54,14 @@ def audit(c, request, action: str, target_type: str = "", target_id=None, detail
 
 # 动作中文名（第 17 段：操作日志页和 CSV 导出共用；前端不再自带一份）。没收录的动作原样显示动作码。
 ACTION_LABELS = {
-    "agent.create": "新建代理商", "agent.update": "修改代理商档案", "agent.disable": "停用代理商", "agent.enable": "启用代理商",
-    "agent.create_user": "新建代理商管理员", "agent.assign_station": "分配项目", "agent.unassign_station": "项目移回直营",
+    "agent.create": "新建服务商", "agent.update": "修改服务商档案", "agent.disable": "停用服务商", "agent.enable": "启用服务商",
+    "agent.create_user": "新建服务商管理员", "agent.assign_station": "分配项目", "agent.unassign_station": "项目移回直营",
     "agent.attach_station": "分配项目", "agent.detach_station": "项目移回直营",
     "auth.login": "登录", "auth.logout": "退出登录", "auth.login_failed": "登录失败", "auth.password": "修改密码",
     "alarm.ack": "确认告警", "alarm.assign": "指派告警", "alarm.note": "告警备注", "alarm.close": "关闭告警",
     "maintenance.create": "新建维护窗口", "maintenance.end": "提前结束维护窗口",
-    "project.submit": "提交报备", "project.withdraw": "撤回报备", "project.approve": "通过报备", "project.reject": "驳回报备",
-    "project.change_agent": "换代理商", "project.sign": "标记已签合同", "project.deliver": "标记已交付",
+    "project.submit": "提交登记", "project.withdraw": "撤回登记", "project.approve": "通过登记", "project.reject": "驳回登记",
+    "project.change_agent": "换服务商", "project.sign": "标记已签合同", "project.deliver": "标记已交付",
     "license.create": "新建许可", "license.renew": "续费", "license.set_end": "改到期日",
     "license.set_products": "改开通模块",
     "user.create": "新建账号", "user.disable": "停用账号", "user.enable": "启用账号", "user.reset_password": "重置密码",
@@ -85,7 +85,7 @@ ACTION_LABELS = {
     "ai.chat_ask": "AI 问答提问",
 }
 
-ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",
+ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "服务商管理员", "tenant_admin": "租户管理员",
                "site_manager": "管理员", "operator": "运维员", "viewer": "巡查员"}
 
 

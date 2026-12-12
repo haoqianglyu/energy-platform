@@ -1,6 +1,6 @@
 // P1-14 用电分类（规划 3.5 条目 8）：页签 / 对话框 / 字典页共用的纯函数和数据。接口见 newco/api_admin_energy.py、api_admin_energy_write.py。
-// 显隐只认 /api/admin/me：features.energy_config 关时整组不出；读写同项目设备配置（平台 + 本代理商管理员，客户侧没有）；
-// 大类字典和平台预置细分只给平台管理员改（代理商只读、只看到启用的大类）。
+// 显隐只认 /api/admin/me：features.energy_config 关时整组不出；读写同项目设备配置（平台 + 本服务商管理员，客户侧没有）；
+// 大类字典和平台预置细分只给平台管理员改（服务商只读、只看到启用的大类）。
 import { reactive } from 'vue'
 import { api } from './api.js'
 

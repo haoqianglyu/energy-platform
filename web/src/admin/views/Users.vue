@@ -1,5 +1,5 @@
 <script setup>
-// 用户与权限（计划第 9 段、§1.3 细则 2）：平台全部；代理商管理员 = 本代理商名下项目；租户管理员 = 本租户；
+// 用户与权限（计划第 9 段、§1.3 细则 2）：平台全部；服务商管理员 = 本服务商名下项目；租户管理员 = 本租户；
 // 管理员 = 自己是管理员的站，只能建 / 授运维员、巡查员。只读（can('users','rw') 为假，如演示账号）整页没有写按钮。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, onMounted } from 'vue'

@@ -66,7 +66,7 @@ async function loadStations() {
   if (fromUrl) localStorage.setItem(STATION_KEY, String(fromUrl.id))
   const pick = fromUrl || list.find((s) => s.id === saved) || list.find((s) => s.id === stations.value.default_station_id) || list[0]
   stationId.value = pick ? pick.id : null
-  if (!pick) loadBrand(getBrand)   // 一个项目都看不到：不带 station_id 取（名下还没项目的代理商管理员看自己的牌子）
+  if (!pick) loadBrand(getBrand)   // 一个项目都看不到：不带 station_id 取（名下还没项目的服务商管理员看自己的牌子）
   // 用完就从地址栏去掉，不然切到别的站再刷新又被拉回来（fable）；大屏页自己同步 station 参数，不动
   if (want && !location.pathname.startsWith('/display')) {
     const u = new URL(location.href); u.searchParams.delete('station')
@@ -92,7 +92,7 @@ export function selectStation(id) {
   refreshNow()
 }
 
-// 品牌（P1-18）：按当前项目取，切项目带 station_id 重取（跨两家代理商的账号按所选项目显示）；旧请求后回来不覆盖新的（brand.js loadBrand）
+// 品牌（P1-18）：按当前项目取，切项目带 station_id 重取（跨两家服务商的账号按所选项目显示）；旧请求后回来不覆盖新的（brand.js loadBrand）
 watch(stationId, (sid) => { if (sid != null) loadBrand(getBrand, sid) })
 
 export async function startPolling() {

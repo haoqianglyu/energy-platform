@@ -4,7 +4,7 @@ GET  /api/admin/gateways/{id}/config-push       下发状态：运行版本 / �
 POST /api/admin/gateways/{id}/config-push       下发最新提交的版本（confirm = 网关编号）：改 desired_config_id + 插 queued 任务，同一事务顶掉进行中的旧任务
 POST /api/admin/gateways/{id}/config-rollback   回滚到曾经生效过的版本：复制内容生成新序号再下发（confirm = 网关编号）
 
-权限：P.require_admin_scope("gateways", write)。平台管理员全部；代理商管理员限本代理商项目，且该网关必须已由平台成功下发过一次
+权限：P.require_admin_scope("gateways", write)。平台管理员全部；服务商管理员限本服务商项目，且该网关必须已由平台成功下发过一次
 （首次下发由平台做，§8）。开关 CONFIG_PUSH（缺省 0）关时整组 404。审计 config_push.create / config_push.rollback。
 项目阶段（P1-07，newco/stage.py）：PROJECT_STAGE_ENFORCE=1 时跟进阶段的项目上下发 / 回滚 → 409 project_lead。
 """
@@ -44,7 +44,7 @@ def _doc(write: bool = False) -> dict:
 
 
 def _errs(*extra: tuple[int, str]) -> dict:
-    out = {401: {"description": "未登录或会话过期"}, 403: {"description": "没有「网关」写能力、项目不在管辖范围，或代理商对未经平台首次下发的网关下发"},
+    out = {401: {"description": "未登录或会话过期"}, 403: {"description": "没有「网关」写能力、项目不在管辖范围，或服务商对未经平台首次下发的网关下发"},
            404: {"description": "功能未开启（CONFIG_PUSH）或网关不存在"}}
     out.update({c: {"description": d} for c, d in extra})
     return out
@@ -121,7 +121,7 @@ def _scope(c, request, write: bool) -> authz.AdminScope:
         raise ApiError(404, "配置下发未开启", "not_found")
     sc = authz.principal(c, request).require_admin_scope(FEATURE, write)
     if sc.kind not in ("platform", "agent"):
-        raise ApiError(403, "配置下发只给平台和代理商管理员", "forbidden")
+        raise ApiError(403, "配置下发只给平台和服务商管理员", "forbidden")
     return sc
 
 

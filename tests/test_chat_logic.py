@@ -506,6 +506,7 @@ class DemoFixesTest(unittest.TestCase):
         status, out, *_ = run([calls(("get_site_overview", {"site": CODE})), final(f"{lead}本站今天 1 kWh")], question="所有站今天的用电")
         self.assertEqual(out["answer"], f"{lead}本站今天 1 kWh")                    # 模型自己说了就不重复
         self.assertIn(f"「这里只能查本站（{NAME}）」", prompts.chat_prompt(CODE, NAME, {}))
+        self.assertIn("时叫「服务商」", prompts.chat_prompt(CODE, NAME, {}))   # 2026-12-12 改名
 
     def test_internal_field_names_replaced(self):
         """问 2 / 问 5：回答里的字段名、状态码换成中文；测点 id、位号不动。"""

@@ -1,5 +1,5 @@
 """P2-28a「PROFILE_AI_IMPORT 关」基线：沿用 profile_lint_off_baseline_gen.py 的场景（新建型号、发布成功 / 原有校验不过、型号详情、
-/api/admin/me，平台和代理商管理员，原始响应文本逐字比，动态字段的替换规则同那个文件），另加一条「往上传接口发
+/api/admin/me，平台和服务商管理员，原始响应文本逐字比，动态字段的替换规则同那个文件），另加一条「往上传接口发
 application/octet-stream」（合并前被写请求中间件 415）。基线用合并前的 origin/main（bd199b4）代码跑出来冻结；
 tests/test_profile_import_db.py 用当前代码再跑一遍，要求逐字相同。重新生成（只在有意改变基线时）：
 

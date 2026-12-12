@@ -1,12 +1,12 @@
 """站房类型字典（列表分页规范 §8.1 P7）。能力表沿用 ADMIN_CAPS["models"]（界面是型号库的「站房类型」页签）：
-平台管理员写全部、看全部（带 project_count / locked）；代理商管理员只读已启用的（报备抽屉要选），不给引用数；客户侧 403
+平台管理员写全部、看全部（带 project_count / locked）；服务商管理员只读已启用的（登记抽屉要选），不给引用数；客户侧 403
 （客户在项目列表里看到的类型名称来自项目行的 station_type_name 和 facets 附带的 facet_labels）。
 
 GET  /api/admin/station-types                 字典，不分页（规范 §3.7）
 POST /api/admin/station-types                 新建
-PATCH /api/admin/station-types/{code}         改名称 / 排序；未被引用时可改编码，被项目或报备单引用（locked）后改编码 → 409
+PATCH /api/admin/station-types/{code}         改名称 / 排序；未被引用时可改编码，被项目或登记单引用（locked）后改编码 → 409
 POST /api/admin/station-types/{code}/enable   启用
-POST /api/admin/station-types/{code}/disable  停用；至少保留一个启用的 → 409。停用后新报备选不到，已有项目照常显示
+POST /api/admin/station-types/{code}/disable  停用；至少保留一个启用的 → 409。停用后新登记选不到，已有项目照常显示
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ class StationTypeOut(BaseModel):
     sort: int = _F("排序（小的在前）")
     status: str = _F("active / disabled")
     project_count: int | None = _F("在用的项目数（只给平台管理员）", default=None)
-    locked: bool | None = _F("已被项目或报备单引用：不能改编码（只给平台管理员）", default=None)
+    locked: bool | None = _F("已被项目或登记单引用：不能改编码（只给平台管理员）", default=None)
 
 
 class StationTypesOut(BaseModel):
@@ -104,9 +104,9 @@ def _check_code(code: str):
         raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，2–40 位", "bad_request")
 
 
-# ---------- 给报备 / 项目列表用 ----------
+# ---------- 给登记 / 项目列表用 ----------
 def require_active(c, code: str, lock: bool = False) -> None:
-    """报备提交：类型须在字典里（否则 400）且启用（否则 409 station_type_disabled）。
+    """登记提交：类型须在字典里（否则 400）且启用（否则 409 station_type_disabled）。
     lock=True 在写入事务里用：FOR SHARE 锁住这一行到提交，与并发的停用 / 改编码串行（停用提交后这里读到 disabled → 409）。"""
     r = c.execute("SELECT status FROM station_type WHERE code = %s" + (" FOR SHARE" if lock else ""), (code,)).fetchone()
     if r is None:
@@ -137,7 +137,7 @@ def labels(c, counts: dict, selected: list[str] | None) -> dict:
 @router.get("/api/admin/station-types", tags=[T.MODELS], response_model=StationTypesOut, response_model_exclude_none=True,
             summary="站房类型列表", responses=_errs(), openapi_extra=_doc())
 def station_types_list(request: Request):
-    """站房类型字典，按排序。平台管理员看全部（带在用项目数和锁定标记）；代理商管理员只看已启用的、不带引用数。"""
+    """站房类型字典，按排序。平台管理员看全部（带在用项目数和锁定标记）；服务商管理员只看已启用的、不带引用数。"""
     with A.pool.connection() as c:
         full = _scope(c, request).kind == "platform"
         rows = c.execute(SQL + ("" if full else " WHERE t.status = 'active'") + " ORDER BY t.sort, t.code").fetchall()
@@ -164,10 +164,10 @@ def station_type_create(body: StationTypeBody, request: Request):
 
 
 @router.patch("/api/admin/station-types/{code}", tags=[T.MODELS], response_model=StationTypeOut, summary="修改站房类型",
-              responses=_errs((400, "编码格式不对"), (404, "类型不存在"), (409, "已被项目或报备单引用，不能改编码；或新编码已存在")),
+              responses=_errs((400, "编码格式不对"), (404, "类型不存在"), (409, "已被项目或登记单引用，不能改编码；或新编码已存在")),
               openapi_extra=_doc(True))
 def station_type_update(code: Annotated[str, Path(description="类型编码")], body: StationTypePatch, request: Request):
-    """改名称、排序；未被引用时可改编码。被项目或报备单引用后（locked）改编码 → 409（外键 ON UPDATE RESTRICT 兜底）。记审计 station_type.update。"""
+    """改名称、排序；未被引用时可改编码。被项目或登记单引用后（locked）改编码 → 409（外键 ON UPDATE RESTRICT 兜底）。记审计 station_type.update。"""
     v = body.model_dump(exclude_unset=True, exclude_none=True)
     if "name" in v:
         v["name"] = v["name"].strip()
@@ -181,7 +181,7 @@ def station_type_update(code: Annotated[str, Path(description="类型编码")], 
             if v["code"] == code:
                 v.pop("code")
             elif old["locked"]:
-                raise ApiError(409, f"站房类型 {code} 已被项目或报备单引用，编码不能改，只能改名称、排序和停用", "conflict")
+                raise ApiError(409, f"站房类型 {code} 已被项目或登记单引用，编码不能改，只能改名称、排序和停用", "conflict")
         v = {k: x for k, x in v.items() if x != old[k]}
         if not v:
             return old
@@ -226,5 +226,5 @@ def station_type_enable(code: Annotated[str, Path(description="类型编码")], 
 @router.post("/api/admin/station-types/{code}/disable", tags=[T.MODELS], response_model=StationTypeOut, summary="停用站房类型",
              responses=_errs((404, "类型不存在"), (409, "这是最后一个启用的类型")), openapi_extra=_doc(True))
 def station_type_disable(code: Annotated[str, Path(description="类型编码")], request: Request):
-    """停用：新报备选不到，已有项目和报备单的名称照常显示，项目筛选里仍能筛。至少保留一个启用的。记审计 station_type.disable。"""
+    """停用：新登记选不到，已有项目和登记单的名称照常显示，项目筛选里仍能筛。至少保留一个启用的。记审计 station_type.disable。"""
     return _set_status(request, code, "disabled")

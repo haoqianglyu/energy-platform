@@ -3,7 +3,7 @@
 test_12–test_15 是第 17 段 PR-E（告警计数接口、时间线取最新 500 条，s17-rescope §1.1 验收 1–4；验收 5 = test_openapi / test_admin_caps）。
 
 写的东西都带 zz-s16b 前缀（账号、告警规则 zz_s16b*、窗口原因、租户 / 站），每个用例结束 clean() 收拾；审计只追加，留在临时库。
-「项目甲」= st-lab-01（无锡示例代理商，agent_demo 管），「项目乙」= st-demo-01（直营）。"""
+「项目甲」= st-lab-01（无锡示例服务商，agent_demo 管），「项目乙」= st-demo-01（直营）。"""
 import os
 import unittest
 from contextlib import contextmanager
@@ -460,7 +460,7 @@ class AdminAlarmsDbTest(unittest.TestCase):
             wins = {x["id"] for x in self.req(who, "GET", "/api/admin/maintenance-windows", params={"page_size": 100}).json()["items"]}
             if (wa in wins, wb in wins) != (True, sees_b):
                 fails.append(f"{who} windows scope: a={wa in wins} b={wb in wins}")
-        # 越过范围：运维员甲 / 代理商甲 碰项目乙 → 403；租户管理员碰乙租户 → 403
+        # 越过范围：运维员甲 / 服务商甲 碰项目乙 → 403；租户管理员碰乙租户 → 403
         for who, aid, wid, sid in (("op", b, wb, self.SB), ("ag", b, wb, self.SB), ("ta", t2, None, self.ST2), ("op2", a, wa, self.SA)):
             before = self.biz(aid)
             cell(who, "x_detail", "GET", f"/api/admin/alarms/{aid}", 403)
@@ -556,19 +556,19 @@ class AdminAlarmsDbTest(unittest.TestCase):
                 self.assertEqual(got(**params), want(pred))
         self.assertEqual(got("op", assignee_id="me"), {"dev_assigned"})
         self.assertEqual(got("sm", assignee_id="me"), set())
-        # 范围：代理商只见本代理商、租户管理员只见本租户、乙租户管理员只见乙租户
+        # 范围：服务商只见本服务商、租户管理员只见本租户、乙租户管理员只见乙租户
         self.assertEqual(got("ag"), want(lambda m: m[1] == ag_wuxi))
         self.assertEqual(got("ta"), want(lambda m: m[2] == self.tenant))
         self.assertEqual(got("ta2"), {"other_tenant"})
         self.assertEqual(got("op", station_id=self.SB), set())   # 筛选不放宽范围
-        # agent_id 字段：客户侧为 null；客户侧不能按代理商筛
+        # agent_id 字段：客户侧为 null；客户侧不能按服务商筛
         items = self.req("op", "GET", "/api/admin/alarms", params={"q": TITLE}).json()["items"]
         self.assertTrue(items and all(x["agent_id"] is None for x in items))
         items = self.req("ag", "GET", "/api/admin/alarms", params={"q": TITLE}).json()["items"]
         self.assertTrue(items and all(x["agent_id"] == ag_wuxi for x in items))
         r = self.req("op", "GET", "/api/admin/alarms", params={"agent_id": ag_wuxi})
         self.assertEqual((r.status_code, r.json()["code"]), (400, "invalid_filter"))
-        # 代理商只能筛自己管辖的代理商（Opus #55 建议 2）；平台不限
+        # 服务商只能筛自己管辖的服务商（Opus #55 建议 2）；平台不限
         direct = su.execute("SELECT id FROM agent WHERE code = 'ag-direct'").fetchone()[0]
         self.assertEqual(got("ag", agent_id=ag_wuxi), want(lambda m: m[1] == ag_wuxi))
         for bad in (direct, 10 ** 12):

@@ -1,4 +1,4 @@
-// P7 站房类型字典（列表分页规范 §8.1）：型号库「站房类型」页签（平台可写、代理商只读）、报备抽屉读字典、项目筛选名称来自 facet_labels。
+// P7 站房类型字典（列表分页规范 §8.1）：型号库「站房类型」页签（平台可写、服务商只读）、登记抽屉读字典、项目筛选名称来自 facet_labels。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -49,7 +49,7 @@ describe('型号库 · 站房类型页签', () => {
     vm.openType(ST[0]); vm.td.f.code = 'changed'; vm.td.f.name = '空压机房'; await vm.saveType()
     expect(api.updateStationType).toHaveBeenCalledWith('air_compressor', { name: '空压机房', sort: 10 })
   })
-  test('代理商管理员：只读，没有新建和操作菜单、没有项目数列', async () => {
+  test('服务商管理员：只读，没有新建和操作菜单、没有项目数列', async () => {
     me.value = fixtureMe('agent_admin')
     api.stationTypes = vi.fn(async () => [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }])
     const w = await mountAt(Models, '/models?tab=station_types')
@@ -59,7 +59,7 @@ describe('型号库 · 站房类型页签', () => {
   })
 })
 
-describe('报备抽屉读字典', () => {
+describe('登记抽屉读字典', () => {
   test('类型按钮来自接口，新增的类型能选到，默认选第一个', async () => {
     me.value = fixtureMe('agent_admin')
     api.stationTypes = vi.fn(async () => [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }, { code: 'boiler', name: '锅炉房', sort: 40, status: 'active' }])
@@ -85,10 +85,10 @@ describe('项目筛选', () => {
 })
 
 describe('站房类型报错文案', () => {
-  test('重复编码、锁定、最后一个启用不被代理商 / 报备单的关键词翻译误伤', () => {
+  test('重复编码、锁定、最后一个启用不被服务商 / 登记单的关键词翻译误伤', () => {
     expect(errText(new ApiError(409, 'station type code already exists', 'already_exists'))).toBe('站房类型编码已存在')
-    expect(errText(new ApiError(409, '站房类型 a50 已被项目或报备单引用，编码不能改，只能改名称、排序和停用', 'conflict'))).toMatch(/^站房类型 a50 已被/)
+    expect(errText(new ApiError(409, '站房类型 a50 已被项目或登记单引用，编码不能改，只能改名称、排序和停用', 'conflict'))).toMatch(/^站房类型 a50 已被/)
     expect(errText(new ApiError(409, '至少保留一个启用的站房类型', 'last_active'))).toBe('至少保留一个启用的站房类型')
-    expect(errText(new ApiError(409, 'agent code already exists', 'already_exists'))).toBe('代理商编码已存在')
+    expect(errText(new ApiError(409, 'agent code already exists', 'already_exists'))).toBe('服务商编码已存在')
   })
 })

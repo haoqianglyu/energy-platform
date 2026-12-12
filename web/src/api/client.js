@@ -84,7 +84,7 @@ const sq = (stationId) => (stationId == null ? '' : `station_id=${encodeURICompo
 export const getStations = () => call('/stations', (m) => m.mockStations())
 
 /** GET /api/brand?station_id=：当前账号该看到的品牌（P1-18）。不走 call()：取失败只是用平台缺省，不把全局数据源标成「连接中断」；
- *  本地开发后端不通时用模拟数据（localStorage['newco.mock.brand'] = '1' 模拟经销商客户的账号，见 mockBrand） */
+ *  本地开发后端不通时用模拟数据（localStorage['newco.mock.brand'] = '1' 模拟服务商客户的账号，见 mockBrand） */
 export async function getBrand(stationId) {
   // 本地开发：后端还没确认是通的（站点列表走了模拟数据，或还没探测过）就直接用模拟数据，不白发一次请求
   if (MOCK_ENABLED && dataSource.value !== 'live') return (await mock).mockBrand(stationId)
@@ -211,5 +211,5 @@ export const postAiChat = (site, body) => callPage(`${sp(site)}/chat`, (m) => m.
 /** GET /api/sites/{site}/ai/chat/{id} → {status, steps, answer, candidates, sources, fail_reason, …} */
 export const getAiChat = (site, id) => callPage(`${sp(site)}/chat/${encodeURIComponent(id)}`, (m) => m.mockAiChat(id), 8000)
 
-// ---------- 代理商管理（只给平台管理员；后端非管理员 403）：直接 request()，错误由页面显示 ----------
+// ---------- 服务商管理（只给平台管理员；后端非管理员 403）：直接 request()，错误由页面显示 ----------
 const jpost = (method, body) => ({ method, timeoutMs: 10000, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })

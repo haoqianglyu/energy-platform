@@ -12,10 +12,10 @@ const MATRIX = {
   viewer:         [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RO, RO, NO, RO],   // 告警中心 / 维护窗口：巡查员只读（authz.py ADMIN_CAPS，二期第 16 段）
 }
 const FEATURES = ['agents', 'projects', 'users', 'devices', 'gateways', 'audit', 'licenses', 'models', 'settings', 'account', 'overview', 'twin_models', 'registry', 'alarms', 'maintenance', 'brand', 'twin_layout']
-const NAMES = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
+const NAMES = { platform_admin: '平台管理员', agent_admin: '服务商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const SCOPES = {
   platform_admin: [{ kind: 'platform', tenant_id: null, label: '全部（整个平台）' }],
-  agent_admin: [{ kind: 'agent', tenant_id: null, label: '代理商「示例代理商（无锡）」名下全部站点', agent: { id: 2, name: '示例代理商（无锡）' } }],
+  agent_admin: [{ kind: 'agent', tenant_id: null, label: '服务商「示例服务商（无锡）」名下全部站点', agent: { id: 2, name: '示例服务商（无锡）' } }],
   tenant_admin: [{ kind: 'tenant', tenant_id: 'demo', label: '刻度云演示（整个租户）' }],
   site_manager: [{ kind: 'station', tenant_id: 'lab', station: 'st-lab-01', label: '刻度云实验室 / 实验台空压站' }],
   operator: [{ kind: 'station', tenant_id: 'lab', station: 'st-lab-01', label: '刻度云实验室 / 实验台空压站' },

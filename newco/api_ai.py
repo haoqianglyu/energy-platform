@@ -552,7 +552,7 @@ def _clean_question(s: str) -> str:
 def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body: ChatAskBody, request: Request):
     """问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。
     上一轮是 need_pick 时，用户点了候选：带 picked_device_id 和 pick_from 重新问，api 先把那一轮的说法记成这台设备的学来的别名。
-    审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（代理商、客户的操作日志里看不到平台在问他们的项目）。"""
+    审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（服务商、客户的操作日志里看不到平台在问他们的项目）。"""
     from . import audit
     st = _chat_gate(request, site)
     q = _clean_question(body.question)

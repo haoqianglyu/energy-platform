@@ -1,5 +1,5 @@
 """型号库接口（设备与告警管理计划第 1 段，§2.1、§6.2 第一行）。能力表 ADMIN_CAPS["models"]：平台管理员写全部；
-代理商管理员只读，且只看已启用的类别 / 品牌 / 型号和已发布的点表版本（配设备时要选）；客户侧四个角色 403。
+服务商管理员只读，且只看已启用的类别 / 品牌 / 型号和已发布的点表版本（配设备时要选）；客户侧四个角色 403。
 
 GET    /api/admin/models/categories              类别列表
 POST   /api/admin/models/categories              新建类别
@@ -46,7 +46,7 @@ from . import api as A
 from . import authz, category_forms, listing, model_vis, pollplan, profile_lint, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
-from .errors import ApiError
+from .errors import ApiError, db_msg
 
 router = APIRouter()
 FEATURE = "models"
@@ -204,8 +204,8 @@ class ModelOut(BaseModel):
     twin_template: str | None = _F("3D 图元模板名（config/twin/templates.yaml），可空")
     note: str = _F("备注")
     latest_version: int | None = _F("最新已发布点表版本号；没有为空")
-    profile_count: int = _F("点表版本数（代理商只计已发布的）")
-    variant_count: int = _F("点表用法数（代理商只计启用的）")
+    profile_count: int = _F("点表版本数（服务商只计已发布的）")
+    variant_count: int = _F("点表用法数（服务商只计启用的）")
 
 
 class ModelsOut(BaseModel):
@@ -263,7 +263,7 @@ class ProfileLintOut(ProfileOut):
 
 
 class VariantDetailOut(VariantOut):
-    profiles: list[ProfileLintOut] = _F("该用法的点表版本，新的在前（代理商只看已发布的）")
+    profiles: list[ProfileLintOut] = _F("该用法的点表版本，新的在前（服务商只看已发布的）")
 
 
 class ModelDetailOut(BaseModel):
@@ -273,9 +273,9 @@ class ModelDetailOut(BaseModel):
                       "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}],
         "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}]})
     model: ModelOut = _F("型号")
-    variants: list[VariantDetailOut] = _F("点表用法及其版本（代理商只看启用且有已发布版本的）")
-    profiles: list[ProfileLintOut] = _F("全部点表版本（扁平），新的在前（代理商只看已发布的）")
-    specs: list[SpecOut] | None = _F("规格（开关 MODEL_SPEC 开时才有这个字段；代理商只看启用的）", default=None)
+    variants: list[VariantDetailOut] = _F("点表用法及其版本（服务商只看启用且有已发布版本的）")
+    profiles: list[ProfileLintOut] = _F("全部点表版本（扁平），新的在前（服务商只看已发布的）")
+    specs: list[SpecOut] | None = _F("规格（开关 MODEL_SPEC 开时才有这个字段；服务商只看启用的）", default=None)
 
 
 class SpecOut(BaseModel):
@@ -295,7 +295,7 @@ class SpecOut(BaseModel):
 
 class SpecsOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"items": SpecOut.model_config["json_schema_extra"]["examples"]}]})
-    items: list[SpecOut] = _F("规格：默认规格在前，其余按排序、id（代理商只看启用的）")
+    items: list[SpecOut] = _F("规格：默认规格在前，其余按排序、id（服务商只看启用的）")
 
 
 class SpecBody(BaseModel):
@@ -410,7 +410,7 @@ def _iso(v):
 
 _CAT_SEL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
             "(SELECT count(*) FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.category_code = c.code "
-            "AND (%(full)s OR (m.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql() + ")))")   # 代理商只数看得见的（关口 E Codex 建议；P2-06a 加归属）
+            "AND (%(full)s OR (m.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql() + ")))")   # 服务商只数看得见的（关口 E Codex 建议；P2-06a 加归属）
 CAT_SQL = _CAT_SEL + " FROM device_category c"
 _CAT_NEW = ("form_kind", "model_scope", "spec_schema")
 CAT_FORMS_SQL = _CAT_SEL + ", c.form_kind, c.model_scope, c.spec_schema FROM device_category c"   # 开关开时带出三列（P2-03b）
@@ -420,7 +420,7 @@ BRAND_SQL = ("SELECT b.id, b.code, b.name, b.aliases, b.status, b.locked, "
 MODEL_SQL = ("SELECT m.id, m.category_code, c.name, m.brand_id, b.name, m.model_no, m.name, m.rated, m.status, m.verify, "
              "m.twin_template, m.note, (SELECT max(p.version) FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
              "WHERE p.model_id = m.id AND p.status = 'published' AND (%(full)s OR v.status = 'active')), "
-             # 代理商的计数和详情同一可见条件：启用的用法下已发布的版本；有已发布版本的启用用法（关口 E Codex 建议）
+             # 服务商的计数和详情同一可见条件：启用的用法下已发布的版本；有已发布版本的启用用法（关口 E Codex 建议）
              "(SELECT count(*) FROM model_profile p JOIN model_variant v ON v.id = p.variant_id WHERE p.model_id = m.id "
              "AND (%(full)s OR (p.status = 'published' AND v.status = 'active'))), "
              "(SELECT count(*) FROM model_variant v WHERE v.model_id = m.id AND (%(full)s OR (v.status = 'active' AND EXISTS "
@@ -489,7 +489,7 @@ def _brand(c, bid: int) -> dict:
 
 
 def _model(c, mid: int, full: bool = True, sc=None) -> dict:
-    """sc 给了时先按可见范围查：别家的私有型号、不存在、代理商看不见的（草稿 / 停用）都 403，看起来一样（P2-06a，同 missing_status）。"""
+    """sc 给了时先按可见范围查：别家的私有型号、不存在、服务商看不见的（草稿 / 停用）都 403，看起来一样（P2-06a，同 missing_status）。"""
     if sc is not None:
         model_vis.require_model(c, sc, mid)
     r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else " AND m.status = 'active' AND c.status = 'active' AND b.status = 'active'"),   # 和列表同一可见条件
@@ -502,7 +502,7 @@ def _model(c, mid: int, full: bool = True, sc=None) -> dict:
 @router.get("/api/admin/models/categories", tags=[T.MODELS], response_model=CategoriesOut, summary="类别列表",
             responses=_errs(), openapi_extra=_doc(), response_model_exclude_unset=True)
 def categories_list(request: Request):
-    """型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。开关 CATEGORY_FORMS 开时每项多 form_kind、model_scope、spec_schema。"""
+    """型号库的类别码表，按排序。平台管理员看全部；服务商管理员只看已启用的。开关 CATEGORY_FORMS 开时每项多 form_kind、model_scope、spec_schema。"""
     sql, cols = _cat_sql()
     with A.pool.connection() as c:
         sc = _scope(c, request)
@@ -514,7 +514,7 @@ def categories_list(request: Request):
 @router.get("/api/admin/models/brands", tags=[T.MODELS], response_model=BrandsOut, summary="品牌列表",
             responses=_errs(), openapi_extra=_doc())
 def brands_list(request: Request):
-    """型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的公共品牌和自己的私有品牌。"""
+    """型号库的品牌码表，带别名。平台管理员看全部；服务商管理员只看已启用的公共品牌和自己的私有品牌。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
         rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active' AND " + model_vis.brand_sql()) + " ORDER BY b.code",
@@ -539,7 +539,7 @@ def _check_twin_template(name: str | None):
             responses=_errs(), openapi_extra=_doc(True))
 def twin_templates_list(request: Request):
     """型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。
-    只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；代理商管理员 403。"""
+    只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；服务商管理员 403。"""
     with A.pool.connection() as c:
         _scope(c, request, True)
     return {"items": twin_templates()}
@@ -559,12 +559,12 @@ MODEL_FACETS = ("category", "brand", "status")
             responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
 def models_list(request: Request, category: str | None = Query(None, description="按类别编码筛选，逗号分隔多值"),
                 brand_id: str | None = Query(None, description="按品牌 id 筛选，逗号分隔多值"),
-                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（代理商只有 active）"),
+                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（服务商只有 active）"),
                 q: str | None = Query(None, description="搜索型号、名称、品牌名（不分大小写的包含匹配）"),
                 sort: str | None = Query(None, description="default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）"),
                 facets: str | None = Query(None, description="逗号分隔：category,brand,status。每个维度不应用自己的筛选"),
                 params: listing.PageParams = Depends(listing.page_params)):
-    """型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号，
+    """型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；服务商管理员只看已启用（active）且类别 / 品牌都启用的型号，
     范围是公共型号加自己的私有型号（类别、品牌列表的型号数同样只数这些）。"""
     cats_f = listing.parse_multi(category, "category")
     brands_f = listing.parse_multi(brand_id, "brand_id", cast=int)
@@ -861,11 +861,11 @@ def model_create(body: ModelBody, request: Request):
 
 @router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
             response_model_exclude_unset=True,   # 开关关时不带 specs / lint 键（不是 null）。注意：输出模型以后加带默认值的字段，没给值也会被丢掉
-            responses=_errs((404, "型号不存在（只对平台管理员；代理商对不存在、非启用、别家私有的型号都是 403）")), openapi_extra=_doc())
+            responses=_errs((404, "型号不存在（只对平台管理员；服务商对不存在、非启用、别家私有的型号都是 403）")), openapi_extra=_doc())
 def model_detail(model_id: Annotated[int, Path(description="型号 id")], request: Request):
-    """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本；
-    别的代理商的私有型号 403（规格列表同）。
-    开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。
+    """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。服务商管理员只看启用的型号、启用的用法和已发布的版本；
+    别的服务商的私有型号 403（规格列表同）。
+    开关 MODEL_SPEC 开时另带 specs（规格；服务商只看启用的），关时没有这个字段。
     开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
@@ -966,7 +966,7 @@ def _variant(c, model_id: int, vid: int, lock: bool = False) -> dict:
 def variant_create(model_id: Annotated[int, Path(description="型号 id")], body: VariantBody, request: Request):
     """同一硬件的另一份点表（例如采集模块接压力 / 接温度、电表全点表 / 精简点表）。建好后在它下面导入点表草稿再发布。"""
     with A.pool.connection() as c:
-        _scope(c, request, True)   # 先鉴权：代理商传坏编码也是 403，不是 400
+        _scope(c, request, True)   # 先鉴权：服务商传坏编码也是 403，不是 400
         if not VARIANT_RE.match(body.code):
             raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，1–40 位", "bad_request")
         m = _model(c, model_id)
@@ -1067,7 +1067,7 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
                           (to, P.user["id"], pid) if to == "published" else (to, pid))
                 audit(c, request, f"model.profile_{'publish' if to == 'published' else 'retire'}", "model_profile", pid,
                       {"model_id": r[1], "variant": r[11], "version": r[2], "content_hash": r[5]})
-                if to == "published":   # 草稿型号发布第一版点表即启用（同一事务、同样记审计），代理商才看得到
+                if to == "published":   # 草稿型号发布第一版点表即启用（同一事务、同样记审计），服务商才看得到
                     act = c.execute("UPDATE device_model SET status = 'active', updated_at = now() "
                                     "WHERE id = %s AND status = 'draft' RETURNING model_no", (r[1],)).fetchone()
                     if act:
@@ -1075,7 +1075,7 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
                               {"model_no": act[0], "before": {"status": "draft"}, "after": {"status": "active"},
                                "reason": f"发布点表 {r[11]} v{r[2]}"})
         except pg_errors.CheckViolation as e:
-            raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
+            raise ApiError(409, db_msg(e), "state_changed") from None
         return _profile(_get_profile(c, pid))
 
 
@@ -1347,7 +1347,7 @@ _SPEC_ERRS = ((404, "开关 MODEL_SPEC 没开（整组接口当作不存在）�
 @router.get("/api/admin/models/{model_id}/specs", tags=[T.MODELS], response_model=SpecsOut, summary="规格列表",
             responses=_errs(*_SPEC_ERRS), openapi_extra=_doc())
 def specs_list(model_id: Annotated[int, Path(description="型号（系列）id")], request: Request):
-    """系列下的规格，默认规格在前。平台管理员看全部；代理商管理员只看启用的型号下启用的规格（配设备时选）。"""
+    """系列下的规格，默认规格在前。平台管理员看全部；服务商管理员只看启用的型号下启用的规格（配设备时选）。"""
     with A.pool.connection() as c:
         m, full = _spec_model(c, request, model_id, False)
         return {"items": _specs(c, m["id"], full)}

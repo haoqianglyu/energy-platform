@@ -1,8 +1,8 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
-// 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
+// 设置（危险区：换服务商）只给平台管理员。客户侧看不到登记单、服务商编码和换服务商（接口已裁字段）。
 // 孪生图页签（组态孪生图 PR-6）：状态、预览、问题清单、版本记录、发布 / 回滚 / 撤回、导入导出（TwinTab）。
-// 用电分类页签（P1-14）只在 features.energy_config 开时给平台 / 代理商侧（energy.js canSeeEnergy）。
+// 用电分类页签（P1-14）只在 features.energy_config 开时给平台 / 服务商侧（energy.js canSeeEnergy）。
 // 头部下面是项目阶段条（P1-08，StageBar）：标记已签合同 / 已交付后重取项目（许可、阶段字段一起刷新）；重取失败只提示「刷新失败」，不清掉详情。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
@@ -40,7 +40,7 @@ import { STATUS, dot } from '../projects.js'
 
 const route = useRoute(), router = useRouter()
 const devcfg = computed(() => canSeeDevcfg(me.value))   // 客户侧看不到设备配置（接口 403）
-const energy = computed(() => canSeeEnergy(me.value))   // 用电分类（P1-14）：ENERGY_CONFIG 开、平台 / 代理商侧
+const energy = computed(() => canSeeEnergy(me.value))   // 用电分类（P1-14）：ENERGY_CONFIG 开、平台 / 服务商侧
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 // 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签。
 // 只认当前账号看得见的页签（别人分享的 ?tab=devcfg 到客户侧账号这里回落基本信息，也不去拉看不见的数据）
@@ -89,8 +89,8 @@ onUnmounted(() => { crumb.value = '' })
 const info = computed(() => {
   const x = p.value; if (!x) return []
   return [['客户', x.tenant.name], ['地址', x.address || '—'], ['站房类型', x.station_type_name || '—'], ['站码', x.code, 'mono'],
-    [inner.value ? '所属代理商' : '服务商', x.agent.name],
-    ...(x.agent.contact_name ? [[inner.value ? '代理商联系人' : '服务商联系人', `${x.agent.contact_name} · ${inner.value ? x.agent.contact_phone : mask(x.agent.contact_phone)}`]] : inner.value ? [['代理商联系人', '—']] : []),
+    [inner.value ? '所属服务商' : '服务商', x.agent.name],
+    ...(x.agent.contact_name ? [['服务商联系人', `${x.agent.contact_name} · ${inner.value ? x.agent.contact_phone : mask(x.agent.contact_phone)}`]] : inner.value ? [['服务商联系人', '—']] : []),
     ...(inner.value ? [['所在市', x.city_code ? cityLabel(x.city_code) : '—'], ['创建时间', day(x.created_at)]] : [])]
 })
 </script>
@@ -154,11 +154,11 @@ const info = computed(() => {
           <div class="flex flex-col gap-4">
           <LicenseCard v-if="can('licenses')" :key="p.stage" :project="p" @changed="(l) => { p = { ...p, license: l }; refreshPending() }" />
           <div v-if="p.application" class="flex flex-col gap-2 rounded-lg border p-5 text-sm" data-testid="project-application">
-            <div class="font-medium">报备单 #{{ p.application.id }}</div>
+            <div class="font-medium">登记单 #{{ p.application.id }}</div>
             <p class="text-muted-foreground">{{ p.application.submitted_by_login }} 于 {{ day(p.application.created_at) }} 提交，{{ day(p.application.reviewed_at) }} 通过。</p>
             <ProjectFlags :flags="p.application.flags" />
             <p v-if="p.application.review_comment" class="text-muted-foreground">意见：{{ p.application.review_comment }}</p>
-            <Button variant="outline" size="sm" class="mt-1 w-fit" @click="router.push({ path: '/projects/applications', query: { id: p.application.id } })">查看报备单<ArrowUpRight /></Button>
+            <Button variant="outline" size="sm" class="mt-1 w-fit" @click="router.push({ path: '/projects/applications', query: { id: p.application.id } })">查看登记单<ArrowUpRight /></Button>
           </div>
           </div>
         </TabsContent>
@@ -183,10 +183,10 @@ const info = computed(() => {
             <div class="border-b border-destructive/30 px-5 py-3 text-sm font-medium text-destructive">危险区</div>
             <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
               <div class="text-sm">
-                <div class="font-medium">换代理商</div>
-                <p class="mt-1 text-muted-foreground">现在属于 {{ p.agent.name }}。换完原代理商的管理员立即看不到这个项目；客户账号和数据不变。</p>
+                <div class="font-medium">换服务商</div>
+                <p class="mt-1 text-muted-foreground">现在属于 {{ p.agent.name }}。换完原服务商的管理员立即看不到这个项目；客户账号和数据不变。</p>
               </div>
-              <Button variant="destructive" data-testid="change-agent-btn" @click="change = true">换代理商…</Button>
+              <Button variant="destructive" data-testid="change-agent-btn" @click="change = true">换服务商…</Button>
             </div>
           </div>
         </TabsContent>

@@ -1,7 +1,7 @@
 <script setup>
 // 项目详情「用电分类」页签（P1-14，规划 3.5 条目 8）：本项目全部电表（含 YAML 管理的、已移出的）的总表 / 大类 / 细分 / 区域 / 计量对象 / max_kw，
 // 逐块编辑、多选批量设大类 / 细分 / 区域；下面是区域管理。用电配置不进网关配置包，改完立即生效、不用提交版本，所以 YAML 管理的电表也能配。
-// 只给平台 / 代理商管理员（features.energy_config 开时）；客户侧看不到本页签。手机上电表是卡片。
+// 只给平台 / 服务商管理员（features.energy_config 开时）；客户侧看不到本页签。手机上电表是卡片。
 import { ref, reactive, computed, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Pencil, Layers, Plus, Trash2, Lock } from '@lucide/vue'

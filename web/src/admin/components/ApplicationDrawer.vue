@@ -1,8 +1,8 @@
 <script setup>
-// 报备项目（右侧抽屉）。代理商管理员以自己的代理商提交；平台管理员要选代理商（可选直营）。
+// 登记项目（右侧抽屉）。服务商管理员以自己的服务商提交；平台管理员要选服务商（可选直营）。
 // POST /api/admin/applications。所在省市必填（P1-04）：输完地址（失焦）后调后端解析，把解析出的省市预先选上，用户可以改；
 // 提交以所选为准，和地址不一致时后端记「所选与地址不一致」给审核人看（问题 21 建议 A）。解析逻辑只在后端，这里不复制。
-// 提交后抽屉里直接显示「已提交，等待审核」和后端算出的标记（代理商只看到「与已有项目疑似重复」，不知道是哪个）。
+// 提交后抽屉里直接显示「已提交，等待审核」和后端算出的标记（服务商只看到「与已有项目疑似重复」，不知道是哪个）。
 import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
 import { toast } from 'vue-sonner'
 import { Info, CircleCheck } from '@lucide/vue'
@@ -53,7 +53,7 @@ function resolveAddr() {
 }
 const pickProv = () => { f.city_code = ''; city.picked = true; city.auto = false }
 const pickCity = () => { city.picked = true; city.auto = false }
-// epoch：抽屉重开 / 再报一个时 +1，等待中的旧提交作废、busy 复位
+// epoch：抽屉重开 / 再登记一个时 +1，等待中的旧提交作废、busy 复位
 let epoch = 0
 // 提交中（等解析 + 提交请求）不让关抽屉，免得结果没人看到。等解析最多 5 秒×2；提交请求没有超时，最多锁 15 秒，
 // 之后放开关闭（防请求卡住时关不掉），关掉后请求才返回的，结果用 toast 告诉用户
@@ -67,8 +67,8 @@ let unmounted = false
 onBeforeUnmount(() => { clearTimeout(lockTimer); unmounted = true })
 const resetForm = () => { Object.assign(f, blank()); Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; last = null; epoch++; busy.value = false; unlock() }
 const cityMismatch = computed(() => !!(city.parsed && f.city_code && city.parsed !== f.city_code))
-const ag = useAgentOptions({ status: 'active' })   // 代理商下拉远程搜索（列表分页规范第 7 项）
-// 平台管理员拿到的是全部类型（含停用），报备只能选启用的
+const ag = useAgentOptions({ status: 'active' })   // 服务商下拉远程搜索（列表分页规范第 7 项）
+// 平台管理员拿到的是全部类型（含停用），登记只能选启用的
 const activeOnly = (xs) => (xs || []).filter((t) => !t.status || t.status === 'active')
 const agentOpts = ag.options(computed(() => f.agent_id), (a) => ({ value: a.id, label: a.name }))
 watch(() => props.open, async (o) => {
@@ -85,7 +85,7 @@ const cities = computed(() => PROVINCES.find((p) => p.code === f.prov)?.cities |
 const errors = computed(() => {
   const e = {}, credit = f.credit_code.trim().toUpperCase(), phone = f.contact_phone.replace(/\s/g, '')
   if (!f.station_type) e.station_type = '请选择站房类型'
-  if (platform.value && !f.agent_id) e.agent_id = '请选择代理商'
+  if (platform.value && !f.agent_id) e.agent_id = '请选择服务商'
   if (!f.customer_name.trim()) e.customer_name = '请填写客户名称'
   if (credit && credit.length !== 18) e.credit_code = `应为 18 位，当前 ${credit.length} 位`
   else if (credit && !CREDIT_RE.test(credit)) e.credit_code = '只能是数字和大写字母（不含 I、O、Z、S、V）'
@@ -131,9 +131,9 @@ async function submit() {
     // 等待期间抽屉重开过：已提交成功（列表照常刷新），但不把结果盖到新表单上。
     // 只是关着（epoch 没变）时照样写 done / 下面的 formErr，用户看不到，下次打开时 watch 里 resetForm 复位
     if (my === epoch) done.value = res
-    if (gone()) toast.success(`报备已提交，等待审核：${res.customer_name} / ${res.project_name}`, { duration: 8000 })
+    if (gone()) toast.success(`登记已提交，等待审核：${res.customer_name} / ${res.project_name}`, { duration: 8000 })
   } catch (e) {
-    if (gone()) toast.error(`报备没有提交成功（${errText(e)}），请重新报备`, { duration: Infinity, closeButton: true })   // 失败的不自动消失
+    if (gone()) toast.error(`登记没有提交成功（${errText(e)}），请重新登记`, { duration: Infinity, closeButton: true })   // 失败的不自动消失
     if (my !== epoch) return
     formErr.value = /city_code/.test(e?.detail || '') ? '请在「所在省市」里重新选择项目所在市' : errText(e)
     if (e?.code === 'station_type_disabled') {   // 类型刚被停用：重取可选类型、改选，其余字段保留
@@ -159,7 +159,7 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
     <SheetContent class="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="application-drawer" :close-disabled="closeLocked"
       close-class="max-sm:top-2 max-sm:right-2 max-sm:flex max-sm:size-10 max-sm:items-center max-sm:justify-center" @escape-key-down="holdOpen" @interact-outside="holdOpen">
       <SheetHeader class="border-b px-6 py-4 max-sm:pr-14">
-        <SheetTitle>报备项目</SheetTitle>
+        <SheetTitle>登记项目</SheetTitle>
         <SheetDescription>提交后由平台审核；通过后系统建好客户和项目，再给客户开账号。</SheetDescription>
       </SheetHeader>
 
@@ -168,7 +168,7 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
           <CircleCheck class="mt-0.5 size-6 shrink-0 text-[var(--ui-success)]" />
           <div>
             <div class="text-lg font-semibold">已提交，等待审核</div>
-            <p class="mt-1 text-sm text-muted-foreground">{{ done.customer_name }} / {{ done.project_name }}，所在 {{ cityLabel(done.city_code) }}。审核结果会出现在「我的报备」里。</p>
+            <p class="mt-1 text-sm text-muted-foreground">{{ done.customer_name }} / {{ done.project_name }}，所在 {{ cityLabel(done.city_code) }}。审核结果会出现在「我的登记」里。</p>
           </div>
         </div>
         <div v-if="done.flags.cross_region || done.flags.city_mismatch || done.flags.duplicate_hint || done.flags.duplicates?.length" class="rounded-lg border border-[var(--ui-warning)]/40 bg-[var(--ui-warning)]/8 px-4 py-3 text-sm">
@@ -179,8 +179,8 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
 
       <form v-else id="application-form" class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5" novalidate @submit.prevent="submit">
         <div v-if="platform" :class="field">
-          <label for="ap-agent" :class="lab">代理商 <span :class="req">*</span></label>
-          <Combobox id="ap-agent" v-model="f.agent_id" :options="agentOpts" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" :invalid="!!show('agent_id')" remote data-testid="ap-agent" @search="ag.search" @blur="blur('agent_id')" />
+          <label for="ap-agent" :class="lab">服务商 <span :class="req">*</span></label>
+          <Combobox id="ap-agent" v-model="f.agent_id" :options="agentOpts" placeholder="选择服务商…" search-placeholder="搜索服务商…" empty="没有匹配的服务商" :invalid="!!show('agent_id')" remote data-testid="ap-agent" @search="ag.search" @blur="blur('agent_id')" />
           <p v-if="show('agent_id')" class="text-sm text-destructive">{{ show('agent_id') }}</p>
         </div>
         <div class="flex items-center gap-3 text-sm font-medium">客户<span class="h-px flex-1 bg-border" /></div>
@@ -248,14 +248,14 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
 
       <SheetFooter class="flex-row items-center justify-between border-t px-6 py-3">
         <template v-if="done">
-          <Button variant="ghost" type="button" data-testid="ap-again" @click="done = null; resetForm(); submitted = false">再报一个</Button>
-          <Button type="button" data-testid="ap-view" @click="emit('view', done); emit('update:open', false)">查看报备</Button>
+          <Button variant="ghost" type="button" data-testid="ap-again" @click="done = null; resetForm(); submitted = false">再登记一个</Button>
+          <Button type="button" data-testid="ap-view" @click="emit('view', done); emit('update:open', false)">查看登记</Button>
         </template>
         <template v-else>
           <span class="flex items-center gap-1 text-xs text-muted-foreground"><Info class="size-3.5" />带 <span class="text-destructive">*</span> 为必填</span>
           <div class="flex gap-2">
             <Button variant="outline" type="button" :disabled="closeLocked" data-testid="ap-cancel" @click="onOpenChange(false)">取消</Button>
-            <Button type="submit" form="application-form" :disabled="busy" data-testid="ap-submit">{{ busy ? '提交中…' : '提交报备' }}</Button>
+            <Button type="submit" form="application-form" :disabled="busy" data-testid="ap-submit">{{ busy ? '提交中…' : '提交登记' }}</Button>
           </div>
         </template>
       </SheetFooter>

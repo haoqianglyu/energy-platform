@@ -699,7 +699,7 @@
     {
      "agent": {
       "id": "<agent:0>",
-      "name": "示例代理商（无锡）"
+      "name": "示例服务商（无锡）"
      },
      "asset_code": "<code:0>",
      "batch_id": null,
@@ -738,7 +738,7 @@
     {
      "agent": {
       "id": "<agent:0>",
-      "name": "示例代理商（无锡）"
+      "name": "示例服务商（无锡）"
      },
      "asset_code": "<code:1>",
      "batch_id": null,
@@ -794,7 +794,7 @@
     {
      "agent": {
       "id": "<agent:0>",
-      "name": "示例代理商（无锡）"
+      "name": "示例服务商（无锡）"
      },
      "asset_code": "<code:2>",
      "batch_id": null,

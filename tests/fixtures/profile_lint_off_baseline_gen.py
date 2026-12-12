@@ -9,7 +9,7 @@
     cd /tmp/base && <venv>/bin/python <本仓库>/tests/fixtures/profile_lint_off_baseline_gen.py "<DSN>" > <本仓库>/tests/fixtures/profile_lint_off_baseline.json
 
 本文件只用 c188f0a 上就有的接口；newco 从当前目录导入。输入：新建一个 zz 品牌 + 电表型号 + default 用法，导入一份缺
-energy_imp_kwh 的点表并发布（关时照样成功），再导入一份单位写错的点表并发布（原有校验 422）；然后平台管理员、代理商管理员
+energy_imp_kwh 的点表并发布（关时照样成功），再导入一份单位写错的点表并发布（原有校验 422）；然后平台管理员、服务商管理员
 各取一次型号详情和 /api/admin/me。会变的值（只在原文上替换）：id 按 (表, 值) 首次出现编号 → "<model1>"、"<profile1>"…，
 时间里的数字 → 0、时区正负号 → ±，每次不同的后缀 → "<sfx>"；/api/admin/me 原文一字不换。
 """

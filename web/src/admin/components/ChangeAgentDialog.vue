@@ -1,5 +1,5 @@
 <script setup>
-// 换代理商（平台管理员，G15 危险操作）：选新代理商 + 输入站码确认；请求体 confirm = 站码。
+// 换服务商（平台管理员，G15 危险操作）：选新服务商 + 输入站码确认；请求体 confirm = 站码。
 import { ref, watch, computed } from 'vue'
 import { toast } from 'vue-sonner'
 import ConfirmDanger from './ConfirmDanger.vue'
@@ -29,11 +29,11 @@ async function go(confirm) {
 
 <template>
   <ConfirmDanger v-if="project" :open="open" :expect="project.code" expect-label="站码" :busy="busy" :error="error" :blocked="!to"
-    :title="`换掉「${project.name}」的代理商？`" confirm-text="换代理商"
-    description="换完立即生效：原代理商的管理员马上看不到这个项目，项目上的客户账号和数据不变。"
+    :title="`换掉「${project.name}」的服务商？`" confirm-text="换服务商"
+    description="换完立即生效：原服务商的管理员马上看不到这个项目，项目上的客户账号和数据不变。"
     @update:open="emit('update:open', $event)" @confirm="go">
     <label for="change-agent-to" class="text-sm">换到</label>
-    <Combobox id="change-agent-to" v-model="to" :options="opts" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" remote data-testid="change-agent-to" @search="ag.search" />
+    <Combobox id="change-agent-to" v-model="to" :options="opts" placeholder="选择服务商…" search-placeholder="搜索服务商…" empty="没有匹配的服务商" remote data-testid="change-agent-to" @search="ag.search" />
     <p class="text-xs text-muted-foreground">现在属于 {{ project.agent?.name }}</p>
   </ConfirmDanger>
 </template>

@@ -1,4 +1,4 @@
-"""代理商层（99b-agent-org.sql + api 可见范围 / 管理接口）数据库集成测试：经 api 的真实中间件和路由，以 newco_api 库账号跑。
+"""服务商层（99b-agent-org.sql + api 可见范围 / 管理接口）数据库集成测试：经 api 的真实中间件和路由，以 newco_api 库账号跑。
 
     TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_agent_org_db
 
@@ -99,7 +99,7 @@ class AgentOrgDbTest(unittest.TestCase):
         self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-lab-01").status_code, 200)
         self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-chiller-01").status_code, 200)
         self.assertEqual(self.req("agent_demo", "GET", "/api/admin/model-library").status_code, 403)   # 旧 3D 图元模板页；新型号库走 /api/admin/models
-        # 第 5 段起代理商管理员能看代理商列表，但只有自己
+        # 第 5 段起服务商管理员能看服务商列表，但只有自己
         r = self.req("agent_demo", "GET", "/api/admin/agents")
         self.assertEqual([a["code"] for a in r.json()["items"]], ["ag-wuxi-demo"])
         self.assertEqual(self.req("agent_demo", "POST", "/api/admin/agents", json={"code": "zz-test-x", "name": "x"}).status_code, 403)
@@ -109,7 +109,7 @@ class AgentOrgDbTest(unittest.TestCase):
         me = self.req("agent_demo", "GET", "/api/auth/me").json()
         self.assertEqual(me["roles"], ["agent_admin"])
         self.assertEqual(me["scopes"][0]["kind"], "agent")
-        self.assertIn("示例代理商（无锡）", me["scopes"][0]["label"])
+        self.assertIn("示例服务商（无锡）", me["scopes"][0]["label"])
         v = self.req("viewer", "GET", "/api/auth/me").json()
         self.assertEqual([s["kind"] for s in v["scopes"]], ["org_unit"])
         self.assertNotIn("agent", v["scopes"][0])
@@ -121,7 +121,7 @@ class AgentOrgDbTest(unittest.TestCase):
         chiller = self.su.execute(ins, (self.sid["st-chiller-01"], T0, T0 + timedelta(minutes=5))).fetchone()[0]
         demo1 = self.su.execute(ins, (self.sid["st-demo-01"], T0, T0 + timedelta(minutes=5))).fetchone()[0]
         self.assertEqual(self.req("viewer", "POST", f"/api/alarms/{chiller}/ack").status_code, 403)       # viewer 只看
-        self.assertEqual(self.req("agent_demo", "POST", f"/api/alarms/{demo1}/ack").status_code, 403)    # 不在代理商名下
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/alarms/{demo1}/ack").status_code, 403)    # 不在服务商名下
         self.assertEqual(self.req("agent_demo", "POST", f"/api/alarms/{lab}/ack").status_code, 200)
         self.assertEqual(self.req("demo-operator", "POST", f"/api/alarms/{demo1}/ack").status_code, 200)  # 原有行为不变
 
@@ -165,20 +165,20 @@ class AgentOrgDbTest(unittest.TestCase):
         r = self.req("platform-admin", "GET", f"/api/admin/users?agent_id={demo['id']}").json()
         self.assertEqual([u["login"] for u in r["items"]], ["agent_demo"])
 
-        r = self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "zz-test-a", "name": "测试代理商", "region": "苏州"})
+        r = self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "zz-test-a", "name": "测试服务商", "region": "苏州"})
         self.assertEqual(r.status_code, 201, r.text)
         aid = r.json()["id"]
         self.assertEqual(self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "zz-test-a", "name": "x"}).status_code, 409)
         self.assertEqual(self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "Bad Code", "name": "x"}).status_code, 400)
-        r = self.req("platform-admin", "PATCH", f"/api/admin/agents/{aid}", json={"name": "测试代理商（改名）"})
-        self.assertEqual((r.status_code, r.json()["name"], r.json()["region"]), (200, "测试代理商（改名）", "苏州"))
+        r = self.req("platform-admin", "PATCH", f"/api/admin/agents/{aid}", json={"name": "测试服务商（改名）"})
+        self.assertEqual((r.status_code, r.json()["name"], r.json()["region"]), (200, "测试服务商（改名）", "苏州"))
         self.assertEqual(self.req("platform-admin", "PATCH", "/api/admin/agents/999999", json={"name": "x"}).status_code, 404)
 
         st3 = self.sid["st-demo-03"]
         self.assertEqual(self.req("platform-admin", "PUT", f"/api/admin/agents/{aid}/stations/{st3}").status_code, 200)
         self.assertEqual(self.req("platform-admin", "PUT", f"/api/admin/agents/{aid}/stations/999999").status_code, 404)
         r = self.req("platform-admin", "POST", f"/api/admin/agents/{aid}/users",
-                     json={"login": "zz-test-u1", "display_name": "测试代理商管理员", "password": "pw-123456"})
+                     json={"login": "zz-test-u1", "display_name": "测试服务商管理员", "password": "pw-123456"})
         self.assertEqual(r.status_code, 201, r.text)
         self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/agents/{aid}/users",
                                   json={"login": "zz-test-u1", "display_name": "x", "password": "pw-123456"}).status_code, 409)
@@ -233,7 +233,7 @@ class AgentOrgDbTest(unittest.TestCase):
                 c.execute("UPDATE user_scopes SET role = 'platform_admin' WHERE user_id = %s", (uid,))
             with self.assertRaises(errs.InsufficientPrivilege):
                 c.execute("DELETE FROM user_scopes WHERE user_id = %s", (uid,))
-        # 约束：agent_admin 不能带租户 / 必须有代理商；其他角色不能带代理商
+        # 约束：agent_admin 不能带租户 / 必须有服务商；其他角色不能带服务商
         for sql, args in [
             ("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, 't-demo', 'agent_admin', %s)", (uid, aid)),
             ("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, NULL, 'agent_admin')", (uid,)),

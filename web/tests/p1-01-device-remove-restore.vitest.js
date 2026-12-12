@@ -89,7 +89,7 @@ describe('行操作和权限', () => {
     expect($$('devcfg-card')).toHaveLength(1)
     expect($('restore-device') || $('card-restore')).toBeFalsy()
   })
-  test('代理商管理员（有写权限）：按钮都在', async () => {
+  test('服务商管理员（有写权限）：按钮都在', async () => {
     tabApi(); me.value = { caps: { devices: { scope: 'agent', access: 'rw' } } }
     const w = await mountTab()
     expect($('remove-device') && $('card-remove')).toBeTruthy()
@@ -308,7 +308,7 @@ describe('移回', () => {
     expect(notes).toContain('移出时关闭的告警不会重新打开')
     expect(notes).toMatch(/要不要「提交版本」并下发.*下发前会一直报「测点无数据」/)
     expect(notes).toMatch(/换过新模块.*同名测点.*指回这台旧设备.*没有新数据/)
-    expect(notes).toMatch(/原硬件闲置就自动装回；原硬件报修、报废或项目换过代理商，会按型号自动新建一条台账记录。只有原硬件被收回入库或装到了别的设备上，才会让你选一台同型号的。客户自有设备原台账已报废，会新建一条台账记录/)
+    expect(notes).toMatch(/原硬件闲置就自动装回；原硬件报修、报废或项目换过服务商，会按型号自动新建一条台账记录。只有原硬件被收回入库或装到了别的设备上，才会让你选一台同型号的。客户自有设备原台账已报废，会新建一条台账记录/)
     expect(text('restore-dialog')).toContain('移出时已清空，要重新选'); expect(text('restore-dialog')).toContain('被占用时改一个')
     expect(text('restore-info')).toContain('gw-1'); expect(text('restore-gw-status')).toContain('离线'); expect(text('restore-info')).toContain('#5')
     expect($('restore-asset')).toBeFalsy()
@@ -341,9 +341,9 @@ describe('移回', () => {
     api.restoreConfigDevice = vi.fn(async () => ({ config_pending: false, latest: { seq: 2 } })); $('restore-ok').click(); await settle()
     expect(api.restoreConfigDevice.mock.calls[0][1]).toEqual({ bus: 'rs485-a', conn: { unit_id: 6 } })
   })
-  test('原硬件不可用（409 asset_unavailable）：露出「换一台硬件」，只列本项目代理商已分配的同型号；选了带 asset_id，不选不带', async () => {
+  test('原硬件不可用（409 asset_unavailable）：露出「换一台硬件」，只列本项目服务商已分配的同型号；选了带 asset_id，不选不带', async () => {
     tabApi(); const w = await mountTab(); await openRestore(w)
-    api.restoreConfigDevice = vi.fn(async () => { throw boom(409, 'asset_unavailable', '原硬件 AS-000057 现在是「维修中」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件') })
+    api.restoreConfigDevice = vi.fn(async () => { throw boom(409, 'asset_unavailable', '原硬件 AS-000057 现在是「维修中」，不能装回；可带 asset_id 换一台已分配给本项目服务商的同型号硬件') })
     $('restore-ok').click(); await settle()
     expect(text('restore-error')).toBe('原硬件 AS-000057 现在是「维修中」，不能装回。要换硬件就在「换一台硬件」里选一台再点「移回」；不换就不选。')     // 后端原话里「可带 asset_id…」那半句不露给用户
     expect($('restore-asset')).toBeTruthy()
@@ -614,9 +614,9 @@ describe('报错和成功提示的纯函数', () => {
     const say = (d) => { const x = restoreError(boom(409, 'asset_unavailable', d)); expect(x.pickAsset).toBe(true); expect(x.text).not.toMatch(/asset_id/); return x.text }
     expect(say('客户自有设备移回时自动新建台账记录，不能带 asset_id')).toBe(`这是客户自有设备，移回时会自动新建台账记录，不用选硬件。${LEAVE}`)
     expect(say('原硬件 AS-000057 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）')).toBe(`原硬件 AS-000057 仍可用，移回时不能换硬件（要换，移回后走「原位更换」）。${LEAVE}`)
-    expect(say('原硬件 AS-000057 现在是「维修中」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件')).toBe(`原硬件 AS-000057 现在是「维修中」，不能装回。${SELECT}`)
-    expect(say('找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目代理商的同型号硬件')).toBe(`找不到这台设备移出前的硬件记录。${SELECT}`)
-    expect(say('换上的设备必须是「已分配」给本项目代理商的')).toBe(`换上的设备必须是「已分配」给本项目代理商的。${SELECT}`)
+    expect(say('原硬件 AS-000057 现在是「维修中」，不能装回；可带 asset_id 换一台已分配给本项目服务商的同型号硬件')).toBe(`原硬件 AS-000057 现在是「维修中」，不能装回。${SELECT}`)
+    expect(say('找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目服务商的同型号硬件')).toBe(`找不到这台设备移出前的硬件记录。${SELECT}`)
+    expect(say('换上的设备必须是「已分配」给本项目服务商的')).toBe(`换上的设备必须是「已分配」给本项目服务商的。${SELECT}`)
     expect(say('换上的设备型号和原来不同：移回只能换同型号（不同型号要重钉点表，走「原位更换」）')).toContain('型号和原来不同')
     expect(say('以后新加的一句 asset_id 怎样怎样')).toBe(`原硬件已不可用。${SELECT}`)
     expect(say('')).toBe(`原硬件已不可用。${SELECT}`)

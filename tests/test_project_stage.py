@@ -81,7 +81,7 @@ class InfoTest(unittest.TestCase):
                          ("HT-1", "2026-12-01", None, False))
         self.assertEqual(full["stage_since"], since.isoformat())
         cust = stage.info("signed", since, "HT-1", date(2026, 12, 1), None, date(2026, 12, 9), internal=False)
-        self.assertNotIn("contract_no", cust)                       # 合同编号只给平台 / 本代理商
+        self.assertNotIn("contract_no", cust)                       # 合同编号只给平台 / 本服务商
         old = stage.info("delivered", None, None, None, None, date(2026, 12, 9), internal=True)
         self.assertEqual((old["stage"], old["stage_since"], old["delivered_on"]), ("delivered", None, None))
 

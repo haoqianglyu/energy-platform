@@ -4,7 +4,7 @@ export const ASSET_STATUS = { in_stock: '在库', allocated: '已分配', instal
 export const ASSET_TONE = { in_stock: 'none', allocated: 'info', installed: 'success', repair: 'warning', scrapped: 'destructive' }
 export const OWNERSHIP = { platform: '平台供货', customer: '客户自有' }   // P1-10：同添加设备对话框的「硬件归属」
 export const SN_SOURCE = { vendor: '铭牌', platform: '没填，用资产编码代替', legacy: '回填生成' }
-export const ACTION = { create: '登记', import: '导入', backfill: '回填', allocate: '分配给代理商', recall: '从代理商收回', transfer: '随项目换代理商',
+export const ACTION = { create: '登记', import: '导入', backfill: '回填', allocate: '分配给服务商', recall: '从服务商收回', transfer: '随项目换服务商',
   install: '配入项目', remove: '移出项目', replace: '更换', repair: '报修', return: '修好', scrap: '报废', register: '项目里登记' }
 /** 列表上方的状态筛选（顺序即显示顺序）；online / offline 只在已安装里算 */
 export const STATUS_FILTERS = [['', '全部'], ['in_stock', '在库'], ['allocated', '已分配'], ['installed', '已安装'], ['online', '在线'], ['offline', '离线'], ['repair', '维修中'], ['scrapped', '已报废']]

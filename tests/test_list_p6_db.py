@@ -1,6 +1,6 @@
 """列表分页 P6（项目、许可、网关、设备台账、站点 brief）数据库测试。没设 TEST_DB_DSN 时跳过（服务器临时库跑）。
 许可状态 SQL 与 license.state 逐状态比对（含边界日、月末）；项目状态 / 网关状态 SQL 与原 Python 结果比对；
-网关 counts 与筛选无关；配置里的站序仍然生效；逐页翻到底每行恰好一次；facets 不应用本维度；代理商详情不再带 stations。"""
+网关 counts 与筛选无关；配置里的站序仍然生效；逐页翻到底每行恰好一次；facets 不应用本维度；服务商详情不再带 stations。"""
 import os
 import unittest
 from datetime import date, timedelta

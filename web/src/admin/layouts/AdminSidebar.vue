@@ -13,7 +13,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import BrandLogo from '../../components/BrandLogo.vue'
-import { brand, showPoweredBy, POWERED_BY } from '../../brand.js'   // 经销商贴牌（P1-18）：方形图标 / 首字 + 名称
+import { brand, showPoweredBy, POWERED_BY } from '../../brand.js'   // 服务商贴牌（P1-18）：方形图标 / 首字 + 名称
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
 import { pending, expiring, offline, refreshPending } from '../pending.js'
@@ -104,7 +104,7 @@ async function doLogout() {
                   <router-link :to="it.path"><component :is="ICONS[it.icon]" /><span>{{ it.title }}</span></router-link>
                 </SidebarMenuButton>
                 <SidebarMenuBadge v-if="it.name === 'projects' && (pending || expiring)" class="gap-1 text-[11px] font-medium tabular-nums" data-testid="nav-pending"
-                  :title="[pending && `${pending} 条报备待审核`, expiring && `${expiring} 个项目 30 天内到期`].filter(Boolean).join('，')">
+                  :title="[pending && `${pending} 条登记待审核`, expiring && `${expiring} 个项目 30 天内到期`].filter(Boolean).join('，')">
                   <span v-if="pending" class="rounded-full bg-[var(--ui-warning)]/15 px-1.5 text-[var(--ui-warning-ink)]">{{ pending }}</span>
                   <span v-if="expiring" class="rounded-full border border-[var(--ui-warning)]/40 px-1.5 text-[var(--ui-warning-ink)]" data-testid="nav-expiring">{{ expiring }} 到期</span>
                 </SidebarMenuBadge>

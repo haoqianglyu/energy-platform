@@ -1,8 +1,8 @@
 // 贴牌（P1-17 接口 / P1-18 前端）的模拟数据：GET /api/brand、/api/admin/agents/{id}/brand 读写、图片上传 / 删除。只在本地开发用。
-// 演示代理商的牌子挂在代理商 2（示例代理商（无锡））上，已开通；代理商 3 存过设置但没开通、也没填联系方式（看空联系方式的样子）。
-// 看板：localStorage['newco.mock.brand'] = '1' 模拟经销商客户的账号——实验台（2）、1 号空压站（1）显示演示牌子，2、3 号空压站是直营（平台缺省），
-// 切项目能看到牌子跟着换。管理平台：代理商管理员（newco.adminMockRole = agent_admin）看到自己的牌子，平台管理员始终是平台缺省。
-// 权限口径同 newco/api_brand.py：代理商只能读写自己的；开通 / 技术支持字样只给平台改（带了但值没变不拦）；直营 409；图片按 brandImage.js 查，不过 → 422 brand_invalid。
+// 演示服务商的牌子挂在服务商 2（示例服务商（无锡））上，已开通；服务商 3 存过设置但没开通、也没填联系方式（看空联系方式的样子）。
+// 看板：localStorage['newco.mock.brand'] = '1' 模拟服务商客户的账号——实验台（2）、1 号空压站（1）显示演示牌子，2、3 号空压站是直营（平台缺省），
+// 切项目能看到牌子跟着换。管理平台：服务商管理员（newco.adminMockRole = agent_admin）看到自己的牌子，平台管理员始终是平台缺省。
+// 权限口径同 newco/api_brand.py：服务商只能读写自己的；开通 / 技术支持字样只给平台改（带了但值没变不拦）；直营 409；图片按 brandImage.js 查，不过 → 422 brand_invalid。
 import logoLight from './mock-brand/logo-light.png?url'
 import logoDark from './mock-brand/logo-dark.png?url'
 import icon from './mock-brand/icon.png?url'
@@ -21,7 +21,7 @@ const db = {
 // 平台缺省：客服是平台设置里的（同 api_brand.py _default）；sup = 平台设置的客服，由 mock.js 传进来
 const DEFAULT = (sup) => ({ source: 'default', name: '刻度云', tagline: '工商业能源设备运维节能平台', logo_light_url: null, logo_dark_url: null, icon_url: null,
   support: { name: null, phone: null, email: null, hours: null, ...sup }, show_powered_by: false })
-// 开通了、代理商没停用（agents 里 status = active）才用经销商的牌子（同 api_brand.py LIVE）
+// 开通了、服务商没停用（agents 里 status = active）才用服务商的牌子（同 api_brand.py LIVE）
 const current = (aid, sup, agents) => {
   const r = db[aid], ag = agents?.find((a) => a.id === aid)
   if (!r || !r.enabled || (ag && (ag.status !== 'active' || ag.is_direct))) return DEFAULT(sup)
@@ -36,8 +36,8 @@ export function mockBrand(stationId, sup = {}) {
   return on && (stationId == null || [1, 2].includes(Number(stationId))) ? current(2, sup) : DEFAULT(sup)
 }
 
-/** 管理平台：命中返回 { status, json }，不归这里管返回 null。ctx.agents = 代理商表，ctx.stationAgent(sid) = 项目所属代理商，
- *  ctx.defaultAgent() = 不带 station_id 时按账号缺省项目所属的代理商（同 api_brand.py _which_agent），ctx.support() = 平台设置的客服 */
+/** 管理平台：命中返回 { status, json }，不归这里管返回 null。ctx.agents = 服务商表，ctx.stationAgent(sid) = 项目所属服务商，
+ *  ctx.defaultAgent() = 不带 station_id 时按账号缺省项目所属的服务商（同 api_brand.py _which_agent），ctx.support() = 平台设置的客服 */
 export function brandApi(method, p, q, body, me, ctx) {
   const ss = me?.scopes || [], plat = ss.some((s) => s.kind === 'platform'), mine = ss.map((s) => s.agent?.id).filter(Boolean)
   if (p === '/brand' && method === 'GET') {
@@ -53,9 +53,9 @@ export function brandApi(method, p, q, body, me, ctx) {
   const id = Number(m[1]), kind = m[2], cap = me?.caps?.brand
   const write = method !== 'GET'
   if (!cap || cap.access === 'none' || (write && cap.access !== 'rw')) return err(403, '没有品牌设置的权限', 'forbidden')
-  if (!plat && !mine.includes(id)) return err(403, '只能看 / 改自己代理商的品牌设置', 'out_of_scope')
+  if (!plat && !mine.includes(id)) return err(403, '只能看 / 改自己服务商的品牌设置', 'out_of_scope')
   const ag = ctx.agents.find((a) => a.id === id)
-  if (!ag) return err(404, `代理商 ${id} 不存在`, 'not_found')
+  if (!ag) return err(404, `服务商 ${id} 不存在`, 'not_found')
   if (write && ag.is_direct) return err(409, '直营项目始终用平台品牌，不能设置贴牌', 'conflict')
   const r = db[id] || row({ updated_at: null, updated_by: null })
   const out = (x) => ok({ agent_id: id, agent_name: ag.name, is_direct: !!ag.is_direct, configured: !!db[id], ...JSON.parse(JSON.stringify(x)), can_set_enabled: plat, can_set_powered_by: plat })

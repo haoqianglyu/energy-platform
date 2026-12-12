@@ -97,7 +97,7 @@ export const dashboardAlarmQuery = (a) => '/alarms?' + new URLSearchParams({ sta
 /** 人能选的五种关闭原因（顺序和文字照计划 §5.3）；系统原因 auto_recovered / expired / legacy 不能由人选 */
 export const CLOSE_CHOICES = ['fixed', 'threshold', 'false_alarm', 'commissioning', 'other']
 /** 候选人的角色中文名（GET .../assignees 的 role） */
-export const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员' }
+export const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '服务商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员' }
 export const NOTE_MAX = 1000
 /** 字数：按字符（不按 UTF-16 码元）数，去掉首尾空白（后端 strip 后按字符数限 1000） */
 export const noteLen = (s) => [...String(s ?? '').trim()].length

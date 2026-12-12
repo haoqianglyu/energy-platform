@@ -117,7 +117,7 @@ class ProjectStageDbTest(unittest.TestCase):
     def test_1_migration_defaults_and_rerun(self):
         rows = self.su.execute("SELECT DISTINCT stage FROM station WHERE id NOT IN "
                                "(SELECT station_id FROM project_application WHERE station_id IS NOT NULL)").fetchall()
-        self.assertEqual(rows, [("delivered",)])                       # 现有站（不是经报备建的）回填已交付
+        self.assertEqual(rows, [("delivered",)])                       # 现有站（不是经登记建的）回填已交付
         with self.psycopg.connect(DSN) as c:
             with self.assertRaises(self.psycopg.errors.CheckViolation):
                 c.execute("UPDATE station SET stage = 'xx' WHERE id = (SELECT min(id) FROM station)")
@@ -515,7 +515,7 @@ class ProjectStageDbTest(unittest.TestCase):
         res = self.race("SELECT 1 FROM project_application WHERE id = %s FOR UPDATE", (app_id,),
                         f"/api/admin/applications/{app_id}/approve", {"comment": "ok"}, env={"PROJECT_STAGE_FLOW": "1"}, while_locked=pending)
         self.assertEqual([x[0] for x in res], [200, 409])
-        self.assertEqual((res[1][1]["code"], res[1][1]["detail"]), ("state_changed", "报备单已审核或已撤回"))
+        self.assertEqual((res[1][1]["code"], res[1][1]["detail"]), ("state_changed", "登记单已审核或已撤回"))
         sids = [x[0] for x in self.su.execute("SELECT id FROM station WHERE name = 'zz-p107 并发审核站'").fetchall()]
         self.assertEqual(len(sids), 1)                                    # 只建了一个站
         self.assertEqual(res[0][1]["station_id"], sids[0])

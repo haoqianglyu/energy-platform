@@ -14,8 +14,8 @@ PATCH  /api/admin/energy-categories/{code}                   改大类（名称�
 POST   /api/admin/energy-categories/{code}/subitems          新建平台预置细分——只给平台管理员
 PATCH  /api/admin/energy-subitems/{id}                       改平台预置细分（名称、分项编码）——只给平台管理员
 
-权限（决策记录 2026-12-09）：项目里的写同项目设备配置（P.require_admin_scope("devices", True)，平台管理员 + 本代理商管理员，
-代理商看不到的项目 404，客户侧 403）；大类字典和平台预置细分只给平台管理员。
+权限（决策记录 2026-12-09）：项目里的写同项目设备配置（P.require_admin_scope("devices", True)，平台管理员 + 本服务商管理员，
+服务商看不到的项目 404，客户侧 403）；大类字典和平台预置细分只给平台管理员。
 不删大类、平台预置细分和 energy_meter 行：停用大类用 status，取消配置用 UPDATE（is_total = false、清空大类细分）。
 99zl 级联重跑时种子 / 回填是 ON CONFLICT DO NOTHING，只要行还在就不会被补回或覆盖。
 审计：energy_meter.update（改前改后）、energy_area.*、energy_subitem.*、energy_category.update，都是内部类（不进客户可见的操作日志，
@@ -35,7 +35,7 @@ from .api_admin_devcfg import _station, multi_total_guard
 from .api_admin_energy import RATE, EnergyAreaOut, EnergyCategoryOut, EnergyMeterOut, EnergyMetersOut, _F, _scope, enabled, meters
 from .apidoc import T, perm
 from .audit import audit
-from .errors import ApiError
+from .errors import ApiError, db_msg
 
 router = APIRouter()
 AREA_LOCK = 7203   # pg_advisory_xact_lock(7203, station_id)：同一项目的区域写排队（改上级前查成环，并发时不会互相看不到）；
@@ -79,7 +79,7 @@ def _db(fn):
     except pg_errors.UniqueViolation as e:
         raise ApiError(409, f"和已有记录重名（{e.diag.constraint_name}）", "already_exists") from None
     except (pg_errors.ForeignKeyViolation, pg_errors.CheckViolation) as e:
-        raise ApiError(409, str(e).split("\n")[0], "in_use" if isinstance(e, pg_errors.ForeignKeyViolation) else "conflict") from None
+        raise ApiError(409, db_msg(e), "in_use" if isinstance(e, pg_errors.ForeignKeyViolation) else "conflict") from None
     except pg_errors.DeadlockDetected:
         raise ApiError(409, "和另一个同时进行的操作互相等锁，本次操作没有生效，请重试", "conflict") from None
 
@@ -536,7 +536,7 @@ class EnergyCategoryPatch(BaseModel):
     std_code: StdCode | None = _F("分项编码；给 null 或空串 = 清空", default=None)
     sort: int | None = _F("排序（小的在前）", default=None, ge=-10000, le=10000)
     status: Literal["active", "disabled"] | None = _F("启用 / 停用。停用后已配置的电表保留原大类（读接口标 category_status = disabled），"
-                                                      "新配置、新建细分不能再选它；代理商的字典里看不到", default=None)
+                                                      "新配置、新建细分不能再选它；服务商的字典里看不到", default=None)
 
 
 CAT_COLS = ("name", "std_code", "sort", "status")

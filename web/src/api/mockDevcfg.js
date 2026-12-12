@@ -90,7 +90,7 @@ function page(rows, q) {
   return { items: rows.slice((pg - 1) * size, pg * size), page: pg, page_size: size, total: rows.length }
 }
 // hw = 这台设备的台账（在用时绑着；移出后设备行上的 asset_id / sn 清空，这里留着原台账，移回时用）。接口不返回它，
-// 只把已移出行的「原硬件」按 prev_asset 给出去（P1-09，照 newco/api_admin_devcfg.py 的 _dev_row；代理商看别家硬件的 elsewhere 不模拟）
+// 只把已移出行的「原硬件」按 prev_asset 给出去（P1-09，照 newco/api_admin_devcfg.py 的 _dev_row；服务商看别家硬件的 elsewhere 不模拟）
 const PREV = { allocated: ['idle', '闲置'], in_stock: ['idle', '闲置'], repair: ['repair', '维修中'], scrapped: ['scrapped', '已报废'], installed: ['installed', '已装到别的设备上'] }
 // 原硬件的现状：设备库（mockAssets）里真有的那台读它现在的状态（移出后可能又被配走、报修……），不读移出时留的快照（Codex 评审建议）；
 // 种子设备和一步登记的台账不在设备库里，才按快照推
@@ -194,7 +194,7 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       a = assetRows(agents).find((x) => x.id === body.asset_id)
       if (!a) return err(404, '设备库里没有这台设备', 'not_found')
       if (a.status !== 'allocated') return err(409, `这台设备当前状态是 ${a.status}，只有「已分配」的能配入`, 'asset_unavailable')
-      if (a.agent?.id !== agentOf(sid)) return err(409, '这台设备没有分配给本项目的代理商', 'asset_unavailable')
+      if (a.agent?.id !== agentOf(sid)) return err(409, '这台设备没有分配给本项目的服务商', 'asset_unavailable')
       mid = a.model.id
     } else {
       mid = nw.model_id
@@ -246,15 +246,15 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       // 移回总表、本项目已有在用总表：要带 confirm_multi_total（同后端 _meter_conflict → multi_total_guard）
       const tot = d.kind === 'meter' ? energyTotalsOf(d.station_id, d.id, (id) => db.devs.find((x) => x.id === id)?.status) : null
       if (tot?.self && tot.others.length && body?.confirm_multi_total !== true) return multiTotal409(tot.others)
-      // 台账：客户自有 → 新建一条；原硬件还能用 → 装回（带 asset_id 一律 409）；报修、报废、项目换了代理商 → 不带 asset_id 按型号新建一条（P1-09）；
-      // 收回入库、装到了别的设备上 → 不自动新建，409；不可用时都能带 asset_id 换一台已分配给本项目代理商的同型号（带的是原台账 id → 409）；
-      // 要新建而型号已停用（retired；草稿照常）→ 409。代理商看不见原硬件（设备库里那台不在其名下）且非客户自有 → 一律新建、不看状态，
+      // 台账：客户自有 → 新建一条；原硬件还能用 → 装回（带 asset_id 一律 409）；报修、报废、项目换了服务商 → 不带 asset_id 按型号新建一条（P1-09）；
+      // 收回入库、装到了别的设备上 → 不自动新建，409；不可用时都能带 asset_id 换一台已分配给本项目服务商的同型号（带的是原台账 id → 409）；
+      // 要新建而型号已停用（retired；草稿照常）→ 409。服务商看不见原硬件（设备库里那台不在其名下）且非客户自有 → 一律新建、不看状态，
       // 带原台账 id → 404（决策 8，同后端 hidden）
       const hw = d.hw, lib = assetRows(agents), orig = hw && lib.find((x) => x.id === hw.asset_id)
-      // 原硬件现在还能不能装回：种子里标了去向的不能；设备库里真有的那台要仍是「已分配」给本项目代理商（移出后被配到别处就不行了）
-      const ST = { in_stock: '在库', installed: '已安装', repair: '维修中', scrapped: '已报废', allocated: '已分配给别的代理商' }
+      // 原硬件现在还能不能装回：种子里标了去向的不能；设备库里真有的那台要仍是「已分配」给本项目服务商（移出后被配到别处就不行了）
+      const ST = { in_stock: '在库', installed: '已安装', repair: '维修中', scrapped: '已报废', allocated: '已分配给别的服务商' }
       const lost = hw?.gone || (orig && (orig.status !== 'allocated' || orig.agent?.id !== agentOf(d.station_id)) ? ST[orig.status] || orig.status : '')
-      // 带的硬件要在操作人自己的范围里（代理商只看得到自己名下的），范围外和不存在一样是 404
+      // 带的硬件要在操作人自己的范围里（服务商只看得到自己名下的），范围外和不存在一样是 404
       const plat = me?.caps?.devices?.scope === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
       const hidden = !plat && !!orig && !mine.has(orig.agent?.id)
       const ost = hw?.gone === '维修中' ? 'repair' : orig?.status
@@ -272,16 +272,16 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
         if (body?.asset_id != null) return err(409, `原硬件 ${hw.asset_code} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）`, 'asset_unavailable')
         bind = hw
       } else if (body?.asset_id == null) {
-        if (!hw) return err(409, '找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目代理商的同型号硬件', 'asset_unavailable')
-        if (!auto) return err(409, `原硬件 ${hw.asset_code} 现在是「${lost}」（实物可能还在用，不自动新建台账），不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件`, 'asset_unavailable')
-        if (retired) return err(409, '设备的型号已停用，不能按型号新建台账记录；可带 asset_id 换一台已分配给本项目代理商的同型号硬件，或请平台重新启用这个型号', 'asset_unavailable')
+        if (!hw) return err(409, '找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目服务商的同型号硬件', 'asset_unavailable')
+        if (!auto) return err(409, `原硬件 ${hw.asset_code} 现在是「${lost}」（实物可能还在用，不自动新建台账），不能装回；可带 asset_id 换一台已分配给本项目服务商的同型号硬件`, 'asset_unavailable')
+        if (retired) return err(409, '设备的型号已停用，不能按型号新建台账记录；可带 asset_id 换一台已分配给本项目服务商的同型号硬件，或请平台重新启用这个型号', 'asset_unavailable')
         const nid = 9000 + ++db.did; bind = { asset_id: nid, asset_code: `AS-P${nid}`, sn: `AS-P${nid}`, ownership: 'platform' }
       } else if (body.asset_id === hw?.asset_id) {
-        return err(409, `原硬件 ${hw.asset_code} 现在是「${lost}」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件`, 'asset_unavailable')
+        return err(409, `原硬件 ${hw.asset_code} 现在是「${lost}」，不能装回；可带 asset_id 换一台已分配给本项目服务商的同型号硬件`, 'asset_unavailable')
       } else {
         const a = pick
-        if (!a) return err(409, '换上的设备必须是「已分配」给本项目代理商的', 'asset_unavailable')
-        if (a.status !== 'allocated' || a.agent?.id !== agentOf(d.station_id)) return err(409, '换上的设备必须是「已分配」给本项目代理商的', 'asset_unavailable')
+        if (!a) return err(409, '换上的设备必须是「已分配」给本项目服务商的', 'asset_unavailable')
+        if (a.status !== 'allocated' || a.agent?.id !== agentOf(d.station_id)) return err(409, '换上的设备必须是「已分配」给本项目服务商的', 'asset_unavailable')
         if (a.model.id !== d.model_id) return err(409, '换上的设备型号和原来不同：移回只能换同型号（不同型号要重钉点表，走「原位更换」）', 'asset_unavailable')
         a.status = 'installed'; a.project = { id: d.station_id }; a.device_id = d.id
         bind = { asset_id: a.id, asset_code: a.asset_code, sn: a.sn, ownership: 'platform' }

@@ -47,9 +47,9 @@ export const router = createRouter({
     { path: '/', component: AdminLayout, children: [
       { path: '', name: 'home', redirect: () => '/forbidden' },   // 守卫里改写成落地页
       ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: PAGES[n.name], meta: { title: n.title, nav: n, cap: n.cap } })),
-      { path: 'agents/:id(\\d+)', name: 'agent', component: AgentDetail, meta: { title: '代理商详情', cap: 'agents', nav: NAV.find((n) => n.name === 'agents') } },
-      // 报备单：平台管理员 = 审核；代理商管理员 = 自己的报备（撤回）。客户侧（scope 不是 platform / agent）送回落地页
-      { path: 'projects/applications', name: 'applications', component: Applications, meta: { title: '报备审核', cap: 'projects', app: true, nav: NAV.find((n) => n.name === 'projects') } },
+      { path: 'agents/:id(\\d+)', name: 'agent', component: AgentDetail, meta: { title: '服务商详情', cap: 'agents', nav: NAV.find((n) => n.name === 'agents') } },
+      // 登记单：平台管理员 = 审核；服务商管理员 = 自己的登记（撤回）。客户侧（scope 不是 platform / agent）送回落地页
+      { path: 'projects/applications', name: 'applications', component: Applications, meta: { title: '登记审核', cap: 'projects', app: true, nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'projects/:id(\\d+)', name: 'project', component: ProjectDetail, meta: { title: '项目详情', cap: 'projects', nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       // 我的账号：从用户菜单进入，不在侧栏
@@ -79,7 +79,7 @@ router.beforeEach(async (to) => {
   if (home === '/forbidden') return to.name === 'forbidden' ? true : { name: 'forbidden' }
   if (to.name === 'home' || to.name === 'forbidden') return home
   if (to.meta.cap && !can(m, to.meta.cap)) return home
-  if (to.meta.nav?.only && to.name === to.meta.nav.name && !canSee(m, to.meta.nav)) return home   // 品牌设置只给代理商范围（平台在代理商详情里改）
+  if (to.meta.nav?.only && to.name === to.meta.nav.name && !canSee(m, to.meta.nav)) return home   // 品牌设置只给服务商范围（平台在服务商详情里改）
   if (to.meta.app && !['platform', 'agent'].includes(m?.caps?.projects?.scope)) return home
   return true
 })

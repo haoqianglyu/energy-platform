@@ -186,9 +186,9 @@ class AssetsDbTest(unittest.TestCase):
         for path in (f"/api/admin/assets/{other['id']}", f"/api/admin/assets/{stock['id']}"):
             self.assertEqual(self.req("agent_demo", "GET", path).status_code, 404)
         self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{other['id']}/repair", json={}).status_code, 404)
-        # Fable（关口 E）：代理商报修只限本代理商名下、已分配未安装的。已安装 → 409；在库的不归任何代理商，看不到 → 404
+        # Fable（关口 E）：服务商报修只限本服务商名下、已分配未安装的。已安装 → 409；在库的不归任何服务商，看不到 → 404
         inst = self.su.execute("SELECT id FROM device_asset WHERE agent_id = %s AND status = 'installed' LIMIT 1", (self.agent_a,)).fetchone()
-        self.assertIsNotNone(inst, "测试库里应有回填到代理商甲名下的已安装设备")
+        self.assertIsNotNone(inst, "测试库里应有回填到服务商甲名下的已安装设备")
         self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{inst[0]}/repair", json={}).status_code, 409)
         self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{stock['id']}/repair", json={}).status_code, 404)
         for method, path, body in (
@@ -236,9 +236,9 @@ class AssetsDbTest(unittest.TestCase):
         self.assertEqual(r.status_code, 409, r.text)
 
 
-    # ---------- 复审补：越权 / 换代理商 / 履历裁剪 ----------
+    # ---------- 复审补：越权 / 换服务商 / 履历裁剪 ----------
     def test_change_agent_moves_assets(self):
-        """必修 1：项目换代理商，装在项目里的设备 agent_id 同事务跟着走，写履历 transfer + 审计；原代理商立即看不到。"""
+        """必修 1：项目换服务商，装在项目里的设备 agent_id 同事务跟着走，写履历 transfer + 审计；原服务商立即看不到。"""
         sid, code, orig = self.su.execute(
             "SELECT s.id, s.code, s.agent_id FROM station s JOIN device_asset a ON a.station_id = s.id "
             "WHERE s.agent_id = %s GROUP BY s.id LIMIT 1", (self.agent_a,)).fetchone()
@@ -262,7 +262,7 @@ class AssetsDbTest(unittest.TestCase):
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/assets/{aid}").status_code, 200)
 
     def test_recall_across_agents_audit_split(self):
-        """必修 2：一次收回跨两个代理商 → 每家一条审计，只带自己的设备 id。"""
+        """必修 2：一次收回跨两个服务商 → 每家一条审计，只带自己的设备 id。"""
         x, y = self.new(), self.new()
         for a, ag in ((x, self.agent_a), (y, self.agent_b)):
             self.req("platform-admin", "POST", "/api/admin/assets/allocate", json={"asset_ids": [a["id"]], "agent_id": ag, "confirm": True})
@@ -274,7 +274,7 @@ class AssetsDbTest(unittest.TestCase):
         self.assertEqual(sorted(rows), sorted([(self.agent_a, [x["id"]]), (self.agent_b, [y["id"]])]))
 
     def test_escalation_history_filter_and_fields(self):
-        """越权三条：代理商看履历只见本代理商名下期间；agent_id 筛选不能看别家；别家 id 不出现在履历里。"""
+        """越权三条：服务商看履历只见本服务商名下期间；agent_id 筛选不能看别家；别家 id 不出现在履历里。"""
         a = self.new()
         aid = a["id"]
         for path, body in (("allocate", {"agent_id": self.agent_b}), ("recall", {}), ("allocate", {"agent_id": self.agent_a})):

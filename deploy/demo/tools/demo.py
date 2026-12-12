@@ -1,6 +1,6 @@
 """刻度云演示工具（12-05 老板会）。在能 `ssh keduyun-prod` 的电脑上跑；账号密码全从 macOS 钥匙串取，不打印。
 
-  python3 demo.py prep                 准备：品牌 / 型号 / 设备库资产（分配给演示代理商），可重复跑
+  python3 demo.py prep                 准备：品牌 / 型号 / 设备库资产（分配给演示服务商），可重复跑
   python3 demo.py run <live|b|c> [步骤…]  用 API 走流程（自测 / 建备用站）：apply dup approve model gateway devices push finish
   python3 demo.py gw-up <live|b|c> <开通包.zip>   把开通包装进虚拟网关并上线
   python3 demo.py scene <1|2|3|recover> [live|b|c] 告警场景：1 出口压力低、2 空载、3 网关离线；recover 全部恢复
@@ -155,7 +155,7 @@ def step_apply(site, st):
     ag = Client(*site["agent_login"])
     r = ag.post("/api/admin/applications", site["app"])
     st["app_id"] = r["id"]
-    print("报备单", r["id"], r["status"], r.get("flags"))
+    print("登记单", r["id"], r["status"], r.get("flags"))
 
 
 def step_dup(site, st):
@@ -165,7 +165,7 @@ def step_dup(site, st):
     ag = Client(*d["login"])
     r = ag.post("/api/admin/applications", d["app"])
     st["dup_id"] = r["id"]
-    print("第二家报备", r["id"], "flags =", r.get("flags"))
+    print("第二家登记", r["id"], "flags =", r.get("flags"))
 
 
 def step_approve(site, st):

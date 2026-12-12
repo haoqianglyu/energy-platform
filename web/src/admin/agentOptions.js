@@ -1,4 +1,4 @@
-// 代理商下拉（列表分页规范第 7 项）：远程搜索 /api/admin/agents?view=brief&q=，每次最多 50 个；
+// 服务商下拉（列表分页规范第 7 项）：远程搜索 /api/admin/agents?view=brief&q=，每次最多 50 个；
 // 已选中的那一个不在当前结果里时用 ids= 补回名字，触发器照常显示。
 import { ref, computed, unref } from 'vue'
 import { api } from './api.js'

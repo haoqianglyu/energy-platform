@@ -371,8 +371,8 @@ const AG = (id, code, name, codes, status, contact, phone, credit, created, proj
 const adminDb = {
   next: 100,
   agents: [
-    AG(1, 'ag-direct', '刻度云直营', [], 'active', null, null, null, '2026-06-01T08:00:00+08:00', 4, 0, { is_direct: true, note: '未归属代理商的项目' }),
-    AG(2, 'agt-wuxi', '示例代理商（无锡）', ['320200', '320500'], 'active', '李明', '13900000512', '91320200MA1XYZ0512', '2026-09-18T10:12:00+08:00', 3, 2),
+    AG(1, 'ag-direct', '刻度云直营', [], 'active', null, null, null, '2026-06-01T08:00:00+08:00', 4, 0, { is_direct: true, note: '未归属服务商的项目' }),
+    AG(2, 'agt-wuxi', '示例服务商（无锡）', ['320200', '320500'], 'active', '李明', '13900000512', '91320200MA1XYZ0512', '2026-09-18T10:12:00+08:00', 3, 2),
     AG(3, 'agt-zibo', '鲁中压缩空气服务（淄博）', ['370300'], 'active', '王建国', '13800002716', null, '2026-10-02T09:00:00+08:00', 0, 1),
     AG(4, 'agt-xiamen', '闽南工业运维（厦门）', ['350200', '350500'], 'active', '林志伟', '15900006620', '91350200MA2B6620XA', '2026-10-11T14:30:00+08:00', 1, 1),
     AG(5, 'agt-hefei', '皖江绿能（合肥）', ['340100'], 'disabled', '吴静', '15500009183', null, '2026-08-21T11:00:00+08:00', 2, 1),
@@ -383,7 +383,7 @@ const adminDb = {
   ],
   stations: {
     1: [['st-lab-01', '实验台空压站', '刻度云实验室', '无锡实验室'], ['lab-chiller', '实验台冷站', '刻度云实验室', '无锡实验室']],
-    // 代理商 2 第一站原来也叫 st-lab-01，和代理商 1 名下的实验台撞码（P1-12 统一站码后暴露），换成本代理商自己的站
+    // 服务商 2 第一站原来也叫 st-lab-01，和服务商 1 名下的实验台撞码（P1-12 统一站码后暴露），换成本服务商自己的站
     2: [['st-xs-01', '锡山试制车间空压站', '无锡锡山机械', '锡山'], ['st-east-01c', '1 号冷站', '华东一厂', '华东一厂'], ['st-xs-02', '锡山机加车间空压站', '无锡锡山机械', '锡山']],
   },
   users: { 2: [[21, 'agent_demo', '李明', 'active', '2026-11-15T09:12:00+08:00'], [22, 'wx-ops', '张晓', 'active', null]] },
@@ -441,7 +441,7 @@ const CREDIT = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 /** 模拟 /api/admin/* 。me = GET /api/admin/me 的结果（决定范围与能否写）；返回 { status, json } */
 
 // ---- 用户与权限（第 9 段，模拟数据；规则近似 authz.GRANTABLE / can_manage_user，后端才是最终裁决） ----
-const RN = { site_manager: '管理员', operator: '运维员', viewer: '巡查员', agent_admin: '代理商管理员', tenant_admin: '租户管理员' }
+const RN = { site_manager: '管理员', operator: '运维员', viewer: '巡查员', agent_admin: '服务商管理员', tenant_admin: '租户管理员' }
 const mStations = [
   { id: 11, code: 'st-lab-01', name: '实验台空压站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台空压站'] },
   { id: 12, code: 'lab-chiller', name: '实验台冷站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台冷站'] },
@@ -460,7 +460,7 @@ const usersDb = { next: 900, gnext: 5000, list: [
   [202, 'wx-ops1', '吴磊', 'active', ago(9), [[21, 'operator']]],
   [203, 'wx-qa', '郑雅文', 'active', ago(30), [[22, 'viewer'], [21, 'viewer']]],
   [301, 'demo-op', '演示运维', 'active', ago(50), [[31, 'operator']]],
-  [401, 'agent_demo', '示例代理商管理员', 'active', ago(1), [[null, 'agent_admin', null, 2]]],
+  [401, 'agent_demo', '示例服务商管理员', 'active', ago(1), [[null, 'agent_admin', null, 2]]],
 ].map(([id, login, display_name, status, last, gs]) => ({ id, login, display_name, status, last_login_at: last, phone: null,
   grants: gs.map(([sid, role, exp, ag]) => ({ id: id * 10 + gs.findIndex((x) => x[0] === sid && x[1] === role), station_id: sid, role, expires_at: exp || null, agent_id: ag || null, granted_at: ago(900), granted_by: 'admin' })) })) }
 function myRoles(me, st) {
@@ -561,7 +561,7 @@ export function mockAdmin(method, path, body, me) {
       devices: (sid) => devcfgDevices(sid, (x) => ledgerRows().gws.filter((g) => g.project.id === x)) }, body || {}); if (r) return r }
   { const r = projectsApi(method, p, q, body, me); if (r) return r }
   { const ss = me?.scopes || [], mine = ss.map((s) => s.agent?.id).filter(Boolean)
-    // 不带 station_id：能看到项目的按缺省项目（这里取看得到的 id 最小的项目），名下没项目的代理商管理员按 id 最小的代理商
+    // 不带 station_id：能看到项目的按缺省项目（这里取看得到的 id 最小的项目），名下没项目的服务商管理员按 id 最小的服务商
     const defaultAgent = () => mStations.filter((st) => mine.includes(st.agent) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code))
       .sort((a, b) => a.id - b.id)[0]?.agent ?? (mine.length ? Math.min(...mine) : null)
     const r = brandApi(method, p, q, body, me, { agents: adminDb.agents, stationAgent: (sid) => projDb.stations.find((s) => s.id === sid)?.agent_id, defaultAgent, support: platformSupport,
@@ -610,7 +610,7 @@ export function mockAdmin(method, path, body, me) {
       return { status: 200, json: { ...a } }
     }
     if (m[2] === 'disable' || m[2] === 'enable') {
-      if (body?.confirm !== a.code) return err(400, 'confirm: 请求体要带 confirm，值等于代理商编码')
+      if (body?.confirm !== a.code) return err(400, 'confirm: 请求体要带 confirm，值等于服务商编码')
       if (a.is_direct && m[2] === 'disable') return err(400, '直营不能停用')
       a.status = m[2] === 'disable' ? 'disabled' : 'active'; adminAudit('agent.' + m[2], 'agent', a.id, a.id, { code: a.code }, me)
       return { status: 200, json: { ...a } }
@@ -626,7 +626,7 @@ export function mockAdmin(method, path, body, me) {
   return err(404, 'Not Found')
 }
 
-// ── 第 11 段：项目报备 / 审核 / 项目列表（结构照 newco/api_admin.py _app_json / _project_json）──
+// ── 第 11 段：项目登记 / 审核 / 项目列表（结构照 newco/api_admin.py _app_json / _project_json）──
 const STYPES = [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }, { code: 'chiller', name: '冷站', sort: 20, status: 'active' }, { code: 'other', name: '其他', sort: 30, status: 'active' }]
 const STYPE = new Proxy({}, { get: (_, k) => STYPES.find((t) => t.code === k)?.name })   // 名称随字典改动
 const DUP_HIDDEN = '与已有项目疑似重复'
@@ -637,7 +637,7 @@ const PS = (id, code, name, tenant, type, city, agent, created, status, extra = 
   stage: 'delivered', stage_since: null, contract_no: null, signed_on: null, delivered_on: null, ...extra })
 function daysAgoIso(n) { return new Date(Date.now() - n * 864e5).toISOString() }
 function bjDate(iso) { return new Date(new Date(iso).getTime() + 8 * 3600e3).toISOString().slice(0, 10) }   // 北京日期
-// 项目阶段字段（同后端 newco/stage.py info）：lead_days 按北京时间的日期差；合同编号只给平台 / 本代理商。
+// 项目阶段字段（同后端 newco/stage.py info）：lead_days 按北京时间的日期差；合同编号只给平台 / 本服务商。
 // 提醒天数后端读 PROJECT_LEAD_REMIND_DAYS（缺省 90），模拟数据用缺省值；前端只认 lead_overdue
 const LEAD_REMIND_DAYS = 90, STAGE_NAME = { lead: '跟进', signed: '已签合同', delivered: '已交付' }
 function stageJson(s, internal) {
@@ -673,7 +673,7 @@ projDb.apps.push(
     { cross_region: false, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-13T11:30:00+08:00'),
   APP(104, 2, '江阴澄星化工', null, '江苏省无锡市江阴市澄江街道', '320200', '澄星空压站', 'air_compressor', '马超', '13961600031', 'rejected',
     { cross_region: false, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-02T10:00:00+08:00',
-    { reviewed_by: 1, reviewed_by_login: 'admin', reviewed_at: '2026-11-03T15:00:00+08:00', review_comment: '客户已与直营签约，请勿重复报备。' }),
+    { reviewed_by: 1, reviewed_by_login: 'admin', reviewed_at: '2026-11-03T15:00:00+08:00', review_comment: '客户已与直营签约，请勿重复登记。' }),
   APP(105, 2, '无锡惠山精密机械有限公司', '91320206MA1W8K3P2Q', '江苏省无锡市惠山区堰新路 311 号', '320200', '惠山二号空压站', 'air_compressor', '何伟', '13771500022', 'approved',
     { cross_region: false, city_source: 'address', dup_level: 'strong', duplicates: [{ kind: 'station', id: 21, name: '无锡惠山精密机械有限公司 / 惠山一号空压站', agent_id: 2, level: 'strong' }] }, '2026-10-06T09:00:00+08:00',
     { reviewed_by: 1, reviewed_by_login: 'admin', reviewed_at: '2026-10-08T14:20:00+08:00', tenant_id: 'wx', station_id: 22, station_code: 'wx-hs-02' }),
@@ -878,8 +878,8 @@ function projectsApi(method, p, q, body, me) {
       const city = body.city_code, parsed = resolveCity(body.address), mism = !!parsed && parsed !== city
       if (!CITIES.some((c) => c.code === city)) return err(400, 'city_code: 请选择项目所在市（市级区划码，要在省市字典里）')
       const aid = platform ? body.agent_id : mine.size === 1 ? [...mine][0] : body.agent_id
-      if (!platform && !mine.has(aid)) return err(403, '只能以自己的代理商提交')
-      const ag = agentOf(aid); if (!ag) return err(400, 'agent_id required'); if (ag.status !== 'active') return err(400, '代理商已停用，不能报备')
+      if (!platform && !mine.has(aid)) return err(403, '只能以自己的服务商提交')
+      const ag = agentOf(aid); if (!ag) return err(400, 'agent_id required'); if (ag.status !== 'active') return err(400, '服务商已停用，不能登记')
       const dups = findDups(credit, body.address), out = (c) => !ag.is_direct && !ag.region_codes.includes(c)
       const a = APP(++projDb.next, aid, body.customer_name.trim(), credit, body.address.trim(), city, body.project_name.trim(), body.station_type, body.contact_name || null, body.contact_phone || null, 'pending',
         { cross_region: out(city) || (mism && out(parsed)), city_source: parsed === city ? 'address' : 'manual', address_city: parsed, city_mismatch: mism, dup_level: dups[0]?.level || null, duplicates: dups }, now,
@@ -892,7 +892,7 @@ function projectsApi(method, p, q, body, me) {
       const [a, e] = load(m[1]); if (e) return e
       if (m[2] !== 'withdraw' && !platform) return err(403, 'platform admin only')
       if (m[2] === 'withdraw' && cap.access !== 'rw') return err(403, 'forbidden')
-      if (a.status !== 'pending') return err(409, m[2] === 'withdraw' ? `application is ${a.status}` : '报备单已审核或已撤回')
+      if (a.status !== 'pending') return err(409, m[2] === 'withdraw' ? `application is ${a.status}` : '登记单已审核或已撤回')
       if (m[2] === 'withdraw') { a.status = 'withdrawn'; a.updated_at = now; adminAudit('project.withdraw', 'application', a.id, a.agent_id, { project_name: a.project_name }, me) }
       if (m[2] === 'reject') {
         const c = (body?.comment || '').trim(); if (!c) return err(400, 'comment: 驳回要填意见')
@@ -926,7 +926,7 @@ function projectsApi(method, p, q, body, me) {
     projDb.retention[s.tenant] = body.days
     return { status: 200, json: projJson(s, kind) }
   }
-  // 站房类型字典（P7）：平台全部 + 引用数；代理商只读启用的；客户 403
+  // 站房类型字典（P7）：平台全部 + 引用数；服务商只读启用的；客户 403
   if (p === '/admin/station-types' || (m = p.match(/^\/admin\/station-types\/([a-z0-9_]+)(\/enable|\/disable)?$/))) {
     const sc = me?.caps?.models
     if (!sc || !['ro', 'rw'].includes(sc.access)) return err(403, 'forbidden')
@@ -948,7 +948,7 @@ function projectsApi(method, p, q, body, me) {
       t.status = on ? 'active' : 'disabled'; return { status: 200, json: row(t) }
     }
     if (method === 'PATCH') {
-      if (body.code && body.code !== t.code) { if (!RE.test(body.code)) return err(400, 'code: 格式不对'); if (row({ ...t }).locked ?? true) return err(409, `站房类型 ${t.code} 已被项目或报备单引用，编码不能改`, 'conflict'); if (STYPES.some((x) => x.code === body.code)) return err(409, 'station type code already exists', 'already_exists'); t.code = body.code }
+      if (body.code && body.code !== t.code) { if (!RE.test(body.code)) return err(400, 'code: 格式不对'); if (row({ ...t }).locked ?? true) return err(409, `站房类型 ${t.code} 已被项目或登记单引用，编码不能改`, 'conflict'); if (STYPES.some((x) => x.code === body.code)) return err(409, 'station type code already exists', 'already_exists'); t.code = body.code }
       if (body.name != null) t.name = body.name.trim(); if (body.sort != null) t.sort = +body.sort
       return { status: 200, json: row(t) }
     }
@@ -956,7 +956,7 @@ function projectsApi(method, p, q, body, me) {
   if (p === '/admin/projects' && method === 'GET') {
     let l = projDb.stations.filter(seesSt)
     if (q.get('_all')) return { status: 200, json: { items: l.map((s) => projJson(s, kind)) } }   // 运营概览内部用
-    if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => q.get('agent_id').split(',').includes(String(s.agent_id)))   // 客户侧没有代理商筛选
+    if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => q.get('agent_id').split(',').includes(String(s.agent_id)))   // 客户侧没有服务商筛选
     l = l.filter((s) => mQ(s.name, s.code, TEN[s.tenant][0], s.address))
     const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id), s.stage), station_type: (s) => s.station_type, stage: (s) => s.stage })
     const sorted = mSort(rows, q, { name: (s) => s.name, created_at: (s) => s.created_at || '', license_end: (s) => curLic(s.id)?.ends_on || '9999' }, 'default')
@@ -975,9 +975,9 @@ function projectsApi(method, p, q, body, me) {
     if (method === 'POST' && m[2]) {
       if (!platform) return err(403, 'platform admin only')
       const to = agentOf(body?.agent_id); if (!to) return err(404, `agent ${body?.agent_id} not found`)
-      if (to.status !== 'active') return err(400, '不能换到已停用的代理商')
+      if (to.status !== 'active') return err(400, '不能换到已停用的服务商')
       if (body.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
-      if (to.id === s.agent_id) return err(400, '已经属于该代理商')
+      if (to.id === s.agent_id) return err(400, '已经属于该服务商')
       const from = agentOf(s.agent_id); s.agent_id = to.id
       adminAudit('project.change_agent', 'station', s.id, to.id, { station_code: s.code, from_agent_name: from?.name, to_agent_name: to.name }, me)
       return { status: 200, json: projJson(s, kind) }
@@ -1084,8 +1084,8 @@ function ledgerApi(method, p, q, me, seesSt, body) {
   const ok = new Set(projDb.stations.filter(seesSt).map((s) => s.id))
   const { gws, devs } = ledgerRows()
   if (p.endsWith('devices')) {
-    // 台账（P1-10）：设备库假数据里已安装在同一项目的硬件按顺序挂上；只给平台 / 代理商侧（同后端 devices_list 的 hw），搜索也认资产编码 / 铭牌序列号
-    // 按行判（同后端 _privileged）：平台，或这台设备的站和台账都归自己管辖的代理商
+    // 台账（P1-10）：设备库假数据里已安装在同一项目的硬件按顺序挂上；只给平台 / 服务商侧（同后端 devices_list 的 hw），搜索也认资产编码 / 铭牌序列号
+    // 按行判（同后端 _privileged）：平台，或这台设备的站和台账都归自己管辖的服务商
     const mine = new Set((me?.scopes || []).map((x) => x.agent?.id).filter(Boolean)), stAgent = (sid) => projDb.stations.find((x) => x.id === sid)?.agent_id
     const hw = (d, a) => cap.scope === 'platform' || (cap.scope === 'agent' && mine.has(stAgent(d.project.id)) && mine.has(a.agent?.id)), lib = assetRows(adminDb.agents).filter((a) => a.status === 'installed' && a.project), used = new Map()
     for (const d of devs) { const i = used.get(d.project.id) || 0, a = lib.filter((x) => x.project.id === d.project.id)[i]; used.set(d.project.id, i + 1); d.asset = a ? { id: a.id, asset_code: a.asset_code, sn: a.sn, ok: hw(d, a) } : null }
@@ -1108,14 +1108,14 @@ function ledgerApi(method, p, q, me, seesSt, body) {
 }
 
 // ── 第 17 段：模型库 / 平台设置 / 操作日志筛选与导出（规则照 newco/api_settings.py、api_admin.audit_*，后端才是最终裁决）──
-const ACTION_NAME = { 'agent.create': '新建代理商', 'agent.update': '修改代理商档案', 'agent.disable': '停用代理商', 'agent.enable': '启用代理商',
-  'agent.create_user': '新建代理商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
-  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交报备', 'project.approve': '通过报备', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'license.create': '开通许可',
+const ACTION_NAME = { 'agent.create': '新建服务商', 'agent.update': '修改服务商档案', 'agent.disable': '停用服务商', 'agent.enable': '启用服务商',
+  'agent.create_user': '新建服务商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
+  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交登记', 'project.approve': '通过登记', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'license.create': '开通许可',
   'license.renew': '续费', 'license.set_end': '改到期日', 'license.set_products': '改开通模块', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
 const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
 const CUST_PREFIX = ['user.', 'grant.', 'alarm.ack', 'license.']
-const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
+const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '服务商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const TPL = {
   'compressor.oilfree': { type: 'compressor', label: '无油静音空压机（一体机，自带储气罐）', model: { type: 'oilFreeCompressor' }, ports: ['out'],
     points: { p_kw: { label: '有功功率', unit: 'kW', dp: 3, required: true }, energy: { label: '有功总电能', unit: 'kWh', dp: 2 } } },

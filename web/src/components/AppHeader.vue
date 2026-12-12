@@ -8,7 +8,7 @@ import { navGroups } from '../nav.js'
 import { user, logout } from '../auth.js'
 import { overview, stationId, products, productPages, features } from '../store.js'
 import { dataSource } from '../api/client.js'
-import { brand, isAgent } from '../brand.js'   // 经销商贴牌（P1-18）：有横版 logo 时 logo 里就有名称，不再并排写字
+import { brand, isAgent } from '../brand.js'   // 服务商贴牌（P1-18）：有横版 logo 时 logo 里就有名称，不再并排写字
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -44,7 +44,7 @@ onMounted(() => { ro = new ResizeObserver(navCheck); if (navEl.value) ro.observe
 onBeforeUnmount(() => ro?.disconnect())
 watch(nav, () => nextTick(navCheck))
 async function doLogout() { await logout(); router.replace({ name: 'login' }) }
-// 平台管理员 / 代理商管理员：用户菜单里多一个「管理平台」外链（同 UserMenu；线上 /admin.html 由 Caddy 跳到管理子域）
+// 平台管理员 / 服务商管理员：用户菜单里多一个「管理平台」外链（同 UserMenu；线上 /admin.html 由 Caddy 跳到管理子域）
 const ADMIN_URL = import.meta.env.VITE_ADMIN_URL || '/admin.html'
 const canAdmin = computed(() => (user.value?.scopes || []).length > 0)   // 所有角色都能进管理平台（计划 §1.3），没有有效授权才不出
 // 修改密码：所有人；谁能看我的数据：只给管理员一类角色（运维员、巡查员看不到入口）

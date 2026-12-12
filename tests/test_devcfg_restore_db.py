@@ -4,7 +4,7 @@
 
 纯逻辑用例直接跑；库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。
 
-自己建站（只借演示站的租户和组织节点）：甲站归 agent_demo 的代理商，乙站归另一个测试代理商；设备一律走真实的配入 / 移出 / 移回接口
+自己建站（只借演示站的租户和组织节点）：甲站归 agent_demo 的服务商，乙站归另一个测试服务商；设备一律走真实的配入 / 移出 / 移回接口
 （接口用 newco_api 账号，同时验证库权限够用）。单独发出的被拒请求都经 rejected() 对照请求前后的库快照（设备行、台账、履历、操作日志、
 配置版本、告警），必须一模一样。并发用例里被拒的那个请求和成功的那个同时在跑，没法单独拍前后快照，改为断言最终状态：
 成功的只有一个，履历 / 审计 / 在用设备的条数等于「只有成功的那个生效」。每条用例的说明里写了它钉的是哪一行：删掉那个校验 / 那把锁，这条就红。
@@ -116,7 +116,7 @@ class RestoreDbTest(unittest.TestCase):
         cls.addClassCleanup(cls._finish)
         q = lambda sql, *a: cls.su.execute(sql, a).fetchone()   # noqa: E731
         cls.q = staticmethod(q)
-        # 六个角色 + AI 巡检账号（种子账号）：平台管理员、代理商管理员、租户管理员（也是只读演示账号）、管理员、运维员、巡查员
+        # 六个角色 + AI 巡检账号（种子账号）：平台管理员、服务商管理员、租户管理员（也是只读演示账号）、管理员、运维员、巡查员
         for login in ("platform-admin", "agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent"):
             tok = auth.new_token()
             cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
@@ -414,7 +414,7 @@ class RestoreDbTest(unittest.TestCase):
 
     def test_customer_device_gets_new_ledger_record(self):
         """客户自有设备移出即报废（终态）：移回时新建一条客户台账（SN = 新资产编码），原来那条仍是报废、原 SN 还在它上面；带 asset_id → 409。
-        由代理商管理员在自己名下的项目上操作（同移出的权限）。钉的是 _restore_asset 的客户分支：没有它，移回会去改已报废的台账，被触发器拒掉。"""
+        由服务商管理员在自己名下的项目上操作（同移出的权限）。钉的是 _restore_asset 的客户分支：没有它，移回会去改已报废的台账，被触发器拒掉。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, old = self.removed(gid, bus, 1, customer=True)
@@ -480,7 +480,7 @@ class RestoreDbTest(unittest.TestCase):
     # ================= 权限 / 越权 =================
     def test_permissions_same_as_remove(self):
         """和移出同一套：开关关（设成 0，或环境变量根本没设 = 缺省）404、未登录 401、客户侧五个账号（租户管理员 / 管理员 / 运维员 / 巡查员 / AI 巡检）403、
-        别的代理商的设备对代理商管理员是 404（不泄露存在）、代理商拿别家代理商名下的硬件来换 → 404。全部不改库。
+        别的服务商的设备对服务商管理员是 404（不泄露存在）、服务商拿别家服务商名下的硬件来换 → 404。全部不改库。
         钉的是 _scope（能力 devices 写 + 开关）和 _device 里的 _visible。"""
         gid = self.gw()
         bus = self.bus(gid)
@@ -495,7 +495,7 @@ class RestoreDbTest(unittest.TestCase):
             with self.subTest(who=who):
                 r = self.rejected(lambda who=who: self.restore(d, who, bus=bus), 403, mock.ANY)
                 self.assertEqual(r.status_code, self.remove(d, who).status_code)      # 和移出一个结果
-        # 乙站（别的代理商名下）一台已移出的设备：平台看得到，agent_demo 看不到
+        # 乙站（别的服务商名下）一台已移出的设备：平台看得到，agent_demo 看不到
         sid_b = self.new_station(self.agent_b)
         did_b = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, status) "
                        "VALUES (%s, %s, 'zz-b1', '乙站电表', 'meter', 'db', 'retired') RETURNING id", self.tenant, sid_b)[0]
@@ -503,7 +503,7 @@ class RestoreDbTest(unittest.TestCase):
         self.rejected(lambda: self.req("agent_demo", "POST", f"/api/admin/config-devices/{did_b}/remove", json={"confirm": "zz-b1"}),
                       404, "not_found")
         self.rejected(lambda: self.restore(did_b), 409, "asset_unavailable", "找不到")     # 平台看得到：没有移出履历 → 要带 asset_id
-        # 代理商带别家代理商名下的硬件
+        # 服务商带别家服务商名下的硬件
         x2 = self.asset(self.agent_b)
         self.rejected(lambda: self.restore(d, "agent_demo", bus=bus, asset_id=x2), 404, "not_found")
         self.rejected(lambda: self.restore(d, "agent_demo", bus=bus, asset_id=2 ** 40), 404, "not_found")
@@ -511,14 +511,14 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(self.audits(d["id"])[0][:2], (self.sid, self.agent_a))
 
     def test_mixed_role_account(self):
-        """混合角色账号：代理商甲的管理员，同时在乙站（代理商乙名下）只是巡查员。乙站的设备对它一律 404，库不变。
+        """混合角色账号：服务商甲的管理员，同时在乙站（服务商乙名下）只是巡查员。乙站的设备对它一律 404，库不变。
         99c 归属触发器不许平台侧账号有客户侧角色，这里跳过触发器造出来（同 tests/test_alarm_people_db.py 的 mix 账号）。
-        钉的是 _visible 里「代理商管理员只认名下项目」那一段，分三层：
-        1. 读接口（乙站的项目设备列表）：读能力巡查员也有，乙站会并进这个账号的可见站，这时只有 _visible 的代理商判断挡着 → 404。
+        钉的是 _visible 里「服务商管理员只认名下项目」那一段，分三层：
+        1. 读接口（乙站的项目设备列表）：读能力巡查员也有，乙站会并进这个账号的可见站，这时只有 _visible 的服务商判断挡着 → 404。
            把那一段换成 return True，这一条变 200。
         2. 移回 / 移出（写接口）：写能力只有 agent_admin 这个角色有，乙站本来就不在写范围的可见站里，404 来自 sc.sees_station。
-           「别的代理商的设备 404」（test_permissions_same_as_remove）也是这个原因，所以它们杀不掉上面那个变异。
-        3. 写接口上真正轮到 _visible 的代理商判断的情况：范围算出来的时候乙站还在名下、拿到设备行锁时已经换了代理商。
+           「别的服务商的设备 404」（test_permissions_same_as_remove）也是这个原因，所以它们杀不掉上面那个变异。
+        3. 写接口上真正轮到 _visible 的服务商判断的情况：范围算出来的时候乙站还在名下、拿到设备行锁时已经换了服务商。
            用一个「可见站里还留着乙站」的范围对象模拟 → 404。把那一段换成 return True，这一条变 409（走到了台账检查）。"""
         sid_b = self.new_station(self.agent_b)
         did_b = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, status) "
@@ -553,9 +553,9 @@ class RestoreDbTest(unittest.TestCase):
             self.rejected(lambda: self.restore(did_b, "agent_demo"), 404, "not_found")
 
     def test_agent_does_not_learn_fate_of_lost_hardware(self):
-        """项目设备列表里，原硬件已不在代理商名下的那一行，prev_asset 对代理商只说「已不在本代理商名下」，不给状态；平台管理员看得到现状。
+        """项目设备列表里，原硬件已不在服务商名下的那一行，prev_asset 对服务商只说「已不在本服务商名下」，不给状态；平台管理员看得到现状。
         原硬件还在自己名下只是在维修：是自己的硬件，带原台账 id 照常说明状态。移回本身见 test_agent_cannot_see_original_hardware_always_auto_new。
-        钉的是 _dev_row 里代理商的那个分支：去掉它，代理商就能看到「维修中」「已报废」。"""
+        钉的是 _dev_row 里服务商的那个分支：去掉它，服务商就能看到「维修中」「已报废」。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, orig = self.removed(gid, bus, 1)
@@ -568,11 +568,11 @@ class RestoreDbTest(unittest.TestCase):
                 move(status, agent)
                 self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/assets/{orig}").status_code, 404)
                 pv = self.prev(d, "agent_demo")
-                self.assertEqual((pv["state"], pv["status"], pv["state_name"]), ("elsewhere", None, "已不在本代理商名下"))
+                self.assertEqual((pv["state"], pv["status"], pv["state_name"]), ("elsewhere", None, "已不在本服务商名下"))
                 self.assertEqual(self.prev(d)["status"], status)                                             # 平台管理员看得到现状
 
     def hidden_cells(self, gid, bus, start):
-        """五台同项目、同型号、同代理商（甲）的已移出设备，原硬件都已不在甲名下：在库 / 装在乙的项目上 / 乙名下维修中 / 已报废 / 已分配给乙。
+        """五台同项目、同型号、同服务商（甲）的已移出设备，原硬件都已不在甲名下：在库 / 装在乙的项目上 / 乙名下维修中 / 已报废 / 已分配给乙。
         返回 [(状态名, 设备, 原台账 id)]。"""
         sid_b = self.new_station(self.agent_b)
         out = []
@@ -598,8 +598,8 @@ class RestoreDbTest(unittest.TestCase):
         return json.dumps(j, sort_keys=True, ensure_ascii=False)
 
     def test_agent_cannot_see_original_hardware_always_auto_new(self):
-        """决策 8：代理商看不见原硬件（不在其名下）时，不带 asset_id 一律按型号新建，不看状态——在库、装在别家、别家维修中、已报废、
-        已分配给别家五格都 200，响应除了新台账和设备各自的值完全一样；代理商看得见的履历、操作日志、项目设备列表都不带原硬件的状态，
+        """决策 8：服务商看不见原硬件（不在其名下）时，不带 asset_id 一律按型号新建，不看状态——在库、装在别家、别家维修中、已报废、
+        已分配给别家五格都 200，响应除了新台账和设备各自的值完全一样；服务商看得见的履历、操作日志、项目设备列表都不带原硬件的状态，
         平台管理员在操作日志 platform_only 里看得到「原硬件不可见、自动新建、原台账 id、当时状态」。
         带原台账 id → 404（同设备库），五格同一句；型号已停用 → 409，五格同一句（公共 409 与原硬件状态无关）。
         钉的是 _restore_asset 的 hidden：去掉它，在库 / 装在别家两格回到 409。"""
@@ -658,14 +658,14 @@ class RestoreDbTest(unittest.TestCase):
                     "since": since, "target_type": "device", "target_id": str(d["id"]), "action": "device_config.restore"})
                 ra, rp = csv_of("agent_demo"), csv_of("platform-admin")
                 self.assertEqual((ra.status_code, rp.status_code), (200, 200), (ra.text, rp.text))
-                self.assertIn(d["code"], ra.text)                              # 代理商导出里确实有这一行
+                self.assertIn(d["code"], ra.text)                              # 服务商导出里确实有这一行
                 for key in ("platform_only", "original_status"):
                     self.assertNotIn(key, ra.text)                             # 导出出口同样裁掉（删掉导出那里的 _hide_note 这条失败）
                     self.assertIn(key, rp.text)
         self.assertEqual(len(shapes), 1, shapes)
 
     def test_agent_own_hardware_and_customer_not_hidden(self):
-        """代理商看得见原硬件（在自己名下）时照决策 7：装到自己另一台设备上 → 409（说明现状，不新建）；维修中 / 已报废 → 新建，没有 platform_only。
+        """服务商看得见原硬件（在自己名下）时照决策 7：装到自己另一台设备上 → 409（说明现状，不新建）；维修中 / 已报废 → 新建，没有 platform_only。
         客户自有设备不走 hidden：新建客户台账（customer_new），带 asset_id 照旧 409「客户自有」而不是 404。"""
         gid = self.gw()
         bus = self.bus(gid)
@@ -768,11 +768,11 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(npts(), want)
 
     def test_original_hardware_unavailable(self):
-        """原硬件报修、报废、分给了别的代理商（项目换过代理商）→ 不带 asset_id 时按型号自动新建一条台账记录（P1-09）：
-        平台供货、已安装、代理商 = 项目当前的代理商、资产编码由库里生成（KD-<类别前缀>-6 位）、SN = 资产编码；履历 register（restore / auto /
+        """原硬件报修、报废、分给了别的服务商（项目换过服务商）→ 不带 asset_id 时按型号自动新建一条台账记录（P1-09）：
+        平台供货、已安装、服务商 = 项目当前的服务商、资产编码由库里生成（KD-<类别前缀>-6 位）、SN = 资产编码；履历 register（restore / auto /
         restored_from），审计 asset_source = platform_new；原硬件那条一点不动。
         原硬件被收回入库、装到了别的设备上 → 不自动新建（实物可能还在现场），不带 asset_id 也 409，提示带 asset_id；库不变。
-        带 asset_id 换一台（兼容）：不是已分配 / 不是本项目代理商的 / 型号不同 → 409，合格的 → 成功（履历记 replaces）；
+        带 asset_id 换一台（兼容）：不是已分配 / 不是本项目服务商的 / 型号不同 → 409，合格的 → 成功（履历记 replaces）；
         带的是原台账 id 而原硬件已不可用 → 409 并说明现状（不悄悄换成新记录）。原硬件还能用时不许换。
         钉的是 _restore_asset 里 platform_new 那个分支和 o_auto 的范围（去掉 o_auto 的条件，收回 / 装到别处两种也会新建）和带 asset_id 时的每个判断。"""
         gid = self.gw()
@@ -783,11 +783,11 @@ class RestoreDbTest(unittest.TestCase):
         self.rejected(lambda: self.restore(d, bus=bus, asset_id=orig), 409, "asset_unavailable", "仍可用")     # 带的是原台账 id 也一样
         move = lambda aid, status, agent: self.su.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = %s",   # noqa: E731
                                                           (status, agent, aid))
-        for unit, (status, agent, word) in enumerate((("in_stock", None, "在库"), ("allocated", self.agent_b, "不属于本项目当前的代理商"),
+        for unit, (status, agent, word) in enumerate((("in_stock", None, "在库"), ("allocated", self.agent_b, "不属于本项目当前的服务商"),
                                                       ("repair", self.agent_b, "维修中"), ("scrapped", self.agent_b, "已报废")), start=10):
             with self.subTest(status=status):
                 dx, ox = self.removed(gid, bus, unit)
-                move(ox, "in_stock", None)                                     # 先收回（触发器不许已分配时直接换代理商）
+                move(ox, "in_stock", None)                                     # 先收回（触发器不许已分配时直接换服务商）
                 if status != "in_stock":
                     move(ox, status, agent)
                 before = self.q("SELECT status, agent_id, station_id, device_id, sn, updated_at FROM device_asset WHERE id = %s", ox)
@@ -1021,13 +1021,13 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(_unstick(self.su, [t]), 0)                            # 线程都结束后再调：不发语句
 
     def test_project_changed_agent(self):
-        """项目换了代理商：原硬件还分配在原代理商名下 → 不装回，按型号新建一条台账记录，代理商 = 项目当前的（P1-09）；
-        硬要装回原台账（带它的 id）→ 409。项目换回原代理商后，另一台在原代理商名下移出的设备又能直接装回原硬件。
-        钉的是「代理商 = 项目当前代理商」这个条件（读的是锁住的 station 行）。"""
+        """项目换了服务商：原硬件还分配在原服务商名下 → 不装回，按型号新建一条台账记录，服务商 = 项目当前的（P1-09）；
+        硬要装回原台账（带它的 id）→ 409。项目换回原服务商后，另一台在原服务商名下移出的设备又能直接装回原硬件。
+        钉的是「服务商 = 项目当前服务商」这个条件（读的是锁住的 station 行）。"""
         sid = self.new_station(self.agent_a)
         (d, orig), (d2, orig2) = self.removed(sid=sid), self.removed(sid=sid)
         self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agent_b, sid))
-        self.rejected(lambda: self.restore(d, asset_id=orig), 409, "asset_unavailable", "不属于本项目当前的代理商")
+        self.rejected(lambda: self.restore(d, asset_id=orig), 409, "asset_unavailable", "不属于本项目当前的服务商")
         r = self.restore(d)
         self.assertEqual(r.status_code, 200, r.text)
         self.assets.append(r.json()["asset_id"])
@@ -1198,9 +1198,9 @@ class RestoreDbTest(unittest.TestCase):
                          (("installed", s1, d1["id"]), "retired", 1, []))
 
     def test_restore_waits_for_agent_change(self):
-        """项目正在换代理商（另一个事务改了 station 行、还没提交）时发移回：移回在 station 行的共享锁上等它提交，读到新的代理商
-        → 原硬件还分配在原代理商名下，不装回，按型号新建一条台账（代理商 = 新代理商），原硬件不动。钉的是读代理商那一句的 FOR SHARE：
-        没有它，移回按旧代理商把原硬件装回去，换代理商那边提交后，这台硬件就装在了一个已经不归它代理商的项目上。"""
+        """项目正在换服务商（另一个事务改了 station 行、还没提交）时发移回：移回在 station 行的共享锁上等它提交，读到新的服务商
+        → 原硬件还分配在原服务商名下，不装回，按型号新建一条台账（服务商 = 新服务商），原硬件不动。钉的是读服务商那一句的 FOR SHARE：
+        没有它，移回按旧服务商把原硬件装回去，换服务商那边提交后，这台硬件就装在了一个已经不归它服务商的项目上。"""
         sid = self.new_station(self.agent_a)
         d, orig = self.removed(sid=sid)
         got = {}

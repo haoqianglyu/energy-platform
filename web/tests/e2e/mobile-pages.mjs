@@ -36,7 +36,7 @@ export const VIEWPORTS = [
 const DEVCFG = [{ click: '[data-testid=tab-devcfg]' }, { click: '[data-testid=pick-gateway]' }, { click: '[role=option]:has-text("1 号网关")' }]
 const RETIRED = [{ click: '[data-testid=devcfg-status]' }, { click: '[role=option]:has-text("已移出")' }]
 const REMOVE = '[data-testid=card-remove], [data-testid=remove-device]', RESTORE = '[data-testid=card-restore], [data-testid=restore-device]'
-// 项目阶段（P1-08）：假数据里 62 = 跟进（代理商 2 名下）、63 = 已签合同；报备单 101 待审
+// 项目阶段（P1-08）：假数据里 62 = 跟进（服务商 2 名下）、63 = 已签合同；登记单 101 待审
 const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=app-approve]' }]
 // 产品模块（P1-12）：看板假数据的实验台站码 st-lab-01（默认站）；管理平台 21 = 付费许可两个都开
 const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = { 'newco.mock.productEnforce': '1' }
@@ -46,7 +46,7 @@ const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-ene
 const UPLOAD = [{ click: '[data-testid=draft-new]' }, { click: '[data-testid=draft-from-upload]' }]
 // 点表上传认新类型（P2-27b）：模拟 POINT_TYPES_EXT 开（me.js devMe 和 mockModels.js 的预演读 newco.mockPointTypes），标准视口之外再量 360
 const PT = { 'newco.mockPointTypes': '1' }, PT_VIEWPORTS = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
-// 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
+// 贴牌（P1-18）：AGENT = 服务商管理员的样例账号；BRAND = 看板模拟服务商客户的账号（mockBrand.js：实验台是演示服务商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
 const TWIN = [{ click: '[data-testid=tab-twin]' }]
 // 系列 / 规格（P2-02）：模拟 MODEL_SPEC 开（me.js 读 newco.mockModelSpec）。2 号型号 DTSU666 在假数据里有三条规格。
@@ -83,8 +83,8 @@ export const PAGES = [
   { app: 'board', path: '/library', name: '看板 3D 图元库' },
   { app: 'board', path: '/display', name: '看板 展示模式', content: '.dsp' },
   // 产品模块（P1-12）：底栏按当前项目开通的模块排（strict 量底栏）；ENERGY = 实验台只开能源管理（mock 的本地开关），ENFORCE = 后端 PRODUCT_ENFORCE 开
-  // 经销商贴牌（P1-18）：页头换成演示代理商的 logo，页脚「技术支持：刻度云」
-  { app: 'board', path: '/', name: '看板 总览·经销商贴牌', storage: BRAND, ready: '[data-testid=powered-by]', strict: ['[data-testid=board-brand]', '[data-testid=site-icp-foot]'] },
+  // 服务商贴牌（P1-18）：页头换成演示服务商的 logo，页脚「技术支持：刻度云」
+  { app: 'board', path: '/', name: '看板 总览·服务商贴牌', storage: BRAND, ready: '[data-testid=powered-by]', strict: ['[data-testid=board-brand]', '[data-testid=site-icp-foot]'] },
   { app: 'board', path: '/', name: '看板 总览·手机底栏', strict: ['.tabbar'] },
   { app: 'board', path: '/', name: '看板 总览·只开能源管理', storage: ENERGY, strict: ['.tabbar'] },
   { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
@@ -119,7 +119,7 @@ export const PAGES = [
   // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },
   { app: 'admin', path: '/overview', name: '管理 运营概览' },
-  { app: 'admin', path: '/agents', name: '管理 代理商' },
+  { app: 'admin', path: '/agents', name: '管理 服务商' },
   { app: 'admin', path: '/projects', name: '管理 项目' },
   { app: 'admin', path: '/users', name: '管理 用户与权限' },
   // 设备台账（P1-10）：资产编码一列 / 卡片上的资产编码链接，strict 量手机卡片
@@ -130,16 +130,16 @@ export const PAGES = [
   { app: 'admin', path: '/maintenance', name: '管理 维护窗口' },
   { app: 'admin', path: '/logs', name: '管理 操作日志' },
   { app: 'admin', path: '/settings', name: '管理 平台设置' },
-  // 品牌设置（P1-18）：只给代理商范围，storage 切成代理商管理员的样例账号（me.js 读 newco.adminMockRole）；假数据里代理商 2 有演示牌子
+  // 品牌设置（P1-18）：只给服务商范围，storage 切成服务商管理员的样例账号（me.js 读 newco.adminMockRole）；假数据里服务商 2 有演示牌子
   { app: 'admin', path: '/brand', name: '管理 品牌设置', storage: AGENT, ready: '[data-testid=brand-preview]', strict: ['[data-testid=brand-panel]'], viewports: PT_VIEWPORTS },
   // —— 管理平台：详情页和页签 ——
   { app: 'admin', path: '/account', name: '管理 我的账号' },
-  { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
-  // P1-04：报备表单填完地址自动选上省市（strict 量省市这一块）；审核抽屉里「所选与地址不一致」标红（假数据 101：所选无锡、地址常州）
-  { app: 'admin', path: '/projects/applications', name: '管理 报备表单·省市自动选上', ready: '[data-testid=ap-city-auto]', strict: ['[data-testid=ap-city-field]'],
+  { app: 'admin', path: '/projects/applications', name: '管理 登记审核' },
+  // P1-04：登记表单填完地址自动选上省市（strict 量省市这一块）；审核抽屉里「所选与地址不一致」标红（假数据 101：所选无锡、地址常州）
+  { app: 'admin', path: '/projects/applications', name: '管理 登记表单·省市自动选上', ready: '[data-testid=ap-city-auto]', strict: ['[data-testid=ap-city-field]'],
     steps: [{ click: '[data-testid=project-apply]' }, { fill: '[data-testid=ap-address]', value: '江苏省常州市武进区湖塘镇 1 号' }, { click: '[data-testid=ap-customer]' }] },
-  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
-  { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
+  { app: 'admin', path: '/projects/applications', name: '管理 登记审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
+  { app: 'admin', path: '/agents/2', name: '管理 服务商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
   // P2-08b：2 号（DTSU666）的已发布版带默认告警；标准视口之外加 360
   { app: 'admin', path: '/models/2', name: '管理 型号详情·默认告警', ready: '[data-testid=alarms] tbody tr', viewports: [...VIEWPORTS, NARROW[0]] },
@@ -209,7 +209,7 @@ export const PAGES = [
     steps: [{ click: '[data-testid=tab-energy-dict]' }, { click: '[data-testid=ecat-card-edit-hvac], [data-testid=ecat-edit-hvac]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·用电大类·停用确认', storage: EN, ready: '[data-testid=ecat-off-ok]', strict: ['[data-testid=ecat-off-dialog]'],
     steps: [{ click: '[data-testid=tab-energy-dict]' }, { click: '[data-testid=ecat-card-toggle-hvac], [data-testid=ecat-toggle-hvac]' }] },
-  // 项目阶段（P1-08）：阶段条、两个对话框、跟进阶段的设备配置说明、报备审核「通过」对话框按 PROJECT_STAGE_FLOW 两种状态
+  // 项目阶段（P1-08）：阶段条、两个对话框、跟进阶段的设备配置说明、登记审核「通过」对话框按 PROJECT_STAGE_FLOW 两种状态
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·阶段条（跟进）', ready: '[data-testid=stage-sign]', strict: ['[data-testid=stage-bar]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·标记已签合同对话框', steps: [{ click: '[data-testid=stage-sign]' }], ready: '[data-testid=sign-dialog]', strict: ['[data-testid=sign-dialog]'] },
   { app: 'admin', path: '/projects/63', name: '管理 项目详情·标记已交付对话框', steps: [{ click: '[data-testid=stage-deliver]' }], ready: '[data-testid=deliver-dialog]', strict: ['[data-testid=deliver-dialog]'] },
@@ -217,8 +217,8 @@ export const PAGES = [
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·续费对话框', steps: [{ click: '[data-testid=lic-renew]' }], ready: '[data-testid=renew-products]', strict: ['[data-testid=renew-products]'] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·改开通模块对话框', steps: [{ click: '[data-testid=lic-products]' }], ready: '[data-testid=lic-prods]', strict: ['[data-testid=lic-prods]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·设备配置（跟进）', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg-lead]', strict: ['[data-testid=devcfg-lead]'] },
-  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
-  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },
+  { app: 'admin', path: '/projects/applications', name: '管理 登记审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
+  { app: 'admin', path: '/projects/applications', name: '管理 登记审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },
   // 孪生图（组态孪生图 PR-6）：21 = 平台已发布第 7 版 + 草稿（mockTwin.js 种子）；手机上只看（没有发布 / 回滚）、「请在电脑上编辑」；
   // 31 用租户管理员看（只读：没有写按钮，手机上只有提示语）。工艺图本身宽于屏幕时在图自己的横向滚动容器里（TwinProcess2D）
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图', steps: TWIN, ready: '[data-testid=twin-issue], [data-testid=twin-issues] p' },
@@ -233,10 +233,10 @@ export const PAGES = [
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
-  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
-  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
-  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
-  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·品牌（平台）', steps: [{ click: '[data-testid=tab-brand]' }], ready: '[data-testid=brand-enabled]', strict: ['[data-testid=brand-panel]'] },
+  { app: 'admin', path: '/agents/2', name: '管理 服务商详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
+  { app: 'admin', path: '/agents/2', name: '管理 服务商详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
+  { app: 'admin', path: '/agents/2', name: '管理 服务商详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
+  { app: 'admin', path: '/agents/2', name: '管理 服务商详情·品牌（平台）', steps: [{ click: '[data-testid=tab-brand]' }], ready: '[data-testid=brand-enabled]', strict: ['[data-testid=brand-panel]'] },
   // 登记网关（P1-10）：不选网关资产，成功后对话框里显示平台编号（大写）供贴标
   { app: 'admin', path: '/gateways', name: '管理 网关状态·登记网关', ready: '[data-testid=gw-reg-name]', strict: ['[data-testid=gw-register]'], steps: [{ click: '[data-testid=gw-register-btn]' }] },
   { app: 'admin', path: '/gateways', name: '管理 网关状态·登记网关·成功编号', ready: '[data-testid=gw-reg-done]', strict: ['[data-testid=gw-register]'],
@@ -249,10 +249,10 @@ export const PAGES = [
     steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-twin]' }] },
   { app: 'admin', path: '/models/10', name: '管理 型号详情·编辑·3D 模板清单外旧值', ready: '[data-testid=me-twin-field]', strict: ['[data-testid=me-twin-field]'],
     steps: [{ click: '[data-testid=model-edit]' }] },
-  // 系列 / 规格（P2-02）：开关开时的列表、型号详情「规格」页签（平台管理员 / 代理商只读）、加一条 / 编辑 / 粘贴对话框、添加设备选规格；关时的三处见上面原有条目，另补 360
+  // 系列 / 规格（P2-02）：开关开时的列表、型号详情「规格」页签（平台管理员 / 服务商只读）、加一条 / 编辑 / 粘贴对话框、添加设备选规格；关时的三处见上面原有条目，另补 360
   { app: 'admin', path: '/models', name: '管理 型号库·系列（规格开）', storage: MS, viewports: W360, ready: '[data-testid=spec-n-2], [data-testid=spec-n-sub-2]' },
   { app: 'admin', path: '/models/2', name: '管理 型号详情·规格', storage: MS, viewports: W360, ready: '[data-testid=specs-panel]', strict: ['[data-testid=specs-panel]'], steps: [{ click: '[data-testid=tab-specs]' }] },
-  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·代理商只读', storage: { ...MS, ...AGENT }, viewports: W360, ready: '[data-testid=specs-panel]', steps: [{ click: '[data-testid=tab-specs]' }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·服务商只读', storage: { ...MS, ...AGENT }, viewports: W360, ready: '[data-testid=specs-panel]', steps: [{ click: '[data-testid=tab-specs]' }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·编辑（第 2 条，非默认）', storage: MS, viewports: W360, ready: '[data-testid=sd-suffix]', strict: ['[data-testid=spec-dialog]'],
     steps: [{ click: '[data-testid=tab-specs]' }, { click: '[data-testid=specs-cards] li:nth-child(2) button, [data-testid=specs-table] tbody tr:nth-child(2) button' }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·粘贴预览', storage: MS, viewports: W360, ready: '[data-testid=paste-row-2]', strict: ['[data-testid=spec-paste-dialog]'],

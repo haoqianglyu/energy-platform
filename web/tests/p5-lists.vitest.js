@@ -1,4 +1,4 @@
-// P5 代理商 / 账号 / 报备单（列表分页规范 §8 P5）：真 vue-router（内存历史）+ 真 useServerList / ListPager，只 mock 接口。
+// P5 服务商 / 账号 / 登记单（列表分页规范 §8 P5）：真 vue-router（内存历史）+ 真 useServerList / ListPager，只 mock 接口。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
@@ -15,7 +15,7 @@ import Agents from '../src/admin/views/Agents.vue'
 import Users from '../src/admin/views/Users.vue'
 import { pending, refreshPending } from '../src/admin/pending.js'
 
-const AG = Array.from({ length: 45 }, (_, i) => ({ id: i + 1, code: `ag-${i}`, name: `代理商 ${i}`, region_codes: ['330100'], status: 'active', is_direct: false, project_count: 1, user_count: 1, created_at: '2026-11-01T00:00:00+08:00' }))
+const AG = Array.from({ length: 45 }, (_, i) => ({ id: i + 1, code: `ag-${i}`, name: `服务商 ${i}`, region_codes: ['330100'], status: 'active', is_direct: false, project_count: 1, user_count: 1, created_at: '2026-11-01T00:00:00+08:00' }))
 const US = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, login: `u${i}`, display_name: `用户 ${i}`, status: 'active', grants: Array.from({ length: 5 }, (_, j) => ({ id: i * 10 + j, role: 'viewer', role_name: '巡查员', station_id: j + 1, station_name: `站 ${j}` })) }))
 const pageOf = (rows, p, extra = {}) => { const size = Number(p.page_size || 20), page = Number(p.page || 1); return { items: rows.slice((page - 1) * size, page * size), page, page_size: size, total: rows.length, ...(p.facets ? extra : {}) } }
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
@@ -36,7 +36,7 @@ beforeEach(() => {
 })
 afterEach(() => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = '' })
 
-describe('代理商列表', () => {
+describe('服务商列表', () => {
   test('首屏带 facets + summary；翻页发请求、地址栏写 page；统计卡来自 summary', async () => {
     const { w, q } = await setup('/agents')
     const first = api.agents.mock.calls.map((c) => c[0]).find((p) => p.facets)

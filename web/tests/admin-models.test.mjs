@@ -54,7 +54,7 @@ test('P2-02：规格表粘贴解析、额定参数「键 = 值」解析', async 
   assert.ok(parseSpecTable('后缀\t后缀\n-a\t-b').error.includes('重复'))
 })
 
-test('P2-02（模拟后端）：规格接口开关关 404；代理商只读只看启用的；批量 422 带 rows；配入 spec_id 开关关 422', async () => {
+test('P2-02（模拟后端）：规格接口开关关 404；服务商只读只看启用的；批量 422 带 rows；配入 spec_id 开关关 422', async () => {
   const { modelsApi } = await import('../src/api/mockModels.js')
   const q = new URLSearchParams()
   const pa = fixtureMe('platform_admin'), on = { ...pa, features: { model_spec: true } }, ag = { ...fixtureMe('agent_admin'), features: { model_spec: true } }

@@ -34,29 +34,29 @@ CODES: dict[str, tuple[int, str, str]] = {
     "too_many_points": (400, "测点或曲线数量超限", "减少数量"),
     "not_authenticated": (401, "没有有效会话", "跳登录页"),
     "invalid_credentials": (401, "用户名或密码错", "提示重新输入"),
-    "license_suspended": (402, "项目年费许可到期；detail 是对象，detail.code 同为 license_suspended", "显示到期说明，联系代理商续费"),
+    "license_suspended": (402, "项目年费许可到期；detail 是对象，detail.code 同为 license_suspended", "显示到期说明，联系服务商续费"),
     "forbidden": (403, "403 的默认码，角色没有这项能力", "不要重试"),
     "out_of_scope": (403, "对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个）", "不要重试"),
     "readonly_account": (403, "只读演示账号调写接口", "提示「演示账号不能修改」"),
-    "product_not_enabled": (403, "项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理）", "联系代理商加购模块；页面上按 /api/stations 的 products 不显示该菜单"),
-    "first_push_by_platform": (403, "代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做）", "联系平台先完成首次下发"),
+    "product_not_enabled": (403, "项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理）", "联系服务商加购模块；页面上按 /api/stations 的 products 不显示该菜单"),
+    "first_push_by_platform": (403, "服务商对还没有经平台成功下发过一次的网关下发（首次下发由平台做）", "联系平台先完成首次下发"),
     "origin_not_allowed": (403, "写请求的 Origin 不在白名单", "检查调用来源"),
-    "agent_disabled": (403, "所属代理商已停用，不能登录", "联系平台"),
+    "agent_disabled": (403, "所属服务商已停用，不能登录", "联系平台"),
     "not_found": (404, "对象或路径不存在（对象不存在只有平台管理员会看到 404）", "—"),
     "feature_disabled": (404, "功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG）", "显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口"),
     "method_not_allowed": (405, "路径存在但不支持这个 HTTP 方法", "换成文档里写的方法"),
     "conflict": (409, "409 的默认码，状态冲突", "刷新后重试"),
     "already_exists": (409, "编码、登录名、信用代码重复，或授权已存在", "换一个值"),
-    "station_type_disabled": (409, "报备选的站房类型已停用", "刷新后重选站房类型"),
+    "station_type_disabled": (409, "登记选的站房类型已停用", "刷新后重选站房类型"),
     "last_active": (409, "要停用的是最后一个启用的站房类型", "先启用或新建另一个类型再停用"),
-    "state_changed": (409, "对象已被别人处理（报备单已审核、密码被并发修改）", "刷新"),
+    "state_changed": (409, "对象已被别人处理（登记单已审核、密码被并发修改）", "刷新"),
     "push_in_progress": (409, "网关有进行中的配置下发，暂不能切换配置来源", "等下发结束或先回滚"),
     "not_enabled": (409, "功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源）", "联系平台管理员开启后再试"),
     "not_configured": (409, "服务端缺少必要配置（如 MQTT_PUBLIC_URL）", "联系平台管理员补配置"),
     "limit_reached": (409, "达到数量上限（每个项目 50 条有效授权；每台设备 20 个手工别名）", "—"),
     "unsupported_media_type": (415, "写请求的 Content-Type 不是 JSON", "改请求头"),
     "yaml_managed": (409, "网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读", "改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」"),
-    "asset_unavailable": (409, "设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同", "刷新设备库后重选；移回时可带 asset_id 换一台同型号的"),
+    "asset_unavailable": (409, "设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目服务商、已装到别处、类别或型号不同", "刷新设备库后重选；移回时可带 asset_id 换一台同型号的"),
     "scene_referenced": (409, "设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处", "先改场景配置去掉引用，再移出"),
     "meter_conflict": (409, "移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表", "先移出（或改掉计量对象）detail 里写的那块在用的表，再操作"),
     "multi_total_confirm": (409, "本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表", "向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发"),
@@ -72,8 +72,8 @@ CODES: dict[str, tuple[int, str, str]] = {
     "energy_invalid": (422, "用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表", "按 detail 修正后重试"),
     "override_not_allowed": (422, "实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order）", "去掉多余项；加测点要出新点表版本"),
     "twin_invalid": (422, "孪生图内容校验不通过：格式不认识、引用了不属于本站的设备 / 测点、编译有 error；detail 是问题清单（level、code、path、msg）", "按清单修正后再导入 / 发布"),
-    "invalid_assignee": (422, "负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人）", "从候选人列表里选"),
-    "window_too_long": (422, "维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数", "缩短窗口，或请权限更高的人开"),
+    "invalid_assignee": (422, "负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 服务商的人）", "从候选人列表里选"),
+    "window_too_long": (422, "维护窗口超过本人在该项目上的时长上限（平台 30 天；服务商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数", "缩短窗口，或请权限更高的人开"),
     "brand_invalid": (422, "品牌设置校验不通过：名称 / 副标题 / 联系方式超长或格式不对，开通时没有品牌名称，图片不是 PNG、超过 256 KB 或尺寸不在范围内", "按 detail 修正后重试"),
     "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),
     "too_large": (413, "内容超过上限（孪生图 JSON 512 KB；点表上传预演请求体 256 KB；点表 AI 导入文件 8 MB）", "精简内容（如去掉不用的 3D 部件）后重试"),
@@ -95,6 +95,19 @@ DEFAULT_CODE: dict[int, str] = {
 
 def default_code(status: int) -> str:
     return DEFAULT_CODE.get(status, f"http_{status}")
+
+
+# 库里触发器的报错文字（RAISE EXCEPTION，迁移文件里写死）原样回给用户；2026-12-12 改名后旧说法在这里换掉，
+# 不改已上线的迁移文件（改了会改哈希、触发 migrate.sh 级联重跑）。旧词用转义写，免得全仓检查（tests/test_rename_sp_db.py）误报。
+_DB_WORDS = (("\u4ee3\u7406\u5546", "服务商"), ("\u7ecf\u9500\u5546", "服务商"), ("\u62a5\u5907", "登记"))
+
+
+def db_msg(e: BaseException) -> str:
+    """数据库异常给人看的一行：第一行，旧说法换成新说法。"""
+    s = str(e).split("\n")[0]
+    for old, new in _DB_WORDS:
+        s = s.replace(old, new)
+    return s
 
 
 class ApiError(HTTPException):

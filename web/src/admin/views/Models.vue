@@ -1,7 +1,7 @@
 <script setup>
 // 型号库（二期第 2 段，计划 §2.1 / §6.1）：型号 / 品牌 / 类别三个页签。接口 /api/admin/models*（newco/api_admin_models.py）。
-// 写入口只对 can('models','rw')（平台管理员）显示；代理商管理员只读，后端也只给启用的型号和已发布版本。
-// 用电大类页签（P1-14）：ENERGY_CONFIG 开、平台 / 代理商侧才出（EnergyDictTab，只有平台管理员能改）。
+// 写入口只对 can('models','rw')（平台管理员）显示；服务商管理员只读，后端也只给启用的型号和已发布版本。
+// 用电大类页签（P1-14）：ENERGY_CONFIG 开、平台 / 服务商侧才出（EnergyDictTab，只有平台管理员能改）。
 // 3D 图元模板清单（/api/admin/model-library）不在这里，看板「3D 图元库」页还在用；新建型号的模板下拉用 /api/admin/models/twin-templates。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
@@ -63,7 +63,7 @@ async function load() {
   catch (e) { dictErr.value = `加载失败（${errText(e)}）`; brands.value ||= []; cats.value ||= [] }
 }
 load()
-// 站房类型（P7）：项目报备用的分类字典。被项目或报备单引用后编码锁定，只能改名称、排序和停用
+// 站房类型（P7）：项目登记用的分类字典。被项目或登记单引用后编码锁定，只能改名称、排序和停用
 const stypes = ref(null)
 const loadTypes = async () => { try { stypes.value = await api.stationTypes() } catch (e) { stypes.value ||= []; dictErr.value = `加载失败（${errText(e)}）` } }
 loadTypes()
@@ -336,7 +336,7 @@ const field = 'flex flex-col gap-1.5'
             <TableBody>
               <template v-if="!stypes"><TableRow v-for="i in 3" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
               <TableRow v-for="t in stypes" v-else :key="t.code" :data-testid="`stype-row-${t.code}`">
-                <TableCell><span class="flex items-center gap-1.5 font-medium">{{ t.name }}<Lock v-if="t.locked" class="size-3.5 text-muted-foreground" aria-label="已被项目或报备单引用（锁定）" /></span></TableCell>
+                <TableCell><span class="flex items-center gap-1.5 font-medium">{{ t.name }}<Lock v-if="t.locked" class="size-3.5 text-muted-foreground" aria-label="已被项目或登记单引用（锁定）" /></span></TableCell>
                 <TableCell class="font-mono text-xs">{{ t.code }}</TableCell>
                 <TableCell class="text-right tabular-nums text-muted-foreground">{{ t.sort }}</TableCell>
                 <TableCell v-if="rw" class="text-right tabular-nums" :class="!t.project_count && 'text-muted-foreground'">{{ t.project_count }}</TableCell>
@@ -354,7 +354,7 @@ const field = 'flex flex-col gap-1.5'
             </TableBody>
           </Table>
         </div>
-        <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Lock class="size-3" />{{ rw ? '报备项目时按站房类型分类，只用于显示和筛选，不决定工艺图。被项目或报备单引用后编码不能改，可以改名称、排序和停用；停用后新报备选不到，已有项目照常显示。' : '报备项目时可选的站房类型，由平台维护。' }}</p>
+        <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Lock class="size-3" />{{ rw ? '登记项目时按站房类型分类，只用于显示和筛选，不决定工艺图。被项目或登记单引用后编码不能改，可以改名称、排序和停用；停用后新登记选不到，已有项目照常显示。' : '登记项目时可选的站房类型，由平台维护。' }}</p>
       </TabsContent>
       <TabsContent v-if="energy" value="energy" class="mt-4"><EnergyDictTab v-if="tab === 'energy'" /></TabsContent>
     </Tabs>
@@ -367,7 +367,7 @@ const field = 'flex flex-col gap-1.5'
           <div :class="field"><label :class="label" for="td-name">名称</label><Input id="td-name" v-model="td.f.name" maxlength="40" placeholder="如 锅炉房" data-testid="td-name" /></div>
           <div :class="field"><label :class="label" for="td-code">编码</label><Input id="td-code" v-model="td.f.code" maxlength="40" placeholder="如 boiler" class="font-mono" :disabled="td.locked" data-testid="td-code" /></div>
           <div :class="field"><label :class="label" for="td-sort">排序</label><Input id="td-sort" v-model="td.f.sort" type="number" min="0" class="tabular-nums" /></div>
-          <p v-if="td.locked" class="self-end text-xs text-muted-foreground sm:pb-2">已被项目或报备单引用，编码不能改。</p>
+          <p v-if="td.locked" class="self-end text-xs text-muted-foreground sm:pb-2">已被项目或登记单引用，编码不能改。</p>
         </div>
         <p v-if="td.err" class="text-sm text-destructive" role="alert">{{ td.err }}</p>
         <DialogFooter>

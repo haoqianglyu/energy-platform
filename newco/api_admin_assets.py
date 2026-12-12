@@ -1,16 +1,16 @@
 """设备库接口（设备与告警管理计划第 3 段，§2.2、§3.1–3.4、§6.2 第二行）。能力表 ADMIN_CAPS["registry"]：
-平台管理员写全部（录入、导入、分配、收回、报修、修好、报废）；代理商管理员只看分配给本代理商的设备，
-写只限本代理商名下、未安装的设备报修 / 修好（受限在接口里判）；客户侧四个角色 403。
+平台管理员写全部（录入、导入、分配、收回、报修、修好、报废）；服务商管理员只看分配给本服务商的设备，
+写只限本服务商名下、未安装的设备报修 / 修好（受限在接口里判）；客户侧四个角色 403。
 配入 / 移出 / 更换 / 登记客户设备在第 7 段（项目设备配置）。
 
-GET  /api/admin/assets                   设备列表（筛选：状态含计算出的 online / offline、类别、品牌、型号、代理商、批次、SN）
+GET  /api/admin/assets                   设备列表（筛选：状态含计算出的 online / offline、类别、品牌、型号、服务商、批次、SN）
 GET  /api/admin/assets/{id}              设备详情 + 履历
 POST /api/admin/assets                   单台录入（平台）→ 在库
 POST /api/admin/assets/import            批量导入（平台；dry_run 先出报告；单事务，全成或全不写；≤ 2000 行）
-POST /api/admin/assets/allocate          分配给代理商（平台；只限在库）
+POST /api/admin/assets/allocate          分配给服务商（平台；只限在库）
 POST /api/admin/assets/recall            收回（平台；只限已分配、未安装）
-POST /api/admin/assets/{id}/repair       报修（平台；代理商限本代理商名下未安装的）
-POST /api/admin/assets/{id}/return       修好（有代理商 → 已分配，没有 → 在库）
+POST /api/admin/assets/{id}/repair       报修（平台；服务商限本服务商名下未安装的）
+POST /api/admin/assets/{id}/return       修好（有服务商 → 已分配，没有 → 在库）
 POST /api/admin/assets/{id}/scrap        报废（平台；终态；要填原因并输入 SN 确认；已安装的要先移出）
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ from . import api as A
 from . import authz, codes, listing, model_vis
 from .apidoc import T, perm
 from .audit import audit
-from .errors import ApiError
+from .errors import ApiError, db_msg
 
 router = APIRouter()
 FEATURE = "registry"
@@ -56,7 +56,7 @@ def _doc(write: bool = False) -> dict:
 def _errs(*extra: tuple[int, str]) -> dict:
     out = {401: {"description": "未登录或会话过期"},
            403: {"description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；"
-                                "代理商只能动本代理商名下的设备"}}
+                                "服务商只能动本服务商名下的设备"}}
     out.update({c: {"description": d} for c, d in extra})
     return out
 
@@ -84,7 +84,7 @@ class AssetOut(BaseModel):
     model: dict = _F("型号 {id, model_no, name}")
     category: dict = _F("类别 {code, name}")
     brand: dict = _F("品牌 {id, name}")
-    agent: dict | None = _F("归属代理商 {id, name}；在库为 null")
+    agent: dict | None = _F("归属服务商 {id, name}；在库为 null")
     project: dict | None = _F("已安装时所在项目 {id, code, name}")
     device_id: int | None = _F("已安装时项目里的设备行 id")
     gateway_id: str | None = _F("网关类资产对应的网关 id")
@@ -111,10 +111,10 @@ class EventOut(BaseModel):
     id: int = _F("履历 id")
     at: str = _F("时间")
     actor: str | None = _F("操作人显示名；回填为 null")
-    action: str = _F("create / import / backfill / allocate / recall / transfer（随项目换代理商）/ install / remove / replace / repair / return / scrap / register")
+    action: str = _F("create / import / backfill / allocate / recall / transfer（随项目换服务商）/ install / remove / replace / repair / return / scrap / register")
     from_status: str | None = _F("前状态")
     to_status: str = _F("后状态")
-    agent_id: int | None = _F("当时的代理商（代理商管理员看时，别家的显示为 null）")
+    agent_id: int | None = _F("当时的服务商（服务商管理员看时，别家的显示为 null）")
     station_id: int | None = _F("当时的项目")
     detail: dict = _F("详情")
 
@@ -190,7 +190,7 @@ class ImportOut(BaseModel):
 class AllocateBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"asset_ids": [12, 13], "agent_id": 2, "confirm": True}]})
     asset_ids: list[int] = _F("要分配的设备（都必须是在库的平台硬件）", min_length=1, max_length=500)
-    agent_id: int = _F("目标代理商 id")
+    agent_id: int = _F("目标服务商 id")
     confirm: StrictBool = _F("必须为 true")
 
 
@@ -305,7 +305,7 @@ def _guard_db(fn):
     try:
         return fn()
     except pg_errors.CheckViolation as e:
-        raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
+        raise ApiError(409, db_msg(e), "state_changed") from None
     except pg_errors.UniqueViolation as e:
         raise ApiError(409, UNIQUE_MSG.get(e.diag.constraint_name or "", f"和已有记录冲突（{e.diag.constraint_name}）"),
                        "already_exists") from None
@@ -351,7 +351,7 @@ def assets_list(request: Request,
                 category: str | None = Query(None, description="类别编码"),
                 brand_id: int | None = Query(None, description="品牌 id"),
                 model_id: int | None = Query(None, description="型号 id"),
-                agent_id: int | None = Query(None, description="代理商 id（平台管理员用；代理商只看得到自己的）"),
+                agent_id: int | None = Query(None, description="服务商 id（平台管理员用；服务商只看得到自己的）"),
                 batch_id: int | None = Query(None, description="导入批次 id"),
                 q: str | None = Query(None, max_length=80, description="SN 或资产编码（包含匹配，不分大小写）"),
                 sort: str | None = Query(None, description="排序：-created_at（默认，录入时间倒序）、asset_code、sn、warranty_until，"
@@ -362,7 +362,7 @@ def assets_list(request: Request,
                 page_size: int | None = Query(None, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
                 limit: int | None = Query(None, ge=1, le=500, deprecated=True, description="已废弃，page_size 的别名；超过 100 按 100"),
                 offset: int | None = Query(None, ge=0, deprecated=True, description="已废弃；没传 page 时按 offset ÷ 每页条数 换算页码")):
-    """设备库：一行一台实物，页码分页。平台管理员看全部；代理商管理员只看分配给本代理商的（看不到在库的和别家的）。
+    """设备库：一行一台实物，页码分页。平台管理员看全部；服务商管理员只看分配给本服务商的（看不到在库的和别家的）。
     「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。
     在线状态只对当前页的行计算；按 online / offline 筛选时要先给符合其他条件的所有已安装设备算一遍，成本随已安装数增长。"""
     if status is not None and status not in (*STATUSES, "online", "offline"):
@@ -405,7 +405,7 @@ def assets_list(request: Request,
         ids = res["items"]
         rows = {}
         if ids:
-            # 补全行时重新套上可见范围：两次查询之间设备被转给别的代理商，不能把新归属的详情给原代理商看
+            # 补全行时重新套上可见范围：两次查询之间设备被转给别的服务商，不能把新归属的详情给原服务商看
             rows = {r[0]: _row(r) for r in c.execute(ASSET_SQL + listing._where(["a.id = ANY(%(ids)s)", *base]), {**args, "ids": ids})}
         res["items"] = [rows[i] for i in ids if i in rows]
         if wanted:
@@ -423,7 +423,7 @@ EVENT_FROM = "device_asset_event e LEFT JOIN users u ON u.id = e.actor_id"
 
 
 def _events(c, sc, asset_id: int, sort: str, params: listing.CursorParams) -> dict:
-    """一台设备的履历（游标分页）。代理商只看本代理商名下期间的条目（进来的那条 + 名下期间 + 转走 / 收回的那条）。"""
+    """一台设备的履历（游标分页）。服务商只看本服务商名下期间的条目（进来的那条 + 名下期间 + 转走 / 收回的那条）。"""
     args: dict = {"aid": asset_id}
     conds = ["e.asset_id = %(aid)s"]
     if sc.kind != "platform":
@@ -465,7 +465,7 @@ def asset_events(asset_id: Annotated[int, Path(description="资产 id")], reques
 
 
 def _ev_row(r, mine: set | None) -> dict:
-    """mine = 代理商自己的 id 集合（平台为 None）：别家的 agent_id / prev_agent_id 抹掉。"""
+    """mine = 服务商自己的 id 集合（平台为 None）：别家的 agent_id / prev_agent_id 抹掉。"""
     detail = dict(r[8] or {})
     agent = r[6]
     if mine is not None:
@@ -638,14 +638,14 @@ def _batch_move(c, request, sc, ids: list[int], frm: str, to: str, action: str, 
             wrong = [r[0] for r in rows if r[1] != frm or r[2] != "platform"]
             if wrong:
                 raise ApiError(409, f"这些设备不是「{STATUS_NAMES[frm]}」的平台硬件：{wrong}", "state_changed")
-            if agent_id is not None:   # 分配：私有型号的硬件只能分给归属代理商（P2-06a）
+            if agent_id is not None:   # 分配：私有型号的硬件只能分给归属服务商（P2-06a）
                 model_vis.require_owner(c, agent_id, [r[4] for r in rows])
             c.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = ANY(%s)", (to, agent_id, ids))
             c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, detail) "
                       "SELECT t.id, %s, %s, %s, %s, %s, jsonb_build_object('prev_agent_id', t.ag) "
                       "FROM unnest(%s::bigint[], %s::bigint[]) AS t(id, ag)",
                       (P.user["id"], action, frm, to, agent_id, ids, [r[3] for r in rows]))
-            groups: dict[int, list[int]] = {}   # 收回可能跨多个代理商：每家一条审计，只放行给那一家（Fable 必修 2）
+            groups: dict[int, list[int]] = {}   # 收回可能跨多个服务商：每家一条审计，只放行给那一家（Fable 必修 2）
             for r in rows:
                 groups.setdefault(agent_id or r[3], []).append(r[0])
             for ag, gids in groups.items():
@@ -654,12 +654,12 @@ def _batch_move(c, request, sc, ids: list[int], frm: str, to: str, action: str, 
     return {"changed": len(ids), "asset_ids": ids}
 
 
-@router.post("/api/admin/assets/allocate", tags=[T.ASSETS], response_model=BatchOut, summary="分配给代理商",
-             responses=_errs((400, "缺 confirm"), (403, "不是平台管理员（forbidden）；或有设备的型号是别的代理商的私有型号（out_of_scope）"),
-                             (404, "设备或代理商不存在"), (409, "有设备不在库，或代理商已停用")),
+@router.post("/api/admin/assets/allocate", tags=[T.ASSETS], response_model=BatchOut, summary="分配给服务商",
+             responses=_errs((400, "缺 confirm"), (403, "不是平台管理员（forbidden）；或有设备的型号是别的服务商的私有型号（out_of_scope）"),
+                             (404, "设备或服务商不存在"), (409, "有设备不在库，或服务商已停用")),
              openapi_extra=_doc(True))
 def assets_allocate(body: AllocateBody, request: Request):
-    """平台管理员把「在库」的平台硬件分配给一个代理商：单事务，逐台写履历 allocate，一条审计 asset.allocate。有一台不在库就整批不动。"""
+    """平台管理员把「在库」的平台硬件分配给一个服务商：单事务，逐台写履历 allocate，一条审计 asset.allocate。有一台不在库就整批不动。"""
     if body.confirm is not True:
         raise ApiError(400, "confirm: 必须为 true", "confirm_required")
     with A.pool.connection() as c:
@@ -668,15 +668,15 @@ def assets_allocate(body: AllocateBody, request: Request):
         if not ag:
             raise ApiError(404, "agent not found", "not_found")
         if ag[0] == "disabled":
-            raise ApiError(409, "代理商已停用，不能分配", "state_changed")
+            raise ApiError(409, "服务商已停用，不能分配", "state_changed")
         return _batch_move(c, request, sc, body.asset_ids, "in_stock", "allocated", "allocate", body.agent_id)
 
 
-@router.post("/api/admin/assets/recall", tags=[T.ASSETS], response_model=BatchOut, summary="从代理商收回",
+@router.post("/api/admin/assets/recall", tags=[T.ASSETS], response_model=BatchOut, summary="从服务商收回",
              responses=_errs((400, "缺 confirm"), (404, "设备不存在"), (409, "有设备不是已分配（已安装的要先移出项目）")),
              openapi_extra=_doc(True))
 def assets_recall(body: RecallBody, request: Request):
-    """平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall；审计 asset.recall 按原代理商各一条（各家只看到自己的）。"""
+    """平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall；审计 asset.recall 按原服务商各一条（各家只看到自己的）。"""
     if body.confirm is not True:
         raise ApiError(400, "confirm: 必须为 true", "confirm_required")
     with A.pool.connection() as c:
@@ -707,7 +707,7 @@ def _single(asset_id: int, request: Request, action: str, platform_only: bool, c
              responses=_errs((404, "设备不存在或不在你的范围内"), (409, "已安装（先移出或走更换）、已在维修或已报废")),
              openapi_extra=_doc(True))
 def asset_repair(asset_id: Annotated[int, Path(description="资产 id")], body: NoteBody, request: Request):
-    """在库 / 已分配的设备转「维修中」。代理商管理员只能报修本代理商名下、已分配（未安装）的设备。已安装的先移出项目或走「更换」（第 7 段）。"""
+    """在库 / 已分配的设备转「维修中」。服务商管理员只能报修本服务商名下、已分配（未安装）的设备。已安装的先移出项目或走「更换」（第 7 段）。"""
     def check(a, sc):
         allowed = ("in_stock", "allocated") if sc.kind == "platform" else ("allocated",)
         if a["status"] not in allowed:
@@ -720,7 +720,7 @@ def asset_repair(asset_id: Annotated[int, Path(description="资产 id")], body: 
 @router.post("/api/admin/assets/{asset_id}/return", tags=[T.ASSETS], response_model=AssetOut, summary="修好",
              responses=_errs((404, "设备不存在或不在你的范围内"), (409, "不在维修中")), openapi_extra=_doc(True))
 def asset_return(asset_id: Annotated[int, Path(description="资产 id")], body: NoteBody, request: Request):
-    """「维修中」的设备修好：有归属代理商的回「已分配」（原代理商），没有的回「在库」。代理商管理员限本代理商名下的。"""
+    """「维修中」的设备修好：有归属服务商的回「已分配」（原服务商），没有的回「在库」。服务商管理员限本服务商名下的。"""
     def check(a, sc):
         if a["status"] != "repair":
             raise ApiError(409, f"设备当前「{a['status_name']}」，不在维修中", "state_changed")
@@ -747,11 +747,11 @@ def asset_scrap(asset_id: Annotated[int, Path(description="资产 id")], body: S
 
 
 
-# ---------- 项目换代理商：设备跟着走（Fable 必修 1）----------
+# ---------- 项目换服务商：设备跟着走（Fable 必修 1）----------
 def move_station_assets(c, request, station_id: int, to_agent: int) -> int:
-    """项目换代理商（换代理商 / 挂到代理商 / 移回直营三处共用，调用方已在事务里且锁了 station 行）：
-    该项目里已安装的设备 agent_id 同事务改成新代理商，逐台履历 transfer（prev_agent_id = 原代理商），
-    审计 asset.transfer 按原代理商各一条、放行给新代理商。返回改了几台。
+    """项目换服务商（换服务商 / 挂到服务商 / 移回直营三处共用，调用方已在事务里且锁了 station 行）：
+    该项目里已安装的设备 agent_id 同事务改成新服务商，逐台履历 transfer（prev_agent_id = 原服务商），
+    审计 asset.transfer 按原服务商各一条、放行给新服务商。返回改了几台。
     站上的设备 / 台账（含已移出的设备，移回时会按型号新建台账）有别家的私有型号 → 403（P2-06a；转给谁、怎么转在 P2-06b 定）。"""
     model_vis.require_owner(c, to_agent, [r[0] for r in c.execute(
         "SELECT model_id FROM device WHERE station_id = %(s)s UNION SELECT model_id FROM device_asset WHERE station_id = %(s)s", {"s": station_id})])

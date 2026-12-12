@@ -1,6 +1,6 @@
 """列表分页 P7 站房类型字典的数据库测试。没设 TEST_DB_DSN 时跳过（服务器临时库跑）。
-迁移 99s 连跑两遍不出错；新增类型能报备、能在项目筛选里筛到；被引用后改编码 409；停用后报备 409、旧项目名称照常；
-至少保留一个启用的；代理商只读启用的且不带引用数；代理商 / 客户调写接口 403。"""
+迁移 99s 连跑两遍不出错；新增类型能登记、能在项目筛选里筛到；被引用后改编码 409；停用后登记 409、旧项目名称照常；
+至少保留一个启用的；服务商只读启用的且不带引用数；服务商 / 客户调写接口 403。"""
 import os
 import unittest
 from pathlib import Path
@@ -26,7 +26,7 @@ class StationTypesDbTest(unittest.TestCase):
         cls.client = TestClient(api.app)
         cls.toks = []
         cls.plat = cls._tok(cls.su.execute("SELECT id FROM users WHERE login = 'platform-admin'").fetchone()[0])
-        cls.agent_id = cls.su.execute("INSERT INTO agent (code, name, status, region_codes) VALUES ('zz-p7-ag', 'ZZ 七段代理商', 'active', "
+        cls.agent_id = cls.su.execute("INSERT INTO agent (code, name, status, region_codes) VALUES ('zz-p7-ag', 'ZZ 七段服务商', 'active', "
                                       "%s) RETURNING id", (["330100"],)).fetchone()[0]
         ag_uid = cls.su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, 'zz-p7-agadm', 'x') RETURNING id").fetchone()[0]
         cls.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'agent_admin', %s)",
@@ -105,7 +105,7 @@ class StationTypesDbTest(unittest.TestCase):
         self.assertEqual((got["status"], got["locked"], got["project_count"]), ("active", False, 0))
         self.call("POST", "/api/admin/station-types", self.plat, 409, json={"code": code, "name": "重复"})
         self.call("POST", "/api/admin/station-types", self.plat, 400, json={"code": "Bad-Code", "name": "x"})
-        # 代理商只读：看得到启用的新类型，不带引用数
+        # 服务商只读：看得到启用的新类型，不带引用数
         ag = {x["code"]: x for x in self.call("GET", "/api/admin/station-types", self.agent)["items"]}
         self.assertIn(code, ag)
         self.assertNotIn("project_count", ag[code])
@@ -113,7 +113,7 @@ class StationTypesDbTest(unittest.TestCase):
         # 未被引用时可改编码，再改回
         self.call("PATCH", f"/api/admin/station-types/{code}", self.plat, json={"code": code + "x"})
         self.call("PATCH", f"/api/admin/station-types/{code}x", self.plat, json={"code": code})
-        # 能报备
+        # 能登记
         app = self.file(code)
         self.assertEqual(app.get("station_type_name", "锅炉房"), "锅炉房")
         # 能在项目筛选里筛到：把一个项目改成这个类型
@@ -128,7 +128,7 @@ class StationTypesDbTest(unittest.TestCase):
         self.assertEqual(st["project_count"], 1)
         self.call("PATCH", f"/api/admin/station-types/{code}", self.plat, 409, json={"code": "zz_p7_other"})
         self.call("PATCH", f"/api/admin/station-types/{code}", self.plat, json={"name": "锅炉站"})
-        # 停用：报备 409 station_type_disabled，旧项目名称照常，仍能筛，代理商看不到
+        # 停用：登记 409 station_type_disabled，旧项目名称照常，仍能筛，服务商看不到
         self.call("POST", f"/api/admin/station-types/{code}/disable", self.plat)
         err = self.file(code, 409)
         self.assertEqual(err.get("code") or err.get("error", {}).get("code") or err.get("detail", {}).get("code"), "station_type_disabled", err)
@@ -138,7 +138,7 @@ class StationTypesDbTest(unittest.TestCase):
         self.assertNotIn(code, [x["code"] for x in self.call("GET", "/api/admin/station-types", self.agent)["items"]])
         self.call("POST", f"/api/admin/station-types/{code}/enable", self.plat)
         self.file(code)
-        # 未知类型报备 400
+        # 未知类型登记 400
         self.file("zz_p7_nope", 400)
 
     def test_last_active(self):

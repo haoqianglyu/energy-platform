@@ -1,6 +1,6 @@
 <script setup>
-// 报备单。平台管理员 = 审核（通过 / 驳回，看得到查重命中的是哪个项目并能跳过去）；
-// 代理商管理员 = 我的报备（看状态和审核意见、撤回在审的；查重只有「与已有项目疑似重复」，不说是谁）。客户侧路由守卫已挡掉。
+// 登记单。平台管理员 = 审核（通过 / 驳回，看得到查重命中的是哪个项目并能跳过去）；
+// 服务商管理员 = 我的登记（看状态和审核意见、撤回在审的；查重只有「与已有项目疑似重复」，不说是谁）。客户侧路由守卫已挡掉。
 // 通过时要不要填许可日期看后端开关 PROJECT_STAGE_FLOW（me.features.project_stage_flow，P1-08）：开 = 审核通过即「跟进」、不建许可，
 // 对话框里没有许可日期（挪到项目详情「标记已签合同」）；关 = 旧流程，照旧必须填许可起止日期。
 import TitleIcon from '../components/TitleIcon.vue'
@@ -33,8 +33,8 @@ import { DIALOG_TOUCH } from '../devcfg.js'
 
 const router = useRouter(), route = useRoute()
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
-// 面包屑 / 顶栏标题按角色：代理商是「我的报备」
-watchEffect(() => { crumb.value = platform.value ? '报备审核' : '我的报备' })
+// 面包屑 / 顶栏标题按角色：服务商是「我的登记」
+watchEffect(() => { crumb.value = platform.value ? '登记审核' : '我的登记' })
 onUnmounted(() => { crumb.value = '' })
 const rw = computed(() => can('projects', 'rw'))
 // 服务端页码分页（列表分页规范第 13 项）：状态页签 / 页码进请求和地址栏；页签数量来自 facets=status，统计卡来自 summary
@@ -80,7 +80,7 @@ async function run(confirm) {
   try {
     const r = act.value === 'approve' ? (flow.value ? await api.approveApplication(a.id, comment.value.trim() || null) : await api.approveApplication(a.id, comment.value.trim() || null, licStart.value, licEnd.value))
       : act.value === 'reject' ? await api.rejectApplication(a.id, comment.value.trim(), confirm) : await api.withdrawApplication(a.id)
-    toast.success({ approve: approvedText(r), reject: '已驳回，代理商会看到你的意见', withdraw: '已撤回' }[act.value])
+    toast.success({ approve: approvedText(r), reject: '已驳回，服务商会看到你的意见', withdraw: '已撤回' }[act.value])
     cur.value = r; act.value = null; refreshPending(); load()
   } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
 }
@@ -94,10 +94,10 @@ import { todayYmd, plusYear } from '../../license.js'
     <button type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/projects')"><ArrowLeft class="size-4" />项目</button>
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ platform ? '报备审核' : '我的报备' }}</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ platform ? '登记审核' : '我的登记' }}</h1>
         <p class="mt-1 text-sm text-muted-foreground">{{ platform ? `核对跨区和疑似重复后通过或驳回。通过后系统建客户和项目，站码自动生成${flow ? '；项目先进入「跟进」，签合同后再开通许可' : ''}。` : '审核结果和平台意见在这里。还在审的可以撤回。' }}</p>
       </div>
-      <Button v-if="rw" data-testid="project-apply" @click="drawer = true"><Plus />报备项目</Button>
+      <Button v-if="rw" data-testid="project-apply" @click="drawer = true"><Plus />登记项目</Button>
     </div>
 
     <div v-if="platform" class="grid grid-cols-3 gap-4">
@@ -118,7 +118,7 @@ import { todayYmd, plusYear } from '../../license.js'
     <div class="overflow-x-auto rounded-lg border">
       <Table>
         <TableHeader><TableRow>
-          <TableHead class="min-w-56">项目 / 客户</TableHead><TableHead v-if="platform" class="max-sm:hidden">代理商</TableHead><TableHead class="max-sm:hidden">所在市</TableHead>
+          <TableHead class="min-w-56">项目 / 客户</TableHead><TableHead v-if="platform" class="max-sm:hidden">服务商</TableHead><TableHead class="max-sm:hidden">所在市</TableHead>
           <TableHead class="min-w-40 max-sm:hidden">提示</TableHead><TableHead class="max-sm:hidden">提交时间</TableHead><TableHead class="max-sm:hidden">状态</TableHead>
         </TableRow></TableHeader>
         <TableBody>
@@ -132,7 +132,7 @@ import { todayYmd, plusYear } from '../../license.js'
             <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground max-sm:hidden">{{ fmt(a.created_at) }}</TableCell>
             <TableCell class="max-sm:hidden"><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge></TableCell>
           </TableRow>
-          <TableRow v-if="rows && !rows.length"><TableCell colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (tab === 'pending' ? (platform ? '没有待审核的报备' : '没有在审的报备') : '暂无记录') }}</TableCell></TableRow>
+          <TableRow v-if="rows && !rows.length"><TableCell colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (tab === 'pending' ? (platform ? '没有待审核的登记' : '没有在审的登记') : '暂无记录') }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>
@@ -141,7 +141,7 @@ import { todayYmd, plusYear } from '../../license.js'
     <Sheet :open="!!cur" @update:open="(o) => !o && (cur = null)">
       <SheetContent v-if="cur" class="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="app-sheet">
         <SheetHeader class="border-b px-6 py-4">
-          <div class="flex items-center gap-2"><Badge variant="outline" class="gap-1.5"><span class="size-1.5 rounded-full" :class="appDot[cur.status]" />{{ APP_STATUS[cur.status] }}</Badge><span class="text-xs text-muted-foreground">报备单 #{{ cur.id }}</span></div>
+          <div class="flex items-center gap-2"><Badge variant="outline" class="gap-1.5"><span class="size-1.5 rounded-full" :class="appDot[cur.status]" />{{ APP_STATUS[cur.status] }}</Badge><span class="text-xs text-muted-foreground">登记单 #{{ cur.id }}</span></div>
           <SheetTitle class="text-lg">{{ cur.project_name }}</SheetTitle>
           <SheetDescription>{{ cur.customer_name }}</SheetDescription>
         </SheetHeader>
@@ -172,7 +172,7 @@ import { todayYmd, plusYear } from '../../license.js'
             <div class="text-xs text-muted-foreground">审核意见 · {{ fmt(cur.reviewed_at) }}</div><p class="mt-1">{{ cur.review_comment }}</p>
           </div>
           <dl class="grid grid-cols-[6.5rem_1fr] gap-x-4 gap-y-2.5">
-            <template v-for="r in [field('代理商', cur.agent.name), field('信用代码', cur.credit_code || '未填'), field('地址', cur.address), field('所在市', `${cityLabel(cur.city_code)}${cur.flags.city_mismatch ? `（所选；地址里是${cityLabel(cur.flags.address_city)}）` : cur.flags.city_source === 'manual' ? '（提交人选的）' : ''}`),
+            <template v-for="r in [field('服务商', cur.agent.name), field('信用代码', cur.credit_code || '未填'), field('地址', cur.address), field('所在市', `${cityLabel(cur.city_code)}${cur.flags.city_mismatch ? `（所选；地址里是${cityLabel(cur.flags.address_city)}）` : cur.flags.city_source === 'manual' ? '（提交人选的）' : ''}`),
               field('站房类型', cur.station_type_name), field('客户联系人', [cur.contact_name, cur.contact_phone].filter(Boolean).join(' ') || '未填'), field('备注', cur.note || '—'),
               field('提交人', `${cur.submitted_by_login || '—'} · ${fmt(cur.created_at)}`)]" :key="r.k">
               <dt class="text-muted-foreground">{{ r.k }}</dt><dd class="min-w-0 break-words">{{ r.v }}</dd>
@@ -185,14 +185,14 @@ import { todayYmd, plusYear } from '../../license.js'
             <Button variant="outline" class="text-destructive hover:text-destructive" data-testid="app-reject" @click="ask('reject')">驳回…</Button>
             <Button data-testid="app-approve" @click="ask('approve')">通过</Button>
           </template>
-          <Button v-else variant="outline" data-testid="app-withdraw" @click="ask('withdraw')">撤回报备</Button>
+          <Button v-else variant="outline" data-testid="app-withdraw" @click="ask('withdraw')">撤回登记</Button>
         </SheetFooter>
         <!-- 放在 SheetContent 里：嵌套挂载，确认框才会叠在抽屉遮罩之上 -->
         <Dialog :open="act === 'approve' || act === 'withdraw'" @update:open="(o) => !o && (act = null)">
           <DialogContent :class="['max-h-[92vh] overflow-y-auto sm:max-w-md', DIALOG_TOUCH]" data-testid="app-act-dialog">
             <DialogHeader>
               <DialogTitle>{{ act === 'approve' ? `通过「${cur?.project_name}」？` : `撤回「${cur?.project_name}」？` }}</DialogTitle>
-              <DialogDescription data-testid="approve-desc">{{ act === 'approve' ? `将为${cur?.customer_name}建客户（同信用代码则复用）和项目，挂在${cur?.agent.name}名下。${flow ? '项目进入「跟进」阶段，暂不开通年费许可；签合同后在项目详情「标记已签合同」时填许可日期。' : ''}` : '撤回后这张单子不再审核；要接着做，重新报备一张。' }}</DialogDescription>
+              <DialogDescription data-testid="approve-desc">{{ act === 'approve' ? `将为${cur?.customer_name}建客户（同信用代码则复用）和项目，挂在${cur?.agent.name}名下。${flow ? '项目进入「跟进」阶段，暂不开通年费许可；签合同后在项目详情「标记已签合同」时填许可日期。' : ''}` : '撤回后这张单子不再审核；要接着做，重新登记一张。' }}</DialogDescription>
             </DialogHeader>
             <template v-if="act === 'approve'">
               <fieldset v-if="!flow" class="grid grid-cols-1 gap-3 rounded-lg border p-3 sm:grid-cols-2" data-testid="approve-license">
@@ -213,10 +213,10 @@ import { todayYmd, plusYear } from '../../license.js'
         </Dialog>
 
         <ConfirmDanger v-if="cur" :open="act === 'reject'" :expect="cur.project_name" expect-label="项目名" :busy="busy" :error="actErr" :blocked="!comment.trim()"
-          :title="`驳回「${cur.project_name}」？`" description="驳回后代理商在「我的报备」里看到你的意见；要改了再报，得重新提交。" confirm-text="驳回"
+          :title="`驳回「${cur.project_name}」？`" description="驳回后服务商在「我的登记」里看到你的意见；改好后得重新提交一张登记单。" confirm-text="驳回"
           @update:open="(o) => !o && (act = null)" @confirm="run">
           <label for="reject-comment">驳回意见 <span class="text-destructive">*</span></label>
-          <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，代理商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />
+          <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，服务商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />
         </ConfirmDanger>
       </SheetContent>
     </Sheet>

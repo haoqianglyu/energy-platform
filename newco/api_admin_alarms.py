@@ -17,7 +17,7 @@ POST /api/admin/maintenance-windows/{id}/end        提前结束
 状态列的跳变（确认 / 关闭 / 屏蔽）由 99zc 的触发器记 alarm_event；指派、备注由 alarm_lifecycle 在同一事务里显式记。
 窗口时长上限按本人在该站对 maintenance 有写权限的最高角色（alarm_lifecycle.MAINT_MAX_S），超了 422 window_too_long。
 人员显示（二期第 18 段 PR-G）：看的人对该站是客户侧（_privileged 按站判）时，平台账号（authz.platform_account_sql）和对不上账号的历史登录名
-一律显示成「刻度云平台运维」、id 给 null（口径同操作日志 api_admin.customer_view）；代理商的人照常显示。指派只接受调用者自己的候选人（_assignable）。
+一律显示成「刻度云平台运维」、id 给 null（口径同操作日志 api_admin.customer_view）；服务商的人照常显示。指派只接受调用者自己的候选人（_assignable）。
 """
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ class AlarmItem(BaseModel):
     rule_text: str = _F("规则的触发 / 恢复条件")
     can_ack: bool = _F("本人在该站的角色能否确认（看板口径）")
     station_code: str = _F("项目编码")
-    agent_id: int | None = _F("所属代理商 id；客户侧角色一律为 null")
+    agent_id: int | None = _F("所属服务商 id；客户侧角色一律为 null")
     closed: bool = _F("已关闭")
     closed_at: str | None = _F("关闭时间")
     closed_by: UserRef | None = _F("关闭人；系统关闭（提示级自动关闭、超期归档、历史数据）为 null")
@@ -122,7 +122,7 @@ class AlarmItem(BaseModel):
         "系统：auto_recovered 提示级恢复自动关闭 / expired 超期未处理 / legacy 历史数据")
     close_note: str | None = _F("关闭说明")
     assignee: UserRef | None = _F("负责人")
-    assignee_lost: bool = _F("true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属代理商停用）；"
+    assignee_lost: bool = _F("true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属服务商停用）；"
                              "只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派")
     device_id: int | None = _F("设备 id（按对象尽力匹配；整站或网关级为 null）")
     suppressed: bool = _F("触发时落在维护窗口内（不计入统计，也不进未处理数）")
@@ -297,7 +297,7 @@ def _customer(sc: authz.AdminScope | None, agent_id: int | None) -> bool:
 
 
 def _lost(c, rows) -> frozenset[int]:
-    """assignee_lost = true 的告警 id：未关闭、有负责人，而负责人已停用或在该站上不再有 ACK_ROLES 角色（撤销、过期、代理商停用都在
+    """assignee_lost = true 的告警 id：未关闭、有负责人，而负责人已停用或在该站上不再有 ACK_ROLES 角色（撤销、过期、服务商停用都在
     station_users 里算掉了）。每站一次 station_users；要在归还连接之前调。"""
     by_station: dict[int, list] = {}
     for r in rows:
@@ -393,7 +393,7 @@ def _v422(loc: str, msg: str, code: str = "validation_failed", **extra):
             responses=_errs((400, "筛选、排序、游标、anchor 或时间范围不对（invalid_*）")), openapi_extra=_doc("alarms"))
 def admin_alarms(request: Request,
                  station_id: int | None = Query(None, description="项目（站）id"),
-                 agent_id: int | None = Query(None, description="代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）"),
+                 agent_id: int | None = Query(None, description="服务商 id（只给平台和服务商管理员；服务商只能传自己管辖的；客户侧或范围外 400 invalid_filter）"),
                  tenant_id: str | None = Query(None, max_length=64, description="租户（客户）id"),
                  severity: str | None = Query(None, description="级别，逗号分隔 critical,warning,info"),
                  cond: Literal["active", "recovered"] | None = Query(None, description="条件：active 触发中 / recovered 已恢复"),
@@ -408,7 +408,7 @@ def admin_alarms(request: Request,
                  sort: str | None = Query(None, description="active（默认：触发中置顶，再按开始时间倒序）/ -started_at / started_at / -severity"),
                  q: str | None = Query(None, description="搜索标题、对象，不分大小写包含匹配"),
                  lp: listing.CursorParams = Depends(listing.cursor_params)):
-    """跨项目告警列表，游标分页（同看板 /api/alarms、操作日志）。范围按角色：平台全部、代理商本代理商、租户管理员本租户、其余本项目。
+    """跨项目告警列表，游标分页（同看板 /api/alarms、操作日志）。范围按角色：平台全部、服务商本服务商、租户管理员本租户、其余本项目。
     每行在看板字段之外带处置状态、负责人、屏蔽和维护窗口标记、重复次数、上一条，以及本人能否处置（can_write）。"""
     sname = listing.parse_sort(sort, A.ALARM_SORTS, "active")
     if lp.anchor and sname not in A.ALARM_TIME_SORTS:
@@ -429,7 +429,7 @@ def admin_alarms(request: Request,
         if agent_id is not None and sc.kind not in ("platform", "agent"):
             raise ApiError(400, "agent_id filter is not available for customer-side roles", "invalid_filter")
         if agent_id is not None and sc.kind == "agent" and agent_id not in sc.agent_ids:
-            # 代理商只能筛自己管辖的代理商：否则同时在别的站有角色时，可借有无结果反推站的归属（Opus #55 建议 2）
+            # 服务商只能筛自己管辖的服务商：否则同时在别的站有角色时，可借有无结果反推站的归属（Opus #55 建议 2）
             raise ApiError(400, "agent_id is not one of your agents", "invalid_filter")
         args: dict = {}
         conds = []
@@ -568,7 +568,7 @@ def admin_alarm_assign(alarm_id: Annotated[int, Path(description="告警 id")], 
 
 def _assignable(c, sc: authz.AdminScope, station_id: int, agent_id: int | None) -> dict[int, tuple[str, str, frozenset[str]]]:
     """这个调用者在这个站上能指派给谁（候选人接口和指派接口共用一个集合）→ {账号 id: (登录名, 显示名, 可算的角色)}。
-    启用中、在该站上有 ACK_ROLES 角色、不是只读账号；调用者对该站是客户侧（_privileged 为假）时只算客户侧角色，不含平台 / 代理商的人。"""
+    启用中、在该站上有 ACK_ROLES 角色、不是只读账号；调用者对该站是客户侧（_privileged 为假）时只算客户侧角色，不含平台 / 服务商的人。"""
     allowed = authz.ACK_ROLES if _privileged(sc, agent_id) else authz.ACK_ROLES & authz.CUSTOMER_ROLES
     cand = {uid: roles & allowed for uid, roles in authz.station_users(c, station_id).items() if roles & allowed}
     rows = c.execute("SELECT id, login, display_name FROM users WHERE id = ANY(%s)", (list(cand),)).fetchall() if cand else []
@@ -580,8 +580,8 @@ def _assignable(c, sc: authz.AdminScope, station_id: int, agent_id: int | None) 
 def admin_alarm_assignees(alarm_id: Annotated[int, Path(description="告警 id")], request: Request):
     """这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色的账号，不含只读账号（demo-admin）。
     要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。
-    客户侧调用者（对该项目不是平台、也不是它所属代理商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，
-    不列平台管理员和代理商管理员。列表和指派接口接受的集合相同（二期第 18 段 PR-G 起，两处共用一个函数）。
+    客户侧调用者（对该项目不是平台、也不是它所属服务商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，
+    不列平台管理员和服务商管理员。列表和指派接口接受的集合相同（二期第 18 段 PR-G 起，两处共用一个函数）。
     已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -696,7 +696,7 @@ def _win_row(c, wid: int):
              openapi_extra=_doc("maintenance", True))
 def maintenance_create(body: MaintWindowBody, request: Request):
     """新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不计入统计，也不进未处理数；到期自动恢复。没有永久窗口：
-    时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。
+    时长上限按本人在该项目上的最高角色——平台管理员 30 天，服务商 / 租户管理员、管理员 7 天，运维员 24 小时。
     带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；
     该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。
     窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。"""

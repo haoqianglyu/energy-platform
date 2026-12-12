@@ -124,7 +124,7 @@ describe('开关开：型号详情「规格」页签', () => {
     expect($('spec-row-22').textContent).toContain('ct_ratio 100')
     for (const t of ['spec-new', 'spec-paste', 'spec-edit-22', 'spec-card-edit-22']) expect($(t), t).toBeTruthy()
   })
-  test('代理商只读：没有写按钮', async () => {
+  test('服务商只读：没有写按钮', async () => {
     me.value = withFlag('agent_admin', true); await mountAt(ModelDetail, '/models/2?tab=specs')
     expect($('specs-panel')).toBeTruthy()
     for (const t of ['spec-new', 'spec-paste', 'spec-edit-22', 'spec-card-edit-22']) expect($(t), t).toBe(null)

@@ -4,7 +4,7 @@ import { CircleSlash } from '@lucide/vue'
 import { computed } from 'vue'
 import { SUSPENDED_TEXT } from '../license.js'
 import { renewContact } from '../brand.js'
-// 经销商贴牌且填了联系方式：「续费请联系服务商：电话…」；没填 / 平台缺省保持原文案（P1-18，决策记录 2026-12-10 第 3 条）
+// 服务商贴牌且填了联系方式：「续费请联系服务商：电话…」；没填 / 平台缺省保持原文案（P1-18，决策记录 2026-12-10 第 3 条）
 const contact = computed(() => renewContact())
 defineProps({ what: { type: String, default: '报告' } })
 </script>

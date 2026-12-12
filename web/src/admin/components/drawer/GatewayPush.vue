@@ -56,7 +56,7 @@ const pushWhy = computed(() => {
   if (latest.value.seq === st.value?.running_seq) return `最新版本 #${latest.value.seq} 已在运行`
   return ''
 })
-// 代理商首次下发要由平台做：只作提示不置灰（最近 20 条看不全历史，由后端判，Codex 第 2 轮必修 3）
+// 服务商首次下发要由平台做：只作提示不置灰（最近 20 条看不全历史，由后端判，Codex 第 2 轮必修 3）
 const agentHint = computed(() => me.value?.role !== 'platform_admin' && st.value && !st.value.pushes.some((p) => p.status === 'applied' && p.initiator_role === 'platform'))
 const live = computed(() => st.value?.pushes.find((p) => LIVE.has(p.status)))
 // 回滚目标：曾经生效过、且不是当前运行的版本
@@ -115,7 +115,7 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
       <ol class="flex flex-col divide-y rounded-md border text-sm" data-testid="gw-push-list">
         <li v-for="p in st.pushes" :key="p.id" class="flex flex-col gap-0.5 px-3 py-2" data-testid="gw-push-row">
           <div class="flex items-center justify-between gap-2">
-            <span class="tabular-nums">{{ p.kind === 'rollback' ? '回滚到' : '下发' }} #{{ p.seq }}<span class="ml-2 text-xs text-muted-foreground">{{ p.initiator_role === 'agent' ? '代理商' : '平台' }}</span></span>
+            <span class="tabular-nums">{{ p.kind === 'rollback' ? '回滚到' : '下发' }} #{{ p.seq }}<span class="ml-2 text-xs text-muted-foreground">{{ p.initiator_role === 'agent' ? '服务商' : '平台' }}</span></span>
             <span class="ac-badge" :data-ac="TONE[p.status]" data-testid="gw-push-status">{{ PUSH_STATUS[p.status] || p.status }}</span>
           </div>
           <div class="text-xs text-muted-foreground tabular-nums">{{ stamp(p.created_at) }}<template v-if="p.attempts > 1"> · 已发布 {{ p.attempts }} 次</template></div>

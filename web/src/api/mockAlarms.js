@@ -2,7 +2,7 @@
 // 写操作（PR-J）在内存里模拟，规则同后端：确认幂等；指派只收候选人（422 invalid_assignee）、已关闭 409 alarm_closed；备注 1–1000 字、已关闭也能加；
 // 关闭只收五种人工原因、「其他」要说明，触发中 409 alarm_active、已关闭 409 alarm_closed。候选人里的「临时 周工」授权刚到期：指派给他 422，之后候选人里就没有他。
 // 刷新页面后内存状态丢失，回到固定数据。
-// 范围由 mock.js 传入 sees(站 id)。按角色看到的（截图用）：平台全部（有严重）；代理商管理员（惠山两站）只有警告和提示；
+// 范围由 mock.js 传入 sees(站 id)。按角色看到的（截图用）：平台全部（有严重）；服务商管理员（惠山两站）只有警告和提示；
 // 租户管理员（演示站）没有未处理；本项目角色（实验台）有严重。标 mine 的两条在输出时指派给当前登录的人（「我负责的」页签；巡查员没有写能力，不会被指派）。
 // 行带上 PR-G 才加的 assignee_lost。平台账号（PLAT）做过的事，客户侧看时照后端遮成「刻度云平台运维」、id 为 null（PR-G 口径）。
 // 详情（PR-I）：时间线由行上的字段推出来（触发、再次触发、确认、指派、备注、恢复、关闭、进入维护窗口），冷站有一个生效中的整站窗口；1 ↔ 7 是前后链。
@@ -30,7 +30,7 @@ const MASKED = { id: null, login: '刻度云平台运维', display_name: '刻度
 const ME = 'ME'   // 当前登录的人（输出时换成 meRef）：标 mine 的两条指派给他；写操作的操作人
 const OP2 = { id: 102, login: 'lab-op2', display_name: '运维员乙' }, TEMP = { id: 103, login: 'lab-temp', display_name: '临时 周工' }
 const AGT = { id: 201, login: 'agent_demo', display_name: '无锡代理 赵经理' }
-// 候选人（GET .../assignees）：[账号, 该站上的角色]；客户侧调用者不列平台和代理商的人；当前登录的人（有写能力）也在里面
+// 候选人（GET .../assignees）：[账号, 该站上的角色]；客户侧调用者不列平台和服务商的人；当前登录的人（有写能力）也在里面
 const CANDS = { 11: [[LAB, 'site_manager'], [OP2, 'operator'], [TEMP, 'operator']], 12: [[LAB, 'site_manager'], [OP2, 'operator']],
   21: [[WX, 'operator'], [AGT, 'agent_admin']], 22: [[WX, 'operator'], [AGT, 'agent_admin']], 31: [[OPS, 'operator']] }
 const ROLE_RANK = ['platform_admin', 'agent_admin', 'tenant_admin', 'site_manager', 'operator']
@@ -164,7 +164,7 @@ function candidates(raw, { customer, me }) {
   const list = (CANDS[raw.station_id] || []).filter(([u]) => !expired.has(u.id)).map(([u, role]) => ({ u, role }))
   if (!customer) list.push({ u: PLAT, role: 'platform_admin' })
   const mine = ROLE_RANK.includes(me?.role) ? [{ u: ME, role: me.role }] : []
-  // 当前登录的人只出一次（模拟账号的登录名可能和上面某个固定账号相同）；客户侧不列平台和代理商的人
+  // 当前登录的人只出一次（模拟账号的登录名可能和上面某个固定账号相同）；客户侧不列平台和服务商的人
   return [...mine, ...list.filter((c) => c.u.login !== me?.username && (!customer || !['platform_admin', 'agent_admin'].includes(c.role)))]
 }
 function writeOp(op, raw, body, ctx) {

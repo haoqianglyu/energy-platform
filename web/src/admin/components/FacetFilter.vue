@@ -1,5 +1,5 @@
 <script setup>
-// 列表上方的分面筛选（多选 Popover），样式同项目 / 代理商页。opts: [{ v, t, n }]。
+// 列表上方的分面筛选（多选 Popover），样式同项目 / 服务商页。opts: [{ v, t, n }]。
 // 两种用法：set = 调用方的 reactive(Set)；或 v-model:sel = 数组（服务端列表 useServerList 的多值筛选）。
 import { computed } from 'vue'
 import { CirclePlus, Check } from '@lucide/vue'

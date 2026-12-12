@@ -36,7 +36,7 @@ export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.g
 export const addDays = (s, n) => { const d = new Date(`${s}T00:00:00`); d.setDate(d.getDate() + n); return ymd(d) }
 /** 加 n 年再减一天：2026-11-16 起一年 → 2027-11-15 */
 export const plusYear = (s, n = 1) => { const d = new Date(`${s}T00:00:00`); d.setFullYear(d.getFullYear() + n); d.setDate(d.getDate() - 1); return ymd(d) }
-/** 北京时间的今天（报备通过、续费的许可起始日默认值；原来取浏览器本地日期，非北京时区在北京 0–8 点会早一天） */
+/** 北京时间的今天（登记通过、续费的许可起始日默认值；原来取浏览器本地日期，非北京时区在北京 0–8 点会早一天） */
 export const todayYmd = () => todayBJ()
 
 /** 剩余天数的一句话 */
@@ -52,7 +52,7 @@ const ADMIN_ROLES = ['site_manager', 'tenant_admin', 'agent_admin', 'platform_ad
 /**
  * 看板顶部横幅：expiring 且 ≤ 30 天 → 只给管理类角色（≤ 7 天变醒目）；grace / suspended / archive_due → 所有人。
  * 返回 { tone: 'notice' | 'urgent' | 'grace' | 'suspended', title, text } 或 null。只在站内显示，不发短信 / 邮件。
- * contact = 经销商的客服联系方式（brand.js renewContact，P1-18）；有就接在「请联系服务商续费」后面，空 = 原文案
+ * contact = 服务商的客服联系方式（brand.js renewContact，P1-18）；有就接在「请联系服务商续费」后面，空 = 原文案
  */
 export function bannerFor(l, roles = [], contact = '') {
   if (!l || l.kind === 'internal') return null

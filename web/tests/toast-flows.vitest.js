@@ -36,7 +36,7 @@ const APP = { id: 7, status: 'pending', agent_id: 3, agent: { id: 3, name: '杭�
 test.each([
   ['有项目名称：显示项目名称', { project_name: '恒拓精密 1 号空压站', station_code: 'st-543724ea' }, '已通过，已创建项目：恒拓精密 1 号空压站'],
   ['没有名称：退回站码', { project_name: '', station_code: 'st-543724ea' }, '已通过，已创建项目：st-543724ea'],
-])('报备审核点「通过并建项目」，%s', async (_, ret, text) => {
+])('登记审核点「通过并建项目」，%s', async (_, ret, text) => {
   me.value = { role: 'platform_admin', caps: { projects: { scope: 'platform', access: 'rw' } } }
   Object.assign(api, { applications: async () => ({ ...page([APP]), summary: { pending: 1 } }), application: async () => APP, agents: async () => ({ items: [] }), gateways: async () => ({ counts: { offline: 0 } }), licenses: async () => ({ total: 0 }),
     approveApplication: vi.fn(async () => ({ ...APP, status: 'approved', ...ret })) })

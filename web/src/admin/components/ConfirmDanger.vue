@@ -1,5 +1,5 @@
 <script setup>
-// 危险操作确认框：输入 expect（如代理商编码）才能点确认；确认时 emit('confirm', 输入值)，由调用方带进请求的 confirm 字段。
+// 危险操作确认框：输入 expect（如服务商编码）才能点确认；确认时 emit('confirm', 输入值)，由调用方带进请求的 confirm 字段。
 import { ref, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'

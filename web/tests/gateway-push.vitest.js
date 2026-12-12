@@ -109,7 +109,7 @@ describe('GatewayPush', () => {
     w.unmount()
   })
 
-  test('代理商有写能力：能下发，但看不到切换来源', async () => {
+  test('服务商有写能力：能下发，但看不到切换来源', async () => {
     me.value = { role: 'agent_admin', caps: RW }
     api.configPush = async () => ST()
     const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()

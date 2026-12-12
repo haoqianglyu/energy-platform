@@ -625,7 +625,7 @@ class SiteNamePromptTest(unittest.TestCase):
         self.assertEqual(checks["unverified_numbers"], {})
 
     def test_short_numeric_name_does_not_hide_numbers(self):
-        """钉：项目名就是一个数字（报备允许 1 个字）时，摘名字不能把别的数字拆开——名字叫「7」，「运行 77 次」的 77 仍标未核实，
+        """钉：项目名就是一个数字（登记允许 1 个字）时，摘名字不能把别的数字拆开——名字叫「7」，「运行 77 次」的 77 仍标未核实，
         单独写的名字「7」不标。把摘名字改回不看前后的 str.replace → 红。"""
         got = materialize({"summary": "运行 77 次，压力 0.7 MPa。", "findings": []}, [], [], [], {"st-x9": "7"})[2]
         self.assertEqual(got["unverified_numbers"], {"summary": ["77 次", "0.7 MPa"]})

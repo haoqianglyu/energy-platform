@@ -106,7 +106,7 @@ export const api = {
   returnAsset: (id, note) => req('POST', `/admin/assets/${id}/return`, { note }),
   scrapAsset: (id, reason, confirm_sn) => req('POST', `/admin/assets/${id}/scrap`, { reason, confirm_sn }),
   // 型号库（/api/admin/models*，第 2 段）
-  // 站房类型字典（P7，/api/admin/station-types）：代理商只拿到启用的
+  // 站房类型字典（P7，/api/admin/station-types）：服务商只拿到启用的
   stationTypes: () => req('GET', '/admin/station-types').then((r) => r.items),
   createStationType: (b) => req('POST', '/admin/station-types', b),
   updateStationType: (code, b) => req('PATCH', `/admin/station-types/${code}`, b),
@@ -126,7 +126,7 @@ export const api = {
   updateModel: (id, b) => req('PATCH', `/admin/models/${id}`, b),
   createVariant: (id, b) => req('POST', `/admin/models/${id}/variants`, b),
   updateVariant: (id, vid, b) => req('PATCH', `/admin/models/${id}/variants/${vid}`, b),
-  // 规格（P2-01b，开关 MODEL_SPEC，关时 404）：读 = 平台 / 代理商管理员（代理商只看启用的），写只给平台管理员
+  // 规格（P2-01b，开关 MODEL_SPEC，关时 404）：读 = 平台 / 服务商管理员（服务商只看启用的），写只给平台管理员
   specs: (id) => req('GET', `/admin/models/${id}/specs`).then((r) => r.items),
   createSpec: (id, b) => req('POST', `/admin/models/${id}/specs`, b),
   updateSpec: (id, sid, b) => req('PATCH', `/admin/models/${id}/specs/${sid}`, b),   // 只改后缀时完整型号不重拼：要改一起传 model_no
@@ -203,7 +203,7 @@ export const api = {
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),
-  // 贴牌（P1-17 接口，P1-18 前端）：当前账号看到的品牌（station_id 可选）；代理商的品牌设置读写、三张图上传（PNG 的 base64）/ 删除
+  // 贴牌（P1-17 接口，P1-18 前端）：当前账号看到的品牌（station_id 可选）；服务商的品牌设置读写、三张图上传（PNG 的 base64）/ 删除
   currentBrand: (stationId) => req('GET', `/brand?${qs({ station_id: stationId })}`),
   agentBrand: (id) => req('GET', `/admin/agents/${id}/brand`),
   saveAgentBrand: (id, b) => req('PATCH', `/admin/agents/${id}/brand`, b),
@@ -243,11 +243,11 @@ export function draftConflict(e) {
 export function errText(e) {
   const d = e?.detail || e?.message || ''
   if (/station type|站房类型/.test(d)) return /already exists/.test(d) ? '站房类型编码已存在' : d   // 站房类型的报错原话就是中文，别被下面按关键词的翻译误伤
-  if (e?.status === 409 && /credit_code/.test(d)) return '该统一社会信用代码已被其他代理商使用'
-  if (e?.status === 409 && /code/.test(d)) return '代理商编码已存在'
+  if (e?.status === 409 && /credit_code/.test(d)) return '该统一社会信用代码已被其他服务商使用'
+  if (e?.status === 409 && /code/.test(d)) return '服务商编码已存在'
   if (e?.status === 409 && /login/.test(d)) return '登录名已被占用'
   if (e?.status === 409 && /limit|上限|50/.test(d)) return '该项目的有效授权已达上限（50 条）'
-  if (e?.status === 409 && /报备单|application is/.test(d)) return '这张报备单已被审核或撤回，请刷新'
+  if (e?.status === 409 && /登记单|application is/.test(d)) return '这张登记单已被审核或撤回，请刷新'
   if (e?.status === 403) return '没有权限执行此操作'
   return d.replace(/^\w+: /, '') || '请求失败'
 }

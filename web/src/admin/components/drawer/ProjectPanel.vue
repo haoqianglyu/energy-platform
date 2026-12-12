@@ -1,6 +1,6 @@
 <script setup>
-// 项目抽屉：客户、代理商 / 服务商、地址、站房类型、年费许可、网关在线数 / 设备数、跨区标记；操作 = 打开看板、查看设备。
-// 字段沿用列表接口的角色裁剪（客户侧没有代理商编码、报备单）；报备单、换代理商、改许可、保留天数、谁能访问只在详情页。
+// 项目抽屉：客户、服务商、地址、站房类型、年费许可、网关在线数 / 设备数、跨区标记；操作 = 打开看板、查看设备。
+// 字段沿用列表接口的角色裁剪（客户侧没有服务商编码、登记单）；登记单、换服务商、改许可、保留天数、谁能访问只在详情页。
 import { ref, computed, watch } from 'vue'
 import { MonitorPlay, Cpu } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
@@ -40,7 +40,7 @@ watch(() => p.value?.id, async (id) => {
     <template v-if="p">
       <dl class="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-3 text-sm" data-testid="drawer-fields">
         <dt class="text-muted-foreground">客户</dt><dd>{{ p.tenant?.name || '—' }}</dd>
-        <template v-if="scope !== 'agent' && p.agent"><dt class="text-muted-foreground">{{ scope === 'platform' ? '代理商' : '服务商' }}</dt>
+        <template v-if="scope !== 'agent' && p.agent"><dt class="text-muted-foreground">服务商</dt>
           <dd class="flex items-center gap-1.5">{{ p.agent.name }}<Badge v-if="scope === 'platform' && p.agent.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge></dd></template>
         <dt class="text-muted-foreground">地址</dt><dd>{{ p.address || '—' }}</dd>
         <dt class="text-muted-foreground">站房类型</dt><dd>{{ p.station_type_name || '—' }}</dd>

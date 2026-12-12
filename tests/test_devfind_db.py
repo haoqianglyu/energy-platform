@@ -15,7 +15,7 @@ from newco import api  # noqa: F401  先加载 api（路由由它挂载）
 from newco import authz
 
 DSN = os.environ.get("TEST_DB_DSN")
-NOT_PLATFORM = ("agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent")   # 代理商、租户管理员、管理员、运维员、巡查员、AI 巡检
+NOT_PLATFORM = ("agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent")   # 服务商、租户管理员、管理员、运维员、巡查员、AI 巡检
 URL = "/api/sites/{site}/devices/find"
 
 
@@ -121,7 +121,7 @@ class DevFindDbTest(unittest.TestCase):
 
     # ---------- 权限 ----------
     def test_only_platform_admin(self):
-        """问答只给平台用（规划 P2-12a 拍板），找设备同一条边界：代理商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，
+        """问答只给平台用（规划 P2-12a 拍板），找设备同一条边界：服务商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，
         对看不见的站同样 403（不先暴露站在不在）；未登录 401；平台管理员 200。"""
         lab = {"code": "st-lab-01", "id": self.q("SELECT id FROM station WHERE code = 'st-lab-01'")[0]}
         demo = {"code": "st-demo-01", "id": self.q("SELECT id FROM station WHERE code = 'st-demo-01'")[0]}

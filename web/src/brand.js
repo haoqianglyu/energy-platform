@@ -1,7 +1,7 @@
-// 品牌：平台缺省（刻度云）+ 登录后按 GET /api/brand 覆盖成经销商的牌子（P1-18，规划 3.7）。图形标见 components/BrandLogo.vue。
+// 品牌：平台缺省（刻度云）+ 登录后按 GET /api/brand 覆盖成服务商的牌子（P1-18，规划 3.7）。图形标见 components/BrandLogo.vue。
 // - PLATFORM：平台自己的牌子，常量。登录页、favicon / PWA 图标、页脚备案号一直用它（第二期才按网址换，规划 3.7）。
 // - brand：响应式，页头 / 侧栏 / 页面标题 / 打印页眉 / 客服行都读它。未登录、取失败 = 平台缺省。
-// - 一个账号跨两家代理商时按当前项目取（station_id）：切项目再取一次；先发的请求后回来不覆盖后发的（loadBrand 的序号）。
+// - 一个账号跨两家服务商时按当前项目取（station_id）：切项目再取一次；先发的请求后回来不覆盖后发的（loadBrand 的序号）。
 // 本文件只放状态和纯函数，不引数据层（登录页首屏也会引它）；取数函数由调用方传进来。
 import { reactive, watch } from 'vue'
 
@@ -64,11 +64,11 @@ export async function loadBrand(fetcher, stationId = null) {
   return true
 }
 
-/** 经销商贴牌中（不是平台缺省） */
+/** 服务商贴牌中（不是平台缺省） */
 export const isAgent = (b = brand) => b.source === 'agent'
-/** 页面标题里的牌子：「名称 · 副标题」（经销商没填副标题就只有名称） */
+/** 页面标题里的牌子：「名称 · 副标题」（服务商没填副标题就只有名称） */
 export const brandTitle = (b = brand) => (b.tagline ? `${b.name} · ${b.tagline}` : b.name)
-/** 是否显示「技术支持：刻度云」：只在经销商贴牌、且没被平台关掉时 */
+/** 是否显示「技术支持：刻度云」：只在服务商贴牌、且没被平台关掉时 */
 export const showPoweredBy = (b = brand) => isAgent(b) && !!b.show_powered_by
 /** 客服联系方式一行：「称呼 电话 邮箱 · 服务时间」；四项都空 → ''（调用方不显示这一行，保留原文案） */
 export function supportText(s) {
@@ -77,10 +77,10 @@ export function supportText(s) {
   const hours = (s.hours || '').trim()
   return [main, hours].filter(Boolean).join(' · ')
 }
-/** 看板上「续费请联系服务商」后面接的经销商联系方式：只有经销商贴牌时给（平台缺省维持原文案，现有页面不变） */
+/** 看板上「续费请联系服务商」后面接的服务商联系方式：只有服务商贴牌时给（平台缺省维持原文案，现有页面不变） */
 export const renewContact = (b = brand) => (isAgent(b) ? supportText(b.support) : '')
 
-// 页面标题（看板 / 管理平台）：跳页时写，牌子换了（取到经销商的、切项目、退出复位）再写一次
+// 页面标题（看板 / 管理平台）：跳页时写，牌子换了（取到服务商的、切项目、退出复位）再写一次
 export const boardTitle = (to) => (to.meta.title ? `${to.meta.title} · ${brand.name}` : brandTitle())
 export const adminTitle = (to) => `${to.meta.title ? to.meta.title + ' · ' : ''}${brand.name}管理平台`
 export function syncTitle(router, fmt) {

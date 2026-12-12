@@ -3,9 +3,9 @@
     TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_admin_twin_db
 
 没设 TEST_DB_DSN 时跳过（CI 的 python-tests 有临时库）。测试数据一律 zz-twin-p4 前缀，clean() 收拾。
-两个站：A（示例代理商名下，3 台空压机 + 计量 c1 的电表）、B（别的代理商名下，1 块电表）。6 个种子账号：平台管理员、
-代理商管理员 agent_demo（管 A 不管 B）、租户管理员 demo-admin（演示账号，只读名单）、lab / demo-operator / viewer（另授 A 的
-管理员 / 运维员 / 巡查员）。钉住：6 角色 × 12 个接口的权限矩阵（含编辑器 F0 的模板和测点清单）；代理商碰别家项目 404；只读账号写 403；draft_rev 冲突 409；
+两个站：A（示例服务商名下，3 台空压机 + 计量 c1 的电表）、B（别的服务商名下，1 块电表）。6 个种子账号：平台管理员、
+服务商管理员 agent_demo（管 A 不管 B）、租户管理员 demo-admin（演示账号，只读名单）、lab / demo-operator / viewer（另授 A 的
+管理员 / 运维员 / 巡查员）。钉住：6 角色 × 12 个接口的权限矩阵（含编辑器 F0 的模板和测点清单）；服务商碰别家项目 404；只读账号写 403；draft_rev 冲突 409；
 发布 422 带逐项清单；发布 / 回滚 / 撤回后看板布局立即是新内容；rollback_of；每个写接口一行审计；512 KB 上限 413；导入坏 JSON 422。
 """
 import json
@@ -173,7 +173,7 @@ class AdminTwinDbTest(unittest.TestCase):
     # ---------- 权限 ----------
     def test_matrix_six_roles(self):
         """6 角色 × 12 个接口（A 站）：状态 / 预览 / 版本 / 导出自动底图 6 个角色都 200；草稿原文、导出草稿 / 版本原文（Codex 第 1 轮必须修 1）、
-        编辑器的模板和测点清单（F0）和写接口只有平台 / 代理商过了权限（后面按业务状态 2xx / 404 / 409），其余 403。"""
+        编辑器的模板和测点清单（F0）和写接口只有平台 / 服务商过了权限（后面按业务状态 2xx / 404 / 409），其余 403。"""
         for login, role in SIX:
             for method, path, body in self.calls():
                 with self.subTest(role=role, method=method, path=path):
@@ -207,7 +207,7 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertTrue(self.ok(self.req("agent_demo", "GET", self.url()))["can_edit"])
 
     def test_other_projects_out_of_scope(self):
-        """代理商碰别家代理商的项目、管理员碰没授权的项目：读写一律 404（同 api_admin_devcfg）；平台管理员照常。不存在的项目 404。"""
+        """服务商碰别家服务商的项目、管理员碰没授权的项目：读写一律 404（同 api_admin_devcfg）；平台管理员照常。不存在的项目 404。"""
         for login in ("agent_demo", "lab"):
             for method, path, body in self.calls(ST_B):
                 with self.subTest(who=login, method=method, path=path):
@@ -264,17 +264,17 @@ class AdminTwinDbTest(unittest.TestCase):
             self.assertEqual((c3["name"], c3["measures"], c3["value"], c3["quality"], c3["age_s"]), ("排气温度", None, None, None, None))
             for x in (f"{ST_B}-m1", B_NAME, f"{ST_A}-gone", "已移出的表"):
                 self.assertNotIn(x, r.text, who)
-        # B 站（别的代理商）：平台管理员拿到的只有 B 的测点
+        # B 站（别的服务商）：平台管理员拿到的只有 B 的测点
         b = self.ok(self.req("platform-admin", "GET", self.url("/library", ST_B)))
         self.assertEqual([p["ref"] for p in b["points"]], [f"{ST_B}-m1:p_total"])
         self.assertEqual(self.su.execute("SELECT count(*) FROM audit_log WHERE station_id = %s", (a,)).fetchone()[0], 0)   # 读接口不记审计
 
     def test_mixed_role_agent_only_writes_own_agent_projects(self):
-        """混合角色（库里的授权约束现在造不出来，这里直接构造 Principal）：甲站代理商管理员、乙站只是巡查员 → 乙站能读不能写（404），
+        """混合角色（库里的授权约束现在造不出来，这里直接构造 Principal）：甲站服务商管理员、乙站只是巡查员 → 乙站能读不能写（404），
         can_edit 为假（同 api_admin_devcfg._visible，Codex P1）。"""
         uid = self.su.execute("SELECT id FROM users WHERE login = 'agent_demo'").fetchone()[0]
-        user = {"id": uid, "login": "agent_demo", "display_name": "示例代理商管理员", "tenant_id": None}
-        P = self.authz.from_rows(user, [("agent_admin", "代理商管理员", None, None, None, None, None, self.agent, "示例代理商", [self.sid[ST_A]]),
+        user = {"id": uid, "login": "agent_demo", "display_name": "示例服务商管理员", "tenant_id": None}
+        P = self.authz.from_rows(user, [("agent_admin", "服务商管理员", None, None, None, None, None, self.agent, "示例服务商", [self.sid[ST_A]]),
                                         ("viewer", "巡查员", self.tenant, "示例集团", None, ST_B, ST_B, None, None, [self.sid[ST_B]])])
         with mock.patch.object(self.authz, "principal", lambda c, request: P):
             self.assertFalse(self.ok(self.req("agent_demo", "GET", self.url(st=ST_B)))["can_edit"])
@@ -293,7 +293,7 @@ class AdminTwinDbTest(unittest.TestCase):
         r = self.req("platform-admin", "PUT", self.url("/draft"), json={"draft_rev": 0, "mode": "overlay", "content": ov()})
         self.assertEqual((r.status_code, r.json()["code"]), (409, "draft_conflict"))
         d = r.json()["detail"]
-        self.assertEqual((d["draft_rev"], d["by"]), (1, "示例代理商管理员"))
+        self.assertEqual((d["draft_rev"], d["by"]), (1, "示例服务商管理员"))
         self.assertTrue(d["at"])
         self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url("/draft")))["content"], rename(f"{ST_A}-c1", "甲改的"))
         for method, path, body in (("DELETE", self.url("/draft?draft_rev=0"), None), ("POST", self.url("/publish"), {"draft_rev": 0}),
@@ -504,8 +504,8 @@ class AdminTwinDbTest(unittest.TestCase):
         self.publish(ov(), who="platform-admin")
         self.publish(rename(f"{ST_A}-c1", "x"), who="agent_demo")
         by = lambda who: [i["created_by"] for i in self.ok(self.req(who, "GET", self.url("/versions")))["items"]]   # noqa: E731
-        self.assertEqual(by("viewer"), ["示例代理商管理员", "刻度云平台运维"])
-        self.assertEqual(by("agent_demo")[0], "示例代理商管理员")
+        self.assertEqual(by("viewer"), ["示例服务商管理员", "刻度云平台运维"])
+        self.assertEqual(by("agent_demo")[0], "示例服务商管理员")
         self.assertNotEqual(by("platform-admin")[1], "刻度云平台运维")
 
     def test_customer_sees_draft_editor_masked(self):
@@ -515,10 +515,10 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertNotEqual(pa, "刻度云平台运维")
         self.assertEqual(self.ok(self.req("viewer", "GET", self.url()))["draft"]["by"], "刻度云平台运维")
         self.assertEqual(self.req("viewer", "GET", self.url("/draft")).status_code, 403)
-        self.assertEqual(self.ok(self.req("agent_demo", "GET", self.url("/draft")))["by"], pa)   # 本代理商项目上的代理商看原名
+        self.assertEqual(self.ok(self.req("agent_demo", "GET", self.url("/draft")))["by"], pa)   # 本服务商项目上的服务商看原名
         self.assertEqual(self.ok(self.req("agent_demo", "GET", self.url()))["draft"]["by"], pa)
         self.save(ov(), who="agent_demo")
-        self.assertEqual(self.ok(self.req("viewer", "GET", self.url()))["draft"]["by"], "示例代理商管理员")
+        self.assertEqual(self.ok(self.req("viewer", "GET", self.url()))["draft"]["by"], "示例服务商管理员")
 
     def test_board_warning_unchanged_for_overlay_orphan(self):
         """自审建议 1：已发布的改动层只有孤儿项时，看板 layout_warning 仍为 None（改动层合并问题只给管理接口）；预览里有 info。"""
@@ -528,7 +528,7 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertIn(("info", "overlay_orphan"), {(i["level"], i["code"]) for i in p["issues"]})
 
     def test_board_can_edit_and_hints_only_for_editors(self):
-        """PR-9a：看板布局 can_edit 只对能编辑这个站的人为真（平台、本代理商；演示账号、客户侧、巡查员为假）；layout_warning 只给
+        """PR-9a：看板布局 can_edit 只对能编辑这个站的人为真（平台、本服务商；演示账号、客户侧、巡查员为假）；layout_warning 只给
         can_edit 的人；编译提醒 issues 不下发。已发布的整份文档里有悬空引用（#132 Opus 老问题 1 的两处）：6 个角色的看板响应都不含。"""
         doc = {"schema": "newco.twin.site/2", "station": ST_A, "assets": [
             {"id": "c1", "template": "compressor.screw", "device": f"{ST_A}-c1", "part_of": "zz-foreign-b9"},
