@@ -322,3 +322,20 @@ test('细长站换方向的状态不残留：竖屏、收益不够、手写 home
     expect(S.homeWall).toBe(false); expect(S.long).toBe(false)       // 换成宽站
   } finally { viewport(1280, 800) }
 })
+
+// 带视角条（views）时的默认镜头和 view offset 也和合并前（1294a54）逐位一致：手机低档画质（视角条避让 58 px）、电脑高档（50 px）（Codex #193 第 2 轮）
+const LOWQ = { tier: 'low', pixelRatio: 1.5, shadows: false, fps: 30, labels: 8 }
+const BEFORE_VIEWS = {
+  'long 390×700 low': [11.898, 14.813, 3.687, 2.196, 1.23, 0, 27.969, 47.284],
+  'demo 390×700 low': [18.391, 24.832, 6.335, 1.719, 1.492, 0, -23.482, 37.601],
+  'demo 1280×800 high': [8.21, 15.064, 11.802, 1.719, 1.492, 0, 11.992, 1.229],
+  'long 1280×800 high': [10.012, 10.609, 4.846, 2.196, 1.23, 0, 83.853, 56.581],
+}
+test.each(Object.keys(BEFORE_VIEWS))('带视角条的默认镜头和合并前一致：%s', async (k) => {
+  const [site, size, tier] = k.split(' '), [W, H] = size.split('×').map(Number)
+  viewport(W, H)
+  const { S } = await mount3d(site === 'demo' ? demo() : read('tests/fixtures/twin-long-site.json'), { devices: {} }, { views: true, ...(tier === 'low' ? { quality: LOWQ } : {}) }).finally(() => viewport(1280, 800))
+  expect(S.homeWall).toBe(false)
+  const got = [...camAt(S), +S.offset.x.toFixed(3), +S.offset.y.toFixed(3)]
+  got.forEach((v, i) => expect(v, `${k} 第 ${i} 位`).toBeCloseTo(BEFORE_VIEWS[k][i], 2))
+})

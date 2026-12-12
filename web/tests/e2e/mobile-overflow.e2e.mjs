@@ -349,6 +349,23 @@ async function main() {
           else if (/\btw2d-scroll\b/.test(r.cls) || r.sw > r.cw) problems.push(`${s} 要横向滚动：内容宽 ${r.sw} / 可见 ${r.cw}${/\btw2d-scroll\b/.test(r.cls) ? '，进了横滑模式（tw2d-scroll）' : ''}`)
         }
         if (pg.twin) for (const m of await twinCheck(page, TWIN_SMALL)) problems.push(m)
+        if (pg.corner) {   // 这块缩在画框右下角（手机 3D 视角条，#193）：贴右、贴底（≤ 16 px），宽不超过画框的 maxW；画面上的设备标签一个都不压
+          const { el, box, maxW } = pg.corner
+          const r = await page.evaluate(({ el, box }) => {
+            const e = document.querySelector(el), b = e?.closest(box)
+            if (!e || !b) return null
+            const q = e.getBoundingClientRect(), f = b.getBoundingClientRect()
+            const hit = [...b.querySelectorAll('.tw3-lbl')].filter((l) => l.offsetParent && getComputedStyle(l).visibility !== 'hidden' && getComputedStyle(l).opacity !== '0').map((l) => [l.textContent.trim(), l.getBoundingClientRect()])
+              .filter(([, a]) => a.right > q.left && a.left < q.right && a.bottom > q.top && a.top < q.bottom).map(([t]) => t)
+            return { right: f.right - q.right, bottom: f.bottom - q.bottom, w: q.width / f.width, hit }
+          }, { el, box })
+          if (!r) problems.push(`找不到 ${el}（或它不在 ${box} 里）`)
+          else {
+            if (r.right < 0 || r.right > 16 || r.bottom < 0 || r.bottom > 16) problems.push(`${el} 应贴在画框右下角：离右 ${Math.round(r.right)} px、离底 ${Math.round(r.bottom)} px`)
+            if (r.w > maxW) problems.push(`${el} 宽占画框 ${Math.round(r.w * 100)}%，应 ≤ ${Math.round(maxW * 100)}%（缩成右下角小条，不横贯底部）`)
+            if (r.hit.length) problems.push(`${el} 压住了设备标签：${r.hit.join('、')}`)
+          }
+        }
         if (pg.minH) {   // 这块的高度下限（1280 展示模式的工艺图，组态孪生图-3D方案 §4）
           const h = await page.locator(pg.minH[0]).first().evaluate((el) => el.getBoundingClientRect().height).catch(() => 0)
           if (h < pg.minH[1]) problems.push(`${pg.minH[0]} 高 ${Math.round(h)} px，应 ≥ ${pg.minH[1]} px`)

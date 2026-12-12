@@ -19,6 +19,7 @@ import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/mode
 import { createLibrary } from '../../twin/library/models.js'
 import { buildScene, libStatusOf, derivedView } from '../../twin/scene.js'
 import { nodes2dOf } from '../../twin/place3d.js'
+import { shouldSwitch } from '../../twin/framing.js'
 import { fromLegacy } from '../../twin/legacy3d.js'
 import { stateIconSvg } from './stateIconSvg.js'
 import { kindShort, simStation } from '../../twin/sim.js'
@@ -323,14 +324,13 @@ const homeDir = () => {   // 每次先清 homeWall（只有 bestDerivedDir 换�
 // 细长站放进宽画框（电脑看板 / 管理平台 3D 预览）时，从一端斜看会斜成一条对角线、两边大片空白（Fable 12-12 评审），正面看反而更满；
 // 画框窄的时候仍是从一端看更满。差不多大（10% 以内）时按站形（derivedDir）定，不来回跳
 // 换方向时连整块车间墙一起框（取景平时只框墙上的标签点，墙身贴着总管；换个方向墙身会出画）：带着墙还明显更大才换
-const SWITCH_GAIN = 0.9   // 换方向要镜头近 10% 以上，差不多大时不换（不来回跳）
 function bestDerivedDir() {
   const pref = derivedDir()
   if (!S.long) return pref                                     // 只改细长站；宽站照旧
   const other = DIR_DERIVED, boxes = homeBoxes()
   const walls = [...S.plant.devices.values()].map((x) => x.wallBox).filter(Boolean)
   const a = frame(boxes, pref), b = frame([...boxes, ...walls], other)
-  if (!(b.pos.distanceTo(b.target) < a.pos.distanceTo(a.target) * SWITCH_GAIN)) return pref
+  if (!shouldSwitch(a.pos.distanceTo(a.target), b.pos.distanceTo(b.target))) return pref   // 近 10% 以上才换（twin/framing.js）
   S.homeWall = walls.length > 0
   return other
 }

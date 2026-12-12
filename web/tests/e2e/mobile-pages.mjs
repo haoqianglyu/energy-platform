@@ -93,8 +93,8 @@ export const PAGES = [
   // 窄手机（计划 §9.3 第 2 条）：360 / 375 / 390 三个宽度，空压机 1 / 3 / 4 / 6 / 7 台和两台并联冷干机都不横滑；twin 另外量工艺图里的字（字号、不出占位框、不重叠，见 twinCheck）
   ...['c1', '', 'c4', 'c6', 'c7', 'dryers2'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图不横滑（${TWIN_CASE[k]}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
     viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
-  // 手机 3D 的预设视角条（#193）：缩成右下角小条，360 / 375 / 390 下按钮可点区域 ≥ 40 px、不出画（strict）
-  { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'] },
+  // 手机 3D 的预设视角条（#193）：缩成右下角小条（corner：贴右下、宽 ≤ 画框 75%、不压设备标签），360 / 375 / 390 下按钮可点区域 ≥ 40 px（strict）
+  { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'], corner: { el: '[data-testid=tw3-views]', box: '.tw3', maxW: 0.75 } },
   // 1280 展示模式（组态孪生图-3D方案 §4）：冷站 2D 在 1280×800 下工艺图高 ≥ 520 px（65%），1920×1080 一起量（不溢出）
   { app: 'board', path: '/display', query: '?view=2d', name: '看板 展示模式·1280 冷站工艺图', storage: { 'newco.mock.twinBoard': 'chiller' }, content: '.dsp', ready: '.tsc',
     viewports: [{ name: '1280×800', width: 1280, height: 800 }, { name: '1920×1080', width: 1920, height: 1080 }], minH: ['.tsc', 520] },
