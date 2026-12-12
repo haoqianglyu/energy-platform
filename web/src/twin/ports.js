@@ -1,0 +1,125 @@
+// 接口位置表（编辑器设计 §4.6「接口位置表」，F2）：每个模板的每个接口在 2D 图元上的位置和朝向。画管道（接口圈、吸附）、
+// 自动走线（TwinSchematic2D 按接口走线）都靠它。和 config/twin/templates.yaml 的 ports 一一对应：
+// web/tests/twin-editor-f2-ports.vitest.js 拿后端生成的 tests/fixtures/twin_template_ports.json 核对，模板加了接口而这里没有 → 测试失败。
+//
+// 每个接口：side = in（管道从这里进）/ out（从这里出）；x = 相对设备中心的横向偏移（不写 = 按类型：空压站画好的图元用渲染器原来的
+// 进 / 出偏移 state.port()，其余贴着占位的左右边），dy = 纵向偏移（不写 = 0）。只有左右两侧，接口朝向就是 side（进口朝左、出口朝右）。
+// 空压站这几类（储气罐 in1–in8、总管 b–b4、分气块 out1–out4）同一侧的口和看板一样共用一个接入点（看板一直是这么画的：
+// 三台空压机的管道汇到罐的同一个进口点），编辑器里显示成一个圈，接到这个圈上 = 接到这一侧第一个空着的口。
+// 这样空压站现有的图一个像素不变；冷站这类（冷机、分集水器）不同的口有不同的纵向位置。
+// 只在 3D 里出现的部件（type: part，压力变送器的取压口等）不进 2D，不在表里。
+import { port as typePort, boxH, nodeBox, isCard, DRAWN_TYPES, autoLook, pipes2D, routePts } from './state.js'
+
+const I = { side: 'in' }, O = { side: 'out' }
+const n = (k, s, from = 1) => Object.fromEntries(Array.from({ length: k }, (_, i) => [`${s}${i + from}`, s.startsWith('in') ? I : O]))
+
+/** 模板 → { 接口: { side, x?, dy?, label? } }。键的顺序 = 模板 ports 的顺序（接口按这个顺序挑「第一个空的」） */
+export const PORTS = {
+  'compressor.screw': { out: O },
+  'compressor.oilfree': { out: O },
+  'tank.vertical': { ...n(8, 'in'), out: O },
+  'tank.integrated': { in: I, out: O },
+  'dryer.refrigerated': { in: I, out: O },
+  'filter.line': { in: I, out: O },
+  'regulator.frl': { in: I, out: O },
+  'header.air': { a: { side: 'in', label: '进口' }, b: { side: 'out', label: '出口' }, b2: { side: 'out', label: '出口 2' }, b3: { side: 'out', label: '出口 3' }, b4: { side: 'out', label: '出口 4' } },
+  'manifold.block': { in: I, ...n(4, 'out') },
+  'zone.workshop': { a: { side: 'in', label: '进口' } },
+  'valve.vent': { a: { side: 'in', label: '进口' }, b: { side: 'out', x: 24, label: '排气口' } },   // 球阀在左、消音器在右
+  // 冷站：冷凝器（冷却水）在上、蒸发器（冷冻水）在下
+  'chiller.screw': { evapIn: { side: 'in', dy: 24, label: '冷冻水进' }, evapOut: { side: 'out', dy: 24, label: '冷冻水出' },
+    condIn: { side: 'in', dy: -24, label: '冷却水进' }, condOut: { side: 'out', dy: -24, label: '冷却水出' } },
+  'pump.vsd': { suction: { side: 'in', label: '吸入口' }, discharge: { side: 'out', label: '排出口' } },
+  'tower.crossflow': { in: I, out: O },
+  'header.water': { in1: { side: 'in', dy: -20 }, in2: { side: 'in', dy: 20 }, out1: { side: 'out', dy: -20 }, out2: { side: 'out', dy: 20 }, bp: { side: 'out', dy: 0, label: '旁通口' } },
+  'zone.ahu': { in: I, out: O },
+  'flowmeter.emf': { a: { side: 'in', label: 'A 口' }, b: { side: 'out', label: 'B 口' } },
+}
+
+/** 设备没带模板（旧布局、看板模拟数据只给了类型）时按类型取默认模板（同 twin_auto 给这类设备的模板） */
+export const TYPE_TPL = { compressor: 'compressor.screw', tank: 'tank.vertical', dryer: 'dryer.refrigerated', filter: 'filter.line', regulator: 'regulator.frl',
+  header: 'header.air', workshop: 'zone.workshop', vent: 'valve.vent', chiller: 'chiller.screw', pump: 'pump.vsd', tower: 'tower.crossflow',
+  water_header: 'header.water', zone: 'zone.ahu' }
+export const tplOf = (dev) => (dev?.template && dev.template in PORTS ? dev.template : dev?.template ? dev.template : TYPE_TPL[dev?.type] || null)
+const specs = (dev) => PORTS[tplOf(dev)] || {}
+/** 模板的全部接口（模板顺序） */
+export const templatePorts = (dev) => Object.keys(specs(dev))
+export const portSide = (dev, p) => specs(dev)[p]?.side || null
+
+const NAME = { in: '进口', out: '出口' }
+/** 接口的中文名：「进口」「出口 2」「冷冻水进」 */
+export function portLabel(dev, p) {
+  const s = specs(dev)[p]
+  if (s?.label) return s.label
+  const m = /^(in|out)(\d+)$/.exec(p)
+  if (m) return `${NAME[m[1]]} ${m[2]}`
+  return NAME[p] || `接口 ${p}`
+}
+
+/** 设备在坐标式图上的占位 { w, h }（同 TwinSchematic2D：autoLook 按自动排布的占位，否则按坐标式规格） */
+const CARD_SIZE = { chiller: [196, 106], tower: [176, 96], zone: [150, 140], panel: [220, 104], sensor: [220, 86] }
+const airDrawn = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
+export function box2D(dev, look) {
+  if (look) return boxH(dev)
+  const kind = airDrawn(dev) ? undefined : dev.type === 'pump' ? 'pump' : dev.template === 'flowmeter.emf' ? 'fm' : undefined
+  const [w, h] = airDrawn(dev) ? nodeBox(dev.type) : kind === 'pump' ? [60, 60] : kind === 'fm' ? [44, 44] : CARD_SIZE[dev.type] || [200, 90]
+  return { w, h, kind }
+}
+
+const HAS_TYPE_PORT = new Set(['compressor', 'tank', 'filter', 'dryer', 'header', 'workshop', 'regulator', 'vent'])
+/** 接口相对设备中心的偏移 [dx, dy]（box：设备在图上的占位，不在表里的接口按 side 贴边）。不认识的接口 → null */
+export function portOffset(dev, p, box) {
+  const s = specs(dev)[p]
+  if (!s) return null
+  const i = s.side === 'in' ? 0 : 1
+  const dx = s.x ?? (HAS_TYPE_PORT.has(dev.type) ? typePort(dev.type, 'h')[i] : (i ? 1 : -1) * (box?.w ?? 40) / 2)
+  return [dx, s.dy ?? 0]
+}
+
+/** 一台设备的接入点（同一位置的几个口合成一个）：[{ x, y, side, ports: [口…], label }]，x / y 是图上的坐标。
+ *  allowed：这台能用的口（资产收窄过的接口；不给 = 模板全部）。label：一个口写它自己的名字，几个口共用写「进口」「出口」 */
+export function anchorsOf(dev, at, box, allowed) {
+  const out = new Map()
+  for (const p of templatePorts(dev)) {
+    if (allowed && !allowed.includes(p)) continue
+    const o = portOffset(dev, p, box)
+    if (!o) continue
+    const k = `${o[0]},${o[1]}`
+    if (!out.has(k)) out.set(k, { x: at[0] + o[0], y: at[1] + o[1], side: portSide(dev, p), ports: [] })
+    out.get(k).ports.push(p)
+  }
+  return [...out.values()].map((a) => ({ ...a, label: a.ports.length === 1 ? portLabel(dev, a.ports[0]) : NAME[a.side] }))
+}
+
+/** 一进一出的图元（过滤器、冷干机、球阀…）：能串进一根管道。返回 { in, out } 两个口名，不是 → null */
+export function inlinePorts(dev) {
+  const ps = templatePorts(dev), ins = ps.filter((p) => portSide(dev, p) === 'in'), outs = ps.filter((p) => portSide(dev, p) === 'out')
+  return ins.length === 1 && outs.length === 1 ? { in: ins[0], out: outs[0] } : null
+}
+
+/**
+ * 坐标式图要画的每根管道的折线（TwinSchematic2D 画、编辑器点选 / 串进管道判断用同一份）：[{ p, pts }]。
+ * 有折线（view2d.pipes）照折线；没有的按两端接口自动走线（L / Z 形，routePts）：接口位置来自本表，
+ * 管道从一台的进口画到另一台的出口（流向对调过的）时按正常方向走线再倒过来，路线不变、只是流向反了。
+ * 同一对设备之间没有折线的多根管道只画一根（自动走线会重合，同自动排布图的 links）。
+ */
+export function routes2D(layout, avoid = []) {
+  const V = layout.view2d || {}, look = autoLook(layout)
+  const devs = new Map(layout.devices.map((d) => [d.id, d]))
+  const boxes = new Map(layout.devices.filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => [d.id, { x: V.nodes[d.id][0], y: V.nodes[d.id][1], ...box2D(d, look) }]))
+  const obs = [...boxes.values(), ...avoid], seen = new Set(), out = []
+  for (const p of pipes2D(layout)) {
+    const ab = `${p.a[0]}>${p.b[0]}`
+    if (!V.pipes?.[p.id] && seen.has(ab)) continue
+    let pts = V.pipes?.[p.id]
+    if (!pts) {
+      seen.add(ab)
+      const A = boxes.get(p.a[0]), B = boxes.get(p.b[0]), da = devs.get(p.a[0]), db = devs.get(p.b[0])
+      const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B) : null
+      if (portSide(da, p.a[1]) === 'in' && portSide(db, p.b[1]) === 'out') pts = routePts(B, A, 'h', db.type, da.type, obs, { o: ob, i: oa })?.reverse()
+      else pts = routePts(A, B, 'h', da?.type, db?.type, obs, (oa || ob) && { o: oa, i: ob })
+    }
+    if (pts) out.push({ p, pts })
+  }
+  return out
+}

@@ -461,14 +461,21 @@ const flip = (o) => ({ ...o, x: o.y, y: o.x, w: o.h, h: o.w })
 /** 管道走线（自动排布图和坐标式图共用，编辑器设计 §2.1）：A、B 是两端设备的占位 { x, y, w, h }（中心坐标），
  *  ta、tb 是类型（按 port() 取出口 / 进口偏移）。横向：同高直连，否则 Z 形（在两台中间拐）；A 跑到 B 右边（编辑器里拖过去）时绕行（around）。
  *  竖向同理（A 跑到 B 下面）。obs：绕行时要避开的别的设备占位（只在绕行时用）。返回折线点 [[x, y], …]，没有一端时返回 null */
-export function routePts(A, B, orient, ta, tb, obs) {
+export function routePts(A, B, orient, ta, tb, obs, ends) {
   if (!A || !B) return null
-  const o1 = port(ta, orient)[1], i2 = port(tb, orient)[0]
+  let o1 = port(ta, orient)[1], i2 = port(tb, orient)[0], ya = A.y, yb = B.y
+  // ends（F2 接口位置表，ports.js）：{ o: 出发那一端的接口偏移 [dx, dy], i: 到达那一端的 }，给了就替换按类型的进 / 出偏移。只用于横向
+  if (orient === 'h' && ends) {
+    if (ends.o) { o1 = ends.o[0]; ya = A.y + ends.o[1] }
+    if (ends.i) { i2 = ends.i[0]; yb = B.y + ends.i[1] }
+  }
   let pts
   if (orient === 'h') {
     const x1 = A.x + o1, x2 = B.x + i2, mx = (A.x + A.w / 2 + B.x - B.w / 2) / 2
-    pts = A.x + A.w / 2 > B.x - B.w / 2 ? around(A, B, x2, obs)
-      : Math.abs(A.y - B.y) < 1 ? [[x1, A.y], [x2, A.y]] : [[x1, A.y], [mx, A.y], [mx, B.y], [x2, B.y]]
+    if (A.x + A.w / 2 > B.x - B.w / 2) {
+      pts = around(A, B, x2, obs)
+      if (ya !== A.y || yb !== B.y) pts = pts.map(([x, y], i) => [x, i < 2 ? ya : i > 3 ? yb : y])
+    } else pts = Math.abs(ya - yb) < 1 ? [[x1, ya], [x2, ya]] : [[x1, ya], [mx, ya], [mx, yb], [x2, yb]]
   } else if (A.row && B.row) pts = [[A.x + 16, A.y], [B.x - 16, A.y]]   // 同一行小图标之间横向连
   else {
     // 母线 my：上一段下沿和下一段上沿的正中（折行的段按整段算，见 layout2D 的 top / bot）
