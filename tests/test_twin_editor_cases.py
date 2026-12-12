@@ -81,6 +81,13 @@ class EditorCasesTest(unittest.TestCase):
         self.assertNotIn("c3", ren)
         self.assertEqual(by["隐藏、改名、清位号、改标题"]["title"], "一号站压缩空气")
         self.assertEqual(by["schema 不认识：按空改动层"], data["stations"]["st-chiller-01"])
+        # F1 示意图元（assets.add）：有坐标的照摆、图幅跟着撑大；没坐标的落到最下面一行；和底图同 id、没 id 的忽略
+        air = by["F1 空压站固化后加示意图元：储气罐、车间有坐标，名称位号照给；图幅撑大"]
+        self.assertEqual(air["view2d"]["nodes"]["m-shop0001"], [1500, 700])
+        self.assertEqual(air["view2d"]["size"], [1500 + twin_store.X0, 700 + twin_store.Y0])
+        ch = by["F1 冷站加示意图元：没坐标的落到最下面一行；和底图同 id、没 id 的 add 忽略"]
+        self.assertEqual([d["id"] for d in ch["devices"] if d["id"].startswith("m-")], ["m-valve001", "m-filt0001"])
+        self.assertEqual([d["name"] for d in ch["devices"] if d["id"] == "ch-1"], [data["stations"]["st-chiller-01"]["devices"][0]["name"]])
 
 
 if __name__ == "__main__":
