@@ -5,7 +5,7 @@
 
 ## 2026-12-12 · P2-30a-1：点表 AI 导入逐格确认（开关 `PROFILE_AI_IMPORT`，默认 0；只给平台管理员，关时 404）
 
-新增 `GET /api/admin/profile-imports/{id}/review`（确认进度：套上人改的值跑程序检查，返回每行 `cells`（改过的带 `edited: true`）/ `issues` / `point`、整表 `issues`、还没确认的标黄格 `pending`（`{row, field}`，`row` 空 = 整表）、error 级 `errors`；没有整理结果 → 409，已失败 / 已取消另有提示）和 `POST .../review`（`{"cells": [{"row", "field", "v"?}]}`，≤ 500 格，请求体 ≤ 256 KB 否则 413：先按带 `v` 的改值（`v` 只收字符串 / 数字 / null，改完还黄的要再确认），再确认不带 `v` 的格，只收现在标黄的格（否则 409），确认时存下这格的签名（值 + flag + warn 的 code、msg），之后任何一样变了就重新标黄；任务不在 `need_review` → 409；审计 `model.import_review`）。标黄 = 格上有 AI 的 `flag` 或程序检查报 warn；skip 的行不用确认。存草稿和「AI 整理，未实测」标记在 P2-30a-2。
+新增 `GET /api/admin/profile-imports/{id}/review`（确认进度：套上人改的值跑程序检查，返回 `status`、每行 `cells`（改过的带 `edited: true`）/ `issues` / `point`、整表 `issues`、还没确认的标黄格 `pending`（`{row, field, sig}`，`row` 空 = 整表）、error 级 `errors`、`review`（没有时 `{}`）；没有整理结果 → 409，已失败 / 已取消另有提示）和 `POST .../review`（`{"cells": [{"row", "field", "v"? , "sig"?}]}`，≤ 500 格，请求体 ≤ 256 KB 否则 413：先按带 `v` 的改值（`v` 只收字符串 / 数字 / null，改完还黄的要再确认），再确认带 `sig` 的格：`sig` 要等于 pending 里给的、且在锁内和改完后的现在签名一致，否则 409「已变化，请刷新」；确认不带 sig、改值带 sig、同一格出现两次 → 422。签名 = flag + warn 的 code、msg + 参与检查的值（行级为本行全部值，整表为本列等几列），变了就重新标黄，宁可多标；任务不在 `need_review` → 409；审计 `model.import_review`）。标黄 = 格上有 AI 的 `flag` 或程序检查报 warn；skip 的行不用确认。存草稿和「AI 整理，未实测」标记在 P2-30a-2。
 
 ## 2026-12-12 · P2-29a：点表 AI 整理（开关 `PROFILE_AI_IMPORT`，默认 0）
 

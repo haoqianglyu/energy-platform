@@ -8273,7 +8273,6 @@
           "row": {
             "anyOf": [
               {
-                "maximum": 100000.0,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -8283,6 +8282,13 @@
             ],
             "description": "行下标（从 0 起，同 rows）；null = 整表问题，只能确认",
             "title": "Row"
+          },
+          "sig": {
+            "default": "",
+            "description": "确认时必带：pending 里这格的 sig（用户看到的样子），锁内和现在的比，对不上 409；改值时不带",
+            "maxLength": 16,
+            "title": "Sig",
+            "type": "string"
           },
           "v": {
             "anyOf": [
@@ -8297,7 +8303,7 @@
                 "type": "null"
               }
             ],
-            "description": "给了 = 改成这个值（null = 清空；改完还黄的要再确认）；不给 = 确认这格现在的样子（只收现在标黄的格，之前改过的值保留）",
+            "description": "给了 = 改成这个值（null = 清空；改完还黄的要再确认）；不给 = 确认（之前改过的值保留）",
             "title": "V"
           }
         },
@@ -8312,14 +8318,15 @@
         "examples": [
           {
             "errors": [],
-            "id": 31,
             "issues": [],
             "pending": [
               {
                 "field": "unit",
-                "row": 0
+                "row": 0,
+                "sig": "3f2a9c0d1e7b4a55"
               }
             ],
+            "review": {},
             "rows": [],
             "status": "need_review"
           }
@@ -8334,11 +8341,6 @@
             "title": "Errors",
             "type": "array"
           },
-          "id": {
-            "description": "任务 id",
-            "title": "Id",
-            "type": "integer"
-          },
           "issues": {
             "description": "整表问题（row 为空）",
             "items": {
@@ -8349,7 +8351,7 @@
             "type": "array"
           },
           "pending": {
-            "description": "标黄还没确认的格 {row（空 = 整表问题）, field}；都确认完才能存草稿（P2-30a-2）",
+            "description": "标黄还没确认的格 {row（空 = 整表问题）, field, sig}；确认时带回 sig；都确认完才能存草稿（P2-30a-2）",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -8358,17 +8360,10 @@
             "type": "array"
           },
           "review": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "review 记录：`{\"cells\": {\"行:字段\": {\"by\": 用户 id, \"at\": 时间, \"v\"?: 改成的值, \"sig\"?: 确认时这格的签名}}}`，整表问题的行写 `*`。标黄 = AI 两遍不一致 / 把握低 / 只在一遍里出现的格（格上有 flag），和程序检查（profile_checks）报 warn 的格；签名 = 当前值 + flag + warn 的 (code, msg)，确认后其中任何一样变了就重新标黄；error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。",
-            "title": "Review"
+            "additionalProperties": true,
+            "description": "review 记录（没有时为 {}）：`{\"cells\": {\"行:字段\": {\"by\", \"at\", \"v\"?: 改成的值, \"sig\"?: 确认时的签名}}}`，整表问题的行写 `*`。标黄 = 格上有 AI 的 flag，或程序检查（profile_checks）报 warn；签名 = flag + warn 的 (code, msg) + 参与检查的值，变了就重新标黄（宁可多标）；error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。",
+            "title": "Review",
+            "type": "object"
           },
           "rows": {
             "description": "套上人改的值后的点表：每行 {cells（人改过的格带 edited: true）, issues, point}，issues 每条 {code, level: error / warn / info / skip, row, field, msg}，point 是换算好的测点（skip 行为空）",
@@ -8386,7 +8381,6 @@
           }
         },
         "required": [
-          "id",
           "status",
           "rows",
           "issues",
@@ -24137,7 +24131,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "先改值、再按改完的样子确认（存下签名），写进 review，返回最新的确认进度。审计 `model.import_review`（只记格数）。",
+        "description": "先改值，再确认：带来的 sig 和改完后现在的签名一致才存（否则 409，请刷新），写进 review，返回最新的确认进度。请求体超过 256 KB → 413 too_large。审计 `model.import_review`（只记格数）。",
         "operationId": "import_review",
         "parameters": [
           {
@@ -24183,10 +24177,7 @@
             "description": "功能未开启（PROFILE_AI_IMPORT），或任务 / 型号不存在"
           },
           "409": {
-            "description": "任务不在 need_review；要确认的格现在不是黄的（conflict）"
-          },
-          "413": {
-            "description": "请求体超过 256 KB（too_large）"
+            "description": "任务不在 need_review；要确认的格已变化或已不黄（conflict）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

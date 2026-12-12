@@ -24,12 +24,9 @@ ROWS = [  # 0 正常；1 点名两遍不一致（标黄）+ 单位 W 要换成 k
 ]
 
 
-def ok(rows, done, *keys, cat=None):   # 同接口：按现在的样子确认这几格（存签名）；不黄的格不让确认
-    sigs, done = review_state({"rows": rows}, {"cells": done}, cat)["sigs"], dict(done)
-    for k in keys:
-        assert k in sigs, k
-        done[k] = {**{a: b for a, b in done.get(k, {}).items() if a == "v"}, "sig": sigs[k]}
-    return done
+def ok(rows, done, *keys, cat=None):   # 同接口：按现在的样子确认这几格（存签名）；不黄的格（不在 sigs 里）KeyError
+    sigs = review_state({"rows": rows}, {"cells": done}, cat)["sigs"]
+    return {**done, **{k: {**{a: b for a, b in done.get(k, {}).items() if a == "v"}, "sig": sigs[k]} for k in keys}}
 
 
 def edit(rows, i, f, v):
@@ -38,33 +35,31 @@ def edit(rows, i, f, v):
 
 class ReviewStatePureTest(unittest.TestCase):
     def pend(self, rows, done, cat=None):
-        return review_state({"rows": rows}, {"cells": done}, cat)["pending"]
+        return [(p["row"], p["field"]) for p in review_state({"rows": rows}, {"cells": done}, cat)["pending"]]
 
     def test_pending_errors_and_edits(self):
-        s = review_state({"rows": ROWS}, None, "power_meter")
-        self.assertEqual((s["pending"], s["errors"]), ([{"row": 1, "field": "key"}, {"row": 1, "field": "unit"}], []))   # skip 行不用确认
+        self.assertEqual(self.pend(ROWS, {}, "power_meter"), [(1, "key"), (1, "unit")])   # skip 行不用确认
         rv = ok(ROWS, {"1:unit": {"v": "kW"}, "0:type": {"v": "xx"}}, "1:key", cat="power_meter")   # 改成 kW 后单位不黄了
         s = review_state({"rows": ROWS}, {"cells": rv}, "power_meter")
-        self.assertEqual(s["pending"], [])
-        self.assertEqual([x["code"] for x in s["errors"]], ["type_missing"])
+        self.assertEqual((s["pending"], [x["code"] for x in s["errors"]]), ([], ["type_missing"]))
         self.assertEqual((s["rows"][1]["cells"]["unit"], s["rows"][1]["point"]["scale"]), ({"v": "kW", "conf": 0.9, "src": [], "edited": True}, 1.0))
         self.assertEqual({x["code"] for x in review_state({"rows": ROWS[:1]}, None, "power_meter")["errors"]}, {"required_missing"})   # 整表 error
-        self.assertEqual(self.pend(edit(ROWS[:1], 0, "addr", "0x10"), {}), [])
-        self.assertIn({"row": None, "field": "addr"}, self.pend([ROWS[0], edit(ROWS, 3, "addr", "0x12")[3]], {}))   # 整表 warn → row 为空
+        self.assertIn((None, "addr"), self.pend([ROWS[0], edit(ROWS, 3, "addr", "0x12")[3]], {}))   # 整表 warn → row 为空
 
     def test_stale_confirm_reflags(self):
-        """评审 r1：确认存签名（值 + flag + warn），之后签名变了就重新标黄。"""
+        """评审 r1 / r2：确认存签名（flag + warn + 输入），之后签名变了就重新标黄。"""
         rows = [edit(ROWS, 0, "addr", "1")[0], edit(ROWS, 3, "addr", "5")[3]]   # 最小地址是 1：整表 addr_one_based
         done = ok(rows, {}, "*:addr")
         self.assertEqual(self.pend(rows, done), [])
-        self.assertIn({"row": None, "field": "addr"}, self.pend(edit(rows, 0, "addr", "0x1"), done))   # A：转成十六进制，冒出 addr_hex
+        self.assertIn((None, "addr"), self.pend(edit(rows, 0, "addr", "0x1"), done))   # A：转成十六进制，冒出 addr_hex
+        self.assertIn((None, "addr"), self.pend(edit(rows, 1, "addr", "7"), done))   # r2：warn 没变、只改了别行的地址，也重新标黄
         rows = [ROWS[0], edit(ROWS, 3, "addr", "4")[3]]   # Codex：原来没有警告（旧确认记录），改地址后出现 addr_one_based
         self.assertNotIn("*:addr", review_state({"rows": rows}, None, None)["sigs"])   # 不黄的格不让确认
-        self.assertIn({"row": None, "field": "addr"}, self.pend(edit(rows, 0, "addr", "1"), {"*:addr": {"sig": "旧"}}))
+        self.assertIn((None, "addr"), self.pend(edit(rows, 0, "addr", "1"), {"*:addr": {"sig": "旧"}}))
         rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf")}}, edit(ROWS, 3, "addr", "4")[3]]   # B：同一格先因 flag 黄、确认
         done = ok(rows, {}, "0:type")
         self.assertEqual(self.pend(rows, done), [])
-        self.assertIn({"row": 0, "field": "type"}, self.pend(edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
+        self.assertIn((0, "type"), self.pend(edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -101,29 +96,40 @@ class ProfileReviewDbTest(unittest.TestCase):
         from fastapi.testclient import TestClient
         return TestClient(api.app, cookies={auth.COOKIE: self.tokens[who]}).request(method, path, **kw)
 
-    def job(self, status="need_review"):
+    def job(self, status="need_review", rows=ROWS):
         from psycopg.types.json import Jsonb
         return self.q("INSERT INTO profile_import (model_id, variant_id, filename, mime, size, sha256, status, result) "
                       "VALUES (%s, %s, 'a.pdf', 'application/pdf', 1, repeat('0', 64), %s, %s) RETURNING id",
-                      self.mid, self.vid, status, Jsonb({"version": 1, "rows": ROWS}))[0]
+                      self.mid, self.vid, status, Jsonb({"version": 1, "rows": rows}))[0]
 
     def review(self, iid, *cells):
         return self.req("POST", f"{URL}/{iid}/review", json={"cells": list(cells)})
 
+    def sig(self, iid, row, field):
+        return next(p["sig"] for p in self.req("GET", f"{URL}/{iid}/review").json()["pending"] if (p["row"], p["field"]) == (row, field))
+
     def test_review(self):
         iid = self.job()
         self.assertEqual(len(self.req("GET", f"{URL}/{iid}/review").json()["pending"]), 2)
-        for bad in ({"row": 9, "field": "key"}, {"row": None, "field": "addr", "v": "1"}, {"row": 0, "field": "bit"}, {"row": 1, "field": "unit", "v": True}):
-            self.assertEqual(self.review(iid, bad).status_code, 422, bad)   # 最后一条：true 不当 1
+        k1 = {"row": 1, "field": "key", "sig": self.sig(iid, 1, "key")}
+        for bad in ({"row": 9, "field": "key", "sig": "x"}, {"row": None, "field": "addr", "v": "1"}, {"row": 0, "field": "bit"}, {"row": 1, "field": "unit", "v": True},
+                    {"row": 1, "field": "key"}, {**k1, "v": "u"}, [k1, k1]):   # 没带 sig、改值带 sig、同一格两次
+            self.assertEqual(self.review(iid, *(bad if isinstance(bad, list) else [bad])).status_code, 422, bad)
         r = self.review(iid, {"row": 1, "field": "unit", "v": "kW"}, {"row": 0, "field": "type", "v": "xx"})
-        self.assertEqual((r.status_code, r.json()["pending"]), (200, [{"row": 1, "field": "key"}]), r.text)
+        self.assertEqual((r.status_code, [(p["row"], p["field"]) for p in r.json()["pending"]]), (200, [(1, "key")]), r.text)
         self.assertEqual([x["code"] for x in r.json()["errors"]], ["type_missing"])
-        self.assertEqual(self.review(iid, {"row": 1, "field": "unit"}).status_code, 409)   # 改成 kW 后不黄了：不让确认
-        r = self.review(iid, {"row": 1, "field": "key"}, {"row": 0, "field": "type", "v": "float32"})
+        self.assertEqual(self.review(iid, {"row": 1, "field": "unit", "sig": "x"}).status_code, 409)   # 改成 kW 后不黄了：不让确认
+        self.assertEqual(self.review(iid, k1).status_code, 409)   # B'：别人改了这行，旧页面上的确认 → 409
+        r = self.review(iid, {"row": 1, "field": "key", "sig": self.sig(iid, 1, "key")}, {"row": 0, "field": "type", "v": "float32"})
         self.assertEqual((r.json()["pending"], r.json()["errors"], r.json()["review"]["cells"]["1:unit"]["v"]), ([], [], "kW"))
         rv = self.q("SELECT review FROM profile_import WHERE id = %s", iid)[0]["cells"]
         self.assertEqual((sorted(rv), rv["0:type"]["v"], "sig" in rv["1:key"]), (["0:type", "1:key", "1:unit"], "float32", True))
         self.assertEqual(self.q("SELECT count(*) FROM audit_log WHERE action = 'model.import_review' AND target_id = %s", str(iid))[0], 2)
+
+    def test_confirm_with_edit_same_request(self):   # A'：同一请求里先确认 *:addr、再改地址冒出 addr_hex → 409，什么都不存
+        iid = self.job(rows=[{"cells": {**ROWS[0]["cells"], "addr": cell("1")}}, {"cells": {**ROWS[3]["cells"], "addr": cell("5")}}])
+        r = self.review(iid, {"row": None, "field": "addr", "sig": self.sig(iid, None, "addr")}, {"row": 0, "field": "addr", "v": "0x1"})
+        self.assertEqual((r.status_code, self.q("SELECT review FROM profile_import WHERE id = %s", iid)[0]), (409, None))
 
     def test_gate(self):
         iid = self.job()

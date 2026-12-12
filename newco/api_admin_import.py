@@ -42,8 +42,8 @@ class _GatedRoute(APIRoute):
             if not PI.enabled():
                 raise ApiError(404, "点表 AI 导入未开启", "not_found")
             await run_in_threadpool(_gate_only, request)
-            if request.method == "POST" and request.scope["path"] != BASE:   # JSON 请求体解析前限 256 KB（上传自己限 8 MB）
-                request._body = await _read_body(request, JSON_MAX, f"请求体超过 {JSON_MAX // 1024} KB")
+            if request.method == "POST" and request.scope["path"] != BASE:   # Caddy 没给 /api/* 设上限：JSON 体解析前限 256 KB（上传另限 8 MB）
+                request._body = await _read_body(request, 256 * 1024, "请求体超过 256 KB")
             return await handler(request)
         return gated
 
@@ -53,7 +53,6 @@ BASE = "/api/admin/profile-imports"
 TZ = ZoneInfo("Asia/Shanghai")   # 全平台每天合计按北京时间的自然日
 IMPORT_LOCK = 7207   # pg_advisory_xact_lock(7207, 0)：建任务排队，全平台每天的上限不会被并发冲破（命名空间同 api_ai.CHAT_LOCK 7206）
 MB = PI.MAX_BYTES // 1024 // 1024
-JSON_MAX = 256 * 1024   # /api/* 在 Caddy 上没有 request_body 上限，确认、取消的 JSON 请求体在这里限
 ImportId = Annotated[int, Path(description="导入任务 id")]
 COLS = ("id", "model_id", "variant_id", "filename", "mime", "size", "sha256", "scope", "status", "tokens", "cost_cny",
         "duration_s", "error", "profile_id", "created_by", "created_at", "started_at", "finished_at")
@@ -262,9 +261,8 @@ def import_cancel(import_id: ImportId, body: ImportCancelBody, request: Request)
 
 # ---------- 逐格确认（P2-30a-1；存草稿在 P2-30a-2，要求 pending、errors 都为空） ----------
 FIELDS = ("key", "name", "addr", "fc", "type", "order", "scale", "unit", "rw", "range")   # 同 agent/profile_organize.FIELDS
-_REVIEW_DOC = ("review 记录：`{\"cells\": {\"行:字段\": {\"by\": 用户 id, \"at\": 时间, \"v\"?: 改成的值, \"sig\"?: 确认时这格的签名}}}`，"
-               "整表问题的行写 `*`。标黄 = AI 两遍不一致 / 把握低 / 只在一遍里出现的格（格上有 flag），和程序检查（profile_checks）报 warn 的格；"
-               "签名 = 当前值 + flag + warn 的 (code, msg)，确认后其中任何一样变了就重新标黄；"
+_REVIEW_DOC = ("review 记录（没有时为 {}）：`{\"cells\": {\"行:字段\": {\"by\", \"at\", \"v\"?: 改成的值, \"sig\"?: 确认时的签名}}}`，整表问题的行写 `*`。"
+               "标黄 = 格上有 AI 的 flag，或程序检查（profile_checks）报 warn；签名 = flag + warn 的 (code, msg) + 参与检查的值，变了就重新标黄（宁可多标）；"
                "error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。")
 
 
@@ -272,13 +270,13 @@ def _ck(row: int | None, field: str | None) -> str:
     return f"{'*' if row is None else row}:{field or ''}"
 
 
-def _sig(v, flags, warns: list[dict]) -> str:
-    return hashlib.sha256(json.dumps([v, sorted(flags or []), sorted((x["code"], x["msg"]) for x in warns)], default=str).encode()).hexdigest()[:16]
+def _sig(*parts) -> str:
+    return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()[:16]
 
 
 def review_state(result, review, category: str | None) -> dict:
-    """AI 整理结果 + 人工确认记录 → 套上人改的值后跑程序检查，列出还没确认的标黄格（pending）和必须改的问题（errors）。纯函数。
-    sigs：现在标黄的格 → 签名；确认记录里的签名和它对不上（或没确认过）就算 pending。"""
+    """AI 整理结果 + 人工确认记录 → 套上人改的值后跑程序检查，列出没确认或签名对不上的标黄格（pending，带 sig）和 error（errors）。
+    签名的输入：行级 = 本行全部值（有 type_spacing 再加地址、类型两列）；整表 = 本列和决定行跳不跳过的几列。纯函数。"""
     done = (review or {}).get("cells") or {}
     rows = []
     for i, r in enumerate(x for x in ((result or {}).get("rows") or []) if isinstance(x, dict)):
@@ -290,39 +288,44 @@ def review_state(result, review, category: str | None) -> dict:
         rows.append({**r, "cells": cells})
     chk = PC.check_result(rows, category)
     sigs, pending, errors = {}, [], []
+
+    def col(*gs):
+        return [[PC._v(x, g) for g in gs] for x in chk["rows"]]
     for i, r in [*enumerate(chk["rows"]), (None, {"cells": {}, "issues": chk["issues"]})]:
         if any(x["level"] == "skip" for x in r["issues"]):
             continue
         warns = [x for x in r["issues"] if x["level"] == "warn"]
         flags = {f: c["flag"] for f, c in r["cells"].items() if isinstance(c, dict) and c.get("flag")}
-        for f in sorted(set(flags) | {x["field"] for x in warns}, key=str):
-            c = r["cells"].get(f)
-            sigs[_ck(i, f)] = _sig(c.get("v") if isinstance(c, dict) else None, flags.get(f), [x for x in warns if x["field"] == f])
-            if (done.get(_ck(i, f)) or {}).get("sig") != sigs[_ck(i, f)]:
-                pending.append({"row": i, "field": f})
+        for f in sorted(set(flags) | {x["field"] for x in warns}, key=str):   # 签名的输入宁宽勿窄（多标黄可以，漏标不行）
+            ws = sorted((x["code"], x["msg"]) for x in warns if x["field"] == f)
+            ctx = (col(f, "type", "rw", "fc") if i is None
+                   else [{g: PC._v(r, g) for g in FIELDS}, col("addr", "type") if "type_spacing" in {w[0] for w in ws} else 0])
+            s = sigs[_ck(i, f)] = _sig(flags.get(f), ws, ctx)
+            if (done.get(_ck(i, f)) or {}).get("sig") != s:
+                pending.append({"row": i, "field": f, "sig": s})
         errors += [x for x in r["issues"] if x["level"] == "error"]
-    return {"rows": chk["rows"], "issues": chk["issues"], "review": review, "pending": pending, "errors": errors, "sigs": sigs}
+    return {"rows": chk["rows"], "issues": chk["issues"], "review": review or {}, "pending": pending, "errors": errors, "sigs": sigs}
 
 
 class ImportReviewOut(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 31, "status": "need_review", "rows": [], "issues": [], "errors": [],
-                                                              "pending": [{"row": 0, "field": "unit"}], "review": None}]})
-    id: int = Field(description="任务 id")
+    model_config = ConfigDict(json_schema_extra={"examples": [{"status": "need_review", "rows": [], "issues": [], "errors": [],
+                                                              "pending": [{"row": 0, "field": "unit", "sig": "3f2a9c0d1e7b4a55"}], "review": {}}]})
     status: str = Field(description="任务状态（只有 need_review 能确认）")
     rows: list[dict] = Field(description="套上人改的值后的点表：每行 {cells（人改过的格带 edited: true）, issues, point}，"
                                          "issues 每条 {code, level: error / warn / info / skip, row, field, msg}，point 是换算好的测点（skip 行为空）")
     issues: list[dict] = Field(description="整表问题（row 为空）")
-    pending: list[dict] = Field(description="标黄还没确认的格 {row（空 = 整表问题）, field}；都确认完才能存草稿（P2-30a-2）")
+    pending: list[dict] = Field(description="标黄还没确认的格 {row（空 = 整表问题）, field, sig}；确认时带回 sig；都确认完才能存草稿（P2-30a-2）")
     errors: list[dict] = Field(description="error 级问题（必须改到没有才能存草稿）")
-    review: dict | None = Field(description=_REVIEW_DOC)
+    review: dict = Field(description=_REVIEW_DOC)
 
 
 class ImportReviewCell(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    row: int | None = Field(ge=0, le=100000, description="行下标（从 0 起，同 rows）；null = 整表问题，只能确认")
+    row: int | None = Field(ge=0, description="行下标（从 0 起，同 rows）；null = 整表问题，只能确认")
     field: Literal[FIELDS] = Field(description="字段")
     v: Annotated[StrictStr, Field(max_length=200)] | Annotated[StrictFloat, Field(allow_inf_nan=False)] | None = Field(
-        default=None, description="给了 = 改成这个值（null = 清空；改完还黄的要再确认）；不给 = 确认这格现在的样子（只收现在标黄的格，之前改过的值保留）")
+        default=None, description="给了 = 改成这个值（null = 清空；改完还黄的要再确认）；不给 = 确认（之前改过的值保留）")
+    sig: str = Field(default="", max_length=16, description="确认时必带：pending 里这格的 sig（用户看到的样子），锁内和现在的比，对不上 409；改值时不带")
 
 
 class ImportReviewBody(BaseModel):
@@ -350,34 +353,35 @@ def import_review_get(import_id: ImportId, request: Request):
     """套上人改的值后跑程序检查的结果、还没确认的标黄格和必须改的问题。不加锁、不改库。"""
     with A.pool.connection() as c:
         st, result, review, cat = _load(c, import_id, False)
-        return {"id": import_id, "status": st, **review_state(result, review, cat)}
+        return {"status": st, **review_state(result, review, cat)}
 
 
 @router.post(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ImportReviewOut, summary="点表 AI 导入：逐格确认 / 修改",
-             responses=_errs((409, "任务不在 need_review；要确认的格现在不是黄的（conflict）"), (413, "请求体超过 256 KB（too_large）"),
-                             (422, "行下标超出、整表问题带了值（validation_failed）")),
+             responses=_errs((409, "任务不在 need_review；要确认的格已变化或已不黄（conflict）"), (422, "行下标超出、整表问题带了值、确认没带 sig 或改值带了、同一格出现两次（validation_failed）")),
              openapi_extra=_doc(True))
 def import_review(import_id: ImportId, body: ImportReviewBody, request: Request):
-    """先改值、再按改完的样子确认（存下签名），写进 review，返回最新的确认进度。审计 `model.import_review`（只记格数）。"""
+    """先改值，再确认：带来的 sig 和改完后现在的签名一致才存（否则 409，请刷新），写进 review，返回最新的确认进度。请求体超过 256 KB → 413 too_large。审计 `model.import_review`（只记格数）。"""
     with A.pool.connection() as c, c.transaction():
         st, result, review, cat = _load(c, import_id, True)
         n = len([x for x in result.get("rows") or [] if isinstance(x, dict)])
         done = dict((review or {}).get("cells") or {})
-        who = {"by": request.state.user["id"], "at": c.execute("SELECT now()").fetchone()[0].isoformat(timespec="seconds")}
+        seen, who = set(), {"by": request.state.user["id"], "at": c.execute("SELECT now()").fetchone()[0].isoformat(timespec="seconds")}
         for j, x in enumerate(body.cells):
-            edit = "v" in x.model_fields_set
-            if (x.row is None and edit) or (x.row is not None and x.row >= n):
-                raise _bad(f"cells[{j}]", f"第 {j + 1} 格：" + ("整表问题只能确认、不能改值" if edit else f"行下标超出（共 {n} 行）"), "body")
+            edit, k = "v" in x.model_fields_set, _ck(x.row, x.field)
+            if why := ("整表问题只能确认、不能改值" if x.row is None and edit else f"行下标超出（共 {n} 行）" if x.row is not None and x.row >= n
+                       else "确认要带 sig，改值不带" if edit == bool(x.sig) else "同一格在一个请求里只能出现一次" if k in seen else None):
+                raise _bad(f"cells[{j}]", f"第 {j + 1} 格：{why}", "body")
+            seen.add(k)
             if edit:
                 done[_ck(x.row, x.field)] = {"v": x.v, **who}
         sigs = review_state(result, {"cells": done}, cat)["sigs"]
         for j, x in enumerate(body.cells):
             if "v" not in x.model_fields_set:
-                if (k := _ck(x.row, x.field)) not in sigs:
-                    raise ApiError(409, f"第 {j + 1} 格现在不是标黄的，不用确认（请刷新）", "conflict")
+                if sigs.get(k := _ck(x.row, x.field)) != x.sig:
+                    raise ApiError(409, f"第 {j + 1} 格已变化或已不再标黄，请刷新", "conflict")
                 done[k] = {**{a: b for a, b in (done.get(k) or {}).items() if a == "v"}, "sig": sigs[k], **who}
         review = {**(review or {}), "cells": done}
         c.execute("UPDATE profile_import SET review = %s WHERE id = %s", (Jsonb(review), import_id))
         audit(c, request, "model.import_review", "profile_import", import_id,
               {"cells": len(body.cells), "edited": sum("v" in x.model_fields_set for x in body.cells)}, platform_only=True)
-        return {"id": import_id, "status": st, **review_state(result, review, cat)}
+        return {"status": st, **review_state(result, review, cat)}
