@@ -7,9 +7,11 @@
 // 回车 / Esc 在中文输入法选词时（isComposing）不算：选词的回车不提交，取消候选的 Esc 不取消整个编辑。
 // F1（§4.3、§4.5）：选中示意图元时写「示意图元 · 储气罐」，名称、位号直接改（台账里没有它），栏底是「删除 Del」「再来一个 ⌘D」；
 // 选中 ≥ 2 个（group）时换成多选：已选 N 个、六个对齐 + 两个等距按钮（AlignBar）、现在的间距、「从图上拿掉」。
+// F2（§4.2，视觉稿 f1-pipe 右栏）：选中一根管道（pipe）或在管道工具里什么都没选时换成管道属性：介质六个色块（没选管道时是「新管道用的」，
+// 记住上次选的）、流向（起点、终点、对调起点和终点 X）、删管道 Del。「这张图」里多一节「管道」：自动 / 手画几根、把管道交还自动。
 import { ref, computed, watch, nextTick } from 'vue'
-import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info } from '@lucide/vue'
-import { fmtVal } from '@/twin/state.js'
+import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight } from '@lucide/vue'
+import { fmtVal, MEDIA } from '@/twin/state.js'
 import AlignBar from './AlignBar.vue'
 import { gaps } from './align.js'
 import { kbd } from './keys.js'
@@ -17,8 +19,13 @@ import { kbd } from './keys.js'
 const props = defineProps({ layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
-  boxes: { type: Array, default: () => [] } })   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
-const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many'])
+  boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
+  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 } })
+const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
+  'medium', 'swap', 'delete-pipe', 'give-back'])
+const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
+const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
+const curMed = computed(() => props.pipe?.medium || props.medium)
 const isEl = computed(() => props.added.includes(props.selected))
 const multi = computed(() => props.group.length > 1)
 const gDevs = computed(() => props.group.map((id) => onMap.value.get(id)).filter(Boolean))
@@ -95,7 +102,39 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
 
 <template>
   <aside class="flex w-[316px] flex-none flex-col border-l bg-card" aria-label="属性" data-testid="twin-panel">
-    <div v-if="multi" class="flex min-h-0 flex-1 flex-col" data-testid="twin-multi">
+    <div v-if="pipeMode" class="flex min-h-0 flex-1 flex-col" data-testid="twin-pipe-props">
+      <header class="flex items-start gap-3 border-b p-4">
+        <span class="flex size-9 flex-none items-center justify-center rounded-lg bg-primary-soft text-primary"><Spline class="size-4.5" /></span>
+        <div class="min-w-0"><b class="block text-[15px] font-semibold">{{ pipe ? '管道' : '画管道' }}</b>
+          <p class="mt-0.5 truncate text-xs text-muted-foreground">{{ pipe ? `${MEDIA[pipe.medium]} · 从起点流到终点` : '从一个接口拖到另一个接口' }}</p></div>
+      </header>
+      <div class="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-[13px]">
+        <section>
+          <h4 class="mb-2 flex items-center text-xs font-medium text-muted-foreground">介质<span class="ml-auto font-normal">{{ pipe ? '' : '新管道用这个 · 记住上次选的' }}</span></h4>
+          <div class="grid grid-cols-2 gap-1.5" role="group" aria-label="介质" data-testid="twin-media">
+            <button v-for="[k, t] in MEDS" :key="k" type="button" :aria-pressed="curMed === k" :data-medium="k"
+              :class="['flex h-8.5 items-center gap-2 rounded-lg border bg-background px-2.5 text-left', `tsc-${k}`, curMed === k ? 'border-primary font-medium shadow-[inset_0_0_0_1px_var(--ui-primary)]' : 'hover:bg-muted']"
+              @click="emit('medium', k)"><i class="h-1.5 w-4.5 flex-none rounded-full" :style="{ background: 'var(--m)' }" />{{ t }}</button>
+          </div>
+        </section>
+        <section v-if="pipe">
+          <h4 class="mb-2 flex items-center text-xs font-medium text-muted-foreground">流向<span class="ml-auto font-normal">从起点流到终点</span></h4>
+          <dl class="space-y-1.5" data-testid="twin-pipe-ends">
+            <div class="grid grid-cols-[36px_1fr] items-center gap-2"><dt class="text-muted-foreground">起点</dt><dd class="truncate rounded-md border bg-background px-2.5 py-1.5" data-testid="twin-pipe-from">{{ pipe.from }}</dd></div>
+            <div class="grid grid-cols-[36px_1fr] items-center gap-2"><dt class="text-muted-foreground">终点</dt><dd class="truncate rounded-md border bg-background px-2.5 py-1.5" data-testid="twin-pipe-to">{{ pipe.to }}</dd></div>
+          </dl>
+          <button type="button" class="mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-pipe-swap" @click="emit('swap')">
+            <ArrowLeftRight class="size-4" />对调起点和终点<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">X</kbd></button>
+        </section>
+        <p class="flex gap-1.5 text-xs leading-relaxed text-muted-foreground"><Info class="mt-0.5 size-3.5 flex-none" />空心圈是还能接的接口，灰点是已经接了管的。一个接口只接一根管，要分支就从左边拖一个「分气块」或「总管」上来。拖一个过滤器到管道上，就串进这根管道。</p>
+        <p v-if="!manual" class="flex gap-1.5 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipe-auto-note"><Info class="mt-0.5 size-3.5 flex-none" />现在管道是自动连的。画、删、改第一根管道时会问一次：之后管道全部由你来管。</p>
+      </div>
+      <footer v-if="pipe" class="border-t p-3">
+        <button type="button" class="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium text-destructive-ink hover:bg-destructive/10" data-testid="twin-pipe-delete" @click="emit('delete-pipe')">
+          <Trash2 class="size-4" />删除管道<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">Del</kbd></button>
+      </footer>
+    </div>
+    <div v-else-if="multi" class="flex min-h-0 flex-1 flex-col" data-testid="twin-multi">
       <header class="flex items-start gap-3 border-b p-4">
         <span class="flex size-9 flex-none items-center justify-center rounded-lg bg-primary-soft text-primary"><Layers class="size-4.5" /></span>
         <div class="min-w-0"><b class="block text-[15px] font-semibold">已选 {{ group.length }} 个</b>
@@ -125,6 +164,12 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <div v-for="[s, t] in [['placed', '已上图'], ['unplaced', '未摆放'], ['hidden', '已隐藏']]" :key="s" class="rounded-lg bg-muted/60 py-2">
             <b class="block font-mono text-[17px] font-semibold" :class="s === 'unplaced' && count(s) && 'text-warning-ink'">{{ count(s) }}</b><span class="text-xs text-muted-foreground">{{ t }}</span></div>
         </div>
+      </section>
+      <section class="border-b px-4 py-3" data-testid="twin-pipes-mode" :data-mode="manual ? 'manual' : 'auto'">
+        <div class="flex items-center gap-2"><span class="text-xs font-medium text-muted-foreground">管道</span>
+          <span class="text-[13px]">{{ manual ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
+          <button v-if="manual" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
+        <p v-if="manual" class="mt-1 text-xs leading-relaxed text-muted-foreground">以后新加的设备要自己连。</p>
       </section>
       <ul class="min-h-0 flex-1 space-y-1 overflow-y-auto p-2" aria-label="设备清单" data-testid="twin-dev-list">
         <li v-for="r in rows" :key="r.id" class="flex items-center gap-1 rounded-lg pr-1" :data-state="r.state" :data-id="r.id"

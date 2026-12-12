@@ -20,7 +20,7 @@ const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.freeze(o); 
 
 /** 同 tests/test_twin_editor_cases.py 的 slim */
 function slim(lay) {
-  const out = { devices: lay.devices.map((d) => Object.fromEntries(['id', 'name', 'tag', 'type', 'view'].filter((k) => k in d).map((k) => [k, d[k]]))),
+  const out = { devices: lay.devices.map((d) => Object.fromEntries(['id', 'name', 'tag', 'type', 'template', 'view'].filter((k) => k in d).map((k) => [k, d[k]]))),
     links: lay.links, topology: { pipes: lay.topology.pipes.map(({ id, a, b }) => ({ id, a, b })) } }
   if (typeof lay.title === 'string') out.title = lay.title
   if (lay.view2d?.nodes && Object.keys(lay.view2d.nodes).length) out.view2d = { nodes: lay.view2d.nodes, size: lay.view2d.size }
@@ -30,7 +30,7 @@ function slim(lay) {
 describe('前后端一致：applyOverlay 和 twin_store.apply 同一批样例', () => {
   test.each(FX.cases.map((c) => [c.name, c]))('%s', (_, c) => {
     const auto = deepFreeze(structuredClone(FX.stations[c.station])), ov = deepFreeze(structuredClone(c.overlay))
-    expect(slim(applyOverlay(auto, ov))).toEqual(c.expect)
+    expect(slim(applyOverlay(auto, ov, undefined, FX.ports[c.station]))).toEqual(c.expect)
   })
 })
 

@@ -13,18 +13,28 @@
 // - 从左栏拖上来：startLib(项, 指针事件)，跟手的影子（在画布外是小胶囊，进了画布是半透明的图元），对齐线照常，松开抛 place(项, [x, y])；
 //   点一下格子再点画布（placing）也抛 place。放下的点不出图幅的左边、上边（往右、往下放会撑大图幅，见 model.growSize）。
 // - ghosts：悬停对齐按钮时预告的位置（虚框）。小地图在右下，点 / 拖 = 平移视窗。
+// F2（§4.2，视觉稿 f1-pipe）画管道：tool = 'pipe' 时所有接口显形（空心圈 = 还能接，灰色小实心点 = 已占用）；选择工具下鼠标移到设备上显出它的接口。
+// - 从空着的接口按下拖出：一条介质色虚线跟着指针（L / Z 形）；离另一台的接口 20 px 内吸过去，空着 → 绿圈、提示「松开即接到『xx · 进口』」，
+//   占用了 → 红圈、提示要分支拖分气块，松开不生效；拖到空白处松开什么都不做；Esc 取消。接上抛 connect({ from, to }，各 { id, port })。
+//   接口位置来自 twin/ports.js（同一侧共用一个接入点的几个口合成一个圈，接到第一个空着的口）。
+// - 点管道（选择 / 管道工具都行）抛 pickPipe(id)，选中的管道描一圈高亮。
+// - 串进管道：拖一个一进一出的图元（左栏拖来的，或图上还没接管的示意图元）到一根管道上，管道高亮，松开 place / move 多带这根管道的 id。
+// - dangling：悬空管道还接着的那一端（图上坐标），画红圈。
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2, Trash2, Copy } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
-import { boxH, frame2D, autoLook, pipes2D, routePts } from '@/twin/state.js'
+import { boxH, frame2D, autoLook, pipes2D, routePts, MEDIA } from '@/twin/state.js'
+import { anchorsOf, box2D, inlinePorts, routes2D } from '@/twin/ports.js'
 import { bounds } from './align.js'
 import { snapMove, snapGrid, TOL } from './snap.js'
 import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
 import { kbd, typing } from './keys.js'
 
 const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean,
-  group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, placing: Object, ghosts: Object })
-const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'delete', 'duplicate'])
+  group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, placing: Object, ghosts: Object,
+  tool: { type: String, default: 'select' }, used: { type: Array, default: () => [] }, pipe: String, medium: { type: String, default: 'air' },
+  dangling: { type: Array, default: () => [] } })
+const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'delete', 'duplicate', 'connect', 'pickPipe'])
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
 const drag = shallowRef(null), pan = shallowRef(null), space = ref(false)
 const vb = computed(() => [v.value.x, v.value.y, size.value.w / v.value.z, size.value.h / v.value.z])
@@ -116,6 +126,7 @@ const gaps = computed(() => { const d = drag.value; if (!d?.moved) return []
 const dragHint = computed(() => { if (!drag.value?.moved) return null
   if (drag.value.out) return `拖到画布上放下「${dragName.value}」`
   const hits = drag.value.hits   // 重叠多台只写一句，提示条保持一行
+  if (insertAt.value) return `松开就把「${dragName.value}」串进这根管道`
   return [...(drag.value.ids.length > 1 ? [`整体挪 ${drag.value.ids.length} 台`] : []), ...(hits.length ? [`与「${hits[0].name}」${hits.length > 1 ? `等 ${hits.length} 台` : ''}重叠`] : []), ...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
 const tip = computed(() => { const d = drag.value; if (!d?.moved || d.out) return null
   const dx = d.lib ? 0 : d.x - d.ox, dy = d.lib ? 0 : d.y - d.oy   // 从左栏拖进来的没有原位，只写坐标
@@ -177,16 +188,17 @@ function track(e) {
   edge(e)
 }
 function drop() {
-  const d = drag.value, m = box.value
+  const d = drag.value, m = box.value, ins = insertAt.value
+  if (pd.value) { dropPipe(); return stop() }
   stop()
   if (m) return pickBox(m)
   if (!d?.moved) return
-  if (d.lib) { if (!d.out) emit('place', d.lib, [d.x, d.y]); return }
+  if (d.lib) { if (!d.out) emit('place', d.lib, [d.x, d.y], ins || undefined); return }
   if (d.x === d.ox && d.y === d.oy) return
-  if (d.ids.length === 1) emit('move', d.id, [d.x, d.y])
+  if (d.ids.length === 1) emit('move', d.id, [d.x, d.y], ins || undefined)
   else emit('moveMany', Object.fromEntries(d.ids.map((id) => [id, at2(d, id)])))
 }
-function stop() { drag.value = null; pan.value = null; box.value = null; listen(false); cancelAnimationFrame(raf); raf = 0 }
+function stop() { drag.value = null; pan.value = null; box.value = null; pd.value = null; listen(false); cancelAnimationFrame(raf); raf = 0 }
 // 选框：空白处按下拖出一个框，松开选中和它相交的（未摆放的不算）；按着 ⇧ 是在原来选中的基础上加。拖不到 3 px 算点一下（取消选中，按下时已做）
 const box = shallowRef(null)
 const boxRect = computed(() => { const m = box.value; if (!m?.moved) return null
@@ -216,6 +228,11 @@ function bgDown(e) {
   if (drag.value) return
   if (e.button === 1 || (e.button === 0 && space.value)) { e.preventDefault(); pan.value = { c: [e.clientX, e.clientY], v: v.value }; listen(true) }
   else if (e.button === 0 && !e.target.closest?.('.tw-node, .tsc-node')) {
+    if (!props.placing && !props.preview && !e.shiftKey) {   // 点在管道上（离折线 6 px 以内）：选中这根管道
+      const [gx, gy] = at(e), id = pipeAt(gx, gy, 6 / v.value.z)
+      if (id) { e.preventDefault(); return emit('pickPipe', id) }
+      if (props.pipe) emit('pickPipe', null)
+    }
     if (props.placing && !props.preview) {   // 点了格子再点画布：放在点的地方（最近的网格点），不出图幅左边、上边
       const b = boxH({ type: props.placing.type, name: props.placing.name || props.placing.label }), [gx, gy] = at(e)
       return emit('place', props.placing, [rnd(snapGrid(Math.max(gx, b.w / 2 + 20))), rnd(snapGrid(Math.max(gy, b.h / 2 + 20)))])
@@ -226,6 +243,7 @@ function bgDown(e) {
   }
 }
 function move(e) {
+  if (pd.value) return trackPipe(e)
   if (drag.value) return track(e)
   const m = box.value
   if (m) { if (m.moved || Math.hypot(e.clientX - m.c0[0], e.clientY - m.c0[1]) >= 3) box.value = { ...m, b: at(e), moved: true }; return }
@@ -260,6 +278,72 @@ const drawn = (ids) => ids.map(boxOf).filter(Boolean).map((b) => { const t = tig
 /** 可见区中心（图上的坐标）：键盘放示意图元放这里 */
 const center = () => { const { w, h } = size.value, z = v.value.z; return [v.value.x + w / 2 / z, v.value.y + (h - 44) / 2 / z] }
 defineExpose({ fit, zoomTo, focusOn, focusNode: (id) => nodeEl(id)?.focus({ preventScroll: true }), order: () => order(), startLib, center, drawn })
+
+// ---------- F2：接口、画管道、点选管道、串进管道 ----------
+const look = computed(() => autoLook(props.layout))
+const usedSet = computed(() => new Set(props.used))
+// 接入点：每台在图上的设备（不含未摆放、母管条）按接口位置表合成的圈 { dev, name, x, y, side, ports, free, label }
+const anchors = computed(() => { const L = shown.value, V = L?.view2d || {}
+  return (L?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id] && d.id !== PHANTOM && !props.unplaced.includes(d.id))
+    .flatMap((d) => anchorsOf(d, V.nodes[d.id], box2D(d, look.value)).map((a) => ({ ...a, dev: d.id, name: d.name, free: a.ports.filter((p) => !usedSet.value.has(`${d.id}:${p}`)) }))) })
+const hov = ref(null)   // 选择工具下鼠标停在哪台设备上（显出它的接口）
+function over(e) { if (props.tool === 'pipe') return; const t = e.target.closest?.('.tw-node, .ted-port')
+  hov.value = t ? (t.dataset.dev || t.dataset.id || null) : null }
+const shownAnchors = computed(() => (props.preview || drag.value?.moved ? [] : props.tool === 'pipe' || pd.value ? anchors.value : hov.value ? anchors.value.filter((a) => a.dev === hov.value) : []))
+// 正在拉的管道：{ a: 起点圈, port: 起点口, cur: [x, y], snap: 吸到的圈 | null, ok: 吸到的圈还有空口 }
+const pd = shallowRef(null)
+function portDown(a, e) {
+  if (props.preview || e.button !== 0 || space.value) return
+  e.preventDefault(); e.stopPropagation()
+  if (!a.free.length) return
+  pd.value = { a, port: a.free[0], cur: at(e), snap: null, ok: false }
+  listen(true)
+}
+const SNAP_PX = 20
+function trackPipe(e) {
+  const g = at(e), r = SNAP_PX / v.value.z, d = pd.value
+  let best = null
+  for (const a of anchors.value) { if (a.dev === d.a.dev) continue; const k = Math.hypot(a.x - g[0], a.y - g[1]); if (k <= r && (!best || k < best.k)) best = { a, k } }
+  pd.value = { ...d, cur: g, snap: best?.a || null, ok: !!best?.a.free.length }
+}
+function dropPipe() {
+  const d = pd.value
+  if (d?.snap && d.ok) emit('connect', { from: { id: d.a.dev, port: d.port }, to: { id: d.snap.dev, port: d.snap.free[0] } })   // 拖到空白处 / 占用的口：什么都不做
+}
+// 拉线中的虚线：吸到了按两头的接口走 Z 形，没吸到先横后竖（L 形）跟着指针
+const rubber = computed(() => { const d = pd.value; if (!d) return null
+  const [x1, y1] = [d.a.x, d.a.y], [x2, y2] = d.snap ? [d.snap.x, d.snap.y] : d.cur
+  const pts = Math.abs(y1 - y2) < 1 ? [[x1, y1], [x2, y2]] : d.snap ? [[x1, y1], [(x1 + x2) / 2, y1], [(x1 + x2) / 2, y2], [x2, y2]] : [[x1, y1], [x2, y1], [x2, y2]]
+  return pts.map((q, i) => `${i ? 'L' : 'M'}${q[0]},${q[1]}`).join('') })
+const pipeHint = computed(() => { const d = pd.value
+  if (!d) return props.tool === 'pipe' && !props.preview ? 'idle' : null
+  if (!d.snap) return '拖到另一台设备的接口上'
+  return d.ok ? `松开即接到「${d.snap.name} · ${d.snap.label}」` : '这个接口已经接了管。要分支，拖一个「分气块」上来' })
+const snapTip = computed(() => { const d = pd.value; if (!d?.snap) return null
+  // 圈旁边的小标签：短句（整句在顶上的提示条），夹在画布里不出边
+  const text = d.ok ? `${d.snap.name} · ${d.snap.label}` : '已接了管', w = text.length * 12 + 20
+  return { text, left: Math.min(Math.max((d.snap.x - v.value.x) * v.value.z, w / 2 + 8), size.value.w - w / 2 - 8), top: (d.snap.y - v.value.y) * v.value.z - 44 } })
+// 管道折线（同渲染器 routes2D）：点选、高亮、串进管道判断用
+const routes = computed(() => (props.layout ? routes2D(shown.value, trayObs.value) : []))
+const distSeg = (x, y, [x1, y1], [x2, y2]) => { const dx = x2 - x1, dy = y2 - y1, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / l)) : 0
+  return Math.hypot(x - x1 - t * dx, y - y1 - t * dy) }
+/** 离 (x, y) 最近、在 tol 以内的管道 id（未摆放的、正拖着的设备连着的不算） */
+function pipeAt(x, y, tol, skip = []) {
+  let best = null
+  for (const { p, pts } of routes.value) {
+    if (skip.includes(p.a[0]) || skip.includes(p.b[0])) continue
+    for (let i = 1; i < pts.length; i++) { const k = distSeg(x, y, pts[i - 1], pts[i]); if (k <= tol && (!best || k < best.k)) best = { id: p.id, k } }
+  }
+  return best?.id ?? null
+}
+const pathOf = (id) => { const r = routes.value.find((x) => x.p.id === id); return r ? r.pts.map((q, i) => `${i ? 'L' : 'M'}${q[0]},${q[1]}`).join('') : null }
+const pipeSel = computed(() => (props.pipe && !props.preview ? pathOf(props.pipe) : null))
+// 串进管道：拖的是一进一出的图元（左栏拖来的，或图上还没接管道的示意图元），中心压在一根管道上
+const inlineDrag = (d) => d && (d.lib ? d.lib.kind === 'element' && !!inlinePorts(d.lib)
+  : d.ids.length === 1 && props.added.includes(d.id) && !!inlinePorts(props.layout.devices.find((x) => x.id === d.id) || {}) && !props.used.some((u) => u.startsWith(`${d.id}:`)))
+const insertAt = computed(() => { const d = drag.value; return d?.moved && !d.out && inlineDrag(d) ? pipeAt(d.x, d.y, 14 / v.value.z, d.ids) : null })
+const insertPath = computed(() => (insertAt.value ? pathOf(insertAt.value) : null))
+const MED = MEDIA
 
 // 键盘选设备的顺序：从上到下、从左到右（同一行按 x）；不看谁画在上面，所以被整个压住的设备也排得到
 const order = () => [...boxes.value].sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1)).map((b) => b.id)
@@ -314,7 +398,7 @@ function key(e) {
   if (e.key === ' ') { space.value = down; if (down && !e.target?.closest?.('button, a')) e.preventDefault() }
   else if (e.key === 'Alt' && d?.moved) track({ clientX: d.ev.clientX, clientY: d.ev.clientY, altKey: down })   // ⌥ 按下 / 松开：当场重算吸附
   else if (!down) return
-  else if (e.key === 'Escape' && (d || box.value)) { e.stopImmediatePropagation(); stop() }
+  else if (e.key === 'Escape' && (d || box.value || pd.value)) { e.stopImmediatePropagation(); stop() }
   else if (e.key === 'Escape' && props.placing) { e.stopImmediatePropagation(); emit('unplace') }
   else if (!mod && !e.altKey && !d && !props.preview && nav(e)) { e.preventDefault(); e.stopImmediatePropagation() }
   else if (mod && e.key === '0') { e.preventDefault(); fit() }
@@ -396,7 +480,7 @@ function mmKey(e) {
 </script>
 
 <template>
-  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview, 'ted-placing': placing && !preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" tabindex="-1" @focusin="focusIn" @focusout="focusOut" @pointerdown.capture="ptrDown"
+  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview, 'ted-placing': placing && !preview, 'ted-pipe-tool': tool === 'pipe' && !preview, 'ted-piping': pd }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" :data-tool="preview ? 'preview' : tool" tabindex="-1" @focusin="focusIn" @focusout="focusOut" @pointerdown.capture="ptrDown" @pointerover="over" @pointerleave="hov = null"
        @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="(e) => { const id = !preview && e.target.closest?.('.tw-node')?.dataset.id; if (id) emit('rename', id) }">
     <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="nodeSel" @node-pointerdown="nodeDown">
       <template #overlay>
@@ -427,15 +511,32 @@ function mmKey(e) {
             <rect class="ted-sel" :class="sel.id === focusId && 'ted-focus'" :x="sel.x - sel.w / 2 - 4" :y="sel.y - sel.h / 2 - 4" :width="sel.w + 8" :height="sel.h + 8" rx="12" />
             <rect v-for="(c, i) in [[-1, -1], [1, -1], [-1, 1], [1, 1]]" :key="i" class="ted-sel-h" :x="sel.x + c[0] * (sel.w / 2 + 4) - 3.5 / v.z" :y="sel.y + c[1] * (sel.h / 2 + 4) - 3.5 / v.z" :width="7 / v.z" :height="7 / v.z" :rx="1.5 / v.z" />
           </g>
+          <path v-if="pipeSel" class="ted-pipe-sel" :d="pipeSel" data-testid="twin-pipe-sel" :data-id="pipe" />
+          <path v-if="insertPath" class="ted-pipe-ins" :d="insertPath" data-testid="twin-pipe-insert" :data-id="insertAt" />
+          <path v-if="rubber" class="ted-rubber" :class="`tsc-${MED[medium] ? medium : 'air'}`" :d="rubber" data-testid="twin-rubber" />
+          <g v-for="(q, i) in preview ? [] : dangling" :key="'dg' + i" data-testid="twin-dangling"><circle class="ted-dangling" :cx="q.x" :cy="q.y" :r="9 / v.z" /></g>
+          <circle v-if="pd?.snap" class="ted-snap" :class="pd.ok ? 'ted-snap-ok' : 'ted-snap-bad'" :cx="pd.snap.x" :cy="pd.snap.y" :r="11 / v.z" data-testid="twin-snap" :data-ok="pd.ok" />
+        </g>
+        <g v-if="shownAnchors.length" class="ted-ports" data-testid="twin-ports">
+          <g v-for="a in shownAnchors" :key="a.dev + a.x + ',' + a.y" class="ted-port" :class="{ 'ted-port-used': !a.free.length, 'ted-port-src': pd && pd.a.dev === a.dev && pd.a.x === a.x && pd.a.y === a.y }"
+             :data-dev="a.dev" :data-port="a.ports[0]" :data-free="a.free.length" data-testid="twin-port" @pointerdown="portDown(a, $event)">
+            <circle class="ted-port-hit" :cx="a.x" :cy="a.y" :r="12 / v.z" />
+            <circle v-if="a.free.length" class="ted-port-o" :cx="a.x" :cy="a.y" :r="5 / v.z" />
+            <circle v-else class="ted-port-u" :cx="a.x" :cy="a.y" :r="3 / v.z" />
+            <title>{{ a.name }} · {{ a.label }}{{ a.free.length ? '' : '（已接管道）' }}</title>
+          </g>
         </g>
       </template>
     </TwinSchematic2D>
-    <Transition name="ted-fade"><div v-if="dragHint !== null || (placing && !preview) ? true : hint" class="ted-hint" data-testid="twin-hint">
-      <template v-if="dragHint !== null"><span v-if="dragHint">{{ dragHint }}</span><span class="opacity-70">按住</span><kbd>{{ kbd('⌥') }}</kbd><span class="opacity-70">暂时不吸附 · Esc {{ drag?.lib ? '不放了' : '放回原处' }}</span></template>
+    <Transition name="ted-fade"><div v-if="dragHint !== null || (placing && !preview) || pipeHint ? true : hint" class="ted-hint" :class="pd?.snap && (pd.ok ? 'ted-hint-ok' : 'ted-hint-bad')" data-testid="twin-hint">
+      <template v-if="pipeHint === 'idle'"><span>从接口拖到另一个接口 · 松开完成</span><kbd>Esc</kbd><span class="opacity-70">取消</span><kbd>V</kbd><span class="opacity-70">回到选择</span></template>
+      <template v-else-if="pipeHint"><span>{{ pipeHint }}</span><kbd>Esc</kbd><span class="opacity-70">取消</span></template>
+      <template v-else-if="dragHint !== null"><span v-if="dragHint">{{ dragHint }}</span><span class="opacity-70">按住</span><kbd>{{ kbd('⌥') }}</kbd><span class="opacity-70">暂时不吸附 · Esc {{ drag?.lib ? '不放了' : '放回原处' }}</span></template>
       <template v-else-if="placing && !preview"><span>在画布上点一下，放下「{{ placing.name || placing.label }}」</span><span class="opacity-70">Esc 不放了</span></template>
       <template v-else><Hand class="size-4" />{{ hint }}</template>
     </div></Transition>
-    <p class="sr-only" aria-live="polite">{{ dragHint || '' }}</p>
+    <p class="sr-only" aria-live="polite">{{ (pd && pipeHint) || dragHint || '' }}</p>
+    <div v-if="snapTip && pipeHint" class="ted-tip ted-snap-tip" :class="pd.ok ? 'ted-tip-ok' : 'ted-tip-bad'" :style="{ left: snapTip.left + 'px', top: snapTip.top + 'px' }" data-testid="twin-snap-tip">{{ snapTip.text }}</div>
     <div v-if="tip" class="ted-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }" data-testid="twin-drag-tip">{{ tip.text }}</div>
     <div v-if="bar && selected" class="ted-mini" :style="{ left: bar.left + 'px', top: bar.top + 'px' }" :data-side="bar.side" role="toolbar" :aria-label="isEl ? '选中的示意图元' : '选中的设备'" data-testid="twin-mini" @pointerdown.stop>
       <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('改名（↵ / F2）')" aria-label="改名" data-testid="twin-mini-rename" @click="emit('rename', selected)"><Pencil class="size-3.5" /></button>
@@ -512,6 +613,26 @@ function mmKey(e) {
 .ted-minimap:focus-visible{outline:2px solid var(--ui-ring);outline-offset:2px}
 .ted-mm-b{fill:var(--tw-line)}.ted-mm-on{fill:var(--tw-sel)}
 .ted-mm-view{fill:color-mix(in srgb,var(--tw-sel) 8%,transparent);stroke:var(--tw-sel);stroke-width:1.5}
+/* F2 画管道：接口圈 10 px（点击范围 24 px）、拉线虚线用介质色、吸附绿圈 / 占用红圈、选中的管道描边、串进管道高亮、悬空端红圈 */
+.ted-ports{pointer-events:all}
+.ted-port{cursor:crosshair}.ted-port-used{cursor:not-allowed}
+.ted-port-hit{fill:transparent;stroke:none}
+.ted-port-o{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:1.75;vector-effect:non-scaling-stroke}
+.ted-port-src .ted-port-o{fill:var(--tw-sel)}
+.ted-port:hover .ted-port-o{stroke-width:2.5}
+.ted-port-u{fill:var(--tw-line);opacity:.85}
+.ted-stage.ted-pipe-tool,.ted-stage.ted-piping,.ted-stage.ted-piping .tw-node{cursor:crosshair}
+.ted-rubber{fill:none;stroke:var(--m,var(--tw-air));stroke-width:4.5;stroke-dasharray:9 6;stroke-linecap:round;vector-effect:non-scaling-stroke;opacity:.9}
+.ted-snap{stroke-width:1.75;vector-effect:non-scaling-stroke}
+.ted-snap-ok{fill:color-mix(in srgb,var(--ui-success) 22%,transparent);stroke:var(--ui-success)}
+.ted-snap-bad{fill:color-mix(in srgb,var(--ui-destructive) 18%,transparent);stroke:var(--ui-destructive)}
+.ted-pipe-sel{fill:none;stroke:var(--tw-sel);stroke-width:12;stroke-opacity:.18;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.ted-pipe-ins{fill:none;stroke:var(--tw-guide);stroke-width:12;stroke-opacity:.35;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.ted-dangling{fill:color-mix(in srgb,var(--ui-destructive) 14%,transparent);stroke:var(--ui-destructive);stroke-width:2;vector-effect:non-scaling-stroke}
+.ted-hint.ted-hint-ok{background:var(--ui-success-ink, var(--ui-success))}
+.ted-hint.ted-hint-bad{background:var(--ui-destructive-ink, var(--ui-destructive))}
+.ted-snap-tip{transform:translateX(-50%);font-family:var(--font-sans)}
+.ted-tip-ok{background:var(--ui-success-ink, var(--ui-success))}.ted-tip-bad{background:var(--ui-destructive-ink, var(--ui-destructive))}
 .ted-fade-enter-active,.ted-fade-leave-active{transition:opacity .15s}.ted-fade-enter-from,.ted-fade-leave-to{opacity:0}
 @media (prefers-reduced-motion:reduce){.ted-fade-enter-active,.ted-fade-leave-active{transition:none}}
 </style>
