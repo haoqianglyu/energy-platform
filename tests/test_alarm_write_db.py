@@ -71,6 +71,7 @@ class AlarmWriteDbTest(unittest.TestCase):
             c.execute("SELECT 1")   # 先开事务：run_alarms 里的 c.transaction() 成为保存点，最后整体回滚
             ur = self.ins(c, "ur_1", subj="")
             ctl = self.ins(c, P + "_ctl")
+            c.execute("UPDATE alarm SET updated_at = now() - interval '5 minutes' WHERE id = %s", (ur,))   # 事务内 now() 不变：往前拨才测得出「没被碰」
             before = c.execute("SELECT updated_at, ended_at FROM alarm WHERE id = %s", (ur,)).fetchone()
             pool = mock.MagicMock()
             pool.connection.return_value.__enter__.return_value = c
