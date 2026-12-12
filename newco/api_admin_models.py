@@ -1129,7 +1129,7 @@ class PlanRow(BaseModel):
 
     @model_validator(mode="after")
     def _name_needs_switch(self):
-        if self.name is not None and not registry.custom_points():   # 关时同 main：多带 name 按多余字段拒
+        if "name" in self.model_fields_set and not registry.custom_points():   # 关时同 main：带了 name（含 null）按多余字段拒
             raise PydanticCustomError("extra_forbidden", "Extra inputs are not permitted")
         return self
 

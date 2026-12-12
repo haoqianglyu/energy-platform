@@ -92,9 +92,17 @@ class SwitchTest(unittest.TestCase):
             with self.assertRaises(ValidationError) as cm:
                 PlanRow(addr=0, key="p_total", name="x")
             self.assertEqual(cm.exception.errors()[0]["type"], "extra_forbidden")
+            with self.assertRaises(ValidationError):
+                PlanRow.model_validate({"addr": 0, "key": "p_total", "name": None})   # 显式 null 也拒（Codex r2）
             self.assertIsNone(PlanRow(addr=0, key="p_total").name)
         with env(True):
             self.assertEqual(PlanRow(addr=0, key="x_a", name="甲").name, "甲")
+
+    def test_compose_passes_switch(self):
+        """api 容器的 environment 要列出 CUSTOM_POINTS，不然 .env 里设了也读不到（Codex r2）。"""
+        import pathlib
+        txt = pathlib.Path(__file__).resolve().parents[1].joinpath("compose.yaml").read_text(encoding="utf-8")
+        self.assertIn("CUSTOM_POINTS: ${CUSTOM_POINTS:-0}", txt)
 
     def test_admin_me_features(self):
         class P:
