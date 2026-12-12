@@ -104,6 +104,10 @@ describe('删示意图元（真删除：连它的管道、绑定、走线一起�
       topology: { pipes_mode: 'manual', pipes: [{ id: 'q3', from: 'c1:out', to: 'v1:in1' }] },
       views: { '2d': { nodes: { 'm-shop0001': [3, 4], c1: [5, 6] }, pipes: { q3: [[0, 0], [0, 1]] } }, '3d': { place: { c1: { x: 2 } } } } })
   })
+  test('3D 里放在它上面的（place.X.on === 它）一起拿掉：服务端会忽略并报 overlay_orphan；放在别的上面的不动', () => {
+    const ov = FULL(); ov.views['3d'].place = { c1: { x: 2 }, v1: { on: TANK.id, x: 1 }, v2: { on: 'c1', x: 3 } }
+    expect(deleteElement(deepFreeze(ov), TANK.id).views['3d'].place).toEqual({ c1: { x: 2 }, v2: { on: 'c1', x: 3 } })
+  })
   test('删掉最后一个：assets.add 整段拿掉，不留空数组', () => {
     const o = deleteElement(addElement(OV(), TANK, [300, 120], chCtx()), TANK.id)
     expect(o).toEqual(OV())

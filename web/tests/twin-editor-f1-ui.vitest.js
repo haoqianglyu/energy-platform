@@ -10,6 +10,9 @@ const api = vi.hoisted(() => ({}))
 const toasts = vi.hoisted(() => [])
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign((m) => toasts.push(m), { success: vi.fn(), error: vi.fn() }) }))
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
+// 3D 预览：WebGL 够不够、three.js 都换成桩（同 twin-3d-preview），只看 F1 的键在预览里不起作用
+vi.mock('../src/admin/twin3d.js', () => ({ twin3dOk: () => true, env3d: () => ({ phone: false, webgl2: true, dpr: 1 }) }))
+vi.mock('../src/components/twin/Twin3D.vue', async () => { const { defineComponent, h } = await import('vue'); return { __esModule: true, default: defineComponent({ props: ['layout', 'live', 'selected', 'theme', 'quality', 'views'], setup: () => () => h('div') }) } })
 import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA } from '../src/admin/twin-editor/model.js'
 import { freeze2D, boxH } from '../src/twin/state.js'
@@ -141,6 +144,40 @@ describe('示意图元：加、删、再来一个（§4.3、§4.6）', () => {
     expect(cv.props('layout').devices.find((d) => d.id === b).name).toBe('过滤器 2')
     cv.vm.$emit('select', 'c1'); await settle(); await press('d', { metaKey: true })
     expect(newIds(cv)).toHaveLength(2); expect(toasts.at(-1)).toContain('本站设备不能复制')
+  })
+  // 自审第 1 轮：撤销掉刚加的图元后选中还指着它，Del 落到「隐藏本站设备」写出 assets.hide: ['m-…']（服务端 overlay_orphan），⌘D 报「本站设备不能复制」
+  test('⌘Z 撤掉刚加的图元：选中跟着清掉，Del / ⌘D 什么都不做；重做删除后选中、多选里也不留它', async () => {
+    const { cv } = await open()
+    await keyTile('tank.vertical'); const [id] = newIds(cv)
+    await press('z', { metaKey: true }); expect(devs(cv)).not.toContain(id); expect(cv.props('selected')).toBeNull()
+    await press('Delete'); await press('d', { metaKey: true })
+    expect(toasts.join()).not.toContain('本站设备不能复制'); expect($('twin-undo').getAttribute('title')).not.toContain('隐藏')
+    await press('z', { metaKey: true, shiftKey: true }); expect(devs(cv)).toContain(id)
+    cv.vm.$emit('group', ['c1', 'c2', id]); await settle()
+    await press('Delete'); expect(devs(cv)).not.toContain(id)
+    await press('z', { metaKey: true }); await press('z', { metaKey: true, shiftKey: true })   // 重做「从图上拿掉 3 个」
+    expect(cv.props('group')).toEqual([]); expect(cv.props('selected')).toBeNull()
+    cv.vm.$emit('select', 'c1'); cv.vm.$emit('group', ['c1', id]); await settle()
+    await press('z', { metaKey: true }); await press('z', { metaKey: true }); await press('z', { metaKey: true, shiftKey: true })
+    const o = await save(); expect(o.assets?.hide || []).not.toContain(id)
+  })
+  test('隐藏只认本站设备：不在本站设备里的 id 不写进 assets.hide', async () => {
+    const { cv } = await open()
+    await keyTile('tank.vertical'); const [id] = newIds(cv)
+    cv.vm.$emit('hide', id); cv.vm.$emit('hide', 'nope'); await settle()
+    const o = await save(); expect(o.assets.hide).toBeUndefined(); expect(devs(cv)).toContain(id)
+  })
+  test('Del 删图元只出一次提示（提示条），读屏不再念一遍；⌘D 复制改过名的保留名字', async () => {
+    const { cv } = await open()
+    await keyTile('tank.vertical'); const [id] = newIds(cv)
+    const n = $('twin-name'); n.focus(); n.value = '1 号罐'; n.dispatchEvent(new Event('input')); await settle(); n.blur(); await settle()
+    await press('d', { metaKey: true })
+    const b = newIds(cv).find((x) => x !== id); expect(cv.props('layout').devices.find((d) => d.id === b).name).toBe('1 号罐 2')
+    await press('d', { metaKey: true })
+    expect(cv.props('layout').devices.map((d) => d.name)).toContain('1 号罐 3')
+    const before = $('twin-said').textContent; toasts.length = 0
+    await press('Delete'); await new Promise((r) => setTimeout(r, 0)); await settle()
+    expect(toasts).toHaveLength(1); expect($('twin-said').textContent).toBe(before)
   })
   test('小浮条：示意图元是改名 / 再来一个 / 删除（没有隐藏、回到自动位置）', async () => {
     const { cv } = await open()
@@ -295,6 +332,13 @@ describe('多选、对齐、等距（§4.5，视觉稿 f4）', () => {
     expect(d).toBeGreaterThan(0); expect(xy(cv, 'v1')[0] - pos.v1[0]).toBe(d); expect(xy(cv, 'v1')[1] - xy(cv, 'c1')[1]).toBe(pos.v1[1] - pos.c1[1])
     expect($('twin-undo').getAttribute('title')).toContain('移动 2 台')
   })
+  test('多选方向键挪出图幅：图幅跟着长（同拖动）', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('group', ['c1', 'c2']); await settle()
+    cv.vm.$emit('nudgeMany', 3000, 0); await settle()
+    expect(xy(cv, 'c1')[0]).toBe(pos.c1[0] + 3000)
+    const o = await save(); expect(o.views['2d'].size?.[0]).toBeGreaterThanOrEqual(pos.c1[0] + 3000 + 160)   // 右边留 160
+  })
   test('多选 Del：本站设备隐藏、示意图元删除，一步', async () => {
     const { cv } = await open()
     await keyTile('tank.vertical'); const [id] = newIds(cv)
@@ -320,6 +364,20 @@ describe('小地图（§4.1）', () => {
   })
 })
 
+describe('2D / 3D 预览里 F1 的键都不起作用', () => {
+  for (const m of ['2d', '3d']) test(`${m}：⌘A、⌘D、Del、[、/ 不改图、不动选中`, async () => {
+    const { w } = await open()
+    await keyTile('tank.vertical'); const id = newIds(w.findComponent(Canvas))[0]
+    $(`twin-mode-${m}`).click(); await settle()
+    const undo = $('twin-undo').getAttribute('title'), lib = !!$('twin-library')
+    for (const [k, o] of [['a', { metaKey: true }], ['d', { metaKey: true }], ['Delete', {}], ['[', {}], ['/', {}]]) {
+      const e = await press(k, o); expect(e.defaultPrevented, k).toBe(false)
+    }
+    expect($('twin-undo').getAttribute('title')).toBe(undo); expect(!!$('twin-library')).toBe(lib); expect(toasts.join()).not.toContain('已删除')
+    $('twin-mode-edit').click(); await settle()
+    const cv = w.findComponent(Canvas); expect(devs(cv)).toContain(id); expect(newIds(cv)).toHaveLength(1); expect(cv.props('group')).toEqual([])
+  })
+})
 describe('快捷键表（F1 的键）', () => {
   test('? 里有 Del、⌘D、⇧ 点、⌘A、/、[', async () => {
     await open(); await press('?')

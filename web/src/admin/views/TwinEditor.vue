@@ -141,7 +141,14 @@ function act(next, label) {
   h.value = commit(h.value, next, label); since.value ??= new Date().toISOString(); tipSeen(); changed()
 }
 // 每一步改动之后：序号加 1、本地副本跟上、30 秒后自动存（冲突没处理完时不自动存，等人在冲突窗里选）
-function changed() { seq.value++; keepLocal(); if (saver.status !== 'conflict') autos.touch() }
+function changed() { seq.value++; prune(); keepLocal(); if (saver.status !== 'conflict') autos.touch() }
+// 撤销 / 重做 / 任何一步之后：选中、多选里图上已经没有的（撤掉了刚加的图元、重做了删除）去掉，
+// 不然 Del 会把一个不存在的 id 当本站设备去隐藏（写出 assets.hide: ['m-…']，服务端报 overlay_orphan），⌘D 也会报错
+function prune() {
+  const has = (id) => applied.value?.devices.some((d) => d.id === id)
+  if (sel.value && !has(sel.value)) sel.value = null
+  if (group.value.some((id) => !has(id))) setPick(group.value.filter(has))
+}
 const keepLocal = () => (dirty.value ? local.write(sid, user(), { overlay: h.value.present, rev: saver.rev, count: mine.value.count }) : local.clear(sid, user()))
 // 恢复本地副本：算一步改动。草稿在这期间被人存过（draft_rev 变大了）就带当时的 draft_rev 存，让服务端报冲突、弹冲突窗，不悄悄盖掉别人的
 // 先改 draft_rev 再 act：act 会马上把本地副本重写一遍，要写进去的是旧的 draft_rev，不然再崩一次、再恢复就带着新的 draft_rev 悄悄盖掉对方
@@ -171,7 +178,7 @@ function nudgeIds(ids, dx, dy) {
   const moves = Object.fromEntries(ids.map((id) => [id, [N[id][0] + dx, N[id][1] + dy]]))
   const again = nudging?.id === key && nudging.last === h.value && Date.now() - nudging.t < 1000
   const base = again ? nudging.base : h.value
-  const next = ids.length === 1 ? moveNode(base.present, ids[0], moves[ids[0]], ctx.value) : moveNodes(base.present, moves, ctx.value)
+  const next = growSize(ids.length === 1 ? moveNode(base.present, ids[0], moves[ids[0]], ctx.value) : moveNodes(base.present, moves, ctx.value), ids, ctx.value)   // 挪出图幅：图幅跟着长（同拖动）
   const xy = moves[ids[0]]
   sayLater(ids.length === 1 ? `已移到 X ${xy[0]} Y ${xy[1]}` : `${ids.length} 个一起${dx ? `${dx > 0 ? '右' : '左'}移 ${Math.abs(dx)}` : `${dy > 0 ? '下' : '上'}移 ${Math.abs(dy)}`}`)
   if (sameOverlay(next, base.present)) { if (again) { h.value = base; changed() } nudging = null; return }
@@ -197,6 +204,7 @@ const baseHint = computed(() => { const s = st.value
 const stash = new Map()
 async function onHide(id) {
   if (!editing.value || !id || hidden.value.includes(id)) return
+  if (!auto.value?.devices.some((d) => d.id === id)) return   // 只隐藏本站设备：示意图元、图上没有的 id 写进 assets.hide 服务端会报 overlay_orphan
   // 用键盘隐藏的（焦点在图上、小浮条上或者没有焦点）：被隐藏的节点会卸载，焦点改落到下一台（没有就上一台），不掉回页面开头
   const cv = document.querySelector('[data-testid=twin-canvas]'), a = document.activeElement
   const ids = canvas.value?.order?.() || [], i = ids.indexOf(id), next = ids[i + 1] ?? ids[i - 1]
@@ -228,13 +236,13 @@ async function onDropKey(item) {
   const id = onPlace(item, [x, y])
   if (id) { await nextTick(); canvas.value?.focusOn(id); canvas.value?.focusNode(id) }
 }
-async function onDelete(id) {
+async function onDelete(id, quiet = false) {   // quiet：Del 键删的，提示条已经说了，不再念一遍
   if (!editing.value || !id) return
   if (!isEl(id)) return onHide(id)
   const cv = document.querySelector('[data-testid=twin-canvas]'), a = document.activeElement
   const ids = canvas.value?.order?.() || [], i = ids.indexOf(id), next = ids[i + 1] ?? ids[i - 1], name = nameOf(id)
   act(deleteElement(h.value.present, id), `删除 ${name}`); if (sel.value === id) sel.value = null
-  say(`已删除 ${name}，${kbd('⌘Z')} 可以撤销`)
+  if (!quiet) say(`已删除 ${name}，${kbd('⌘Z')} 可以撤销`)
   if (!a || a === document.body || cv?.contains(a)) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
 }
 function onDuplicate(id) {
@@ -242,7 +250,7 @@ function onDuplicate(id) {
   if (!isEl(id)) return toast('本站设备不能复制：新设备要先在设备配置里录入')
   const src = addedOf(h.value.present).find((a) => a.id === id), p = shown.value.view2d?.nodes?.[id]
   if (!src || !p) return
-  const nid = newElementId(takenIds()), base = SCHEMATIC.find((s) => s.template === src.template), name = nextName(base?.name || base?.label || src.name, (applied.value?.devices || []).map((d) => d.name))
+  const nid = newElementId(takenIds()), base = SCHEMATIC.find((s) => s.template === src.template), name = nextName(src.name?.replace(/ \d+$/, '') || base?.name || base?.label, (applied.value?.devices || []).map((d) => d.name))
   act(growSize(duplicateElement(h.value.present, id, nid, name, [p[0] + 40, p[1] + 40], ctx.value), [nid], ctx.value), `再来一个 ${name}`)
   sel.value = nid; say(`已再加一个 ${name}`)
 }
@@ -459,7 +467,7 @@ function key(e) {
   else if (!mod && editing.value && !preview.value && sel.value && isEl(sel.value) && (k === 'h' || k === 'delete' || k === 'backspace')) {
     e.preventDefault()
     if (k === 'h') toast('示意图元不用隐藏：不要了就按 Del 删除')
-    else { onDelete(sel.value); toast(`已删除，${kbd('⌘Z')} 可以撤销`) }
+    else { onDelete(sel.value, true); toast(`已删除，${kbd('⌘Z')} 可以撤销`) }
   }
   else if (e.key === 'F6') { e.preventDefault(); hop(e.shiftKey ? -1 : 1) }
   else if (!mod && editing.value && !preview.value && sel.value && (k === 'h' || k === 'delete' || k === 'backspace')) {
