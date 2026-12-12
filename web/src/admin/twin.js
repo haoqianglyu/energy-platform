@@ -25,7 +25,7 @@ export const SHEET = 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:le
 export function issueRow(i, devices = []) {
   const d = devices.find((x) => x.id === (i.device || i.ref) || (i.device && x.device === i.device))
   const name = d ? [d.name, d.tag].filter(Boolean).join(' ') : i.name
-  return { ...i, msg: issueText(i, !!d), title: name || (i.level === 'error' && ERROR_TITLE[i.code]) || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
+  return { ...i, msg: issueText(i, !!(d && name)), title: name || (i.level === 'error' && ERROR_TITLE[i.code]) || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
 }
 
 // 接口代号 → 叫法（模板 ports；没列的照原样，前面加「接口」）
