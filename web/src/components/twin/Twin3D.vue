@@ -242,7 +242,7 @@ function clearPlant() {
 function insets() {
   const i = props.insets || {}
   if (!props.views || !shownViews.value.length) return i
-  return { ...i, bottom: Math.max(i.bottom || 0, S.q?.tier === 'low' ? 58 : 50) }
+  return { ...i, bottom: Math.max(i.bottom || 0, S.q?.tier === 'low' ? 52 : 50) }
 }
 function safeRect() {
   const W = S.W, H = S.H, i = insets()
@@ -316,11 +316,26 @@ const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 
     return s.x >= s.z ? new THREE.Vector3(1, 1.4, 0.38) : new THREE.Vector3(0.38, 1.4, 1)
   }
   const d = S.v2 && (S.L.scene.shots || []).find((s) => s.id === 'home')?.dir
-  return d ? new THREE.Vector3(...d) : S.v2 && S.derived ? derivedDir() : DIR_HOME
+  return d ? new THREE.Vector3(...d) : S.v2 && S.derived ? bestDerivedDir() : DIR_HOME
 }
+// 推出来的站（横屏）：「正面斜看」和「从长轴一端斜看」两个方向都试一下，取整站在这个画框里显得大的那个（镜头离得近 = 画面用得满）。
+// 细长站放进宽画框（电脑看板 / 管理平台 3D 预览）时，从一端斜看会斜成一条对角线、两边大片空白（Fable 12-12 评审），正面看反而更满；
+// 画框窄的时候仍是从一端看更满。差不多大（10% 以内）时按站形（derivedDir）定，不来回跳
+// 换方向时连整块车间墙一起框（取景平时只框墙上的标签点，墙身贴着总管；换个方向墙身会出画）：带着墙还明显更大才换
+function bestDerivedDir() {
+  S.homeWall = false
+  const pref = derivedDir(), other = pref === DIR_LONG ? DIR_DERIVED : DIR_LONG, boxes = homeBoxes()
+  const walls = [...S.plant.devices.values()].map((x) => x.wallBox).filter(Boolean)
+  const a = frame(boxes, pref), b = frame([...boxes, ...walls], other)
+  if (!(b.pos.distanceTo(b.target) < a.pos.distanceTo(a.target) * 0.9)) return pref
+  S.homeWall = walls.length > 0
+  return other
+}
+// 全景框的盒子：换了方向（bestDerivedDir）时加上整块车间墙
+const homeFrameBoxes = () => (S.homeWall ? [...homeBoxes(), ...[...S.plant.devices.values()].map((x) => x.wallBox).filter(Boolean)] : homeBoxes())
 function goHome(animate = true) {
   if (!S.plant) return
-  const f = frame(homeBoxes(), homeDir())
+  const d = homeDir(), f = frame(homeFrameBoxes(), d)   // 先定方向（bestDerivedDir 会定要不要连墙一起框）
   S.homeDist = f.pos.distanceTo(f.target)
   animate ? startFly(f) : jump(f)
 }
@@ -914,7 +929,7 @@ function resize() {
 function refit(animate = true) {
   if (!S.plant) return
   if (props.selected) return flyToDevice(props.selected)
-  const f = frame(homeBoxes(), homeDir())
+  const d = homeDir(), f = frame(homeFrameBoxes(), d)   // 先定方向（bestDerivedDir 会定要不要连墙一起框）
   S.homeDist = f.pos.distanceTo(f.target)
   if (props.cruise && S.shot >= 0 && S.shotList[S.shot]) return S.shotList[S.shot].run()
   animate ? startFly(f) : jump(f)
@@ -1014,8 +1029,8 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-low .tw3-lbl,.tw3-low .tw3-compact{font-size:12px;line-height:17px}
 .tw3-low .tw3-lbl .tw3-tag,.tw3-low .tw3-compact .tw3-tag,.tw3-low .tw3-v small,.tw3-low .tw3-compact .tw3-v .num{font-size:12px}
 .tw3-low .tw3-lbl:not(.tw3-compact) .tw3-n{display:inline-block;max-width:7em;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
-.tw3-low .tw3-views{left:8px;right:8px;bottom:8px;justify-content:space-between}
-.tw3-low .tw3-views button{height:40px;flex:1;font-size:13px}
-.tw3-low .tw3-views .tw3-home{flex:0 0 48px;justify-content:center}
+.tw3-low .tw3-views{right:8px;bottom:8px}
+.tw3-low .tw3-views button{height:36px;padding:0 10px;font-size:13px}
+.tw3-low .tw3-views .tw3-home{padding:0 9px;justify-content:center}
 .tw3-lbl.tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>

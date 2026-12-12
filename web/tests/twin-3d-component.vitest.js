@@ -259,3 +259,20 @@ test('阴影图按需重画：读数刷新、状态不变时不重画；有设�
   await flushPromises()
   expect(sm.needsUpdate).toBe(true)
 })
+
+// 看板总览卡片的 3D 画框约 1310 × 460（电脑 1440 宽）、管理平台编辑器 3D 预览约 1440 × 750
+const viewport = (W, H) => {
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.classList?.contains('tw3') ? W : 0 } })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return this.classList?.contains('tw3') ? H : 0 } })
+}
+test('细长站放进宽画框（看板卡片 1310 × 460）：全景改从正面斜看，不斜成对角线；用气车间墙整块在画内（Fable 12-12 评审）', async () => {
+  const L = read('tests/fixtures/twin-long-site.json')
+  viewport(1310, 460)
+  const { S } = await mount3d(L, { devices: {} }).finally(() => viewport(1280, 800))
+  expect(S.v2).toBe(true); expect(S.derived).toBe(true)
+  expect(S.long).toBe(true)                                     // 站形仍是细长站（手机竖屏照旧从一端看）
+  const dir = S.camera.position.clone().sub(S.controls.target).normalize()
+  const want = new THREE.Vector3(0.55, 1.15, 1).normalize()      // DIR_DERIVED：正面斜看
+  expect(dir.angleTo(want), `全景方向 ${dir.toArray().map((v) => v.toFixed(2))}`).toBeLessThan(0.05)
+  workshopInView(S, '细长站')
+})
