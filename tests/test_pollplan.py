@@ -8,7 +8,7 @@ import unittest
 
 from newco import api  # noqa: F401  先加载 api（api_admin_models 由它挂载）
 from newco import api_admin_models as M
-from newco import pointmap, pollplan, registry
+from newco import device_types, pointmap, pollplan, registry
 from newco.errors import ApiError
 
 DSN = os.environ.get("TEST_DB_DSN")
@@ -18,14 +18,14 @@ ROLES6 = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo
 
 def pt(addr, key, typ="uint16", **kw):
     """一行测点，单位按字典给（不在字典里的键给空单位）。"""
-    return {"addr": addr, "key": key, "type": typ, "unit": registry.KEYS.get(key, ("",))[0], **kw}
+    return {"addr": addr, "key": key, "type": typ, "unit": device_types.KEYS.get(key, ("",))[0], **kw}
 
 
 def uniq(addrs, typ="uint16", **kw):
     """一串地址，测点键各不相同（字典里的键用完了就用不在字典里的键，只看轮询块时无所谓）。"""
-    keys = list(registry.KEYS)
+    keys = list(device_types.KEYS)
     return [{"addr": a, "key": keys[i] if i < len(keys) else f"x{i}", "type": typ,
-             "unit": registry.KEYS[keys[i]][0] if i < len(keys) else "", **kw} for i, a in enumerate(addrs)]
+             "unit": device_types.KEYS[keys[i]][0] if i < len(keys) else "", **kw} for i, a in enumerate(addrs)]
 
 
 def blocks(r):
@@ -165,7 +165,7 @@ class PollMergeTest(unittest.TestCase):
 
     def test_gateway_limits(self):
         """块数 > 64、测点 > 512、读周期 < 0.1 s、倍率超 ±1e9：发布校验不查，网关收配置会拒，预演要提前报。"""
-        keys = list(registry.KEYS)
+        keys = list(device_types.KEYS)
         r = pollplan.plan([pt(i * 3, keys[i]) for i in range(len(keys))])
         self.assertEqual(r["gateway_errors"], [])
         rows = [{"addr": i * 2, "key": f"k{i}", "type": "uint16", "unit": ""} for i in range(65)]
@@ -304,6 +304,24 @@ class PlanApiDbTest(unittest.TestCase):
         self.assertEqual([x["row"] for x in r["rows"]], [4, 5])
         self.assertEqual(r["errors"], [])
         self.assertEqual(r["content"]["byte_order"], "ABCD")
+
+    def test_point_types_ext_switch(self):
+        """P2-27a：开关关时 uint32 / bit 标「暂不支持」、不进点表；开时收下（bit 0–15 之外仍 422）。"""
+        from unittest import mock
+        body = {"points": [{"row": 2, "addr": 0, "key": "energy_imp_kwh", "type": "uint32", "unit": "kWh"},
+                           {"row": 3, "addr": 2, "key": "run", "type": "uint16", "unit": "", "bit": 0}]}
+        with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "0"}):
+            r = self.post("platform-admin", body).json()
+            self.assertEqual([x["included"] for x in r["rows"]], [False, False])
+            self.assertIn("按位取值（bit）暂不支持", r["rows"][1]["errors"])
+            self.assertEqual(self.post("platform-admin", self.BODY).json()["content"]["points"][0],
+                             {"key": "freq_hz", "addr": 4097, "type": "uint16", "unit": "Hz"})   # 老类型的结果不多带 bit
+        with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "1"}):
+            r = self.post("platform-admin", body).json()
+            self.assertEqual([x["included"] for x in r["rows"]], [True, True])
+            self.assertEqual(r["content"]["points"][1]["bit"], 0)
+            bad = {"points": [dict(body["points"][1], bit=16)]}
+            self.assertEqual(self.post("platform-admin", bad).status_code, 422)
 
     def test_too_many_rows_and_bad_fields(self):
         big = {"points": [{"addr": i, "key": "u", "type": "uint16"} for i in range(M.MAX_PLAN_ROWS + 1)]}

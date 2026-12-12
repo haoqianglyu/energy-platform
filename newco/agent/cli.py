@@ -23,7 +23,7 @@ from .tools import build_registry
 def make_agent(cfg) -> Agent:
     model = OpenAICompatModel(cfg.model)
     reg = build_registry(cfg)
-    return Agent(model, reg, cfg.loop, lambda: system_prompt(cfg.platform.default_site))
+    return Agent(model, reg, cfg.loop, lambda: system_prompt(cfg.platform.default_site, cfg.sites))
 
 
 def _short(v, n=160):

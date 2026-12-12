@@ -116,8 +116,13 @@ def allowed_origins(env) -> frozenset[str]:
     return frozenset(o.strip().rstrip("/").lower() for o in items if o.strip())
 
 
+# 请求体是文件原始字节的接口（P2-28a 点表 AI 导入上传，开关 PROFILE_AI_IMPORT 开时）另收 application/octet-stream：
+# 它不在 CORS 免预检的三种类型里，浏览器跨源发照样先预检，和只收 JSON 一样挡得住跨站伪造。
+RAW_BODY_PATHS = frozenset({"/api/admin/profile-imports"})
+
+
 def write_request_problem(method: str, path: str, headers, allowed: frozenset[str]) -> tuple[int, str] | None:
-    """非 GET 的 /api/*：Content-Type 必须是 JSON（415）；Origin 存在时必须在白名单或与 Host 同源（403）。
+    """非 GET 的 /api/*：Content-Type 必须是 JSON（415；RAW_BODY_PATHS 在开关开时另收 application/octet-stream）；Origin 存在时必须在白名单或与 Host 同源（403）。
     没有请求体（无 Content-Length 或为 0、无 Transfer-Encoding）且没带 Content-Type 的请求不要求 JSON 头
     （现有前端「单条确认告警」就是空体 POST）；这类请求只靠 Origin 校验——浏览器跨源发 POST 一律带 Origin。
     返回 None = 放行。"""
@@ -136,7 +141,12 @@ def write_request_problem(method: str, path: str, headers, allowed: frozenset[st
         if bodiless:
             return None
         return 415, "Content-Type must be application/json"
-    if ctype.split(";", 1)[0].strip().lower() != "application/json":
+    mt = ctype.split(";", 1)[0].strip().lower()
+    if mt == "application/octet-stream" and path in RAW_BODY_PATHS:
+        from . import profile_import   # 开关关时照旧 415（同合并前）
+        if profile_import.enabled():
+            return None
+    if mt != "application/json":
         return 415, "Content-Type must be application/json"
     return None
 

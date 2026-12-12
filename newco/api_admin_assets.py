@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from . import api as A
-from . import authz, codes, listing
+from . import authz, codes, listing, model_vis
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -375,6 +375,8 @@ def assets_list(request: Request,
     q = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = _scope(c, request)
+        model_vis.require_model(c, sc, model_id)   # 按别家的私有型号 / 品牌筛 → 403（P2-06a）
+        model_vis.require_brand(c, sc, brand_id)
         base, args = [], {"win": ONLINE_WINDOW_S}
         _vis(sc, base, args)
         filt: dict[str, str | None] = {}
@@ -476,7 +478,8 @@ def _ev_row(r, mine: set | None) -> dict:
 
 
 # ---------- 录入 / 导入 ----------
-def _active_model(c, mid: int):
+def _active_model(c, sc, mid: int):
+    model_vis.require_model(c, sc, mid)
     r = c.execute("SELECT m.status, c.status, b.status, c.code FROM device_model m JOIN device_category c ON c.code = m.category_code "
                   "JOIN device_brand b ON b.id = m.brand_id WHERE m.id = %s", (mid,)).fetchone()
     if not r:
@@ -501,7 +504,7 @@ def asset_create(body: AssetBody, request: Request):
     with A.pool.connection() as c:
         sc = _platform(c, request)
         P = authz.principal(c, request)
-        _active_model(c, body.model_id)
+        _active_model(c, sc, body.model_id)
 
         def go():
             with c.transaction():
@@ -526,11 +529,14 @@ def _check_rows(c, rows: list[ImportRow]) -> tuple[list[dict], list[tuple]]:
     """逐行校验，一次性查库（2000 行 5 秒内）。返回 (错误, 可写的行)。"""
     cats = {r[0]: r[1] for r in c.execute("SELECT code, status FROM device_category").fetchall()}
     brands = {}
-    for bid, code, name, aliases, st in c.execute("SELECT id, code, name, aliases, status FROM device_brand").fetchall():
+    # 名称对不上唯一一条时（私有品牌 / 型号可能和公共的同名，P2-06a）先认公共的：按「公共在前、id 小的在前」先到先得
+    for bid, code, name, aliases, st in c.execute("SELECT id, code, name, aliases, status FROM device_brand "
+                                                  "ORDER BY owner_agent_id IS NOT NULL, id").fetchall():
         for k in (code, name, *aliases):
             brands.setdefault(_norm(k), (bid, st))
-    models = {(r[1], r[2], _norm(r[3])): (r[0], r[4]) for r in
-              c.execute("SELECT id, category_code, brand_id, model_no, status FROM device_model").fetchall()}
+    models: dict = {}
+    for r in c.execute("SELECT id, category_code, brand_id, model_no, status FROM device_model ORDER BY owner_agent_id IS NOT NULL, id"):
+        models.setdefault((r[1], r[2], _norm(r[3])), (r[0], r[4]))
     errs, ok, seen = [], [], {}
     for i, r in enumerate(rows, 1):
         e = lambda f, m: errs.append({"row": i, "field": f, "message": m})   # noqa: E731
@@ -625,13 +631,15 @@ def _batch_move(c, request, sc, ids: list[int], frm: str, to: str, action: str, 
 
     def go():
         with c.transaction():
-            rows = c.execute("SELECT id, status, ownership, agent_id FROM device_asset WHERE id = ANY(%s) ORDER BY id FOR UPDATE",
+            rows = c.execute("SELECT id, status, ownership, agent_id, model_id FROM device_asset WHERE id = ANY(%s) ORDER BY id FOR UPDATE",
                              (ids,)).fetchall()
             if len(rows) != len(ids):
                 raise ApiError(404, f"设备不存在：{sorted(set(ids) - {r[0] for r in rows})}", "not_found")
             wrong = [r[0] for r in rows if r[1] != frm or r[2] != "platform"]
             if wrong:
                 raise ApiError(409, f"这些设备不是「{STATUS_NAMES[frm]}」的平台硬件：{wrong}", "state_changed")
+            if agent_id is not None:   # 分配：私有型号的硬件只能分给归属代理商（P2-06a）
+                model_vis.require_owner(c, agent_id, [r[4] for r in rows])
             c.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = ANY(%s)", (to, agent_id, ids))
             c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, detail) "
                       "SELECT t.id, %s, %s, %s, %s, %s, jsonb_build_object('prev_agent_id', t.ag) "
@@ -647,7 +655,8 @@ def _batch_move(c, request, sc, ids: list[int], frm: str, to: str, action: str, 
 
 
 @router.post("/api/admin/assets/allocate", tags=[T.ASSETS], response_model=BatchOut, summary="分配给代理商",
-             responses=_errs((400, "缺 confirm"), (404, "设备或代理商不存在"), (409, "有设备不在库，或代理商已停用")),
+             responses=_errs((400, "缺 confirm"), (403, "不是平台管理员（forbidden）；或有设备的型号是别的代理商的私有型号（out_of_scope）"),
+                             (404, "设备或代理商不存在"), (409, "有设备不在库，或代理商已停用")),
              openapi_extra=_doc(True))
 def assets_allocate(body: AllocateBody, request: Request):
     """平台管理员把「在库」的平台硬件分配给一个代理商：单事务，逐台写履历 allocate，一条审计 asset.allocate。有一台不在库就整批不动。"""
@@ -742,7 +751,10 @@ def asset_scrap(asset_id: Annotated[int, Path(description="资产 id")], body: S
 def move_station_assets(c, request, station_id: int, to_agent: int) -> int:
     """项目换代理商（换代理商 / 挂到代理商 / 移回直营三处共用，调用方已在事务里且锁了 station 行）：
     该项目里已安装的设备 agent_id 同事务改成新代理商，逐台履历 transfer（prev_agent_id = 原代理商），
-    审计 asset.transfer 按原代理商各一条、放行给新代理商。返回改了几台。"""
+    审计 asset.transfer 按原代理商各一条、放行给新代理商。返回改了几台。
+    站上的设备 / 台账（含已移出的设备，移回时会按型号新建台账）有别家的私有型号 → 403（P2-06a；转给谁、怎么转在 P2-06b 定）。"""
+    model_vis.require_owner(c, to_agent, [r[0] for r in c.execute(
+        "SELECT model_id FROM device WHERE station_id = %(s)s UNION SELECT model_id FROM device_asset WHERE station_id = %(s)s", {"s": station_id})])
     rows = c.execute("UPDATE device_asset a SET agent_id = %s FROM device_asset o WHERE o.id = a.id AND a.station_id = %s "
                      "AND a.agent_id IS DISTINCT FROM %s RETURNING a.id, o.agent_id, a.device_id",
                      (to_agent, station_id, to_agent)).fetchall()

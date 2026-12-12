@@ -80,6 +80,13 @@ services:
       - ./deploy/db/init/99zm-energy-config-write.sql:/docker-entrypoint-initdb.d/99zm-energy-config-write.sql:ro    # 用电分类写接口（P1-13b）：newco_api 的写权限（按列）
       - ./deploy/db/init/99zn-twin-layout.sql:/docker-entrypoint-initdb.d/99zn-twin-layout.sql:ro    # 孪生图版本（组态孪生图 PR-3）：不可变版本 + 每站发布 / 草稿
       - ./deploy/db/init/99zp-agent-brand.sql:/docker-entrypoint-initdb.d/99zp-agent-brand.sql:ro    # 经销商贴牌（P1-17）：agent_brand 表
+      - ./deploy/db/init/99zq-device-alias.sql:/docker-entrypoint-initdb.d/99zq-device-alias.sql:ro    # 设备别名（P2-11a）：device_alias 表 + 归一函数
+      - ./deploy/db/init/99zr-model-spec.sql:/docker-entrypoint-initdb.d/99zr-model-spec.sql:ro    # 型号规格（P2-01a）：model_spec 表、设备 / 台账 spec_id、默认规格回填
+      - ./deploy/db/init/99zs-agent-chat.sql:/docker-entrypoint-initdb.d/99zs-agent-chat.sql:ro    # 问答任务通道（P2-12a）：agent_chat 表
+      - ./deploy/db/init/99zt-platform-reader.sql:/docker-entrypoint-initdb.d/99zt-platform-reader.sql:ro    # 问答专用全站只读账号 ai-chat + 登记表 platform_reader（P2-12c）
+      - ./deploy/db/init/99zu-category-forms.sql:/docker-entrypoint-initdb.d/99zu-category-forms.sql:ro    # 类别表单族（P2-03a）：form_kind / model_scope / spec_schema，测点计量对象可写授权
+      - ./deploy/db/init/99zv-profile-import.sql:/docker-entrypoint-initdb.d/99zv-profile-import.sql:ro    # 点表 AI 导入（P2-28a）：profile_import 任务表、原始文件表，model_profile 加来源三列
+      - ./deploy/db/init/99zw-model-owner.sql:/docker-entrypoint-initdb.d/99zw-model-owner.sql:ro    # 型号和品牌归属（P2-06a）：device_model 加 owner_agent_id / visibility，device_brand 加 owner_agent_id，型号唯一索引带归属
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -141,6 +148,11 @@ services:
       MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}         # 1 = 网关账号由库生成（登记 / 生成账号后写共享卷 mqttauth）；0 = 不写卷、生成账号接口 409
       PROJECT_DEVICE_CONFIG: ${PROJECT_DEVICE_CONFIG:-0}   # 项目设备配置总开关（newco/api_admin_devcfg.py）：0 = 整组接口 404；1 = 可配设备、提交 / 下发版本
       ENERGY_CONFIG: ${ENERGY_CONFIG:-0}   # 用电分类管理接口总开关（newco/api_admin_energy.py）：0 = 整组接口 404；看板的总表口径不受它影响
+      AI_CHAT: ${AI_CHAT:-0}   # AI 问询总开关（第二期 AI 线）：0 = 设备别名、找设备、问答建任务 / 取结果接口整组 404；agent 服务里同名一行
+      CATEGORY_FORMS: ${CATEGORY_FORMS:-0}   # 按类别表单族校验（newco/category_forms.py，P2-03b）：0 = 类别接口不带新列、不做新校验、测点计量对象接口 404；打开前先手工执行房间温控器类别种子（P2-03a）和各类别规格参数种子（P2-05 补）
+      PROFILE_LINT: ${PROFILE_LINT:-0}   # 型号详情带《型号与点表规范》检查结果 lint（newco/profile_lint.py，P2-08a）：0 = 不带这个字段
+      PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}   # 1 = 发布点表时另拦规范 error 级（缺类别必填测点）；0 = 发布判定同合并前
+      PROFILE_AI_IMPORT: ${PROFILE_AI_IMPORT:-0}   # 点表 AI 导入（newco/api_admin_import.py，P2-28a）：0 = 上传 / 任务列表 / 详情 / 取消接口整组 404，/api/admin/me 不带 profile_ai_import
       ALARM_RULES_SOURCE: ${ALARM_RULES_SOURCE:-yaml}   # 告警规则读哪边（newco/alarm_rules.py）：yaml = 同上线前；db = 读库（关口 H 后再切）
       ALARM_ARCHIVE_DAYS: ${ALARM_ARCHIVE_DAYS:-7}   # 告警归档（newco/alarm_lifecycle.py）：恢复超过 N 天仍未关闭的关成 expired；0 = 不归档（回滚开关）
       MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409
@@ -195,10 +207,15 @@ services:
       NEWCO_PLATFORM_URL: http://api:8000
       NEWCO_API_USER: ai-agent
       NEWCO_API_PASSWORD: ${AGENT_API_PASSWORD:-}
+      # 看板问答（P2-12b 起用）的全站只读账号 ai-chat（99zt 登记，只能 GET、只能内网登录）：密码只注入本容器，和巡检账号不共用会话。
+      # .env 没配 AGENT_CHAT_API_PASSWORD = 账号没有密码、登不上（这就是开关）
+      NEWCO_CHAT_API_USER: ai-chat
+      NEWCO_CHAT_API_PASSWORD: ${AGENT_CHAT_API_PASSWORD:-}
       DB_USER: newco_agent
       DB_PASSWORD: ${AGENT_DB_PASSWORD:-}
       LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 1 = 年费许可已停的站跳过巡检和日报
       PRODUCT_ENFORCE: ${PRODUCT_ENFORCE:-0}   # 1 = 没开通设备运维的项目跳过巡检和日报（和 api 的接口拦截同一个开关）
+      AI_CHAT: ${AI_CHAT:-0}   # AI 问询总开关（和 api 同一个）：1 = serve 另起问答领取线程（newco/agent/chat.py）；0 = 不起，巡检照旧
       TZ: Asia/Shanghai
       NEWCO_CONFIG_LOCAL: /app/config-local    # config-local/ai-sites.yaml 额外开启的站（与 api 界面开关同一份），启动时读
     volumes:

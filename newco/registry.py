@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from . import cfgcheck, pointmap
-from .device_types import KEYS
+from .device_types import keys
 
 ROOT = Path(__file__).resolve().parent.parent
 POINTMAP = ROOT / "config" / "pointmap.yaml"
@@ -47,6 +47,33 @@ def template_content(td: dict) -> dict:
     return {k: v for k, v in td.items() if k not in HEADER}
 
 
+def point_types_ext() -> bool:
+    """P2-27a 开关（默认关）：点表能不能用 uint32 / int32 和按位取值（bit）。没有 OTA，打开前要用到新类型的网关
+    已经手工升到 pointmap.EXT_MIN_GATEWAY（deploy/gateway/push.sh）；关时发布校验和上传预演都报「暂不支持」。"""
+    return os.environ.get("POINT_TYPES_EXT", "0") == "1"
+
+
+def _bit(p: dict):
+    b = p.get("bit")
+    return b if isinstance(b, int) and not isinstance(b, bool) else None
+
+
+def ext_issues(p: dict) -> list[str]:
+    """新类型（uint32 / int32、bit）的问题。发布校验和上传预演（newco/pollplan.py）共用。"""
+    key, typ = p.get("key"), p.get("type", "float32")
+    if not point_types_ext():
+        return ([f"测点 {key} 的数据类型 {typ} 暂不支持"] if typ in pointmap.EXT_TYPES else []) + \
+               ([f"测点 {key} 的按位取值（bit）暂不支持"] if "bit" in p else [])
+    if "bit" not in p:
+        return []
+    if typ not in pointmap.BIT_TYPES:
+        return [f"测点 {key} 的按位取值只能用在 {' / '.join(pointmap.BIT_TYPES)} 上"]
+    errs = [] if _bit(p) is not None and 0 <= p["bit"] <= 15 else [f"测点 {key} 的 bit 必须是 0–15 的整数"]
+    if p.get("convert") is not None or p.get("scale", 1) != 1:
+        errs.append(f"测点 {key} 按位取值，不能再带倍率或换算（取出的就是 0 / 1）")
+    return errs
+
+
 def validate_profile(content) -> list[str]:
     """发布前校验，返回问题清单（空 = 通过）。每条都指出是哪个测点 / 地址。
     形状不对（addr 是字符串、key 是列表……）时不抛异常，统一成一条错误：型号详情对每个版本都调它，抛了就整页 500。"""
@@ -57,13 +84,15 @@ def validate_profile(content) -> list[str]:
 
 
 def point_issues(p: dict) -> list[str]:
-    """单个测点的字典校验：key 在标准字典里、单位一致、range 形状。发布校验和点表上传预演（newco/pollplan.py）共用。"""
+    """单个测点的字典校验：key 在标准字典里、单位一致、range 形状。发布校验和点表上传预演（newco/pollplan.py）共用。
+    字典按开关取（device_types.keys()）：开关关着时就是 device_types.KEYS，温控器的新 key 照旧报「不在标准 key 字典」。"""
     errs: list[str] = []
     key = p.get("key")
-    if key not in KEYS:
+    ks = keys()
+    if key not in ks:
         errs.append(f"测点 {key!r} 不在标准 key 字典（device_types.KEYS）里")
-    elif str(p.get("unit", "")) != KEYS[key][0]:
-        errs.append(f"测点 {key} 的单位 {p.get('unit', '')!r} 与字典不一致（应为 {KEYS[key][0]!r}）")
+    elif str(p.get("unit", "")) != ks[key][0]:
+        errs.append(f"测点 {key} 的单位 {p.get('unit', '')!r} 与字典不一致（应为 {ks[key][0]!r}）")
     rng = p.get("range")
     if rng is not None and not (isinstance(rng, list) and len(rng) == 2
                                 and all(isinstance(x, (int, float)) for x in rng) and rng[0] < rng[1]):
@@ -98,7 +127,7 @@ def _validate_profile(content) -> list[str]:
             errs.append(f"points[{i}] 必须是对象")
             continue
         key = p.get("key")
-        errs += point_issues(p)
+        errs += point_issues(p) + ext_issues(p)
         if key in seen:
             errs.append(f"测点 {key} 重复（points[{seen[key]}] 与 points[{i}]）")
         seen.setdefault(key, i)
@@ -108,13 +137,16 @@ def _validate_profile(content) -> list[str]:
             fc = next((pl.get("fc") for pl in polls if pl.get("start", 0) <= a < pl.get("start", 0) + pl.get("count", 0)), None)
             if fc is None:
                 errs.append(f"测点 {key} 的地址 0x{a:04X} 不在任何 polls 范围内")
-            spans.append((fc, a, a + n, key))
+            elif "bit" in p and sum(pl.get("start", 0) <= a < pl.get("start", 0) + pl.get("count", 0) for pl in polls) > 1:
+                errs.append(f"测点 {key} 按位取值的寄存器 0x{a:04X} 被几个 polls 重复覆盖（每拍会读几遍）")
+            spans.append((fc, a, a + n, key, _bit(p)))
         sc = p.get("scale")
         if type(sc) in (int, float) and sc == 0:   # 和实例覆盖（siteconf）同一口径：倍率 0 会让这个测点永远上报 0
             errs.append(f"测点 {key} 的倍率（scale）不能是 0")
-    spans.sort(key=lambda s: (str(s[0]), s[1]))
+    spans.sort(key=lambda s: (str(s[0]), s[1], -1 if s[4] is None else s[4]))
     for x, y in zip(spans, spans[1:]):
-        if x[0] == y[0] and y[1] < x[2]:
+        same_reg_bits = x[4] is not None and y[4] is not None and x[4] != y[4] and x[1:3] == y[1:3]   # 同一寄存器的不同位不算重叠
+        if x[0] == y[0] and y[1] < x[2] and not same_reg_bits:
             errs.append(f"测点 {x[3]} 与 {y[3]} 地址重叠（0x{x[1]:04X} / 0x{y[1]:04X}）")
     alarms = content.get("alarms") or []
     if not isinstance(alarms, list):
@@ -164,6 +196,29 @@ def check_headers(templates: dict[str, dict]) -> None:
 NORM_SQL = "lower(regexp_replace({}, '[[:space:]_-]+', '', 'g'))"   # 和 device_model_brand_no_key 同一归一规则
 
 
+def brand_lock(c, brand_id: int):
+    """同一品牌下「查型号号是否重复 → 写」串行（事务级咨询锁，P2-01b）：系列和规格的型号号互查只在应用层做，库里没有跨表的唯一约束。
+    接口（新建 / 改型号、新建 / 改 / 批量规格）、import-models、建占位型号都拿它。"""
+    c.execute("SELECT pg_advisory_xact_lock(hashtext('newco.model_no'), %s::int)", (brand_id,))
+
+
+def spec_no_taken(c, brand_id: int, model_no: str) -> str | None:
+    """同品牌下归一后相同的非默认规格型号（默认规格就是系列自己的型号号），没有返回 None。"""
+    r = c.execute(f"SELECT model_no FROM model_spec WHERE brand_id = %s AND suffix <> '' AND {NORM_SQL.format('model_no')} = "
+                  f"{NORM_SQL.format('%s')} LIMIT 1", (brand_id, model_no)).fetchone()
+    return r[0] if r else None
+
+
+def ensure_default_specs(c, model_id: int | None = None) -> int:
+    """给还没有默认规格的型号（model_id 为空 = 全部）补一条默认规格：后缀空、model_no / rated 抄系列、用法空（P2-01b；同 99zr 的回填）。
+    新建型号、import-models、backfill-assets 建占位型号时调用，开关 MODEL_SPEC 关着也做（否则开关打开后有型号没规格）。
+    只建规格，不回填已有设备 / 台账的 spec_id（空 = 按默认规格；台账守卫会拒改已报废的、会改 updated_at，补齐靠重跑 99zr）。返回新建条数。"""
+    return c.execute("INSERT INTO model_spec (model_id, brand_id, suffix, model_no, rated) "
+                     "SELECT m.id, m.brand_id, '', m.model_no, m.rated FROM device_model m WHERE (%(m)s::bigint IS NULL OR m.id = %(m)s) "
+                     "AND NOT EXISTS (SELECT 1 FROM model_spec s WHERE s.model_id = m.id AND s.suffix = '') ORDER BY m.id "
+                     "ON CONFLICT DO NOTHING", {"m": model_id}).rowcount
+
+
 def import_models(c, templates: dict[str, dict]) -> dict:
     """同一 (品牌, 型号) 的模板 → 一个型号（active，verify=manual）；每个模板 → 该型号下的一个用法（variant，按模板名对上）
     + 已发布的点表版本。幂等：和该用法发布过的任一版本（含已停用）内容相同就不新增，停用的版本重新部署不会复活；A→B→A 不出 v3（YAML 要回到旧内容，请在界面发布）。
@@ -184,9 +239,13 @@ def import_models(c, templates: dict[str, dict]) -> dict:
             if not c.execute("SELECT 1 FROM device_category WHERE code = %s", (cat,)).fetchone():
                 raise ValueError(f"模板 {name}：类别 {cat!r} 不在 device_category 里")
             model_no = norm_model_no(td["model"])
-            row = c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')}",
-                            (brand[0], model_no)).fetchone()
+            row = c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')} "
+                            "AND owner_agent_id IS NULL", (brand[0], model_no)).fetchone()   # 只认平台型号：代理商私有的可以同号（99zw）
             if not row:
+                brand_lock(c, brand[0])
+                hit = spec_no_taken(c, brand[0], model_no)
+                if hit:   # 和 pointmap.yaml 里的其他问题一样整批报错（事务回滚、什么都不写），部署日志里看得到；不静默跳过
+                    raise ValueError(f"模板 {name}：型号 {model_no} 和该品牌已有的规格型号 {hit} 重复（P2-01b），请改模板或改规格")
                 row = c.execute(
                     "INSERT INTO device_model (category_code, brand_id, model_no, name, status, verify, note) "
                     "VALUES (%s, %s, %s, %s, 'active', 'manual', %s) RETURNING id",
@@ -216,6 +275,7 @@ def import_models(c, templates: dict[str, dict]) -> dict:
                       "FROM model_profile WHERE variant_id = %s",
                       (mid, vid, transport_of(td), content, f"导入自 pointmap.yaml:{name}", vid))
             out["profiles"] += 1
+        ensure_default_specs(c)   # 新导入的型号，以及 99zr 之后别处新建、还没有规格的型号（P2-01b）
     return out
 
 
@@ -242,11 +302,13 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
     返回 (型号 id, 类别)：命中已有型号时以型号的类别为准（Fable 建议）。"""
     model_no = (model_no.strip() or "未登记")[:80].strip()
     q = ("SELECT id, category_code FROM device_model WHERE brand_id = %s AND "
-         "lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')) = lower(regexp_replace(%s, '[[:space:]_-]+', '', 'g'))")
+         "lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')) = lower(regexp_replace(%s, '[[:space:]_-]+', '', 'g')) "
+         "AND owner_agent_id IS NULL")   # 只认平台型号（99zw：唯一索引带归属）
     base = model_no
+    brand_lock(c, brand_id)
     for i in range(1, 100):   # 别的类别已有同名占位型号（Codex 必修 5）：不合并，改名「型号号（类别[-n]）」，每次命中都核类别
         r = c.execute(q, (brand_id, model_no)).fetchone()
-        if not r or r[1] == category:
+        if (r and r[1] == category) or (not r and not spec_no_taken(c, brand_id, model_no)):   # 撞了规格型号（P2-01b）也改名
             break
         suf = f"（{category}）" if i == 1 else f"（{category}-{i}）"
         model_no = base[:80 - len(suf)] + suf
@@ -254,8 +316,10 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
         raise RuntimeError(f"占位型号 {base} 在类别 {category} 下消歧 99 次仍冲突")
     if r and r[1] == category:
         return r[0], r[1]
-    return c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status, note) VALUES (%s, %s, %s, 'draft', %s) "
-                     "RETURNING id", (category, brand_id, model_no, "回填自现有设备，待人工归并")).fetchone()[0], category
+    mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status, note) VALUES (%s, %s, %s, 'draft', %s) "
+                    "RETURNING id", (category, brand_id, model_no, "回填自现有设备，待人工归并")).fetchone()[0]
+    ensure_default_specs(c, mid)   # 随后建的台账由 99zr 的触发器指到这条默认规格
+    return mid, category
 
 
 def _legacy_gw_sn(gid: str) -> str:
@@ -277,8 +341,9 @@ def backfill_assets(c) -> dict:
         c.execute("SET LOCAL lock_timeout = '5s'")   # 拿不到锁就失败（deploy 记 backfill-failed），不长时间堵住 ingest（关口 E Codex 建议）
         # 锁顺序和换代理商一致（先站、后资产；Codex 复审必修 1）：站行加共享锁，回填期间换代理商排队，读到的 agent_id 不会过期
         c.execute("SELECT id FROM station ORDER BY id FOR SHARE")
-        c.execute("LOCK TABLE device_asset IN SHARE ROW EXCLUSIVE MODE")
         brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()[0]
+        brand_lock(c, brand)   # 先于台账表锁拿（P2-01b）：登记网关建占位型号也是先这把锁、后写台账，两边同序不死锁
+        c.execute("LOCK TABLE device_asset IN SHARE ROW EXCLUSIVE MODE")
         cats = dict(c.execute("SELECT code, role FROM device_category").fetchall())
         tpl = dict(c.execute("SELECT source_template, model_id FROM model_variant WHERE source_template IS NOT NULL").fetchall())
         pkeys = dict(c.execute("SELECT device_id, array_agg(key ORDER BY key) FROM point GROUP BY device_id").fetchall())

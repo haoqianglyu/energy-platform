@@ -10,6 +10,7 @@ PATCH  /api/admin/config-devices/{id}                   改名称 / 总线 / 地
 POST   /api/admin/config-devices/{id}/remove            移出项目（行保留、status = retired；被本站场景配置引用的 → 409）
 POST   /api/admin/config-devices/{id}/restore           移回项目（只对已移出的；重新指定总线、接回设备库台账，原硬件不能用时按型号新建；只改草稿）
 POST   /api/admin/config-devices/{id}/replace           原位更换（行不变、曲线连续）
+PATCH  /api/admin/config-devices/{id}/points/{key}      改测点的计量对象（量的是本项目哪台设备；开关 CATEGORY_FORMS，关时 404）
 GET    /api/admin/gateways/{id}/configs                 配置版本（页码分页）
 GET    /api/admin/gateways/{id}/configs/{seq}           版本详情（配置包全文，前端做两版差异）
 POST   /api/admin/gateways/{id}/configs                 提交版本（只拼包、校验、落库；下发在第 11 段）
@@ -28,10 +29,10 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Path, Query, Request
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import api as A
-from . import authz, diag_task, listing, siteconf, stage
+from . import api_admin_models, authz, category_forms, diag_task, listing, model_vis, siteconf, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -145,18 +146,48 @@ def _bus(c, gid: str, code: str | None) -> tuple | None:
     return r
 
 
-def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None) -> tuple | None:
-    """点表版本：给了就核对属于该型号且已发布；没给取该型号最新已发布（§3.3 第 2 步）。被测设备（型号没有点表）→ None。"""
+def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None, variant_id: int | None = None) -> tuple | None:
+    """点表版本：给了就核对属于该型号且已发布；没给取该型号最新已发布（§3.3 第 2 步）。被测设备（型号没有点表）→ None。
+    variant_id（配入时所选规格指定的用法，P2-01b）：给了就只在这个用法里取 / 核对。"""
+    vq, va = (" AND variant_id = %s", (variant_id,)) if variant_id is not None else ("", ())
     if profile_id is not None:
         # keep：设备已钉住的版本，停用后仍可沿用（只改名称等不应被阻断）
         r = c.execute("SELECT id, content FROM model_profile WHERE id = %s AND model_id = %s "
-                      "AND (status = 'published' OR (id = %s AND status <> 'draft'))",
-                      (profile_id, model_id, keep)).fetchone()
+                      "AND (status = 'published' OR (id = %s AND status <> 'draft'))" + vq,
+                      (profile_id, model_id, keep, *va)).fetchone()
         if not r:
-            raise ApiError(422, "点表版本不属于该型号或未发布", "config_invalid")
+            raise ApiError(422, "点表版本不属于该型号或未发布" + ("（或不属于所选规格的点表用法）" if vq else ""), "config_invalid")
         return r
-    return c.execute("SELECT id, content FROM model_profile WHERE model_id = %s AND status = 'published' "
-                     "ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id,)).fetchone()
+    return c.execute("SELECT id, content FROM model_profile WHERE model_id = %s AND status = 'published'" + vq +
+                     " ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id, *va)).fetchone()
+
+
+def _assign_spec(c, model_id: int, spec_id: int | None, asset_id: int | None) -> tuple | None:
+    """配入用的规格 (id, suffix, rated, variant_id, status)，P2-01b；None = 和以前一样（不写 spec_id / rated，触发器取默认规格）。
+    显式 spec_id：须属于该型号且启用。用 asset_id 装回闲置硬件：开关开时台账上是非默认规格就沿用（停用了也沿用，硬件就是这个规格），
+    开关关时一律不看规格。先锁型号行（FOR KEY SHARE）再锁规格（FOR SHARE，挡住并发停用），和改型号品牌（型号行 → 级联规格）同序，不死锁。"""
+    if spec_id is None and (asset_id is None or not api_admin_models.spec_enabled()):
+        return None
+    c.execute("SELECT 1 FROM device_model WHERE id = %s FOR KEY SHARE", (model_id,))
+    if spec_id is not None:
+        spec = c.execute("SELECT id, suffix, rated, variant_id, status FROM model_spec WHERE id = %s AND model_id = %s FOR SHARE",
+                         (spec_id, model_id)).fetchone()
+        if not spec or spec[4] != "active":
+            raise ApiError(422, "规格不属于该型号或已停用", "config_invalid")
+        return spec
+    return c.execute("SELECT s.id, s.suffix, s.rated, s.variant_id, s.status FROM device_asset a JOIN model_spec s ON s.id = a.spec_id "
+                     "WHERE a.id = %s AND s.suffix <> '' FOR SHARE OF s", (asset_id,)).fetchone()
+
+
+def _drop_spec_rated(c, device_id: int):
+    """原位更换换了型号：设备 rated 是从非默认规格抄来的（P2-01b 配入时），清掉，不把旧规格的额定参数留给新型号的设备。
+    规格由 99zr 的触发器换到新型号的默认规格。开关 CATEGORY_FORMS 开时保留表单写的键（接线方式 / 变比 / 接入方式是现场装法，
+    不随硬件型号变；同名键配入时本就以表单为准）；关时和 P2-03b 之前一样整个清成 {}。"""
+    if not category_forms.enabled():
+        c.execute("UPDATE device SET rated = '{}' WHERE id = %s AND spec_id IN (SELECT id FROM model_spec WHERE suffix <> '')", (device_id,))
+        return
+    c.execute("UPDATE device SET rated = (SELECT coalesce(jsonb_object_agg(k, v), '{}') FROM jsonb_each(rated) e(k, v) WHERE k = ANY(%s)) "
+              "WHERE id = %s AND spec_id IN (SELECT id FROM model_spec WHERE suffix <> '')", (list(category_forms.FORM_RATED_KEYS), device_id))
 
 
 def _reserved(params: dict | None, keys: frozenset, what: str):
@@ -308,9 +339,22 @@ class ModelAsset(BaseModel):
     model_id: int = _F("型号 id（已启用）")
     ownership: Literal["platform", "customer"] = _F("硬件归属：platform 平台供货（缺省）/ customer 客户自有（移出即报废）", default="platform")
     sn: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = _F("铭牌序列号（选填；不填用资产编码）", default=None)
+    spec_id: int | None = _F("规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；非默认规格的额定参数抄到设备的 rated，"
+                             "规格指定了点表用法时按它取点表。不填 = 默认规格，和以前一样", default=None)
 
 
-class AssignBody(BaseModel):
+class FormFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"wiring": "3P4W", "ct_ratio": 40}]})
+    wiring: Literal["1P2W", "3P3W", "3P4W"] | None = _F("电表接线方式（电表必填，和型号相数对得上）", default=None)
+    ct_ratio: float | None = _F("互感器变比（型号外接互感器时必填，例如 200/5 填 40）", default=None, gt=0, le=100000)
+    area_id: int | None = _F("所在区域 / 房间（本项目的；温控器必填）", default=None)
+    measures_device_id: int | None = _F("传感器测的是哪台设备（本项目在用的）", default=None)
+    access: Literal["rs485", "ai_channel", "lora_direct", "lora_node"] | None = _F(
+        "传感器接入方式（传感器必填）：rs485 直连 485（要选网关和总线）/ ai_channel 接在采集模块通道上（不接网关）/ "
+        "lora_direct、lora_node 待接入线，暂不能选", default=None)
+
+
+class AssignBodyV0(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"model": {"model_id": 12, "ownership": "platform"}, "code": "meter-c2",
                                                                                 "name": "2 号机电表", "gateway_id": "gw-7k3m9q", "bus": "rs485-a",
                                                                                 "conn": {"unit_id": 4}}]})
@@ -325,6 +369,16 @@ class AssignBody(BaseModel):
     params: dict[str, Any] = _F("其余实例参数", default_factory=dict)
     overrides: dict[str, Any] = _F("实例覆盖", default_factory=dict)
     profile_id: int | None = _F("点表版本；不填取型号最新已发布", default=None)
+
+
+class AssignBody(AssignBodyV0):
+    form: FormFields | None = _F("按型号类别的表单族多填的字段（开关 CATEGORY_FORMS 开时才收，开时按表单族校验必填；"
+                                 "关时带了（null 也算）按 P2-03b 之前的模型报「未知字段」422）", default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _off_gate(cls, data, handler):
+        return category_forms.off_gate(AssignBodyV0, data, handler)
 
 
 class DevicePatch(BaseModel):
@@ -564,11 +618,15 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
     每台设备都有台账记录，REGISTRY_ENFORCE 照旧按它判断收不收数。记两条：设备库履历 install / register、审计 device_config.assign。"""
     if sum(x is not None for x in (body.model, body.asset_id, body.customer)) != 1:
         raise ApiError(422, "model、asset_id、customer 必须三选一", "validation_failed")
+    forms = category_forms.enabled()
     new = body.model or body.customer
     own = body.model.ownership if body.model else "customer"
+    spec_id = body.model.spec_id if body.model else None
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
+        if spec_id is not None and not api_admin_models.spec_enabled():
+            raise ApiError(422, "规格功能未开启（MODEL_SPEC），不能指定 spec_id", "validation_failed")
 
         def go():
             with c.transaction():
@@ -584,12 +642,19 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                         raise ApiError(409, "这台设备没有分配给本项目的代理商", "asset_unavailable")
                     model_id = a[1]
                 else:
+                    model_vis.require_model(c, sc, new.model_id)   # 代理商：看不见、不存在的型号 403（P2-06a）
                     if not c.execute("SELECT 1 FROM device_model WHERE id = %s AND status = 'active'", (new.model_id,)).fetchone():
                         raise ApiError(422, "型号不存在或未启用", "config_invalid")
                     model_id = new.model_id
+                model_vis.require_owner(c, s[3], [model_id])   # 私有型号只能配进归属代理商的站，平台也一样（P2-06a）
                 kind, model_no = c.execute("SELECT c.legacy_kind, m.model_no FROM device_model m JOIN device_category c ON c.code = m.category_code "
                                            "WHERE m.id = %s", (model_id,)).fetchone()
-                prof = _profile(c, model_id, body.profile_id)
+                spec = _assign_spec(c, model_id, spec_id, body.asset_id)
+                prof = _profile(c, model_id, body.profile_id, variant_id=spec[3] if spec else None)
+                if prof is None and spec and spec[3] is not None:   # 规格指定的用法还没发布点表：别静默配成没有测点的设备
+                    raise ApiError(422, "所选规格的点表用法还没有已发布的点表", "config_invalid")
+                fk, mrated = c.execute("SELECT c.form_kind, m.rated FROM device_model m JOIN device_category c ON c.code = m.category_code "
+                                       "WHERE m.id = %s", (model_id,)).fetchone() if forms else (None, None)
                 bus = None
                 if body.gateway_id is not None:
                     g = _gateway(c, sc, body.gateway_id, lock=True)
@@ -605,11 +670,16 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     raise ApiError(422, "选总线要先选网关", "config_invalid")
                 _check_cfg(bus[1] if bus else None, body.conn, body.overrides, prof[1] if prof else None, body.params)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, body.conn, None)
+                # 不给规格时 SQL 和以前一字不差（spec_id 由 99zr 的触发器取默认规格）。给了规格：写 spec_id，rated 只抄非默认规格的
+                # （默认规格 = 以前的行为，设备 rated 留 {}）
+                sx = (", spec_id, rated", ", %s, %s", (spec[0], Jsonb(spec[2] if spec[1] else {}))) if spec else ("", "", ())
+                fv = category_forms.assign_values(c, fk, body.form.model_dump() if body.form else {}, mrated, station_id,
+                                                  body.gateway_id) if forms else {}
                 did = c.execute(
                     "INSERT INTO device (tenant_id, station_id, code, name, kind, model, model_id, gateway_id, bus_id, conn, params, overrides, "
-                    "profile_id, managed_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db') RETURNING id",
+                    f"profile_id, managed_by{sx[0]}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db'{sx[1]}) RETURNING id",
                     (s[1], station_id, body.code, body.name, kind, model_no, model_id, body.gateway_id, bus[0] if bus else None, Jsonb(body.conn),
-                     Jsonb(body.params), Jsonb(body.overrides), prof[0] if prof else None)).fetchone()[0]
+                     Jsonb(body.params), Jsonb(body.overrides), prof[0] if prof else None, *sx[2])).fetchone()[0]
                 if body.asset_id is not None:
                     aid = body.asset_id
                     c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, device_id = %s WHERE id = %s",
@@ -617,18 +687,26 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     _asset_event(c, P, aid, "install", "allocated", "installed", station_id, did, s[3], {"device_code": body.code})
                 else:
                     sn = new.sn or None
-                    aid = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, created_by) "
-                                    "VALUES (%s, coalesce(%s, 'PENDING-' || gen_random_uuid()), %s, %s, 'installed', %s, %s, %s, %s) "
-                                    "RETURNING id", (model_id, sn, "vendor" if sn else "platform", own, s[3], station_id, did, P.user["id"])).fetchone()[0]
+                    aid = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, created_by"
+                                    f"{', spec_id' if spec else ''}) VALUES (%s, coalesce(%s, 'PENDING-' || gen_random_uuid()), %s, %s, 'installed', "
+                                    f"%s, %s, %s, %s{', %s' if spec else ''}) RETURNING id",
+                                    (model_id, sn, "vendor" if sn else "platform", own, s[3], station_id, did, P.user["id"],
+                                     *((spec[0],) if spec else ()))).fetchone()[0]
                     if not sn:
                         c.execute("UPDATE device_asset SET sn = asset_code WHERE id = %s", (aid,))
                     _asset_event(c, P, aid, "register", None, "installed", station_id, did, s[3],
                                  {"device_code": body.code, **({"customer": True} if own == "customer" else {}),
                                   **({"via": "model", "ownership": own} if body.model else {})})
                 c.execute("UPDATE device SET asset_id = %s WHERE id = %s", (aid, did))
+                if fv:   # 表单族多出来的字段（P2-03b）：区域、传感器测的设备、电表接线方式 / 变比（进 device.rated，不进配置包）
+                    c.execute("UPDATE device SET area_id = coalesce(%s, area_id), measures_device_id = coalesce(%s, measures_device_id), "
+                              "rated = rated || %s WHERE id = %s",
+                              (fv.get("area_id"), fv.get("measures_device_id"), Jsonb(fv.get("rated") or {}), did))
                 _precreate_points(c, s[1], did, prof[1] if prof else None)
                 audit(c, request, "device_config.assign", "device", did, {"station_id": station_id, "asset_id": aid, "code": body.code,
-                                                                          **({"ownership": own, "via": "model"} if body.model else {})})
+                                                                          **({"ownership": own, "via": "model"} if body.model else {}),
+                                                                          **({"spec_id": spec[0]} if spec else {}),
+                                                                          **({"form": fv} if fv else {})})
                 return did
         did = _guard(go)
         return _dev_out(c, did, sc)
@@ -669,6 +747,55 @@ def config_device_patch(device_id: Annotated[int, Path(description="项目设备
                 audit(c, request, "device_config.update", "device", device_id, body.model_dump(exclude_none=True))
         _guard(go)
         return _dev_out(c, device_id, sc)
+
+
+class PointMeasuresBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"measures_device_id": 205}]})
+    measures_device_id: int | None = _F("这个测点量的是本项目哪台在用设备（例如采集模块的通道 → 压力变送器）；null = 清空")
+
+
+class PointMeasuresOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"device_id": 101, "key": "p_tank", "measures_device_id": 205,
+                                                               "measures_code": "pt-1"}]})
+    device_id: int = _F("项目设备 id")
+    key: str = _F("测点 key")
+    measures_device_id: int | None = _F("计量对象设备 id")
+    measures_code: str | None = _F("计量对象位号")
+
+
+@router.patch("/api/admin/config-devices/{device_id}/points/{key}", tags=[T.DEVICES], response_model=PointMeasuresOut,
+              summary="改测点的计量对象",
+              responses=_errs((404, "功能未开启（CATEGORY_FORMS / PROJECT_DEVICE_CONFIG）、设备或测点不存在"),
+                              (409, "YAML 管理的设备，或设备已移出；跟进阶段的项目（PROJECT_STAGE_ENFORCE）"),
+                              (422, "计量对象不存在、不属于本项目、已移出或是这台设备自己")), openapi_extra=_doc(True))
+def config_point_measures(device_id: Annotated[int, Path(description="项目设备 id")],
+                          key: Annotated[str, Path(description="测点 key", max_length=64)], body: PointMeasuresBody, request: Request):
+    """写 point.measures_device_id（P2-03b）：传感器接在采集模块某个通道上时，把这个通道的测点指到传感器。只能指本项目在用的设备，
+    不能指自己；改动前后记审计 device_config.point_measures（内部类）。只改库里的测点，不进配置包，不用重新下发。"""
+    if not category_forms.enabled():
+        raise ApiError(404, "按表单族分表单未开启（CATEGORY_FORMS）", "feature_disabled")
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+
+        def go():
+            with c.transaction():
+                d = _device(c, sc, device_id)
+                stage.check(c, d["station_id"])
+                p = c.execute("SELECT id, measures_device_id FROM point WHERE device_id = %s AND key = %s FOR UPDATE",
+                              (device_id, key)).fetchone()
+                if not p:
+                    raise ApiError(404, f"设备 {d['code']} 没有测点 {key}", "not_found")
+                mid = body.measures_device_id
+                if mid is not None:
+                    category_forms.same_station_device(c, mid, d["station_id"], self_id=device_id)
+                if mid != p[1]:
+                    c.execute("UPDATE point SET measures_device_id = %s WHERE id = %s", (mid, p[0]))
+                    audit(c, request, "device_config.point_measures", "point", p[0],
+                          {"device_id": device_id, "code": d["code"], "key": key, "before": p[1], "after": mid}, station_id=d["station_id"])
+        _guard(go)
+        r = c.execute("SELECT p.measures_device_id, m.code FROM point p LEFT JOIN device m ON m.id = p.measures_device_id "
+                      "WHERE p.device_id = %s AND p.key = %s", (device_id, key)).fetchone()
+        return {"device_id": device_id, "key": key, "measures_device_id": r[0], "measures_code": r[1]}
 
 
 # 设备移出项目时，它名下还没恢复的告警一起关掉（决策记录 2026-12-08）：告警评估从此不再看这台设备（diag_task.IN_USE），
@@ -999,6 +1126,7 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     raise ApiError(404, "设备库里没有这台设备", "not_found")
                 if a[2] != "allocated" or a[3] != d["agent_id"]:
                     raise ApiError(409, "新设备必须是「已分配」给本项目代理商的", "asset_unavailable")
+                model_vis.require_owner(c, d["agent_id"], [a[1]])   # 私有型号只能换进归属代理商的站（P2-06a）
                 # 比实际类别（型号的 category_code），不比 legacy_kind：不同类别可能同落 other（关口 F Codex #5）
                 cur = c.execute("SELECT category_code FROM device_model WHERE id = %s", (d["model_id"],)).fetchone() if d["model_id"] else None
                 if (a[5] != cur[0]) if cur else (a[4] != d["kind"]):
@@ -1018,6 +1146,7 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     dropped = sorted(set(ov.get("points") or {}) - set(pts))
                     if "points" in ov:
                         ov["points"] = pts
+                    _drop_spec_rated(c, device_id)
                     c.execute("UPDATE device SET model_id = %s, model = (SELECT model_no FROM device_model WHERE id = %s), profile_id = %s, overrides = %s "
                               "WHERE id = %s", (a[1], a[1], prof_id, Jsonb(ov), device_id))   # 型号文字跟着换（台账优先显示它）
                     _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)

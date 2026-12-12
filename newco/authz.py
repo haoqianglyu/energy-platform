@@ -7,6 +7,7 @@
     roles = P.require_station(sid_or_None, "...", ACK_ROLES)  # 对象不存在：平台管理员 404、其他人 403；越权 403
 授权范围：org_unit_id = 该节点及所有下级；station_id = 单站；agent_id = 该代理商名下全部站（station.agent_id，可跨租户）；
 都空 = 整个租户；platform_admin = 整个平台。expires_at 非空且不晚于 now() 的授权不生效（撤销 = 把 expires_at 设为当前时间）；挂在已停用代理商上的授权也不生效。
+全站只读账号（P2-12c，登记在 platform_reader 表，例如问答专用的 ai-chat）是 user_scopes 之外唯一的权限来源，只在 load 里处理，见 PLATFORM_READER。
 """
 from __future__ import annotations
 
@@ -18,6 +19,10 @@ from .errors import ApiError
 ACK_ROLES = frozenset({"platform_admin", "tenant_admin", "agent_admin", "site_manager", "operator"})  # viewer 只看
 ROLE_ORDER = ("platform_admin", "agent_admin", "tenant_admin", "site_manager", "operator", "viewer")   # 高 → 低
 CUSTOMER_ROLES = frozenset({"tenant_admin", "site_manager", "operator", "viewer"})
+# 全站只读账号在每个站上的角色记号（P2-12c）。故意不进 roles 表、ROLE_ORDER、ADMIN_CAPS、ACK_ROLES、GRANTABLE：
+# 管理平台按能力表判的接口、确认 / 指派 / 处置告警这些按角色判的接口一律拒绝；看板读接口按「站点可见」放行。
+# 写请求另由 api.require_login 中间件整体 403（有些写接口只看站点可见不看角色，不能靠角色表兜）。
+PLATFORM_READER = "platform_reader"
 
 # 管理平台能力表 = 计划 §1.3 角色 × 菜单矩阵（11-15 二改：租户管理员用户与权限可写；运维员 / 巡查员可看操作日志）：{功能: {角色: "rw" | "ro"}}。表里没有的格 = 403（默认拒绝）。
 # 范围（kind）不在表里，由角色决定：platform_admin = 全部；agent_admin = 本代理商；tenant_admin = 本租户；其余 = 本项目。
@@ -245,13 +250,25 @@ def from_rows(user: dict, rows) -> Principal:
                      is_platform_admin=admin, agent_ids=frozenset(agents), scopes=scopes)
 
 
+def platform_reader(user: dict, station_ids) -> Principal:
+    """全站只读账号的 Principal（纯逻辑）：可见站 = 传入的全部站，每站角色只有 PLATFORM_READER；不是平台管理员、没有代理商、
+    scopes 为空（/api/admin/me 的 role 为空、caps 全 none）。它在 user_scopes 里即使有行也不看——登记表优先，权限只有这一种。"""
+    return Principal(user=user, stations={sid: frozenset({PLATFORM_READER}) for sid in station_ids},
+                     is_platform_admin=False, agent_ids=frozenset(), scopes=[])
+
+
 def load(c, user: dict) -> Principal:
+    """user["platform_reader"] 由会话校验（api._session_user）那条 SQL 顺带查出；没有这个键 = 普通账号。
+    全站只读账号的站每次请求现查（以后新建的站自动覆盖、跨租户），代替 SCOPE_SQL，不多一次查询。"""
+    if user.get("platform_reader"):
+        return platform_reader(user, [r[0] for r in c.execute("SELECT id FROM station ORDER BY id").fetchall()])
     return from_rows(user, c.execute(SCOPE_SQL, {"u": user["id"]}).fetchall())
 
 
 # SCOPE_SQL 的反查：某站上有哪些人、各持什么角色（指派候选人用，GET /api/admin/alarms/{id}/assignees）。条件逐条对应 SCOPE_SQL 的
 # sc / ou / vis：过期授权、挂在停用代理商上的授权不算；组织节点授权 = 站所在节点及其所有上级；另外只要启用中的账号（停用账号登录不了，
 # 指派接口也不收）。和正查的等价由 tests/test_alarm_assignees_db.py 逐账号 × 逐站钉住：改 SCOPE_SQL 时两处一起改。
+# 全站只读账号（platform_reader）不在这里：它不是站上的人（不进用户列表、人数统计、指派候选人），等价测试把它排除在外。
 STATION_USERS_SQL = """
 WITH RECURSIVE anc AS (
     SELECT o.id, o.parent_id FROM org_unit o JOIN station s ON s.org_unit_id = o.id WHERE s.id = %(s)s

@@ -322,6 +322,8 @@ class RegistryDbTest(unittest.TestCase):
         names = [t["name"] for t in self.req("platform-admin", "GET", "/api/admin/models/twin-templates").json()["items"]]
         self.assertEqual(names, list(twin_site.load_templates()))
         bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+        self.su.execute("DELETE FROM model_spec WHERE model_id IN (SELECT id FROM device_model WHERE brand_id = %s AND model_no = 'ZZ-TWIN-1')",
+                        (bid,))   # 新建型号会顺带建默认规格（P2-01b），先删规格
         self.su.execute("DELETE FROM device_model WHERE brand_id = %s AND model_no = 'ZZ-TWIN-1'", (bid,))   # 重跑时「清单内新建 201」照样走到
         body = {"category_code": "flow_meter", "brand_id": bid, "model_no": "ZZ-TWIN-1"}
         r = self.req("platform-admin", "POST", "/api/admin/models", json={**body, "twin_template": "zz.no_such"})
@@ -339,6 +341,7 @@ class RegistryDbTest(unittest.TestCase):
             self.assertEqual((r.status_code, r.json().get("twin_template")), (200, want), r.text)
 
     def test_brand_alias_dup_and_flow(self):
+        self.su.execute("DELETE FROM model_spec WHERE brand_id IN (SELECT id FROM device_brand WHERE code LIKE 'zz-%')")   # P2-01b 默认规格
         self.su.execute("DELETE FROM device_brand WHERE code LIKE 'zz-%'")
         r = self.req("platform-admin", "POST", "/api/admin/models/brands", json={"code": "zz-chnt", "name": "c h n t"})
         self.assertEqual(r.status_code, 409, r.text)
@@ -373,7 +376,7 @@ class RegistryDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": bad})
         self.assertEqual((r.status_code, r.json()["version"], r.json()["errors"]), (201, 2, []), r.text)
         pid = r.json()["id"]
-        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)   # 草稿型号代理商看不到
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 403)   # 草稿型号代理商看不到（和不存在一样 403，P2-06a）
         r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
         self.assertEqual(r.json()["status"], "published", r.text)
         # 发布即启用型号，同一事务记两条审计
@@ -394,10 +397,10 @@ class RegistryDbTest(unittest.TestCase):
         self.assertEqual(r.json()["status"], "retired", r.text)
         r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
         self.assertEqual(r.status_code, 409, r.text)
-        # 代理商看详情和列表同一可见条件：品牌停用 → 404
+        # 代理商看详情和列表同一可见条件：品牌停用 → 403（同不存在，P2-06a）
         self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (bid,))
         try:
-            self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)
+            self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 403)
             self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/models/{mid}").status_code, 200)
         finally:
             self.su.execute("UPDATE device_brand SET status = 'active' WHERE id = %s", (bid,))

@@ -11,7 +11,8 @@ export async function ensureMe(u) {
   if (me.value && me.value.username === u.username) return me.value
   // 本地开发 + 模拟数据：localStorage['newco.adminMockRole'] = 'viewer' 等 → 用 tests/admin-me-fixtures.mjs 的样例（截图各角色用）
   const mockRole = import.meta.env.DEV && u.mock && localStorage.getItem('newco.adminMockRole')
-  if (mockRole) { const { fixtureMe } = await import('../../tests/admin-me-fixtures.mjs'); return (me.value = { ...fixtureMe(mockRole), username: u.username }) }
+  if (mockRole) { const { fixtureMe } = await import('../../tests/admin-me-fixtures.mjs'); return (me.value = { ...fixtureMe(mockRole), username: u.username, ...(mockFlag('newco.mockModelSpec') || mockFlag('newco.mockCategoryForms') ? { features: {
+    ...(mockFlag('newco.mockModelSpec') ? { model_spec: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}) } } : {}) }) }
   try {
     const res = await fetch(BASE + '/admin/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     if (res.ok && (res.headers.get('content-type') || '').includes('json')) me.value = await res.json()
@@ -29,10 +30,14 @@ export const canPlatformWrite = (feature) => me.value?.role === 'platform_admin'
 export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 
 // 本地开发后端不可用时（auth.js devUser）：按平台管理员给全部能力。功能开关同后端缺省（PROJECT_STAGE_FLOW 关）；
-// localStorage['newco.mockStageFlow'] = '1' 模拟开关打开（审核通过 = 跟进，截图 / 手机端检查用）；['newco.mockEnergy'] = '1' 模拟 ENERGY_CONFIG 开（用电分类，P1-14）
+// localStorage['newco.mockStageFlow'] = '1' 模拟开关打开（审核通过 = 跟进，截图 / 手机端检查用）；['newco.mockEnergy'] = '1' 模拟 ENERGY_CONFIG 开（用电分类，P1-14）；
+// ['newco.mockModelSpec'] = '1' 模拟 MODEL_SPEC 开（系列 / 规格，P2-02；按角色模拟 newco.adminMockRole 时也认）
+// ['newco.mockCategoryForms'] = '1' 模拟 CATEGORY_FORMS 开（按表单族分添加设备表单，P2-04a；mockModels.js 的类别和电表型号、mockDevcfg.js 的配入也读它）
+// ['newco.mockPointTypes'] = '1' 模拟 POINT_TYPES_EXT 开（点表上传认 uint32 / int32 和「位」列，P2-27b；假数据的上传预演 mockModels.js 也读它）
 const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
 const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理员（模拟）', customer_side: false,
-  features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow'), energy_config: mockFlag('newco.mockEnergy') },
+  features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow'), energy_config: mockFlag('newco.mockEnergy'), model_spec: mockFlag('newco.mockModelSpec'),
+    ...(mockFlag('newco.mockPointTypes') ? { point_types_ext: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}) },   // P2-27b：同后端，关时不出现这个键
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
   // registry 不再对应菜单（P1-10 删了设备库菜单），硬件详情还要它，单独给；licenses 也不对应菜单，项目详情的许可卡片要它（P1-12 截图 / 手机端检查）
   caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['licenses', { access: 'rw', scope: 'platform' }], ['twin_layout', { access: 'rw', scope: 'platform' }], ['account', { access: 'rw', scope: 'self' }]])) })

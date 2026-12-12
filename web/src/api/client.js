@@ -46,12 +46,13 @@ async function request(path, init = {}) {
       const code = (typeof j?.detail === 'object' ? j.detail.code : null) || (typeof j?.code === 'string' ? j.code : null)
       const msg = code === 'license_suspended' ? SUSPENDED_TEXT : code === NOT_ENABLED ? (typeof j?.detail === 'string' && j.detail) || '该项目未开通这个模块' : `HTTP ${res.status}`
       if (code === NOT_ENABLED) notifyNotEnabled()
-      throw Object.assign(new Error(msg), { status: res.status, code, detail: typeof j?.detail === 'string' ? j.detail : null })   // detail：后端给人看的原话（字符串时）
+      throw Object.assign(new Error(msg), { status: res.status, code, detail: typeof j?.detail === 'string' ? j.detail : null,   // detail：后端给人看的原话（字符串时）
+        retryAfter: res.status === 429 ? Number(j?.retry_after_s ?? res.headers.get('Retry-After')) || null : null })   // 429 还要等几秒
     }
     if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('not json')
     return await res.json()
   } catch (e) {
-    if (e?.name === 'AbortError' || /abort/i.test(e?.message || '')) throw new Error('请求超时')
+    if (e?.name === 'AbortError' || /abort/i.test(e?.message || '')) throw Object.assign(new Error('请求超时'), { timeout: true })
     throw e
   } finally {
     clearTimeout(timer)
@@ -167,10 +168,10 @@ export const ackAlarms = (ids) => request('/alarms/ack', { method: 'POST', body:
 // ---------- 用能分析（P1-15 接口，跟 ENERGY_CONFIG，关时 404）----------
 // 后端通但回了错误码（404 没开、403 没权限 / 没开通、400 参数）原样抛给页面，不改全局数据源、不回退模拟数据；
 // 只有后端整个不通时（本地开发）才用模拟数据
-async function callPage(path, mockFn, timeoutMs) {
+async function callPage(path, mockFn, timeoutMs, init = {}) {
   if (MOCK_ENABLED && dataSource.value === 'mock' && Date.now() - lastProbe < REPROBE_MS) return mockFn(await mock)
   try {
-    const d = await request(path, { timeoutMs })
+    const d = await request(path, { timeoutMs, ...init })
     dataSource.value = 'live'
     return d
   } catch (e) {
@@ -201,6 +202,14 @@ export const postAiFeedback = (site, insightId, findingKey, useful) => request(`
 export const getRuns = (stationId, start, end, machine) => request(`/runs?${qs({ station_id: stationId, start, end, machine })}`, { timeoutMs: 15000 })
 /** GET /api/sites/{site}/ai/patrols?date= → {items: [巡检…]}（新的在前） */
 export const getAiPatrols = (site, date) => request(`${sp(site)}/patrols?${qs({ date })}`, { timeoutMs: 10000 })
+
+// ---------- AI 问答（P2-13a；接口 P2-12a / 12b，只给平台管理员，AI_CHAT 关时 404）----------
+// 后端回的错误码原样抛给抽屉；只有后端整个不通时（本地开发）才用模拟数据（mockAiChat.js，不调模型）
+/** POST /api/sites/{site}/ai/chat {question, session_id?, pick_from?, picked_device_id?} → 202 {id, status, created_at} */
+export const postAiChat = (site, body) => callPage(`${sp(site)}/chat`, (m) => m.mockAiAsk(body), 10000,
+  { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+/** GET /api/sites/{site}/ai/chat/{id} → {status, steps, answer, candidates, sources, fail_reason, …} */
+export const getAiChat = (site, id) => callPage(`${sp(site)}/chat/${encodeURIComponent(id)}`, (m) => m.mockAiChat(id), 8000)
 
 // ---------- 代理商管理（只给平台管理员；后端非管理员 403）：直接 request()，错误由页面显示 ----------
 const jpost = (method, body) => ({ method, timeoutMs: 10000, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })

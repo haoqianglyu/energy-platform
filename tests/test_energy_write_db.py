@@ -718,7 +718,8 @@ class EnergyWriteDbTest(unittest.TestCase):
 
     # ---------- 授权 ----------
     def test_db_grants(self):
-        """newco_api：不能写 parent_meter_id、不能删 energy_meter、不能建 / 删大类、device 只多了 area_id 和 measures_device_id。
+        """newco_api：不能写 parent_meter_id、不能删 energy_meter、不能建 / 删大类、device 只多了 area_id 和 measures_device_id
+        （99zm 这一步；之后 99zr（P2-01a）又给了 spec_id、rated）。
         反向 SQL 收回后写接口拿不到权限（在事务里做，最后回滚）。"""
         st = self.station()
         m, m2 = self.dev(st, "zz-m"), self.dev(st, "zz-m2")
@@ -729,7 +730,7 @@ class EnergyWriteDbTest(unittest.TestCase):
                   ("DELETE FROM energy_meter WHERE device_id = %s", (m,)),
                   ("DELETE FROM energy_category WHERE code = %s", ("zz",)),
                   ("INSERT INTO energy_category (code, name) VALUES ('zz', 'zz')", ()),
-                  ("UPDATE device SET rated = '{}' WHERE id = %s", (m,)),
+                  ("UPDATE device SET code = code WHERE id = %s", (m,)),   # 原来测 rated：99zr（P2-01a）按规划给了 UPDATE (rated)
                   ("UPDATE device SET station_id = station_id WHERE id = %s", (m,))]
         with self.pool.connection() as c:
             for sql, args in denied:

@@ -17,12 +17,14 @@ const detailText = (json, status) => (typeof json?.detail === 'string' ? json.de
 const detailItems = (json) => (Array.isArray(json?.detail) ? json.detail : undefined)
 const detailInfo = (json) => (json?.detail && typeof json.detail === 'object' && !Array.isArray(json.detail) ? json.detail : undefined)
 
+// 批量粘贴规格 422 的逐行问题在响应顶层 rows（和 detail、code 并列，P2-01b）
+const withRows = (e, json) => { if (Array.isArray(json?.rows)) e.rows = json.rows; return e }
 async function req(method, path, body, signal) {
   if (useMock()) {
     const { mockAdmin } = await import('../api/mock.js')
     await new Promise((r) => setTimeout(r, 120))
     const r = mockAdmin(method, path, body && JSON.parse(JSON.stringify(body)), me.value)
-    if (r.status >= 400) throw new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json), r.json.total_meters, detailInfo(r.json))
+    if (r.status >= 400) throw withRows(new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json), r.json.total_meters, detailInfo(r.json)), r.json)
     return r.json
   }
   const res = await fetch(BASE + path, {
@@ -32,7 +34,7 @@ async function req(method, path, body, signal) {
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
   if (!res.ok) {
-    const e = new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters, detailInfo(json))
+    const e = withRows(new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters, detailInfo(json)), json)
     e.retryAfter = res.headers.get('retry-after')   // 429 / 503 时服务端让等多久（秒数或 HTTP 日期）；孪生编辑器的自动重试会照着等
     throw e
   }
@@ -124,6 +126,11 @@ export const api = {
   updateModel: (id, b) => req('PATCH', `/admin/models/${id}`, b),
   createVariant: (id, b) => req('POST', `/admin/models/${id}/variants`, b),
   updateVariant: (id, vid, b) => req('PATCH', `/admin/models/${id}/variants/${vid}`, b),
+  // 规格（P2-01b，开关 MODEL_SPEC，关时 404）：读 = 平台 / 代理商管理员（代理商只看启用的），写只给平台管理员
+  specs: (id) => req('GET', `/admin/models/${id}/specs`).then((r) => r.items),
+  createSpec: (id, b) => req('POST', `/admin/models/${id}/specs`, b),
+  updateSpec: (id, sid, b) => req('PATCH', `/admin/models/${id}/specs/${sid}`, b),   // 只改后缀时完整型号不重拼：要改一起传 model_no
+  batchSpecs: (id, items) => req('POST', `/admin/models/${id}/specs/batch`, { items }).then((r) => r.items),   // 422 时 e.rows = [{row, errors}]
   createProfile: (id, b) => req('POST', `/admin/models/${id}/profiles`, b),
   profilePlan: (b) => req('POST', '/admin/models/profile-plan', b),   // 点表上传预演：逐行校验 + 自动轮询块，只算不存（P1-20）
   publishProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/publish`, { confirm: true }),

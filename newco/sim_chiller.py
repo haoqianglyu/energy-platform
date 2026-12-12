@@ -38,7 +38,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .psychro import wet_bulb_stull
-from .pointmap import encode, load_site
+from .pointmap import load_site, write_regs
 
 log = logging.getLogger("sim_chiller")
 REG_SPACE = 0x4100
@@ -461,8 +461,7 @@ def write_registers(site, images, plant: ChillerPlant) -> None:
             p = t.points.get(key)
             if p is None:
                 continue
-            regs = encode(t, p, v)
-            img[p.addr:p.addr + len(regs)] = regs
+            write_regs(img, t, p, v)
 
 
 async def physics_loop(site, images, plant: ChillerPlant, state_path: Path | None) -> None:

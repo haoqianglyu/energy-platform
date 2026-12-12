@@ -53,7 +53,7 @@ from pymodbus.server import StartAsyncSerialServer, StartAsyncTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
 
 from .drivers import encode_em300_tlv
-from .pointmap import encode, load_site
+from .pointmap import load_site, write_regs
 
 log = logging.getLogger("sim_lab")
 REG_SPACE = 0x4100
@@ -223,8 +223,7 @@ def write_registers(site, images: dict[int, list[int]], b: Bench, rng: random.Ra
             p = t.points.get(key)
             if p is None:              # 模板里没启用的通道（如实验台 CH2 未接线）不写
                 continue
-            regs = encode(t, p, v)
-            img[p.addr:p.addr + len(regs)] = regs
+            write_regs(img, t, p, v)
         if t.name == "waveshare_ai8ch":   # 断线：电流 ≈ 0（模块读到的是 0–几 µA 的噪声）；其余通道没接 = 0
             for ch, key in ((1, "ai8_ch1_open"), (2, "ai8_ch2_open")):
                 if faults.get(key):

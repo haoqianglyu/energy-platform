@@ -3,6 +3,153 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-06a：型号和品牌归属、可见范围
+
+库加型号 / 品牌归属（迁移 `99zw-model-owner`），所有读型号库的入口按「公共 + 自己私有」过滤（`newco/model_vis.py`）。现在库里没有私有型号（代理商建私有型号在 P2-06b，开关 `AGENT_MODELS`），除下面第一条外各接口响应和之前相同；响应形状不变。
+
+- **状态码变化（非平台账号）**：`GET /api/admin/models/{model_id}`、`/api/admin/models/{model_id}/specs` 对不存在、未启用（草稿 / 停用）的型号由 404 改为 403 `out_of_scope`，和别家私有型号一样（同 `missing_status`：非平台账号看不出 id 存不存在）；`GET /api/admin/models?brand_id=`、`GET /api/admin/assets?model_id= / brand_id=`、配入 `model` / `customer` 给的型号 id 不存在时也是 403。平台管理员照旧 404 / 422。
+- 有私有型号以后，`GET /api/admin/models`、`/categories`、`/brands`：代理商只看到公共型号和自己的私有型号，类别 / 品牌的 `model_count` 只数这些；品牌列表只列公共品牌和自己的私有品牌。别家私有型号按 id 请求 403；型号列表、设备库按别家私有品牌 / 型号筛选 403（多值里有一个就算）。
+- 写侧：私有型号只能进归属代理商名下，按目标站 / 目标代理商判，平台管理员也一样，否则 403 `out_of_scope`：配入（三种给法）、原位更换、`POST /api/admin/assets/allocate`、`POST /api/admin/gateways`（新建和现成资产两种）、项目换代理商 / 挂到代理商 / 移回直营（站上有原代理商的私有型号）。因此已配在看得见的站里的设备、台账读型号号时不再过滤。
+- 台账批量导入按名称对型号 / 品牌时，同名的先认公共的。孪生图自动底图只用本站代理商看得见的型号的 3D 模板和类别。
+- 已知限制（打开 `AGENT_MODELS` 前要改，见规划 P2-06b）：规格层唯一性（`model_spec_brand_no_key`、`spec_no_taken`）还不分归属。
+
+## 2026-12-11 · P2-05 补：各类别规格参数种子、spec_schema 加 type（开关 `CATEGORY_FORMS`，默认 0）
+
+- `SpecField`（`POST` / `PATCH /api/admin/models/categories` 的 `spec_schema` 每项）加可选字段 `type`：`number` / `text`，其余值 422。不带时和以前一样，落库也不写这个键（不写 null）。`GET` 的 `spec_schema` 本来就原样带出，读出来再 `PATCH` 回去是 200、库里不变。前端：`number` 只存有限数（填的不是数不存，必填时算「还差」），`text` 一律存字符串，没有 `type` 照旧。
+- 开关关时接口不收 `spec_schema`（422 和以前逐字相同），响应不带它，无变化。只加一个可选字段，无破坏性变更。
+- 新种子 `deploy/db/seed/category-spec-schema.sql`（不是迁移）：给空压机、冷机、水泵、冷却塔、变频器、电表、压力 / 温湿度 / 流量传感器 9 个类别填规格参数（键名跟分析代码：`rated_kw`、`cap_kw`、`fad_m3min` 等），只改 `spec_schema = '[]'` 的行；打开 `CATEGORY_FORMS` 前手工执行一次。撤销用 `category-spec-schema-rollback.sql`（只改回和种子值完全相等的行）。
+
+## 2026-12-11 · P2-28a：点表 AI 导入的任务表、上传、费用上限（开关 `PROFILE_AI_IMPORT`，默认 0）
+
+- **开关关时响应逐字不变**：新接口 404（开关先于参数和请求体校验，畸形请求也是 404）；往上传路径发 `application/octet-stream` 照旧 415；`GET /api/admin/me` 的 `features` 里**没有** `profile_ai_import` 这个键（开时为 `true`，前端只认 `=== true`）。
+- 新接口（只给平台管理员；代理商、客户侧四个角色、AI 巡检和全站只读账号 403）：
+  - `POST /api/admin/profile-imports?model_id=&variant_id=&filename=&confirm=true[&scope=]`：请求体是文件原始字节（`Content-Type: application/octet-stream`，开关开时写请求中间件只对这一条路径另收这个类型）。只收 xlsx / csv / docx / 文字版 pdf，≤ 8 MB（413 `too_large`）；带宏、旧版 xls / doc、加密 Office（含 zip 条目加密）、zip 条目超过 5000 个、内容和扩展名对不上 → 422。全平台每天（北京时间）合计：已花的 + 没结束的任务（含处理中被取消、agent 还没记下实际费用的）按每次 2 元预占 + 这一次 2 元超过 10 元，或当天已传 50 次 → 429 `daily_quota_exceeded`。提示写明「今日额度已用 X 元，另有 Y 元在处理中」：等处理中的任务结束就放得下的，提示稍后再试（`Retry-After` ≤ 60 秒，任务结束后多占的额度自动退回）；实际花费本身已放不下或次数到顶的，提示明天再传（`Retry-After` 到北京时间次日 0 点）。返回 201 任务（`uploaded`）。审计 `model.import_upload`。
+  - `GET /api/admin/profile-imports`（`status`、`model_id`、`page`、`page_size`，页码分页）、`GET /api/admin/profile-imports/{id}`（多 `extracted` / `result` / `review`，本期都是 null）。
+  - `POST /api/admin/profile-imports/{id}/cancel`（`{"confirm": true}`）：`uploaded` / `running` / `need_review` → `cancelled`，其余 409。处理中取消的照旧占 2 元额度，直到 agent 写下实际费用（P2-28b 的 agent 停下时无条件写 `tokens` / `cost_cny` / `duration_s`）。审计 `model.import_cancel`。
+- 错误码表里 `too_large`、`daily_quota_exceeded` 的说明补了点表 AI 导入；码不变。现有接口无破坏性变更。
+
+## 2026-12-11 · P2-08a 补：温控器必填点
+
+- `GET /api/admin/models/{model_id}` 的 `lint`（只在 `PROFILE_LINT=1` 时有）：房间温控器（`room_thermostat`）类别按必填点查。`CATEGORY_FORMS=1` 时要 `temp_c`、`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed` 5 个点，`room_sp_c` 没写量程报 `range_missing`，开关 / 模式 / 风速不报；`CATEGORY_FORMS` 关时 4 个新 key 照旧只报发布校验的 `validate`，必填点只查 `temp_c`。`PROFILE_LINT_ENFORCE=1` 时发布按同样的结果拦。其他类别、开关关时的响应不变；形状不变，无破坏性变更。
+
+## 2026-12-11 · P2-13a：看板 AI 问答入口
+
+- `GET /api/stations`：顶层多一个 `ai_chat: true`，只在 `AI_CHAT=1` 且当前账号是平台管理员时出现；开关关时谁都不带，开关开时代理商、客户侧四个角色、AI 巡检账号拿到的返回与开关关时逐字段相同。看板只认 `=== true`，据此显示右下角「问 AI」按钮；问答接口本身的校验不变（P2-12a）。现有字段不变，无破坏性变更。
+
+## 2026-12-11 · P2-12b：问答逻辑（锁站、找设备、反问、补位号、数据来源）
+
+开关仍是 `AI_CHAT`（默认 0），关时下面的接口照旧 404，响应不变。
+
+- `GET /api/sites/{site}/devices/find`（问答 agent 用站 id 拼路径）：放宽为「平台管理员，或 `platform_reader` 登记的全站只读账号（`ai-chat`）」；产品模块闸、年费许可闸照旧；其他账号（含巡查员、只读演示账号）仍 403。匹配加两条：「压缩机」「空气压缩机」当「空压机」；「N号机」匹配名称 / 别名以同一编号开头、以「机」结尾的设备（响应形状不变）。
+- `POST /api/sites/{site}/ai/chat`：请求体加可选字段 `pick_from`（上一轮 `need_pick` 的任务 id）。接口约定：
+  - 要学别名，必须 `pick_from` 和 `picked_device_id` 一起传。要求那一轮是本人在本站问的、状态 `need_pick`、选中的设备在那一轮的候选里，否则 422 `validation_failed`（不建行）。通过后先把那一轮找设备用的说法（候选里的 `term`）写成这台设备的 `learned` 别名，再建新任务。
+  - 下面几种照样建任务，只是不学：说法不是那一轮原问题里的连续片段（按原问题的字符比，只做大小写和全半角归一，不去掉内部空格）；泛称（等于候选的类型名、区域名，或别的候选的名称 / 位号）；组合说法（同时含区域名和类型名）；纯序号（「二号」「2号」「1#」「2号机」这类只有编号、没有类型词的）；这台设备学来的别名已有 20 条（按设备加锁再数，并发点选也不超）；已有同名别名。
+  - 只传 `picked_device_id`：保持 P2-12a 的行为（agent 拿它在有歧义时选设备），不学别名——单传设备 id 不证明用户点过上一轮的候选。
+  - 审计 `ai.chat_ask` 的明细多 `pick_from`、`learned_alias_id`。
+  - 一次只支持点选一台：一个问题里两台设备都有歧义时会轮流反问，留给 P2-13b 评测集。
+- `GET /api/sites/{site}/ai/chat/{chat_id}`（形状不变，内容由 agent 真实填写）：
+  - `need_pick`：`answer` 是固定句，`candidates` = `[{device_id, code, name, type_name, area, score, term}]`（`term` 是这一轮找设备用的说法；没找到时为空数组）。
+  - `refused`：本站当天问答费用满 5 元，`answer` 是固定句。
+  - `done`：回答里的设备统一写成「名称（位号）」；`sources` = `[{label, devices?, points?, start?, end?, at?}]`，由程序按本轮实际调用过的工具汇总，不在 `answer` 里。
+  - `sources` 里 `label` 为「按日汇总」的条目每个自然日一条（站时区 00:00–24:00，今天到现在），各带当天的 `start` / `end`；计量设备的电表测点记在被计量设备名下（`devices` 写设备，`points` 写电表测点）。
+  - 问到别的站或所有站时，`answer` 以「这里只能查本站（本站名）的数据，查不了别的站。」开头；回答里的状态码、工具字段名换成中文。
+  - `steps` 只有这几种：正在识别问题 / 正在找设备 / 正在查数据 / 正在查「名称（位号）」的数据 / 查数据出错，已跳过 / 正在汇总 / 正在生成回答。
+
+## 2026-12-10 · P2-03b：按表单族校验、测点计量对象可写（开关 `CATEGORY_FORMS`，默认 0）
+
+- **开关关时响应逐条不变**：类别接口不带新字段；带了新字段（类别的 `form_kind` / `model_scope` / `spec_schema`、配入的 `form`，显式 `null` 也算）→ 422，按 P2-03b 之前的请求体模型校验，响应和以前逐字相同（pydantic 的 `extra_forbidden` 列表）；新接口 404；`GET /api/admin/me` 的 `features` 里**没有** `category_forms` 这个键。前端只认 `features.category_forms === true`，缺这个键按关。
+- 关着也变的一处（不进响应）：`POST /api/admin/models/categories` 按角色显式写 `form_kind`（网关角色 → `gateway`，其余 → `device`）；`PATCH` 改角色跨了网关 / 非网关时表单族跟着换。以前网关角色的新类别会取列默认值 `device`。开关关时审计 `model.category_create` / `model.category_update` 的 detail 不带 `form_kind`（和以前相同）；**开关开时** detail 会多 `form_kind`。
+- 开关开时：
+  - 类别：`GET/POST/PATCH /api/admin/models/categories` 每项多 `form_kind`、`model_scope`、`spec_schema`；新建 / 修改可写这三项。`form_kind` 不能写成 `thermostat`（422，只由种子建），`thermostat` 的类别也不能改走、不能改编码（409；改编码这条**开关关时也拦**，只有执行过温控器种子的库才会碰到）；被型号引用后不能改表单族（409）；网关角色和 `gateway` 表单族要对应（400）。
+  - 型号：`POST /api/admin/models`、`PATCH`（改了类别或额定参数时）按表单族查 `rated`：电表要 `phase`（`1P` / `3P`）和 `ext_ct`（bool），传感器要 `range: [下限, 上限]`；不过 → 422。
+  - 发布点表：温控器表单族的点表要有 `temp_c`、`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed`；带协议设备（`device`）的型号第一次发布（草稿 → 启用）时要至少一条启用的规格（`model_spec`）。不过 → 422。
+  - `POST /api/admin/projects/{id}/config-devices` 加 `form`：电表 `wiring`（必填，和相数对得上）、`ct_ratio`（外接互感器时必填）；温控器 `area_id`（必填）；传感器 `access`（必填；`lora_direct` / `lora_node` 暂拒）和 `measures_device_id` / `area_id` 至少一个；设备 `area_id` 可选。表单族不收的字段 → 422 `config_invalid`。接线方式、变比和传感器接入方式（`access`）写进 `device.rated`（不进配置包），审计 `form` 里也有，区域、计量对象写进 `device.area_id` / `measures_device_id`。
+  - 和规格（`MODEL_SPEC`）同开时：非默认规格的 `rated` 先写进设备，表单的同名键覆盖；审计同时带 `spec_id` 和 `form`。原位更换成另一型号时，只清规格抄来的键，表单写的 `wiring` / `ct_ratio` / `access` 保留（现场装法不随硬件型号变；`CATEGORY_FORMS` 关时和以前一样整个清成 `{}`）。
+  - 新接口 `PATCH /api/admin/config-devices/{id}/points/{key}`（`{"measures_device_id": id | null}`）：写测点的计量对象，只能指本项目在用的设备、不能指自己；权限同设备配置写（平台 + 本代理商管理员，客户侧 403），还要 `PROJECT_DEVICE_CONFIG=1`；审计 `device_config.point_measures`（改前改后）。
+  - `monitor.point_name` 按 `device_types.keys()` 取名，温控器 4 个新键显示字典里的中文名。
+
+## 2026-12-11 · P2-08a：《型号与点表规范》自动检查（型号详情 lint 字段、发布拦截开关）
+
+- `GET /api/admin/models/{model_id}`（型号详情）：开关 `PROFILE_LINT=1` 时，`variants[].profiles[]` 和 `profiles[]` 的每个点表版本多一个字段 `lint: [{rule, level, where, msg}]`，按型号类别跑《型号与点表规范》（`docs/model-profile-spec.md`）检查，只读展示。`level` 是 `error`（不合规范）或 `warn`（提醒）；`rule` 有 `validate`（发布校验原有的问题，原文照搬）、`required_key`（缺类别必填测点）、`range_missing`（模拟量没写量程）、`manual_missing` / `manual_version`（没写出处 / 出处看不出版本）。开关关（默认）时没有这个键，响应和以前逐字相同；`openapi.json` 里点表版本的模型换成 `ProfileLintOut`（`ProfileOut` 加可选的 `lint`）。
+- `GET /api/admin/me`：`PROFILE_LINT=1` 时 `features` 多 `profile_lint: true`；关时不出这个键。
+- `POST /api/admin/models/profiles/{profile_id}/publish`：开关 `PROFILE_LINT_ENFORCE=1` 时，规范 `error` 级（缺类别必填测点）也回 422 `validation_failed`，detail 以「点表不符合《型号与点表规范》：」开头；原有校验不过时仍按原文案先报。开关关（默认）时发布判定不变。
+- 无破坏性变更。
+
+## 2026-12-10 · P2-02：系列 / 规格页面、添加设备选规格（前端，接口无变化）
+
+- `openapi.json` 不变，只是前端开始用 P2-01b 的规格接口和 `model.spec_id`。显隐只认 `GET /api/admin/me` 的 `features.model_spec === true`（键缺失、false 都当关）。开时：型号库列表标题改「系列」并多一列规格数（列表接口不带规格数，按本页逐个 `GET /api/admin/models/{id}/specs`）；型号详情多「规格」页签（加一条、粘贴一张表走 `…/specs/batch`、编辑；写入口只给平台管理员）；改后缀时前端把「系列号 + 旧后缀」拼的完整型号跟着改并一起传 `model_no`；添加设备多一级「规格」，只有一条时自动选上并隐藏，选了非默认规格才在 `model` 里带 `spec_id`。关时三处和以前一样、不请求规格接口。
+
+## 2026-12-10 · P2-03a：类别表单族等三列、房间温控器类别种子（只改库 + 开关后面的字典）
+
+- 接口不变，`openapi.json` 不变。迁移 `99zu-category-forms.sql`：`device_category` 加 `form_kind` / `model_scope` / `spec_schema` 三列并按规划 4.2、4.3 对照表回填，`newco_api` 对 `point` 追加 `UPDATE (measures_device_id)`；类别接口不带新列（P2-03b 开关 `CATEGORY_FORMS` 打开时才带）。
+- 新类别「房间温控器」`room_thermostat` 不在迁移里，在 `deploy/db/seed/room-thermostat.sql`，打开 `CATEGORY_FORMS` 前手工执行。
+- 温控器的 4 个新测点键（`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed`；室温沿用 `temp_c`）和设备类型 `room_thermostat` 只在 `CATEGORY_FORMS=1` 时生效：开关关时点表发布校验、`POST /api/admin/models/profile-plan` 对这几个键照旧报「不在标准 key 字典」，设备列表 / 测点分组的 `type_name` 照旧。
+
+## 2026-12-11 · P2-27a：点表数据类型 32 位整数、按位取值（开关 `POINT_TYPES_EXT`，默认关）
+
+- `POST /api/admin/models/profile-plan` 测点行加可选字段 `bit`（整数 0–15，超出 422）：取 16 位寄存器的第几位（0 = 最低位），值 0 / 1。`type` 字段说明补一句开关开时另收 `uint32` / `int32`。
+  - 开关关（默认）：`uint32` / `int32` 的行与原来同一句「暂不支持」；带 `bit` 的行标「按位取值（bit）暂不支持」、不放进点表（原来带 `bit` 是 422 未知字段）。不带新写法的请求，响应与原来相同。
+  - 开关开：`uint32` / `int32` 各占 2 个寄存器（字序跟点表 `byte_order`，四种都认）；`bit` 只能用在 `uint16` / `int16`、不能带倍率；同一寄存器上取不同位的几行不算地址重叠，合进同一个轮询块。
+- 点表发布校验（`POST /api/admin/models/profiles/{profile_id}/publish` 的 422、型号详情各版本的 `errors`）：开关关时新类型和 `bit` 报「暂不支持」；开时查 `bit` 的类型、取值、倍率，同一寄存器同一位算重叠。
+- `GET /api/admin/me` 的 `features`：开关开时多一个 `point_types_ext: true`；关时不出现，响应与原来一字不差。
+- 配置包（不是接口）：含新写法时多一个顶层字段 `min_gateway_version: "0.3.0"`，0.3.0 以下的网关整包拒收、保留旧配置；不含时配置包与原来逐字节相同。无破坏性变更。
+- 本地 YAML 点表（网关 `config_source: local`、模拟器，不是接口）：原来写了 `bit` 会被忽略、按完整 16 位解码；升级后网关进程环境 `POINT_TYPES_EXT` 不是 `1` 时照旧忽略（打一条警告日志），采集值与原来逐值相同；设成 `1` 才按位解码。
+
+## 2026-12-10 · P2-01b：规格接口、配入带规格（开关 `MODEL_SPEC`，默认关）
+
+- 新接口（分组「型号库」，开关关时整组 `404 feature_disabled`）：`GET/POST /api/admin/models/{model_id}/specs`（规格列表 / 新建）、`PATCH /api/admin/models/{model_id}/specs/{spec_id}`（修改）、`POST /api/admin/models/{model_id}/specs/batch`（批量粘贴，1–200 行，有一行不对整批不写，`422` 带 `rows: [{row, errors}]`）。权限同型号库：读 = 平台、代理商管理员（代理商只看启用的型号下启用的规格），写只给平台管理员；客户侧 403。写记审计 `model.spec_create` / `model.spec_update`。
+  - 规格 `{id, model_id, suffix, model_no, rated, variant_id, status, sort, is_default}`。默认规格（后缀空）跟随系列，`PATCH` 只能改 `sort`，其余字段 `422`。完整型号不填 = 系列型号号 + 后缀；同系列后缀、同品牌规格型号、同品牌系列型号之间都不能重复（忽略大小写、空白、`-`、`_`），撞了 `409 already_exists`。
+- `GET /api/admin/models/{model_id}`：开关开时多字段 `specs`；关时没有这个字段（响应与以前相同）。
+- `POST /api/admin/projects/{station_id}/config-devices`：`model` 里加可选 `spec_id`。给了要属于该型号且启用（否则 `422 config_invalid`）；非默认规格的 `rated` 抄到新设备的 rated；规格指定了点表用法时按它取点表（`profile_id` 给了别的用法的版本 → 422）。开关关时传 `spec_id` → `422 validation_failed`。不传 = 和以前一样。
+- `GET /api/admin/me` 的 `features` 多 `model_spec`。
+- 开关关着也变的（响应不变）：新建型号、`import-models`、`backfill-assets` 和登记网关（`POST /api/admin/gateways`）建的占位型号自动建默认规格；改型号的型号号 / 额定参数同步到默认规格；新建 / 改型号号时不能和同品牌已有的规格型号重复（库里有非默认规格时才可能，`409`；`import-models` 新建型号撞上时整批报错不写，占位型号撞上时改名）；原位更换换了型号时，从非默认规格抄来的设备 rated 清回 `{}`。改型号和并发配入撞锁时 `409 state_changed`（兜底，正常不会出现）。无破坏性变更。
+
+## 2026-12-11 · P2-12c：问答专用全站只读账号 ai-chat
+
+接口形状不变，`openapi.json` 不变。只对登记在 `platform_reader` 表里的账号（迁移 99zt 建的 `ai-chat`）生效，其他账号的请求和响应与合并前相同。
+
+- 登记账号的可见站 = 当前全部站（跨租户，以后新建的站自动覆盖），`GET /api/stations` 里每个站的 `roles` 是 `["platform_reader"]`；看板读接口按站点可见放行。管理平台接口除 `GET /api/admin/me`（`role` 为空、`caps` 全 none）和 `GET /api/admin/settings/public` 外都是 403；按角色判的接口（确认告警、「谁能看我的数据」等）403。
+- 登记账号的所有非 GET 请求（退出除外）403 `readonly_account`。
+- `POST /api/auth/login`：登记账号带 `X-Forwarded-For` 的登录一律 401 `invalid_credentials`（和密码错一样），审计 `auth.login_failed` 的 `detail.reason = forwarded`；登录名和登记账号只差大小写时同样处理（只计 IP 限流键）。
+- `POST /api/admin/users/{user_id}/disable|enable|reset-password`：目标是登记账号时 403。
+- `POST /api/admin/users`、`POST /api/admin/agents/{agent_id}/users`：登录名和登记账号只差大小写（如 `AI-Chat`）时 409 `already_exists`。
+
+## 2026-12-10 · P2-12a：AI 问答任务通道（建任务 / 取结果，agent 先接假应答）
+
+- 新接口（分组「AI 巡检与运行记录」），只给平台管理员，开关 `AI_CHAT`（默认 0）关时对所有人 `404 not_found`（站不存在也是 404）。请求体格式错误（缺 `question`、类型不对、未知字段、`chat_id` 不是整数）先于开关和身份检查，返回 422 `validation_failed`（同 P2-11a；不建行、不泄漏数据）。例外：全局中间件更早——未登录一律 401，只读演示账号的 POST 一律 403：
+  - `POST /api/sites/{site}/ai/chat`（202）：`{question, session_id?, picked_device_id?}` → `{id, status: "queued", created_at}`。`question` 去首尾空白后 1–500 字、不含控制字符（换行、制表符可以）；`session_id` 1–64 个字母数字下划线横线；`picked_device_id` 要是本站在用的设备；未知字段 422。依次查：开关 → 平台管理员（代理商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，不建行）→ 站点可见、产品模块闸（`403 product_not_enabled`）、年费许可闸（`402 license_suspended`）→ 校验 → 本站当天（站本地日期）问答估算费用合计满 5 元 `429 daily_quota_exceeded`（`Retry-After` 到站本地次日 0 点；单独记在问答表，不和巡检共用）→ 每个账号 60 秒内 6 问，超了 `429 rate_limited`（带 `Retry-After` 和 `retry_after_s`）。建成后通知 agent 容器领取。
+  - `GET /api/sites/{site}/ai/chat/{chat_id}`：`{id, site, status, question, session_id, picked_device_id, answer, candidates, sources, steps: [{at, text}], fail_reason, error, tokens, cost_cny_est, created_at, started_at, finished_at}`。`status` = `queued` / `running` / `done` / `need_pick` / `failed` / `refused`。只有提问人本人在同一个站上取得到（别的平台管理员、换个站的路径一律 404）。`steps` 是程序按固定模板写的中文进度（不含模型原文、别站编码、原始错误），轮询时逐行追加；`fail_reason` = `queue_timeout` / `timeout` / `internal`，`error` 是对应的固定说明。建任务起超过 240 秒仍未结束、或排队超过 60 秒没被领走的，按 `failed` 返回（只算，不写库）。
+  - 本 PR 的 agent 只接假应答：5 条步骤进度 + 一段固定说明，不调模型、不读数据，`sources` 为空数组。
+  - 审计 `ai.chat_ask`（「AI 问答提问」）：不记问题原文；站和任务 id 只写在明细里，审计行不挂站，代理商、客户的操作日志里看不到。
+- 操作日志 `GET /api/admin/audit` 的 `category` 多一个 `ai`（开关关时同以前，`400 未知类别`）。
+- 新错误码：`429 daily_quota_exceeded`。`429 rate_limited` 的说明补上 AI 问答。现有接口行为不变，无破坏性变更。
+
+## 2026-12-10 · P2-11b：找设备（打分函数和只读接口）
+
+- 新接口 `GET /api/sites/{site}/devices/find?q=`（分组「AI 巡检与运行记录」）：按用户说的词在本站在用的设备里找，返回 `{status, candidates}`。
+  - `status`：`unique`（可以直接用第一名）/ `ambiguous`（第一名分数不到 0.65，或前两名差不到 0.1，要让用户点选；只说一个区域名或类型名、只说中名称或别名的一段、说了站里没有的编号（「2号总进线电表」）都不会是 unique）/ `none`（没找到）。
+  - `candidates`：最多 5 个，分数从高到低，每个 `{device_id, code, name, type_name, area, aliases, score, reasons: [{field, match, text}]}`；`area` 是区域路径（从上到下），`aliases` 含手工的和学来的别名。
+  - 比的是名称、位号、别名、类型中文名、型号、区域路径；支持拼音全拼和首字母（「一号冷机」打 yhlj 或 1hlj，「2号空压机」打 2hkyj、ehkyj 或 erhaokongyaji 都行）、数字后面的「号」可省（「3车间」=「3号车间」）、中文数字和阿拉伯数字互通（「二号」「两号」「2#」都当「2号」）、同音字和一个错字、「3 号车间的空压机」这种区域加类型的说法。打分规则在 `newco/devfind.py`。
+  - 权限和 AI 问询同一条边界：只给平台管理员。代理商管理员、客户侧四个角色、AI 巡检账号对自己看得见的站也 403。还要过站点可见范围、产品模块闸（诊断报告，`403 product_not_enabled`）和年费许可闸（`402 license_suspended`）。
+  - `q` 去首尾空白后 1–40 个字，否则 `422 validation_failed`（在鉴权之后才校验）。只读，不记审计；已移出的设备、别站的设备不返回。
+- 开关 `AI_CHAT`（P2-11a 已加，默认 0）：关时这个接口对所有人 `404 not_found`（`q` 缺失或不合格也是 404）。现有接口行为不变，无破坏性变更。
+- 新依赖 `pypinyin==0.55.0`（纯 Python，`requirements.txt`）。
+
+## 2026-12-10 · P2-01a：型号规格表和回填（只改库）
+
+- 接口不变，`openapi.json` 不变。迁移 `99zr-model-spec.sql`：新表 `model_spec`（系列下的规格），`device` / `device_asset` 加可空 `spec_id`，现有每个型号回填一条默认规格、现有设备和台账指过去；`device.rated` 不动。规格接口、配入带规格在 P2-01b（开关 `MODEL_SPEC`）。
+
+## 2026-12-10 · P2-11a：设备别名（库和后端）
+
+- 新开关 `AI_CHAT`（默认 0，第二期 AI 问询总开关）：关时下面三个接口一律 `404 not_found`（别名内容不合格也是 404；缺字段、多字段、类型不对、`alias` 超过 200 字这类请求体结构错误在进处理函数之前就回 422，和 `PROJECT_DEVICE_CONFIG`、`ENERGY_CONFIG` 两组接口一样）。`GET /api/admin/me` 的 `features` 多一项 `ai_chat`（跟开关走），其余字段不变。
+- 新接口（分组「设备与网关」），路径都在 `/api/admin/projects/{station_id}/devices/{device_id}/aliases` 下：
+  - `GET …/aliases`：一台设备的别名 `{device_id, items: [{id, alias, source, created_at}]}`，按添加时间，不分页。`source` = `manual`（管理平台手工加）/ `learned`（问答里学来的，P2-12b 才会写）。
+  - `POST …/aliases`（201）：`{alias}` 加一个手工别名；去首尾空白后 1–40 个字、不含控制字符，否则 `422 validation_failed`。同一台设备下归一后（全角转半角、ASCII 小写、去首尾空格）重名 → `409 already_exists`（学来的也算）；每台设备最多 20 个手工别名 → `409 limit_reached`。别的设备可以同名。YAML 管理的设备、已移出的设备也能加。
+  - `DELETE …/aliases/{alias_id}`：删一个别名（手工的、学来的都能删），返回删掉的那条；不属于这台设备的 404。
+  - 权限同项目设备配置：能力表 `devices`，读写都只给平台管理员（全部项目）和代理商管理员（本代理商名下项目）；看不到的项目、不属于该项目的设备一律 404；客户侧四个角色和 AI 巡检账号 403，演示账号写 403。
+  - 审计 `device_alias.create` / `device_alias.delete`（内部类，不进客户可见的操作日志）。
+- `limit_reached` 的说明补上设备别名上限。现有接口行为不变，无破坏性变更。
+
 ## 2026-12-10 · 孪生图编辑器 F0：模板和测点清单接口；改动层认母管条；模板补测点和出口
 
 - 新接口 `GET /api/admin/projects/{station_id}/twin/library`（分组「孪生图」），给孪生图编辑器的设备库和绑点位下拉用。读接口，不记审计。权限同草稿原文：能力 `twin_layout` 写（平台管理员：全部项目；代理商管理员：本代理商名下项目），只读角色（租户管理员、管理员、运维员、巡查员）和演示账号 403，看不到的项目 404。
