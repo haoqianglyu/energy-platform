@@ -22,7 +22,7 @@ const B = 'inline-flex size-6 items-center justify-center rounded text-muted-for
     <span v-if="n('info')" class="inline-flex items-center gap-1 text-muted-foreground" data-testid="twin-issue-info"><Info class="size-3.5" />{{ n('info') }} 提示</span>
     <span class="h-4 w-px bg-border" />
     <div v-if="cur" class="flex min-w-0 flex-1 items-center gap-2" data-testid="twin-issue-cur">
-      <b class="flex-none font-medium">{{ cur.title }}</b><span class="truncate text-muted-foreground">{{ cur.msg }}</span>
+      <b class="flex-none font-medium">{{ cur.title }}</b><span v-if="cur.where" class="flex-none font-mono text-xs text-muted-foreground">{{ cur.where }}</span><span class="truncate text-muted-foreground">{{ cur.msg }}</span>
       <button v-if="cur.dev" type="button" class="flex-none font-medium text-primary hover:underline" data-testid="twin-issue-locate" @click="emit('locate', cur.dev)">定位</button>
       <span class="flex-none font-mono text-muted-foreground">{{ k + 1 }} / {{ rows.length }}</span>
       <button type="button" :class="B" aria-label="上一条" :disabled="rows.length < 2" @click="k = (k + rows.length - 1) % rows.length"><ChevronLeft class="size-4" /></button>

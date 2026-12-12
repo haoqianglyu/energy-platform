@@ -19,7 +19,7 @@ const ICON = { error: [CircleX, 'text-destructive'], warn: [TriangleAlert, 'text
         @click="locate && i.dev && emit('locate', i.dev)" @keydown.enter.space="(e) => rowKey(e, i)">
       <component :is="ICON[i.level]?.[0] || Info" class="mt-0.5 size-4 shrink-0" :class="ICON[i.level]?.[1]" role="img" :aria-label="LEVEL[i.level] || '提示'" />
       <div class="min-w-0 text-sm">
-        <div class="font-medium">{{ i.title }}<span v-if="showPath && i.path" class="ml-2 font-mono text-xs font-normal text-muted-foreground">{{ i.path }}</span></div>
+        <div class="font-medium">{{ i.title }}<span v-if="(showPath && i.path) || i.where" class="ml-2 font-mono text-xs font-normal text-muted-foreground" data-testid="twin-issue-where">{{ i.path || i.where }}</span></div>
         <p class="mt-0.5 break-words text-muted-foreground">{{ i.msg }}</p>
       </div>
       <RouterLink v-if="place && i.code === 'new_device' && i.dev" :to="`${place}?select=${encodeURIComponent(i.dev)}`" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline"
