@@ -219,6 +219,14 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         self.assertEqual((got["m-hv2"]["incomplete"], got["m-pw"]["jumps"], got["m-est"]["estimated"]), (True, 1, True))
         self.assertAlmostEqual(got["main-2"]["avg_kw"], 50.0, places=2)
         self.assertEqual(d["by"], "meter")
+        denom = max(d["total"]["kwh"], sum(i["kwh"] for k, i in got.items() if not k.startswith("main-")))   # 同 by=area
+        self.assertAlmostEqual(got["m-unc"]["share"], round(got["m-unc"]["kwh"] / denom, 4), places=4)
+        self.assertGreater(sum(i["share"] for i in d["items"]), 1)                 # 总表和分表都在：各项不可相加
+        # 已移出的电表不出现（同其他切分：只算在用的）
+        st = self.station()
+        a, b = self.dev(st, "r-a"), self.dev(st, "r-b")
+        self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (b,))
+        self.assertEqual([i["meter_code"] for i in self.bd(st=st, by="meter").json()["items"]], ["r-a"])
         for bad in ({"by": "meter", "category": "hvac"}, {"by": "meter", "subitem": "none"}):
             with self.subTest(bad=bad):
                 self.assertEqual(self.bd(**bad).status_code, 400)

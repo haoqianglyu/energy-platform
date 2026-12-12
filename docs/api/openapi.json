@@ -29946,13 +29946,13 @@
             }
           },
           {
-            "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类）",
+            "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类；总表和分表会重复计量，各项 share 不可相加）",
             "in": "query",
             "name": "by",
             "required": false,
             "schema": {
               "default": "category",
-              "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类）",
+              "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类；总表和分表会重复计量，各项 share 不可相加）",
               "enum": [
                 "category",
                 "subitem",

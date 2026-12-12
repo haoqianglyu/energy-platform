@@ -5,7 +5,7 @@
 
 ## 2026-12-12 · 用能分项加「按电表」切分（`by=meter`）
 
-`GET /api/stations/{station}/energy/breakdown` 的 `by` 多一个取值 `meter`：每块在用电表一项（总表、已归类和未归类的分表都在，不分大类），不带 `category` / `subitem`（带了 400）。各项的 `meter_code` / `device_code` / `avg_kw` 同 `by=device`，`share` 的分母同 `by=area`。AI 问询查某块表的按天电量改用它（一天一次请求），总表和未归类分表不再降级成「请到用能分析页查看」。只加取值，没有破坏性变更。
+`GET /api/stations/{station}/energy/breakdown` 的 `by` 多一个取值 `meter`：每块在用电表一项（总表、已归类和未归类的分表都在，不分大类），不带 `category` / `subitem`（带了 400，同 `by=category` / `area`；超出长度上限的照旧先被通用参数校验拦成 422）。各项的 `meter_code` / `device_code` / `avg_kw` 同 `by=device`，`share` 的分母同 `by=area`；总表和分表会重复计量同一部分用电，各项 `share` 加起来会超过 1，不可相加。AI 问询查某块表的按天电量改用它（一天一次请求），总表和未归类分表不再降级成「请到用能分析页查看」。只加取值，没有破坏性变更。
 
 ## 2026-12-12 · AI 问询线上修正（找设备、步骤、设备写法）
 

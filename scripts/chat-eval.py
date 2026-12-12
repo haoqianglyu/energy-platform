@@ -134,8 +134,8 @@ class World:
                             "p_outlet": self.w["pressure"]["ai8-01:p_outlet"]}}
 
     def breakdown(self, p) -> dict:
-        if p.get("by") != "meter":   # 问答只用 by=meter（每块在用电表一项）
-            return {"items": []}
+        if p.get("by") != "meter":   # 问答只用 by=meter（每块在用电表一项）；发了别的说明 agent 改了，评测要跟着改
+            raise AssertionError(f"breakdown by={p.get('by')!r}：假平台只认 by=meter")
         k = (self.midnight.date() - datetime.strptime(p["start"], "%Y-%m-%d").date()).days
         items = []
         for m in self.w["daily_kwh"]:

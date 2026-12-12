@@ -1034,6 +1034,11 @@ class CounterTest(unittest.TestCase):
                 e = chat.EnergyDays(lock(self.Energy(items)), [code])
                 self.assertEqual(e.day("2026-12-11")[code]["kwh"], kwh)
         self.assertEqual(chat.EnergyDays(lock(self.Energy(items)), ["nope"]).day("2026-12-11"), {})
+        got = chat.EnergyDays(lock(self.Energy(items)), ["main", "m-unc", "ac-2"]).day("2026-12-11")   # 多块表按 meter_code 精确取
+        self.assertEqual({k: v["kwh"] for k, v in got.items()}, {"main": 3600.0, "m-unc": 120.5, "ac-2": 804.9})
+        plat = self.Energy(items, status=404)   # 第一天就失败：之后的日期不再请求，全部降级
+        e = chat.EnergyDays(lock(plat), ["main"])
+        self.assertEqual((e.day("2026-12-10"), e.day("2026-12-11"), len(plat.energy)), ({}, {}, 1))
 
     def test_energy_path_site_locked(self):
         """SiteLock：breakdown 路径里的别站站码 / 别站 id 不发请求；本站的用站 id 重拼；trend 和其他 /api/stations/… 仍拒；站参数丢掉。"""

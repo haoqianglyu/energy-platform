@@ -326,7 +326,7 @@ EndQ = Query(None, description="自定义结束日期 YYYY-MM-DD（含当天；�
 def energy_breakdown(station: Annotated[str, Path(description="站码或站 id")], request: Request,
                      range: Literal["today", "yesterday", "7d", "this_month", "last_month"] | None = RangeQ,  # noqa: A002
                      start: date | None = StartQ, end: date | None = EndQ,
-                     by: Literal["category", "subitem", "device", "area", "meter"] = Query("category", description="切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类）"),
+                     by: Literal["category", "subitem", "device", "area", "meter"] = Query("category", description="切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类；总表和分表会重复计量，各项 share 不可相加）"),
                      category: str | None = Query(None, max_length=40, description="下钻的大类编码（by = subitem / device）"),
                      subitem: str | None = Query(None, max_length=20, description="下钻的细分 id，none = 这个大类里没填细分的表（by = device）")):
     """总用电、分项合计、未分项和各项电量 / 占比 / 数据不全标记，以及上一个同长周期的总用电（环比）。
