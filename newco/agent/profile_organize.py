@@ -271,6 +271,10 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
             r = None
             try:
                 r = model.complete(msgs, None, timeout_s=min(rest, CALL_TIMEOUT_S))
+            except ModelError:
+                raise
+            except Exception as e:   # SDK 未包装的异常也当模型失败，好把已花的费用带出去（不逃到外层按 0 记）
+                raise ModelError(f"模型调用异常：{type(e).__name__}") from e
             finally:   # 超时 / 出错 / 没回 usage：请求可能已计费，按调用前的最坏估算记
                 got = r.usage if r else {}
                 u, est = {k: int(got.get(k) or 0) for k in usage}, any(got.get(k) is None for k in usage)
@@ -311,8 +315,8 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
             rows += compare(blocks, *(ask(prompt, no, p) for p in range(1, PASSES + 1)))
     except Stop as e:
         err = str(e)
-    except Exception as e:  # noqa: BLE001  非 ModelError 的异常（SDK 未包装、解析返回出错）也要把已花的费用带出去
-        log.warning("模型调用失败：%s", e, exc_info=not isinstance(e, ModelError))
+    except ModelError as e:
+        log.warning("模型调用失败：%s", e)
         err = MODEL_FAILED
     else:
         err = None if rows else NO_ROWS
