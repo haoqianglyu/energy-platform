@@ -262,8 +262,8 @@ class LintItemOut(BaseModel):
 class ProfileLintOut(ProfileOut):
     lint: list[LintItemOut] | None = _F("《型号与点表规范》检查结果；只在开关 PROFILE_LINT=1 时有这个字段", default=None)
     source: str | None = _F("来源：manual 手写 / file 模板上传 / ai_import AI 导入；下面三项只在开关 PROFILE_AI_IMPORT=1 时有", default=None)
-    verified_at: str | None = _F("第一次在真网关上试读通过的时间；空 = 未实测", default=None)
-    ai_mark: str | None = _F("AI 导入且还没实测时为「AI 整理，未实测」，否则为空", default=None)
+    verified_at: str | None = _F("第一次在真网关上试读通过的时间（只说明现场读通了，不代表倍率、字节序核对过）；空 = 未实测", default=None)
+    ai_mark: str | None = _F("AI 导入且还没实测时为「AI 整理，未实测」，否则为空（摘了也不代表数值核对过，见 verified_at）", default=None)
 
 
 class VariantDetailOut(VariantOut):
@@ -959,21 +959,25 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
 
 
 # 问题 N12：「未实测」不改 configd，读详情时推算。库里没有逐台的试读结果（configd 不存回执里的 checks），按宁少勿错的条件推：
-# 某次下发（1）status = applied（回执 applied + 收到新版本数据；观察窗内回滚会改成 failed），且 ack 已过网关观察窗 WATCH_S；
-# （2）这份配置的 data_source 是现场；（3）这个版本是在这次下发里第一次出现：同网关上一份生效的配置里没有它，用到它的设备就一定在
-# changed_devices 里，切换前试读过（gwconfig.py）；（4）版本是 modbus（推送型的试读是 skipped）。设备实例覆盖（byte_order、
-# 测点 scale 等）会让试读跑的是覆盖后的点表，这里不区分。记下那次生效的时间；只写 verified_at 为空的，写过不再改。
-WATCH_S = 300   # 同 gwconfig.WATCH_S（tests 核对）
+# 某次下发（1）status = applied（回执 applied + 收到新版本数据；观察窗内回滚会改成 failed），且 ack 已过 VERIFY_AFTER_S；
+# （2）这份配置的 data_source 是现场；（3）用这个版本的设备一定进了试读：同网关上一份生效的配置里没有这台设备（按设备 id），
+# 或它那时用的点表内容（templates 里的整份）和现在不同——gwconfig.changed_devices 也比这些，另外比的总线、连接参数这里不看
+# （只会少标）；（4）版本是 modbus（推送型的试读是 skipped）。设备实例覆盖（byte_order、测点 scale 等）会让试读跑的是覆盖后的
+# 点表，这里不区分。「已实测」只说明现场读通了，不代表倍率、字节序这些数值核对过。只写 verified_at 为空的，写过不再改。
+VERIFY_AFTER_S = 3600   # 网关的观察窗 gwconfig.WATCH_S（300 秒）只算进程实际运行的时间，断电不计：墙上时间放宽到 1 小时（tests 核对）
 _PROFILES = "jsonb_each(CASE WHEN jsonb_typeof({0}.content->'profiles') = 'object' THEN {0}.content->'profiles' END)"
+_DEVICES = "jsonb_array_elements(CASE WHEN jsonb_typeof({0}->'devices') = 'array' THEN {0}->'devices' END)"
 _VERIFY_SQL = f"""
 UPDATE model_profile p SET verified_at = v.at FROM (
     SELECT (e.value->>'profile_id') AS pid, min(cp.ack_applied_at) AS at
     FROM gateway_config_push cp JOIN gateway_config gc ON gc.id = cp.config_id CROSS JOIN LATERAL {_PROFILES.format("gc")} e
-    WHERE cp.status = 'applied' AND cp.ack_applied_at < now() - make_interval(secs => {WATCH_S})
+    LEFT JOIN LATERAL (SELECT k.content FROM gateway_config_push x JOIN gateway_config k ON k.id = x.config_id
+                       WHERE x.gateway_id = cp.gateway_id AND x.id < cp.id AND x.status = 'applied' ORDER BY x.id DESC LIMIT 1) pc ON true
+    WHERE cp.status = 'applied' AND cp.ack_applied_at < now() - make_interval(secs => {VERIFY_AFTER_S})
       AND coalesce(gc.content->>'data_source', 'field') = 'field' AND e.value->>'profile_id' = ANY(%(ids)s)
-      AND NOT EXISTS (SELECT 1 FROM gateway_config_push pp JOIN gateway_config pc ON pc.id = pp.config_id, {_PROFILES.format("pc")} e2
-                      WHERE pp.id = (SELECT max(x.id) FROM gateway_config_push x WHERE x.gateway_id = cp.gateway_id AND x.id < cp.id
-                                     AND x.status = 'applied') AND e2.value->>'profile_id' = e.value->>'profile_id')
+      AND EXISTS (SELECT 1 FROM {_DEVICES.format("gc.content")} d WHERE d->>'template' = e.key
+                  AND NOT EXISTS (SELECT 1 FROM {_DEVICES.format("pc.content")} od WHERE od->>'id' = d->>'id'
+                                  AND pc.content->'templates'->(od->>'template') = gc.content->'templates'->e.key))
     GROUP BY 1) v
 WHERE p.id::text = v.pid AND p.verified_at IS NULL AND p.transport = 'modbus'"""
 

@@ -61,6 +61,8 @@ class ReviewStatePureTest(unittest.TestCase):
         self.assertIn((0, "type"), self.pend(rows := edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
         r3 = [{"cells": {"addr": cell(a), "type": cell("uint16"), "fc": cell(f)}} for a, f in (("0", "03"), ("2", "03"), ("2", "04"))]
         self.assertIn((0, "type"), self.pend(edit(edit(r3, 1, "fc", "04"), 2, "fc", "03"), ok(r3, {}, "0:type")))   # r3：别行 fc 换了「下一个点」
+        r4 = [{"cells": {**ROWS[0]["cells"], "order": cell("CDAB")}}, {"cells": {k: v for k, v in ROWS[3]["cells"].items() if k != "order"}}]
+        self.assertIn((1, "order"), self.pend(edit(r4, 0, "order", "ABCD"), ok(r4, {}, "1:order")))   # 没写字节序的行跟着别行变了
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -170,21 +172,25 @@ class ProfileReviewDbTest(unittest.TestCase):
             self.assertFalse({"ai_mark"} & set(d) or {"source", "verified_at", "ai_mark"} & set(d["profiles"][0]))
         self.assertTrue(self.q("SELECT has_column_privilege('newco_api', 'model_profile', 'verified_at', 'UPDATE')")[0])
         from newco import gwconfig
-        from newco.api_admin_models import WATCH_S
-        self.assertEqual(WATCH_S, gwconfig.WATCH_S)
+        from newco.api_admin_models import VERIFY_AFTER_S
+        self.assertGreater(VERIFY_AFTER_S, gwconfig.WATCH_S)
         tenant, sid = self.q("SELECT tenant_id, id FROM station ORDER BY id LIMIT 1")
-        cases = (  # 每台网关按顺序的下发：(data_source, 状态, ack 几秒前, 带不带这个版本)；只有最后一台算实测
-            [("field", "applied", 10, 1)],                                  # 还在观察窗里（可能回滚）
-            [("simulated", "applied", 900, 1)],                             # 模拟数据
-            [("simulated", "applied", 900, 1), ("field", "applied", 400, 1)],   # 模拟改现场：设备没变，不试读
-            [("field", "failed", 400, 1)], [("field", "received", 400, 1)],   # 观察窗内回滚 / 没等到新版本数据
-            [("field", "applied", 900, 0), ("field", "applied", 400, 1)])   # 第一次出现、现场、已生效且过了观察窗
+        use = {"o": ("o", 999999, [1]), "A": ("a", 999998, [2]), "P": ("m", pid, [2])}   # 设备 d1 用的：(模板名, 版本 id, 内容)；A 和 P 内容一样
+        cases = (  # 每台网关按顺序的下发：(data_source, 状态, ack 几秒前, d1 用哪个)；只有最后一台算实测
+            [("field", "applied", 1000, "P")],                                  # 过了网关的 300 秒、没过 1 小时
+            [("simulated", "applied", 9000, "P")],                              # 模拟数据
+            [("simulated", "applied", 9000, "P"), ("field", "applied", 5000, "P")],   # 模拟改现场：设备没变，不试读
+            [("field", "failed", 5000, "P")], [("field", "received", 5000, "P")],   # 观察窗内回滚 / 没等到新版本数据
+            [("field", "applied", 9000, "A"), ("field", "applied", 5000, "P")],   # 换到内容一样的版本：试读输入没变，不试读
+            [("field", "applied", 9000, "o"), ("field", "applied", 5000, "P")])   # 点表内容变了、现场、已生效且过了 1 小时
         for n, case in enumerate(cases):
             gid = f"gw-zr{uuid.uuid4().hex[:6]}"
             self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, %s, %s, 'rev', 'active')", (gid, tenant, sid))
-            for seq, (src, st, age, has) in enumerate(case, 1):
-                cid = self.q("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s) RETURNING id", gid, seq,
-                             f"{seq:012x}", Jsonb({"data_source": src, "profiles": {"m": {"profile_id": pid}} if has else {}}))[0]
+            for seq, (src, st, age, u) in enumerate(case, 1):
+                k, v, pts = use[u]
+                content = {"data_source": src, "profiles": {k: {"profile_id": v}}, "templates": {k: {"points": pts}}, "devices": [{"id": "d1", "template": k}]}
+                cid = self.q("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s) RETURNING id",
+                             gid, seq, f"{seq:012x}", Jsonb(content))[0]
                 self.su.execute("INSERT INTO gateway_config_push (gateway_id, config_id, seq, status, initiator_role, ack_applied_at) "
                                 "VALUES (%s, %s, %s, %s, 'platform', now() - make_interval(secs => %s))", (gid, cid, seq, st, age))
             self.req("GET", url)

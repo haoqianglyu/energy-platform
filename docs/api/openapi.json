@@ -11929,7 +11929,7 @@
                 "type": "null"
               }
             ],
-            "description": "AI 导入且还没实测时为「AI 整理，未实测」，否则为空",
+            "description": "AI 导入且还没实测时为「AI 整理，未实测」，否则为空（摘了也不代表数值核对过，见 verified_at）",
             "title": "Ai Mark"
           },
           "content": {
@@ -12039,7 +12039,7 @@
                 "type": "null"
               }
             ],
-            "description": "第一次在真网关上试读通过的时间；空 = 未实测",
+            "description": "第一次在真网关上试读通过的时间（只说明现场读通了，不代表倍率、字节序核对过）；空 = 未实测",
             "title": "Verified At"
           },
           "version": {

@@ -270,6 +270,10 @@ ORDER_LEVEL = {"order_ambiguous": {"level": "error"}, "order_unknown": {"level":
                "order_missing": {"level": "warn", "msg": "字节序原文没写：存成草稿后按表里别的行的字节序，都没写就按网关默认 ABCD 读，请核对手册或改成具体字节序"}}
 
 
+SIG_COLS = {"type_spacing": ("addr", "type", "fc", "rw"),   # 相邻的点
+            "order_missing": ("order", "type")}            # 没写的按表里别的行的字节序
+
+
 def _ck(row: int | None, field: str | None) -> str:
     return f"{'*' if row is None else row}:{field or ''}"
 
@@ -280,7 +284,7 @@ def _sig(*parts) -> str:
 
 def review_state(result, review, category: str | None) -> dict:
     """AI 整理结果 + 人工确认记录 → 套上人改的值后跑程序检查，列出没确认或签名对不上的标黄格（pending，带 sig）和 error（errors）。
-    签名的输入：行级 = 本行全部值（有 type_spacing 再加地址、类型、功能码、读写四列）；整表 = 本列和决定行跳不跳过的几列。纯函数。"""
+    签名的输入：行级 = 本行全部值（另按 SIG_COLS 加上那条 warn 依赖的整列）；整表 = 本列和决定行跳不跳过的几列。纯函数。"""
     done = (review or {}).get("cells") or {}
     rows = []
     for i, r in enumerate(x for x in ((result or {}).get("rows") or []) if isinstance(x, dict)):
@@ -305,7 +309,7 @@ def review_state(result, review, category: str | None) -> dict:
         for f in sorted(set(flags) | {x["field"] for x in warns}, key=str):   # 签名的输入宁宽勿窄（多标黄可以，漏标不行）
             ws = sorted((x["code"], x["msg"]) for x in warns if x["field"] == f)
             ctx = (col(f, "type", "rw", "fc") if i is None
-                   else [{g: PC._v(r, g) for g in FIELDS}, col("addr", "type", "fc", "rw") if "type_spacing" in {w[0] for w in ws} else 0])
+                   else [{g: PC._v(r, g) for g in FIELDS}, [col(*SIG_COLS[w[0]]) for w in ws if w[0] in SIG_COLS]])
             s = sigs[_ck(i, f)] = _sig(flags.get(f), ws, ctx)
             if (done.get(_ck(i, f)) or {}).get("sig") != s:
                 pending.append({"row": i, "field": f, "sig": s})
