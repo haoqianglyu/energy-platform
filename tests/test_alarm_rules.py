@@ -86,6 +86,24 @@ class SeedRowsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             AR.seed_rows(y, {})
 
+    def test_ur_prefix_refused(self):
+        """ur_ 前缀留给自动化规则（自动化 A 期 R1）：内置规则、场景规则都不能用。"""
+        from newco import diag_task as DT
+        y = load_yaml("alarm-rules.yaml")
+        y["rules"]["ur_1"] = {"severity": "info"}
+        with mock.patch.dict(DT.RULE_MODULE, {"ur_1": "platform"}):   # 先过「已登记模块」那条检查
+            with self.assertRaises(ValueError) as e:
+                AR.seed_rows(y, {})
+        self.assertIn("ur_1", str(e.exception))
+        sc = {"alarms": [{"rule": "ur_7", "subject": "a", "op": ">", "threshold": 1.0, "severity": "warning"}]}
+        with mock.patch.object(scene_mod, "module_of", return_value="chiller"):
+            with self.assertRaises(ValueError) as e:
+                AR.seed_rows(load_yaml("alarm-rules.yaml"), {"st-x": sc})
+        self.assertIn("自动化规则", str(e.exception))
+        # 现有 YAML + 全部场景配置没有 ur_ 前缀的规则（照常通过）
+        defs, _ = AR.seed_rows(load_yaml("alarm-rules.yaml"), {c: scene_mod.load_scene(c) for c in AR.scene_stations()})
+        self.assertFalse([d["code"] for d in defs if d["code"].startswith("ur_")])
+
     def test_scene_inconsistent_same_name_refused(self):
         sc = {"alarms": [
             {"rule": "x_high", "subject": "a", "op": ">", "threshold": 1.0, "severity": "warning"},

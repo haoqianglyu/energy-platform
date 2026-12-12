@@ -25,6 +25,7 @@ from .diag_task import RULE_MODULE, load_yaml, rules_for
 
 log = logging.getLogger("alarm_rules")
 SOURCES = ("yaml", "db")
+USER_RULE_PREFIX = "ur_"   # 自动化规则产出的告警 rule = ur_<规则 id>；diag_task.open_alarms 排除它们
 
 
 def source() -> str:
@@ -71,6 +72,9 @@ def seed_rows(rules_yaml: dict, scenes: dict[str, dict]) -> tuple[list[dict], li
                      "sort": i, "params": dict(v)})
     for code, sc in scenes.items():
         defs.extend(scene_rule_rows(code, sc))
+    for d in defs:   # ur_ 前缀留给自动化规则（alarm.rule = 'ur_<规则 id>'，自动化 A 期 §4.3），内置 / 场景规则不能占用
+        if d["code"].startswith(USER_RULE_PREFIX):
+            raise ValueError(f"规则 {d['code']} 以 {USER_RULE_PREFIX} 开头，这个前缀留给自动化规则，不能入库")
     ovs = []
     for code, rs in (rules_yaml.get("stations") or {}).items():
         for k, v in (rs or {}).items():

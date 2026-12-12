@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import yaml
 
-from . import diag
+from . import alarm_write, diag
 from . import scene as scene_mod
 from .device_types import STALE_MIN_S
 from .diag import LeakSlot, MachineAgg, PressureAgg
@@ -601,8 +601,11 @@ EXTERNAL_RULES = ("config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup
 
 
 def open_alarms(c, ctx: dict) -> dict[tuple[str, str], int]:
+    """本站未恢复的告警。排除别的进程管的 EXTERNAL_RULES，也排除规则线程（自动化 A 期，rule = 'ur_<id>'）的告警：
+    它们不在本线程的判定里，不排除会被当成「条件不成立」在 clear_after_s 后恢复掉（设计 §4.3）。"""
     return {(r[1], r[2]): r[0] for r in c.execute(
-        "SELECT id, rule, subject FROM alarm WHERE station_id = %s AND ended_at IS NULL AND rule <> ALL(%s)",
+        "SELECT id, rule, subject FROM alarm WHERE station_id = %s AND ended_at IS NULL AND rule <> ALL(%s) "
+        r"AND rule NOT LIKE 'ur\_%%'",
         (ctx["id"], list(EXTERNAL_RULES))).fetchall()}
 
 
@@ -632,34 +635,17 @@ def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, n
         t0 = first_true.setdefault((rule, subj), now_mono)
         if now_mono - t0 < float((rules.get(rule) or {}).get("min_duration_s", 0)):
             continue   # 还没持续够最短时间
-        prev = c.execute(
-            "SELECT id FROM alarm WHERE id = ("
-            "SELECT id FROM alarm WHERE station_id = %s AND rule = %s AND subject = %s AND ended_at IS NOT NULL "
-            "ORDER BY ended_at DESC LIMIT 1) "
-            "AND ended_at > now() - make_interval(secs => %s) "
-            "AND (closed_at IS NULL OR close_reason = 'auto_recovered') FOR UPDATE",
-            (ctx["id"], rule, subj, merge_window_s)).fetchone() if merge_window_s > 0 else None
-        if prev:
-            c.execute("UPDATE alarm SET ended_at = NULL, severity = %s, title = %s, descr = %s, value = %s, threshold = %s, "
-                      "updated_at = now() WHERE id = %s",
-                      (a["severity"], a["title"], a["desc"], a["value"], a["threshold"], prev[0]))
+        module = (rules.get(rule) or {}).get("_module") or RULE_MODULE.get(rule, "aircomp")
+        if alarm_write.open_or_reopen(c, ctx, rule, subj, a, merge_window_s, module) == "reopen":
             acts.append(f"reopen {rule}/{subj}")
             log.info("alarm reopen (merged) %s/%s", rule, subj)
         else:
-            # prev_alarm_id：合并窗口内最近一条已关闭的同键告警（merge_window_s = 0 时查不到 = NULL，同上线前）；module 仍排最后
-            c.execute("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, descr, value, threshold, "
-                      "started_at, prev_alarm_id, module) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), "
-                      "(SELECT id FROM alarm WHERE station_id = %s AND rule = %s AND subject = %s AND closed_at IS NOT NULL "
-                      "AND ended_at > now() - make_interval(secs => %s) ORDER BY ended_at DESC LIMIT 1), %s)",
-                      (ctx["tenant"], ctx["id"], rule, subj, a["severity"], a["title"], a["desc"], a["value"],
-                       a["threshold"], ctx["id"], rule, subj, merge_window_s,
-                       (rules.get(rule) or {}).get("_module") or RULE_MODULE.get(rule, "aircomp")))
             acts.append(f"open {rule}/{subj}")
             log.info("alarm open %s/%s: %s %s", rule, subj, a["title"], a["desc"])
     for k, aid in open_rows.items():
         clear_s = float((rules.get(k[0]) or {}).get("clear_after_s", CLEAR_AFTER_S))
         if k not in active and now_mono - last_true.get(k, 0) >= clear_s:
-            c.execute("UPDATE alarm SET ended_at = now(), updated_at = now() WHERE id = %s", (aid,))
+            alarm_write.clear(c, aid)
             last_true.pop(k, None)
             acts.append(f"clear {k[0]}/{k[1]}")
             log.info("alarm clear %s/%s", *k)
