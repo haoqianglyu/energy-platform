@@ -25,7 +25,8 @@ export const SHEET = 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:le
 export function issueRow(i, devices = []) {
   const d = devices.find((x) => x.id === (i.device || i.ref) || (i.device && x.device === i.device))
   const name = d ? [d.name, d.tag].filter(Boolean).join(' ') : i.name
-  return { ...i, msg: issueText(i, !!(d && name)), title: name || (i.level === 'error' && ERROR_TITLE[i.code]) || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
+  // where：说明里去掉了位置前缀、标题又不是设备名时，位置（如 assets[3]）单独小字显示，几条同样的问题才分得出来
+  return { ...i, msg: issueText(i, !!(d && name)), where: !(d && name) && i.path ? i.path : null, title: name || (i.level === 'error' && ERROR_TITLE[i.code]) || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
 }
 
 // 接口代号 → 叫法（模板 ports；没列的照原样，前面加「接口」）

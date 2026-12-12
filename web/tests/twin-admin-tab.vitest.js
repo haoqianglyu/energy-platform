@@ -313,6 +313,12 @@ describe('问题清单 / 纯函数', () => {
     expect(issueRow({ level: 'warn', code: 'new_device', msg: '', device: 'c9', name: '9# 空压机' }, devs).title).toBe('9# 空压机')
     await tab()
     expect($('twin-issue').textContent).toContain('精密过滤器 F-02')
+    // 页签问题清单：只靠位置区分的行带小字位置，对上设备的行不带
+    const w = mount(TwinIssues, { props: { rows: [issueRow({ level: 'info', code: 'point_gone', msg: 'bindings.c3.t_out：绑定的测点已不在本站', path: 'bindings.c3.t_out' }, devs),
+      issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' }, devs)] } })
+    const [info, named] = w.findAll('[data-testid=twin-issue]')
+    expect(info.find('[data-testid=twin-issue-where]').text()).toBe('bindings.c3.t_out'); expect(named.find('[data-testid=twin-issue-where]').exists()).toBe(false)
+    w.unmount()
   })
   test('问题说明是人话：不露位置代码（bindings.f-01.dp：）和设备 id，必绑测点 / 接口用中文名（强哥 12-11）', () => {
     const devs = [{ id: 'f-01', name: '精密过滤器', tag: 'F-01' }, { id: 'h1', name: '分水器' }]
@@ -331,6 +337,9 @@ describe('问题清单 / 纯函数', () => {
     expect(issueRow({ level: 'warn', code: 'unknown_ref', ref: 'h1', msg: 'h1.part_of 指向不存在的设备 zz' }, [{ id: 'h1' }]).msg).toBe('h1 的所属设备指向不存在的设备 zz')
     // 没有设备的结构问题：位置前缀照去，正文不动
     expect(issueRow({ level: 'error', code: 'bad_type', msg: 'topology.pipes[0]：管路应为对象', path: 'topology.pipes[0]' }).msg).toBe('管路应为对象')
+    // 只靠位置区分的问题（对不上有名字的设备）：位置挪到 where 单独显示，几条一样的错误分得出来；对上有名字的设备时不给 where
+    expect(issueRow({ level: 'error', code: 'device_gone', msg: 'assets[3]：引用了不在本站的设备，不能发布', path: 'assets[3]' }, devs)).toMatchObject({ msg: '引用了不在本站的设备，不能发布', where: 'assets[3]' })
+    expect(ub.where).toBeNull()
     // id 里带正则特殊字符也不炸
     expect(issueRow({ level: 'warn', code: 'open_port', msg: 'a.(1：接口 in 没有连接（管路敞口或漏配拓扑）', ref: 'a.(1' }, [{ id: 'a.(1', name: '罐' }]).msg).toMatch(/^进口没接管道/)
   })
