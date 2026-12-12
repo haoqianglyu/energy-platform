@@ -169,7 +169,7 @@ def _ratio(a: str, b: str) -> float:
 
 
 _PAREN = re.compile(r"[（(][^（）()]*[)）]")
-_MARK = re.compile(r"(?:\d+|[零〇一二两三四五六七八九十百]+)\s*号|号\s*\d+")   # 编号：「1号 / 1# / 一号 / #1」（_base 已把 # 换成号）。
+_MARK = re.compile(r"(?:\d+|[零〇一二两三四五六七八九十百]+)\s*号")   # 编号：「1号 / 1# / 一号 / #1」（_base 已把「#1」换成「1号」）。
 # 「三通阀」的「三」、「UPS」「DN50阀门」这类字母 / 规格都不算（Codex r2、r3）：去括号后只剩泛称的不另算词条
 CORE = 0.85           # 去掉括号那段的名称 / 别名：够 unique，又比说全名的低一个 CLOSE 以上（「1# 空压机」和「1# 空压机（备用）」都在时全名那台胜出）
 
@@ -181,7 +181,8 @@ def _core(t: str) -> str:
 
 def _terms(d: Device) -> list[tuple[str, str, str, float]]:
     """(类别, 原文, 归一, 权重)；归一后为空的不要。名称、别名带括号说明的，去掉括号的那段另算一个同类词条，权重 CORE；
-    只在剩下那段带编号（数字或字母）时算：「空压机（备用）」剩下的「空压机」是泛称，不能凭它认定一台（Codex r1）。"""
+    只在剩下那段带「N号 / N# / 一号 / #N」编号时算：「空压机（备用）」「UPS（备用）」剩下的是泛称，不能凭它认定一台（Codex r1–r3）。
+    取舍（Fable 裁定）：括号里写的是位置（「1号空压机（2号楼）」）、同站另有「3号楼1号空压机」时，问「1号空压机」会选前者。"""
     raw = [("name", d.name), ("code", d.code), *(("alias", a) for a in d.aliases), ("type", d.type_name),
            *(("model", m) for m in d.model), *(("area", a) for a in d.area_path)]
     out, seen = [], set()

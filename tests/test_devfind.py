@@ -247,6 +247,10 @@ class ParenNameTest(unittest.TestCase):
                         ([D(1, "a", "DN50阀门（备用）"), D(2, "b", "1号DN50阀门")], "DN50阀门")):
             with self.subTest(q=q):
                 self.assertEqual(devfind.verdict(devfind.find(q, devs)), "ambiguous")
+        self.assertEqual(devfind.verdict(devfind.find("信号2", [D(1, "a", "信号2（备用）"), D(2, "b", "1号信号2")])), "ambiguous")
+        # 已知取舍（Fable 裁定）：括号里是位置、另一台把位置写在前面时，选去括号后编号对上的那台
+        c = devfind.find("1号空压机", [D(1, "a", "1号空压机（2号楼）"), D(2, "b", "3号楼1号空压机")])
+        self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "a"))
         c = devfind.find("一号空压机", [D(1, "a", "一号空压机（75 kW）"), D(2, "b", "2号空压机")])   # 中文编号照样算
         self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "a"))
         for devs, q, want in (([D(1, "a", "1# 空压机"), D(2, "b", "1# 空压机（备用）")], "1号空压机", "a"),
