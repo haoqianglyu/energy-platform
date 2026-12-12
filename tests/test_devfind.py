@@ -212,6 +212,53 @@ class DevFindPartsTest(unittest.TestCase):
         self.assertEqual(devfind.verdict([c(1, devfind.SURE)]), "unique")
         self.assertGreater(devfind.SURE, max(devfind.WEIGHT[f] for f in ("type", "area")))
 
+class ParenNameTest(unittest.TestCase):
+    """12/12 线上：名称带规格括号，「1号空压机」只算部分说中、三台都 0.6 要点选。去掉括号那段另算一个名称词条。"""
+    DEVS = [devfind.Device(1, "c1", "1# 空压机（75 kW 定频）", type_name="空压机"),
+            devfind.Device(2, "c2", "2# 空压机（75 kW 定频）", type_name="空压机"),
+            devfind.Device(3, "c3", "3# 空压机（55 kW 变频）", type_name="空压机"),
+            devfind.Device(4, "meter-c1", "1# 空压机电表", type_name="电表")]
+
+    def test_unique(self):
+        for q in ("1号空压机", "1# 空压机", "一号空压机", "#1空压机", "1#空压机", "1号空气压缩机"):
+            with self.subTest(q=q):
+                c = devfind.find(q, self.DEVS)
+                self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "c1"))
+
+    def test_full_name_and_paren_part(self):
+        c = devfind.find("1# 空压机（75 kW 定频）", self.DEVS)
+        self.assertEqual((devfind.verdict(c), c[0].device.code, c[0].score), ("unique", "c1", 1.0))
+        # 只说规格：三台里两台一样，照样反问
+        self.assertEqual(devfind.verdict(devfind.find("75 kW 定频", self.DEVS)), "ambiguous")
+
+    def test_paren_alias(self):
+        d = [devfind.Device(1, "c1", "甲", aliases=("3号机（东边那台）",)), devfind.Device(2, "c2", "乙")]
+        c = devfind.find("3号机", d)
+        self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "c1"))
+
+    def test_review_r1(self):
+        """评审 r1：泛称去括号后不能认定一台；全名和「全名（说明）」都在时说全名的那台胜出。"""
+        D = devfind.Device
+        devs = [D(1, "a", "空压机（备用）", type_name="空压机"), D(2, "b", "1号空压机", type_name="空压机"), D(3, "c", "2号空压机", type_name="空压机")]
+        self.assertEqual(devfind.verdict(devfind.find("空压机", devs)), "ambiguous")
+        devs = [D(1, "a", "三通阀（备用）"), D(2, "b", "1号三通阀")]   # Codex r2：「三」是名称的一部分，不是编号
+        self.assertEqual(devfind.verdict(devfind.find("三通阀", devs)), "ambiguous")
+        for devs, q in (([D(1, "a", "UPS（备用）"), D(2, "b", "1号UPS")], "UPS"),                 # Codex r3：字母 / 规格不是编号
+                        ([D(1, "a", "DN50阀门（备用）"), D(2, "b", "1号DN50阀门")], "DN50阀门")):
+            with self.subTest(q=q):
+                self.assertEqual(devfind.verdict(devfind.find(q, devs)), "ambiguous")
+        self.assertEqual(devfind.verdict(devfind.find("信号2", [D(1, "a", "信号2（备用）"), D(2, "b", "1号信号2")])), "ambiguous")
+        # 已知取舍（Fable 裁定）：括号里是位置、另一台把位置写在前面时，选去括号后编号对上的那台
+        c = devfind.find("1号空压机", [D(1, "a", "1号空压机（2号楼）"), D(2, "b", "3号楼1号空压机")])
+        self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "a"))
+        c = devfind.find("一号空压机", [D(1, "a", "一号空压机（75 kW）"), D(2, "b", "2号空压机")])   # 中文编号照样算
+        self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "a"))
+        for devs, q, want in (([D(1, "a", "1# 空压机"), D(2, "b", "1# 空压机（备用）")], "1号空压机", "a"),
+                              ([D(1, "a", "冷却塔"), D(2, "b", "冷却塔(东)")], "冷却塔", "a"),
+                              ([D(1, "a", "1# 空压机"), D(2, "b", "1# 空压机（备用）")], "1# 空压机（备用）", "b")):
+            with self.subTest(q=q, want=want):
+                c = devfind.find(q, devs)
+                self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", want))
 
 if __name__ == "__main__":
     unittest.main()

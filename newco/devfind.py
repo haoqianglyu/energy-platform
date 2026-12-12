@@ -8,11 +8,12 @@
      词是词条的一部分（「空压」→「1 号空压机」、拼音只打了一段）0.45–0.6，单凭它不会 unique；错别字（编辑距离，相似度 ≥ FUZZY、长度最多差 1，且两边的数字必须一样）≤ 0.85。
   2. 拼句：词条整段出现在句子里（「3 号车间的空压机」= 区域「3 号车间」+ 类型「空压机」），按词条盖住了句子的多少算分，上限 0.95；
      句子里有没被盖住的数字（「2号总进线电表」「冷却塔2」：站里没有这个编号）时压到 SURE 以下，要反问。
-归一（两边都做）：别名的归一（devalias.norm：全角转半角、ASCII 小写）→「#」当「号」→ 去空白、标点和「的」→ 中文数字转阿拉伯数字
+归一（两边都做）：别名的归一（devalias.norm：全角转半角、ASCII 小写）→「#1」当「1号」、其余「#」当「号」→ 去空白、标点和「的」→ 中文数字转阿拉伯数字
 （「二号」「两号」→「2号」，「十二」→「12」；只认「十」「百」两级，「三百五」这类省略说法不支持）→ 去掉数字前导零（「02」→「2」）→ 去掉数字后面的「号」（「3号车间」「3车间」一样）。
 拼音按原字、数字转换后、阿拉伯数字读成中文各算一份（「一号冷机」打 yhlj 或 1lj，「2号空压机」打 2hkyj、ehkyj 或 erhaokongyaji 都行）；
 超过 PY_MAX 个字的词条不算拼音（长别名多时拼音和编辑距离会占满 CPU）。副作用：名称里不当数字用的「一 / 三 / 百」（三通阀、百叶窗）也会转，
 两边一起转所以中文照样对得上，只是「3通阀」也会算完全一致。数字两边不能接着别的数字（「3号车间」不算出现在「13号车间」里）。
+名称 / 别名带括号说明的（「1# 空压机（75 kW 定频）」），去掉括号那段带编号时另算一个词条，权重 CORE（12/12 线上补）。
 同义词（P2-12b 演示补）：「空气压缩机」「压缩机」归一成「空压机」（_base 里换，两边都换；拼音另按原字算一份，原名的拼音 / 首字母不失效）。「N号机」「N#机」（归一后「N机」，
 只有编号和「机」）：名称 / 别名归一后以同一编号开头、以「机」结尾的算说中（SERIAL_MACHINE 分，够 unique；1 号空压机和 1 号冷机都在时照样反问）。
 歧义（verdict）：没有候选 → none；第一名不到 SURE，或前两名差不到 CLOSE → ambiguous（问答要反问、列候选让用户点）；否则 unique。
@@ -69,6 +70,7 @@ _LEAD0 = re.compile(r"(?<!\d)0+(?=\d)")
 _HAO = re.compile(r"(?<=\d)号")
 _SYNONYMS = (("空气压缩机", "空压机"), ("压缩机", "空压机"))
 _SERIAL = re.compile(r"(\d+)机")
+_HASH_N = re.compile(r"(?<![0-9A-Za-z])#\s*(\d+)")
 
 
 _CN_OF = "零一二三四五六七八九"
@@ -109,7 +111,7 @@ def _cn_num(run: str) -> str:
 def _base(s: str, syn: bool = True) -> str:
     """归一的前半段（不转数字）：拼音另按它算一份，「三通阀」「一号冷机」的首字母才是 stf、yhlj。
     syn=False 不换同义词：拼音按原字也算一份（「螺杆压缩机」打 lgysj 照样能找到）。"""
-    s = devalias.norm(s or "").replace("#", "号")
+    s = _HASH_N.sub(r"\1号", devalias.norm(s or "")).replace("#", "号")   # 「#1」同「1#」「1号」
     for a, b in _SYNONYMS if syn else ():
         s = s.replace(a, b)
     return _DROP.sub("", s)
@@ -166,11 +168,34 @@ def _ratio(a: str, b: str) -> float:
     return 1 - _lev(a, b) / max(len(a), len(b))
 
 
-def _terms(d: Device) -> list[tuple[str, str, str]]:
-    """(类别, 原文, 归一) ；归一后为空的不要。"""
+_PAREN = re.compile(r"[（(][^（）()]*[)）]")
+_MARK = re.compile(r"(?:\d+|[零〇一二两三四五六七八九十百]+)\s*号")   # 编号：「1号 / 1# / 一号 / #1」（_base 已把「#1」换成「1号」）。
+# 「三通阀」的「三」、「UPS」「DN50阀门」这类字母 / 规格都不算（Codex r2、r3）：去括号后只剩泛称的不另算词条
+CORE = 0.85           # 去掉括号那段的名称 / 别名：够 unique，又比说全名的低一个 CLOSE 以上（「1# 空压机」和「1# 空压机（备用）」都在时全名那台胜出）
+
+
+def _core(t: str) -> str:
+    """去掉括号里的补充说明：「1# 空压机（75 kW 定频）」→「1# 空压机」（12/12 线上：用户说「1号空压机」，名称带规格时只算部分说中、要点选）。"""
+    return _PAREN.sub("", t).strip() if t else ""
+
+
+def _terms(d: Device) -> list[tuple[str, str, str, float]]:
+    """(类别, 原文, 归一, 权重)；归一后为空的不要。名称、别名带括号说明的，去掉括号的那段另算一个同类词条，权重 CORE；
+    只在剩下那段带「N号 / N# / 一号 / #N」编号时算：「空压机（备用）」「UPS（备用）」剩下的是泛称，不能凭它认定一台（Codex r1–r3）。
+    取舍（Fable 裁定）：括号里写的是位置（「1号空压机（2号楼）」）、同站另有「3号楼1号空压机」时，问「1号空压机」会选前者。"""
     raw = [("name", d.name), ("code", d.code), *(("alias", a) for a in d.aliases), ("type", d.type_name),
            *(("model", m) for m in d.model), *(("area", a) for a in d.area_path)]
-    return [(f, t, k) for f, t in raw if t and (k := key(t))]
+    out, seen = [], set()
+    for f, t in raw:
+        if t and (k := key(t)) and (f, k) not in seen:
+            seen.add((f, k))
+            out.append((f, t, k, WEIGHT[f]))
+    for f, t in raw:
+        if (f in ("name", "alias") and (c := _core(t)) and c != t and (k := key(c)) and _MARK.search(_base(c, syn=False))
+                and (f, k) not in seen):
+            seen.add((f, k))
+            out.append((f, c, k, CORE))
+    return out
 
 
 def _part(n: int, total: int) -> float:
@@ -226,17 +251,17 @@ def score(q_raw: str, d: Device) -> tuple[float, tuple[dict, ...]]:
         return 0.0, ()
     terms = _terms(d)
     best, why = 0.0, ()
-    for f, text, t in terms:
+    for f, text, t, wt in terms:
         hit = _direct(q, t, q_raw, text)
-        if hit and (s := hit[0] * WEIGHT[f]) > best:
+        if hit and (s := hit[0] * wt) > best:
             best, why = s, ({"field": f, "match": hit[1], "text": text},)
     # 拼句：词条整段出现在句子里，按盖住的字算
     cover = [0.0] * len(q)
     used: list[dict] = []
-    for f, text, t in terms:
+    for f, text, t, wt in terms:
         if len(t) < 2 or t == q:          # 整句就是这个词条：上面按「完全一致」算过（描述词条打了折，这里不能绕过）
             continue
-        w = 1.0 if WEIGHT[f] == 1.0 else COVER_DESC
+        w = 1.0 if wt == 1.0 else COVER_DESC
         spots = _occurs(t, q)
         if spots:
             for i in spots:
