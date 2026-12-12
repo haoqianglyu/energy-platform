@@ -18,6 +18,7 @@ import { ApiError } from '../src/admin/api.js'
 import ProjectDetail from '../src/admin/views/ProjectDetail.vue'
 import TwinTab from '../src/admin/components/TwinTab.vue'
 import TwinIssues from '../src/admin/components/TwinIssues.vue'
+import IssueBar from '../src/admin/twin-editor/IssueBar.vue'
 import { parseImport, issueRow, twinErr, canEditTwin } from '../src/admin/twin.js'
 import { mockTwinLayout } from '../src/api/mock.js'
 
@@ -451,5 +452,22 @@ describe('问题清单「去摆放」（编辑器 E3a）', () => {
     expect($$('twin-issue-place').map((a) => a.getAttribute('href'))).toEqual(['/projects/9/twin?select=c3'])
     await again(() => { as('viewer'); twinApi(STATUS({ can_edit: false })) }); expect($$('twin-issue-place')).toEqual([])
     await again(() => { phone = true; as('platform_admin'); twinApi() }); expect($('twin-issue-list')).not.toBeNull(); expect($$('twin-issue-place')).toEqual([])
+  })
+})
+
+describe('编辑器底栏问题条的位置小字（#196）', () => {
+  test('标题不是设备名的行显示位置，翻到下一条跟着换；对上有名字设备的行不显示', async () => {
+    const devs = mockTwinLayout().devices
+    const rows = [issueRow({ level: 'error', code: 'device_gone', msg: 'assets[3]：引用了不在本站的设备，不能发布', path: 'assets[3]' }, devs),
+      issueRow({ level: 'error', code: 'device_gone', msg: 'assets[5]：引用了不在本站的设备，不能发布', path: 'assets[5]' }, devs),
+      issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' }, devs)]
+    const w = mount(IssueBar, { props: { rows } })
+    const cur = () => w.find('[data-testid=twin-issue-cur]').text()
+    expect(cur()).toContain('assets[3]'); expect(cur()).toContain('引用了不在本站的设备，不能发布')
+    await w.find('button[aria-label=下一条]').trigger('click')
+    expect(cur()).toContain('assets[5]'); expect(cur()).not.toContain('assets[3]')
+    await w.find('button[aria-label=下一条]').trigger('click')
+    expect(cur()).toContain('精密过滤器 F-02'); expect(cur()).not.toMatch(/bindings|assets\[/)
+    w.unmount()
   })
 })
