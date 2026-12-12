@@ -263,9 +263,13 @@ async function main() {
   await mkdir(SHOTS, { recursive: true })
   const srv = await devServer()
   let browser
-  // CI（Linux、没有 GPU）：用 ANGLE + SwiftShader 软件 WebGL，「3D 视角条」那页才有 3D 可量（#193）；本机有 GPU，不改
-  const GL = process.platform === 'linux' ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []
-  try { browser = await chromium.launch({ channel: process.env.CH || undefined, args: GL }) } catch (e) { await srv.stop(); throw e }
+  try { browser = await chromium.launch({ channel: process.env.CH || undefined }) } catch (e) { await srv.stop(); throw e }
+  // 清单里带 gl 的页（要量 3D 的）：CI（Linux、没有 GPU）上另起一个带 ANGLE + SwiftShader 软件 WebGL 的浏览器，只给这几页用（#193）。
+  // 不给所有页用：软件合成慢，别的页弹窗进场动画会被量在半路（CI 上 39px 高的按钮、伸出视口的表单）。本机有 GPU，同一个浏览器
+  let glBrowser = browser
+  if (process.platform === 'linux' && PAGES.some((p) => p.gl && (!ONLY || p.name.includes(ONLY)))) {
+    glBrowser = await chromium.launch({ channel: process.env.CH || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+  }
   // 起着的确实是本项目的 dev server（不是别的东西占着这个地址）
   const home = await (await fetch(srv.base + '/admin.html')).text().catch(() => '')
   if (!home.includes('/src/admin/main.js')) { await browser.close(); await srv.stop(); throw new Error(`${srv.base} 不是本项目的 dev server（/admin.html 里没有 /src/admin/main.js）`) }
@@ -274,8 +278,8 @@ async function main() {
   if (!pages.length) fail(`清单里没有名字带「${ONLY}」的页面`)
   // 每一页（预热、量、自检的每一项）都在自己新开的浏览器上下文里：并发时页面之间不共用 localStorage / sessionStorage / 假数据状态，
   // 也就不需要量完再把清单里的 storage 删掉。手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 list-layout.e2e.mjs）
-  const inCtx = async (opts, theme, fn) => {
-    const ctx = await browser.newContext(opts)
+  const inCtx = async ({ gl, ...opts }, theme, fn) => {
+    const ctx = await (gl ? glBrowser : browser).newContext(opts)
     try { await ctx.addInitScript(INIT, theme); return await fn(await ctx.newPage()) } finally { await ctx.close().catch(() => {}) }
   }
   const mobile = (vp) => ({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
@@ -289,7 +293,7 @@ async function main() {
       await pool(todo, N, async (pg) => {
         let err = null
         const note = (e) => { err = err || e }
-        await inCtx({ viewport: { width: 390, height: 844 } }, null, async (page) => {
+        await inCtx({ viewport: { width: 390, height: 844 }, gl: pg.gl }, null, async (page) => {
           await withStorage(page, pg)
           if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
           await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(note)
@@ -311,7 +315,7 @@ async function main() {
     const pairs = [...vps.flatMap((vp) => pages.filter((p) => !p.viewports).map((pg) => [vp, pg])),
       ...pages.filter((p) => p.viewports).flatMap((pg) => pg.viewports.filter((v) => !process.env.VP || v.name === process.env.VP).map((vp) => [vp, pg]))]
     measured = pairs.length
-    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx(mobile(vp), 'light', async (page) => {
+    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx({ ...mobile(vp), gl: pg.gl }, 'light', async (page) => {
       const tag = `${vp.name} ${pg.name}`
       await withStorage(page, pg)
       const errors = []
@@ -411,7 +415,7 @@ async function main() {
     order = vps.flatMap((vp) => tags.filter((t) => t.vp === vp).map((t) => t.tag))
     await pool(jobs, N, (job) => job())
   } finally {
-    await browser.close(); await srv.stop()
+    if (glBrowser !== browser) await glBrowser.close(); await browser.close(); await srv.stop()
   }
   if (fails.length) { console.log('\n失败汇总（按清单顺序：视口 → 页 → 自检）：'); for (const m of inListOrder(fails, order)) console.log('FAIL ' + m) }
   console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页，共量了 ${measured} 个「页 × 视口」）`)
