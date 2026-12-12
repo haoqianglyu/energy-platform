@@ -134,8 +134,8 @@ class World:
                             "p_outlet": self.w["pressure"]["ai8-01:p_outlet"]}}
 
     def breakdown(self, p) -> dict:
-        if p["by"] == "category":
-            return {"items": [{"key": "power", "name": "动力"}, {"key": "_unclassified"}]}
+        if p.get("by") != "meter":   # 问答只用 by=meter（每块在用电表一项）；发了别的说明 agent 改了，评测要跟着改
+            raise AssertionError(f"breakdown by={p.get('by')!r}：假平台只认 by=meter")
         k = (self.midnight.date() - datetime.strptime(p["start"], "%Y-%m-%d").date()).days
         items = []
         for m in self.w["daily_kwh"]:
@@ -143,7 +143,7 @@ class World:
             items.append({"key": m, "name": self.names[self.machine[m]],
                           "meter_code": m, "kwh": v or 0.0, "coverage": 1.0 if v is not None else 0, "incomplete": False,
                           "estimated": False, "jumps": 0})
-        return {"items": items if p.get("category") == "power" else []}
+        return {"items": items}
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         if req.url.path == "/api/auth/login":

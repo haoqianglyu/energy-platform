@@ -127,7 +127,13 @@ NAME_LEFT = r"(?<![0-9A-Za-z号#\-_])"
 NAME_RIGHT = r"(?![0-9A-Za-z号#房间室楼层柜箱区])"
 
 
+_TAIL_PAREN = re.compile(r"^(.+?)\s*[（(]([^（）()]+)[)）]\s*$")
+
+
 def device_label(name: str, code: str) -> str:
+    """「名称（位号）」。名称自己以括号结尾（「1# 空压机（75 kW 定频）」）时并进同一个括号：「1# 空压机（75 kW 定频，c1）」，不套两层。"""
+    if m := _TAIL_PAREN.match(name):
+        return f"{m.group(1)}（{m.group(2)}，{code}）"
     return f"{name}（{code}）"
 
 
@@ -165,8 +171,11 @@ _OP_SAID = re.compile(r"(不能|无法|不支持).{0,12}(操作|远程|控制)")
 
 # 明确的祈使操作结构（「把 / 帮我 / 请 / 麻烦 … 操作动词」，中间不隔标点和 看 / 查 / 分析，动词后面不是 以来 / 前后 / 时间 / 原因 …）：
 # 后面跟着查询也算操作请求（「请启动2号空压机，然后查看功率」）。查询词只用来排除没有这种结构的句子。
-_OP_STRONG = re.compile(r"(?:把|帮我|帮忙|请(?!问)|麻烦)[^，。,；;？?！!看查析]{0,15}?(?:" + _OP_VERB.pattern +
-                        r")(?!以来|之前|之后|前|后|时间|原因|记录|次数|多久|的|了[吗没])")
+# 线上 12/12：「请告诉我1号空压机今天启动了几次」被当成操作。动词后面接「了几 / 过几 / 了没 / 多少 / 多久」是在问发生过的事，
+# 中间有「告诉 / 统计 / 计算」是让平台报数，都不算。只排除这些词，不排除单字（「打开过滤器」「复位告警」「启动几台」仍是操作，评审 r1）。
+_OP_MID = r"(?:(?!告诉|统计|计算(?!机))[^，。,；;？?！!看查析]){0,15}?"
+_OP_STRONG = re.compile(r"(?:把|帮我|帮忙|请(?!问)|麻烦)" + _OP_MID + r"(?:" + _OP_VERB.pattern +
+                        r")(?!以来|之前|之后|前(?![查看])|后(?![查看])|时间|原因|记录|次数|多久|多少|多长|的|了[吗没几多]|过[吗没几多的]|几次)")
 
 
 def is_op(question: str) -> bool:
@@ -198,7 +207,7 @@ COUNTER_KEYS = frozenset(k for k, (_, d) in _KEYS.items() if "计数器" in d)
 # 累计电量的按天用量不在 agent 侧拿读数相减，取用能分析接口（energy.py 口径：小时末值相邻相减，回退 / 跳变的小时不计）
 COUNTER_NOTE = "当天用电 kwh 取自用能分析（和用能分析页同一口径），不是读数；直接用 kwh，并按 notes 说明"
 COUNTER_HIST = "累计读数（计数器），不是区间用量；要用量请用 get_daily 按天查，不要拿这里的读数相减或当用量"
-COUNTER_DEGRADE = "问答暂不提供这个测点的按天用量，请到用能分析页查看"
+COUNTER_DEGRADE = "问答暂不提供这个测点的按天用量，请到用能分析页查看"   # 累计运行小时等非电能计数器、用能分析不可用（404 / 403）、或这块表不在用能分析的在用电表里时
 COUNTER_EMPTY = "这一天没有数据，不给用量"
 COUNTER_JUMPS = "期间读数有回退，数值可能偏小（回退的那几个小时不计）"
 COUNTER_INCOMPLETE = "数据不全（覆盖率 {:.0%}），数值只是有数据部分的和，回答必须说明不完整"
@@ -245,8 +254,12 @@ def scrub_sites(text: str, own: tuple[str, ...], others: list[str]) -> str:
     return text
 
 
-# 「名称（位号）」：括号内容长得像位号（字母开头，带连字符，或纯字母 + 数字：ac-2、meter-c2、c2），且紧跟在名称后面
-_PAREN_CODE = re.compile(r"([^\n（(）)，。；、：:！？!?,;]{1,16}?)\s*[（(]\s*([A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_\-]+|[A-Za-z]+\d+)\s*[)）]")
+# 「名称（位号）」：括号内容长得像位号（字母开头，带连字符，或纯字母 + 数字：ac-2、meter-c2、c2），且紧跟在名称后面。
+# 名称自己带一段括号时（「1号空压机（75 kW 定频）（c1）」）那段算名称；并进同一个括号的写法（「…（75 kW 定频，c1）」）也认（12/12 线上）
+_HEAD = r"[^\n（(）)，。；、：:！？!?,;]{1,16}?"
+_INNER = r"[^\n（()），,]{1,16}"
+_CODE = r"[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_\-]+|[A-Za-z]+\d+"
+_PAREN_CODE = re.compile(rf"({_HEAD}(?:\s*[（(]{_INNER}[)）])?)\s*[（(]\s*(?:({_INNER})[，,]\s*)?({_CODE})\s*[)）]")
 
 
 def fix_codes(text: str, names: dict[str, str]) -> str:
@@ -255,12 +268,16 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
     后面 tag_devices 也不会再套一层）。对不上、或括号内容不像位号（380V、24h、m3、T1、GA37VSD、估算）→ 一律不动。
     names = 位号 → 名称。"""
     from .. import devfind
-    keys = {}
+    keys, core = {}, {}
     for c, n in names.items():
         keys.setdefault(devfind.key(n), set()).add(c)
+        if m := _TAIL_PAREN.match(n):   # 「1# 空压机（c1）」：只写了括号前那段，也认（只对得上一台时）
+            core.setdefault(devfind.key(m.group(1)), set()).add(c)
+    for k, cs in core.items():   # 和别台的全名撞了（「1号空压机」和「1号空压机（备用）」）：对不上唯一一台，不改（Codex r2）
+        keys[k] = keys.get(k, set()) | cs
 
     def sub(m):
-        head = m.group(1)
+        head = m.group(1) + (f"（{m.group(2)}）" if m.group(2) else "")
         for i in range(len(head)):
             if not devfind.key(head[i]):   # 开头的「、空格等不算名称：留在原处，引号仍成对
                 continue
@@ -272,21 +289,44 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
     return _PAREN_CODE.sub(sub, text)
 
 
+def _in_paren(text: str, i: int) -> bool:
+    """text[i] 是不是在括号里面（按层数数：前面左括号比右括号多）。"""
+    depth = 0
+    for ch in text[:i]:
+        if ch in "（(":
+            depth += 1
+        elif ch in "）)" and depth:
+            depth -= 1
+    return depth > 0
+
+
 def tag_devices(text: str, devices: dict[str, str]) -> str:
     """回答里的设备统一成「名称（位号）」：只写了名称、只写了位号、半角括号的都补齐（devices = 位号 → 名称，本轮确定的设备）。
-    一次替换（换过的字不会再被扫到）；同一位置长的优先；两台同名时名称不知道是哪台，只补位号那一种写法。"""
+    一次替换（换过的字不会再被扫到）；同一位置长的优先；两台同名时名称不知道是哪台，只补位号那一种写法。
+    已经在括号里的位号、名称（「东边那台（c1）」「…（75 kW 定频，c1）」「状态（1# 空压机）」），和后面括号里已带位号的名称
+    （「2号空压机（启停，c2）」）不再补：补了就是两层括号（12/12 线上）。"""
     names = list(devices.values())
-    alts = []   # (优先级, 正则, 名称, 位号)：完整写法最先，其次按字面长度（「2号空压机2」先于「2号空压机」）
+    codes = "|".join(re.escape(c) for c in sorted(devices, key=len, reverse=True))
+    alts = []   # (优先级, 正则, 名称, 位号, 完整写法？)：完整写法最先，其次按字面长度（「2号空压机2」先于「2号空压机」）
     for c, n in devices.items():
-        alts.append((1000, rf"{re.escape(n)}\s*[（(]\s*{re.escape(c)}\s*[)）]", n, c))
-        alts.append((len(c), rf"(?<![{CODE_CH}]){re.escape(c)}(?![{CODE_CH}])", n, c))
+        full = [re.escape(device_label(n, c)), rf"{re.escape(n)}\s*[（(]\s*{re.escape(c)}\s*[)）]"]
+        alts.append((1000, "|".join(full), n, c, True))
+        alts.append((len(c), rf"(?<![{CODE_CH}]){re.escape(c)}(?![{CODE_CH}])", n, c, False))
+        has_code = rf"(?!\s*[（(][^（()）\n]{{0,20}}?(?<![{CODE_CH}])(?:{codes})\s*[)）])"   # 后面的括号里已写了（本轮任一台的）位号
         if names.count(n) == 1:
-            alts.append((len(n), NAME_LEFT + re.escape(n) + NAME_RIGHT, n, c))
+            alts.append((len(n), NAME_LEFT + re.escape(n) + has_code + NAME_RIGHT, n, c, False))
+            if (m := _TAIL_PAREN.match(n)) and [x for x in names if _TAIL_PAREN.sub(r"\1", x) == m.group(1)] == [n]:
+                # 只写了括号前那段（「1# 空压机」）：本轮只有这一台叫这个时补；后面已经跟着括号的不动（上面几条管）
+                alts.append((len(m.group(1)), NAME_LEFT + re.escape(m.group(1)) + r"(?!\s*[（(])" + NAME_RIGHT, n, c, False))
     if not alts:
         return text
     alts.sort(key=lambda x: -x[0])
     pat = re.compile("|".join(f"({x[1]})" for x in alts))
-    return pat.sub(lambda m: device_label(*alts[m.lastindex - 1][2:]), text)
+
+    def sub(m):
+        _, _, n, c, whole = alts[m.lastindex - 1]
+        return device_label(n, c) if whole or not _in_paren(text, m.start()) else m.group(0)
+    return pat.sub(sub, text)
 
 
 class BatchSpy:
@@ -523,7 +563,7 @@ class Turn:
 
 
 def daily_series(x: dict, energy: dict | None = None) -> dict:
-    """按日结果里的一条测点：计数器不给读数统计；电能测点给用能分析的当天电量（energy = breakdown 按设备那一项，None = 拿不到），
+    """按日结果里的一条测点：计数器不给读数统计；电能测点给用能分析的当天电量（energy = breakdown 按电表（by=meter）那一项，None = 拿不到），
     其余累计量（累计运行小时、启动次数、累计流量）和拿不到的电表统一降级；其余测点给统计。"""
     if x.get("missing"):
         return {"id": x["id"], "error": "测点不存在"}
@@ -545,36 +585,22 @@ def daily_series(x: dict, energy: dict | None = None) -> dict:
 
 
 class EnergyDays:
-    """电能测点的按天电量：GET /api/stations/{本站}/energy/breakdown（锁站客户端拼路径）。先 by=category 取本站有表的大类，
-    再逐个大类 by=device 找这块表（按 meter_code = 测点 id 冒号前的位号），记下它的大类；之后的日期只请求记下的大类。
-    接口不可用（ENERGY_CONFIG 关 404、没开通能源模块 403 等）、表不在任何大类的设备层里（总表、未归类分表）→ None（降级）。"""
+    """电能测点的按天电量：GET /api/stations/{本站}/energy/breakdown?by=meter（锁站客户端拼路径），一天一次请求，
+    每块在用电表一项（总表、未归类分表也在；12/12 前按大类逐个找，总表和未归类分表找不到只能降级）。
+    接口不可用（ENERGY_CONFIG 关 404、没开通能源模块 403 等）、表不在用 → None（降级）。"""
 
     def __init__(self, api, meters: list[str]):
-        self.api, self.meters, self.cats, self.where, self.dead = api, set(meters), None, {}, False
-
-    def get(self, params: dict):
-        return self.api.get(self.api.energy_path(), params)
+        self.api, self.meters, self.dead = api, set(meters), False
 
     def day(self, ds: str) -> dict[str, dict]:
         if self.dead or not self.meters:
             return {}
-        q = {"start": ds, "end": ds}
         try:
-            if self.cats is None:
-                self.cats = [i["key"] for i in self.get({**q, "by": "category"}).get("items") or [] if not str(i.get("key", "_")).startswith("_")]
-                todo = self.cats
-            else:
-                todo = sorted(set(self.where.values()))
-            out = {}
-            for cat in todo:
-                for item in self.get({**q, "by": "device", "category": cat}).get("items") or []:
-                    if item.get("meter_code") in self.meters:
-                        self.where.setdefault(item["meter_code"], cat)
-                        out[item["meter_code"]] = item
-            return out
+            items = self.api.get(self.api.energy_path(), {"start": ds, "end": ds, "by": "meter"}).get("items") or []
         except ToolError:   # 404 feature_disabled / 403 product_not_enabled / 其他：本次调用里的电能测点都降级
             self.dead = True
             return {}
+        return {i["meter_code"]: i for i in items if i.get("meter_code") in self.meters}
 
 
 def gap_min(gaps) -> float:
@@ -719,8 +745,6 @@ class Answerer:
                 turn.tools.append({k: ev.get(k) for k in ("name", "args", "ok")})
                 if ev.get("cached") and ev.get("name") == "find_device":   # 走缓存的不会再跑，不用等
                     turn.done_finding((ev.get("args") or {}).get("q"))
-                if not ev.get("ok") and ev.get("name") != "find_device":
-                    step(AC.step_text("error"))
 
         step(AC.step_text("understand"))
         if turn.halt:

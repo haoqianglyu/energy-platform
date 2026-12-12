@@ -326,3 +326,11 @@ test('过期后重开取的那一次还没回来，又关又开：不发第二�
   await tick(5000)
   expect(srv.gets.length).toBe(n + 1)
 })
+
+test('候选名称自带括号时并进同一个括号，不套两层（12/12 线上）', async () => {
+  const { deviceLabel } = await import('../src/components/ai/chat.js')
+  expect(deviceLabel({ name: '1# 空压机（75 kW 定频）', code: 'c1' })).toBe('1# 空压机（75 kW 定频，c1）')
+  expect(deviceLabel({ name: '2# 空压机(GA37)', code: 'c2' })).toBe('2# 空压机（GA37，c2）')
+  expect(deviceLabel({ name: '1 号空压机', code: 'ac-01' })).toBe('1 号空压机（ac-01）')
+  expect(deviceLabel({ name: '主机', code: '' })).toBe('主机')
+})

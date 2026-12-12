@@ -88,6 +88,7 @@ services:
       - ./deploy/db/init/99zv-profile-import.sql:/docker-entrypoint-initdb.d/99zv-profile-import.sql:ro    # 点表 AI 导入（P2-28a）：profile_import 任务表、原始文件表，model_profile 加来源三列
       - ./deploy/db/init/99zw-model-owner.sql:/docker-entrypoint-initdb.d/99zw-model-owner.sql:ro    # 型号和品牌归属（P2-06a）：device_model 加 owner_agent_id / visibility，device_brand 加 owner_agent_id，型号唯一索引带归属
       - ./deploy/db/init/99zx-rename-service-provider.sql:/docker-entrypoint-initdb.d/99zx-rename-service-provider.sql:ro    # 改名：代理商 → 服务商（roles 显示名、示例数据）
+      - ./deploy/db/init/99zy-custom-point-names.sql:/docker-entrypoint-initdb.d/99zy-custom-point-names.sql:ro    # P2-32 自定义点：api 写 point.name / unit
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -153,7 +154,9 @@ services:
       CATEGORY_FORMS: ${CATEGORY_FORMS:-0}   # 按类别表单族校验（newco/category_forms.py，P2-03b）：0 = 类别接口不带新列、不做新校验、测点计量对象接口 404；打开前先手工执行房间温控器类别种子（P2-03a）和各类别规格参数种子（P2-05 补）
       PROFILE_LINT: ${PROFILE_LINT:-0}   # 型号详情带《型号与点表规范》检查结果 lint（newco/profile_lint.py，P2-08a）：0 = 不带这个字段
       PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}   # 1 = 发布点表时另拦规范 error 级（缺类别必填测点）；0 = 发布判定同合并前
+      CUSTOM_POINTS: ${CUSTOM_POINTS:-0}   # x_ 自定义点可发布（newco/registry.py，P2-32）：0 = x_ 点照旧报「不在标准 key 字典」
       PROFILE_AI_IMPORT: ${PROFILE_AI_IMPORT:-0}   # 点表 AI 导入（newco/api_admin_import.py，P2-28a）：0 = 上传 / 任务列表 / 详情 / 取消接口整组 404，/api/admin/me 不带 profile_ai_import
+      POINT_TYPES_EXT: ${POINT_TYPES_EXT:-0}   # 点表 uint32 / int32 和按位取值 bit（newco/registry.py，P2-27a）：0 = 发布校验和上传预演报「暂不支持」、拼配置包时也拦、前端不给 ext 模板；打开前用到新类型的网关先手工升级。configd 不用；collector 按本地 YAML 解 bit 读的是它自己进程的同名变量
       ALARM_RULES_SOURCE: ${ALARM_RULES_SOURCE:-yaml}   # 告警规则读哪边（newco/alarm_rules.py）：yaml = 同上线前；db = 读库（关口 H 后再切）
       ALARM_ARCHIVE_DAYS: ${ALARM_ARCHIVE_DAYS:-7}   # 告警归档（newco/alarm_lifecycle.py）：恢复超过 N 天仍未关闭的关成 expired；0 = 不归档（回滚开关）
       MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409

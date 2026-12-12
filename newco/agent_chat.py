@@ -24,15 +24,14 @@ CHANNEL = "agent_chat"          # NOTIFY / LISTEN 频道名，payload = 任务 i
 STATUSES = ("queued", "running", "done", "need_pick", "failed", "refused")
 OPEN = ("queued", "running")
 
-# 步骤进度的固定句（键 → 文字）。P2-12a 的假应答按顺序走一遍；出错只写 error 这类固定句。
+# 步骤进度的固定句（键 → 文字）。P2-12a 的假应答按顺序走一遍。
 STEP_TEXTS = {
     "understand": "正在识别问题",
     "find": "正在找设备",
     "query": "正在查数据",
     "summarize": "正在汇总",
     "answer": "正在生成回答",
-    "error": "查数据出错，已跳过",
-}
+}   # 工具出错不写步骤（12/12 线上：模型先猜了个不存在的测点，用户看到「查数据出错」；这类内部失败只给模型看）
 STEP_TEMPLATES = {"query_dev": "正在查「{}」的数据"}   # 空位 = 本站设备「名称（位号）」，多台用顿号连
 
 # 不出模型回答时给人看的固定句（P2-12b）

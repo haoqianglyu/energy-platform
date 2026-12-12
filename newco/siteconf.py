@@ -21,7 +21,7 @@ from pathlib import Path
 import yaml
 from psycopg.types.json import Jsonb
 
-from . import cfgcheck, pointmap
+from . import cfgcheck, pointmap, registry
 from .registry import HEADER, TRANSPORT_BUS_DRIVERS, load_templates, point_types_ext, template_content, transport_of
 
 CONFIG = Path(__file__).resolve().parent.parent / "config"
@@ -144,7 +144,7 @@ def apply_overrides(content: dict, ov: dict) -> dict:
             p["expected_interval_s"] = po["interval_s"]
         if "range" in po:
             p["range"] = po["range"]
-        new_pts.append(p)
+        new_pts.append(registry.gateway_point(p))
     out["points"] = new_pts
     return out
 
