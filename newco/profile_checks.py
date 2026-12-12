@@ -9,6 +9,7 @@ skip 的行为 None。纯函数、不连库、不抛异常；开关 PROFILE_AI_I
 """
 from __future__ import annotations
 
+import math
 import re
 
 from . import pointmap, registry
@@ -30,7 +31,7 @@ ORDER_ALIASES = {"ABCD": ("1234", "BIG", "BIGENDIAN", "大端", "高字在前", 
                  "BADC": ("2143", "BYTESWAP", "字节交换"), "DCBA": ("4321",)}
 ORDER_AMBIGUOUS = ("LITTLE", "LITTLEENDIAN", "小端")   # 有的厂家指 DCBA、有的指 CDAB，不猜
 ORDERS = {a: o for o, al in ORDER_ALIASES.items() for a in (o, *al)}
-UNIT_ALIASES = {"℃": "°C", "摄氏度": "°C", "m3/h": "m³/h", "m3": "m³", "hz": "Hz", "%rh": "%"}
+UNIT_ALIASES = {"℃": "°C", "摄氏度": "°C", "m3/h": "m³/h", "m3": "m³", "hz": "Hz", "%rh": "%", "mpa": "MPa"}
 # 原文单位 → (标准单位, 乘数)：对到标准点名时单位不同要再换一次（瓦换成千瓦）
 UNIT_CONV = {("W", "kW"): 1e-3, ("MW", "kW"): 1e3, ("var", "kvar"): 1e-3, ("Wh", "kWh"): 1e-3, ("MWh", "kWh"): 1e3,
              ("kV", "V"): 1e3, ("mA", "A"): 1e-3, ("kA", "A"): 1e3, ("kPa", "MPa"): 1e-3, ("Pa", "MPa"): 1e-6,
@@ -56,27 +57,22 @@ def _squash(v) -> str:
     return re.sub(r"[\s\-_]", "", str(v)).lower()
 
 
-def _num(s) -> float | None:
-    try:
-        return float(s)
-    except (TypeError, ValueError):
-        return None
+def _typ(row: dict) -> str | None:
+    return TYPES.get(_squash(_v(row, "type"))) if _v(row, "type") is not None else None
 
 
 # ---------- 地址写法 ----------
 
 def parse_addr(v):
-    """一格地址 → ("hex" | "dec" | "bare", 整数或数字串) / None。「40001~40002」「0x10-0x11」取第一个。bare = 纯数字串，十进制还是十六进制看全表。"""
+    """一格地址 → ("hex" | "dec" | "bare", 整数或数字串) / None。「40001~40002」「0x10-0x11」取第一个，两头写法不一样（10-0x11）不认；
+    括号里的说明「40001(0x0000)」不看。bare = 纯数字串，十进制还是十六进制看全表。"""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return ("dec", int(v)) if isinstance(v, int) or v.is_integer() else None   # inf / nan 也走 None
     tok = r"(0x[0-9a-f]+|[0-9a-f]+h|[0-9a-f]+)"   # 整格只能是一个地址或一段范围：「12xyz」「1.5」「4x0001」不认
-    m = re.fullmatch(rf"{tok}(?:\s*(?:~|～|-|–|—|至|到)\s*{tok})?", str(v or "").strip().lower())
-    if not m:
-        return None
-    s = m[1]
-    if s.startswith("0x") or s.endswith("h"):
-        return "hex", int(s.removeprefix("0x").removesuffix("h"), 16)
-    return ("bare", s) if s.isdigit() else ("hex", int(s, 16))
+    m = re.fullmatch(rf"{tok}(?:\s*(?:~|～|-|–|—|至|到)\s*{tok})?", re.sub(r"[(（].*?[)）]", "", str(v or "")).strip().lower())
+    one = [None if not t else ("hex", int(t.removeprefix("0x").removesuffix("h"), 16)) if t.startswith("0x") or t.endswith("h")
+           else ("bare", t) if t.isdigit() else ("hex", int(t, 16)) for t in (m.groups() if m else ())]
+    return None if not one or one[1] and one[1][0] != one[0][0] else one[0]
 
 
 def _plc(v):
@@ -95,7 +91,8 @@ def _plc(v):
 
 def address_mode(rows: list[dict]) -> tuple[str | None, list[dict]]:
     """全表统一判断地址写法：hex / dec / plc（40001 写法，要减偏移）；混在一起判断不了返回 None，问人。"""
-    parsed = [parse_addr(_v(r, "addr")) for i, r in enumerate(rows) if not _skip(i, r)]   # 不导入的行不参与判断
+    rs = [(parse_addr(_v(r, "addr")), _typ(r)) for i, r in enumerate(rows) if not _skip(i, r)]   # 不导入的行不参与判断
+    parsed = [p for p, _ in rs]
     kinds = {p[0] for p in parsed if p}
     if not kinds:
         return None, []
@@ -104,9 +101,9 @@ def address_mode(rows: list[dict]) -> tuple[str | None, list[dict]]:
             return None, [issue("addr_notation", "error", None, "addr", "地址的写法混在一起（有十六进制也有十进制数字），判断不了，请逐个核对地址")]
         return "hex", ([issue("addr_hex", "info", None, "addr", "地址按十六进制读（表里有 0x / H 或 A–F 写法），没带前缀的数字也按十六进制")]
                        if "bare" in kinds else [])
-    nums = [p[1] for p in parsed if p]
-    plc = sum(_plc(n) is not None for n in nums)
-    nums = [int(n) for n in nums]
+    # 1xxxx 区只有位 / 没写类型的行才算 40001 写法的证据（寄存器类型的 10100 多半是原始十进制地址）
+    plc = sum(bool(z) and (z[1] != 2 or t in (None, "bit")) for p, t in rs if p for z in [_plc(p[1])])
+    nums = [int(p[1]) for p in parsed if p]
     if plc == len(nums):
         return "plc", [issue("addr_plc", "warn", None, "addr", "地址按 40001 / 30001 这种从 1 起算的写法减了偏移；"
                                                  "有的设备（如 30775 配 04）直接写协议地址，请核对")]
@@ -131,13 +128,15 @@ def resolve_addr(v, mode: str | None) -> tuple[int | None, int | None]:
 # ---------- 单格归一 ----------
 
 def parse_fc(v) -> int | None:
-    s = str(v if v is not None else "").lower()
-    for words, fc in ((("保持", "holding"), 3), (("线圈", "coil"), 1), (("离散", "discrete", "input status", "输入状态"), 2), (("输入", "input"), 4)):
-        if any(w in s for w in words):
-            return fc
-    s = re.sub(r"(?<![a-z])fc\s*", " ", s.strip())   # FC04 / FC 4
+    """数字优先（「06 Write Single Holding Register」= 06）；文字和数字对不上（「输入寄存器 03」）返回 None，当认不出。"""
+    s = re.sub(r"(?<![a-z])fc\s*", " ", str(v if v is not None else "").lower().strip())   # FC04 / FC 4
     m = re.search(r"(?<![0-9a-z])(?:0x([0-9a-f]{1,2})|([0-9a-f]{1,2})h|(\d{1,2}))(?![0-9a-z])", s)
-    return None if not m else int(m[3]) if m[3] else int(m[1] or m[2], 16)
+    n = None if not m else int(m[3]) if m[3] else int(m[1] or m[2], 16)
+    for words, ok in ((("保持", "holding"), (3, 6, 16)), (("线圈", "coil"), (1, 5, 15)), (("离散", "discrete", "input status", "输入状态"), (2,)),
+                      (("输入", "input"), (4,))):
+        if any(w in s for w in words):
+            return ok[0] if n is None else n if n in ok else None
+    return n
 
 
 def parse_scale(v) -> tuple[float | None, str | None]:
@@ -185,13 +184,12 @@ def _custom_key(name, addr, i: int, used: set) -> str:
 
 def _skip(i: int, row: dict, fc_zone: int | None = None) -> list[dict]:
     """不导入的行（写寄存器、线圈、暂不支持的类型）→ [skip 问题]；要导入返回 []。fc_zone：地址区号隐含的功能码（00001 区 = 01）。"""
-    rw, typ_raw, fc_cell = _squash(_v(row, "rw") or ""), _v(row, "type"), parse_fc(_v(row, "fc"))
+    rw, typ_raw, typ, fc_cell = _squash(_v(row, "rw") or ""), _v(row, "type"), _typ(row), parse_fc(_v(row, "fc"))
     fc_cell = fc_zone if fc_cell is None else fc_cell
     if rw in ("w", "wo", "write", "写", "只写", "writeonly") or fc_cell in (5, 6, 15, 16):
         return [issue("write_only", "skip", i, "rw", "写寄存器，不导入（平台只读，网关只发 03 / 04）")]
     if fc_cell in (1, 2):
         return [issue("coil", "skip", i, "fc", "线圈 / 离散输入（功能码 01 / 02）暂不支持，网关只读 03 / 04")]
-    typ = TYPES.get(_squash(typ_raw)) if typ_raw is not None else None
     if typ is None and re.search(r"(?i)str|ascii|char|字符|64|double|bcd", str(typ_raw or "")):
         return [issue("type_unsupported", "skip", i, "type", f"数据类型「{typ_raw}」暂不支持（字符串、64 位等），这行不导入")]
     ext = registry.point_types_ext()
@@ -207,9 +205,9 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
     out: list[dict] = []
     name, typ_raw, fc_raw = _v(row, "name"), _v(row, "type"), _v(row, "fc")
     fc_cell, (addr, fc_addr) = parse_fc(fc_raw), resolve_addr(_v(row, "addr"), mode)
-    if skip := _skip(i, row, fc_addr):
+    typ = _typ(row)
+    if skip := _skip(i, row, fc_addr if typ in (None, "bit") else None):   # 寄存器类型落在 0x / 1x 区不跳过，下面报冲突
         return skip, None
-    typ = TYPES.get(_squash(typ_raw)) if typ_raw is not None else None
     if typ == "bit":
         out.append(issue("bit_index", "error", i, "type", "按位取值：请补上取寄存器的第几位（0–15）"))
     if typ is None:
@@ -222,31 +220,35 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
         out.append(issue("addr_bad", "error", i, "addr", f"地址 {addr} 超出 0–65535"))
     elif addr + pointmap.REG_COUNT.get(typ, 1) > 65536:
         out.append(issue("addr_bad", "error", i, "addr", f"地址 {addr} 起的 {typ} 占两个寄存器，超出 65535"))
-    if fc_cell is not None and fc_addr is not None and fc_cell != fc_addr:
-        out.append(issue("fc_conflict", "error", i, "fc", f"功能码写的是 {fc_cell:02d}，地址写法却是 {'0143'[fc_addr - 1]}x 区，请核对"))
+    if fc_addr is not None and fc_cell != fc_addr and (fc_cell is not None or fc_addr in (1, 2)):
+        out.append(issue("fc_conflict", "error", i, "fc", f"功能码{'没写' if fc_cell is None else f'写的是 {fc_cell:02d}'}，"
+                         f"地址写法却是 {'0143'[fc_addr - 1]}x 区（数据类型 {typ}），请核对"))
     if fc_raw is not None and fc_cell is None:
-        out.append(issue("fc_bad", "error", i, "fc", f"功能码「{fc_raw}」认不出，请改成 03 / 04"))
+        out.append(issue("fc_bad", "error", i, "fc", f"功能码「{fc_raw}」认不出或文字和数字对不上，请改成 03 / 04"))
     elif fc_cell is None and fc_addr is None:
         out.append(issue("fc_assumed", "info", i, "fc", "没写功能码，按 03（保持寄存器）读"))
-    fc = fc_cell if fc_cell is not None else fc_addr or 3
+    fc = fc_cell if fc_cell is not None else fc_addr if fc_addr in (3, 4) else 3
     if fc not in (3, 4):
         out.append(issue("fc_bad", "error", i, "fc", f"功能码 {fc} 不是读寄存器（03 / 04）"))
 
     # 倍率和单位
     sc_cell, unit_cell = _v(row, "scale"), _v(row, "unit")
     scale, unit_in_scale = (1.0, None) if sc_cell is None else parse_scale(sc_cell)
-    if scale is None or scale == 0:
-        out.append(issue("scale_bad", "error", i, "scale", f"倍率「{sc_cell}」认不出或为 0，请改成数字"))
+    if scale is None:
+        out.append(issue("scale_bad", "error", i, "scale", f"倍率「{sc_cell}」认不出，请改成数字"))
         scale = 1.0
     us, ur = parse_scale(unit_cell) if isinstance(unit_cell, str) and re.match(r"[\d.]", unit_cell) else (None, None)
-    # 「1/min」「1/s」是单位本身，不拆；系数为 1 时剩下的得是认得的单位才拆
-    u_scale, unit = (us, ur) if ur and ur[0] != "/" and (us != 1 or norm_unit(ur) in _units()) else (None, unit_cell)
+    # 「1/min」「1/s」是单位本身，不拆；系数为 1 时剩下的得是认得的单位才拆；只写「0.1」也算倍率
+    split = us is not None and not (ur or "").startswith("/") and (us != 1 or bool(ur) and norm_unit(ur) in _units())
+    u_scale, unit = (us, ur) if split else (None, unit_cell)
     if u_scale is not None:   # 单位里带倍率：「0.01kWh」
         if sc_cell is not None and abs(scale - u_scale) > 1e-12 and scale != 1:
             out.append(issue("scale_conflict", "error", i, "scale", f"倍率 {scale:g} 和单位里写的 {u_scale:g} 不一致，请核对"))
         else:
             out.append(issue("scale_from_unit", "warn", i, "scale", f"单位「{unit_cell}」里带倍率，已拆成倍率 {u_scale:g}，请确认"))
             scale = u_scale
+    if unit_in_scale and unit is not None and norm_unit(unit) != norm_unit(unit_in_scale):
+        out.append(issue("unit_conflict", "error", i, "unit", f"倍率格写的单位「{unit_in_scale}」和单位「{unit}」不一致，请核对"))
     unit = norm_unit(unit if unit is not None else unit_in_scale)
 
     # 标准点名（问题 24：对不上的转 x_ 自定义点）
@@ -272,6 +274,9 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
         out.append(issue("custom", "info", i, "key", f"{why}，按自定义点 {point['key']} 导入（只显示和画曲线）"))
         if not registry.custom_points():
             out.append(issue("custom_off", "warn", i, "key", "自定义点开关 CUSTOM_POINTS 没开，这个点存得了草稿但发布不了"))
+    if not math.isfinite(scale) or scale == 0:
+        out.append(issue("scale_bad", "error", i, "scale", f"倍率算下来是 {scale:g}，不能是 0 或无穷大，请核对"))
+        scale = 1.0
     point.update(scale=scale, unit=(unit or "")[:32])
 
     # 数值范围

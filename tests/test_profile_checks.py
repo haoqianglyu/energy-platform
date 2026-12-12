@@ -19,6 +19,10 @@ def codes(r) -> list[str]:
     return [x["code"] for x in r["issues"]]
 
 
+def has(out, code) -> list[bool]:
+    return [code in codes(r) for r in out]
+
+
 class AddressTest(unittest.TestCase):
     def test_plc_notation_subtracts_offset(self):
         out, table = run([row(addr="40001", type="uint16"), row(addr=40002, type="uint16"), row(addr="30011", type="int16")])
@@ -179,48 +183,44 @@ class SkipTest(unittest.TestCase):
         self.assertNotIn("addr_overlap", codes(out[2]))
 
 
-class ReviewR1Test(unittest.TestCase):
-    def test_negative_addr_custom_key_terminates(self):   # 1
-        self.assertEqual(PC._custom_key("中文", -1, 0, set()), "x_r_1")
+class ReviewTest(unittest.TestCase):   # 评审 r1 / r2 的回归
+    def test_addr_forms(self):
+        self.assertEqual(PC._custom_key("中文", -1, 0, set()), "x_r_1")   # 负地址兜底名不死循环
+        self.assertEqual([PC.parse_addr(x) for x in ("12xyz", "1.5", "4x0001", float("inf"), float("nan"), "10-0x11", "40001~40002", "0x10-0x11",
+                                                     "40001(0x0000)")], [None] * 6 + [("bare", "40001"), ("hex", 16), ("bare", "40001")])
+        out, _ = run([row(addr=65535, type="float32", order="ABCD"), row(addr=65535, type="uint16")])   # 32 位点要放得下
+        self.assertEqual(has(out, "addr_bad"), [True, False])
 
-    def test_addr_full_match_only(self):   # 2
-        self.assertEqual([PC.parse_addr(x) for x in ("12xyz", "1.5", "4x0001", float("inf"), float("nan"), "40001~40002", "0x10-0x11")],
-                         [None, None, None, None, None, ("bare", "40001"), ("hex", 16)])
+    def test_fc(self):
+        self.assertEqual([PC.parse_fc(x) for x in ("FC04", "FC4", "Read Input Registers", "输入", "Holding", "0", "06 Write Single Holding Register",
+                                                   "输入寄存器 03")], [4, 4, 4, 4, 3, 0, 6, None])
+        out, _ = run([row(addr=0, type="uint16", fc="garbage"), row(addr=1, type="uint16", fc="0"), row(addr=2, type="uint16", fc="输入寄存器 03")])
+        self.assertEqual(has(out, "fc_bad"), [True] * 3)
+        self.assertEqual(codes(run([row(addr=0, type="uint16", fc="06 Write Single Holding Register")])[0][0]), ["write_only"])
 
-    def test_fc_words_prefix_and_bad(self):   # 3
-        self.assertEqual([PC.parse_fc(x) for x in ("FC04", "FC4", "Read Input Registers", "input register", "输入", "Holding", "0")],
-                         [4, 4, 4, 4, 4, 3, 0])
-        out, _ = run([row(addr=0, type="uint16", fc="garbage"), row(addr=1, type="uint16", fc="0")])
-        self.assertEqual([[x["level"] for x in r["issues"] if x["code"] == "fc_bad"] for r in out], [["error"], ["error"]])
-
-    def test_modicon_table_with_coils(self):   # 4
-        out, table = run([row(addr="00001", type="bit"), row(addr="10001", type="bit"), row(addr="40001", type="uint16"),
-                          row(addr="30001", type="uint16"), row(addr="40002", type="uint16", rw="W")])
-        self.assertEqual([x["code"] for x in table], ["addr_plc"])
-        self.assertEqual([codes(r)[0] for r in out[:2]], ["coil", "coil"])
+    def test_modicon_zones(self):
+        out, table = run([row(addr="00001", type="bit"), row(addr="10001"), row(addr="40001", type="uint16"),
+                          row(addr="30001", type="uint16"), row(addr="40002", type="uint16", rw="W"), row(addr="00002", type="uint16")])
+        self.assertEqual(([x["code"] for x in table], [codes(r)[0] for r in out[:2]]), (["addr_plc"], ["coil", "coil"]))
         self.assertEqual([(r["point"]["addr"], r["point"]["fc"]) for r in out[2:4]], [(0, 3), (0, 4)])
+        self.assertIn("fc_conflict", codes(out[5]))   # 寄存器类型落在 0x 区：报错，不跳过
+        self.assertEqual(run([row(addr="40001", type="uint16"), row(addr="10100", type="float32", order="ABCD")])[1][0]["code"], "addr_notation")
+        self.assertEqual(run([row(addr="10100", type="uint16"), row(addr="10102", type="uint16")])[0][0]["point"]["addr"], 10100)
 
-    def test_unit_with_leading_digit(self):   # 5
-        out, _ = run([row(addr=0, type="uint16", unit="1/min", scale=0.1)])
-        self.assertEqual((out[0]["point"]["unit"], out[0]["point"]["scale"]), ("1/min", 0.1))
-        self.assertNotIn("scale_conflict", codes(out[0]))
-        self.assertEqual((PC.norm_unit("mW"), PC.norm_unit("kwh")), ("mW", "kWh"))
+    def test_scale_and_unit(self):
+        out, _ = run([row(addr=0, type="uint16", unit="1/min", scale=0.1), row(addr=1, type="uint16", unit="0.1"),
+                      row(addr=2, type="uint16", unit="0A"), row(addr=3, type="uint16", scale="1e309"), row(addr=4, type="uint16", scale="0.1A", unit="V")])
+        self.assertEqual([(r["point"]["scale"], r["point"]["unit"]) for r in out], [(0.1, "1/min"), (0.1, ""), (1, "A"), (1, ""), (0.1, "V")])
+        self.assertEqual([has(out, c) for c in ("scale_from_unit", "scale_bad", "unit_conflict")],
+                         [[False, True, True, False, False], [False, False, True, True, False], [False] * 4 + [True]])
+        self.assertEqual([PC.norm_unit(u) for u in ("mW", "kwh", "mpa")], ["mW", "kWh", "MPa"])
 
-    def test_overlap_against_covering_point(self):   # 6
-        out, _ = run([row(addr=10, type="float32", order="ABCD"), row(addr=10, type="uint16"), row(addr=11, type="uint16")])
-        self.assertEqual(["addr_overlap" in codes(r) for r in out], [False, True, True])
-
-    def test_wide_point_must_fit(self):   # 7
-        out, _ = run([row(addr=65535, type="float32", order="ABCD"), row(addr=65535, type="uint16")])
-        self.assertEqual(["addr_bad" in codes(r) for r in out], [True, False])
-
-    def test_little_ambiguous_and_custom_off(self):
-        out, _ = run([row(addr=0, type="float32", order="LITTLE")])
-        self.assertEqual((out[0]["point"]["order"], "order_ambiguous" in codes(out[0])), (None, True))
-        self.assertIn("custom_off", codes(out[0]))
+    def test_overlap_order_custom(self):
+        out, _ = run([row(addr=10, type="float32", order="LITTLE"), row(addr=10, type="uint16"), row(addr=11, type="uint16")])
+        self.assertEqual(has(out, "addr_overlap"), [False, True, True])   # 跟覆盖最远的点比
+        self.assertEqual((out[0]["point"]["order"], codes(out[0])[-2:]), (None, ["custom_off", "order_ambiguous"]))
         with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "1"}):
-            out, _ = run([row(addr=0, type="bit"), row(addr=2, type="bit")])
-        self.assertNotIn("type_spacing", codes(out[0]))
+            self.assertNotIn("type_spacing", codes(run([row(addr=0, type="bit"), row(addr=2, type="bit")])[0][0]))
 
 
 class ResultTest(unittest.TestCase):
