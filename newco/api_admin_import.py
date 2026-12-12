@@ -299,7 +299,7 @@ def review_state(result, review, category: str | None) -> dict:
         for f in sorted(set(flags) | {x["field"] for x in warns}, key=str):   # 签名的输入宁宽勿窄（多标黄可以，漏标不行）
             ws = sorted((x["code"], x["msg"]) for x in warns if x["field"] == f)
             ctx = (col(f, "type", "rw", "fc") if i is None
-                   else [{g: PC._v(r, g) for g in FIELDS}, col("addr", "type") if "type_spacing" in {w[0] for w in ws} else 0])
+                   else [{g: PC._v(r, g) for g in FIELDS}, col(*FIELDS) if "type_spacing" in {w[0] for w in ws} else 0])
             s = sigs[_ck(i, f)] = _sig(flags.get(f), ws, ctx)
             if (done.get(_ck(i, f)) or {}).get("sig") != s:
                 pending.append({"row": i, "field": f, "sig": s})

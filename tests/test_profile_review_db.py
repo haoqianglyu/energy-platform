@@ -57,9 +57,10 @@ class ReviewStatePureTest(unittest.TestCase):
         self.assertNotIn("*:addr", review_state({"rows": rows}, None, None)["sigs"])   # 不黄的格不让确认
         self.assertIn((None, "addr"), self.pend(edit(rows, 0, "addr", "1"), {"*:addr": {"sig": "旧"}}))
         rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf")}}, edit(ROWS, 3, "addr", "4")[3]]   # B：同一格先因 flag 黄、确认
-        done = ok(rows, {}, "0:type")
-        self.assertEqual(self.pend(rows, done), [])
-        self.assertIn((0, "type"), self.pend(edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
+        self.assertEqual(self.pend(rows, done := ok(rows, {}, "0:type")), [])
+        self.assertIn((0, "type"), self.pend(rows := edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
+        r3 = [{"cells": {"addr": cell(a), "type": cell("uint16"), "fc": cell(f)}} for a, f in (("0", "03"), ("2", "03"), ("2", "04"))]
+        self.assertIn((0, "type"), self.pend(edit(edit(r3, 1, "fc", "04"), 2, "fc", "03"), ok(r3, {}, "0:type")))   # r3：别行 fc 换了「下一个点」
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
