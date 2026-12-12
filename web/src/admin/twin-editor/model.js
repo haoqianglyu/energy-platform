@@ -10,6 +10,8 @@
 
 export const OVERLAY_SCHEMA = 'newco.twin.overlay/1'
 export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 api_admin_twin.MAX_BYTES）
+import { SCHEMATIC_TYPES } from './library.js'
+
 const NODES = ['views', '2d', 'nodes']
 // 固化那一刻整张图的自动位置（只给服务端算改动摘要用：没挪的不算「移动」；合并时 twin_store 不看）
 const AUTO = ['views', '2d', 'auto']
@@ -170,9 +172,10 @@ export function unplacedIds(layout, ov, ctx) {
   return (layout?.devices || []).filter((d) => d.id in placed && !(d.id in pinned) && !(d.id in base)).map((d) => d.id)
 }
 
-/** 即时预览：把改动层合并到自动底图编译后的布局上（twin_store.apply 的 hide / patch 名称位号 / title / views.2d 的镜像）。
- *  不处理 add、bindings、manual 管道、模板（简易档不产生；保存后的服务端预览会带上） */
-export function applyOverlay(auto, ov) {
+/** 即时预览：把改动层合并到自动底图编译后的布局上（twin_store.apply 的 hide / patch 名称位号 / add / title / views.2d 的镜像）。
+ *  add（F1 示意图元）：按模板定类型（types = { 模板: { type, label } }，默认内置表 library.SCHEMATIC_TYPES），没有读数。
+ *  不处理 bindings、manual 管道、换模板（保存后的服务端预览会带上） */
+export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   const lay = clone(auto)
   if (ov?.schema !== OVERLAY_SCHEMA) ov = {}
   const oa = obj(ov.assets)
@@ -190,6 +193,14 @@ export function applyOverlay(auto, ov) {
       if (p[f] === null) delete byid.get(k)[f]
       else byid.get(k)[f] = p[f]
     }
+  }
+  // add：同 twin_store.apply——没有 id、和底图（含隐藏的）同 id 的忽略；人加的节点没有设备行
+  for (const a of arr(oa.add)) {
+    if (!isObj(a) || typeof a.id !== 'string' || ids.has(a.id) || hidden.has(a.id)) continue
+    const t = obj(types?.[a.template])
+    const dev = { ...Object.fromEntries(['name', 'tag'].filter((k) => a[k] != null).map((k) => [k, a[k]])), id: a.id, type: t.type || 'sensor', template: a.template, type_label: t.label, points: {} }
+    if (t.type === 'part' || a.view === '3d') dev.view = '3d'
+    lay.devices.push(dev); ids.add(a.id)
   }
   if (typeof ov.title === 'string') lay.title = ov.title
   const ov2 = obj(obj(ov.views)['2d'])
@@ -234,4 +245,83 @@ function place(order, base, pinned) {
     for (const k of later) { x = free(x, y); out[k] = [x, y] }
   }
   return out
+}
+
+// ---------------- F1：示意图元、多选（编辑器设计 §4.3、§4.5、§4.6） ----------------
+const ADD = ['assets', 'add']
+/** 改动层里加的示意图元（assets.add 里像样的项） */
+export const addedOf = (ov) => arr(getIn(ov, ADD)).filter((a) => isObj(a) && typeof a.id === 'string')
+export const isAdded = (ov, id) => addedOf(ov).some((a) => a.id === id)
+
+/** 加一个示意图元：assets.add 加 { id, template, name(, tag) }，坐标进 views.2d.nodes。底图不带坐标、还没固化的站先固化（同 moveNode），
+ *  一次调用一份新状态（撤销栈里一步） */
+export function addElement(ov, { id, template, name, tag }, [x, y], ctx) {
+  const o = needsFreeze(ov, ctx) ? freezeNodes(ov, ctx) : clone(ov)
+  const item = { id, template, name, ...(tag ? { tag } : {}) }
+  const add = getIn(o, ADD)
+  if (Array.isArray(add)) add.push(item)
+  else setIn(o, ADD, [item])
+  setIn(o, [...NODES, id], [Math.round(x), Math.round(y)])
+  return o
+}
+
+/** 删示意图元（真删除，§4.3）：从 assets.add、views.2d.nodes、assets.patch、bindings、views.2d.labels / bars、views.3d.place 里拿掉，
+ *  连着它的管道（topology.pipes 的 from / to 指向它）一起删，那几根管道的走线（views.2d.pipes、views.3d.pipes）也删。
+ *  不是改动层加的（本站设备）不动：本站设备只能隐藏 */
+export function deleteElement(ov, id) {
+  const o = clone(ov)
+  if (!isAdded(o, id)) return o
+  const left = arr(getIn(o, ADD)).filter((a) => !(isObj(a) && a.id === id))
+  if (left.length) setIn(o, ADD, left)
+  else unsetIn(o, ADD)
+  for (const path of [NODES, ['assets', 'patch'], ['bindings'], ['views', '2d', 'labels'], ['views', '2d', 'bars'], ['views', '3d', 'place']]) unsetIn(o, [...path, id])
+  const pipes = getIn(o, ['topology', 'pipes'])
+  if (Array.isArray(pipes)) {
+    const end = (e) => (typeof e === 'string' ? e.split(':')[0] : null)
+    const gone = pipes.filter((p) => isObj(p) && (end(p.from) === id || end(p.to) === id))
+    if (gone.length) {
+      o.topology.pipes = pipes.filter((p) => !gone.includes(p))
+      for (const p of gone) if (typeof p.id === 'string') { unsetIn(o, ['views', '2d', 'pipes', p.id]); unsetIn(o, ['views', '3d', 'pipes', p.id]) }
+    }
+  }
+  return o
+}
+
+/** ⌘D 再来一个同样的示意图元：同模板，新 id、新名字，放在 at（调用方挑空位）。位号不带（位号该是唯一的） */
+export function duplicateElement(ov, id, newId, name, at, ctx) {
+  const src = addedOf(ov).find((a) => a.id === id)
+  if (!src) return clone(ov)
+  return addElement(ov, { id: newId, template: src.template, name }, at, ctx)
+}
+
+/** 改示意图元的名称 / 位号：直接改 assets.add 里那一项（patch 在 add 之前合并，指不到人加的节点）。名称清空不改；位号清空 = 去掉 */
+export function renameElement(ov, id, { name, tag } = {}) {
+  const o = clone(ov), a = addedOf(o).find((x) => x.id === id)
+  if (!a) return o
+  if (name !== undefined && String(name ?? '').trim()) a.name = String(name).trim()
+  if (tag !== undefined) { const t = String(tag ?? '').trim(); if (t) a.tag = t; else delete a.tag }
+  return o
+}
+
+/** 一次挪好几台（多选拖动、方向键、对齐、等距）：moves = { id: [x, y] }。先固化（要的话）再逐台同 moveNode，撤销栈里一步 */
+export function moveNodes(ov, moves, ctx) {
+  let o = needsFreeze(ov, ctx) && Object.keys(moves).length ? freezeNodes(ov, ctx) : clone(ov)
+  for (const [id, xy] of Object.entries(moves)) o = moveNode(o, id, xy, { ...ctx, freeze: () => ({}) })
+  return o
+}
+
+/** 画布变大（§4.6）：东西放到离图幅右边 / 下边不到 margin 时，把 views.2d.size 加大到再留出 grow。
+ *  size = 改动层的 → 底图的 → 1400 × 640（同 twin_store）。ids：这次放的那几台（只看它们，别的不管）；坐标从改动层取 */
+export function growSize(ov, ids, ctx, { margin = 160, grow = 200 } = {}) {
+  const nodes = pinnedOf(ov), cur = getIn(ov, ['views', '2d', 'size']), base = ctx?.auto?.view2d?.size
+  const [w, h] = isPos(cur) && cur.length === 2 ? cur : isPos(base) && base.length === 2 ? base : [1400, 640]
+  const ps = ids.map((id) => nodes[id]).filter(isPos)
+  if (!ps.length) return ov
+  const up = (v) => Math.ceil(v / 20) * 20
+  const nw = Math.max(...ps.map((p) => p[0])) + margin > w ? up(Math.max(...ps.map((p) => p[0])) + margin + grow) : w
+  const nh = Math.max(...ps.map((p) => p[1])) + margin > h ? up(Math.max(...ps.map((p) => p[1])) + margin + grow) : h
+  if (nw === w && nh === h) return ov
+  const o = clone(ov)
+  setIn(o, ['views', '2d', 'size'], [nw, nh])
+  return o
 }

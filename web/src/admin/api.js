@@ -195,6 +195,7 @@ export const api = {
   twinPublish: (sid, b) => req('POST', `/admin/projects/${sid}/twin/publish`, b),   // {draft_rev, note?}
   // 编辑器（编辑器设计 §3.6）：读草稿 → {draft_rev, mode, content | null, by, at, base_seq}，draft_rev 没草稿也照给；
   // 存草稿（整份替换，编辑器只存改动层）→ {draft_rev, at}。409 用 draftConflict(e) 取对方信息，413 内容超 512 KB，422 格式不对
+  twinLibrary: (sid) => req('GET', `/admin/projects/${sid}/twin/library`),   // F0：图元模板清单 + 本站测点（编辑器左栏设备库、绑点位）
   twinDraft: (sid) => req('GET', `/admin/projects/${sid}/twin/draft`),
   twinSaveDraft: (sid, draft_rev, content) => req('PUT', `/admin/projects/${sid}/twin/draft`, { draft_rev, mode: 'overlay', content }),
   twinRollback: (sid, seq, confirm) => req('POST', `/admin/projects/${sid}/twin/rollback`, { seq, confirm }),
