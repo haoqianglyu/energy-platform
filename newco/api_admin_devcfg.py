@@ -32,7 +32,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import api as A
-from . import api_admin_models, authz, category_forms, diag_task, listing, model_vis, siteconf, stage
+from . import api_admin_models, authz, category_forms, diag_task, listing, model_vis, registry, siteconf, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -232,8 +232,14 @@ def _addr_conflict(c, bus_id: int | None, driver: str | None, conn: dict, self_i
 
 def _precreate_points(c, tenant: str, did: int, content: dict | None):
     for p in (content or {}).get("points", []):
-        c.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, %s, %s) ON CONFLICT (device_id, key) DO NOTHING",
-                  (tenant, did, p["key"], p.get("unit", "")))
+        if not registry.is_custom(p["key"]):
+            c.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, %s, %s) ON CONFLICT (device_id, key) DO NOTHING",
+                      (tenant, did, p["key"], p.get("unit", "")))
+            continue
+        # 自定义点（P2-32）：名称不在字典里，实时页 / 历史曲线按 point.name 显示，换点表版本时跟着改
+        c.execute("INSERT INTO point (tenant_id, device_id, key, unit, name) VALUES (%s, %s, %s, %s, %s) "
+                  "ON CONFLICT (device_id, key) DO UPDATE SET name = EXCLUDED.name WHERE point.name <> EXCLUDED.name",
+                  (tenant, did, p["key"], p.get("unit", ""), str(p.get("name") or "")))
     # 预期周期按测点所在 poll 的实际周期写（缺省 1 s 会让看板误报「未更新」）；同口径见 siteconf.point_intervals
     siteconf.sync_point_intervals(c, did)
 

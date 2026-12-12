@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -53,6 +54,38 @@ def point_types_ext() -> bool:
     return os.environ.get("POINT_TYPES_EXT", "0") == "1"
 
 
+CUSTOM_PREFIX = "x_"
+CUSTOM_KEY_RE = re.compile(r"^x_[a-z0-9_]{1,40}$")   # 自定义点键：比网关的 [A-Za-z0-9_.-]{1,64} 更窄，进库、进引用都不用转义
+CUSTOM_NAME_MAX = 40                                  # 名称上限（实时页卡片、曲线图例放得下）；单位上限同网关 cfgcheck.POINT["unit"] 32
+
+
+def custom_points() -> bool:
+    """P2-32 开关（默认关）：`x_` 开头的自定义点能不能发布。自定义点不查标准字典，但必须自带 name 和 unit（可为空串：无量纲），
+    只显示和画曲线（名称、单位进 point 表），不参与诊断、型号默认告警、孪生图自动取点。关时照旧报「不在标准 key 字典」。"""
+    return os.environ.get("CUSTOM_POINTS", "0") == "1"
+
+
+def is_custom(key) -> bool:
+    return isinstance(key, str) and key.startswith(CUSTOM_PREFIX)
+
+
+def gateway_point(p: dict) -> dict:
+    """下发给网关的测点：网关结构白名单（cfgcheck.POINT）没有 name，自定义点的名称只留在平台（point.name），下发前去掉。"""
+    return {k: v for k, v in p.items() if k != "name"} if is_custom(p.get("key")) and "name" in p else p
+
+
+def _custom_issues(p: dict) -> list[str]:
+    key, name, unit = p.get("key"), p.get("name"), p.get("unit")
+    if not CUSTOM_KEY_RE.fullmatch(key):
+        return [f"自定义测点 {key!r} 的键名只能是 x_ 加 1–40 位小写字母、数字、下划线"]
+    errs = []
+    if not isinstance(name, str) or not name.strip() or len(name) > CUSTOM_NAME_MAX:
+        errs.append(f"自定义测点 {key} 必须带名称（name，1–{CUSTOM_NAME_MAX} 个字）")
+    if not isinstance(unit, str) or len(unit) > 32:
+        errs.append(f"自定义测点 {key} 必须带单位（unit，没有单位写空串，最长 32 个字）")
+    return errs
+
+
 def _bit(p: dict):
     b = p.get("bit")
     return b if isinstance(b, int) and not isinstance(b, bool) else None
@@ -85,11 +118,14 @@ def validate_profile(content) -> list[str]:
 
 def point_issues(p: dict) -> list[str]:
     """单个测点的字典校验：key 在标准字典里、单位一致、range 形状。发布校验和点表上传预演（newco/pollplan.py）共用。
-    字典按开关取（device_types.keys()）：开关关着时就是 device_types.KEYS，温控器的新 key 照旧报「不在标准 key 字典」。"""
+    字典按开关取（device_types.keys()）：开关关着时就是 device_types.KEYS，温控器的新 key 照旧报「不在标准 key 字典」。
+    `x_` 自定义点（P2-32）只在开关 CUSTOM_POINTS 开时放行，查键名、名称、单位，不查字典。"""
     errs: list[str] = []
     key = p.get("key")
     ks = keys()
-    if key not in ks:
+    if is_custom(key) and custom_points():
+        errs += _custom_issues(p)
+    elif key not in ks:
         errs.append(f"测点 {key!r} 不在标准 key 字典（device_types.KEYS）里")
     elif str(p.get("unit", "")) != ks[key][0]:
         errs.append(f"测点 {key} 的单位 {p.get('unit', '')!r} 与字典不一致（应为 {ks[key][0]!r}）")
@@ -159,6 +195,8 @@ def _validate_profile(content) -> list[str]:
         code = al.get("code") or f"alarms[{j}]"
         if al.get("key") not in seen:
             errs.append(f"告警 {code} 引用的测点 {al.get('key')!r} 不在本点表里")
+        elif custom_points() and is_custom(al.get("key")):
+            errs.append(f"告警 {code} 引用的是自定义测点 {al['key']}：自定义点只显示和画曲线，不能配默认告警")
         if al.get("type", "threshold") == "threshold" and al.get("op") not in ALARM_OPS:
             errs.append(f"告警 {code} 的 op 必须是 {' / '.join(ALARM_OPS)}")
         b = al.get("bounds")

@@ -32,6 +32,8 @@ def _row_no(p: dict, i: int) -> int:
 def _point(p: dict, fc: int, typ: str) -> dict:
     """行 → 点表里的测点（只带非缺省的可选项，和手写点表同一形状）。"""
     out = {"key": p.get("key") or "", "addr": p["addr"], "type": typ, "unit": p.get("unit") or ""}
+    if registry.custom_points() and registry.is_custom(out["key"]):   # 自定义点（P2-32）带名称；标准点的名称取字典，不写
+        out["name"] = p.get("name") or ""
     if p.get("scale") is not None and p["scale"] != 1:
         out["scale"] = p["scale"]
     if p.get("range") is not None:
@@ -84,7 +86,8 @@ def _check_row(p: dict) -> tuple[list[str], bool, int | None, str | None]:
     if key and not KEY_RE.fullmatch(key):
         errs.append(f"测点键 {key!r} 只能用字母、数字、下划线、点、横线（网关只收这种键名）")
         ok = False
-    errs += registry.point_issues({"key": p.get("key") or "", "unit": p.get("unit") or "", "range": p.get("range")})
+    errs += registry.point_issues({"key": p.get("key") or "", "unit": p.get("unit") or "", "range": p.get("range"),
+                                   **({"name": p.get("name") or ""} if registry.is_custom(key) else {})})
     return errs, ok, fc, typ
 
 
@@ -123,7 +126,7 @@ def gateway_problems(content: dict) -> list[str]:
         for j, pl in enumerate(content.get("polls") or []):
             cfgcheck._obj(wl, f"polls[{j}]", pl, cfgcheck.POLL, required=("fc", "start", "count"))
         for j, pt in enumerate(content.get("points") or []):
-            cfgcheck._obj(wl, f"points[{j}]（{pt.get('key')}）", pt, cfgcheck.POINT, required=("key",))
+            cfgcheck._obj(wl, f"points[{j}]（{pt.get('key')}）", registry.gateway_point(pt), cfgcheck.POINT, required=("key",))
     return errs + [f"网关结构校验：{e}" for e in wl if not e.startswith(("点表.polls ", "点表.points "))]
 
 
