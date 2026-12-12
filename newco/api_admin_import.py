@@ -295,7 +295,14 @@ def review_state(result, review, category: str | None) -> dict:
             "pending": [p for k, p in pending.items() if k not in done], "errors": errors}
 
 
-class ReviewStateOut(BaseModel):
+class ImportReviewOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": 31, "status": "need_review", "issues": [], "errors": [], "pending": [{"row": 0, "field": "unit"}],
+        "rows": [{"cells": {"key": {"v": "p_total", "conf": 0.95, "src": [{"b": 3}]}, "addr": {"v": "0x0002", "conf": 0.95, "src": [{"b": 3}]},
+                            "type": {"v": "float32", "conf": 0.9, "src": [{"b": 3}]}, "unit": {"v": "W", "conf": 0.9, "src": [{"b": 3}]}},
+                  "issues": [{"code": "unit_convert", "level": "warn", "row": 0, "field": "unit", "msg": "单位 W 换成标准点的 kW，倍率乘 0.001，请确认"}],
+                  "point": {"addr": 2, "fc": 3, "type": "float32", "key": "p_total", "scale": 0.001, "unit": "kW", "order": None}}],
+        "review": {"cells": {"0:key": {"by": 1, "at": "2026-12-12T10:00:00+08:00"}}}}]})
     id: int = Field(description="任务 id")
     status: Status = Field(description="任务状态（只有 need_review 能确认、存草稿）")
     rows: list[dict] = Field(description="套上人改的值后的点表：每行 {cells（人改过的格带 edited: true）, issues, point}，"
@@ -306,7 +313,7 @@ class ReviewStateOut(BaseModel):
     review: dict | None = Field(description=_REVIEW_DOC)
 
 
-class ReviewCell(BaseModel):
+class ImportReviewCell(BaseModel):
     model_config = ConfigDict(extra="forbid")
     row: int | None = Field(ge=0, le=100000, description="行下标（从 0 起，同 rows）；null = 整表问题，只能确认")
     field: Field_ = Field(description="字段")
@@ -314,13 +321,13 @@ class ReviewCell(BaseModel):
         default=None, description="给了 = 改成这个值（null = 清空），也算确认；不给 = 确认原值（之前改过的值保留）")
 
 
-class ReviewBody(BaseModel):
+class ImportReviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"cells": [
         {"row": 3, "field": "scale"}, {"row": 4, "field": "addr", "v": "0x0012"}, {"row": None, "field": "addr"}]}]})
-    cells: list[ReviewCell] = Field(min_length=1, max_length=500, description="要确认 / 修改的格")
+    cells: list[ImportReviewCell] = Field(min_length=1, max_length=500, description="要确认 / 修改的格")
 
 
-class DraftBody(BaseModel):
+class ImportDraftBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": True, "note": "按厂家协议 V2.1"}]})
     confirm: Literal[True] = Field(description="必须为 true")
     note: str = Field(default="", max_length=500, description="点表版本的备注")
@@ -336,7 +343,7 @@ def _locked(c, import_id: int) -> tuple:
     return r
 
 
-@router.get(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ReviewStateOut, summary="点表 AI 导入：确认进度",
+@router.get(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ImportReviewOut, summary="点表 AI 导入：确认进度",
             responses=_errs((409, "还没整理完（没有 result）（conflict）")), openapi_extra=_doc())
 def import_review_get(import_id: ImportId, request: Request):
     """套上人改的值后跑程序检查的结果、还没确认的标黄格和必须改的问题。不加锁、不改库。"""
@@ -350,10 +357,10 @@ def import_review_get(import_id: ImportId, request: Request):
         return {"id": import_id, "status": r[0], **review_state(r[1], r[2], r[3])}
 
 
-@router.post(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ReviewStateOut, summary="点表 AI 导入：逐格确认 / 修改",
+@router.post(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ImportReviewOut, summary="点表 AI 导入：逐格确认 / 修改",
              responses=_errs((409, "任务不在 need_review（conflict）"), (422, "行下标超出、整表问题带了值（validation_failed）")),
              openapi_extra=_doc(True))
-def import_review(import_id: ImportId, body: ReviewBody, request: Request):
+def import_review(import_id: ImportId, body: ImportReviewBody, request: Request):
     """确认或修改若干格，写进 review（同一格再提交覆盖，确认不会冲掉之前改的值），返回最新的确认进度。审计 `model.import_review`（只记格数）。"""
     with A.pool.connection() as c, c.transaction():
         st, result, review, cat, *_ = _locked(c, import_id)
@@ -379,7 +386,7 @@ def import_review(import_id: ImportId, body: ReviewBody, request: Request):
                                    "型号已停产 / 用法已停用（conflict）"),
                              (422, "还有 error 级问题、字节序不止一种、没有可导入的测点、拼成的点表有行放不进或装不到网关上（validation_failed）")),
              openapi_extra=_doc(True))
-def import_draft(import_id: ImportId, body: DraftBody, request: Request):
+def import_draft(import_id: ImportId, body: ImportDraftBody, request: Request):
     """确认完的结果按程序检查换算好的测点拼成点表（轮询块按地址自动生成，同点表上传预演），存成该用法的新**草稿**版本
     （`source = ai_import`，型号详情里带「AI 整理，未实测」；没有直接发布的入口，发布照常走点表发布），任务 → saved。
     量程（range）不进点表（原文的量程多是寄存器原始值，单位对不上）。审计 `model.profile_create` 和 `model.import_save`。"""

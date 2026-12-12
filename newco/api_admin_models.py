@@ -266,10 +266,6 @@ class ProfileLintOut(ProfileOut):
     ai_mark: str | None = _F("AI 导入且还没实测时为「AI 整理，未实测」，否则为空", default=None)
 
 
-class ModelMarkOut(ModelOut):
-    ai_mark: str | None = _F("有可见的点表版本是 AI 导入且还没实测时为「AI 整理，未实测」；只在开关 PROFILE_AI_IMPORT=1 时有", default=None)
-
-
 class VariantDetailOut(VariantOut):
     profiles: list[ProfileLintOut] = _F("该用法的点表版本，新的在前（服务商只看已发布的）")
 
@@ -280,10 +276,12 @@ class ModelDetailOut(BaseModel):
         "variants": [{**VariantOut.model_config["json_schema_extra"]["examples"][0],
                       "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}],
         "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}]})
-    model: ModelMarkOut = _F("型号")
+    model: ModelOut = _F("型号")
     variants: list[VariantDetailOut] = _F("点表用法及其版本（服务商只看启用且有已发布版本的）")
     profiles: list[ProfileLintOut] = _F("全部点表版本（扁平），新的在前（服务商只看已发布的）")
     specs: list[SpecOut] | None = _F("规格（开关 MODEL_SPEC 开时才有这个字段；服务商只看启用的）", default=None)
+    ai_mark: str | None = _F("型号的标记：有可见的点表版本是 AI 导入且还没实测时为「AI 整理，未实测」，否则为空；只在开关 PROFILE_AI_IMPORT=1 时有",
+                             default=None)
 
 
 class SpecOut(BaseModel):
@@ -902,7 +900,7 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
     seen = {v["id"] for v in variants}
     out = {"model": m, "variants": variants, "profiles": [p for p in profiles if p["variant_id"] in seen]}
     if ai is not None:
-        m["ai_mark"] = profile_import.AI_MARK if any(p["ai_mark"] for p in out["profiles"]) else None
+        out["ai_mark"] = profile_import.AI_MARK if any(p["ai_mark"] for p in out["profiles"]) else None
     if specs is not None:
         out["specs"] = specs
     return out
