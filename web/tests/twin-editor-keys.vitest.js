@@ -142,7 +142,7 @@ describe('小浮条、播报、右栏收起', () => {
     $('twin-mini-reset').click(); await settle(); expect(xy(cv, 'c1')).toEqual(pos.c1); expect(said()).toContain('回到了自动位置')
     $('twin-mini-hide').click(); await settle()
     expect(cv.props('layout').devices.some((d) => d.id === 'c1')).toBe(false); expect(said()).toContain('已隐藏'); expect($('twin-mini')).toBeNull()
-    cv.vm.$emit('select', 'c3'); await settle(); $('twin-preview-toggle').click(); await settle(); expect($('twin-mini')).toBeNull()
+    cv.vm.$emit('select', 'c3'); await settle(); $('twin-mode-2d').click(); await settle(); expect($('twin-mini')).toBeNull()
   })
   test('小浮条上的按钮按 ↵ 是点这个按钮，不是改名', async () => {
     const { cv } = await open()

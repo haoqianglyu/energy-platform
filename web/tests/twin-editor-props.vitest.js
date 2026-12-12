@@ -158,7 +158,7 @@ describe('底栏问题条和「去摆放」', () => {
   test('没问题时写「没有问题，图是完整的」；预览时右栏和底栏都收起', async () => {
     await open()
     expect($('twin-issue-bar').textContent).toContain('没有问题'); expect($('twin-panel')).not.toBeNull()
-    $('twin-preview-toggle').click(); await settle()
+    $('twin-mode-2d').click(); await settle()
     expect($('twin-panel')).toBeNull(); expect($('twin-issue-bar')).toBeNull()
   })
   test('问题清单：「新设备没摆到图上」且给了编辑器地址才有「去摆放」，链到 ?select=', async () => {

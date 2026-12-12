@@ -2,16 +2,19 @@
 // 项目详情 →「孪生图」页签（组态孪生图 PR-6；界面设计 docs/platform-plan/组态孪生图-界面设计.md 第 1 节）。从上到下：状态条、预览、问题清单 + 版本记录。
 // 有草稿时能编辑的人默认看草稿（带黄条），只读角色默认看已发布（D3）。只读角色：没有写按钮，状态条右侧一枚「只读」（1.8）。
 // 手机（< 768）：发布 / 回滚两个大按钮，「编辑」换成一句提示；导入 / 导出不出现（1.9）。「编辑孪生图」和草稿行的「继续编辑」进编辑器 /projects/:id/twin（编辑器设计 §3.1）。
+// 预览右上「2D / 3D」（强哥 12-12）：3D 用看板同一个 Twin3D（TwinView3D），看的是上面选的那一份；设备不够不出，出错退回 2D 并写原因。
 // 预览用看板同一套 2D 组件（components/twin，只引用不改）；看板 token 由 twin-host.css 在 .twin-host 里补上。实时读数取看板接口，取不到只画结构。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { toast } from 'vue-sonner'
-import { Upload, Download, Pencil, Eye, History, TriangleAlert, Smartphone, ExternalLink, Monitor, RotateCcw, CircleCheck } from '@lucide/vue'
+import { Upload, Download, Pencil, Eye, History, TriangleAlert, Smartphone, ExternalLink, Monitor, RotateCcw, CircleCheck, Layers, Box } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
+import TwinView3D from './TwinView3D.vue'
+import { twin3dOk } from '../twin3d.js'
 import TwinLegend from '@/components/twin/TwinLegend.vue'
 import { waterLegend } from '@/twin/state.js'
 import ConfirmDanger from './ConfirmDanger.vue'
@@ -29,6 +32,8 @@ const sid = () => props.project.id
 const phone = useMediaQuery('(max-width: 767.98px)')
 const st = ref(null), err = ref(''), vers = ref(null), verPages = ref(0), view = ref(null), pv = ref(null), pErr = ref(''), live = ref(null), liveAt = ref(0), now = ref(Date.now())
 const editor = computed(() => canEditTwin(st.value))
+const dim = ref('2d'), fb3d = ref(''), can3d = computed(() => twin3dOk(phone.value))
+function set3d(on) { dim.value = on ? '3d' : '2d'; if (on) fb3d.value = '' }
 const nextSeq = computed(() => Math.max(0, ...(vers.value?.items || []).map((v) => v.seq)) + 1)
 // 版本记录：先给最近 5 版；点「更早的 N 个版本」按每页 100 版往前翻，翻过的页重新载入时一起取（后端 page_size 最多 100）
 async function versions() {
@@ -192,6 +197,10 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <div class="inline-flex h-8 max-w-full items-center overflow-x-auto rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="看哪一份">
             <button v-for="o in options" :key="o.key" type="button" :class="seg(view === o.key)" :aria-pressed="view === o.key" :data-testid="`twin-view-${o.key}`" @click="view = o.key">{{ o.label }}</button>
           </div>
+          <div v-if="can3d" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-md:h-10" role="group" aria-label="2D 还是 3D" data-testid="twin-dim">
+            <button type="button" :class="seg(dim === '2d')" :aria-pressed="dim === '2d'" data-testid="twin-dim-2d" @click="set3d(false)"><Layers class="size-3.5" />2D</button>
+            <button type="button" :class="seg(dim === '3d')" :aria-pressed="dim === '3d'" data-testid="twin-dim-3d" @click="set3d(true)"><Box class="size-3.5" />3D</button>
+          </div>
           <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
             <span class="flex items-center gap-1.5 text-muted-foreground max-md:hidden"><span class="size-1.5 rounded-full" :class="live ? 'bg-success' : 'bg-muted-foreground/50'" />{{ fresh }}</span>
             <button v-if="!phone" type="button" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-phone-preview" @click="phoneOpen = true"><Smartphone class="size-3.5" />手机效果</button>
@@ -209,7 +218,10 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <div v-else-if="!pv" class="h-80 animate-pulse rounded-lg bg-muted/60" />
           <div v-else-if="!pv.layout?.devices?.length" class="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" data-testid="twin-empty">
             还没有设备，所以没有图<Button v-if="devcfg && editor" size="sm" variant="outline" @click="emit('goto', 'devcfg')">去设备配置</Button></div>
+          <TwinView3D v-else-if="dim === '3d'" class="h-[520px] rounded-lg border max-md:mx-3 max-md:h-[min(70vh,480px)]" :layout="pv.layout" :live="shownLive" :selected="sel" :phone="phone"
+            @select="(id) => { clearTimeout(selT); sel = sel === id ? null : id }" @fallback="(why) => { fb3d = why; dim = '2d' }" />
           <template v-else>
+            <p v-if="fb3d" class="mb-3 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink max-md:mx-3" role="status" data-testid="twin-3d-fallback">{{ fb3d }}</p>
             <TwinProcess2D :layout="pv.layout" :live="shownLive" :selected="sel" :min-scale="phone ? 0 : 0.7" :max-h="phone ? 0 : 620" @select="locate" />
             <p v-if="phone" class="mt-2 text-center text-xs text-muted-foreground">图比屏幕宽时，左右滑动看全图</p>
           </template>

@@ -3,15 +3,15 @@
 // locate：从编辑器里打开时（编辑器设计 §3.6），点一条有设备的问题关掉弹窗、回图上定位。
 // 备注选填（D4），不填由后端用自动生成的改动摘要。409 draft_conflict（别人刚改过草稿）/ 422 twin_invalid（服务端重新校验出错误）在弹窗里说清楚，不关弹窗。
 import { ref, computed, watch } from 'vue'
-import { Upload, TriangleAlert, CircleX } from '@lucide/vue'
+import { Upload, TriangleAlert, CircleX, Box } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { api } from '../api.js'
 import { twinErr, issueRow, SHEET } from '../twin.js'
 import TwinIssues from './TwinIssues.vue'
 
-const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number, locate: Boolean })
-const emit = defineEmits(['update:open', 'published', 'conflict', 'locate'])
+const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number, locate: Boolean, view3d: Boolean })   // view3d：编辑器里给「先看 3D」（关掉弹窗切到 3D 预览）
+const emit = defineEmits(['update:open', 'published', 'conflict', 'locate', 'view3d'])
 // stale：发布时遇到 409（别人改了 / 已经发布了），页签已重新载入，但这里的问题清单还是旧草稿的——发布按钮锁住，要关掉重开才能再发
 const issues = ref(null), note = ref(''), busy = ref(false), error = ref(''), devices = ref([]), stale = ref(false)
 watch(() => props.open, async (o) => {
@@ -66,6 +66,7 @@ async function go() {
       <DialogFooter class="gap-2 sm:items-center sm:justify-between">
         <span class="text-xs text-muted-foreground max-sm:hidden">会记一条操作日志</span>
         <div class="flex gap-2 max-sm:w-full max-sm:flex-col-reverse max-sm:[&>*]:h-11 max-sm:[&>*]:w-full">
+          <Button v-if="view3d" variant="ghost" data-testid="twin-publish-3d" @click="emit('view3d')"><Box />先看 3D</Button>
           <Button variant="outline" @click="emit('update:open', false)">取消</Button>
           <Button :disabled="busy || stale || issues === null || !!errors" data-testid="twin-publish-ok" @click="go"><Upload />{{ busy ? '发布中…' : `发布第 ${nextSeq} 版` }}</Button>
         </div>

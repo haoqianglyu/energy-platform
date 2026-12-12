@@ -6,12 +6,14 @@
 // 保存：手动（顶栏 / ⌘S），saver.js 带 draft_rev；409 弹冲突窗。离开时有没保存的改动先问。
 // E3a：右栏（这张图 / 选中设备）、改名 / 位号 / 标题、隐藏 / 恢复（H、Del）、回到自动位置、底栏问题条、?select= 进来选中并居中。
 // E3b：自动保存（30 秒、重试、冲突时停）、本地副本和恢复、保存后取草稿预览更新底栏问题（按改动序号丢掉过期的）、编辑器里直接开发布弹窗（⌘↵）。
+// 3D 预览（强哥 12-12）：顶栏「编辑 / 2D 预览 / 3D 预览」三选一；3D 画的就是画布上这份（草稿即时合并，没保存的也算），用看板同一个 Twin3D，只看不改。
+//   设备不够不给 3D（admin/twin3d.js）；3D 出错 / 太卡退回 2D 预览并写原因。发布弹窗里也有「先看 3D」。
 // E3c：? 快捷键表（Windows 写 Ctrl / Alt）、方向键挪（连续按算一步）、↵ / F2 改名、读屏播报区、] 收起右栏（窄屏 / 放大 200% 默认收起）、F6 在四块之间跳。
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, Keyboard } from '@lucide/vue'
+import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, Keyboard } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -28,6 +30,8 @@ import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel
 import { makeSaver } from '../twin-editor/saver.js'
 import { makeAutosave, local, retryable, retryAfterMs } from '../twin-editor/autosave.js'
 import TwinPublishDialog from '../components/TwinPublishDialog.vue'
+import TwinView3D from '../components/TwinView3D.vue'
+import { twin3dOk } from '../twin3d.js'
 import { me } from '../me.js'
 import { api, errText } from '../api.js'
 import { canEditTwin, SOURCES, shortTime, issueRow } from '../twin.js'
@@ -35,12 +39,20 @@ import '../twin-host.css'
 
 const route = useRoute(), router = useRouter(), sid = +route.params.id, tab = `/projects/${sid}?tab=twin`
 const phase = ref('loading'), err = ref(''), title = ref(''), st = ref(null), auto = shallowRef(null), fullLay = shallowRef(null), live = ref(null)
-const issues = shallowRef([]), h = shallowRef(initHistory(emptyOverlay())), savedAt = ref(0), since = ref(null), hasDraft = ref(false), sel = ref([route.query.select].flat()[0] || null), preview = ref(false)
+const issues = shallowRef([]), h = shallowRef(initHistory(emptyOverlay())), savedAt = ref(0), since = ref(null), hasDraft = ref(false), sel = ref([route.query.select].flat()[0] || null)
 // 改动序号：每做 / 撤销 / 重做一步加 1；发保存时记下（sentSeq），保存后的预览只在序号没变时才用（§3.6「保存期间又改了」）
 const seq = ref(0); let sentSeq = 0
 const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present, () => { sentSeq = seq.value })
 const user = () => me.value?.username
 const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present))
+// 看哪种：edit 编辑 / 2d 预览（和看板同一套 2D）/ 3d 预览。整份导入的图不能编辑，只有 2d / 3d
+const mode = ref('edit'), preview = computed(() => mode.value !== 'edit'), can3d = twin3dOk(), fb3d = ref('')
+const active = computed(() => (fullLay.value && mode.value === 'edit' ? '2d' : mode.value))
+function setMode(m) { mode.value = m; sel.value = null; if (m === '3d') fb3d.value = '' }
+function on3dFallback(why) { fb3d.value = why; mode.value = '2d' }
+const modes = computed(() => [...(fullLay.value ? [] : [{ k: 'edit', label: '编辑', icon: Pencil, tip: '拖设备调位置' }]),
+  { k: '2d', label: fullLay.value ? '2D' : '2D 预览', icon: Eye, tip: '只看效果，和看板同一套 2D' },
+  ...(can3d ? [{ k: '3d', label: '3D 预览', icon: Box, tip: '这份图在看板 3D 孪生里的样子（含没发布的改动）' }] : [])])
 const ctx = computed(() => ({ auto: auto.value, layout: applied.value, freeze: freeze2D }))
 // 画布：整份导入的图（full）画服务端合并的结果、只能看；其余画即时合并，没坐标的按自动位置补上
 // 右栏正在打的名字（还没回车）先画到图上
@@ -345,7 +357,11 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           <template v-else-if="state === 'error'"><CircleAlert class="size-4 text-destructive" /><span class="text-destructive-ink">没保存上</span><button type="button" class="font-medium text-primary hover:underline" @click="save">重试</button></template>
           <template v-else-if="state === 'conflict'"><TriangleAlert class="size-4 text-warning" /><button type="button" class="font-medium text-warning-ink hover:underline" @click="cfOpen = true">别人刚改过这张图</button></template>
         </span>
-        <button v-if="phase === 'ready'" type="button" :class="[G, preview && 'bg-primary-soft text-primary']" :aria-pressed="preview" title="只看效果，和看板同一套渲染" aria-label="预览" data-testid="twin-preview-toggle" @click="preview = !preview; sel = null"><Eye class="size-4" /><span class="max-md:hidden">预览</span></button>
+<div v-if="phase === 'ready'" class="inline-flex h-8 flex-none items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="编辑还是预览" data-testid="twin-mode">
+          <button v-for="m in modes" :key="m.k" type="button" :class="['inline-flex h-full items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-3.5',
+            active === m.k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground']"
+            :aria-pressed="active === m.k" :title="m.tip" :aria-label="m.label" :data-testid="`twin-mode-${m.k}`" @click="setMode(m.k)"><component :is="m.icon" /><span class="max-lg:hidden">{{ m.label }}</span></button>
+        </div>
         <Button v-if="editing" variant="outline" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" :disabled="saver.busy" aria-label="保存" data-testid="twin-save" @click="save"><Save /><span class="max-md:hidden">保存</span><kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground max-lg:hidden">{{ kbd('⌘S') }}</kbd></Button>
         <Button v-if="editing" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" title="先存草稿，再发布" :aria-keyshortcuts="kbd('⌘↵')" aria-label="发布…" data-testid="twin-editor-publish" @click="publish"><Upload /><span class="max-md:hidden">发布…</span></Button>
         <button v-if="phase === 'ready'" type="button" :class="G" class="w-8 justify-center px-0 max-md:hidden" title="快捷键（?）" aria-label="快捷键" data-testid="twin-keys" @click="keysOpen = true"><Keyboard class="size-4" /></button>
@@ -366,9 +382,16 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         </div>
       </div>
       <template v-else>
-        <p v-if="fullLay" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
+        <p v-if="fb3d && mode === '2d'" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" role="status" data-testid="twin-3d-fallback">
+          <TriangleAlert class="size-4" />{{ fb3d }}</p>
+        <p v-else-if="fullLay" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
           <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
-        <Canvas ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
+        <div v-if="mode === '3d'" class="relative flex min-w-0 flex-1 flex-col bg-[var(--tw-bg)]">
+          <p class="flex flex-none items-center justify-center gap-2 border-b bg-card px-4 py-1.5 text-[12.5px] text-muted-foreground" data-testid="twin-3d-banner">
+            <Box class="size-3.5" />3D 预览 · {{ fullLay ? '整份导入的图' : hasDraft || dirty || h.past.length ? '含没发布的改动' : '和客户现在看到的一样' }} · 只看不改 · 拖动旋转、滚轮缩放</p>
+          <TwinView3D class="min-h-0 flex-1" :layout="shown" :live="live" :selected="sel" @select="(id) => (sel = sel === id ? null : id)" @fallback="on3dFallback" />
+        </div>
+        <Canvas v-else ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset" />
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
@@ -382,7 +405,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
     <TwinPublishDialog v-model:open="pubOpen" :project="{ id: sid }" :status="st" :next-seq="nextSeq" locate @published="onPublished" @conflict="refresh"
-      @locate="(id) => { pubOpen = false; pick(id, true) }" />
+      @locate="(id) => { pubOpen = false; pick(id, true) }" :view3d="can3d" @view3d="pubOpen = false; setMode('3d')" />
     <Dialog :open="!!ask" @update:open="(o) => !o && !busy && !ask?.must && (ask = null)">
       <DialogContent class="sm:max-w-md" :show-close-button="!ask?.must" data-testid="twin-editor-ask">
         <DialogHeader><DialogTitle>{{ ask?.title }}</DialogTitle><DialogDescription>{{ ask?.text }}</DialogDescription></DialogHeader>

@@ -1,17 +1,20 @@
 <script setup>
 // 编辑器路由 /projects/:id/twin 的门口（编辑器设计 §3.1、§5）：先看宽度和权限，再决定加不加载编辑器那个包（TwinEditor 按需分包）。
 // - 手机（< 768）：「编辑请用电脑打开」+ 草稿的只读预览（视觉稿 m5-phone，和页签同一个组件、竖排），不加载编辑器代码；
+//   预览右上「2D / 3D」（强哥 12-12）：3D 是看板手机那一档（低档画质），设备不够不出，出错退回 2D 并写原因；
 // - 没有孪生图写能力（只读角色直接敲地址）：「没有编辑权限」+ 回到孪生图页签；
 // - 有写能力但这个项目编辑不了（后端 can_edit = false，例如别家代理商的项目）由编辑器读到状态后显示同一张卡。
 import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Monitor, Copy, Eye, Lock, CircleAlert, RotateCw } from '@lucide/vue'
+import { ArrowLeft, Monitor, Copy, Eye, Lock, CircleAlert, RotateCw, Layers, Box } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Toaster } from '@/components/ui/sonner'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import Notice from '../twin-editor/Notice.vue'
+import TwinView3D from '../components/TwinView3D.vue'
+import { twin3dOk } from '../twin3d.js'
 import { can } from '../me.js'
 import { api, errText } from '../api.js'
 import { canEditTwin } from '../twin.js'
@@ -22,6 +25,8 @@ const TwinEditor = defineAsyncComponent(() => import('./TwinEditor.vue'))
 const route = useRoute(), sid = computed(() => +route.params.id), tab = computed(() => `/projects/${sid.value}?tab=twin`)
 // 宽度只在进门时判断一次：编辑中把窗口拉窄不会把编辑器换掉（换掉就丢了没保存的改动）
 const phone = window.matchMedia('(max-width: 767.98px)').matches, rw = computed(() => can('twin_layout', 'rw'))
+const dim = ref('2d'), fb3d = ref(''), can3d = phone && twin3dOk(true)
+const seg = (on) => ['inline-flex h-full items-center gap-1 rounded-md px-3 text-[13px] font-medium [&_svg]:size-3.5', on ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : '']
 const name = ref(''), pv = ref(null), draft = ref(false), live = ref(null), perr = ref('')
 // 手机：项目名 + 能编辑的人看草稿（没有草稿看客户现在看到的），只读角色看客户现在看到的；读失败写原因、给重试（不一直转骨架）
 async function preview(id) {
@@ -55,8 +60,14 @@ const copy = async () => { try { await navigator.clipboard.writeText(location.hr
       </section>
       <section v-if="phone" class="twin-host overflow-hidden rounded-2xl border bg-card" data-testid="twin-phone-preview">
         <div class="flex items-center gap-2 border-b px-3.5 py-2.5 text-[13px] font-medium"><Eye class="size-4" />{{ draft ? '草稿' : '客户现在看到的' }} · 只读预览
-          <Badge v-if="draft" variant="outline" class="ml-auto border-transparent bg-warning/15 text-warning-ink">未发布</Badge></div>
-        <div class="tw-canvas rounded-none! p-2"><TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="live" />
+          <Badge v-if="draft" variant="outline" class="border-transparent bg-warning/15 text-warning-ink">未发布</Badge>
+          <div v-if="can3d && pv?.layout" class="ml-auto inline-flex h-9 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="2D 还是 3D" data-testid="twin-dim">
+            <button type="button" :class="seg(dim === '2d')" :aria-pressed="dim === '2d'" data-testid="twin-dim-2d" @click="dim = '2d'"><Layers />2D</button>
+            <button type="button" :class="seg(dim === '3d')" :aria-pressed="dim === '3d'" data-testid="twin-dim-3d" @click="dim = '3d'; fb3d = ''"><Box />3D</button>
+          </div></div>
+        <TwinView3D v-if="dim === '3d' && pv?.layout" class="h-[min(70vh,480px)]" :layout="pv.layout" :live="live" phone @fallback="(why) => { fb3d = why; dim = '2d' }" />
+        <div v-else class="tw-canvas rounded-none! p-2"><p v-if="fb3d" class="mb-2 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink" role="status" data-testid="twin-3d-fallback">{{ fb3d }}</p>
+          <TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="live" />
           <div v-else-if="perr" class="flex h-72 flex-col items-center justify-center gap-3 text-center text-[13.5px] text-muted-foreground" data-testid="twin-phone-error">
             <span class="inline-flex items-center gap-1.5"><CircleAlert class="size-4 text-destructive" />没读到图：{{ perr }}</span>
             <Button variant="outline" class="h-11" data-testid="twin-phone-retry" @click="preview(sid)"><RotateCw />重试</Button></div>
