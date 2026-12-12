@@ -259,7 +259,7 @@ async function main() {
   await mkdir(SHOTS, { recursive: true })
   const srv = await devServer()
   let browser
-  try { browser = await chromium.launch({ channel: process.env.CH || undefined }) } catch (e) { await srv.stop(); throw e }
+  try { browser = await chromium.launch({ channel: process.env.CH || undefined, args: ['--enable-unsafe-swiftshader'] })   // CI 没有 GPU：允许软件 WebGL，3D 视角条那页才有 3D 可量（#193） } catch (e) { await srv.stop(); throw e }
   // 起着的确实是本项目的 dev server（不是别的东西占着这个地址）
   const home = await (await fetch(srv.base + '/admin.html')).text().catch(() => '')
   if (!home.includes('/src/admin/main.js')) { await browser.close(); await srv.stop(); throw new Error(`${srv.base} 不是本项目的 dev server（/admin.html 里没有 /src/admin/main.js）`) }
