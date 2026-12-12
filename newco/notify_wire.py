@@ -1,0 +1,445 @@
+"""自动化 A 期 N2：群机器人适配器（企业微信群机器人 + 钉钉自定义机器人，共用一套）。
+
+设计：docs/platform-plan/自动化A期-提醒类.md §6.5（内容）、§6.6（发送 / 重试的分类）、§6.8（密钥和防 SSRF）；
+裁定 docs/platform-plan/自动化-8件事裁定.md 第 4 条。本模块是纯 Python：不碰库、不读写文件、不记日志（调用方记日志前过 redact）。
+
+谁用什么（§6.8、§12.1 第 4 条）：
+- api（N4）：check_url（保存时）、seal（只持公钥 NOTIFY_PUBLIC_KEY）、url_hash（NOTIFY_HASH_KEY）、url_tail。
+- automation（N3）：open_sealed（只持私钥 NOTIFY_SECRET_KEY）、send（发送前再 check_url 一次）、render / render_test、classify、redact。
+
+官方文档（2026-12-11 核实，结论见 PR 描述）：
+- 企业微信群机器人 https://developer.work.weixin.qq.com/document/path/91770
+  地址 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…；text 消息 text.content（UTF-8 ≤ 2048 字节）、
+  text.mentioned_mobile_list（手机号 @）；每个机器人 ≤ 20 条 / 分钟（页面未写超限错误码）。
+- 企业微信全局错误码 https://developer.work.weixin.qq.com/document/path/90313
+  45009「接口调用超过限制」、45033「接口并发调用超过限制」。
+- 钉钉自定义机器人发消息 https://open.dingtalk.com/document/orgapp/custom-robots-send-group-messages
+  （正文从镜像 https://help.dingtalk.io/zh/open/development/custom-robots-send-group-messages.md 读到）：
+  POST /robot/send?access_token=…[&timestamp=…&sign=…]；text.content、at.atMobiles、at.isAtAll；
+  每个机器人每分钟最多 20 条，超过限流 10 分钟；错误码表里限流是 410100「发送速度太快而限流」。
+  130101（send too fast）是旧版接口常见返回，现行官方错误码表里没有：两个都按限频处理。国内地址 oapi.dingtalk.com。
+- 钉钉加签 https://open.dingtalk.com/document/robots/customize-robot-security-settings
+  （镜像 https://help.dingtalk.io/zh/open/dingstart/customize-robot-security-settings.md）：
+  string_to_sign = timestamp + "\\n" + secret；HmacSHA256（密钥 = secret）；Base64；再 urlEncode（quote_plus）；
+  timestamp 毫秒，与请求时间误差 ≤ 1 小时。
+
+密文格式（seal）：版本 1 字节 | 收件公钥指纹 8 字节 | 临时公钥 32 字节 | nonce 12 字节 | AES-256-GCM 密文 + 标签。
+临时 X25519 与收件公钥协商，HKDF-SHA256（salt = 临时公钥 + 收件公钥，info 含用途）派生 32 字节密钥；
+头部和用途（url / secret）进 AAD：换列（把 secret_enc 当 url_enc 解）、改头、改密文都解不开。
+
+命令：python -m newco.notify_wire keygen  → 打印三行 .env：NOTIFY_SECRET_KEY（只给 automation）、
+NOTIFY_PUBLIC_KEY（给 api）、NOTIFY_HASH_KEY（两边都要）。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import re
+import secrets
+import socket
+import sys
+import urllib.parse
+from dataclasses import dataclass
+
+KINDS = ("wecom", "dingtalk")
+# 白名单（§6.8）：只认这两个 https 地址；查询参数只许一个令牌参数
+_ENDPOINTS = {
+    "wecom": ("qyapi.weixin.qq.com", "/cgi-bin/webhook/send", "key"),
+    "dingtalk": ("oapi.dingtalk.com", "/robot/send", "access_token"),
+}
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{8,128}")
+_MOBILE_RE = re.compile(r"1\d{10}")
+MAX_MOBILES = 5                       # §6.1 mention_mobiles ≤ 5
+MAX_BYTES = 1500                      # §6.5 / 裁定第 4 条：正文 ≤ 1500 字节（企微上限 2048）
+SEND_TIMEOUT_S = 5.0                  # §6.6
+# 限频错误码（见文件头）：不计失败次数，顺延 60 秒（§6.6，N3 处理）
+RATE_LIMIT_ERRCODES = {"wecom": frozenset({45009, 45033}), "dingtalk": frozenset({410100, 130101})}
+_SEVERITY = {"critical": "严重", "warning": "重要", "info": "一般"}
+_KIND_TITLE = {"alarm": "告警", "escalate": "告警未确认提醒", "recovered": "告警已恢复"}
+_CN_TZ = dt.timezone(dt.timedelta(hours=8))   # 静默和显示一律北京时间（§12.1 第 8 条）
+_VERSION = 1
+
+
+class WireError(ValueError):
+    """地址 / 密钥 / 报文不合规。消息里不含地址和密钥。"""
+
+
+# ---------------- 白名单 + 防 SSRF ----------------
+def _public_ip(ip: str) -> bool:
+    a = ipaddress.ip_address(ip.split("%", 1)[0])
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    return a.is_global and not (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast
+                                or a.is_reserved or a.is_unspecified)
+
+
+def _system_resolve(host: str) -> list[str]:
+    return [i[4][0] for i in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+
+
+def check_url(kind: str, url: str, *, resolve=_system_resolve) -> str:
+    """保存时、发送前各调一次（§6.8）。合规返回规范写法 https://<官方域名><路径>?<令牌参数>=<令牌>，否则抛 WireError。
+    resolve=None 跳过 DNS 检查（只在单元测试的纯格式用例里用）；解析出的任一地址不是公网地址就拒。
+    注：httpx 发送时会再解析一次（DNS 重绑定窗口），这里的域名是写死的两个官方域名，残余风险可接受。"""
+    if kind not in _ENDPOINTS:
+        raise WireError("渠道类型只能是企业微信或钉钉")
+    if not isinstance(url, str) or len(url) > 512 or any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in url):
+        raise WireError("地址格式不对")
+    host, path, param = _ENDPOINTS[kind]
+    try:
+        u = urllib.parse.urlsplit(url)
+        port = u.port
+    except ValueError:
+        raise WireError("地址格式不对") from None
+    if u.scheme != "https":
+        raise WireError("只允许 https")
+    if u.username is not None or u.password is not None or "@" in u.netloc:
+        raise WireError("地址里不能带账号")
+    if (u.hostname or "") != host or u.netloc.lower() not in (host, f"{host}:443"):
+        raise WireError("只允许官方机器人地址")
+    if port not in (None, 443):
+        raise WireError("只允许 443 端口")
+    if u.path != path or u.fragment:
+        raise WireError("只允许官方机器人地址")
+    try:
+        q = urllib.parse.parse_qsl(u.query, keep_blank_values=True, strict_parsing=True)
+    except ValueError:
+        raise WireError("地址参数不对") from None
+    if len(q) != 1 or q[0][0] != param or not _TOKEN_RE.fullmatch(q[0][1]):
+        raise WireError("地址参数不对")
+    if resolve is not None:
+        try:
+            ips = resolve(host)
+        except OSError:
+            raise WireError("域名解析失败") from None
+        if not ips or not all(_public_ip(ip) for ip in ips):
+            raise WireError("域名解析到内网或保留地址")
+    return f"https://{host}{path}?{param}={q[0][1]}"
+
+
+def url_tail(url: str) -> str:
+    """界面只显示末 4 位（§6.8）。"""
+    return url[-4:]
+
+
+def _canonical(url: str) -> str:
+    """规范化：协议 / 域名小写、去掉默认端口和片段、查询参数按名排序。令牌本身大小写敏感，不动。"""
+    u = urllib.parse.urlsplit(url.strip())
+    host = (u.hostname or "").lower()
+    port = u.port
+    netloc = host if port in (None, 443) else f"{host}:{port}"
+    q = urllib.parse.urlencode(sorted(urllib.parse.parse_qsl(u.query, keep_blank_values=True)))
+    return urllib.parse.urlunsplit((u.scheme.lower(), netloc, u.path or "/", q, ""))
+
+
+def url_hash(url: str, hash_key: bytes) -> bytes:
+    """地址规范化后的加盐 HMAC-SHA256（§6.1 url_hash）：同一机器人不同写法得同一值；不能还原地址。限频按它算。"""
+    if len(hash_key) < 32:
+        raise WireError("NOTIFY_HASH_KEY 至少 32 字节")
+    return hmac.new(hash_key, _canonical(url).encode(), hashlib.sha256).digest()
+
+
+# ---------------- 密钥和加解密 ----------------
+def _b64key(name: str, raw: str | None, n: int | None) -> bytes:
+    if not raw:
+        raise WireError(f"{name} 未配置")
+    try:
+        b = base64.b64decode(raw.strip(), validate=True)
+    except ValueError:
+        raise WireError(f"{name} 不是 base64") from None
+    if (n is not None and len(b) != n) or len(b) < 32:
+        raise WireError(f"{name} 长度不对")
+    return b
+
+
+def _fp(pub: bytes) -> bytes:
+    return hashlib.sha256(pub).digest()[:8]
+
+
+class SecretKey:
+    """X25519 私钥的唯一持有者（只在 automation 里）。repr / str 只给公钥指纹。"""
+    __slots__ = ("_key", "public")
+
+    def __init__(self, raw: bytes):
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        self._key = X25519PrivateKey.from_private_bytes(raw)
+        self.public = self._key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+
+    def __repr__(self):
+        return f"<SecretKey fp={_fp(self.public).hex()}>"
+
+    __str__ = __repr__
+
+
+def load_secret_key(env=None) -> SecretKey:
+    return SecretKey(_b64key("NOTIFY_SECRET_KEY", (os.environ if env is None else env).get("NOTIFY_SECRET_KEY"), 32))
+
+
+def load_public_key(env=None) -> bytes:
+    return _b64key("NOTIFY_PUBLIC_KEY", (os.environ if env is None else env).get("NOTIFY_PUBLIC_KEY"), 32)
+
+
+def load_hash_key(env=None) -> bytes:
+    return _b64key("NOTIFY_HASH_KEY", (os.environ if env is None else env).get("NOTIFY_HASH_KEY"), None)
+
+
+def _derive(shared: bytes, eph: bytes, pub: bytes, purpose: str) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=eph + pub,
+                info=b"newco-notify-v1:" + purpose.encode()).derive(shared)
+
+
+def _purpose(purpose: str) -> str:
+    if purpose not in ("url", "secret"):
+        raise WireError("用途只能是 url 或 secret")
+    return purpose
+
+
+def seal(public_key: bytes, plaintext: str, *, purpose: str) -> bytes:
+    """api 用公钥加密（只写不读）。purpose：url（webhook 地址）或 secret（钉钉加签密钥）。"""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    _purpose(purpose)
+    eph = X25519PrivateKey.generate()
+    eph_pub = eph.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    key = _derive(eph.exchange(X25519PublicKey.from_public_bytes(public_key)), eph_pub, public_key, purpose)
+    head = bytes([_VERSION]) + _fp(public_key) + eph_pub
+    nonce = secrets.token_bytes(12)
+    return head + nonce + AESGCM(key).encrypt(nonce, plaintext.encode(), head + purpose.encode())
+
+
+def open_sealed(sk: SecretKey, blob: bytes, *, purpose: str) -> str:
+    """automation 用私钥解密。版本、指纹、篡改、错钥、用途不符一律抛 WireError（不带明文）。"""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    _purpose(purpose)
+    blob = bytes(blob)
+    if len(blob) < 1 + 8 + 32 + 12 + 16 or blob[0] != _VERSION:
+        raise WireError("密文版本不对")
+    if not hmac.compare_digest(blob[1:9], _fp(sk.public)):
+        raise WireError("密文不是用当前公钥加密的")
+    head, nonce, ct = blob[:41], blob[41:53], blob[53:]
+    eph_pub = head[9:41]
+    try:
+        key = _derive(sk._key.exchange(X25519PublicKey.from_public_bytes(eph_pub)), eph_pub, sk.public, purpose)
+        return AESGCM(key).decrypt(nonce, ct, head + purpose.encode()).decode()
+    except (InvalidTag, ValueError):   # 全零等无效临时公钥 exchange 抛 ValueError；UnicodeDecodeError 是其子类
+        raise WireError("密文校验失败") from None
+
+
+def keygen() -> dict[str, str]:
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+    k = X25519PrivateKey.generate()
+    raw = k.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    sk = SecretKey(raw)
+    b64 = lambda b: base64.b64encode(b).decode()   # noqa: E731
+    return {"NOTIFY_SECRET_KEY": b64(raw), "NOTIFY_PUBLIC_KEY": b64(sk.public),
+            "NOTIFY_HASH_KEY": b64(secrets.token_bytes(32))}
+
+
+# ---------------- 报文 ----------------
+def dingtalk_sign(secret: str, timestamp_ms: int) -> str:
+    """钉钉加签（官方样例同算法，见文件头），返回已 urlEncode 的 sign。"""
+    to_sign = f"{timestamp_ms}\n{secret}".encode()
+    code = hmac.new(secret.encode(), to_sign, hashlib.sha256).digest()
+    return urllib.parse.quote_plus(base64.b64encode(code))
+
+
+def check_mobiles(mobiles) -> list[str]:
+    ms = list(mobiles or ())
+    if len(ms) > MAX_MOBILES or not all(isinstance(m, str) and _MOBILE_RE.fullmatch(m) for m in ms):
+        raise WireError(f"@ 手机号最多 {MAX_MOBILES} 个，且须是 11 位手机号")
+    return list(dict.fromkeys(ms))
+
+
+def build_payload(kind: str, text: str, mobiles=()) -> dict:
+    """纯文本消息（两家只有 text 能按手机号 @，§6.5）。mobiles 由调用方决定（严重级才传，§6.3）。"""
+    if not text or len(text.encode()) > MAX_BYTES:
+        raise WireError(f"正文为空或超过 {MAX_BYTES} 字节")
+    ms = check_mobiles(mobiles)
+    if kind == "wecom":
+        t = {"content": text}
+        if ms:
+            t["mentioned_mobile_list"] = ms
+        return {"msgtype": "text", "text": t}
+    if kind == "dingtalk":
+        return {"msgtype": "text", "text": {"content": text}, "at": {"atMobiles": ms, "isAtAll": False}}
+    raise WireError("渠道类型只能是企业微信或钉钉")
+
+
+def _cut(s, limit: int) -> str:
+    """按 UTF-8 字节截断，不截半个字；截了加「…」。"""
+    s = " ".join(str("" if s is None else s).split())
+    b = s.encode()
+    if len(b) <= limit:
+        return s
+    return b[:max(0, limit - 3)].decode("utf-8", "ignore") + "…"
+
+
+def _fmt_time(t) -> str:
+    if isinstance(t, dt.datetime):
+        if t.tzinfo is None:
+            raise WireError("时间要带时区")
+        return t.astimezone(_CN_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    return _cut(t, 40)
+
+
+_DOMAIN_RE = re.compile(r"(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
+
+
+def render(msg: dict, admin_domain: str) -> str:
+    """一条告警通知正文（§6.5），≤ 1500 字节，链接总是完整保留。
+    msg 键：kind（alarm / escalate / recovered）、alarm_id、severity、station、device、rule、value、threshold、
+    at（带时区的 datetime）、description。不放账号登录名、服务商名（调用方别传进来）。"""
+    if not _DOMAIN_RE.fullmatch(admin_domain or ""):
+        raise WireError("ADMIN_DOMAIN 不是合法域名")
+    aid = msg.get("alarm_id")
+    if not isinstance(aid, int) or isinstance(aid, bool) or aid <= 0:
+        raise WireError("alarm_id 不对")
+    sev = _SEVERITY.get(msg.get("severity"), "")
+    title = _KIND_TITLE.get(msg.get("kind", "alarm"), "告警")
+    lines = [f"【{sev}{title}】" if sev else f"【{title}】"]
+    for label, key in (("站点", "station"), ("设备", "device"), ("规则", "rule")):
+        if msg.get(key):
+            lines.append(f"{label}：{_cut(msg[key], 120)}")
+    if msg.get("value") is not None or msg.get("threshold") is not None:
+        cur = _cut(msg.get("value") if msg.get("value") is not None else "—", 60)
+        thr = _cut(msg.get("threshold") if msg.get("threshold") is not None else "—", 60)
+        lines.append(f"当前值 / 阈值：{cur} / {thr}")
+    if msg.get("at") is not None:
+        lines.append(f"时间：{_fmt_time(msg['at'])}")
+    link = f"详情（需登录）：https://{admin_domain.lower()}/alarms/{aid}"
+    head = "\n".join(lines)
+    room = MAX_BYTES - len(head.encode()) - len(link.encode()) - 2
+    desc = _cut(msg.get("description"), room) if msg.get("description") and room > 10 else ""
+    return "\n".join([head] + ([desc] if desc else []) + [link])
+
+
+def render_test(channel_name: str, now: dt.datetime) -> str:
+    """测试消息正文固定格式（§6.5），由发送端生成。"""
+    return f"刻度云通知测试：{_cut(channel_name, 200)}，{_fmt_time(now)}"
+
+
+# ---------------- 发送结果分类 ----------------
+@dataclass(frozen=True)
+class Outcome:
+    status: str                    # sent / rate_limited / failed
+    retryable: bool = False        # failed 时是否值得重试（N3 按 10 s / 1 min / 5 min 共 3 次）
+    http_status: int | None = None
+    errcode: int | None = None
+    error: str = ""                # 已脱敏、≤ 300 字
+
+
+def classify(kind: str, http_status: int | None, body: bytes | str | None = None, exc: BaseException | None = None) -> Outcome:
+    """把一次 HTTP 结果分成三类。限频：HTTP 429 或官方限频错误码；跳转（3xx）一律失败不重试（不跟随）。"""
+    if exc is not None:
+        name = "超时" if _is_timeout(exc) else "网络错误"
+        return Outcome("failed", True, None, None, redact(f"{name}：{type(exc).__name__}: {exc}"))
+    if http_status == 429:
+        return Outcome("rate_limited", False, 429, None, "HTTP 429")
+    if http_status is None or http_status >= 500:
+        return Outcome("failed", True, http_status, None, f"HTTP {http_status}")
+    if 300 <= http_status < 400:
+        return Outcome("failed", False, http_status, None, f"HTTP {http_status}（不跟随跳转）")
+    if http_status >= 400:
+        return Outcome("failed", False, http_status, None, f"HTTP {http_status}")
+    try:
+        data = json.loads(body or b"")
+        code = data.get("errcode")
+        code = int(code) if code is not None and not isinstance(code, bool) else None
+    except (ValueError, TypeError, AttributeError):
+        return Outcome("failed", True, http_status, None, "返回不是 JSON")
+    msg = redact(str(data.get("errmsg") or ""))
+    if code == 0:
+        return Outcome("sent", False, http_status, 0, "")
+    if code in RATE_LIMIT_ERRCODES.get(kind, ()):
+        return Outcome("rate_limited", False, http_status, code, redact(f"限频 {code} {msg}"))
+    if code is None:
+        return Outcome("failed", True, http_status, None, "返回缺 errcode")
+    # -1 系统繁忙（两家都有）可重试；其余（地址失效、机器人停用、加签不对、内容不合规）重试也没用
+    return Outcome("failed", code == -1, http_status, code, redact(f"{code} {msg}"))
+
+
+def _is_timeout(exc) -> bool:
+    import httpx
+    return isinstance(exc, (httpx.TimeoutException, TimeoutError, socket.timeout))
+
+
+# ---------------- 脱敏 ----------------
+_RE_QS = re.compile(r"(?i)\b(key|access_token|sign|secret|token)=[^&\s\"'<>]+")
+_RE_SEC = re.compile(r"\bSEC[0-9A-Za-z]{16,}")
+_RE_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+_RE_HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b")
+_RE_MOBILE = re.compile(r"(?<!\d)(1\d{2})\d{4}(\d{4})(?!\d)")
+
+
+def redact(text, *known, limit: int = 300) -> str:
+    """日志 / 错误入库前脱敏（§6.8）：令牌参数、钉钉 SEC 密钥、UUID 形的企微 key、长十六进制令牌、
+    调用方给的已知明文（地址、密钥）一律打码；手机号只留前 3 后 4；截到 limit 字。"""
+    s = str(text)
+    for k in sorted((k for k in known if k), key=len, reverse=True):
+        s = s.replace(k, "***")
+    s = _RE_QS.sub(lambda m: m.group(1) + "=***", s)
+    s = _RE_SEC.sub("SEC***", s)
+    s = _RE_UUID.sub("***", s)
+    s = _RE_HEX.sub("***", s)
+    s = _RE_MOBILE.sub(r"\1****\2", s)
+    return s if len(s) <= limit else s[:limit - 1] + "…"
+
+
+# ---------------- 发送 ----------------
+def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_ms: int, transport=None,
+         resolve=_system_resolve, timeout: float = SEND_TIMEOUT_S) -> Outcome:
+    """发一条（§6.6 第 ③ 步，事务外）。发前再过白名单和 DNS 检查；钉钉必须有加签密钥（§6.8 强制加签）。
+    超时 5 秒（httpx 按连接 / 写 / 读各计，不是总时长；对方只会是两个官方域名，卡住由 N3 的 60 秒租约兜底）、
+    不跟随跳转、不读代理环境变量、返回体最多读 4 KB。now_ms 用库的 now()（§11.1）。不抛异常，结果都在 Outcome 里。"""
+    import httpx
+    try:
+        u = check_url(kind, url, resolve=resolve)
+        if kind == "dingtalk":
+            if not secret or not secret.startswith("SEC"):
+                raise WireError("钉钉机器人必须开加签并填密钥")
+            u += f"&timestamp={int(now_ms)}&sign={dingtalk_sign(secret, int(now_ms))}"
+        body = json.dumps(payload, ensure_ascii=False).encode()
+    except (WireError, TypeError, ValueError) as e:   # TypeError / ValueError：payload 不能序列化
+        msg = str(e) if isinstance(e, WireError) else "报文不能序列化"
+        return Outcome("failed", False, None, None, redact(msg, url, secret or ""))
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False, transport=transport) as c:
+            with c.stream("POST", u, content=body, headers={"Content-Type": "application/json; charset=utf-8"}) as r:
+                data = b""
+                for chunk in r.iter_bytes():
+                    data += chunk
+                    if len(data) >= 4096:
+                        break
+            return classify(kind, r.status_code, data[:4096])
+    except (httpx.HTTPError, OSError) as e:
+        name = "超时" if _is_timeout(e) else "网络错误"
+        return Outcome("failed", True, None, None, redact(f"{name}：{type(e).__name__}: {e}", u, url, secret or ""))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m newco.notify_wire")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("keygen", help="生成三把钥匙，打印成 .env 行（私钥只给 automation，公钥给 api，哈希钥两边都要）")
+    ap.parse_args(argv)
+    for k, v in keygen().items():
+        print(f"{k}={v}")
+    print("# NOTIFY_SECRET_KEY 只放 automation 的环境；NOTIFY_PUBLIC_KEY 放 api；NOTIFY_HASH_KEY 两边相同。"
+          "别贴进聊天、PR 或日志。", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
