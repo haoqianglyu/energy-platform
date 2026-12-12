@@ -111,3 +111,11 @@ test('readyTimeout：要 WebGL 的页等 45 秒，其余 15 秒', () => {
   assert.equal(readyTimeout({}), 15000)
   assert.equal(readyTimeout(undefined), 15000)
 })
+
+test('runSplit：一队抛错时等另一队跑完再抛（不打断另一队在跑的检查）', async () => {
+  let glDone = false
+  const jobs = [{ gl: false, run: async () => { throw new Error('普通页出错') } },
+    { gl: true, run: async () => { await new Promise((r) => setTimeout(r, 30)); glDone = true } }]
+  await assert.rejects(runSplit(jobs, 4), /普通页出错/)
+  assert.ok(glDone, '抛错前 GL 队应已跑完')
+})

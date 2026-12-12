@@ -36,7 +36,11 @@ export function inListOrder(lines, tags) {
 // 4 核的 CI 机器上几个 3D 页一起跑，建场景会拖过等待时间（12-11 #196 的 CI 偶发超时）
 export const GL_READY_MS = 45000, READY_MS = 15000
 export const readyTimeout = (pg) => (pg?.gl ? GL_READY_MS : READY_MS)
-export function runSplit(jobs, n) {
+// 一队抛错时等另一队也跑完再抛（调用方抛错后马上关浏览器，不能打断另一队在跑的检查）；两队都抛错时抛普通队的
+export async function runSplit(jobs, n) {
   const gl = jobs.filter((j) => j.gl), other = jobs.filter((j) => !j.gl)
-  return Promise.all([pool(other, n, (j) => j.run()), pool(gl, 1, (j) => j.run())])
+  const rs = await Promise.allSettled([pool(other, n, (j) => j.run()), pool(gl, 1, (j) => j.run())])
+  const bad = rs.find((r) => r.status === 'rejected')
+  if (bad) throw bad.reason
+  return rs.map((r) => r.value)
 }
