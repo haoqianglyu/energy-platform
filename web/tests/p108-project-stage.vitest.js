@@ -288,7 +288,7 @@ describe('运营概览：跟进超期', () => {
     api.overview = async () => OV
     api.projects = () => new Promise(() => {})
     await route('/overview', Overview)
-    expect($('ov-summary').textContent).toContain('个登记待审')
+    expect($('ov-summary').textContent).toContain('个项目登记待审')
     expect($('ov-projects')).not.toBeNull(); expect($('ov-refresh').disabled).toBe(false)
     expect($('ov-leads')).toBeNull(); expect($('ov-leads-err')).toBeNull(); expect(document.body.textContent).not.toContain('加载失败（')
   })
@@ -297,7 +297,7 @@ describe('运营概览：跟进超期', () => {
     let fail = true
     api.projects = vi.fn(async (p) => { if (fail) throw new ApiError(500, 'boom'); return page([P(1, 'lead', { lead_days: 130, lead_overdue: true })], p) })
     await route('/overview', Overview)
-    expect($('ov-summary').textContent).toContain('个登记待审'); expect(document.body.textContent).not.toContain('加载失败（')
+    expect($('ov-summary').textContent).toContain('个项目登记待审'); expect(document.body.textContent).not.toContain('加载失败（')
     expect($('ov-leads-err').textContent).toContain('跟进项目加载失败'); expect($('ov-leads')).toBeNull()
     fail = false
     $('ov-leads-retry').click(); await settle()

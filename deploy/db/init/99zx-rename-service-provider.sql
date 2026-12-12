@@ -3,6 +3,8 @@
 --   roles.agent_admin 的显示名和说明（账号页、授权列表的角色名取自这里）；
 --   演示 / 测试用的服务商和账号名（99b 种的示例服务商、deploy/demo/tools/prep_accounts.py 建的两家演示服务商、网关测试用的一家）。
 -- 幂等：每一列只在还是原来的旧文字时才改（名称和说明分开判）；已被人在后台改成别的的不动。99b 用 ON CONFLICT DO NOTHING，重跑不会改回去。
+-- ag-test-gateb「测试代理商（可删）」只在生产库有：网关测试时手工建的，可删；按旧值判，别的库里没有这行就什么都不改。
+-- 反向 SQL：deploy/db/rollback/99zx-rename-service-provider.sql。排在最后，执行它不会让别的文件级联重跑。
 -- 锁：roles / agent / users 各改几行，行锁、毫秒级；不碰遥测。
 BEGIN;
 SET LOCAL lock_timeout = '5s';

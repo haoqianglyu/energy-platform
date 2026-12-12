@@ -51,7 +51,7 @@ const LEAD_SHOW = 8
 const alarmsUrl = (q) => dashboardUrl('/alarms?' + new URLSearchParams(q))
 const s = computed(() => data.value?.summary)
 const SUMMARY = computed(() => s.value ? [
-  { k: 'apps', n: s.value.applications_pending, t: '个登记待审', to: '/projects/applications' },
+  { k: 'apps', n: s.value.applications_pending, t: '个项目登记待审', to: '/projects/applications' },
   { k: 'gw', n: s.value.gateways_offline, t: '台网关离线', to: '/gateways?status=offline' },
   { k: 'lic', n: s.value.licenses_expiring_30d, t: '个项目年费 30 天内到期', to: '/projects?license_state=expiring' },
   { k: 'alarm', n: s.value.alarms_critical_active, t: '条严重告警未恢复', href: alarmsUrl({ status: 'active', severity: 'critical', scope: 'all' }) },
