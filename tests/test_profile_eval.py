@@ -63,7 +63,7 @@ class ProfileEvalTest(unittest.TestCase):
     def test_missing_rows_and_failed_run_count_as_wrong(self):
         g = next(g for g in self.golds if g["id"] == "victron-temperature")
         self.assertEqual((ev.score(g, None)["rows"], ev.score(g, None)["type"]), ([0, 15], [0, 15]))
-        (_, r), = ev.evaluate([g], tweak=lambda row: row if row["name"][0] != "Temperature" else {**row, "name": ["温度 1", 0.9, []]})
+        (_, r), = ev.evaluate([g], tweak=lambda row: row if row["name"][0] != "Temperature" else {**row, "name": ["温度 1", 0.9, []], "addr": [9999, 0.9, []]})
         self.assertEqual((r["rows"], r["type"], r["extra"], r["pred"]), ([14, 15], [14, 15], 1, 15))
 
     @staticmethod
@@ -76,6 +76,33 @@ class ProfileEvalTest(unittest.TestCase):
                                        {"name": "Grid L1 - Power", "addr": "2600", "type": "int16"},
                                        {"name": "RESERVED", "addr": "2601", "type": "uint16"}))
         self.assertEqual((r["rows"], r["addr"], r["type"], r["extra"], r["pred"]), ([1, 1], [1, 1], [1, 1], 1, 2))
+
+    def test_name_suffix_falls_back_to_address(self):
+        _, r = self.grid(lambda row: {**row, "name": [row["name"][0] + " (W)", 0.9, row["name"][2]]})
+        self.assertEqual((r["rows"], r["addr"], r["name"], r["type"], r["extra"]), ([33, 33], [33, 33], [0, 33], [33, 33], 0))
+
+    def test_same_name_wrong_addresses_independent_of_order(self):
+        gold = {"category": None, "rows": [{"addr": 2600, "name": "Grid L1 - Power", "type": "int16"},
+                                           {"addr": 2638, "name": "Grid L1 - Power", "type": "int32"}]}
+        a = {"name": "Grid L1 - Power", "addr": "2601", "type": "int16"}
+        b = {"name": "Grid L1 - Power", "addr": "2639", "type": "int32"}
+        r1, r2 = ev.score(gold, self.result(a, b)), ev.score(gold, self.result(b, a))
+        self.assertEqual((r1["addr"], r1["type"]), ([0, 2], [2, 2]))
+        self.assertEqual({k: v for k, v in r1.items() if k != "issues"}, {k: v for k, v in r2.items() if k != "issues"})
+
+    def test_extra_row_with_other_notation_keeps_addresses(self):
+        gold = {"category": None, "rows": [{"addr": 1, "name": "A"}, {"addr": 2, "name": "B"}]}
+        r = ev.score(gold, self.result({"name": "A", "addr": 1, "type": "uint16"}, {"name": "B", "addr": 2, "type": "uint16"},
+                                       {"name": "extra", "addr": "0x3", "type": "uint16"}))
+        self.assertEqual((r["addr"], r["extra"], r["addr_unsure"]), ([2, 2], 1, True))
+        self.assertIn("地址写法判断不了", ev.table([({"id": "x"}, {**r, "error": None})]))
+
+    def test_only_placeholder_names_are_reserved(self):
+        gold = {"category": None, "rows": [{"addr": 1, "name": "A"}]}
+        r = ev.score(gold, self.result({"name": "A", "addr": "1"}, {"name": "RESERVED 2", "addr": "2"}, {"name": " 备用 ", "addr": "3"},
+                                       {"name": "保留(4)", "addr": "4"}, {"name": "备用电源电压", "addr": "5"}))
+        self.assertEqual((r["extra"], r["pred"]), (1, 2))
+        self.assertTrue(ev.ok("unit", " ", None, None))   # 只有空白算空
 
     def test_plc_integer_addresses(self):
         self.assertTrue(ev.ok("addr", 40001, 0, "plc"))

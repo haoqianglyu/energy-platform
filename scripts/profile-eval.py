@@ -7,8 +7,11 @@
   python scripts/profile-eval.py --only victron-grid -v
 
 标准答案：每行一个测点 {"addr", "name", "key", "type", "scale", "unit", "rw", "fc", "order", "range"?}；值写成列表 = 几种都算对，
-"*" = 这格不评，null = 原文没有、应当给空（模型写了但认不出的值不算空）。按名称配行，同名的几行再用地址区分（地址另外单独评分，
-地址整体错位时 addr 记 0、其余格照样按名称配上的行比）；配不上的标准行每格都算错。
+"*" = 这格不评，null = 原文没有、应当给空（模型写了但认不出的值不算空，只有空白的算空）。key 的口径：不在标准字典里的建议点名
+（程序检查会转成 x_ 自定义点）一律按「没对上」算，等于 null。
+配行和模型输出的顺序无关，三轮：名称和地址都对上 → 名称对上（同名几行按地址差最小、再按类型一致挑）→ 剩下的按地址对上
+（这时 name 记错）；地址另外单独评分，整体错位时 addr 记 0。配不上的标准行每格都算错。全表地址写法判断不了时（比如多出一行
+写法不同），每格地址按自己的写法单独解析（纯数字按十进制），报告里标出来。
 格子准确率 = 对的格数 / 参评的标准行数（召回口径）；另报多出的行数和行精确率（配上的行 / 模型出的行，名称是 RESERVED / 保留 / 预留的行不算）。
 比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。
 公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
@@ -66,12 +69,12 @@ def _squash(v) -> str:
     return re.sub(r"[\s\-_–]", "", str(v)).lower()
 
 
-RESERVED = re.compile(r"reserved|保留|预留|备用", re.I)
+RESERVED = re.compile(r"\s*(?:reserved|保留|预留|备用)[\s\d#_\-.()（）]*", re.I)   # 整个名称就是占位词（可带编号）才算保留行
 
 
 def norm(field: str, v, mode=None, gold: bool = False):
     """gold=True：标准答案的值（地址是整数、直接用）；否则是模型输出，写了但认不出的返回 ("?", 原文)，不会等于 null。"""
-    if v is None or v == "":
+    if v is None or isinstance(v, str) and not v.strip():
         return 1.0 if field == "scale" else None
     n = _norm(field, v, mode, gold)
     return ("?", str(v)) if n is None and not gold and field != "key" else n
@@ -79,7 +82,10 @@ def norm(field: str, v, mode=None, gold: bool = False):
 
 def _norm(field: str, v, mode, gold: bool):
     if field == "addr":
-        return v if gold else PC.resolve_addr(v, mode)[0]   # 整数和字符串地址走同一套解析（40001 写法要减偏移）
+        if gold or mode is not None:
+            return v if gold else PC.resolve_addr(v, mode)[0]   # 整数和字符串地址走同一套解析（40001 写法要减偏移）
+        p = PC.parse_addr(v)   # 全表写法判断不了：单格按自己的写法
+        return None if not p else int(p[1]) if p[0] == "bare" else p[1]
     if field == "fc":
         return PC.parse_fc(v)
     if field == "type":
@@ -116,13 +122,19 @@ def score(gold: dict, result: dict | None) -> dict:
     for x in checked["issues"] + [i for r in checked["rows"] for i in r["issues"]]:
         issues[x["level"]] = issues.get(x["level"], 0) + 1
     pairs, used = {}, set()
-    for strict in (True, False):   # 先配名称和地址都对上的，剩下的再只按名称配（地址错了照样配上，addr 记错）
+
+    def dist(c, g):   # 地址差；认不出的排最后
+        n = norm("addr", c["addr"], mode)
+        return abs(n - g["addr"]) if isinstance(n, int) else float("inf")
+
+    rounds = (lambda c, g: ok("name", c["name"], g["name"], mode) and ok("addr", c["addr"], g["addr"], mode),
+              lambda c, g: ok("name", c["name"], g["name"], mode), lambda c, g: ok("addr", c["addr"], g["addr"], mode))
+    for match in rounds:
         for gi, g in enumerate(gold["rows"]):
-            if gi in pairs:
-                continue
-            ci = next((ci for ci, c in enumerate(cells) if ci not in used and ok("name", c["name"], g["name"], mode)
-                       and (not strict or ok("addr", c["addr"], g["addr"], mode))), None)
-            if ci is not None:
+            cands = [ci for ci, c in enumerate(cells) if gi not in pairs and ci not in used and match(c, g)]
+            if cands:   # 和输出顺序无关：地址差最小、类型一致、再按整行内容
+                ci = min(cands, key=lambda ci: (dist(cells[ci], g), "type" not in g or not ok("type", cells[ci]["type"], g["type"], mode),
+                                               json.dumps(cells[ci], ensure_ascii=False, sort_keys=True, default=str)))
                 pairs[gi] = ci
                 used.add(ci)
     out = {f: [0, 0] for f in SCORED}
@@ -132,8 +144,9 @@ def score(gold: dict, result: dict | None) -> dict:
             if f in g and g[f] != "*":
                 out[f][1] += 1
                 out[f][0] += got is not None and ok(f, got[f], g[f], mode)
-    pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.search(str(c["name"] or ""))]
-    return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues}
+    pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.fullmatch(str(c["name"] or ""))]
+    return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues,
+            "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
 
 
 # ---------- 假模型：照标准答案应答 ----------
@@ -203,7 +216,8 @@ def table(res: list[tuple[dict, dict]]) -> str:
             tot[f] = [tot[f][0] + r[f][0], tot[f][1] + r[f][1]]
         iss = " ".join(f"{k}{v}" for k, v in sorted(r["issues"].items()))
         lines.append(f"{g['id']:<22}{r['rows'][0]:>5}/{r['rows'][1]:<4}{r['extra']:>5}{pct(r['rows'][0], r['pred']):>10}"
-                     + "".join(f"{pct(*r[f]):>8}" for f in SCORED) + f"  {iss}" + (f"  失败：{r['error']}" if r["error"] else ""))
+                     + "".join(f"{pct(*r[f]):>8}" for f in SCORED) + f"  {iss}" + ("  地址写法判断不了" if r["addr_unsure"] else "")
+                     + (f"  失败：{r['error']}" if r["error"] else ""))
     extra, pred = sum(r["extra"] for _, r in res), sum(r["pred"] for _, r in res)
     lines.append(f"{'合计':<22}{tot['rows'][0]:>5}/{tot['rows'][1]:<4}{extra:>5}{pct(tot['rows'][0], pred):>10}"
                  + "".join(f"{pct(*tot[f]):>8}" for f in SCORED))
