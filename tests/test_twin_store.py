@@ -275,7 +275,8 @@ class ApplyTest(unittest.TestCase):
                                         "chwp-2": [[0, 0, 90], [1, 1]], "cwp-1": "bad"}}}}
         doc, issues = twin_store.apply(base("st-chiller-01"), ov)
         self.assertEqual(doc["views"]["2d"]["bars"], {"ch-1": good})   # 隐藏的、图上没有的、两端坐标不对的都去掉
-        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")] * 6)
+        # 隐藏的 ct-1 静默忽略（问题 B = A：指向隐藏节点的都不报，恢复后原样回来），其余 5 项照报
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")] * 5)
         for i in issues:
             for mark in ("nope", "ct-1", "ch-2", "chwp", "cwp"):
                 self.assertNotIn(mark, i["msg"])   # 只写第几项，不写 id
@@ -299,6 +300,195 @@ class ApplyTest(unittest.TestCase):
     def test_title(self):
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "title": "1 号空压站 · 工艺流程"})
         self.assertEqual(doc["title"], "1 号空压站 · 工艺流程")
+
+
+class HideBridgeTest(unittest.TestCase):
+    """问题 B = A（编辑器设计 §9）：隐藏恰好一进一出、介质相同的节点，前后两台自动接上；分支、介质不同、手工管道照旧。
+    底图：st-demo-01 + 过滤器 f1、冷干机 d1，罐 → f1 → d1 → 总管 → 车间 = p4、p5、p6、p7。"""
+
+    def chain(self):
+        code, devs, pts, stype = fixture("st-demo-01")
+        extra = [{"code": c, "name": c, "kind": "other", "model": None, "rated": {}, "measures": None, "retired": False,
+                  "device_type": t, "twin_template": tpl} for c, t, tpl in
+                 (("f1", "x_filter", "filter.line"), ("d1", "x_dryer", "dryer.refrigerated"))]
+        b = twin_auto.generate(code, devs + extra, pts, stype)
+        self.assertEqual([(p["id"], p["from"], p["to"]) for p in b["topology"]["pipes"][3:]],
+                         [("p4", "v1:out", "f1:in"), ("p5", "f1:out", "d1:in"), ("p6", "d1:out", "hdr:a"), ("p7", "hdr:b", "ws:a")])
+        return b
+
+    def pipes(self, doc):
+        return [(p["id"], p["from"], p["to"], p.get("medium")) for p in doc["topology"]["pipes"]]
+
+    def links(self, doc):
+        return twin_site.compile_site(doc)["links"]
+
+    def test_single_hide_in_chain(self):
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["f1"]},
+              "views": {"2d": {"pipes": {"p4": [[1, 1], [2, 2]], "p5": [[3, 3], [4, 4]], "p6": [[5, 5], [6, 6]]}}}}
+        doc, issues = twin_store.apply(b, ov)
+        self.assertEqual(issues, [])
+        self.assertEqual(self.pipes(doc)[3:], [("p4+p5", "v1:out", "d1:in", "air"), ("p6", "d1:out", "hdr:a", "air"),
+                                               ("p7", "hdr:b", "ws:a", "air")])
+        self.assertEqual(doc["views"]["2d"]["pipes"], {"p4+p5": [[1, 1], [4, 4]], "p6": [[5, 5], [6, 6]]})   # 两段走线接成一根
+        out = twin_site.compile_site(doc)
+        self.assertEqual([i for i in out["issues"] if i["level"] == "error" or i["code"] == "unknown_ref"], [])
+        self.assertIn(["v1", "d1"], out["links"])
+        self.assertFalse([lk for lk in out["links"] if "f1" in lk])
+        b0 = copy.deepcopy(b)
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["hdr"]}})   # 总管一进一出：罐后的 d1 直接到车间
+        self.assertIn(("p6+p7", "d1:out", "ws:a", "air"), self.pipes(doc))
+        self.assertEqual(b, b0)   # 不改入参
+
+    def test_two_adjacent_hidden(self):
+        b = self.chain()
+        for hide in (["f1", "d1"], ["d1", "f1"]):   # 和隐藏顺序无关，id 一样
+            doc, issues = twin_store.apply(b, {"schema": OV, "assets": {"hide": hide}})
+            self.assertEqual(issues, [])
+            self.assertEqual(self.pipes(doc)[3:], [("p4+p5+p6", "v1:out", "hdr:a", "air"), ("p7", "hdr:b", "ws:a", "air")])
+            self.assertEqual(errors(doc), [])
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1", "d1", "hdr"]}})   # 一路隐藏到总管：罐直连车间
+        self.assertEqual(self.pipes(doc)[3:], [("p4+p5+p6+p7", "v1:out", "ws:a", "air")])
+
+    def hide_with(self, pipes, hide=("f1",)):
+        b = self.chain()
+        b["topology"]["pipes"] = b["topology"]["pipes"][:3] + pipes
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": list(hide)}})
+        return self.pipes(doc)[3:]
+
+    def test_direction_and_loop_edges(self):
+        pa = {"id": "x1", "from": "v1:out", "to": "f1:in", "medium": "air"}
+        pb = {"id": "x2", "from": "f1:out", "to": "d1:in", "medium": "air"}
+        self.assertEqual(self.hide_with([pb, pa]), [("x1+x2", "v1:out", "d1:in", "air")])   # 出管排在入管前面：仍按流向接
+        cases = {
+            "A → h ← B": [pa, {"id": "x2", "from": "d1:out", "to": "f1:out", "medium": "air"}],
+            "A ← h → B": [{"id": "x1", "from": "f1:in", "to": "v1:out", "medium": "air"}, pb],
+            "A → h → A": [pa, {"id": "x2", "from": "f1:out", "to": "v1:in3", "medium": "air"}],
+            "一进一出外加 h → h": [pa, pb, {"id": "x3", "from": "f1:out", "to": "f1:in", "medium": "air"}],
+            "两进一出": [pa, pb, {"id": "x3", "from": "c1:out", "to": "f1:in", "medium": "air"}],
+        }
+        for name, pipes in cases.items():
+            self.assertEqual(self.hide_with(pipes), [], name)   # 不接、不生成自环，连着 h 的都去掉
+
+    def test_kind_kept_only_when_same(self):
+        pa = {"id": "x1", "from": "v1:out", "to": "f1:in", "medium": "air", "kind": "hose"}
+        pb = {"id": "x2", "from": "f1:out", "to": "d1:in", "medium": "air", "kind": "hose"}
+        b = self.chain()
+        b["topology"]["pipes"] = b["topology"]["pipes"][:3] + [pa, pb]
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1"]}})
+        self.assertEqual(doc["topology"]["pipes"][3]["kind"], "hose")
+        b["topology"]["pipes"][4] = {**pb, "kind": "pipe"}
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1"]}})
+        self.assertEqual(doc["topology"]["pipes"][3], {"id": "x1+x2", "from": "v1:out", "to": "d1:in", "medium": "air"})
+
+    def test_routes_joined_in_flow_order(self):
+        b = self.chain()
+        r = {"p4": [[100, 100], [100, 200], [150, 200]], "p5": [[150, 200], [300, 200], [300, 250]], "p6": [[300, 280], [300, 400]]}
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1"]}, "views": {"2d": {"pipes": r}}})
+        self.assertEqual(doc["views"]["2d"]["pipes"]["p4+p5"], [[100, 100], [100, 200], [300, 200], [300, 250]])
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["d1", "f1"]}, "views": {"2d": {"pipes": r}}})
+        self.assertEqual(doc["views"]["2d"]["pipes"], {"p4+p5+p6": [[100, 100], [100, 200], [300, 200], [300, 400]]})   # 不留中间那根
+        for bad in ({"p4": r["p4"]}, {"p4": r["p4"], "p5": "x"}):   # 一根没走线 / 走线格式不对：新管道不带走线，旧的都拿掉
+            doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1"]}, "views": {"2d": {"pipes": bad}}})
+            self.assertEqual(doc["views"]["2d"]["pipes"], {})
+        b["views"] = {"3d": {"pipes": {"p4": {"od": 10, "via": [[0, 0, 0]]}, "p5": {"od": 10, "via": [[1, 1, 1]]}, "p6": {"y": 1}}}}
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1"]}})
+        self.assertEqual(doc["views"]["3d"]["pipes"], {"p4+p5": {"od": 10, "via": [[0, 0, 0], [1, 1, 1]]}, "p6": {"y": 1}})
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["d1"]}})   # 3D 覆盖没有共同的：不带，旧 id 不留
+        self.assertEqual(doc["views"]["3d"]["pipes"], {"p4": {"od": 10, "via": [[0, 0, 0]]}})
+        self.assertFalse([i for i in twin_site.compile_site(doc)["issues"] if i["code"] == "unknown_ref"])
+
+    def test_chiller_bridge_on_bar_has_route(self):
+        """冷站（坐标式 2D，只画有走线的管道）：泵挂在母管上，隐藏后新管道一端是母管，靠拼起来的走线画出来。"""
+        b = json.loads((Path(twin_store.__file__).resolve().parent.parent / "config/twin/st-chiller-01.json").read_text(encoding="utf-8"))
+        doc, issues = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["chwp1"]}})
+        self.assertEqual(issues, [])
+        p = next(p for p in doc["topology"]["pipes"] if p["id"] == "p1+p3")
+        self.assertEqual((p["from"], p["to"], p["medium"]), ("rh:out1", "ch1:evapIn", "chw_r"))
+        self.assertIn("rh", doc["views"]["2d"]["bars"])
+        self.assertEqual(doc["views"]["2d"]["pipes"]["p1+p3"], [[520, 570], [520, 422]])
+        self.assertFalse({"p1", "p3"} & set(doc["views"]["2d"]["pipes"]))
+        out = twin_site.compile_site(doc)
+        self.assertFalse([i for i in out["issues"] if i.get("path", "").startswith("views.2d.pipes")])
+        # 前端渲染测试（web/tests/twin-hide-bridge.vitest.js）用的样例必须和这里算出来的一致
+        fx = json.loads((Path(__file__).resolve().parent.parent / "web/tests/fixtures/twin-hide-bridge-chiller.json").read_text(encoding="utf-8"))
+        self.assertEqual((fx["hide"], fx["replaces"]), ("chwp1", ["p1", "p3"]))
+        self.assertEqual(fx["pipe"], next(q for q in out["topology"]["pipes"] if q["id"] == "p1+p3"))
+        self.assertEqual(fx["route"], out["view2d"]["pipes"]["p1+p3"])
+
+    def test_branch_or_mixed_medium_not_bridged(self):
+        b = self.chain()
+        doc, issues = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["v1"]}})   # 罐三进一出：不接，连着的都去掉
+        self.assertEqual(issues, [])
+        self.assertEqual([p[0] for p in self.pipes(doc)], ["p5", "p6", "p7"])
+        self.assertEqual(errors(doc), [])
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"]}})   # 只有一根出管：照旧去掉
+        self.assertEqual([p[0] for p in self.pipes(doc)], ["p2", "p3", "p4", "p5", "p6", "p7"])
+        mixed = copy.deepcopy(b)
+        mixed["topology"]["pipes"][4]["medium"] = "water"   # p5（f1 → d1）换介质
+        doc, _ = twin_store.apply(mixed, {"schema": OV, "assets": {"hide": ["f1"]}})
+        self.assertEqual([p[0] for p in self.pipes(doc)][3:], ["p6", "p7"])
+        doc, _ = twin_store.apply(mixed, {"schema": OV, "assets": {"hide": ["f1", "v1"]}})   # 罐是分支、f1 前面没人可接
+        self.assertEqual([p[0] for p in self.pipes(doc)], ["p6", "p7"])
+
+    def test_restore_brings_pipes_back(self):
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["f1"], "patch": {"f1": {"name": "前置过滤器"}}},
+              "bindings": {"f1": {"dp": "ai8-01:p1"}},
+              "views": {"2d": {"nodes": {"f1": [500, 300]}}, "3d": {"place": {"f1": {"pos": [1, 2]}, "c1": {"on": "f1", "slot": "top"}}}}}
+        _, issues = twin_store.apply(b, ov)
+        self.assertEqual(issues, [])   # 指向隐藏节点的项不报（§3.6），隐藏时编辑器不用拿掉
+        ov["assets"]["hide"] = []
+        doc, _ = twin_store.apply(b, ov)
+        self.assertEqual(doc["topology"], b["topology"])
+        self.assertEqual(next(a for a in doc["assets"] if a["id"] == "f1")["name"], "前置过滤器")
+        self.assertEqual(doc["views"]["2d"]["nodes"]["f1"], [500, 300])
+        self.assertEqual(doc["views"]["3d"]["place"]["c1"], {"on": "f1", "slot": "top"})   # 挂在隐藏节点上的摆放：隐藏时不报，恢复后回来
+        _, issues = twin_store.apply(b, {"schema": OV, "assets": {"patch": {"gone-1": {"name": "x"}}}})
+        self.assertEqual([i["code"] for i in issues], ["overlay_orphan"])   # 真没有的节点照旧报
+
+    def test_manual_pipes_untouched(self):
+        b = self.chain()
+        manual = [{"id": "m1", "from": "v1:out", "to": "f1:in", "medium": "air"},
+                  {"id": "m2", "from": "f1:out", "to": "d1:in", "medium": "air"},
+                  {"id": "m3", "from": "d1:out", "to": "hdr:a", "medium": "air"}]
+        ov = {"schema": OV, "assets": {"hide": ["f1"]}, "topology": {"pipes_mode": "manual", "pipes": manual},
+              "views": {"2d": {"pipes": {"m1": [[1, 1], [2, 2]]}}}}
+        doc, issues = twin_store.apply(b, ov)
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m3"])   # 不自动接，连着 f1 的照旧去掉并报
+        self.assertEqual([(i["code"], i["path"]) for i in issues],
+                         [("overlay_orphan", "topology.pipes[0]"), ("overlay_orphan", "topology.pipes[1]")])
+        self.assertEqual(doc["views"]["2d"]["pipes"], {"m1": [[1, 1], [2, 2]]})   # 手工走线不动
+
+    def test_bridged_ends_not_quiet(self):
+        """接上了的两头不进 hidden_ends（隐藏搭桥 × E3d 的 quiet_ends：桥之后再减）"""
+        b = self.chain()
+        doc, issues = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["f1"]}})
+        self.assertEqual(issues, [])
+        self.assertNotIn("hidden_ends", doc["topology"])
+        # 接不上（隐藏源头空压机 c1，没有上游）：罐的进口进 hidden_ends；走 build 时不报 open_port
+        ov = {"schema": OV, "assets": {"hide": ["c1"]}}
+        doc, _ = twin_store.apply(copy.deepcopy(b), ov)
+        self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
+        got = twin_store.build({"mode": "overlay", "content": ov}, lambda: copy.deepcopy(b), lambda d: d)["issues"]
+        self.assertEqual([i["msg"] for i in got if i["code"] == "open_port"], [])
+
+    def test_bars_on_hidden_node_silent(self):
+        """指向隐藏节点的 views.2d.bars 和 nodes 一样静默忽略（第 3 轮 Opus 建议）；真不存在的照旧报"""
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["hdr"]}, "views": {"2d": {"bars": {"hdr": [[0, 0], [100, 0]], "nope": [[0, 0], [1, 0]]}}}}
+        _, issues = twin_store.apply(b, ov)
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "views.2d.bars")])
+        self.assertIn("第 2 项", issues[0]["msg"])
+
+    def test_issues_do_not_leak_ids(self):
+        b = self.chain()
+        ov = {"schema": OV, "assets": {"hide": ["f1", "nope-x"], "patch": {"nope-y": {"name": "x"}}}}
+        doc, issues = twin_store.apply(b, ov)
+        self.assertEqual(len(issues), 2)
+        for i in issues:
+            self.assertFalse(any(x in i["msg"] + i["path"] for x in ("f1", "nope", "v1", "d1")), i)
+        self.assertEqual(errors(doc), [])
 
 
 class DiffMoveTest(unittest.TestCase):
