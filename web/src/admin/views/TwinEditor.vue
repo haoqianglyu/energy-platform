@@ -9,23 +9,32 @@
 // 3D 预览（强哥 12-12）：顶栏「编辑 / 2D 预览 / 3D 预览」三选一；3D 画的就是画布上这份（草稿即时合并，没保存的也算），用看板同一个 Twin3D，只看不改。
 //   设备不够不给 3D（admin/twin3d.js）；3D 出错 / 太卡退回 2D 预览并写原因。发布弹窗里也有「先看 3D」。
 // E3c：? 快捷键表（Windows 写 Ctrl / Alt）、方向键挪（连续按算一步）、↵ / F2 改名、读屏播报区、] 收起右栏（窄屏 / 放大 200% 默认收起）、F6 在四块之间跳。
+// F1（完整档 §4.1、§4.3、§4.5、§4.6）：三栏（左栏设备库 252、右栏 316；窄于 1280 左栏默认收起、展开时盖在画布上，[ 切换）；
+//   从左栏拖上画布 / 点格子再点画布 / 键盘放到可见区中间；示意图元进改动层 assets.add（id = m- + 8 位，不和设备编码、已有 id 撞），
+//   Del 真删除（连着它的管道、绑定一起删），本站设备 Del 仍是隐藏；⌘D 再来一个；多选（框选、⇧ 点、⌘A）、对齐和等距（一次一步撤销）、
+//   整体拖动 / 方向键整体挪；东西放到图幅边上时 views.2d.size 跟着加大（model.growSize）。
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, Keyboard } from '@lucide/vue'
+import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Keyboard } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { freeze2D } from '@/twin/state.js'
+import { freeze2D, boxH } from '@/twin/state.js'
 import Canvas from '../twin-editor/Canvas.vue'
 import ConflictDialog from '../twin-editor/ConflictDialog.vue'
 import Notice from '../twin-editor/Notice.vue'
 import Panel from '../twin-editor/Panel.vue'
 import IssueBar from '../twin-editor/IssueBar.vue'
 import Shortcuts from '../twin-editor/Shortcuts.vue'
+import Library from '../twin-editor/Library.vue'
+import AlignBar from '../twin-editor/AlignBar.vue'
+import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
+import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
 import { kbd, typing } from '../twin-editor/keys.js'
-import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay } from '../twin-editor/model.js'
+import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
+  addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize } from '../twin-editor/model.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
 import { makeAutosave, local, retryable, retryAfterMs } from '../twin-editor/autosave.js'
@@ -44,7 +53,16 @@ const issues = shallowRef([]), h = shallowRef(initHistory(emptyOverlay())), save
 const seq = ref(0); let sentSeq = 0
 const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present, () => { sentSeq = seq.value })
 const user = () => me.value?.username
-const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present))
+// 模板清单（F0 GET …/twin/library）：左栏示意图元格子、即时画 assets.add 用；读不到按内置表
+const tpls = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value)), types = computed(() => typesOf(tpls.value))
+const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value))
+// 图上的示意图元（改动层 assets.add 里、合并后真画出来的）
+const added = computed(() => { const on = new Set((applied.value?.devices || []).map((d) => d.id)); return addedOf(h.value.present).map((a) => a.id).filter((id) => on.has(id)) })
+const isEl = (id) => added.value.includes(id)
+// 多选（≥ 2 个）：和单选 sel 互斥；setPick 统一进出。placing：点了左栏格子、等着在画布上点位置的那个图元
+const group = ref([]), placing = ref(null), hoverAlign = ref(null)
+watch(sel, (id) => { if (id && group.value.length) group.value = [] })
+function setPick(ids) { ids = [...new Set(ids)]; if (ids.length > 1) { sel.value = null; group.value = ids } else { group.value = []; sel.value = ids[0] ?? null } }
 // 看哪种：edit 编辑 / 2d 预览（和看板同一套 2D）/ 3d 预览。整份导入的图不能编辑，只有 2d / 3d
 const mode = ref('edit'), preview = computed(() => mode.value !== 'edit'), can3d = twin3dOk(), fb3d = ref('')
 const active = computed(() => (fullLay.value && mode.value === 'edit' ? '2d' : mode.value))
@@ -56,6 +74,7 @@ function setMode(m) {
   if (m === '3d' && mode.value !== '3d') before3d = mode.value
   if (m !== '3d') fromPub.value = false
   if (!(m === 'edit' && mode.value === '3d')) sel.value = null
+  group.value = []; placing.value = null; hoverAlign.value = null
   mode.value = m; fb3d.value = ''
 }
 function leave3d(why = '') { setMode(before3d); fb3d.value = why }
@@ -95,6 +114,7 @@ async function load() {
     title.value = [p.tenant?.name, p.name].filter(Boolean).join(' · '); st.value = s
     if (!canEditTwin(s)) { phase.value = 'denied'; return }
     if (['repo', 'local'].includes(s.source)) { phase.value = 'file'; return }   // 客户看到的是文件：平台发布会盖掉手写内容（§3.5）
+    api.twinLibrary(sid).then((r) => { if (alive && Array.isArray(r?.templates)) tpls.value = r.templates }).catch(() => {})   // 读不到：格子按内置表出
     const [d, a] = await Promise.all([api.twinDraft(sid), api.twinPreview(sid, { source: 'auto' })])
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
@@ -130,22 +150,33 @@ function onMove(id, xy) {
   const cur = shown.value.view2d?.nodes?.[id]
   if (cur && cur[0] === xy[0] && cur[1] === xy[1]) return   // 放回原处：连第一次的固化也不做（图没变，不该出草稿）
   const name = applied.value.devices.find((d) => d.id === id)?.name || id
-  act(moveNode(h.value.present, id, xy, ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
+  act(growSize(moveNode(h.value.present, id, xy, ctx.value), [id], ctx.value), `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
   sel.value = id; say(`已移到 X ${xy[0]} Y ${xy[1]}`)
+}
+// 多选整体拖动 / 对齐 / 等距：一次一步
+function onMoveMany(moves, label = `移动 ${Object.keys(moves).length} 台`) {
+  const ids = Object.keys(moves)
+  if (!editing.value || !ids.length) return
+  act(growSize(moveNodes(h.value.present, moves, ctx.value), ids, ctx.value), label)
 }
 // 方向键挪：连续按同一台（中间没做别的、间隔不到 1 秒）算一步撤销。记下这一串开始前的历史 base，每按一次都从 base 重算一步
 // （h = base 再 act），不靠「再撤销一次」——来回按挪回原处时那一步没提交，再撤销就会撤掉之前无关的一步（第 1 轮评审必须修）。
 // 挪回原处（这一串的净结果是没动）：回到 base，这一串结束，下一次按重新开始
 let nudging = null
-function onNudge(id, dx, dy) {
-  const cur = shown.value.view2d?.nodes?.[id]
-  if (!editing.value || !cur) return
-  const xy = [cur[0] + dx, cur[1] + dy], again = nudging?.id === id && nudging.last === h.value && Date.now() - nudging.t < 1000
-  const base = again ? nudging.base : h.value, next = moveNode(base.present, id, xy, ctx.value)
-  sayLater(`已移到 X ${xy[0]} Y ${xy[1]}`)
+function onNudge(id, dx, dy) { nudgeIds([id], dx, dy) }
+// 多选时方向键整体挪（F1）：规则同单台，这一组（同一批 id）连着按算一步
+function nudgeIds(ids, dx, dy) {
+  const N = shown.value.view2d?.nodes, key = ids.join('\n')
+  if (!editing.value || !ids.length || ids.some((id) => !N?.[id])) return
+  const moves = Object.fromEntries(ids.map((id) => [id, [N[id][0] + dx, N[id][1] + dy]]))
+  const again = nudging?.id === key && nudging.last === h.value && Date.now() - nudging.t < 1000
+  const base = again ? nudging.base : h.value
+  const next = ids.length === 1 ? moveNode(base.present, ids[0], moves[ids[0]], ctx.value) : moveNodes(base.present, moves, ctx.value)
+  const xy = moves[ids[0]]
+  sayLater(ids.length === 1 ? `已移到 X ${xy[0]} Y ${xy[1]}` : `${ids.length} 个一起${dx ? `${dx > 0 ? '右' : '左'}移 ${Math.abs(dx)}` : `${dy > 0 ? '下' : '上'}移 ${Math.abs(dy)}`}`)
   if (sameOverlay(next, base.present)) { if (again) { h.value = base; changed() } nudging = null; return }
-  h.value = base; act(next, `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${nameOf(id)}`)
-  nudging = { id, base, last: h.value, t: Date.now() }
+  h.value = base; act(next, ids.length === 1 ? `${unplaced.value.includes(ids[0]) ? '摆上图' : '移动'} ${nameOf(ids[0])}` : `移动 ${ids.length} 台`)
+  nudging = { id: key, base, last: h.value, t: Date.now() }
 }
 // 按住方向键会连着触发：等停下 400 ms 再念最后的坐标，不一格一格念
 const said = ref('')
@@ -153,7 +184,7 @@ let sayT = 0
 function say(t) { clearTimeout(sayT); said.value = ''; nextTick(() => { said.value = t }) }
 function sayLater(t) { clearTimeout(sayT); sayT = setTimeout(() => say(t), 400) }
 const doUndo = () => { if (canUndo(h.value)) { h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { h.value = redo(h.value); changed() } }
-const nameOf = (id) => auto.value?.devices.find((d) => d.id === id)?.name || id
+const nameOf = (id) => applied.value?.devices.find((d) => d.id === id)?.name || auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
 // 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
 // 第一次固化前隐藏、之后又恢复的同理：固化时它不在图上，没有坐标可写，也进未摆放，由人摆。
@@ -174,7 +205,79 @@ async function onHide(id) {
   if (!a || a === document.body || cv?.contains(a)) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
 }
 function onRestore(id) { if (editing.value) { act(restoreNode(h.value.present, id, stash.get(id)), `恢复 ${nameOf(id)}`); say(`已恢复 ${nameOf(id)}`) } }
-function onRename(id, v) { act(renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
+function onRename(id, v) { act(isEl(id) ? renameElement(h.value.present, id, v) : renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
+
+// ---------- F1：示意图元 ----------
+// 放下（左栏拖上来、点格子再点画布、键盘）：本站设备 = 摆上图（同拖动）；示意图元 = 加进 assets.add，自动选中，右栏马上能改名
+const takenIds = () => new Set([...(auto.value?.devices || []).flatMap((d) => [d.id, d.device].filter(Boolean)), ...addedOf(h.value.present).map((a) => a.id)])
+function onPlace(item, xy) {
+  placing.value = null
+  if (!editing.value || preview.value) return
+  if (item.kind === 'device') return onMove(item.id, xy)
+  const id = newElementId(takenIds()), name = nextName(item.name || item.label, (applied.value?.devices || []).map((d) => d.name))
+  act(growSize(addElement(h.value.present, { id, template: item.template, name }, xy, ctx.value), [id], ctx.value), `加 ${name}`)
+  sel.value = id; say(`已加上 ${name}，在 X ${xy[0]} Y ${xy[1]}`)
+  return id
+}
+// 键盘放：画布可见区中间最近的网格点，和已有的东西重叠就往右挪到空处；放完焦点进这个图元（接着能用方向键挪）
+async function onDropKey(item) {
+  const c = canvas.value?.center?.() || [400, 300], L = shown.value, N = L?.view2d?.nodes || {}
+  const me = boxH({ type: item.type, name: item.name || item.label }), bs = (L?.devices || []).filter((d) => N[d.id]).map((d) => ({ x: N[d.id][0], y: N[d.id][1], ...boxH(d) }))
+  let x = Math.max(Math.round(c[0] / 10) * 10, me.w / 2 + 20), y = Math.max(Math.round(c[1] / 10) * 10, me.h / 2 + 20)
+  for (let i = 0; i < 60 && bs.some((b) => Math.abs(b.x - x) < (b.w + me.w) / 2 && Math.abs(b.y - y) < (b.h + me.h) / 2); i++) x += 40
+  const id = onPlace(item, [x, y])
+  if (id) { await nextTick(); canvas.value?.focusOn(id); canvas.value?.focusNode(id) }
+}
+async function onDelete(id) {
+  if (!editing.value || !id) return
+  if (!isEl(id)) return onHide(id)
+  const cv = document.querySelector('[data-testid=twin-canvas]'), a = document.activeElement
+  const ids = canvas.value?.order?.() || [], i = ids.indexOf(id), next = ids[i + 1] ?? ids[i - 1], name = nameOf(id)
+  act(deleteElement(h.value.present, id), `删除 ${name}`); if (sel.value === id) sel.value = null
+  say(`已删除 ${name}，${kbd('⌘Z')} 可以撤销`)
+  if (!a || a === document.body || cv?.contains(a)) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
+}
+function onDuplicate(id) {
+  if (!editing.value || !id) return
+  if (!isEl(id)) return toast('本站设备不能复制：新设备要先在设备配置里录入')
+  const src = addedOf(h.value.present).find((a) => a.id === id), p = shown.value.view2d?.nodes?.[id]
+  if (!src || !p) return
+  const nid = newElementId(takenIds()), base = SCHEMATIC.find((s) => s.template === src.template), name = nextName(base?.name || base?.label || src.name, (applied.value?.devices || []).map((d) => d.name))
+  act(growSize(duplicateElement(h.value.present, id, nid, name, [p[0] + 40, p[1] + 40], ctx.value), [nid], ctx.value), `再来一个 ${name}`)
+  sel.value = nid; say(`已再加一个 ${name}`)
+}
+// 多选：从图上拿掉（本站设备隐藏、示意图元删除），一步
+function onRemoveMany() {
+  const ids = group.value.filter((id) => applied.value?.devices.some((d) => d.id === id))
+  if (!editing.value || !ids.length) return
+  let o = h.value.present
+  for (const id of ids) { if (isEl(id)) o = deleteElement(o, id); else { const r = hideNode(o, id); stash.set(id, r.stash); o = r.overlay } }
+  act(o, `从图上拿掉 ${ids.length} 个`); setPick([]); say(`已从图上拿掉 ${ids.length} 个，${kbd('⌘Z')} 可以撤销`)
+}
+// 对齐 / 等距：按画布上的占位（同吸附的 boxH）算；悬停按钮时画布上画虚框预告
+const gBoxes = computed(() => { const L = shown.value, N = L?.view2d?.nodes || {}
+  return group.value.map((id) => L?.devices.find((d) => d.id === id)).filter((d) => d && N[d.id]).map((d) => ({ id: d.id, x: N[d.id][0], y: N[d.id][1], ...boxH(d) })) })
+const alignMoves = (k) => (k === 'x' || k === 'y' ? distribute(gBoxes.value, k) : align(gBoxes.value, k))
+const alignLabel = (k) => [...ALIGNS, ...DISTS].find((a) => a.k === k)?.label
+const alignTips = computed(() => { const nm = Object.fromEntries(gBoxes.value.map((b) => [b.id, nameOf(b.id)]))
+  return group.value.length > 1 ? Object.fromEntries([...ALIGNS, ...DISTS].map((a) => [a.k, alignPreview(gBoxes.value, a.k, nm)])) : {} })
+const ghosts = computed(() => (hoverAlign.value && group.value.length > 1 ? alignMoves(hoverAlign.value) : null))
+function onAlign(k) {
+  hoverAlign.value = null
+  const moves = alignMoves(k), n = Object.keys(moves).length
+  if (!n) return say(`已经${k === 'x' || k === 'y' ? '等距' : alignLabel(k)}了`)
+  onMoveMany(moves, `${alignLabel(k)} ${gBoxes.value.length} 个`); say(`已${alignLabel(k)}，挪了 ${n} 个`)
+}
+function selectAll() { setPick((canvas.value?.order?.() || []).filter((id) => !unplaced.value.includes(id))); if (group.value.length > 1) say(`已选 ${group.value.length} 个`) }
+// 左栏：窄于 1280 默认收起、展开时盖在画布上；[ 或顶栏按钮切换。/ 跳到搜索框（收着就先展开）
+const narrowL = useMediaQuery('(max-width: 1279.98px)'), libOpen = ref(true), lib = ref(null)
+watch(narrowL, (n) => { libOpen.value = !n }, { immediate: true })
+async function toggleLib() {
+  const inLib = !!document.querySelector('[data-testid=twin-library]')?.contains(document.activeElement)
+  libOpen.value = !libOpen.value
+  if (!libOpen.value && inLib) { await nextTick(); document.querySelector('[data-testid=twin-lib-toggle]')?.focus() }
+}
+async function findInLib() { libOpen.value = true; await nextTick(); lib.value?.focusSearch() }
 function onTitle(t) { act(setTitle(h.value.present, t, ctx.value), '改标题') }
 function onReset(id) { act(resetNode(h.value.present, id, ctx.value), `回到自动位置 ${nameOf(id)}`); say(`${nameOf(id)} 回到了自动位置`) }
 // 已隐藏设备在右栏清单里显示隐藏前图上的名字（改过名的话，名字在 stash 里）
@@ -192,7 +295,7 @@ async function togglePanel() {
   if (!panelOpen.value && inPanel) { await nextTick(); document.querySelector('[data-testid=twin-panel-toggle]')?.focus() }
 }
 async function renameKey(id) { sel.value = id; panelOpen.value = true; await nextTick(); panel.value?.focusName() }
-function pick(id, center) { sel.value = id; if (center) canvas.value?.focusOn(id) }
+function pick(id, center) { sel.value = id; group.value = []; if (center) canvas.value?.focusOn(id) }
 // 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
 const issueRows = computed(() => {
   const on = shown.value?.devices || [], devs = [...on, ...(auto.value?.devices || []).filter((d) => !on.some((x) => x.id === d.id))]   // 图上的名字（含改名）优先，隐藏的退回台账名
@@ -312,12 +415,15 @@ const TIP_KEY = 'newco.twinEditor.tipSeen'
 const ls = (f) => { try { return f(globalThis.localStorage) } catch { return null } }   // 存不了（隐私模式）就每次都提示
 const tip = ref(!ls((s) => s.getItem(TIP_KEY)))
 function tipSeen() { if (tip.value) { tip.value = false; ls((s) => s.setItem(TIP_KEY, '1')) } }
+// 画布顶上的提示条：悬停对齐按钮时写预告（「点『左对齐』后 2# 会左移 18」），多选时写怎么挪
+const canvasHint = computed(() => (hoverAlign.value && alignTips.value[hoverAlign.value]) || (group.value.length > 1 && editing.value && !preview.value
+  ? kbd(`已选 ${group.value.length} 个 · 整体拖动或用方向键挪 · 对齐按钮在顶栏和右栏`) : hint.value))
 const hint = computed(() => (editing.value && !preview.value && tip.value ? kbd('拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移 · ? 快捷键') : ''))
 
 // F6：顶栏 → 画布 → 右栏 → 底栏之间跳（§6），焦点落到那一块的第一个能聚焦的东西（画布落到选中的那台或第一台）
 const keysOpen = ref(false)
 function hop(d) {
-  const zones = ['header', '[data-testid=twin-canvas]', '[data-testid=twin-panel]', '[data-testid=twin-issue-bar]'].map((q) => document.querySelector(`[data-testid=twin-editor] ${q}`)).filter(Boolean)
+  const zones = ['header', '[data-testid=twin-library]', '[data-testid=twin-canvas]', '[data-testid=twin-panel]', '[data-testid=twin-issue-bar]'].map((q) => document.querySelector(`[data-testid=twin-editor] ${q}`)).filter(Boolean)
   const i = zones.findIndex((z) => z.contains(document.activeElement)), z = zones[(i + d + zones.length) % zones.length]
   const first = (sel.value && z.querySelector(`.tw-node[data-id="${CSS.escape(sel.value)}"]`)) || z.querySelector('button:not([disabled]), input, a[href], [tabindex="0"]')
   ;(first || z).focus()   // 底栏没问题时一个按钮都没有：落到底栏本身（tabindex=-1），不然 F6 走不过去
@@ -330,14 +436,26 @@ function key(e) {
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value && !preview.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value && !preview.value) { e.preventDefault(); doRedo() }
+  else if (mod && k === 'a' && editing.value && !preview.value) { e.preventDefault(); selectAll() }
+  else if (mod && k === 'd' && editing.value && !preview.value) { e.preventDefault(); if (sel.value) onDuplicate(sel.value) }
   else if (e.key === 'Escape') {
+    if (placing.value) { placing.value = null; return }
     if (narrow.value && panelOpen.value) return togglePanel()
-    sel.value = null
+    if (narrowL.value && libOpen.value && document.querySelector('[data-testid=twin-library]')?.contains(document.activeElement)) return toggleLib()
+    sel.value = null; group.value = []
     // 焦点还在那台设备上的话交给画布本身：不然焦点再进这台（切窗口回来等）会把它重新选中
     if (document.activeElement?.closest?.('[data-testid=twin-canvas] .tw-node')) document.querySelector('[data-testid=twin-canvas]')?.focus({ preventScroll: true })
   }   // 窄窗口：右栏盖在画布上，Esc 先关它
   else if (e.key === '?' && phase.value === 'ready') { e.preventDefault(); keysOpen.value = true }
   else if (e.key === ']' && editing.value && !preview.value) { e.preventDefault(); togglePanel() }
+  else if (e.key === '[' && editing.value && !preview.value) { e.preventDefault(); toggleLib() }
+  else if (e.key === '/' && !mod && editing.value && !preview.value) { e.preventDefault(); findInLib() }
+  else if (!mod && editing.value && !preview.value && group.value.length > 1 && (k === 'h' || k === 'delete' || k === 'backspace')) { e.preventDefault(); onRemoveMany() }
+  else if (!mod && editing.value && !preview.value && sel.value && isEl(sel.value) && (k === 'h' || k === 'delete' || k === 'backspace')) {
+    e.preventDefault()
+    if (k === 'h') toast('示意图元不用隐藏：不要了就按 Del 删除')
+    else { onDelete(sel.value); toast(`已删除，${kbd('⌘Z')} 可以撤销`) }
+  }
   else if (e.key === 'F6') { e.preventDefault(); hop(e.shiftKey ? -1 : 1) }
   else if (!mod && editing.value && !preview.value && sel.value && (k === 'h' || k === 'delete' || k === 'backspace')) {
     e.preventDefault(); onHide(sel.value)
@@ -369,7 +487,9 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canUndo(h)" :title="UNDO" :aria-label="UNDO" data-testid="twin-undo" @click="doUndo"><Undo2 class="size-4" /></button>
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
-        <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-lg:hidden">重新自动排布</span></button>
+        <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-2xl:hidden">重新自动排布</span></button>
+        <span class="mx-0.5 h-5 w-px bg-border max-[1399.98px]:hidden" />
+        <AlignBar class="max-[1399.98px]:hidden" :n="preview ? 0 : group.length" :tips="alignTips" @run="onAlign" @hover="(k) => (hoverAlign = k)" />
       </template>
       <div class="ml-auto flex flex-none items-center gap-2">
         <span v-if="editing" class="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-muted-foreground" role="status" data-testid="twin-save-state" :data-state="state">
@@ -382,11 +502,12 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
 <div v-if="phase === 'ready'" class="inline-flex h-8 flex-none items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="编辑还是预览" data-testid="twin-mode">
           <button v-for="m in modes" :key="m.k" type="button" :class="['inline-flex h-full items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-3.5',
             active === m.k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground']"
-            :aria-pressed="active === m.k" :title="m.tip" :aria-label="m.label" :data-testid="`twin-mode-${m.k}`" @click="setMode(m.k)"><component :is="m.icon" /><span class="max-lg:hidden">{{ m.label }}</span><span class="lg:hidden">{{ m.short }}</span></button>
+            :aria-pressed="active === m.k" :title="m.tip" :aria-label="m.label" :data-testid="`twin-mode-${m.k}`" @click="setMode(m.k)"><component :is="m.icon" /><span class="max-2xl:hidden">{{ m.label }}</span><span class="2xl:hidden">{{ m.short }}</span></button>
         </div>
         <Button v-if="editing" variant="outline" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" :disabled="saver.busy" aria-label="保存" data-testid="twin-save" @click="save"><Save /><span class="max-md:hidden">保存</span><kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground max-lg:hidden">{{ kbd('⌘S') }}</kbd></Button>
         <Button v-if="editing" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" title="先存草稿，再发布" :aria-keyshortcuts="kbd('⌘↵')" aria-label="发布…" data-testid="twin-editor-publish" @click="publish"><Upload /><span class="max-md:hidden">发布…</span></Button>
         <button v-if="phase === 'ready'" type="button" :class="G" class="w-8 justify-center px-0 max-md:hidden" title="快捷键（?）" aria-label="快捷键" data-testid="twin-keys" @click="keysOpen = true"><Keyboard class="size-4" /></button>
+        <button v-if="editing && !preview" type="button" :class="G" class="w-8 justify-center px-0" :aria-expanded="libOpen" :title="`${libOpen ? '收起' : '展开'}左栏设备库（[）`" :aria-label="`${libOpen ? '收起' : '展开'}左栏设备库`" data-testid="twin-lib-toggle" @click="toggleLib"><component :is="libOpen ? PanelLeftClose : PanelLeftOpen" class="size-4" /></button>
         <button v-if="editing && !preview" type="button" :class="G" class="w-8 justify-center px-0" :aria-expanded="panelOpen" :title="`${panelOpen ? '收起' : '展开'}右栏（]）`" :aria-label="`${panelOpen ? '收起' : '展开'}右栏`" data-testid="twin-panel-toggle" @click="togglePanel"><component :is="panelOpen ? PanelRightClose : PanelRightOpen" class="size-4" /></button>
       </div>
     </header>
@@ -415,11 +536,17 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
             <Button v-if="fromPub && editing" size="sm" class="ml-3 h-7 gap-1.5" data-testid="twin-3d-continue" @click="publish"><Upload />继续发布</Button></p>
           <TwinView3D class="min-h-0 flex-1" :layout="shown" :live="live" :selected="sel" @select="(id) => (sel = sel === id ? null : id)" @fallback="leave3d" @back="leave3d()" />
         </div>
-        <Canvas v-else ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
+        <Library v-if="mode !== '3d' && editing && !preview && libOpen" ref="lib" :class="narrowL && 'absolute inset-y-0 left-0 z-20 shadow-xl'" :auto="auto" :layout="shown" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames"
+          :tiles="tiles" :selected="sel" :group="group" :placing="placing" :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href"
+          @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => (placing = it)" @drop-key="onDropKey" @restore="onRestore" />
+        <Canvas v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
+          :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
+          @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset" />
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
-          @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode" />
+          @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
+          :group="group" :added="added" :tips="alignTips" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />

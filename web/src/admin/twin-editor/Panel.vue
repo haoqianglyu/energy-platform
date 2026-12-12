@@ -5,13 +5,30 @@
 //   从图上隐藏 H、回到自动位置。名字随打字即时变（emit draft），回车 / 失焦才算一步改动（emit rename），Esc 取消。
 // 改动都抛给编辑器（它管撤销栈和改动层），这里不碰改动层。names：已隐藏设备隐藏前在图上的名字 / 位号（隐藏时从改动层拿掉、编辑器记着）。
 // 回车 / Esc 在中文输入法选词时（isComposing）不算：选词的回车不提交，取消候选的 Esc 不取消整个编辑。
+// F1（§4.3、§4.5）：选中示意图元时写「示意图元 · 储气罐」，名称、位号直接改（台账里没有它），栏底是「删除 Del」「再来一个 ⌘D」；
+// 选中 ≥ 2 个（group）时换成多选：已选 N 个、六个对齐 + 两个等距按钮（AlignBar）、现在的间距、「从图上拿掉」。
 import { ref, computed, watch, nextTick } from 'vue'
-import { Eye, EyeOff, ExternalLink, Undo2, Gauge } from '@lucide/vue'
-import { fmtVal } from '@/twin/state.js'
+import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info } from '@lucide/vue'
+import { fmtVal, boxH } from '@/twin/state.js'
+import AlignBar from './AlignBar.vue'
+import { gaps } from './align.js'
+import { kbd } from './keys.js'
 
 const props = defineProps({ layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
-  title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) } })
-const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back'])
+  title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
+  group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) } })
+const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many'])
+const isEl = computed(() => props.added.includes(props.selected))
+const multi = computed(() => props.group.length > 1)
+const gDevs = computed(() => props.group.map((id) => onMap.value.get(id)).filter(Boolean))
+// 现在的间距（视觉稿 f4「现在上下间距是 56、56，已经相等」）：选中 3 个以上才写；取横、竖里排得更开的那个方向
+const gapText = computed(() => {
+  const V = props.layout?.view2d?.nodes || {}, bs = gDevs.value.filter((d) => V[d.id]).map((d) => ({ id: d.id, x: V[d.id][0], y: V[d.id][1], ...boxH(d) }))
+  if (bs.length < 3) return ''
+  const span = (k) => Math.max(...bs.map((b) => b[k])) - Math.min(...bs.map((b) => b[k])), ax = span('x') >= span('y') ? 'x' : 'y', g = gaps(bs, ax)
+  if (g.some((x) => x < 0)) return ''   // 有叠在一起的：间距说不清，不写
+  return `现在${ax === 'x' ? '左右' : '上下'}间距是 ${g.join('、')}${g.every((x) => x === g[0]) ? '，已经相等' : ''}。`
+})
 const tab = ref(props.selected ? 'dev' : 'map')
 watch(() => props.selected, (id, old) => {
   // 正打着名字 / 位号 / 坐标就换了选中：先把这一笔记在原来那台上，框里再换成新那台的
@@ -76,10 +93,27 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
 </script>
 
 <template>
-  <aside class="flex w-[300px] flex-none flex-col border-l bg-card" aria-label="属性" data-testid="twin-panel">
+  <aside class="flex w-[316px] flex-none flex-col border-l bg-card" aria-label="属性" data-testid="twin-panel">
+    <div v-if="multi" class="flex min-h-0 flex-1 flex-col" data-testid="twin-multi">
+      <header class="flex items-start gap-3 border-b p-4">
+        <span class="flex size-9 flex-none items-center justify-center rounded-lg bg-primary-soft text-primary"><Layers class="size-4.5" /></span>
+        <div class="min-w-0"><b class="block text-[15px] font-semibold">已选 {{ group.length }} 个</b>
+          <p class="mt-0.5 truncate text-xs text-muted-foreground" :title="gDevs.map((d) => d.name).join('、')">{{ gDevs.map((d) => d.name).join('、') }}</p></div>
+      </header>
+      <div class="min-h-0 flex-1 space-y-2 overflow-y-auto p-4 text-[13px]">
+        <AlignBar big :n="group.length" :tips="tips" @run="(k) => emit('align', k)" @hover="(k) => emit('align-hover', k)" />
+        <p v-if="gapText" class="text-xs text-muted-foreground" data-testid="twin-gaps">{{ gapText }}</p>
+        <p class="flex gap-1.5 pt-3 text-xs leading-relaxed text-muted-foreground"><Info class="mt-0.5 size-3.5 flex-none" />{{ kbd('框选或按住 ⇧ 点选。选中后整体拖动，相对位置不变；方向键一起挪。') }}</p>
+      </div>
+      <footer class="border-t p-3">
+        <button type="button" class="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" title="本站设备隐藏、示意图元删除，可以撤销" data-testid="twin-remove-many" @click="emit('remove-many')">
+          <EyeOff class="size-4" />从图上拿掉<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">Del</kbd></button>
+      </footer>
+    </div>
+    <template v-else>
     <div ref="tabs" class="flex px-2" role="tablist" aria-label="属性" @keydown.left.prevent="arrow" @keydown.right.prevent="arrow">
       <button type="button" role="tab" id="twin-tab-map" aria-controls="twin-tabpanel" :tabindex="tab === 'map' ? 0 : -1" :aria-selected="tab === 'map'" :class="[TAB, tab === 'map' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground']" data-testid="twin-panel-map" @click="tab = 'map'">这张图</button>
-      <button type="button" role="tab" id="twin-tab-dev" aria-controls="twin-tabpanel" :tabindex="tab === 'dev' ? 0 : -1" :aria-selected="tab === 'dev'" :disabled="!dev" :class="[TAB, tab === 'dev' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground', !dev && 'opacity-40']" data-testid="twin-panel-dev" @click="tab = 'dev'">选中设备</button>
+      <button type="button" role="tab" id="twin-tab-dev" aria-controls="twin-tabpanel" :tabindex="tab === 'dev' ? 0 : -1" :aria-selected="tab === 'dev'" :disabled="!dev" :class="[TAB, tab === 'dev' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground', !dev && 'opacity-40']" data-testid="twin-panel-dev" @click="tab = 'dev'">{{ isEl ? '选中图元' : '选中设备' }}</button>
     </div>
 
     <div v-if="tab === 'map' || !dev" id="twin-tabpanel" role="tabpanel" aria-labelledby="twin-tab-map" class="flex min-h-0 flex-1 flex-col">
@@ -110,7 +144,8 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
     <div v-else id="twin-tabpanel" role="tabpanel" aria-labelledby="twin-tab-dev" class="flex min-h-0 flex-1 flex-col" data-testid="twin-dev-props">
       <header class="border-b p-4">
         <b class="block truncate text-[15px] font-semibold">{{ dev.name }}</b>
-        <p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">本站设备 · {{ [TYPE[dev.type] || dev.type, dev.rated_kw && `${dev.rated_kw} kW`].filter(Boolean).join(' ') }}
+        <p v-if="isEl" class="mt-0.5 text-xs text-muted-foreground" data-testid="twin-el-kind">示意图元 · {{ dev.type_label || dev.type }}</p>
+        <p v-else class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">本站设备 · {{ [TYPE[dev.type] || dev.type, dev.rated_kw && `${dev.rated_kw} kW`].filter(Boolean).join(' ') }}
           <a v-if="cfgUrl" :href="cfgUrl" target="_blank" rel="noopener" class="ml-auto inline-flex items-center gap-0.5 font-medium text-primary hover:underline">设备配置<ExternalLink class="size-3" /></a></p>
       </header>
       <div class="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 text-[13px]">
@@ -120,7 +155,8 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
             <input ref="nameInput" v-model="f.name" :class="IN" data-testid="twin-name" @input="typing('name')" @keydown.enter="enter" @keydown.esc="cancel('name', $event)" @blur="editing === 'name' && done('name')" /></label>
           <label class="grid grid-cols-[44px_1fr] items-center gap-2"><span>位号</span>
             <input v-model="f.tag" :class="[IN, 'font-mono']" placeholder="不显示" data-testid="twin-tag" @input="typing('tag')" @keydown.enter="enter" @keydown.esc="cancel('tag', $event)" @blur="editing === 'tag' && done('tag')" /></label>
-          <p class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">只改图上的显示。设备台账里仍叫「{{ led.name }}」。
+          <p v-if="isEl" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">示意图元是图上画的、设备台账里没有的东西，名字随便起。位号选填。</p>
+          <p v-else class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">只改图上的显示。设备台账里仍叫「{{ led.name }}」。
             <button v-if="dev.name !== led.name || (dev.tag ?? '') !== (led.tag ?? '')" type="button" class="font-medium text-primary hover:underline" data-testid="twin-name-reset"
                     @click="emit('rename', selected, { name: led.name ?? '', tag: led.tag ?? '' })">恢复原名</button></p>
         </section>
@@ -131,7 +167,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
               <input v-model="f[k]" type="number" step="10" :class="[IN, 'font-mono']" :data-testid="`twin-pos-${k}`" @input="typing(k)" @keydown.enter="enter" @keydown.esc="cancel(k, $event)" @blur="editing === k && done(k)" /></label>
           </div>
         </section>
-        <section>
+        <section v-if="!isEl">
           <h4 class="mb-2 text-xs font-medium text-muted-foreground">在图上显示</h4>
           <!-- 文字不包 label：点字不会误触隐藏；开关用 aria-labelledby 拿名字 -->
           <div class="flex items-center gap-2"><span id="twin-show-label" class="flex-1">显示这台设备</span>
@@ -147,12 +183,19 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <p class="mt-2 text-xs text-muted-foreground">这一档只看不改。</p>
         </section>
       </div>
-      <footer class="flex gap-2 border-t p-3">
+      <footer v-if="isEl" class="flex gap-2 border-t p-3">
+        <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-el-dup" @click="emit('duplicate', selected)">
+          <Copy class="size-4" />再来一个<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">{{ kbd('⌘D') }}</kbd></button>
+        <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium text-destructive-ink hover:bg-destructive/10" data-testid="twin-el-delete" @click="emit('delete', selected)">
+          <Trash2 class="size-4" />删除<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">Del</kbd></button>
+      </footer>
+      <footer v-else class="flex gap-2 border-t p-3">
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-hide" @click="emit('hide', selected)">
           <EyeOff class="size-4" />从图上隐藏<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">H</kbd></button>
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-reset" @click="emit('reset', selected)">
           <Undo2 class="size-4" />回到自动位置</button>
       </footer>
     </div>
+    </template>
   </aside>
 </template>
