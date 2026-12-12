@@ -3,7 +3,7 @@
  "station": "__STATION__",
  "tenant": "__TENANT__",
  "title": "演示空压站 · 工艺流程",
- "note": "演示站手写布局（twin v1）。坐标单位 m：pos = [x 沿工艺方向, z 横向]；size = [长, 宽, 高]。设备编码 / 测点键与现场建出来的完全一致（demo-1205/tools/demo_data.py）。",
+ "note": "演示站手写布局（twin v1）。坐标单位 m：pos = [x 沿工艺方向, z 横向]；size = [长, 宽, 高]。设备编码 / 测点键与现场建出来的完全一致（deploy/demo/tools/demo_data.py）。",
  "floor": {
   "size": [
    16,

@@ -284,7 +284,7 @@ sh scripts/sim-history.sh purge st-lab-01 --before <切换时刻 ISO+08:00> --ye
 - `deploy/demo/compose.yaml`：独立 compose 项目（服务器 `/opt/newco-demo`，和 `/opt/newco-sim03` 同一做法），不属于生产 compose、deploy.sh 不碰它。
   虚拟网关 = 真网关程序 `newco.gateway`（cloud 模式），配置和凭据来自平台下载的开通包；live = 现场演示站，b = 备用站「演示工厂 B」。
 - 标准测点 key 新增 `p_suction` / `p_discharge`（水泵进 / 出口压力，MPa）；不复用 `p_outlet`（那是空压站出口压力，告警和实时页下限按它）。
-- 演示步骤、账号（只有钥匙串条目名）、触发工具和重置脚本在 `deploy/demo/tools/`（12-12 从本机演示资料目录 demo-1205 收进来；截图和讲解手册不在仓库）。
+- 演示步骤、账号（只有钥匙串条目名）、触发工具和重置脚本在 `deploy/demo/tools/`（12-12 从本机演示资料目录 demo-1205 收进来；演示手册在该目录 README.md，截图不在仓库）。
 
 ## 目录结构
 

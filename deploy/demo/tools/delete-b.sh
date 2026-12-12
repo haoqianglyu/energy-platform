@@ -23,7 +23,7 @@ LOCAL=${DEMO_SQL_LOCAL:-}
 STAMP=$(date +%Y%m%d-%H%M%S)
 # q：在库所在的机器上跑 psql（SQL 从标准输入或 -c 来）。本地演练 = 本机 psql；否则 = 服务器上 db 容器里的 psql
 if [ -n "$LOCAL" ]; then
-  BACKUP=${BACKUP:-$HOME/.tomo/workspace/tmp/demo-c/backup-demo-$SITE_DIR-$STAMP}
+  BACKUP=${BACKUP:-${TMPDIR:-/tmp}/backup-demo-$SITE_DIR-$STAMP}
   Q='q() { command psql -h 127.0.0.1 -p 55432 -U postgres -d newco -v ON_ERROR_STOP=1 -qAt -F " | " "$@"; }'
   on_host() { sh; }                                   # 标准输入里的脚本在「库所在的机器」上跑
   remote() { echo "（本地演练，跳过服务器操作）"; }
