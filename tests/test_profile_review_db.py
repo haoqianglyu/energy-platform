@@ -1,4 +1,4 @@
-"""P2-30a-1 点表 AI 导入的逐格确认 / 修改和确认进度（存草稿、「未实测」标记在 P2-30a-2）。纯函数 review_state 不连库；库用例要 TEST_DB_DSN。"""
+"""P2-30a 点表 AI 导入：逐格确认 / 修改和确认进度（30a-1），存草稿、「AI 整理，未实测」标记和 verified_at（30a-2，问题 N12）。纯函数 review_state 不连库；库用例要 TEST_DB_DSN。"""
 import os
 import unittest
 import uuid
@@ -61,6 +61,10 @@ class ReviewStatePureTest(unittest.TestCase):
         self.assertIn((0, "type"), self.pend(rows := edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
         r3 = [{"cells": {"addr": cell(a), "type": cell("uint16"), "fc": cell(f)}} for a, f in (("0", "03"), ("2", "03"), ("2", "04"))]
         self.assertIn((0, "type"), self.pend(edit(edit(r3, 1, "fc", "04"), 2, "fc", "03"), ok(r3, {}, "0:type")))   # r3：别行 fc 换了「下一个点」
+        r4 = [{"cells": {**ROWS[0]["cells"], "order": cell("CDAB")}}, {"cells": {k: v for k, v in ROWS[3]["cells"].items() if k != "order"}}]
+        self.assertIn((1, "order"), self.pend(edit(r4, 0, "order", "ABCD"), ok(r4, {}, "1:order")))   # 没写字节序的行跟着别行变了
+        r4 = edit(r4, 0, "rw", "w")   # Codex r3：别行从「写、跳过」改回可读，整表字节序跟着变
+        self.assertIn((1, "order"), self.pend(edit(r4, 0, "rw", "r"), ok(r4, {}, "1:order")))
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -84,6 +88,8 @@ class ProfileReviewDbTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls.su.execute("UPDATE profile_import SET profile_id = NULL WHERE model_id = %s", (cls.mid,))   # 两表互相引用，先断开
+        cls.su.execute("DELETE FROM model_profile WHERE model_id = %s", (cls.mid,))   # 只有草稿，删得掉
         cls.su.execute("DELETE FROM profile_import WHERE model_id = %s", (cls.mid,))
         cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([auth.token_hash(t) for t in cls.tokens.values()],))
         api.pool = cls._orig
@@ -132,6 +138,89 @@ class ProfileReviewDbTest(unittest.TestCase):
         r = self.review(iid, {"row": None, "field": "addr", "sig": self.sig(iid, None, "addr")}, {"row": 0, "field": "addr", "v": "0x1"})
         self.assertEqual((r.status_code, self.q("SELECT review FROM profile_import WHERE id = %s", iid)[0]), (409, None))
 
+    def draft(self, iid):
+        return self.req("POST", f"{URL}/{iid}/draft", json={"confirm": True, "note": "试"})
+
+    def test_draft(self):
+        iid = self.job()
+        r = self.draft(iid)
+        self.assertEqual((r.status_code, r.json()["code"], len(r.json()["pending"])), (409, "review_incomplete", 2))
+        self.review(iid, {"row": 0, "field": "type", "v": "xx"})
+        self.assertEqual(self.draft(iid).status_code, 422)   # error 先于 pending
+        self.review(iid, {"row": 0, "field": "type", "v": "float32"}, {"row": 1, "field": "unit", "v": "kW"})
+        self.review(iid, {"row": 1, "field": "key", "sig": self.sig(iid, 1, "key")})
+        r = self.draft(iid)
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "saved"), r.text)
+        pid = r.json()["profile_id"]
+        p = self.q("SELECT status, source, import_id, verified_at, note, content FROM model_profile WHERE id = %s", pid)
+        self.assertEqual(p[:5], ("draft", "ai_import", iid, None, "试"))
+        self.assertEqual(([x["key"] for x in p[5]["points"]], p[5]["byte_order"], p[5]["polls"], "scale" in p[5]["points"][1]),
+                         (["u_a", "p_total", "energy_imp_kwh"], "ABCD", [{"fc": 3, "start": 0, "count": 6}], False))
+        self.assertEqual([self.draft(iid).status_code, self.review(iid, {"row": 0, "field": "key", "sig": "x"}).status_code], [409, 409])
+        acts = {a for (a,) in self.su.execute("SELECT action FROM audit_log WHERE target_id IN (%s, %s)", (str(iid), str(pid)))}
+        self.assertLessEqual({"model.import_save", "model.profile_create"}, acts)
+
+    def test_mark_and_verify(self):
+        """问题 N12：宁少勿错地推「试读通过」，每种排除情况各一台网关；最后一台满足全部条件 → 写 verified_at、摘标记。"""
+        from psycopg.types.json import Jsonb
+        iid = self.job()
+        self.review(iid, {"row": 1, "field": "unit", "v": "kW"})
+        self.review(iid, {"row": 1, "field": "key", "sig": self.sig(iid, 1, "key")})
+        pid, url, mark = self.draft(iid).json()["profile_id"], f"/api/admin/models/{self.mid}", "AI 整理，未实测"
+        d = self.req("GET", url).json()
+        self.assertEqual((d["ai_mark"], [p["ai_mark"] for p in d["profiles"] if p["id"] == pid]), (mark, [mark]))
+        with mock.patch.dict(os.environ, {"PROFILE_AI_IMPORT": "0"}):   # 开关关：响应和之前一样，没有这几个键
+            d = self.req("GET", url).json()
+            self.assertFalse({"ai_mark"} & set(d) or {"source", "verified_at", "ai_mark"} & set(d["profiles"][0]))
+        self.assertTrue(self.q("SELECT has_column_privilege('newco_api', 'model_profile', 'verified_at', 'UPDATE')")[0])
+        from newco import gwconfig
+        from newco.api_admin_models import VERIFY_AFTER_S
+        self.assertGreater(VERIFY_AFTER_S, gwconfig.WATCH_S)
+        tenant, sid = self.q("SELECT tenant_id, id FROM station ORDER BY id LIMIT 1")
+        use = {"o": ("o", 999999, [1]), "A": ("a", 999998, [2]), "P": ("m", pid, [2])}   # 设备 d1 用的：(模板名, 版本 id, 内容)；A 和 P 内容一样
+        cases = (  # 每台网关按顺序的下发：(data_source, 状态, ack 几秒前, d1 用哪个)；只有最后一台算实测
+            [("field", "applied", 1000, "P")],                                  # 过了网关的 300 秒、没过 1 小时
+            [("simulated", "applied", 9000, "P")],                              # 模拟数据
+            [("simulated", "applied", 9000, "P"), ("field", "applied", 5000, "P")],   # 模拟改现场：设备没变，不试读
+            [("field", "failed", 5000, "P")], [("field", "received", 5000, "P")],   # 观察窗内回滚 / 没等到新版本数据
+            [("field", "applied", 9000, "A"), ("field", "applied", 5000, "P")],   # 换到内容一样的版本：试读输入没变，不试读
+            [("field", "applied", 9000, "o"), ("simulated", "superseded", 8000, "P"), ("field", "applied", 5000, "P")],   # 中间夹一次：基线说不准
+            [("field", "applied", 9000, "o"), ("field", "applied", 5000, "P")])   # 点表内容变了、现场、已生效且过了 1 小时
+        for n, case in enumerate(cases):
+            gid = f"gw-zr{uuid.uuid4().hex[:6]}"
+            self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, %s, %s, 'rev', 'active')", (gid, tenant, sid))
+            for seq, (src, st, age, u) in enumerate(case, 1):
+                k, v, pts = use[u]
+                content = {"data_source": src, "profiles": {k: {"profile_id": v}}, "templates": {k: {"points": pts}}, "devices": [{"id": "d1", "template": k}]}
+                cid = self.q("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s) RETURNING id",
+                             gid, seq, f"{seq:012x}", Jsonb(content))[0]
+                self.su.execute("INSERT INTO gateway_config_push (gateway_id, config_id, seq, status, initiator_role, ack_applied_at) "
+                                "VALUES (%s, %s, %s, %s, 'platform', now() - make_interval(secs => %s))", (gid, cid, seq, st, age))
+            self.req("GET", url)
+            at = self.q("SELECT verified_at FROM model_profile WHERE id = %s", pid)[0]
+            self.assertEqual(at is not None, n == len(cases) - 1, case)
+        p = next(p for p in self.req("GET", url).json()["profiles"] if p["id"] == pid)   # 型号上的标记看全部版本（别的用例还留着未实测的草稿）
+        self.assertEqual((p["ai_mark"], p["verified_at"] is not None), (None, True))
+        self.req("GET", url)   # 幂等：已写过的不再改
+        self.assertEqual(self.q("SELECT verified_at FROM model_profile WHERE id = %s", pid)[0], at)
+
+    def test_draft_order_and_custom_names(self):
+        """字节序认不出（小端）→ error，存不了；原文没写 → 标黄要确认；CUSTOM_POINTS 关时 x_ 点的名称照样进草稿。"""
+        rows = [{"cells": {**r["cells"], "order": cell("小端")}} for r in (ROWS[0], ROWS[1], ROWS[3])]
+        iid = self.job(rows=rows)
+        self.assertEqual({x["code"] for x in self.req("GET", f"{URL}/{iid}/review").json()["errors"]}, {"order_ambiguous"})
+        self.assertEqual(self.draft(iid).status_code, 422)
+        rows = [{"cells": {k: v for k, v in r["cells"].items() if k != "order"}} for r in ROWS[:2] + ROWS[3:]]
+        iid = self.job(rows=[*edit(rows, 1, "key", "p_total"), {"cells": {"name": cell("柜内温度"), "addr": cell("6"), "type": cell("uint16"), "unit": cell("°C")}}])
+        with mock.patch.dict(os.environ, {"CUSTOM_POINTS": "0"}):
+            pend = self.req("GET", f"{URL}/{iid}/review").json()["pending"]
+            self.assertEqual({(p["row"], p["field"]) for p in pend}, {(0, "order"), (1, "order"), (1, "unit"), (2, "order"), (3, "key")})   # 3：custom_off
+            self.review(iid, *[{"row": p["row"], "field": p["field"], "sig": p["sig"]} for p in pend])
+            r = self.draft(iid)
+        pts = self.q("SELECT content FROM model_profile WHERE id = %s", r.json()["profile_id"])[0]["points"]
+        self.assertEqual([(p["key"][:2], p.get("name")) for p in pts], [("u_", None), ("p_", None), ("en", None), ("x_", "柜内温度")])
+        self.assertEqual((pts[1]["unit"], pts[1]["scale"]), ("kW", 0.001))   # 原文 W：确认换算后倍率乘 0.001 进了草稿
+
     def test_gate(self):
         iid = self.job()
         self.assertEqual(self.req("GET", f"{URL}/{iid}/review", who="east").status_code, 403)
@@ -145,4 +234,5 @@ class ProfileReviewDbTest(unittest.TestCase):
         r = self.req("POST", f"{URL}/{iid}/review", content=(b"x" * 65536 for _ in range(5)), headers={"Content-Type": "application/json"})
         self.assertEqual((r.status_code, r.json()["code"]), (413, "too_large"))
         with mock.patch.dict(os.environ, {"PROFILE_AI_IMPORT": "0"}):
-            self.assertEqual([self.req(m, f"{URL}/{iid}/review", json={}).status_code for m in ("GET", "POST")], [404, 404])
+            self.assertEqual([self.req(m, f"{URL}/{iid}/{p}", json={}).status_code for m, p in (("GET", "review"), ("POST", "review"), ("POST", "draft"))],
+                             [404, 404, 404])

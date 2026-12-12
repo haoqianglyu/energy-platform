@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-12 · P2-30a-2：点表 AI 导入存草稿、「AI 整理，未实测」标记（开关 `PROFILE_AI_IMPORT`，默认 0）
+
+- 新增 `POST /api/admin/profile-imports/{id}/draft`（`{"confirm": true, "note"?}`，只给平台管理员，开关关时 404）：确认完的结果按程序检查换算好的测点拼成点表（轮询块按地址自动生成，同点表上传预演；量程不进点表），存成该用法的新**草稿**版本（`source = ai_import`、`import_id`；`x_` 自定义点总带名称，不管 `CUSTOM_POINTS` 开没开，发布时再由开关决定），任务 → `saved`，返回任务。确认进度里字节序认不出或有歧义（如「小端」）改成 error（存不了，否则网关会按 ABCD 读），原文没写字节序改成要确认的 warn。还有 error 级问题、字节序不止一种、没有可导入的测点、拼成的点表有行放不进或装不到网关上 → 422；标黄的格没确认完 → 409 `review_incomplete`（新错误码，响应顶层 `pending` 列出前 100 个）；任务不在 `need_review`、型号已停产 / 用法已停用 → 409。没有直接发布的入口，发布照常走点表发布。审计 `model.import_save`、`model.profile_create`。
+- `GET /api/admin/models/{id}`：开关开时每个点表版本多 `source`、`verified_at`、`ai_mark`，顶层多 `ai_mark`（有可见版本是 AI 导入且没实测时为「AI 整理，未实测」）；开关关时响应不变。`verified_at`（问题 N12，不改 configd；库里没有逐台试读结果，宁少勿错）：某次下发已 `applied`（回执 + 新版本数据）且 ack 已过 1 小时（网关观察窗 300 秒只算运行时间）、配置的数据来源是现场、用这个版本的设备进了试读（同网关上一份生效的配置里没有这台设备，或它那时的点表内容不同）、版本是 modbus → 写上那次生效的时间；只写空的，写过不再改。「已实测」只说明现场读通了，不代表倍率、字节序核对过；设备实例覆盖（字节序、倍率）会让试读跑的是覆盖后的点表，这里不区分。
+
 ## 2026-12-12 · P2-30a-1：点表 AI 导入逐格确认（开关 `PROFILE_AI_IMPORT`，默认 0；只给平台管理员，关时 404）
 
 新增 `GET /api/admin/profile-imports/{id}/review`（确认进度：套上人改的值跑程序检查，返回 `status`、每行 `cells`（改过的带 `edited: true`）/ `issues` / `point`、整表 `issues`、还没确认的标黄格 `pending`（`{row, field, sig}`，`row` 空 = 整表）、error 级 `errors`、`review`（没有时 `{}`）；没有整理结果 → 409，已失败 / 已取消另有提示）和 `POST .../review`（`{"cells": [{"row", "field", "v"? , "sig"?}]}`，≤ 500 格，请求体 ≤ 256 KB 否则 413：先按带 `v` 的改值（`v` 只收字符串 / 数字 / null，改完还黄的要再确认），再确认带 `sig` 的格：`sig` 要等于 pending 里给的、且在锁内和改完后的现在签名一致，否则 409「已变化，请刷新」；确认不带 sig、改值带 sig、同一格出现两次 → 422。签名 = flag + warn 的 code、msg + 参与检查的值（行级为本行全部值，整表为本列等几列），变了就重新标黄，宁可多标；任务不在 `need_review` → 409；审计 `model.import_review`）。标黄 = 格上有 AI 的 `flag` 或程序检查报 warn；skip 的行不用确认。存草稿和「AI 整理，未实测」标记在 P2-30a-2。
