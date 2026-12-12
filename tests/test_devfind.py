@@ -241,6 +241,10 @@ class ParenNameTest(unittest.TestCase):
         D = devfind.Device
         devs = [D(1, "a", "空压机（备用）", type_name="空压机"), D(2, "b", "1号空压机", type_name="空压机"), D(3, "c", "2号空压机", type_name="空压机")]
         self.assertEqual(devfind.verdict(devfind.find("空压机", devs)), "ambiguous")
+        devs = [D(1, "a", "三通阀（备用）"), D(2, "b", "1号三通阀")]   # Codex r2：「三」是名称的一部分，不是编号
+        self.assertEqual(devfind.verdict(devfind.find("三通阀", devs)), "ambiguous")
+        c = devfind.find("一号空压机", [D(1, "a", "一号空压机（75 kW）"), D(2, "b", "2号空压机")])   # 中文编号照样算
+        self.assertEqual((devfind.verdict(c), c[0].device.code), ("unique", "a"))
         for devs, q, want in (([D(1, "a", "1# 空压机"), D(2, "b", "1# 空压机（备用）")], "1号空压机", "a"),
                               ([D(1, "a", "冷却塔"), D(2, "b", "冷却塔(东)")], "冷却塔", "a"),
                               ([D(1, "a", "1# 空压机"), D(2, "b", "1# 空压机（备用）")], "1# 空压机（备用）", "b")):

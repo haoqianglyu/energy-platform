@@ -902,7 +902,8 @@ class OpRequestTest(unittest.TestCase):
                    "麻烦说下1号空压机启动过几次", "帮我算一下昨天开机多长时间", "请问1号空压机启动了没有"):
             self.assertFalse(chat.is_op(qs), qs)
         for qs in ("请启动多台空压机，然后查看功率", "请启动过载保护，然后查看状态", "请打开过滤器，然后看一下压力",   # 评审 r1：仍是操作
-                   "帮我打开多功能电表看看数据", "请启动几台空压机，查一下功率", "请把告警复位，再查一下", "请统一关掉空压机后查看功率"):
+                   "帮我打开多功能电表看看数据", "请启动几台空压机，查一下功率", "请把告警复位，再查一下", "请统一关掉空压机后查看功率",
+                   "请把计算机房空调关掉，然后看下温度", "请帮我启动后查看功率"):
             self.assertTrue(chat.is_op(qs), qs)
         for qs in ():
             self.assertFalse(chat.is_op(qs), qs)
@@ -1142,6 +1143,13 @@ class LiveFixesTest(unittest.TestCase):
         self.assertEqual(chat.tag_devices("运行中：c1、c2", {**d, "c2": "2# 空压机"}), "运行中：1# 空压机（75 kW 定频，c1）、2# 空压机（c2）")
         self.assertEqual(self.post("1# 空压机（c1）在跑"), "1# 空压机（75 kW 定频，c1）在跑")
         self.assertEqual(chat.tag_devices("状态（2号空压机）正常", {"ac-2": "2号空压机"}), "状态（2号空压机）正常")
+        # Codex r2
+        self.assertEqual(chat.fix_codes("1号空压机（b2）运行", {"a1": "1号空压机", "b2": "1号空压机（备用）"}), "1号空压机（b2）运行")
+        self.assertEqual(chat.tag_devices("1号空压机（b2）运行", {"a1": "1号空压机", "b2": "1号空压机（备用）"}), "1号空压机（b2）运行")
+        self.assertEqual(chat.tag_devices("状态（详情（温度），c1）正常", {"c1": "1号空压机"}), "状态（详情（温度），c1）正常")
+        self.assertEqual(chat.tag_devices("1号空压机（启停状态正常，设备位号为c1）运行", {"c1": "1号空压机"}),
+                         "1号空压机（启停状态正常，设备位号为c1）运行")
+        self.assertEqual(chat.tag_devices("（备注）1号空压机在跑", {"c1": "1号空压机"}), "（备注）1号空压机（c1）在跑")
 
     def test_steps_hide_guessed_point_error(self):
         """模型和 find_device 同一批猜了个不存在的测点：失败只给模型，步骤里不出「出错」。"""

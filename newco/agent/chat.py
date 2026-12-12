@@ -173,9 +173,9 @@ _OP_SAID = re.compile(r"(不能|无法|不支持).{0,12}(操作|远程|控制)")
 # 后面跟着查询也算操作请求（「请启动2号空压机，然后查看功率」）。查询词只用来排除没有这种结构的句子。
 # 线上 12/12：「请告诉我1号空压机今天启动了几次」被当成操作。动词后面接「了几 / 过几 / 了没 / 多少 / 多久」是在问发生过的事，
 # 中间有「告诉 / 统计 / 计算」是让平台报数，都不算。只排除这些词，不排除单字（「打开过滤器」「复位告警」「启动几台」仍是操作，评审 r1）。
-_OP_MID = r"(?:(?!告诉|统计|计算)[^，。,；;？?！!看查析]){0,15}?"
+_OP_MID = r"(?:(?!告诉|统计|计算(?!机))[^，。,；;？?！!看查析]){0,15}?"
 _OP_STRONG = re.compile(r"(?:把|帮我|帮忙|请(?!问)|麻烦)" + _OP_MID + r"(?:" + _OP_VERB.pattern +
-                        r")(?!以来|之前|之后|前|后|时间|原因|记录|次数|多久|多少|多长|的|了[吗没几多]|过[吗没几多的]|几次)")
+                        r")(?!以来|之前|之后|前(?![查看])|后(?![查看])|时间|原因|记录|次数|多久|多少|多长|的|了[吗没几多]|过[吗没几多的]|几次)")
 
 
 def is_op(question: str) -> bool:
@@ -273,8 +273,8 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
         keys.setdefault(devfind.key(n), set()).add(c)
         if m := _TAIL_PAREN.match(n):   # 「1# 空压机（c1）」：只写了括号前那段，也认（只对得上一台时）
             core.setdefault(devfind.key(m.group(1)), set()).add(c)
-    for k, cs in core.items():
-        keys.setdefault(k, cs)
+    for k, cs in core.items():   # 和别台的全名撞了（「1号空压机」和「1号空压机（备用）」）：对不上唯一一台，不改（Codex r2）
+        keys[k] = keys.get(k, set()) | cs
 
     def sub(m):
         head = m.group(1) + (f"（{m.group(2)}）" if m.group(2) else "")
@@ -290,9 +290,14 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
 
 
 def _in_paren(text: str, i: int) -> bool:
-    """text[i] 是不是在一对括号里面（前面最近的左括号在最近的右括号之后）。"""
-    head = text[:i]
-    return max(head.rfind("（"), head.rfind("(")) > max(head.rfind("）"), head.rfind(")"))
+    """text[i] 是不是在括号里面（按层数数：前面左括号比右括号多）。"""
+    depth = 0
+    for ch in text[:i]:
+        if ch in "（(":
+            depth += 1
+        elif ch in "）)" and depth:
+            depth -= 1
+    return depth > 0
 
 
 def tag_devices(text: str, devices: dict[str, str]) -> str:
@@ -301,12 +306,13 @@ def tag_devices(text: str, devices: dict[str, str]) -> str:
     已经在括号里的位号、名称（「东边那台（c1）」「…（75 kW 定频，c1）」「状态（1# 空压机）」），和后面括号里已带位号的名称
     （「2号空压机（启停，c2）」）不再补：补了就是两层括号（12/12 线上）。"""
     names = list(devices.values())
+    codes = "|".join(re.escape(c) for c in sorted(devices, key=len, reverse=True))
     alts = []   # (优先级, 正则, 名称, 位号, 完整写法？)：完整写法最先，其次按字面长度（「2号空压机2」先于「2号空压机」）
     for c, n in devices.items():
         full = [re.escape(device_label(n, c)), rf"{re.escape(n)}\s*[（(]\s*{re.escape(c)}\s*[)）]"]
         alts.append((1000, "|".join(full), n, c, True))
         alts.append((len(c), rf"(?<![{CODE_CH}]){re.escape(c)}(?![{CODE_CH}])", n, c, False))
-        has_code = rf"(?!\s*[（(][^（()）\n]{{0,20}}?[，,、]\s*{re.escape(c)}\s*[)）])"   # 后面的括号里已写了位号
+        has_code = rf"(?!\s*[（(][^（()）\n]{{0,20}}?(?<![{CODE_CH}])(?:{codes})\s*[)）])"   # 后面的括号里已写了（本轮任一台的）位号
         if names.count(n) == 1:
             alts.append((len(n), NAME_LEFT + re.escape(n) + has_code + NAME_RIGHT, n, c, False))
             if (m := _TAIL_PAREN.match(n)) and [x for x in names if _TAIL_PAREN.sub(r"\1", x) == m.group(1)] == [n]:

@@ -169,7 +169,7 @@ def _ratio(a: str, b: str) -> float:
 
 
 _PAREN = re.compile(r"[（(][^（）()]*[)）]")
-_MARK = re.compile(r"[0-9a-z]")
+_MARK = re.compile(r"[0-9a-z]|[零〇一二两三四五六七八九十百]+号")   # 编号：数字、字母，或「一号」这类中文编号（「三通阀」的「三」不算，Codex r2）
 CORE = 0.85           # 去掉括号那段的名称 / 别名：够 unique，又比说全名的低一个 CLOSE 以上（「1# 空压机」和「1# 空压机（备用）」都在时全名那台胜出）
 
 
@@ -189,7 +189,8 @@ def _terms(d: Device) -> list[tuple[str, str, str, float]]:
             seen.add((f, k))
             out.append((f, t, k, WEIGHT[f]))
     for f, t in raw:
-        if f in ("name", "alias") and (c := _core(t)) and c != t and (k := key(c)) and _MARK.search(k) and (f, k) not in seen:
+        if (f in ("name", "alias") and (c := _core(t)) and c != t and (k := key(c)) and _MARK.search(_base(c, syn=False))
+                and (f, k) not in seen):
             seen.add((f, k))
             out.append((f, c, k, CORE))
     return out
