@@ -139,7 +139,8 @@ class ProfileEvalTest(unittest.TestCase):
         self.assertTrue(ev.ok("scale", "0.1", 0.1, None) and ev.ok("scale", None, 1, None))
         self.assertTrue(ev.ok("rw", "R/W", "rw", None) and ev.ok("rw", None, ["r", None], None))
         self.assertTrue(ev.ok("fc", "FC03", 3, None))
-        self.assertTrue(ev.ok("order", "高字在前", "ABCD", None))
+        self.assertTrue(ev.ok("order", "高字在前", "ABCD", None) and ev.ok("range", "-10 至 10", "-10 to 10", None))
+        self.assertFalse(ev.ok("range", "10 to 10", "-10 to 10", None))
         self.assertFalse(ev.ok("order", "ABCD", None, None))   # 原文没写字节序：猜了就算错
         self.assertTrue(ev.ok("addr", "0x0A28", 2600, "hex"))
 

@@ -18,6 +18,6 @@
     {"addr": 3312, "name": "Nitrogen Oxides index", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "o to 500"},
     {"addr": 3313, "name": "PM2.5 particulate matter concentration", "key": null, "type": "uint16", "scale": 1, "unit": "µg/m³", "rw": "r", "fc": "*", "order": null, "range": "0 to 1000"},
     {"addr": 3314, "name": "Volatile Organic Compounds index", "key": null, "type": "uint16", "scale": 1, "unit": null, "rw": "r", "fc": "*", "order": null, "range": "0 to 500"},
-    {"addr": 3320, "name": "Custom Name", "key": null, "type": "string[8]", "scale": 1, "unit": null, "rw": "rw", "fc": "*", "order": null, "range": null}
+    {"addr": 3320, "name": "Custom Name", "key": null, "type": ["string[8]", "string"], "scale": 1, "unit": null, "rw": "rw", "fc": "*", "order": null, "range": null}
   ]
 }

@@ -99,7 +99,7 @@ def _norm(field: str, v, mode, gold: bool):
         return RW.get(_squash(v), _squash(v))
     if field == "key":
         return v if v in keys() else None   # 不在标准字典里的建议点名，程序检查会转成 x_ 自定义点，算「没对上」
-    return _squash(v)   # name / range
+    return re.sub(r"~|～|to|至|到", "~", re.sub(r"\s+", "", str(v)).lower()) if field == "range" else _squash(v)   # range 保留负号
 
 
 def ok(field: str, got, want, mode) -> bool:
