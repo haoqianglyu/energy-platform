@@ -119,3 +119,15 @@ test('runSplit：一队抛错时等另一队跑完再抛（不打断另一队在
   await assert.rejects(runSplit(jobs, 4), /普通页出错/)
   assert.ok(glDone, '抛错前 GL 队应已跑完')
 })
+
+test('runSplit：n = 1 时两队也不重叠（MOBILE_CONCURRENCY=1 一页一页来）', async () => {
+  let live = 0, max = 0
+  const mk = (gl) => ({ gl, run: async () => { live++; max = Math.max(max, live); await new Promise((r) => setTimeout(r, 10)); live-- } })
+  await runSplit([mk(true), mk(false), mk(true), mk(false)], 1)
+  assert.equal(max, 1)
+})
+
+test('runSplit：两队都抛错时抛普通队的', async () => {
+  const jobs = [{ gl: true, run: async () => { throw new Error('GL 页出错') } }, { gl: false, run: async () => { await new Promise((r) => setTimeout(r, 10)); throw new Error('普通页出错') } }]
+  await assert.rejects(runSplit(jobs, 4), /普通页出错/)
+})

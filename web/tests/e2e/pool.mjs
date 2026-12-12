@@ -39,6 +39,7 @@ export const readyTimeout = (pg) => (pg?.gl ? GL_READY_MS : READY_MS)
 // 一队抛错时等另一队也跑完再抛（调用方抛错后马上关浏览器，不能打断另一队在跑的检查）；两队都抛错时抛普通队的
 export async function runSplit(jobs, n) {
   const gl = jobs.filter((j) => j.gl), other = jobs.filter((j) => !j.gl)
+  if (n === 1) return [await pool(other, 1, (j) => j.run()), await pool(gl, 1, (j) => j.run())]   // MOBILE_CONCURRENCY=1：真的一页一页来（查并发问题用）
   const rs = await Promise.allSettled([pool(other, n, (j) => j.run()), pool(gl, 1, (j) => j.run())])
   const bad = rs.find((r) => r.status === 'rejected')
   if (bad) throw bad.reason
