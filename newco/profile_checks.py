@@ -91,18 +91,19 @@ def _plc(v):
 
 def address_mode(rows: list[dict]) -> tuple[str | None, list[dict]]:
     """全表统一判断地址写法：hex / dec / plc（40001 写法，要减偏移）；混在一起判断不了返回 None，问人。"""
-    rs = [(parse_addr(_v(r, "addr")), _typ(r)) for i, r in enumerate(rows) if not _skip(i, r)]   # 不导入的行不参与判断
-    parsed = [p for p, _ in rs]
+    rs = [(parse_addr(a), _typ(r), str(a).lower()) for i, r in enumerate(rows) if not _skip(i, r) for a in [_v(r, "addr")]]   # 不导入的行不参与判断
+    parsed = [p for p, _, _ in rs]
     kinds = {p[0] for p in parsed if p}
     if not kinds:
         return None, []
     if "hex" in kinds:
         if "dec" in kinds:
             return None, [issue("addr_notation", "error", None, "addr", "地址的写法混在一起（有十六进制也有十进制数字），判断不了，请逐个核对地址")]
-        return "hex", ([issue("addr_hex", "info", None, "addr", "地址按十六进制读（表里有 0x / H 或 A–F 写法），没带前缀的数字也按十六进制")]
-                       if "bare" in kinds else [])
+        return "hex", ([issue("addr_hex", "warn", None, "addr", "地址按十六进制读（表里有 0x / H 或 A–F 写法），没带 0x / H 的（D100、1A、纯数字）"
+                                                     "也按十六进制；若是 PLC 的 D 寄存器号或十进制地址会读错，请核对")]
+                       if any(p and not re.search(r"0x|[0-9a-f]h", a) for p, _, a in rs) else [])
     # 1xxxx 区只有位 / 没写类型的行才算 40001 写法的证据（寄存器类型的 10100 多半是原始十进制地址）
-    plc = sum(bool(z) and (z[1] != 2 or t in (None, "bit")) for p, t in rs if p for z in [_plc(p[1])])
+    plc = sum(bool(z) and (z[1] != 2 or t in (None, "bit")) for p, t, _ in rs if p for z in [_plc(p[1])])
     nums = [int(p[1]) for p in parsed if p]
     if plc == len(nums):
         return "plc", [issue("addr_plc", "warn", None, "addr", "地址按 40001 / 30001 这种从 1 起算的写法减了偏移；"
@@ -237,9 +238,9 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
     sc_cell, unit_cell = _v(row, "scale"), _v(row, "unit")
     unit_cell = None if unit_cell is None else str(unit_cell)   # 29a 原样保留的数字单位格（0.1）也要拆倍率
     scale, unit_in_scale = (1.0, None) if sc_cell is None else parse_scale(sc_cell)
-    if scale is None:
+    if scale is None or unit_in_scale and norm_unit(unit_in_scale) not in _units():   # 「1/10 A」「1:10」「1,000」「1位小数」
         out.append(issue("scale_bad", "error", i, "scale", f"倍率「{sc_cell}」认不出，请改成数字"))
-        scale = 1.0
+        scale, unit_in_scale = 1.0, None
     us, ur = parse_scale(unit_cell) if isinstance(unit_cell, str) and re.match(r"[\d.]", unit_cell) else (None, None)
     # 「1/min」「1/s」是单位本身，不拆；系数为 1 时剩下的得是认得的单位才拆；只写「0.1」也算倍率
     split = us is not None and not (ur or "").startswith("/") and (us != 1 or bool(ur) and norm_unit(ur) in _units())

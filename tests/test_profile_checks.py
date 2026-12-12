@@ -32,6 +32,8 @@ class AddressTest(unittest.TestCase):
     def test_hex_whole_table(self):
         out, _ = run([row(addr="0x0010", type="uint16"), row(addr="0011", type="uint16"), row(addr="001AH", type="uint16")])
         self.assertEqual([r["point"]["addr"] for r in out], [16, 17, 26])
+        self.assertEqual([[(x["code"], x["level"]) for x in run([row(addr=a, type="uint16") for a in t])[1]] for t in (("0x10", "D100"), ("0x10", "11h"))],
+                         [[("addr_hex", "warn")], []])   # 没带 0x / H 的要人核对
 
     def test_mixed_notation_asks_human(self):
         for a, b in (("0x10", 17), ("40001", "100")):
@@ -216,6 +218,7 @@ class ReviewTest(unittest.TestCase):   # 评审 r1 / r2 的回归
         self.assertEqual([PC.norm_unit(u) for u in ("mW", "kwh", "mpa", "MPA", "mPa")], ["mW", "kWh", "MPa", "MPa", "mPa"])
         self.assertEqual([PC.parse_scale(x)[0] for x in ("10⁻¹", "×10^-2", "10^-2", "2×10⁻¹", "10^", "0.1倍")], [0.1, 0.01, 0.01, 0.2, None, 0.1])
         self.assertEqual(run([row(addr=0, type="uint16", unit=0.1)])[0][0]["point"]["scale"], 0.1)   # 数字单位格
+        self.assertEqual(has(run([row(addr=0, type="uint16", scale=x) for x in ("1/10 A", "1:10", "1,000", "1位小数", "0.1A")])[0], "scale_bad"), [True] * 4 + [False])
 
     def test_overlap_order_custom(self):
         out, _ = run([row(addr=10, type="float32", order="LITTLE"), row(addr=10, type="uint16"), row(addr=11, type="uint16")])
