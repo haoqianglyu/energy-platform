@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime, time, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.routing import APIRoute
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
 from starlette.concurrency import run_in_threadpool
 
 from . import api as A
@@ -41,6 +42,8 @@ class _GatedRoute(APIRoute):
             if not PI.enabled():
                 raise ApiError(404, "点表 AI 导入未开启", "not_found")
             await run_in_threadpool(_gate_only, request)
+            if request.method == "POST" and request.scope["path"] != BASE:   # JSON 请求体解析前限 256 KB（上传自己限 8 MB）
+                request._body = await _read_body(request, JSON_MAX, f"请求体超过 {JSON_MAX // 1024} KB")
             return await handler(request)
         return gated
 
@@ -50,6 +53,7 @@ BASE = "/api/admin/profile-imports"
 TZ = ZoneInfo("Asia/Shanghai")   # 全平台每天合计按北京时间的自然日
 IMPORT_LOCK = 7207   # pg_advisory_xact_lock(7207, 0)：建任务排队，全平台每天的上限不会被并发冲破（命名空间同 api_ai.CHAT_LOCK 7206）
 MB = PI.MAX_BYTES // 1024 // 1024
+JSON_MAX = 256 * 1024   # /api/* 在 Caddy 上没有 request_body 上限，确认、取消的 JSON 请求体在这里限
 ImportId = Annotated[int, Path(description="导入任务 id")]
 COLS = ("id", "model_id", "variant_id", "filename", "mime", "size", "sha256", "scope", "status", "tokens", "cost_cny",
         "duration_s", "error", "profile_id", "created_by", "created_at", "started_at", "finished_at")
@@ -122,17 +126,17 @@ UPLOAD_RATE = (f"文件 ≤ {MB} MB，超了 413 too_large。每天（北京时�
                "上限在 config/agent.yaml 的 profile_import 段（每次 2 元、每天 10 元、每天 50 次）。")
 
 
-async def _read_body(request: Request) -> bytes:
+async def _read_body(request: Request, cap: int = PI.MAX_BYTES, what: str = f"文件超过 {MB} MB") -> bytes:
     cl = request.headers.get("content-length") or "0"
     size = int(cl) if cl.isdigit() else 0
     buf = bytearray()
-    if size <= PI.MAX_BYTES:
+    if size <= cap:
         async for chunk in request.stream():
             buf += chunk
-            if len(buf) > PI.MAX_BYTES:
+            if len(buf) > cap:
                 break
-    if size > PI.MAX_BYTES or len(buf) > PI.MAX_BYTES:
-        raise ApiError(413, f"文件超过 {MB} MB", "too_large")
+    if size > cap or len(buf) > cap:
+        raise ApiError(413, what, "too_large")
     return bytes(buf)
 
 
@@ -258,9 +262,9 @@ def import_cancel(import_id: ImportId, body: ImportCancelBody, request: Request)
 
 # ---------- 逐格确认（P2-30a-1；存草稿在 P2-30a-2，要求 pending、errors 都为空） ----------
 FIELDS = ("key", "name", "addr", "fc", "type", "order", "scale", "unit", "rw", "range")   # 同 agent/profile_organize.FIELDS
-Field_ = Literal[FIELDS]
-_REVIEW_DOC = ("review 记录：`{\"cells\": {\"行:字段\": {\"by\": 用户 id, \"at\": 时间, \"v\"?: 改成的值}}}`，整表问题的行写 `*`。"
-               "标黄 = AI 两遍不一致 / 把握低 / 只在一遍里出现的格（格上有 flag），和程序检查（profile_checks）报 warn 的格；"
+_REVIEW_DOC = ("review 记录：`{\"cells\": {\"行:字段\": {\"by\": 用户 id, \"at\": 时间, \"v\"?: 改成的值, \"sig\"?: 确认时这格的签名}}}`，"
+               "整表问题的行写 `*`。标黄 = AI 两遍不一致 / 把握低 / 只在一遍里出现的格（格上有 flag），和程序检查（profile_checks）报 warn 的格；"
+               "签名 = 当前值 + flag + warn 的 (code, msg)，确认后其中任何一样变了就重新标黄；"
                "error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。")
 
 
@@ -268,8 +272,13 @@ def _ck(row: int | None, field: str | None) -> str:
     return f"{'*' if row is None else row}:{field or ''}"
 
 
+def _sig(v, flags, warns: list[dict]) -> str:
+    return hashlib.sha256(json.dumps([v, sorted(flags or []), sorted((x["code"], x["msg"]) for x in warns)], default=str).encode()).hexdigest()[:16]
+
+
 def review_state(result, review, category: str | None) -> dict:
-    """AI 整理结果 + 人工确认记录 → 套上人改的值后跑程序检查，列出还没确认的标黄格（pending）和必须改的问题（errors）。纯函数。"""
+    """AI 整理结果 + 人工确认记录 → 套上人改的值后跑程序检查，列出还没确认的标黄格（pending）和必须改的问题（errors）。纯函数。
+    sigs：现在标黄的格 → 签名；确认记录里的签名和它对不上（或没确认过）就算 pending。"""
     done = (review or {}).get("cells") or {}
     rows = []
     for i, r in enumerate(x for x in ((result or {}).get("rows") or []) if isinstance(x, dict)):
@@ -280,27 +289,24 @@ def review_state(result, review, category: str | None) -> dict:
                 cells[f] = {**{k: x for k, x in old.items() if k != "flag"}, "v": done[_ck(i, f)]["v"], "edited": True}
         rows.append({**r, "cells": cells})
     chk = PC.check_result(rows, category)
-    pending, errors = {}, []
-    for i, r in enumerate(chk["rows"]):
+    sigs, pending, errors = {}, [], []
+    for i, r in [*enumerate(chk["rows"]), (None, {"cells": {}, "issues": chk["issues"]})]:
         if any(x["level"] == "skip" for x in r["issues"]):
             continue
-        yellow = {f for f, c in r["cells"].items() if isinstance(c, dict) and c.get("flag")}
-        yellow |= {x["field"] for x in r["issues"] if x["level"] == "warn"}
-        pending.update({_ck(i, f): {"row": i, "field": f} for f in sorted(yellow, key=str)})
+        warns = [x for x in r["issues"] if x["level"] == "warn"]
+        flags = {f: c["flag"] for f, c in r["cells"].items() if isinstance(c, dict) and c.get("flag")}
+        for f in sorted(set(flags) | {x["field"] for x in warns}, key=str):
+            c = r["cells"].get(f)
+            sigs[_ck(i, f)] = _sig(c.get("v") if isinstance(c, dict) else None, flags.get(f), [x for x in warns if x["field"] == f])
+            if (done.get(_ck(i, f)) or {}).get("sig") != sigs[_ck(i, f)]:
+                pending.append({"row": i, "field": f})
         errors += [x for x in r["issues"] if x["level"] == "error"]
-    errors += [x for x in chk["issues"] if x["level"] == "error"]
-    pending.update({_ck(None, x["field"]): {"row": None, "field": x["field"]} for x in chk["issues"] if x["level"] == "warn"})
-    return {"rows": chk["rows"], "issues": chk["issues"], "review": review,
-            "pending": [p for k, p in pending.items() if k not in done], "errors": errors}
+    return {"rows": chk["rows"], "issues": chk["issues"], "review": review, "pending": pending, "errors": errors, "sigs": sigs}
 
 
 class ImportReviewOut(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [{
-        "id": 31, "status": "need_review", "issues": [], "errors": [], "pending": [{"row": 0, "field": "unit"}],
-        "rows": [{"cells": {"unit": {"v": "W", "conf": 0.9}},
-                  "issues": [{"code": "unit_convert", "level": "warn", "row": 0, "field": "unit", "msg": "单位 W 换成标准点的 kW，倍率乘 0.001，请确认"}],
-                  "point": {"addr": 2, "fc": 3, "type": "float32", "key": "p_total", "scale": 0.001, "unit": "kW"}}],
-        "review": {"cells": {"0:key": {"by": 1, "at": "2026-12-12T10:00:00+08:00"}}}}]})
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 31, "status": "need_review", "rows": [], "issues": [], "errors": [],
+                                                              "pending": [{"row": 0, "field": "unit"}], "review": None}]})
     id: int = Field(description="任务 id")
     status: str = Field(description="任务状态（只有 need_review 能确认）")
     rows: list[dict] = Field(description="套上人改的值后的点表：每行 {cells（人改过的格带 edited: true）, issues, point}，"
@@ -314,58 +320,62 @@ class ImportReviewOut(BaseModel):
 class ImportReviewCell(BaseModel):
     model_config = ConfigDict(extra="forbid")
     row: int | None = Field(ge=0, le=100000, description="行下标（从 0 起，同 rows）；null = 整表问题，只能确认")
-    field: Field_ = Field(description="字段")
-    v: Annotated[str, Field(max_length=200)] | Annotated[float, Field(allow_inf_nan=False)] | None = Field(
-        default=None, description="给了 = 改成这个值（null = 清空），也算确认；不给 = 确认原值（之前改过的值保留）")
+    field: Literal[FIELDS] = Field(description="字段")
+    v: Annotated[StrictStr, Field(max_length=200)] | Annotated[StrictFloat, Field(allow_inf_nan=False)] | None = Field(
+        default=None, description="给了 = 改成这个值（null = 清空；改完还黄的要再确认）；不给 = 确认这格现在的样子（只收现在标黄的格，之前改过的值保留）")
 
 
 class ImportReviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"cells": [
-        {"row": 4, "field": "addr", "v": "0x0012"}, {"row": None, "field": "addr"}]}]})
+        {"row": 4, "field": "addr", "v": "0x0012"}]}]})
     cells: list[ImportReviewCell] = Field(min_length=1, max_length=500, description="要确认 / 修改的格")
 
 
-def _locked(c, import_id: int) -> tuple:
-    r = c.execute("SELECT i.status, i.result, i.review, m.category_code FROM profile_import i "
-                  "JOIN device_model m ON m.id = i.model_id WHERE i.id = %s FOR UPDATE OF i", (import_id,)).fetchone()
+def _load(c, import_id: int, lock: bool) -> tuple:
+    r = c.execute("SELECT i.status, i.result, i.review, m.category_code FROM profile_import i JOIN device_model m ON m.id = i.model_id "
+                  "WHERE i.id = %s" + (" FOR UPDATE OF i" if lock else ""), (import_id,)).fetchone()
     if not r:
         raise ApiError(404, "导入任务不存在", "not_found")
-    if r[0] != "need_review":
+    if lock and r[0] != "need_review":
         raise ApiError(409, f"任务是 {r[0]}，只有等人确认（need_review）的任务能确认", "conflict")
+    if r[1] is None:
+        raise ApiError(409, {"failed": "任务已失败，没有整理结果（原因见任务详情的 error）", "cancelled": "任务已取消，没有整理结果"}
+                       .get(r[0], "AI 还没整理完"), "conflict")
     return r
 
 
 @router.get(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ImportReviewOut, summary="点表 AI 导入：确认进度",
-            responses=_errs((409, "还没整理完（没有 result）（conflict）")), openapi_extra=_doc())
+            responses=_errs((409, "没有整理结果：还没整理完、已失败或已取消（conflict）")), openapi_extra=_doc())
 def import_review_get(import_id: ImportId, request: Request):
     """套上人改的值后跑程序检查的结果、还没确认的标黄格和必须改的问题。不加锁、不改库。"""
     with A.pool.connection() as c:
-        r = c.execute("SELECT i.status, i.result, i.review, m.category_code FROM profile_import i JOIN device_model m ON m.id = i.model_id "
-                      "WHERE i.id = %s", (import_id,)).fetchone()
-        if not r:
-            raise ApiError(404, "导入任务不存在", "not_found")
-        if r[1] is None:
-            raise ApiError(409, "AI 还没整理完", "conflict")
-        return {"id": import_id, "status": r[0], **review_state(r[1], r[2], r[3])}
+        st, result, review, cat = _load(c, import_id, False)
+        return {"id": import_id, "status": st, **review_state(result, review, cat)}
 
 
 @router.post(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ImportReviewOut, summary="点表 AI 导入：逐格确认 / 修改",
-             responses=_errs((409, "任务不在 need_review（conflict）"), (422, "行下标超出、整表问题带了值（validation_failed）")),
+             responses=_errs((409, "任务不在 need_review；要确认的格现在不是黄的（conflict）"), (413, "请求体超过 256 KB（too_large）"),
+                             (422, "行下标超出、整表问题带了值（validation_failed）")),
              openapi_extra=_doc(True))
 def import_review(import_id: ImportId, body: ImportReviewBody, request: Request):
-    """确认或修改若干格，写进 review（同一格再提交覆盖，确认不会冲掉之前改的值），返回最新的确认进度。审计 `model.import_review`（只记格数）。"""
+    """先改值、再按改完的样子确认（存下签名），写进 review，返回最新的确认进度。审计 `model.import_review`（只记格数）。"""
     with A.pool.connection() as c, c.transaction():
-        st, result, review, cat = _locked(c, import_id)
-        n = len([x for x in (result or {}).get("rows") or [] if isinstance(x, dict)])
+        st, result, review, cat = _load(c, import_id, True)
+        n = len([x for x in result.get("rows") or [] if isinstance(x, dict)])
         done = dict((review or {}).get("cells") or {})
-        at = c.execute("SELECT now()").fetchone()[0].isoformat(timespec="seconds")
+        who = {"by": request.state.user["id"], "at": c.execute("SELECT now()").fetchone()[0].isoformat(timespec="seconds")}
         for j, x in enumerate(body.cells):
             edit = "v" in x.model_fields_set
             if (x.row is None and edit) or (x.row is not None and x.row >= n):
                 raise _bad(f"cells[{j}]", f"第 {j + 1} 格：" + ("整表问题只能确认、不能改值" if edit else f"行下标超出（共 {n} 行）"), "body")
-            old = done.get(_ck(x.row, x.field), {})
-            done[_ck(x.row, x.field)] = {"by": request.state.user["id"], "at": at,
-                                         **({"v": x.v} if edit else {"v": old["v"]} if "v" in old else {})}
+            if edit:
+                done[_ck(x.row, x.field)] = {"v": x.v, **who}
+        sigs = review_state(result, {"cells": done}, cat)["sigs"]
+        for j, x in enumerate(body.cells):
+            if "v" not in x.model_fields_set:
+                if (k := _ck(x.row, x.field)) not in sigs:
+                    raise ApiError(409, f"第 {j + 1} 格现在不是标黄的，不用确认（请刷新）", "conflict")
+                done[k] = {**{a: b for a, b in (done.get(k) or {}).items() if a == "v"}, "sig": sigs[k], **who}
         review = {**(review or {}), "cells": done}
         c.execute("UPDATE profile_import SET review = %s WHERE id = %s", (Jsonb(review), import_id))
         audit(c, request, "model.import_review", "profile_import", import_id,

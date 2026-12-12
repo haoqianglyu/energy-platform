@@ -8228,9 +8228,6 @@
                 "field": "addr",
                 "row": 4,
                 "v": "0x0012"
-              },
-              {
-                "field": "addr"
               }
             ]
           }
@@ -8300,7 +8297,7 @@
                 "type": "null"
               }
             ],
-            "description": "给了 = 改成这个值（null = 清空），也算确认；不给 = 确认原值（之前改过的值保留）",
+            "description": "给了 = 改成这个值（null = 清空；改完还黄的要再确认）；不给 = 确认这格现在的样子（只收现在标黄的格，之前改过的值保留）",
             "title": "V"
           }
         },
@@ -8323,41 +8320,7 @@
                 "row": 0
               }
             ],
-            "review": {
-              "cells": {
-                "0:key": {
-                  "at": "2026-12-12T10:00:00+08:00",
-                  "by": 1
-                }
-              }
-            },
-            "rows": [
-              {
-                "cells": {
-                  "unit": {
-                    "conf": 0.9,
-                    "v": "W"
-                  }
-                },
-                "issues": [
-                  {
-                    "code": "unit_convert",
-                    "field": "unit",
-                    "level": "warn",
-                    "msg": "单位 W 换成标准点的 kW，倍率乘 0.001，请确认",
-                    "row": 0
-                  }
-                ],
-                "point": {
-                  "addr": 2,
-                  "fc": 3,
-                  "key": "p_total",
-                  "scale": 0.001,
-                  "type": "float32",
-                  "unit": "kW"
-                }
-              }
-            ],
+            "rows": [],
             "status": "need_review"
           }
         ],
@@ -8404,7 +8367,7 @@
                 "type": "null"
               }
             ],
-            "description": "review 记录：`{\"cells\": {\"行:字段\": {\"by\": 用户 id, \"at\": 时间, \"v\"?: 改成的值}}}`，整表问题的行写 `*`。标黄 = AI 两遍不一致 / 把握低 / 只在一遍里出现的格（格上有 flag），和程序检查（profile_checks）报 warn 的格；error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。",
+            "description": "review 记录：`{\"cells\": {\"行:字段\": {\"by\": 用户 id, \"at\": 时间, \"v\"?: 改成的值, \"sig\"?: 确认时这格的签名}}}`，整表问题的行写 `*`。标黄 = AI 两遍不一致 / 把握低 / 只在一遍里出现的格（格上有 flag），和程序检查（profile_checks）报 warn 的格；签名 = 当前值 + flag + warn 的 (code, msg)，确认后其中任何一样变了就重新标黄；error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。",
             "title": "Review"
           },
           "rows": {
@@ -24153,7 +24116,7 @@
             "description": "功能未开启（PROFILE_AI_IMPORT），或任务 / 型号不存在"
           },
           "409": {
-            "description": "还没整理完（没有 result）（conflict）"
+            "description": "没有整理结果：还没整理完、已失败或已取消（conflict）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -24174,7 +24137,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "确认或修改若干格，写进 review（同一格再提交覆盖，确认不会冲掉之前改的值），返回最新的确认进度。审计 `model.import_review`（只记格数）。",
+        "description": "先改值、再按改完的样子确认（存下签名），写进 review，返回最新的确认进度。审计 `model.import_review`（只记格数）。",
         "operationId": "import_review",
         "parameters": [
           {
@@ -24220,7 +24183,10 @@
             "description": "功能未开启（PROFILE_AI_IMPORT），或任务 / 型号不存在"
           },
           "409": {
-            "description": "任务不在 need_review（conflict）"
+            "description": "任务不在 need_review；要确认的格现在不是黄的（conflict）"
+          },
+          "413": {
+            "description": "请求体超过 256 KB（too_large）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

@@ -24,21 +24,47 @@ ROWS = [  # 0 正常；1 点名两遍不一致（标黄）+ 单位 W 要换成 k
 ]
 
 
+def ok(rows, done, *keys, cat=None):   # 同接口：按现在的样子确认这几格（存签名）；不黄的格不让确认
+    sigs, done = review_state({"rows": rows}, {"cells": done}, cat)["sigs"], dict(done)
+    for k in keys:
+        assert k in sigs, k
+        done[k] = {**{a: b for a, b in done.get(k, {}).items() if a == "v"}, "sig": sigs[k]}
+    return done
+
+
+def edit(rows, i, f, v):
+    return [{**r, "cells": {**r["cells"], f: cell(v)}} if j == i else r for j, r in enumerate(rows)]
+
+
 class ReviewStatePureTest(unittest.TestCase):
+    def pend(self, rows, done, cat=None):
+        return review_state({"rows": rows}, {"cells": done}, cat)["pending"]
+
     def test_pending_errors_and_edits(self):
         s = review_state({"rows": ROWS}, None, "power_meter")
         self.assertEqual((s["pending"], s["errors"]), ([{"row": 1, "field": "key"}, {"row": 1, "field": "unit"}], []))   # skip 行不用确认
-        rv = {"cells": {"1:key": {"by": 1}, "1:unit": {"by": 1, "v": "kW"}, "0:type": {"by": 1, "v": "xx"}}}
-        s = review_state({"rows": ROWS}, rv, "power_meter")
+        rv = ok(ROWS, {"1:unit": {"v": "kW"}, "0:type": {"v": "xx"}}, "1:key", cat="power_meter")   # 改成 kW 后单位不黄了
+        s = review_state({"rows": ROWS}, {"cells": rv}, "power_meter")
         self.assertEqual(s["pending"], [])
         self.assertEqual([x["code"] for x in s["errors"]], ["type_missing"])
         self.assertEqual((s["rows"][1]["cells"]["unit"], s["rows"][1]["point"]["scale"]), ({"v": "kW", "conf": 0.9, "src": [], "edited": True}, 1.0))
-        s = review_state({"rows": ROWS[:1]}, None, "power_meter")   # 缺必填点：整表 error
-        self.assertEqual({x["code"] for x in s["errors"]}, {"required_missing"})
-        s = review_state({"rows": [{"cells": {**ROWS[0]["cells"], "addr": cell("0x10")}}]}, None, None)   # 整表 warn → row 为空
-        self.assertEqual(s["pending"], [])
-        s = review_state({"rows": [{"cells": {**ROWS[0]["cells"], "addr": cell("10")}}, {"cells": {**ROWS[3]["cells"], "addr": cell("0x12")}}]}, None, None)
-        self.assertIn({"row": None, "field": "addr"}, s["pending"])
+        self.assertEqual({x["code"] for x in review_state({"rows": ROWS[:1]}, None, "power_meter")["errors"]}, {"required_missing"})   # 整表 error
+        self.assertEqual(self.pend(edit(ROWS[:1], 0, "addr", "0x10"), {}), [])
+        self.assertIn({"row": None, "field": "addr"}, self.pend([ROWS[0], edit(ROWS, 3, "addr", "0x12")[3]], {}))   # 整表 warn → row 为空
+
+    def test_stale_confirm_reflags(self):
+        """评审 r1：确认存签名（值 + flag + warn），之后签名变了就重新标黄。"""
+        rows = [edit(ROWS, 0, "addr", "1")[0], edit(ROWS, 3, "addr", "5")[3]]   # 最小地址是 1：整表 addr_one_based
+        done = ok(rows, {}, "*:addr")
+        self.assertEqual(self.pend(rows, done), [])
+        self.assertIn({"row": None, "field": "addr"}, self.pend(edit(rows, 0, "addr", "0x1"), done))   # A：转成十六进制，冒出 addr_hex
+        rows = [ROWS[0], edit(ROWS, 3, "addr", "4")[3]]   # Codex：原来没有警告（旧确认记录），改地址后出现 addr_one_based
+        self.assertNotIn("*:addr", review_state({"rows": rows}, None, None)["sigs"])   # 不黄的格不让确认
+        self.assertIn({"row": None, "field": "addr"}, self.pend(edit(rows, 0, "addr", "1"), {"*:addr": {"sig": "旧"}}))
+        rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf")}}, edit(ROWS, 3, "addr", "4")[3]]   # B：同一格先因 flag 黄、确认
+        done = ok(rows, {}, "0:type")
+        self.assertEqual(self.pend(rows, done), [])
+        self.assertIn({"row": 0, "field": "type"}, self.pend(edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -52,14 +78,12 @@ class ProfileReviewDbTest(unittest.TestCase):
                                   configure=lambda conn: conn.execute("SET ROLE newco_api"))
         cls._orig, api.pool = api.pool, cls.pool
         cls.q = staticmethod(lambda sql, *a: cls.su.execute(sql, a).fetchone())
-        cls.tokens = {}
-        for login in ("platform-admin", "east"):
-            cls.tokens[login] = tok = auth.new_token()
+        cls.tokens = {login: auth.new_token() for login in ("platform-admin", "east")}
+        for login, tok in cls.tokens.items():
             cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
                            "FROM users WHERE login = %s", (auth.token_hash(tok), login))
-        bid = cls.q("SELECT id FROM device_brand WHERE code = 'generic'")[0]
-        cls.mid = cls.q("INSERT INTO device_model (category_code, brand_id, model_no) VALUES ('power_meter', %s, %s) RETURNING id",
-                        bid, f"ZZ-REV-{uuid.uuid4().hex[:8]}")[0]
+        cls.mid = cls.q("INSERT INTO device_model (category_code, brand_id, model_no) SELECT 'power_meter', id, %s FROM device_brand "
+                        "WHERE code = 'generic' RETURNING id", f"ZZ-REV-{uuid.uuid4().hex[:8]}")[0]
         cls.vid = cls.q("INSERT INTO model_variant (model_id) VALUES (%s) RETURNING id", cls.mid)[0]
 
     @classmethod
@@ -71,15 +95,11 @@ class ProfileReviewDbTest(unittest.TestCase):
         cls.su.close()
 
     def setUp(self):
-        p = mock.patch.dict(os.environ, {"PROFILE_AI_IMPORT": "1"})
-        p.start()
-        self.addCleanup(p.stop)
+        self.enterContext(mock.patch.dict(os.environ, {"PROFILE_AI_IMPORT": "1"}))
 
     def req(self, method, path, who="platform-admin", **kw):
         from fastapi.testclient import TestClient
-        cl = TestClient(api.app)
-        cl.cookies.set(auth.COOKIE, self.tokens[who])
-        return cl.request(method, path, **kw)
+        return TestClient(api.app, cookies={auth.COOKIE: self.tokens[who]}).request(method, path, **kw)
 
     def job(self, status="need_review"):
         from psycopg.types.json import Jsonb
@@ -93,16 +113,16 @@ class ProfileReviewDbTest(unittest.TestCase):
     def test_review(self):
         iid = self.job()
         self.assertEqual(len(self.req("GET", f"{URL}/{iid}/review").json()["pending"]), 2)
-        for bad in ({"row": 9, "field": "key"}, {"row": None, "field": "addr", "v": "1"}, {"row": 0, "field": "bit"}):
-            self.assertEqual(self.review(iid, bad).status_code, 422, bad)
+        for bad in ({"row": 9, "field": "key"}, {"row": None, "field": "addr", "v": "1"}, {"row": 0, "field": "bit"}, {"row": 1, "field": "unit", "v": True}):
+            self.assertEqual(self.review(iid, bad).status_code, 422, bad)   # 最后一条：true 不当 1
         r = self.review(iid, {"row": 1, "field": "unit", "v": "kW"}, {"row": 0, "field": "type", "v": "xx"})
         self.assertEqual((r.status_code, r.json()["pending"]), (200, [{"row": 1, "field": "key"}]), r.text)
         self.assertEqual([x["code"] for x in r.json()["errors"]], ["type_missing"])
-        r = self.review(iid, {"row": 1, "field": "key"}, {"row": 1, "field": "unit"}, {"row": 0, "field": "type", "v": "float32"})
-        self.assertEqual((r.json()["pending"], r.json()["errors"], r.json()["review"]["cells"]["1:unit"]["v"]), ([], [], "kW"))   # 确认不冲掉改过的值
-        self.assertEqual(self.req("GET", f"{URL}/{iid}/review").json()["rows"][1]["point"]["scale"], 1.0)
+        self.assertEqual(self.review(iid, {"row": 1, "field": "unit"}).status_code, 409)   # 改成 kW 后不黄了：不让确认
+        r = self.review(iid, {"row": 1, "field": "key"}, {"row": 0, "field": "type", "v": "float32"})
+        self.assertEqual((r.json()["pending"], r.json()["errors"], r.json()["review"]["cells"]["1:unit"]["v"]), ([], [], "kW"))
         rv = self.q("SELECT review FROM profile_import WHERE id = %s", iid)[0]["cells"]
-        self.assertEqual((sorted(rv), rv["0:type"]["v"]), (["0:type", "1:key", "1:unit"], "float32"))
+        self.assertEqual((sorted(rv), rv["0:type"]["v"], "sig" in rv["1:key"]), (["0:type", "1:key", "1:unit"], "float32", True))
         self.assertEqual(self.q("SELECT count(*) FROM audit_log WHERE action = 'model.import_review' AND target_id = %s", str(iid))[0], 2)
 
     def test_gate(self):
@@ -110,13 +130,12 @@ class ProfileReviewDbTest(unittest.TestCase):
         self.assertEqual(self.req("GET", f"{URL}/{iid}/review", who="east").status_code, 403)
         for st in ("running", "saved", "cancelled"):
             self.assertEqual(self.review(self.job(st), {"row": 0, "field": "key"}).status_code, 409, st)
-        running = self.job("running")
-        self.su.execute("UPDATE profile_import SET result = NULL WHERE id = %s", (running,))
-        self.assertEqual(self.req("GET", f"{URL}/{running}/review").status_code, 409)   # 还没整理完
+        for st, msg in (("running", "AI 还没整理完"), ("failed", "任务已失败，没有整理结果（原因见任务详情的 error）")):
+            self.su.execute("UPDATE profile_import SET result = NULL, status = %s WHERE id = %s", (st, j := self.job()))
+            self.assertEqual(self.req("GET", f"{URL}/{j}/review").json()["detail"], msg)
+        big = {"cells": [{"row": 0, "field": "name", "v": "x" * 200}] * 1400}   # 约 300 KB：解析前就 413（带 / 不带 Content-Length）
+        self.assertEqual(self.req("POST", f"{URL}/{iid}/review", json=big).json()["code"], "too_large")
+        r = self.req("POST", f"{URL}/{iid}/review", content=(b"x" * 65536 for _ in range(5)), headers={"Content-Type": "application/json"})
+        self.assertEqual((r.status_code, r.json()["code"]), (413, "too_large"))
         with mock.patch.dict(os.environ, {"PROFILE_AI_IMPORT": "0"}):
-            for m, path in (("GET", f"{URL}/{iid}/review"), ("POST", f"{URL}/{iid}/review")):
-                self.assertEqual(self.req(m, path, json={}).status_code, 404)
-
-
-if __name__ == "__main__":
-    unittest.main()
+            self.assertEqual([self.req(m, f"{URL}/{iid}/review", json={}).status_code for m in ("GET", "POST")], [404, 404])

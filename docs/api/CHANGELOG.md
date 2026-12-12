@@ -3,12 +3,9 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
-## 2026-12-12 · P2-30a-1：点表 AI 导入逐格确认（开关 `PROFILE_AI_IMPORT`，默认 0）
+## 2026-12-12 · P2-30a-1：点表 AI 导入逐格确认（开关 `PROFILE_AI_IMPORT`，默认 0；只给平台管理员，关时 404）
 
-新增两个接口（只给平台管理员；开关关时 404，同合并前没有这些路由）：
-- `GET /api/admin/profile-imports/{id}/review`：确认进度。把人改过的值套到 AI 整理结果上，跑程序检查（`profile_checks`），返回每行的 `cells`（改过的格带 `edited: true`）、`issues`、换算好的 `point`，整表 `issues`，还没确认的标黄格 `pending`（`{row, field}`，`row` 为空 = 整表问题），和 error 级的 `errors`。还没整理完（`result` 为空）→ 409。
-- `POST /api/admin/profile-imports/{id}/review`：逐格确认 / 修改，请求体 `{"cells": [{"row", "field", "v"?}]}`（≤ 500 格）；带 `v` = 改值（也算确认），不带 = 确认原值（之前改过的值保留）。写进任务的 `review`，返回同上的确认进度；任务不在 `need_review` → 409。审计 `model.import_review`（只记格数）。
-- 标黄 = 格上有 AI 的 `flag`（两遍不一致、把握低、只在一遍里出现），或程序检查报 warn；skip 的行不用确认。存草稿和「AI 整理，未实测」标记在 P2-30a-2。
+新增 `GET /api/admin/profile-imports/{id}/review`（确认进度：套上人改的值跑程序检查，返回每行 `cells`（改过的带 `edited: true`）/ `issues` / `point`、整表 `issues`、还没确认的标黄格 `pending`（`{row, field}`，`row` 空 = 整表）、error 级 `errors`；没有整理结果 → 409，已失败 / 已取消另有提示）和 `POST .../review`（`{"cells": [{"row", "field", "v"?}]}`，≤ 500 格，请求体 ≤ 256 KB 否则 413：先按带 `v` 的改值（`v` 只收字符串 / 数字 / null，改完还黄的要再确认），再确认不带 `v` 的格，只收现在标黄的格（否则 409），确认时存下这格的签名（值 + flag + warn 的 code、msg），之后任何一样变了就重新标黄；任务不在 `need_review` → 409；审计 `model.import_review`）。标黄 = 格上有 AI 的 `flag` 或程序检查报 warn；skip 的行不用确认。存草稿和「AI 整理，未实测」标记在 P2-30a-2。
 
 ## 2026-12-12 · P2-29a：点表 AI 整理（开关 `PROFILE_AI_IMPORT`，默认 0）
 
