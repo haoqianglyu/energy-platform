@@ -19,6 +19,7 @@ import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/mode
 import { createLibrary } from '../../twin/library/models.js'
 import { buildScene, libStatusOf, derivedView } from '../../twin/scene.js'
 import { nodes2dOf } from '../../twin/place3d.js'
+import { shouldSwitch } from '../../twin/framing.js'
 import { fromLegacy } from '../../twin/legacy3d.js'
 import { stateIconSvg } from './stateIconSvg.js'
 import { kindShort, simStation } from '../../twin/sim.js'
@@ -234,7 +235,7 @@ function clearPlant() {
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
   S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null; S.obstSkip = null; S.L = null; S.byId = new Map(); S.derived = false
   S.perf = { t: 0, n: 0, calm: 0, warmUntil: performance.now() + 3000 }
-  S.slow = null; S.statusSig = ''
+  S.slow = null; S.statusSig = ''; S.homeWall = false
 }
 
 // ---------------- 取景：view offset + 包围盒二分 ----------------
@@ -308,7 +309,8 @@ const homeBoxes = () => {   // 推出来的站：落地设备 + 有测点的 + �
 // 细长的站（长 > 2 × 宽）从长轴一端斜着看，长条在画面里斜放，不缩成中间一条细带
 const DIR_DERIVED = new THREE.Vector3(0.55, 1.15, 1), DIR_LONG = new THREE.Vector3(1, 1.2, 0.62)
 const derivedDir = () => (S.long ? DIR_LONG : DIR_DERIVED)   // 细长与否按落地设备算（scene.js derivedView），管尾不算
-const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
+const homeDir = () => {   // 每次先清 homeWall（只有 bestDerivedDir 换了方向才置上）；schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
+  S.homeWall = false
   // 竖屏（手机）：站房尺度的站从长轴一端斜着看，长条竖在画面里（横着放只剩中间一条细带）；货架类小场景照旧
   if (S.v2 && S.W / S.H < 0.8 && S.plant.size.x > 5) {
     const u = new THREE.Box3(); homeBoxes().forEach((b) => u.union(b))
@@ -316,11 +318,27 @@ const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 
     return s.x >= s.z ? new THREE.Vector3(1, 1.4, 0.38) : new THREE.Vector3(0.38, 1.4, 1)
   }
   const d = S.v2 && (S.L.scene.shots || []).find((s) => s.id === 'home')?.dir
-  return d ? new THREE.Vector3(...d) : S.v2 && S.derived ? derivedDir() : DIR_HOME
+  return d ? new THREE.Vector3(...d) : S.v2 && S.derived ? bestDerivedDir() : DIR_HOME
 }
+// 推出来的站（横屏）：「正面斜看」和「从长轴一端斜看」两个方向都试一下，取整站在这个画框里显得大的那个（镜头离得近 = 画面用得满）。
+// 细长站放进宽画框（电脑看板 / 管理平台 3D 预览）时，从一端斜看会斜成一条对角线、两边大片空白（Fable 12-12 评审），正面看反而更满；
+// 画框窄的时候仍是从一端看更满。差不多大（10% 以内）时按站形（derivedDir）定，不来回跳
+// 换方向时连整块车间墙一起框（取景平时只框墙上的标签点，墙身贴着总管；换个方向墙身会出画）：带着墙还明显更大才换
+function bestDerivedDir() {
+  const pref = derivedDir()
+  if (!S.long) return pref                                     // 只改细长站；宽站照旧
+  const other = DIR_DERIVED, boxes = homeBoxes()
+  const walls = [...S.plant.devices.values()].map((x) => x.wallBox).filter(Boolean)
+  const a = frame(boxes, pref), b = frame([...boxes, ...walls], other)
+  if (!shouldSwitch(a.pos.distanceTo(a.target), b.pos.distanceTo(b.target))) return pref   // 近 10% 以上才换（twin/framing.js）
+  S.homeWall = walls.length > 0
+  return other
+}
+// 全景框的盒子：换了方向（bestDerivedDir）时加上整块车间墙
+const homeFrameBoxes = () => (S.homeWall ? [...homeBoxes(), ...[...S.plant.devices.values()].map((x) => x.wallBox).filter(Boolean)] : homeBoxes())
 function goHome(animate = true) {
   if (!S.plant) return
-  const f = frame(homeBoxes(), homeDir())
+  const d = homeDir(), f = frame(homeFrameBoxes(), d)   // 先定方向（bestDerivedDir 会定要不要连墙一起框）
   S.homeDist = f.pos.distanceTo(f.target)
   animate ? startFly(f) : jump(f)
 }
@@ -914,7 +932,7 @@ function resize() {
 function refit(animate = true) {
   if (!S.plant) return
   if (props.selected) return flyToDevice(props.selected)
-  const f = frame(homeBoxes(), homeDir())
+  const d = homeDir(), f = frame(homeFrameBoxes(), d)   // 先定方向（bestDerivedDir 会定要不要连墙一起框）
   S.homeDist = f.pos.distanceTo(f.target)
   if (props.cruise && S.shot >= 0 && S.shotList[S.shot]) return S.shotList[S.shot].run()
   animate ? startFly(f) : jump(f)
@@ -953,7 +971,7 @@ onMounted(init)
 onBeforeUnmount(dispose)
 defineExpose({ goHome, flyToDevice })
 // 开发 / 截图用：window.__twin3d.shot('power') 直接切分镜；线上构建不暴露
-if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S, watchSlow, pickView }
+if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S, watchSlow, pickView, resize }
 </script>
 
 <template>
@@ -1014,8 +1032,8 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-low .tw3-lbl,.tw3-low .tw3-compact{font-size:12px;line-height:17px}
 .tw3-low .tw3-lbl .tw3-tag,.tw3-low .tw3-compact .tw3-tag,.tw3-low .tw3-v small,.tw3-low .tw3-compact .tw3-v .num{font-size:12px}
 .tw3-low .tw3-lbl:not(.tw3-compact) .tw3-n{display:inline-block;max-width:7em;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
-.tw3-low .tw3-views{left:8px;right:8px;bottom:8px;justify-content:space-between}
-.tw3-low .tw3-views button{height:40px;flex:1;font-size:13px}
-.tw3-low .tw3-views .tw3-home{flex:0 0 48px;justify-content:center}
+.tw3-low .tw3-views{right:8px;bottom:8px}
+.tw3-low .tw3-views button{height:40px;min-width:44px;padding:0 10px;font-size:13px}   /* 手机上可点的 ≥ 40 px（mobile e2e strict 量） */
+.tw3-low .tw3-views .tw3-home{padding:0 9px;justify-content:center}
 .tw3-lbl.tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>
