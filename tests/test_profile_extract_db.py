@@ -135,6 +135,22 @@ class ImportQueueDbTest(unittest.TestCase):
                 self.assertIn(want, err)
                 self.assertIsNotNone(dur)
 
+    def test_usage_write_failure_still_charges_the_call(self):   # 评审 r2：记账更新失败，异常收尾也要记上这次调用的费用
+        tid = self.upload("points.csv")
+        q = self.queue()
+        real, n = q.fetchone, []
+
+        def flaky(sql, args=()):
+            if sql == IQ.USAGE_SQL and args[0] and not n:   # 第一次调用模型之后的那次记账
+                n.append(1)
+                raise self.psycopg.OperationalError("连接闪断")
+            return real(sql, args)
+        q.fetchone = flaky
+        with self.assertLogs("agent.importq", "ERROR"):
+            q.run_one(handler(), q.claim())
+        st, _, _, _, err, tokens, cost, _ = self.row(tid)
+        self.assertEqual((st, err, tokens, float(cost)), ("failed", IQ.INTERNAL, 1200, 0.0012))
+
     def test_cancelled_midway_keeps_status_but_writes_usage(self):
         tid = self.upload("points.csv")
         q = self.queue()

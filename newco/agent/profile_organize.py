@@ -3,11 +3,11 @@
 文件里的文字只当数据：放在 <data> 里、每块 JSON 转义（造不出 </data>），提示词写明里面的话一律不照做；模型输出只按固定字段
 取值写进 result，不触发任何动作。程序检查、对到标准点名、x_ 自定义点、评测集在 P2-29b。
 费用：每次调用（含重试）前按整组消息估最坏费用（_in_tokens 上界 + 输出上限），已花的加上它超过单次上限（profile_import.run_cap_cny）
-就停下、提示圈页码；开工前先全估一遍。费用未知的调用（超时 / 出错 / 没回 usage）按调用前的最坏估算记，免得 28a 预占释放少算。
+就停下、提示圈页码；开工前先全估一遍。累计和判断按原精度，上报 / 入库向上进位到 5 位小数。费用未知的调用（超时 / 出错 / 没回 usage）按调用前的最坏估算记，免得 28a 预占释放少算。
 每次调用后 on_call 记下累计用量（也借此发现任务已被取消）。
 result（给 P2-30a / 前端）：{"version": 1, "model", "passes": 2, "chunks", "rows": [{"cells": {字段: 格}, "flag"?: ["one_pass" | "ambiguous" | "no_source"]}],
 "calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}。格 = {"v": 值（字符串 / 数字 / null）,
-"conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "flag"?: ["disagree" | "low_conf" | 行的 flag]}。
+"conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | 行的 flag]}。
 """
 from __future__ import annotations
 
@@ -190,16 +190,30 @@ def _keys(row: dict) -> list:
 
 def _cell(blocks, a, b=None, extra=()) -> dict:
     v, conf, src = a
-    cell = {"v": v, "conf": conf if b is None else min(conf, b[1]), "src": [{"b": i, **{k: x for k, x in blocks[i].items()
-                                                                                       if k != "text"}} for i in src or (b[2] if b else [])]}
+    same = b is not None and _norm(v) == _norm(b[0])
+
+    def where(ids):
+        return [{"b": i, **{k: x for k, x in blocks[i].items() if k != "text"}} for i in ids or []]
+    cell = {"v": v, "conf": conf if b is None else min(conf, b[1]), "src": where(src or (b[2] if same else []))}
     flag = []
-    if b is not None and _norm(v) != _norm(b[0]):
+    if b is not None and not same:   # 出处只跟着自己那一遍的值走，第二遍的出处另放 alt_src
         cell["alt"] = b[0]
+        if b[2]:
+            cell["alt_src"] = where(b[2])
         flag.append("disagree")
     if v is not None and cell["conf"] < LOW_CONF:
         flag.append("low_conf")
     flag += [f for f in extra if v is not None]
     return {**cell, "flag": flag} if flag else cell
+
+
+def _raw_cny(u: dict, ic) -> float:
+    return u["prompt_tokens"] / 1e6 * ic.price_input_cny_per_m + u["completion_tokens"] / 1e6 * ic.price_output_cny_per_m
+
+
+def _up(x: float) -> float:
+    """上报 / 入库的费用保留 5 位小数，向上进位（宁多记不少记）。"""
+    return math.ceil(round(x * 1e5, 6)) / 1e5
 
 
 def compare(blocks: list[dict], one: list[dict], two: list[dict]) -> list[dict]:
@@ -239,7 +253,6 @@ def _msgs(prompt: str) -> list[dict]:
 def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_call=lambda tokens, cost: True,
              clock=time.monotonic) -> Outcome:
     """整理一份 extracted。on_call(累计 tokens, 累计费用) 每次调用后调，返回 False = 任务已不在处理中（被取消），停下。"""
-    from .insight import cost_cny
     blocks = extracted["blocks"]
     deadline = clock() + TOTAL_TIMEOUT_S
     usage = Counter(prompt_tokens=0, completion_tokens=0)
@@ -261,11 +274,11 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
             finally:   # 超时 / 出错 / 没回 usage：请求可能已计费，按调用前的最坏估算记
                 got = r.usage if r else {}
                 u, est = {k: int(got.get(k) or 0) for k in usage}, any(got.get(k) is None for k in usage)
-                c = worst if est else cost_cny(u, ic)
+                c = worst if est else _raw_cny(u, ic)   # 不舍入：累计和判断都按原精度，免得向下舍入后放过超额调用
                 usage.update(u)
-                spent = round(spent + c, 5)
-                calls.append({"chunk": no + 1, "pass": p, **u, "cost_cny": c, **({"est": True} if est else {})})
-            if not on_call(sum(usage.values()), spent):
+                spent += c
+                calls.append({"chunk": no + 1, "pass": p, **u, "cost_cny": _up(c), **({"est": True} if est else {})})
+            if not on_call(sum(usage.values()), _up(spent)):
                 raise Stop(CANCELLED)
             if r.finish_reason == "length":
                 raise Stop(TRUNCATED)
@@ -305,6 +318,6 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
         err = None if rows else NO_ROWS
     tokens = sum(usage.values())
     if err:
-        return Outcome(None, err, tokens, spent)
+        return Outcome(None, err, tokens, _up(spent))
     result = {"version": 1, "model": getattr(model, "name", None), "passes": PASSES, "chunks": len(parts), "rows": rows, "calls": calls}
-    return Outcome(result, None, tokens, spent)
+    return Outcome(result, None, tokens, _up(spent))

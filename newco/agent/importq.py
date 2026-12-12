@@ -68,7 +68,7 @@ class ImportQueue(TaskQueue):
         except Exception:  # noqa: BLE001  原始异常不进库
             log.exception("profile_import %s 处理出错", task.id)
             try:
-                self.stop_task(task, "failed", error=INTERNAL)
+                self.stop_task(task, "failed", *task.row.get("usage", (0, 0.0)), error=INTERNAL)   # 记账没写进去也要带上已花的
             except Exception:  # noqa: BLE001
                 log.exception("profile_import %s 收尾失败", task.id)
 
@@ -120,6 +120,7 @@ class Handler:
             return
 
         def on_call(tokens: int, cost: float) -> bool:
+            task.row["usage"] = (tokens, cost)   # 先记在内存里：下面这次写库失败时，异常收尾用它
             row = q.fetchone(USAGE_SQL, (tokens, cost, task.id))
             return row is not None and row[0] == "running"
 

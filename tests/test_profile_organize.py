@@ -153,15 +153,32 @@ class OrganizeTest(unittest.TestCase):
 
     def test_unknown_cost_charged_at_worst_case(self):
         m = FakeModel(ModelError("模型请求超时"))   # 超时：服务端可能已计费
-        self.assertEqual(((o := run(m)).error, o.cost), (PO.MODEL_FAILED, round(PO._call_cny(m.prompts[0], IC), 5)))
+        self.assertEqual(((o := run(m)).error, o.cost), (PO.MODEL_FAILED, PO._up(PO._call_cny(m.prompts[0], IC))))
         out = run(m := FakeModel(lambda p: ModelReply(content=rows_for(p), finish_reason="stop", usage={})))   # 没回 usage
-        self.assertEqual(out.cost, round(sum(PO._call_cny(x, IC) for x in m.prompts), 5))
+        self.assertEqual(out.cost, PO._up(sum(PO._call_cny(x, IC) for x in m.prompts)))
         self.assertTrue(all(c["est"] for c in out.result["calls"]))
         self.assertGreaterEqual(PO._in_tokens([{"content": "电压" * 100}]), 600)   # 中文按 3 字节 / 字
         m = FakeModel("不好意思", rows_for)
         run(m)
         self.assertEqual(len(m.prompts[1]), 3)   # 重试的估算按带上追加一条的整组消息算
         self.assertGreater(PO._call_cny(m.prompts[1], IC), PO._call_cny(m.prompts[0], IC))
+
+    def test_sources_follow_the_shown_value(self):   # 评审 r2：第二遍的出处不能安到第一遍的值上
+        bl = blocks(1)
+        one = PO.parse_rows(json.dumps({"rows": [{"addr": ["40002", 0.9, [3]], "scale": [1, 0.9, []]}]}), {3})
+        two = PO.parse_rows(json.dumps({"rows": [{"addr": ["40002", 0.9, [3]], "scale": [2, 0.9, [3]]}]}), {3})
+        cell = PO.compare(bl, one, two)[0]["cells"]["scale"]
+        self.assertEqual((cell["v"], cell["alt"], cell["src"], [s["b"] for s in cell["alt_src"]]), (1, 2, [], [3]))
+        same = PO.parse_rows(json.dumps({"rows": [{"addr": ["40002", 0.9, [3]], "scale": [1, 0.9, [3]]}]}), {3})
+        cell = PO.compare(bl, one, same)[0]["cells"]["scale"]
+        self.assertEqual(([s["b"] for s in cell["src"]], "alt_src" in cell), ([3], False))   # 值一致才借第二遍的出处
+
+    def test_cost_not_rounded_down(self):   # 评审 r2：累计不向下舍入，上报向上进位
+        self.assertEqual((PO._up(0.000011), PO._up(0.00002), PO._up(0.0)), (0.00002, 0.00002, 0.0))
+        tiny = ModelReply(content="坏的", finish_reason="stop", usage={"prompt_tokens": 1, "completion_tokens": 0})   # 0.0000008 元
+        seen = []
+        run(FakeModel(tiny), on_call=lambda tok, cost: seen.append(cost) or True)
+        self.assertEqual(seen, [0.0, 0.00001, 0.00001])   # 舍入后会记成 0
 
     def test_pairing_only_when_unambiguous(self):
         def r(name, addr, fc="03", src=(0,)):
