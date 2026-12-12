@@ -4,6 +4,7 @@
 > 来源：《8 件事裁定》（同目录 `自动化-8件事裁定.md`，第 4 条通知是硬规格）、《自动化与控制方案》（给强哥 / 陆总的 16 页方案 PDF，不在仓库：第 1–9 页、第 15–16 页）、energy-docs 仓库《设备与告警管理计划》§5、§7.3、§10。
 > 口径同 `phase2-model-ai.md`：只合并不部署；每个新功能一个开关、默认关，关着时接口、页面、告警行为与现在逐条相同；凡写「现有 / 已有」的都在 `origin/main` 里看过，附文件和行号；没看到的写「未核实」。
 > 界面文字一律用「服务商」「登记」（#195 已改名）。
+> 叫法对照：本文「站点经理」= 角色 `site_manager`（界面现叫「管理员」）；裁定里的级别「严重 / 重要 / 一般」= `critical` / `warning` / `info`，**界面一律沿用现有的「严重 / 警告 / 提示」**，本文写界面文案处也按现有叫法。
 
 ## 0. 结论先行
 
@@ -76,7 +77,7 @@
 | 谁在写 notify_task | 全仓库 `newco/`、`web/src/`、`scripts/` 没有代码写 `notify_task` / `notification`（`grep` 已核实）；只有触发器（SECURITY DEFINER）和测试 | — |
 | 升级种子 | `alarm_level` 严重级 `escalate_min = '{10,30}'` | `99zb-alarm-rules.sql:20-23` |
 | 发送循环 | 未合并的 PR #58（已关闭，分支 `feat/p2-17b1-notify-loop` 8e32924）：`newco/notify.py`、开关 `ALARM_NOTIFY` 关时标 `skipped/disabled`、`LOCK_NOTIFY = 0x6E6463_04` | 分支，非 main |
-| 规则中文名 | `RULE_NAME` 字典（内置 + 冷站规则）；看板列表 `RULE_NAME.get(rule, rule)`，不认识的直接显示代码；agent 日报 / 巡检也引用 | `newco/alarm_names.py:3`；`api.py:1678`；`agent/store.py`、`agent/insight.py`、`agent/tools/data.py:221-226` |
+| 规则中文名 | `RULE_NAME` 字典（内置 + 冷站规则）；看板列表 `RULE_NAME.get(rule, rule)`，不认识的直接显示代码；agent 日报 / 巡检也引用 | `newco/alarm_names.py:3`；`api.py:1678`；`newco/agent/insight.py:36`、`newco/agent/tools/data.py:221-226`（`newco/agent/store.py` 按原始规则码分组，不引用 `RULE_NAME`） |
 | 授权 | 6 个角色；能力表 `ADMIN_CAPS`（默认拒绝）；演示账号 rw 降 ro；`platform_reader`（ai-chat）不进能力表；`ai-agent` 是 viewer | `authz.py:20、25、30-48、51、174-182`；`99-agent.sql:2` |
 | 审计 | `audit(c, request, action, …)`；`ACTION_LABELS`；客户可见前缀 `CUSTOMER_AUDIT_PREFIXES` | `audit.py:35、56`；`api_admin.py:469` |
 | 孪生图版本 | 不可变版本表 + 每站一行（`published_id`、`draft`、`draft_rev`）；按列授 UPDATE；反向 SQL 在 `deploy/db/rollback/` | `99zn-twin-layout.sql`；`api_admin_twin.py:269、371、473、646、712-796` |
@@ -143,7 +144,7 @@
 
 | type | 字段 | 限制 |
 |---|---|---|
-| `alarm` | `severity`、`title`（缺省 = 规则名） | 每条规则最多一个。**选「一般」时，搭建页明示「一般级不即时进群，只进每天 08:00 汇总」**（99ze 触发器对提示级不入队） |
+| `alarm` | `severity`、`title`（缺省 = 规则名） | 每条规则最多一个。**选「提示」级时，搭建页明示「提示级不即时进群，只进每天 08:00 汇总」**（99ze 触发器对提示级不入队） |
 | `notify` | `channel_ids`（可空 = 只按订阅） | 渠道必须能用于本站；**没有 `notify` 动作的规则，它的告警不进群，即时和 08:00 汇总都不发** |
 | `assign` | `user_id` | 发布时和触发时都按指派候选人口径校验（`api_admin_alarms.py:578`）；不在了 → `action_failed`，告警照开（R9） |
 | `log` | `meters`、`what`（`duration` / `energy`） | 恢复时算；电量 `energy_imp_kwh` 差值优先，没有就 `p_total` 分钟积分，都没有只记时长（R9） |
@@ -192,7 +193,7 @@ sentence(content, names) -> str
 | `subject` | 设备 code / 空 | `alarm_lifecycle_bi` 按 subject 填 `device_id`（`99zc:146-148`），设备级维护窗口自然生效 |
 | `module` | `automation` | 只写不读 |
 | 去重 | `alarm_open_uniq`（`40-diag-alarm.sql:57`） | 不动 |
-| 显示名 | `newco/alarm_names.py` 加 `rule_name(rule, lookup)`：内置查 `RULE_NAME`，`ur_<id>` 查 `auto_rule.name`（查不到显示「自定义规则 #id」） | 开工前核实项（R5）：`api.py:1678`、`api_admin_alarms.py` 的 `rule_name`、`agent/store.py`、`agent/insight.py`、`agent/tools/data.py:221-226`（`by_rule` 按名字分组）逐个确认 `ur_<id>` 的表现；`ur_` 告警出现前全部改成调新函数 |
+| 显示名 | `newco/alarm_names.py` 加 `rule_name(rule, lookup)`：内置查 `RULE_NAME`，`ur_<id>` 查 `auto_rule.name`（查不到显示「自定义规则 #id」） | 开工前核实项（R5）：`api.py:1678`、`api_admin_alarms.py` 的 `rule_name`、`newco/agent/store.py`（按原始规则码分组）、`newco/agent/insight.py:36`、`newco/agent/tools/data.py:221-226`（`by_rule` 按名字分组）逐个确认 `ur_<id>` 的表现；`ur_` 告警出现前全部改成调新函数 |
 
 **R1 先行（两件事一个 PR）：** ①`open_alarms`（`diag_task.py:601-605`）排除 `rule LIKE 'ur\_%'`，规则线程只取 `ur_` 前缀，两边互不恢复对方的告警；②`apply_alarms` 里「开或重开」「恢复」两段 SQL（`:633-663`）原样搬到 `newco/alarm_write.py` 的 `open_or_reopen`、`clear`，`apply_alarms` 改调它们，规则线程也用这两个函数。
 
@@ -373,7 +374,7 @@ sentence(content, names) -> str
 | 通知渠道 | `/notify/channels` | 列表（名称、类型、归属、末 4 位、状态、最近发送、失败次数）；抽屉：类型、地址、加签密钥、@ 手机号、「发送测试」→「启用」；重复机器人提示；一键作废；订阅区；发送记录页签 | N5 |
 | 告警详情通知栏 | 现有 `/alarms/:id` | 发到哪些群、状态、「通知未送达」；`ur_` 告警显示规则名和链接 | N5 |
 | 项目「自动化」页签 | `/projects/:id?tab=automation` | 我的规则列表（新建、启停、近 7 天次数）；心跳过期提示 | R6 |
-| 搭建页 | `/projects/:id/automation/rules/:rid` | 「当 / 并且 / 就」三段、一句人话、自动保存、发布对话框；选「一般」级时提示「只进 08:00 汇总」 | R6 |
+| 搭建页 | `/projects/:id/automation/rules/:rid` | 「当 / 并且 / 就」三段、一句人话、自动保存、发布对话框；选「提示」级时提示「只进 08:00 汇总」 | R6 |
 | 版本、运行记录 | 搭建页的抽屉 / 页签 | 版本列表、回滚；运行记录（读数、条件真假、动作结果、关联告警） | R7 |
 | 回放面板 | 搭建页右侧（手机在底部抽屉） | 次数、时长、电量、逐次清单 | R8 |
 | 从模板新建、生产日历、内置规则只读列表 | 「自动化」页签内 | 模板选择对话框；本项目例外日；内置规则表 | R10 |
@@ -410,7 +411,7 @@ sentence(content, names) -> str
 | 尾 | T1 | 关口 H 前置必修 + 切库 | A-08②–④ | 高（diag_task、alarm_rules） | 300 | R1 | — | `ALARM_RULES_SOURCE` |
 | 尾 | T2 | 内置规则调阈值 | A-17 | 高（api_admin*、authz） | 500 | T1、R10 | — | `BUILTIN_RULE_TUNE` |
 
-主线合计约 8,900 行（17 个 PR），尾包约 800 行。
+主线合计约 8,500 行（17 个 PR），尾包约 800 行。
 
 ```
 通知  N1 ┬→ N3 ──────────────→ N6a → N6b
@@ -422,7 +423,7 @@ sentence(content, names) -> str
 尾包  R1 → T1（切库，强哥点头）→ T2
 ```
 
-两个人手：一人 N1–N5，一人 R1–R4（互不依赖），之后合流。改同一块界面的串行：N5 → R6 → R7 → R8 → R10。
+两个人手：一人 N1–N5，一人 R1、R3（不依赖通知线；R2 要等 N1 的迁移先合以免撞号，R4 依赖 R2），之后合流。依赖以总表为准：R6 依赖 R4、R5（页签要显示规则线程心跳）和 N5（界面串行）。改同一块界面的串行：N5 → R6 → R7 → R8 → R10。
 
 ### 11.1 每个 PR 都要满足的
 
@@ -431,7 +432,7 @@ sentence(content, names) -> str
 - **新接口**：`require_admin_scope`；写接口审计；危险操作 `confirm`；越权按 §8.1；更新 `docs/api/openapi.json`。
 - **前端**：假数据同步；`mobile-pages.mjs` 登记 + 360；PR 附线框和 390 / 360 截图。
 - **时间**：库里存的时间、判定和通知用的「现在」一律来自库的 `now()`。
-- **数据链路同级**：R1、R5 按专项清单第 1 条——`test_diag`、`test_scene`、`test_monitor`、`test_alarm_rules*`、`test_alarm_lifecycle*` 不改断言通过。
+- **数据链路同级**：R1、R5 按 REVIEW 12.3 专项清单第 1 条——`test_gateway`、`test_ingest_db`、`test_diag`、`test_scene` 不改断言通过；另外 `test_monitor`、`test_alarm_rules*`、`test_alarm_lifecycle*` 也不改断言通过。
 - **建议**：`newco/rule_core.py`、`newco/automation/**`、`newco/notify_wire.py`、`newco/alarm_write.py` 登记进 REVIEW 12.2（改 `REVIEW.md` 要负责人同意，单开小 PR）。
 
 ### 11.2 各 PR
@@ -440,7 +441,7 @@ sentence(content, names) -> str
 
 **N2 适配器。** `newco/notify_wire.py`：`check_url`、`seal` / `open_sealed`、`url_hash`、`dingtalk_sign`、`build_payload`、`render`（≤ 1500 字节）、`render_test`、`classify`、`redact`、`send`；命令 `python -m newco.notify_wire keygen`。开工前核实：两家限频错误码、加签算法、`text` 消息 @ 手机号字段（按官方文档，链接写进代码注释）。关键测试：`httpx.MockTransport` 两家成功 / 限频 / 4xx / 5xx / 超时 / 302；白名单 20 个反例；加签对官方样例；加解密往返、篡改、错钥；同一地址不同写法（大小写、参数顺序）哈希相同；`redact`。回退：删文件。
 
-**N3 服务骨架 + 基础发送循环。** `newco/automation/__main__.py`、`notify_loop.py`；compose `automation` 服务（`profiles: [automation]`、`DB_USER: newco_auto`、`mem_limit: 200m`、`restart: unless-stopped`）。做 6.6 全部、6.2 路由（含模拟站排除、发送时再判归属）、6.4 里标 N3 的五行；`FULL_SPAM_GUARD` 拦非兜底群 / 非实验台订阅（§9）。开工前核实生产机内存（`free -m`、各容器 `mem_limit` 合计），结果贴 PR。关键测试：开关关零外发且积压被标掉；同一任务只发一次；租约过期重发；换服务商后不发旧群；被屏蔽不发；同一机器人两个渠道合计限频 15 条 / 分；3 次失败 → `failed` + 时间线；连续 5 次失败停用 + 审计 + 兜底群；`ur_` 告警在没有 R5 时一律 `skipped/rule_no_notify`（防止 R5 前出现的规则告警被按订阅发出）。回退：`ALARM_NOTIFY=0` 或去掉 profile；投递行留着无害。
+**N3 服务骨架 + 基础发送循环。** 部署：`scripts/deploy.sh` 缺省服务列表不含 `automation`（它在 profile 里），N3 同时改部署说明：开通知时用 `SERVICES="... automation"` 并带 `--profile automation`，PR 写清怎么让它随代码更新。 `newco/automation/__main__.py`、`notify_loop.py`；compose `automation` 服务（`profiles: [automation]`、`DB_USER: newco_auto`、`mem_limit: 200m`、`restart: unless-stopped`）。做 6.6 全部、6.2 路由（含模拟站排除、发送时再判归属）、6.4 里标 N3 的四行；`FULL_SPAM_GUARD` 拦非兜底群 / 非实验台订阅（§9）。开工前核实生产机内存（`free -m`、各容器 `mem_limit` 合计），结果贴 PR。关键测试：开关关零外发且积压被标掉；同一任务只发一次；租约过期重发；换服务商后不发旧群；被屏蔽不发；同一机器人两个渠道合计限频 15 条 / 分；3 次失败 → `failed` + 时间线；连续 5 次失败停用 + 审计 + 兜底群；`ur_` 告警在没有 R5 时一律 `skipped/rule_no_notify`（防止 R5 前出现的规则告警被按订阅发出）。回退：`ALARM_NOTIFY=0` 或去掉 profile；投递行留着无害。
 
 **N4 渠道 / 订阅接口。** `newco/api_admin_notify.py`：渠道增改、替换地址、启停、一键作废、发送测试（调 `notify_request_test`）与结果、订阅增删改、发送记录、「自动停用渠道数」。`ADMIN_CAPS` 加 `notify_channels`；`features.notify_channels`；`ACTION_LABELS`；api 环境变量 `NOTIFY_PUBLIC_KEY`、`NOTIFY_HASH_KEY`、`NOTIFY_CHANNELS`。关键测试：全部响应 JSON 字符串扫描不含明文地址和密钥，审计 detail 也没有；重复机器人返回提示（不拒）；越权矩阵；站点经理只能建本站渠道；服务商只能订名下站；没测通启用 409；改地址后 `verified_at` 清空并转停用；开关关 404。回退：开关关。
 
@@ -456,9 +457,9 @@ sentence(content, names) -> str
 
 **R5 评估线程 + 规则告警通知路由 + 显示名。** `newco/automation/rules_loop.py`（§4.1–4.4）；发送循环接上 6.2 的 `ur_` 分支（查 `notify` 动作、`channel_ids` ∪ 订阅、同一 `url_hash` 只发一次）；`alarm_names.rule_name()` 并替换 §4.3 列出的各处。开工前核实项：全仓库按 `rule` 枚举 / 翻译名称的地方（`grep RULE_NAME`、`rule_name`、`by_rule`），逐个列出 `ur_<id>` 在统计、`get_alarms`、告警列表、看板告警页的表现，贴进 PR。关键测试（库测试）：越限持续够时间开一条 `ur_` 告警，`module = automation`、`device_id` 已填；恢复；合并窗口重开；维护窗口 `suppressed`；网关离线不开不恢复；重启接计时、空档超 60 秒从头计；两个规则线程只有一个在判；与现有评估线程同时跑互不恢复；判定时刻来自库 `now()`（把容器时钟拨快 1 小时，结果不变）；无 `notify` 动作的规则告警不发群；告警中心、看板、`get_alarms` 都显示规则名；100 条规则一轮耗时贴 PR。回退：`AUTOMATION_RULES=0`（已开的 `ur_` 告警保持，见 6.4）。
 
-**R6 「自动化」页签 + 搭建页。** `components/automation/AutomationTab.vue`、`views/RuleBuilder.vue`、`{TriggerBlock,ConditionGroup,ConditionCard,ActionList,SentenceBar,PublishDialog}.vue`；自动保存带 `draft_rev`。关键验收：选「一般」级显示「只进 08:00 汇总」；未加「通知」动作时发布对话框提醒「这条规则的告警不会发到群」；规则线程心跳过期时页签顶部提示；截图 390 / 360。回退：开关关。
+**R6 「自动化」页签 + 搭建页。** `components/automation/AutomationTab.vue`、`views/RuleBuilder.vue`、`{TriggerBlock,ConditionGroup,ConditionCard,ActionList,SentenceBar,PublishDialog}.vue`；自动保存带 `draft_rev`。关键验收：选「提示」级显示「只进 08:00 汇总」；未加「通知」动作时发布对话框提醒「这条规则的告警不会发到群」；规则线程心跳过期时页签顶部提示；截图 390 / 360。回退：开关关。
 
-**N6a / N6b 防刷屏。** 6.3、6.4 标 N6 的各行；N6a 合入时 `FULL_SPAM_GUARD = True`。关键测试（每条规格一条，时钟取库 `now()`，测试里用可注入的「库时间」）：60 秒第 3 条起合并；第 16 条排队、超额合成「另有 N 条」；静默时段重要级攒到 07:00；08:00 一般级汇总（含「`ur_` 无通知动作不进汇总」「模拟站不进」）；排队 30 分钟转汇总；严重未确认 30 分钟 / 2 小时各一次、确认后不提醒；**规则线程心跳过期时 `ur_` 严重告警不升级**；恢复 5 分钟内重开不发、没发过的不发；**停用规则导致的恢复不发恢复通知**。回退同 N3。
+**N6a / N6b 防刷屏。** 6.3、6.4 标 N6 的各行；**N6b 合入时**才把 `FULL_SPAM_GUARD` 改成 True（与 §0、§9 一致：整套防刷屏合完才放开）。N6 之前 N3 对 `recovered` / `escalate` 任务一律标 `skipped/before_n6`，不发。关键测试（每条规格一条，时钟取库 `now()`，测试里用可注入的「库时间」）：60 秒第 3 条起合并；第 16 条排队、超额合成「另有 N 条」；静默时段重要级攒到 07:00；08:00 一般级汇总（含「`ur_` 无通知动作不进汇总」「模拟站不进」）；排队 30 分钟转汇总；严重未确认 30 分钟 / 2 小时各一次、确认后不提醒；**规则线程心跳过期时 `ur_` 严重告警不升级**；恢复 5 分钟内重开不发、没发过的不发；**停用规则导致的恢复不发恢复通知**。回退同 N3。
 
 **R7 版本 / 回滚 / 运行记录页。** `VersionsDrawer.vue`、`RunTable.vue`。截图：回滚确认、运行记录展开。回退：开关关。
 
