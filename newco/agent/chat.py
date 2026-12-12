@@ -207,7 +207,7 @@ COUNTER_KEYS = frozenset(k for k, (_, d) in _KEYS.items() if "计数器" in d)
 # 累计电量的按天用量不在 agent 侧拿读数相减，取用能分析接口（energy.py 口径：小时末值相邻相减，回退 / 跳变的小时不计）
 COUNTER_NOTE = "当天用电 kwh 取自用能分析（和用能分析页同一口径），不是读数；直接用 kwh，并按 notes 说明"
 COUNTER_HIST = "累计读数（计数器），不是区间用量；要用量请用 get_daily 按天查，不要拿这里的读数相减或当用量"
-COUNTER_DEGRADE = "问答暂不提供这个测点的按天用量，请到用能分析页查看"
+COUNTER_DEGRADE = "问答暂不提供这个测点的按天用量，请到用能分析页查看"   # 累计运行小时等非电能计数器、用能分析不可用时
 COUNTER_EMPTY = "这一天没有数据，不给用量"
 COUNTER_JUMPS = "期间读数有回退，数值可能偏小（回退的那几个小时不计）"
 COUNTER_INCOMPLETE = "数据不全（覆盖率 {:.0%}），数值只是有数据部分的和，回答必须说明不完整"
@@ -585,36 +585,22 @@ def daily_series(x: dict, energy: dict | None = None) -> dict:
 
 
 class EnergyDays:
-    """电能测点的按天电量：GET /api/stations/{本站}/energy/breakdown（锁站客户端拼路径）。先 by=category 取本站有表的大类，
-    再逐个大类 by=device 找这块表（按 meter_code = 测点 id 冒号前的位号），记下它的大类；之后的日期只请求记下的大类。
-    接口不可用（ENERGY_CONFIG 关 404、没开通能源模块 403 等）、表不在任何大类的设备层里（总表、未归类分表）→ None（降级）。"""
+    """电能测点的按天电量：GET /api/stations/{本站}/energy/breakdown?by=meter（锁站客户端拼路径），一天一次请求，
+    每块在用电表一项（总表、未归类分表也在；12/12 前按大类逐个找，总表和未归类分表找不到只能降级）。
+    接口不可用（ENERGY_CONFIG 关 404、没开通能源模块 403 等）、表不在用 → None（降级）。"""
 
     def __init__(self, api, meters: list[str]):
-        self.api, self.meters, self.cats, self.where, self.dead = api, set(meters), None, {}, False
-
-    def get(self, params: dict):
-        return self.api.get(self.api.energy_path(), params)
+        self.api, self.meters, self.dead = api, set(meters), False
 
     def day(self, ds: str) -> dict[str, dict]:
         if self.dead or not self.meters:
             return {}
-        q = {"start": ds, "end": ds}
         try:
-            if self.cats is None:
-                self.cats = [i["key"] for i in self.get({**q, "by": "category"}).get("items") or [] if not str(i.get("key", "_")).startswith("_")]
-                todo = self.cats
-            else:
-                todo = sorted(set(self.where.values()))
-            out = {}
-            for cat in todo:
-                for item in self.get({**q, "by": "device", "category": cat}).get("items") or []:
-                    if item.get("meter_code") in self.meters:
-                        self.where.setdefault(item["meter_code"], cat)
-                        out[item["meter_code"]] = item
-            return out
+            items = self.api.get(self.api.energy_path(), {"start": ds, "end": ds, "by": "meter"}).get("items") or []
         except ToolError:   # 404 feature_disabled / 403 product_not_enabled / 其他：本次调用里的电能测点都降级
             self.dead = True
             return {}
+        return {i["meter_code"]: i for i in items if i.get("meter_code") in self.meters}
 
 
 def gap_min(gaps) -> float:

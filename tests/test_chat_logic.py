@@ -925,17 +925,17 @@ class OpRequestTest(unittest.TestCase):
 
 class CounterTest(unittest.TestCase):
     """第二次复测问 3：「1号空压机昨天用了多少电」拿电表累计读数 2626.1 作答，真值 804.9 kWh。收口裁定（close-12b-counter.md）：
-    agent 不再拿读数相减，电能测点的按天电量取用能分析接口 breakdown（by=category 取大类，再按大类 by=device 找这块表），
+    agent 不再拿读数相减，电能测点的按天电量取用能分析接口 breakdown（12/12 起 by=meter 一天一次，总表、未归类分表也在），
     读平台的 coverage / incomplete / jumps / estimated 标记；拿不到的、其余累计量统一降级。"""
 
     ITEM = {"key": "ac-2", "name": "2号空压机", "kwh": 804.9, "share": 1.0, "meters": 1, "incomplete": False, "coverage": 1.0,
             "estimated": False, "jumps": 0, "meter_code": "ac-2", "device_code": "ac-2", "avg_kw": 33.5, "parent_id": None}
 
     class Energy(FakePlatform):
-        def __init__(self, items=None, status=200, cats=("power", "light")):
+        def __init__(self, items=None, status=200):
             super().__init__()
-            self.items = items if items is not None else {"power": [CounterTest.ITEM]}   # 大类 → 设备层各项
-            self.status, self.cats, self.energy = status, cats, []
+            self.items = items if items is not None else [CounterTest.ITEM]   # by=meter 的各项（每块在用电表一项）
+            self.status, self.energy = status, []
 
         def __call__(self, req):
             if "/energy/" in req.url.path:
@@ -943,9 +943,7 @@ class CounterTest(unittest.TestCase):
                 self.energy.append(req)
                 if self.status != 200:
                     return httpx.Response(self.status, json={"detail": "x", "code": "feature_disabled" if self.status == 404 else "product_not_enabled"})
-                if req.url.params["by"] == "category":
-                    return httpx.Response(200, json={"items": [{"key": c} for c in self.cats] + [{"key": "_unclassified"}]})
-                return httpx.Response(200, json={"items": self.items.get(req.url.params["category"], [])})
+                return httpx.Response(200, json={"items": self.items if req.url.params.get("by") == "meter" else []})
             if req.url.path == "/api/history":
                 self.reqs.append(req)
                 return httpx.Response(200, json={"series": [
@@ -973,9 +971,7 @@ class CounterTest(unittest.TestCase):
         self.assertEqual(out["sources"][0]["points"], ["ac-2:energy_imp_kwh"])
         d = str(datetime.now(TZ).date() - timedelta(days=1))
         self.assertEqual([(r.url.path, dict(r.url.params)) for r in plat.energy],
-                         [(f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "category"}),
-                          (f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "device", "category": "power"}),
-                          (f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "device", "category": "light"})])
+                         [(f"/api/stations/{SID}/energy/breakdown", {"start": d, "end": d, "by": "meter"})])
         self.assertTrue(all(r.headers["x-chat-task"] == "42" for r in plat.energy))
         desc = chat.chat_registry(lock(FakePlatform()), chat.Turn(SID, CODE, None), cfg()).tools["get_daily"].description
         for word in ("用能分析页同一口径", "notes", "no_daily"):
@@ -987,7 +983,7 @@ class CounterTest(unittest.TestCase):
                             ({"incomplete": True, "coverage": 0.6667, "kwh": 15.0}, ["数据不全（覆盖率 67%）"]),
                             ({"estimated": True}, [chat.COUNTER_ESTIMATED])):
             with self.subTest(patch=patch):
-                ((energy,),), out, _ = self.daily(self.Energy({"power": [{**self.ITEM, **patch}]}), answer="昨天 1 kWh")
+                ((energy,),), out, _ = self.daily(self.Energy([{**self.ITEM, **patch}]), answer="昨天 1 kWh")
                 self.assertEqual(energy["kwh"], patch.get("kwh", 804.9))
                 self.assertEqual(len(energy["notes"]), len(want))
                 for n, w in zip(energy["notes"], want):
@@ -995,16 +991,16 @@ class CounterTest(unittest.TestCase):
                 self.assertEqual(out["answer"], "昨天 1 kWh")
         for cov in (0, 0.0, None):
             with self.subTest(coverage=cov):
-                ((energy,),), out, _ = self.daily(self.Energy({"power": [{**self.ITEM, "kwh": 0.0, "incomplete": True, "coverage": cov}]}),
+                ((energy,),), out, _ = self.daily(self.Energy([{**self.ITEM, "kwh": 0.0, "incomplete": True, "coverage": cov}]),
                                                   answer="2号空压机昨天用电 0 kWh")
                 self.assertEqual((energy["kwh"], energy["no_daily"]), (None, chat.COUNTER_EMPTY))
                 self.assertEqual(out["answer"], AC.NO_DATA_TEXT)                 # 没有有值来源：「用了 0」换掉
 
     def test_degrade(self):
-        """404（ENERGY_CONFIG 关）、403（没开通能源模块）、表不在任何大类的设备层里（总表、未归类分表）、其余累计量：统一降级，
+        """404（ENERGY_CONFIG 关）、403（没开通能源模块）、表不在用（by=meter 里没有）、其余累计量：统一降级，
         同一次调用里的其他测点照常返回；其余累计量不发 breakdown 请求。"""
         pts = ("ac-2:energy_imp_kwh", "ac-2:p_total")
-        for plat in (self.Energy(status=404), self.Energy(status=403), self.Energy(items={"power": []})):
+        for plat in (self.Energy(status=404), self.Energy(status=403), self.Energy(items=[])):
             with self.subTest(status=plat.status, items=plat.items):
                 ((energy, power),), out, plat = self.daily(plat, points=pts)
                 self.assertEqual(energy["no_daily"], chat.COUNTER_DEGRADE)
@@ -1016,14 +1012,28 @@ class CounterTest(unittest.TestCase):
         self.assertEqual(plat.energy, [])
 
     def test_request_counts(self):
-        """请求数：单日 = 1 次 history + 1 + C 次 breakdown；7 天 = 7 + 1 + C + 6k（C = 本站有表的大类数 2，k = 所问电表的大类数 1）。"""
+        """请求数：每天 1 次 history + 1 次 breakdown（by=meter）。"""
         today = datetime.now(TZ).date()
-        for n, want in ((1, 1 + 1 + 2), (7, 7 + 1 + 2 + 6 * 1)):
+        for n, want in ((1, 2), (7, 14)):
             with self.subTest(days=n):
                 dates = [str(today - timedelta(days=i)) for i in range(1, n + 1)]
                 series, out, plat = self.daily(self.Energy(), dates)
                 self.assertEqual(len([r for r in plat.reqs if r.url.path == "/api/history" or "/energy/" in r.url.path]), want)
                 self.assertEqual([s[0]["kwh"] for s in series], [804.9] * n)
+
+    def test_total_and_uncategorized_meters(self):
+        """12/12：总表、未归类分表（不在任何大类的设备层里）以前只能降级；by=meter 里有它们，照常给当天电量。"""
+        items = [{**self.ITEM, "key": "ac-2", "meter_code": "ac-2", "kwh": 804.9},
+                 {**self.ITEM, "key": "main", "name": "总进线", "meter_code": "main", "device_code": None, "kwh": 3600.0},
+                 {**self.ITEM, "key": "m-unc", "name": "照明分表", "meter_code": "m-unc", "device_code": None, "kwh": 120.5}]
+        plat = self.Energy(items)
+        ((a, b),), out, plat = self.daily(plat, points=("ac-2:energy_imp_kwh", "ac-2:p_total"))
+        self.assertEqual(a["kwh"], 804.9)
+        for code, kwh in (("main", 3600.0), ("m-unc", 120.5)):
+            with self.subTest(code=code):
+                e = chat.EnergyDays(lock(self.Energy(items)), [code])
+                self.assertEqual(e.day("2026-12-11")[code]["kwh"], kwh)
+        self.assertEqual(chat.EnergyDays(lock(self.Energy(items)), ["nope"]).day("2026-12-11"), {})
 
     def test_energy_path_site_locked(self):
         """SiteLock：breakdown 路径里的别站站码 / 别站 id 不发请求；本站的用站 id 重拼；trend 和其他 /api/stations/… 仍拒；站参数丢掉。"""

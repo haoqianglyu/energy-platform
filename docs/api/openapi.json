@@ -3439,7 +3439,7 @@
         ],
         "properties": {
           "by": {
-            "description": "切分方式 category / subitem / device / area",
+            "description": "切分方式 category / subitem / device / area / meter",
             "title": "By",
             "type": "string"
           },
@@ -8439,7 +8439,7 @@
                 "type": "null"
               }
             ],
-            "description": "按设备时：平均功率 kW = 电量 / 有数据的实际时长（当前小时按已过时长）",
+            "description": "按设备、按电表时：平均功率 kW = 电量 / 有数据的实际时长（当前小时按已过时长）",
             "title": "Avg Kw"
           },
           "coverage": {
@@ -8463,7 +8463,7 @@
                 "type": "null"
               }
             ],
-            "description": "按设备时：计量对象的设备位号；没有计量对象为 null",
+            "description": "按设备、按电表时：计量对象的设备位号；没有计量对象为 null",
             "title": "Device Code"
           },
           "estimated": {
@@ -8482,7 +8482,7 @@
             "type": "integer"
           },
           "key": {
-            "description": "切分键：大类编码 / 细分 id / 电表位号 / 区域 id；_uncategorized = 未归类分表（只在没有总表时按大类出现）；none = 没有细分 / 没有区域（按细分时可原样作为 subitem=none 下钻）",
+            "description": "切分键：大类编码 / 细分 id / 电表位号（按设备、按电表）/ 区域 id；_uncategorized = 未归类分表（只在没有总表时按大类出现）；none = 没有细分 / 没有区域（按细分时可原样作为 subitem=none 下钻）",
             "title": "Key",
             "type": "string"
           },
@@ -8500,7 +8500,7 @@
                 "type": "null"
               }
             ],
-            "description": "按设备时：电表位号（点进去看这块表的历史曲线）；其他切分为 null",
+            "description": "按设备、按电表时：电表位号（点进去看这块表的历史曲线）；其他切分为 null",
             "title": "Meter Code"
           },
           "meters": {
@@ -8534,7 +8534,7 @@
                 "type": "null"
               }
             ],
-            "description": "占比（0–1）：按大类 / 区域时分母 = 总用电和分项合计中较大的一个；按细分 / 设备时分母 = 本层各项之和",
+            "description": "占比（0–1）：按大类 / 区域 / 电表时分母 = 总用电和分表之和（按大类是分项合计）中较大的一个；按细分 / 设备时分母 = 本层各项之和",
             "title": "Share"
           }
         },
@@ -29946,18 +29946,19 @@
             }
           },
           {
-            "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）",
+            "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类）",
             "in": "query",
             "name": "by",
             "required": false,
             "schema": {
               "default": "category",
-              "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）",
+              "description": "切分：category 按大类；subitem 按某大类下的细分（要 category）；device 按设备（要 category，可再给 subitem）；area 按区域（全部分表）；meter 每块在用电表一项（总表、未归类分表也在，不分大类）",
               "enum": [
                 "category",
                 "subitem",
                 "device",
-                "area"
+                "area",
+                "meter"
               ],
               "title": "By",
               "type": "string"
