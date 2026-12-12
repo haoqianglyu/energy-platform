@@ -1,13 +1,13 @@
 <script setup>
 // 项目详情 →「孪生图」页签（组态孪生图 PR-6；界面设计 docs/platform-plan/组态孪生图-界面设计.md 第 1 节）。从上到下：状态条、预览、问题清单 + 版本记录。
 // 有草稿时能编辑的人默认看草稿（带黄条），只读角色默认看已发布（D3）。只读角色：没有写按钮，状态条右侧一枚「只读」（1.8）。
-// 手机（< 768）：发布 / 回滚两个大按钮，「编辑」换成一句提示；导入 / 导出不出现（1.9）。「编辑孪生图」和草稿行的「继续编辑」进编辑器 /projects/:id/twin（编辑器设计 §3.1）。
+// 手机（< 768）：只看（强哥 12-12「手机上不要有编辑功能 只要看就行」）——发布、回滚、丢弃草稿、撤回、导入 / 导出、编辑一律不出，只有看图（2D / 3D）、看版本；「编辑」换成一句提示。「编辑孪生图」和草稿行的「继续编辑」进编辑器 /projects/:id/twin（编辑器设计 §3.1）。
 // 预览右上「2D / 3D」（强哥 12-12）：3D 用看板同一个 Twin3D（TwinView3D），看的是上面选的那一份；设备不够不出，出错退回 2D 并写原因。
 // 预览用看板同一套 2D 组件（components/twin，只引用不改）；看板 token 由 twin-host.css 在 .twin-host 里补上。实时读数取看板接口，取不到只画结构。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { toast } from 'vue-sonner'
-import { Upload, Download, Pencil, Eye, History, TriangleAlert, Smartphone, ExternalLink, Monitor, RotateCcw, CircleCheck, Layers, Box } from '@lucide/vue'
+import { Upload, Download, Pencil, Eye, History, TriangleAlert, Smartphone, ExternalLink, Monitor, CircleCheck, Layers, Box } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -23,15 +23,16 @@ import TwinPublishDialog from './TwinPublishDialog.vue'
 import TwinImportDialog from './TwinImportDialog.vue'
 import { api, errText } from '../api.js'
 import { dashboardUrl } from '../links.js'
-import { canEditTwin, SOURCES, CHAIN, issueRow, versionBadges, twinErr, shortTime, downloadJson, SHEET } from '../twin.js'
+import { canEditTwin, phoneDevice, SOURCES, CHAIN, issueRow, versionBadges, twinErr, shortTime, downloadJson, SHEET } from '../twin.js'
 import '../twin-host.css'
 
 const props = defineProps({ project: Object, devcfg: Boolean })
 const emit = defineEmits(['count', 'goto'])
 const sid = () => props.project.id
-const phone = useMediaQuery('(max-width: 767.98px)')
+const narrow = useMediaQuery('(max-width: 767.98px)'), phone = computed(() => narrow.value || phoneDevice())
 const st = ref(null), err = ref(''), vers = ref(null), verPages = ref(0), view = ref(null), pv = ref(null), pErr = ref(''), live = ref(null), liveAt = ref(0), now = ref(Date.now())
 const editor = computed(() => canEditTwin(st.value))
+const writable = computed(() => editor.value && !phone.value)   // 写操作入口：能编辑的人、在电脑上
 const dim = ref('2d'), fb3d = ref(''), can3d = computed(() => twin3dOk(phone.value))
 function set3d(on) { dim.value = on ? '3d' : '2d'; fb3d.value = '' }
 const nextSeq = computed(() => Math.max(0, ...(vers.value?.items || []).map((v) => v.seq)) + 1)
@@ -97,7 +98,7 @@ const viewName = computed(() => options.value.find((o) => o.key === view.value)?
 const twinUrl = computed(() => dashboardUrl(`/?station=${sid()}`))
 
 // 写操作：发布 / 回滚 / 撤回 / 丢弃 / 导入。成功后整页重取；409 冲突也重取（弹窗里已说明）
-const pubOpen = ref(false), impOpen = ref(false), phoneOpen = ref(false), pickRb = ref(false)
+const pubOpen = ref(false), impOpen = ref(false), phoneOpen = ref(false)
 // stale：确认框里遇到 409（别人刚改了草稿 / 已经发布或撤回），页签已重新载入，确认按钮锁住，要关掉重开（看过最新状态）才能再点
 const rb = ref(null), wd = ref(false), dc = ref(false), busy = ref(false), actErr = ref(''), stale = ref(false)
 const reopen = () => { actErr.value = ''; busy.value = false; stale.value = false }
@@ -181,14 +182,10 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         </div>
       </section>
 
-      <!-- 手机：两个大按钮 + 「编辑请用电脑打开」 -->
+      <!-- 手机：只有「请在电脑上编辑」提示，没有任何写操作 -->
       <template v-if="phone">
-        <div v-if="editor" class="grid grid-cols-2 gap-3">
-          <Button class="h-11" :disabled="!st.draft" data-testid="twin-publish" @click="pubOpen = true"><Upload />发布草稿…</Button>
-          <Button class="h-11" variant="outline" :disabled="!vers?.items?.some((v) => !v.current)" data-testid="twin-rollback-pick" @click="pickRb = true"><RotateCcw />回滚…</Button>
-        </div>
         <div class="flex gap-3 rounded-lg bg-muted/70 px-4 py-3 text-sm" data-testid="twin-edit-hint"><Monitor class="mt-0.5 size-4 shrink-0" />
-          <div><div class="font-medium">编辑请用电脑打开</div><p class="text-muted-foreground">手机上可以看图{{ editor ? '、发布和回滚' : '' }}。拖设备、连管道要用电脑。</p></div></div>
+          <div><div class="font-medium">请在电脑上编辑</div><p class="text-muted-foreground">手机上只能看图和版本记录。编辑、发布、回滚请用电脑。</p></div></div>
       </template>
 
       <!-- 预览 -->
@@ -262,8 +259,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
               <div class="flex gap-3">
                 <button type="button" :class="LINK" @click="view = 'draft'">查看</button>
                 <RouterLink v-if="editor && !phone" :to="`/projects/${sid()}/twin`" :class="LINK" data-testid="twin-continue">继续编辑</RouterLink>
-                <button v-if="editor && phone" type="button" :class="LINK" data-testid="twin-publish-row" @click="pubOpen = true">发布…</button>
-                <button v-if="editor" type="button" :class="[LINK, 'text-destructive']" data-testid="twin-discard" @click="reopen(); dc = true">丢弃草稿</button>
+                <button v-if="writable" type="button" :class="[LINK, 'text-destructive']" data-testid="twin-discard" @click="reopen(); dc = true">丢弃草稿</button>
               </div>
             </div>
             <div v-for="v in vers?.items || []" :key="v.id" class="grid gap-x-4 gap-y-1 px-4 py-3 md:grid-cols-[11rem_1fr_auto]" :data-testid="`twin-version-${v.seq}`">
@@ -274,13 +270,13 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
               <div class="flex gap-3">
                 <button type="button" :class="LINK" :data-testid="`twin-look-${v.seq}`" @click="look(v.seq)">查看</button>
                 <button v-if="editor && !phone && v.current" type="button" :class="LINK" :data-testid="`twin-export-${v.seq}`" @click="exportJson(`v${v.seq}`)">导出</button>
-                <button v-if="editor && !v.current" type="button" :class="LINK" :data-testid="`twin-rollback-${v.seq}`" @click="reopen(); rb = v">回滚到这一版</button>
+                <button v-if="writable && !v.current" type="button" :class="LINK" :data-testid="`twin-rollback-${v.seq}`" @click="reopen(); rb = v">回滚到这一版</button>
               </div>
             </div>
-            <p v-if="!vers?.items?.length" class="px-4 py-6 text-muted-foreground" data-testid="twin-versions-empty">还没有发布过。现在客户看到的是{{ SOURCES[st.source] }}。{{ editor ? '不满意可以点「编辑孪生图」调整。' : '' }}</p>
+            <p v-if="!vers?.items?.length" class="px-4 py-6 text-muted-foreground" data-testid="twin-versions-empty">还没有发布过。现在客户看到的是{{ SOURCES[st.source] }}。{{ writable ? '不满意可以点「编辑孪生图」调整。' : '' }}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
-            <span>{{ phone ? '导入 / 导出 JSON 请用电脑' : '回滚 = 用旧内容发一个新版本，中间的版本都还在' }}</span>
+            <span>{{ phone ? '编辑、发布、回滚请用电脑' : '回滚 = 用旧内容发一个新版本，中间的版本都还在' }}</span>
             <button v-if="vers && vers.total > vers.items.length" type="button" class="ml-auto font-medium text-primary" data-testid="twin-more" @click="more">更早的 {{ vers.total - vers.items.length }} 个版本</button>
           </div>
         </section>
@@ -300,15 +296,6 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <p v-if="actErr" class="text-sm text-destructive" role="alert" data-testid="twin-discard-error">{{ actErr }}</p>
           <DialogFooter class="gap-2"><Button variant="outline" @click="dc = false">取消</Button>
             <Button variant="destructive" :disabled="busy || stale" data-testid="twin-discard-ok" @click="doDiscard">丢弃草稿</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog v-model:open="pickRb">
-        <DialogContent :class="['sm:max-w-md', SHEET]" data-testid="twin-rollback-picker">
-          <DialogHeader><DialogTitle>回滚到哪一版？</DialogTitle><DialogDescription>选一版，下一步输入站码确认。</DialogDescription></DialogHeader>
-          <div class="flex max-h-[50vh] flex-col divide-y overflow-y-auto rounded-lg border">
-            <button v-for="v in (vers?.items || []).filter((x) => !x.current)" :key="v.id" type="button" class="flex min-h-12 flex-col px-4 py-2 text-left hover:bg-muted/60"
-              @click="pickRb = false; reopen(); rb = v"><b class="text-sm">第 {{ v.seq }} 版</b><span class="text-xs text-muted-foreground">{{ v.note }} · {{ shortTime(v.created_at) }}</span></button>
-          </div>
         </DialogContent>
       </Dialog>
       <Dialog v-model:open="phoneOpen">

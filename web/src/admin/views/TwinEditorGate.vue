@@ -1,6 +1,6 @@
 <script setup>
 // 编辑器路由 /projects/:id/twin 的门口（编辑器设计 §3.1、§5）：先看宽度和权限，再决定加不加载编辑器那个包（TwinEditor 按需分包）。
-// - 手机（< 768）：「编辑请用电脑打开」+ 草稿的只读预览（视觉稿 m5-phone，和页签同一个组件、竖排），不加载编辑器代码；
+// - 手机（< 768）：「请在电脑上编辑」+ 草稿的只读预览（手机只看，不给任何写操作：强哥 12-12）（视觉稿 m5-phone，和页签同一个组件、竖排），不加载编辑器代码；
 //   预览右上「2D / 3D」（强哥 12-12）：3D 是看板手机那一档（低档画质），设备不够不出，出错退回 2D 并写原因；
 // - 没有孪生图写能力（只读角色直接敲地址）：「没有编辑权限」+ 回到孪生图页签；
 // - 有写能力但这个项目编辑不了（后端 can_edit = false，例如别家代理商的项目）由编辑器读到状态后显示同一张卡。
@@ -17,14 +17,14 @@ import TwinView3D from '../components/TwinView3D.vue'
 import { twin3dOk } from '../twin3d.js'
 import { can } from '../me.js'
 import { api, errText } from '../api.js'
-import { canEditTwin } from '../twin.js'
+import { canEditTwin, phoneDevice } from '../twin.js'
 import { theme } from '../../theme.js'
 import '../twin-host.css'
 
 const TwinEditor = defineAsyncComponent(() => import('./TwinEditor.vue'))
 const route = useRoute(), sid = computed(() => +route.params.id), tab = computed(() => `/projects/${sid.value}?tab=twin`)
 // 宽度只在进门时判断一次：编辑中把窗口拉窄不会把编辑器换掉（换掉就丢了没保存的改动）
-const phone = window.matchMedia('(max-width: 767.98px)').matches, rw = computed(() => can('twin_layout', 'rw'))
+const phone = window.matchMedia('(max-width: 767.98px)').matches || phoneDevice(), rw = computed(() => can('twin_layout', 'rw'))
 const dim = ref('2d'), fb3d = ref(''), can3d = phone && twin3dOk(true)
 const seg = (on) => ['inline-flex h-full items-center gap-1 rounded-md px-3 text-[13px] font-medium [&_svg]:size-3.5', on ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : '']
 const name = ref(''), pv = ref(null), draft = ref(false), live = ref(null), perr = ref('')
@@ -53,7 +53,7 @@ const copy = async () => { try { await navigator.clipboard.writeText(location.hr
     </header>
     <main class="mx-auto flex max-w-xl flex-col gap-4 p-4">
       <section class="rounded-2xl border bg-card">
-        <Notice v-if="phone && rw" :icon="Monitor" title="编辑请用电脑打开" :text="'拖设备、改名字要用鼠标和大屏幕。\n手机上可以看图、发布和回滚。'" :to="tab">
+        <Notice v-if="phone && rw" :icon="Monitor" title="请在电脑上编辑" :text="'手机上只能看图。\n编辑、发布、回滚请在电脑上打开这个链接。'" :to="tab">
           <Button variant="outline" class="h-11 text-[15px]" data-testid="twin-copy-link" @click="copy"><Copy />复制链接，到电脑上打开</Button>
         </Notice>
         <Notice v-else :icon="Lock" title="没有编辑权限" text="你可以在孪生图页签看图和版本记录。调整孪生图请联系服务商。" :to="tab" />
