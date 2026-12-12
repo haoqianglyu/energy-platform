@@ -67,10 +67,12 @@ CREATE INDEX IF NOT EXISTS notify_channel_url_hash_idx ON notify_channel (url_ha
 CREATE INDEX IF NOT EXISTS notify_channel_agent_idx ON notify_channel (agent_id) WHERE agent_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS notify_channel_station_idx ON notify_channel (station_id) WHERE station_id IS NOT NULL;
 -- 换了机器人地址或加签密钥 → 测通作废、转停用（§11.2 N4「改地址后 verified_at 清空并转停用」落在库里；api 也没有 verified_at 的写权限，
--- 「未测通不能启用」不只靠接口）。比哈希不比密文：同一地址重新加密不算换。密钥密文每次加密都不同，重存密钥一律要重测。
+-- 「未测通不能启用」不只靠接口）。地址密文、哈希、密钥密文任何一个变了都算换：库核对不了密文和哈希是否对得上，
+-- 所以只改密文也要重测。密文每次加密都不同，同一地址重新加密也要重测——N4 在地址没换时不要重写 url_enc / secret_enc。
 CREATE OR REPLACE FUNCTION notify_channel_reverify() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
-    IF NEW.url_hash IS DISTINCT FROM OLD.url_hash OR NEW.secret_enc IS DISTINCT FROM OLD.secret_enc THEN
+    IF NEW.url_enc IS DISTINCT FROM OLD.url_enc OR NEW.url_hash IS DISTINCT FROM OLD.url_hash
+       OR NEW.secret_enc IS DISTINCT FROM OLD.secret_enc THEN
         NEW.verified_at := NULL;
         NEW.enabled := false;
     END IF;
@@ -194,12 +196,25 @@ WHERE status = 'pending' AND created_at < '2026-12-12 07:00:00+00'::timestamptz;
 -- ---------- 严重级升级间隔（放在文件最后，理由同 99ze：alarm_level 的行锁只持有到紧接着的 COMMIT）----------
 -- 种子 {10,30}（99zb）改成 §6.3 的 30 分钟 / 2 小时。只在仍是种子值、且没人通过接口改过（updated_by 为空）时改；
 -- 不是种子值就不改，并在迁移输出里提示（部署时看到要报告）。重跑时值已是 {30,120}，不再改。
+-- 真改了才在 notify_escalate_99zz 记一行原值：反向 SQL 只按这张表恢复，迁移前本来就是 {30,120} 的不会被改成 {10,30}。
+-- 这张表只有 postgres 能读写（没有给任何业务账号授权），反向 SQL 用完就删。
+CREATE TABLE IF NOT EXISTS notify_escalate_99zz (
+    severity   text PRIMARY KEY,
+    old_value  integer[] NOT NULL,
+    new_value  integer[] NOT NULL,
+    changed_at timestamptz NOT NULL DEFAULT now()
+);
 DO $$
 DECLARE
     cur integer[];
 BEGIN
-    UPDATE alarm_level SET escalate_min = '{30,120}', updated_at = now()
-    WHERE severity = 'critical' AND escalate_min = '{10,30}' AND updated_by IS NULL;
+    WITH ch AS (
+        UPDATE alarm_level SET escalate_min = '{30,120}', updated_at = now()
+        WHERE severity = 'critical' AND escalate_min = '{10,30}' AND updated_by IS NULL
+        RETURNING severity)
+    INSERT INTO notify_escalate_99zz (severity, old_value, new_value)
+    SELECT severity, '{10,30}', '{30,120}' FROM ch
+    ON CONFLICT (severity) DO NOTHING;
     SELECT escalate_min INTO cur FROM alarm_level WHERE severity = 'critical';
     IF cur IS DISTINCT FROM '{30,120}'::integer[] THEN
         RAISE NOTICE '99zz: alarm_level 严重级 escalate_min = %（不是种子值，未改）', cur;

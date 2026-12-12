@@ -109,10 +109,13 @@ class NotifyChannelsDbTest(unittest.TestCase):
         return self.q(f"INSERT INTO notify_channel ({cols}) VALUES ({', '.join(['%s'] * len(row))}) RETURNING id", *row.values())[0]
 
     # ---------- ② 连跑两遍、正迁 → 反向 → 再正迁 ----------
-    def test_rerun_rollback_and_reapply(self):
+    def skip_if_role_shared(self):
         if self.q("SELECT count(*) FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid WHERE r.rolname = 'newco_auto' "
                   "AND d.dbid NOT IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))")[0]:
             self.skipTest("newco_auto 在同集群的别的库里有授权（例如服务器 test-db.sh 和生产库同集群），反向 SQL 的 DROP ROLE 删不掉")
+
+    def test_rerun_rollback_and_reapply(self):
+        self.skip_if_role_shared()
         self.su.execute(self.fwd)   # 基准取在正迁之后：别的用例单独重跑过 99ze 时，库里的授权不是部署后的样子
         after = self.q(self.SHAPE)
         self.assertFalse(after[-1])   # newco_auto 不能登录、没有密码
@@ -126,7 +129,8 @@ class NotifyChannelsDbTest(unittest.TestCase):
             self.assertIsNone(self.q("SELECT to_regclass(%s)", t)[0], t)
         self.assertEqual(self.q("SELECT count(*) FROM notify_channel_backup_99zz")[0], 1)
         self.assertEqual(self.q("SELECT count(*) FROM pg_roles WHERE rolname = 'newco_auto'")[0], 0)
-        self.assertEqual(self.q("SELECT count(*) FROM pg_proc WHERE proname = 'notify_request_test'")[0], 0)
+        self.assertEqual(self.q("SELECT count(*) FROM pg_proc WHERE proname IN ('notify_request_test', 'notify_channel_reverify')")[0], 0)
+        self.assertIsNone(self.q("SELECT to_regclass('notify_escalate_99zz')")[0])
         for t in ("notify_task", "notification"):   # 恢复 99ze 的 GRANT
             for p in ("SELECT", "INSERT", "UPDATE"):
                 self.assertTrue(self.can("newco_api", t, p), (t, p))
@@ -139,6 +143,73 @@ class NotifyChannelsDbTest(unittest.TestCase):
             self.assertFalse(self.q("SELECT has_sequence_privilege('newco_api', %s, 'USAGE')", f"{t}_id_seq")[0], t)
         with self.assertRaises(self.E.DuplicateTable), self.su.transaction():   # 旧备份表还在：整个中止
             self.su.execute(self.rb)
+
+    def test_rollback_keeps_escalate_not_changed_by_us(self):
+        """迁移前就是 {30,120}（本迁移没改、没记原值）：反向 SQL 不能把它改成 {10,30}。本迁移改过的才恢复（见上一个用例）。"""
+        self.skip_if_role_shared()
+        self.su.execute("DELETE FROM notify_escalate_99zz")
+        self.su.execute("UPDATE alarm_level SET escalate_min = '{30,120}', updated_by = NULL WHERE severity = 'critical'")
+        self.su.execute(self.fwd)
+        self.assertEqual(self.q("SELECT count(*) FROM notify_escalate_99zz")[0], 0)
+        self.su.execute(self.rb)
+        self.assertEqual(self.q("SELECT escalate_min FROM alarm_level WHERE severity = 'critical'")[0], [30, 120])
+
+    # ---------- ⑤ 授权白名单：新表 / 新函数的全部授权、newco_auto 在全库的全部授权，逐项等于期望 ----------
+    GRANTS_SQL = """
+        SELECT c.relname, r.rolname, a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+          CROSS JOIN aclexplode(c.relacl) a JOIN pg_roles r ON r.oid = a.grantee
+         WHERE a.grantee <> c.relowner AND (c.relname = ANY(%(new)s) OR r.rolname = 'newco_auto')
+        UNION ALL
+        SELECT c.relname || '.' || at.attname, r.rolname, a.privilege_type FROM pg_attribute at JOIN pg_class c ON c.oid = at.attrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+          CROSS JOIN aclexplode(at.attacl) a JOIN pg_roles r ON r.oid = a.grantee
+         WHERE c.relname = ANY(%(new)s) OR r.rolname = 'newco_auto'
+        UNION ALL
+        SELECT p.proname || '()', coalesce(r.rolname, 'PUBLIC'), a.privilege_type FROM pg_proc p CROSS JOIN aclexplode(p.proacl) a
+          LEFT JOIN pg_roles r ON r.oid = a.grantee
+         WHERE a.grantee <> p.proowner AND (p.proname IN ('notify_request_test', 'notify_channel_reverify') OR r.rolname = 'newco_auto')"""
+    NEW_RELS = ["notify_channel", "notify_subscription", "notify_delivery", "notify_escalate_99zz",
+                "notify_channel_id_seq", "notify_subscription_id_seq", "notify_delivery_id_seq"]
+
+    @staticmethod
+    def expected_grants():
+        e = set()
+
+        def add(role, rel, *privs):
+            e.update((rel, role, p) for p in privs)
+        api, auto = "newco_api", "newco_auto"
+        add(api, "notify_channel", "SELECT")
+        for col in ("name", "kind", "owner_kind", "agent_id", "tenant_id", "station_id", "url_enc", "url_tail", "url_hash", "secret_enc",
+                    "mention_mobiles", "is_fallback", "created_by", "updated_by"):
+            add(api, f"notify_channel.{col}", "INSERT")
+        for col in ("name", "url_enc", "url_tail", "url_hash", "secret_enc", "mention_mobiles", "is_fallback", "enabled", "fail_streak",
+                    "disabled_reason", "rev", "updated_by", "updated_at"):   # 没有 verified_at
+            add(api, f"notify_channel.{col}", "UPDATE")
+        add(api, "notify_subscription", "SELECT", "INSERT", "UPDATE", "DELETE")
+        add(api, "notify_delivery", "SELECT")
+        add(api, "notify_channel_id_seq", "USAGE")
+        add(api, "notify_subscription_id_seq", "USAGE")
+        add(api, "notify_request_test()", "EXECUTE")
+        add(auto, "notify_task", "SELECT", "INSERT", "UPDATE")
+        add(auto, "notify_delivery", "SELECT", "INSERT", "UPDATE", "DELETE")
+        add(auto, "notify_channel", "SELECT")
+        for col in ("enabled", "verified_at", "fail_streak", "disabled_reason", "rev", "updated_at"):
+            add(auto, f"notify_channel.{col}", "UPDATE")
+        add(auto, "notify_subscription", "SELECT")
+        for t in ("alarm", "alarm_level", "station", "device"):
+            add(auto, t, "SELECT")
+        add(auto, "alarm_event", "SELECT", "INSERT")
+        add(auto, "audit_log", "INSERT")
+        add(auto, "audit_log.id", "SELECT")
+        for seq in ("notify_task_id_seq", "notify_delivery_id_seq", "alarm_event_id_seq", "audit_log_id_seq"):
+            add(auto, seq, "USAGE")
+        return e
+
+    def test_grants_whitelist(self):
+        self.su.execute(self.fwd)
+        got = set(self.su.execute(self.GRANTS_SQL, {"new": self.NEW_RELS}).fetchall())
+        want = self.expected_grants()
+        self.assertEqual((sorted(got - want), sorted(want - got)), ([], []), "（多出来的, 缺的）")
 
     # ---------- ③ 积压 ----------
     def test_backlog_cutoff(self):
@@ -265,19 +336,48 @@ class NotifyChannelsDbTest(unittest.TestCase):
                      "VALUES (%s, %s, 'zz_n1_rec', 'zz', 'info', 'zz', now()) RETURNING id", self.tenant, self.sid)[0]
         self.q("INSERT INTO notify_delivery (channel_id, url_hash, kind, alarm_id) VALUES (%s, 'h', 'recovered', %s) RETURNING id",
                cid, aid)   # 扫描产生的恢复通知没有任务
+        tid = self.q("INSERT INTO notify_task (alarm_id, station_id, kind, level) VALUES (%s, %s, 'escalate', 1) RETURNING id",
+                     aid, self.sid)[0]
+        self.denied(None, "INSERT INTO notify_delivery (channel_id, url_hash, kind, alarm_id) VALUES (%s, 'h', 'alarm', %s)",
+                    cid, aid, err=CV)                                           # 告警类：有告警没任务也不行
+        self.denied(None, "INSERT INTO notify_delivery (channel_id, url_hash, kind, task_id) VALUES (%s, 'h', 'escalate', %s)",
+                    cid, tid, err=CV)                                           # 有任务没告警也不行
+        self.denied(None, "INSERT INTO notify_delivery (channel_id, url_hash, kind, alarm_id) VALUES (%s, 'h', 'test', %s)",
+                    cid, aid, err=CV)                                           # 测试类不能挂告警
+        self.denied(None, "INSERT INTO notify_delivery (channel_id, url_hash, kind, task_id) VALUES (%s, 'h', 'test', %s)",
+                    cid, tid, err=CV)                                           # 也不能挂任务
+        ins = "INSERT INTO notify_delivery (channel_id, url_hash, kind, task_id, alarm_id) VALUES (%s, 'h', 'alarm', %s, %s) RETURNING id"
+        self.q(ins, cid, tid, aid)
+        self.denied(None, ins, cid, tid, aid, err=self.E.UniqueViolation)      # 同一任务同一渠道只展开一行（幂等键）
+        self.q(ins, self.channel(), tid, aid)                                   # 换个渠道可以
+        same = self.q("SELECT url_hash FROM notify_channel WHERE id = %s", cid)[0]
+        self.channel(url_hash=same)                                             # 同一个机器人可以登记成多个渠道（哈希索引不唯一）
 
     def test_reverify_on_address_change(self):
-        """换机器人地址 / 加签密钥 → 测通作废、转停用；只改名字、同一地址重新加密（哈希不变）不影响。"""
+        """地址密文 / 哈希 / 加签密钥任一变了 → 测通作废、转停用；只改名字不影响。同一地址重新加密（密文变、哈希不变）
+        现在也要重测：库核对不了密文和哈希是否对得上（Codex #206 必须修 2）。"""
         cid = self.channel(kind="dingtalk", secret_enc=b"s1")
         self.su.execute("UPDATE notify_channel SET verified_at = now(), enabled = true WHERE id = %s", (cid,))
         state = "SELECT enabled, verified_at IS NOT NULL FROM notify_channel WHERE id = %s"
-        self.su.execute("UPDATE notify_channel SET name = 'zz 新名', url_enc = 'enc2' WHERE id = %s", (cid,))
+        self.su.execute("UPDATE notify_channel SET name = 'zz 新名', mention_mobiles = '{13800000000}' WHERE id = %s", (cid,))
         self.assertEqual(self.q(state, cid), (True, True))
+        self.su.execute("UPDATE notify_channel SET url_enc = 'enc2' WHERE id = %s", (cid,))   # 哈希不变、只换密文
+        self.assertEqual(self.q(state, cid), (False, False))
+        self.su.execute("UPDATE notify_channel SET verified_at = now(), enabled = true WHERE id = %s", (cid,))
         self.su.execute("UPDATE notify_channel SET url_hash = 'h-new' WHERE id = %s", (cid,))
         self.assertEqual(self.q(state, cid), (False, False))
         self.su.execute("UPDATE notify_channel SET verified_at = now(), enabled = true WHERE id = %s", (cid,))
         self.su.execute("UPDATE notify_channel SET secret_enc = 's2' WHERE id = %s", (cid,))
         self.assertEqual(self.q(state, cid), (False, False))
+
+    def test_api_cannot_keep_verified_after_swapping_ciphertext(self):
+        """角色级：newco_auto 记了测通、渠道已启用；newco_api 只把 url_enc 换成另一个地址的密文（哈希照旧）→ 测通作废、停用，
+        api 自己也启用不回来（写不了 verified_at，启用要求已测通）。"""
+        cid = self.channel()
+        self.as_role("newco_auto", "UPDATE notify_channel SET verified_at = now(), enabled = true WHERE id = %s RETURNING id", cid)
+        self.as_role("newco_api", "UPDATE notify_channel SET url_enc = 'another-robot' WHERE id = %s RETURNING id", cid)
+        self.assertEqual(self.q("SELECT enabled, verified_at FROM notify_channel WHERE id = %s", cid), (False, None))
+        self.denied("newco_api", "UPDATE notify_channel SET enabled = true WHERE id = %s", cid, err=self.E.CheckViolation)
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")

@@ -6,7 +6,8 @@
 -- 前提：N3（automation 服务）/ N4（渠道接口）已回退或从没上线——它们要用这里删掉的表、函数和账号；R2 等以后给 newco_auto
 --   授权的迁移也要先回退（DROP OWNED BY 会把它们给 newco_auto 的授权一并删掉）。
 -- 做什么：三张表的数据先备份到 *_backup_99zz（N4 上线前是空表）→ 删函数和三张表 → 删账号 newco_auto（先收回它的全部授权）
---   → 恢复 99ze 给 newco_api 的 notify_task / notification 写权限 → 严重级升级间隔仍是本迁移改的值时改回种子 {10,30} → 删台账行。
+--   → 恢复 99ze 给 newco_api 的 notify_task / notification 写权限 → 严重级升级间隔按 notify_escalate_99zz 恢复
+--   （只恢复本迁移真改过、之后也没人再改的；迁移前本来就是 {30,120} 的不动）→ 删记录表和台账行。
 -- 不恢复：被标成 skipped / backlog 的积压任务（没有消费者，恢复了也只是继续堆着）。
 -- 备份表已存在（以前回滚过、还没清）时整个事务报错中止，不覆盖：先处理旧备份表再执行。
 -- 锁：DROP 表要撤掉指向 alarm / users / station / agent / tenant 的外键，会短暂拿这几张表的 AccessExclusiveLock（挡读也挡写，
@@ -29,7 +30,9 @@ BEGIN
 END $$;
 GRANT SELECT, INSERT, UPDATE ON notify_task, notification TO newco_api;
 GRANT USAGE ON SEQUENCE notify_task_id_seq, notification_id_seq TO newco_api;
-UPDATE alarm_level SET escalate_min = '{10,30}', updated_at = now()
-WHERE severity = 'critical' AND escalate_min = '{30,120}' AND updated_by IS NULL;
+UPDATE alarm_level l SET escalate_min = m.old_value, updated_at = now()
+FROM notify_escalate_99zz m
+WHERE l.severity = m.severity AND l.escalate_min = m.new_value AND l.updated_by IS NULL;
+DROP TABLE notify_escalate_99zz;
 DELETE FROM schema_migrations WHERE filename = '99zz-notify-channels.sql';
 COMMIT;
