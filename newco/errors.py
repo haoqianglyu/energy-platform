@@ -68,6 +68,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "project_lead": (409, "项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做", "平台管理员在项目详情「标记已签合同」后再操作"),
     "draft_conflict": (409, "孪生图草稿已被别人改过（draft_rev 和库里的不一致）；detail 是对象（message、draft_rev、by、at）", "先取最新草稿：用自己的覆盖就带新的 draft_rev 再存，用对方的就载入它"),
     "config_seq_stale": (409, "下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收）", "刷新后下发最新版本，或先提交新版本"),
+    "review_incomplete": (409, "点表 AI 导入还有标黄的格没确认，不能存草稿；响应顶层 pending 列出前 100 个 {row, field}", "逐格确认完再存"),
     "config_invalid": (422, "项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单", "按 detail 修正草稿"),
     "energy_invalid": (422, "用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表", "按 detail 修正后重试"),
     "override_not_allowed": (422, "实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order）", "去掉多余项；加测点要出新点表版本"),

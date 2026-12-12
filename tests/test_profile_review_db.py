@@ -1,4 +1,4 @@
-"""P2-30a-1 点表 AI 导入的逐格确认 / 修改和确认进度（存草稿、「未实测」标记在 P2-30a-2）。纯函数 review_state 不连库；库用例要 TEST_DB_DSN。"""
+"""P2-30a 点表 AI 导入：逐格确认 / 修改和确认进度（30a-1），存草稿、「AI 整理，未实测」标记和 verified_at（30a-2，问题 N12）。纯函数 review_state 不连库；库用例要 TEST_DB_DSN。"""
 import os
 import unittest
 import uuid
@@ -84,6 +84,8 @@ class ProfileReviewDbTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls.su.execute("UPDATE profile_import SET profile_id = NULL WHERE model_id = %s", (cls.mid,))   # 两表互相引用，先断开
+        cls.su.execute("DELETE FROM model_profile WHERE model_id = %s", (cls.mid,))   # 只有草稿，删得掉
         cls.su.execute("DELETE FROM profile_import WHERE model_id = %s", (cls.mid,))
         cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([auth.token_hash(t) for t in cls.tokens.values()],))
         api.pool = cls._orig
@@ -132,6 +134,60 @@ class ProfileReviewDbTest(unittest.TestCase):
         r = self.review(iid, {"row": None, "field": "addr", "sig": self.sig(iid, None, "addr")}, {"row": 0, "field": "addr", "v": "0x1"})
         self.assertEqual((r.status_code, self.q("SELECT review FROM profile_import WHERE id = %s", iid)[0]), (409, None))
 
+    def draft(self, iid):
+        return self.req("POST", f"{URL}/{iid}/draft", json={"confirm": True, "note": "试"})
+
+    def test_draft(self):
+        iid = self.job()
+        r = self.draft(iid)
+        self.assertEqual((r.status_code, r.json()["code"], len(r.json()["pending"])), (409, "review_incomplete", 2))
+        self.review(iid, {"row": 0, "field": "type", "v": "xx"})
+        self.assertEqual(self.draft(iid).status_code, 422)   # error 先于 pending
+        self.review(iid, {"row": 0, "field": "type", "v": "float32"}, {"row": 1, "field": "unit", "v": "kW"})
+        self.review(iid, {"row": 1, "field": "key", "sig": self.sig(iid, 1, "key")})
+        r = self.draft(iid)
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "saved"), r.text)
+        pid = r.json()["profile_id"]
+        p = self.q("SELECT status, source, import_id, verified_at, note, content FROM model_profile WHERE id = %s", pid)
+        self.assertEqual(p[:5], ("draft", "ai_import", iid, None, "试"))
+        self.assertEqual(([x["key"] for x in p[5]["points"]], p[5]["byte_order"], p[5]["polls"], "scale" in p[5]["points"][1]),
+                         (["u_a", "p_total", "energy_imp_kwh"], "ABCD", [{"fc": 3, "start": 0, "count": 6}], False))
+        self.assertEqual([self.draft(iid).status_code, self.review(iid, {"row": 0, "field": "key", "sig": "x"}).status_code], [409, 409])
+        acts = {a for (a,) in self.su.execute("SELECT action FROM audit_log WHERE target_id IN (%s, %s)", (str(iid), str(pid)))}
+        self.assertLessEqual({"model.import_save", "model.profile_create"}, acts)
+
+    def test_mark_and_verify(self):
+        """问题 N12：网关正在跑（序号 + 版本对上）、下发已 applied、现场数据 → 写 verified_at、摘标记；模拟数据、没生效的不算。"""
+        from psycopg.types.json import Jsonb
+        iid = self.job()
+        self.review(iid, {"row": 1, "field": "unit", "v": "kW"})
+        self.review(iid, {"row": 1, "field": "key", "sig": self.sig(iid, 1, "key")})
+        pid, url, mark = self.draft(iid).json()["profile_id"], f"/api/admin/models/{self.mid}", "AI 整理，未实测"
+        d = self.req("GET", url).json()
+        self.assertEqual((d["ai_mark"], [p["ai_mark"] for p in d["profiles"] if p["id"] == pid]), (mark, [mark]))
+        with mock.patch.dict(os.environ, {"PROFILE_AI_IMPORT": "0"}):   # 开关关：响应和之前一样，没有这几个键
+            d = self.req("GET", url).json()
+            self.assertFalse({"ai_mark"} & set(d) or {"source", "verified_at", "ai_mark"} & set(d["profiles"][0]))
+        self.assertTrue(self.q("SELECT has_column_privilege('newco_api', 'model_profile', 'verified_at', 'UPDATE')")[0])
+        tenant, sid = self.q("SELECT tenant_id, id FROM station ORDER BY id LIMIT 1")
+        gid = f"gw-zr{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, %s, %s, 'rev', 'active')", (gid, tenant, sid))
+        for seq, src, st in ((1, "simulated", "applied"), (2, "field", "sent"), (3, "field", "applied")):
+            cid = self.q("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s) RETURNING id",
+                         gid, seq, f"{seq:012x}", Jsonb({"data_source": src, "profiles": {"m": {"profile_id": pid}}}))[0]
+            self.su.execute("INSERT INTO gateway_config_push (gateway_id, config_id, seq, status, initiator_role, ack_applied_at) "
+                            "VALUES (%s, %s, %s, %s, 'platform', CASE WHEN %s = 'applied' THEN now() END)", (gid, cid, seq, st, st))
+            self.su.execute("INSERT INTO gateway_config_state (gateway_id, online, running_seq, running_cfg_version) VALUES (%s, true, %s, %s) "
+                            "ON CONFLICT (gateway_id) DO UPDATE SET running_seq = EXCLUDED.running_seq, running_cfg_version = EXCLUDED.running_cfg_version",
+                            (gid, seq, f"{seq:012x}"))
+            self.req("GET", url)
+            at = self.q("SELECT verified_at FROM model_profile WHERE id = %s", pid)[0]
+            self.assertEqual(at is not None, seq == 3, seq)
+        p = next(p for p in self.req("GET", url).json()["profiles"] if p["id"] == pid)   # 型号上的标记看全部版本（别的用例还留着未实测的草稿）
+        self.assertEqual((p["ai_mark"], p["verified_at"] is not None), (None, True))
+        self.req("GET", url)   # 幂等：已写过的不再改
+        self.assertEqual(self.q("SELECT verified_at FROM model_profile WHERE id = %s", pid)[0], at)
+
     def test_gate(self):
         iid = self.job()
         self.assertEqual(self.req("GET", f"{URL}/{iid}/review", who="east").status_code, 403)
@@ -145,4 +201,5 @@ class ProfileReviewDbTest(unittest.TestCase):
         r = self.req("POST", f"{URL}/{iid}/review", content=(b"x" * 65536 for _ in range(5)), headers={"Content-Type": "application/json"})
         self.assertEqual((r.status_code, r.json()["code"]), (413, "too_large"))
         with mock.patch.dict(os.environ, {"PROFILE_AI_IMPORT": "0"}):
-            self.assertEqual([self.req(m, f"{URL}/{iid}/review", json={}).status_code for m in ("GET", "POST")], [404, 404])
+            self.assertEqual([self.req(m, f"{URL}/{iid}/{p}", json={}).status_code for m, p in (("GET", "review"), ("POST", "review"), ("POST", "draft"))],
+                             [404, 404, 404])
