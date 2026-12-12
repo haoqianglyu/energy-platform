@@ -39,13 +39,13 @@ export function issueText(i, named = false) {
   let m = String(i.msg ?? '')
   if (i.path && m.startsWith(`${i.path}：`)) m = m.slice(i.path.length + 1)
   const ref = i.ref || i.device
-  if (named && ref) {
+  if (ref) {
     const esc = ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    m = m.replace(new RegExp(`^${esc}(（[^）]*）)?：`), '')
-    m = m.replace(new RegExp(`^${esc}\\.(part_of|select|status_of) `), (_, k) => `${REF_KEY[k]}`)
+    if (named) m = m.replace(new RegExp(`^${esc}(（[^）]*）)?：`), '')
+    m = m.replace(new RegExp(`^${esc}\\.(part_of|select|status_of) `), (_, k) => (named ? REF_KEY[k] : `${ref} 的${REF_KEY[k]}`))
   }
   if (i.code === 'unbound_point') m = m.replace(/必绑测点 (\S+?)（(.*?)）未绑/, (_, k, label) => `必绑测点「${label || k}」还没绑`)
-  if (i.code === 'open_port') m = m.replace(/接口 (\S+) 没有连接（管路敞口或漏配拓扑）/, (_, p) => `${portName(p).replace(/\d$/, '$& ')}没接管道（管道敞口，或拓扑里漏了这根管）`)
+  if (i.code === 'open_port') m = m.replace(/接口 (\S+) 没有连接（管路敞口或漏配拓扑）/, (_, p) => `${portName(p).replace(/[\da-zA-Z]$/, '$& ')}没接管道（管道敞口，或拓扑里漏了这根管）`)
   return m
 }
 

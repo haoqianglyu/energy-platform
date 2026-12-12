@@ -323,6 +323,8 @@ describe('问题清单 / 纯函数', () => {
     expect(issueRow({ level: 'warn', code: 'unknown_ref', msg: 'assets[2].part_of：h1.part_of 指向不存在的设备 zz', ref: 'h1', path: 'assets[2].part_of' }, devs).msg).toBe('所属设备指向不存在的设备 zz')
     // 找不到设备（标题是问题码的中文）：只去位置前缀，保留设备 id 好排查
     expect(issueRow({ level: 'warn', code: 'unbound_point', msg: 'bindings.x9.dp：x9（）：必绑测点 dp（）未绑', ref: 'x9', path: 'bindings.x9.dp' }, devs).msg).toBe('x9（）：必绑测点「dp」还没绑')
+    expect(issueRow({ level: 'warn', code: 'unknown_ref', msg: 'assets[2].part_of：h9.part_of 指向不存在的设备 zz', ref: 'h9', path: 'assets[2].part_of' }, devs).msg).toBe('h9 的所属设备指向不存在的设备 zz')
+    expect(issueRow({ level: 'warn', code: 'open_port', msg: 'h1：接口 foo 没有连接（管路敞口或漏配拓扑）', ref: 'h1' }, devs).msg).toMatch(/^接口 foo 没接管道/)
     // 没有设备的结构问题：位置前缀照去，正文不动
     expect(issueRow({ level: 'error', code: 'bad_type', msg: 'topology.pipes[0]：管路应为对象', path: 'topology.pipes[0]' }).msg).toBe('管路应为对象')
     // id 里带正则特殊字符也不炸
