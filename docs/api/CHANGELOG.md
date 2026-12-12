@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-12 · P2-29a：点表 AI 整理（开关 `PROFILE_AI_IMPORT`，默认 0）
+
+接口形状不变（`openapi.json` 无变化），开关开时任务的状态和字段变了（开关关时 agent 不领任务，行为同前）：
+- 抽取成功后接着由模型整理：成功 → `need_review`（`finished_at` 有值），`result` 有值；失败 → `failed`，`extracted` 照写，`error` 是给人看的中文原因。不再停在 `running`。
+- `result`：`{"version": 1, "model", "passes": 2, "chunks", "rows": [...], "calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}`（`est` = 费用未知、按最坏估算记）。每行 `{"cells": {字段: 格}}`，要核对的行多 `"flag"`：`one_pass`（只在一遍里出现）、`ambiguous`（两遍对不上号：地址重复或没有地址和名称）、`no_source`（没有出处），这些标记也加到该行有值的格的 `flag` 上（标黄）。字段 `key`（建议的标准点名，未校验）、`name`、`addr`（照原文写法）、`fc`、`type`、`order`（原文没写为 null）、`scale`、`unit`、`rw`、`range`。格 `{"v": 字符串 / 数字 / null, "conf": 0–1, "src": [{"b": extracted.blocks 的下标, ...位置}]}`，标黄的格多 `"flag": ["disagree" | "low_conf"]`（两遍不一致 / 把握低于 0.6），两遍不一致时 `"alt"` 是第二遍的值。程序检查、对到标准点名在 P2-29b，形状可能加字段（`version` 递增）。
+- 圈的范围 `scope`：完整工作表名或页码（如「12-15」「3、5」，1–10000），逗号顿号分隔；有一项认不出或筛完为空 → `failed`，`error` 说明（不再整份处理）。
+- `tokens` / `cost_cny` 每次调用后累加写进任务（按 `config/agent.yaml` 的 insight 单价估算；超时、出错或没回用量的调用按调用前的最坏费用记）。开工前估算或调用中已花加下一次（含重试）的最坏费用超过单次上限（2 元，输入按 UTF-8 字节数估上界）→ 停下，`failed`，`error` 提示圈页码或拆文件。其他 `error`：整理超时（15 分钟）、模型调用失败、模型输出格式不对（重试一次后）、内容太密模型写不完、没整理出测点、模型没配置好。
+- 整理中被取消的：正在跑的那次调用结束后停下（最多多花这一次），状态保持 `cancelled`，已花的 `tokens` / `cost_cny` 照记。
+
 ## 2026-12-12 · P2-32：自定义点 `x_`（开关 `CUSTOM_POINTS`，默认 0）
 
 - `POST /api/admin/models/profile-plan`（点表上传预演）的测点行 `PlanRow` 加可选字段 `name`（≤ 60 字）：只有 `x_` 自定义点用，标准测点忽略。`key`、`unit` 的说明跟着改。开关关时和之前相同：带 `name` 按多余字段 422（`extra_forbidden`），`x_` 行照旧报「不在标准 key 字典」。
