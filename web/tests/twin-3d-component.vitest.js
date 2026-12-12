@@ -3,7 +3,8 @@
 // ② 六种状态在 3D 标签、侧边栏、2D、图例四处图标和文字一致（实际组件，不是辅助函数）
 // ③ 同一视口（1280 × 800）默认视角下，st-demo-01 的空压机屏上宽度不小于合并前旧套件的 90%；默认视角不是「细长站」那一档
 // ④ 告警地环：严重 / 警告显示，提示级不显示；⑤ 默认视角里看得到用气车间（旧格式站、自动图）
-import { test, expect, vi, beforeAll, afterEach } from 'vitest'
+import { describe, test, expect, vi, beforeAll, afterEach } from 'vitest'
+import { h } from 'vue'
 import { readFileSync } from 'node:fs'
 import { mount, flushPromises } from '@vue/test-utils'
 
@@ -258,4 +259,38 @@ test('阴影图按需重画：读数刷新、状态不变时不重画；有设�
   await x.setProps({ live: { devices: { ...LIVE.devices, c1: { state: 'STOP', values: [V('kw', 0)] } } } })
   await flushPromises()
   expect(sm.needsUpdate).toBe(true)
+})
+
+// 取色（#192）：颜色变量从画布容器上取。看板 token 在根上 → 和原来（只读根）一样；管理平台只在 .twin-host 容器内补 token（根上没有或不同）→ 取容器内的
+describe('3D 取色：看板读根上的 token 不变，管理平台读 .twin-host 容器内的', () => {
+  const VARS = ['--st-good', '--st-warn', '--st-crit', '--st-off', '--st-info', '--ink-2', '--sel', '--q-flow', '--tw-air']
+  const ROOT = { '--st-good': '#102030', '--st-warn': '#203040', '--st-crit': '#304050', '--st-off': '#405060', '--st-info': '#506070', '--ink-2': '#607080', '--sel': '#708090', '--q-flow': '#8090a0', '--tw-air': '#90a0b0' }
+  const HOST = Object.fromEntries(VARS.map((k, i) => [k, `#a${i}b${i}c${i}`]))
+  const pick = (C) => [C.good, C.warn, C.crit, C.off, C.info, C.neutral, C.sel].map((c) => '#' + c.getHexString()).concat([C.flow, C.air])
+  const order = ['--st-good', '--st-warn', '--st-crit', '--st-off', '--st-info', '--ink-2', '--sel', '--q-flow', '--tw-air']
+  afterEach(() => { VARS.forEach((k) => document.documentElement.style.removeProperty(k)) })
+  test.each(['warm', 'dark', 'light'])('看板（token 在根上，主题 %s）：取根上的值', async (theme) => {
+    VARS.forEach((k) => document.documentElement.style.setProperty(k, ROOT[k]))
+    const { S } = await mount3d(demo(), LIVE, { theme })
+    expect(pick(S.colors)).toEqual(order.map((k) => ROOT[k]))
+  })
+  test('管理平台（token 只在 .twin-host 容器内，根上是别的值）：取容器内的', async () => {
+    VARS.forEach((k) => document.documentElement.style.setProperty(k, ROOT[k]))
+    const box = document.createElement('div'); box.className = 'twin-host'
+    VARS.forEach((k) => box.style.setProperty(k, HOST[k])); document.body.append(box)
+    // jsdom 的 getComputedStyle 不做自定义属性继承：按浏览器的规则补上（自己没有就往上找父元素，到根为止）
+    const real = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, ...r) => {
+      const cs = real(el, ...r)
+      return new Proxy(cs, { get: (t, k) => (k === 'getPropertyValue' ? (n) => { if (!n.startsWith('--')) return t.getPropertyValue(n); for (let e = el; e; e = e.parentElement) { const v = e.style?.getPropertyValue(n); if (v) return v } return '' } : Reflect.get(t, k)) })
+    })
+    const x = mount({ render: () => h(Twin3D, { layout: demo(), live: LIVE, theme: 'warm' }) }, { attachTo: box }); w.push(x)
+    await flushPromises()
+    expect(pick(window.__twin3d.S.colors)).toEqual(order.map((k) => HOST[k]))
+    box.remove()
+  })
+  test('根和容器都没有：用内置默认色（和原来一样）', async () => {
+    const { S } = await mount3d(demo())
+    expect(pick(S.colors)).toEqual(['#0ca30c', '#fab219', '#d03b3b', '#6b747c', '#8d98a5', '#a3abb3', '#ffffff', '#1a9e93', '#3aa7bf'])
+  })
 })
