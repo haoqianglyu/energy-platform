@@ -123,4 +123,27 @@ describe('设备别名', () => {
     await typeAlias('😀'.repeat(40)); await submit()
     expect(api.addDeviceAlias).toHaveBeenCalledWith(7, 101, '😀'.repeat(40))
   })
+  test('添加途中改了输入框：成功后不清掉新写的（Codex r3）', async () => {
+    const slow = defer()
+    api.addDeviceAlias.mockImplementationOnce(() => slow.p)
+    await mountTab(); $$('alias-device')[0].click(); await settle()
+    await typeAlias('甲'); await submit(); await typeAlias('乙')
+    slow.res({ id: 9, alias: '甲', source: 'manual' }); await settle()
+    expect($('alias-input').value).toBe('乙'); expect($$('alias-item').map((e) => e.textContent.trim())).toContain('甲')
+  })
+  test('重读途中又加了一条：旧快照不盖掉新加的（Codex r3）', async () => {
+    const oldAdd = defer(), oldList = defer(), server = LIST[101].map((x) => ({ ...x }))
+    api.deviceAliases.mockImplementation(async (sid, did) => ({ device_id: did, items: (did === 101 ? server : LIST[did]).map((x) => ({ ...x })) }))
+    api.addDeviceAlias.mockImplementationOnce(() => oldAdd.p)
+    await mountTab(); $$('alias-device')[0].click(); await settle()
+    await typeAlias('甲'); await submit()
+    $$('alias-device')[1].click(); await settle(); $$('alias-device')[0].click(); await settle()
+    api.deviceAliases.mockImplementationOnce(() => oldList.p)   // 旧写完成后触发的重读：先卡住
+    server.push({ id: 9, alias: '甲', source: 'manual' }); oldAdd.res({ id: 9, alias: '甲', source: 'manual' }); await settle()
+    api.addDeviceAlias.mockImplementationOnce(async (sid, did, alias) => { const a = { id: 10, alias, source: 'manual' }; server.push(a); return a })
+    await typeAlias('乙'); await submit()
+    oldList.res({ device_id: 101, items: LIST[101].map((x) => ({ ...x })) }); await settle()   // 旧快照（没有甲、乙）晚到
+    const names = $$('alias-item').map((e) => e.textContent.trim())
+    expect(names).toContain('甲'); expect(names).toContain('乙')
+  })
 })

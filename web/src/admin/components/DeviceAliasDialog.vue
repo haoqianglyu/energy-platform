@@ -16,7 +16,7 @@ import { DIALOG_TOUCH } from '../devcfg.js'
 const props = defineProps({ device: { type: Object, default: null }, projectId: { type: Number, required: true }, editable: { type: Boolean, default: false } })
 const emit = defineEmits(['close'])
 const items = ref(null), loadErr = ref(''), text = ref(''), addErr = ref(''), adding = ref(false), deleting = ref(null)
-let seq = 0
+let seq = 0, wseq = 0   // wseq：本轮列表上落过几次写（重读的结果早于某次写时作废重读，Codex r3）
 const failText = (e) => aliasErrText(e, errText)
 
 async function load() {
@@ -28,10 +28,14 @@ async function load() {
 }
 // 只重读列表：输入框里正在写的不清、本轮在途的加 / 删不作废（Codex r2）；note = 要告诉用户的那句（之前那次写的结果）
 async function reloadList(note = '') {
-  const my = seq, did = props.device?.id
+  const my = seq, did = props.device?.id, w0 = wseq
   if (note) addErr.value = note
-  try { const r = await api.deviceAliases(props.projectId, did); if (my === seq && props.device?.id === did) items.value = r.items }
-  catch (e) { if (my === seq && props.device?.id === did && !note) addErr.value = failText(e) }
+  try {
+    const r = await api.deviceAliases(props.projectId, did)
+    if (my !== seq || props.device?.id !== did) return
+    if (w0 !== wseq) return reloadList()   // 读的途中这里又加 / 删过：这份是旧快照，再读一次
+    items.value = r.items
+  } catch (e) { if (my === seq && props.device?.id === did && !note) addErr.value = failText(e) }
 }
 watch(() => props.device?.id, load, { immediate: true })
 
@@ -41,19 +45,23 @@ async function add() {
   if (adding.value || !items.value) return
   const { value, error } = checkAlias(text.value, items.value)
   addErr.value = error; if (error) return
-  const my = seq, did = props.device.id; adding.value = true
-  try { const a = await api.addDeviceAlias(props.projectId, did, value); if (my !== seq) return settle(did); items.value = [...items.value, a]; text.value = '' }
+  const my = seq, did = props.device.id, raw = text.value; adding.value = true
+  try {
+    const a = await api.addDeviceAlias(props.projectId, did, value); if (my !== seq) return settle(did)
+    wseq++; items.value = [...items.value, a]
+    if (text.value === raw) text.value = ''   // 等回包时又改了输入框：留着新写的（Codex r3）
+  }
   catch (e) { if (my === seq) addErr.value = failText(e); else settle(did, `刚才添加「${value}」没成功：${failText(e)}`) }
   finally { if (my === seq) adding.value = false }
 }
 async function remove(a) {
   if (deleting.value) return
   const my = seq, did = props.device.id; deleting.value = a.id; addErr.value = ''
-  try { await api.deleteDeviceAlias(props.projectId, did, a.id); if (my !== seq) return settle(did); items.value = items.value.filter((x) => x.id !== a.id) }
+  try { await api.deleteDeviceAlias(props.projectId, did, a.id); if (my !== seq) return settle(did); wseq++; items.value = items.value.filter((x) => x.id !== a.id) }
   catch (e) {
     if (my !== seq) settle(did, `刚才删除「${a.alias}」没成功：${failText(e)}`)
     // 只有后端明说「这台设备没有这个别名」才当成已被删（Opus r1 建议 1）；AI 问询关了、设备看不到也是 404，那时不下结论，重读（Codex r2）
-    else if (e?.status === 404 && /没有这个别名/.test(e.detail || '')) { items.value = items.value.filter((x) => x.id !== a.id); addErr.value = `别名「${a.alias}」已不存在（可能别人刚删掉）` }
+    else if (e?.status === 404 && /没有这个别名/.test(e.detail || '')) { wseq++; items.value = items.value.filter((x) => x.id !== a.id); addErr.value = `别名「${a.alias}」已不存在（可能别人刚删掉）` }
     else { addErr.value = `删除「${a.alias}」没成功：${failText(e)}`; if (e?.status === 404) reloadList() }
   }
   finally { if (my === seq) deleting.value = null }
