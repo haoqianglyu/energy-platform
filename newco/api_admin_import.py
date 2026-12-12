@@ -1,5 +1,5 @@
 """P2-28a 点表 AI 导入：上传、任务列表、详情、取消（规划 4.11）。开关 PROFILE_AI_IMPORT，默认关（关时 404）。只收文件、建任务；
-抽取（P2-28b）、AI 整理（P2-29）在 agent；逐格确认、存草稿（P2-30a）在本文件末尾。只给平台管理员（问题 26，服务端查）；依次查开关 → 平台身份
+抽取（P2-28b）、AI 整理（P2-29）在 agent；逐格确认（P2-30a-1）在本文件末尾，存草稿和「未实测」标记在 P2-30a-2。只给平台管理员（问题 26，服务端查）；依次查开关 → 平台身份
 （这两步在 _GatedRoute 里，先于参数和请求体校验：关时畸形请求也是 404，和合并前没有这些路由一样）→ 参数 → 文件 → 条数和费用，
 没过的不建行、不记审计。审计 model.import_upload / model.import_cancel 只给平台看（platform_only），不记文件内容。
 """
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import api as A
-from . import authz, listing, pollplan
+from . import authz, listing
 from . import profile_checks as PC
 from . import profile_import as PI
 from .apidoc import T, perm
@@ -256,10 +256,9 @@ def import_cancel(import_id: ImportId, body: ImportCancelBody, request: Request)
     return out
 
 
-# ---------- 逐格确认、存草稿（P2-30a） ----------
+# ---------- 逐格确认（P2-30a-1；存草稿在 P2-30a-2，要求 pending、errors 都为空） ----------
 FIELDS = ("key", "name", "addr", "fc", "type", "order", "scale", "unit", "rw", "range")   # 同 agent/profile_organize.FIELDS
 Field_ = Literal[FIELDS]
-Cell = str | int | float | None
 _REVIEW_DOC = ("review 记录：`{\"cells\": {\"行:字段\": {\"by\": 用户 id, \"at\": 时间, \"v\"?: 改成的值}}}`，整表问题的行写 `*`。"
                "标黄 = AI 两遍不一致 / 把握低 / 只在一遍里出现的格（格上有 flag），和程序检查（profile_checks）报 warn 的格；"
                "error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。")
@@ -298,18 +297,17 @@ def review_state(result, review, category: str | None) -> dict:
 class ImportReviewOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{
         "id": 31, "status": "need_review", "issues": [], "errors": [], "pending": [{"row": 0, "field": "unit"}],
-        "rows": [{"cells": {"key": {"v": "p_total", "conf": 0.95, "src": [{"b": 3}]}, "addr": {"v": "0x0002", "conf": 0.95, "src": [{"b": 3}]},
-                            "type": {"v": "float32", "conf": 0.9, "src": [{"b": 3}]}, "unit": {"v": "W", "conf": 0.9, "src": [{"b": 3}]}},
+        "rows": [{"cells": {"unit": {"v": "W", "conf": 0.9}},
                   "issues": [{"code": "unit_convert", "level": "warn", "row": 0, "field": "unit", "msg": "单位 W 换成标准点的 kW，倍率乘 0.001，请确认"}],
-                  "point": {"addr": 2, "fc": 3, "type": "float32", "key": "p_total", "scale": 0.001, "unit": "kW", "order": None}}],
+                  "point": {"addr": 2, "fc": 3, "type": "float32", "key": "p_total", "scale": 0.001, "unit": "kW"}}],
         "review": {"cells": {"0:key": {"by": 1, "at": "2026-12-12T10:00:00+08:00"}}}}]})
     id: int = Field(description="任务 id")
-    status: Status = Field(description="任务状态（只有 need_review 能确认、存草稿）")
+    status: str = Field(description="任务状态（只有 need_review 能确认）")
     rows: list[dict] = Field(description="套上人改的值后的点表：每行 {cells（人改过的格带 edited: true）, issues, point}，"
                                          "issues 每条 {code, level: error / warn / info / skip, row, field, msg}，point 是换算好的测点（skip 行为空）")
     issues: list[dict] = Field(description="整表问题（row 为空）")
-    pending: list[dict] = Field(description="标黄还没确认的格 {row（空 = 整表问题）, field}；不空时存草稿 409")
-    errors: list[dict] = Field(description="error 级问题（必须改）；不空时存草稿 422")
+    pending: list[dict] = Field(description="标黄还没确认的格 {row（空 = 整表问题）, field}；都确认完才能存草稿（P2-30a-2）")
+    errors: list[dict] = Field(description="error 级问题（必须改到没有才能存草稿）")
     review: dict | None = Field(description=_REVIEW_DOC)
 
 
@@ -323,23 +321,17 @@ class ImportReviewCell(BaseModel):
 
 class ImportReviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"cells": [
-        {"row": 3, "field": "scale"}, {"row": 4, "field": "addr", "v": "0x0012"}, {"row": None, "field": "addr"}]}]})
+        {"row": 4, "field": "addr", "v": "0x0012"}, {"row": None, "field": "addr"}]}]})
     cells: list[ImportReviewCell] = Field(min_length=1, max_length=500, description="要确认 / 修改的格")
 
 
-class ImportDraftBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": True, "note": "按厂家协议 V2.1"}]})
-    confirm: Literal[True] = Field(description="必须为 true")
-    note: str = Field(default="", max_length=500, description="点表版本的备注")
-
-
 def _locked(c, import_id: int) -> tuple:
-    r = c.execute("SELECT i.status, i.result, i.review, m.category_code, i.model_id, i.variant_id, i.filename FROM profile_import i "
+    r = c.execute("SELECT i.status, i.result, i.review, m.category_code FROM profile_import i "
                   "JOIN device_model m ON m.id = i.model_id WHERE i.id = %s FOR UPDATE OF i", (import_id,)).fetchone()
     if not r:
         raise ApiError(404, "导入任务不存在", "not_found")
     if r[0] != "need_review":
-        raise ApiError(409, f"任务是 {r[0]}，只有等人确认（need_review）的任务能确认、存草稿", "conflict")
+        raise ApiError(409, f"任务是 {r[0]}，只有等人确认（need_review）的任务能确认", "conflict")
     return r
 
 
@@ -363,7 +355,7 @@ def import_review_get(import_id: ImportId, request: Request):
 def import_review(import_id: ImportId, body: ImportReviewBody, request: Request):
     """确认或修改若干格，写进 review（同一格再提交覆盖，确认不会冲掉之前改的值），返回最新的确认进度。审计 `model.import_review`（只记格数）。"""
     with A.pool.connection() as c, c.transaction():
-        st, result, review, cat, *_ = _locked(c, import_id)
+        st, result, review, cat = _locked(c, import_id)
         n = len([x for x in (result or {}).get("rows") or [] if isinstance(x, dict)])
         done = dict((review or {}).get("cells") or {})
         at = c.execute("SELECT now()").fetchone()[0].isoformat(timespec="seconds")
@@ -379,42 +371,3 @@ def import_review(import_id: ImportId, body: ImportReviewBody, request: Request)
         audit(c, request, "model.import_review", "profile_import", import_id,
               {"cells": len(body.cells), "edited": sum("v" in x.model_fields_set for x in body.cells)}, platform_only=True)
         return {"id": import_id, "status": st, **review_state(result, review, cat)}
-
-
-@router.post(BASE + "/{import_id}/draft", tags=[T.MODELS], response_model=ProfileImportOut, summary="点表 AI 导入：存成点表草稿",
-             responses=_errs((409, "任务不在 need_review（conflict）；标黄的格没确认完（review_incomplete，pending 列出）；"
-                                   "型号已停产 / 用法已停用（conflict）"),
-                             (422, "还有 error 级问题、字节序不止一种、没有可导入的测点、拼成的点表有行放不进或装不到网关上（validation_failed）")),
-             openapi_extra=_doc(True))
-def import_draft(import_id: ImportId, body: ImportDraftBody, request: Request):
-    """确认完的结果按程序检查换算好的测点拼成点表（轮询块按地址自动生成，同点表上传预演），存成该用法的新**草稿**版本
-    （`source = ai_import`，型号详情里带「AI 整理，未实测」；没有直接发布的入口，发布照常走点表发布），任务 → saved。
-    量程（range）不进点表（原文的量程多是寄存器原始值，单位对不上）。审计 `model.profile_create` 和 `model.import_save`。"""
-    from .api_admin_models import _model, insert_draft
-    with A.pool.connection() as c, c.transaction():
-        _, result, review, cat, model_id, variant_id, filename = _locked(c, import_id)
-        s = review_state(result, review, cat)
-        if s["errors"]:
-            raise ApiError(422, "还有必须改的问题：" + "；".join(f"第 {x['row'] + 1} 行 {x['msg']}" if x["row"] is not None else x["msg"]
-                                                       for x in s["errors"][:20]), "validation_failed")
-        if s["pending"]:
-            raise ApiError(409, f"还有 {len(s['pending'])} 个标黄的格没确认", "review_incomplete", extra={"pending": s["pending"][:100]})
-        pts = [(i, r["point"]) for i, r in enumerate(s["rows"]) if r["point"] and not any(x["level"] == "skip" for x in r["issues"])]
-        orders = {p["order"] for _, p in pts if p.get("order")}
-        if len(orders) > 1 or not pts:
-            raise ApiError(422, f"字节序不止一种（{' / '.join(sorted(orders))}），一份点表只能有一种" if pts else "没有可导入的测点",
-                           "validation_failed")
-        plan = pollplan.plan([{"row": i + 1, **{k: p.get(k) for k in ("key", "name", "addr", "fc", "type", "unit", "scale", "bit")}}
-                              for i, p in pts], next(iter(orders), None), f"AI 导入：{filename}")
-        bad = [f"第 {r['row']} 行 {'；'.join(r['errors'])}" for r in plan["rows"] if not r["included"]] + plan["gateway_errors"]
-        if bad:
-            raise ApiError(422, "拼成的点表有问题：" + "；".join(bad[:20]), "validation_failed")
-        m = _model(c, model_id)
-        if m["status"] == "retired":
-            raise ApiError(409, "型号已停产，不能再加点表版本", "conflict")
-        pid = insert_draft(c, request, m, variant_id, plan["content"], body.note, import_id)
-        out = dict(zip(COLS, c.execute(f"UPDATE profile_import SET status = 'saved', profile_id = %s, finished_at = now() WHERE id = %s "
-                                       f"RETURNING {', '.join(COLS)}", (pid, import_id)).fetchone()))
-        audit(c, request, "model.import_save", "profile_import", import_id,
-              {"profile_id": pid, "model_id": model_id, "points": len(plan["content"]["points"])}, platform_only=True)
-    return out
