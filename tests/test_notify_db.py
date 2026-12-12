@@ -13,6 +13,7 @@ from pathlib import Path
 DSN = os.environ.get("TEST_DB_DSN")
 INIT = Path(__file__).resolve().parent.parent / "deploy" / "db" / "init"
 MIG, MIG_IDX, MIG_LEVEL = INIT / "99ze-notify.sql", INIT / "99zf-notify-idx.sql", INIT / "99zb-alarm-rules.sql"
+MIG_ZZ = INIT / "99zz-notify-channels.sql"   # 自动化 A 期 N1：收回 newco_api 的写权限
 P = "zz_s17a"   # 本文件写的告警规则名前缀
 
 
@@ -352,8 +353,11 @@ class NotifyDbTest(unittest.TestCase):
     def test_10_grants(self):
         E = self.psycopg.errors
         priv = "SELECT has_table_privilege(%s, %s, %s)"
+        # 前面的用例单独重跑过 99ze（会重新 GRANT）；部署时 migrate.sh 一定接着重跑排在后面的 99zz，这里照做
+        self.psql(MIG_ZZ)
         for t in ("notify_task", "notification"):
-            for p, want in (("SELECT", True), ("INSERT", True), ("UPDATE", True), ("DELETE", False), ("TRUNCATE", False)):
+            # 99zz（自动化 A 期 N1）收回了 99ze 给 newco_api 的 INSERT / UPDATE，只留 SELECT
+            for p, want in (("SELECT", True), ("INSERT", False), ("UPDATE", False), ("DELETE", False), ("TRUNCATE", False)):
                 self.assertEqual(self.su.execute(priv, ("newco_api", t, p)).fetchone()[0], want, (t, p))
             for role in ("newco_configd", "newco_agent", "newco_ingest"):
                 for p in ("SELECT", "INSERT", "UPDATE", "DELETE"):
@@ -364,6 +368,8 @@ class NotifyDbTest(unittest.TestCase):
             c.execute("SET ROLE newco_api")
             with self.assertRaises(E.InsufficientPrivilege), c.transaction():
                 c.execute("DELETE FROM notify_task WHERE alarm_id = %s", (aid,))
+            c.execute("RESET ROLE")
+            c.execute("SET ROLE newco_auto")   # 99zz：发送循环改用 newco_auto
             c.execute("UPDATE notify_task SET status = 'skipped', reason = 'disabled' WHERE alarm_id = %s", (aid,))
             c.execute("RESET ROLE")
             c.execute("SET ROLE newco_configd")

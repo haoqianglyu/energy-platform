@@ -1,5 +1,5 @@
 {
-  "_note": "F2 接口位置表核对用：templates.yaml 里会进 2D 的模板和接口（本文件由 test_twin_editor_cases.py 生成）",
+  "_note": "接口位置表核对用：templates.yaml 里会进 2D 的模板和接口（本文件由 test_twin_template_ports.py 生成）",
   "cabinet.control": {"type": "controller", "ports": []},
   "chiller.screw": {"type": "chiller", "ports": ["evapIn", "evapOut", "condIn", "condOut"]},
   "compressor.oilfree": {"type": "compressor", "ports": ["out"]},
