@@ -4,7 +4,7 @@
 // ③ 同一视口（1280 × 800）默认视角下，st-demo-01 的空压机屏上宽度不小于合并前旧套件的 90%；默认视角不是「细长站」那一档
 // ④ 告警地环：严重 / 警告显示，提示级不显示；⑤ 默认视角里看得到用气车间（旧格式站、自动图）
 import { describe, test, expect, vi, beforeAll, afterEach } from 'vitest'
-import { h } from 'vue'
+import { h, ref } from 'vue'
 import { readFileSync } from 'node:fs'
 import { mount, flushPromises } from '@vue/test-utils'
 
@@ -287,6 +287,39 @@ describe('3D 取色：看板读根上的 token 不变，管理平台读 .twin-ho
     const x = mount({ render: () => h(Twin3D, { layout: demo(), live: LIVE, theme: 'warm' }) }, { attachTo: box }); w.push(x)
     await flushPromises()
     expect(pick(window.__twin3d.S.colors)).toEqual(order.map((k) => HOST[k]))
+    box.remove()
+  })
+  // 换主题：看板 / 管理平台都是先换 token（根上的 data-theme / 容器的类）再换 theme prop，3D 跟着 build() 重新取色
+  const DARK = Object.fromEntries(VARS.map((k, i) => [k, `#0${i}1${i}2${i}`]))
+  const mockCascade = () => {   // jsdom 不做自定义属性继承：按浏览器规则补上（自己没有就往上找父元素）
+    const real = window.getComputedStyle
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, ...r) => {
+      const cs = real(el, ...r)
+      return new Proxy(cs, { get: (t, k) => (k === 'getPropertyValue' ? (n) => { if (!n.startsWith('--')) return t.getPropertyValue(n); for (let e = el; e; e = e.parentElement) { const v = e.style?.getPropertyValue(n); if (v) return v } return '' } : Reflect.get(t, k)) })
+    })
+  }
+  test('看板换主题（暖 → 深 → 浅）：根上 token 换了，3D 取到新值', async () => {
+    VARS.forEach((k) => document.documentElement.style.setProperty(k, ROOT[k]))
+    const { x, S } = await mount3d(demo(), LIVE, { theme: 'warm' })
+    expect(pick(S.colors)).toEqual(order.map((k) => ROOT[k]))
+    VARS.forEach((k) => document.documentElement.style.setProperty(k, DARK[k]))
+    await x.setProps({ theme: 'dark' }); await flushPromises()
+    expect(pick(window.__twin3d.S.colors)).toEqual(order.map((k) => DARK[k]))
+    VARS.forEach((k) => document.documentElement.style.setProperty(k, ROOT[k]))
+    await x.setProps({ theme: 'light' }); await flushPromises()
+    expect(pick(window.__twin3d.S.colors)).toEqual(order.map((k) => ROOT[k]))
+  })
+  test('管理平台换主题：.twin-host 容器内的 token 换了，3D 取到新值（根上的不管）', async () => {
+    mockCascade()
+    VARS.forEach((k) => document.documentElement.style.setProperty(k, ROOT[k]))
+    const box = document.createElement('div'); box.className = 'twin-host'
+    VARS.forEach((k) => box.style.setProperty(k, HOST[k])); document.body.append(box)
+    const theme = ref('warm')
+    const x = mount({ render: () => h(Twin3D, { layout: demo(), live: LIVE, theme: theme.value }) }, { attachTo: box }); w.push(x)
+    await flushPromises()
+    expect(pick(window.__twin3d.S.colors)).toEqual(order.map((k) => HOST[k]))
+    VARS.forEach((k) => box.style.setProperty(k, DARK[k])); theme.value = 'dark'; await flushPromises()
+    expect(pick(window.__twin3d.S.colors)).toEqual(order.map((k) => DARK[k]))
     box.remove()
   })
   test('根和容器都没有：用内置默认色（和原来一样）', async () => {
