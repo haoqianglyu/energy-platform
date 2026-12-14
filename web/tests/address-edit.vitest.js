@@ -94,7 +94,7 @@ describe('修改地址对话框', () => {
     $('addr-save').click(); await settle()
     expect(api.setAddress).not.toHaveBeenCalled()
     expect($('addr-city').textContent).toContain('苏州')
-    expect($('addr-city-auto')).not.toBeNull()
+    expect($('addr-city-auto').textContent).toContain('确认后再点')
     $('addr-save').click(); await settle()
     expect(api.setAddress).toHaveBeenCalledWith(21, '江苏省苏州市吴中区木渎镇 1 号', '320500')
   })

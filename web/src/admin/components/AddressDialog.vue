@@ -14,13 +14,13 @@ import { PROVINCES, cityLabel, provinceOf } from '../regions.js'
 const props = defineProps({ open: Boolean, project: { type: Object, default: null } })
 const emit = defineEmits(['update:open', 'saved'])
 const f = reactive({ address: '', prov: '', city_code: '' }), city = reactive({ parsed: null, picked: false, auto: false })
-const busy = ref(false), err = ref(''), tried = ref(false)
+const busy = ref(false), err = ref(''), tried = ref(false), held = ref(false)   // held：按地址自动改了市、这次没提交
 let seq = 0, last = null, gen = 0   // last = { addr, p }：最近一次解析，提交时等它完；gen = 第几次打开（旧的保存回来不碰新开的对话框）
 watch(() => props.open, (o) => {
   if (!o) return
   const c = props.project?.city_code || ''
   Object.assign(f, { address: props.project?.address || '', prov: c ? provinceOf(c) : '', city_code: c })
-  Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; gen++; last = null; err.value = ''; tried.value = false; busy.value = false
+  Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; gen++; last = null; held.value = false; err.value = ''; tried.value = false; busy.value = false
 })
 function resolveAddr() {
   const addr = f.address.trim()
@@ -59,7 +59,7 @@ async function save() {
     if (!city.picked) await resolveAddr()
     if (my !== gen) return
     // 按地址自动改了所在市：这次先不提交，让用户看到「已按地址选上」再点保存（回车保存不经过失焦，Opus 审 #215）
-    if (f.city_code !== before) return
+    if (f.city_code !== before) { held.value = true; return }
     if (Object.keys(errors.value).length) return
     const p = await api.setAddress(props.project.id, f.address.trim(), f.city_code)
     if (my !== gen) return
@@ -85,7 +85,7 @@ const lab = 'text-sm font-medium'
           </div>
           <p v-if="tried && errors.city_code" class="text-sm text-destructive">{{ errors.city_code }}</p>
           <p v-else-if="mismatch" class="text-sm text-[var(--ui-warning-ink)]" data-testid="addr-city-mismatch">地址里看是{{ cityLabel(city.parsed) }}，和所选不一致。保存以所选为准。</p>
-          <p v-else-if="city.auto" class="text-xs text-muted-foreground" data-testid="addr-city-auto">已按地址选上，不对可以改。</p>
+          <p v-else-if="city.auto" class="text-xs text-muted-foreground" data-testid="addr-city-auto">已按地址选上，不对可以改{{ held ? "；确认后再点「保存地址」" : "。" }}</p>
           <p v-else class="text-xs text-muted-foreground">改完地址会按地址自动选上；以这里选的为准。</p>
         </div>
         <div class="flex min-w-0 flex-col gap-1.5">

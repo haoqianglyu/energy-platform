@@ -892,7 +892,7 @@ class LedgerDbTest(AdminDbTest):
                 self.assertEqual(self.req("agent_demo", "PATCH", url(999999), json=body).status_code, 403)
                 self.assertEqual(self.req("platform-admin", "PATCH", url(999999), json=body).status_code, 404)
                 for bad in ({**body, "city_code": "320000"}, {**body, "city_code": "x"}, {**body, "address": "   "}, {**body, "address": "无锡"},
-                            {**body, "address": "江苏省无锡市\n长江路"}, {**body, "address": "无" * 201}):
+                            {**body, "address": "江苏省无锡市\n长江路"}, {**body, "address": "江苏省无锡市\u2028长江路"}, {**body, "address": "无" * 201}):
                     self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=bad).status_code, 400, bad)
                 self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={**body, "tenant": "x"}).status_code, 422)
                 before = n()

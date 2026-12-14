@@ -58,6 +58,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 from datetime import date, datetime
 from typing import Literal
 
@@ -2233,7 +2234,7 @@ def project_address(body: AddressBody, request: Request, station_id: int = Path(
         addr, city = body.address.strip(), body.city_code
         if len(addr) < 4:
             raise HTTPException(400, "address: 请填写项目地址（至少 4 个字）" if addr else "address required")
-        if len(addr) > 200 or any(ord(ch) < 32 for ch in addr):
+        if len(addr) > 200 or any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in addr):   # 控制字符、换行、U+2028/2029
             raise HTTPException(400, "address: 地址最多 200 字，不能换行")
         if city not in CITIES:
             raise HTTPException(400, "city_code: 请选择项目所在市（市级区划码，要在省市字典里）")
