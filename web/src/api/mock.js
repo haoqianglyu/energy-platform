@@ -1129,7 +1129,7 @@ const ACTION_NAME = { 'agent.create': '新建服务商', 'agent.update': '修改
   'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交登记', 'project.approve': '通过登记', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'station.address': '修改项目地址', 'license.create': '开通许可',
   'license.renew': '续费', 'license.set_end': '改到期日', 'license.set_products': '改开通模块', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
-const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
+const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: ['project.', 'station.'], agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
 const CUST_PREFIX = ['user.', 'grant.', 'alarm.ack', 'license.']
 const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '服务商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const TPL = {
@@ -1205,7 +1205,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
     let items = adminDb.audit.filter((it) => platform || (mine.size ? mine.has(it.agent_id) : sids.has(it.station_id) && CUST_PREFIX.some((x) => it.action.startsWith(x))))
     const cat = q.get('category')
     if (cat && !CATS[cat]) return err(400, `category: 未知类别 ${cat}`)
-    if (cat) items = items.filter((it) => it.action.startsWith(CATS[cat]))
+    if (cat) items = items.filter((it) => [].concat(CATS[cat]).some((x) => it.action.startsWith(x)))
     if (q.get('result')) items = items.filter((it) => (q.get('result') === 'fail' ? it.result !== 'ok' : it.result === q.get('result')))
     if (q.get('actor')) items = items.filter((it) => (it.actor_login || '').toLowerCase().includes(q.get('actor').toLowerCase()) && !(cust && it.actor_role === 'platform_admin'))
     if (q.get('since')) items = items.filter((it) => it.at >= new Date(q.get('since')).toISOString())

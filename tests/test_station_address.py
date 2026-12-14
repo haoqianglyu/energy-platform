@@ -14,9 +14,9 @@ class StationAddressTest(unittest.TestCase):
         self.assertIn(f"./deploy/db/init/{MIG.name}:/docker-entrypoint-initdb.d/{MIG.name}:ro", compose)
 
     def test_migration_sorts_last_and_rollback(self):
-        # migrate.sh 按 LC_ALL=C 字节序跑：排在 99zz-notify-channels.sql 之后，且是最后一个
+        # migrate.sh 按 LC_ALL=C 字节序跑：排在 99zz-notify-channels.sql 之后（以后再加迁移不用改这条）
         names = sorted(p.name.encode() for p in (ROOT / "deploy/db/init").glob("[4-9]*.sql"))
-        self.assertEqual(names[-2:], [b"99zz-notify-channels.sql", MIG.name.encode()])
+        self.assertGreater(names.index(MIG.name.encode()), names.index(b"99zz-notify-channels.sql"))
         self.assertIn("GRANT UPDATE (address, city_code) ON station TO newco_api;", MIG.read_text(encoding="utf-8"))
         rb = (ROOT / "deploy/db/rollback" / MIG.name).read_text(encoding="utf-8")
         self.assertIn("REVOKE UPDATE (address, city_code) ON station FROM newco_api;", rb)

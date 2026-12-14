@@ -882,6 +882,7 @@ class LedgerDbTest(AdminDbTest):
         try:
             with mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "0"}):
                 self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=body).status_code, 404)
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"x": 1}).status_code, 404)   # 关时请求体不对也是 404
                 self.assertNotIn("station_address_edit", self.req("platform-admin", "GET", "/api/admin/me").json()["features"])
             with mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "1"}):
                 self.assertTrue(self.req("platform-admin", "GET", "/api/admin/me").json()["features"]["station_address_edit"])
@@ -890,7 +891,8 @@ class LedgerDbTest(AdminDbTest):
                 self.assertEqual(self.req("agent_demo", "PATCH", url(D), json=body).status_code, 403)   # 别的服务商（直营）的项目
                 self.assertEqual(self.req("agent_demo", "PATCH", url(999999), json=body).status_code, 403)
                 self.assertEqual(self.req("platform-admin", "PATCH", url(999999), json=body).status_code, 404)
-                for bad in ({**body, "city_code": "320000"}, {**body, "city_code": "x"}, {**body, "address": "   "}, {**body, "address": "无锡"}):
+                for bad in ({**body, "city_code": "320000"}, {**body, "city_code": "x"}, {**body, "address": "   "}, {**body, "address": "无锡"},
+                            {**body, "address": "江苏省无锡市\n长江路"}, {**body, "address": "无" * 201}):
                     self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=bad).status_code, 400, bad)
                 self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={**body, "tenant": "x"}).status_code, 422)
                 before = n()
@@ -902,6 +904,9 @@ class LedgerDbTest(AdminDbTest):
                 self.assertEqual(a[10], {"station_code": "st-lab-01", "from_address": old[S][0], "to_address": "江苏省无锡市新吴区长江路 9 号 zz-t5",
                                          "from_city_code": old[S][1], "to_city_code": "320200"})
                 self.assertEqual(n(), before + 1)
+                cat = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "project", "action": "station.address"})
+                self.assertEqual(cat.status_code, 200, cat.text)   # 「项目」类别筛得到
+                self.assertIn("station.address", [it["action"] for it in cat.json()["items"]])
                 self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=body).status_code, 200)   # 相同值：不写、不记
                 self.assertEqual(n(), before + 1)
                 r = self.req("agent_demo", "PATCH", url(S), json={"address": "江苏省苏州市吴中区木渎镇 1 号 zz-t5", "city_code": "320500"})

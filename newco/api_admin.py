@@ -484,7 +484,7 @@ def _like(prefixes) -> list[str]:
 
 
 # 操作日志页的「类别」筛选（第 17 段）：类别 → 动作前缀，服务端固定；未知类别 400。客户侧下拉只给 CUSTOMER_CATEGORIES。
-AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
+AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.", "station."),
                     "agent": ("agent.", "brand."), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
                     "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
                     "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",)}
@@ -2187,9 +2187,15 @@ def address_edit_enabled() -> bool:
     return os.environ.get("ADMIN_STATION_ADDRESS_EDIT", "0") == "1"
 
 
+def _address_edit_on() -> None:
+    """依赖项在请求体 / 路径校验之前跑：开关关时一律 404（不会因为请求体不对先回 422，Codex 审 #215）。"""
+    if not address_edit_enabled():
+        raise ApiError(404, "修改项目地址未开启", "not_found")
+
+
 class AddressBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"address": "江苏省无锡市惠山区堰新路 311 号", "city_code": "320200"}]})
-    address: str = Field(max_length=200, description="项目详细地址（区 / 县 + 街道门牌），去掉首尾空白后 4–200 字")
+    address: str = Field(max_length=400, description="项目详细地址（区 / 县 + 街道门牌），去掉首尾空白后 4–200 字，不能换行")
     city_code: str = Field(description="所在市的市级区划码，要在省市字典里（同登记表单）")
 
 
@@ -2211,15 +2217,14 @@ class AddressOut(BaseModel):
                          401: {"description": "未登录或会话过期"},
                          403: {"description": "不是平台管理员或服务商管理员、只读账号，或项目不归本服务商（out_of_scope）"},
                          404: {"description": "功能未开启（ADMIN_STATION_ADDRESS_EDIT，not_found），或项目不存在（平台管理员）"},
-                         400: {"description": "地址为空或少于 4 字，或 city_code 不在省市字典里"}},
-              openapi_extra={**perm.admin("projects", True), "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
+                         400: {"description": "地址为空、少于 4 字、超过 200 字或含换行，或 city_code 不在省市字典里"}},
+              openapi_extra={**perm.admin("projects", True), "x-rate-limit": "无单独限流（走全局会话鉴权）。"},
+              dependencies=[Depends(_address_edit_on)])
 def project_address(body: AddressBody, request: Request, station_id: int = Path(description="项目（站）id")):
     """改项目（站）的地址和所在市：只改 station.address / city_code，不动客户（租户）的地址（一个客户可以有多个站）。
     平台管理员改任意项目，服务商管理员只改本服务商名下的项目；不用输站码确认。校验同登记：地址去空白后必填、4–200 字，
     city_code 要在省市字典里。和现值完全相同 → 不写库、不记审计；否则记操作日志 station.address（改前 / 改后的地址和市）。
     开关 ADMIN_STATION_ADDRESS_EDIT 关（默认）时 404。"""
-    if not address_edit_enabled():
-        raise ApiError(404, "修改项目地址未开启", "not_found")
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = P.require_admin_scope("projects", write=True)
@@ -2228,14 +2233,19 @@ def project_address(body: AddressBody, request: Request, station_id: int = Path(
         addr, city = body.address.strip(), body.city_code
         if len(addr) < 4:
             raise HTTPException(400, "address: 请填写项目地址（至少 4 个字）" if addr else "address required")
+        if len(addr) > 200 or any(ord(ch) < 32 for ch in addr):
+            raise HTTPException(400, "address: 地址最多 200 字，不能换行")
         if city not in CITIES:
             raise HTTPException(400, "city_code: 请选择项目所在市（市级区划码，要在省市字典里）")
+        if sc.kind != "platform" and not sc.sees_station(station_id):   # 先判范围再锁行：不归自己的站不去锁（Opus 审 #215）
+            raise ApiError(403, "not your project", "out_of_scope")
         with c.transaction():
             r = c.execute("SELECT code, tenant_id, agent_id, address, city_code FROM station WHERE id = %s FOR UPDATE",
                           (station_id,)).fetchone()
             if r is None:
                 raise HTTPException(P.missing_status(), f"project {station_id} not found")
-            if not sc.sees_station(station_id):
+            # 锁住后按当前行再判一次：等锁期间项目被换了服务商，原服务商不能再改（Codex 审 #215）
+            if not sc.sees_station(station_id) or (sc.kind != "platform" and r[2] not in sc.agent_ids):
                 raise ApiError(403, "not your project", "out_of_scope")
             if (r[3], r[4]) != (addr, city):
                 c.execute("UPDATE station SET address = %s, city_code = %s WHERE id = %s", (addr, city, station_id))

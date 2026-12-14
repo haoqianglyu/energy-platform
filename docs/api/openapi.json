@@ -115,8 +115,8 @@
         ],
         "properties": {
           "address": {
-            "description": "项目详细地址（区 / 县 + 街道门牌），去掉首尾空白后 4–200 字",
-            "maxLength": 200,
+            "description": "项目详细地址（区 / 县 + 街道门牌），去掉首尾空白后 4–200 字，不能换行",
+            "maxLength": 400,
             "title": "Address",
             "type": "string"
           },
@@ -24752,7 +24752,7 @@
             "description": "改后的项目详情（同 GET 项目详情，不带登记单）"
           },
           "400": {
-            "description": "地址为空或少于 4 字，或 city_code 不在省市字典里"
+            "description": "地址为空、少于 4 字、超过 200 字或含换行，或 city_code 不在省市字典里"
           },
           "401": {
             "description": "未登录或会话过期"

@@ -15,12 +15,12 @@ const props = defineProps({ open: Boolean, project: { type: Object, default: nul
 const emit = defineEmits(['update:open', 'saved'])
 const f = reactive({ address: '', prov: '', city_code: '' }), city = reactive({ parsed: null, picked: false, auto: false })
 const busy = ref(false), err = ref(''), tried = ref(false)
-let seq = 0, last = null   // last = { addr, p }：最近一次解析，提交时等它完
+let seq = 0, last = null, gen = 0   // last = { addr, p }：最近一次解析，提交时等它完；gen = 第几次打开（旧的保存回来不碰新开的对话框）
 watch(() => props.open, (o) => {
   if (!o) return
   const c = props.project?.city_code || ''
   Object.assign(f, { address: props.project?.address || '', prov: c ? provinceOf(c) : '', city_code: c })
-  Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; last = null; err.value = ''; tried.value = false; busy.value = false
+  Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; gen++; last = null; err.value = ''; tried.value = false; busy.value = false
 })
 function resolveAddr() {
   const addr = f.address.trim()
@@ -53,18 +53,24 @@ async function save() {
   tried.value = true; err.value = ''
   if (busy.value) return
   busy.value = true
+  const my = gen
   try {
+    const before = f.city_code
     if (!city.picked) await resolveAddr()
+    if (my !== gen) return
+    // 按地址自动改了所在市：这次先不提交，让用户看到「已按地址选上」再点保存（回车保存不经过失焦，Opus 审 #215）
+    if (f.city_code !== before) return
     if (Object.keys(errors.value).length) return
     const p = await api.setAddress(props.project.id, f.address.trim(), f.city_code)
+    if (my !== gen) return
     toast.success('项目地址已修改'); emit('saved', p); emit('update:open', false)
-  } catch (e) { err.value = /city_code/.test(e?.detail || '') ? '请在「所在省市」里重新选择项目所在市' : errText(e) } finally { busy.value = false }
+  } catch (e) { if (my === gen) err.value = /city_code/.test(e?.detail || '') ? '请在「所在省市」里重新选择项目所在市' : errText(e) } finally { if (my === gen) busy.value = false }
 }
 const lab = 'text-sm font-medium'
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="emit('update:open', $event)">
+  <Dialog :open="open" @update:open="(o) => { if (o || !busy) emit('update:open', o) }">
     <DialogContent v-if="project" class="sm:max-w-lg" data-testid="address-dialog">
       <DialogHeader>
         <DialogTitle>修改项目地址</DialogTitle>
@@ -91,7 +97,7 @@ const lab = 'text-sm font-medium'
         <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert" data-testid="addr-error">{{ err }}</p>
       </form>
       <DialogFooter>
-        <Button variant="outline" type="button" class="max-sm:h-10" @click="emit('update:open', false)">取消</Button>
+        <Button variant="outline" type="button" class="max-sm:h-10" :disabled="busy" data-testid="addr-cancel" @click="emit('update:open', false)">取消</Button>
         <Button type="submit" form="address-form" class="max-sm:h-10" :disabled="busy || !changed" data-testid="addr-save">{{ busy ? '保存中…' : '保存地址' }}</Button>
       </DialogFooter>
     </DialogContent>
