@@ -926,6 +926,22 @@ function projectsApi(method, p, q, body, me) {
     projDb.retention[s.tenant] = body.days
     return { status: 200, json: projJson(s, kind) }
   }
+  // 改项目地址（api_admin.project_address）：开关关 404；平台 / 本服务商；同值不记审计；不动客户地址
+  if ((m = p.match(/^\/admin\/projects\/(\d+)\/address$/)) && method === 'PATCH') {
+    if (!me?.features?.station_address_edit) return err(404, '修改项目地址未开启')
+    const s = projDb.stations.find((x) => x.id === +m[1])
+    if (!['platform', 'agent'].includes(kind) || cap.access !== 'rw') return err(403, 'forbidden')
+    const addr = (body?.address || '').trim()
+    if (addr.length < 4) return err(400, addr ? 'address: 请填写项目地址（至少 4 个字）' : 'address required')
+    if (!CITIES.some((c) => c.code === body?.city_code)) return err(400, 'city_code: 请选择项目所在市（市级区划码，要在省市字典里）')
+    if (!s) return err(platform ? 404 : 403, `project ${m[1]} not found`)
+    if (!seesSt(s)) return err(403, 'not your project')
+    if (s.address !== addr || s.city_code !== body.city_code) {
+      adminAudit('station.address', 'station', s.id, s.agent_id, { station_code: s.code, from_address: s.address, to_address: addr, from_city_code: s.city_code, to_city_code: body.city_code }, me)
+      Object.assign(s, { address: addr, city_code: body.city_code })
+    }
+    return { status: 200, json: projJson(s, kind) }
+  }
   // 站房类型字典（P7）：平台全部 + 引用数；服务商只读启用的；客户 403
   if (p === '/admin/station-types' || (m = p.match(/^\/admin\/station-types\/([a-z0-9_]+)(\/enable|\/disable)?$/))) {
     const sc = me?.caps?.models
@@ -1110,10 +1126,10 @@ function ledgerApi(method, p, q, me, seesSt, body) {
 // ── 第 17 段：模型库 / 平台设置 / 操作日志筛选与导出（规则照 newco/api_settings.py、api_admin.audit_*，后端才是最终裁决）──
 const ACTION_NAME = { 'agent.create': '新建服务商', 'agent.update': '修改服务商档案', 'agent.disable': '停用服务商', 'agent.enable': '启用服务商',
   'agent.create_user': '新建服务商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
-  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交登记', 'project.approve': '通过登记', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'license.create': '开通许可',
+  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交登记', 'project.approve': '通过登记', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'station.address': '修改项目地址', 'license.create': '开通许可',
   'license.renew': '续费', 'license.set_end': '改到期日', 'license.set_products': '改开通模块', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
-const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
+const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: ['project.', 'station.'], agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
 const CUST_PREFIX = ['user.', 'grant.', 'alarm.ack', 'license.']
 const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '服务商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const TPL = {
@@ -1189,7 +1205,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
     let items = adminDb.audit.filter((it) => platform || (mine.size ? mine.has(it.agent_id) : sids.has(it.station_id) && CUST_PREFIX.some((x) => it.action.startsWith(x))))
     const cat = q.get('category')
     if (cat && !CATS[cat]) return err(400, `category: 未知类别 ${cat}`)
-    if (cat) items = items.filter((it) => it.action.startsWith(CATS[cat]))
+    if (cat) items = items.filter((it) => [].concat(CATS[cat]).some((x) => it.action.startsWith(x)))
     if (q.get('result')) items = items.filter((it) => (q.get('result') === 'fail' ? it.result !== 'ok' : it.result === q.get('result')))
     if (q.get('actor')) items = items.filter((it) => (it.actor_login || '').toLowerCase().includes(q.get('actor').toLowerCase()) && !(cust && it.actor_role === 'platform_admin'))
     if (q.get('since')) items = items.filter((it) => it.at >= new Date(q.get('since')).toISOString())

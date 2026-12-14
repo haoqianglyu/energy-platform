@@ -23,6 +23,7 @@ import { patchQuery, queryBusy } from '@/lib/queryChain.js'
 import ListPager from '@/components/list/ListPager.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
+import AddressDialog from '../components/AddressDialog.vue'
 import LicenseCard from '../components/LicenseCard.vue'
 import StageBar from '../components/StageBar.vue'
 import DeviceConfigTab from '../components/DeviceConfigTab.vue'
@@ -51,6 +52,8 @@ const qTab = () => (TABS.value.includes(route.query.tab) ? route.query.tab : 'in
 const DEVCFG_KEYS = ['gw', 'dst', 'q', 'page']   // 设备配置页签自己的地址栏参数，切走页签时一起清掉
 const p = ref(null), err = ref(''), tab = ref(qTab()), change = ref(false), users = ref(null)
 const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.projects?.scope))
+// 修改地址：开关 ADMIN_STATION_ADDRESS_EDIT 开（features.station_address_edit），平台 / 本服务商管理员（后端再按站判）
+const addrEdit = computed(() => !!me.value?.features?.station_address_edit && inner.value && can('projects', 'rw')), addrOpen = ref(false)
 const mask = (s) => (s && s.length === 11 ? `${s.slice(0, 3)} **** ${s.slice(7)}` : s || '—')
 const retEdit = ref(false), retDays = ref(90), retAsk = ref(false), retBusy = ref(false), retErr = ref('')
 const retOk = computed(() => Number.isInteger(+retDays.value) && +retDays.value >= 90 && +retDays.value <= 3650 && +retDays.value !== p.value?.retention_days)
@@ -88,7 +91,7 @@ watch(() => p.value?.name, (n) => { crumb.value = n || '' }, { immediate: true }
 onUnmounted(() => { crumb.value = '' })
 const info = computed(() => {
   const x = p.value; if (!x) return []
-  return [['客户', x.tenant.name], ['地址', x.address || '—'], ['站房类型', x.station_type_name || '—'], ['站码', x.code, 'mono'],
+  return [['客户', x.tenant.name], ['地址', x.address || '—', 'addr'], ['站房类型', x.station_type_name || '—'], ['站码', x.code, 'mono'],
     [inner.value ? '所属服务商' : '服务商', x.agent.name],
     ...(x.agent.contact_name ? [['服务商联系人', `${x.agent.contact_name} · ${inner.value ? x.agent.contact_phone : mask(x.agent.contact_phone)}`]] : inner.value ? [['服务商联系人', '—']] : []),
     ...(inner.value ? [['所在市', x.city_code ? cityLabel(x.city_code) : '—'], ['创建时间', day(x.created_at)]] : [])]
@@ -132,7 +135,7 @@ const info = computed(() => {
 
         <TabsContent value="info" class="mt-4 grid gap-4 data-[state=inactive]:hidden lg:grid-cols-[minmax(0,1fr)_22rem]">
           <dl class="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-3 rounded-lg border p-5 text-sm">
-            <template v-for="[k, v, m] in info" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="min-w-0 break-words" :class="m === 'mono' && 'font-mono'">{{ v }}</dd></template>
+            <template v-for="[k, v, m] in info" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="min-w-0 break-words" :class="m === 'mono' && 'font-mono'">{{ v }}<Button v-if="m === 'addr' && addrEdit" variant="link" size="sm" class="ml-2 h-auto p-0 align-baseline" data-testid="address-edit" @click="addrOpen = true">修改地址</Button></dd></template>
             <dt class="text-muted-foreground">数据保留</dt>
             <dd class="min-w-0" data-testid="retention">
               <div v-if="!retEdit" class="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -192,6 +195,7 @@ const info = computed(() => {
         </TabsContent>
       </Tabs>
       <ChangeAgentDialog v-model:open="change" :project="p" @saved="(x) => (p = { ...p, ...x })" />
+      <AddressDialog v-if="addrEdit" v-model:open="addrOpen" :project="p" @saved="(x) => (p = { ...p, ...x })" />
     </template>
   </div>
 </template>

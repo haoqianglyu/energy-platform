@@ -74,6 +74,7 @@ export const api = {
   gateways: (params = {}) => req('GET', `/admin/gateways?${qs(params)}`),   // 页码分页 {items, page, page_size, total, counts, stale_s}；counts 不受 status / q 影响
   overview: () => req('GET', '/admin/overview'),
   setRetention: (id, days, confirm) => req('PATCH', `/admin/projects/${id}/retention`, { days, confirm }),
+  setAddress: (id, address, cityCode) => req('PATCH', `/admin/projects/${id}/address`, { address, city_code: cityCode }),   // 改项目地址（开关 ADMIN_STATION_ADDRESS_EDIT）
   stations: () => req('GET', '/stations').then((r) => r.stations || []),
   stationsBrief: (params = {}) => req('GET', `/stations?${qs({ ...params, view: 'brief' })}`).then((r) => r.items || []),   // 下拉用 {id, code, name, tenant}
   applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}
