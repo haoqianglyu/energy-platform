@@ -105,6 +105,114 @@
         "title": "AckOut",
         "type": "object"
       },
+      "AddressBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "address": "江苏省无锡市惠山区堰新路 311 号",
+            "city_code": "320200"
+          }
+        ],
+        "properties": {
+          "address": {
+            "description": "项目详细地址（区 / 县 + 街道门牌），去掉首尾空白后 4–200 字",
+            "maxLength": 200,
+            "title": "Address",
+            "type": "string"
+          },
+          "city_code": {
+            "description": "所在市的市级区划码，要在省市字典里（同登记表单）",
+            "title": "City Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "city_code"
+        ],
+        "title": "AddressBody",
+        "type": "object"
+      },
+      "AddressOut": {
+        "additionalProperties": true,
+        "examples": [
+          {
+            "address": "江苏省无锡市惠山区堰新路 311 号",
+            "city_code": "320200",
+            "code": "st-3f9a1c2e",
+            "id": 22,
+            "name": "惠山二号空压站",
+            "retention_days": 90,
+            "tenant": {
+              "id": "t-wx",
+              "name": "无锡惠山精密机械有限公司"
+            }
+          }
+        ],
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "项目地址（改后的值）",
+            "title": "Address"
+          },
+          "city_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所在市区划码（改后的值）",
+            "title": "City Code"
+          },
+          "code": {
+            "description": "站码",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "项目（站）id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "项目名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "retention_days": {
+            "description": "其余字段同 GET /api/admin/projects/{id}（不带 application）",
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "tenant": {
+            "additionalProperties": true,
+            "description": "所属客户 {id, name}",
+            "title": "Tenant",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "tenant",
+          "address",
+          "city_code",
+          "retention_days"
+        ],
+        "title": "AddressOut",
+        "type": "object"
+      },
       "AgentBody": {
         "additionalProperties": false,
         "properties": {
@@ -24605,6 +24713,77 @@
         ]
       }
     },
+    "/api/admin/projects/{station_id}/address": {
+      "patch": {
+        "description": "改项目（站）的地址和所在市：只改 station.address / city_code，不动客户（租户）的地址（一个客户可以有多个站）。\n平台管理员改任意项目，服务商管理员只改本服务商名下的项目；不用输站码确认。校验同登记：地址去空白后必填、4–200 字，\ncity_code 要在省市字典里。和现值完全相同 → 不写库、不记审计；否则记操作日志 station.address（改前 / 改后的地址和市）。\n开关 ADMIN_STATION_ADDRESS_EDIT 关（默认）时 404。",
+        "operationId": "project_address",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddressBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressOut"
+                }
+              }
+            },
+            "description": "改后的项目详情（同 GET 项目详情，不带登记单）"
+          },
+          "400": {
+            "description": "地址为空或少于 4 字，或 city_code 不在省市字典里"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员或服务商管理员、只读账号，或项目不归本服务商（out_of_scope）"
+          },
+          "404": {
+            "description": "功能未开启（ADMIN_STATION_ADDRESS_EDIT，not_found），或项目不存在（平台管理员）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改项目地址",
+        "tags": [
+          "项目"
+        ],
+        "x-permission": {
+          "feature": "projects",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/projects/{station_id}/agent": {
       "post": {
         "description": "换服务商：只有平台管理员，body {\"agent_id\", \"confirm\": 站码}。只改 station.agent_id；原服务商管理员立即看不到。",
@@ -30799,7 +30978,7 @@
       "name": "项目登记"
     },
     {
-      "description": "项目列表与详情、更换服务商、数据保留天数",
+      "description": "项目列表与详情、更换服务商、数据保留天数、项目地址",
       "name": "项目"
     },
     {

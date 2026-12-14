@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-13 · 改项目地址（开关 `ADMIN_STATION_ADDRESS_EDIT`，默认 0）
+
+- 新增 `PATCH /api/admin/projects/{id}/address`（`{"address", "city_code"}`）：平台管理员改任意项目，服务商管理员只改本服务商名下的项目，客户侧 / 只读账号 403。只改站（`station.address` / `city_code`），不动客户（租户）地址。校验同登记：地址去空白后 4–200 字，`city_code` 要在省市字典里，否则 400。返回改后的项目详情（同 `GET /api/admin/projects/{id}`，不带登记单）。和现值相同不写库、不记审计；改了记操作日志 `station.address`（`station_code`、`from_address` / `to_address`、`from_city_code` / `to_city_code`）。开关关时 404。
+- `GET /api/admin/me`：开关开时 `features` 多 `station_address_edit: true`；关时不出这个键，响应不变。
+- 迁移 `99zza-station-address.sql`：给 api 账号放开 `station` 的 address / city_code 两列（`deploy.sh` 跑 `migrate.sh` 时执行，要在打开开关之前；代码、迁移、开关一起上）。反向 SQL 在 `deploy/db/rollback/`。
+
 ## 2026-12-12 · P2-30a-2：点表 AI 导入存草稿、「AI 整理，未实测」标记（开关 `PROFILE_AI_IMPORT`，默认 0）
 
 - 新增 `POST /api/admin/profile-imports/{id}/draft`（`{"confirm": true, "note"?}`，只给平台管理员，开关关时 404）：确认完的结果按程序检查换算好的测点拼成点表（轮询块按地址自动生成，同点表上传预演；量程不进点表），存成该用法的新**草稿**版本（`source = ai_import`、`import_id`；`x_` 自定义点总带名称，不管 `CUSTOM_POINTS` 开没开，发布时再由开关决定），任务 → `saved`，返回任务。确认进度里字节序认不出或有歧义（如「小端」）改成 error（存不了，否则网关会按 ABCD 读），原文没写字节序改成要确认的 warn。还有 error 级问题、字节序不止一种、没有可导入的测点、拼成的点表有行放不进或装不到网关上 → 422；标黄的格没确认完 → 409 `review_incomplete`（新错误码，响应顶层 `pending` 列出前 100 个）；任务不在 `need_review`、型号已停产 / 用法已停用 → 409。没有直接发布的入口，发布照常走点表发布。审计 `model.import_save`、`model.profile_create`。

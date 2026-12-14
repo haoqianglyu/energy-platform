@@ -6,6 +6,7 @@
 """
 import os
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 
 DSN = os.environ.get("TEST_DB_DSN")
@@ -867,6 +868,54 @@ class LedgerDbTest(AdminDbTest):
         finally:
             self.su.execute("UPDATE tenant SET raw_retention_days = 90 WHERE id = %s", (st[2],))
 
+    def test_station_address(self):
+        """改项目地址（开关 ADMIN_STATION_ADDRESS_EDIT）：平台 / 本服务商可改，只改 station，不动 tenant.address；相同值不写不记审计。"""
+        S, D = self.sid["st-lab-01"], self.sid["st-demo-01"]   # S 属无锡示例服务商（agent_demo 管），D 属直营
+        old = {i: self.su.execute("SELECT s.address, s.city_code, t.address FROM station s JOIN tenant t ON t.id = s.tenant_id "
+                                  "WHERE s.id = %s", (i,)).fetchone() for i in (S, D)}
+        url = lambda i: f"/api/admin/projects/{i}/address"   # noqa: E731
+        body = {"address": "  江苏省无锡市新吴区长江路 9 号 zz-t5  ", "city_code": "320200"}
+        n = lambda: self.su.execute("SELECT count(*) FROM audit_log WHERE action = 'station.address'").fetchone()[0]   # noqa: E731
+        priv = lambda t, col: self.su.execute("SELECT has_column_privilege('newco_api', %s, %s, 'UPDATE')", (t, col)).fetchone()[0]   # noqa: E731
+        self.assertEqual((priv("station", "address"), priv("station", "city_code"), priv("tenant", "address"), priv("station", "name")),
+                         (True, True, False, False))   # 迁移 99zza 只放开这两列
+        try:
+            with mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "0"}):
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=body).status_code, 404)
+                self.assertNotIn("station_address_edit", self.req("platform-admin", "GET", "/api/admin/me").json()["features"])
+            with mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "1"}):
+                self.assertTrue(self.req("platform-admin", "GET", "/api/admin/me").json()["features"]["station_address_edit"])
+                for who in ("lab", "demo-operator", "viewer", "demo-admin"):   # 客户侧 / 只读账号
+                    self.assertEqual(self.req(who, "PATCH", url(S), json=body).status_code, 403, who)
+                self.assertEqual(self.req("agent_demo", "PATCH", url(D), json=body).status_code, 403)   # 别的服务商（直营）的项目
+                self.assertEqual(self.req("agent_demo", "PATCH", url(999999), json=body).status_code, 403)
+                self.assertEqual(self.req("platform-admin", "PATCH", url(999999), json=body).status_code, 404)
+                for bad in ({**body, "city_code": "320000"}, {**body, "city_code": "x"}, {**body, "address": "   "}, {**body, "address": "无锡"}):
+                    self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=bad).status_code, 400, bad)
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={**body, "tenant": "x"}).status_code, 422)
+                before = n()
+                r = self.req("platform-admin", "PATCH", url(S), json=body)
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertEqual((r.json()["address"], r.json()["city_code"]), ("江苏省无锡市新吴区长江路 9 号 zz-t5", "320200"))
+                a = self.last_audit("station.address")
+                self.assertEqual((a[1], a[5], a[6], a[8]), ("platform-admin", "station", str(S), S))
+                self.assertEqual(a[10], {"station_code": "st-lab-01", "from_address": old[S][0], "to_address": "江苏省无锡市新吴区长江路 9 号 zz-t5",
+                                         "from_city_code": old[S][1], "to_city_code": "320200"})
+                self.assertEqual(n(), before + 1)
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=body).status_code, 200)   # 相同值：不写、不记
+                self.assertEqual(n(), before + 1)
+                r = self.req("agent_demo", "PATCH", url(S), json={"address": "江苏省苏州市吴中区木渎镇 1 号 zz-t5", "city_code": "320500"})
+                self.assertEqual((r.status_code, r.json()["city_code"]), (200, "320500"), r.text)
+                a = self.last_audit("station.address")
+                self.assertEqual((a[1], a[7], a[10]["from_city_code"]), ("agent_demo", self.su.execute(
+                    "SELECT agent_id FROM station WHERE id = %s", (S,)).fetchone()[0], "320200"))
+                self.assertEqual(n(), before + 2)
+                for i in (S, D):   # 客户地址不动
+                    self.assertEqual(self.su.execute("SELECT t.address FROM station s JOIN tenant t ON t.id = s.tenant_id WHERE s.id = %s",
+                                                     (i,)).fetchone()[0], old[i][2])
+        finally:
+            self.su.execute("UPDATE station SET address = %s, city_code = %s WHERE id = %s", (old[S][0], old[S][1], S))
+
 
 class AdminMatrixDbTest(AdminDbTest):
     """第 16 段：六角色 × 全部 /api/admin/* 接口越权矩阵（§1.3）。每格断言「放行（≠403）」或「403」；
@@ -906,6 +955,7 @@ class AdminMatrixDbTest(AdminDbTest):
         cls.A2 = submit("platform-admin", agent_id=cls.ag["ag-direct"], project_name="zz-t5 矩阵直营站",
                         address="上海市浦东新区张江路 9 号 zz-t5", station_type="chiller", city_code="310100")
 
+    @mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "1"})   # 改项目地址那一行要开关开着（关时人人 404）
     def test_matrix(self):
         fails, table, rows = [], {}, []
         cols = self.COLS
@@ -998,6 +1048,8 @@ class AdminMatrixDbTest(AdminDbTest):
             ("GET gateways", "GET", lambda c: "/api/admin/gateways", R, None),
             ("PATCH projects/{s}/retention", "PATCH", lambda c: f"/api/admin/projects/{own[c]}/retention", {"P"},
              lambda c: {"days": 180, "confirm": "x"}),
+            ("PATCH projects/{s}/address", "PATCH", lambda c: f"/api/admin/projects/{own[c]}/address", {"P", "AG"},
+             lambda c: {"address": "江苏省无锡市新吴区长江路 9 号", "city_code": "000000"}),   # city_code 不在字典 → 放行的列 400，不改数据
         ]
         bodies = {}
         for row, method, path, ok, body in spec:
@@ -1052,6 +1104,8 @@ class AdminMatrixDbTest(AdminDbTest):
                 ("(a) PATCH agents/{B}", "PATCH", f"/api/admin/agents/{B}", {"note": "x"}),
                 ("(a) GET projects/{D}", "GET", f"/api/admin/projects/{D}", None),
                 ("(a) GET projects/{D}/license", "GET", f"/api/admin/projects/{D}/license", None),
+                ("(a) PATCH projects/{D}/address", "PATCH", f"/api/admin/projects/{D}/address",
+                 {"address": "上海市浦东新区张江路 9 号", "city_code": "310100"}),
                 ("(a) GET applications/{A2 direct}", "GET", f"/api/admin/applications/{A2}", None),
                 ("(a) POST applications/{A2}/withdraw", "POST", f"/api/admin/applications/{A2}/withdraw", {}),
                 ("(a) POST applications agent_id=direct", "POST", "/api/admin/applications",
