@@ -15,7 +15,7 @@ import { me } from '../me.js'
 import { KEYS } from '../pointKeys.js'
 import { pointTypesExt } from '../pointmapUpload.js'
 import { importErrText, replyLost } from '../profileImport.js'
-import { FIELDS, FIELD_NAME, RW_NAME, ROW_STATE, cellOf, choices, contextLines, droppedByUser, editValue, flagText, isWrite, keyName, pointText, rowState, show, sourceLines, srcIds } from '../importReview.js'
+import { FIELDS, FIELD_NAME, RW_NAME, ROW_STATE, cellOf, choices, contextLines, droppedByUser, editValue, flagText, isMissed, isWrite, keyName, pointText, rowState, show, sourceLines, srcIds } from '../importReview.js'
 
 const props = defineProps({ job: { type: Object, required: true } })
 const emit = defineEmits(['saved', 'gone'])
@@ -44,6 +44,7 @@ load()
 
 const rows = computed(() => (s.value?.rows || []).map((r, i) => ({ r, i, st: rowState(r, i, s.value.pending) })))
 const n = computed(() => Object.fromEntries(Object.keys(ROW_STATE).map((k) => [k, rows.value.filter((x) => x.st === k).length])))
+const missed = computed(() => rows.value.filter((x) => x.st !== 'skip' && isMissed(x.r)).length)
 const todo = computed(() => n.value.error + n.value.pending)
 const shown = computed(() => (todoOnly.value ? rows.value.filter((x) => x.st === 'error' || x.st === 'pending' || x.i === openRow.value) : rows.value))
 const cur = computed(() => s.value?.rows[openRow.value] || null)
@@ -122,6 +123,7 @@ const selCls = 'h-10 w-full min-w-0 rounded-md border border-input bg-transparen
       <div class="flex flex-wrap items-center gap-3"><TickBox class="text-sm" :checked="todoOnly" data-testid="review-todo-only" @change="todoOnly = $event.target.checked">只看要处理的（{{ todo }} 行）</TickBox>
         <Button v-if="todo" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" data-testid="review-next" @click="next">下一处</Button></div>
     </div>
+    <p v-if="missed" class="rounded-md bg-[var(--ui-warning)]/10 px-3 py-2 text-sm" data-testid="review-missed">AI 可能漏了 {{ missed }} 行，已照原文补在下面。要的把空着的格子填上，不要的点「不导入这一行」。</p>
     <ul v-if="s.issues.length" class="flex flex-col gap-2" data-testid="table-issues">
       <li v-for="(x, k) in s.issues" :key="k" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm" :class="x.level === 'error' ? 'border-destructive/40 bg-destructive/5' : 'bg-[var(--ui-warning)]/10'">
         <span class="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">整张表的{{ FIELD_NAME[x.field] || '' }}：{{ x.msg }}<template v-if="x.code === 'order_mixed'">。改成同一种才能存草稿。</template></span>

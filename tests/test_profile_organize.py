@@ -23,8 +23,8 @@ def blocks(n: int, sheet: str = "点表") -> list[dict]:
 def rows_for(prompt: str, tweak=None) -> str:
     """按本片的块编出行（名称在前、地址在后），tweak(行) 可以改动某些格。"""
     part = prompt.split("本片文字：", 1)[1]
-    ids = [int(i) for i in re.findall(r"^\[(\d+)\]", part, re.M)]
-    texts = dict(zip(ids, (json.loads(x) for x in re.findall(r'^\[\d+\] "[^"]*" (".*")$', part, re.M))))
+    texts = {int(i): json.loads(x) for i, x in re.findall(r'\[(\d+)\](?:C\d+| "[^"]*") ("(?:[^"\\]|\\.)*")', part)}
+    ids = list(texts)
     rows = []
     for i in ids:
         if texts[i].startswith("电压"):
@@ -358,7 +358,7 @@ class OrganizeTest(unittest.TestCase):
             self.assertNotEqual(PO._row_key(bl[a[-1]]), PO._row_key(bl[b[0]]))
         m = FakeModel(rows_for)
         self.assertEqual(len(run(m, bl=bl).result["rows"]), 405)   # 表头参考里的行不重复出
-        self.assertIn('"乙 R1C1" "名称"', m.prompts[4][1]["content"])   # 从表中间开始的片带本表自己的表头
+        self.assertRegex(m.prompts[4][1]["content"], r'"乙 R1" \[\d+\]C1 "名称" \[\d+\]C2 "地址"')   # 从表中间开始的片带本表自己的表头
         self.assertNotIn('"甲 R1C1"', m.prompts[4][1]["content"])
 
 

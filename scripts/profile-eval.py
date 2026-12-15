@@ -16,7 +16,8 @@ tests/fixtures/profile-import/local/（已 gitignore，--local-dir 可换）。�
 40001）只用按名称配上的行判断，多出的行不带偏；配上的行判断不了时，每格按自己的写法解析（纯数字按十进制），报告里标出来。
 格子准确率 = 对的格数 / 参评的标准行数（召回口径）；另报多出的行数和配行精确率（配上的行 / 模型出的行，名称是 RESERVED / 保留 / 预留的行不算）。
 「错没标」= 配上的行里，读数用得上的格（CRITICAL）错了、而核对页不会要人确认或改那一格的格数：人最容易漏看的就是这些，是最要紧的一个数。
-只有整表提示（如「按 40001 写法减了偏移」）的也算在内，明细里注明。漏掉的行不在这列里，看「配上/标准」。
+只有整表提示（如「按 40001 写法减了偏移」）的也算在内，明细里注明。漏掉的行不在这列里，看「配上/标准」和「漏行有提示」
+（漏掉的标准行里，程序照原文补了占位行、核对页会提示的有几行；/ 后面是漏了几行，括号里是一共补了几行占位）。
 「倍率≠1」只看标准倍率不是 1 的行：留空也算 1，光看倍率列会虚高。
 比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
 """
@@ -39,6 +40,7 @@ from newco import api  # noqa: E402,F401  先加载 api（api_admin_import 由�
 from newco.api_admin_import import review_state  # noqa: E402
 from newco import profile_checks as PC, profile_extract as PE, profile_import as PI  # noqa: E402
 from newco.agent import profile_organize as PO  # noqa: E402
+from newco.agent import profile_source  # noqa: E402
 from newco.agent.llm import ModelReply  # noqa: E402
 from newco.device_types import keys  # noqa: E402
 
@@ -144,6 +146,9 @@ def score(gold: dict, result: dict | None) -> dict:
 
 def _score(gold: dict, result: dict | None) -> dict:
     """result（None = 整理失败）→ {字段: [对, 参评], "rows": [配上, 标准], "pred": 模型出的行（不含保留行）, "extra", "issues", "addr_unsure"}。"""
+    told_lost = [r for r in (result or {}).get("rows") or [] if "missed" in r.get("flag", [])]   # 程序照原文补的占位行：不算 AI 认出来的，只看漏的行有没有提示到
+    if result:
+        result = {**result, "rows": [r for r in result["rows"] if "missed" not in r.get("flag", [])]}
     rows = (result or {}).get("rows") or []
     cells = [{f: (r["cells"].get(f) or {}).get("v") for f in SCORED} for r in rows]
     checked = PC.check_result(result, gold.get("category")) if result else {"rows": [], "issues": []}
@@ -194,9 +199,11 @@ def _score(gold: dict, result: dict | None) -> dict:
                 ci = pairs.get(gi)
                 if ci is not None and not good and f in CRITICAL and (ci, f) not in told and f not in blocked and ci not in skipped and not (f == "unit" and ci in split):
                     silent.append(f"{g['addr']}.{f}" + ("（整表提示过）" if (None, f) in told else ""))
+    lost = [g for gi, g in enumerate(G) if gi not in pairs]
+    hinted = [g for g in lost if any(ok("addr", r["cells"]["addr"]["v"], g["addr"], mode) or profile_source.has_addr(g["addr"], r["cells"]["addr"]["v"]) for r in told_lost)]
     pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.fullmatch(str(c["name"] or ""))]
     return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues,
-            "scaled": scaled, "silent": silent, "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
+            "scaled": scaled, "silent": silent, "lost": [len(hinted), len(lost)], "placeholders": len(told_lost), "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
 
 
 # ---------- 假模型：照标准答案应答 ----------
@@ -212,9 +219,11 @@ class GoldModel:
         self.calls += 1
         part = messages[1]["content"].split("本片文字：", 1)[1]
         rows: dict = {}
-        for m in re.finditer(r'^\[(\d+)\] ("[^"]*") (".*")$', part, re.M):
-            pos, text = json.loads(m[2]), json.loads(m[3])
-            rows.setdefault(re.sub(r"C\d+$", "", pos), []).append((int(m[1]), text))
+        pos = ""
+        for line in part.splitlines():
+            pos = m[1] if (m := re.match(r'(?:\[\d+\] )?("[^"]*") ', line)) else pos
+            for i, text in re.findall(r'\[(\d+)\](?:C\d+| "[^"]*") ("(?:[^"\\]|\\.)*")', line):
+                rows.setdefault(pos, []).append((int(i), json.loads(text)))
         out = []
         for g in self.gold["rows"]:
             names = [str(x) for x in (g["name"] if isinstance(g["name"], list) else [g["name"]])]
@@ -263,19 +272,24 @@ def pct(a: int, n: int) -> str:
     return f"{a / n:6.1%}" if n else "    — "
 
 
+def hint(r: dict) -> str:
+    return f"{r['lost'][0]}/{r['lost'][1]}（{r['placeholders']}）"
+
+
 def table(res: list[tuple[dict, dict]]) -> str:
-    head = f"{'文件':<22}{'配上/标准':>10}{'多出':>5}{'配行精确率':>7}" + "".join(f"{f:>8}" for f in SCORED) + f"{'倍率≠1':>7}{'错没标':>5}{'秒':>6}  检查问题"
+    head = f"{'文件':<22}{'配上/标准':>10}{'多出':>5}{'配行精确率':>7}" + "".join(f"{f:>8}" for f in SCORED) + f"{'倍率≠1':>7}{'错没标':>5}{'漏行有提示':>7}{'秒':>6}  检查问题"
     lines, tot = [head], {f: [0, 0] for f in (*SCORED, "rows", "scaled")}
     for g, r in res:
         for f in tot:
             tot[f] = [tot[f][0] + r[f][0], tot[f][1] + r[f][1]]
         iss = " ".join(f"{k}{v}" for k, v in sorted(r["issues"].items()))
         lines.append(f"{g['id']:<22}{r['rows'][0]:>5}/{r['rows'][1]:<4}{r['extra']:>5}{pct(r['rows'][0], r['pred']):>10}"
-                     + "".join(f"{pct(*r[f]):>8}" for f in SCORED) + f"{pct(*r['scaled']):>8}{len(r['silent']):>7}{r.get('s', 0):>7.0f}  {iss}" + ("  地址写法判断不了" if r["addr_unsure"] else "")
+                     + "".join(f"{pct(*r[f]):>8}" for f in SCORED) + f"{pct(*r['scaled']):>8}{len(r['silent']):>7}{hint(r):>12}{r.get('s', 0):>7.0f}  {iss}" + ("  地址写法判断不了" if r["addr_unsure"] else "")
                      + (f"  失败：{r['error']}" if r["error"] else ""))
     extra, pred = sum(r["extra"] for _, r in res), sum(r["pred"] for _, r in res)
     lines.append(f"{'合计':<22}{tot['rows'][0]:>5}/{tot['rows'][1]:<4}{extra:>5}{pct(tot['rows'][0], pred):>10}"
-                 + "".join(f"{pct(*tot[f]):>8}" for f in SCORED) + f"{pct(*tot['scaled']):>8}{sum(len(r['silent']) for _, r in res):>7}")
+                 + "".join(f"{pct(*tot[f]):>8}" for f in SCORED) + f"{pct(*tot['scaled']):>8}{sum(len(r['silent']) for _, r in res):>7}"
+                 + f"{hint({'lost': [sum(r['lost'][k] for _, r in res) for k in (0, 1)], 'placeholders': sum(r['placeholders'] for _, r in res)}):>12}")
     lines += [f"错了没标的格（标准地址.字段）{g['id']}：" + "、".join(r["silent"]) for g, r in res if r["silent"]]
     return "\n".join(lines)
 
