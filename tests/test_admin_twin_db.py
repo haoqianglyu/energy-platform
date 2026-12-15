@@ -403,6 +403,26 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url()))["draft"]["summary"], "移动 1 台")
         self.assertEqual(self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)["summary"], "移动 1 台")
 
+    def test_element_summary_through_api(self):
+        """示意图元的改动摘要，走真接口：存草稿 → 状态里的草稿摘要 → 发布返回的摘要 → 版本列表里的备注。加、改名、删各一次，最后回到没有图元的样子。"""
+        c1, el = f"{ST_A}-c1", {"id": "m-abcd1234", "template": "tank.vertical", "name": "缓冲罐"}
+        at = {c1: [160, 110]}
+        none = ov(views={"2d": {"nodes": at}})
+        self.publish(none)
+        status = lambda: self.ok(self.req("platform-admin", "GET", self.url()))
+        self.assertIsNone(status()["draft"])
+        add = ov(assets={"add": [el]}, views={"2d": {"nodes": {**at, el["id"]: [420, 110]}, "size": [1600, 700]}})
+        ren = {**add, "assets": {"add": [{**el, "name": "干罐"}]}}
+        for content, want in ((add, "加示意图元 1 个"), (ren, "改属性 1 台"), (none, "删示意图元 1 个")):
+            self.save(content)
+            d = status()["draft"]
+            self.assertEqual((d["changes"], d["summary"]), (1, want))
+            got = self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
+            self.assertEqual(got["summary"], want)
+            top = self.ok(self.req("platform-admin", "GET", self.url("/versions")))["items"][0]
+            self.assertEqual((top["seq"], top["note"]), (got["seq"], want))
+        self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url("/export?source=published"))), none)   # 恢复后读：和开始时一样
+
     def test_publish_rollback_withdraw_board_immediate(self):
         """发布后看板布局立即是新版本（缓存已清）；回滚生成新版本、rollback_of 正确；撤回回到自动 / 默认图。"""
         c1 = f"{ST_A}-c1"
