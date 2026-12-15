@@ -1,4 +1,4 @@
-"""自动化 A 期 N4a：通知渠道接口（newco/api_admin_notify.py，开关 NOTIFY_CHANNELS，默认关）。
+"""自动化 A 期 N4：通知渠道、订阅、发送记录接口（newco/api_admin_notify.py，开关 NOTIFY_CHANNELS，默认关）。
 越权矩阵（6 角色 + 演示账号 + ai-agent + ai-chat，服务商甲 × 乙，站点管理员 × 别的站）× 每个接口；每个用例结束时扫描全部响应和新增审计，
 不许有明文地址、令牌、密钥、手机号全号（能改这个渠道的账号看自己渠道的手机号除外）。接口以 newco_api 的库权限跑。不查真 DNS、不发任何请求。
 要 TEST_DB_DSN；除并发用例外都在 force_rollback 的事务里。"""
@@ -45,6 +45,13 @@ class StaticTest(unittest.TestCase):
     def test_api_never_sends_or_decrypts(self):
         src = (ROOT / "newco/api_admin_notify.py").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"\b(?:wire\.(?:send|open_sealed|load_secret_key|render\w*|build_payload)|httpx|requests)\b", src), [])
+
+    def test_reasons_all_have_text(self):
+        """发送循环会写的原因编码，接口都有中文说明；没有多余的。"""
+        src = (ROOT / "newco/automation/notify_loop.py").read_text(encoding="utf-8")
+        pats = (r'(?:return|else) "([a-z]\w+)"', r"reason = '(\w+)'", r'"(?:queued|failed|skipped)", "(\w+)"', r'reason: str = "(\w+)"',
+                r'row\[1\], "(\w+)"', r'"(\w+)" if hit', r'return "(\w+)" if')
+        self.assertEqual({x for p in pats for x in re.findall(p, src)} - {"done"}, set(N.REASONS))   # done 是任务状态
 
     def test_names(self):
         for ok in ("一厂值班群", "值班 2026-12-15", "18:00-24:00 夜班", "A.B 组", "3 号站 1380000"):
@@ -150,6 +157,34 @@ class NotifyApiTest(unittest.TestCase):
     def verify(self, cid):
         self.su.execute("UPDATE notify_channel SET verified_at = now() WHERE id = %s", (cid,))
 
+    def sub(self, ch, **kw):
+        """直接插一条订阅，返回 id。"""
+        row = {"channel_id": ch["id"], "scope": "stations" if kw.get("station_ids") else "all", **kw}
+        return self.q(f"INSERT INTO notify_subscription ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))}) RETURNING id", *row.values())[0]
+
+    def subs(self, who, ch, want=200):
+        return self.req(who, "GET", f"/{ch['id']}/subscriptions", want=want).json()
+
+    def write_sub(self, who, ch, want, sid=None, **kw):
+        """新建（没给 sid）或修改订阅，rev 取最新的。"""
+        return self.req(who, "PATCH" if sid else "POST", f"/{ch['id']}/subscriptions" + (f"/{sid}" if sid else ""), {"rev": self.rev(ch["id"]), **kw}, want).json()
+
+    def drop_sub(self, who, ch, sid, want, **kw):
+        return self.req(who, "DELETE", f"/{ch['id']}/subscriptions/{sid}", want=want, params={"rev": self.rev(ch["id"]), **kw}).json()
+
+    def alarm(self, station):
+        return self.q("INSERT INTO alarm (tenant_id, station_id, rule, severity, subject, title, started_at) "
+                      "SELECT tenant_id, id, %s, 'critical', '', 'zz', now() FROM station WHERE id = %s RETURNING id", "zz_" + uuid.uuid4().hex[:8], station)[0]
+
+    def dlv(self, ch, alarm=None, **kw):
+        row = {"channel_id": ch["id"], "url_hash": b"zz", "kind": "recovered" if alarm else "system", "status": "sent", "alarm_id": alarm, **kw}
+        return self.q(f"INSERT INTO notify_delivery ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))}) RETURNING id", *row.values())[0]
+
+    def sent(self, who, query="", want=200):
+        """发送记录的 id，新的在前。"""
+        r = self.req(who, "GET", "/api/admin/notify/deliveries?page_size=100" + query, want=want).json()
+        return [x["id"] for x in r["items"]] if want == 200 else r
+
     # ---------- 越权 ----------
     SEES = {"platform": ("P", "A", "B", "s1", "s2"), "A": ("A", "s1"), "B": ("B", "s2"), "tenant": ("s1",), "manager": ("s1",), "operator": ("s1",), "demo-admin": ("s1",)}
     READONLY = ("operator", "demo-admin")
@@ -159,8 +194,11 @@ class NotifyApiTest(unittest.TestCase):
         """作用在一个渠道上的每个接口：(方法, 路径, 请求体, 成功码, 是不是写)。"""
         i, name = ch["id"], ch["name"]
         tid = self.q("SELECT notify_request_test(%s, NULL)", i)[0]
-        r = {"rev": self.rev(i)}
-        return [("GET", f"/{i}", None, 200, False), ("GET", f"/{i}/test/{tid}", None, 200, False), ("PATCH", f"/{i}", {**r, "name": "zz 新名"}, 200, True),
+        r, subs = {"rev": self.rev(i)}, f"/{i}/subscriptions"
+        one = f"{subs}/{self.sub(ch)}"
+        return [("GET", subs, None, 200, False), ("POST", subs, r, 201, True), ("PATCH", one, {**r, "enabled": False}, 200, True),
+                ("DELETE", f"{one}?rev={r['rev']}", None, 200, True),
+                ("GET", f"/{i}", None, 200, False), ("GET", f"/{i}/test/{tid}", None, 200, False), ("PATCH", f"/{i}", {**r, "name": "zz 新名"}, 200, True),
                 ("POST", f"/{i}/address", {**r, "url": wecom()}, 200, True), ("POST", f"/{i}/enable", r, 200, True),
                 ("POST", f"/{i}/void", {**r, "confirm": name}, 200, True), ("POST", f"/{i}/test", None, 202, True), ("POST", f"/{i}/disable", r, 200, True)]
 
@@ -169,7 +207,7 @@ class NotifyApiTest(unittest.TestCase):
         for k, ch in self.ch.items():
             self.verify(ch["id"])
             calls = self.calls(ch)
-            self.assertEqual({re.sub(r"\d+", "#", p) for _, p, *_ in calls} | {"", "/api/admin/notify/summary"}, set(paths))   # 新加接口忘了进矩阵会露出来
+            self.assertEqual({re.sub(r"\d+", "#", p.split("?")[0]) for _, p, *_ in calls} | {"", "/api/admin/notify/summary", "/api/admin/notify/deliveries"}, set(paths))   # 新加接口忘了进矩阵会露出来
             for who in (*self.SEES, *self.DENIED):
                 sees = k in self.SEES.get(who, ())
                 for method, path, body, ok, write in calls:
@@ -194,6 +232,7 @@ class NotifyApiTest(unittest.TestCase):
         for who in self.DENIED:
             self.req(who, "GET", "", want=403)
             self.req(who, "GET", "/api/admin/notify/summary", want=403)
+            self.req(who, "GET", "/api/admin/notify/deliveries", want=403)
 
     def test_patch_mobiles_and_name(self):
         cid, new = self.ch["s1"]["id"], "139" + "0000" + "2222"
@@ -263,6 +302,9 @@ class NotifyApiTest(unittest.TestCase):
             self.assertEqual(before - self.req(who, "GET", "/api/admin/notify/summary").json()["auto_disabled"], int(sees), who)
         self.assertEqual(ch["id"] in [x["id"] for x in self.req(who, "GET", "?page_size=100", want=200).json()["items"]], sees, who)
         self.verify(ch["id"])
+        rows = {self.dlv(ch)} | ({self.dlv(ch, self.alarm(ch["station_id"]))} if ch["station_id"] else set())
+        self.assertEqual(rows & set(self.sent(who)), rows if sees else set(), who)
+        self.sent(who, f"&channel_id={ch['id']}", 200 if sees else 404)
         for method, path, body, ok, _ in self.calls(ch):
             with self.su.transaction(force_rollback=True):
                 if path.endswith("/disable"):
@@ -295,6 +337,7 @@ class NotifyApiTest(unittest.TestCase):
         self.assertEqual((self.logged("old"), self.logged("tenant")), ({"s2"}, {"s1"}))
         self.access("old", "s2", True)
         self.access("tenant", "s2", False)
+        self.su.execute("DELETE FROM alarm WHERE station_id = %s", (self.s2,))   # 有告警引用着也换不了
         self.su.execute("UPDATE station SET tenant_id = %s, org_unit_id = (SELECT org_unit_id FROM station WHERE id = %s) WHERE id = %s", (self.t1, self.s1, self.s2))
         self.assertEqual((self.logged("old"), self.logged("tenant")), (set(), {"s1"}))
         self.access("old", "s2", False)
@@ -499,7 +542,8 @@ class NotifyApiTest(unittest.TestCase):
         self.req("platform", "PATCH", f"/{ch['id']}", {"rev": ch["rev"], "name": "zz 先改"}, 200)
         for method, path, body, _, write in self.calls(ch):
             if write and not path.endswith("/test"):
-                self.assertEqual(self.req("platform", method, path, {**body, "rev": ch["rev"]}, 409).json()["code"], "state_changed", path)
+                path, old = re.sub(r"rev=\d+", f"rev={ch['rev']}", path), body and {**body, "rev": ch["rev"]}
+                self.assertEqual(self.req("platform", method, path, old, 409).json()["code"], "state_changed", path)
         self.assertEqual(self.q("SELECT name FROM notify_channel WHERE id = %s", ch["id"])[0], "zz 先改")
 
     def test_duplicate_hint(self):
@@ -534,6 +578,145 @@ class NotifyApiTest(unittest.TestCase):
         self.act("disable", p["id"], confirm=p["name"])
         patch(200, is_fallback=False, confirm=p["name"])
 
+    # ---------- 订阅 ----------
+    def test_sub_crud_and_audit(self):
+        ch = self.ch["s1"]
+        x = self.write_sub("manager", ch, 201)
+        self.assertEqual({k: x[k] for k in ("scope", "stations", "min_severity", "digest_info", "quiet_start", "quiet_end", "include_simulated", "enabled", "scope_note", "channel_rev")},
+                         {"scope": "all", "stations": [], "min_severity": "warning", "digest_info": True, "quiet_start": "22:00", "quiet_end": "07:00",
+                          "include_simulated": False, "enabled": True, "scope_note": "只有本项目", "channel_rev": ch["rev"] + 1})
+        y = self.write_sub("manager", ch, 200, x["id"], min_severity="critical", quiet_start="23:30", scope="stations", station_ids=[self.s1, self.s1])
+        self.assertEqual((y["min_severity"], y["quiet_start"], y["quiet_end"], [s["id"] for s in y["stations"]], y["channel_rev"]),
+                         ("critical", "23:30", "07:00", [self.s1], ch["rev"] + 2))
+        self.assertEqual(self.write_sub("manager", ch, 200, x["id"], min_severity="critical")["channel_rev"], ch["rev"] + 2)   # 没有变化：不推进 rev、不记审计
+        self.assertEqual(self.write_sub("manager", ch, 200, x["id"], scope="all")["stations"], [])
+        self.drop_sub("manager", self.ch["s1"], self.sub(self.ch["s2"]), 404)   # 别的渠道的订阅
+        self.assertEqual(self.drop_sub("manager", ch, x["id"], 200), {"deleted": x["id"], "channel_rev": ch["rev"] + 4})
+        self.assertEqual(self.subs("manager", ch), {"items": [], "channel_rev": ch["rev"] + 4})
+        items = self.req("manager", "GET", f"/api/admin/audit?category=notify&target_id={ch['id']}", want=200).json()["items"]
+        self.assertEqual([i["action_name"] for i in items], ["删除通知订阅", "修改通知订阅", "修改通知订阅", "新建通知订阅", "新建通知渠道"])
+        d = self.q("SELECT detail FROM audit_log WHERE action = 'notify.subscription_update' ORDER BY id LIMIT 1 OFFSET (SELECT count(*) - 2 FROM audit_log WHERE action = 'notify.subscription_update')")[0]
+        self.assertEqual((d["subscription_id"], d["before"]["min_severity"], d["after"]["min_severity"]), (x["id"], "warning", "critical"))
+        for bad in ({"min_severity": "info"}, {"quiet_start": "24:00"}, {"quiet_end": "7:00"}, {"quiet_end": "07:00\n"}, {"scope": "stations"}, {"scope": "stations", "station_ids": []},
+                    {"scope": "all", "station_ids": [self.s1]}, {"station_ids": [self.s1]}, {"zz": 1}, {"scope": "stations", "station_ids": [0]}):
+            self.write_sub("manager", ch, 422, **bad)
+        for _ in range(N.MAX_SUBS):
+            self.sub(ch)
+        self.assertEqual(self.write_sub("manager", ch, 409)["code"], "limit_reached")
+
+    def test_sub_scope(self):
+        """平台渠道任意站；服务商渠道只名下站；站点渠道只本站。不许订的和不存在的同一句 404。"""
+        ids = {"s1": self.s1, "s2": self.s2, "no": N.BIG}
+        for who, k, ok in (("platform", "P", ("s1", "s2")), ("platform", "A", ("s1",)), ("A", "A", ("s1",)), ("platform", "s1", ("s1",)), ("A", "s1", ("s1",)), ("manager", "s1", ("s1",))):
+            said = set()
+            for name, sid in ids.items():
+                with self.subTest(who=who, channel=k, station=name):
+                    r = self.write_sub(who, self.ch[k], 201 if name in ok else 404, scope="stations", station_ids=sorted({ids[ok[0]], sid}))
+                    said |= set() if name in ok else {r["detail"]}
+            self.assertEqual(said, {"有项目不存在，或不能订到这个渠道"})
+            x = self.sub(self.ch[k])
+            self.write_sub(who, self.ch[k], 404, x, scope="stations", station_ids=[N.BIG])
+
+    def test_sub_station_moved(self):
+        """服务商渠道订的站换走：标「已不在范围」，原服务商看不到新站名；发送记录里那个站的告警也看不到了，系统消息还在。"""
+        a = self.ch["A"]
+        self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.A, self.s2))
+        x = self.write_sub("A", a, 201, scope="stations", station_ids=[self.s1, self.s2])
+        self.assertEqual([(s["name"], s["in_range"]) for s in x["stations"]][1], ("zz 别的站", True))
+        mine, moved, system = self.dlv(a, self.alarm(self.s1)), self.dlv(a, self.alarm(self.s2)), self.dlv(a)
+        self.assertEqual(self.sent("A", f"&channel_id={a['id']}"), [system, moved, mine])
+        self.su.execute("UPDATE station SET agent_id = %s, name = 'zz 换手后的名字' WHERE id = %s", (self.B, self.s2))
+        r = self.req("A", "GET", f"/{a['id']}/subscriptions", want=200)
+        self.assertNotIn("zz 换手后的名字", r.text)
+        s = {s["id"]: s for s in r.json()["items"][0]["stations"]}
+        self.assertEqual(s[self.s2], {"id": self.s2, "name": None, "in_range": False, "note": "已不在范围，不会发送"})
+        self.assertTrue(s[self.s1]["in_range"] and s[self.s1]["name"])
+        self.assertEqual(self.subs("platform", a)["items"][0]["stations"][1]["name"], "zz 换手后的名字")
+        self.write_sub("A", a, 404, x["id"], station_ids=[self.s1, self.s2])
+        self.write_sub("A", a, 200, x["id"], min_severity="critical")   # 不动项目清单的修改不受影响
+        self.assertEqual(self.sent("A", f"&channel_id={a['id']}"), [system, mine])
+        self.assertEqual(self.sent("platform", f"&channel_id={a['id']}"), [system, moved, mine])
+        self.sent("B", f"&channel_id={a['id']}", 404)
+        self.assertFalse({mine, moved, system} & set(self.sent("B")))
+
+    def test_will_send(self):
+        p, a, lab = self.ch["P"], self.ch["A"], self.q("SELECT id FROM station WHERE code = 'st-lab-01'")[0]
+        every, only = self.sub(p), self.sub(p, station_ids=[lab])
+        notes = lambda ch: {x["id"]: (x["will_send"], x["send_note"][:5]) for x in self.subs("platform", ch)["items"]}   # noqa: E731
+        self.assertEqual(notes(p), {every: (False, "渠道没启用"), only: (False, "渠道没启用")})
+        self.su.execute("UPDATE notify_channel SET enabled = true, verified_at = now() WHERE id = ANY(%s)", ([p["id"], a["id"], self.ch["s2"]["id"]],))
+        self.assertEqual(notes(p), {every: (False, "普通群暂时"), only: (True, "会发送")})
+        with mock.patch("newco.automation.notify_loop.FULL_SPAM_GUARD", True):   # 和发送循环是同一份判断
+            self.assertEqual(notes(p)[every], (True, "会发送"))
+            gone = self.sub(a, station_ids=[self.s2])
+            self.assertEqual(notes(a), {gone: (False, "订的项目都")})
+            own = self.sub(self.ch["s2"])
+            self.assertEqual(notes(self.ch["s2"])[own], (True, "会发送"))
+            self.su.execute("UPDATE station SET tenant_id = %s, org_unit_id = (SELECT org_unit_id FROM station WHERE id = %s) WHERE id = %s", (self.t1, self.s1, self.s2))
+            self.assertEqual(notes(self.ch["s2"])[own], (False, "订的项目都"))
+        self.su.execute("UPDATE notify_channel SET is_fallback = true WHERE id = %s", (p["id"],))
+        self.su.execute("UPDATE notify_subscription SET enabled = false WHERE id = %s", (only,))
+        self.assertEqual(notes(p), {every: (True, "会发送"), only: (False, "订阅已停用")})
+
+    def test_fallback_sub(self):
+        """设成兜底群就自动有一条全部项目 + 严重的订阅；最后一条不许删、停用、缩小范围，取消兜底群之后可以。"""
+        p = self.ch["P"]
+        self.sub(p, station_ids=[self.s1])
+        off = self.sub(p, enabled=False)   # 停用的、只订几个站的都不算
+        ok = {"confirm": p["name"]}
+        put = lambda on: self.req("platform", "PATCH", f"/{p['id']}", {"rev": self.rev(p["id"]), "is_fallback": on, **ok}, 200)   # noqa: E731
+        put(True)
+        items = self.subs("platform", p)["items"]
+        auto = items[-1]
+        self.assertEqual((len(items), auto["scope"], auto["min_severity"], auto["enabled"]), (3, "all", "critical", True))
+        d = self.q("SELECT target_id, detail FROM audit_log WHERE action = 'notify.subscription_create' ORDER BY id DESC LIMIT 1")
+        self.assertEqual((d[0], d[1]["auto"], d[1]["subscription_id"]), (str(p["id"]), True, auto["id"]))
+        for bad in ({"enabled": False}, {"scope": "stations", "station_ids": [self.s1]}):
+            self.assertEqual(self.write_sub("platform", p, 409, auto["id"], **bad, **ok)["code"], "conflict")
+        self.assertEqual(self.drop_sub("platform", p, auto["id"], 409, **ok)["code"], "conflict")
+        self.assertEqual(self.drop_sub("platform", p, auto["id"], 400)["code"], "confirm_required")
+        self.assertEqual(self.write_sub("platform", p, 400)["code"], "confirm_required")
+        self.write_sub("platform", p, 200, auto["id"], min_severity="warning", **ok)   # 放宽、收回到只收严重都行
+        self.write_sub("platform", p, 200, auto["id"], min_severity="critical", **ok)
+        self.drop_sub("platform", p, off, 200, **ok)
+        other = self.write_sub("platform", p, 201, **ok)["id"]
+        self.drop_sub("platform", p, auto["id"], 200, **ok)   # 还有别的一条顶着
+        self.drop_sub("platform", p, other, 409, **ok)
+        put(False)
+        put(True)
+        self.assertEqual(len(self.subs("platform", p)["items"]), 2)   # 已有的够用，不再建
+        put(False)
+        self.drop_sub("platform", p, other, 200)
+        new = self.body(owner_kind="platform", is_fallback=True)
+        ch = self.req("platform", "POST", "", {**new, "confirm": new["name"]}, 201).json()
+        self.assertEqual([(x["scope"], x["min_severity"]) for x in self.subs("platform", ch)["items"]], [("all", "critical")])
+
+    # ---------- 发送记录 ----------
+    def test_deliveries(self):
+        ch, al = self.ch["s1"], self.alarm(self.s1)
+        at = "2026-01-0{}T00:00:00+08:00".format
+        ids = [self.dlv(ch, al, status="failed", reason="send_failed", error=f"zz key={'ab' * 9} {MOBILE}", body="zz 正文", created_at=at(1)),
+               self.dlv(ch, al, status="skipped", reason="zz_new", created_at=at(2)), self.dlv(ch, created_at=at(3))]
+        here = f"&channel_id={ch['id']}"
+        r = self.req("operator", "GET", "/api/admin/notify/deliveries?x=1" + here, want=200)
+        self.assertNotIn("zz 正文", r.text)
+        x = r.json()["items"]
+        self.assertEqual([i["id"] for i in x], ids[::-1])
+        self.assertEqual((x[2]["error"], x[2]["reason_text"], x[1]["reason_text"], x[0]["reason_text"]), ("zz key=*** 138****1111", "发送失败，已不再重试", "其他原因", None))
+        self.assertEqual((x[2]["station_id"], x[2]["alarm_id"], x[2]["channel_name"], x[0]["station_id"]), (self.s1, al, ch["name"], None))
+        for query, want in (("&status=failed,skipped", ids[1::-1]), ("&status=sent", ids[2:]), (f"&alarm_id={al}", ids[1::-1]),
+                            ("&since=2026-01-02T00:00:00", ids[:0:-1]), ("&until=2026-01-02T00:00:00", ids[:1])):   # 不带时区按北京时间；含 since 不含 until
+            self.assertEqual(self.sent("manager", here + query), want, query)
+        self.assertEqual(self.sent("B", f"&alarm_id={al}"), [])
+        for bad in ("&status=zz", "&since=2026-01-02T00:00:00&until=2026-01-02T00:00:00", "&cursor=zz"):
+            self.sent("manager", here + bad, 400)
+        got, cur = [], ""
+        while cur is not None:
+            p = self.req("manager", "GET", "/api/admin/notify/deliveries?page_size=2" + here + (f"&cursor={cur}" if cur else ""), want=200).json()
+            got.append([i["id"] for i in p["items"]])
+            cur = p["next_cursor"]
+        self.assertEqual(got, [ids[:0:-1], ids[:1]])
+
     def test_audit_scope(self):
         """平台渠道的审计只给平台看：不记操作人所属服务商；服务商渠道、站点渠道记归属。"""
         uid = self.q("SELECT user_id FROM auth_session WHERE token_hash = %s", self.auth.token_hash(self.tok["platform"]))[0]
@@ -561,6 +744,7 @@ class ConcurrentTest(unittest.TestCase):
 
         def clean():
             su.execute("DELETE FROM notify_delivery WHERE channel_id = %s", (cid,))
+            su.execute("DELETE FROM notify_subscription WHERE channel_id = %s", (cid,))
             su.execute("DELETE FROM notify_channel WHERE id = %s", (cid,))
             su.execute("DELETE FROM auth_session WHERE user_id = %s", (uid,))
             su.execute("DELETE FROM user_scopes WHERE user_id = %s", (uid,))
@@ -602,6 +786,12 @@ class ConcurrentTest(unittest.TestCase):
         self.assertEqual(self.together([("PATCH", "", {"rev": 1, "name": f"zz 并发 {x}"}) for x in "甲乙"]), [200, 409])
         self.assertEqual(self.su.execute("SELECT rev FROM notify_channel WHERE id = %s", (self.cid,)).fetchone()[0], 2)
         self.assertEqual(self.su.execute("SELECT count(*) FROM audit_log WHERE target_type = 'notify_channel' AND target_id = %s", (str(self.cid),)).fetchone()[0], 1)
+
+    def test_subscriptions_share_channel_rev(self):
+        """两个人同时建订阅，或一个改渠道一个建订阅：渠道 rev 只放过一个。"""
+        self.assertEqual(self.together([("POST", "/subscriptions", {"rev": 1})] * 2), [201, 409])
+        self.assertEqual(self.together([("DELETE", "/subscriptions/%d?rev=2" % self.su.execute("SELECT id FROM notify_subscription WHERE channel_id = %s", (self.cid,)).fetchone(), None),
+                                        ("PATCH", "", {"rev": 2, "name": "zz 并发"})]), [200, 409])
 
 
 if __name__ == "__main__":

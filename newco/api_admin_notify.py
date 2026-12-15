@@ -1,6 +1,6 @@
-"""自动化 A 期 N4a：通知渠道（群机器人）接口 + 发送测试。整组由 NOTIFY_CHANNELS=1 打开，默认关（关时 404）。
+"""自动化 A 期 N4：通知渠道（群机器人）、发送测试、订阅、发送记录的接口。整组由 NOTIFY_CHANNELS=1 打开，默认关（关时 404）。
 
-设计：docs/platform-plan/自动化A期-提醒类.md §6.1、§6.7、§6.8、§8.1；库约束和触发器见 99zz-notify-channels.sql。订阅和发送记录在 N4b。
+设计：docs/platform-plan/自动化A期-提醒类.md §6.1、§6.7、§6.8、§8.1；库约束和触发器见 99zz-notify-channels.sql。
 
 GET   /api/admin/notify/channels                        渠道列表（分页）
 GET   /api/admin/notify/summary                         自动停用的渠道数（只数自己看得到的）
@@ -12,6 +12,8 @@ POST  /api/admin/notify/channels/{id}/enable|disable    启用 / 停用
 POST  /api/admin/notify/channels/{id}/void              一键作废：停用并清空地址和密钥
 POST  /api/admin/notify/channels/{id}/test              发送测试（排一条，由 automation 发；api 自己不发任何群消息）
 GET   /api/admin/notify/channels/{id}/test/{test_id}    测试结果（前端轮询）
+GET   /api/admin/notify/channels/{id}/subscriptions     渠道的订阅；POST 新建，PATCH / DELETE …/{sub_id} 修改、删除（并发用渠道的 rev）
+GET   /api/admin/notify/deliveries                      发送记录（游标分页）：只有看得到的渠道、且告警所在的站也在自己范围内的
 
 谁能看、能改哪些渠道（_vis 是唯一口径）：平台管理员全部；服务商管理员 = 本服务商的渠道和名下项目的站点渠道；租户管理员、站点管理员 = 自己项目的
 站点渠道；运维员只读；巡查员、AI 账号没有这一格（403）。看不到的渠道、项目、服务商一律 404，不透露是否存在。
@@ -24,7 +26,7 @@ import unicodedata
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from psycopg import errors as pg_errors
@@ -35,12 +37,15 @@ from starlette.routing import Match
 from . import api as A
 from . import authz, listing
 from . import notify_wire as wire
+from .api_admin import _aware
 from .apidoc import T, perm
 from .audit import audit
+from .automation.notify_loop import LAB_STATION, guard_ok, owner_ok   # 「会不会真的发」和发送循环用同一份判断
 from .errors import ApiError
 
 FEATURE = "notify_channels"
 TESTS_PER_MIN = 3
+MAX_SUBS = 20   # 每个渠道的订阅数，列表不分页
 BIG = 2**63 - 1   # 库里的 id 是 bigint，超了在这里就拒
 BASE = "/api/admin/notify/channels"
 
@@ -185,8 +190,108 @@ class ChannelAddress(RevBody):
     secret: str | None = _F("钉钉加签密钥；换钉钉地址时必填", default=None, max_length=200)
 
 
+_HM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+_SUB = {"scope": "stations", "station_ids": [12], "min_severity": "warning", "digest_info": True, "quiet_start": "22:00", "quiet_end": "07:00",
+        "include_simulated": False, "enabled": True}
+_SUB_OUT = {"id": 5, **{k: v for k, v in _SUB.items() if k != "station_ids"}, "scope_note": "指定的 1 个项目", "will_send": False,
+            "stations": [{"id": 12, "name": "一厂空压站", "in_range": True, "note": None}], "send_note": "渠道没启用，不会发送", "updated_at": "2026-12-15T10:01:00+08:00"}
+_DLV = {"id": 901, "channel_id": 3, "channel_name": "一厂值班群", "kind": "alarm", "status": "skipped", "reason": "dedup",
+        "reason_text": "30 分钟内同一告警已发过", "error": None, "http_status": None, "errcode": None, "attempts": 0, "alarm_id": 77, "station_id": 12,
+        "station_name": "一厂空压站", "created_at": "2026-12-15T10:01:00+08:00", "sent_at": None}
+_N6 = "；整套防刷屏（N6）上线前不生效"
+Hm = Annotated[str, Field(pattern=_HM)]
+StationIds = Annotated[list[Id], Field(max_length=500)]
+SubId = Annotated[int, Path(ge=1, le=BIG, description="订阅 id")]
+
+
+class SubStationOut(BaseModel):
+    id: int = _F("项目 id")
+    name: str | None = _F("项目名称；当前账号看不到这个项目时为 null")
+    in_range: bool = _F("现在还在不在渠道的归属范围内")
+    note: str | None = _F("不在范围时为「已不在范围，不会发送」")
+
+
+class SubscriptionOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [_SUB_OUT]})
+    id: int = _F("订阅 id")
+    scope: Literal["all", "stations"] = _F("all = 渠道归属范围内全部项目；stations = 指定项目")
+    scope_note: str = _F("范围的中文说明")
+    stations: list[SubStationOut] = _F("指定的项目；scope = all 时为空")
+    min_severity: Literal["warning", "critical"] = _F("warning = 重要和严重；critical = 只收严重。严重永远包含")
+    digest_info: bool = _F("每天 08:00 收不收一般级告警汇总" + _N6)
+    quiet_start: str = _F("静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发" + _N6)
+    quiet_end: str = _F("静默结束，北京时间 HH:MM" + _N6)
+    include_simulated: bool = _F("模拟站的告警发不发")
+    enabled: bool = _F("订阅是否启用")
+    will_send: bool = _F("按现在的设置，这条订阅会不会真的往群里发；不看项目是不是模拟站，也不看通知服务的总开关")
+    send_note: str = _F("will_send 的中文说明")
+    updated_at: datetime = _F("最近修改时间")
+
+
+class SubscriptionSavedOut(SubscriptionOut):
+    model_config = ConfigDict(json_schema_extra={"examples": [{**_SUB_OUT, "channel_rev": 3}]})
+    channel_rev: int = _F("渠道新的 rev，下一次写操作带上")
+
+
+class SubscriptionsOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [_SUB_OUT], "channel_rev": 3}]})
+    items: list[SubscriptionOut] = _F(f"渠道的全部订阅，按建立先后，不分页（最多 {MAX_SUBS} 条）")
+    channel_rev: int = _F("渠道的 rev，改订阅时带上")
+
+
+class SubscriptionDeletedOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"deleted": 5, "channel_rev": 4}]})
+    deleted: int = _F("删掉的订阅 id")
+    channel_rev: int = _F("渠道新的 rev")
+
+
+class SubscriptionPatch(RevBody):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"rev": 2, "min_severity": "critical"}]})
+    scope: Literal["all", "stations"] | None = _F("all = 渠道归属范围内全部项目；stations = 指定项目", default=None)
+    station_ids: StationIds | None = _F("scope = stations 时的项目 id（整个替换），不能有范围外的", default=None)
+    min_severity: Literal["warning", "critical"] | None = _F("最低级别：warning = 重要和严重，critical = 只收严重；严重永远包含", default=None)
+    digest_info: bool | None = _F("每天 08:00 收不收一般级汇总" + _N6, default=None)
+    quiet_start: Hm | None = _F("静默开始，北京时间 HH:MM" + _N6, default=None)
+    quiet_end: Hm | None = _F("静默结束，北京时间 HH:MM" + _N6, default=None)
+    include_simulated: bool | None = _F("模拟站的告警发不发", default=None)
+    enabled: bool | None = _F("是否启用", default=None)
+
+
+class SubscriptionCreate(SubscriptionPatch):
+    """字段都可以不填，缺省同库：全部项目、重要及以上、22:00–07:00 静默、收汇总、不收模拟站、启用。"""
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"rev": 2, **_SUB}]})
+
+
+class DeliveryOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [_DLV]})
+    id: int = _F("发送记录 id")
+    channel_id: int = _F("渠道 id")
+    channel_name: str = _F("渠道名称")
+    kind: str = _F("alarm 告警 / recovered 恢复 / escalate 升级提醒 / batch 合并 / digest 汇总 / test 测试 / system 系统消息")
+    status: str = _F("queued 排队 / held 静默攒着 / sending 发送中 / sent 已发出 / failed 失败 / merged 已合并 / skipped 没发")
+    reason: str | None = _F("没发、失败或还在等的原因编码")
+    reason_text: str | None = _F("原因的中文说明")
+    error: str | None = _F("失败说明（已脱敏）")
+    http_status: int | None = _F("对方返回的 HTTP 状态码")
+    errcode: int | None = _F("对方返回的错误码")
+    attempts: int = _F("发过几次")
+    alarm_id: int | None = _F("告警 id；测试、系统消息为 null")
+    station_id: int | None = _F("告警所在项目 id")
+    station_name: str | None = _F("告警所在项目名称")
+    created_at: datetime = _F("排队时间")
+    sent_at: datetime | None = _F("发出时间")
+
+
+class DeliveriesOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [_DLV], "page_size": 20, "next_cursor": None}]})
+    items: list[DeliveryOut] = _F("发送记录，新的在前；不含消息正文")
+    page_size: int = _F("每页条数")
+    next_cursor: str | None = _F("下一页的游标；null = 没有了")
+
+
 # 422 的 loc 里能原样出现的片段；其余是请求里带来的键名，可能就是令牌，不回显
-_LOC = {"body", "path", "query", "channel_id", "test_id", "page", "page_size", *ChannelCreate.model_fields, *ChannelPatch.model_fields, *ChannelAddress.model_fields}
+_LOC = {"body", "path", "query", "channel_id", "test_id", "sub_id", "page", "page_size", "cursor", "alarm_id", "status", "since", "until",
+        *ChannelCreate.model_fields, *ChannelPatch.model_fields, *ChannelAddress.model_fields, *SubscriptionCreate.model_fields}
 
 
 # ---------- 权限和取数 ----------
@@ -210,7 +315,7 @@ def _vis(sc: authz.AdminScope | None, p: str, args: dict) -> str:
 
 
 FROM = "notify_channel c LEFT JOIN agent a ON a.id = c.agent_id LEFT JOIN station s ON s.id = c.station_id"
-COLS = ("c.id, c.name, c.kind, c.owner_kind, c.agent_id, a.name AS agent_name, c.station_id, s.name AS station_name, c.url_tail, "
+COLS = ("c.id, c.name, c.kind, c.owner_kind, c.agent_id, a.name AS agent_name, c.tenant_id, c.station_id, s.name AS station_name, c.url_tail, "
         "c.secret_enc IS NOT NULL AS has_secret, c.mention_mobiles, c.is_fallback, c.enabled, c.verified_at, c.fail_streak, "
         "c.disabled_reason, c.rev, c.updated_at, (SELECT max(d.sent_at) FROM notify_delivery d "
         "WHERE d.url_hash = c.url_hash AND d.channel_id = c.id AND d.kind <> 'test') AS last_sent_at")
@@ -259,15 +364,16 @@ def _log(c, request, action: str, ch: dict, detail: dict) -> None:
           station_id=ch["station_id"], agent_id=ch["agent_id"], platform_only=ch["owner_kind"] == "platform")
 
 
-def _save(c, request, scopes, ch: dict, sets: dict, action: str, detail: dict) -> dict:
-    """写库（rev + 1）+ 审计，返回最新的渠道。sets 的键都是代码里写死的列名。"""
+def _save(c, request, scopes, ch: dict, sets: dict, action: str | None = None, detail: dict | None = None) -> dict:
+    """写库（rev + 1）+ 审计（没给 action 的由调用方记过了），返回最新的渠道。sets 的键都是代码里写死的列名；只改了订阅时为空。"""
     try:
         with c.transaction():
-            c.execute(f"UPDATE notify_channel SET {', '.join(f'{k} = %({k})s' for k in sets)}, rev = rev + 1, updated_by = %(_u)s, "
+            c.execute(f"UPDATE notify_channel SET {''.join(f'{k} = %({k})s, ' for k in sets)}rev = rev + 1, updated_by = %(_u)s, "
                       "updated_at = now() WHERE id = %(_id)s", {**sets, "_u": request.state.user["id"], "_id": ch["id"]})
     except pg_errors.UniqueViolation:
         raise ApiError(409, "已经有平台兜底群了，先取消原来那个", "conflict") from None
-    _log(c, request, action, ch, detail)
+    if action:
+        _log(c, request, action, ch, detail or {})
     return _get(c, scopes, ch["id"])
 
 
@@ -410,12 +516,14 @@ def notify_channel_create(body: ChannelCreate, request: Request):
         ch = _get(c, scopes, cid)
         _log(c, request, "channel_create", ch, {"kind": ch["kind"], "owner_kind": ch["owner_kind"], "url_tail": ch["url_tail"],
                                                 "mention_mobiles": _mask(ch["mention_mobiles"]), "is_fallback": ch["is_fallback"]})
+        _fallback_sub(c, request, ch)
         return {**_json(ch), "duplicate_hint": _duplicate_hint(c, scopes, cid, vals["url_hash"])}
 
 
 @router.patch(BASE + "/{channel_id}", tags=[T.NOTIFY], response_model=ChannelOut, summary="修改通知渠道", responses=_errs(True), openapi_extra=_doc(True))
 def notify_channel_update(channel_id: ChannelId, body: ChannelPatch, request: Request):
-    """改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的。审计 notify.channel_update。"""
+    """改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的；
+    设为兜底群时，没有「全部项目」的订阅就自动建一条（只收严重）。审计 notify.channel_update。"""
     with A.pool.connection() as c, c.transaction():
         scopes = _scopes(c, request, True)
         ch = _change(c, request, scopes, channel_id, body)
@@ -430,7 +538,9 @@ def notify_channel_update(channel_id: ChannelId, body: ChannelPatch, request: Re
                 raise _bad("is_fallback", "只有平台渠道能设为兜底群")
             _confirm(body.confirm, ch["name"], "要设为平台兜底群")
         safe = {k: _mask(v) if k == "mention_mobiles" else v for k, v in new.items()}
-        return _json(_save(c, request, scopes, ch, new, "channel_update", {"after": safe}))
+        out = _save(c, request, scopes, ch, new, "channel_update", {"after": safe})
+        _fallback_sub(c, request, out)
+        return _json(out)
 
 
 @router.post(BASE + "/{channel_id}/address", tags=[T.NOTIFY], response_model=ChannelSavedOut, summary="更换机器人地址或密钥", openapi_extra=_doc(True),
@@ -530,3 +640,187 @@ def notify_channel_test_result(channel_id: ChannelId, test_id: Annotated[int, Pa
     with A.pool.connection() as c:
         _get(c, _scopes(c, request, False), channel_id)
         return _test_json(c, channel_id, test_id)
+
+
+# ---------- 订阅 ----------
+SUB_COLS = ("id, scope, station_ids, min_severity, digest_info, to_char(quiet_start, 'HH24:MI') AS quiet_start, "
+            "to_char(quiet_end, 'HH24:MI') AS quiet_end, include_simulated, enabled, updated_at")
+SUB_FIELDS = ("scope", "station_ids", "min_severity", "digest_info", "quiet_start", "quiet_end", "include_simulated", "enabled")
+SUB_PATH = BASE + "/{channel_id}/subscriptions"
+_ALL_NOTE = {"platform": "平台上全部项目，以后新增的自动包含", "agent": "本服务商名下全部项目：以后新增的自动包含，换走的不再发", "station": "只有本项目"}
+
+
+def _stations(c, ids) -> dict[int, dict]:
+    rows = c.cursor(row_factory=dict_row).execute("SELECT id AS station_id, name, tenant_id, agent_id FROM station WHERE id = ANY(%s)", (list(ids),)).fetchall()
+    return {r["station_id"]: r for r in rows}
+
+
+def _subs(c, scopes, ch: dict, sub_id: int | None = None) -> list[dict]:
+    """渠道的订阅（或其中一条）。站换了归属的标出来；看不到的站不给名字。"""
+    rows = c.cursor(row_factory=dict_row).execute(
+        f"SELECT {SUB_COLS} FROM notify_subscription WHERE channel_id = %s AND (%s::bigint IS NULL OR id = %s) ORDER BY id", (ch["id"], sub_id, sub_id)).fetchall()
+    st = _stations(c, {ch["station_id"], *(i for r in rows for i in r["station_ids"])} - {None})
+    lab = c.execute("SELECT id FROM station WHERE code = %s", (LAB_STATION,)).fetchone()
+    for r in rows:
+        ok = {i for i in r["station_ids"] if i in st and owner_ok(ch, st[i])}
+        r["stations"] = [{"id": i, "name": st[i]["name"] if i in st and scopes[0].sees_station(i) else None, "in_range": i in ok,
+                          "note": None if i in ok else "已不在范围，不会发送"} for i in r["station_ids"]]
+        every = r["scope"] == "all"
+        r["scope_note"] = _ALL_NOTE[ch["owner_kind"]] if every else f"指定的 {len(r['station_ids'])} 个项目"
+        reach = (ch["owner_kind"] != "station" or owner_ok(ch, st[ch["station_id"]])) if every else bool(ok)
+        why = ("渠道没启用，不会发送" if not ch["enabled"] else "订阅已停用，不会发送" if not r["enabled"] else
+               "订的项目都已不在范围，不会发送" if not reach else
+               "普通群暂时收不到：整套防刷屏（N6）上线前，只有兜底群和只订实验台的订阅会发" if not guard_ok({**ch, **r}, lab and lab[0]) else None)
+        r.update(will_send=why is None, send_note=why or "会发送")
+    return rows
+
+
+def _sub_values(c, scopes, ch: dict, body: SubscriptionPatch, cur: dict) -> dict:
+    """cur 叠上请求里给了的字段，并检查范围。范围外的站不存在、看不到、不许订都是同一句 404，不说是哪一个。"""
+    new = {**cur, **{k: v for k in SUB_FIELDS if (v := getattr(body, k)) is not None}}
+    if body.station_ids:
+        new["station_ids"] = ids = sorted(set(body.station_ids))
+        st = _stations(c, ids)
+        if not all(i in st and scopes[1].sees_station(i) and owner_ok(ch, st[i]) for i in ids):
+            raise ApiError(404, "有项目不存在，或不能订到这个渠道", "not_found")
+    if new["scope"] == "all":
+        if body.station_ids:
+            raise _bad("station_ids", "订全部项目时不用填项目；只订这几个，请把 scope 设为 stations")
+        new["station_ids"] = []
+    elif not new["station_ids"]:
+        raise _bad("station_ids", "请选择要订的项目")
+    return new
+
+
+def _covers(s: dict | None) -> bool:
+    """这条订阅能不能让兜底群收到全部严重告警（严重永远包含，门槛高低都行）。"""
+    return s is not None and s["enabled"] and s["scope"] == "all"
+
+
+def _keep_fallback(c, ch: dict, old: dict, new: dict | None) -> None:
+    """兜底群至少留一条收全部严重告警的订阅：最后一条不许删、停用、调窄。"""
+    if ch["is_fallback"] and _covers(old) and not _covers(new) and not c.execute(
+            "SELECT 1 FROM notify_subscription WHERE channel_id = %s AND id <> %s AND enabled AND scope = 'all'", (ch["id"], old["id"])).fetchone():
+        raise ApiError(409, "兜底群要靠这条订阅收全部严重告警，不能删除、停用或缩小范围；请先取消兜底群", "conflict")
+
+
+def _insert_sub(c, request, ch: dict, vals: dict, **extra) -> int:
+    uid = request.state.user["id"]
+    row = {"channel_id": ch["id"], **vals, "created_by": uid, "updated_by": uid}
+    sid = c.execute(f"INSERT INTO notify_subscription ({', '.join(row)}) VALUES ({', '.join(f'%({k})s' for k in row)}) RETURNING id", row).fetchone()[0]
+    _log(c, request, "subscription_create", ch, {"subscription_id": sid, **vals, **extra})
+    return sid
+
+
+def _fallback_sub(c, request, ch: dict) -> None:
+    """渠道成了兜底群：没有收全部严重告警的订阅就建一条。"""
+    if ch["is_fallback"] and not c.execute("SELECT 1 FROM notify_subscription WHERE channel_id = %s AND enabled AND scope = 'all'", (ch["id"],)).fetchone():
+        _insert_sub(c, request, ch, {"scope": "all", "min_severity": "critical"}, auto=True)
+
+
+def _sub_for_write(c, request, channel_id: int, sub_id: int, body: RevBody) -> tuple:
+    scopes = _scopes(c, request, True)
+    ch = _change(c, request, scopes, channel_id, body)
+    _keys()
+    cur = c.cursor(row_factory=dict_row).execute(f"SELECT {SUB_COLS} FROM notify_subscription WHERE id = %s AND channel_id = %s", (sub_id, channel_id)).fetchone()
+    if cur is None:
+        raise ApiError(404, "订阅不存在", "not_found")
+    return scopes, ch, cur
+
+
+@router.get(SUB_PATH, tags=[T.NOTIFY], response_model=SubscriptionsOut, summary="渠道的订阅", responses=_errs(), openapi_extra=_doc())
+def notify_subscriptions_list(channel_id: ChannelId, request: Request):
+    """一个渠道的全部订阅。will_send / send_note 说明按现在的设置会不会真的发；换了归属的项目标「已不在范围，不会发送」。"""
+    with A.pool.connection() as c:
+        scopes = _scopes(c, request, False)
+        ch = _get(c, scopes, channel_id)
+        return {"items": _subs(c, scopes, ch), "channel_rev": ch["rev"]}
+
+
+@router.post(SUB_PATH, status_code=201, tags=[T.NOTIFY], response_model=SubscriptionSavedOut, summary="新建订阅", responses=_errs(True), openapi_extra=_doc(True))
+def notify_subscription_create(channel_id: ChannelId, body: SubscriptionCreate, request: Request):
+    """服务商渠道只能订名下项目，项目渠道只能订本项目；scope = all 也按归属收窄。rev 是渠道的，成功后渠道 rev 加 1。审计 notify.subscription_create。"""
+    with A.pool.connection() as c, c.transaction():
+        scopes = _scopes(c, request, True)
+        ch = _change(c, request, scopes, channel_id, body)
+        _keys()
+        if c.execute("SELECT count(*) FROM notify_subscription WHERE channel_id = %s", (channel_id,)).fetchone()[0] >= MAX_SUBS:
+            raise ApiError(409, f"每个渠道最多 {MAX_SUBS} 条订阅", "limit_reached")
+        vals = _sub_values(c, scopes, ch, body, {"scope": "all", "station_ids": []})
+        sid = _insert_sub(c, request, ch, vals)
+        ch = _save(c, request, scopes, ch, {})
+        return {**_subs(c, scopes, ch, sid)[0], "channel_rev": ch["rev"]}
+
+
+@router.patch(SUB_PATH + "/{sub_id}", tags=[T.NOTIFY], response_model=SubscriptionSavedOut, summary="修改订阅", responses=_errs(True), openapi_extra=_doc(True))
+def notify_subscription_update(channel_id: ChannelId, sub_id: SubId, body: SubscriptionPatch, request: Request):
+    """只改给了的字段。兜底群收全部严重告警的那条不能停用或缩小范围。rev 是渠道的。审计 notify.subscription_update。"""
+    with A.pool.connection() as c, c.transaction():
+        scopes, ch, cur = _sub_for_write(c, request, channel_id, sub_id, body)
+        new = _sub_values(c, scopes, ch, body, cur)
+        diff = {k: new[k] for k in SUB_FIELDS if new[k] != cur[k]}
+        if diff:
+            _keep_fallback(c, ch, cur, new)
+            c.execute(f"UPDATE notify_subscription SET {', '.join(f'{k} = %({k})s' for k in diff)}, updated_by = %(_u)s, updated_at = now() WHERE id = %(_id)s",
+                      {**diff, "_u": request.state.user["id"], "_id": sub_id})
+            ch = _save(c, request, scopes, ch, {}, "subscription_update", {"subscription_id": sub_id, "before": {k: cur[k] for k in diff}, "after": diff})
+        return {**_subs(c, scopes, ch, sub_id)[0], "channel_rev": ch["rev"]}
+
+
+@router.delete(SUB_PATH + "/{sub_id}", tags=[T.NOTIFY], response_model=SubscriptionDeletedOut, summary="删除订阅", responses=_errs(True), openapi_extra=_doc(True))
+def notify_subscription_delete(channel_id: ChannelId, sub_id: SubId, request: Request, rev: int = Query(description=_REV),
+                               confirm: str | None = Query(None, max_length=200, description=_CONFIRM)):
+    """兜底群收全部严重告警的那条不能删，要先取消兜底群。rev 是渠道的。审计 notify.subscription_delete。"""
+    with A.pool.connection() as c, c.transaction():
+        scopes, ch, cur = _sub_for_write(c, request, channel_id, sub_id, RevBody(rev=rev, confirm=confirm))
+        _keep_fallback(c, ch, cur, None)
+        c.execute("DELETE FROM notify_subscription WHERE id = %s", (sub_id,))
+        ch = _save(c, request, scopes, ch, {}, "subscription_delete", {"subscription_id": sub_id, "before": {k: cur[k] for k in SUB_FIELDS}})
+        return {"deleted": sub_id, "channel_rev": ch["rev"]}
+
+
+# ---------- 发送记录 ----------
+STATUSES = ("queued", "held", "sending", "sent", "failed", "merged", "skipped")
+# notify_loop 写进 notify_delivery.reason 的编码（有用例核对没有漏）
+REASONS = {
+    "disabled": "通知服务没打开", "before_n6": "恢复通知和升级提醒还没上线", "no_personal": "只发群，不发个人", "rule_no_notify": "这条规则没有设置通知",
+    "suppressed": "维护窗口内不发", "stale": "排队太久，不再即时发", "ended": "发出前告警已恢复", "url_changed": "发出前渠道换了机器人地址",
+    "channel_disabled": "发出前渠道已停用", "not_fallback": "这个渠道已不是兜底群", "task_gone": "通知任务已不存在", "spam_guard": "整套防刷屏上线前，普通群暂不发送",
+    "no_channel": "没有订阅要这条告警", "dedup": "30 分钟内同一告警已发过", "rate_limited": "这个机器人发得太频繁，排队等待", "bot_unreachable": "暂时连不上对方，排队等待",
+    "retry": "发送失败，等待重试", "send_failed": "发送失败，已不再重试", "lease_expired": "多次发送都没记上结果，已不再重试"}
+DLV_FROM = FROM + " JOIN notify_delivery d ON d.channel_id = c.id LEFT JOIN alarm al ON al.id = d.alarm_id LEFT JOIN station als ON als.id = al.station_id"
+DLV_COLS = ("id", "channel_id", "channel_name", "kind", "status", "reason", "error", "http_status", "errcode", "attempts", "alarm_id", "station_id",
+            "station_name", "created_at", "sent_at")
+
+
+def _dlv_json(r) -> dict:
+    d = dict(zip(DLV_COLS, r))
+    return {**d, "reason_text": d["reason"] and REASONS.get(d["reason"], "其他原因"), "error": None if d["error"] is None else wire.redact(d["error"])}
+
+
+@router.get("/api/admin/notify/deliveries", tags=[T.NOTIFY], response_model=DeliveriesOut, summary="发送记录", openapi_extra=_doc(),
+            responses={**_errs(), 400: {"description": "筛选、时间范围或游标不对（invalid_filter / invalid_time_range / invalid_cursor）"}})
+def notify_deliveries_list(request: Request, channel_id: int | None = Query(None, ge=1, le=BIG, description="只看这个渠道；看不到的 404"),
+                           alarm_id: int | None = Query(None, ge=1, le=BIG, description="只看这条告警；看不到的返回空列表"),
+                           status: str | None = Query(None, max_length=100, description="状态，逗号分隔多值：" + " / ".join(STATUSES)),
+                           since: datetime | None = Query(None, description="排队时间从（含），ISO 8601；不带时区按北京时间"),
+                           until: datetime | None = Query(None, description="排队时间到（不含）"),
+                           cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，取上一次响应的 next_cursor 原样传回"),
+                           page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20")):
+    """只有看得到的渠道、且告警所在项目也在自己范围内的记录；测试、系统消息没有项目，只按渠道判。保留 90 天，不返回消息正文。"""
+    since, until = _aware(since), _aware(until)
+    if since and until and until <= since:
+        raise ApiError(400, "until 必须晚于 since", "invalid_time_range")
+    args: dict = {"ch": channel_id, "al": alarm_id, "st": listing.parse_multi(status, "status", allowed=STATUSES), "since": since, "until": until}
+    with A.pool.connection() as c:
+        scopes = _scopes(c, request, False)
+        if channel_id is not None:
+            _get(c, scopes, channel_id)
+        conds = [_vis(scopes[0], "r", args)]
+        if scopes[0].station_ids is not None:
+            conds.append("(d.alarm_id IS NULL OR al.station_id = ANY(%(rsids)s))")
+        conds += [sql for k, sql in (("ch", "d.channel_id = %(ch)s"), ("al", "d.alarm_id = %(al)s"), ("st", "d.status = ANY(%(st)s)"),
+                                     ("since", "d.created_at >= %(since)s"), ("until", "d.created_at < %(until)s")) if args[k] is not None]
+        return listing.fetch_cursor(c, cols="d.id, c.id, c.name, d.kind, d.status, d.reason, d.error, d.http_status, d.errcode, d.attempts, d.alarm_id, "
+                                    "al.station_id, als.name, d.created_at, d.sent_at", from_sql=DLV_FROM, conds=conds, args=args, sort="-id",
+                                    keys=(listing.SortKey("d.id", True),), params=listing.CursorParams(cursor, page_size, False, None), row=_dlv_json)

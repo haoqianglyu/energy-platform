@@ -9,6 +9,15 @@
 - 开关 `AGENT_MODELS` 开时，型号列表 / 详情、品牌列表每项再多 `owner_id`（私有的归属服务商 id，公共的为 null）。
 - `PATCH /api/admin/models/brands/{brand_id}`：改别名时只查新加的别名，原来就有的不再拦（之前平台后建的品牌撞上旧别名时，再改别名会 409）。不受开关管。
 
+## 2026-12-15 · 自动化 A 期 N4b：通知订阅和发送记录（开关 `NOTIFY_CHANNELS`，默认 0）
+
+「通知渠道」分组多 5 个接口，开关关时 404：
+- `GET` / `POST /api/admin/notify/channels/{id}/subscriptions`、`PATCH` / `DELETE …/subscriptions/{sub_id}`。写操作带渠道的 `rev`（`DELETE` 放在查询参数），成功后渠道 `rev` 加 1；兜底群要 `confirm`。服务商渠道只能订名下项目、项目渠道只能订本项目，`station_ids` 里有范围外的一律 404。每个渠道最多 20 条。
+- 每条订阅带 `will_send` / `send_note`：整套防刷屏（N6）上线前只有兜底群和只订实验台的订阅会发；静默时段和 08:00 汇总到那时才生效。
+- `GET /api/admin/notify/deliveries`：发送记录，按渠道、告警、状态、时间筛选，游标分页；不含消息正文。
+- 渠道设为兜底群时，没有「全部项目」的启用订阅就自动建一条（只收严重）；是兜底群期间，最后一条这样的订阅不能删、停用、缩小范围（409）。
+- 操作日志多 `notify.subscription_create` / `update` / `delete`，客户侧范围同渠道操作。
+
 ## 2026-12-15 · 自动化 A 期 N4a：通知渠道（开关 `NOTIFY_CHANNELS`，默认 0）
 
 开关关时整组 404，`GET /api/admin/me` 和之前一字不差；开时 `caps` 和 `features` 各多一个 `notify_channels`。新分组「通知渠道」11 个接口，都在 `/api/admin/notify` 下：
@@ -17,7 +26,7 @@
 - 地址和加签密钥只写不读，响应只有末 4 位和 `has_secret`；这一组的 422 只有 `type` / `loc` / `msg`，不带回输入。手机号对只读账号只显示前 3 后 4。
 - 操作日志（开关开时）：类别筛选多 `notify`（关时照旧 400）；租户管理员、站点管理员看得到自己项目站点渠道的操作，运维员、巡查员、演示账号看不到。
 - 写操作带 `rev`（发送测试除外），不是最新 409 `state_changed`；改兜底群和一键作废要 `confirm` = 渠道名称；密钥没配好时写接口 409 `not_configured`（停用和作废除外）；每个渠道 60 秒内最多测试 3 次，超了 429。
-- 订阅和发送记录的接口在 N4b。
+- 订阅和发送记录见上一节（N4b）。
 
 ## 2026-12-15 · P2-06b-3：服务商的私有品牌、列表带归属（开关 `AGENT_MODELS`，默认 0）
 

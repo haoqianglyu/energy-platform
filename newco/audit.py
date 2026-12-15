@@ -85,7 +85,8 @@ ACTION_LABELS = {
     "ai.chat_ask": "AI 问答提问", "notify.channel_auto_disable": "通知渠道自动停用",
     "notify.channel_create": "新建通知渠道", "notify.channel_update": "修改通知渠道", "notify.channel_address": "更换通知渠道地址",
     "notify.channel_enable": "启用通知渠道", "notify.channel_disable": "停用通知渠道", "notify.channel_void": "作废通知渠道地址",
-    "notify.channel_test": "测试通知渠道",
+    "notify.channel_test": "测试通知渠道", "notify.subscription_create": "新建通知订阅", "notify.subscription_update": "修改通知订阅",
+    "notify.subscription_delete": "删除通知订阅",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "服务商管理员", "tenant_admin": "租户管理员",

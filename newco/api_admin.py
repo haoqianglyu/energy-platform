@@ -536,7 +536,7 @@ def _notify_audit(P: authz.Principal, args: dict) -> str | None:
     sids = [] if P.readonly else sorted(s for s, rs in P.stations.items() if rs & {"tenant_admin", "site_manager"})
     if not sids or not authz.notify_channels():
         return None
-    args.update(notify_sids=sids, notify_like=_esc_like("notify.channel_") + "%")
+    args.update(notify_sids=sids, notify_like="notify.%")
     return ("(l.station_id = ANY(%(notify_sids)s) AND l.target_type = 'notify_channel' AND l.action LIKE %(notify_like)s AND EXISTS ("
             "SELECT 1 FROM notify_channel nc JOIN station ns ON ns.id = nc.station_id WHERE nc.id::text = l.target_id "
             "AND nc.station_id = l.station_id AND nc.tenant_id = ns.tenant_id))")

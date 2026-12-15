@@ -6060,6 +6060,248 @@
         "title": "DeliverBody",
         "type": "object"
       },
+      "DeliveriesOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "alarm_id": 77,
+                "attempts": 0,
+                "channel_id": 3,
+                "channel_name": "一厂值班群",
+                "created_at": "2026-12-15T10:01:00+08:00",
+                "id": 901,
+                "kind": "alarm",
+                "reason": "dedup",
+                "reason_text": "30 分钟内同一告警已发过",
+                "station_id": 12,
+                "station_name": "一厂空压站",
+                "status": "skipped"
+              }
+            ],
+            "page_size": 20
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "发送记录，新的在前；不含消息正文",
+            "items": {
+              "$ref": "#/components/schemas/DeliveryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下一页的游标；null = 没有了",
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page_size",
+          "next_cursor"
+        ],
+        "title": "DeliveriesOut",
+        "type": "object"
+      },
+      "DeliveryOut": {
+        "examples": [
+          {
+            "alarm_id": 77,
+            "attempts": 0,
+            "channel_id": 3,
+            "channel_name": "一厂值班群",
+            "created_at": "2026-12-15T10:01:00+08:00",
+            "id": 901,
+            "kind": "alarm",
+            "reason": "dedup",
+            "reason_text": "30 分钟内同一告警已发过",
+            "station_id": 12,
+            "station_name": "一厂空压站",
+            "status": "skipped"
+          }
+        ],
+        "properties": {
+          "alarm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "告警 id；测试、系统消息为 null",
+            "title": "Alarm Id"
+          },
+          "attempts": {
+            "description": "发过几次",
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "channel_id": {
+            "description": "渠道 id",
+            "title": "Channel Id",
+            "type": "integer"
+          },
+          "channel_name": {
+            "description": "渠道名称",
+            "title": "Channel Name",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "排队时间",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "errcode": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "对方返回的错误码",
+            "title": "Errcode"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "失败说明（已脱敏）",
+            "title": "Error"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "对方返回的 HTTP 状态码",
+            "title": "Http Status"
+          },
+          "id": {
+            "description": "发送记录 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "alarm 告警 / recovered 恢复 / escalate 升级提醒 / batch 合并 / digest 汇总 / test 测试 / system 系统消息",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "没发、失败或还在等的原因编码",
+            "title": "Reason"
+          },
+          "reason_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "原因的中文说明",
+            "title": "Reason Text"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "发出时间",
+            "title": "Sent At"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "告警所在项目 id",
+            "title": "Station Id"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "告警所在项目名称",
+            "title": "Station Name"
+          },
+          "status": {
+            "description": "queued 排队 / held 静默攒着 / sending 发送中 / sent 已发出 / failed 失败 / merged 已合并 / skipped 没发",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "channel_id",
+          "channel_name",
+          "kind",
+          "status",
+          "reason",
+          "reason_text",
+          "error",
+          "http_status",
+          "errcode",
+          "attempts",
+          "alarm_id",
+          "station_id",
+          "station_name",
+          "created_at",
+          "sent_at"
+        ],
+        "title": "DeliveryOut",
+        "type": "object"
+      },
       "DeviceAliasCreate": {
         "additionalProperties": false,
         "examples": [
@@ -15726,6 +15968,52 @@
         "title": "StatusOut",
         "type": "object"
       },
+      "SubStationOut": {
+        "properties": {
+          "id": {
+            "description": "项目 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "in_range": {
+            "description": "现在还在不在渠道的归属范围内",
+            "title": "In Range",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "项目名称；当前账号看不到这个项目时为 null",
+            "title": "Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "不在范围时为「已不在范围，不会发送」",
+            "title": "Note"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "in_range",
+          "note"
+        ],
+        "title": "SubStationOut",
+        "type": "object"
+      },
       "SubmitBody": {
         "additionalProperties": false,
         "examples": [
@@ -15743,6 +16031,634 @@
           }
         },
         "title": "SubmitBody",
+        "type": "object"
+      },
+      "SubscriptionCreate": {
+        "additionalProperties": false,
+        "description": "字段都可以不填，缺省同库：全部项目、重要及以上、22:00–07:00 静默、收汇总、不收模拟站、启用。",
+        "examples": [
+          {
+            "digest_info": true,
+            "enabled": true,
+            "include_simulated": false,
+            "min_severity": "warning",
+            "quiet_end": "07:00",
+            "quiet_start": "22:00",
+            "rev": 2,
+            "scope": "stations",
+            "station_ids": [
+              12
+            ]
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "改兜底群（含停用、换地址）时必填：渠道当前的名称",
+            "title": "Confirm"
+          },
+          "digest_info": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "每天 08:00 收不收一般级汇总；整套防刷屏（N6）上线前不生效",
+            "title": "Digest Info"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是否启用",
+            "title": "Enabled"
+          },
+          "include_simulated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "模拟站的告警发不发",
+            "title": "Include Simulated"
+          },
+          "min_severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "warning",
+                  "critical"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最低级别：warning = 重要和严重，critical = 只收严重；严重永远包含",
+            "title": "Min Severity"
+          },
+          "quiet_end": {
+            "anyOf": [
+              {
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet End"
+          },
+          "quiet_start": {
+            "anyOf": [
+              {
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "静默开始，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet Start"
+          },
+          "rev": {
+            "description": "读到的 rev；和库里不一致 409 state_changed",
+            "title": "Rev",
+            "type": "integer"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "stations"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "all = 渠道归属范围内全部项目；stations = 指定项目",
+            "title": "Scope"
+          },
+          "station_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 9.223372036854776e+18,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "scope = stations 时的项目 id（整个替换），不能有范围外的",
+            "title": "Station Ids"
+          }
+        },
+        "required": [
+          "rev"
+        ],
+        "title": "SubscriptionCreate",
+        "type": "object"
+      },
+      "SubscriptionDeletedOut": {
+        "examples": [
+          {
+            "channel_rev": 4,
+            "deleted": 5
+          }
+        ],
+        "properties": {
+          "channel_rev": {
+            "description": "渠道新的 rev",
+            "title": "Channel Rev",
+            "type": "integer"
+          },
+          "deleted": {
+            "description": "删掉的订阅 id",
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "channel_rev"
+        ],
+        "title": "SubscriptionDeletedOut",
+        "type": "object"
+      },
+      "SubscriptionOut": {
+        "examples": [
+          {
+            "digest_info": true,
+            "enabled": true,
+            "id": 5,
+            "include_simulated": false,
+            "min_severity": "warning",
+            "quiet_end": "07:00",
+            "quiet_start": "22:00",
+            "scope": "stations",
+            "scope_note": "指定的 1 个项目",
+            "send_note": "渠道没启用，不会发送",
+            "stations": [
+              {
+                "id": 12,
+                "in_range": true,
+                "name": "一厂空压站"
+              }
+            ],
+            "updated_at": "2026-12-15T10:01:00+08:00",
+            "will_send": false
+          }
+        ],
+        "properties": {
+          "digest_info": {
+            "description": "每天 08:00 收不收一般级告警汇总；整套防刷屏（N6）上线前不生效",
+            "title": "Digest Info",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "订阅是否启用",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "订阅 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "include_simulated": {
+            "description": "模拟站的告警发不发",
+            "title": "Include Simulated",
+            "type": "boolean"
+          },
+          "min_severity": {
+            "description": "warning = 重要和严重；critical = 只收严重。严重永远包含",
+            "enum": [
+              "warning",
+              "critical"
+            ],
+            "title": "Min Severity",
+            "type": "string"
+          },
+          "quiet_end": {
+            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet End",
+            "type": "string"
+          },
+          "quiet_start": {
+            "description": "静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet Start",
+            "type": "string"
+          },
+          "scope": {
+            "description": "all = 渠道归属范围内全部项目；stations = 指定项目",
+            "enum": [
+              "all",
+              "stations"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scope_note": {
+            "description": "范围的中文说明",
+            "title": "Scope Note",
+            "type": "string"
+          },
+          "send_note": {
+            "description": "will_send 的中文说明",
+            "title": "Send Note",
+            "type": "string"
+          },
+          "stations": {
+            "description": "指定的项目；scope = all 时为空",
+            "items": {
+              "$ref": "#/components/schemas/SubStationOut"
+            },
+            "title": "Stations",
+            "type": "array"
+          },
+          "updated_at": {
+            "description": "最近修改时间",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "will_send": {
+            "description": "按现在的设置，这条订阅会不会真的往群里发；不看项目是不是模拟站，也不看通知服务的总开关",
+            "title": "Will Send",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "scope_note",
+          "stations",
+          "min_severity",
+          "digest_info",
+          "quiet_start",
+          "quiet_end",
+          "include_simulated",
+          "enabled",
+          "will_send",
+          "send_note",
+          "updated_at"
+        ],
+        "title": "SubscriptionOut",
+        "type": "object"
+      },
+      "SubscriptionPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "min_severity": "critical",
+            "rev": 2
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "改兜底群（含停用、换地址）时必填：渠道当前的名称",
+            "title": "Confirm"
+          },
+          "digest_info": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "每天 08:00 收不收一般级汇总；整套防刷屏（N6）上线前不生效",
+            "title": "Digest Info"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是否启用",
+            "title": "Enabled"
+          },
+          "include_simulated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "模拟站的告警发不发",
+            "title": "Include Simulated"
+          },
+          "min_severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "warning",
+                  "critical"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最低级别：warning = 重要和严重，critical = 只收严重；严重永远包含",
+            "title": "Min Severity"
+          },
+          "quiet_end": {
+            "anyOf": [
+              {
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet End"
+          },
+          "quiet_start": {
+            "anyOf": [
+              {
+                "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "静默开始，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet Start"
+          },
+          "rev": {
+            "description": "读到的 rev；和库里不一致 409 state_changed",
+            "title": "Rev",
+            "type": "integer"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "stations"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "all = 渠道归属范围内全部项目；stations = 指定项目",
+            "title": "Scope"
+          },
+          "station_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 9.223372036854776e+18,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "scope = stations 时的项目 id（整个替换），不能有范围外的",
+            "title": "Station Ids"
+          }
+        },
+        "required": [
+          "rev"
+        ],
+        "title": "SubscriptionPatch",
+        "type": "object"
+      },
+      "SubscriptionSavedOut": {
+        "examples": [
+          {
+            "channel_rev": 3,
+            "digest_info": true,
+            "enabled": true,
+            "id": 5,
+            "include_simulated": false,
+            "min_severity": "warning",
+            "quiet_end": "07:00",
+            "quiet_start": "22:00",
+            "scope": "stations",
+            "scope_note": "指定的 1 个项目",
+            "send_note": "渠道没启用，不会发送",
+            "stations": [
+              {
+                "id": 12,
+                "in_range": true,
+                "name": "一厂空压站"
+              }
+            ],
+            "updated_at": "2026-12-15T10:01:00+08:00",
+            "will_send": false
+          }
+        ],
+        "properties": {
+          "channel_rev": {
+            "description": "渠道新的 rev，下一次写操作带上",
+            "title": "Channel Rev",
+            "type": "integer"
+          },
+          "digest_info": {
+            "description": "每天 08:00 收不收一般级告警汇总；整套防刷屏（N6）上线前不生效",
+            "title": "Digest Info",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "订阅是否启用",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "订阅 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "include_simulated": {
+            "description": "模拟站的告警发不发",
+            "title": "Include Simulated",
+            "type": "boolean"
+          },
+          "min_severity": {
+            "description": "warning = 重要和严重；critical = 只收严重。严重永远包含",
+            "enum": [
+              "warning",
+              "critical"
+            ],
+            "title": "Min Severity",
+            "type": "string"
+          },
+          "quiet_end": {
+            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet End",
+            "type": "string"
+          },
+          "quiet_start": {
+            "description": "静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发；整套防刷屏（N6）上线前不生效",
+            "title": "Quiet Start",
+            "type": "string"
+          },
+          "scope": {
+            "description": "all = 渠道归属范围内全部项目；stations = 指定项目",
+            "enum": [
+              "all",
+              "stations"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scope_note": {
+            "description": "范围的中文说明",
+            "title": "Scope Note",
+            "type": "string"
+          },
+          "send_note": {
+            "description": "will_send 的中文说明",
+            "title": "Send Note",
+            "type": "string"
+          },
+          "stations": {
+            "description": "指定的项目；scope = all 时为空",
+            "items": {
+              "$ref": "#/components/schemas/SubStationOut"
+            },
+            "title": "Stations",
+            "type": "array"
+          },
+          "updated_at": {
+            "description": "最近修改时间",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "will_send": {
+            "description": "按现在的设置，这条订阅会不会真的往群里发；不看项目是不是模拟站，也不看通知服务的总开关",
+            "title": "Will Send",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "scope_note",
+          "stations",
+          "min_severity",
+          "digest_info",
+          "quiet_start",
+          "quiet_end",
+          "include_simulated",
+          "enabled",
+          "will_send",
+          "send_note",
+          "updated_at",
+          "channel_rev"
+        ],
+        "title": "SubscriptionSavedOut",
+        "type": "object"
+      },
+      "SubscriptionsOut": {
+        "examples": [
+          {
+            "channel_rev": 3,
+            "items": [
+              {
+                "digest_info": true,
+                "enabled": true,
+                "id": 5,
+                "include_simulated": false,
+                "min_severity": "warning",
+                "quiet_end": "07:00",
+                "quiet_start": "22:00",
+                "scope": "stations",
+                "scope_note": "指定的 1 个项目",
+                "send_note": "渠道没启用，不会发送",
+                "stations": [
+                  {
+                    "id": 12,
+                    "in_range": true,
+                    "name": "一厂空压站"
+                  }
+                ],
+                "updated_at": "2026-12-15T10:01:00+08:00",
+                "will_send": false
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "channel_rev": {
+            "description": "渠道的 rev，改订阅时带上",
+            "title": "Channel Rev",
+            "type": "integer"
+          },
+          "items": {
+            "description": "渠道的全部订阅，按建立先后，不分页（最多 20 条）",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "channel_rev"
+        ],
+        "title": "SubscriptionsOut",
         "type": "object"
       },
       "SummaryOut": {
@@ -25274,7 +26190,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的。审计 notify.channel_update。",
+        "description": "改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的；\n设为兜底群时，没有「全部项目」的订阅就自动建一条（只收严重）。审计 notify.channel_update。",
         "operationId": "notify_channel_update",
         "parameters": [
           {
@@ -25587,6 +26503,345 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/notify/channels/{channel_id}/subscriptions": {
+      "get": {
+        "description": "一个渠道的全部订阅。will_send / send_note 说明按现在的设置会不会真的发；换了归属的项目标「已不在范围，不会发送」。",
+        "operationId": "notify_subscriptions_list",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "渠道的订阅",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "服务商渠道只能订名下项目，项目渠道只能订本项目；scope = all 也按归属收窄。rev 是渠道的，成功后渠道 rev 加 1。审计 notify.subscription_create。",
+        "operationId": "notify_subscription_create",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionSavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建订阅",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}/subscriptions/{sub_id}": {
+      "delete": {
+        "description": "兜底群收全部严重告警的那条不能删，要先取消兜底群。rev 是渠道的。审计 notify.subscription_delete。",
+        "operationId": "notify_subscription_delete",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "订阅 id",
+            "in": "path",
+            "name": "sub_id",
+            "required": true,
+            "schema": {
+              "description": "订阅 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Sub Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "读到的 rev；和库里不一致 409 state_changed",
+            "in": "query",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "description": "读到的 rev；和库里不一致 409 state_changed",
+              "title": "Rev",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "改兜底群（含停用、换地址）时必填：渠道当前的名称",
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "改兜底群（含停用、换地址）时必填：渠道当前的名称",
+              "title": "Confirm"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionDeletedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删除订阅",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "只改给了的字段。兜底群收全部严重告警的那条不能停用或缩小范围。rev 是渠道的。审计 notify.subscription_update。",
+        "operationId": "notify_subscription_update",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "订阅 id",
+            "in": "path",
+            "name": "sub_id",
+            "required": true,
+            "schema": {
+              "description": "订阅 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Sub Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionSavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改订阅",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/notify/channels/{channel_id}/test": {
       "post": {
         "description": "排一条测试消息，由通知服务发到群里（正文固定，接口不能指定内容）；再用返回的 test_id 查结果。审计 notify.channel_test。",
@@ -25808,6 +27063,189 @@
           ],
           "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/deliveries": {
+      "get": {
+        "description": "只有看得到的渠道、且告警所在项目也在自己范围内的记录；测试、系统消息没有项目，只按渠道判。保留 90 天，不返回消息正文。",
+        "operationId": "notify_deliveries_list",
+        "parameters": [
+          {
+            "description": "只看这个渠道；看不到的 404",
+            "in": "query",
+            "name": "channel_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只看这个渠道；看不到的 404",
+              "title": "Channel Id"
+            }
+          },
+          {
+            "description": "只看这条告警；看不到的返回空列表",
+            "in": "query",
+            "name": "alarm_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只看这条告警；看不到的返回空列表",
+              "title": "Alarm Id"
+            }
+          },
+          {
+            "description": "状态，逗号分隔多值：queued / held / sending / sent / failed / merged / skipped",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "状态，逗号分隔多值：queued / held / sending / sent / failed / merged / skipped",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "排队时间从（含），ISO 8601；不带时区按北京时间",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "排队时间从（含），ISO 8601；不带时区按北京时间",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "排队时间到（不含）",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "排队时间到（不含）",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "不透明游标，取上一次响应的 next_cursor 原样传回",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，取上一次响应的 next_cursor 原样传回",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveriesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "筛选、时间范围或游标不对（invalid_filter / invalid_time_range / invalid_cursor）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "发送记录",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
@@ -33017,7 +34455,7 @@
       "name": "告警管理"
     },
     {
-      "description": "群机器人的登记、换地址、测试、启停与作废",
+      "description": "群机器人的登记、换地址、测试、启停与作废，订阅和发送记录",
       "name": "通知渠道"
     },
     {
