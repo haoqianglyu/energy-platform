@@ -3,9 +3,11 @@
   补一行占位（地址和原文照抄，把握 0，标 missed）。人要补全它，或点「不导入这一行」。原文写明保留 / 预留的不补。
   连着一大段都像漏行、又多半不是测点的（下面接着的故障码表），只补一行说明有多少行。AI 出了这一行只是没写地址的，把地址填进去（addr_filled）。
   查不出的：整张表一行都没认出来、同样写法认出来不到 MIN_SEEN 行、地址不在行首 HEAD_WORDS 个词里、离认出来的地址超过 NEAR。
-- 错行：地址和它引用的原文对不上（addr_source）；表格里名称和地址不在同一行（row_mismatch）。"""
+- 错行：地址和它引用的原文对不上（addr_source）；表格里名称和地址不在同一行（row_mismatch）。
+- 倍率方向不一：同一列写的都是放大倍数，有的行取了倒数、有的照抄，两边都标 scale_mixed（评测里有多数行都抄错的，不能只标少的）。"""
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 
@@ -170,6 +172,26 @@ def _owner(blocks: list[dict], lines: list[list[int]], n: int, cols: set, mine: 
     return n
 
 
+def _mixed(blocks: list[dict], rows: list[dict]) -> None:
+    """「Scalefactor 100」该填 0.01，AI 有时照抄 100，两遍一样错就没有提示。只看表格里大于 1 的数：0.1 这种精度本来就照抄。"""
+    cols: dict[tuple, tuple[list, list]] = {}
+    for r in rows:
+        cell = r["cells"].get("scale") or {}
+        v, src = cell.get("v"), cell.get("src") or []
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or len(src) != 1 or "col" not in (b := blocks[src[0]["b"]]):
+            continue
+        ns = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", b["text"])}
+        if len(ns) != 1 or (n := ns.pop()) <= 1:
+            continue
+        side = 0 if math.isclose(v, n) else 1 if math.isclose(v * n, 1, rel_tol=1e-6) else None
+        if side is not None:
+            cols.setdefault((b.get("sheet"), b.get("page"), b.get("table"), b["col"]), ([], []))[side].append(cell)
+    for copied, inverted in cols.values():
+        if copied and inverted:
+            for cell in copied + inverted:
+                _flag(cell, "scale_mixed")
+
+
 def check(blocks: list[dict], lines: list[list[int]], rows: list[dict], fields: tuple) -> list[dict]:
     """标出对不上原文的格子（就地改），再把漏掉的行按原文顺序插进去，整行标 missed。名称先放这一行的原文，给人对照着改。"""
     at = {i: n for n, r in enumerate(lines) for i in r}
@@ -190,6 +212,7 @@ def check(blocks: list[dict], lines: list[list[int]], rows: list[dict], fields: 
             mine = {at[i] for i in a}
             if not mine & {_owner(blocks, lines, at[i], {blocks[j]["col"] for j in a}, mine) for i in n} and not any(_squash(name["v"]) in _squash(blocks[i]["text"]) for k in mine for i in lines[k]):
                 _flag(addr, "row_mismatch")
+    _mixed(blocks, rows)
     out, bare = list(rows), {}
     for r in rows:
         if _v(r, "addr") is None and _v(r, "name") is not None and (n := line(r)) is not None and _squash(_v(r, "name")) in _squash(" ".join(blocks[j]["text"] for j in lines[n])):
