@@ -192,9 +192,12 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     if ot.get("pipes_mode") == "manual":
         # 接口按模板算：自动底图按设备台数收窄储气罐的进口，清单里少一台靠前的空压机，后面几台的管道不能跟着断
         pipes, cut, taken = [], set(), set()
-        rows = list(enumerate(section(ot, "pipes", list, "topology.pipes")))
+        # 没写 id 的（手写导入的）先按原来的位置补 p1、p2…：去掉断管以后再补，编号会往前串，和别的管道撞或者走线指错
+        rows = [(i, {**p, "id": p.get("id") or f"p{i + 1}"} if isinstance(p, dict) else p) for i, p in enumerate(section(ot, "pipes", list, "topology.pipes"))]
         for i, p in reversed(rows):   # 倒着数：同一个接口被两根管占着时留后画的（设备从清单删掉、口接了别的管，之后设备又回来）
-            if ends_ok(p, True):
+            if isinstance(p, dict) and isinstance(p["id"], (dict, list)):
+                note("overlay_orphan", f"topology.pipes[{i}]", "id 不是文字，已忽略")
+            elif ends_ok(p, True):
                 if {p["from"], p["to"]} & taken:
                     note("overlay_orphan", f"topology.pipes[{i}]", "接口已经被后画的管道占用，已忽略")
                     continue
@@ -206,7 +209,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
         for a in assets:   # 用到了收窄掉的口：补回这台的 ports，compile_site 才认
             use = {e.split(":", 1)[1] for e in taken if e.split(":", 1)[0] == a.get("id")}
-            if isinstance(a.get("ports"), list) and use - set(a["ports"]):
+            if isinstance(a.get("ports"), list) and any(x not in a["ports"] for x in use):
                 a["ports"] = [x for x in tpl[a["id"]]["ports"] if x in a["ports"] or x in use]
         # 没画出来的管道，手工走线也先不带（不然编译报「走线不是拓扑里的管路」）；改动层里留着，恢复后原样回来
         off = {p["id"] for _, p in rows if isinstance(p, dict) and isinstance(p.get("id"), str)} - {p.get("id") for p in pipes}
