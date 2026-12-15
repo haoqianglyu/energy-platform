@@ -335,6 +335,20 @@ def _size_ok(content: dict) -> None:
         raise ApiError(413, f"内容 {n // 1024} KB，超过上限 {MAX_BYTES // 1024} KB", "too_large")
 
 
+def _base_bad(b: dict) -> list[dict]:
+    """改动层自带的底图写坏了、合并时没法用的：某一段不是对象 / 数组，设备、管道的编号和引用不是文字。其余的照旧交给编译逐项报。"""
+    d = lambda v: v if isinstance(v, dict) else {}
+    bad = [p for p, v, t in (("bindings", b.get("bindings"), dict), ("topology", b.get("topology"), dict), ("views", b.get("views"), dict),
+                             *((f"views.{k}", d(b.get("views")).get(k), dict) for k in ("2d", "3d")),
+                             *((f"views.2d.{k}", d(d(b.get("views")).get("2d")).get(k), dict) for k in ("nodes", "pipes", "bars", "labels")),
+                             ("topology.pipes", d(b.get("topology")).get("pipes"), list)) if v is not None and not isinstance(v, t)]
+    for path, rows, keys in (("assets", b.get("assets"), ("id", "template", "device", "part_of", "slot", "select", "status_of")),
+                             ("topology.pipes", d(b.get("topology")).get("pipes"), ("id", "from", "to", "medium", "kind"))):
+        bad += [f"{path}[{i}].{k}" for i, a in enumerate(rows if isinstance(rows, list) else []) if isinstance(a, dict)
+                for k in keys if isinstance(a.get(k), (dict, list))]
+    return [_issue("error", "bad_type", "底图里这一项的类型不对", f"base.{p}") for p in bad[:50]]
+
+
 def _shape(content: dict, mode: str | None, st: dict) -> str:
     """格式：改动层 / 整份（schema 2 或旧格式）。认不出、和给的 mode 对不上、文件写着别的站 → 422 逐项。"""
     got = ("overlay" if content.get("schema") == twin_store.OVERLAY_SCHEMA else
@@ -354,6 +368,7 @@ def _shape(content: dict, mode: str | None, st: dict) -> str:
         else:
             bad += [_issue("error", "other_station", f"底图里的 {k} 不是本项目（拷错文件了？）", f"base.{k}")
                     for k, want in (("station", st["code"]), ("tenant", st["tenant_id"])) if content["base"].get(k) not in (None, want)]
+            bad += _base_bad(content["base"])
     if bad:
         raise ApiError(422, bad, "twin_invalid")
     return got
@@ -431,7 +446,7 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
         hide = oa.get("hide")   # 坏草稿（hide 不是数组）按空处理：合并时 twin_store 已整段忽略并记 overlay_bad
         dev_of = {a["id"]: a.get("device") for a in nodes if isinstance(a.get("id"), str)}
         hidden = {dev_of[h] for h in hide if isinstance(h, str) and dev_of.get(h) in names} if isinstance(hide, list) else set()
-        v2 = (ov.get("views") or {}).get("2d") if isinstance(ov.get("views"), dict) else None
+        v2 = ov["views"].get("2d") if isinstance(ov.get("views"), dict) else None
         pinned = set((v2 or {}).get("nodes") or {}) if isinstance(v2, dict) and isinstance(v2.get("nodes"), dict) else set()
         base_xy = set(((base.get("views") or {}).get("2d") or {}).get("nodes") or {})
         placed = set((lay.get("view2d") or {}).get("nodes") or {})
@@ -459,8 +474,14 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
     if not turned and (new_mode != "overlay" or (old is not None and old_mode != "overlay")):
         return (0, "无改动") if old == new else (1, "整份替换")
     if turned:   # 手画图转成可编辑的：转的时候自己写进去的隐藏、管道、走线不算改动，只算之后挪的、改的
-        old = {"assets": {"hide": (new.get("assets") or {}).get("hide")}, "topology": new.get("topology"),
-               "views": {"2d": {"pipes": ((new.get("views") or {}).get("2d") or {}).get("pipes")}}}
+        old = {"topology": new.get("topology")}
+        for ks in (("assets", "hide"), ("views", "2d", "pipes")):
+            v = new
+            for k in ks:
+                v = v.get(k) if isinstance(v, dict) else None
+            for k in reversed(ks):
+                v = {k: v}
+            old.update(v)
     old = old or {}
 
     def g(d, *ks):
@@ -820,6 +841,9 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 src = where[-1] if where else ""
             if raw is None:
                 raise ApiError(409, "这个站没有手画图，或者已经能在编辑器里改", "nothing_to_convert")
+            bad = [{**i, "path": i["path"].removeprefix("base.")} for i in _base_bad(raw)] if twin_site.is_v2(raw) else []   # 先看类型：核对、编译不认编号是数组、对象的
+            if bad:
+                raise ApiError(422, bad, "twin_invalid")
             doc, _found = twin.reconcile(raw, ctx["every"], ctx["every_pstat"])
             if not twin_site.is_v2(doc) or not isinstance(doc.get("assets"), list):
                 raise ApiError(409, "这张图是旧格式，还不能转", "nothing_to_convert")

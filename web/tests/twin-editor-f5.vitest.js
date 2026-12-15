@@ -14,6 +14,8 @@ vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Pr
 import { me } from '../src/admin/me.js'
 import { applyOverlay, handOf, relayout, brokenPipes, takeover, unplacedIds, OVERLAY_SCHEMA } from '../src/admin/twin-editor/model.js'
 import { routes2D, barRoute } from '../src/twin/ports.js'
+import { templateChoices } from '../src/admin/twin-editor/library.js'
+import { local } from '../src/admin/twin-editor/autosave.js'
 import '../src/admin/views/TwinEditor.vue'
 
 const read = (p) => JSON.parse(readFileSync(resolve(__dirname, p), 'utf8'))
@@ -54,6 +56,7 @@ describe('合并', () => {
     expect(barRoute(H, box(300, 200))).toEqual([[200, 100], [200, 145], [300, 145], [300, 190]])
     expect(barRoute(H, { bar: [[100, 300], [400, 300]] })).toEqual([[150, 100], [150, 300]])
     expect(barRoute({ bar: [[100, 0], [100, 200]] }, box(300, 50))).toEqual([[100, 50], [280, 50]])
+    expect(barRoute(H, box(300, 110))).toEqual([[200, 100], [300, 100]]); expect(barRoute(H, box(50, 110))).toBeNull()   // 设备的边和母管齐平：够不着直直接过去，够得着没有线可画
     expect(barRoute(H, { bar: [[500, 0], [500, 90]] })).toBeNull(); expect(barRoute(H, undefined)).toBeNull()
   })
   test('管道归人管以后，3D 用的实际接口（pa / pb）和服务端编译的一样：冷站、实验台（内含件落在宿主上）、画过管的空压站', () => {
@@ -62,6 +65,22 @@ describe('合并', () => {
     const lv = { schema: OVERLAY_SCHEMA, base: LAB }; expect(ends(applyOverlay(lab, takeover(lv, applyOverlay(lab, lv))))).toEqual(ends(lab))
     const air = structuredClone(FX.stations['st-demo-01']), m = takeover({ schema: OVERLAY_SCHEMA }, air)
     for (const p of applyOverlay(air, m).topology.pipes) { expect(p.pa, p.id).toEqual(p.a); expect(p.pb, p.id).toEqual(p.b) }
+  })
+  test('自动接通隐藏设备两头的管道也带 pa / pb（少了 3D 预览会报错）', () => {
+    const air = structuredClone(FX.stations['st-demo-01']), ids = air.devices.map((d) => d.id); let n = 0
+    for (const id of ids) for (const p of applyOverlay(air, { schema: OVERLAY_SCHEMA, assets: { hide: [id] } }).topology.pipes) if (p.id.includes('+')) { n++; expect([p.pa, p.pb]).toEqual([p.a, p.b]) }
+    expect(n).toBeGreaterThan(0)
+  })
+  test('只有一部分管道存了走线的手画图：转完走线原样；挪一台，接它的退回自动；接管管道时存着的走线抄过来', () => {
+    const a = LAY(); delete a.view2d.pipes.p3; const ov = { schema: OVERLAY_SCHEMA, base: DOC }, x = applyOverlay(a, ov)
+    expect(x.view2d).toEqual(a.view2d)
+    const mv = applyOverlay(a, { ...ov, views: { '2d': { nodes: { cwp1: [700, 700] } } } }); expect(mv.view2d.pipes.c3).toBeUndefined(); expect(mv.view2d.pipes.c4).toEqual(a.view2d.pipes.c4); expect(mv.view2d.pipes.c1).toEqual(a.view2d.pipes.c1)
+    expect(routes2D(mv).some((r) => r.p.id === 'c3')).toBe(true)
+    expect(takeover(ov, x).views['2d'].pipes).toEqual(a.view2d.pipes); expect(takeover(CONV(), x).views['2d'].pipes).toEqual(DOC.views['2d'].pipes)
+  })
+  test('一体机（机内有储气罐）不给换模板，别的照常', () => {
+    const T = [{ name: 'compressor.screw', type: 'compressor', model: {} }, { name: 'tank.vertical', type: 'tank', model: {} }]
+    expect(templateChoices(T, { type: 'compressor' }, 'compressor.oilfree', true)).toEqual([]); expect(templateChoices(T, { type: 'compressor' }, 'compressor.oilfree', false).length).toBe(2)
   })
   test('handOf：只认 schema 2 整份文档', () => { for (const b of [undefined, null, [], {}, { schema: 'newco.twin.site/2' }, { version: 1, devices: [] }]) expect(handOf({ base: b })).toBeNull(); expect(handOf(CONV())).toBe(DOC) })
   test('实验台接管管道：接在 3D 部件上的管道不算断头', () => {
@@ -126,6 +145,14 @@ describe('编辑器入口', () => {
   test('转不了：说清楚原因，还停在原来的地方', async () => {
     await open({ twinConvert: async () => { throw Object.assign(new Error('422'), { code: 'twin_invalid', items: [{ level: 'error', msg: '悬空管道 P-7' }] }) } }); await click('twin-convert'); await click('twin-ask-转')
     expect(toast.error.mock.calls.at(-1)[0]).toContain('悬空管道 P-7'); expect($('twin-convert')).not.toBeNull()
+  })
+  test('本机有没保存上的改动、但底图换过了：说一声、能下载，不悄悄丢掉', async () => {
+    const r = vi.spyOn(local, 'read').mockReturnValue({ overlay: { schema: OVERLAY_SCHEMA, assets: { hide: ['ch1'] } }, at: '2026-12-15T05:00:00Z', count: 4 }), c = vi.spyOn(local, 'clear')
+    const u = vi.fn(() => 'blob:x'), o = [URL.createObjectURL, URL.revokeObjectURL]; URL.createObjectURL = u; URL.revokeObjectURL = () => {}
+    try {
+      await open({ draft: { mode: 'overlay', content: CONV() } }); expect($('twin-editor-ask').textContent).toContain('4 处改动'); expect($('twin-editor-ask').textContent).toContain('恢复不了'); expect($('twin-ask-恢复')).toBeNull(); expect(c).not.toHaveBeenCalled()
+      await click('twin-ask-下载后清掉'); expect(u).toHaveBeenCalledTimes(1); expect(c).toHaveBeenCalled(); expect($('twin-editor-ask')?.dataset.state ?? 'closed').toBe('closed')
+    } finally { r.mockRestore(); c.mockRestore(); [URL.createObjectURL, URL.revokeObjectURL] = o }
   })
   test('只读账号没有这个按钮', async () => { await open({ role: 'viewer' }); expect($('twin-convert')).toBeNull() })
 })

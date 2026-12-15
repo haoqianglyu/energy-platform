@@ -39,7 +39,7 @@ describe('前后端一致：applyOverlay 和 twin_store.apply 同一批样例', 
   test.each(FX.cases.map((c) => [c.name, c]))('%s', (_, c) => {
     const auto = deepFreeze(structuredClone(FX.stations[c.station])), hand = c.station.startsWith('hand:')
     const ov = deepFreeze({ ...structuredClone(c.overlay), ...(hand && { base: JSON.parse(readFileSync(resolve(__dirname, `../../config/twin/${c.overlay.base}.json`), 'utf8')) }) })
-    expect(slim(applyOverlay(auto, ov, FX.templates, FX.ports[c.station]), !!c.overlay.views?.['2d']?.pipes, hand)).toEqual(c.expect)
+    expect(slim(applyOverlay(auto, ov, FX.templates, FX.ports[c.station]), !!(c.overlay.views?.['2d']?.pipes || c.routes), hand)).toEqual(c.expect)
   })
 })
 
