@@ -13,7 +13,8 @@ import os
 import unittest
 from pathlib import Path
 
-from newco import twin_auto, twin_site, twin_store
+from newco import api  # noqa: F401  （先载入 api，api_admin_twin 才能单独引）
+from newco import api_admin_twin, twin_auto, twin_site, twin_store
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 CASES = FIX / "twin_editor_cases.json"
@@ -26,7 +27,7 @@ def auto_base(name):
 
 def slim(lay: dict, routes: bool = False) -> dict:
     """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。routes：改动层里有手工走线的样例，连走线和介质一起比。"""
-    out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view") if k in d} for d in lay["devices"]],
+    out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view", "points", "values_meta") if d.get(k)} for d in lay["devices"]],
            "links": lay["links"],
            "topology": {"pipes": [{"id": p["id"], "a": p["a"], "b": p["b"]} for p in lay["topology"]["pipes"]]}}
     if isinstance(lay.get("title"), str):
@@ -53,7 +54,16 @@ def dump(data: dict) -> str:
     st = ",\n".join(f"  {one(k)}: {one(v)}" for k, v in data["stations"].items())
     ps = ",\n".join(f"  {one(k)}: {one(v)}" for k, v in data["ports"].items())
     cs = ",\n".join(f"  {one(c)}" for c in data["cases"])
-    return f'{{"stations": {{\n{st}\n}},\n"ports": {{\n{ps}\n}},\n"cases": [\n{cs}\n]}}\n'
+    ts = ",\n".join(f"  {one(k)}: {one(v)}" for k, v in data["templates"].items())
+    return f'{{"stations": {{\n{st}\n}},\n"templates": {{\n{ts}\n}},\n"ports": {{\n{ps}\n}},\n"cases": [\n{cs}\n]}}\n'
+
+
+def templates(stations: dict, cases: list) -> dict:
+    """样例用到的模板：类型、中文名、标准测点（形状同前端 library.typesOf，GET …/twin/library 的结果）：绑点位合并时按它认测点名（F4b）。"""
+    used = {d["template"] for lay in [*stations.values(), *cases] for d in lay["devices"]}
+    return {t["name"]: {"type": t["type"], "label": t["label"], "extra": t["extra_points"],
+                        "points": [{k: v for k, v in p.items() if k in ("key", "label", "unit", "dp") and v is not None} for p in t["points"]]}
+            for t in api_admin_twin._templates() if t["name"] in used}
 
 
 def own_ports(base: dict) -> dict:
@@ -135,11 +145,13 @@ class EditorCasesTest(unittest.TestCase):
         if os.environ.get("UPDATE_TWIN_EDITOR_CASES") == "1":
             data["stations"] = stations
             data["ports"] = ports
+            data["templates"] = templates(stations, expect)
             for c, e in zip(data["cases"], expect):
                 c["expect"] = e
             CASES.write_text(dump(data), encoding="utf-8")
         self.assertEqual(data["stations"], stations, "自动底图变了：UPDATE_TWIN_EDITOR_CASES=1 重新生成")
         self.assertEqual(data["ports"], ports, "自动底图的接口收窄变了：UPDATE_TWIN_EDITOR_CASES=1 重新生成")
+        self.assertEqual(data["templates"], templates(stations, expect), "模板变了：UPDATE_TWIN_EDITOR_CASES=1 重新生成")
         for c, e in zip(data["cases"], expect):
             self.assertEqual(c["expect"], e, c["name"])
 
@@ -162,6 +174,12 @@ class EditorCasesTest(unittest.TestCase):
         self.assertNotIn("c3", ren)
         self.assertEqual(by["隐藏、改名、清位号、改标题"]["title"], "一号站压缩空气")
         self.assertEqual(by["schema 不认识：按空改动层"], data["stations"]["st-chiller-01"])
+        # F4b 绑点位：绑上、解除自动绑定、示意图元；没有的测点名忽略
+        b = {d["id"]: d for d in by["F4b 绑点位：示意图元绑上、换一个测点、解除自动绑定、没有的测点名忽略"]["devices"]}
+        self.assertEqual(b["m-filt0001"]["points"], {"dp": "ai8-01:dp_f1"})
+        self.assertEqual(b["c2"]["points"]["p_kw"], "meter-c3:p_total")
+        self.assertNotIn("p_kw", b["c1"].get("points", {}))
+        self.assertNotIn("zz", b["ws"]["points"])
         # F1 示意图元（assets.add）：有坐标的照摆、图幅跟着撑大；没坐标的落到最下面一行；和底图同 id、没 id 的忽略
         air = by["F1 空压站固化后加示意图元：储气罐、车间有坐标，名称位号照给；图幅撑大"]
         self.assertEqual(air["view2d"]["nodes"]["m-shop0001"], [1500, 700])
