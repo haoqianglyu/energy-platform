@@ -57,6 +57,13 @@ class ProfileEvalTest(unittest.TestCase):
             got = self.result({"name": "Uab", "addr": pair[0]}, {"name": "Ubc", "addr": pair[1]})
             self.assertEqual(ev.score(gold, got)["addr"], [want, 2], pair)
 
+    def test_one_placeholder_covers_one_lost_row(self):
+        gold = {"category": None, "rows": [{"addr": a, "name": n} for a, n in ((1, "Ua"), (2, "Ub"), (2, "Uc"))]}
+        res = self.result({"name": "Ua", "addr": 1, "type": "uint16"}, {"name": "Ub", "addr": 2})
+        res["rows"][1]["flag"] = ["missed"]
+        got = ev.score(gold, res)
+        self.assertEqual((got["rows"], got["lost"], got["placeholders"]), ([1, 3], [1, 2], 1))   # 占位行不算认出来的；一行只抵一行
+
     def grid(self, tweak=None):
         g = next(g for g in self.golds if g["id"] == "victron-grid")
         return g, ev.evaluate([g], tweak=tweak)[0][1] if tweak else self.res["victron-grid"]

@@ -61,6 +61,11 @@ def _typ(row: dict) -> str | None:
     return TYPES.get(_squash(_v(row, "type"))) if _v(row, "type") is not None else None
 
 
+def _lost(row: dict) -> bool:
+    """AI 漏掉、照原文补的占位行，人还没填类型：不拿它判断全表地址写法，也不自动跳过（跳过了人就看不到漏了这一行）。"""
+    return "missed" in (row.get("flag") or []) and _v(row, "type") is None
+
+
 # ---------- 地址写法 ----------
 
 ZONE = re.compile(r"(?<![0-9a-z])([34])x(?=\d{4,5}(?![0-9a-z]))")   # 「4X0001」
@@ -100,7 +105,7 @@ def _plc(v):
 
 def address_mode(rows: list[dict]) -> tuple[str | None, list[dict]]:
     """全表统一判断地址写法：hex / dec / plc（40001 写法，要减偏移）；混在一起判断不了返回 None，问人。"""
-    rs = [(parse_addr(a), _typ(r), _bare(a)) for i, r in enumerate(rows) if not _skip(i, r) for a in [_v(r, "addr")]]   # 不导入的行不参与判断
+    rs = [(parse_addr(a), _typ(r), _bare(a)) for i, r in enumerate(rows) if not _lost(r) and not _skip(i, r) for a in [_v(r, "addr")]]   # 不导入的行不参与判断
     parsed = [p for p, _, _ in rs]
     kinds = {p[0] for p in parsed if p}
     if not kinds:
@@ -221,7 +226,7 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
     name, typ_raw, fc_raw = _v(row, "name"), _v(row, "type"), _v(row, "fc")
     fc_cell, (addr, fc_addr) = parse_fc(fc_raw), resolve_addr(_v(row, "addr"), mode)
     typ = _typ(row)
-    if skip := _skip(i, row, fc_addr if typ in (None, "bit") else None):   # 寄存器类型落在 0x / 1x 区不跳过，下面报冲突
+    if skip := _skip(i, row, fc_addr if typ in (None, "bit") and not _lost(row) else None):   # 寄存器类型落在 0x / 1x 区不跳过，下面报冲突
         return skip, None
     if typ == "bit":
         out.append(issue("bit_index", "error", i, "type", "按位取值：请补上取寄存器的第几位（0–15）"))

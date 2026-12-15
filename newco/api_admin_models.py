@@ -47,7 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from pydantic_core import PydanticCustomError
 
 from . import api as A
-from . import authz, category_forms, listing, model_vis, pollplan, profile_import, profile_lint, registry, twin_site
+from . import authz, category_forms, listing, model_review, model_vis, pollplan, profile_import, profile_lint, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -469,9 +469,10 @@ def _storable(body: BaseModel):
 
 
 def _writer(c, request, model_id: int | None = None, profile_id: int | None = None,
-            brand_id: int | None = None, body: BaseModel | None = None) -> tuple[authz.Principal, authz.AdminScope]:
+            brand_id: int | None = None, body: BaseModel | None = None, submitting: bool = False) -> tuple[authz.Principal, authz.AdminScope]:
     """写型号库：平台管理员照旧。开关 AGENT_MODELS 开时服务商也能写，给了型号 / 点表版本 / 品牌的，必须是自己私有的，
-    公共的、别家的、不存在的都 403（看不出区别）。类别不走这里，仍只给平台。"""
+    公共的、别家的、不存在的都 403（看不出区别）。类别不走这里，仍只给平台。
+    服务商已提交审核的型号 409，要先撤回（P2-09a，开关 MODEL_REVIEW）；submitting = 提交 / 撤回本身，不查这条。"""
     P = authz.principal(c, request)
     own = model_vis.agent_models() and not P.admin_scope(FEATURE, True)
     sc = P.require_admin_scope(OWN if own else FEATURE, True)
@@ -480,9 +481,15 @@ def _writer(c, request, model_id: int | None = None, profile_id: int | None = No
         model_id = r[0] if r else 0
     if own and model_id is not None and not model_vis.is_mine(c, sc, model_id):
         raise ApiError(403, "只能改自己的私有型号", "out_of_scope")
+    if own and model_id is not None and not submitting:
+        model_review.check_frozen(c, model_id)
+        request.state.model_own_write = True   # _audit 在写事务里再查一次
     if own and brand_id is not None and not c.execute(f"SELECT 1 FROM device_brand b WHERE b.id = %(id)s AND {model_vis.mine_brand_sql()}",
                                               {"id": brand_id, **model_vis.args(sc)}).fetchone():
         raise ApiError(403, "只能改自己的私有品牌", "out_of_scope")
+    if own and brand_id is not None:
+        model_review.check_brand_frozen(c, brand_id)
+        request.state.model_own_write = True
     if body is not None:   # 先鉴权再看内容
         _storable(body)
     return P, sc
@@ -490,7 +497,10 @@ def _writer(c, request, model_id: int | None = None, profile_id: int | None = No
 
 def _audit(c, request, action: str, target_type: str, target_id, model_id: int, detail: dict):
     """型号库的写审计。私有型号的记在归属服务商名下：它看得到（包括平台改的），别家看不到。不传的话按操作人的服务商放行，
-    管多家的账号改 B 家的会漏给 A 家（P2-06b 评审）。公共型号的只给平台看，平台账号兼着服务商授权也不落到那家的日志里。"""
+    管多家的账号改 B 家的会漏给 A 家（P2-06b 评审）。公共型号的只给平台看，平台账号兼着服务商授权也不落到那家的日志里。
+    每个写型号的事务都会走到这里，所以服务商的写也在这里拦「同时正在提交审核」（P2-09a）：抛错，整个事务回滚。"""
+    if getattr(request.state, "model_own_write", False):
+        model_review.check_frozen(c, model_id, lock=True)
     r = c.execute("SELECT owner_agent_id FROM device_model WHERE id = %s AND visibility = 'private'", (model_id,)).fetchone()
     audit(c, request, action, target_type, target_id, detail, agent_id=r[0] if r else None, platform_only=r is None)
 
@@ -923,6 +933,8 @@ def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: 
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         try:
             with c.transaction():
+                if getattr(request.state, "model_own_write", False):
+                    model_review.check_brand_frozen(c, brand_id, lock=True)
                 _brand_dup(c, [v.get("code", ""), v.get("name", ""), *(a for a in v.get("aliases", []) if a not in old["aliases"])], owner, except_id=brand_id)
                 c.execute(f"UPDATE device_brand SET {sets}, updated_at = now() WHERE id = %(_id)s", {**v, "_id": brand_id})
                 audit(c, request, "model.brand_update", "device_brand", brand_id,
