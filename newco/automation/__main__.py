@@ -1,0 +1,69 @@
+"""python -m newco.automation：automation 服务入口（自动化 A 期 N3a）。库账号 newco_auto，单副本。
+
+启动检查不过就退出码 2（compose 会反复重启，日志里一直有原因）：没配库密码；ALARM_NOTIFY=1 时钥匙缺失 / 不合法。
+ALARM_NOTIFY=0 时不要求钥匙。日志只写变量名和原因，不带钥匙内容。
+"""
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import sys
+import threading
+
+from .. import notify_wire
+from . import notify_loop
+
+log = logging.getLogger("automation")
+JOIN_S = 5.0   # 收到停止信号后最多等线程这么久（compose 缺省 10 秒后 SIGKILL）；没做完的事务由库回滚
+
+
+def _connect():
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+    return psycopg.connect(make_conninfo(
+        host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
+        user=os.environ.get("DB_USER", "newco_auto"), password=os.environ["DB_PASSWORD"], connect_timeout=5,
+        application_name="automation", options="-c lock_timeout=3s -c statement_timeout=5s"), autocommit=True)
+
+
+def startup_problem(env) -> str | None:
+    if not env.get("DB_PASSWORD"):
+        return "没有库密码（.env 的 AUTO_DB_PASSWORD）"
+    if not notify_loop.enabled(env):
+        return None
+    try:
+        notify_wire.load_secret_key(env)
+        notify_wire.load_hash_key(env)
+    except notify_wire.WireError as e:
+        return f"ALARM_NOTIFY=1 但钥匙不可用：{e}"
+    if not notify_loop.SENDER_READY:
+        return "ALARM_NOTIFY=1 但这个版本还没有发送环节（N3b），不能打开"
+    return None
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for name in ("httpx", "httpcore"):   # httpx 的 INFO 日志会写出完整请求地址（含机器人令牌）
+        logging.getLogger(name).setLevel(logging.WARNING)
+    if problem := startup_problem(os.environ):
+        log.error("automation: %s，退出", problem)
+        return 2
+    stop = threading.Event()
+    for s in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(s, lambda *_: stop.set())
+    on = notify_loop.enabled(os.environ)
+    log.info("automation: 启动，ALARM_NOTIFY=%s", "1" if on else "0")
+    t = threading.Thread(target=notify_loop.run, args=(stop, _connect, on), name="notify", daemon=True)
+    t.start()
+    while not stop.wait(1):
+        if not t.is_alive():   # 线程意外退出：整个进程退出，由 docker 重启，不留一个不干活的空壳
+            log.error("automation: notify 线程意外退出")
+            return 1
+    t.join(JOIN_S)
+    log.info("automation: 已停止")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
