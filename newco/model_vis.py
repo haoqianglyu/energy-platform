@@ -9,7 +9,14 @@
 """
 from __future__ import annotations
 
+import os
+
 from .errors import ApiError
+
+
+def agent_models() -> bool:
+    """开关 AGENT_MODELS（默认关）：服务商能不能建、改自己的私有型号（P2-06b）。只管写，不管可见范围。"""
+    return os.environ.get("AGENT_MODELS", "0") == "1"
 
 
 def owners(who) -> list[int] | None:
@@ -19,13 +26,20 @@ def owners(who) -> list[int] | None:
 
 
 def args(who) -> dict:
-    """配合 model_sql / brand_sql 默认参数名的查询参数。"""
-    return {"vis_own": owners(who) or []}
+    """配合 model_sql / brand_sql / mine_sql 默认参数名的查询参数。"""
+    own = owners(who) or []
+    return {"vis_own": own, "vis_mine": own if agent_models() else []}
 
 
 def model_sql(m: str = "m", own: str = "%(vis_own)s") -> str:
     """型号 m 可见：公共，或归属在 own（bigint 数组的 SQL 表达式）里。"""
     return f"({m}.visibility = 'public' OR {m}.owner_agent_id = ANY(CAST({own} AS bigint[])))"
+
+
+def mine_sql(m: str = "m", own: str = "%(vis_mine)s") -> str:
+    """型号 m 是自己的私有型号：看得到草稿、停用的，也能改。转成公共的不算（owner_agent_id 只剩署名）。
+    开关 AGENT_MODELS 关着时 vis_mine 是空的、恒为假：开过再关，读写都和没做这个功能时一样（启用的私有型号仍按 model_sql 看得到）。"""
+    return f"({m}.visibility = 'private' AND {m}.owner_agent_id = ANY(CAST({own} AS bigint[])))"
 
 
 def brand_sql(b: str = "b", own: str = "%(vis_own)s") -> str:
@@ -48,6 +62,10 @@ def require_model(c, who, model_id: int | None) -> None:
 
 def require_brand(c, who, brand_id: int | None) -> None:
     _require(c, who, "device_brand b", brand_sql(), brand_id, "品牌")
+
+
+def is_mine(c, who, model_id: int) -> bool:
+    return bool(c.execute(f"SELECT 1 FROM device_model m WHERE m.id = %(id)s AND {mine_sql()}", {"id": model_id, **args(who)}).fetchone())
 
 
 def require_owner(c, agent_id: int | None, model_ids) -> None:

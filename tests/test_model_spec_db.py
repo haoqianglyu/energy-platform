@@ -479,7 +479,14 @@ class OldApiUnchangedDbTest(unittest.TestCase):
         """正迁（共用库已在迁移后状态，这里重跑一遍给夹具型号补默认规格、台账指过去，相当于这些夹具在迁移前就有）。"""
         ModelSpecDbTest.forward(self)
 
+    def spread_ids(self):
+        """normalize 按（键名, 值）编号：两张表的自增 id 在某一遍里恰好相等，就会和另一遍编得不一样（前面的用例多建几行就会碰上）。
+        各表的序列先挪到互不重叠的段。"""
+        for i, t in enumerate(("device_model", "device", "device_asset", "gateway", "model_variant", "model_profile", "device_brand"), 1):
+            self.su.execute("SELECT setval(s, greatest(nextval(s), %s)) FROM pg_get_serial_sequence(%s, 'id') s WHERE s IS NOT NULL", (i * 10**7, t))
+
     def test_old_api_responses_unchanged(self):
+        self.spread_ids()
         with pre_01b():   # 迁移前那一遍整段（导入、登记网关、配入、更换……）都按 P2-01b 之前的代码走
             before = self.scenario(migrated=False)
         after = self.scenario(migrated=True)

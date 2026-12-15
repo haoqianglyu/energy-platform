@@ -1,7 +1,9 @@
 """管理平台能力表（authz.ADMIN_CAPS / require_admin_scope / admin_me）与操作日志范围（api_admin.audit_scope）纯逻辑测试。
 期望矩阵按计划 §1.3（11-15 二改：租户管理员「用户与权限」可写；运维员 / 巡查员可看操作日志）独立抄写，逐格比对。
 库里的端到端结果见 tests/test_admin_db.py。"""
+import os
 import unittest
+from unittest import mock
 
 from fastapi import HTTPException
 
@@ -20,6 +22,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "audit":    (R, R, R, R, R, R),
     "licenses": (W, R, R, R, R, R),
     "models":   (W, R, N, N, N, N),
+    "models_own": (W, W, N, N, N, N),   # P2-06b：服务商写自己的私有型号（接口里判），开关 AGENT_MODELS 关时 admin_me 不出
     "registry": (W, W, N, N, N, N),
     "alarms":   (W, W, W, W, W, R),   # 二期第 16 段 §6.2：告警中心；巡查员（含 AI 巡检账号）只读
     "maintenance": (W, W, W, W, W, R),   # 维护窗口（时长上限按角色在接口里判）
@@ -89,6 +92,7 @@ class CapsMatrixTest(unittest.TestCase):
         self.assertFalse(P.require_admin_scope("users").sees_station(2))
         self.assertTrue(principal("platform_admin").require_admin_scope("users").sees_station(99))
 
+    @mock.patch.dict(os.environ, {"AGENT_MODELS": "1"})
     def test_admin_me_six_roles(self):
         for role in ROLES:
             with self.subTest(role=role):

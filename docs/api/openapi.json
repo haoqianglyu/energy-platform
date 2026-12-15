@@ -9729,6 +9729,148 @@
         "title": "ModelBody",
         "type": "object"
       },
+      "ModelCreatedOut": {
+        "examples": [
+          {
+            "brand_id": 1,
+            "brand_name": "正泰",
+            "category_code": "power_meter",
+            "category_name": "电表",
+            "id": 3,
+            "latest_version": 1,
+            "model_no": "DDSU666",
+            "name": "DDSU666.004 单相导轨电表",
+            "note": "",
+            "profile_count": 1,
+            "rated": {},
+            "status": "active",
+            "verify": "manual"
+          }
+        ],
+        "properties": {
+          "brand_id": {
+            "description": "品牌 id",
+            "title": "Brand Id",
+            "type": "integer"
+          },
+          "brand_name": {
+            "description": "品牌名",
+            "title": "Brand Name",
+            "type": "string"
+          },
+          "category_code": {
+            "description": "类别编码",
+            "title": "Category Code",
+            "type": "string"
+          },
+          "category_name": {
+            "description": "类别名",
+            "title": "Category Name",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "服务商建私有型号时（开关 AGENT_MODELS 开）：公共型号库里已有同号的就提醒一句，没有为 null；平台建时没有这个字段",
+            "title": "Hint"
+          },
+          "id": {
+            "description": "型号 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最新已发布点表版本号；没有为空",
+            "title": "Latest Version"
+          },
+          "model_no": {
+            "description": "厂家型号",
+            "title": "Model No",
+            "type": "string"
+          },
+          "name": {
+            "description": "显示名",
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "profile_count": {
+            "description": "点表版本数（服务商只计已发布的）",
+            "title": "Profile Count",
+            "type": "integer"
+          },
+          "rated": {
+            "additionalProperties": true,
+            "description": "额定参数",
+            "title": "Rated",
+            "type": "object"
+          },
+          "status": {
+            "description": "draft 草稿 / active 启用 / retired 停产",
+            "title": "Status",
+            "type": "string"
+          },
+          "twin_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "3D 图元模板名（config/twin/templates.yaml），可空",
+            "title": "Twin Template"
+          },
+          "variant_count": {
+            "description": "点表用法数（服务商只计启用的）",
+            "title": "Variant Count",
+            "type": "integer"
+          },
+          "verify": {
+            "description": "核对方式：manual 按手册 / capture 抓包 / field 现场",
+            "title": "Verify",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "category_code",
+          "category_name",
+          "brand_id",
+          "brand_name",
+          "model_no",
+          "name",
+          "rated",
+          "status",
+          "verify",
+          "twin_template",
+          "note",
+          "latest_version",
+          "profile_count",
+          "variant_count"
+        ],
+        "title": "ModelCreatedOut",
+        "type": "object"
+      },
       "ModelDetailOut": {
         "examples": [
           {
@@ -22329,7 +22471,7 @@
             }
           },
           {
-            "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只有 active）",
+            "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的；开关 AGENT_MODELS 开时自己的私有型号各状态都有）",
             "in": "query",
             "name": "status",
             "required": false,
@@ -22342,7 +22484,7 @@
                   "type": "null"
                 }
               ],
-              "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只有 active）",
+              "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的；开关 AGENT_MODELS 开时自己的私有型号各状态都有）",
               "title": "Status"
             }
           },
@@ -22487,7 +22629,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelOut"
+                  "$ref": "#/components/schemas/ModelCreatedOut"
                 }
               }
             },
@@ -22513,6 +22655,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23020,6 +23163,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23093,6 +23237,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23166,6 +23311,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23180,7 +23326,7 @@
     },
     "/api/admin/models/twin-templates": {
       "get": {
-        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。\n只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；服务商管理员 403。",
+        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。\n只有新建 / 编辑型号用得到，按最小权限要型号库写：平台管理员；开关 AGENT_MODELS 开时服务商管理员也能看，关时 403。",
         "operationId": "twin_templates_list",
         "responses": {
           "200": {
@@ -23204,6 +23350,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23333,6 +23480,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23403,6 +23551,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23529,6 +23678,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23599,6 +23749,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23683,6 +23834,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23756,6 +23908,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23834,6 +23987,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",

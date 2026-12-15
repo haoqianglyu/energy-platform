@@ -104,6 +104,8 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 
 P2-06a 已在写侧落下「私有型号只能进归属代理商名下」（`model_vis.require_owner`，按目标站 / 目标代理商判，对平台也一样）：配入、原位更换、台账分配、网关登记、项目换代理商（站上有原代理商的私有型号 → 403）。06b 要定的：项目换代理商时私有型号怎么处理（现在是拒绝；是否允许转公共或复制后再换）。**打开 `AGENT_MODELS` 的前提（06a 评审定下）**：规格层的唯一性带上归属。现在 `model_spec_brand_no_key`（99zr，品牌 + 归一型号号，`suffix <> ''`）和 `registry.spec_no_taken` 都不分归属，代理商一建私有的非默认规格，就会让平台 pointmap 导入整批报错、让别家同号规格 409（泄露别家有什么）。06b 里给 `model_spec` 带上归属（冗余 `owner_agent_id`，`NULLS NOT DISTINCT`），`spec_no_taken` 只认同归属的；没改完不开开关。
 
+**P2-06b 实际拆法（2026-12-15）**：06b-1 规格唯一性带归属（#223）；06b-2 服务商写型号、规格、用法、点表；06b-3 服务商建私有品牌。项目换服务商时，站上有原服务商私有型号的继续拒绝：自动转公共等于替服务商公开资料，复制又要重新核对点表，需要时由平台先处理型号再换。
+
 **P2-07 代理商型号库页。** `Models.vue` 对代理商显示「公共型号」「我的型号」两个页签和新建入口；品牌下拉支持「新建品牌」。
 
 **P2-08a 规范和自动检查。** 新文档 `docs/model-profile-spec.md`（规划 4.4 那张表的八项）。新文件 `newco/profile_lint.py`：`lint(content, category) -> [{rule, level, where, msg}]`，级别分错误和提醒；规则包括必填点、量程必填、出处必填，以及把 `validate_profile` 的结果归成「错误」。必填点字典 `REQUIRED_KEYS` 放 `newco/device_types.py`。型号详情接口多带一个 `lint` 字段（只读展示，受新开关 `PROFILE_LINT`（默认 0）控制，关时不带）。**不改 `validate_profile`，发布行为不变**；`PROFILE_LINT_ENFORCE=1` 时发布才额外拦「错误」级（问题 N9）。验收：`config/pointmap.yaml` 现有每个模板过一遍 lint，结果写成快照，以后规则变了能看出影响哪些现有点表。
