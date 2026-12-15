@@ -428,14 +428,15 @@ class SendTest(unittest.TestCase):
         self.assertEqual((o.status, o.retryable), ("failed", True))
 
     def test_local_failures(self):
-        """本机侧失败标 local（不计入渠道连续失败）、可重试；对方连不上算远端；解析到内网不可重试。"""
+        """本机侧失败标 local（不计入渠道连续失败）、可重试；对方连不上算远端；解析到内网或非法地址也是本机侧（DNS 被劫持），但不可重试。"""
         def boom(exc):
             def f(*a):
                 raise exc
             return f
         ok = httpx.MockTransport(lambda r: httpx.Response(200, json={"errcode": 0}))
         for kw, want in (({"resolve": boom(OSError("x"))}, ("failed", True, True)), ({"deadline_s": 0}, ("failed", True, True)),
-                         ({"resolve": lambda h: ["10.0.0.1"]}, ("failed", False, False)),
+                         ({"resolve": lambda h: ["10.0.0.1"]}, ("failed", False, True)),
+                         ({"resolve": lambda h: ["not-an-ip"]}, ("failed", False, True)), ({"resolve": lambda h: []}, ("failed", False, True)),
                          ({"transport": httpx.MockTransport(boom(httpx.ConnectError("refused")))}, ("failed", True, False)),
                          ({"transport": httpx.MockTransport(boom(httpx.ConnectTimeout("t")))}, ("failed", True, False)), ({}, ("sent", False, False))):
             o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, **{"resolve": PUBLIC, "transport": ok, **kw})

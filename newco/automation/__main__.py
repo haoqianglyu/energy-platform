@@ -40,8 +40,6 @@ def startup_problem(env) -> str | None:
         notify_wire.check_domain(env.get("ADMIN_DOMAIN"))   # 正文里的告警链接要用
     except notify_wire.WireError as e:
         return f"ALARM_NOTIFY=1 但配置不可用：{e}"
-    if not notify_loop.SENDER_READY:
-        return "ALARM_NOTIFY=1 但这个版本发送环节还没做完（N3b-2），不能打开"
     return None
 
 
