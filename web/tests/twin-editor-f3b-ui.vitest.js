@@ -172,3 +172,55 @@ describe('改动层运算和看板', () => {
     const f = frame2D(L), b = noteBox(view2d.notes[1]); expect(f.y + f.h).toBeGreaterThanOrEqual(b.y + b.h)
   })
 })
+
+describe('自审查出的几处', () => {
+  const A = [pos.ws[0] - 120, pos.ws[1] - 80], Z = [pos.ws[0] + 120, pos.ws[1] + 320]
+  // p-shop 两头（总管、喷涂车间）都放进框里，存一条折线
+  const bent = () => { const y = pos.hdr[1], x2 = pos.ws[0], y2 = pos.ws[1] + 220; return { ...DRAFT, views: { '2d': { ...DRAFT.views['2d'], pipes: { 'p-shop': ptsOf({ props: () => applyOverlay(AIR(), DRAFT) }, 'p-shop') } } }, y, x2, y2 } }
+  test('方向键连挪框：走线和设备走得一样多，来回挪回到原样', async () => {
+    const { y, x2, y2, ...draft } = bent(); const { cv } = await open({ draft })
+    await addArea([pos.hdr[0] - 200, y - 200], [x2 + 200, y2 + 150], '全'); const before = await save(), P = V(before).pipes['p-shop']; expect(P.length).toBeGreaterThan(2)
+    expect(inside(cv.props('layout').view2d, V(before).areas[0].rect).ids).toEqual(expect.arrayContaining(['hdr', SHOP.id]))
+    for (let k = 0; k < 3; k++) await press0('ArrowRight')
+    const o = await save(); expect(V(o).nodes.hdr[0] - V(before).nodes.hdr[0]).toBe(30); expect(V(o).pipes['p-shop']).toEqual(P.map(([a, b]) => [a + 30, b]))
+    for (let k = 0; k < 3; k++) await press0('ArrowLeft'); expect(await save()).toEqual(before)
+  })
+  test('方向键连挪框：只带开始时在框里的，路过的设备不动', async () => {
+    const { cv } = await open(), x = pos.ws[0] - 120; await addArea(A, Z, '车间'); const before = await save(), r = V(before).areas[0].rect
+    expect(inside(cv.props('layout').view2d, r).ids).not.toContain('hdr'); const n = Math.ceil((r[0] - pos.hdr[0]) / 10) + 2; expect(n).toBeGreaterThan(2); expect(x).toBeGreaterThan(pos.hdr[0])
+    for (let k = 0; k < n; k++) await press0('ArrowLeft')
+    const o = await save(); expect(V(o).areas[0].rect[0]).toBe(r[0] - 10 * n); expect(V(o).nodes.hdr).toEqual(V(before).nodes.hdr); expect(V(o).nodes.ws[0]).toBe(V(before).nodes.ws[0] - 10 * n)
+  })
+  test('撤销后不留着标注的选中：Del 不会删到另一条', async () => {
+    const { cv } = await open(); await addNote([300, 600], '甲'); await addNote([300, 700], '乙')
+    $('twin-canvas').focus(); await down([305, 595]); await up(); expect(cv.props('mark')).toMatchObject({ i: 0 }); await press('Delete')
+    await down([305, 695]); await up(); expect(cv.props('mark')).toMatchObject({ i: 0, text: '乙' })
+    await press('z', { metaKey: true }); expect(cv.props('mark')).toBeNull(); await press('Delete'); expect(V(await save()).notes.map((n) => n.text)).toEqual(['甲', '乙'])
+  })
+  test('拖着文字按 ⌘Z：不撤销，接着拖完；图在手里换掉了：不报错，也不挪别的', async () => {
+    const { cv } = await open(); await addNote([300, 600], '甲')
+    await down([305, 595]); ptr(window, 'pointermove', screen([355, 595])); await settle(); await press('z', { metaKey: true }); await up(); expect(V(await save()).notes).toEqual([{ at: [350, 600], text: '甲', size: 'm' }])
+    const L = applyOverlay(AIR(), DRAFT), w = mount(Canvas, { props: { layout: { ...L, view2d: { ...L.view2d, notes: [{ at: [300, 600], text: '甲' }] } } }, attachTo: document.body }); mounted.push(w); await settle()
+    const s = w.find('svg').element, at = (p) => { const [x, y, vw] = s.getAttribute('viewBox').split(/[ ,]+/).map(Number); return { clientX: (p[0] - x) * W / vw, clientY: (p[1] - y) * W / vw } }
+    w.element.getBoundingClientRect = $('twin-canvas').getBoundingClientRect; ptr(s, 'pointerdown', at([305, 597])); ptr(window, 'pointermove', at([355, 597])); await settle()
+    await w.setProps({ layout: L }); await settle(); await up(); expect(w.emitted('markPick')).toBeTruthy(); expect(w.emitted('markMove')).toBeFalsy(); expect(cv.exists()).toBe(true)
+  })
+  test('输入法还没上屏时点画布：字不丢', async () => {
+    await open(); await press('t'); await down([300, 600]); await up()
+    const i = input(); i.dispatchEvent(new CompositionEvent('compositionstart')); i.value = '南门'; i.dispatchEvent(new InputEvent('input', { isComposing: true })); await settle()
+    await down([300, 700]); await up(); i.dispatchEvent(new CompositionEvent('compositionend')); i.dispatchEvent(new Event('input')); await settle(); expect(V(await save()).notes.map((n) => n.text)).toEqual(['南门'])
+  })
+  test('右栏逐字打：空格打得进；选词时先不写进图', async () => {
+    await open(); await addNote([300, 600], 'South'); const f = $('twin-mark-text'), put = async (o) => { f.dispatchEvent(new InputEvent('input', o)); await settle() }
+    f.focus(); for (const c of ' no 2') { f.value += c; await put() } expect(f.value).toBe('South no 2'); expect(V(await save()).notes[0].text).toBe('South no 2')
+    f.value += 'men'; await put({ isComposing: true }); expect(V(await save()).notes[0].text).toBe('South no 2'); f.value = 'South no 2门 '; f.dispatchEvent(new CompositionEvent('compositionend')); await settle(); f.blur(); await settle()
+    expect(f.value).toBe('South no 2门'); expect(V(await save()).notes[0].text).toBe('South no 2门')
+  })
+  test('切到管道工具：标注不再选中；重新排布前说明标注留在原处', async () => {
+    const { cv } = await open(); await addNote([300, 600], '甲'); await press('p'); expect(cv.props('mark')).toBeNull(); await press('Delete'); expect(V(await save()).notes).toHaveLength(1)
+  })
+  test('整幅图包住长标题；字号写错的按小号', () => {
+    const L = { ...AIR(), view2d: { nodes: pos, areas: [{ rect: [3000, 0, 60, 60], label: 'WIDE WORKSHOP TITLE NUMBER 2' }], notes: [{ at: [0, 0], text: 'x', size: 'toString' }] } }, f = frame2D(L)
+    expect(f.x + f.w).toBeGreaterThan(3010 + 28 * 12 * 0.6); expect(Object.values(f).every(Number.isFinite)).toBe(true); expect(noteBox(L.view2d.notes[0]).h).toBeCloseTo(15.6)
+  })
+})

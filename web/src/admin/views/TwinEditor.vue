@@ -142,7 +142,7 @@ async function load() {
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
     auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
-    h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
+    mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
     const lc = o.editable && local.read(sid, user())
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
     // 这个框不能点外面 / Esc 关掉（must）：关掉后一改就会用新内容盖掉这份副本，上次的改动就无声丢了，所以只给两个明确的选择
@@ -184,7 +184,7 @@ function prune() {
 const keepLocal = () => (dirty.value ? local.write(sid, user(), { overlay: h.value.present, rev: saver.rev, count: mine.value.count }) : local.clear(sid, user()))
 // 恢复本地副本：算一步改动。草稿在这期间被人存过（draft_rev 变大了）就带当时的 draft_rev 存，让服务端报冲突、弹冲突窗，不悄悄盖掉别人的
 // 先改 draft_rev 再 act：act 会马上把本地副本重写一遍，要写进去的是旧的 draft_rev，不然再崩一次、再恢复就带着新的 draft_rev 悄悄盖掉对方
-function restoreLocal(lc) { if (lc.rev != null && lc.rev < saver.rev) saver.rev = lc.rev; act(lc.overlay, '恢复上次没保存的改动', true) }
+function restoreLocal(lc) { if (lc.rev != null && lc.rev < saver.rev) saver.rev = lc.rev; mark.value = null; act(lc.overlay, '恢复上次没保存的改动', true) }
 function onMove(id, xy, pipeId) {
   const cur = shown.value.view2d?.nodes?.[id]
   if (cur && cur[0] === xy[0] && cur[1] === xy[1]) return   // 放回原处：连第一次的固化也不做（图没变，不该出草稿）
@@ -225,7 +225,8 @@ const said = ref('')
 let sayT = 0
 function say(t) { clearTimeout(sayT); said.value = ''; nextTick(() => { said.value = t }) }
 function sayLater(t) { clearTimeout(sayT); sayT = setTimeout(() => say(t), 400) }
-const doUndo = () => { if (canUndo(h.value)) { h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { h.value = redo(h.value); changed() } }
+// 撤销 / 重做后文字和框的序号可能指到另一条：选中一律清掉，不然 Del 会删错
+const doUndo = () => { if (canUndo(h.value)) { mark.value = null; h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { mark.value = null; h.value = redo(h.value); changed() } }
 const nameOf = (id) => applied.value?.devices.find((d) => d.id === id)?.name || auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
 // 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
@@ -397,7 +398,7 @@ function onBend(id, pts) {
 function askGiveBack() { ask.value = { title: '把管道交还自动？', text: `手画的管道会全部丢掉，管道回到按设备清单自动连。可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '交还自动', variant: 'destructive', run: () => { act(giveBackPipes(h.value.present), '把管道交还自动'); asked = false; selPipe.value = null; say('管道已交还自动') } }] } }
 const TOOL_SAY = { pipe: '管道工具：从一个接口拖到另一个接口', note: '文字工具：在画布上点一下，直接打字', area: '区域框工具：在画布上拖出一个框', select: '选择工具' }
-function setTool(t) { if (!editing.value || preview.value) return; tool.value = t; if (t !== 'select') placing.value = null; if (t === 'note' || t === 'area') pickMark(null, true); say(TOOL_SAY[t]) }
+function setTool(t) { if (!editing.value || preview.value) return; tool.value = t; if (t !== 'select') placing.value = null; if (t === 'note' || t === 'area') pickMark(null, true); else if (t === 'pipe') mark.value = null; say(TOOL_SAY[t]) }
 // ---------- F3b：文字、区域框（{ kind, i }）；和设备、管道只选中一样 ----------
 const mark = ref(null)
 const marks = computed(() => { const V = applied.value?.view2d
@@ -412,12 +413,13 @@ function onMarkAdd(kind, item) {
   const m = marks.value.filter((x) => x.kind === kind).at(-1); if (m) pickMark({ kind, i: m.i })
   say(`已加上${kind === 'note' ? `文字「${item.text}」` : item.label ? `区域框「${item.label}」` : '区域框'}`)
 }
-// 同一条连着改（方向键、右栏打字，间隔不到 1 秒）算一步撤销：做法同 nudgeIds
-function markStep(key, label, run) {
+// 同一条连着改（方向键、右栏打字，间隔不到 1 秒）算一步撤销：做法同 nudgeIds，每次都从这一串开始前的 base 重算。
+// first：这一串开始时记下的东西，后面几次沿用（框里有什么按开始那一刻算，同拖动，不会把路过的设备扫进来）
+function markStep(key, label, run, first) {
   const again = nudging?.id === key && nudging.last === h.value && Date.now() - nudging.t < 1000, base = again ? nudging.base : h.value
-  const next = run(h.value.present)
+  const kept = again ? nudging.kept : first?.(), next = run(base.present, kept)
   if (sameOverlay(next, base.present)) { if (again) { h.value = base; changed() } nudging = null; return }
-  h.value = base; act(next, label); nudging = { id: key, base, last: h.value, t: Date.now() }
+  h.value = base; act(next, label); nudging = { id: key, base, kept, last: h.value, t: Date.now() }
 }
 const markKey = (m) => `mark ${m.kind} ${m.i}`
 function onMarkSet(patch) { const m = markInfo.value; if (editing.value && m) markStep(`${markKey(m)} ${Object.keys(patch)}`, `改${markName(m)}`, (o) => setMark(o, m, patch, ctx.value)) }
@@ -425,8 +427,9 @@ function onMarkText(m, text) { if (editing.value) act(setMark(h.value.present, m
 function onMarkMove(m, d, box) { if (editing.value) act(moveMark(h.value.present, m, d, ctx.value, { nodes: coords(applied.value), ...box }), m.kind === 'note' ? '移动文字' : '移动区域框') }
 function onMarkRect(i, rect) { if (editing.value) act(setMark(h.value.present, { kind: 'area', i }, { rect, labelAt: undefined }, ctx.value), '改区域框大小') }
 function onMarkNudge(dx, dy) { const m = markInfo.value; if (!editing.value || !m) return
-  const V = applied.value.view2d, box = m.kind === 'area' ? inside(V, V.areas[m.i].rect, unplaced.value) : {}
-  markStep(markKey(m), `移动${markName(m)}`, (o) => moveMark(o, m, [dx, dy], ctx.value, { nodes: coords(applied.value), ...box })) }
+  const V = applied.value.view2d
+  markStep(markKey(m), `移动${markName(m)}`, (o, k) => { k.d = [k.d[0] + dx, k.d[1] + dy]; return k.d[0] || k.d[1] ? moveMark(o, m, k.d, ctx.value, k) : o },
+    () => ({ d: [0, 0], nodes: coords(applied.value), ...(m.kind === 'area' && inside(V, V.areas[m.i].rect, unplaced.value)) })) }
 function onMarkDel(m = mark.value) {
   const it = m && marks.value.find((x) => x.kind === m.kind && x.i === m.i)
   if (!editing.value || !it) return
@@ -537,7 +540,7 @@ async function cfOverwrite() {
 
 // 确认框：重新自动排布、离开时有没保存的改动
 const ask = ref(null), busy = ref(false)
-const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。可以撤销（${kbd('⌘Z')}）。`,
+const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。${hasMarks(h.value.present, ctx.value) ? '文字和区域框留在原处，可能要重新对一下。' : ''}可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '重新排布', run: () => act(relayout(h.value.present, ctx.value, hasMarks(h.value.present, ctx.value)), '重新自动排布') }] } }
 let bypass = false
 onBeforeRouteLeave((to) => {
@@ -726,7 +729,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         </div>
         <Library v-if="mode !== '3d' && editing && !preview && libOpen" ref="lib" :class="narrowL && 'absolute inset-y-0 left-0 z-20 shadow-xl'" :auto="auto" :layout="shown" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames"
           :tiles="tiles" :selected="sel" :group="group" :placing="placing" :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href"
-          @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => (placing = it)" @drop-key="onDropKey" @restore="onRestore" :tool="tool" @tool="(t) => setTool(tool === t ? 'select' : t)" />
+          @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => { placing = it; if (it) tool = 'select' }" @drop-key="onDropKey" @restore="onRestore" :tool="tool" @tool="(t) => setTool(tool === t ? 'select' : t)" />
         <Canvas v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
           @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"

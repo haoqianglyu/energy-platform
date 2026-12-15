@@ -27,7 +27,10 @@ const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'renam
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
 const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
 const curMed = computed(() => props.pipe?.medium || props.medium)
-function markInput(e) { const s = e.target.value.trim(); if (s || props.mark.kind === 'area') emit('mark-set', props.mark.kind === 'note' ? { text: s } : { label: s || undefined }) }   // 文字清空了先不动：要删按 Del
+// 输入框显示打字中的原样（去掉首尾空格后才写进图，不然打不进空格）；输入法选词时先不写
+const typed = ref(null)
+watch(() => props.mark && props.mark.kind + props.mark.i, () => { typed.value = null })
+function markInput(e) { typed.value = e.target.value; if (e.isComposing) return; const s = e.target.value.trim(); if (s || props.mark.kind === 'area') emit('mark-set', props.mark.kind === 'note' ? { text: s } : { label: s || undefined }) }   // 文字清空了先不动：要删按 Del
 const isEl = computed(() => props.added.includes(props.selected))
 const multi = computed(() => props.group.length > 1)
 const gDevs = computed(() => props.group.map((id) => onMap.value.get(id)).filter(Boolean))
@@ -154,12 +157,12 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
       <header class="flex items-center gap-3 border-b p-4">
         <span class="flex size-9 flex-none items-center justify-center rounded-lg bg-primary-soft text-primary"><component :is="mark.kind === 'note' ? Type : SquareDashed" class="size-4.5" /></span>
         <div class="min-w-0"><b class="block text-[15px] font-semibold">{{ mark.kind === 'note' ? '文字' : '区域框' }}</b>
-          <p class="mt-0.5 text-xs text-muted-foreground">画在图上的标注，客户在看板上也看得到</p></div>
+          <p class="mt-0.5 text-xs text-muted-foreground">画在图上的标注，客户在看板上也看得到（手机上图改成竖排时不显示）</p></div>
       </header>
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[13px]">
         <label class="block"><span class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ mark.kind === 'note' ? '内容' : '标题' }}</span>
-          <input :key="mark.kind + mark.i" :class="IN" :value="mark.text" :maxlength="mark.kind === 'note' ? 80 : 30" :placeholder="mark.kind === 'note' ? '' : '可以不写'" data-testid="twin-mark-text"
-            @input="markInput" @keydown.enter="$event.isComposing || $event.target.blur()" @blur="$event.target.value = mark?.text ?? ''" /></label>
+          <input :key="mark.kind + mark.i" :class="IN" :value="typed ?? mark.text" :maxlength="mark.kind === 'note' ? 80 : 30" :placeholder="mark.kind === 'note' ? '' : '可以不写'" data-testid="twin-mark-text"
+            @input="markInput" @compositionend="markInput" @keydown.enter="$event.isComposing || $event.target.blur()" @blur="typed = null" /></label>
         <div v-if="mark.kind === 'note'"><span class="mb-1.5 block text-xs font-medium text-muted-foreground">字号</span>
           <div class="grid grid-cols-3 gap-1.5" role="group" aria-label="字号" data-testid="twin-mark-size">
             <button v-for="[k, t] in [['s', '小'], ['m', '中'], ['l', '大']]" :key="k" type="button" :aria-pressed="mark.size === k" :data-size="k"

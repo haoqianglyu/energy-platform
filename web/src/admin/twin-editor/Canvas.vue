@@ -69,11 +69,11 @@ const shown = computed(() => { const d = drag.value, mv = d?.moved && !d.out ? d
 // 正在拖的文字 / 区域框：{ mode: 'move' | 'size' | 'new', kind, i, c: 第几个角, m: 原来那条, g0, c0, d: [dx, dy], rect, ids, notes, moved }
 const md = shallowRef(null)
 function markShift(L) {
-  const k = md.value, V = L.view2d, at3 = (list, i, f) => list.map((x, n) => (n === i ? f(x) : x))
+  const k = md.value, V = L.view2d, at3 = (list, i, f) => (Array.isArray(list) ? list : []).map((x, n) => (n === i ? f(x) : x))
   if (k.mode === 'size') return { ...L, view2d: { ...V, areas: at3(V.areas, k.i, (a) => ({ ...a, rect: k.rect, labelAt: undefined })) } }
   if (k.kind === 'note') return { ...L, view2d: { ...V, notes: at3(V.notes, k.i, (n) => shiftNote(n, k.d)) } }
   const nodes = { ...V.nodes }
-  for (const id of k.ids) nodes[id] = [nodes[id][0] + k.d[0], nodes[id][1] + k.d[1], ...nodes[id].slice(2)]
+  for (const id of k.ids) if (nodes[id]) nodes[id] = [nodes[id][0] + k.d[0], nodes[id][1] + k.d[1], ...nodes[id].slice(2)]
   return { ...L, view2d: { ...V, nodes, areas: at3(V.areas, k.i, (a) => shiftArea(a, k.d)), ...(Array.isArray(V.notes) && { notes: V.notes.map((n, i) => (k.notes.includes(i) ? shiftNote(n, k.d) : n)) }),
     ...(V.pipes && { pipes: followPipes(V.pipes, pipeEnds.value, V.nodes || {}, nodes).pipes }) } }
 }
@@ -428,7 +428,7 @@ function trackMark(e) {
 }
 function dropMark(k) {
   if (k.mode === 'new') { if (k.moved && k.rect[2] >= MIN_AREA && k.rect[3] >= MIN_AREA) startText({ kind: 'area', rect: k.rect, text: '' }); return }   // 太小：当没画，工具留着再拖
-  if (!k.moved) return
+  if (!k.moved || JSON.stringify(markOf(k)) !== JSON.stringify(k.m)) return   // 拖的时候图换了（载入了别人的版本）：序号可能指到另一条，不动
   if (k.mode === 'size') { if (String(k.rect) !== String(k.m.rect)) emit('markRect', k.i, k.rect) }
   else if (k.d[0] || k.d[1]) emit('markMove', { kind: k.kind, i: k.i }, k.d, { ids: k.ids, notes: k.notes })
 }
@@ -439,8 +439,9 @@ function openText(m) { const it = markOf(m); if (!it) return; stop(); emit('mark
 function doneText(keep) {
   const t = tx.value
   if (!t) return
+  const text = txEl.value?.value ?? t.text   // 直接读输入框：输入法还没上屏的字也算
   tx.value = null
-  const s = t.text.trim()
+  const s = text.trim()
   if (t.i != null) { if (keep && (s || t.kind === 'area')) emit('markText', { kind: t.kind, i: t.i }, s) }
   else if (keep && t.kind === 'area') emit('markAdd', 'area', { rect: t.rect, ...(s && { label: s }) })
   else if (keep && s) emit('markAdd', 'note', { at: t.at, text: s, size: 'm' })
@@ -532,6 +533,7 @@ function key(e) {
   else if (e.key === 'Alt' && d?.moved) track({ clientX: d.ev.clientX, clientY: d.ev.clientY, altKey: down })   // ⌥ 按下 / 松开：当场重算吸附
   else if (!down) return
   else if (e.key === 'Escape' && !d && !bd.value && !dialogUp() && bendSel.value != null) { e.stopImmediatePropagation(); bendSel.value = null }
+  else if (mod && /^[zy]$/i.test(e.key) && (d || pd.value || bd.value || md.value)) { e.preventDefault(); e.stopImmediatePropagation() }   // 手里正拖着东西：先不撤销
   else if ((e.key === 'Delete' || e.key === 'Backspace') && (bd.value || md.value)) { e.preventDefault(); e.stopImmediatePropagation() }   // 正拖着拐点、文字、框：不删
   else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod && !e.repeat && !dialogUp() && bendSel.value != null && bends.value[bendSel.value - 1]) { e.preventDefault(); e.stopImmediatePropagation(); delBend() }
   else if (e.key === 'Escape' && (d || box.value || pd.value || bd.value || md.value)) { e.stopImmediatePropagation(); stop() }
@@ -677,7 +679,7 @@ function mmKey(e) {
         </g>
       </template>
     </TwinSchematic2D>
-    <input v-if="tx" ref="txEl" v-model="tx.text" class="ted-text" :style="txStyle" :maxlength="tx.kind === 'area' ? 30 : 80" :aria-label="tx.kind === 'area' ? '区域框标题' : '文字内容'" :placeholder="tx.kind === 'area' ? '标题，可以不写' : '打字，回车完成'" data-testid="twin-text" @keydown="txKey" @blur="doneText(true)" @pointerdown.stop @dblclick.stop />
+    <input v-if="tx" ref="txEl" :value="tx.text" @input="tx && (tx.text = $event.target.value)" class="ted-text" :style="txStyle" :maxlength="tx.kind === 'area' ? 30 : 80" :aria-label="tx.kind === 'area' ? '区域框标题' : '文字内容'" :placeholder="tx.kind === 'area' ? '标题，可以不写' : '打字，回车完成'" data-testid="twin-text" @keydown="txKey" @blur="doneText(true)" @pointerdown.stop @dblclick.stop />
     <Transition name="ted-fade"><div v-if="marking || dragHint !== null || (placing && !preview) || pipeHint ? true : hint" class="ted-hint" :class="pd?.snap && (pd.ok ? 'ted-hint-ok' : 'ted-hint-bad')" data-testid="twin-hint">
       <template v-if="marking"><span>{{ tool === 'note' ? '在画布上点一下，直接打字 · 回车完成' : '在画布上拖出一个框 · 松开打标题' }}</span><kbd>Esc</kbd><span class="opacity-70">回到选择</span></template>
       <template v-else-if="pipeHint === 'idle'"><span>从接口拖到另一个接口 · 松开完成</span><kbd>Esc</kbd><span class="opacity-70">取消</span><kbd>V</kbd><span class="opacity-70">回到选择</span></template>
