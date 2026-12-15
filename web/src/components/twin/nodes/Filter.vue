@@ -18,10 +18,10 @@ const st = (x) => (x.pv?.value != null ? `${fmtVal(x.pv)} ${x.pv.unit || ''}`.tr
   <template v-else-if="o === 'h'">
     <Tile :x="x" :w="30" :h="42" :rx="9" :cy="31" :badge="false"><path d="M-9,-11h18M-9,-4h18M-9,3h18M-9,10h18" class="tw-sym thin dash" /></Tile>
     <Tile :x="x" :w="44" :h="20" :rx="5"><path d="M-10,0h20m-5,-4l5,4l-5,4" class="tw-sym thin" /></Tile>
-    <Lbl :x="x" :at="[0, 71]" :w="x.n.w" :st="st(x)" :fit="!!x.pv" />
+    <Lbl :x="x" :at="[0, 71]" :w="x.n.w" :st="st(x)" :fit="!!x.dev.has_points" />
   </template>
   <template v-else>
     <Tile :x="x" :w="40" :h="56" :rx="9"><path d="M-12,-12h24M-12,-4h24M-12,4h24M-12,12h24" class="tw-sym thin dash" /></Tile>
-    <Lbl :x="x" :at="[34, -4]" a="start" :w="x.n.w / 2 - 40" :st="st(x)" :fit="!!x.pv" />
+    <Lbl :x="x" :at="[34, -4]" a="start" :w="x.n.w / 2 - 40" :st="st(x)" :fit="!!x.dev.has_points" />
   </template>
 </template>

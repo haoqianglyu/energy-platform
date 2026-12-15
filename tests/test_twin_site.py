@@ -274,7 +274,7 @@ class BoundFilterWorkshopTest(unittest.TestCase):
         devs, d = self.live({"f1": {"dp": "ai:dp1"}, "ws": {"flow": "fm:flow"}},
                             {"ai:dp1": (6.2, "GOOD", 1.0, "active", 1), "fm:flow": (120.4, "GOOD", 1.0, "active", 1)})
         self.assertTrue(all(x["has_points"] for x in devs))
-        for k, key, val, unit in (("f1", "dp", 6, "kPa"), ("ws", "flow", 120, "m³/h")):
+        for k, key, val, unit in (("f1", "dp", 6.2, "kPa"), ("ws", "flow", 120.4, "m³/h")):
             self.assertEqual((d[k]["state"], d[k]["label"]), ("MEASURED", "实测"))
             v, = d[k]["values"]
             self.assertEqual((v["key"], v["value"], v["unit"], v["kind"]), (key, val, unit, "measured"))
@@ -295,7 +295,7 @@ class BoundFilterWorkshopTest(unittest.TestCase):
             _, d = self.live({"f1": {"dp": {"point": "ai:dp1", "label": lb}}}, {"ai:dp1": (0.0, "BAD_OPEN", 1.0, "active", 1)})
             self.assertEqual((d["f1"]["state"], d["f1"]["label"]), ("FAULT", f"{lb or 'dp'} 断线"))
         _, d = self.live({"f1": {"dp": {"point": "ai:dp1", "ma": [0, 100]}}}, {"ai:dp1": (6.4, "GOOD", 1.0, "active", 1)})
-        self.assertEqual(d["f1"]["values"][0]["value"], 6)   # 不反算成电流
+        self.assertEqual(d["f1"]["values"][0]["value"], 6.4)   # 不反算成电流
 
     def test_unbound_unchanged(self):
         devs, d = self.live({}, {})

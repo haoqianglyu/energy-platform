@@ -3,7 +3,7 @@
 import Tile from './Tile.vue'
 import Lbl from './Lbl.vue'
 import { fmtVal, stText } from '../../../twin/state.js'
-import { nodeProps, fitText, stLabel } from './common.js'
+import { nodeProps, fitText, fitState, stLabel } from './common.js'
 
 defineProps(nodeProps)
 const W = { h: 120, v: 140 }
@@ -17,7 +17,7 @@ const num = (v) => fmtVal(v, typeof v.value === 'number' && Math.abs(v.value) >=
       <path d="M-9,9v-11l6,4v-4l6,4v-11h5v18z" class="tw-sym thin" />
     </g>
     <text class="tw-tag" :x="-W[o] / 2 + 46" :y="x.pv ? -3 : 4">{{ fitText(`至${x.dev.name}`, W[o] - 54) }}</text>
-    <text v-if="x.pv && x.pv.value == null" class="tw-st" :class="`st-${x.v.st}`" :x="-W[o] / 2 + 46" y="13"><title>{{ stText(stLabel(x.v.label)) }}</title>{{ fitText(stText(stLabel(x.v.label)), W[o] - 54, 11) }}</text>
+    <text v-if="x.pv && x.pv.value == null" class="tw-st" :class="`st-${x.v.st}`" :x="-W[o] / 2 + 46" y="13"><title>{{ stText(stLabel(x.v.label)) }}</title>{{ fitState(stText(stLabel(x.v.label)), W[o] - 54) }}</text>
     <text v-else-if="x.pv" class="tw-val" :x="-W[o] / 2 + 46" y="13">{{ num(x.pv) }}<tspan class="tw-unit" dx="3">{{ x.pv.unit }}</tspan></text>
   </Tile>
   <Lbl :x="x" :at="[0, o === 'h' ? 43 : 37]" :w="x.n.w" name="" tag="" st="" />
