@@ -1067,6 +1067,8 @@ class CounterTest(unittest.TestCase):
         self.assertIsNone(h["series"][0]["increment"])
         self.assertIn("get_daily", h["series"][0]["counter"])
         self.assertNotIn("stats", h["series"][0])
+        h = turn.only_found("get_history", {"series": [{"id": "c1:energy_exp_kwh", "rows": [], "stats": {}}]})
+        self.assertEqual(h["series"][0]["counter"], chat.COUNTER_EXPORT_HIST)   # 反向电能没有按天用量，不指去 get_daily
 
 
 class PickTermTest(unittest.TestCase):
