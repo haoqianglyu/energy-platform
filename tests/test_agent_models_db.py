@@ -170,9 +170,15 @@ class AgentModelsDbTest(unittest.TestCase):
         self.assertEqual([mk("A", n).status_code for n in (pub, hidden)], [409, 201])   # 公共的已有就用公共的；停用的看不见，不透露
         bid = a.json()["id"]
         brands = lambda who: {b["id"]: b for b in self.req(who, "GET", "/brands").json()["items"]}   # noqa: E731
-        self.assertEqual([(brands(w)[bid]["visibility"], brands(w)[bid]["mine"], brands(w)[bid]["owner_name"]) for w in ("A", "platform")],
-                         [("private", True, None), ("private", False, "zz 写型号")])
+        self.assertEqual([(brands(w)[bid]["visibility"], brands(w)[bid]["mine"], brands(w)[bid]["owner_name"], brands(w)[bid]["owner_id"]) for w in ("A", "platform")],
+                         [("private", True, None, self.A), ("private", False, "zz 写型号", self.A)])
         self.assertNotIn(bid, brands("B"))
+        alias = f"zz别{uuid.uuid4().hex[:6]}"
+        patch = lambda *al: self.req("A", "PATCH", f"/brands/{bid}", json={"aliases": list(al)}).status_code   # noqa: E731
+        self.assertEqual(patch(alias), 200)
+        self.su.execute("INSERT INTO device_brand (code, name) VALUES (%s, %s)", (f"zz-am-{uuid.uuid4().hex[:6]}", alias))   # 平台后建的公共品牌撞上了
+        self.assertEqual([patch(alias, f"{alias}x"), patch(alias, f"{alias}x", pub), patch()], [200, 409, 200])   # 原来就有的别名不拦，新加的照查
+        self.assertEqual(patch(alias), 409)
         self.assertEqual((brands("A")[self.brand]["visibility"], brands("A")[self.brand]["mine"]), ("public", False))
         m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": bid, "model_no": "ZZ-AM-B1"})
         self.assertEqual(m.status_code, 201, m.text)
@@ -239,6 +245,17 @@ class AgentModelsDbTest(unittest.TestCase):
         self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (b, m))
         self.assertEqual(self.req("A", "GET", "", params={"brand_id": b}).json()["total"], 1)   # 已经有它的型号：照常筛
 
+    def test_retired_model_with_idle_hardware_is_listed(self):
+        """停产的公共型号：名下有闲置硬件的服务商筛停产时看得到，别家和不筛时看不到。开关关着也一样。"""
+        m = self.models["pub"]["m"]
+        self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (m,))
+        a = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", m, f"ZZ-{uuid.uuid4().hex[:8]}")[0]
+        self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (self.A, a))
+        see = lambda who, **kw: m in [x["id"] for x in self.req(who, "GET", "", params={"category": "zz_am_agent", **kw}).json()["items"]]   # noqa: E731
+        for on in "10":
+            with mock.patch.dict(os.environ, {"AGENT_MODELS": on}):
+                self.assertEqual([see("A", status="active,retired"), see("A"), see("B", status="active,retired")], [True, False, False])
+
     def test_own_brand_lock_is_shown(self):
         a = self.brand_of(self.A)
         m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": a, "model_no": "ZZ-AM-LK"}).json()["id"]
@@ -252,9 +269,10 @@ class AgentModelsDbTest(unittest.TestCase):
         self.assertEqual([set(get("A", **kw)) for kw in ({}, {"visibility": "public"}, {"visibility": "private"})],
                          [{ids["pub"], ids["A"]}, {ids["pub"]}, {ids["A"]}])
         self.assertEqual(set(get("platform", visibility="private")), {ids["A"], ids["B"]})
-        f = lambda x: (x["visibility"], x["mine"], x["owner_name"])   # noqa: E731
-        self.assertEqual([f(get(w)[ids["A"]]) for w in ("A", "platform")], [("private", True, None), ("private", False, "zz 写型号")])
-        self.assertEqual(f(self.req("A", "GET", f"/{ids['A']}").json()["model"]), ("private", True, None))
+        f = lambda x: (x["visibility"], x["mine"], x["owner_name"], x["owner_id"])   # noqa: E731
+        self.assertEqual([f(get(w)[ids["A"]]) for w in ("A", "platform")], [("private", True, None, self.A), ("private", False, "zz 写型号", self.A)])
+        self.assertEqual(f(get("A")[ids["pub"]]), ("public", False, None, None))
+        self.assertEqual(f(self.req("A", "GET", f"/{ids['A']}").json()["model"]), ("private", True, None, self.A))
         self.assertEqual(self.req("A", "GET", "", params={"visibility": "x"}).status_code, 400)
         with mock.patch.dict(os.environ, {"AGENT_MODELS": "0"}):
             got = get("A", visibility="private")                      # 关时不认这个筛选、不带新字段，同之前
