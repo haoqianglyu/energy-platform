@@ -37,7 +37,7 @@ def model_sql(m: str = "m", own: str = "%(vis_own)s") -> str:
 
 
 def mine_sql(m: str = "m", own: str = "%(vis_mine)s") -> str:
-    """型号 m 是自己的私有型号：看得到草稿、停用的，也能改。转成公共的不算（owner_agent_id 只剩署名）。
+    """型号 m 是自己的私有型号：看得到草稿、停用的，也能改。转成公共的不算（通过审核时归属也清空，P2-09b）。
     开关 AGENT_MODELS 关着时 vis_mine 是空的、恒为假：开过再关，读写都和没做这个功能时一样（启用的私有型号仍按 model_sql 看得到）。"""
     return f"({m}.visibility = 'private' AND {m}.owner_agent_id = ANY(CAST({own} AS bigint[])))"
 
