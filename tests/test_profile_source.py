@@ -2,7 +2,9 @@
 import copy
 import unittest
 
+from newco import api  # noqa: F401  先加载 api（api_admin_import 由它挂载）
 from newco.agent import profile_organize as PO, profile_source as PS
+from newco.api_admin_import import review_state
 
 
 def sheet(*rows):
@@ -49,6 +51,29 @@ class MissedTest(unittest.TestCase):
         short = pdf("SET_A 0 RW S 10", "SET_B 1 RO S 10", "SET_C 2 RW S 10", "SET_D 3 RO S 1", "Page 4 of 9", "Factor 10 means tenths")
         self.assertEqual(missed(short, [row(str(i), i) for i in range(3)]), ["3"])   # 短数字还要看后面跟的是不是读写
 
+    def test_far_numbers_and_reserved_words(self):
+        rows = [row(f"4010{i}", i) for i in range(3)]
+        lines = [f"4010{i} 电压{i} 1" for i in range(3)]
+        self.assertEqual(missed(pdf(*lines, "20261 年修订", "40103 备用电源电压 1", "40104 保留时间 1", "40105 RO 保留 1", "40106 UINT16 Reserved", "40107(0x6B) to 40109 Reserved"), rows),
+                         ["40103", "40104"])
+        bl = sheet(*((f"4010{i}", f"点{i}") for i in range(3)), ("40103", "保留"), ("40104", "备用泵频率"))
+        self.assertEqual(missed(bl, [row(f"4010{i}", 2 * i) for i in range(3)]), ["40104"])
+
+    def test_placeholder_neither_skews_address_mode_nor_gets_skipped(self):
+        """寄存器类型的 1000x 是十进制地址：占位行没有类型，不能当成离散输入把整表判乱，也不能自动跳过、让人看不见。"""
+        bl = pdf(*(f"1000{i} 点{i}" for i in range(1, 5)))
+        rows = [row(f"1000{i}", i - 1) for i in range(1, 4)]
+        for r in rows:
+            r["cells"]["type"]["v"] = "uint16"
+        st = review_state({"rows": check(bl, rows)}, None, None)
+        self.assertEqual([x["code"] for x in st["issues"] if x["field"] == "addr"], [])
+        self.assertEqual([x["code"] for x in st["errors"]], ["type_missing"])
+        self.assertIn((3, "addr"), [(p["row"], p["field"]) for p in st["pending"]])
+        fixed = review_state({"rows": check(bl, rows)}, {"cells": {"3:type": {"v": "uint16"}}}, None)
+        self.assertEqual((fixed["errors"], fixed["rows"][3]["point"]["addr"]), ([], 10004))
+        gone = review_state({"rows": check(bl, rows)}, {"cells": {"3:rw": {"v": "w"}}}, None)
+        self.assertEqual((gone["errors"], [p for p in gone["pending"] if p["row"] == 3]), ([], []))
+
     def test_range_second_line_and_modicon_rewrite_are_not_missed(self):
         bl = pdf("301001 (03E9) A", "301002 (03EA) B", "301003 (03EB) C", "301007 (03EF) to", "301012 (03F4)")
         self.assertEqual(missed(bl, [row(a, i) for i, a in enumerate(("301001", "301002", "301003", "301007"))]), [])
@@ -71,6 +96,9 @@ class MismatchTest(unittest.TestCase):
         self.assertEqual(flags([row("1", 0, "点2", 3)]), [["row_mismatch"]])         # 地址第 1 行、名称第 2 行
         self.assertEqual(flags([row("1", 0, "点1", 3)]), [None])                     # 名称的出处指错了，但同一行里确实有
         self.assertEqual([flags([row(a, 0)]) for a in ("0x1", "01", 1)], [[None]] * 3)   # 同一个数的别的写法
+        same = lambda v, t: PS.has_addr(v, t)   # noqa: E731
+        self.assertEqual([same("10", "16"), same("16", "10"), same("40001", "400010"), same("1", "11")], [False] * 4)   # 进制不明不算同一个，也不认半截
+        self.assertEqual([same("100", "0x64"), same("0064H", "64"), same("300101(0064)", "300101 (0064) -"), same("03e9", "x 03E9")], [True] * 4)
 
     def test_pdf_name_on_another_line_is_fine(self):
         bl = pdf("模式", "34 RW")

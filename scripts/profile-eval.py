@@ -147,6 +147,8 @@ def score(gold: dict, result: dict | None) -> dict:
 def _score(gold: dict, result: dict | None) -> dict:
     """result（None = 整理失败）→ {字段: [对, 参评], "rows": [配上, 标准], "pred": 模型出的行（不含保留行）, "extra", "issues", "addr_unsure"}。"""
     told_lost = [r for r in (result or {}).get("rows") or [] if "missed" in r.get("flag", [])]   # 程序照原文补的占位行：不算 AI 认出来的，只看漏的行有没有提示到
+    if told_lost:   # 核对页看得到的才算提示到了
+        told_lost = [r for r in review_state(result, None, gold.get("category"))["rows"] if "missed" in r.get("flag", []) and not any(x["level"] == "skip" for x in r["issues"])]
     if result:
         result = {**result, "rows": [r for r in result["rows"] if "missed" not in r.get("flag", [])]}
     rows = (result or {}).get("rows") or []
@@ -200,10 +202,14 @@ def _score(gold: dict, result: dict | None) -> dict:
                 if ci is not None and not good and f in CRITICAL and (ci, f) not in told and f not in blocked and ci not in skipped and not (f == "unit" and ci in split):
                     silent.append(f"{g['addr']}.{f}" + ("（整表提示过）" if (None, f) in told else ""))
     lost = [g for gi, g in enumerate(G) if gi not in pairs]
-    hinted = [g for g in lost if any(ok("addr", r["cells"]["addr"]["v"], g["addr"], mode) or profile_source.has_addr(g["addr"], r["cells"]["addr"]["v"]) for r in told_lost)]
+    free, hinted = list(told_lost), 0
+    for g in lost:   # 一行占位只抵一行漏的
+        if (k := next((k for k, r in enumerate(free) if ok("addr", r["cells"]["addr"]["v"], g["addr"], mode) or profile_source.has_addr(g["addr"], r["cells"]["addr"]["v"])), None)) is not None:
+            free.pop(k)
+            hinted += 1
     pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.fullmatch(str(c["name"] or ""))]
     return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues,
-            "scaled": scaled, "silent": silent, "lost": [len(hinted), len(lost)], "placeholders": len(told_lost), "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
+            "scaled": scaled, "silent": silent, "lost": [hinted, len(lost)], "placeholders": len(told_lost), "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
 
 
 # ---------- 假模型：照标准答案应答 ----------
@@ -219,11 +225,8 @@ class GoldModel:
         self.calls += 1
         part = messages[1]["content"].split("本片文字：", 1)[1]
         rows: dict = {}
-        pos = ""
-        for line in part.splitlines():
-            pos = m[1] if (m := re.match(r'(?:\[\d+\] )?("[^"]*") ', line)) else pos
-            for i, text in re.findall(r'\[(\d+)\](?:C\d+| "[^"]*") ("(?:[^"\\]|\\.)*")', line):
-                rows.setdefault(pos, []).append((int(i), json.loads(text)))
+        for n, line in enumerate(part.splitlines()):
+            rows[n] = [(int(i), json.loads(text)) for i, text in re.findall(r'\[(\d+)\](?:列\d+| "[^"]*") ("(?:[^"\\]|\\.)*")', line)]
         out = []
         for g in self.gold["rows"]:
             names = [str(x) for x in (g["name"] if isinstance(g["name"], list) else [g["name"]])]
