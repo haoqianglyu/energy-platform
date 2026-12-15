@@ -222,6 +222,13 @@ describe('恢复隐藏设备时不抢接口（#211 Opus 第 1 轮建议 1）', (
     const h = hideNode(o, 'hdr'), b = restoreNode(h.overlay, 'hdr', h.stash, A, OWN), r = followRoutes(b, XY(h.overlay), XY(b), full(b))
     expect(r.lost).toEqual([]); expect(r.overlay.views['2d'].pipes.p4).toEqual(P)
   })
+  test('从没挪过设备的站：第一次拖绕行管道的拐点，线头也接到接口上', () => {
+    const A = air(), full = (o) => { const l = applyOverlay(A, o); return { ...l, view2d: { ...l.view2d, nodes: l.view2d?.nodes || freeze2D(l) } } }
+    let o = takeover(emptyOverlay(), lay(), A); o = connectPipe(o, applyOverlay(A, o), { id: 'n', from: { id: 'hdr', port: 'b2' }, to: { id: 'v1', port: 'in4' } }, OWN); const id = 'p4', f = routes2D(full(o)).find((r) => r.p.id === id)?.pts
+    const L = applyOverlay(A, o); expect(L.view2d?.nodes).toBeUndefined()
+    const s = setRoute(o, id, moveBend(f, 1, [f[1][0] + 20, f[1][1]]), { auto: A, layout: L, freeze: () => freeze2D(L) }), d = L.devices.find((x) => x.id === 'v1')
+    expect(f[0][0]).not.toBe(freeze2D(L).v1[0] + portOffset(d, 'out', { w: 0 })[0]); expect(s.views['2d'].pipes[id][0]).toEqual([freeze2D(L).v1[0] + portOffset(d, 'out', { w: 0 })[0], f[0][1]])
+  })
   test('没写 id 的管道：打开时按原位置补编号，少一台设备也不往前串', () => {
     const t = takeover(emptyOverlay(), lay()), bare = { ...t, topology: { ...t.topology, pipes: t.topology.pipes.map(({ id, ...q }) => q) } }
     expect(on(bare, less('c1'))).toEqual(['p2', 'p3', 'p4', 'p5'])

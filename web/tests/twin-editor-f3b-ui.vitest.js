@@ -11,6 +11,7 @@ vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
 vi.mock('../src/admin/twin3d.js', () => ({ twin3dOk: () => false, env3d: () => ({ phone: false, webgl2: true, dpr: 1 }) }))
 import { me } from '../src/admin/me.js'
+import { ApiError } from '../src/admin/api.js'
 import { OVERLAY_SCHEMA, relayout, applyOverlay } from '../src/admin/twin-editor/model.js'
 import { addMark, setMark, removeMark, moveMark, inside, resize, areaAt } from '../src/admin/twin-editor/marks.js'
 import { noteBox } from '../src/twin/marks.js'
@@ -40,14 +41,14 @@ const SHOP = { id: 'm-shop0001', template: 'zone.workshop', name: '喷涂车间'
 // 固化过的整张图 + 喷涂车间（在用气车间下面），总管 b2 接到它：一根 Z 形的管
 const DRAFT = { schema: OVERLAY_SCHEMA, assets: { add: [SHOP], patch: { hdr: { ports: ['a', 'b', 'b2'] } } }, views: { '2d': { nodes: { ...pos, [SHOP.id]: [pos.ws[0], pos.ws[1] + 220] } } },
   topology: { pipes_mode: 'manual', pipes: [...AIR().topology.pipes.map((p) => ({ id: p.id, from: p.a.join(':'), to: p.b.join(':'), medium: 'air' })), { id: 'p-shop', from: 'hdr:b2', to: `${SHOP.id}:a`, medium: 'air' }] } }
-async function open({ draft = DRAFT, layout = AIR } = {}) {
+async function open({ draft = DRAFT, layout = AIR, tpls = [] } = {}) {
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   me.value = fixtureMe('platform_admin')
   Object.assign(api, {
     project: async () => ({ id: 21, code: 'st-21', name: '一号空压站', tenant: { id: 1, name: '华东精密' } }), twin: async () => ({ station_id: 21, source: 'db', published: { id: 7, seq: 7, mode: 'overlay' }, draft_rev: 3, draft: null, can_edit: true, issues: {}, devices: {} }),
     twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA, assets: [{ id: 'hdr', ports: ['a', 'b'] }] }),
     twinDraft: async () => ({ draft_rev: 5, mode: 'overlay', content: draft }), twinPreview: async () => ({ layout: layout(), issues: [] }),
-    twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })), twinLibrary: async () => ({ templates: [], points: [] }),
+    twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })), twinLibrary: async () => ({ templates: tpls, points: [] }),
   })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }] })
   router.push('/projects/21/twin'); await router.isReady()
@@ -218,6 +219,21 @@ describe('自审查出的几处', () => {
   })
   test('切到管道工具：标注不再选中；重新排布前说明标注留在原处', async () => {
     const { cv } = await open(); await addNote([300, 600], '甲'); await press('p'); expect(cv.props('mark')).toBeNull(); await press('Delete'); expect(V(await save()).notes).toHaveLength(1)
+    document.querySelector('[aria-label^="重新自动排布"]').click(); await settle(); expect($('twin-editor-ask').textContent).toContain('文字和区域框留在原处')
+  })
+  test('重做、载入对方的版本之后也不留着标注的选中', async () => {
+    const { cv } = await open(); await addNote([300, 600], '甲'); await addNote([300, 700], '乙'); const pick = async (y) => { await down([305, y]); await up() }
+    await pick(595); await press('Delete'); await press('z', { metaKey: true }); await pick(595); expect(cv.props('mark')).toMatchObject({ i: 0, text: '甲' })
+    await press('z', { metaKey: true, shiftKey: true }); expect(cv.props('mark')).toBeNull(); await press('Delete'); expect(V(await save()).notes.map((n) => n.text)).toEqual(['乙'])
+    await pick(695); expect(cv.props('mark')).toMatchObject({ i: 0 })
+    const theirs = { ...DRAFT, views: { '2d': { ...DRAFT.views['2d'], notes: [{ at: [300, 800], text: '别人的' }] } } }
+    api.twinDraft = async () => ({ draft_rev: 9, mode: 'overlay', content: theirs })
+    api.twinSaveDraft = vi.fn().mockRejectedValue(new ApiError(409, 'HTTP 409', 'draft_conflict', undefined, undefined, { message: '别人刚改过', draft_rev: 9, by: '李工', at: '2026-12-10T06:00:00Z' }))
+    $('twin-mark-size').querySelector('[data-size="l"]').click(); await settle(); $('twin-save').click(); await settle(); $('twin-conflict-load').click(); await settle()
+    expect($('twin-marks').textContent).toContain('别人的'); expect($('twin-mark')).toBeNull()
+  })
+  test('文字工具开着时点左栏的示意图元：回到选择工具，点画布放下的是图元', async () => {
+    const { cv } = await open({ tpls: [{ name: 'manifold.block', label: '分气块', type: 'header' }] }); await press('t'); $('twin-lib-tiles').querySelector('[data-template]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); await settle(); expect($('twin-canvas').dataset.tool).toBe('select'); expect(cv.props('placing')).toBeTruthy()
   })
   test('整幅图包住长标题；字号写错的按小号', () => {
     const L = { ...AIR(), view2d: { nodes: pos, areas: [{ rect: [3000, 0, 60, 60], label: 'WIDE WORKSHOP TITLE NUMBER 2' }], notes: [{ at: [0, 0], text: 'x', size: 'toString' }] } }, f = frame2D(L)

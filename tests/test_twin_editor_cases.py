@@ -85,6 +85,12 @@ class LedgerChangeTest(unittest.TestCase):
         self.assertEqual(got["p3"], (["c3", "out"], ["v1", "in3"]))
         self.assertEqual(self.open_ports, [])   # 断的那根已经报过，空出来的 v1:in1 不再报一遍（#221 Opus 第 1 轮建议 2）
 
+    def test_missing_port_still_reports_the_open_one(self):
+        """设备还在、只是接口没了（换了模板）：空出来的接口照报。"""
+        ps = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        self.build([], [{**ps[0], "from": "c1:zz"}] + ps[1:])
+        self.assertTrue([m for m in self.open_ports if "v1" in m and "in1" in m], self.open_ports)
+
     def test_device_back_after_its_port_was_reused(self):
         pipes = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
         pipes = [p for p in pipes if p["id"] != "p2"] + [{"id": "p-new", "from": "c2:out", "to": "v1:in3", "medium": "air"}]

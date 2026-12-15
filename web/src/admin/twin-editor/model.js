@@ -572,11 +572,11 @@ export function swapPipe(ov, layout, id) {
   return o
 }
 // ---------------- F3：拐点（编辑器设计 §4.2「走线」；几何在 bends.js） ----------------
-/** 一根管（改动层格式）两头的接口在图上的位置 [起点, 终点]；算不出的是 null。N：坐标 */
-function portsAt(p, layout, N) {
-  const look = layout && autoLook(layout)
+/** 一根管（改动层格式）两头的接口在图上的位置 [起点, 终点]；算不出的、画成长母管（bars）的是 null。N：坐标 */
+function portsAt(ov, p, layout, N) {
+  const look = layout && autoLook(layout), bars = obj(getIn(ov, ['views', '2d', 'bars']))   // 编辑器合并出来的图不带 bars，看改动层
   return [p.from, p.to].map((e) => {
-    const m = endOf(e), d = m && arr(layout?.devices).find((x) => x.id === m[0]), o = d && isPos(N[m[0]]) && !layout.view2d?.bars?.[m[0]] && portOffset(d, m[1], box2D(d, look))
+    const m = endOf(e), d = m && arr(layout?.devices).find((x) => x.id === m[0]), o = d && isPos(N[m[0]]) && !bars[m[0]] && portOffset(d, m[1], box2D(d, look))
     return o ? [N[m[0]][0] + o[0], N[m[0]][1] + o[1]] : null
   })
 }
@@ -590,8 +590,10 @@ export function setRoute(ov, id, pts, ctx) {
   const p = manualPipes(o).find((x) => x.id === id)
   if (!p) return o   // 管道已经没了
   // 自动走线绕行时从图元外框边上起笔：存下来之前把两头接到接口上，不然线头和图元之间一直留一段空
-  const N = obj(ctx?.layout?.view2d?.nodes), to = portsAt(p, ctx?.layout, N), d = (e, q) => (e ? [e[0] - q[0], e[1] - q[1]] : [0, 0])
-  pts = followEnds(pts, d(to[0], pts[0]), d(to[1], pts[pts.length - 1])) || pts
+  // 只补横向差的那一截：线头和接口一样高、横着出线。接口在出线的反方向（从设备另一边绕出去的）不接，不然线会横穿设备
+  const N = { ...obj(ctx?.layout?.view2d?.nodes), ...pinnedOf(o) }, at = portsAt(o, p, ctx?.layout, N), mid = [p.from, p.to].map((e) => N[endOf(e)?.[0]]?.[0])
+  const gap = (i, q, n) => { const e = at[i], s = Math.sign(n[0] - q[0]); return e && s && n[1] === q[1] && Math.abs(e[1] - q[1]) <= 1 && (e[0] - mid[i]) * s > 0 ? [e[0] - q[0], 0] : [0, 0] }
+  pts = followEnds(pts, gap(0, pts[0], pts[1]), gap(1, pts[pts.length - 1], pts[pts.length - 2])) || pts
   const a = pts[0], z = pts[pts.length - 1], r = (v, k) => (v === a[k] || v === z[k] ? v : Math.round(v))   // 自动走线的中点可能带半像素；和接口对齐的不动
   setIn(o, [...ROUTES, id], pts.map((q) => [r(q[0], 0), r(q[1], 1)]))
   return pinEnds(o, obj(ctx?.layout?.view2d?.nodes))
@@ -618,7 +620,7 @@ export function followRoutes(ov, before, after, layout) {
     const free = new Map(routes2D({ ...layout, view2d: { ...layout.view2d, nodes: after, pipes: {} } }).map((x) => [x.p.id, x.pts]))
     const near = (a, b) => Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1
     for (const k of fresh) {   // 线头在接口上，或者在自动走线现在起笔的地方，都算没脱开
-      const f = free.get(k), p = r.pipes[k], at = portsAt(manualPipes(ov).find((x) => x.id === k), layout, after), ok = (q, i) => [at[i], f[i ? f.length - 1 : 0]].some((e) => e && near(e, q))
+      const f = free.get(k), p = r.pipes[k], at = portsAt(ov, manualPipes(ov).find((x) => x.id === k), layout, after), ok = (q, i) => [at[i], f[i ? f.length - 1 : 0]].some((e) => e && near(e, q))
       if (f && !(ok(p[0], 0) && ok(p[p.length - 1], 1))) { delete r.pipes[k]; r.lost.push(k) }
     }
   }
