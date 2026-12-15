@@ -31,12 +31,13 @@ async function look() {   // 按打算并入的品牌查相近的型号；没查
 watch(() => [f.brand, f.brand_id], look)
 const same = computed(() => f.similar.find((x) => x.same_no)?.model_no || '')
 /** 没收到回复：请求可能还在后台跑，隔一会儿查一次，等状态变了或时间到（等待和读取都不超过剩下的时间）。返回最后读到的状态，读不出来是 null */
-async function settled(id, total) {
-  const end = Date.now() + total, rest = (n) => Math.min(n, end - Date.now())
+async function settled(id, once) {   // once = 「再查一次」：读到什么状态都算数，不等它变
+  const end = Date.now() + (once ? DECIDE_POLL.wait : DECIDE_POLL.total), rest = (n) => Math.min(n, end - Date.now())
   let st = null
   while (!gone && rest(1) > 0) {
-    try { st = (await api.modelSubmission(id, { signal: AbortSignal.timeout(rest(DECIDE_POLL.wait)) }))?.status || null } catch { st = null }
-    if (st && st !== 'pending') break
+    const wait = rest(DECIDE_POLL.wait)
+    try { st = (await api.modelSubmission(id, { signal: AbortSignal.timeout(wait) }))?.status || null } catch { if (wait === DECIDE_POLL.wait) st = null }   // 时间不够被掐断的不算，留着前面读到的
+    if (st && (once || st !== 'pending')) break
     if (rest(1) > 0) await new Promise((r) => setTimeout(r, rest(DECIDE_POLL.ms)))
   }
   return st
@@ -53,7 +54,7 @@ async function go() {
     if (gone) return
     if (noReply(e)) {
       f.checking = true
-      const st = await settled(id, f.unknown ? DECIDE_POLL.wait : DECIDE_POLL.total)
+      const st = await settled(id, f.unknown)
       if (gone) return
       f.unknown = !st
       if (st && st !== 'pending') { toast.info(`${props.sub.model_no} 现在是「${SUB_STATUS[st]}」`); kind.value = ''; emit('done') }

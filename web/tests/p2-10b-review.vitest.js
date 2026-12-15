@@ -123,6 +123,18 @@ describe('平台审核型号', () => {
     api.modelSubmission = async () => det({ status: 'approved' }); await click('rv-ok')
     expect([shown('rv-dialog'), $('rv-status').textContent, api.approveSubmission.mock.calls.length, api.rejectSubmission.mock.calls.length]).toEqual([false, '已通过', 1, 0])
   })
+  test('前面读到待审核、最后一次被掐断：按待审核算，按钮恢复；「再查一次」读到待审核马上放开', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => ({ ms })), slow = (ms) => (_, { signal } = {}) => new Promise((f, no) => { setTimeout(() => (signal && signal.ms < ms ? no(new TypeError('timeout')) : f(det())), Math.min(ms, signal?.ms ?? 0)) })
+    try {
+      await open({}); await click('rv-approve'); api.approveSubmission = vi.fn(async () => { throw new TypeError('network') })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      api.modelSubmission = vi.fn(slow(3000)); $('rv-ok').click(); await vi.advanceTimersByTimeAsync(DECIDE_POLL.total)   // 0–3、5–8 读到，10–12 被掐断
+      expect([api.modelSubmission.mock.calls.length, $('rv-ok').textContent, $('rv-err').textContent.includes('还是待审核')]).toEqual([3, '通过', true])
+      api.modelSubmission = async () => { throw new TypeError('network') }; $('rv-ok').click(); await vi.advanceTimersByTimeAsync(DECIDE_POLL.total); expect($('rv-ok').textContent).toBe('再查一次')
+      api.modelSubmission = vi.fn(slow(2000)); $('rv-ok').click(); await vi.advanceTimersByTimeAsync(2000); expect([api.modelSubmission.mock.calls.length, $('rv-ok').textContent, $('rv-ok').disabled]).toEqual([1, '通过', false])
+      expect(api.approveSubmission.mock.calls.length).toBe(2)
+    } finally { vi.useRealTimers(); limit.mockRestore() }
+  })
   test('重读失败留着页面；单号不存在说中文；切换提交单时慢的旧请求不盖新的', async () => {
     await open({}); await click('rv-approve'); api.approveSubmission = async () => { throw new ApiError(409, '型号正被其他操作使用，请稍后重试', 'state_changed') }; api.modelSubmission = async () => { throw new TypeError('network') }
     await click('rv-ok'); expect([shown('rv-dialog'), !!$('rv-status'), document.body.textContent.includes('加载失败')]).toEqual([true, true, true])
