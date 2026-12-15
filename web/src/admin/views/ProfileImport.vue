@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { createPoller } from '@/lib/usePolling.js'
 import { api } from '../api.js'
 import { me } from '../me.js'
-import { IMPORT_STATUS, IMPORT_TONE, costText, importBusy, importCancellable, importErrText, importOn, importTime, sizeText } from '../profileImport.js'
+import { IMPORT_STATUS, IMPORT_TONE, costText, importBusy, importCancellable, importErrText, importOn, importTime, replyLost, sizeText } from '../profileImport.js'
 
 const POLL_MS = 3000
 const route = useRoute(), router = useRouter()
@@ -35,7 +35,11 @@ async function tick() {
   const my = seq, id = iid.value
   let x
   try { x = (await api.profileImports({ model_id: mid.value, page_size: 20 })).items.find((i) => i.id === id) || await api.profileImport(id) }
-  catch (e) { if (my === seq) stale.value = true; throw e }
+  catch (e) {
+    if (my === seq && !replyLost(e) && e.status !== 429) { seq++; poller.stop(); err.value = importErrText(e); return }   // 会话过期、开关关了、没权限：重试没用，停下说原因
+    if (my === seq) stale.value = true
+    throw e
+  }
   if (my !== seq || !d.value) return
   stale.value = false
   if (x.status !== d.value.status && !importBusy(x.status)) return load()   // 跑完了：读一次详情，轮询停
@@ -79,7 +83,8 @@ const rowCount = computed(() => (Array.isArray(d.value?.result?.rows) ? d.value.
         <li v-for="(s, i) in STEPS" :key="s" class="flex items-center gap-1.5" :class="i > at && 'text-muted-foreground'" :aria-current="i === at ? 'step' : undefined">
           <Check v-if="i < at" class="size-4 text-[var(--ui-success)]" /><LoaderCircle v-else-if="i === at && importBusy(d.status)" class="size-4 animate-spin motion-reduce:animate-none" /><span v-else class="grid size-4 place-items-center text-xs tabular-nums">{{ i + 1 }}</span>{{ s }}</li>
       </ol>
-      <p v-if="importBusy(d.status)" class="text-sm text-muted-foreground" aria-live="polite" data-testid="import-waiting">{{ d.status === 'uploaded' ? '文件收到了，正在排队。' : 'AI 正在整理寄存器表，一般几分钟。' }}可以先离开，回到型号详情能看到进度。</p>
+      <p class="sr-only" role="status" data-testid="import-live">{{ IMPORT_STATUS[d.status] }}</p>
+      <p v-if="importBusy(d.status)" class="text-sm text-muted-foreground" data-testid="import-waiting">{{ d.status === 'uploaded' ? '文件收到了，正在排队。' : 'AI 正在整理寄存器表，一般几分钟。' }}可以先离开，回到型号详情能看到进度。</p>
       <p v-if="stale && importBusy(d.status)" class="text-sm text-[var(--ui-warning)]" data-testid="import-stale">暂时连不上服务器，正在重试。</p>
       <div v-if="d.status === 'failed'" class="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert" data-testid="import-failed"><CircleAlert class="mt-0.5 size-4 shrink-0 text-destructive" />
         <div class="min-w-0"><p class="font-medium">这次没整理成功</p><p class="mt-1 [overflow-wrap:anywhere]">{{ d.error || '没有记下原因' }}</p></div></div>

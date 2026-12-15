@@ -10,7 +10,7 @@ import FileDropZone from './FileDropZone.vue'
 import TickBox from './TickBox.vue'
 import { api } from '../api.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
-import { IMPORT_ACCEPT, IMPORT_MAX_MB, fileProblem, importErrText, scopeHint, sizeText } from '../profileImport.js'
+import { IMPORT_ACCEPT, IMPORT_MAX_MB, fileProblem, importErrText, replyLost, scopeHint, sizeText } from '../profileImport.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const props = defineProps({ modelId: { type: Number, required: true }, variant: { type: Object, default: null } })
@@ -32,7 +32,7 @@ async function submit() {
     open.value = false; emit('created', r)
   } catch (e) {
     // 没收到回复 ≠ 没传上去：直接重传可能再花一次钱，先让人看导入记录
-    if (e?.status) err.value = importErrText(e); else { err.value = '没收到服务器回复，文件可能已经传上去了。先关掉窗口看看导入记录里有没有，没有再重传。'; emit('unsure') }
+    if (!replyLost(e)) err.value = importErrText(e); else { err.value = '没收到服务器回复，文件可能已经传上去了。先关掉窗口看看导入记录里有没有，没有再重传。'; emit('unsure') }
   } finally { busy.value = false }
 }
 const toggle = (o) => { if (!busy.value) open.value = o }

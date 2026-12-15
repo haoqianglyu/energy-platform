@@ -27,6 +27,12 @@ export const scopeHint = (f) => ({ pdf: { label: '只看哪几页（选填）', 
 export const sizeText = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round((n || 0) / 1024))} KB`)
 export const costText = (n) => (n > 0 && n < 0.01 ? '不到 0.01 元' : `${(+n || 0).toFixed(2)} 元`)
 export const importTime = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
-/** 这组接口的报错原话就是给人看的中文，不走 errText 按关键词的翻译（「50 次」「code」会被误翻） */
-export const importErrText = (e) => (e?.status === 403 ? '没有权限执行此操作' : typeof e?.detail === 'string' && e.detail ? e.detail.replace(/(任务已?是) ([a-z_]+)/, (m, a, k) => (IMPORT_STATUS[k] ? `${a}「${IMPORT_STATUS[k]}」` : m))
-  : e?.status ? (e.message || '请求失败').replace(/(^|；)(?:query\.|body\.)?\w+: /g, '$1') : '网络不通，请稍后再试')
+/** 没回复或网关 5xx：请求可能已经办成了，也可能没有 */
+export const replyLost = (e) => !e?.status || e.status >= 500
+/** 这组接口的报错原话就是给人看的中文，不走 errText 按关键词的翻译（「50 次」「code」会被误翻）；422 拼出来的「file: 」这类字段名去掉 */
+export function importErrText(e) {
+  if (e?.status === 403) return '没有权限执行此操作'
+  if (replyLost(e)) return '暂时连不上服务器，请稍后再试'
+  return (typeof e.detail === 'string' && e.detail || e.message || '请求失败').replace(/(^|；)[a-z_.[\]\d]+: /g, '$1')
+    .replace(/(任务已?是) ([a-z_]+)/, (m, a, k) => (IMPORT_STATUS[k] ? `${a}「${IMPORT_STATUS[k]}」` : m))
+}

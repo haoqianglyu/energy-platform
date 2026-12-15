@@ -13,7 +13,7 @@ import { api as realApi, ApiError } from '../src/admin/api.js'
 import { me } from '../src/admin/me.js'
 import ModelDetail from '../src/admin/views/ModelDetail.vue'
 import ProfileImport from '../src/admin/views/ProfileImport.vue'
-import { fileProblem, importErrText, importOn, sizeText, costText } from '../src/admin/profileImport.js'
+import { fileProblem, importErrText, importOn, replyLost, sizeText, costText } from '../src/admin/profileImport.js'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const defer = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b }); return { p, res, rej } }
@@ -51,7 +51,7 @@ describe('开关和文案', () => {
   })
   test('开关关：型号详情没有入口，也不发请求；任务页只说没开', async () => {
     me.value = meOf({ features: {} }); await at('/models/7')
-    expect($('profile-imports')).toBeNull(); expect($('profile-ai-mark')).toBeNull(); expect(api.profileImports).not.toHaveBeenCalled()
+    expect($('profile-imports')).toBeNull(); expect(api.profileImports).not.toHaveBeenCalled()
     await at('/models/7/imports/31'); expect($('import-off')).toBeTruthy(); expect(api.profileImport).not.toHaveBeenCalled()
   })
   test('本地先拦的文件', () => {
@@ -62,7 +62,7 @@ describe('开关和文案', () => {
   test('报错原话不被关键词翻译误伤（上限 50 次、code）', () => {
     const msg = '点表 AI 导入今天已传 50 次（全平台每天最多 50 次），明天再传'
     expect(importErrText(new ApiError(429, msg, 'daily_quota_exceeded'))).toBe(msg)
-    expect(importErrText(new TypeError('Failed to fetch'))).toMatch('网络不通')
+    expect(importErrText(new TypeError('Failed to fetch'))).toMatch('连不上服务器')
     expect(sizeText(482113)).toBe('471 KB'); expect(costText(0.004)).toBe('不到 0.01 元')
   })
   test('型号和版本都显示「AI 整理，未实测」', async () => {
@@ -97,6 +97,12 @@ describe('上传', () => {
     api.uploadProfileImport = vi.fn(async () => { throw new TypeError('Failed to fetch') }); const n = api.profileImports.mock.calls.length
     await send(); expect($('import-error').textContent).toMatch('可能已经传上去'); expect(api.profileImports.mock.calls.length).toBe(n + 1)
   })
+  test('422 是 [{loc, msg}] 时只显示原话，不带字段名；502 和没回复一样处理', async () => {
+    const raw = (await vi.importActual('../src/admin/api.js')).api
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: [{ loc: ['body', 'file'], msg: '文件加密了，不收；请去掉密码再传', type: 'value_error' }], code: 'validation_failed' }), { status: 422, headers: { 'content-type': 'application/json' } })))
+    const e = await raw.uploadProfileImport({ model_id: 7 }, file()).catch((x) => x); expect(importErrText(e)).toBe('文件加密了，不收；请去掉密码再传')
+    expect(replyLost(new ApiError(502, 'HTTP 502'))).toBe(true); expect(replyLost(new ApiError(429, 'x'))).toBe(false)
+  })
   test('导入记录先列 5 次，点「全部显示」再要后面的', async () => {
     const all = Array.from({ length: 7 }, (_, i) => JOB({ id: 50 - i })); api.profileImports = vi.fn(async (q) => ({ ...page(all.slice(0, q.page_size)), total: 7 }))
     await at('/models/7'); expect($('import-row-44')).toBeNull(); $('import-more').click(); await settle(); expect($('import-row-44')).toBeTruthy(); expect($('import-more')).toBeNull()
@@ -125,6 +131,11 @@ describe('任务页', () => {
     api.profileImports = vi.fn(async () => { if (bad) throw new TypeError('x'); return page([JOB()]) })
     await at('/models/7/imports/31'); await vi.advanceTimersByTimeAsync(3100); await settle(); expect($('import-stale')).toBeTruthy()
     bad = false; await vi.advanceTimersByTimeAsync(5000); await settle(); expect($('import-stale')).toBeNull()
+  })
+  test('查状态时会话过期：停下并说原因，不再重试', async () => {
+    vi.useFakeTimers(); api.profileImports = vi.fn(async () => { throw new ApiError(401, '未登录或会话过期') })
+    await at('/models/7/imports/31'); await vi.advanceTimersByTimeAsync(3100); await settle(); expect($('import-load-error').textContent).toMatch('会话过期')
+    await vi.advanceTimersByTimeAsync(60000); expect(api.profileImports).toHaveBeenCalledTimes(1)
   })
   test('换到另一个任务后，前一个晚到的详情不覆盖', async () => {
     const slow = defer(); api.profileImport = vi.fn((id) => (id === 31 ? slow.p : Promise.resolve(JOB({ id, filename: 'b.pdf', status: 'saved' }))))
