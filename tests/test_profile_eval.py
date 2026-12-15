@@ -92,6 +92,14 @@ class ProfileEvalTest(unittest.TestCase):
         self.assertEqual([(r["silent"], r["scaled"]) for r in (one(scale=0.1), one(scale=1), one(["disagree"], scale=1), one())],
                          [([], [1, 1]), (["100.scale"], [0, 1]), ([], [0, 1]), ([], [0, 1])])
 
+    def test_silent_errors_not_hidden_by_table_warnings(self):
+        rows = [{"name": f"P{i}", "addr": i, "type": "uint16", "scale": 1, "unit": "V", "fc": "03"} for i in range(3)]
+        gold = {"category": None, "rows": rows}
+        got = lambda a: self.result(*({**r, "addr": x} for r, x in zip(rows, a)))   # noqa: E731
+        self.assertEqual(ev.score(gold, got(["40001", "40002", "40009"]))["silent"], ["2.addr（整表提示过）"])   # addr_plc 盖不住单格抄错
+        self.assertEqual(ev.score(gold, got(["4X0000", "4X0001", "4X0009"]))["silent"], [])                    # 整列判断不了：存不了，不算漏
+        self.assertEqual(ev.score(gold, self.result(*({**r, "rw": "w", "type": "int16"} for r in rows)))["silent"], [])   # 不导入的行不算
+
     def test_shifted_addresses_score_zero(self):
         _, r = self.grid(lambda row: {**row, "addr": [row["addr"][0] + 1, 0.9, row["addr"][2]]})
         self.assertEqual(r["addr"], [0, 33])

@@ -15,7 +15,8 @@ tests/fixtures/profile-import/local/（已 gitignore，--local-dir 可换）。�
 再按地址配（这时 name 记错）。地址另外单独评分，整体错位时 addr 记 0。配不上的标准行每格都算错。全表地址写法（十进制 / 十六进制 /
 40001）只用按名称配上的行判断，多出的行不带偏；配上的行判断不了时，每格按自己的写法解析（纯数字按十进制），报告里标出来。
 格子准确率 = 对的格数 / 参评的标准行数（召回口径）；另报多出的行数和配行精确率（配上的行 / 模型出的行，名称是 RESERVED / 保留 / 预留的行不算）。
-「错没标」= 配上的行里，读数用得上的格（CRITICAL）错了、而程序检查和整理都没提示核对的格数：人最容易漏看的就是这些，是最要紧的一个数。
+「错没标」= 配上的行里，读数用得上的格（CRITICAL）错了、而核对页不会要人确认或改那一格的格数：人最容易漏看的就是这些，是最要紧的一个数。
+只有整表提示（如「按 40001 写法减了偏移」）的也算在内，明细里注明。漏掉的行不在这列里，看「配上/标准」。
 「倍率≠1」只看标准倍率不是 1 的行：留空也算 1，光看倍率列会虚高。
 比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
 """
@@ -34,6 +35,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from newco import api  # noqa: E402,F401  先加载 api（api_admin_import 由它挂载）
+from newco.api_admin_import import review_state  # noqa: E402
 from newco import profile_checks as PC, profile_extract as PE, profile_import as PI  # noqa: E402
 from newco.agent import profile_organize as PO  # noqa: E402
 from newco.agent.llm import ModelReply  # noqa: E402
@@ -172,8 +175,12 @@ def _score(gold: dict, result: dict | None) -> dict:
     pairs, used = pair(by_name, mode)
     pairs, used = pair(lambda c, g, mode: ok("addr", c["addr"], g["addr"], mode), mode, pairs, used)   # 名称对不上的按地址兜底，name 记错
     out, scaled, silent = {f: [0, 0] for f in SCORED}, [0, 0], []
-    told = [{*(f for f, c in r["cells"].items() if c.get("flag")), *(x["field"] for x in k["issues"] + checked["issues"] if x["level"] != "info")}
-            for r, k in zip(rows, checked["rows"])]   # 每行：哪些格标黄了，或程序提示过（整表的提示算到每一行）
+    # 哪些格会要人确认或改，和核对页同一套判断（review_state）。整表的提示只说「请核对」，单格抄错看不出来，另数；判断不了写法的整列本来就存不了
+    st = review_state(result, None, gold.get("category")) if result else {"pending": [], "errors": [], "issues": [], "rows": []}
+    told = {(x["row"], x["field"]) for x in [*st["pending"], *st["errors"]]}
+    blocked = {x["field"] for x in st["errors"] if x["row"] is None}
+    skipped = {i for i, r in enumerate(st["rows"]) if any(x["level"] == "skip" for x in r["issues"])}
+    split = {i for i, r in enumerate(st["rows"]) if any(x["code"] == "scale_from_unit" for x in r["issues"])}   # 「0.1V」：程序拆开并提示过
     for gi, g in enumerate(gold["rows"]):
         got = cells[pairs[gi]] if gi in pairs else None
         for f in SCORED:
@@ -183,8 +190,9 @@ def _score(gold: dict, result: dict | None) -> dict:
                 out[f][0] += good
                 if f == "scale" and ok(f, 1, g[f], mode) is False:
                     scaled = [scaled[0] + good, scaled[1] + 1]
-                if got is not None and not good and f in CRITICAL and f not in told[pairs[gi]]:
-                    silent.append(f"{g['addr']}.{f}")
+                ci = pairs.get(gi)
+                if ci is not None and not good and f in CRITICAL and (ci, f) not in told and f not in blocked and ci not in skipped and not (f == "unit" and ci in split):
+                    silent.append(f"{g['addr']}.{f}" + ("（整表提示过）" if (None, f) in told else ""))
     pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.fullmatch(str(c["name"] or ""))]
     return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues,
             "scaled": scaled, "silent": silent, "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
