@@ -808,7 +808,7 @@ export function rotateNodes(ov, ids, ctx) {
     if (!at) continue
     const r = (rotOf(at) + 90) % 360, b = base[id]; n++
     if (isPos(b) && b[0] === at[0] && b[1] === at[1] && rotOf(b) === r) unsetIn(o, [...NODES, id])
-    else setIn(o, [...NODES, id], r ? [at[0], at[1], r] : [at[0], at[1]])
+    else setIn(o, [...NODES, id], r || (isPos(b) && rotOf(b)) ? [at[0], at[1], r] : [at[0], at[1]])   // 底图带朝向的转到 0 也写明：和「没转过」分得开（routes2D 接母管时要用）
   }
   const R = routesOf(o), lost = manualPipes(o).filter((p) => R[p.id] && [p.from, p.to].some((e) => ok.has(endOf(e)?.[0]))).map((p) => p.id)
   dropRoutes(o, lost)

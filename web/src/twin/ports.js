@@ -201,9 +201,10 @@ export function routes2D(layout, avoid = []) {
       const A = boxes.get(p.a[0]), B = boxes.get(p.b[0]), da = devs.get(p.a[0]), db = devs.get(p.b[0])
       if (byPort && (V.bars?.[p.a[0]] || V.bars?.[p.b[0]])) {
         const end = (id, box) => (V.bars?.[id] ? { bar: V.bars[id] } : box)
-        const ba = V.bars[p.a[0]], bb = V.bars[p.b[0]]   // 一头是能转的图元：从它的接口走
-        if (bb && !ba && A && canTurn(da, look)) pts = barTurn(bb, A, da, p.a[1])
-        else if (ba && !bb && B && canTurn(db, look)) pts = barTurn(ba, B, db, p.b[1])?.reverse()
+        // 一头是写了朝向的图元（转回 0 的也算）：从它的接口走。没写过朝向的照旧从朝着母管的那条边走
+        const ba = V.bars[p.a[0]], bb = V.bars[p.b[0]], faced = (d) => canTurn(d, look) && V.nodes[d.id]?.[2] != null
+        if (bb && !ba && A && faced(da)) pts = barTurn(bb, A, da, p.a[1])
+        else if (ba && !bb && B && faced(db)) pts = barTurn(ba, B, db, p.b[1])?.reverse()
         pts ||= barRoute(end(p.a[0], A), end(p.b[0], B)); if (pts) out.push({ p, pts }); continue
       }
       const ra = A?.rot || 0, rb = B?.rot || 0

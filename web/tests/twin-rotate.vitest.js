@@ -2,9 +2,9 @@
 import { describe, test, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
-import { rotOf, portOffset, portDir, anchorsOf, turnRoute, barTurn, routes2D, box2D } from '../src/twin/ports.js'
+import { rotOf, portOffset, portDir, anchorsOf, turnRoute, barTurn, barRoute, routes2D, box2D } from '../src/twin/ports.js'
 import { canTurn, autoLook, freeze2D, frame2D } from '../src/twin/state.js'
-import { OVERLAY_SCHEMA, applyOverlay, rotateNodes, moveNode, takeover, setRoute, routesOf, duplicateElement } from '../src/admin/twin-editor/model.js'
+import { OVERLAY_SCHEMA, applyOverlay, rotateNodes, moveNode, takeover, setRoute, routesOf, duplicateElement, followRoutes } from '../src/admin/twin-editor/model.js'
 import Canvas from '../src/admin/twin-editor/Canvas.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 
@@ -58,6 +58,14 @@ describe('走线', () => {
     const a = JSON.parse(readFileSync('tests/fixtures/twin-chiller-01.json', 'utf8')).layout, o = rotateNodes(takeover(OV(), applyOverlay(a, OV())), ['chwp1'], ctx(a, OV())).overlay; o.views['2d'].pipes = {}
     const r = routes2D(applyOverlay(a, o)).find((x) => x.p.id === 'p1').pts; expect(r.at(-1)).toEqual([490, 505]); expect(r[0][1]).toBe(a.view2d.bars.rh[0][1])
   })
+  test('没写过朝向的图元接长母管：走线和 barRoute 一样，两头方向、每种能转的图元都比', () => {
+    for (const [type, template, o, i] of [['pump', 'pump.vsd', 'discharge', 'suction'], ['sensor', 'flowmeter.emf', 'b', 'a'], ['filter', 'filter.line', 'out', 'in'], ['regulator', 'regulator.frl', 'out', 'in'], ['vent', 'valve.vent', 'b', 'a'], ['header', 'header.air', 'b', 'a']]) {
+      const d = { id: 'x', type, template }, bar = [[0, 400], [400, 400]], pipes = [{ id: 'p1', a: ['x', o], b: ['m', 'in1'], medium: 'water' }, { id: 'p2', a: ['m', 'out1'], b: ['x', i], medium: 'water' }]
+      const go = (at) => { const L = { devices: [d, { id: 'm', type: 'water_header', template: 'header.water' }, { id: 'ch', type: 'chiller', template: 'chiller.screw' }], view2d: { nodes: { x: at, m: [200, 400], ch: [900, 100] }, bars: { m: bar } }, topology: { pipes_mode: 'manual', pipes } }; return routes2D(L).map((r) => r.pts) }
+      const box = { x: 200, y: 200, ...box2D(d, false, [200, 200]) }
+      expect(go([200, 200]), type).toEqual([barRoute(box, { bar }), barRoute({ bar }, box)]); const q = go([200, 200, 180]); expect(q[0], type).toEqual(barTurn(bar, { ...box, ...box2D(d, false, [200, 200, 180]) }, d, o)); expect(q[1], type).toEqual([...barTurn(bar, { ...box, ...box2D(d, false, [200, 200, 180]) }, d, i)].reverse()); for (const k of [0, 1]) expect(q[k], type).not.toEqual(go([200, 200])[k])
+    }
+  })
   test('手画管道的图：转过的泵从管嘴出线；没归人管的也一样', () => {
     const L = (mode) => ({ devices: [PUMP, { id: 'q', type: 'chiller', template: 'chiller.screw' }], links: [['p', 'q']], topology: { ...(mode && { pipes_mode: mode }), pipes: [{ id: 'a', a: ['p', 'discharge'], b: ['q', 'condIn'] }] }, view2d: { nodes: { p: [100, 100, 90], q: [400, 400] } } })
     const r = routes2D(L('manual'))[0].pts; expect(r[0]).toEqual([100, 130]); expect(r[1][0]).toBe(100); expect(r.at(-1)).toEqual([302, 376])
@@ -95,7 +103,7 @@ describe('转一次', () => {
     const ov = OV(); expect(rotateNodes(ov, ['v1'], ctx(a, ov))).toEqual({ overlay: ov, n: 0, lost: 0 })
   })
   test('底图带朝向（冷站的泵 −90）：接着转到 0；转回底图的朝向就不存', () => {
-    const a = JSON.parse(readFileSync('tests/fixtures/twin-chiller-01.json', 'utf8')).layout, one = rotateNodes(OV(), ['chwp1'], ctx(a, OV())).overlay; expect(nodes(one)).toEqual({ chwp1: [520, 505] })
+    const a = JSON.parse(readFileSync('tests/fixtures/twin-chiller-01.json', 'utf8')).layout, one = rotateNodes(OV(), ['chwp1'], ctx(a, OV())).overlay; expect(nodes(one)).toEqual({ chwp1: [520, 505, 0] })
     let o = one; for (let i = 0; i < 3; i++) o = rotateNodes(o, ['chwp1'], ctx(a, o)).overlay; expect(o).toEqual(OV())
   })
   test('手画图、管道没归人管时转一台泵，再第一次动管道：接它的旧走线不抄过来', () => {
@@ -138,6 +146,21 @@ describe('图上', () => {
     const w = mount(Canvas, { props: { layout: L } }), a = w.vm.$.setupState.anchors.map((q) => [q.x, q.y]); w.unmount(); expect(a).toEqual([[300, 272], [300, 328]])
     const auto = AIR(), el = { ...OV(), assets: { add: [{ id: 'm-1', template: 'filter.line', name: '滤' }] }, views: { '2d': { nodes: { ...freeze2D(auto), 'm-1': [300, 900, 90] } } } }
     expect(nodes(duplicateElement(el, 'm-1', 'm-2', '滤 2', [340, 940], ctx(auto, el)))['m-2']).toEqual([340, 940, 90])
+  })
+  test('转过以后再拖拐点：存下来的两头都在接口上；挪设备时线头跟着走（转过的在起点、在终点都比）', () => {
+    for (const turn of [1, 2, 3]) {
+      const a = AIR(); let o = takeover(OV(), applyOverlay(a, OV())); for (let i = 0; i < turn; i++) o = rotateNodes(o, ['f1'], ctx(a, o)).overlay
+      o = moveNode(o, 'f1', [nodes(o).f1[0], 900], ctx(a, o))
+      const ends = o.topology.pipes.filter((p) => /^f1:/.test(p.from) || /^f1:/.test(p.to)); expect(ends.length).toBe(2)
+      for (const p of ends) {
+        const C = ctx(a, o), start = p.from.startsWith('f1:'), pts = routes2D(C.layout).find((r) => r.p.id === p.id).pts.map((q) => [...q])
+        const port = (ov) => { const L = applyOverlay(a, ov), d = L.devices.find((x) => x.id === 'f1'), n = L.view2d.nodes.f1, q = portOffset(d, (start ? p.from : p.to).split(':')[1], box2D(d, true, n)); return [n[0] + q[0], n[1] + q[1]] }
+        const k = pts.length >> 1, v = pts[k - 1][0] === pts[k][0] ? 0 : 1; if (k > 1 && k < pts.length - 1) { pts[k - 1][v] += 10; pts[k][v] += 10 }
+        const kept = setRoute(o, p.id, pts, C), line = routesOf(kept)[p.id], end = (l) => (start ? l[0] : l.at(-1)); expect(end(line), `${turn} ${p.id}`).toEqual(port(kept))
+        const B = applyOverlay(a, kept).view2d.nodes, moved = moveNode(kept, 'f1', [B.f1[0] + 20, B.f1[1] + 30], ctx(a, kept)), N = applyOverlay(a, moved), f = followRoutes(moved, B, N.view2d.nodes, N)
+        if (f.lost.includes(p.id)) expect(routesOf(f.overlay)[p.id]).toBeUndefined(); else expect(end(routesOf(f.overlay)[p.id]), `${turn} ${p.id}`).toEqual(port(f.overlay))
+      }
+    }
   })
   test('挪走转一圈再挪回原位：朝向写法不同（270 和 -90）也算没动', () => {
     const doc = JSON.parse(readFileSync('../config/twin/st-chiller-01.json', 'utf8')), a = JSON.parse(readFileSync('tests/fixtures/twin-chiller-01.json', 'utf8')).layout, ov = { ...OV(), base: doc, views: { '2d': { nodes: { chwp1: [520, 505, 270] } } } }
