@@ -155,6 +155,11 @@ describe('删设备连带删管道；串进管道 = 一根变两根，删掉 = �
     const L = { devices: [H('a'), H('b')], topology: { pipes_mode: 'manual', pipes: [{ id: '1', a: ['a', 'out1'], b: ['b', 'in1'] }, { id: '2', a: ['a', 'out2'], b: ['b', 'in2'] }] }, view2d: { nodes: { a: [100, 100], b: [500, 100] } } }
     expect(routes2D(L).map((r) => r.p.id)).toEqual(['1', '2'])
     expect(routes2D({ ...L, topology: { pipes: L.topology.pipes } }).map((r) => r.p.id)).toEqual(['1'])
+    // 空压站样子的图（按工艺连线画的那种）也一样：两只储气罐之间接两根，两根都在
+    const A = { devices: [{ id: 'c', type: 'compressor', template: 'compressor.screw' }, { id: 'v', type: 'tank', template: 'tank.vertical' }, { id: 'w', type: 'tank', template: 'tank.vertical' }], links: [['v', 'w']],
+      topology: { pipes_mode: 'manual', pipes: [{ id: '1', a: ['v', 'out'], b: ['w', 'in1'] }, { id: '2', a: ['v', 'in3'], b: ['w', 'in2'] }] }, view2d: { nodes: { c: [0, 100], v: [200, 100], w: [500, 100] } } }
+    expect(routes2D(A).map((r) => r.p.id)).toEqual(['1', '2'])
+    expect(routes2D({ ...A, topology: { pipes: A.topology.pipes } }).map((r) => r.p.id)).toEqual(['1'])
   })
   test('交还自动：手画时加宽过的接口一起收回，改过的名字留着', () => {
     const add = addElement(emptyOverlay(), SHOP, [1200, 300], ctx)

@@ -39,7 +39,7 @@ const boxes = computed(() => new Map(props.layout.devices.filter((d) => V.value.
   const [x, y] = V.value.nodes[dev.id], b = box2D(dev, look.value)
   return [dev.id, look.value ? { x, y, w: b.w, h: b.h, ...(b.wrap && { wrap: b.wrap }) } : { x, y, w: b.w, h: b.h, kind: b.kind }]
 })))
-// 走线（ports.js routes2D，编辑器点选管道用同一份）：有折线照折线，没有的按两端接口自动走线；同一对设备只画一根。
+// 走线（ports.js routes2D，编辑器点选管道用同一份）：有折线照折线，没有的自动走线；同一对设备只画一根（手画的图每根都画）。
 // avoid：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
 const pipes = computed(() => {
   const drawn = []

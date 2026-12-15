@@ -74,8 +74,9 @@ export const waterLegend = (layout) => !!layout?.view2d && !autoLook(layout)
 export function pipes2D(layout) {
   const v = layout.view2d || {}, topo = layout.topology?.pipes || []
   let all = topo.length ? topo : (layout.links || []).map(([a, b]) => ({ id: `${a}>${b}`, a: [a], b: [b] }))
-  // 按自动排布样子画的图（autoLook）：自动走线只画工艺连线 links（同自动排布图；links 可能被站点文件覆盖、不等于拓扑），手画了折线的照旧画
-  if (topo.length && autoLook(layout)) {
+  // 按自动排布样子画的图（autoLook）：自动走线只画工艺连线 links（同自动排布图；links 可能被站点文件覆盖、不等于拓扑），手画了折线的照旧画。
+  // 管道是手画的图（pipes_mode = manual）每根都画：连线就是按管道算的，同一对设备之间也可能有两根
+  if (topo.length && autoLook(layout) && layout.topology.pipes_mode !== 'manual') {
     const byPair = new Map()
     for (const p of topo) if (!byPair.has(`${p.a?.[0]}>${p.b?.[0]}`)) byPair.set(`${p.a?.[0]}>${p.b?.[0]}`, p)
     const out = [...new Set((layout.links || []).map(([a, b]) => `${a}>${b}`))].map((k) => byPair.get(k) || { id: k, a: [k.split('>')[0]], b: [k.split('>')[1]] })
