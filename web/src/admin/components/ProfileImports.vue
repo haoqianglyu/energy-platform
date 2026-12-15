@@ -8,17 +8,19 @@ import ProfileImportDialog from './ProfileImportDialog.vue'
 import { api } from '../api.js'
 import { IMPORT_STATUS, IMPORT_TONE, importErrText, importTime } from '../profileImport.js'
 
-const SHOW = 5
+const SHOW = 5, MAX = 100   // 先列 5 次，「全部显示」列到 100 次（接口一页的上限）
 const props = defineProps({ model: { type: Object, required: true }, variants: { type: Array, default: () => [] }, variant: { type: Object, default: null } })
 const router = useRouter(), open = ref(false), items = ref([]), total = ref(0), err = ref('')
+const size = ref(SHOW)
 let seq = 0
 async function load() {
   const my = ++seq
-  err.value = ''; items.value = []; total.value = 0
-  try { const r = await api.profileImports({ model_id: props.model.id, page_size: SHOW }); if (my === seq) { items.value = r.items; total.value = r.total } }
+  err.value = ''
+  try { const r = await api.profileImports({ model_id: props.model.id, page_size: size.value }); if (my === seq) { items.value = r.items; total.value = r.total } }
   catch (e) { if (my === seq) err.value = importErrText(e) }
 }
-watch(() => props.model.id, load, { immediate: true })
+watch(() => props.model.id, () => { items.value = []; total.value = 0; size.value = SHOW; load() }, { immediate: true })
+const more = () => { size.value = MAX; load() }
 const go = (x) => router.push(`/models/${props.model.id}/imports/${x.id}`)
 const variantName = (id) => props.variants.find((v) => v.id === id)?.name || ''
 </script>
@@ -41,7 +43,7 @@ const variantName = (id) => props.variants.find((v) => v.id === id)?.name || ''
         </button>
       </li>
     </ul>
-    <p v-if="total > items.length" class="text-xs text-muted-foreground">只列最近 {{ items.length }} 次，一共 {{ total }} 次。</p>
-    <ProfileImportDialog v-model:open="open" :model-id="model.id" :variant="variant" @created="go" />
+    <p v-if="total > items.length" class="flex flex-wrap items-center text-xs text-muted-foreground">只列最近 {{ items.length }} 次，一共 {{ total }} 次。<Button v-if="size < MAX" variant="link" class="h-10 min-w-10 px-2 text-xs" data-testid="import-more" @click="more">全部显示</Button></p>
+    <ProfileImportDialog v-model:open="open" :model-id="model.id" :variant="variant" @created="go" @unsure="load" />
   </section>
 </template>

@@ -22,6 +22,8 @@ export function fileProblem(f) {
   if (f.size > IMPORT_MAX_MB * 1024 * 1024) return `文件 ${(f.size / 1024 / 1024).toFixed(1)} MB，超过 ${IMPORT_MAX_MB} MB，请只留点表那几页再传`
   return ''
 }
+/** 能不能只看一部分：pdf 按页、xlsx 按工作表；csv / docx 抽出的文字没有页码，后端认不出范围，不给填 */
+export const scopeHint = (f) => ({ pdf: { label: '只看哪几页（选填）', ph: '如 12-15' }, xlsx: { label: '只看哪个工作表（选填）', ph: '填完整的工作表名' } })[(f?.name || '').split('.').pop().toLowerCase()] || null
 export const sizeText = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round((n || 0) / 1024))} KB`)
 export const costText = (n) => (n > 0 && n < 0.01 ? '不到 0.01 元' : `${(+n || 0).toFixed(2)} 元`)
 export const importTime = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')

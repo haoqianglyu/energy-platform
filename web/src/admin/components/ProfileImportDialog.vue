@@ -10,18 +10,19 @@ import FileDropZone from './FileDropZone.vue'
 import TickBox from './TickBox.vue'
 import { api } from '../api.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
-import { IMPORT_ACCEPT, IMPORT_MAX_MB, fileProblem, importErrText, sizeText } from '../profileImport.js'
+import { IMPORT_ACCEPT, IMPORT_MAX_MB, fileProblem, importErrText, scopeHint, sizeText } from '../profileImport.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const props = defineProps({ modelId: { type: Number, required: true }, variant: { type: Object, default: null } })
-const emit = defineEmits(['created'])
+const emit = defineEmits(['created', 'unsure'])
 const input = ref(null), file = ref(null), scope = ref(''), agreed = ref(false), busy = ref(false), err = ref('')
 watch(open, (o) => { if (o) { file.value = null; scope.value = ''; agreed.value = false; busy.value = false; err.value = '' } }, { immediate: true })
 function take(f) {
   const bad = fileProblem(f)
-  file.value = bad ? null : f; err.value = bad
+  file.value = bad ? null : f; err.value = bad; scope.value = ''   // 范围跟着文件走，换文件就清掉
 }
 function pick(e) { const f = e.target.files?.[0]; e.target.value = ''; if (f) take(f) }
+const sc = computed(() => scopeHint(file.value))
 const ready = computed(() => !!file.value && agreed.value && !!props.variant && !busy.value)
 async function submit() {
   if (!ready.value) return
@@ -29,7 +30,10 @@ async function submit() {
   try {
     const r = await api.uploadProfileImport({ model_id: props.modelId, variant_id: props.variant.id, filename: file.value.name, scope: scope.value.trim() }, file.value)
     open.value = false; emit('created', r)
-  } catch (e) { err.value = importErrText(e) } finally { busy.value = false }
+  } catch (e) {
+    // 没收到回复 ≠ 没传上去：直接重传可能再花一次钱，先让人看导入记录
+    if (e?.status) err.value = importErrText(e); else { err.value = '没收到服务器回复，文件可能已经传上去了。先关掉窗口看看导入记录里有没有，没有再重传。'; emit('unsure') }
+  } finally { busy.value = false }
 }
 const toggle = (o) => { if (!busy.value) open.value = o }
 </script>
@@ -49,9 +53,9 @@ const toggle = (o) => { if (!busy.value) open.value = o }
           </div>
           <p class="mt-2 text-xs text-muted-foreground">收 xlsx、csv、docx 和文字版 pdf，不超过 {{ IMPORT_MAX_MB }} MB。扫描件和图片读不出文字，暂时不能用。</p>
         </FileDropZone>
-        <div class="flex flex-col gap-1.5">
-          <label class="text-sm font-medium" for="import-scope">只看哪几页或哪个工作表（选填）</label>
-          <Input id="import-scope" v-model="scope" maxlength="200" class="h-10 md:h-9" :disabled="busy" placeholder="如 12-15，或工作表名" data-testid="import-scope" />
+        <div v-if="sc" class="flex flex-col gap-1.5">
+          <label class="text-sm font-medium" for="import-scope">{{ sc.label }}</label>
+          <Input id="import-scope" v-model="scope" maxlength="200" class="h-10 md:h-9" :disabled="busy" :placeholder="sc.ph" data-testid="import-scope" />
           <p class="text-xs text-muted-foreground">说明书很长时填上，整理得更快，费用也更低。</p>
         </div>
         <TickBox class="items-start text-sm [&>span]:mt-0.5" :checked="agreed" :disabled="busy" data-testid="import-agree" @change="agreed = $event.target.checked"><span class="min-w-0">我知道文件内容会发给大模型服务（阿里云百炼）整理</span></TickBox>

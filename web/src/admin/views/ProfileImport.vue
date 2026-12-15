@@ -19,7 +19,7 @@ const route = useRoute(), router = useRouter()
 const mid = computed(() => Number(route.params.id)), iid = computed(() => Number(route.params.iid))
 const on = computed(() => importOn(me.value))
 const d = ref(null), err = ref(''), stale = ref(false), ask = ref(false), cancelling = ref(false), cancelErr = ref('')
-let seq = 0
+let seq = 0, act = 0   // act：换任务 / 离开页面才变
 async function load() {
   const my = ++seq
   poller.stop(); err.value = ''; stale.value = false
@@ -42,14 +42,15 @@ async function tick() {
   d.value = { ...d.value, ...x }
 }
 const poller = createPoller(tick, { interval: POLL_MS, immediate: false, onError: () => {} })
-watch(() => [route.name, mid.value, iid.value], () => { if (route.name === 'profile-import' && on.value) { d.value = null; ask.value = false; load() } else { seq++; poller.stop() } }, { immediate: true })
-onBeforeUnmount(() => { seq++; poller.stop() })
+watch(() => [route.name, mid.value, iid.value], () => { act++; cancelling.value = false; if (route.name === 'profile-import' && on.value) { d.value = null; ask.value = false; load() } else { seq++; poller.stop() } }, { immediate: true })
+onBeforeUnmount(() => { seq++; act++; poller.stop() })
 
 async function cancel() {
-  const my = seq; cancelling.value = true; cancelErr.value = ''
-  try { await api.cancelProfileImport(iid.value); if (my !== seq) return; ask.value = false; toast.success('这次导入已取消'); await load() }
-  catch (e) { if (my !== seq) return; cancelErr.value = importErrText(e); if (e?.status === 409) load() }
-  finally { cancelling.value = false }
+  // 只看还是不是这个任务（act），不看 seq：取消途中轮询可能刚好重读过详情，取消的结果不能因此丢掉
+  const my = act; cancelling.value = true; cancelErr.value = ''
+  try { await api.cancelProfileImport(iid.value); if (my !== act) return; ask.value = false; toast.success('这次导入已取消'); await load() }
+  catch (e) { if (my !== act) return; cancelErr.value = importErrText(e); if (e?.status === 409) load() }
+  finally { if (my === act) cancelling.value = false }
 }
 const back = () => router.push(`/models/${mid.value}`)
 // 三步进度：当前这一步转圈，前面的打勾

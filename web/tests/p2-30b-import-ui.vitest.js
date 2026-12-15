@@ -86,6 +86,21 @@ describe('上传', () => {
     api.uploadProfileImport = vi.fn(async () => { throw new ApiError(429, '今日额度已用 9.80 元，明天再传', 'daily_quota_exceeded') })
     await choose(file()); await send(); expect($('import-error').textContent).toMatch('明天再传'); expect($('import-submit').disabled).toBe(false)
   })
+  test('范围按文件类型问：pdf 问页、xlsx 问工作表，csv / docx 不问；换文件就清掉', async () => {
+    await at('/models/7'); $('import-new').click(); await settle(); expect($('import-scope')).toBeNull()
+    await choose(file()); $('import-scope').value = '12-15'; $('import-scope').dispatchEvent(new Event('input', { bubbles: true })); await settle()
+    await choose(file('a.xlsx')); expect($('import-scope').placeholder).toMatch('工作表'); expect($('import-scope').value).toBe('')
+    await choose(file('a.docx')); expect($('import-scope')).toBeNull()
+  })
+  test('没收到回复：提醒先看导入记录，并重读一次记录', async () => {
+    await at('/models/7'); $('import-new').click(); await settle(); await choose(file()); await agree()
+    api.uploadProfileImport = vi.fn(async () => { throw new TypeError('Failed to fetch') }); const n = api.profileImports.mock.calls.length
+    await send(); expect($('import-error').textContent).toMatch('可能已经传上去'); expect(api.profileImports.mock.calls.length).toBe(n + 1)
+  })
+  test('导入记录先列 5 次，点「全部显示」再要后面的', async () => {
+    const all = Array.from({ length: 7 }, (_, i) => JOB({ id: 50 - i })); api.profileImports = vi.fn(async (q) => ({ ...page(all.slice(0, q.page_size)), total: 7 }))
+    await at('/models/7'); expect($('import-row-44')).toBeNull(); $('import-more').click(); await settle(); expect($('import-row-44')).toBeTruthy(); expect($('import-more')).toBeNull()
+  })
   test('请求体是文件本身，confirm 在查询串里', async () => {
     const f = file(), fetch = vi.fn(async () => new Response(JSON.stringify(JOB()), { status: 201, headers: { 'content-type': 'application/json' } })); vi.stubGlobal('fetch', fetch)
     const { api: raw } = await vi.importActual('../src/admin/api.js'); expect(realApi).not.toBe(raw)
@@ -127,5 +142,13 @@ describe('任务页', () => {
     await at('/models/7/imports/31'); $('import-cancel').click(); await settle(); expect(api.cancelProfileImport).not.toHaveBeenCalled()
     api.cancelProfileImport = vi.fn(async () => { throw new ApiError(409, '任务已是 saved，不能取消', 'conflict') }); api.profileImport = vi.fn(async () => JOB({ status: 'saved' }))
     $('import-cancel-ok').click(); await settle(); expect($('import-saved')).toBeTruthy(); expect($('import-cancel-dialog').textContent).toMatch('任务已是「已存草稿」，不能取消')
+  })
+  test('取消还没回来时轮询重读了详情：取消成功后照样显示已取消', async () => {
+    vi.useFakeTimers(); let st = 'running'; const c = defer()
+    api.profileImport = vi.fn(async () => JOB({ status: st })); api.profileImports = vi.fn(async () => page([JOB({ status: st })])); api.cancelProfileImport = vi.fn(() => c.p)
+    await at('/models/7/imports/31'); $('import-cancel').click(); await settle(); $('import-cancel-ok').click(); await settle()
+    st = 'need_review'; await vi.advanceTimersByTimeAsync(3100); await settle(); expect($('import-ready')).toBeTruthy()
+    st = 'cancelled'; c.res(JOB({ status: st })); await settle(); expect($('import-status').textContent).toBe('已取消')
+    expect($('import-cancel-dialog')?.dataset.state ?? 'closed').toBe('closed')   // 假时钟下退场动画不收尾，看状态
   })
 })
