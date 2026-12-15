@@ -400,7 +400,7 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
         issues += [_issue("warn", i["code"], i["msg"], i.get("path"), **({"ref": i["ref"]} if isinstance(i.get("ref"), str) else {}))
                    for i in lay.get("issues") or [] if i.get("level") == "warn"]
         for d in lay["devices"]:   # 压力带少一个数、顺序反了：2D / 3D 的罐画不出来（F4c）
-            if d.get("band") is not None and not _band_ok(d["band"]):
+            if d.get("type") == "tank" and d.get("band") is not None and not _band_ok(d["band"]):
                 issues.append(_issue("error" if strict else "warn", "bad_band", f"{d['id']}：压力带要有下限、加载、卸载、上限四个数，从小到大（MPa）",
                                      f"assets.patch.{d['id']}.band", ref=d["id"]))
     ctx = meta["ctx"]

@@ -10,7 +10,7 @@ const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error:
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast }))
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
 import { me } from '../src/admin/me.js'
-import { OVERLAY_SCHEMA, applyOverlay, setTemplate, templateLoss, setBand, parseBand, giveBackPipes, allowedPorts, addElement, takeover } from '../src/admin/twin-editor/model.js'
+import { OVERLAY_SCHEMA, applyOverlay, setTemplate, templateLoss, setBand, parseBand, giveBackPipes, allowedPorts, addElement, takeover, restoreNode } from '../src/admin/twin-editor/model.js'
 import { fixKey, openPort, previewLive } from '../src/admin/twin-editor/bind.js'
 import { typesOf, templateChoices } from '../src/admin/twin-editor/library.js'
 import { mockTwinLayout, mockTwinLive } from '../src/api/mock.js'
@@ -21,7 +21,7 @@ import '../src/admin/views/TwinEditor.vue'
 const LIB0 = twinApi('GET', '/admin/projects/31/twin/library', new URLSearchParams(), null, { caps: { twin_layout: { access: 'rw', scope: 'platform' } } },
   { stationOf: (id) => ({ id, code: 's', agent_id: 1 }), layout: mockTwinLayout, live: mockTwinLive }).json
 const CARD = { name: 'generic.card', label: '通用设备（读数卡片）', type: 'sensor', ports: [], points: [{ key: 'p_kw', label: '有功功率', unit: 'kW' }], extra_points: true, band: false, model: { type: 'controlCabinet', params: { width: 600 } } }
-const LIB = { ...LIB0, templates: [...LIB0.templates, CARD, { name: 'tank.integrated', label: '储气罐（机组自带）', type: 'tank', ports: ['in', 'out'], points: [], extra_points: false, band: true, model: null }] }
+const LIB = { ...LIB0, templates: [...LIB0.templates, CARD, { name: 'pump.vsd', label: '变频水泵', type: 'pump', ports: ['suction', 'discharge'], points: [], extra_points: false, band: false, model: { type: 'pump' } }, { name: 'tank.integrated', label: '储气罐（机组自带）', type: 'tank', ports: ['in', 'out'], points: [], extra_points: false, band: true, model: null }] }
 const AUTO = () => withTopology(mockTwinLayout()), T = typesOf(LIB.templates), dev = (lay, id) => lay.devices.find((d) => d.id === id)
 const OV = (o = {}) => ({ schema: OVERLAY_SCHEMA, ...o })
 const swap = (ov, id, name, a = AUTO()) => setTemplate(ov, id, name, { auto: a, layout: applyOverlay(a, ov, T) }, T)
@@ -50,9 +50,25 @@ describe('换模板', () => {
     const a = AUTO(), L0 = applyOverlay(a, OV(), T), m = takeover(OV(), L0), f = m.topology.pipes.find((p) => p.to.startsWith('f1:')), tk = m.topology.pipes.filter((p) => /^v1:/.test(p.from) || /^v1:/.test(p.to))
     m.views = { '2d': { pipes: { [tk[0].id]: [[0, 0], [9, 0]], [f.id]: [[0, 0], [9, 0]] } } }
     const x = swap(swap(m, 'f1', 'dryer.refrigerated'), 'v1', 'filter.line'), left = x.topology.pipes.map((p) => p.id)
-    expect(left).toContain(f.id); expect(x.views['2d'].pipes[f.id]).toBeDefined()
-    const gone = tk.filter((p) => !left.includes(p.id)); expect(gone.length).toBeGreaterThan(0); expect(gone.every((p) => p.to.startsWith('v1:in'))).toBe(true); expect(x.views['2d'].pipes[tk[0].id]).toBeUndefined()
+    expect(left).toContain(f.id); expect(x.views?.['2d']?.pipes?.[f.id]).toBeUndefined()   // 冷干机比过滤器宽，接口挪了位置：管道留着，走线回到自动
+    expect(templateLoss(m, swap(m, 'f1', 'dryer.refrigerated'), applyOverlay(a, m, T), applyOverlay(a, swap(m, 'f1', 'dryer.refrigerated'), T), 'f1', T)).toMatchObject({ pipes: 0, routes: 1 })
+    const gone = tk.filter((p) => !left.includes(p.id)); expect(gone.length).toBeGreaterThan(0); expect(gone.every((p) => p.to.startsWith('v1:in'))).toBe(true); expect(x.views?.['2d']?.pipes?.[tk[0].id]).toBeUndefined()
     expect(templateLoss(m, swap(m, 'v1', 'filter.line'), applyOverlay(a, m, T), applyOverlay(a, swap(m, 'v1', 'filter.line'), T), 'v1', T)).toMatchObject({ pipes: gone.length, binds: ['压力'] })
+  })
+  test('连着隐藏设备的管道也算在「去掉」里', () => {
+    const a = AUTO(), m = takeover(OV(), applyOverlay(a, OV(), T)); m.assets = { hide: ['c1'] }
+    const n = swap(m, 'v1', 'filter.line'); expect(templateLoss(m, n, applyOverlay(a, m, T), applyOverlay(a, n, T), 'v1', T)).toMatchObject({ pipes: 3, hid: 1 })
+  })
+  test('自己绑的点：通用卡片上补的名称单位，换回来还原；改过的名称留着', () => {
+    const own = OV({ bindings: { c1: { energy: 'meter-c1:energy_imp_kwh' } } }), x = swap(own, 'c1', 'generic.card')
+    expect(x.bindings.c1.energy).toMatchObject({ point: 'meter-c1:energy_imp_kwh' }); expect(swap(x, 'c1', 'compressor.screw')).toEqual(own)
+    const y = structuredClone(x); y.bindings.c1.energy.label = '一号机电能'
+    expect(swap(y, 'c1', 'compressor.screw').bindings.c1.energy).toMatchObject({ label: '一号机电能' })
+  })
+  test('恢复隐藏的设备：接口按换过的模板算，不挤掉后来画的', () => {
+    const a = AUTO(), m = swap(takeover(OV(), applyOverlay(a, OV(), T)), 'f2', 'pump.vsd')
+    m.assets.hide = ['c1']; m.topology.pipes.push({ id: 'z', from: 'f2:discharge', to: 'v1:in1', medium: 'air' })   // c1 隐藏期间，v1 的进口接了别的
+    const ids = restoreNode(m, 'c1', undefined, a, undefined, T).topology.pipes.map((x) => x.id); expect(ids).toContain('z'); expect(ids).not.toContain('p1')
   })
   test('交还自动时换过模板的 ports: null 留着、加宽过的收回；换过模板就不按底图收窄的接口算', () => {
     const o = OV({ topology: { pipes_mode: 'manual', pipes: [] }, assets: { patch: { v1: { template: 'filter.line', ports: null }, hdr: { ports: ['a', 'b', 'b2'] } } } })
@@ -72,6 +88,8 @@ describe('换模板', () => {
   test('换了类型，绑定没变也按新类型出读数', () => {
     const a = AUTO(), x = swap(OV(), 'c1', 'generic.card')
     expect(previewLive({ devices: { c1: { state: 'LOAD', values: [] } } }, applyOverlay(a, x, T), a, LIB.points).live.devices.c1).toMatchObject({ state: 'MEASURED', values: [{ value: 36.2 }] })
+    const f = previewLive({ devices: { c1: { state: 'LOAD', values: [{ key: 'p_kw', value: 9 }] } } }, applyOverlay(a, swap(OV(), 'c1', 'filter.line'), T), a, LIB.points).live.devices.c1
+    expect(f).toEqual({ state: 'NO_POINT', label: '无测点', values: [] })   // 过滤器没有读数，不留空压机的
   })
 })
 
@@ -137,6 +155,19 @@ describe('右栏：模板、压力带、去解决', () => {
     expect($('twin-band-bar')).not.toBeNull(); expect((await saved()).assets.patch.v2.band).toMatchObject(B)
     const e = await put('high_mpa', '9'); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); expect(e.value).toBe('0.8'); expect($('twin-band')).not.toBeNull()
   })
+  test('压力带填好没失焦就换了选中：记在原来那台上，不串到另一台', async () => {
+    await open('?select=v2'); for (const [k, v] of Object.entries(B)) await put(k, v)
+    const hit = document.querySelector('[data-node=v1], [data-id=v1]'); expect(hit).not.toBeNull()
+    hit.dispatchEvent(new MouseEvent('click', { bubbles: true })); hit.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await settle()
+    const p = (await saved()).assets.patch; expect(p.v2.band).toMatchObject(B); expect(p.v1?.band).toBeUndefined()
+  })
+  test('清单没读到、又换过模板：不说断头，也不给「清掉」', async () => {
+    const a = AUTO(), m = swap(takeover(OV(), applyOverlay(a, OV(), T)), 'f1', 'pump.vsd'); m.topology.pipes.push({ id: 'z', from: 'f1:discharge', to: 'hdr:b2', medium: 'air' })
+    const o = { twinDraft: async () => ({ draft_rev: 1, mode: 'overlay', at: '2026-12-10T06:00:00Z', content: m }) }
+    await open('', [], { ...o, twinLibrary: async () => { throw new Error('404') } }); expect($('twin-pipes-giveback')).not.toBeNull(); expect($('twin-pipes-drop-broken')).toBeNull()
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+    m.topology.pipes.push({ id: 'y', from: 'gone:out', to: 'hdr:b3', medium: 'air' }); await open('', [], o); expect($('twin-pipes-broken').textContent).toContain('有 1 根管道')   // 清单读到了：照常数
+  })
   test('底栏「去解决」：没接的接口 → 选中那台、换到管道工具；已经接上的不再列', async () => {
     const op = (id, p) => ({ level: 'warn', code: 'open_port', ref: id, msg: `${id}：接口 ${p} 没有连接（管路敞口或漏配拓扑）` })
     await open('', [op('hdr', 'b3'), op('c1', 'out')], { twinLibrary: async () => ({ ...LIB, templates: LIB.templates.map((t) => ({ ...t, points: t.points.map((p) => ({ ...p, required: false })) })) }) })
@@ -151,6 +182,18 @@ describe('右栏：模板、压力带、去解决', () => {
     await open('?fix=broken', [{ level: 'warn', code: 'overlay_orphan', msg: 'topology.pipes[0]：一端的节点或接口图上没有，已忽略', path: 'topology.pipes[0]' }], { twinDraft: async () => ({ draft_rev: 1, mode: 'overlay', at: '2026-12-10T06:00:00Z', content: OV({ topology: { pipes_mode: 'manual', pipes } }) }) })
     const n = () => +$('twin-issue-live').textContent.match(/(\d+) 个提醒/)[1], k = n()
     expect(document.activeElement).toBe($('twin-pipes-drop-broken')); $('twin-pipes-drop-broken').click(); await settle(); expect(n()).toBe(k - 1)
+  })
+  test('选中着设备、管道时点底栏「去解决」断头管道：也到「这张图」', async () => {
+    const pipes = [...takeover(OV(), applyOverlay(AUTO(), OV(), T)).topology.pipes, { id: 'x1', from: 'gone:out', to: 'hdr:b2', medium: 'air' }]
+    const iss = [{ level: 'error', code: 'overlay_orphan', msg: 'topology.pipes[9]：一端的节点或接口图上没有，已忽略', path: 'topology.pipes[9]' }]
+    await open('', iss, { twinDraft: async () => ({ draft_rev: 1, mode: 'overlay', at: '2026-12-10T06:00:00Z', content: OV({ topology: { pipes_mode: 'manual', pipes } }) }) })
+    const cv = mounted.at(-1).findComponent({ name: 'Canvas' }); cv.vm.$emit('pick-pipe', 'p8'); await settle(); expect($('twin-pipe-from')).not.toBeNull()
+    $('twin-issue-fix').click(); await settle(); expect(document.activeElement).toBe($('twin-pipes-drop-broken'))
+  })
+  test('压力带不对的罐换成别的图元：这条问题就没了', async () => {
+    await open('?select=v2', [{ level: 'error', code: 'bad_band', ref: 'v2', msg: 'x', path: 'assets.patch.v2.band' }], { twinPreview: async () => ({ layout: { ...AUTO(), devices: AUTO().devices.map((d) => (d.id === 'v2' ? { ...d, band: { low_mpa: 0.5 } } : d)) }, issues: [{ level: 'error', code: 'bad_band', ref: 'v2', msg: 'x', path: 'assets.patch.v2.band' }] }) })
+    expect($('twin-issue-live').textContent).toContain('1 个错误'); await choose('filter.line'); $('twin-ask-换')?.click(); await settle()
+    expect($('twin-template').value).toBe('filter.line'); expect($('twin-issue-live').textContent).toContain('0 个错误')
   })
   test('页签、弹窗的清单：能编辑有入口，只读没有', async () => {
     const rows = [{ level: 'warn', code: 'open_port', dev: 'v1', msg: 'x', title: '罐' }, { level: 'warn', code: 'overlay_orphan', dev: null, path: 'topology.pipes[0]', msg: 'x', title: 'y' }]

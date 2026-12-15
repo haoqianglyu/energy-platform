@@ -123,7 +123,9 @@ const bindList = ref(null)
 async function openMap() { tab.value = 'map'; await nextTick(); document.querySelector('[data-testid=twin-pipes-drop-broken]')?.focus() }
 /** 「去绑定」：切到选中设备、滚到那一行并打开下拉 */
 async function openBind(key) { tab.value = 'dev'; await nextTick(); bindList.value?.openRow(key) }
-defineExpose({ focusName, openBind, openMap })
+/** 「去解决」压力带：切到选中设备、光标进第一个数 */
+async function openBand() { tab.value = 'dev'; await nextTick(); document.querySelector('[data-testid=twin-band-low_mpa]')?.focus() }
+defineExpose({ focusName, openBind, openMap, openBand })
 const IN = 'h-8 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30'
 const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
 </script>
@@ -311,7 +313,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           </dl>
           <p class="mt-2 text-xs text-muted-foreground">测点清单没读到，暂时只能看。刷新页面再试。</p>
         </section>
-        <BandEdit v-if="hasBand" :id="selected" :band="dev.band" @band="(b) => emit('band', selected, b)" />
+        <BandEdit v-if="hasBand" :id="selected" :band="dev.band" @band="(id, b) => emit('band', id, b)" />
       </div>
       <footer v-if="isEl" class="flex gap-2 border-t p-3">
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-el-dup" @click="emit('duplicate', selected)">

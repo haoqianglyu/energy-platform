@@ -27,7 +27,7 @@ import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Uploa
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { freeze2D, boxH } from '@/twin/state.js'
+import { bandFull, freeze2D, boxH } from '@/twin/state.js'
 import Canvas from '../twin-editor/Canvas.vue'
 import ConflictDialog from '../twin-editor/ConflictDialog.vue'
 import Notice from '../twin-editor/Notice.vue'
@@ -269,7 +269,7 @@ async function onHide(id) {
   act(r.overlay, `隐藏 ${nameOf(id)}`); if (sel.value === id) sel.value = null; say(`已隐藏 ${nameOf(id)}，可在右栏恢复`)
   if (!a || a === document.body || cv?.contains(a)) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
 }
-function onRestore(id) { if (editing.value) { act(restoreNode(h.value.present, id, stash.get(id), auto.value, own.value), `恢复 ${nameOf(id)}`); say(`已恢复 ${nameOf(id)}`) } }
+function onRestore(id) { if (editing.value) { act(restoreNode(h.value.present, id, stash.get(id), auto.value, own.value, types.value), `恢复 ${nameOf(id)}`); say(`已恢复 ${nameOf(id)}`) } }
 function onRename(id, v) { act(isEl(id) ? renameElement(h.value.present, id, v) : renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
 
 // ---------- F1：示意图元 ----------
@@ -361,7 +361,9 @@ const endName = (e) => { const m = endOf(e), d = m && devOf(m[0]); return d ? `$
 // 右栏的管道属性：选中的那根（图上画得出来的）
 const pipeInfo = computed(() => { const p = selPipe.value && pipes.value.find((x) => x.id === selPipe.value)
   return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air', bent: !!routesOf(h.value.present)[p.id] } : null })
-const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value, auto.value) : []))
+// 模板清单没读到、又换成了内置表里没有的模板：图上还按原来的模板画，接口对不对得上说不准，不说断头、不给「清掉」
+const unsure = computed(() => !tpls.value && Object.values(h.value.present.assets?.patch || {}).some((p) => p?.template && !types.value[p.template]))
+const broken = computed(() => (applied.value && !unsure.value ? brokenPipes(h.value.present, applied.value, auto.value) : []))
 function onDropBroken() { const n = broken.value.length; if (!editing.value || preview.value || !n) return
   act(dropBroken(h.value.present, applied.value, auto.value), `清掉 ${n} 根接不上的管道`); say(`已清掉 ${n} 根接不上的管道`) }
 // 悬空管道（人管的管道里一端的设备或接口图上没有，服务端会去掉它）：还接着的那一端画红圈
@@ -497,8 +499,8 @@ function pick(id, center) { sel.value = id; group.value = []; if (center) canvas
 function solved(i) {
   const p = openPort(i), d = (p || i.code === 'bad_band') && applied.value?.devices.find((x) => x.id === i.ref)
   if (p) return !!d && (used.value.includes(`${d.id}:${p}`) || !templatePorts(d).includes(p))
-  if (i.code === 'bad_band') return !!d && (!d.band || !!parseBand(d.band).band)
-  return fixKey(i) === 'broken' && !broken.value.length
+  if (i.code === 'bad_band') return !!d && (d.type !== 'tank' || !d.band || (bandFull(d.band) && !!parseBand(d.band).band))
+  return fixKey(i) === 'broken' && !unsure.value && !broken.value.length
 }
 const issueRows = computed(() => {
   const on = shown.value?.devices || [], devs = [...on, ...(auto.value?.devices || []).filter((d) => !on.some((x) => x.id === d.id))]   // 图上的名字（含改名）优先，隐藏的退回台账名
@@ -531,18 +533,18 @@ function onTemplate(id, name) {
   if (sameOverlay(next, ov)) return
   const was = nameOf(id), label = types.value[name]?.label || name, x = templateLoss(ov, next, applied.value, applyOverlay(auto.value, next, types.value), id, types.value)
   const go = () => { if (!sameOverlay(h.value.present, ov)) return; act(next, `换模板 ${was}`); say(`${was} 已换成${label}`) }
-  const lost = [x.pipes && `去掉 ${x.pipes} 根管道`, x.binds.length && `解除 ${x.binds.length} 条绑定（${x.binds.join('、')}）`, x.band && '去掉压力带'].filter(Boolean)
+  const lost = [x.pipes && `去掉 ${x.pipes} 根管道${x.hid ? `（${x.hid} 根连着已隐藏的设备）` : ''}`, x.routes && `${x.routes} 根管道的手工走线回到自动`, x.binds.length && `解除 ${x.binds.length} 条绑定（${x.binds.join('、')}）`, x.band && '去掉压力带'].filter(Boolean)
   if (!lost.length) return go()
-  ask.value = { title: `换成「${label}」？`, text: `新的图元没有原来的接口或测点，会${lost.join('、')}。可以撤销（${kbd('⌘Z')}）。`, acts: [{ label: '换', run: go }] }
+  ask.value = { title: `换成「${label}」？`, text: `新的图元接口、测点和原来的不一样，会${lost.join('、')}。可以撤销（${kbd('⌘Z')}）。`, acts: [{ label: '换', run: go }] }
 }
 function onBand(id, band) { if (editing.value && id) { act(setBand(h.value.present, id, band, auto.value), `压力带 ${nameOf(id)}`); say(band ? `${nameOf(id)} 的压力带已改` : `${nameOf(id)} 不画压力带了`) } }
 async function goFix(id, kind) {
   if (preview.value) { setMode('edit'); await nextTick() }
   panelOpen.value = true
-  if (kind === 'broken') { setTool('select'); pick(null); await nextTick(); return panel.value?.openMap() }
+  if (kind === 'broken') { setTool('select'); pickMark(null, true); await nextTick(); return panel.value?.openMap() }
   if (!id) return
   setTool('select'); pick(id, true); await nextTick()
-  if (kind === 'band') return document.querySelector('[data-testid=twin-band-low_mpa]')?.focus()
+  if (kind === 'band') return panel.value?.openBand()
   setTool('pipe'); toast(`从「${nameOf(id)}」空着的接口拖到另一台设备，就接上了`, { id: 'twin-fix-pipe' })
 }
 const selPos = computed(() => (sel.value && shown.value?.view2d?.nodes?.[sel.value]?.slice(0, 2)) || null)

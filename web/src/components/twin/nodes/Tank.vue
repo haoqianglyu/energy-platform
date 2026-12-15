@@ -3,13 +3,13 @@
 // 黑色横线加小三角是当前压力；名称、读数（实测）、状态写在下方（手机写在左边）。手机合并行里是小图标
 import Tile from './Tile.vue'
 import Lbl from './Lbl.vue'
-import { bandScale } from '../../../twin/state.js'
+import { bandFull, bandScale } from '../../../twin/state.js'
 import { nodeProps } from './common.js'
 
 defineProps(nodeProps)
 const G = { h: { w: 56, h: 176 }, v: { w: 48, h: 140 } }
 function tankBar(dev, d, H) {
-  const s = bandScale(dev.band)
+  const s = bandFull(dev.band) && bandScale(dev.band)
   if (!s) return null
   const y = (p) => (p == null ? null : H / 2 - s.f(p) * H)
   const pv = d?.values?.find((x) => x.key === 'p'), p = pv?.quality === 'GOOD' ? pv.value : null, b = dev.band

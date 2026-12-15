@@ -14,7 +14,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { linkFlows, view, devView, stText, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
+import { bandFull, linkFlows, view, devView, stText, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
 import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/models3d.js'
 import { createLibrary } from '../../twin/library/models.js'
 import { buildScene, libStatusOf, derivedView } from '../../twin/scene.js'
@@ -95,7 +95,7 @@ function build() {
     // 储气罐悬浮刻度牌（有压力测点 + 压力带）
     S.tanks = []
     for (const [id, x] of plant.devices) {
-      if (x.d.type !== 'tank' || !x.d.has_points || !x.d.band) continue
+      if (x.d.type !== 'tank' || !x.d.has_points || !bandFull(x.d.band)) continue
       const g = tankGauge(S.kit, x.d.band, { title: `${x.d.tag || ''} 罐压` })
       const gw = 2.1 * g.aspect
       g.sprite.scale.set(gw, 2.1, 1)
@@ -152,7 +152,7 @@ function buildV2() {
   const own = []
   S.gaugeKit = { T: (t) => (own.push(t), t), M: (m) => (own.push(m), m), dispose: () => own.forEach((o) => o.dispose()) }
   for (const [id, x] of plant.devices) {
-    if (x.d.type !== 'tank' || !x.d.has_points || !x.d.band) continue
+    if (x.d.type !== 'tank' || !x.d.has_points || !bandFull(x.d.band)) continue
     const g = tankGauge(S.gaugeKit, x.d.band, { title: `${x.d.tag || ''} 罐压` })
     // 放宿主右后方、留 150 mm 空隙（不和机器 / 软管挤）；全景时隐藏，罐压看标签（layoutLabels）
     const h = Math.max(0.2, unit * 0.22)
@@ -369,7 +369,7 @@ function buildShots() {
       const xs = (sh.targets || []).map((id) => P.devices.get(id)).filter(Boolean)
       if (sh.id !== 'home' && !xs.length) continue
       const dir = new THREE.Vector3(...(sh.dir || [-0.45, 0.72, 1]))
-      const cap = sh.caption === 'auto' ? captionComps : sh.caption === 'tank' && xs[0]?.d.band ? () => captionTank(xs[0].d) : () => sh.caption || ''
+      const cap = sh.caption === 'auto' ? captionComps : sh.caption === 'tank' && bandFull(xs[0]?.d.band) ? () => captionTank(xs[0].d) : () => sh.caption || ''
       if (sh.id === 'home' && Array.isArray(sh.show)) S.homeShow = new Set(sh.show)
       list.push(sh.id === 'home'
         ? { name: 'home', run: () => goHome(), caption: () => sh.caption || captionHome() }

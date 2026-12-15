@@ -113,7 +113,7 @@ export function hideNode(ov, id) {
 }
 
 /** 恢复：assets.hide 去掉 id；有 stash（本次打开期间隐藏的）就把拿掉的项放回去（已有的不覆盖）。auto / own：自动底图、它收窄过的接口（同 applyOverlay） */
-export function restoreNode(ov, id, stash, auto, own) {
+export function restoreNode(ov, id, stash, auto, own, types) {
   const o = clone(ov), hide = getIn(o, ['assets', 'hide'])
   if (Array.isArray(hide)) {
     const left = hide.filter((h) => h !== id)
@@ -133,7 +133,7 @@ export function restoreNode(ov, id, stash, auto, own) {
   }
   const rest = ps.filter((p) => !mine.includes(p) && !bridged(p))
   // 占接口的只有真画得出来的：连着别的隐藏设备的、一头的设备已经从清单里没了的，不能挤掉图上正画着的
-  const devs = auto && new Map(applyOverlay(auto, o).devices.map((d) => [d.id, d]))
+  const devs = auto && new Map(applyOverlay(auto, o, types).devices.map((d) => [d.id, d]))
   const on = (p) => [p.from, p.to].every((e) => { const m = endOf(e), d = m && devs?.get(m[0]); return !!m && !hid.has(m[0]) && (!devs || (!!d && templatePorts(d).includes(m[1]))) })
   const used = usedPorts(rest.filter(on))
   const back = mine.filter((p) => !used.has(p.from) && !used.has(p.to))
@@ -717,10 +717,15 @@ export function setTemplate(ov, id, name, { auto, layout }, types) {
     const old = has(was, k) || was?.extra
     if (!has(t, k) && !t.extra) { if (k in base) b[k] = null; else delete b[k]; continue }
     if (b[k] === null && !old) delete b[k]   // 上次换模板时解除的，换回来就恢复
-    if (add || name !== tplOf(led)) {        // 新模板不认识的测点（通用卡片）：名称单位跟绑定一起存，看板没处取
-      const ref = refOf(d.points?.[k]), m = d.values_meta?.[k] || was?.points?.find((p) => p.key === k)
-      if (!has(t, k) && ref && typeof b[k] !== 'object') b[k] = { point: ref, ...Object.fromEntries(['label', 'unit'].filter((f) => m?.[f]).map((f) => [f, m[f]])) }
-    } else if (has(t, k) && !has(was, k) && refOf(b[k]) && refOf(b[k]) === refOf(base[k])) delete b[k]
+    const ref = refOf(d.points?.[k]), back = !add && name === tplOf(led) && ref === refOf(base[k])
+    if (!has(t, k)) {   // 新模板不认识的测点（通用卡片）：名称单位跟绑定一起存，看板没处取
+      const m = d.values_meta?.[k] || was?.points?.find((p) => p.key === k)
+      if (ref && !back && typeof b[k] !== 'object') b[k] = { point: ref, ...Object.fromEntries(['label', 'unit'].filter((f) => m?.[f]).map((f) => [f, m[f]])) }
+    } else if (isObj(b[k]) && !has(was, k)) {   // 上面那样补过名称单位、又换回认识它的模板：还原
+      const p = t.points.find((x) => x.key === k)
+      if (back) delete b[k]
+      else if (Object.keys(b[k]).every((f) => f === 'point' || b[k][f] === p[f])) b[k] = ref
+    }
   }
   if (Object.keys(b).length) setIn(o, ['bindings', id], b)
   else unsetIn(o, ['bindings', id])
@@ -728,15 +733,20 @@ export function setTemplate(ov, id, name, { auto, layout }, types) {
     const ports = templatePorts({ template: name }), bad = (e) => { const m = endOf(e); return m?.[0] === id && !ports.includes(m[1]) }
     const gone = manualPipes(o).filter((p) => bad(p.from) || bad(p.to))
     o.topology.pipes = o.topology.pipes.filter((p) => !gone.includes(p))
-    dropRoutes(o, gone.map((p) => p.id).filter((k) => typeof k === 'string'))
+    // 留下来的管道：接口在图元上的位置变了，拖过的拐点线头就对不上，回到自动走线
+    const look = autoLook(layout), nd = { ...d, template: name, type: t.type }, at = (x, p) => String(portOffset(x, p, box2D(x, look)))
+    const off = (e) => { const m = endOf(e); return m?.[0] === id && at(d, m[1]) !== at(nd, m[1]) }
+    dropRoutes(o, [...gone, ...manualPipes(o).filter((p) => off(p.from) || off(p.to))].map((p) => p.id).filter((k) => typeof k === 'string'))
   }
   return o
 }
-/** 换模板会丢什么：{ pipes: 图上少几根管道, binds: 解除的测点名, band: 压力带没了 }。before / after：换之前、之后的布局 */
+/** 换模板会丢什么：{ pipes: 少几根管道（hid：其中几根连着隐藏的设备、现在没画）, routes: 几根的手工走线回到自动, binds: 解除的测点名, band: 压力带没了 }。before / after：换之前、之后的布局 */
 export function templateLoss(ov, next, before, after, id, types) {
   const d = before.devices.find((x) => x.id === id), e = after.devices.find((x) => x.id === id), was = types?.[tplOf(d)]
   const left = new Set(livePipes(next, after).map((p) => p.id)), name = (k) => was?.points?.find((p) => p.key === k)?.label || d.values_meta?.[k]?.label || k
-  return { pipes: livePipes(ov, before).filter((p) => !left.has(p.id)).length, binds: Object.keys(obj(d.points)).filter((k) => !(k in obj(e?.points))).map(name), band: !!d.band && !e?.band }
+  const seen = livePipes(ov, before).filter((p) => !left.has(p.id)).length, kept = new Set(manualPipes(next)), ids = new Set([...kept].map((p) => p.id)), r0 = routesOf(ov), r1 = routesOf(next)
+  const hid = isManual(ov) ? Math.max(0, manualPipes(ov).length - kept.size - seen) : 0
+  return { pipes: seen + hid, hid, routes: Object.keys(r0).filter((k) => ids.has(k) && !(k in r1)).length, binds: Object.keys(obj(d.points)).filter((k) => !(k in obj(e?.points))).map(name), band: !!d.band && !e?.band }
 }
 
 export const BAND = [['low_mpa', '下限'], ['load_mpa', '加载'], ['unload_mpa', '卸载'], ['high_mpa', '上限']]

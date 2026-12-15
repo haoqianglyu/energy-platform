@@ -381,6 +381,8 @@ class AdminTwinDbTest(unittest.TestCase):
             self.save(add(bad))
             r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()})
             self.assertEqual((r.status_code, [(i["code"], i.get("ref")) for i in r.json()["detail"] if i["level"] == "error"]), (422, [("bad_band", "m-tank0001")]), bad)
+        self.save(ov(assets={"add": [{"id": "m-filter01", "template": "filter.line", "name": "过滤器", "band": {"low_mpa": 0.5}}]}))   # 不是储气罐：不画压力带，不拦
+        self.assertNotIn("bad_band", self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}).text)
         self.save(add({**good, "low_note": "待确认"}))
         self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
 

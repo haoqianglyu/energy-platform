@@ -112,7 +112,11 @@ export function previewLive(live, layout, seen, points) {
   for (const d of layout?.devices || []) {
     // 看板只显示主读数的类型（空压机功率、罐和总管压力、插座通断）只比那一个；其余有 values_meta 的全比；别的类型绑了也没有读数，不用管
     const key = MAIN[d.type]
-    if (!key && !META_TYPES.has(d.type)) continue
+    if (!key && !META_TYPES.has(d.type)) {   // 换成了没有读数的类型：不留原来那种设备的状态和读数
+      const was = old.get(d.id)
+      if (was && was.type !== d.type) { const a = live.devices?.[d.id]?.alarm; ids.push(d.id); devices[d.id] = { ...(a && { alarm: a }), state: 'NO_POINT', label: '无测点', values: [] } }
+      continue
+    }
     // 已经不在本站的测点当没绑（后端也摘掉）
     const refsOf = (x) => Object.entries(x?.points || {}).map(([k, v]) => [k, refOf(v)]).filter(([k, r]) => by.has(r) && (!key || k === key))
     const refs = refsOf(d), was = new Map(refsOf(old.get(d.id)))
