@@ -579,6 +579,31 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url("/draft")))["content"]["base"]["title"], "发布过的")
         self.assertEqual([x["source"] for _, x in self.audits("twin_layout.convert")], ["draft", "published"])
 
+    def test_convert_published_never_publishes_and_goes_back(self):
+        """转换只动草稿：已发布的版本、看板不变；丢弃草稿、改了发布以后回滚，都回到原来的图（Opus #240 第 2 轮）。"""
+        self.publish(self.drawn(title="原图"), mode="full")
+        state = lambda: (self.su.execute("SELECT published_id, (SELECT count(*) FROM twin_layout_version WHERE station_id = %s) FROM twin_layout WHERE station_id = %s", (self.sid[ST_A],) * 2).fetchone(),
+                         {k: v for k, v in self.board()[0].items() if k in self.LOOK})
+        was = state()
+        self.convert()
+        self.assertEqual(state(), was)
+        self.ok(self.req("platform-admin", "DELETE", self.url(f"/draft?draft_rev={self.rev()}")))
+        self.assertEqual(state(), was)
+        self.convert()
+        ov = self.ok(self.req("platform-admin", "GET", self.url("/draft")))["content"]
+        self.publish({**ov, "title": "改过的"})
+        self.assertNotEqual(state(), was)
+        self.ok(self.req("platform-admin", "POST", self.url("/rollback"), json={"seq": 1, "confirm": ST_A}), 201)
+        self.assertEqual(state()[1], was[1])
+
+    def test_convert_file_of_another_station(self):
+        """整份拷错站的文件：看板用自动图，转换也不收（旧格式、schema 2 都比）。"""
+        for doc in ({"version": 1, "devices": [{"id": "v1", "type": "tank", "device": f"{ST_B}-m1"}], "links": []},
+                    {"schema": "newco.twin.site/2", "station": ST_A, "tenant": self.tenant, "assets": [{"id": "x", "template": "compressor.screw", "device": f"{ST_B}-m1", "name": "x"}]}):
+            with self.from_file(doc):
+                r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+                self.assertEqual((r.status_code, r.json()["detail"][0]["code"]), (422, "device_gone"))
+
     def test_convert_legacy_file(self):
         """旧格式（F5b）：图、读数、连线不变，3D 有摆法；别站的先摘掉；认不出格式的不转。"""
         old = {"version": 1, "station": ST_A, "tenant": self.tenant, "title": "老图",
