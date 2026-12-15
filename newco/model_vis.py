@@ -64,6 +64,10 @@ def require_brand(c, who, brand_id: int | None) -> None:
     _require(c, who, "device_brand b", brand_sql(), brand_id, "品牌")
 
 
+def mine_brand_sql(b: str = "b", own: str = "%(vis_mine)s") -> str:
+    return f"({b}.owner_agent_id = ANY(CAST({own} AS bigint[])))"
+
+
 def is_mine(c, who, model_id: int) -> bool:
     return bool(c.execute(f"SELECT 1 FROM device_model m WHERE m.id = %(id)s AND {mine_sql()}", {"id": model_id, **args(who)}).fetchone())
 
