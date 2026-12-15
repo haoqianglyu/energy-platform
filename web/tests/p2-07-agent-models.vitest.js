@@ -11,7 +11,7 @@ vi.mock('../src/admin/api.js', async (orig) => { const m = await orig(); return 
 import { me } from '../src/admin/me.js'
 import Models from '../src/admin/views/Models.vue'
 import ModelDetail from '../src/admin/views/ModelDetail.vue'
-import { dupScope, ownModels } from '../src/admin/models.js'
+import { brandFits, dupScope, ownModels } from '../src/admin/models.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (t) => document.body.querySelector(`[data-testid="${t}"]`)
@@ -77,8 +77,8 @@ describe('服务商的型号库', () => {
     api.models = async () => ({ items: [M(7, 'XN-1', { visibility: 'private', mine: false, owner_name: '甲方' })], page: 1, page_size: 20, total: 1, facets: {} })
     await open(Models, 'platform_admin', true)
     expect($('model-owner-7').textContent).toContain('甲方'); expect($('models-vis')).toBe(null); expect(ownModels(me.value)).toBe(false)
-    const bs = [{ id: 1, visibility: 'public', owner_name: null }, { id: 2, visibility: 'private', owner_name: '甲' }, { id: 3, visibility: 'private', owner_name: '乙' }]
-    expect([dupScope(bs, undefined, true), dupScope(bs, bs[1], true), dupScope(bs, undefined, false)].map((x) => x.map((b) => b.id))).toEqual([[1], [1, 2], [1, 2, 3]])
+    const bs = [{ id: 1, visibility: 'public', status: 'active' }, { id: 2, visibility: 'private', status: 'active' }, { id: 3, visibility: 'public', status: 'disabled' }]
+    expect([dupScope(bs, undefined, true), dupScope(bs, bs[1], true), dupScope(bs, undefined, false)].map((x) => x.map((b) => b.id))).toEqual([[1, 3], [1], [1, 2, 3]])
   })
   test('详情：自己的能改，公共的只读；开关关时自己的也只读', async () => {
     for (const [on, x, edit] of [[true, MINE, true], [true, PUB, false], [false, {}, false]]) {
@@ -87,5 +87,29 @@ describe('服务商的型号库', () => {
       expect([!!$('model-edit'), !!$('variant-new'), !$('readonly-badge')]).toEqual([edit, edit, edit])
       while (mounted.length) mounted.pop().unmount()
     }
+  })
+  test('自己的型号停产后：不能新增用法、不能发布，草稿还能作废；返回落到「我的型号」', async () => {
+    const draft = { id: 3, variant_id: 2, version: 1, status: 'draft', transport: 'modbus', content: { polls: [], points: [], alarms: [] }, errors: [] }
+    for (const [status, can] of [['active', true], ['retired', false]]) {
+      api.model = async () => ({ model: M(7, 'XN-1', { ...MINE, status }), variants: [{ id: 2, code: 'default', name: '默认', profiles: [draft] }], profiles: [draft] })
+      const w = await open(ModelDetail, 'agent_admin', true, '/models/7')
+      expect([!!$('variant-new'), !!$('publish'), !!$('void')]).toEqual([can, can, true])
+      w.element.querySelector('button').click(); await settle(); expect(router.currentRoute.value.fullPath).toBe('/models?vis=mine')
+      while (mounted.length) mounted.pop().unmount()
+    }
+  })
+  test('平台给公共型号选品牌：不列服务商私有的；私有型号只列公共的和同一家的', async () => {
+    const pub = { visibility: 'public', owner_name: null }, a = { visibility: 'private', owner_name: '甲' }, b = { visibility: 'private', owner_name: '乙' }
+    expect([null, pub, a].map((m) => [pub, a, b].map((x) => brandFits(x, m, true)))).toEqual([[true, false, false], [true, false, false], [true, true, false]])
+    expect(brandFits(a, null, false)).toBe(true); expect(brandFits({}, null, true)).toBe(true)   // 开关关时没有 visibility
+    api.modelBrands = async () => [B(1, 'chint', '正泰', PUB), B(5, 'a2-00000000', '锡能', { ...MINE, mine: false, owner_name: '甲' })]
+    const w = await open(Models, 'platform_admin', true); w.vm.$.setupState.md.f.category_code = 'power_meter'; await settle()
+    expect(w.vm.$.setupState.brandOpts.map((o) => o.value)).toEqual([1])
+  })
+  test('改自己的品牌：名称没动就不查重，新加的别名照查', async () => {
+    api.modelBrands = async () => [B(1, 'chint', '正泰', { ...PUB, aliases: ['CHINT'] }), B(5, 'a2-00000000', '正泰', MINE)]
+    const w = await open(Models, 'agent_admin', true, '/models?tab=brands'), st = w.vm.$.setupState
+    st.openBrand(st.brands[1]); await settle(); await set($('bd-alias'), 'ZT'); expect([$('bd-dup'), $('bd-alias-dup')]).toEqual([null, null])
+    await set($('bd-alias'), 'CHINT'); expect($('bd-alias-dup')).not.toBeNull()
   })
 })

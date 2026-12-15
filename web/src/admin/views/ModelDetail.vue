@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, splitProblems, hex, contentProblems, profileStatus, twinOptions, specOn, ownModels, ownCat } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, splitProblems, hex, contentProblems, profileStatus, twinOptions, specOn, ownModels, ownCat, brandFits, TOUCH } from '../models.js'
 import { SEVERITY, SEV_TONE } from '../alarms.js'   // 型号默认告警的 level 与告警中心同一套级别（alarm_level 表）
 import { keyLabel } from '../pointKeys.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
@@ -30,6 +30,8 @@ import { importOn } from '../profileImport.js'
 const route = useRoute(), router = useRouter()
 const own = computed(() => ownModels(me.value))
 const rw = computed(() => can('models', 'rw') || (own.value && d.value?.model.mine === true))
+// 自己的型号停产后后端不收新用法、也不让发布（409），按钮一起收起来；平台页面照旧
+const ownRetired = computed(() => own.value && d.value?.model.status === 'retired')
 const d = ref(null), loadErr = ref('')
 const vid = ref(null), pid = ref(null)
 async function load(keep) {
@@ -80,7 +82,7 @@ async function loadTwins() { me_.twinsErr = false; try { me_.twins = await api.t
 // 清单外的旧值单列一项（不改它就不发，后端也只校验改动的值）；清单没拿到时只列当前值、不判清单外
 const editTwins = computed(() => twinOptions(me_.twins, d.value?.model.twin_template || ''))
 const editCats = computed(() => me_.cats.filter((c) => (c.status === 'active' && (!own.value || ownCat(c))) || c.code === me_.f.category_code).map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组' })))
-const editBrands = computed(() => me_.brands.filter((b) => b.status === 'active' || b.id === me_.f.brand_id).map((b) => ({ value: b.id, label: b.name, hint: b.code })))
+const editBrands = computed(() => me_.brands.filter((b) => (b.status === 'active' && brandFits(b, d.value?.model, !own.value)) || b.id === me_.f.brand_id).map((b) => ({ value: b.id, label: b.name, hint: b.code })))
 async function saveEdit() {
   me_.busy = true; me_.err = ''
   const m = d.value.model, f = me_.f, n = { ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template || null, note: f.note.trim() }
@@ -148,7 +150,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
 
 <template>
   <div class="flex flex-col gap-6" data-testid="model-detail">
-    <button type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/models')"><ArrowLeft class="size-4" />型号库</button>
+    <button type="button" :class="['flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground', own && 'max-md:h-10']" @click="router.push(d?.model.mine ? '/models?vis=mine' : '/models')"><ArrowLeft class="size-4" />型号库</button>
     <p v-if="loadErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">加载失败：{{ loadErr }}</p>
     <div v-else-if="!d" class="flex flex-col gap-3"><Skeleton class="h-14 w-96 max-w-full" /><Skeleton class="h-64 w-full" /></div>
     <template v-else>
@@ -164,7 +166,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
           </div>
           <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }}的{{ d.model.category_name }}</p>
         </div>
-        <Button v-if="rw" variant="outline" data-testid="model-edit" @click="openEdit"><Pencil />编辑型号</Button>
+        <Button v-if="rw" variant="outline" :class="own && 'max-md:h-10'" data-testid="model-edit" @click="openEdit"><Pencil />编辑型号</Button>
       </div>
       <dl class="grid max-w-3xl grid-cols-[6rem_1fr] gap-x-4 gap-y-2 text-sm">
         <dt class="text-muted-foreground">核实方式</dt><dd>{{ VERIFY[d.model.verify] || d.model.verify }}</dd>
@@ -183,7 +185,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
       <section class="flex flex-col gap-3" aria-labelledby="var-h">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 id="var-h" class="text-base font-semibold">点表用法</h2>
-          <Button v-if="rw" variant="outline" size="sm" data-testid="variant-new" @click="openVariant"><Plus />新增用法</Button>
+          <Button v-if="rw && !ownRetired" variant="outline" size="sm" :class="own && 'max-md:h-10'" data-testid="variant-new" @click="openVariant"><Plus />新增用法</Button>
         </div>
         <p v-if="!d.variants.length" class="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">{{ rw ? '还没有点表用法。同一个型号接法不同（比如采集模块接压力还是温度），就分成几种用法，各自出点表。' : '这个型号还没有已发布的点表。' }}</p>
         <div v-else class="flex flex-wrap gap-1 rounded-lg bg-muted p-1 w-fit max-w-full" role="tablist" data-testid="variants">
@@ -199,7 +201,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
         <!-- 版本 -->
         <nav class="flex min-w-0 flex-col gap-2" aria-label="点表版本">
           <div class="flex items-center justify-between"><span class="text-sm font-medium">版本</span>
-            <Button v-if="rw && d.model.status !== 'retired'" variant="ghost" size="sm" class="h-7 px-2" data-testid="draft-new" @click="openDraft"><FilePlus2 />新建草稿</Button></div>
+            <Button v-if="rw && d.model.status !== 'retired'" variant="ghost" size="sm" :class="['h-7 px-2', own && 'max-md:h-10']" data-testid="draft-new" @click="openDraft"><FilePlus2 />新建草稿</Button></div>
           <p v-if="!versions.length" class="text-sm text-muted-foreground">还没有版本。</p>
           <ol class="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
             <li v-for="p in versions" :key="p.id" class="shrink-0">
@@ -221,9 +223,9 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
                 <span v-if="prof.ai_mark" class="ac-badge" data-ac="warning" data-testid="profile-ai-mark">{{ prof.ai_mark }}</span></div>
               <p class="mt-1 text-sm text-muted-foreground">{{ prof.note || '没有说明' }}<template v-if="prof.published_at">。{{ when(prof.published_at) }} 发布</template></p>
             </div>
-            <div v-if="rw" class="flex gap-2">
+            <div v-if="rw" :class="['flex gap-2', own && 'max-md:[&_button]:h-10']">
               <Button v-if="prof.status === 'draft'" variant="outline" data-testid="void" @click="ask('void')"><Ban />作废草稿</Button>
-              <Button v-if="prof.status === 'draft'" :disabled="!!prof.errors?.length || !!shapeErrs.length" data-testid="publish" @click="ask('publish')">发布</Button>
+              <Button v-if="prof.status === 'draft' && !ownRetired" :disabled="!!prof.errors?.length || !!shapeErrs.length" data-testid="publish" @click="ask('publish')">发布</Button>
               <Button v-else-if="prof.status === 'published'" variant="outline" data-testid="retire" @click="ask('retire')">停用</Button>
             </div>
           </div>
@@ -299,7 +301,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
 
     <!-- 新增用法 -->
     <Dialog :open="vd.open" :modal="false" @update:open="(o) => !vd.busy && (vd.open = o)">
-      <DialogContent class="sm:max-w-md" data-testid="variant-dialog">
+      <DialogContent :class="['sm:max-w-md', own && TOUCH]" data-testid="variant-dialog">
         <DialogHeader><DialogTitle>新增点表用法</DialogTitle><DialogDescription>同一个型号的不同接法各算一种用法，版本号按用法各自递增。</DialogDescription></DialogHeader>
         <div class="flex flex-col gap-4">
           <div :class="field"><label :class="label" for="vd-code">编码</label><Input id="vd-code" v-model="vd.f.code" maxlength="40" placeholder="小写字母开头，如 pressure_1m6" class="font-mono" /></div>
@@ -338,10 +340,10 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
 
     <!-- 发布 / 停用确认 -->
     <Dialog :open="act.open" :modal="false" @update:open="(o) => !act.busy && (act.open = o)">
-      <DialogContent class="sm:max-w-md" data-testid="act-dialog">
+      <DialogContent :class="['sm:max-w-md', own && TOUCH]" data-testid="act-dialog">
         <DialogHeader>
           <DialogTitle>{{ ACT[act.kind]?.[0] }} v{{ prof?.version }}？</DialogTitle>
-          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。' + (d?.model.status === 'draft' ? '这个型号现在是草稿，发布后会一起启用，服务商就能看到。' : '') : act.kind === 'void' ? '作废后这一版不能再发布，版本号不回收。要改内容请另建草稿。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
+          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。' + (d?.model.status === 'draft' ? '这个型号现在是草稿，发布后会一起启用，' + (own ? '可以用来录入设备。' : '服务商就能看到。') : '') : act.kind === 'void' ? '作废后这一版不能再发布，版本号不回收。要改内容请另建草稿。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
         </DialogHeader>
         <div v-if="act.problems.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm" role="alert" data-testid="publish-problems">
           <p class="font-medium text-destructive">校验没通过，没有发布：</p>
@@ -353,7 +355,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
       </DialogContent>
     </Dialog>
     <Dialog :open="me_.open" :modal="false" @update:open="(o) => !me_.busy && (me_.open = o)">
-      <DialogContent class="sm:max-w-lg" data-testid="model-edit-dialog">
+      <DialogContent :class="['sm:max-w-lg', own && TOUCH]" data-testid="model-edit-dialog">
         <DialogHeader><DialogTitle>编辑型号</DialogTitle><DialogDescription>改名称、核实方式、状态、3D 图元和备注。</DialogDescription></DialogHeader>
         <p v-if="idLocked" class="flex items-start gap-1.5 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="edit-locked"><Lock class="mt-0.5 size-3 shrink-0" />已经发布过点表：类别、品牌、型号号不能再改（已登记的设备钉在它们上面）。</p>
         <div class="grid gap-4 sm:grid-cols-2">

@@ -25,11 +25,10 @@ import { api, errText } from '../api.js'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, dupScope, twinOptions, specOn, ownModels, ownCat } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, dupScope, twinOptions, specOn, ownModels, ownCat, brandFits, TOUCH } from '../models.js'
 import EnergyDictTab from '../components/EnergyDictTab.vue'
 import { me } from '../me.js'
 import { canSeeEnergy } from '../energy.js'
-import { DIALOG_TOUCH } from '../devcfg.js'
 import ModelFormFields from '../components/ModelFormFields.vue'
 import { formsOn, blankRated, missing as formMissing, ratedBody } from '../modelForms.js'
 
@@ -135,7 +134,7 @@ watch(() => md.f.category_code, async (cc) => {
 })
 const brandOpts = computed(() => {
   const inCat = new Map(Object.entries(mdBrandN.value).map(([k, n]) => [+k, n]))
-  const act = (brands.value || []).filter((b) => b.status === 'active')
+  const act = (brands.value || []).filter((b) => b.status === 'active' && brandFits(b, null, rw.value))
   return [...act.filter((b) => inCat.has(b.id)).map((b) => ({ value: b.id, label: b.name, group: '本类别已有型号', hint: `${inCat.get(b.id)} 个型号` })),
     ...act.filter((b) => !inCat.has(b.id)).map((b) => ({ value: b.id, label: b.name, group: inCat.size ? '其他品牌' : '全部品牌', hint: b.code }))]
 })
@@ -153,9 +152,11 @@ async function saveModel() {
 const bd = reactive({ open: false, busy: false, err: '', id: null, f: {} })
 const openBrand = (b, pick = false) => Object.assign(bd, { open: true, busy: false, err: '', id: b?.id ?? null, pick, locked: !!b?.locked, f: { code: b?.code || '', name: b?.name || '', aliases: (b?.aliases || []).join('、') } })
 const aliasList = computed(() => (bd.f.aliases || '').split(/[,，、;；\n]/).map((s) => s.trim()).filter(Boolean))
-const dupWith = computed(() => dupScope(brands.value, (brands.value || []).find((b) => b.id === bd.id), rw.value))
-const nameDup = computed(() => (bd.open ? brandDupHint(dupWith.value, [bd.f.name], bd.id) : ''))
-const aliasDup = computed(() => (bd.open ? brandDupHint(dupWith.value, aliasList.value, bd.id) : ''))
+const dupWith = computed(() => dupScope(brands.value, bdOld.value, rw.value))
+// 编辑时只查改过的：先有的私有品牌可能和后建的公共品牌重名，只加个别名不该被拦（后端也只查改动的）
+const bdOld = computed(() => (brands.value || []).find((b) => b.id === bd.id))
+const nameDup = computed(() => (bd.open && bd.f.name.trim() !== bdOld.value?.name ? brandDupHint(dupWith.value, [bd.f.name], bd.id) : ''))
+const aliasDup = computed(() => (bd.open ? brandDupHint(dupWith.value, aliasList.value.filter((a) => !bdOld.value?.aliases?.includes(a)), bd.id) : ''))
 const codeDup = computed(() => (bd.open && !own.value ? brandDupHint(dupWith.value, [bd.f.code], bd.id) : ''))
 async function saveBrand() {
   bd.busy = true; bd.err = ''
@@ -206,7 +207,6 @@ async function doDel() {
   } catch (e) { del.err = errText(e) } finally { del.busy = false }
 }
 const segBtn = (on) => ['h-8 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
-const TOUCH = `${DIALOG_TOUCH} max-md:[&_input]:h-10 max-md:[&_button]:h-10`   // 手机上对话框里的输入框、按钮不小于 40px（P2-07，只在服务商能写时加）
 const label = 'text-sm font-medium'
 const field = 'flex flex-col gap-1.5'
 </script>
@@ -216,12 +216,12 @@ const field = 'flex flex-col gap-1.5'
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />型号库</h1>
-        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">{{ own ? '公共型号由平台维护，可以直接用。公共库里没有的，在「我的型号」里自己建，只有你们看得到。' : rw ? '设备类别、品牌和型号，以及每个型号的点表版本。录入设备时按「类别 → 品牌 → 型号」选，点表发布后才能下发。' : '平台已启用的设备型号和已发布的点表。配设备时按「类别 → 品牌 → 型号」选；型号由平台维护。' }}</p>
+        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">{{ own ? '公共型号由平台维护，可以直接用。公共库里没有的，在「我的型号」里自己建，别的服务商看不到。' : rw ? '设备类别、品牌和型号，以及每个型号的点表版本。录入设备时按「类别 → 品牌 → 型号」选，点表发布后才能下发。' : '平台已启用的设备型号和已发布的点表。配设备时按「类别 → 品牌 → 型号」选；型号由平台维护。' }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
         <template v-if="rw || (own && ['models', 'brands'].includes(tab))">
-          <Button v-if="tab === 'models'" data-testid="model-new" @click="openModel"><Plus />新建型号</Button>
-          <Button v-else-if="tab === 'brands'" data-testid="brand-new" @click="openBrand()"><Plus />新建品牌</Button>
+          <Button v-if="tab === 'models'" :class="own && 'max-md:h-10'" data-testid="model-new" @click="openModel"><Plus />新建型号</Button>
+          <Button v-else-if="tab === 'brands'" :class="own && 'max-md:h-10'" data-testid="brand-new" @click="openBrand()"><Plus />新建品牌</Button>
           <Button v-else-if="tab === 'station_types'" data-testid="stype-new" @click="openType()"><Plus />新建站房类型</Button>
           <Button v-else-if="tab === 'categories'" data-testid="cat-new" @click="openCat()"><Plus />新建类别</Button>
         </template>
@@ -298,7 +298,7 @@ const field = 'flex flex-col gap-1.5'
                 <TableCell v-if="rw || own">
                   <DropdownMenu v-if="canEditBrand(b)" :modal="false">
                     <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :class="['size-8', own && 'max-md:size-10']" aria-label="操作" :data-testid="`brand-menu-${b.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    <DropdownMenuContent align="end" :class="own && 'max-md:[&_[role=menuitem]]:min-h-10'">
                       <DropdownMenuItem @select="openBrand(b)">编辑</DropdownMenuItem>
                       <DropdownMenuItem @select="toggle('brand', b)">{{ b.status === 'active' ? '停用' : '启用' }}</DropdownMenuItem>
                       <template v-if="!b.locked"><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" @select="askDel('brand', b)">删除…</DropdownMenuItem></template>
@@ -316,14 +316,14 @@ const field = 'flex flex-col gap-1.5'
       <TabsContent value="categories" class="mt-4 flex flex-col gap-3">
         <div class="overflow-x-auto rounded-lg border">
           <Table>
-            <TableHeader><TableRow><TableHead class="min-w-36">类别</TableHead><TableHead>编码</TableHead><TableHead>角色</TableHead><TableHead class="text-right">型号数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw" class="w-10" /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead :class="own ? 'md:min-w-36' : 'min-w-36'">类别</TableHead><TableHead :class="own && 'max-md:hidden'">编码</TableHead><TableHead>角色</TableHead><TableHead class="text-right">型号数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw" class="w-10" /></TableRow></TableHeader>
             <TableBody>
               <template v-if="!cats"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
               <template v-for="[g, list] in catsByGroup" v-else :key="g">
                 <TableRow class="bg-muted/40 hover:bg-muted/40"><TableCell :colspan="rw ? 6 : 5" class="py-1.5 text-xs font-medium text-muted-foreground">{{ g }} <span class="tabular-nums">· {{ list.length }}</span></TableCell></TableRow>
                 <TableRow v-for="c in list" :key="c.code" :data-testid="`cat-row-${c.code}`">
                   <TableCell><span class="flex items-center gap-1.5 font-medium">{{ c.name }}<Lock v-if="c.locked" class="size-3.5 text-muted-foreground" aria-label="已被型号引用（锁定）" /></span></TableCell>
-                  <TableCell class="font-mono text-xs">{{ c.code }}</TableCell>
+                  <TableCell :class="['font-mono text-xs', own && 'max-md:hidden']">{{ c.code }}</TableCell>
                   <TableCell class="whitespace-nowrap">{{ ROLE[c.role] || c.role }}</TableCell>
                   <TableCell class="text-right tabular-nums" :class="!c.model_count && 'text-muted-foreground'">{{ c.model_count }}</TableCell>
                   <TableCell><span class="ac-badge" :data-ac="ON_TONE[c.status]">{{ c.status === 'active' ? '启用' : '停用' }}</span></TableCell>
@@ -348,12 +348,12 @@ const field = 'flex flex-col gap-1.5'
       <TabsContent value="station_types" class="mt-4 flex flex-col gap-3">
         <div class="overflow-x-auto rounded-lg border">
           <Table>
-            <TableHeader><TableRow><TableHead class="min-w-36">站房类型</TableHead><TableHead>编码</TableHead><TableHead class="text-right">排序</TableHead><TableHead v-if="rw" class="text-right">项目数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw" class="w-10" /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead :class="own ? 'md:min-w-36' : 'min-w-36'">站房类型</TableHead><TableHead :class="own && 'max-md:hidden'">编码</TableHead><TableHead class="text-right">排序</TableHead><TableHead v-if="rw" class="text-right">项目数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw" class="w-10" /></TableRow></TableHeader>
             <TableBody>
               <template v-if="!stypes"><TableRow v-for="i in 3" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
               <TableRow v-for="t in stypes" v-else :key="t.code" :data-testid="`stype-row-${t.code}`">
                 <TableCell><span class="flex items-center gap-1.5 font-medium">{{ t.name }}<Lock v-if="t.locked" class="size-3.5 text-muted-foreground" aria-label="已被项目或登记单引用（锁定）" /></span></TableCell>
-                <TableCell class="font-mono text-xs">{{ t.code }}</TableCell>
+                <TableCell :class="['font-mono text-xs', own && 'max-md:hidden']">{{ t.code }}</TableCell>
                 <TableCell class="text-right tabular-nums text-muted-foreground">{{ t.sort }}</TableCell>
                 <TableCell v-if="rw" class="text-right tabular-nums" :class="!t.project_count && 'text-muted-foreground'">{{ t.project_count }}</TableCell>
                 <TableCell><span class="ac-badge" :data-ac="ON_TONE[t.status]">{{ t.status === 'active' ? '启用' : '停用' }}</span></TableCell>
@@ -466,6 +466,6 @@ const field = 'flex flex-col gap-1.5'
     </Dialog>
 
     <ConfirmDanger v-if="del.x" v-model:open="del.open" :expect="del.x.code" :busy="del.busy" :error="del.err" :title="`删除${del.kind === 'brand' ? '品牌' : '类别'}「${del.x.name}」？`"
-      description="没有型号引用它，删除后不可恢复。" confirm-text="删除" @confirm="doDel" />
+      description="没有型号引用它，删除后不可恢复。" confirm-text="删除" :content-class="own ? TOUCH : ''" @confirm="doDel" />
   </div>
 </template>
