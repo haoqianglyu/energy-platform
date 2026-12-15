@@ -77,7 +77,7 @@ describe('服务商提交型号到公共库', () => {
     await open(MINE, [])
     api.submitModel = vi.fn(async () => { throw new TypeError('network') })
     await click('sub-submit')
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const tick = async (n) => { for (let i = 0; i < n; i++) await vi.advanceTimersByTimeAsync(LOST_POLL.ms) }
     try {
       $('sub-ok').click(); await tick(2)   // 还没有记录：后台可能还在检查，接着查，不让再交
@@ -85,21 +85,30 @@ describe('服务商提交型号到公共库', () => {
       api.modelSubmissions = async () => ({ items: [sub('need_fix', { problems: ['没写量程'] })] }); await tick(1)
       expect([shown('sub-dialog'), $('sub-problems').textContent, api.submitModel.mock.calls.length]).toEqual([false, '没写量程', 1])
       api.modelSubmissions = async () => ({ items: [sub('need_fix', { problems: ['没写量程'] })] }); $('sub-submit').click(); await tick(1)
-      $('sub-ok').click(); await tick(LOST_POLL.times + 1)   // 一直没查到新的记录：可以再试
+      $('sub-ok').click(); await tick(LOST_POLL.total / LOST_POLL.ms + 1)   // 一直没查到新的记录：可以再试
       expect([$('sub-ok').disabled, $('sub-dialog').textContent.includes('也没查到这次提交')]).toEqual([false, true])
     } finally { vi.useRealTimers() }
-    expect(LOST_POLL.ms * LOST_POLL.times).toBeGreaterThan(30000)
+    expect(LOST_POLL.total).toBeGreaterThan(30000)
   })
   test('提交的回复断了、记录也读不出来：不让重交，只能再查一次；读记录有时限', async () => {
     await open(MINE, []); expect(api.modelSubmissions.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
     api.submitModel = vi.fn(async () => null); api.modelSubmissions = async () => { throw new TypeError('network') }   // 201 但正文断了
     await click('sub-submit')
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try { $('sub-ok').click(); for (let i = 0; i < LOST_POLL.times; i++) { expect([shown('sub-dialog'), $('sub-ok').disabled]).toEqual([true, i > 0]); await vi.advanceTimersByTimeAsync(LOST_POLL.ms) } } finally { vi.useRealTimers() }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try { $('sub-ok').click(); for (let i = 0; i < LOST_POLL.total / LOST_POLL.ms; i++) { expect([shown('sub-dialog'), $('sub-ok').disabled]).toEqual([true, i > 0]); await vi.advanceTimersByTimeAsync(LOST_POLL.ms) } } finally { vi.useRealTimers() }
     await settle(); expect([$('sub-ok').textContent, $('sub-ok').disabled, $('sub-dialog').textContent.includes('不知道交上了没有')]).toEqual(['再查一次', false, true])
     await click('sub-ok'); expect($('sub-ok').textContent).toBe('再查一次')
     api.modelSubmissions = async () => ({ items: [sub('pending')] }); await click('sub-ok')
     expect([shown('sub-dialog'), $('sub-status').textContent, api.submitModel.mock.calls.length]).toEqual([false, '待审核', 1])
+  })
+  test('每次重读都等到超时：按总时长收尾，不会一直锁着', async () => {
+    await open(MINE, []); api.submitModel = async () => { throw new TypeError('network') }
+    await click('sub-submit'); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      api.modelSubmissions = () => new Promise((_, no) => { setTimeout(() => no(new TypeError('timeout')), LOST_POLL.wait) })
+      $('sub-ok').click(); await vi.advanceTimersByTimeAsync(30000); expect($('sub-ok').disabled).toBe(true)
+      await vi.advanceTimersByTimeAsync(LOST_POLL.total - 30000 + LOST_POLL.ms + LOST_POLL.wait); expect([$('sub-ok').textContent, $('sub-ok').disabled]).toEqual(['再查一次', false])
+    } finally { vi.useRealTimers() }
   })
   test('太频繁（429）也重读记录；撤回没收到回复说再试一次', async () => {
     await open(MINE, [])

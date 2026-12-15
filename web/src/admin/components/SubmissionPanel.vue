@@ -50,8 +50,9 @@ async function go() {
     const again = e.code === 'recheck', lost = again || noReply(e)
     if (lost || [403, 409, 429].includes(e.status)) {
       dlg.checking = lost && submit   // 后台可能还在检查，隔几秒查一次，查明之前不让再交
+      const end = Date.now() + LOST_POLL.total   // 按总时长算：每次读都等到超时也不会锁太久
       let ok = await moved()
-      for (let i = 0; dlg.checking && !again && !ok && !left() && i < LOST_POLL.times; i++) { await new Promise((f) => setTimeout(f, LOST_POLL.ms)); if (!left()) ok = await moved() }
+      while (dlg.checking && !again && !ok && !left() && Date.now() < end) { await new Promise((f) => setTimeout(f, LOST_POLL.ms)); if (!left()) ok = await moved() }
       if (left()) return
       dlg.unknown = lost && submit && ok === null
       if (ok) shown()
