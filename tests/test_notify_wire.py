@@ -692,13 +692,15 @@ class LocalTLSTest(unittest.TestCase):
             self.assertNotIn("head", info)   # 握手就断了，请求没发出去
 
     def test_untrusted_ca_rejected(self):
-        port, info = self.serve("good", "ok")
-        url = WECOM
-        with mock.patch.object(w, "_CONNECT_PORT", port), mock.patch.object(w, "_public_ip", lambda ip: True):
-            o = w.send("wecom", url, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=lambda h: ["127.0.0.1"])
-        self.assertEqual(o.status, "failed")
-        self.assertIn("CERTIFICATE_VERIFY_FAILED", o.error)
-        self.assertNotIn("head", info)
+        # 第 2 遍：环境变量指向测试 CA 也不信（_ssl_context 只认 certifi）
+        for env in ({}, {"SSL_CERT_FILE": self.ca_path, "SSL_CERT_DIR": os.path.dirname(self.ca_path)}):
+            port, info = self.serve("good", "ok")
+            with mock.patch.object(w, "_CONNECT_PORT", port), mock.patch.object(w, "_public_ip", lambda ip: True), \
+                    mock.patch.dict(os.environ, env):
+                o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=lambda h: ["127.0.0.1"])
+            self.assertEqual(o.status, "failed")
+            self.assertIn("CERTIFICATE_VERIFY_FAILED", o.error)
+            self.assertNotIn("head", info)
 
     def test_slow_or_stalled_response_bounded(self):
         import time
