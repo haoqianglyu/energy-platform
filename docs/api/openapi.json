@@ -3321,6 +3321,18 @@
             "title": "Name",
             "type": "string"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "私有品牌的归属服务商 id（公共的为 null）：私有型号只能挂公共的或同一归属的品牌",
+            "title": "Owner Id"
+          },
           "owner_name": {
             "anyOf": [
               {
@@ -3347,7 +3359,7 @@
                 "type": "null"
               }
             ],
-            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）",
+            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这几个字段，只在列表和详情里）",
             "title": "Visibility"
           }
         },
@@ -9866,6 +9878,18 @@
             "title": "Note",
             "type": "string"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "私有型号的归属服务商 id（公共的为 null）",
+            "title": "Owner Id"
+          },
           "owner_name": {
             "anyOf": [
               {
@@ -9925,7 +9949,7 @@
                 "type": "null"
               }
             ],
-            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）",
+            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这几个字段，只在列表和详情里）",
             "title": "Visibility"
           }
         },
@@ -10160,6 +10184,18 @@
             "title": "Note",
             "type": "string"
           },
+          "owner_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "私有型号的归属服务商 id（公共的为 null）",
+            "title": "Owner Id"
+          },
           "owner_name": {
             "anyOf": [
               {
@@ -10219,7 +10255,7 @@
                 "type": "null"
               }
             ],
-            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）",
+            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这几个字段，只在列表和详情里）",
             "title": "Visibility"
           }
         },
@@ -22585,7 +22621,7 @@
             }
           },
           {
-            "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的；开关 AGENT_MODELS 开时自己的私有型号各状态都有）",
+            "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的，筛 retired 时另有名下还有闲置硬件的停产型号；开关 AGENT_MODELS 开时自己的私有型号各状态都有）",
             "in": "query",
             "name": "status",
             "required": false,
@@ -22598,7 +22634,7 @@
                   "type": "null"
                 }
               ],
-              "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的；开关 AGENT_MODELS 开时自己的私有型号各状态都有）",
+              "description": "按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的，筛 retired 时另有名下还有闲置硬件的停产型号；开关 AGENT_MODELS 开时自己的私有型号各状态都有）",
               "title": "Status"
             }
           },
@@ -22802,7 +22838,7 @@
     },
     "/api/admin/models/brands": {
       "get": {
-        "description": "型号库的品牌码表，带别名。平台管理员看全部；服务商管理员只看已启用的公共品牌和自己的私有品牌\n（开关 AGENT_MODELS 开时停用的也看得到；每项另带 visibility、mine、owner_name）。",
+        "description": "型号库的品牌码表，带别名。平台管理员看全部；服务商管理员只看已启用的公共品牌和自己的私有品牌\n（开关 AGENT_MODELS 开时停用的也看得到；每项另带 visibility、mine、owner_name、owner_id）。",
         "operationId": "brands_list",
         "responses": {
           "200": {
@@ -22956,7 +22992,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "改品牌名称、别名、启停；未锁定时可改编码。被型号引用后（locked）改编码 → 409。改名称 / 别名同样查重。",
+        "description": "改品牌名称、别名、启停；未锁定时可改编码。被型号引用后（locked）改编码 → 409。改名称 / 别名同样查重，只查改动的：原来就有的别名不拦。",
         "operationId": "brand_update",
         "parameters": [
           {

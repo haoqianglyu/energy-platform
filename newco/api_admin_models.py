@@ -173,9 +173,10 @@ class BrandOut(BaseModel):
     status: str = _F("active / disabled")
     locked: bool = _F("已被型号引用：不能改编码、不能删")
     model_count: int = _F("引用它的型号数")
-    visibility: str | None = _F("public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）", default=None)
+    visibility: str | None = _F("public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这几个字段，只在列表和详情里）", default=None)
     mine: bool | None = _F("是不是自己的私有品牌（能改）", default=None)
     owner_name: str | None = _F("私有品牌的归属服务商名（只给平台管理员；其他情况为 null）", default=None)
+    owner_id: int | None = _F("私有品牌的归属服务商 id（公共的为 null）：私有型号只能挂公共的或同一归属的品牌", default=None)
 
 
 class BrandsOut(BaseModel):
@@ -230,9 +231,10 @@ class ModelOut(BaseModel):
     latest_version: int | None = _F("最新已发布点表版本号；没有为空")
     profile_count: int = _F("点表版本数（服务商只计已发布的）")
     variant_count: int = _F("点表用法数（服务商只计启用的）")
-    visibility: str | None = _F("public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）", default=None)
+    visibility: str | None = _F("public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这几个字段，只在列表和详情里）", default=None)
     mine: bool | None = _F("是不是自己的私有型号（能改）", default=None)
     owner_name: str | None = _F("私有型号的归属服务商名（只给平台管理员；其他情况为 null）", default=None)
+    owner_id: int | None = _F("私有型号的归属服务商 id（公共的为 null）", default=None)
 
 
 class ModelCreatedOut(ModelOut):
@@ -442,7 +444,8 @@ def _with_owner(c, sc, table: str, items: list[dict]) -> list[dict]:
         items = [x for x in items if x["id"] in got]   # 两次查询之间刚被删掉的，不列
         for x in items:
             priv, oid, name = got[x["id"]]
-            x.update(visibility="private" if priv else "public", mine=priv and oid in own, owner_name=name if priv and _full(sc) else None)
+            x.update(visibility="private" if priv else "public", mine=priv and oid in own, owner_name=name if priv and _full(sc) else None,
+                     owner_id=oid if priv and (oid in own or _full(sc)) else None)
     return items
 
 
@@ -635,7 +638,7 @@ def categories_list(request: Request):
             response_model_exclude_unset=True, responses=_errs(), openapi_extra=_doc())
 def brands_list(request: Request):
     """型号库的品牌码表，带别名。平台管理员看全部；服务商管理员只看已启用的公共品牌和自己的私有品牌
-    （开关 AGENT_MODELS 开时停用的也看得到；每项另带 visibility、mine、owner_name）。"""
+    （开关 AGENT_MODELS 开时停用的也看得到；每项另带 visibility、mine、owner_name、owner_id）。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
         rows = c.execute(BRAND_SQL + ("" if _full(sc) else f" WHERE {model_vis.mine_brand_sql()} OR b.status = 'active' AND {model_vis.brand_sql()}") + " ORDER BY b.code",
@@ -680,7 +683,7 @@ MODEL_FACETS = ("category", "brand", "status")
             responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
 def models_list(request: Request, category: str | None = Query(None, description="按类别编码筛选，逗号分隔多值"),
                 brand_id: str | None = Query(None, description="按品牌 id 筛选，逗号分隔多值"),
-                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的；开关 AGENT_MODELS 开时自己的私有型号各状态都有）"),
+                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的，筛 retired 时另有名下还有闲置硬件的停产型号；开关 AGENT_MODELS 开时自己的私有型号各状态都有）"),
                 visibility: str | None = Query(None, description="public 公共 / private 私有（服务商只有自己的）；开关 AGENT_MODELS 关时忽略"),
                 q: str | None = Query(None, description="搜索型号、名称、品牌名（不分大小写的包含匹配）"),
                 sort: str | None = Query(None, description="default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）"),
@@ -702,7 +705,10 @@ def models_list(request: Request, category: str | None = Query(None, description
         full = _full(sc)
         base, args = [], {"full": full, **model_vis.args(sc)}
         if not full:
-            base.append(f"({model_vis.mine_sql()} OR ({_ACTIVE} AND {model_vis.model_sql()}))")
+            # 明确筛停产的：名下有这个型号的闲置硬件就列出来（「从闲置硬件选」要先选到型号才能装回去）
+            idle = ("OR m.status = 'retired' AND EXISTS (SELECT 1 FROM device_asset a WHERE a.model_id = m.id AND a.status = 'allocated' "
+                    "AND a.agent_id = ANY(CAST(%(vis_own)s AS bigint[])))" if "retired" in (status_f or ()) else "")
+            base.append(f"({model_vis.mine_sql()} OR ({_ACTIVE} AND {model_vis.model_sql()}) {idle})")
         filt: dict[str, str | None] = {}
         for dim, col, v in (("category", "m.category_code", cats_f), ("brand", "m.brand_id", brands_f), ("status", "m.status", status_f), ("visibility", "m.visibility", vis_f)):
             if v is not None:
@@ -896,7 +902,7 @@ def brand_create(body: BrandBody, request: Request):
               responses=_errs((400, "编码或别名格式不对"), (404, "品牌不存在"), (409, "已被引用不能改编码；或和已有品牌重复")),
               openapi_extra=_doc(True, own=True))
 def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: BrandPatch, request: Request):
-    """改品牌名称、别名、启停；未锁定时可改编码。被型号引用后（locked）改编码 → 409。改名称 / 别名同样查重。"""
+    """改品牌名称、别名、启停；未锁定时可改编码。被型号引用后（locked）改编码 → 409。改名称 / 别名同样查重，只查改动的：原来就有的别名不拦。"""
     v = body.model_dump(exclude_unset=True, exclude_none=True)
     if "code" in v and not BRAND_RE.match(v["code"]):
         raise ApiError(400, "code: 小写字母开头，字母、数字、连字符、下划线，2–40 位", "bad_request")
@@ -917,7 +923,7 @@ def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: 
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         try:
             with c.transaction():
-                _brand_dup(c, [v.get("code", ""), v.get("name", ""), *v.get("aliases", [])], owner, except_id=brand_id)
+                _brand_dup(c, [v.get("code", ""), v.get("name", ""), *(a for a in v.get("aliases", []) if a not in old["aliases"])], owner, except_id=brand_id)
                 c.execute(f"UPDATE device_brand SET {sets}, updated_at = now() WHERE id = %(_id)s", {**v, "_id": brand_id})
                 audit(c, request, "model.brand_update", "device_brand", brand_id,
                       {"code": old["code"], "before": {k: old[k] for k in v}, "after": v}, agent_id=owner, platform_only=owner is None)
