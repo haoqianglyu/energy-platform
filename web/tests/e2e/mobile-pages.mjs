@@ -52,6 +52,7 @@ const TWIN = [{ click: '[data-testid=tab-twin]' }]
 // 系列 / 规格（P2-02）：模拟 MODEL_SPEC 开（me.js 读 newco.mockModelSpec）。2 号型号 DTSU666 在假数据里有三条规格。
 // viewports 会替换标准视口，所以把标准三个和 360 一起列上（规划 2.1：另加 360 宽）
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
+const OWN = { 'newco.mockAgentModels': '1', 'newco.mockCategoryForms': '1', 'newco.adminMockRole': 'agent_admin' }
 const AI = { 'newco.mockAiImport': '1' }   // 点表 AI 导入（P2-30b）：模拟 PROFILE_AI_IMPORT 开
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
   { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
@@ -127,6 +128,11 @@ export const PAGES = [
   { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'], selftest: true },
   { app: 'admin', path: '/gateways', name: '管理 网关状态' },
   { app: 'admin', path: '/models', name: '管理 型号库' },
+  // P2-07：服务商的型号库（模拟 AGENT_MODELS 开），整页不横滑；新建型号里现场建品牌
+  { app: 'admin', path: '/models', query: '?vis=mine', name: '管理 型号库·服务商·我的型号', storage: OWN, ready: '[data-testid^=model-row-]', strict: ['[data-testid=models-vis]', '[data-testid=models-page] table'], viewports: W360 },
+  { app: 'admin', path: '/models', query: '?tab=brands', name: '管理 型号库·服务商·品牌', storage: OWN, ready: '[data-testid^=brand-owner-]', strict: ['[data-testid=models-page] table'], viewports: W360 },
+  { app: 'admin', path: '/models', name: '管理 型号库·服务商·新建型号里建品牌', storage: OWN, steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-brand-new]' }], ready: '[data-testid=brand-dialog]',
+    strict: ['[data-testid=model-dialog]', '[data-testid=brand-dialog]'], viewports: W360 },
   { app: 'admin', path: '/alarms', name: '管理 告警中心' },
   { app: 'admin', path: '/maintenance', name: '管理 维护窗口' },
   { app: 'admin', path: '/logs', name: '管理 操作日志' },

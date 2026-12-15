@@ -29,6 +29,7 @@ import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, dupScope
 import EnergyDictTab from '../components/EnergyDictTab.vue'
 import { me } from '../me.js'
 import { canSeeEnergy } from '../energy.js'
+import { DIALOG_TOUCH } from '../devcfg.js'
 import ModelFormFields from '../components/ModelFormFields.vue'
 import { formsOn, blankRated, missing as formMissing, ratedBody } from '../modelForms.js'
 
@@ -205,6 +206,7 @@ async function doDel() {
   } catch (e) { del.err = errText(e) } finally { del.busy = false }
 }
 const segBtn = (on) => ['h-8 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
+const TOUCH = `${DIALOG_TOUCH} max-md:[&_input]:h-10 max-md:[&_button]:h-10`   // 手机上对话框里的输入框、按钮不小于 40px（P2-07，只在服务商能写时加）
 const label = 'text-sm font-medium'
 const field = 'flex flex-col gap-1.5'
 </script>
@@ -229,10 +231,10 @@ const field = 'flex flex-col gap-1.5'
 
     <Tabs v-model="tab">
       <TabsList class="max-w-full overflow-x-auto">
-        <TabsTrigger value="models" data-testid="tab-models">{{ spec ? '系列' : '型号' }} <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ list.total ?? '–' }}</Badge></TabsTrigger>
-        <TabsTrigger value="brands" data-testid="tab-brands">品牌 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ brands?.length ?? '–' }}</Badge></TabsTrigger>
-        <TabsTrigger value="categories" data-testid="tab-categories">类别 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ cats?.length ?? '–' }}</Badge></TabsTrigger>
-        <TabsTrigger value="station_types" data-testid="tab-station-types">站房类型 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ stypes?.length ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger value="models" data-testid="tab-models">{{ spec ? '系列' : '型号' }} <Badge variant="secondary" :class="['ml-1 px-1.5 tabular-nums', own && 'max-sm:hidden']">{{ list.total ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger value="brands" data-testid="tab-brands">品牌 <Badge variant="secondary" :class="['ml-1 px-1.5 tabular-nums', own && 'max-sm:hidden']">{{ brands?.length ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger value="categories" data-testid="tab-categories">类别 <Badge variant="secondary" :class="['ml-1 px-1.5 tabular-nums', own && 'max-sm:hidden']">{{ cats?.length ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger value="station_types" data-testid="tab-station-types">站房类型 <Badge variant="secondary" :class="['ml-1 px-1.5 tabular-nums', own && 'max-sm:hidden']">{{ stypes?.length ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger v-if="energy" value="energy" data-testid="tab-energy-dict">用电大类</TabsTrigger>
       </TabsList>
 
@@ -253,7 +255,7 @@ const field = 'flex flex-col gap-1.5'
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead class="min-w-56">{{ spec ? '系列' : '型号' }}</TableHead><TableHead class="hidden md:table-cell">品牌</TableHead><TableHead class="hidden md:table-cell">类别</TableHead>
+                <TableHead :class="own ? 'md:min-w-56' : 'min-w-56'">{{ spec ? '系列' : '型号' }}</TableHead><TableHead class="hidden md:table-cell">品牌</TableHead><TableHead class="hidden md:table-cell">类别</TableHead>
                 <TableHead v-if="spec" class="hidden text-right sm:table-cell" data-testid="col-specs">规格</TableHead>
                 <TableHead class="text-right">点表用法</TableHead><TableHead class="hidden sm:table-cell">最新版本</TableHead><TableHead>状态</TableHead><TableHead class="hidden lg:table-cell">核实方式</TableHead>
               </TableRow>
@@ -284,18 +286,18 @@ const field = 'flex flex-col gap-1.5'
       <TabsContent value="brands" class="mt-4 flex flex-col gap-3">
         <div class="overflow-x-auto rounded-lg border">
           <Table>
-            <TableHeader><TableRow><TableHead class="min-w-36">品牌</TableHead><TableHead>编码</TableHead><TableHead class="min-w-40">别名</TableHead><TableHead class="text-right">型号数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw || own" class="w-10" /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead :class="own ? 'md:min-w-36' : 'min-w-36'">品牌</TableHead><TableHead :class="own && 'max-md:hidden'">编码</TableHead><TableHead :class="['min-w-40', own && 'max-md:hidden']">别名</TableHead><TableHead class="text-right">型号数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw || own" class="w-10" /></TableRow></TableHeader>
             <TableBody>
               <template v-if="!brands"><TableRow v-for="i in 5" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
               <TableRow v-for="b in brands" v-else :key="b.id" :data-testid="`brand-row-${b.code}`">
-                <TableCell><span class="flex items-center gap-1.5 font-medium">{{ b.name }}<Lock v-if="b.locked" class="size-3.5 text-muted-foreground" aria-label="已被型号引用（锁定）" /><Badge v-if="b.mine || b.owner_name" variant="outline" class="font-normal whitespace-normal" :data-testid="`brand-owner-${b.id}`">{{ b.mine ? '我的' : `${b.owner_name}的` }}</Badge></span></TableCell>
-                <TableCell class="font-mono text-xs">{{ b.code }}</TableCell>
-                <TableCell class="whitespace-normal"><span v-if="!b.aliases.length" class="text-muted-foreground">—</span><span v-else class="flex flex-wrap gap-1"><Badge v-for="a in b.aliases" :key="a" variant="secondary" class="font-normal">{{ a }}</Badge></span></TableCell>
+                <TableCell :class="own && 'whitespace-normal'"><span class="flex items-center gap-1.5 font-medium">{{ b.name }}<Lock v-if="b.locked" class="size-3.5 text-muted-foreground" aria-label="已被型号引用（锁定）" /><Badge v-if="b.mine || b.owner_name" variant="outline" class="font-normal whitespace-normal" :data-testid="`brand-owner-${b.id}`">{{ b.mine ? '我的' : `${b.owner_name}的` }}</Badge></span><span v-if="own && b.aliases.length" class="block text-xs text-muted-foreground md:hidden">{{ b.aliases.join('、') }}</span></TableCell>
+                <TableCell :class="['font-mono text-xs', own && 'max-md:hidden']">{{ b.code }}</TableCell>
+                <TableCell :class="['whitespace-normal', own && 'max-md:hidden']"><span v-if="!b.aliases.length" class="text-muted-foreground">—</span><span v-else class="flex flex-wrap gap-1"><Badge v-for="a in b.aliases" :key="a" variant="secondary" class="font-normal">{{ a }}</Badge></span></TableCell>
                 <TableCell class="text-right tabular-nums" :class="!b.model_count && 'text-muted-foreground'">{{ b.model_count }}</TableCell>
                 <TableCell><span class="ac-badge" :data-ac="ON_TONE[b.status]">{{ b.status === 'active' ? '启用' : '停用' }}</span></TableCell>
                 <TableCell v-if="rw || own">
                   <DropdownMenu v-if="canEditBrand(b)" :modal="false">
-                    <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" class="size-8" aria-label="操作" :data-testid="`brand-menu-${b.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
+                    <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" :class="['size-8', own && 'max-md:size-10']" aria-label="操作" :data-testid="`brand-menu-${b.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem @select="openBrand(b)">编辑</DropdownMenuItem>
                       <DropdownMenuItem @select="toggle('brand', b)">{{ b.status === 'active' ? '停用' : '启用' }}</DropdownMenuItem>
@@ -394,11 +396,12 @@ const field = 'flex flex-col gap-1.5'
     <!-- 新建型号 -->
     <Dialog :open="md.open" :modal="false" @update:open="(o) => !md.busy && (md.open = o)">
       <!-- 开关开时表单变长，横屏放不下：限高、对话框里滚（关时不加，和以前一样） -->
-      <DialogContent :class="['sm:max-w-lg', mdForms && 'max-h-[92vh] overflow-y-auto']" data-testid="model-dialog">
+      <DialogContent :class="['sm:max-w-lg', mdForms && 'max-h-[92vh] overflow-y-auto', own && TOUCH]" data-testid="model-dialog">
         <DialogHeader><DialogTitle>新建型号</DialogTitle><DialogDescription>先选类别，品牌列表会把这个类别下已有型号的品牌排在前面。新型号是草稿，发布第一版点表后启用。</DialogDescription></DialogHeader>
         <div class="grid gap-4 sm:grid-cols-2">
           <div :class="field"><label :class="label" for="md-cat">类别</label><Combobox id="md-cat" v-model="md.f.category_code" :options="catOpts" placeholder="选择类别" search-placeholder="搜索类别…" data-testid="md-cat" /></div>
-          <div :class="field"><label :class="label" for="md-brand">品牌</label><Combobox id="md-brand" v-model="md.f.brand_id" :options="brandOpts" :group-in-trigger="false" :disabled="!md.f.category_code" :placeholder="md.f.category_code ? '选择品牌' : '先选类别'" search-placeholder="搜索品牌或编码…" data-testid="md-brand" /></div>
+          <div :class="field"><label :class="label" for="md-brand">品牌</label><Combobox id="md-brand" v-model="md.f.brand_id" :options="brandOpts" :group-in-trigger="false" :disabled="!md.f.category_code" :placeholder="md.f.category_code ? '选择品牌' : '先选类别'" search-placeholder="搜索品牌或编码…" data-testid="md-brand" />
+            <p v-if="own" class="text-xs text-muted-foreground">没有要的品牌？<Button type="button" variant="link" class="h-10 px-1 text-xs sm:h-6" data-testid="md-brand-new" @click="openBrand(null, true)">新建品牌</Button></p></div>
           <div :class="field"><label :class="label" for="md-no">型号号</label><Input id="md-no" v-model="md.f.model_no" maxlength="80" placeholder="厂家型号，如 DTSU666" class="font-mono" /></div>
           <div :class="field"><label :class="label" for="md-name">名称</label><Input id="md-name" v-model="md.f.name" maxlength="80" placeholder="如 三相电子式电能表" /></div>
           <ModelFormFields v-if="mdKind" :kind="mdKind" :schema="mdCat.spec_schema" :f="md.r" />
@@ -410,7 +413,6 @@ const field = 'flex flex-col gap-1.5'
             <p v-if="twinsErr" class="flex items-center gap-1 text-xs text-destructive" role="alert" data-testid="md-twin-err">模板清单加载失败<Button type="button" variant="link" class="h-10 min-w-10 px-2 text-xs" data-testid="md-twin-retry" @click="loadTwins">重试</Button></p></div>
           <div :class="field"><label :class="label" for="md-note">备注</label><Input id="md-note" v-model="md.f.note" maxlength="500" /></div>
         </div>
-        <p v-if="own" class="-mt-1 text-sm text-muted-foreground">没有要的品牌？<Button type="button" variant="link" class="h-10 px-1" data-testid="md-brand-new" @click="openBrand(null, true)"><Plus />新建品牌</Button></p>
         <p v-if="mdMissing.length" class="text-xs text-muted-foreground" data-testid="md-missing">还差：{{ mdMissing.join('、') }}</p>
         <p v-if="md.err" class="text-sm text-destructive" role="alert">{{ md.err }}</p>
         <DialogFooter>
@@ -422,7 +424,7 @@ const field = 'flex flex-col gap-1.5'
 
     <!-- 新建 / 编辑品牌：按已加载的名称 + 别名实时查重 -->
     <Dialog :open="bd.open" :modal="false" @update:open="(o) => !bd.busy && (bd.open = o)">
-      <DialogContent class="sm:max-w-md" data-testid="brand-dialog">
+      <DialogContent :class="['sm:max-w-md', own && TOUCH]" data-testid="brand-dialog">
         <DialogHeader><DialogTitle>{{ bd.id ? '编辑品牌' : '新建品牌' }}</DialogTitle><DialogDescription>名称和别名会与已有品牌比对（忽略大小写、空格和连字符），防止同一个品牌录成两条。</DialogDescription></DialogHeader>
         <div class="flex flex-col gap-4">
           <div :class="field"><label :class="label" for="bd-name">名称</label><Input id="bd-name" v-model="bd.f.name" maxlength="40" placeholder="如 正泰" :aria-invalid="!!nameDup || undefined" data-testid="bd-name" />

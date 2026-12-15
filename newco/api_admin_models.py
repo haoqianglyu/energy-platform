@@ -680,7 +680,7 @@ MODEL_FACETS = ("category", "brand", "status")
             responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
 def models_list(request: Request, category: str | None = Query(None, description="按类别编码筛选，逗号分隔多值"),
                 brand_id: str | None = Query(None, description="按品牌 id 筛选，逗号分隔多值"),
-                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的；开关 AGENT_MODELS 开时自己的私有型号各状态都有）"),
+                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的，筛 retired 时另有名下还有闲置硬件的停产型号；开关 AGENT_MODELS 开时自己的私有型号各状态都有）"),
                 visibility: str | None = Query(None, description="public 公共 / private 私有（服务商只有自己的）；开关 AGENT_MODELS 关时忽略"),
                 q: str | None = Query(None, description="搜索型号、名称、品牌名（不分大小写的包含匹配）"),
                 sort: str | None = Query(None, description="default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）"),
@@ -702,7 +702,10 @@ def models_list(request: Request, category: str | None = Query(None, description
         full = _full(sc)
         base, args = [], {"full": full, **model_vis.args(sc)}
         if not full:
-            base.append(f"({model_vis.mine_sql()} OR ({_ACTIVE} AND {model_vis.model_sql()}))")
+            # 明确筛停产的：名下有这个型号的闲置硬件就列出来（「从闲置硬件选」要先选到型号才能装回去）
+            idle = ("OR m.status = 'retired' AND EXISTS (SELECT 1 FROM device_asset a WHERE a.model_id = m.id AND a.status = 'allocated' "
+                    "AND a.agent_id = ANY(CAST(%(vis_own)s AS bigint[])))" if "retired" in (status_f or ()) else "")
+            base.append(f"({model_vis.mine_sql()} OR ({_ACTIVE} AND {model_vis.model_sql()}) {idle})")
         filt: dict[str, str | None] = {}
         for dim, col, v in (("category", "m.category_code", cats_f), ("brand", "m.brand_id", brands_f), ("status", "m.status", status_f), ("visibility", "m.visibility", vis_f)):
             if v is not None:

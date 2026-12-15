@@ -239,6 +239,17 @@ class AgentModelsDbTest(unittest.TestCase):
         self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (b, m))
         self.assertEqual(self.req("A", "GET", "", params={"brand_id": b}).json()["total"], 1)   # 已经有它的型号：照常筛
 
+    def test_retired_model_with_idle_hardware_is_listed(self):
+        """停产的公共型号：名下有闲置硬件的服务商筛停产时看得到，别家和不筛时看不到。开关关着也一样。"""
+        m = self.models["pub"]["m"]
+        self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (m,))
+        a = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", m, f"ZZ-{uuid.uuid4().hex[:8]}")[0]
+        self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (self.A, a))
+        see = lambda who, **kw: m in [x["id"] for x in self.req(who, "GET", "", params={"category": "zz_am_agent", **kw}).json()["items"]]   # noqa: E731
+        for on in "10":
+            with mock.patch.dict(os.environ, {"AGENT_MODELS": on}):
+                self.assertEqual([see("A", status="active,retired"), see("A"), see("B", status="active,retired")], [True, False, False])
+
     def test_own_brand_lock_is_shown(self):
         a = self.brand_of(self.A)
         m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": a, "model_no": "ZZ-AM-LK"}).json()["id"]
