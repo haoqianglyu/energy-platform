@@ -263,12 +263,12 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(errors(doc), [])
 
     def test_bars_change_counted_in_diff(self):
-        # 改动摘要把母管条算进「改标注 / 区域 / 3D」（F0 Opus 第 1 轮细节 1）
+        # 改动摘要把母管条算进「改图幅 / 3D 等」（F0 Opus 第 1 轮细节 1）
         from newco import api  # noqa: F401  先载入 api，api_admin_twin 才能单独导入
         from newco.api_admin_twin import _diff
         old = {"schema": OV, "views": {"2d": {"bars": {"ch-1": [[0, 0], [1, 1]]}}}}
         new = {"schema": OV, "views": {"2d": {"bars": {"ch-1": [[0, 0], [2, 1]]}}}}
-        self.assertEqual(_diff(old, "overlay", new, "overlay"), (1, "改标注 / 区域 / 3D 1 处"))
+        self.assertEqual(_diff(old, "overlay", new, "overlay"), (1, "改图幅 / 3D 等 1 处"))
 
     def test_bars_orphans_and_bad_shapes_ignored_item_by_item(self):
         good = [[0, 10], [500, 10]]
@@ -521,7 +521,7 @@ class DiffMoveTest(unittest.TestCase):
         self.assertEqual(self.diff(({},), (dict(auto), auto)), "无改动")
 
     def test_base_coords_count_as_auto(self):
-        base = {"ch1": [10, 10], "ch2": [20, 20]}
+        base = {"nodes": {"ch1": [10, 10], "ch2": [20, 20]}}
         self.assertEqual(self.diff(({"ch1": [50, 50]},), ({"ch1": [50, 50], "ch2": [20, 20]},), base), "无改动")
         self.assertEqual(self.diff(({},), ({"ch1": [11, 10], "ch2": [20, 20]},), base), "移动 1 台")
         # 自动位置从已发布版读：发布版挪过 c1，草稿重新排布（nodes / auto 都清了）→ c1 回到自动位置，算挪了 1 台
@@ -557,12 +557,38 @@ class DiffMoveTest(unittest.TestCase):
         other = {**now, "assets": {"add": [{**el, "id": "m-bbbbbbbb"}]}}
         self.assertEqual(self.elem({"assets": {"add": [el]}}, {"assets": other["assets"]}), (2, "加示意图元 1 个、删示意图元 1 个"))
 
+    def test_device_and_new_element_changed_in_the_same_sections(self):
+        """同一步里原有设备和新图元都落在同几段里：新图元只算一次，原有设备的改动一处不少（#216 Opus 第 1 轮建议）。"""
+        def doc(name, p, xy, lab, at, extra=False):
+            m = lambda d, v: {**d, **({"m-1": v} if extra else {})}
+            return {"assets": {"patch": m({"c1": {"name": name}}, {"tag": "V-1"}), **({"add": [{"id": "m-1", "template": "tank.vertical"}]} if extra else {})},
+                    "bindings": m({"c1": {"p": p}}, {"p": "x"}),
+                    "views": {"2d": {"nodes": m({"c1": xy}, [300, 80]), "labels": m({"c1": lab}, [1, 1])}, "3d": {"place": m({"c1": {"at": at}}, {"at": [0, 0]})}}}
+        a, b = doc("旧", "p1", [100, 80], [5, 5], [1, 1]), doc("新", "p2", [140, 80], [6, 6], [2, 2], True)
+        self.assertEqual(self.elem(a, b), (6, "移动 1 台、改属性 1 台、加示意图元 1 个、改绑定 1 台、改图幅 / 3D 等 2 处"))
+        self.assertEqual(self.elem(b, a), (6, "移动 1 台、改属性 1 台、删示意图元 1 个、改绑定 1 台、改图幅 / 3D 等 2 处"))
+
+    def test_notes_and_areas_counted_one_by_one(self):
+        from newco.api_admin_twin import _diff
+        v = lambda **k: {"views": {"2d": k}}
+        n = lambda t, x=0: {"at": [x, 0], "text": t}
+        box = {"rect": [0, 0, 90, 90], "label": "一期"}
+        self.assertEqual(self.elem({}, v(notes=[n("甲"), n("乙")], areas=[box])), (3, "改文字和区域框 3 处"))
+        self.assertEqual(self.elem(v(notes=[n("甲"), n("乙")]), v(notes=[n("甲"), n("乙", 10)])), (1, "改文字和区域框 1 处"))
+        self.assertEqual(self.elem(v(notes=[n("甲"), n("甲")]), v(notes=[n("甲")])), (1, "改文字和区域框 1 处"))
+        self.assertEqual(self.elem({"title": "a"}, {"title": "b"}), (1, "改标题 1 处"))
+        # 底图自带的框：第一次加框会把它抄进改动层，只算新加的；删光（写空数组）算删了一处
+        d = lambda new: _diff({}, "overlay", new, "overlay", {"areas": [box]})
+        self.assertEqual(d(v(areas=[box, {"rect": [1, 1, 50, 50]}])), (1, "改文字和区域框 1 处"))
+        self.assertEqual(d(v(areas=[])), (1, "改文字和区域框 1 处"))
+        self.assertEqual(self.elem({}, v(notes=[None, "x"])), (2, "改文字和区域框 2 处"))   # 坏的项也不报错
+
     def test_size_alone_and_bad_add_do_not_break_diff(self):
-        self.assertEqual(self.elem({}, {"views": {"2d": {"size": [1600, 640]}}}), (1, "改标注 / 区域 / 3D 1 处"))
+        self.assertEqual(self.elem({}, {"views": {"2d": {"size": [1600, 640]}}}), (1, "改图幅 / 3D 等 1 处"))
         self.assertEqual(self.elem({}, {"assets": {"add": [None, {"id": 3}, "x"]}}), (0, "无改动"))
         # 明写的空段（清空底图的这一段）照算一处
-        for v in ({"2d": {"labels": {}}}, {"2d": {"pipes": {}}}, {"3d": {"place": {}}}):
-            self.assertEqual(self.elem({}, {"views": v}), (1, "改标注 / 区域 / 3D 1 处"))
+        for v, name in (({"2d": {"labels": {}}}, "改图幅 / 3D 等"), ({"2d": {"pipes": {}}}, "改走线"), ({"3d": {"place": {}}}, "改图幅 / 3D 等")):
+            self.assertEqual(self.elem({}, {"views": v}), (1, f"{name} 1 处"))
         # id 重复：合并时只认第一个，摘要也看第一个
         dup = lambda name: {"assets": {"add": [{"id": "m-1", "name": name}, {"id": "m-1", "name": "Z"}]}}
         self.assertEqual(self.elem(dup("A"), dup("B")), (1, "改属性 1 台"))
