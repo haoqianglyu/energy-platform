@@ -285,15 +285,14 @@ class ExpandDbTest(unittest.TestCase):
         import psycopg
         su = psycopg.connect(DSN, autocommit=True)
         self.addCleanup(su.close)
-        clean = "DELETE FROM alarm WHERE rule LIKE 'zz_n3_lock%'"
-        su.execute(clean)
-        su.execute("INSERT INTO alarm (tenant_id, station_id, rule, severity, title, started_at) SELECT tenant_id, id, 'zz_n3_lock' || g, "
-                   "'critical', 'zz', now() FROM station, generate_series(1, 2) g WHERE code = 'st-demo-01'")
-        self.addCleanup(su.execute, clean)
+        alarms = [r[0] for r in su.execute(
+            "INSERT INTO alarm (tenant_id, station_id, rule, severity, title, started_at) SELECT tenant_id, id, 'zz_n3_lock' || g, "
+            "'critical', 'zz', now() FROM station, generate_series(1, 2) g WHERE code = 'st-demo-01' RETURNING id")]
+        self.addCleanup(su.execute, "DELETE FROM alarm WHERE id = ANY(%s)", (alarms,))   # 只删自己插的
         self.addCleanup(self.c.rollback)
-        ids = [r[0] for r in su.execute("SELECT t.id FROM notify_task t JOIN alarm a ON a.id = t.alarm_id "
-                                        "WHERE a.rule LIKE 'zz_n3_lock%' ORDER BY a.rule")]
-        su.execute("UPDATE notify_task SET due_at = now() - interval '1 hour' WHERE id = ANY(%s)", (ids,))   # self.c 的 now() 停在事务开头
+        # self.c 的 now() 停在事务开头，到点时间往前拨
+        ids = sorted(r[0] for r in su.execute("UPDATE notify_task SET due_at = now() - interval '1 hour' WHERE alarm_id = ANY(%s) "
+                                              "RETURNING id", (alarms,)))
         self.channel(is_fallback=True)
         self.c.execute("SET LOCAL lock_timeout = '1s'")
         for on, done in ((True, "done"), (False, "skipped")):
@@ -302,6 +301,8 @@ class ExpandDbTest(unittest.TestCase):
                 su.execute("SELECT 1 FROM notify_task WHERE id = %s FOR UPDATE", (ids[0],))
                 self.assertEqual(self.expand(on=on), 1)
             self.assertEqual([self.state(i)[0] for i in ids], ["pending", done])
+            self.assertEqual(self.expand(on=on), 1)   # 放锁后下一轮补上
+            self.assertEqual([self.state(i)[0] for i in ids], [done, done])
             self.c.execute("ROLLBACK TO one")
 
     def test_switch_off_in_batches(self):
