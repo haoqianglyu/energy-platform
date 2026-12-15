@@ -585,6 +585,10 @@ class AdminTwinDbTest(unittest.TestCase):
                "devices": [{"id": "c1", "device": f"{ST_A}-c1", "type": "compressor", "size": [1.5, 1, 1.5], "points": {"p_kw": f"{ST_A}-m1:p_total"}},
                            {"id": "v1", "type": "tank", "name": "罐"}, {"id": "xx", "type": "compressor", "device": f"{ST_B}-m1", "name": B_NAME}],
                "links": [["c1", "v1"], ["xx", "v1"]]}
+        for bad in ({"id": "r1", "type": "rack"}, {"type": "tank"}):   # 看板画不出来的（现在显示自动图）：不转
+            with self.from_file({**old, "devices": [*old["devices"], bad]}):
+                r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+                self.assertEqual((r.status_code, r.json()["detail"][0]["code"]), (422, "bad_structure"))
         with self.from_file({**old, "devices": [{"id": "v1", "type": "tank", "size": [10 ** 400]}]}):   # 尺寸大到算不出来：422，不是 500
             self.assertEqual(self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()}).status_code, 422)
         with self.from_file(old):

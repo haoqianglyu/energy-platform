@@ -78,6 +78,25 @@ class LegacyUpgradeTest(unittest.TestCase):
         self.assertEqual(up(1), ["干罐：3D 里进气管接在罐上的位置低一些，2D 不变"])
         self.assertEqual((up(0), up(2)), ([], []))
 
+    def test_header_extra_outlets_reported(self):
+        up = lambda n: [x["msg"] for x in twin_legacy.upgrade({"version": 1, "devices": [{"id": "h", "name": "总管", "type": "header"}, *({"id": f"w{i}", "type": "workshop"} for i in range(n))], "links": [["h", f"w{i}"] for i in range(n)]})[1]]
+        self.assertTrue(any(m.startswith("总管：") and "3D" in m for m in up(2)))
+        self.assertEqual(up(1), [])
+
+    def test_extra_points_keep_alarm_link(self):
+        raw = {"version": 1, "devices": [{"id": "c", "type": "compressor", "points": {"p_kw": "m1:p_total", "t_dis": "ai8:t"}, "alarm_rules": ["x"]},
+                                         {"id": "v", "type": "tank", "points": {"p": "ai8:p1", "p2": "ai9:p_tank"}}, {"id": "h", "type": "header", "points": {"p": "ai8:p2", "q": "ai7:p_outlet"}, "alarm_subjects": ["ai1"]}]}
+        pick = lambda r: [(d["alarm_subjects"], d["alarm_rules"]) for d in twin.resolve_layout(r, [], {})["devices"]]
+        doc, _ = twin_legacy.upgrade(raw)
+        self.assertEqual(pick(twin_site.compile_site(doc)), pick(raw))
+
+    def test_plug_and_lora_gateway_keep_their_look(self):
+        raw = {"version": 1, "devices": [{"id": "s", "type": "plug", "points": {"on": "a:power_on"}}, {"id": "g", "type": "lora_gw", "points": {"n1": "b:rssi", "n2": "c:rssi"}, "values_meta": {"n1": {"label": "1"}, "n2": {"label": "2"}}}]}
+        doc, notes = twin_legacy.upgrade(raw)
+        self.assertEqual([d["type"] for d in twin_site.compile_site(doc)["devices"]], ["plug", "lora_gw"])
+        self.assertEqual(list(doc["bindings"]["g"]), ["n1", "n2"])
+        self.assertFalse([n for n in notes if "读数卡片" in n["msg"]])
+
     def test_extra_points_keep_the_machine(self):
         """空压机、储气罐、总管多绑的测点本来就不显示：模板不换，状态、管道都在。"""
         raw = {"version": 1, "devices": [{"id": "c", "name": "一号机", "type": "compressor", "points": {"p_kw": "m/p", "t_dis": "m/t"}, "load_mpa": 0.6},

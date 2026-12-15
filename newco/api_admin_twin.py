@@ -871,6 +871,10 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 if not twin_site.is_v2(doc):
                     if twin_site.is_site_config(doc) or not isinstance(doc.get("devices"), list):
                         raise ApiError(409, "这份文件的格式认不出来，不能转", "nothing_to_convert")
+                    try:   # 看板画不出来的旧文件（类型不认识、缺编号、连线悬空）：客户现在看到的是自动图，不能说「照现在的图转」
+                        twin.resolve_layout(doc, ctx["devs"], {})
+                    except (TypeError, ValueError, KeyError, AttributeError) as e:
+                        raise ApiError(422, [_issue("error", "bad_structure", "这份旧文件看板也画不出来，客户现在看到的是自动图，不能转")], "twin_invalid") from e
                     doc, changed = twin_legacy.upgrade(doc)
             except (TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError) as e:   # 手写的文件写坏了（上面没列到的写法）
                 raise ApiError(422, [_issue("error", "bad_type", "这份文件有写坏的地方，读不了")], "twin_invalid") from e
