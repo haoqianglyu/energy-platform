@@ -2066,6 +2066,7 @@ from . import api_brand  # noqa: E402
 from . import api_admin_alias  # noqa: E402
 from . import api_devfind  # noqa: E402
 from . import api_admin_import  # noqa: E402
+from . import api_admin_model_copy  # noqa: E402
 from . import api_admin_review  # noqa: E402
 
 app.include_router(api_ai.router)
@@ -2087,3 +2088,4 @@ app.include_router(api_admin_alias.router)
 app.include_router(api_devfind.router)
 app.include_router(api_admin_import.router)
 app.include_router(api_admin_review.router)
+app.include_router(api_admin_model_copy.router)

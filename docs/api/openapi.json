@@ -9783,6 +9783,32 @@
         "title": "ModelBody",
         "type": "object"
       },
+      "ModelCopyBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "model_no": "XN-3300 改"
+          }
+        ],
+        "properties": {
+          "model_no": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新型号的厂家型号；不填 = 和公共型号相同。改了的话，以原型号开头的规格型号跟着换开头",
+            "title": "Model No"
+          }
+        },
+        "title": "ModelCopyBody",
+        "type": "object"
+      },
       "ModelCreatedOut": {
         "examples": [
           {
@@ -24589,6 +24615,78 @@
             "platform_admin"
           ],
           "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/copy": {
+      "post": {
+        "description": "把公共型号复制成自己的私有型号：额定参数、启用的规格、启用的用法，加每个用法最新的已发布点表。出来的型号和点表都是草稿，改好后自己发布。\n公共型号不变，已经在用它的设备也不变。记审计 model.create，copied_from 是源型号 id。",
+        "operationId": "model_copy",
+        "parameters": [
+          {
+            "description": "公共型号 id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "公共型号 id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelCopyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_REVIEW 没开"
+          },
+          "409": {
+            "description": "自己名下同品牌已有同号的型号或规格；或这不是公共型号"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "复制为我的型号",
+        "tags": [
+          "型号库"
+        ],
+        "x-own-models": "开关 MODEL_REVIEW、AGENT_MODELS（都默认关）都开时可用；源型号要是看得见的公共型号，不可见的、不存在的都是 403；平台账号 403。",
+        "x-permission": {
+          "feature": "models_own",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"

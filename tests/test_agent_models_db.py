@@ -26,7 +26,7 @@ class OwnDocTest(unittest.TestCase):
         self.assertEqual(own, {("post", "/brands"), ("patch", "/brands/{brand_id}"), ("delete", "/brands/{brand_id}"), ("get", "/twin-templates"), ("post", "/profile-plan"), ("post", ""), ("patch", "/{model_id}"),
                                ("post", "/{model_id}/variants"), ("patch", "/{model_id}/variants/{variant_id}"), ("post", "/{model_id}/profiles"),
                                ("post", "/profiles/{profile_id}/publish"), ("post", "/profiles/{profile_id}/retire"),
-                               ("post", "/{model_id}/specs"), ("patch", "/{model_id}/specs/{spec_id}"), ("post", "/{model_id}/specs/batch"), ("post", "/{model_id}/submissions")})
+                               ("post", "/{model_id}/specs"), ("patch", "/{model_id}/specs/{spec_id}"), ("post", "/{model_id}/specs/batch"), ("post", "/{model_id}/submissions"), ("post", "/{model_id}/copy")})
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
