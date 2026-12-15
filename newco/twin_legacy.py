@@ -88,7 +88,7 @@ def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]
     def take(aid, ports):
         p = next((x for x in ports if x not in used.get(aid, [])), None)
         return p
-    for lk in doc.get("links") or []:
+    for lk in doc["links"] if isinstance(doc.get("links"), list) else []:
         if not (isinstance(lk, list) and len(lk) == 2 and all(isinstance(x, str) and x in typ for x in lk)):
             continue
         a, b = lk

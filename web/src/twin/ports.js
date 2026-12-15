@@ -151,7 +151,7 @@ export function barRoute(A, B) {
     to = m + Math.sign(c - m || 1) * half
   }
   const on = Math.max(lo, Math.min(hi, at)), mid = (c + to) / 2, P = (along, across) => (k ? [across, along] : [along, across]).map(Math.round)
-  if (c === to) return null
+  if (c === to) return on === at ? null : [P(on, c), P(at, c)]   // 设备的边正好和母管齐平：够得着时没有线可画，够不着就直直接过去
   return on === at ? [P(on, c), P(on, to)] : [P(on, c), P(on, mid), P(at, mid), P(at, to)]
 }
 

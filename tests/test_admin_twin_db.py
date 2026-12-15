@@ -379,13 +379,13 @@ class AdminTwinDbTest(unittest.TestCase):
         """F4c：压力带少一个数、顺序反了、不是数 → 草稿能存，发布 422（看板和 3D 画压力条要四个数都在）；改对了能发布。"""
         add = lambda band: ov(assets={"add": [{"id": "m-tank0001", "template": "tank.vertical", "name": "备用罐", "band": band}]})
         good = {"low_mpa": 0.5, "load_mpa": 0.6, "unload_mpa": 0.7, "high_mpa": 0.8}
-        for bad in ({k: v for k, v in good.items() if k != "high_mpa"}, {**good, "load_mpa": 0.75}, {**good, "low_mpa": "0.5"}, {**good, "low_mpa": True}):
+        for bad in ({k: v for k, v in good.items() if k != "high_mpa"}, {**good, "load_mpa": 0.75}, {**good, "low_mpa": "0.5"}, {**good, "low_mpa": True}, {**good, "scale": 5}, {**good, "scale": [0.9, 0.4]}, {**good, "scale": ["0", 1]}):
             self.save(add(bad))
             r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()})
             self.assertEqual((r.status_code, [(i["code"], i.get("ref")) for i in r.json()["detail"] if i["level"] == "error"]), (422, [("bad_band", "m-tank0001")]), bad)
         self.save(ov(assets={"add": [{"id": "m-filter01", "template": "filter.line", "name": "过滤器", "band": {"low_mpa": 0.5}}]}))   # 不是储气罐：不画压力带，不拦
         self.assertNotIn("bad_band", self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}).text)
-        self.save(add({**good, "low_note": "待确认"}))
+        self.save(add({**good, "low_note": "待确认", "scale": [0.4, 0.9]}))
         self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
 
     def test_move_summary_counts_only_real_moves(self):
@@ -627,6 +627,27 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(put(doc).status_code, 200)   # 草稿能存，发布时拦（同整份导入）
         r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()})
         self.assertEqual((r.status_code, "device_gone" in [i["code"] for i in r.json()["detail"] if i["level"] == "error"]), (422, True))
+
+    def test_malformed_base_or_sections_never_500(self):
+        """F5a 自审建议 1、2：底图写坏的存不进去（422 说清楚哪一项）；改动层的段写坏的能存，状态、预览、发布都不报 500；坏的整份草稿转的时候 422。"""
+        put = lambda content, mode="overlay": self.req("platform-admin", "PUT", self.url("/draft"), json={"draft_rev": self.rev(), "mode": mode, "content": content})
+        asset = lambda **k: self.drawn(assets=[{**self.drawn()["assets"][0], **k}, *self.drawn()["assets"][1:]])
+        pipe = lambda **k: self.drawn(topology={"pipes": [{**self.drawn()["topology"]["pipes"][0], **k}]})
+        for base, path in ((self.drawn(views=[1]), "base.views"), (self.drawn(views={"2d": [1]}), "base.views.2d"), (self.drawn(views={"2d": {"nodes": [1]}}), "base.views.2d.nodes"),
+                           (self.drawn(topology=[1]), "base.topology"), (self.drawn(topology={"pipes": {}}), "base.topology.pipes"), (self.drawn(bindings=[1]), "base.bindings"),
+                           (asset(device=["x"]), "base.assets[0].device"), (asset(part_of={}), "base.assets[0].part_of"), (pipe(id=[1]), "base.topology.pipes[0].id")):
+            r = put(ov(base=base))
+            self.assertEqual((r.status_code, r.json()["detail"][0]["path"]), (422, path))
+        for bad in ({"assets": [1]}, {"views": [1]}, {"views": {"2d": [1]}}, {"topology": [1]}, {"assets": "x", "views": "x", "bindings": "x", "topology": "x"}):
+            self.assertEqual(put(ov(base=self.drawn(), **bad)).status_code, 200, bad)
+            for m, u, b in (("GET", "", None), ("GET", "/preview?source=draft", None), ("POST", "/publish", {"draft_rev": self.rev()})):
+                r = self.req("platform-admin", m, self.url(u), json=b)
+                self.assertLess(r.status_code, 500, (bad, u, r.text[:200]))
+            self.assertIsNone(self.board()[0].get("layout_warning"), bad)
+        for doc, path in ((asset(template=["x"]), "assets[0].template"), (asset(part_of=["x"]), "assets[0].part_of"), (pipe(id={"a": 1}), "topology.pipes[0].id")):
+            self.assertEqual(put(doc, "full").status_code, 200)
+            r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+            self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"][0]["path"]), (422, "twin_invalid", path))
 
     def test_all_nodes_3d_only_publishes(self):
         """PR-3 Codex 第 2 轮建议 1：改动层把所有节点都改成 view: "3d" 不再退回自动图；冷站式底图（带坐标）上也不报错。"""

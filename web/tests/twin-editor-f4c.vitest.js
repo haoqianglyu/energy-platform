@@ -3,6 +3,7 @@ import { describe, test, expect, vi, afterEach, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
+import { readFileSync } from 'node:fs'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const api = vi.hoisted(() => ({}))
@@ -45,6 +46,12 @@ describe('换模板', () => {
     expect(x.bindings.c1).toEqual({ energy: { point: 'meter-c1:energy_imp_kwh', label: '有功总电能', unit: 'kWh' } })
     expect(d.points.p_kw.point).toBe('meter-c1:p_total'); expect(d.values_meta).toMatchObject({ p_kw: { label: '有功功率', unit: 'kW' }, energy: { label: '有功总电能', unit: 'kWh' } })
     expect(d.model3d).toEqual(CARD.model)   // 3D 预览跟着换
+  })
+  test('通用卡片换成别的、再换回来：原来自动绑的还给自动；改过名称的留着', () => {
+    const a = JSON.parse(readFileSync('../tests/fixtures/twin_editor_cases.json')).stations['st-chiller-01'], ty = { ...T, 'lora_gw.indoor': { type: 'card', label: '网关', points: [], extra: true } }
+    const go = (ov, name) => setTemplate(ov, 'ai-chw', name, { auto: a, layout: applyOverlay(a, ov, ty) }, ty), x = go(OV(), 'lora_gw.indoor'); expect(Object.keys(x.bindings['ai-chw']).length).toBeGreaterThan(0)
+    expect(go(x, 'generic.card')).toEqual(OV())
+    const k = Object.keys(x.bindings['ai-chw'])[0], y = structuredClone(x); y.bindings['ai-chw'][k].label = '改过的'; expect(Object.keys(go(y, 'generic.card').bindings['ai-chw'])).toEqual([k])
   })
   test('手画的管道：接口没了的连走线一起删，接口名一样的留着；templateLoss 数得对', () => {
     const a = AUTO(), L0 = applyOverlay(a, OV(), T), m = takeover(OV(), L0), f = m.topology.pipes.find((p) => p.to.startsWith('f1:')), tk = m.topology.pipes.filter((p) => /^v1:/.test(p.from) || /^v1:/.test(p.to))

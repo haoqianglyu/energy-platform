@@ -47,7 +47,12 @@ def merge(ov):
 def hand_layout(name):
     """GET …/twin/preview?source=base 的样子：手画的底图 + 没画的设备（不给坐标）。"""
     lay = twin_site.compile_site(twin_store.root(hand_auto(name), {"schema": twin_store.OVERLAY_SCHEMA, "base": hand_doc(name)}))
-    return slim(lay, hand=True)
+    out = slim(lay, hand=True)
+    for p, q in zip(out["topology"]["pipes"], lay["topology"]["pipes"]):
+        p.update({"medium": q["medium"]} if q.get("medium") else {})
+    if (lay.get("view2d") or {}).get("pipes"):
+        out["view2d"]["pipes"] = lay["view2d"]["pipes"]
+    return out
 
 
 def slim(lay: dict, routes: bool = False, hand: bool = False) -> dict:
@@ -76,7 +81,7 @@ def slim(lay: dict, routes: bool = False, hand: bool = False) -> dict:
 
 def bent(c: dict) -> bool:
     v = c["overlay"].get("views")
-    return isinstance(v, dict) and isinstance(v.get("2d"), dict) and "pipes" in v["2d"]
+    return isinstance(v, dict) and isinstance(v.get("2d"), dict) and ("pipes" in v["2d"] or c.get("routes") is True)
 
 
 def dump(data: dict) -> str:
@@ -292,7 +297,17 @@ class HandDrawnTest(unittest.TestCase):
         ov["views"] = {"2d": {"nodes": {"ch1": [700, 480]}}}   # 走线全没了：底图那份是没挪过的坐标，不能用
         self.assertNotIn("pipes", self.look("st-chiller-01", ov)[0]["view2d"])
         ov["topology"]["pipes_mode"] = "auto"
-        self.assertEqual(len(self.look("st-chiller-01", ov)[0]["view2d"]["pipes"]), 22)
+        self.assertEqual(set(hand_doc("st-chiller-01")["views"]["2d"]["pipes"]) - set(self.look("st-chiller-01", ov)[0]["view2d"]["pipes"]), {"p3", "c3"})   # 接在泵上的两根退回自动；接母管的留着
+
+    def test_partly_routed_or_fixed_links_stay_automatic(self):
+        """只有一部分管道存了走线、或者写死了 links 的图：转完不归人管，编译出来和原来一样（F5a 自审必改 1）。"""
+        part, linked = hand_doc("st-chiller-01"), hand_doc("st-chiller-01")
+        for k in ("p3", "c1"):
+            del part["views"]["2d"]["pipes"][k]
+        linked["links"] = [["chwp1", "ch1"]]
+        for raw in (part, linked):
+            ov = twin_store.convert(raw, hand_auto("st-chiller-01"))
+            self.assertEqual((set(ov), self.look("st-chiller-01", ov)), ({"schema", "base", "assets"}, (twin_site.compile_site(raw), [])))
 
     def test_bad_base_falls_back_to_auto(self):
         for bad in ([], {}, "x", {"schema": twin_site.SCHEMA_V2}, {"version": 1, "devices": []}):

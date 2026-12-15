@@ -58,7 +58,7 @@ import TwinView3D from '../components/TwinView3D.vue'
 import { twin3dOk } from '../twin3d.js'
 import { me } from '../me.js'
 import { api, errText } from '../api.js'
-import { canEditTwin, SOURCES, shortTime, issueRow, twinErr } from '../twin.js'
+import { canEditTwin, SOURCES, shortTime, downloadJson, issueRow, twinErr } from '../twin.js'
 import '../twin-host.css'
 
 const route = useRoute(), router = useRouter(), sid = +route.params.id, tab = `/projects/${sid}?tab=twin`
@@ -162,11 +162,13 @@ async function load() {
     const o = openOverlay(d, pub)
     auto.value = a.layout; seenLay.value = null; loadSeen(s); hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
     mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
-    const lv = o.editable && local.read(sid, user()), lc = lv && sameOverlay(lv.overlay.base ?? null, h.value.present.base ?? null) && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
+    const lv = o.editable && local.read(sid, user()), sameBase = lv && sameOverlay(lv.overlay.base ?? null, h.value.present.base ?? null), lc = sameBase && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
     // 这个框不能点外面 / Esc 关掉（must）：关掉后一改就会用新内容盖掉这份副本，上次的改动就无声丢了，所以只给两个明确的选择
     else if (lc) ask.value = { must: true, title: '有上次没保存上的改动', text: `上次（${shortTime(lc.at)}）有 ${lc.count} 处改动没保存上，要恢复吗？`, acts: [
       { label: '不要了', variant: 'outline', run: () => local.clear(sid, user()) }, { label: '恢复', run: () => restoreLocal(lc) }] }
+    else if (lv) ask.value = { must: true, title: '有上次没保存上的改动', text: `上次（${shortTime(lv.at)}）有 ${lv.count} 处改动没保存上。这张图的底图后来换过了，这些改动接不上，恢复不了。要留一份就先下载。`, acts: [
+      { label: '不要了', variant: 'outline', run: () => local.clear(sid, user()) }, { label: '下载后清掉', run: () => { downloadJson(lv.overlay, `twin-${sid}-没保存的改动.json`); local.clear(sid, user()) } }] }
     // 底栏的问题按打开时这一份算（有草稿看草稿、发布过看已发布）；读不到就用自动底图的
     const src = d.content ? 'draft' : s.published ? 'published' : null
     issues.value = (src && o.editable ? await api.twinPreview(sid, { source: src }).catch(() => a) : a).issues || []
