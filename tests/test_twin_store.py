@@ -528,6 +528,43 @@ class DiffMoveTest(unittest.TestCase):
         # 没记自动位置的旧草稿照旧按键数（多报，不少报）
         self.assertEqual(self.diff(({},), ({"x": [1, 1], "y": [2, 2]},)), "移动 2 台")
 
+    def elem(self, old, new):
+        base = {"schema": "newco.twin.overlay/1"}
+        from newco.api_admin_twin import _diff
+        return _diff({**base, **old}, "overlay", {**base, **new}, "overlay")
+
+    def test_schematic_elements_count_once(self):
+        """加 / 删示意图元只记一次：它的坐标、绑定、标签、3D 位置和自动撑大的图幅都不另算；改名算改属性，不是删一个加一个。"""
+        nodes = {"c1": [100, 80]}
+        was = {"views": {"2d": {"nodes": nodes}}}
+        el = {"id": "m-aaaaaaaa", "template": "tank.vertical", "name": "储气罐"}
+        now = {"assets": {"add": [el], "patch": {el["id"]: {"tag": "V-9"}}}, "bindings": {el["id"]: {"p": "x"}},
+               "views": {"2d": {"nodes": {**nodes, el["id"]: [300, 80]}, "size": [1600, 640], "labels": {el["id"]: [1, 1]}},
+                         "3d": {"place": {el["id"]: {"at": [0, 0]}}}}}
+        self.assertEqual(self.elem(was, now), (1, "加示意图元 1 个"))
+        self.assertEqual(self.elem({**was, "views": {**was["views"], "3d": {"place": {"c1": {"at": [1, 1]}}}}},
+                                   {**now, "views": {**now["views"], "3d": {"place": {"c1": {"at": [1, 1]}, el["id"]: {"at": [0, 0]}}}}}),
+                         (1, "加示意图元 1 个"))
+        self.assertEqual(self.elem(now, was), (1, "删示意图元 1 个"))
+        ren = {**now, "assets": {**now["assets"], "add": [{**el, "name": "缓冲罐"}]}}
+        self.assertEqual(self.elem(now, ren), (1, "改属性 1 台"))
+        both = {**ren, "assets": {"add": ren["assets"]["add"], "patch": {el["id"]: {"tag": "V-8"}}}}
+        self.assertEqual(self.elem(now, both), (1, "改属性 1 台"))
+        mv = {**now, "views": {**now["views"], "2d": {**now["views"]["2d"], "nodes": {**nodes, el["id"]: [360, 80]}}}}
+        self.assertEqual(self.elem(now, mv), (1, "移动 1 台"))
+        other = {**now, "assets": {"add": [{**el, "id": "m-bbbbbbbb"}]}}
+        self.assertEqual(self.elem({"assets": {"add": [el]}}, {"assets": other["assets"]}), (2, "加示意图元 1 个、删示意图元 1 个"))
+
+    def test_size_alone_and_bad_add_do_not_break_diff(self):
+        self.assertEqual(self.elem({}, {"views": {"2d": {"size": [1600, 640]}}}), (1, "改标注 / 区域 / 3D 1 处"))
+        self.assertEqual(self.elem({}, {"assets": {"add": [None, {"id": 3}, "x"]}}), (0, "无改动"))
+        # 明写的空段（清空底图的这一段）照算一处
+        for v in ({"2d": {"labels": {}}}, {"2d": {"pipes": {}}}, {"3d": {"place": {}}}):
+            self.assertEqual(self.elem({}, {"views": v}), (1, "改标注 / 区域 / 3D 1 处"))
+        # id 重复：合并时只认第一个，摘要也看第一个
+        dup = lambda name: {"assets": {"add": [{"id": "m-1", "name": name}, {"id": "m-1", "name": "Z"}]}}
+        self.assertEqual(self.elem(dup("A"), dup("B")), (1, "改属性 1 台"))
+
 
 class BuildTest(unittest.TestCase):
     @staticmethod
