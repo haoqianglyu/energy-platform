@@ -278,10 +278,13 @@ def import_models(c, templates: dict[str, dict]) -> dict:
             if not c.execute("SELECT 1 FROM device_category WHERE code = %s", (cat,)).fetchone():
                 raise ValueError(f"模板 {name}：类别 {cat!r} 不在 device_category 里")
             model_no = norm_model_no(td["model"])
-            row = c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')} "
-                            "AND owner_agent_id IS NULL", (brand[0], model_no)).fetchone()   # 只认平台型号：服务商私有的可以同号（99zw）
+            find = lambda: c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')} "   # noqa: E731
+                                     "AND owner_agent_id IS NULL", (brand[0], model_no)).fetchone()   # noqa: B023  只认平台型号：服务商私有的可以同号（99zw）
+            row = find()
             if not row:
                 brand_lock(c, brand[0])
+                row = find()   # 等锁时别人可能刚建好，或审核通过把同号的转成了公共的（P2-09b）
+            if not row:
                 hit = spec_no_taken(c, brand[0], model_no, None)
                 if hit:   # 和 pointmap.yaml 里的其他问题一样整批报错（事务回滚、什么都不写），部署日志里看得到；不静默跳过
                     raise ValueError(f"模板 {name}：型号 {model_no} 和该品牌已有的规格型号 {hit} 重复（P2-01b），请改模板或改规格")
