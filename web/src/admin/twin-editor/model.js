@@ -207,8 +207,24 @@ export function unplacedIds(layout, ov, ctx) {
 
 /** 改动层自带的底图（手画图转来的，编辑器设计 §4.10）：一份 schema 2 文档；没有 → null（底图是自动的）。同 twin_store.hand */
 export const handOf = (ov) => (isObj(ov?.base) && ov.base.schema === 'newco.twin.site/2' && Array.isArray(ov.base.assets) ? ov.base : null)
+/** compile_site：2D 供电虚线，交流供电链路上「数据设备 → 数据设备」（中间经过的插座、端子等部件折叠掉） */
+function signalsOf(lay) {
+  const part = new Map(lay.devices.map((d) => [d.id, d.type === 'part'])), adj = new Map(), out = []
+  for (const e of arr(lay.topology?.power)) if ((e.kind ?? 'ac') === 'ac') adj.set(e.from, [...(adj.get(e.from) || []), e.to])
+  for (const s of adj.keys()) {
+    if (part.get(s)) continue
+    const stack = [...adj.get(s)], seen = new Set()
+    while (stack.length) {
+      const n = stack.pop()
+      if (seen.has(n)) continue
+      seen.add(n)
+      if (part.get(n)) stack.push(...(adj.get(n) || [])); else if (n !== s) out.push([s, n])
+    }
+  }
+  return out
+}
 /** 手画图里隐藏设备（twin_store._with_parts、_forget）：跟着宿主的内含件、部件一起隐藏（加进 hidden），指向它们的供电、总线、挂载、线缆、分镜拿掉 */
-function hideInHand(lay, hidden) {
+function hideInHand(lay, hidden, written) {
   const place = obj(lay.scene?.place), on = (v) => hidden.has(v)
   for (let more = true; more;) {
     more = false
@@ -218,7 +234,8 @@ function hideInHand(lay, hidden) {
   const t = lay.topology, s = lay.scene
   if (Array.isArray(t?.power)) t.power = t.power.filter((e) => !on(e.from) && !on(e.to))
   if (Array.isArray(t?.comm)) t.comm = t.comm.filter((b) => !on(b.master) && !on(b.via)).map((b) => ({ ...b, members: arr(b.members).filter((m) => !on(m)) }))
-  if (Array.isArray(lay.signals)) lay.signals = lay.signals.filter((x) => !x.some(on))
+  if (written) lay.signals = arr(lay.signals).filter((x) => !x.some(on))   // 文件里写死的供电虚线；没写的按剩下的供电重算
+  else if (Array.isArray(lay.signals)) lay.signals = signalsOf({ ...lay, devices: lay.devices.filter((d) => !on(d.id)) })
   if (isObj(s?.place)) s.place = Object.fromEntries(Object.entries(s.place).filter(([k, p]) => !on(k) && !on(p?.on)))
   if (Array.isArray(s?.cables)) s.cables = s.cables.filter((c) => !on(c.from) && !on(c.to))
   if (Array.isArray(s?.shots)) s.shots = s.shots.map((x) => ({ ...x, ...Object.fromEntries(['targets', 'show'].filter((k) => Array.isArray(x[k])).map((k) => [k, x[k].filter((v) => !on(v))])) })).filter((x) => !(Array.isArray(x.targets) && !x.targets.length))
@@ -237,7 +254,7 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   const oa = obj(ov.assets)
   const ids = new Set(lay.devices.map((d) => d.id))
   const hidden = new Set(arr(oa.hide).filter((h) => typeof h === 'string' && ids.has(h))), hand = handOf(ov)
-  if (hand && hidden.size) hideInHand(lay, hidden)
+  if (hand && hidden.size) hideInHand(lay, hidden, 'signals' in hand)
   lay.devices = lay.devices.filter((d) => !hidden.has(d.id))
   hidden.forEach((h) => ids.delete(h))
   lay.links = arr(lay.links).filter((l) => !hidden.has(l[0]) && !hidden.has(l[1]))
@@ -297,6 +314,10 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
     v2d.pipes = Object.fromEntries(Object.entries(v2d.pipes).filter(([k]) => !off.has(k)))
   }
   if (hand && isObj(v2d.bars)) v2d.bars = Object.fromEntries(Object.entries(v2d.bars).filter(([k]) => ids.has(k)))
+  const baseEnds = hand && ot.pipes_mode !== 'manual' && !('pipes' in ov2) && isObj(v2d.pipes) ? arr(auto.topology?.pipes) : []
+  // 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着；同 twin_store）
+  const went = (k) => pinned[k] && !(pinned[k][0] === baseNodes[k]?.[0] && pinned[k][1] === baseNodes[k]?.[1])
+  for (const p of baseEnds) if ([p.a[0], p.b[0]].some(went) && ![p.a[0], p.b[0]].some((k) => v2d.bars?.[k])) v2d.pipes = Object.fromEntries(Object.entries(v2d.pipes).filter(([k]) => k !== p.id))
   if (isObj(v2d.labels)) v2d.labels = Object.fromEntries(Object.entries(v2d.labels).filter(([k]) => ids.has(k)))
   if (Object.keys(pinned).length || Object.keys(baseNodes).length) {
     // 手画的坐标原样用、不避让，图幅也不因为它们撑大；只有后来补进来的、人加的排到「未摆放」行（手画图里本来就没坐标的照旧不画）
@@ -465,7 +486,7 @@ function bridge(pipes, hidden) {
     if (near.length !== 2 || ins.length !== 1 || outs.length !== 1) continue
     const [a, b] = [ins[0], outs[0]]
     if (a.medium !== b.medium || node(a.a) === node(b.b)) continue
-    const p = { id: `${a.id}+${b.id}`, from: ref(...a.a), to: ref(...b.b), ...(a.medium != null && { medium: a.medium }), kind: a.kind != null && a.kind === b.kind ? a.kind : 'pipe', a: [...a.a], b: [...b.b] }
+    const p = { id: `${a.id}+${b.id}`, from: ref(...a.a), to: ref(...b.b), ...(a.medium != null && { medium: a.medium }), kind: a.kind != null && a.kind === b.kind ? a.kind : 'pipe', a: [...a.a], b: [...b.b], pa: [...(a.pa || a.a)], pb: [...(b.pb || b.b)] }
     out = out.filter((x) => x !== b).map((x) => (x === a ? p : x)); n++
   }
   return { pipes: out, n }
@@ -574,6 +595,9 @@ export function takeover(ov, layout, auto) {
   if (isManual(o)) return o
   setIn(o, [...TOPO, 'pipes_mode'], 'manual')
   const now = currentPipes(layout), ids = new Set(now.map((p) => p.id)), hid = hiddenOf(o)
+  // 手画图里存着的走线一起接过来：归人管以后只认改动层的走线，不抄就全退回自动走线了
+  const drawn = obj(layout?.view2d?.pipes)
+  if (handOf(o) && Object.keys(drawn).length && !getIn(o, ROUTES)) setIn(o, ROUTES, clone(drawn))
   o.topology.pipes = hid.size && auto ? [...now, ...currentPipes(auto).filter((p) => !ids.has(p.id) && [p.from, p.to].some((e) => hid.has(endOf(e)[0])))] : now
   return o
 }
@@ -757,6 +781,8 @@ export function setTemplate(ov, id, name, { auto, layout }, types) {
     const ref = refOf(d.points?.[k]), back = !add && name === tplOf(led) && ref === refOf(base[k])
     if (!has(t, k)) {   // 新模板不认识的测点（通用卡片）：名称单位跟绑定一起存，看板没处取
       const m = d.values_meta?.[k] || was?.points?.find((p) => p.key === k)
+      const a = led.values_meta?.[k]   // 原来就是自动绑的（通用卡片换出去又换回来）：还给自动
+      if (back && (!isObj(b[k]) || Object.keys(b[k]).every((f) => f === 'point' || b[k][f] === a?.[f]))) delete b[k]
       if (ref && !back && typeof b[k] !== 'object') b[k] = { point: ref, ...Object.fromEntries(['label', 'unit'].filter((f) => m?.[f]).map((f) => [f, m[f]])) }
     } else if (isObj(b[k]) && !has(was, k)) {   // 上面那样补过名称单位、又换回认识它的模板：还原
       const p = t.points.find((x) => x.key === k)

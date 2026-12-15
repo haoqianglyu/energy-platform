@@ -74,7 +74,9 @@ const els = computed(() => (props.layout?.devices || []).filter((d) => props.add
 const count = (s) => rows.value.filter((r) => r.state === s).length
 
 const dev = computed(() => props.selected && onMap.value.get(props.selected))
-const tpl = computed(() => tplOf(dev.value)), choices = computed(() => (props.templates && dev.value ? templateChoices(props.templates, dev.value, tpl.value) : []))
+// 一体机里的内含件（机内储气罐）：没有自己的 3D 模型，挂在这台身上
+const inner = computed(() => !!dev.value && (props.layout?.devices || []).some((d) => d.model3d === null && d.part_of === dev.value.id))
+const tpl = computed(() => tplOf(dev.value)), choices = computed(() => (props.templates && dev.value ? templateChoices(props.templates, dev.value, tpl.value, inner.value) : []))
 const hasBand = computed(() => props.templates?.find((t) => t.name === tpl.value)?.band)
 // 选了先不换：要确认的话可能取消，下拉先退回现在这个，真换了再跟着图变
 function pickTpl(e) { const v = e.target.value; e.target.value = tpl.value; if (v !== tpl.value) emit('template', props.selected, v) }
@@ -285,6 +287,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
             <span class="relative"><select :class="[IN, 'appearance-none pr-8']" :value="tpl" title="这台在图上用哪种图元画" data-testid="twin-template" @change="pickTpl">
               <option v-if="!choices.some((g) => g.items.some((t) => t.name === tpl))" :value="tpl">{{ dev.type_label || tpl }}</option>
               <optgroup v-for="g in choices" :key="g.label" :label="g.label"><option v-for="t in g.items" :key="t.name" :value="t.name">{{ t.label }}</option></optgroup></select><ChevronDown class="pointer-events-none absolute right-2.5 top-2 size-4 text-muted-foreground" /></span></label>
+          <p v-if="inner && templates" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-template-host">这是一体机，机内的设备跟着它，不能换模板。</p>
           <p v-if="isEl" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">示意图元是图上画的、设备台账里没有的东西，名字随便起。位号选填。</p>
           <p v-else class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">只改图上的显示。设备台账里仍叫「{{ led.name }}」。
             <button v-if="dev.name !== led.name || (dev.tag ?? '') !== (led.tag ?? '')" type="button" class="font-medium text-primary hover:underline" data-testid="twin-name-reset"

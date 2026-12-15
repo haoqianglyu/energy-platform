@@ -42,6 +42,6 @@ function cancel() { f.value = fill(); dirty.value = false }
           :data-testid="`twin-band-${k}`" @input="typing" @keydown.enter="enter" @keydown.esc.stop="cancel" @blur="done" /></label>
     </div>
     <p id="twin-band-note" class="mt-2 text-xs leading-relaxed" :class="dirty && got.err ? 'text-warning-ink' : 'text-muted-foreground'" data-testid="twin-band-note">{{ dirty && got.err ? `${got.err}。现在还没改到图上。`
-      : band ? '低于下限变红，高于上限变黄。只管图上怎么画，不改告警规则。四个数都清空就不画压力带。' : '填上四个数，罐上就画出压力带。只管图上怎么画，不改告警规则。' }}</p>
+      : band ? '低于下限变红，高于上限变黄。发布后看板的压力曲线和日报也用这组数（下限就是末端最低需求），不改告警规则。四个数都清空就不画压力带。' : '填上四个数，罐上就画出压力带。发布后看板的压力曲线和日报也用这组数（下限就是末端最低需求），不改告警规则。' }}</p>
   </section>
 </template>

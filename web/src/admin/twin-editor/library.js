@@ -24,8 +24,10 @@ export function schematicTiles(templates) {
 /** 模板清单接口的结果 → applyOverlay 用的 { 模板: { type, label, points, extra } }（内置表兜底，没有 points = 不知道有哪些标准测点） */
 export const typesOf = (templates) => ({ ...SCHEMATIC_TYPES, ...Object.fromEntries((Array.isArray(templates) ? templates : []).map((t) => [t.name, { type: t.type, label: t.label, points: t.points, extra: t.extra_points, model: t.model }])) })
 
-/** 右栏「模板」下拉（F4c）：只在 3D 里画的部件、离不开宿主的一体机内含件不列；同类型的排前面。现在这个总在里面 */
-export function templateChoices(templates, dev, cur) {
+/** 右栏「模板」下拉（F4c）：只在 3D 里画的部件、离不开宿主的一体机内含件不列；同类型的排前面。现在这个总在里面。
+ *  host：一体机，里面有内含件（机内储气罐）挂在它身上。换了模板内含件就没处挂、发布会被拦，所以不给换 */
+export function templateChoices(templates, dev, cur, host) {
+  if (host) return []
   const ok = (templates || []).filter((t) => t.name === cur || (t.type !== 'part' && t.model !== null))
   return [{ label: '同类', items: ok.filter((t) => t.type === dev.type) }, { label: '其他', items: ok.filter((t) => t.type !== dev.type) }].filter((g) => g.items.length)
 }

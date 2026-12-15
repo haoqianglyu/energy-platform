@@ -183,7 +183,8 @@ def _forget(doc: dict, hidden: set) -> None:
 
 def convert(doc: dict, auto: dict) -> dict:
     """手画的整份文档（schema 2，逐项核对过）→ 带底图的改动层，看起来和原来一样。本站有、图上没画的设备写进 assets.hide。
-    存着走线的图（冷站）把管道和走线抄进改动层：走线是固定坐标，归人管以后挪设备它才跟着走。"""
+    每根管道都存着走线的图（冷站）把管道和走线抄进改动层：走线是固定坐标，归人管以后挪设备它才跟着走。
+    只有一部分管道存了走线、或者写死了工艺连线 links 的不抄：归人管以后每根管道都画、连线按管道重算，图会变样。"""
     ov = {"schema": OVERLAY_SCHEMA, "base": copy.deepcopy(doc)}
     have = {a.get("id") for a in doc["assets"] if isinstance(a, dict) and isinstance(a.get("id"), str)}
     extra = [a["id"] for a in root(auto, ov)["assets"] if isinstance(a, dict) and isinstance(a.get("id"), str) and a["id"] not in have]
@@ -191,8 +192,9 @@ def convert(doc: dict, auto: dict) -> dict:
         ov["assets"] = {"hide": extra}
     v2 = (doc.get("views") or {}).get("2d") if isinstance(doc.get("views"), dict) else None
     pipes = (doc.get("topology") or {}).get("pipes") if isinstance(doc.get("topology"), dict) else None
-    if isinstance(v2, dict) and isinstance(v2.get("pipes"), dict) and v2["pipes"] and isinstance(pipes, list):
-        ov["topology"] = {"pipes_mode": "manual", "pipes": pipe_ids(copy.deepcopy(pipes))}
+    rows = pipe_ids(copy.deepcopy(pipes)) if isinstance(pipes, list) else []
+    if rows and isinstance(v2, dict) and isinstance(v2.get("pipes"), dict) and "links" not in doc and all(isinstance(p, dict) and v2["pipes"].get(p.get("id")) for p in rows):
+        ov["topology"] = {"pipes_mode": "manual", "pipes": rows}
         ov["views"] = {"2d": {"pipes": copy.deepcopy(v2["pipes"])}}
     return ov
 
@@ -415,6 +417,14 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             nodes = _place(flat, base_nodes, pinned)
         else:   # 手画的坐标原样用，不避让；只有后来补进来的、人加的排到「未摆放」行（手画图里本来就没坐标的照旧不画）
             nodes = _place([k for k in flat if k in pinned or k in base_nodes or k not in drawn or not drew], {}, {**{k: v for k, v in base_nodes.items() if _pos(v)}, **pinned})
+        if own is not None and ot.get("pipes_mode") != "manual" and "pipes" not in ov2 and isinstance(v2d.get("pipes"), dict):
+            # 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着）
+            at = lambda k: (nodes.get(k) or [])[:2] == (base_nodes.get(k) or [])[:2]
+            rows = pipe_ids((own.get("topology") or {}).get("pipes") or [])
+            for p in rows:
+                ks = [_node(e) for e in (p.get("from"), p.get("to")) if isinstance(e, str)] if isinstance(p, dict) else []
+                if any(k in pinned and not at(k) for k in ks) and not any(k in (v2d.get("bars") or {}) for k in ks):
+                    v2d["pipes"] = {i: r for i, r in v2d["pipes"].items() if i != p.get("id")}
         if nodes:   # 节点全改成只在 3D 里画（view: "3d"）时没有可摆的：不留空 nodes（PR-3 Codex 第 2 轮建议 1，以前 max() 空序列抛错）
             v2d["nodes"] = nodes
             w, hh = v2d["size"] if _pos(v2d.get("size")) and len(v2d["size"]) == 2 else (1400, 640)

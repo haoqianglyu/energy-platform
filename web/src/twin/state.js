@@ -592,10 +592,12 @@ export function pipePath(pts, cross = [], r = 10, hop = 6) {
 
 /** 压力带四个数都在、都是数才画得出来（手写的草稿、旧版本可能缺） */
 export const bandFull = (b) => !!b && ['low_mpa', 'load_mpa', 'unload_mpa', 'high_mpa'].every((k) => Number.isFinite(b[k]))
+/** 压力条刻度的两头：band.scale 是两个从小到大的数就用它，没写、写坏了按上下限各放宽 0.05 */
+export const bandEnds = (b) => (Array.isArray(b.scale) && b.scale.length === 2 && b.scale.every(Number.isFinite) && b.scale[0] < b.scale[1] ? b.scale : [b.low_mpa - 0.05, b.high_mpa + 0.05])
 /** 储气罐压力条：value → 0..1（按 band.scale，缺省 [low−0.05, high+0.05]） */
 export function bandScale(band) {
   if (!band) return null
-  const [lo, hi] = band.scale || [band.low_mpa - 0.05, band.high_mpa + 0.05]
+  const [lo, hi] = bandEnds(band)
   const f = (p) => (p == null ? null : Math.max(0, Math.min(1, (p - lo) / (hi - lo))))
   return { lo, hi, f }
 }
