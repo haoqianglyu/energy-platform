@@ -45,8 +45,8 @@ class PointmapTemplateExtTest(unittest.TestCase):
 
     def test_base_template_unchanged(self):
         import hashlib
-        # 5c1b2c6（P2-27b 之前）的 web/public/templates/pointmap-template.xlsx
-        self.assertEqual(hashlib.sha256(gen.build()).hexdigest(), "70b70a0e44bfc2184063ff3a2e5b296dbc6d509c6d5562e9bb684202312bf482")
+        # 12-15 加反向有功 energy_exp_kwh 后重新生成（测点键清单多一行，其余和 5c1b2c6、即 P2-27b 之前的相同）
+        self.assertEqual(hashlib.sha256(gen.build()).hexdigest(), "5aa0d2439d1e0e719a3ac60bb2c4ca8788e7a01e1e6107ce5c326e75dcc8dae4")
 
     def test_ext_file_is_current(self):
         self.assertEqual(gen.OUT_EXT.read_bytes(), gen.build(ext=True), "模板不是最新的：跑 python scripts/gen-pointmap-template.py 重新生成")

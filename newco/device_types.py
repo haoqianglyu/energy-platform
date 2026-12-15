@@ -23,6 +23,8 @@ KEYS = {
     "u_ab": ("V", ""), "u_bc": ("V", ""), "u_ca": ("V", ""), "u_a": ("V", ""), "u_b": ("V", ""), "u_c": ("V", ""),
     "i_a": ("A", ""), "i_b": ("A", ""), "i_c": ("A", ""),
     "freq": ("Hz", "频率"), "energy_imp_kwh": ("kWh", "正向有功总电能（计数器）"),
+    # 反向有功（12-15 登记）：用能分析仍只按正向算；「总 / 组合有功」各厂有正加反、正减反两种算法，没定口径前不登记
+    "energy_exp_kwh": ("kWh", "反向有功总电能（计数器）"),
     # 压力（挂在采集模块或变送器上，表压）
     "p_tank": ("MPa", "储气罐压力"), "p_outlet": ("MPa", "出口压力"),
     # 水泵进 / 出口压力（12-04 登记）：不用 p_outlet，那是空压站出口压力（pressure_low 告警、实时页下限都按它）
@@ -103,4 +105,4 @@ REQUIRED_KEYS = {
 
 # 不要求写量程的标准测点（规范第 5 项「模拟量」之外）：开关量、状态 / 故障码、累计计数器、档位 / 模式
 NO_RANGE_KEYS = frozenset({"run", "fault", "fault_code", "power_on", "on_off", "hvac_mode", "fan_speed",
-                           "energy_imp_kwh", "run_hours", "starts", "vol_total_m3"})
+                           "energy_imp_kwh", "energy_exp_kwh", "run_hours", "starts", "vol_total_m3"})

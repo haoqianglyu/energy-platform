@@ -22,6 +22,7 @@ const ProjectDetail = () => import('./views/ProjectDetail.vue')
 const Applications = () => import('./views/Applications.vue')
 const Models = () => import('./views/Models.vue')
 const ModelDetail = () => import('./views/ModelDetail.vue')
+const ProfileImport = () => import('./views/ProfileImport.vue')   // 点表 AI 导入任务页（P2-30b）
 const AssetDetail = () => import('./views/AssetDetail.vue')
 const Logs = () => import('./views/Logs.vue')
 const Settings = () => import('./views/Settings.vue')
@@ -52,6 +53,7 @@ export const router = createRouter({
       { path: 'projects/applications', name: 'applications', component: Applications, meta: { title: '登记审核', cap: 'projects', app: true, nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'projects/:id(\\d+)', name: 'project', component: ProjectDetail, meta: { title: '项目详情', cap: 'projects', nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
+      { path: 'models/:id(\\d+)/imports/:iid(\\d+)', name: 'profile-import', component: ProfileImport, meta: { title: 'AI 导入点表', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       // 我的账号：从用户菜单进入，不在侧栏
       // 硬件详情（原设备库的设备详情，P1-10 改名）：不进菜单，从项目设备列表、设备台账点资产编码进；侧栏高亮挂在设备台账上。旧链接 /registry/:id 转过来
       { path: 'hardware/:id(\\d+)', name: 'asset', component: AssetDetail, meta: { title: '硬件详情', cap: 'registry', nav: NAV.find((n) => n.name === 'devices') } },

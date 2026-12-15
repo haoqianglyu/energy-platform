@@ -27,7 +27,7 @@
     {"addr": 2630, "name": "Grid L2 - Energy to net", "key": null, "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
     {"addr": 2632, "name": "Grid L3 - Energy to net", "key": null, "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
     {"addr": 2634, "name": "Total Energy from net", "key": "energy_imp_kwh", "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
-    {"addr": 2636, "name": "Total Energy to net", "key": null, "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
+    {"addr": 2636, "name": "Total Energy to net", "key": "energy_exp_kwh", "type": "uint32", "scale": 0.01, "unit": "kWh", "rw": "r", "fc": "*", "order": null, "range": "0 to 42949672.96"},
     {"addr": 2638, "name": "Grid L1 - Power", "key": ["p_a", null], "type": "int32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "-2147483648 to 2147483648"},
     {"addr": 2640, "name": "Grid L2 - Power", "key": ["p_b", null], "type": "int32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "-2147483648 to 2147483648"},
     {"addr": 2642, "name": "Grid L3 - Power", "key": ["p_c", null], "type": "int32", "scale": 1, "unit": "W", "rw": "r", "fc": "*", "order": null, "range": "-2147483648 to 2147483648"},

@@ -4,7 +4,7 @@ export const KEYS = {
   p_total: ['kW', '总有功功率'], p_a: ['kW', 'A 相有功功率'], p_b: ['kW', 'B 相有功功率'], p_c: ['kW', 'C 相有功功率'],
   q_total: ['kvar', '总无功功率'], pf_total: ['', '总功率因数'], u: ['V', '电压（单相表）'], i: ['A', '电流（单相表）'],
   u_ab: ['V', 'AB 线电压'], u_bc: ['V', 'BC 线电压'], u_ca: ['V', 'CA 线电压'], u_a: ['V', 'A 相电压'], u_b: ['V', 'B 相电压'], u_c: ['V', 'C 相电压'],
-  i_a: ['A', 'A 相电流'], i_b: ['A', 'B 相电流'], i_c: ['A', 'C 相电流'], freq: ['Hz', '频率'], energy_imp_kwh: ['kWh', '正向有功总电能（计数器）'],
+  i_a: ['A', 'A 相电流'], i_b: ['A', 'B 相电流'], i_c: ['A', 'C 相电流'], freq: ['Hz', '频率'], energy_imp_kwh: ['kWh', '正向有功总电能（计数器）'], energy_exp_kwh: ['kWh', '反向有功总电能（计数器）'],
   p_tank: ['MPa', '储气罐压力'], p_outlet: ['MPa', '出口压力'],
   temp_c: ['°C', '温度'], rh_pct: ['%', '相对湿度'], p_atm_kpa: ['kPa', '大气压'], battery_pct: ['%', '电池电量'],
   rssi_dbm: ['dBm', '上行 RSSI'], snr_db: ['dB', '上行 SNR'], power_on: ['', '插座通电 1 / 断电 0'],
