@@ -8,7 +8,7 @@
 result（给 P2-30a / 前端）：{"version": 1, "model", "passes": 2, "chunks", "rows": [{"cells": {字段: 格}, "flag"?: ["one_pass" | "ambiguous" | "no_source" | "missed"]}],
 "calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}。格 = {"v": 值（字符串 / 数字 / null）,
 "conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | "from_note" | "addr_source" | "row_mismatch" | 行的 flag]}。
-missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch 由 profile_source 对照原文标出。
+missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch、addr_filled 由 profile_source 对照原文标出。
 """
 from __future__ import annotations
 
@@ -480,7 +480,10 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
                 have.append([a, fc, name])
                 rows += compare(blocks, [r], [])
         if rows:
-            rows = profile_source.check(blocks, ix.rows, rows, FIELDS)
+            try:
+                rows = profile_source.check(blocks, ix.rows, rows, FIELDS)
+            except Exception:   # 这一步只加提示：出错不能把已经花钱整理好的结果丢了
+                log.exception("对照原文查漏行出错，结果照给，没有漏行提示")
     except Stop as e:
         err = str(e)
     except ModelError as e:

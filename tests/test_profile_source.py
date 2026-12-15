@@ -91,7 +91,50 @@ class MissedTest(unittest.TestCase):
 
     def test_scope_is_respected(self):
         bl = pdf(*(f"4010{i} 点" for i in range(6)))
-        self.assertEqual(PS.missed(bl, PO.Index(bl, [0, 1, 2, 3]).rows, [row(f"4010{i}", i) for i in range(3)]), [(3, 3, "40103")])   # 圈外的不补
+        self.assertEqual(PS.missed(bl, PO.Index(bl, [0, 1, 2, 3]).rows, [row(f"4010{i}", i) for i in range(3)]), [(3, 3, "40103", 1)])   # 圈外的不补
+
+    def test_number_column_is_not_taken_for_the_address(self):
+        """「序号 | 地址 | 名称」两列数值一样：照 AI 指的那一列，AI 两格都指了就取写法一样的。"""
+        for fmt in ("0x{:04X}".format, lambda i: str(40000 + i)):
+            bl = sheet(*((str(i), fmt(i), f"点{i}") for i in range(1, 17)))
+            rows = [row(fmt(i), 3 * i - 2, f"点{i}", 3 * i - 1) for i in range(1, 17) if i != 12]
+            self.assertEqual(missed(bl, rows), [fmt(12)])
+            for r in rows:
+                b = r["cells"]["addr"]["src"][0]["b"]
+                r["cells"]["addr"]["src"] = [{"b": b - 1}, {"b": b}]
+            self.assertEqual(missed(bl, rows), [fmt(12)])
+
+    def test_two_lines_for_one_32_bit_point(self):
+        bl = sheet(*((str(40001 + i), f"电量{i // 2}") for i in range(12)))
+        def pair(i, v, typ):
+            r = row(v, 2 * i)
+            r["cells"]["addr"]["src"].append({"b": 2 * i + 2})
+            r["cells"]["type"]["v"] = typ
+            return r
+        for v in ("{0}", "{0}-{1}", "{0} to {1}"):
+            rows = [pair(i, v.format(40001 + i, 40002 + i), "uint32") for i in range(0, 12, 2)]
+            self.assertEqual([r["cells"]["addr"].get("flag") for r in check(bl, rows)], [None] * 6)
+        self.assertEqual(len(missed(bl, [pair(i, str(40001 + i), "uint16") for i in range(0, 12, 2)])), 6)   # 16 位的占不了两行
+
+    def test_another_table_below_gives_one_hint(self):
+        bl = sheet(*((str(i), f"点{i}") for i in range(1, 7)), ("故障码", "含义"), *((str(i), f"故障{i}") for i in range(1, 31)))
+        got = [r for r in check(bl, [row(str(i), 2 * i - 2) for i in range(1, 7)]) if r.get("flag")]
+        self.assertEqual(len(got), 1)
+        self.assertIn("连着 30 行", got[0]["cells"]["name"]["v"])
+
+    def test_pdf_with_one_cell_per_line(self):
+        bl = pdf(*(t for i in range(8) for t in (str(i), f"点{i}", "UINT16", "1", "100", "V")))
+        self.assertEqual(missed(bl, [row(str(i), 6 * i, f"点{i}", 6 * i + 1) for i in range(8)]), [])
+
+    def test_row_without_address_is_filled_not_repeated(self):
+        bl = sheet(*((str(i), f"点{i}") for i in range(1, 6)))
+        rows = check(bl, [row(str(i) if i != 4 else None, 2 * i - 2 if i != 4 else None, f"点{i}", 2 * i - 1) for i in range(1, 6)])
+        self.assertEqual([(r["cells"]["addr"]["v"], r["cells"]["name"]["v"]) for r in rows], [(str(i), f"点{i}") for i in range(1, 6)])
+        self.assertEqual(rows[3]["cells"]["addr"]["flag"], ["addr_filled"])
+
+    def test_odd_input_does_not_raise(self):
+        bl = sheet(*((f"({i}){i}", f"点{i}") for i in range(1, 6)), ("9" * 5000, "x"), ("１", "说明"))
+        self.assertEqual(missed(bl, [row(str(i), 2 * i - 2) for i in range(1, 4)]), ["(4)4", "(5)5"])
 
 
 class MismatchTest(unittest.TestCase):
@@ -106,6 +149,15 @@ class MismatchTest(unittest.TestCase):
         same = lambda v, t: PS.has_addr(v, t)   # noqa: E731
         self.assertEqual([same("10", "16"), same("16", "10"), same("40001", "400010"), same("1", "11")], [False] * 4)   # 进制不明不算同一个，也不认半截
         self.assertEqual([same("100", "0x64"), same("0064H", "64"), same("300101(0064)", "300101 (0064) -"), same("03e9", "x 03E9")], [True] * 4)
+
+    def test_merged_address_cell(self):
+        bl = sheet(("40001", "bit0", "运行"), ("", "bit1", "故障"), ("40002", "bit0", "报警"), ("", "bit1", "停机"))
+        at = lambda t: next(i for i, b in enumerate(bl) if b["text"] == t)   # noqa: E731
+        rows = [row("40001", 0, n, at(n)) for n in ("运行", "故障", "停机")]
+        self.assertEqual([r["cells"]["addr"].get("flag") for r in check(bl, rows) if "flag" not in r], [None, None, ["row_mismatch"]])   # 「停机」是 40002 的
+
+    def test_float_address(self):
+        self.assertTrue(PS.has_addr(40001.0, "40001"))
 
     def test_pdf_name_on_another_line_is_fine(self):
         bl = pdf("模式", "34 RW")

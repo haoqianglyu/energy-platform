@@ -23,7 +23,7 @@ export function editValue(f, text, old) {
 }
 
 const FLAG = { low_conf: 'AI 把握不大', one_pass: '整理了两遍，只有一遍有这一行', ambiguous: '有相似的行，AI 分不清对应关系', no_source: 'AI 没指出依据的原文', from_note: '倍率来自表格外面的一段话，请核对说的是不是这张表',
-  missed: 'AI 没整理出这一行，这里照抄的是原文', addr_source: '地址和 AI 指的那行原文对不上，请核对', row_mismatch: '地址和名称取自原文的不同行，请核对有没有错行' }
+  missed: 'AI 没整理出这一行，这里照抄的是原文', addr_filled: 'AI 没写地址，这里照原文补的，请核对', addr_source: '地址和 AI 指的那行原文对不上，请核对', row_mismatch: '地址和名称取自原文的不同行，请核对有没有错行' }
 /** AI 漏掉、照原文补的占位行，人还没改过地址也没排除 */
 export const isMissed = (row) => !!cellOf(row, 'addr').flag?.includes('missed')
 /** AI 自己标的疑点 → 给人看的话 */

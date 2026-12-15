@@ -44,7 +44,7 @@ load()
 
 const rows = computed(() => (s.value?.rows || []).map((r, i) => ({ r, i, st: rowState(r, i, s.value.pending) })))
 const n = computed(() => Object.fromEntries(Object.keys(ROW_STATE).map((k) => [k, rows.value.filter((x) => x.st === k).length])))
-const missed = computed(() => rows.value.filter((x) => x.st !== 'skip' && isMissed(x.r)).length)
+const missed = computed(() => rows.value.filter((x) => (x.st === 'error' || x.st === 'pending') && isMissed(x.r)).length)
 const todo = computed(() => n.value.error + n.value.pending)
 const shown = computed(() => (todoOnly.value ? rows.value.filter((x) => x.st === 'error' || x.st === 'pending' || x.i === openRow.value) : rows.value))
 const cur = computed(() => s.value?.rows[openRow.value] || null)

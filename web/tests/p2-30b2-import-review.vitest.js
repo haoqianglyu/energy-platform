@@ -60,6 +60,11 @@ describe('核对', () => {
     expect($('review-missed').textContent).toContain('漏了 1 行'); await click('review-open-1'); expect($('cell-addr').textContent).toContain('照抄的是原文')
     api.reviewImport = vi.fn(async () => rev(row('电流', 3))); await type('addr', '2'); await submit('row-save'); expect($('review-missed')).toBe(null)
   })
+  test('漏的行补全、核对过了：标记还在，上面不再提', async () => {
+    const lost = { ...row('电流', 3, { addr: c('1', 3, { flag: ['missed'] }) }), issues: [], point: {} }
+    api.importReview = vi.fn(async () => REV({ rows: [lost], pending: [] })); await open()
+    expect($('review-row-0').dataset.state).toBe('ok'); expect($('review-missed')).toBe(null)
+  })
   test('点开一行：原文对上、出处加亮；点到某一格只亮那一格的（含另一遍的出处）', async () => {
     await open(); expect($('review-row-0').dataset.state).toBe('ok'); expect($('review-row-1').dataset.state).toBe('pending')
     await click('review-open-1'); const hot = () => [...$('source').querySelectorAll('[data-hot]')].map((e) => e.textContent)
