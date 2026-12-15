@@ -19,7 +19,7 @@ import { MINUTES, bucketText, seriesAggText, axisLabel } from '../../ranges.js'
 import { cst } from '../../monitor.js'
 import { theme } from '../../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../../format.js'
-import { devView, stText, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
+import { bandFull, devView, stText, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
 import KindBadge from './KindBadge.vue'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, VisualMapComponent, CanvasRenderer])
@@ -48,7 +48,7 @@ const specs = computed(() => {
   }
   if (x.type === 'tank') {
     if (x.volume_m3) out.push(['容积', x.volume_m3 >= 0.1 ? `${x.volume_m3} m³` : `${Math.round(x.volume_m3 * 1000)} L`])
-    if (x.band) {
+    if (bandFull(x.band)) {   // 缺数的不列（同工艺图、3D）
       out.push([`${x.band.load_label || '加载'} / ${x.band.unload_label || '卸载'}设定`, `${x.band.load_mpa} / ${x.band.unload_mpa} MPa`, '人工录入'])
       out.push(['压力带 下限 / 上限', `${x.band.low_mpa} / ${x.band.high_mpa} MPa`, '人工录入'])
       if (x.band.low_note) out.push(['说明', x.band.low_note])
@@ -202,7 +202,7 @@ function draw(raw, p, stepMs) {
     power: cssVar('--q-power'), unload: cssVar('--unload'), off: cssVar('--st-off'), crit: cssVar('--st-crit'), gap: cssVar('--track') }
   const g = withGaps(raw, stepMs * 3)
   gapN.value = g.gaps.length
-  const b = props.dev?.band
+  const b = bandFull(props.dev?.band) ? props.dev.band : null
   const pres = p.unit?.startsWith('MPa')
   const vals = raw.map((x) => x[1]).filter((x) => x != null)
   // 点少（低频测点 10 min 窗口只有 10 个点）时显示数据点，单点 / 被断档隔开的点也看得见

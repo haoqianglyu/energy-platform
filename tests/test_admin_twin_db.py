@@ -379,13 +379,13 @@ class AdminTwinDbTest(unittest.TestCase):
         """F4c：压力带少一个数、顺序反了、不是数 → 草稿能存，发布 422（看板和 3D 画压力条要四个数都在）；改对了能发布。"""
         add = lambda band: ov(assets={"add": [{"id": "m-tank0001", "template": "tank.vertical", "name": "备用罐", "band": band}]})
         good = {"low_mpa": 0.5, "load_mpa": 0.6, "unload_mpa": 0.7, "high_mpa": 0.8}
-        for bad in ({k: v for k, v in good.items() if k != "high_mpa"}, {**good, "load_mpa": 0.75}, {**good, "low_mpa": "0.5"}, {**good, "low_mpa": True}):
+        for bad in ({k: v for k, v in good.items() if k != "high_mpa"}, {**good, "load_mpa": 0.75}, {**good, "low_mpa": "0.5"}, {**good, "low_mpa": True}, {**good, "scale": 5}, {**good, "scale": [0.9, 0.4]}, {**good, "scale": ["0", 1]}):
             self.save(add(bad))
             r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()})
             self.assertEqual((r.status_code, [(i["code"], i.get("ref")) for i in r.json()["detail"] if i["level"] == "error"]), (422, [("bad_band", "m-tank0001")]), bad)
         self.save(ov(assets={"add": [{"id": "m-filter01", "template": "filter.line", "name": "过滤器", "band": {"low_mpa": 0.5}}]}))   # 不是储气罐：不画压力带，不拦
         self.assertNotIn("bad_band", self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}).text)
-        self.save(add({**good, "low_note": "待确认"}))
+        self.save(add({**good, "low_note": "待确认", "scale": [0.4, 0.9]}))
         self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
 
     def test_move_summary_counts_only_real_moves(self):

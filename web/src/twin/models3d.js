@@ -10,6 +10,7 @@
 // kit.dispose() 一次全部释放；布局重建 = 丢掉旧 kit 建新 kit。调用方不要自己 new 了再挂到场景里。
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { bandEnds } from './state.js'
 
 export const PIPE_Y = 1.1
 export const DEF_SIZE = {
@@ -554,7 +555,7 @@ export function tankGauge(kit, band, { title = '', colors = {} } = {}) {
   sprite.scale.set(1.56 * aspect, 1.56, 1)
   const C = { panel: 'rgba(17,22,27,0.86)', ink: '#e8eaec', muted: '#9aa3ab', pressure: '#4a95ee', band: 'rgba(74,149,238,0.28)',
     crit: '#d03b3b', warn: '#fab219', track: '#232a31', ...colors }
-  const [lo, hi] = band.scale || [band.low_mpa - 0.05, band.high_mpa + 0.05]
+  const [lo, hi] = bandEnds(band)
   let p = null, state = null, compact = false, last = ''
   function draw() {
     const key = `${p == null ? '-' : p.toFixed(3)}|${state}|${compact}`

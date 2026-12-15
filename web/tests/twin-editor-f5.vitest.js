@@ -134,6 +134,12 @@ describe('编辑器入口', () => {
     cv.vm.$emit('move', 'ct1', [700, 80]); await settle(); await click('twin-save')
     const c = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(c.base).toEqual(DOC); expect(c.views['2d'].nodes.ct1.slice(0, 2)).toEqual([700, 80])
   })
+  test('选中一体机：没有模板下拉，说明原因；别的设备有下拉', async () => {
+    const inside = () => { const l = LAY(); Object.assign(l.devices.find((d) => d.id === 'env'), { part_of: 'ch1', model3d: null }); return l }
+    await open({ draft: { mode: 'overlay', content: CONV() }, twinPreview: async () => ({ layout: inside(), issues: [] }), twinLibrary: async () => ({ points: [], templates: [{ name: 'chiller.screw', label: '螺杆机', type: 'chiller', ports: [], points: [], model: {} }, { name: 'pump.vsd', label: '水泵', type: 'pump', ports: [], points: [], model: {} }] }) })
+    const cv = mounted.at(-1).findComponent({ name: 'Canvas' }); cv.vm.$emit('select', 'ch1'); await settle(); expect($('twin-template')).toBeNull(); expect($('twin-template-host').textContent).toContain('不能换模板')
+    cv.vm.$emit('select', 'ch2'); await settle(); expect($('twin-template')).not.toBeNull(); expect($('twin-template-host')).toBeNull()
+  })
   test('转过、还没发布：再打开直接是编辑器（客户看到的还是文件）', async () => { await open({ draft: { mode: 'overlay', content: CONV() } }); expect($('twin-save')).not.toBeNull() })
   test('文件管的站有一份老的改动层草稿：不能直接改，确认里说会被替换', async () => {
     await open({ draft: { mode: 'overlay', content: { schema: OVERLAY_SCHEMA } } }); await click('twin-convert'); expect($('twin-editor-ask').textContent).toContain('现在的草稿会被替换')

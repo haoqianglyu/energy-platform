@@ -781,6 +781,8 @@ export function setTemplate(ov, id, name, { auto, layout }, types) {
     const ref = refOf(d.points?.[k]), back = !add && name === tplOf(led) && ref === refOf(base[k])
     if (!has(t, k)) {   // 新模板不认识的测点（通用卡片）：名称单位跟绑定一起存，看板没处取
       const m = d.values_meta?.[k] || was?.points?.find((p) => p.key === k)
+      const a = led.values_meta?.[k]   // 原来就是自动绑的（通用卡片换出去又换回来）：还给自动
+      if (back && (!isObj(b[k]) || Object.keys(b[k]).every((f) => f === 'point' || b[k][f] === a?.[f]))) delete b[k]
       if (ref && !back && typeof b[k] !== 'object') b[k] = { point: ref, ...Object.fromEntries(['label', 'unit'].filter((f) => m?.[f]).map((f) => [f, m[f]])) }
     } else if (isObj(b[k]) && !has(was, k)) {   // 上面那样补过名称单位、又换回认识它的模板：还原
       const p = t.points.find((x) => x.key === k)

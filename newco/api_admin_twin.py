@@ -401,8 +401,10 @@ def _issue(level, code, msg, path=None, **kw) -> dict:
 
 
 def _band_ok(b) -> bool:
+    num = lambda v: all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 1e3 for x in v)
     v = [b.get(k) for k in ("low_mpa", "load_mpa", "unload_mpa", "high_mpa")] if isinstance(b, dict) else [None]
-    return all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 1e3 for x in v) and v[0] <= v[1] < v[2] <= v[3]
+    s = b.get("scale") if isinstance(b, dict) else None   # 刻度的两头，选填（手写文件里才有）
+    return num(v) and v[0] <= v[1] < v[2] <= v[3] and (s is None or (isinstance(s, list) and len(s) == 2 and num(s) and s[0] < s[1]))
 
 
 def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> dict:
@@ -425,10 +427,11 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
     if not fell:
         issues += [_issue("warn", i["code"], i["msg"], i.get("path"), **({"ref": i["ref"]} if isinstance(i.get("ref"), str) else {}))
                    for i in lay.get("issues") or [] if i.get("level") == "warn"]
+        ov_mode = isinstance(content, dict) and content.get("schema") == twin_store.OVERLAY_SCHEMA
         for d in lay["devices"]:   # 压力带少一个数、顺序反了：2D / 3D 的罐画不出来（F4c）
             if d.get("type") == "tank" and d.get("band") is not None and not _band_ok(d["band"]):
                 issues.append(_issue("error" if strict else "warn", "bad_band", f"{d['id']}：压力带要有下限、加载、卸载、上限四个数，从小到大（MPa）",
-                                     f"assets.patch.{d['id']}.band", ref=d["id"]))
+                                     f"assets.patch.{d['id']}.band" if ov_mode else f"assets.{d['id']}.band", ref=d["id"]))
     ctx = meta["ctx"]
     stype = ctx["stype"] if ctx["stype"] is not None else c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
     base = twin_auto.generate(st["code"], ctx["devs"], ctx["pstat"], stype)
