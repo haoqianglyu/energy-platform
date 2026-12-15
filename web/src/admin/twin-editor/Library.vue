@@ -7,13 +7,13 @@
 // 搜不到：「没有找到『xx』。新设备要先在设备配置里录入」+ 设备配置 ↗（§4.7）。
 // 拖动本身交给画布（grab → Canvas.startLib），这里只抛事件、不碰改动层。文字、区域框随 F3 出。
 import { ref, computed, watch } from 'vue'
-import { Search, Check, Plus, EyeOff, ExternalLink, Cylinder, Funnel, RectangleHorizontal, Split, Factory, ArrowRightLeft, Box, Fan, Snowflake, Gauge, Server } from '@lucide/vue'
+import { Search, Check, Plus, EyeOff, ExternalLink, Cylinder, Funnel, RectangleHorizontal, Split, Factory, ArrowRightLeft, Box, Fan, Snowflake, Gauge, Server, Type, SquareDashed } from '@lucide/vue'
 import { libraryView } from './library.js'
 
-const props = defineProps({ auto: Object, layout: Object, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
+const props = defineProps({ tool: { type: String, default: 'select' }, auto: Object, layout: Object, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
   names: { type: Object, default: () => ({}) }, tiles: { type: Array, default: () => [] }, selected: String, group: { type: Array, default: () => [] },
   placing: Object, cfgUrl: String })
-const emit = defineEmits(['select', 'grab', 'arm', 'drop-key', 'restore'])
+const emit = defineEmits(['tool', 'select', 'grab', 'arm', 'drop-key', 'restore'])
 const q = ref('')
 // 本站设备：自动底图里的全部 2D 设备；图上的名字（改过名的）优先，已隐藏的用隐藏前的名字
 const stations = computed(() => {
@@ -23,6 +23,8 @@ const stations = computed(() => {
 const vw = computed(() => libraryView({ stations: stations.value, unplaced: props.unplaced, hidden: props.hidden, tiles: props.tiles, q: q.value }))
 const ICON = { compressor: Fan, tank: Cylinder, filter: Funnel, dryer: Snowflake, header: RectangleHorizontal, workshop: Factory, vent: ArrowRightLeft, sensor: Gauge, meter: Gauge, controller: Server, panel: Server }
 const TILE_ICON = { 'tank.vertical': Cylinder, 'filter.line': Funnel, 'header.air': RectangleHorizontal, 'manifold.block': Split, 'zone.workshop': Factory, 'valve.vent': ArrowRightLeft }
+// F3b：文字、区域框不拖，点一下就是换到那个工具
+const markTiles = computed(() => [{ k: 'note', label: '文字', key: 'T', icon: Type }, { k: 'area', label: '区域框', key: 'R', icon: SquareDashed }].filter((t) => t.label.includes(q.value.trim())))
 const picked = (id) => id === props.selected || props.group.includes(id)
 
 // 按住拖：交给画布；动过了的这次点击不算（不然拖回格子上松手会变成「拿起来」）
@@ -56,7 +58,7 @@ const ROW = 'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left tex
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-3 pb-3" data-testid="twin-lib-list">
-      <p v-if="vw.empty" class="rounded-lg border border-dashed px-3 py-4 text-[13px] leading-relaxed text-muted-foreground" role="status" data-testid="twin-lib-empty">
+      <p v-if="vw.empty && !markTiles.length" class="rounded-lg border border-dashed px-3 py-4 text-[13px] leading-relaxed text-muted-foreground" role="status" data-testid="twin-lib-empty">
         没有找到「{{ q.trim() }}」。新设备要先在设备配置里录入
         <a v-if="cfgUrl" :href="cfgUrl" target="_blank" rel="noopener" class="ml-1 inline-flex items-center gap-0.5 font-medium text-primary hover:underline">设备配置<ExternalLink class="size-3" /></a>
       </p>
@@ -91,7 +93,7 @@ const ROW = 'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left tex
         </div>
       </section>
 
-      <section v-if="vw.tiles.length" aria-labelledby="twin-lib-el" data-testid="twin-lib-tiles">
+      <section v-if="vw.tiles.length || markTiles.length" aria-labelledby="twin-lib-el" data-testid="twin-lib-tiles">
         <h3 id="twin-lib-el" class="flex items-center py-1.5 text-xs font-medium text-muted-foreground">示意图元<span class="ml-auto">拖到画布</span></h3>
         <div class="grid grid-cols-3 gap-1.5">
           <button v-for="t in vw.tiles" :key="t.template" type="button" :data-template="t.template" :aria-pressed="placing?.template === t.template"
@@ -100,6 +102,9 @@ const ROW = 'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left tex
                     placing?.template === t.template && 'border-primary ring-2 ring-primary/30']"
                   @pointerdown="down(tileItem(t), $event)" @click="tileClick(t, $event)">
             <component :is="TILE_ICON[t.template] || Box" class="size-5 text-muted-foreground" />{{ t.label }}</button>
+          <button v-for="t in markTiles" :key="t.k" type="button" :data-tool="t.k" :aria-pressed="tool === t.k" :title="`${t.label}（${t.key}）`" :aria-label="`${t.label}：点一下，再到画布上${t.k === 'note' ? '点位置打字' : '拖出一个框'}`"
+                  :class="['flex h-16 flex-col items-center justify-center gap-1 rounded-lg border bg-background text-[12px] hover:border-primary/50 hover:bg-muted/40', tool === t.k && 'border-primary ring-2 ring-primary/30']" @click="emit('tool', t.k)">
+            <component :is="t.icon" class="size-5 text-muted-foreground" />{{ t.label }}</button>
         </div>
         <p class="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">示意图元是图上画的、设备台账里没有的东西。本站设备不用加，录进台账就自动出现在「未摆放」。</p>
       </section>

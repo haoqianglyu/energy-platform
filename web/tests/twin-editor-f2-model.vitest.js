@@ -5,11 +5,12 @@ import { describe, test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { freeze2D } from '../src/twin/state.js'
-import { routes2D, templatePorts } from '../src/twin/ports.js'
+import { routes2D, templatePorts, portOffset } from '../src/twin/ports.js'
 import {
   OVERLAY_SCHEMA, emptyOverlay, applyOverlay, takeover, isManual, currentPipes, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium,
-  giveBackPipes, splitPipe, deleteElement, addElement, hideNode, restoreNode, usedPorts, pipesNow, newPipeId, livePipes, brokenPipes, dropBroken, openOverlay,
+  giveBackPipes, splitPipe, deleteElement, addElement, hideNode, restoreNode, usedPorts, pipesNow, newPipeId, livePipes, brokenPipes, dropBroken, openOverlay, moveNode, setRoute, followRoutes,
 } from '../src/admin/twin-editor/model.js'
+import { moveBend, isOrtho } from '../src/admin/twin-editor/bends.js'
 import { initHistory, commit, undo } from '../src/admin/twin-editor/history.js'
 
 const read = (p) => JSON.parse(readFileSync(resolve(__dirname, p), 'utf8'))
@@ -211,10 +212,29 @@ describe('恢复隐藏设备时不抢接口（#211 Opus 第 1 轮建议 1）', (
     const o = hideNode(takeover(emptyOverlay(), lay(), air()), 'c1').overlay, A = less('c1'), L = applyOverlay(A, o)
     expect(brokenPipes(o, lay(o), air())).toEqual([]); expect(brokenPipes(o, L, A).map((q) => q.id)).toEqual(['p1']); expect(dropBroken(o, L, A).topology.pipes.map((q) => q.id)).toEqual(['p2', 'p3', 'p4', 'p5'])
   })
+  test('绕行的管道：存下来的走线两头接在接口上；隐藏再恢复不丢拐点（#221 Opus 第 1 轮建议 1）', () => {
+    const A = air(), cx = (o) => ({ auto: A, layout: full(o), freeze: () => freeze2D(A) }), full = (o) => applyOverlay(A, o), XY = (o) => full(o).view2d.nodes
+    let o = moveNode(takeover(emptyOverlay(), lay(), A), 'hdr', [60, 600], { auto: A, layout: A, freeze: () => freeze2D(A) })
+    const free = routes2D(full(o)).find((r) => r.p.id === 'p4').pts, v = XY(o).v1, out = [v[0] + portOffset(full(o).devices.find((d) => d.id === 'v1'), 'out', { w: 0 })[0], v[1]]
+    expect(free[0][0]).toBeGreaterThan(out[0] + 10)   // 自动走线绕行时从外框边上起笔
+    o = setRoute(o, 'p4', moveBend(free, 1, [free[1][0] + 20, free[1][1]]), cx(o)); const P = o.views['2d'].pipes.p4
+    expect(P[0]).toEqual(out); expect(isOrtho(P)).toBe(true); expect(P[1][0]).toBe(free[1][0] + 20)
+    const h = hideNode(o, 'hdr'), b = restoreNode(h.overlay, 'hdr', h.stash, A, OWN), r = followRoutes(b, XY(h.overlay), XY(b), full(b))
+    expect(r.lost).toEqual([]); expect(r.overlay.views['2d'].pipes.p4).toEqual(P)
+  })
+  test('从没挪过设备的站：第一次拖绕行管道的拐点，线头也接到接口上', () => {
+    const A = air(), full = (o) => { const l = applyOverlay(A, o); return { ...l, view2d: { ...l.view2d, nodes: l.view2d?.nodes || freeze2D(l) } } }
+    let o = takeover(emptyOverlay(), lay(), A); o = connectPipe(o, applyOverlay(A, o), { id: 'n', from: { id: 'hdr', port: 'b2' }, to: { id: 'v1', port: 'in4' } }, OWN); const id = 'p4', f = routes2D(full(o)).find((r) => r.p.id === id)?.pts
+    const L = applyOverlay(A, o); expect(L.view2d?.nodes).toBeUndefined()
+    const s = setRoute(o, id, moveBend(f, 1, [f[1][0] + 20, f[1][1]]), { auto: A, layout: L, freeze: () => freeze2D(L) }), d = L.devices.find((x) => x.id === 'v1')
+    expect(f[0][0]).not.toBe(freeze2D(L).v1[0] + portOffset(d, 'out', { w: 0 })[0]); expect(s.views['2d'].pipes[id][0]).toEqual([freeze2D(L).v1[0] + portOffset(d, 'out', { w: 0 })[0], f[0][1]])
+  })
   test('没写 id 的管道：打开时按原位置补编号，少一台设备也不往前串', () => {
     const t = takeover(emptyOverlay(), lay()), bare = { ...t, topology: { ...t.topology, pipes: t.topology.pipes.map(({ id, ...q }) => q) } }
     expect(on(bare, less('c1'))).toEqual(['p2', 'p3', 'p4', 'p5'])
     expect(openOverlay({ mode: 'overlay', draft_rev: 1, content: bare }).overlay).toEqual(t)
+    // 没画出来的那根，走线按补过的编号去掉，同后端（#221 Codex 第 1 轮建议）
+    expect(Object.keys(applyOverlay(less('c1'), { ...bare, views: { '2d': { pipes: { p1: [[0, 0], [9, 0]], p4: [[5, 0], [6, 0]] } } } }).view2d.pipes)).toEqual(['p4'])
     const q = t.topology.pipes, mix = (pipes) => ({ ...t, topology: { ...t.topology, pipes } }), { id: _, ...p2 } = q[1]
     expect(on(mix([q[0], q[2], p2, q[3], q[4]]), less('c1'))).toEqual(['p3', 'p3_', 'p4', 'p5'])   // 撞了写明的编号：让开（同后端）
     expect(on(mix([{ ...q[0], id: ['q'] }, ...q.slice(1), { ...q[0], id: [] }]), air())).toEqual(['p2', 'p3', 'p4', 'p5'])   // id 是数组：整根不要

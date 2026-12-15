@@ -11,8 +11,8 @@ vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
 vi.mock('../src/admin/twin3d.js', () => ({ twin3dOk: () => false, env3d: () => ({ phone: false, webgl2: true, dpr: 1 }) }))
 import { me } from '../src/admin/me.js'
-import { OVERLAY_SCHEMA, setRoute, routesOf, followRoutes, relayout, resetNode, moveNode, hideNode, applyOverlay } from '../src/admin/twin-editor/model.js'
-import { isOrtho } from '../src/admin/twin-editor/bends.js'
+import { OVERLAY_SCHEMA, setRoute, routesOf, followRoutes, relayout, resetNode, moveNode, hideNode, restoreNode, applyOverlay } from '../src/admin/twin-editor/model.js'
+import { isOrtho, moveBend } from '../src/admin/twin-editor/bends.js'
 import { freeze2D } from '../src/twin/state.js'
 import { routes2D } from '../src/twin/ports.js'
 import { mockTwinLayout } from '../src/api/mock.js'
@@ -160,12 +160,22 @@ test('右栏「这张图」列出示意图元：点名字选中，垃圾桶删�
 describe('走线不和设备脱开、不留没主的（F3a 自审）', () => {
   const ctx = (L) => ({ layout: L, auto: L, freeze: freeze2D })
   const CH = { devices: [{ id: 'ch', type: 'chiller', template: 'chiller.screw', name: '冷机' }, { id: 'pu', type: 'pump', template: 'pump.vsd', name: '泵' }], links: [], view2d: { nodes: { ch: [300, 200], pu: [700, 400] } } }
-  const N = CH.view2d.nodes, P = [[398, 224], [500.5, 224], [500.5, 400], [660, 400]]
+  const N = CH.view2d.nodes, P = [[398, 224], [500.5, 224], [500.5, 400], [670, 400]]
   const OV = { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [{ id: 'p1', from: 'ch:evapOut', to: 'pu:suction', medium: 'chw_s' }] } }
   test('重新排布：手工走线一起删；管道不在了就不写；半像素取整、和接口对齐的不动', () => {
     const o = setRoute(OV, 'p1', P, ctx(CH))
-    expect(routesOf(o).p1).toEqual([[398, 224], [501, 224], [501, 400], [660, 400]])
+    expect(routesOf(o).p1).toEqual([[398, 224], [501, 224], [501, 400], [670, 400]])
     expect(relayout(o).views).toBeUndefined(); expect(setRoute(OV, 'gone', P, ctx(CH))).toEqual(OV)
+  })
+  test('存走线时接到接口上：接口在出线反方向的不接（线不横穿设备），隐藏再恢复也不丢；画成长母管的那头不动', () => {
+    const L0 = { ...CH, devices: [CH.devices[1], { ...CH.devices[1], id: 'p2' }], view2d: { nodes: { pu: [700, 400], p2: [300, 400] } } }
+    const ov = { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [{ id: 'p1', from: 'pu:suction', to: 'p2:suction', medium: 'chw_s' }] } }
+    const L = applyOverlay(L0, ov), free = routes2D(L).find((r) => r.p.id === 'p1').pts; expect(free[0][0]).toBeGreaterThan(700)   // 从泵的右边绕出去，接口在左边
+    const o = setRoute(ov, 'p1', moveBend(free, 1, [free[1][0] + 30, free[1][1]]), ctx(L)), p = routesOf(o).p1; expect(p[0]).toEqual(free[0])
+    const h = hideNode(o, 'pu'), b = restoreNode(h.overlay, 'pu', h.stash, L0), XY = (x) => applyOverlay(L0, x).view2d.nodes
+    expect(followRoutes(b, XY(h.overlay), XY(b), applyOverlay(L0, b)).lost).toEqual([])
+    const bar = { ...OV, views: { '2d': { bars: { pu: [[640, 300], [640, 500]] } } } }, Q = [[398, 224], [500, 224], [500, 400], [640, 400]]
+    expect(routesOf(setRoute(bar, 'p1', Q, ctx(CH))).p1).toEqual(Q)
   })
   test('「回到自动位置」和挪回原位：有走线的那台仍写着固定坐标', () => {
     const o = setRoute(OV, 'p1', P, ctx(CH))

@@ -221,6 +221,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 cut |= {e for e in (p.get("from"), p.get("to")) if port_ok(e, True)}
             else:
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
+                if isinstance(p, dict) and any(isinstance(e, str) and _node(e) not in ids for e in (p.get("from"), p.get("to"))):
+                    cut |= {e for e in (p.get("from"), p.get("to")) if port_ok(e, True)}   # 设备从清单里删了：上面已经说了这根管，空出来的接口不再报一遍
         for a in assets:   # 用到了收窄掉的口：补回这台的 ports，compile_site 才认
             use = {e.split(":", 1)[1] for e in taken if e.split(":", 1)[0] == a.get("id")}
             if isinstance(a.get("ports"), list) and any(x not in a["ports"] for x in use):

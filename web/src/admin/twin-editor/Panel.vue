@@ -10,7 +10,7 @@
 // F2（§4.2，视觉稿 f1-pipe 右栏）：选中一根管道（pipe）或在管道工具里什么都没选时换成管道属性：介质六个色块（没选管道时是「新管道用的」，
 // 记住上次选的）、流向（起点、终点、对调起点和终点 X）、删管道 Del。「这张图」里多一节「管道」：自动 / 手画几根、把管道交还自动。
 import { ref, computed, watch, nextTick } from 'vue'
-import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight } from '@lucide/vue'
+import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed } from '@lucide/vue'
 import { fmtVal, MEDIA } from '@/twin/state.js'
 import AlignBar from './AlignBar.vue'
 import { gaps } from './align.js'
@@ -20,12 +20,17 @@ const props = defineProps({ layout: Object, auto: Object, selected: String, unpl
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
-  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 } })
+  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
+  mark: Object, marks: { type: Array, default: () => [] } })   // F3b：{ kind: 'note' | 'area', i, text, size }
 const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
-  'medium', 'swap', 'delete-pipe', 'give-back'])
+  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del'])
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
 const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
 const curMed = computed(() => props.pipe?.medium || props.medium)
+// 输入框显示打字中的原样（去掉首尾空格后才写进图，不然打不进空格）；输入法选词时先不写
+const typed = ref(null)
+watch(() => props.mark && props.mark.kind + props.mark.i, () => { typed.value = null })
+function markInput(e) { typed.value = e.target.value; if (e.isComposing) return; const s = e.target.value.trim(); if (s || props.mark.kind === 'area') emit('mark-set', props.mark.kind === 'note' ? { text: s } : { label: s || undefined }) }   // 文字清空了先不动：要删按 Del
 const isEl = computed(() => props.added.includes(props.selected))
 const multi = computed(() => props.group.length > 1)
 const gDevs = computed(() => props.group.map((id) => onMap.value.get(id)).filter(Boolean))
@@ -148,6 +153,27 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <Trash2 class="size-4" />删除管道<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">Del</kbd></button>
       </footer>
     </div>
+    <div v-else-if="mark" class="flex min-h-0 flex-1 flex-col" data-testid="twin-mark" :data-kind="mark.kind">
+      <header class="flex items-center gap-3 border-b p-4">
+        <span class="flex size-9 flex-none items-center justify-center rounded-lg bg-primary-soft text-primary"><component :is="mark.kind === 'note' ? Type : SquareDashed" class="size-4.5" /></span>
+        <div class="min-w-0"><b class="block text-[15px] font-semibold">{{ mark.kind === 'note' ? '文字' : '区域框' }}</b>
+          <p class="mt-0.5 text-xs text-muted-foreground">画在图上的标注，客户在看板上也看得到（手机上图改成竖排时不显示）</p></div>
+      </header>
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[13px]">
+        <label class="block"><span class="mb-1.5 block text-xs font-medium text-muted-foreground">{{ mark.kind === 'note' ? '内容' : '标题' }}</span>
+          <input :key="mark.kind + mark.i" :class="IN" :value="typed ?? mark.text" :maxlength="mark.kind === 'note' ? 80 : 30" :placeholder="mark.kind === 'note' ? '' : '可以不写'" data-testid="twin-mark-text"
+            @input="markInput" @compositionend="markInput" @keydown.enter="$event.isComposing || $event.target.blur()" @blur="typed = null" /></label>
+        <div v-if="mark.kind === 'note'"><span class="mb-1.5 block text-xs font-medium text-muted-foreground">字号</span>
+          <div class="grid grid-cols-3 gap-1.5" role="group" aria-label="字号" data-testid="twin-mark-size">
+            <button v-for="[k, t] in [['s', '小'], ['m', '中'], ['l', '大']]" :key="k" type="button" :aria-pressed="mark.size === k" :data-size="k"
+              :class="['h-8.5 rounded-lg border bg-background', mark.size === k ? 'border-primary font-medium shadow-[inset_0_0_0_1px_var(--ui-primary)]' : 'hover:bg-muted']" @click="emit('mark-set', { size: k })">{{ t }}</button></div></div>
+        <p class="flex gap-1.5 text-xs leading-relaxed text-muted-foreground"><Info class="mt-0.5 size-3.5 flex-none" />{{ mark.kind === 'note' ? '拖动换位置，双击直接改字。' : '拖边线或标题挪整个框，框里的设备和文字一起走；拖四个角改大小。双击边线改标题。' }}</p>
+      </div>
+      <footer class="border-t p-3">
+        <button type="button" class="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium text-destructive-ink hover:bg-destructive/10" data-testid="twin-mark-delete" @click="emit('mark-del')">
+          <Trash2 class="size-4" />{{ mark.kind === 'note' ? '删除文字' : '删除区域框' }}<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">Del</kbd></button>
+      </footer>
+    </div>
     <div v-else-if="multi" class="flex min-h-0 flex-1 flex-col" data-testid="twin-multi">
       <header class="flex items-start gap-3 border-b p-4">
         <span class="flex size-9 flex-none items-center justify-center rounded-lg bg-primary-soft text-primary"><Layers class="size-4.5" /></span>
@@ -208,6 +234,16 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
             <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-muted/60" :aria-current="d.id === selected ? 'true' : undefined" @click="emit('select', d.id, true)">
               <span class="truncate">{{ d.name }}</span><span v-if="d.tag" class="flex-none font-mono text-[11px] text-muted-foreground">{{ d.tag }}</span></button>
             <button type="button" class="inline-flex size-7 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" :aria-label="`删除 ${d.name}`" title="删除（可撤销）" :data-testid="`twin-el-del-${d.id}`" @click="delEl(d.id)"><Trash2 class="size-4" /></button>
+          </li>
+        </ul>
+      </template>
+      <template v-if="marks.length">
+        <h4 class="mb-1 mt-4 px-2.5 text-xs font-medium text-muted-foreground">文字和区域框 · {{ marks.length }}</h4>
+        <ul class="space-y-0.5" aria-label="文字和区域框" data-testid="twin-marks">
+          <li v-for="m in marks" :key="m.kind + m.i" class="flex items-center gap-1 rounded-lg pr-1" :data-kind="m.kind">
+            <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-muted/60" @click="emit('mark-pick', { kind: m.kind, i: m.i })">
+              <component :is="m.kind === 'note' ? Type : SquareDashed" class="size-3.5 flex-none text-muted-foreground" /><span class="truncate" :class="!m.text && 'text-muted-foreground'">{{ m.text || '没写标题的区域框' }}</span></button>
+            <button type="button" class="inline-flex size-7 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" :aria-label="`删除${m.kind === 'note' ? '文字' : '区域框'} ${m.text}`" title="删除（可撤销）" :data-testid="`twin-mark-del-${m.kind}-${m.i}`" @click="emit('mark-del', { kind: m.kind, i: m.i })"><Trash2 class="size-4" /></button>
           </li>
         </ul>
       </template>

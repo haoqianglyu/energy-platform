@@ -4,6 +4,7 @@
 /** 状态 → 显示：cls 对应 CSS 颜色变量，icon 是形状（不只靠颜色区分）；3D、侧栏用 cls / icon。
  *  st 是 2D 图（组态孪生图-界面设计 3.4）的五种状态：运行 run / 停机 stop / 告警 alarm / 离线 offline / 无测点 nopoint，
  *  另有压力超上限 warn（琥珀三角）、只有读数没有运行状态的 meas（中性实心圆）。形状见 nodes/StateIcon.vue */
+import { markBoxes } from './marks.js'
 export const STATE_VIEW = {
   LOAD: { cls: 'good', icon: 'dot', label: '运行加载', st: 'run' },
   RUN: { cls: 'good', icon: 'dot', label: '运行', st: 'run' },
@@ -535,6 +536,7 @@ export function frame2D(layout) {
   const bs = layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => ({ ...boxH(d), x: +v.nodes[d.id][0], y: +v.nodes[d.id][1], ex: !flow.has(d.id) }))
   // 手画的母管 / 折线也包进来（固化出来的图没有这些，不影响和自动排布图一样）
   for (const q of [...Object.values(v.bars || {}).flat(), ...Object.values(v.pipes || {}).flat()]) if (Array.isArray(q)) bs.push({ x: +q[0], y: +q[1], w: 0, h: 0 })
+  for (const m of markBoxes(v)) bs.push({ x: m.x + m.w / 2, y: m.y + m.h / 2, w: m.w, h: m.h })   // 文字、区域框
   if (!bs.length) return { x: 0, y: 0, w: 1400, h: 640 }
   const x = Math.min(0, ...bs.map((b) => b.x - b.w / 2 - P)), y = Math.min(0, ...bs.map((b) => b.y - b.h / 2 - P))
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2 + P)) - x, h: Math.max(...bs.map((b) => b.y + b.h / 2 + (b.ex ? 16 : P))) - y }

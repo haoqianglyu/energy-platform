@@ -21,7 +21,7 @@ import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount 
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Keyboard, MousePointer2, Spline } from '@lucide/vue'
+import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Keyboard, MousePointer2, Spline, Type, SquareDashed } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -35,6 +35,8 @@ import Shortcuts from '../twin-editor/Shortcuts.vue'
 import Library from '../twin-editor/Library.vue'
 import AlignBar from '../twin-editor/AlignBar.vue'
 import { followEnds } from '../twin-editor/bends.js'
+import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twin-editor/marks.js'
+import { notesOf, areasOf } from '@/twin/marks.js'
 import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
@@ -91,7 +93,7 @@ function setMode(m) {
   if (m === '3d' && mode.value !== '3d') before3d = mode.value
   if (m !== '3d') fromPub.value = false
   if (!(m === 'edit' && mode.value === '3d')) sel.value = null
-  group.value = []; placing.value = null; hoverAlign.value = null; selPipe.value = null; tool.value = 'select'; keyPipe.value = false
+  group.value = []; placing.value = null; hoverAlign.value = null; selPipe.value = null; mark.value = null; tool.value = 'select'; keyPipe.value = false
   mode.value = m; fb3d.value = ''
 }
 function leave3d(why = '') { setMode(before3d); fb3d.value = why }
@@ -140,7 +142,7 @@ async function load() {
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
     auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
-    h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
+    mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
     const lv = o.editable && local.read(sid, user()), lc = lv && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
     // 这个框不能点外面 / Esc 关掉（must）：关掉后一改就会用新内容盖掉这份副本，上次的改动就无声丢了，所以只给两个明确的选择
@@ -177,6 +179,7 @@ function prune() {
   if (sel.value && !has(sel.value)) sel.value = null
   if (group.value.some((id) => !has(id))) setPick(group.value.filter(has))
   if (selPipe.value && !pipeInfo.value) selPipe.value = null
+  if (mark.value && !markInfo.value) mark.value = null
 }
 const keepLocal = () => (dirty.value ? local.write(sid, user(), { overlay: h.value.present, rev: saver.rev, count: mine.value.count }) : local.clear(sid, user()))
 // 恢复本地副本：算一步改动。草稿在这期间被人存过（draft_rev 变大了）就带当时的 draft_rev 存，让服务端报冲突、弹冲突窗，不悄悄盖掉别人的
@@ -222,7 +225,8 @@ const said = ref('')
 let sayT = 0
 function say(t) { clearTimeout(sayT); said.value = ''; nextTick(() => { said.value = t }) }
 function sayLater(t) { clearTimeout(sayT); sayT = setTimeout(() => say(t), 400) }
-const doUndo = () => { if (canUndo(h.value)) { h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { h.value = redo(h.value); changed() } }
+// 撤销 / 重做后文字和框的序号可能指到另一条：选中一律清掉，不然 Del 会删错
+const doUndo = () => { if (canUndo(h.value)) { mark.value = null; h.value = undo(h.value); changed() } }, doRedo = () => { if (canRedo(h.value)) { mark.value = null; h.value = redo(h.value); changed() } }
 const nameOf = (id) => applied.value?.devices.find((d) => d.id === id)?.name || auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
 // 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
@@ -394,7 +398,44 @@ function onBend(id, pts) {
 }
 function askGiveBack() { ask.value = { title: '把管道交还自动？', text: `手画的管道会全部丢掉，管道回到按设备清单自动连。可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '交还自动', variant: 'destructive', run: () => { act(giveBackPipes(h.value.present), '把管道交还自动'); asked = false; selPipe.value = null; say('管道已交还自动') } }] } }
-function setTool(t) { if (!editing.value || preview.value) return; tool.value = t; if (t === 'pipe') { placing.value = null; say('管道工具：从一个接口拖到另一个接口') } else say('选择工具') }
+const TOOL_SAY = { pipe: '管道工具：从一个接口拖到另一个接口', note: '文字工具：在画布上点一下，直接打字', area: '区域框工具：在画布上拖出一个框', select: '选择工具' }
+function setTool(t) { if (!editing.value || preview.value) return; tool.value = t; if (t !== 'select') placing.value = null; if (t === 'note' || t === 'area') pickMark(null, true); else if (t === 'pipe') mark.value = null; say(TOOL_SAY[t]) }
+// ---------- F3b：文字、区域框（{ kind, i }）；和设备、管道只选中一样 ----------
+const mark = ref(null)
+const marks = computed(() => { const V = applied.value?.view2d
+  return [...notesOf(V).map(({ m, i }) => ({ kind: 'note', i, text: m.text, size: m.size || 's' })), ...areasOf(V).map(({ m, i }) => ({ kind: 'area', i, text: String(m.label ?? '') }))] })
+const markInfo = computed(() => (mark.value && marks.value.find((m) => m.kind === mark.value.kind && m.i === mark.value.i)) || null)
+const markName = (m) => (m.kind === 'note' ? `文字「${m.text}」` : m.text ? `区域框「${m.text}」` : '区域框')
+function pickMark(m, clear) { if (m || clear) { sel.value = null; group.value = []; selPipe.value = null } mark.value = m; if (m && markInfo.value) say(`已选中${markName(markInfo.value)}`) }
+watch([sel, group, selPipe], () => { if (sel.value || group.value.length || selPipe.value) mark.value = null }, { flush: 'sync' })
+function onMarkAdd(kind, item) {
+  if (!editing.value) return
+  act(addMark(h.value.present, kind, item, ctx.value), kind === 'note' ? '加文字' : '加区域框'); tool.value = 'select'
+  const m = marks.value.filter((x) => x.kind === kind).at(-1); if (m) pickMark({ kind, i: m.i })
+  say(`已加上${kind === 'note' ? `文字「${item.text}」` : item.label ? `区域框「${item.label}」` : '区域框'}`)
+}
+// 同一条连着改（方向键、右栏打字，间隔不到 1 秒）算一步撤销：做法同 nudgeIds，每次都从这一串开始前的 base 重算。
+// first：这一串开始时记下的东西，后面几次沿用（框里有什么按开始那一刻算，同拖动，不会把路过的设备扫进来）
+function markStep(key, label, run, first) {
+  const again = nudging?.id === key && nudging.last === h.value && Date.now() - nudging.t < 1000, base = again ? nudging.base : h.value
+  const kept = again ? nudging.kept : first?.(), next = run(base.present, kept)
+  if (sameOverlay(next, base.present)) { if (again) { h.value = base; changed() } nudging = null; return }
+  h.value = base; act(next, label); nudging = { id: key, base, kept, last: h.value, t: Date.now() }
+}
+const markKey = (m) => `mark ${m.kind} ${m.i}`
+function onMarkSet(patch) { const m = markInfo.value; if (editing.value && m) markStep(`${markKey(m)} ${Object.keys(patch)}`, `改${markName(m)}`, (o) => setMark(o, m, patch, ctx.value)) }
+function onMarkText(m, text) { if (editing.value) act(setMark(h.value.present, m, m.kind === 'note' ? { text } : { label: text || undefined }, ctx.value), m.kind === 'note' ? '改文字' : '改区域框标题') }
+function onMarkMove(m, d, box) { if (editing.value) act(moveMark(h.value.present, m, d, ctx.value, { nodes: coords(applied.value), ...box }), m.kind === 'note' ? '移动文字' : '移动区域框') }
+function onMarkRect(i, rect) { if (editing.value) act(setMark(h.value.present, { kind: 'area', i }, { rect, labelAt: undefined }, ctx.value), '改区域框大小') }
+function onMarkNudge(dx, dy) { const m = markInfo.value; if (!editing.value || !m) return
+  const V = applied.value.view2d
+  markStep(markKey(m), `移动${markName(m)}`, (o, k) => { k.d = [k.d[0] + dx, k.d[1] + dy]; return k.d[0] || k.d[1] ? moveMark(o, m, k.d, ctx.value, k) : o },
+    () => ({ d: [0, 0], nodes: coords(applied.value), ...(m.kind === 'area' && inside(V, V.areas[m.i].rect, unplaced.value)) })) }
+function onMarkDel(m = mark.value) {
+  const it = m && marks.value.find((x) => x.kind === m.kind && x.i === m.i)
+  if (!editing.value || !it) return
+  act(removeMark(h.value.present, it, ctx.value), `删除${markName(it)}`); mark.value = null; say(`已删除${markName(it)}，${kbd('⌘Z')} 可以撤销`)
+}
 // 串进管道：放下的示意图元（左栏拖来的 / 图上挪过去的）压在一根管道上 → 加 / 挪 + 断管串进去，一步
 function insertInto(pipeId, id, base, label, text, done) {
   const dev = { id, template: addedOf(base).find((a) => a.id === id)?.template }
@@ -500,8 +541,8 @@ async function cfOverwrite() {
 
 // 确认框：重新自动排布、离开时有没保存的改动
 const ask = ref(null), busy = ref(false)
-const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。可以撤销（${kbd('⌘Z')}）。`,
-  acts: [{ label: '重新排布', run: () => act(relayout(h.value.present), '重新自动排布') }] } }
+const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。${hasMarks(h.value.present, ctx.value) ? '文字和区域框留在原处，可能要重新对一下。' : ''}可以撤销（${kbd('⌘Z')}）。`,
+  acts: [{ label: '重新排布', run: () => act(relayout(h.value.present, ctx.value, hasMarks(h.value.present, ctx.value)), '重新自动排布') }] } }
 let bypass = false
 onBeforeRouteLeave((to) => {
   if (bypass || !dirty.value) return true
@@ -552,7 +593,7 @@ function tipSeen() { if (tip.value) { tip.value = false; ls((s) => s.setItem(TIP
 // 画布顶上的提示条：悬停对齐按钮时写预告（「点『左对齐』后 2# 会左移 18」），多选时写怎么挪
 const canvasHint = computed(() => (hoverAlign.value && alignTips.value[hoverAlign.value]) || (group.value.length > 1 && editing.value && !preview.value
   ? kbd(`已选 ${group.value.length} 个 · 整体拖动或用方向键挪 · 对齐按钮在顶栏和右栏`) : hint.value))
-const hint = computed(() => (editing.value && !preview.value && tip.value && tool.value !== 'pipe' ? kbd('拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移 · ? 快捷键') : ''))
+const hint = computed(() => (editing.value && !preview.value && tip.value && tool.value === 'select' ? kbd('拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移 · ? 快捷键') : ''))
 
 // F6：顶栏 → 画布 → 右栏 → 底栏之间跳（§6），焦点落到那一块的第一个能聚焦的东西（画布落到选中的那台或第一台）
 const keysOpen = ref(false)
@@ -575,12 +616,15 @@ function key(e) {
   else if (mod && k === 'd' && editing.value && !preview.value) { e.preventDefault(); if (sel.value) onDuplicate(sel.value) }
   else if (!mod && !e.altKey && editing.value && !preview.value && k === 'p') { e.preventDefault(); e.shiftKey ? openKeyPipe() : setTool('pipe') }   // F2：P 管道工具，⇧P 用键盘连
   else if (!mod && !e.altKey && !e.shiftKey && editing.value && !preview.value && k === 'v') { e.preventDefault(); setTool('select') }
+  else if (!mod && !e.altKey && !e.shiftKey && editing.value && !preview.value && (k === 't' || k === 'r')) { e.preventDefault(); setTool(k === 't' ? 'note' : 'area') }   // F3b
+  else if (!mod && editing.value && !preview.value && markInfo.value && (k === 'delete' || k === 'backspace')) { e.preventDefault(); onMarkDel() }
   else if (!mod && !e.altKey && editing.value && !preview.value && k === 'x' && pipeInfo.value) { e.preventDefault(); onSwap() }
   else if (!mod && editing.value && !preview.value && pipeInfo.value && (k === 'delete' || k === 'backspace')) { e.preventDefault(); onDeletePipe() }
   else if (e.key === 'Escape') {
     if (placing.value) { placing.value = null; return }
     if (selPipe.value) { selPipe.value = null; return }
-    if (tool.value === 'pipe') { setTool('select'); return }
+    if (tool.value !== 'select') { setTool('select'); return }
+    if (mark.value) { mark.value = null; return }
     if (narrow.value && panelOpen.value) return togglePanel()
     if (narrowL.value && libOpen.value && document.querySelector('[data-testid=twin-library]')?.contains(document.activeElement)) return toggleLib()
     sel.value = null; group.value = []
@@ -631,7 +675,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-2xl:hidden">重新自动排布</span></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
         <div class="inline-flex h-8 flex-none items-center gap-0.5 rounded-lg bg-muted p-0.75" role="group" aria-label="工具" data-testid="twin-tools">
-          <button v-for="t in [{ k: 'select', label: '选择', key: 'V', icon: MousePointer2 }, { k: 'pipe', label: '管道', key: 'P', icon: Spline }]" :key="t.k" type="button" :disabled="preview"
+          <button v-for="t in [{ k: 'select', label: '选择', key: 'V', icon: MousePointer2 }, { k: 'pipe', label: '管道', key: 'P', icon: Spline }, { k: 'note', label: '文字', key: 'T', icon: Type }, { k: 'area', label: '区域', key: 'R', icon: SquareDashed }]" :key="t.k" type="button" :disabled="preview"
             :class="['inline-flex h-full items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium disabled:opacity-40 [&_svg]:size-3.5', tool === t.k && !preview ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground']"
             :aria-pressed="tool === t.k && !preview" :aria-keyshortcuts="t.key" :title="`${t.label}（${t.key}）`" :data-testid="`twin-tool-${t.k}`" @click="setTool(t.k)">
             <component :is="t.icon" /><span class="max-2xl:sr-only">{{ t.label }}</span><kbd class="rounded border border-current/40 px-1 font-mono text-[10.5px] opacity-80 max-2xl:hidden">{{ t.key }}</kbd></button>
@@ -686,17 +730,19 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         </div>
         <Library v-if="mode !== '3d' && editing && !preview && libOpen" ref="lib" :class="narrowL && 'absolute inset-y-0 left-0 z-20 shadow-xl'" :auto="auto" :layout="shown" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames"
           :tiles="tiles" :selected="sel" :group="group" :placing="placing" :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href"
-          @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => (placing = it)" @drop-key="onDropKey" @restore="onRestore" />
+          @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => { placing = it; if (it) tool = 'select' }" @drop-key="onDropKey" @restore="onRestore" :tool="tool" @tool="(t) => setTool(tool === t ? 'select' : t)" />
         <Canvas v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
           @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
-          :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend" />
+          :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
+          :mark="markInfo" @mark-pick="(m) => pickMark(m)" @mark-add="onMarkAdd" @mark-text="onMarkText" @mark-move="onMarkMove" @mark-rect="onMarkRect" @mark-nudge="onMarkNudge" @mark-cancel="setTool('select')" />
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
-          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack" />
+          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack"
+          :mark="markInfo" :marks="marks" @mark-pick="(m) => pickMark(m)" @mark-set="onMarkSet" @mark-del="onMarkDel" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />
