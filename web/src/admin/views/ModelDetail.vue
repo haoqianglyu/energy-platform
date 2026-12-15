@@ -26,24 +26,33 @@ import SpecsPanel from '../components/SpecsPanel.vue'
 import { me } from '../me.js'
 import ProfileImports from '../components/ProfileImports.vue'
 import { importOn } from '../profileImport.js'
+import SubmissionPanel from '../components/SubmissionPanel.vue'
+import ModelCopyDialog from '../components/ModelCopyDialog.vue'
+import { reviewOn } from '../modelReview.js'
 
 const route = useRoute(), router = useRouter()
 const own = computed(() => ownModels(me.value))
-const rw = computed(() => can('models', 'rw') || (own.value && d.value?.model.mine === true))
+const review = computed(() => own.value && reviewOn(me.value))   // 提交到公共库、复制为我的型号（P2-10，开关 MODEL_REVIEW）
+const frozen = ref(false), copying = ref(false)   // frozen = 待审核，不能改
+const rw = computed(() => can('models', 'rw') || (own.value && d.value?.model.mine === true && !frozen.value))
 // 自己的型号停产后后端不收新用法、也不让发布（409），按钮一起收起来；平台页面照旧
 const ownRetired = computed(() => own.value && d.value?.model.status === 'retired')
 const d = ref(null), loadErr = ref('')
 const vid = ref(null), pid = ref(null)
+let loadSeq = 0   // 切型号时慢的那次后到，不能盖掉新的
 async function load(keep) {
+  const my = ++loadSeq
   loadErr.value = ''
   try {
-    d.value = await api.model(route.params.id)
+    const r = await api.model(route.params.id)
+    if (my !== loadSeq) return
+    d.value = r
     const vs = d.value.variants
     const want = !keep && d.value.profiles.find((p) => p.id === Number(route.query.profile))   // 从 AI 导入存完草稿跳过来：直接选中那一版
     if (want) { vid.value = want.variant_id; pid.value = want.id; return }
     if (!vs.some((v) => v.id === vid.value)) vid.value = vs[0]?.id ?? null
     if (!keep || !d.value.profiles.some((p) => p.id === pid.value)) pid.value = pickDefault()
-  } catch (e) { loadErr.value = errText(e) }
+  } catch (e) { if (my === loadSeq) loadErr.value = errText(e) }
 }
 // 规格页签：开关开、而且这次详情真带了 specs 才出（开关刚关上、后端没给就不出）
 const spec = computed(() => specOn(me.value) && Array.isArray(d.value?.specs))
@@ -55,7 +64,7 @@ const versions = computed(() => [...(variant.value?.profiles || [])].sort((a, b)
 function pickDefault() { const v = versions.value; return (v.find((p) => p.status === 'published') || v[0])?.id ?? null }
 const prof = computed(() => versions.value.find((p) => p.id === pid.value) || null)
 watch(vid, () => { if (!versions.value.some((p) => p.id === pid.value)) pid.value = pickDefault() })
-watch(() => route.params.id, () => route.name === 'model' && load())
+watch(() => route.params.id, () => { if (route.name !== 'model') return; frozen.value = copying.value = false; if (review.value) d.value = null; load() })
 load()
 
 // 内容形状不对（polls 不是数组、range 不是数组……）就不渲染表格，改成列出问题，免得整页报错
@@ -166,6 +175,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
           </div>
           <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }}的{{ d.model.category_name }}</p>
         </div>
+        <Button v-if="review && d.model.visibility === 'public'" variant="outline" class="max-md:h-10" data-testid="model-copy" @click="copying = true"><Copy />复制为我的型号</Button>
         <Button v-if="rw" variant="outline" :class="own && 'max-md:h-10'" data-testid="model-edit" @click="openEdit"><Pencil />编辑型号</Button>
       </div>
       <dl class="grid max-w-3xl grid-cols-[6rem_1fr] gap-x-4 gap-y-2 text-sm">
@@ -173,6 +183,10 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
         <dt class="text-muted-foreground">3D 图元</dt><dd :class="d.model.twin_template ? 'font-mono' : 'text-muted-foreground'">{{ d.model.twin_template || '未关联' }}</dd>
         <template v-if="d.model.note"><dt class="text-muted-foreground">备注</dt><dd class="min-w-0 break-words">{{ d.model.note }}</dd></template>
       </dl>
+      <template v-if="review">
+        <SubmissionPanel :model="d.model" :published="d.profiles.some((p) => p.status === 'published')" @pending="(x) => (frozen = x)" @changed="load(true)" />
+        <ModelCopyDialog v-if="d.model.visibility === 'public'" v-model:open="copying" :model="d.model" @copied="(m) => { toast.success('已复制，改好后发布点表就能用'); router.push(`/models/${m.id}`) }" />
+      </template>
 
       <div v-if="spec" class="flex w-fit max-w-full gap-1 rounded-lg bg-muted p-1" role="tablist" aria-label="型号详情" data-testid="detail-tabs">
         <button type="button" role="tab" :aria-selected="view === 'profiles'" :class="segBtn(view === 'profiles')" data-testid="tab-profiles" @click="view = 'profiles'">点表</button>

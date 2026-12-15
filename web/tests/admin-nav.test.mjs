@@ -4,7 +4,7 @@ import { visibleGroups, homePath, can, roleLabel, scopeLabel, NAV } from '../src
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const titles = (m) => visibleGroups(m).flatMap((g) => g.items.map((i) => i.title))
-const writable = (m) => NAV.filter((i) => can(m, i.cap, 'rw')).map((i) => i.title)
+const writable = (m) => NAV.filter((i) => !i.feature && can(m, i.cap, 'rw')).map((i) => i.title)
 
 // 计划 §1.3 矩阵：六个角色各一条（菜单、落地页、可写菜单、侧栏顶部的角色与范围）
 test('平台管理员：全部菜单，落地运营概览', () => {
@@ -13,6 +13,9 @@ test('平台管理员：全部菜单，落地运营概览', () => {
   assert.equal(homePath(m), '/overview')
   assert.deepEqual(writable(m), ['服务商', '项目', '用户与权限', '型号库', '告警中心', '维护窗口', '平台设置', '品牌设置'])
   assert.deepEqual([roleLabel(m), scopeLabel(m)], ['平台管理员', '全部项目'])
+})
+test('型号审核（P2-10b）：开关开着、而且是平台才有', () => {
+  for (const [role, features, want] of [['platform_admin', { model_review: true }, true], ['platform_admin', {}, false], ['agent_admin', { model_review: true }, false]]) assert.equal(titles({ ...fixtureMe(role), features }).includes('型号审核'), want)
 })
 // P1-10：设备库菜单删掉了，registry 能力还在（硬件详情、台账接口用它），只是不再对应菜单
 test('设备库不在菜单里：平台和服务商都有 registry 能力，但菜单里没有设备库、没有 /registry', () => {

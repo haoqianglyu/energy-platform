@@ -261,7 +261,7 @@ const tagged = (me, o) => {
   return agentOn(me) ? { ...x, visibility: own ? 'private' : 'public', mine: isMine(me, o), owner_name: own && me.caps.models.scope === 'platform' ? AGENTS[own] : null, owner_id: own || null } : x
 }
 let ownSeeded = false
-function seedOwn() {
+export function seedOwn() {
   if (ownSeeded) return
   ownSeeded = true
   const b = { id: ++db.seq.brand, code: 'a2-5c1e90b7', name: '锡能仪表', aliases: ['XINENG'], status: 'active', owner_agent_id: 2 }; db.brands.push(b)
@@ -449,6 +449,7 @@ export function specsApi(method, p, body, me, full) {
 
 // 第 8 段：项目设备配置模拟要读点表
 export const modelRows = () => db.models
+export const modelDb = () => db   // mockReview.js 用
 export const categoryRows = () => db.categories
 /** 带类别名、品牌名的型号（硬件详情的假档案用） */
 export const modelInfo = (id) => { const m = db.models.find((x) => x.id === id); return m ? modelOut(m) : null }
