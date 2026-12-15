@@ -173,14 +173,19 @@ def _owner(blocks: list[dict], lines: list[list[int]], n: int, cols: set, mine: 
 
 
 def _mixed(blocks: list[dict], rows: list[dict]) -> None:
-    """「Scalefactor 100」该填 0.01，AI 有时照抄 100，两遍一样错就没有提示。只看表格里大于 1 的数：0.1 这种精度本来就照抄。"""
+    """「Scalefactor 100」该填 0.01，AI 有时照抄 100，两遍一样错就没有提示。只看表格里大于 1 的数：0.1 这种精度本来就照抄。
+    同一工作表上下两张表分不开，写法正好相反时会多标黄，只是多核对一次。"""
     cols: dict[tuple, tuple[list, list]] = {}
     for r in rows:
         cell = r["cells"].get("scale") or {}
-        v, src = cell.get("v"), cell.get("src") or []
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or len(src) != 1 or "col" not in (b := blocks[src[0]["b"]]):
+        src = cell.get("src") or []
+        try:
+            v = float(cell.get("v"))   # 模型有时写成字符串 "10"
+        except (TypeError, ValueError):
             continue
-        ns = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", b["text"])}
+        if not 0 < v < math.inf or len(src) != 1 or "col" not in (b := blocks[src[0]["b"]]):
+            continue
+        ns = {float(x) for x in re.findall(r"[×xX*]\s*(\d+(?:\.\d+)?)", b["text"]) or re.findall(r"\d+(?:\.\d+)?", b["text"])}   # 「0–100% × 10」看乘号后面的
         if len(ns) != 1 or (n := ns.pop()) <= 1:
             continue
         side = 0 if math.isclose(v, n) else 1 if math.isclose(v * n, 1, rel_tol=1e-6) else None
