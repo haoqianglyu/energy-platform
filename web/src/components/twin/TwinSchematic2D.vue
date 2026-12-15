@@ -15,6 +15,7 @@ import TwinNode from './nodes/TwinNode.vue'
 import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText,
   autoLook, frame2D, depths, dropSpan, dropText } from '../../twin/state.js'
 import { box2D, routes2D } from '../../twin/ports.js'
+import { notesOf, areasOf, labelPos, notePx } from '../../twin/marks.js'
 import { simStation } from '../../twin/sim.js'
 
 // fit：展示模式等比缩放填满，不横滑；viewBox：[x, y, w, h]，给了就按它画（编辑器控制视窗）；svgStyle：autoLook 时 TwinProcess2D 按自动排布图的规则给的尺寸
@@ -25,6 +26,7 @@ const look = computed(() => autoLook(props.layout))
 const measured = computed(() => !props.viewBox && !look.value)   // 视窗自己量内容（冷站，现有画法）
 const ownScroll = computed(() => !props.viewBox && !props.svgStyle)   // 放不下自己横滑（给了 viewBox / svgStyle 就由外面管）
 const V = computed(() => props.layout.view2d)
+const notes = computed(() => notesOf(V.value)), areas = computed(() => areasOf(V.value))   // key 用序号：同名的区域框、一样的文字不撞
 const W = computed(() => V.value.size?.[0] || 1400), H = computed(() => V.value.size?.[1] || 640)
 const D = computed(() => props.live?.devices || {})
 const byId = computed(() => Object.fromEntries(props.layout.devices.map((d) => [d.id, d])))
@@ -123,7 +125,7 @@ const VB = computed(() => {
   if (props.viewBox) return props.viewBox
   if (look.value) { const f = frame2D(props.layout); return [f.x, f.y, f.w, f.h] }
   if (bb.value) return bb.value
-  const xs = (V.value.areas || []).map((a) => a.rect[0])
+  const xs = areas.value.map((a) => a.m.rect[0])
   const x0 = xs.length ? Math.max(0, Math.min(...xs, W.value) - 140) : 0
   return [x0, 0, W.value - x0, H.value]
 })
@@ -233,10 +235,9 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
         </marker>
       </defs>
       <g ref="content">
-      <g v-for="a in V.areas || []" :key="a.label" class="tsc-area">
+      <g v-for="{ m: a, i } in areas" :key="i" class="tsc-area">
         <rect :x="a.rect[0]" :y="a.rect[1]" :width="a.rect[2]" :height="a.rect[3]" rx="12" />
-        <text v-if="a.labelAt" :x="a.labelAt[0]" :y="a.labelAt[1]" :text-anchor="a.labelAt[2] || 'start'">{{ a.label }}</text>
-        <text v-else :x="a.rect[0] + 10" :y="a.rect[1] + a.rect[3] - 8">{{ a.label }}</text>
+        <text :x="labelPos(a)[0]" :y="labelPos(a)[1]" :text-anchor="a.labelAt ? labelPos(a)[2] || 'start' : null">{{ a.label }}</text>
       </g>
       <!-- 管道：外沿 + 内芯的介质色，运行中叠流向动画；先画的在下面，后画的在交叉处起拱 -->
       <g v-for="p in [...pipesUnder, null, ...pipesOver]" :key="p ? p.id : '_bars'">
@@ -252,7 +253,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <text class="tsc-lbl" :x="b.lb.at[0]" :y="b.lb.at[1]" :text-anchor="b.lb.anchor || 'start'">{{ b.text }}</text>
         </g></template>
       </g>
-      <text v-for="t in V.notes || []" :key="t.text" class="tsc-note" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
+      <text v-for="{ m: t, i } in notes" :key="i" class="tsc-note" :style="t.size ? { fontSize: `${notePx(t)}px` } : null" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
       <g class="tw2d">
         <!-- 处理段压降（autoLook）：同自动排布图横向的括线 -->
         <g v-if="drop" class="tw-drop" :class="{ 'tw-drop-warn': drop.warn }">

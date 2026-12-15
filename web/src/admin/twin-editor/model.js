@@ -87,9 +87,10 @@ export function resetNode(ov, id, ctx) {
 }
 
 /** 重新自动排布：删掉整个 views.2d.nodes，手工走线一起删（折线是固定坐标，设备重排了就对不上） */
-export function relayout(ov) {
+export function relayout(ov, ctx, keep = false) {   // keep：图上有文字 / 区域框——没有坐标的图走自动排布、画不出它们，所以把自动位置写成固定坐标
   const o = clone(ov)
   unsetIn(o, NODES); unsetIn(o, AUTO); unsetIn(o, ROUTES)
+  if (keep && needsFreeze(o, ctx)) return freezeNodes(o, ctx)
   return o
 }
 
