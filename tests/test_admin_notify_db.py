@@ -2,6 +2,7 @@
 越权矩阵（6 角色 + 演示账号 + ai-agent + ai-chat，服务商甲 × 乙，站点管理员 × 别的站）× 每个接口；每个用例结束时扫描全部响应和新增审计，
 不许有明文地址、令牌、密钥、手机号全号（能改这个渠道的账号看自己渠道的手机号除外）。接口以 newco_api 的库权限跑。不查真 DNS、不发任何请求。
 要 TEST_DB_DSN；除并发用例外都在 force_rollback 的事务里。"""
+import datetime as dt
 import json
 import os
 import re
@@ -347,6 +348,20 @@ class NotifyApiTest(unittest.TestCase):
         self.assertEqual((x["writable"], x["mention_mobiles"]), (False, ["138****1111"]))
         self.req("manager", "POST", "", self.body(owner_kind="station", station_id=s3), 404)
         self.req("manager", "PATCH", f"/{self.ch['s1']['id']}", {"rev": 1, "name": "zz 本站"}, 200)
+        # 操作日志按站分别判：只看得到自己是管理员的那个站；导出同一个范围
+        here, there = str(self.ch["s1"]["id"]), str(ch["id"])
+        for query in ("", "&category=notify", "&action=notify.channel_create"):
+            ids = {x["target_id"] for x in self.req("manager", "GET", "/api/admin/audit?page_size=100" + query, want=200).json()["items"]
+                   if x["target_type"] == "notify_channel"}
+            self.assertIn(here, ids, query)
+            self.assertNotIn(there, ids, query)
+        for cid, seen in ((here, True), (there, False)):
+            r = self.req("manager", "GET", f"/api/admin/audit/export?since=2020-01-01&until=2020-01-02&target_type=notify_channel&target_id={cid}", want=200)
+            empty = len(r.text.splitlines())
+            since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            r = self.req("manager", "GET", f"/api/admin/audit/export?since={since}&target_type=notify_channel&target_id={cid}", want=200)
+            self.assertEqual(len(r.text.splitlines()) > empty, seen)
+            self.assertNotIn("zz-nt-platform", r.text)   # 平台操作人照客户侧裁
 
     # ---------- 开关和钥匙 ----------
     def test_switch_off(self):
@@ -558,21 +573,23 @@ class ConcurrentTest(unittest.TestCase):
         from psycopg_pool import ConnectionPool
 
         from newco import auth
-        n = len(calls)
+        n, app = len(calls), "zz-nt-" + uuid.uuid4().hex[:8]
 
         def one(call):
             cl = TestClient(api.app)
             cl.cookies.set(auth.COOKIE, self.tok)
             return cl.request(call[0], f"{BASE}/{self.cid}{call[1]}", json=call[2]).status_code
-        with ConnectionPool(DSN, min_size=n, max_size=n, kwargs={"autocommit": True}, configure=lambda c: c.execute("SET ROLE newco_api") and None) as pool, \
+        with ConnectionPool(DSN, min_size=n, max_size=n, kwargs={"autocommit": True, "application_name": app}, configure=lambda c: c.execute("SET ROLE newco_api") and None) as pool, \
                 mock.patch.object(api, "pool", pool), mock.patch.dict(os.environ, ENV), ThreadPoolExecutor(n) as ex:
             with psycopg.connect(DSN) as hold:
                 hold.execute("SELECT 1 FROM notify_channel WHERE id = %s FOR UPDATE", (self.cid,))
                 jobs = [ex.submit(one, x) for x in calls]
                 end = time.monotonic() + 20
-                while self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' "
-                                      "AND query LIKE '%notify%'").fetchone()[0] < n and time.monotonic() < end:
+                waiting = 0
+                while waiting < n and time.monotonic() < end:
                     time.sleep(0.05)
+                    waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = %s AND wait_event_type = 'Lock'", (app,)).fetchone()[0]
+            self.assertEqual(waiting, n, "请求没有全部排队等锁，并发没造出来")
             return sorted(j.result(timeout=20) for j in jobs)
 
     def test_parallel_tests_never_exceed_limit(self):
