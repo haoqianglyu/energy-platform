@@ -2,6 +2,7 @@
 // 挂上看板的 2D 组件（TwinSchematic2D）画出来的每根管道路径（path.tsc-pipe 的 d），和 fixtures/twin-routes-golden.json 逐字一样。
 // 那份文件是 main 上改走线之前的组件画出来的（c65df45b）：TWIN_GOLDEN=1 npx vitest run tests/twin-routes-golden.vitest.js 重新生成——
 // 只在有意改看板走线、并且逐张看过变化时才重新生成
+// F6（旋转）有意改了一条：「twin-chiller-01 · 去掉折线」，泵带朝向又没有折线时，从管嘴出线（以前接在泵的侧面）。真的冷站每根都有折线，不变
 import { test, expect, afterEach } from 'vitest'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'

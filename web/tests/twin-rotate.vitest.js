@@ -1,19 +1,24 @@
 // 孪生图编辑器 F6：旋转（编辑器设计 §4.6）。接口位置和朝向跟着图元转，转过的接口自动走线从朝向直着出来
 import { describe, test, expect } from 'vitest'
-import { rotOf, portOffset, portDir, anchorsOf, turnRoute, routes2D } from '../src/twin/ports.js'
+import { mount } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { rotOf, portOffset, portDir, anchorsOf, turnRoute, barTurn, routes2D, box2D } from '../src/twin/ports.js'
+import { canTurn, autoLook, freeze2D, frame2D } from '../src/twin/state.js'
+import { OVERLAY_SCHEMA, applyOverlay, rotateNodes, moveNode, takeover, setRoute, routesOf } from '../src/admin/twin-editor/model.js'
+import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 
 const PUMP = { id: 'p', type: 'pump', template: 'pump.vsd' }, BOX = { w: 60, h: 60 }
 describe('接口跟着转', () => {
   test('水泵四个方向：出口右 → 下 → 左 → 上（同图元里的管嘴），进口在对面', () => {
-    expect([0, 90, 180, 270].map((r) => portOffset(PUMP, 'discharge', BOX, r))).toEqual([[30, 0], [0, 30], [-30, 0], [0, -30]])
-    expect([0, 90, 180, 270].map((r) => portOffset(PUMP, 'suction', BOX, r))).toEqual([[-30, 0], [0, -30], [30, 0], [0, 30]])
+    expect([0, 90, 180, 270].map((r) => portOffset(PUMP, 'discharge', { ...BOX, rot: r }))).toEqual([[30, 0], [0, 30], [-30, 0], [0, -30]])
+    expect([0, 90, 180, 270].map((r) => portOffset(PUMP, 'suction', { ...BOX, rot: r }))).toEqual([[-30, 0], [0, -30], [30, 0], [0, 30]])
     expect([0, 90, 180, 270].map((r) => portDir(PUMP, 'suction', r))).toEqual([[-1, 0], [0, -1], [1, 0], [0, 1]])
   })
   test('朝向的写法：-90 = 270，450 = 90，不是 90 的倍数、不是数的当 0', () => {
     expect([[0, 0], [0, 0, -90], [0, 0, 450], [0, 0, 45], [0, 0, 'x'], null].map(rotOf)).toEqual([0, 270, 90, 0, 0, 0])
   })
   test('接入点：坐标按朝向，名字不变', () => {
-    expect(anchorsOf(PUMP, [100, 200, 90], BOX).map((a) => [a.x, a.y, a.label])).toEqual([[100, 170, '吸入口'], [100, 230, '排出口']])
+    expect(anchorsOf(PUMP, [100, 200, 90], { ...BOX, rot: 90 }).map((a) => [a.x, a.y, a.label])).toEqual([[100, 170, '吸入口'], [100, 230, '排出口']])
   })
 })
 
@@ -35,9 +40,67 @@ describe('走线', () => {
       expect([Math.sign(r.at(-2)[0] - Q[0]), Math.sign(r.at(-2)[1] - Q[1])], JSON.stringify(r)).toEqual(b.map((v) => v + 0))
     }
   })
-  test('手画管道的图：转过的泵从管嘴出线；没归人管的图不变', () => {
+  test('接长母管：从接口出线；正对着母管直连，背着、侧着的绕一下，都落在母管上', () => {
+    const bar = [[0, 300], [400, 300]], go = (rot, x = 200) => barTurn(bar, { x, y: 200, w: 60, h: 60, rot }, PUMP, 'discharge')
+    expect(go(90)).toEqual([[200, 230], [200, 300]])
+    for (const r of [0, 180, 270]) { const q = go(r); expect(ortho(q), r).toBe(true); expect(q[0]).toEqual([[230, 200], 0, [170, 200], [200, 170]][r / 90]); expect(q.at(-1)[1]).toBe(300); expect(q.at(-2)[0]).toBe(q.at(-1)[0]) }
+    expect(go(90, 600).at(-1)).toEqual([400, 300]); expect(barTurn([[0, 230], [400, 230]], { x: 200, y: 200, w: 60, h: 60, rot: 90 }, PUMP, 'discharge')).toBeNull()
+  })
+  test('冷站转一台泵：吸入口和集水器那根从泵的左边接出来', () => {
+    const a = JSON.parse(readFileSync('tests/fixtures/twin-chiller-01.json', 'utf8')).layout, o = rotateNodes(takeover(OV(), applyOverlay(a, OV())), ['chwp1'], ctx(a, OV())).overlay; o.views['2d'].pipes = {}
+    const r = routes2D(applyOverlay(a, o)).find((x) => x.p.id === 'p1').pts; expect(r.at(-1)).toEqual([490, 505]); expect(r[0][1]).toBe(a.view2d.bars.rh[0][1])
+  })
+  test('手画管道的图：转过的泵从管嘴出线；没归人管的也一样', () => {
     const L = (mode) => ({ devices: [PUMP, { id: 'q', type: 'chiller', template: 'chiller.screw' }], links: [['p', 'q']], topology: { ...(mode && { pipes_mode: mode }), pipes: [{ id: 'a', a: ['p', 'discharge'], b: ['q', 'condIn'] }] }, view2d: { nodes: { p: [100, 100, 90], q: [400, 400] } } })
     const r = routes2D(L('manual'))[0].pts; expect(r[0]).toEqual([100, 130]); expect(r[1][0]).toBe(100); expect(r.at(-1)).toEqual([302, 376])
-    const flat = L(); flat.view2d.nodes.p = [100, 100]; expect(routes2D(L())).toEqual(routes2D(flat))
+    expect(routes2D(L())[0].pts).toEqual(r)
+    const none = L(); none.view2d.nodes.p = [100, 100]; expect(routes2D(none)[0].pts[0]).toEqual([120, 100])   // 没转过的照旧走
+  })
+})
+
+const FX = JSON.parse(readFileSync('../tests/fixtures/twin_editor_cases.json', 'utf8')), AIR = () => { const l = JSON.parse(JSON.stringify(FX.stations['st-demo-01']).replaceAll('"hdr"', '"f1"')), d = l.devices.find((x) => x.id === 'f1'); Object.assign(d, { type: 'filter', template: 'filter.line' }); const P = l.topology.pipes; P[3].b[1] = 'in'; P[4].a[1] = 'out'; return l }, OV = (o = {}) => ({ schema: OVERLAY_SCHEMA, ...o })
+const ctx = (auto, ov) => ({ auto, layout: applyOverlay(auto, ov), freeze: freeze2D })
+const nodes = (ov) => ov.views['2d'].nodes
+describe('哪些能转', () => {
+  test('泵、流量计、过滤器、调压阀、放气阀、总管能转；罐、空压机、冷干机、冷机、读数卡片不转，存了朝向也当没有', () => {
+    const d = (type, template) => ({ id: 'x', type, template })
+    for (const x of [d('pump', 'pump.vsd'), d('sensor', 'flowmeter.emf'), d('filter', 'filter.line'), d('regulator', 'regulator.frl'), d('vent', 'valve.vent'), d('header', 'header.air')]) expect(canTurn(x, false), x.type).toBe(true)
+    for (const x of [d('tank', 'tank.vertical'), d('compressor', 'compressor.screw'), d('dryer', 'dryer.refrigerated'), d('chiller', 'chiller.screw'), d('filter', 'generic.card'), d('workshop', 'zone.workshop'), undefined]) { expect(canTurn(x, false)).toBe(false); if (x) expect(box2D(x, false, [0, 0, 90]).rot).toBeUndefined() }
+    expect(canTurn(d('pump', 'pump.vsd'), true)).toBe(false)   // 空压站样子的图里泵是卡片
+  })
+  test('过滤器竖着：接口在上、下，270° 反过来，180° 左右对调；占位跟着换', () => {
+    const f = { id: 'f', type: 'filter', template: 'filter.line' }, at = (r, p) => portOffset(f, p, box2D(f, true, [0, 0, r]))
+    expect([0, 90, 180, 270].map((r) => at(r, 'in'))).toEqual([[-22, 0], [0, -28], [22, 0], [0, 28]]); expect(at(90, 'out')).toEqual([0, 28])
+    expect(box2D(f, true, [0, 0, 90])).toMatchObject({ w: 260, h: 80 }); expect(box2D(f, true, [0, 0, 180]).h).toBe(box2D(f, true).h)
+    const v = { id: 'v', type: 'vent', template: 'valve.vent' }; expect([90, 270].map((r) => portOffset(v, 'b', box2D(v, true, [0, 0, r])))).toEqual([[0, 48], [0, -48]])
+  })
+})
+describe('转一次', () => {
+  test('自动排布的图先固化，别的设备不动；转四次回到原样的坐标；挪动不丢朝向', () => {
+    const a = AIR(), r = rotateNodes(OV(), ['f1'], ctx(a, OV())), xy = freeze2D(a); expect(r.n).toBe(1)
+    expect(nodes(r.overlay).f1).toEqual([...xy.f1.map(Math.round), 90]); expect(Object.keys(nodes(r.overlay)).length).toBe(Object.keys(xy).length)
+    let o = r.overlay; for (let i = 0; i < 3; i++) o = rotateNodes(o, ['f1'], ctx(a, o)).overlay; expect(nodes(o).f1.length).toBe(2)
+    expect(nodes(moveNode(r.overlay, 'f1', [500, 500], ctx(a, r.overlay))).f1).toEqual([500, 500, 90])
+  })
+  test('几台一起转：不能转的跳过；一台都不能转时原样', () => {
+    const a = AIR(), r = rotateNodes(OV(), ['f1', 'v1', 'c1'], ctx(a, OV())); expect(r.n).toBe(1); expect(nodes(r.overlay).v1.length).toBe(2)
+    const ov = OV(); expect(rotateNodes(ov, ['v1'], ctx(a, ov))).toEqual({ overlay: ov, n: 0, lost: 0 })
+  })
+  test('底图带朝向（冷站的泵 −90）：接着转到 0；转回底图的朝向就不存', () => {
+    const a = JSON.parse(readFileSync('tests/fixtures/twin-chiller-01.json', 'utf8')).layout, one = rotateNodes(OV(), ['chwp1'], ctx(a, OV())).overlay; expect(nodes(one)).toEqual({ chwp1: [520, 505] })
+    let o = one; for (let i = 0; i < 3; i++) o = rotateNodes(o, ['chwp1'], ctx(a, o)).overlay; expect(o).toEqual(OV())
+  })
+  test('接在上面的手工走线回到自动，从转过的接口出线；没接在上面的留着', () => {
+    const a = AIR(); let o = takeover(OV(), applyOverlay(a, OV())); const P = o.topology.pipes, on = P.find((p) => p.from.startsWith('f1:')), far = P.find((p) => !/f1:/.test(p.from + p.to))
+    o.views = { '2d': { nodes: Object.fromEntries(Object.entries(freeze2D(a)).map(([k, v]) => [k, v.map(Math.round)])), pipes: { [on.id]: [[0, 0], [9, 0]], [far.id]: [[1, 1], [9, 1]] } } }
+    const r = rotateNodes(o, ['f1'], ctx(a, o)); expect(r.lost).toBe(1); expect(Object.keys(routesOf(r.overlay))).toEqual([far.id])
+    const L = applyOverlay(a, r.overlay), at = L.view2d.nodes.f1; expect(routes2D(L).find((x) => x.p.id === on.id).pts[0]).toEqual([at[0], at[1] + 28])
+  })
+})
+describe('图上', () => {
+  const draw = (r, look = true) => { const L = applyOverlay(AIR(), OV()); L.view2d = { nodes: Object.fromEntries(Object.entries(freeze2D(AIR())).map(([k, v]) => [k, k === 'f1' ? [...v, r] : v])) }; const w = mount(TwinSchematic2D, { props: { layout: L, live: null } }), h = w.find('[data-id=f1]').html(); w.unmount(); return { h, L } }
+  test('过滤器竖着用竖的画法；文字都不转；画布框得下', () => {
+    expect(draw(0).h).toContain('width="44"'); const v = draw(90); expect(v.h).toContain('width="40"'); expect(v.h).not.toContain('rotate('); expect(draw(180).h).toContain('scale(-1,1)')
+    const f = frame2D(v.L), at = v.L.view2d.nodes.f1; expect(f.x + f.w).toBeGreaterThanOrEqual(at[0] + 130)
   })
 })

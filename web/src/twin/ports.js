@@ -8,7 +8,7 @@
 // 三台空压机的管道汇到罐的同一个进口点），编辑器里显示成一个圈，接到这个圈上 = 接到这一侧第一个空着的口。
 // 这样空压站现有的图一个像素不变；冷站这类（冷机、分集水器）不同的口有不同的纵向位置。
 // 只在 3D 里出现的部件（type: part，压力变送器的取压口等）不进 2D，不在表里。
-import { port as typePort, boxH, nodeBox, isCard, DRAWN_TYPES, autoLook, pipes2D, routePts, rotOf, turnOf, turnBox } from './state.js'
+import { port as typePort, boxH, nodeBox, isCard, DRAWN_TYPES, autoLook, pipes2D, routePts, rotOf, canTurn, turnOf, turnBox } from './state.js'
 
 const I = { side: 'in' }, O = { side: 'out' }
 const n = (k, s, from = 1) => Object.fromEntries(Array.from({ length: k }, (_, i) => [`${s}${i + from}`, s.startsWith('in') ? I : O]))
@@ -140,6 +140,18 @@ export function turnRoute(P, dp, Q, dq, obs = []) {
   return best?.line || null
 }
 
+/** 能转的图元（泵、流量计、过滤器…）接长母管：从接口朝着它的方向出来，落到母管上最近的地方（其余设备从朝着母管的那条边出来，见 barRoute）。
+ *  返回设备 → 母管的折线；接口正好和母管齐平 → null */
+export function barTurn(bar, box, dev, port) {
+  const o = portOffset(dev, port, box), d = portDir(dev, port, box.rot || 0)
+  if (!o || !d) return null
+  const [p, q] = bar, k = p[1] === q[1] ? 0 : 1, c = p[1 - k], P = [box.x + o[0], box.y + o[1]], side = Math.sign(P[1 - k] - c)   // k：母管走向的轴
+  if (!side) return null
+  const on = Math.max(Math.min(p[k], q[k]), Math.min(Math.max(p[k], q[k]), P[k] + d[k] * STUB)), Q = k ? [c, on] : [on, c], dq = k ? [side, 0] : [0, side]
+  if (on === P[k] && d[1 - k] === -side) return [P, Q].map((r) => r.map(Math.round))   // 正对着母管：直连
+  return turnRoute(P, d, Q, dq, [box])
+}
+
 /** 一头或两头接在长母管（view2d.bars）上的自动走线（只用于 pipes_mode = manual）：从设备朝着母管的那条边出来，落到母管上最近的地方；
  *  设备够不着母管的范围时中间折一下。A / B：{ bar } 或设备占位。两根母管：在共同的范围中间直连，没有共同范围就折一下 */
 export function barRoute(A, B) {
@@ -186,7 +198,10 @@ export function routes2D(layout, avoid = []) {
       const A = boxes.get(p.a[0]), B = boxes.get(p.b[0]), da = devs.get(p.a[0]), db = devs.get(p.b[0])
       if (byPort && (V.bars?.[p.a[0]] || V.bars?.[p.b[0]])) {
         const end = (id, box) => (V.bars?.[id] ? { bar: V.bars[id] } : box)
-        pts = barRoute(end(p.a[0], A), end(p.b[0], B)); if (pts) out.push({ p, pts }); continue
+        const ba = V.bars[p.a[0]], bb = V.bars[p.b[0]]   // 一头是能转的图元：从它的接口走
+        if (bb && !ba && A && canTurn(da, look)) pts = barTurn(bb, A, da, p.a[1])
+        else if (ba && !bb && B && canTurn(db, look)) pts = barTurn(ba, B, db, p.b[1])?.reverse()
+        pts ||= barRoute(end(p.a[0], A), end(p.b[0], B)); if (pts) out.push({ p, pts }); continue
       }
       const ra = A?.rot || 0, rb = B?.rot || 0
       const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B) : null
