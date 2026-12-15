@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from . import model_vis
 from .errors import ApiError
 
 ACK_ROLES = frozenset({"platform_admin", "tenant_admin", "agent_admin", "site_manager", "operator"})  # viewer 只看
@@ -37,6 +38,7 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
     "audit":    dict(_ALL_RO),                                                     # 操作日志；客户侧只看本范围的客户可见类（细则 3）
     "licenses": {**_ALL_RO, "platform_admin": "rw"},                               # 年费许可（项目列表 / 详情里）
     "models":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 型号库（二期第 1 段）+ 站房类型字典（P7）：服务商只读已启用的
+    "models_own": {"platform_admin": "rw", "agent_admin": "rw"},                # 自己的私有型号（P2-06b，开关 AGENT_MODELS）：服务商只能写自己名下的（接口里判），关时 admin_me 不出这一格
     "registry": {"platform_admin": "rw", "agent_admin": "rw"},                     # 设备库（二期第 3 段）：服务商写受限（本服务商名下，接口里判）
     "twin_models": {"platform_admin": "ro"},                                       # 旧「模型库」页（3D 图元模板清单）：仍只给平台管理员
     "twin_layout": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},     # 孪生图（组态孪生图计划 §2.2）：平台 / 服务商可编辑发布（服务商限本服务商，接口里判），客户侧只读
@@ -204,6 +206,8 @@ class Principal:
         top = self.top_role()
         caps = {}
         for f in ADMIN_CAPS:
+            if f == "models_own" and not model_vis.agent_models():
+                continue
             sc = self.admin_scope(f)
             caps[f] = {"access": sc.access if sc else "none", "scope": sc.kind if sc else None}
         if self.scopes:   # 我的账号：只看本人

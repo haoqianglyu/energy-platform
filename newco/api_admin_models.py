@@ -1,5 +1,6 @@
 """型号库接口（设备与告警管理计划第 1 段，§2.1、§6.2 第一行）。能力表 ADMIN_CAPS["models"]：平台管理员写全部；
 服务商管理员只读，且只看已启用的类别 / 品牌 / 型号和已发布的点表版本（配设备时要选）；客户侧四个角色 403。
+开关 AGENT_MODELS（默认关）开时，服务商管理员也能建、改自己的私有型号（能力 models_own，归属判定在 _writer）；类别、品牌仍只给平台。
 
 GET    /api/admin/models/categories              类别列表
 POST   /api/admin/models/categories              新建类别
@@ -51,6 +52,7 @@ from .errors import ApiError, db_msg
 
 router = APIRouter()
 FEATURE = "models"
+OWN = "models_own"   # 服务商写自己的私有型号（P2-06b，开关 AGENT_MODELS）
 RATE = "无单独限流（走全局会话鉴权）。"
 CAT_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 BRAND_RE = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
@@ -60,8 +62,13 @@ def _F(desc: str, **kw):
     return Field(description=desc, **kw)
 
 
-def _doc(write: bool = False) -> dict:
-    return {**perm.admin(FEATURE, write), "x-rate-limit": RATE}
+def _doc(write: bool = False, own: bool = False) -> dict:
+    """own = 开关 AGENT_MODELS 开时服务商也能写（只限自己的私有型号）。"""
+    d = {**perm.admin(FEATURE, write), "x-rate-limit": RATE}
+    return {**d, "x-own-models": OWN_NOTE} if own else d
+
+
+OWN_NOTE = "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。"
 
 
 def _errs(*extra: tuple[int, str]) -> dict:
@@ -207,6 +214,10 @@ class ModelOut(BaseModel):
     latest_version: int | None = _F("最新已发布点表版本号；没有为空")
     profile_count: int = _F("点表版本数（服务商只计已发布的）")
     variant_count: int = _F("点表用法数（服务商只计启用的）")
+
+
+class ModelCreatedOut(ModelOut):
+    hint: str | None = _F("服务商建私有型号时（开关 AGENT_MODELS 开）：公共型号库里已有同号的就提醒一句，没有为 null；平台建时没有这个字段", default=None)
 
 
 class ModelsOut(BaseModel):
@@ -410,26 +421,61 @@ def _full(sc) -> bool:
     return sc.kind == "platform"
 
 
+def _writer(c, request, model_id: int | None = None, profile_id: int | None = None) -> tuple[authz.Principal, authz.AdminScope]:
+    """写型号库：平台管理员照旧。开关 AGENT_MODELS 开时服务商也能写，给了型号 / 点表版本的，必须是自己的私有型号，
+    公共的、别家的、不存在的都 403（看不出区别）。类别、公共品牌不走这里，仍只给平台。"""
+    P = authz.principal(c, request)
+    if not model_vis.agent_models() or P.admin_scope(FEATURE, True):
+        return P, P.require_admin_scope(FEATURE, True)
+    sc = P.require_admin_scope(OWN, True)
+    if profile_id is not None:
+        r = c.execute("SELECT model_id FROM model_profile WHERE id = %s", (profile_id,)).fetchone()
+        model_id = r[0] if r else 0
+    if model_id is not None and not model_vis.is_mine(c, sc, model_id):
+        raise ApiError(403, "只能改自己的私有型号", "out_of_scope")
+    return P, sc
+
+
+def _new_owner(sc) -> int | None:
+    """新建的型号归谁：平台建的是公共的；服务商建的归自己。"""
+    if _full(sc):
+        return None
+    if len(sc.agent_ids) != 1:
+        raise ApiError(409, "这个账号管着多家服务商，判断不了型号归哪一家，请用只管一家的账号", "conflict")
+    return next(iter(sc.agent_ids))
+
+
+def _refs_allowed(c, owner: int | None, category_code: str | None, brand_id: int | None):
+    """owner = 型号的归属。服务商的型号只能建在 model_scope = agent 的类别下；私有品牌只能给同一归属的型号用。"""
+    if owner is not None and category_code is not None and not c.execute(
+            "SELECT 1 FROM device_category WHERE code = %s AND model_scope = 'agent'", (category_code,)).fetchone():
+        raise ApiError(403, f"类别 {category_code} 的型号只能由平台建", "forbidden")
+    if brand_id is not None and c.execute("SELECT 1 FROM device_brand WHERE id = %s AND owner_agent_id IS NOT NULL "
+                                          "AND owner_agent_id IS DISTINCT FROM %s", (brand_id, owner)).fetchone():
+        raise ApiError(403, "没有权限使用这个品牌", "out_of_scope")
+
+
 def _iso(v):
     return v.isoformat(timespec="seconds") if v else None
 
 
 _CAT_SEL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
             "(SELECT count(*) FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.category_code = c.code "
-            "AND (%(full)s OR (m.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql() + ")))")   # 服务商只数看得见的（关口 E Codex 建议；P2-06a 加归属）
+            "AND (%(full)s OR " + model_vis.mine_sql() + " OR (m.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql() + ")))")   # 服务商只数看得见的（关口 E Codex 建议；P2-06a 加归属）
 CAT_SQL = _CAT_SEL + " FROM device_category c"
 _CAT_NEW = ("form_kind", "model_scope", "spec_schema")
 CAT_FORMS_SQL = _CAT_SEL + ", c.form_kind, c.model_scope, c.spec_schema FROM device_category c"   # 开关开时带出三列（P2-03b）
 BRAND_SQL = ("SELECT b.id, b.code, b.name, b.aliases, b.status, b.locked, "
              "(SELECT count(*) FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.brand_id = b.id "
-             "AND (%(full)s OR (m.status = 'active' AND c.status = 'active' AND " + model_vis.model_sql() + "))) FROM device_brand b")
+             "AND (%(full)s OR " + model_vis.mine_sql() + " OR (m.status = 'active' AND c.status = 'active' AND " + model_vis.model_sql() + "))) FROM device_brand b")
+_ALL = "%(full)s OR " + model_vis.mine_sql()   # 平台看全部；服务商对自己的私有型号也看全部（草稿、停用、没发布的）
 MODEL_SQL = ("SELECT m.id, m.category_code, c.name, m.brand_id, b.name, m.model_no, m.name, m.rated, m.status, m.verify, "
              "m.twin_template, m.note, (SELECT max(p.version) FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
-             "WHERE p.model_id = m.id AND p.status = 'published' AND (%(full)s OR v.status = 'active')), "
+             "WHERE p.model_id = m.id AND p.status = 'published' AND (" + _ALL + " OR v.status = 'active')), "
              # 服务商的计数和详情同一可见条件：启用的用法下已发布的版本；有已发布版本的启用用法（关口 E Codex 建议）
              "(SELECT count(*) FROM model_profile p JOIN model_variant v ON v.id = p.variant_id WHERE p.model_id = m.id "
-             "AND (%(full)s OR (p.status = 'published' AND v.status = 'active'))), "
-             "(SELECT count(*) FROM model_variant v WHERE v.model_id = m.id AND (%(full)s OR (v.status = 'active' AND EXISTS "
+             "AND (" + _ALL + " OR (p.status = 'published' AND v.status = 'active'))), "
+             "(SELECT count(*) FROM model_variant v WHERE v.model_id = m.id AND (" + _ALL + " OR (v.status = 'active' AND EXISTS "
              "(SELECT 1 FROM model_profile p WHERE p.variant_id = v.id AND p.status = 'published')))) "
              "FROM device_model m JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id")
 PROFILE_SQL = ("SELECT p.id, p.model_id, p.version, p.transport, p.content, p.content_hash, p.status, p.note, p.created_at, "
@@ -494,12 +540,15 @@ def _brand(c, bid: int) -> dict:
     return dict(zip(_BRAND_COLS, r))
 
 
+_ACTIVE = "(m.status = 'active' AND c.status = 'active' AND b.status = 'active')"
+
+
 def _model(c, mid: int, full: bool = True, sc=None) -> dict:
     """sc 给了时先按可见范围查：别家的私有型号、不存在、服务商看不见的（草稿 / 停用）都 403，看起来一样（P2-06a，同 missing_status）。"""
     if sc is not None:
         model_vis.require_model(c, sc, mid)
-    r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else " AND m.status = 'active' AND c.status = 'active' AND b.status = 'active'"),   # 和列表同一可见条件
-                  {"id": mid, "full": full}).fetchone()
+    r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else f" AND ({model_vis.mine_sql()} OR {_ACTIVE})"),   # 和列表同一可见条件
+                  {"id": mid, "full": full, "vis_own": [] if sc is None else model_vis.args(sc)["vis_own"]}).fetchone()
     if not r:
         raise ApiError(404, "model not found", "not_found") if sc is None or _full(sc) else ApiError(403, "没有权限使用这个型号", "out_of_scope")
     return dict(zip(_MODEL_COLS, r))
@@ -542,12 +591,12 @@ def _check_twin_template(name: str | None):
 
 # 放在 /api/admin/models/{model_id} 之前注册，否则会被当成型号 id
 @router.get("/api/admin/models/twin-templates", tags=[T.MODELS], response_model=TwinTemplatesOut, summary="3D 图元模板清单",
-            responses=_errs(), openapi_extra=_doc(True))
+            responses=_errs(), openapi_extra=_doc(True, own=True))
 def twin_templates_list(request: Request):
     """型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。
     只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；服务商管理员 403。"""
     with A.pool.connection() as c:
-        _scope(c, request, True)
+        _writer(c, request)
     return {"items": twin_templates()}
 
 
@@ -585,7 +634,7 @@ def models_list(request: Request, category: str | None = Query(None, description
         full = _full(sc)
         base, args = [], {"full": full, **model_vis.args(sc)}
         if not full:
-            base.append("m.status = 'active' AND c.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql())
+            base.append(f"({model_vis.mine_sql()} OR ({_ACTIVE} AND {model_vis.model_sql()}))")
         filt: dict[str, str | None] = {}
         for dim, col, v in (("category", "m.category_code", cats_f), ("brand", "m.brand_id", brands_f), ("status", "m.status", status_f)):
             if v is not None:
@@ -599,7 +648,7 @@ def models_list(request: Request, category: str | None = Query(None, description
         ids = res["items"]
         rows = {}
         if ids:
-            rows = {r[0]: dict(zip(_MODEL_COLS, r)) for r in c.execute(MODEL_SQL + " WHERE m.id = ANY(%(ids)s)", {"ids": ids, "full": full})}
+            rows = {r[0]: dict(zip(_MODEL_COLS, r)) for r in c.execute(MODEL_SQL + " WHERE m.id = ANY(%(ids)s)", {"ids": ids, "full": full, "vis_own": args["vis_own"]})}
         res["items"] = [rows[i] for i in ids if i in rows]
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=MODEL_FROM, base=base, filters=filt,
@@ -842,8 +891,9 @@ def _refs_active(c, category_code: str | None, brand_id: int | None):
         raise ApiError(400, f"品牌 {brand_id} 不存在或已停用", "bad_request")
 
 
-@router.post("/api/admin/models", status_code=201, tags=[T.MODELS], response_model=ModelOut, summary="新建型号",
-             responses=_errs((400, "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"), (409, "同品牌下型号已存在")), openapi_extra=_doc(True))
+@router.post("/api/admin/models", status_code=201, tags=[T.MODELS], response_model=ModelCreatedOut, summary="新建型号",
+             response_model_exclude_unset=True,   # 平台建时不带 hint 键
+             responses=_errs((400, "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"), (409, "同品牌下型号已存在")), openapi_extra=_doc(True, own=True))
 def model_create(body: ModelBody, request: Request):
     """新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一（忽略大小写、空白、- 和 _）。建好后建用法、导入点表、发布，
     发布第一版点表时型号自动启用（同一事务记审计），之后才能录入设备。"""
@@ -851,24 +901,30 @@ def model_create(body: ModelBody, request: Request):
     v["model_no"] = registry.norm_model_no(v["model_no"])
     v["twin_template"] = v["twin_template"] or None   # 空串 = 不关联
     with A.pool.connection() as c:
-        P = authz.principal(c, request)
-        P.require_admin_scope(FEATURE, True)
+        P, sc = _writer(c, request)
+        owner = _new_owner(sc)
+        model_vis.require_brand(c, sc, body.brand_id)
         _refs_active(c, body.category_code, body.brand_id)
+        _refs_allowed(c, owner, body.category_code, body.brand_id)
         _check_twin_template(v["twin_template"])
         _rated_check(c, body.category_code, v["rated"])
         try:
             with c.transaction():
                 registry.brand_lock(c, body.brand_id)
-                _no_spec_clash(c, body.brand_id, v["model_no"], None)
+                _no_spec_clash(c, body.brand_id, v["model_no"], owner)
                 mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, verify, twin_template, "
-                                "note, created_by) VALUES (%(category_code)s, %(brand_id)s, %(model_no)s, %(name)s, %(rated)s, "
-                                "%(verify)s, %(twin_template)s, %(note)s, %(uid)s) RETURNING id",
-                                {**v, "rated": Jsonb(v["rated"]), "uid": P.user["id"]}).fetchone()[0]
-                audit(c, request, "model.create", "device_model", mid, v)
+                                "note, created_by, owner_agent_id, visibility) VALUES (%(category_code)s, %(brand_id)s, %(model_no)s, %(name)s, %(rated)s, "
+                                "%(verify)s, %(twin_template)s, %(note)s, %(uid)s, %(owner)s, %(vis)s) RETURNING id",
+                                {**v, "rated": Jsonb(v["rated"]), "uid": P.user["id"], "owner": owner, "vis": "private" if owner else "public"}).fetchone()[0]
+                audit(c, request, "model.create", "device_model", mid, {**v, **({"owner_agent_id": owner} if owner else {})})
                 registry.ensure_default_specs(c, mid)   # 开关关着也建（P2-01b），响应不变
         except pg_errors.UniqueViolation:
-            raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'], None)}", "already_exists") from None
-        return _model(c, mid)
+            raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'], owner)}", "already_exists") from None
+        out = _model(c, mid)
+        if owner:   # 只提醒、不拦：公共库里已有同号的，多半直接用公共的就行
+            no = _clash(c, body.brand_id, v["model_no"], None, specs=False) or _clash(c, body.brand_id, v["model_no"], None, specs=True)
+            out["hint"] = f"公共型号库里已有这个型号：{no}，可以直接用公共的" if no else None
+        return out
 
 
 @router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
@@ -883,6 +939,7 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
         sc = _scope(c, request)
         full = _full(sc)
         m = _model(c, model_id, full, sc)
+        full = full or model_vis.is_mine(c, sc, model_id)   # 自己的私有型号：草稿、停用的也看得到
         specs = _specs(c, model_id, full) if spec_enabled() else None
         rows = c.execute(PROFILE_SQL + " WHERE p.model_id = %s" + ("" if full else " AND p.status = 'published'") +
                          " ORDER BY p.published_at DESC NULLS FIRST, p.created_at DESC, p.id DESC", (model_id,)).fetchall()
@@ -914,7 +971,7 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
 
 @router.patch("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelOut, summary="修改型号",
               responses=_errs((400, "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"), (404, "型号不存在"),
-                              (409, "有已发布点表后改类别 / 品牌 / 型号；或同品牌型号重复")), openapi_extra=_doc(True))
+                              (409, "有已发布点表后改类别 / 品牌 / 型号；或同品牌型号重复")), openapi_extra=_doc(True, own=True))
 def model_update(model_id: Annotated[int, Path(description="型号 id")], body: ModelPatch, request: Request):
     """改型号。有已发布的点表版本后，类别、品牌、厂家型号不能再改（已配置的设备钉在它上面）→ 409。记审计 model.update。"""
     v = body.model_dump(exclude_unset=True)
@@ -923,7 +980,7 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
     if "twin_template" in v:
         v["twin_template"] = v["twin_template"] or None
     with A.pool.connection() as c:
-        _scope(c, request, True)
+        _, sc = _writer(c, request, model_id)
         old = _model(c, model_id)
         v = {k: x for k, x in v.items() if x != old[k]}
         if "twin_template" in v:   # 只校验本次改动的值：库里已有的清单外旧值原样带回来不算改
@@ -934,7 +991,9 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         if ident and c.execute("SELECT 1 FROM model_profile WHERE model_id = %s AND published_at IS NOT NULL LIMIT 1",
                                (model_id,)).fetchone():   # 曾发布过就永久锁定（全部停用后也不放开）
             raise ApiError(409, "型号已有发布的点表版本，不能改类别 / 品牌 / 厂家型号", "conflict")
+        model_vis.require_brand(c, sc, v.get("brand_id"))
         _refs_active(c, v.get("category_code"), v.get("brand_id"))
+        _refs_allowed(c, _owner(c, model_id), v.get("category_code"), v.get("brand_id"))
         if "category_code" in v or "rated" in v:
             _rated_check(c, v.get("category_code", old["category_code"]), v.get("rated", old["rated"]))
         if not v:
@@ -1015,11 +1074,11 @@ def _variant(c, model_id: int, vid: int, lock: bool = False) -> dict:
 
 @router.post("/api/admin/models/{model_id}/variants", status_code=201, tags=[T.MODELS], response_model=VariantOut,
              summary="新建点表用法", responses=_errs((400, "编码格式不对"), (404, "型号不存在"), (409, "型号已停产或编码已存在")),
-             openapi_extra=_doc(True))
+             openapi_extra=_doc(True, own=True))
 def variant_create(model_id: Annotated[int, Path(description="型号 id")], body: VariantBody, request: Request):
     """同一硬件的另一份点表（例如采集模块接压力 / 接温度、电表全点表 / 精简点表）。建好后在它下面导入点表草稿再发布。"""
     with A.pool.connection() as c:
-        _scope(c, request, True)   # 先鉴权：服务商传坏编码也是 403，不是 400
+        _writer(c, request, model_id)   # 先鉴权：服务商传坏编码也是 403，不是 400
         if not VARIANT_RE.match(body.code):
             raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，1–40 位", "bad_request")
         m = _model(c, model_id)
@@ -1037,13 +1096,13 @@ def variant_create(model_id: Annotated[int, Path(description="型号 id")], body
 
 
 @router.patch("/api/admin/models/{model_id}/variants/{variant_id}", tags=[T.MODELS], response_model=VariantOut,
-              summary="修改点表用法", responses=_errs((404, "型号或用法不存在")), openapi_extra=_doc(True))
+              summary="修改点表用法", responses=_errs((404, "型号或用法不存在")), openapi_extra=_doc(True, own=True))
 def variant_update(model_id: Annotated[int, Path(description="型号 id")], variant_id: Annotated[int, Path(description="用法 id")],
                    body: VariantPatch, request: Request):
     """改用法的名称、备注或启停。编码不能改（项目配置按 用法 + 版本 钉住）。停用后不能再建草稿，已发布的版本不受影响。"""
     v = body.model_dump(exclude_unset=True, exclude_none=True)
     with A.pool.connection() as c:
-        _scope(c, request, True)
+        _writer(c, request, model_id)
         old = _variant(c, model_id, variant_id)
         v = {k: x for k, x in v.items() if x != old[k]}
         if not v:
@@ -1058,13 +1117,12 @@ def variant_update(model_id: Annotated[int, Path(description="型号 id")], vari
 
 @router.post("/api/admin/models/{model_id}/profiles", status_code=201, tags=[T.MODELS], response_model=ProfileOut,
              summary="导入点表草稿", responses=_errs((404, "型号或用法不存在"), (409, "型号已停产 / 用法已停用"), (422, "transport 不支持")),
-             openapi_extra=_doc(True))
+             openapi_extra=_doc(True, own=True))
 def profile_create(model_id: Annotated[int, Path(description="型号 id")], body: ProfileBody, request: Request):
     """把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成某个用法的新草稿版本，版本号 = 该用法现有最大 + 1
     （对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存（transport 不支持例外，直接 422），响应里的 errors 列出问题；发布时再校验一次，不过不让发。"""
     with A.pool.connection() as c:
-        P = authz.principal(c, request)
-        P.require_admin_scope(FEATURE, True)
+        _writer(c, request, model_id)
         m = _model(c, model_id)
         if m["status"] == "retired":
             raise ApiError(409, "型号已停产，不能再加点表版本", "conflict")
@@ -1100,8 +1158,7 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
     if body.confirm is not True:
         raise ApiError(400, "confirm: 必须为 true", "confirm_required")
     with A.pool.connection() as c:
-        P = authz.principal(c, request)
-        P.require_admin_scope(FEATURE, True)
+        P, _ = _writer(c, request, profile_id=pid)
         r = _get_profile(c, pid)
         status = r[6]
         if (to, status) not in (("published", "draft"), ("retired", "published"), ("retired", "draft")):   # 草稿也能作废
@@ -1143,7 +1200,7 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
 
 @router.post("/api/admin/models/profiles/{profile_id}/publish", tags=[T.MODELS], response_model=ProfileOut,
              summary="发布点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "不是草稿"), (422, "点表校验不通过")),
-             openapi_extra=_doc(True))
+             openapi_extra=_doc(True, own=True))
 def profile_publish(profile_id: Annotated[int, Path(description="点表版本 id")], body: ConfirmBody, request: Request):
     """发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。
     发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。型号还是草稿的话同一事务里改成启用并记审计。
@@ -1153,7 +1210,7 @@ def profile_publish(profile_id: Annotated[int, Path(description="点表版本 id
 
 @router.post("/api/admin/models/profiles/{profile_id}/retire", tags=[T.MODELS], response_model=ProfileOut,
              summary="停用点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "已是停用状态")),
-             openapi_extra=_doc(True))
+             openapi_extra=_doc(True, own=True))
 def profile_retire(profile_id: Annotated[int, Path(description="点表版本 id")], body: ConfirmBody, request: Request):
     """停用一个版本：已发布的停用后新设备不能再选它，已钉住它的设备不受影响；草稿停用 = 作废（例如导入了坏点表）。"""
     return _set_profile_status(profile_id, body, request, "retired")
@@ -1259,14 +1316,13 @@ def _plan_rate(uid: int) -> None:
 @router.post("/api/admin/models/profile-plan", tags=[T.MODELS], response_model=PlanOut, summary="点表上传预演（自动轮询块）",
              responses=_errs((413, "请求体超过 256 KB"), (422, "请求体形状不对（行数超过 1000、字段超长、未知字段）"),
                              (429, "调用太频繁")),
-             openapi_extra={**perm.admin(FEATURE, True), "x-rate-limit": PLAN_RATE_DOC})
+             openapi_extra={**perm.admin(FEATURE, True), "x-rate-limit": PLAN_RATE_DOC, "x-own-models": OWN_NOTE})
 def profile_plan(body: PlanBody, request: Request):
     """上传点表（Excel / CSV / JSON，前端解析成测点行）后的预览：逐行校验（测点键在标准字典里、单位一致、量程、地址范围、
     功能码只收 03 / 04、数据类型只收 float32 / uint16 / int16，其余标「暂不支持」、地址重叠、测点键重复），并按地址连续自动合并
     轮询块。只算不存、不记审计；权限同「导入点表草稿」。拿到的 content 交给 `POST /api/admin/models/{id}/profiles` 存成草稿。"""
     with A.pool.connection() as c:
-        P = authz.principal(c, request)
-        P.require_admin_scope(FEATURE, True)
+        P, _ = _writer(c, request)
     try:
         size = int(request.headers.get("content-length") or 0)
     except ValueError:
@@ -1406,9 +1462,10 @@ def _batch_rows(c, m: dict, items: list[SpecBody]) -> list[dict]:
 
 def _spec_model(c, request, model_id: int, write: bool, create: bool = False) -> tuple[dict, bool]:
     _spec_gate()
-    sc = _scope(c, request, write)
+    sc = _writer(c, request, model_id)[1] if write else _scope(c, request)
     full = _full(sc)
     m = _model(c, model_id, full, sc)
+    full = full or model_vis.is_mine(c, sc, model_id)
     if create and m["status"] == "retired":   # 停产系列不再加规格；改 / 停用已有规格照常
         raise ApiError(409, "型号已停产，不能再加规格", "conflict")
     return m, full
@@ -1428,7 +1485,7 @@ def specs_list(model_id: Annotated[int, Path(description="型号（系列）id")
 
 @router.post("/api/admin/models/{model_id}/specs", status_code=201, tags=[T.MODELS], response_model=SpecOut, summary="新建规格",
              responses=_errs(*_SPEC_ERRS, (409, "型号已停产；后缀或完整型号重复（同系列后缀、同品牌规格型号、同品牌系列型号）"),
-                             (422, "后缀只有分隔符、用法不属于该系列或已停用")), openapi_extra=_doc(True))
+                             (422, "后缀只有分隔符、用法不属于该系列或已停用")), openapi_extra=_doc(True, own=True))
 def spec_create(model_id: Annotated[int, Path(description="型号（系列）id")], body: SpecBody, request: Request):
     """在系列下加一条规格。完整型号不填 = 系列型号号 + 后缀。记审计 model.spec_create。"""
     with A.pool.connection() as c:
@@ -1447,7 +1504,7 @@ def spec_create(model_id: Annotated[int, Path(description="型号（系列）id"
 
 @router.patch("/api/admin/models/{model_id}/specs/{spec_id}", tags=[T.MODELS], response_model=SpecOut, summary="修改规格",
               responses=_errs(*_SPEC_ERRS, (400, "字段给了 null"), (409, "后缀或完整型号重复"),
-                              (422, "默认规格改了排序以外的字段；后缀只有分隔符；用法不属于该系列或已停用")), openapi_extra=_doc(True))
+                              (422, "默认规格改了排序以外的字段；后缀只有分隔符；用法不属于该系列或已停用")), openapi_extra=_doc(True, own=True))
 def spec_update(model_id: Annotated[int, Path(description="型号（系列）id")], spec_id: Annotated[int, Path(description="规格 id")],
                 body: SpecPatch, request: Request):
     """改规格。默认规格（后缀空）跟随系列：型号号、额定参数请改系列，这里只能改排序。已配入的设备不受影响（设备的 rated 是配入时抄的）。
@@ -1483,7 +1540,7 @@ def spec_update(model_id: Annotated[int, Path(description="型号（系列）id"
 @router.post("/api/admin/models/{model_id}/specs/batch", status_code=201, tags=[T.MODELS], response_model=SpecsOut,
              summary="批量粘贴规格", responses=_errs(*_SPEC_ERRS, (409, "型号已停产，或并发写入撞了唯一约束"),
                                                      (422, "有行不对（detail 汇总，rows 逐行列出：行号从 1 起、问题），整批不写")),
-             openapi_extra=_doc(True))
+             openapi_extra=_doc(True, own=True))
 def spec_batch(model_id: Annotated[int, Path(description="型号（系列）id")], body: SpecBatchBody, request: Request):
     """粘贴一张规格表（≤ 200 行）一次建好。逐行按「新建规格」校验，另查本批内后缀 / 完整型号重复；全部通过才在一个事务里写入，
     有一行不对整批不写，422 的 rows 逐行列出问题。每行记一条审计 model.spec_create（via = batch）。返回本次建的规格。"""

@@ -1,0 +1,202 @@
+"""P2-06b-2 服务商建、改自己的私有型号（开关 AGENT_MODELS，默认关）：6 个角色加只读账号 × 每个写接口的越权矩阵，开关关时服务商的写请求和现在一样 403；
+新建后归自己、别家看不见、能走到发布；查重只和自己、公共库同号只提醒。要 TEST_DB_DSN；每个用例在 force_rollback 的事务里跑。"""
+import os
+import unittest
+import uuid
+from unittest import mock
+
+from newco import api, authz
+from newco import api_admin_models as M
+
+DSN = os.environ.get("TEST_DB_DSN")
+CONTENT = {"points": [{"key": "p_total", "addr": 0, "type": "float32", "unit": "kW"}], "polls": [{"fc": 3, "start": 0, "count": 2}]}
+PLAN = {"points": [{"addr": 0, "key": "p_total", "type": "float32", "unit": "kW"}]}
+
+
+class OwnDocTest(unittest.TestCase):
+    def test_write_endpoints_listed(self):
+        """写接口要么标了 x-own-models（服务商可写自己的），要么在下面的平台专用清单里；新加写接口忘了判会在这里露出来。"""
+        paths = api.app.openapi()["paths"]
+        own, plat = set(), set()
+        for p, ops in paths.items():
+            for m, op in ops.items():
+                if p.startswith("/api/admin/models") and (op.get("x-permission") or {}).get("write"):
+                    (own if "x-own-models" in op else plat).add((m, p.removeprefix("/api/admin/models")))
+        self.assertEqual(plat, {("post", "/categories"), ("patch", "/categories/{code}"), ("delete", "/categories/{code}"),
+                                ("post", "/brands"), ("patch", "/brands/{brand_id}"), ("delete", "/brands/{brand_id}")})
+        self.assertEqual(own, {("get", "/twin-templates"), ("post", "/profile-plan"), ("post", ""), ("patch", "/{model_id}"),
+                               ("post", "/{model_id}/variants"), ("patch", "/{model_id}/variants/{variant_id}"), ("post", "/{model_id}/profiles"),
+                               ("post", "/profiles/{profile_id}/publish"), ("post", "/profiles/{profile_id}/retire"),
+                               ("post", "/{model_id}/specs"), ("patch", "/{model_id}/specs/{spec_id}"), ("post", "/{model_id}/specs/batch")})
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class AgentModelsDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+
+        from newco import auth
+        cls.auth = auth
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.addClassCleanup(cls.su.close)
+
+    def setUp(self):
+        from tests.test_model_spec_db import _OnePool
+        self.enterContext(self.su.transaction(force_rollback=True))
+        for p in (mock.patch.object(api, "pool", _OnePool(self.su)), mock.patch.object(M, "_plan_calls", {}),
+                  mock.patch.dict(os.environ, {"AGENT_MODELS": "1", "MODEL_SPEC": "1", "CATEGORY_FORMS": "0", "PROFILE_AI_IMPORT": "0"})):
+            p.start()
+            self.addCleanup(p.stop)
+        self.brand = self.q("SELECT id FROM device_brand WHERE code = 'generic'")[0]
+        self.A, self.B = (self.q("INSERT INTO agent (code, name) VALUES (%s, 'zz 写型号') RETURNING id", f"zz-am-{uuid.uuid4().hex[:6]}")[0] for _ in "ab")
+        for code, scope in (("zz_am_agent", "agent"), ("zz_am_plat", "platform")):
+            self.su.execute("INSERT INTO device_category (code, name, role, legacy_kind, model_scope) VALUES (%s, 'zz', 'asset', 'other', %s)", (code, scope))
+        tenant, sid = self.q("SELECT tenant_id, id FROM station WHERE code = 'st-demo-01'")
+        self.tok = {}
+        for who, role, kw in (("platform", "platform_admin", {}), ("A", "agent_admin", {"agent_id": self.A}), ("B", "agent_admin", {"agent_id": self.B}),
+                              ("tenant_admin", "tenant_admin", {"tenant_id": tenant}),
+                              *((r, r, {"tenant_id": tenant, "station_id": sid}) for r in ("site_manager", "operator", "viewer"))):
+            self.user(who, [(role, kw)], kw.get("tenant_id"))
+        self.models = {k: self.make(o) for k, o in (("pub", None), ("A", self.A), ("B", self.B))}
+
+    def q(self, sql, *a):
+        return self.su.execute(sql, a).fetchone()
+
+    def user(self, who, scopes, tenant=None):
+        login = f"zz-am-{who}-{uuid.uuid4().hex[:6]}"
+        uid = self.q("INSERT INTO users (login, display_name, password_hash, tenant_id) VALUES (%s, 'zz', 'x', %s) RETURNING id", login, tenant)[0]
+        for role, kw in scopes:
+            cols = {"user_id": uid, "role": role, **kw}
+            self.su.execute(f"INSERT INTO user_scopes ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})", tuple(cols.values()))
+        self.tok[who] = tok = self.auth.new_token()
+        self.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')", (self.auth.token_hash(tok), uid))
+        return login
+
+    def make(self, owner):
+        """一个型号：默认规格、一条规格、一个用法、一份草稿点表、一份已发布点表。"""
+        m = self.q("INSERT INTO device_model (category_code, brand_id, model_no, status, owner_agent_id, visibility) VALUES ('zz_am_agent', %s, %s, 'active', %s, %s) "
+                   "RETURNING id", self.brand, f"ZZ-AM-{uuid.uuid4().hex[:8]}", owner, "private" if owner else "public")[0]
+        M.registry.ensure_default_specs(self.su, m)
+        s = self.q("INSERT INTO model_spec (model_id, suffix, model_no) VALUES (%s, 'X', %s) RETURNING id", m, f"ZZ-AM-S-{uuid.uuid4().hex[:8]}")[0]
+        v = self.q("INSERT INTO model_variant (model_id) VALUES (%s) RETURNING id", m)[0]
+        from psycopg.types.json import Jsonb
+        d, p = (self.q("INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, published_at) VALUES (%s, %s, %s, 'modbus', %s, %s, "
+                       "CASE WHEN %s = 'published' THEN now() END) RETURNING id", m, v, n, Jsonb(CONTENT), st, st)[0] for n, st in ((1, "draft"), (2, "published")))
+        return {"m": m, "s": s, "v": v, "draft": d, "pub": p}
+
+    def req(self, who, method, path, **kw):
+        from fastapi.testclient import TestClient
+        cl = TestClient(api.app)
+        cl.cookies.set(self.auth.COOKIE, self.tok[who])
+        return cl.request(method, "/api/admin/models" + path, **kw)
+
+    def writes(self, x):
+        """作用在型号 x 上的每个写接口：(方法, 路径, 请求体, 成功码)。"""
+        n = uuid.uuid4().hex[:6]
+        m = f"/{x['m']}"
+        return [("PATCH", m, {"note": n}, 200), ("POST", m + "/variants", {"code": f"v{n}"}, 201),
+                ("PATCH", f"{m}/variants/{x['v']}", {"name": n}, 200), ("POST", m + "/profiles", {"variant_id": x["v"], "content": CONTENT}, 201),
+                ("POST", m + "/specs", {"suffix": f"A{n}"}, 201), ("PATCH", f"{m}/specs/{x['s']}", {"sort": 7}, 200),
+                ("POST", m + "/specs/batch", {"items": [{"suffix": f"B{n}"}]}, 201),
+                ("POST", f"/profiles/{x['draft']}/publish", {"confirm": True}, 200), ("POST", f"/profiles/{x['pub']}/retire", {"confirm": True}, 200)]
+
+    def free_writes(self, cat="zz_am_agent"):
+        return [("GET", "/twin-templates", None, 200), ("POST", "/profile-plan", PLAN, 200),
+                ("POST", "", {"category_code": cat, "brand_id": self.brand, "model_no": f"ZZ-AM-N-{uuid.uuid4().hex[:8]}"}, 201)]
+
+    def check(self, who, calls, want=None):
+        for method, path, body, ok in calls:
+            with self.subTest(who=who, call=(method, path)):
+                sp = self.su.transaction(force_rollback=True)   # 每次调用各自撤掉，互不影响
+                with sp:
+                    r = self.req(who, method, path, **({} if body is None else {"json": body}))
+                self.assertEqual(r.status_code, want or ok, r.text)
+
+    def test_matrix(self):
+        x = self.models
+        ghost = {"m": 999999999, "s": 1, "v": 1, "draft": 999999999, "pub": 999999999}
+        for k in ("pub", "A", "B"):
+            self.check("platform", self.writes(x[k]))
+        self.check("platform", self.free_writes() + self.free_writes("zz_am_plat"))
+        self.check("A", self.writes(x["A"]) + self.free_writes())
+        for k in (x["pub"], x["B"], ghost):
+            self.check("A", self.writes(k), 403)
+        for who in ("tenant_admin", "site_manager", "operator", "viewer"):
+            for k in (x["pub"], x["A"], ghost):
+                self.check(who, self.writes(k), 403)
+            self.check(who, self.free_writes(), 403)
+        cat = [("POST", "/categories", {"code": "zz_am_x", "name": "x", "group_name": "x", "role": "asset", "legacy_kind": "other"}, 201),
+               ("PATCH", "/categories/zz_am_agent", {"name": "x"}, 200), ("DELETE", "/categories/zz_am_plat", None, 200),
+               ("POST", "/brands", {"code": "zz-am-x", "name": "zz am x"}, 201), ("PATCH", f"/brands/{self.brand}", {"name": "zz am y"}, 200),
+               ("DELETE", f"/brands/{self.brand}", None, 409)]
+        self.check("platform", cat)
+        self.check("A", cat, 403)   # 类别、公共品牌仍只给平台
+
+    def test_switch_off_and_readonly(self):
+        mine = self.writes(self.models["A"]) + self.free_writes()
+        with mock.patch.dict(os.environ, {"AGENT_MODELS": "0"}):
+            self.check("A", mine, 403)
+            r = self.req("A", "POST", "", json=mine[-1][2]).json()
+            self.assertEqual((r["code"], r["detail"]), ("forbidden", "no write access to models"))   # 和合并前同一句
+            self.check("platform", mine)
+            self.assertNotIn("models_own", authz.from_rows({"id": 1, "login": "x", "display_name": "", "tenant_id": None}, []).admin_me()["caps"])
+        for who, scope in (("ro_plat", ("platform_admin", {})), ("ro_agent", ("agent_admin", {"agent_id": self.A}))):   # 演示只读账号：平台、服务商都写不了
+            login = self.user(who, [scope])
+            with mock.patch.object(authz, "READONLY_LOGINS", frozenset({login})):
+                self.check(who, mine, 403)
+
+    def test_create_to_publish(self):
+        no = f"ZZ-AM-F-{uuid.uuid4().hex[:6]}"
+        body = {"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": no}
+        r = self.req("A", "POST", "", json=body)
+        self.assertEqual((r.status_code, r.json()["status"], r.json()["hint"]), (201, "draft", None), r.text)
+        m = r.json()["id"]
+        self.assertEqual(self.q("SELECT owner_agent_id, visibility FROM device_model WHERE id = %s", m), (self.A, "private"))
+        self.assertEqual(self.q("SELECT owner_agent_id FROM model_spec WHERE model_id = %s", m)[0], self.A)
+        v = self.req("A", "POST", f"/{m}/variants", json={"code": "default"}).json()["id"]
+        p = self.req("A", "POST", f"/{m}/profiles", json={"variant_id": v, "content": CONTENT}).json()["id"]
+        d = self.req("A", "GET", f"/{m}").json()   # 自己的草稿看得到
+        self.assertEqual((d["model"]["profile_count"], d["model"]["variant_count"], [x["id"] for x in d["profiles"]], len(d["specs"])), (1, 1, [p], 1))
+        lst = lambda who, **kw: [i["id"] for i in self.req(who, "GET", "", params={"q": no, **kw}).json()["items"]]   # noqa: E731
+        self.assertEqual((lst("A"), lst("A", status="draft"), lst("A", status="active"), lst("B"), lst("platform")), ([m], [m], [], [], [m]))
+        self.assertEqual((self.req("B", "GET", f"/{m}").status_code, self.req("B", "GET", f"/{m}/specs").status_code), (403, 403))
+        self.assertEqual(self.req("A", "POST", f"/profiles/{p}/publish", json={"confirm": True}).status_code, 200)
+        self.assertEqual((lst("A", status="active"), lst("B")), ([m], []))
+        self.assertEqual(self.req("A", "PATCH", f"/{m}", json={"status": "retired"}).status_code, 200)
+        self.assertEqual((lst("A"), self.req("A", "GET", f"/{m}").status_code), ([m], 200))   # 停用了自己还看得到
+        # 转公共后（P2-09b）归属只是署名：原服务商不能再改
+        self.su.execute("UPDATE device_model SET visibility = 'public' WHERE id = %s", (m,))
+        self.assertEqual(self.req("A", "PATCH", f"/{m}", json={"note": "x"}).status_code, 403)
+
+    def test_same_number(self):
+        no = f"ZZ-AM-D-{uuid.uuid4().hex[:6]}"
+        body = {"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": no}
+        self.assertEqual(self.req("B", "POST", "", json=body).json()["hint"], None)
+        r = self.req("A", "POST", "", json=body)                       # 别家有同号的：照建，不透露
+        self.assertEqual((r.status_code, r.json()["hint"]), (201, None))
+        r = self.req("A", "POST", "", json={**body, "model_no": no.lower()})   # 自己重复
+        self.assertEqual((r.status_code, no in r.json()["detail"]), (409, True))
+        r = self.req("platform", "POST", "", json=body)
+        self.assertEqual((r.status_code, "hint" in r.json()), (201, False), r.text)
+        self.user("C", [("agent_admin", {"agent_id": self.q("INSERT INTO agent (code, name) VALUES (%s, 'zz') RETURNING id", f"zz-am-{uuid.uuid4().hex[:6]}")[0]})])
+        r = self.req("C", "POST", "", json=body)                       # 公共库已有：提醒，不拦
+        self.assertEqual((r.status_code, no in (r.json()["hint"] or "")), (201, True), r.text)
+
+    def test_category_and_brand_limits(self):
+        new = lambda **kw: {"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": f"ZZ-AM-L-{uuid.uuid4().hex[:6]}", **kw}   # noqa: E731
+        bA, bB = (self.q("INSERT INTO device_brand (code, name, owner_agent_id) VALUES (%s, 'zz', %s) RETURNING id", f"zz-am-{uuid.uuid4().hex[:6]}", o)[0]
+                  for o in (self.A, self.B))
+        st = lambda who, **kw: self.req(who, "POST", "", json=new(**kw)).status_code   # noqa: E731
+        self.assertEqual([st("A", category_code="zz_am_plat"), st("A", brand_id=bA), st("A", brand_id=bB), st("A", brand_id=999999999)], [403, 201, 403, 403])
+        self.assertEqual(st("platform", brand_id=bA), 403)             # 公共型号不能挂在私有品牌下
+        m = self.req("A", "POST", "", json=new()).json()["id"]
+        pat = lambda who, **kw: self.req(who, "PATCH", f"/{m}", json=kw).status_code   # noqa: E731
+        self.assertEqual([pat("A", category_code="zz_am_plat"), pat("A", brand_id=bB), pat("A", brand_id=bA)], [403, 403, 200])
+        self.assertEqual(pat("platform", brand_id=bB), 403)            # 平台替 A 改，也不能挂到 B 的品牌
+        self.user("two", [("agent_admin", {"agent_id": a}) for a in (self.A, self.B)])
+        self.assertEqual((st("two"), self.req("two", "PATCH", f"/{m}", json={"note": "x"}).status_code), (409, 200))   # 管两家：新建判断不了归谁，改已有的可以
+
+
+if __name__ == "__main__":
+    unittest.main()
