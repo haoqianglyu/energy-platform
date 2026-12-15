@@ -501,6 +501,8 @@ def _audit(c, request, action: str, target_type: str, target_id, model_id: int, 
     每个写型号的事务都会走到这里，所以服务商的写也在这里拦「同时正在提交审核」（P2-09a）：抛错，整个事务回滚。"""
     if getattr(request.state, "model_own_write", False):
         model_review.check_frozen(c, model_id, lock=True)
+    else:
+        model_review.write_lock(c, model_id)
     r = c.execute("SELECT owner_agent_id FROM device_model WHERE id = %s AND visibility = 'private'", (model_id,)).fetchone()
     audit(c, request, action, target_type, target_id, detail, agent_id=r[0] if r else None, platform_only=r is None)
 

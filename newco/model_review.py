@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 
 from psycopg import errors as pg_errors
 
-from . import model_vis, profile_lint, siteconf
+from . import model_vis, profile_lint, registry, siteconf
 from .device_types import REQUIRED_KEYS, keys
 from .errors import ApiError
 
@@ -61,6 +61,12 @@ def check_frozen(c, model_id: int, lock: bool = False) -> None:
         raise ApiError(409, "这个型号已提交审核，要改请先撤回提交", "state_changed")
 
 
+def write_lock(c, model_id: int) -> None:
+    """平台改型号的写事务里拿共享锁：审核通过时等它提交完再重算快照，不会漏掉正在进行的改动（服务商的写走 check_frozen）。"""
+    if enabled():
+        c.execute("SELECT pg_advisory_xact_lock_shared(%s, %s::int)", (LOCK, model_id))
+
+
 def check_brand_frozen(c, brand_id: int, lock: bool = False) -> None:
     """品牌下有待审核的型号：审核人看到的品牌要和通过后公开的一样。lock 同 check_frozen，在写事务里用。"""
     if lock and enabled():
@@ -82,6 +88,29 @@ _SNAP = """jsonb_build_object(
 def snapshot(c, model_id: int) -> dict:
     """通过后会公开的全部内容。点表版本发布后内容不可改，记哈希就够。"""
     return c.execute(f"SELECT {_SNAP}", {"m": model_id}).fetchone()[0]
+
+
+PARTS = {"model": "型号", "brand": "品牌", "specs": "规格", "variants": "用法", "profiles": "已发布的点表"}
+
+
+def changed(old: dict, new: dict) -> list[str]:
+    """提交后被改过的是哪几块。品牌的归属不算：同品牌另一张单通过时品牌可能已经转成公共的。"""
+    cut = lambda k, v: {x: y for x, y in v.items() if x != "owner_agent_id"} if k == "brand" and v else v   # noqa: E731
+    return [name for k, name in PARTS.items() if cut(k, old.get(k)) != cut(k, new.get(k))]
+
+
+def similar(c, model_id: int, brand_id: int) -> list[dict]:
+    """公共库里可能是同一个东西的型号：型号号相同（系列、规格互相比，不分品牌：私有品牌可能要并入），或 brand_id 下型号号开头 4 位相同、互相包含。"""
+    n = registry.NORM_SQL.format
+    nums = "(SELECT array_agg({f}) FROM (SELECT {m}.model_no AS no UNION SELECT s.model_no FROM model_spec s WHERE s.model_id = {m}.id AND s.suffix <> '') x)"
+    rows = c.execute(f"""
+        WITH me AS (SELECT {n('i.model_no')} AS no, {nums.format(f=n('x.no'), m='i')} AS nums FROM device_model i WHERE i.id = %(m)s),
+        pub AS (SELECT m.id, m.model_no, m.name, m.status, m.brand_id, b.name AS brand_name, {n('m.model_no')} AS no, {nums.format(f=n('x.no'), m='m')} AS nums
+                FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.visibility = 'public' AND m.id <> %(m)s)
+        SELECT p.id, p.model_no, p.name, p.status, p.brand_id, p.brand_name, p.nums && me.nums FROM pub p, me
+        WHERE p.nums && me.nums OR p.brand_id = %(b)s AND (left(p.no, 4) = left(me.no, 4) OR strpos(p.no, me.no) > 0 OR strpos(me.no, p.no) > 0)
+        ORDER BY p.brand_id = %(b)s AND p.nums && me.nums DESC, p.nums && me.nums DESC, p.model_no, p.id LIMIT 20""", {"m": model_id, "b": brand_id}).fetchall()
+    return [dict(zip(("id", "model_no", "name", "status", "brand_id", "brand_name", "same_no"), r)) for r in rows]
 
 
 def load(c, model_id: int) -> tuple[dict, list[dict]]:

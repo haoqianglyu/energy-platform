@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-15 · P2-09b-1：平台审核型号提交（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
+
+新接口，只给平台，关时 404 `feature_disabled`：
+- `GET /api/admin/model-submissions/{submission_id}`：审核详情，含提交时的快照、提交后被改过的部分、公共库里同号和相近的型号。
+- `POST /api/admin/model-submissions/{submission_id}/approve`：通过，型号原地转公共、归平台维护；私有品牌要选 `brand` = `publish` 或 `merge`。
+- `POST /api/admin/model-submissions/{submission_id}/reject`：驳回，`comment` 必填。
+- 提交单多 `agent_id`、`agent_name`；`GET /api/admin/model-submissions` 多 `status` 筛选。
+
 ## 2026-12-15 · P2-09a：型号提交公共库（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
 
 新接口，关时 404 `feature_disabled`：
