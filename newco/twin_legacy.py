@@ -1,7 +1,7 @@
 """旧格式（version 1）的孪生图文件 → schema 2 文档（编辑器设计 §4.10，F5「手画图的老站接着编辑」）。
 
 纯函数，不连库。1、2、3 号空压站转完 2D 和转之前一样，3D 只差一处：只进一根管的储气罐，进口低约 35 厘米（模板的进口从 in1 起，同自动图）。
-其他旧文件可能有对不上的（多绑的测点、没有对应模型的设备、接不上的线、写在图上的压力设定），一律写进返回的第二项，给编辑器提示。
+和原来不一样的（这一处、多绑的测点、没有对应模型的设备、接不上的线、写在图上的压力设定），一律写进返回的第二项，给编辑器提示。
 类型换成对应的模板，连线（links）换成管道，尺寸（size，m）换成 3D 模型参数。
 3D 参数的规则同前端 web/src/twin/legacy3d.js（看板画旧格式时用的就是它），两边由 web/tests/twin-legacy-upgrade.vitest.js 拿
 tests/fixtures/twin_legacy_upgrade.json 核对。旧格式的 pos 本来就不用（3D 位置从 2D 推），不带过来。
@@ -115,6 +115,9 @@ def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]
         used.setdefault(a, []).append(pa)
         used.setdefault(b, []).append(pb)
         pipes.append({"id": f"p{len(pipes) + 1}", "from": f"{a}:{pa}", "to": f"{b}:{pb}", "medium": "air"})
+    for d in devs:   # 一根进气管的罐：模板从 in1 接起，比旧画法低
+        if T[typ[d["id"]]]["type"] == "tank" and len([p for p in used.get(d["id"], []) if p.startswith("in")]) == 1:
+            note(d, "3D 里进气管接在罐上的位置低一些，2D 不变")
     notes = [{"level": "warn", "code": "convert_changed", "path": "devices", "msg": f"{'、'.join(who)}：{msg}"} for msg, who in why.items()]
     if lost:
         notes.append({"level": "warn", "code": "convert_changed", "path": "links", "msg": f"{len(lost)} 根连线没有空着的接口可接，没有带过来，要自己补画：{'、'.join(lost)}"})

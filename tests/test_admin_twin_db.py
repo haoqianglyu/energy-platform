@@ -591,6 +591,7 @@ class AdminTwinDbTest(unittest.TestCase):
             b = self.board()[0]
             r = self.convert()
             self.assertEqual((r["mode"], r["counts"]["error"]), ("overlay", 0))
+            self.assertEqual([i["msg"] for i in r["issues"] if i["code"] == "convert_changed"], ["罐：3D 里进气管接在罐上的位置低一些，2D 不变"])
             a = self.ok(self.req("platform-admin", "GET", self.url("/preview?source=draft")))["layout"]
             pick = lambda l: ([(d["id"], d["type"], d["name"], d["points"], d["alarm_subjects"]) for d in l["devices"]], l["links"], l["title"])
             self.assertEqual(pick(a), pick(b))

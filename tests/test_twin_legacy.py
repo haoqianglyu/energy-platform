@@ -43,7 +43,8 @@ class LegacyUpgradeTest(unittest.TestCase):
         for name in SITES:
             with self.subTest(name):
                 old, new, notes = both(name)
-                self.assertEqual(notes, [])
+                one = [d["name"] for d in old["devices"] if d["type"] == "tank" and sum(b == d["id"] for _, b in old["links"]) == 1]
+                self.assertEqual([n["msg"] for n in notes], [f"{'、'.join(one)}：3D 里进气管接在罐上的位置低一些，2D 不变"] if one else [])   # 只差这一处，转完也说
                 self.assertEqual([i for i in new["issues"] if i["level"] == "error"], [])
                 self.assertEqual([view(d) for d in new["devices"]], [view(d) for d in old["devices"]])
                 for k in ("title", "links", "station"):
@@ -71,6 +72,11 @@ class LegacyUpgradeTest(unittest.TestCase):
         self.assertEqual([n["path"] for n in notes], ["links"])
         self.assertIn("2 根", notes[0]["msg"])
         self.assertIn("c8 → v、c9 → v", notes[0]["msg"])
+
+    def test_single_inlet_tank_is_reported(self):
+        up = lambda n: [x["msg"] for x in twin_legacy.upgrade({"version": 1, "devices": [{"id": "v", "name": "干罐", "type": "tank"}, *({"id": f"c{i}", "type": "compressor"} for i in range(n))], "links": [[f"c{i}", "v"] for i in range(n)]})[1]]
+        self.assertEqual(up(1), ["干罐：3D 里进气管接在罐上的位置低一些，2D 不变"])
+        self.assertEqual((up(0), up(2)), ([], []))
 
     def test_extra_points_keep_the_machine(self):
         """空压机、储气罐、总管多绑的测点本来就不显示：模板不换，状态、管道都在。"""
