@@ -4373,6 +4373,786 @@
         "title": "ChangeAgentBody",
         "type": "object"
       },
+      "ChannelAddress": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "rev": 2,
+            "url": "（群机器人的完整地址）"
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "改兜底群（含停用、换地址）时必填：渠道当前的名称",
+            "title": "Confirm"
+          },
+          "rev": {
+            "description": "读到的 rev；和库里不一致 409 state_changed",
+            "title": "Rev",
+            "type": "integer"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "钉钉加签密钥；换钉钉地址时必填",
+            "title": "Secret"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 600,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新的机器人地址；只换钉钉加签密钥时可以不传",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "rev"
+        ],
+        "title": "ChannelAddress",
+        "type": "object"
+      },
+      "ChannelCreate": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "kind": "wecom",
+            "mention_mobiles": [],
+            "name": "一厂值班群",
+            "owner_kind": "station",
+            "station_id": 12,
+            "url": "（群机器人的完整地址）"
+          }
+        ],
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "owner_kind = agent 时必填",
+            "title": "Agent Id"
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设为兜底群时必填：渠道名称",
+            "title": "Confirm"
+          },
+          "is_fallback": {
+            "default": false,
+            "description": "设为平台兜底群（只有平台渠道能设，全平台一个）",
+            "title": "Is Fallback",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "机器人类型，建好后不能改",
+            "enum": [
+              "wecom",
+              "dingtalk"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mention_mobiles": {
+            "default": [],
+            "description": "严重告警 @ 的手机号，最多 5 个",
+            "items": {
+              "pattern": "^1[0-9]{10}$",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Mention Mobiles",
+            "type": "array"
+          },
+          "name": {
+            "description": "名称，1–60 个字；不能含网址、手机号、密钥",
+            "maxLength": 200,
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_kind": {
+            "description": "归属，建好后不能改",
+            "enum": [
+              "platform",
+              "agent",
+              "station"
+            ],
+            "title": "Owner Kind",
+            "type": "string"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "钉钉加签密钥（SEC 开头），钉钉必填，企业微信不填；只写不读",
+            "title": "Secret"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "owner_kind = station 时必填",
+            "title": "Station Id"
+          },
+          "url": {
+            "description": "机器人完整地址；只写不读",
+            "maxLength": 600,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "owner_kind",
+          "url"
+        ],
+        "title": "ChannelCreate",
+        "type": "object"
+      },
+      "ChannelOut": {
+        "examples": [
+          {
+            "enabled": true,
+            "fail_streak": 0,
+            "has_secret": false,
+            "id": 3,
+            "is_fallback": false,
+            "kind": "wecom",
+            "mention_mobiles": [
+              "138****1111"
+            ],
+            "name": "一厂值班群",
+            "owner_kind": "station",
+            "rev": 2,
+            "station_id": 12,
+            "station_name": "一厂空压站",
+            "updated_at": "2026-12-15T10:01:00+08:00",
+            "url_tail": "9f3c",
+            "verified_at": "2026-12-15T10:00:00+08:00",
+            "writable": false
+          }
+        ],
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属服务商 id（owner_kind = agent）",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属服务商名称",
+            "title": "Agent Name"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "自动停用的原因；手工停用为 null",
+            "title": "Disabled Reason"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fail_streak": {
+            "description": "连续发送失败次数",
+            "title": "Fail Streak",
+            "type": "integer"
+          },
+          "has_secret": {
+            "description": "有没有加签密钥（钉钉）",
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "渠道 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_fallback": {
+            "description": "是不是平台兜底群",
+            "title": "Is Fallback",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "wecom = 企业微信群机器人；dingtalk = 钉钉自定义机器人",
+            "enum": [
+              "wecom",
+              "dingtalk"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次发出消息的时间（不含测试；发送记录保留 90 天）",
+            "title": "Last Sent At"
+          },
+          "mention_mobiles": {
+            "description": "严重告警 @ 的手机号；对这个渠道只读的账号只显示前 3 后 4",
+            "items": {
+              "type": "string"
+            },
+            "title": "Mention Mobiles",
+            "type": "array"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_kind": {
+            "description": "归属：平台 / 服务商 / 项目（站）",
+            "enum": [
+              "platform",
+              "agent",
+              "station"
+            ],
+            "title": "Owner Kind",
+            "type": "string"
+          },
+          "rev": {
+            "description": "版本号，写操作要带上",
+            "title": "Rev",
+            "type": "integer"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属项目 id（owner_kind = station）",
+            "title": "Station Id"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属项目名称",
+            "title": "Station Name"
+          },
+          "updated_at": {
+            "description": "最近修改时间",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url_tail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "机器人地址末 4 位；null = 已作废、没有地址",
+            "title": "Url Tail"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前地址最近一次测通的时间；null = 没测通，不能启用",
+            "title": "Verified At"
+          },
+          "writable": {
+            "description": "当前账号能不能改这个渠道",
+            "title": "Writable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "owner_kind",
+          "agent_id",
+          "agent_name",
+          "station_id",
+          "station_name",
+          "url_tail",
+          "has_secret",
+          "mention_mobiles",
+          "is_fallback",
+          "enabled",
+          "verified_at",
+          "fail_streak",
+          "disabled_reason",
+          "last_sent_at",
+          "writable",
+          "rev",
+          "updated_at"
+        ],
+        "title": "ChannelOut",
+        "type": "object"
+      },
+      "ChannelPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "一厂夜班群",
+            "rev": 2
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "改兜底群（含停用、换地址）时必填：渠道当前的名称",
+            "title": "Confirm"
+          },
+          "is_fallback": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设为 / 取消平台兜底群；不传 = 不改",
+            "title": "Is Fallback"
+          },
+          "mention_mobiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^1[0-9]{10}$",
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "严重告警 @ 的手机号（整个替换）；不传 = 不改",
+            "title": "Mention Mobiles"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新名称；不传 = 不改",
+            "title": "Name"
+          },
+          "rev": {
+            "description": "读到的 rev；和库里不一致 409 state_changed",
+            "title": "Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev"
+        ],
+        "title": "ChannelPatch",
+        "type": "object"
+      },
+      "ChannelSavedOut": {
+        "examples": [
+          {
+            "enabled": true,
+            "fail_streak": 0,
+            "has_secret": false,
+            "id": 3,
+            "is_fallback": false,
+            "kind": "wecom",
+            "mention_mobiles": [
+              "138****1111"
+            ],
+            "name": "一厂值班群",
+            "owner_kind": "station",
+            "rev": 2,
+            "station_id": 12,
+            "station_name": "一厂空压站",
+            "updated_at": "2026-12-15T10:01:00+08:00",
+            "url_tail": "9f3c",
+            "verified_at": "2026-12-15T10:00:00+08:00",
+            "writable": false
+          }
+        ],
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属服务商 id（owner_kind = agent）",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属服务商名称",
+            "title": "Agent Name"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "自动停用的原因；手工停用为 null",
+            "title": "Disabled Reason"
+          },
+          "duplicate_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "同一个机器人已登记过时的提示（不拒绝）；没有为 null",
+            "title": "Duplicate Hint"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fail_streak": {
+            "description": "连续发送失败次数",
+            "title": "Fail Streak",
+            "type": "integer"
+          },
+          "has_secret": {
+            "description": "有没有加签密钥（钉钉）",
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "渠道 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_fallback": {
+            "description": "是不是平台兜底群",
+            "title": "Is Fallback",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "wecom = 企业微信群机器人；dingtalk = 钉钉自定义机器人",
+            "enum": [
+              "wecom",
+              "dingtalk"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次发出消息的时间（不含测试；发送记录保留 90 天）",
+            "title": "Last Sent At"
+          },
+          "mention_mobiles": {
+            "description": "严重告警 @ 的手机号；对这个渠道只读的账号只显示前 3 后 4",
+            "items": {
+              "type": "string"
+            },
+            "title": "Mention Mobiles",
+            "type": "array"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_kind": {
+            "description": "归属：平台 / 服务商 / 项目（站）",
+            "enum": [
+              "platform",
+              "agent",
+              "station"
+            ],
+            "title": "Owner Kind",
+            "type": "string"
+          },
+          "rev": {
+            "description": "版本号，写操作要带上",
+            "title": "Rev",
+            "type": "integer"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属项目 id（owner_kind = station）",
+            "title": "Station Id"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属项目名称",
+            "title": "Station Name"
+          },
+          "updated_at": {
+            "description": "最近修改时间",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url_tail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "机器人地址末 4 位；null = 已作废、没有地址",
+            "title": "Url Tail"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前地址最近一次测通的时间；null = 没测通，不能启用",
+            "title": "Verified At"
+          },
+          "writable": {
+            "description": "当前账号能不能改这个渠道",
+            "title": "Writable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "owner_kind",
+          "agent_id",
+          "agent_name",
+          "station_id",
+          "station_name",
+          "url_tail",
+          "has_secret",
+          "mention_mobiles",
+          "is_fallback",
+          "enabled",
+          "verified_at",
+          "fail_streak",
+          "disabled_reason",
+          "last_sent_at",
+          "writable",
+          "rev",
+          "updated_at",
+          "duplicate_hint"
+        ],
+        "title": "ChannelSavedOut",
+        "type": "object"
+      },
+      "ChannelsOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "enabled": true,
+                "fail_streak": 0,
+                "has_secret": false,
+                "id": 3,
+                "is_fallback": false,
+                "kind": "wecom",
+                "mention_mobiles": [
+                  "138****1111"
+                ],
+                "name": "一厂值班群",
+                "owner_kind": "station",
+                "rev": 2,
+                "station_id": 12,
+                "station_name": "一厂空压站",
+                "updated_at": "2026-12-15T10:01:00+08:00",
+                "url_tail": "9f3c",
+                "verified_at": "2026-12-15T10:00:00+08:00",
+                "writable": false
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "看得到的渠道，新建的在前",
+            "items": {
+              "$ref": "#/components/schemas/ChannelOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "页码",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "总数",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "ChannelsOut",
+        "type": "object"
+      },
       "ChatAskBody": {
         "additionalProperties": false,
         "examples": [
@@ -13701,6 +14481,39 @@
         "title": "RetentionBody",
         "type": "object"
       },
+      "RevBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "rev": 2
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "改兜底群（含停用、换地址）时必填：渠道当前的名称",
+            "title": "Confirm"
+          },
+          "rev": {
+            "description": "读到的 rev；和库里不一致 409 state_changed",
+            "title": "Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev"
+        ],
+        "title": "RevBody",
+        "type": "object"
+      },
       "ReviewBody": {
         "properties": {
           "comment": {
@@ -14930,6 +15743,91 @@
           }
         },
         "title": "SubmitBody",
+        "type": "object"
+      },
+      "SummaryOut": {
+        "examples": [
+          {
+            "auto_disabled": 1
+          }
+        ],
+        "properties": {
+          "auto_disabled": {
+            "description": "看得到的渠道里，因连续发送失败被自动停用、还没处理的个数",
+            "title": "Auto Disabled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "auto_disabled"
+        ],
+        "title": "SummaryOut",
+        "type": "object"
+      },
+      "TestOut": {
+        "examples": [
+          {
+            "done": true,
+            "status": "sent",
+            "test_id": 88,
+            "verified": true
+          }
+        ],
+        "properties": {
+          "done": {
+            "description": "有没有最终结果；30 秒还是 false，多半是通知服务没在运行",
+            "title": "Done",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "失败说明（已脱敏）",
+            "title": "Error"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "没发或失败的原因编码，如 url_changed、disabled、send_failed",
+            "title": "Reason"
+          },
+          "status": {
+            "description": "queued 排队 / sending 发送中 / sent 已发出 / failed 失败 / skipped 没发",
+            "title": "Status",
+            "type": "string"
+          },
+          "test_id": {
+            "description": "这次测试的编号",
+            "title": "Test Id",
+            "type": "integer"
+          },
+          "verified": {
+            "description": "渠道当前的地址是否已测通（true 才能启用）",
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "test_id",
+          "status",
+          "done",
+          "reason",
+          "error",
+          "verified"
+        ],
+        "title": "TestOut",
         "type": "object"
       },
       "TotalFigure": {
@@ -24171,6 +25069,794 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/notify/channels": {
+      "get": {
+        "description": "看得到的渠道，新建的在前，页码分页。不返回地址和密钥。",
+        "operationId": "notify_channels_list",
+        "parameters": [
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "通知渠道列表",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "建好是停用状态：先发送测试，测通后再启用。同一个机器人可以登记多次，duplicate_hint 给提示。审计 notify.channel_create。",
+        "operationId": "notify_channel_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelSavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "503": {
+            "description": "机器人官方域名解析失败（service_unavailable）"
+          }
+        },
+        "summary": "新建通知渠道",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}": {
+      "get": {
+        "description": "一个渠道。不返回地址和密钥。",
+        "operationId": "notify_channel_detail",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "通知渠道详情",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的。审计 notify.channel_update。",
+        "operationId": "notify_channel_update",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改通知渠道",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}/address": {
+      "post": {
+        "description": "换地址、只换钉钉加签密钥，或把同一地址重新提交：测通作废、渠道转停用（库触发器保证），要重新测试再启用。作废过的渠道也从这里填新地址。\n连续失败次数和自动停用原因一并清零（那是旧机器人的）。\n审计 notify.channel_address，只记末 4 位。",
+        "operationId": "notify_channel_address",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelAddress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelSavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "503": {
+            "description": "机器人官方域名解析失败（service_unavailable）"
+          }
+        },
+        "summary": "更换机器人地址或密钥",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}/disable": {
+      "post": {
+        "description": "停用后不再往这个群发告警；地址和测通状态保留，可以直接再启用。通知密钥没配好也能停用。审计 notify.channel_disable。",
+        "operationId": "notify_channel_disable",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "停用通知渠道",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}/enable": {
+      "post": {
+        "description": "当前地址测通过才能启用，否则 409。连续失败次数和自动停用原因在这里清零。审计 notify.channel_enable。",
+        "operationId": "notify_channel_enable",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "启用通知渠道",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}/test": {
+      "post": {
+        "description": "排一条测试消息，由通知服务发到群里（正文固定，接口不能指定内容）；再用返回的 test_id 查结果。审计 notify.channel_test。",
+        "operationId": "notify_channel_test",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "description": "这个渠道测试太频繁（rate_limited），等 Retry-After 秒"
+          }
+        },
+        "summary": "发送测试消息",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "每个渠道 60 秒内最多 3 次，超了 429。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}/test/{test_id}": {
+      "get": {
+        "description": "每秒轮询一次即可；30 秒还没有结果，提示「通知服务没在运行」。",
+        "operationId": "notify_channel_test_result",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "发送测试返回的 test_id",
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "description": "发送测试返回的 test_id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Test Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "查测试结果",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/channels/{channel_id}/void": {
+      "post": {
+        "description": "地址泄漏时用：停用并清空地址和密钥，confirm 填渠道名称。之后要先填新地址、重新测通才能启用。群里的旧机器人要自己到群里删除。通知密钥没配好也能作废。审计 notify.channel_void。",
+        "operationId": "notify_channel_void",
+        "parameters": [
+          {
+            "description": "渠道 id",
+            "in": "path",
+            "name": "channel_id",
+            "required": true,
+            "schema": {
+              "description": "渠道 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Channel Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "兜底群和一键作废要带 confirm = 渠道名（confirm_required）"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "rev 不是最新或状态已变（state_changed）、通知密钥未配置（not_configured）、前提不满足（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "一键作废机器人地址",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/notify/summary": {
+      "get": {
+        "description": "顶栏提示用。只数当前账号看得到的渠道。",
+        "operationId": "notify_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有「通知渠道」这一格或只读（forbidden / readonly_account）"
+          },
+          "404": {
+            "description": "功能未开启（NOTIFY_CHANNELS），或渠道 / 项目 / 服务商不存在、不在管辖范围"
+          }
+        },
+        "summary": "自动停用的渠道数",
+        "tags": [
+          "通知渠道"
+        ],
+        "x-permission": {
+          "feature": "notify_channels",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/overview": {
       "get": {
         "description": "管理平台首页数据，一次返回五块：顶部待办汇总；告警 30 天逐日按级别计数（直接聚合 alarm 表，按北京时间切天）\n与告警最多的 5 个项目；网关最近 7 天在线率（由 ingest_batch 按「网关 × 小时」重建）与当前离线数；\n年费许可三类计数与最快到期 5 个；项目状态分布。平台管理员看全平台，服务商管理员只看本服务商名下项目。\n口径与各列表页的筛选一致：项目状态同 `/api/admin/projects?status=`，许可状态同 `?license_state=`，离线同 `/api/admin/gateways?status=offline`。",
@@ -31331,6 +33017,10 @@
       "name": "告警管理"
     },
     {
+      "description": "群机器人的登记、换地址、测试、启停与作废",
+      "name": "通知渠道"
+    },
+    {
       "description": "审计记录查询与导出",
       "name": "操作日志"
     },
@@ -31370,6 +33060,7 @@
         "型号库",
         "设备库",
         "告警管理",
+        "通知渠道",
         "操作日志",
         "平台设置"
       ]

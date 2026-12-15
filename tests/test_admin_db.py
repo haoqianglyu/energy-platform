@@ -297,8 +297,9 @@ class AdminDbTest(unittest.TestCase):
                 me = me.json()
                 self.assertEqual(me["role"], role)
                 self.assertNotIn("models_own", me["caps"])   # 开关 AGENT_MODELS 关着不出这一格（P2-06b）
+                self.assertNotIn("notify_channels", me["caps"])   # 开关 NOTIFY_CHANNELS 关着也一样（自动化 A 期 N4）
                 for f, row_ in EXPECTED.items():
-                    if f == "models_own":
+                    if f in ("models_own", "notify_channels"):
                         continue
                     want = row_[ROLES.index(role)]
                     if login == "demo-operator" and f in ("users",):

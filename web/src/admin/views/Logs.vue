@@ -15,12 +15,12 @@ import AuditTable from '../components/AuditTable.vue'
 import DateRangePicker from '@/components/form/DateRangePicker.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
+import { auditCats } from '../auditCats.js'
 
 const route = useRoute(), router = useRouter()
 const scope = computed(() => me.value?.caps?.audit?.scope)
 const inner = computed(() => ['platform', 'agent'].includes(scope.value))
-const CATS = { user: '账号', grant: '授权', auth: '登录', project: '项目', agent: '服务商', license: '许可', alarm: '告警', tenant: '客户', settings: '平台设置', audit: '日志导出', model: '型号库', station_type: '站房类型' }
-const catOpts = computed(() => Object.entries(CATS).filter(([k]) => inner.value || ['user', 'grant', 'alarm', 'license'].includes(k)))
+const catOpts = computed(() => auditCats(me.value, inner.value))
 const RANGES = [['today', '今天', 0], ['7d', '近 7 天', 6], ['30d', '近 30 天', 29], ['custom', '自定义']]
 
 const str = (v) => (typeof v === 'string' ? v : '')
