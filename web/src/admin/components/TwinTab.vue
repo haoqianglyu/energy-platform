@@ -283,7 +283,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         </section>
       </div>
 
-      <TwinPublishDialog v-model:open="pubOpen" :project="project" :status="st" :next-seq="nextSeq" @published="published" @conflict="load(true)" />
+      <TwinPublishDialog v-model:open="pubOpen" :place="editor && !phone ? `/projects/${sid()}/twin` : undefined" :project="project" :status="st" :next-seq="nextSeq" @published="published" @conflict="load(true)" />
       <TwinImportDialog v-model:open="impOpen" :project="project" :status="st" @imported="toast.success('已导入为草稿，发布后生效'); load()" @conflict="load(true)" />
       <ConfirmDanger :open="!!rb" :title="`回滚到第 ${rb?.seq} 版？`" expect-label="站码" :expect="project.code" :confirm-text="`回滚到第 ${rb?.seq} 版`" :busy="busy" :blocked="stale" :error="actErr" :content-class="SHEET"
         :description="`会用第 ${rb?.seq} 版的内容发一个新的第 ${nextSeq} 版，看板马上显示。中间的版本都还在记录里，可以再回滚回来。${st.draft ? '你的草稿不受影响。' : ''}`"

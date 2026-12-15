@@ -21,8 +21,8 @@ export function schematicTiles(templates) {
   const by = new Map(templates.map((t) => [t.name, t]))
   return SCHEMATIC.filter((s) => by.has(s.template) && by.get(s.template).type !== 'part').map((s) => ({ ...s, type: by.get(s.template).type || s.type }))
 }
-/** 模板清单接口的结果 → applyOverlay 用的 { 模板: { type, label } }（内置表兜底） */
-export const typesOf = (templates) => ({ ...SCHEMATIC_TYPES, ...Object.fromEntries((Array.isArray(templates) ? templates : []).map((t) => [t.name, { type: t.type, label: t.label }])) })
+/** 模板清单接口的结果 → applyOverlay 用的 { 模板: { type, label, points, extra } }（内置表兜底，没有 points = 不知道有哪些标准测点） */
+export const typesOf = (templates) => ({ ...SCHEMATIC_TYPES, ...Object.fromEntries((Array.isArray(templates) ? templates : []).map((t) => [t.name, { type: t.type, label: t.label, points: t.points, extra: t.extra_points }])) })
 
 const ALPHA = 'abcdefghijklmnopqrstuvwxyz0123456789'
 /** 示意图元的 id：m- + 8 位小写字母数字，不和 taken（设备编码、图上已有的 id、改动层里加过的）撞。rand 可换（测试用） */

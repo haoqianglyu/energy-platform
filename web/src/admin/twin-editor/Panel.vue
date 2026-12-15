@@ -13,17 +13,19 @@ import { ref, computed, watch, nextTick } from 'vue'
 import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed } from '@lucide/vue'
 import { fmtVal, MEDIA } from '@/twin/state.js'
 import AlignBar from './AlignBar.vue'
+import BindList from './BindList.vue'
 import { gaps } from './align.js'
 import { kbd } from './keys.js'
 
-const props = defineProps({ layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
+// F4b（§4.4）：「绑点位」一栏（BindList）换掉只看的读数；模板清单没读到（binds = null）时照旧列读数。
+const props = defineProps({ binds: Array, points: Array, layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
   pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
   mark: Object, marks: { type: Array, default: () => [] } })   // F3b：{ kind: 'note' | 'area', i, text, size }
 const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
-  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del'])
+  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open'])
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
 const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
 const curMed = computed(() => props.pipe?.medium || props.medium)
@@ -70,7 +72,7 @@ const count = (s) => rows.value.filter((r) => r.state === s).length
 const dev = computed(() => props.selected && onMap.value.get(props.selected))
 const led = computed(() => props.auto?.devices?.find((d) => d.id === props.selected) || {})
 const pos = computed(() => props.layout?.view2d?.nodes?.[props.selected] || null)
-const vals = computed(() => (props.live?.devices?.[props.selected]?.values || []).filter((v) => v.name))
+const vals = computed(() => (props.live?.devices?.[props.selected]?.values || []).filter((v) => v.label || v.name))
 // 输入框：选中换了、改动层变了（撤销）就重新填；正在打字时不覆盖
 const f = ref({ name: '', tag: '', x: '', y: '' }), editing = ref(null)
 const refill = () => { f.value = { name: dev.value?.name ?? '', tag: dev.value?.tag ?? '', x: pos.value?.[0] ?? '', y: pos.value?.[1] ?? '' } }
@@ -108,7 +110,10 @@ const typing = (k) => { if (!editing.value) eid = props.selected; editing.value 
 const nameInput = ref(null)
 /** 双击图上的名字 / 键盘改名：切到选中设备、焦点进名称框并全选 */
 async function focusName() { tab.value = 'dev'; await nextTick(); nameInput.value?.focus(); nameInput.value?.select() }
-defineExpose({ focusName })
+const bindList = ref(null)
+/** 「去绑定」：切到选中设备、滚到那一行并打开下拉 */
+async function openBind(key) { tab.value = 'dev'; await nextTick(); bindList.value?.openRow(key) }
+defineExpose({ focusName, openBind })
 const IN = 'h-8 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30'
 const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
 </script>
@@ -284,12 +289,13 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
               <span class="absolute top-0.5 right-0.5 size-4 rounded-full bg-primary-foreground shadow" /></button></div>
           <p class="mt-2 text-xs leading-relaxed text-muted-foreground">关掉后进「已隐藏」，连着它的管道一起收起。不会删设备，随时能恢复。</p>
         </section>
-        <section v-if="vals.length">
+        <BindList v-if="binds" ref="bindList" :dev="dev" :rows="binds" :points="points" @bind="(k, r) => emit('bind', selected, k, r)" @open="emit('bind-open')" />
+        <section v-else-if="vals.length">
           <h4 class="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><Gauge class="size-3.5" />读数 · {{ vals.length }} 条</h4>
           <dl class="space-y-1.5" data-testid="twin-vals">
-            <div v-for="v in vals" :key="v.key || v.name" class="flex gap-2"><dt class="flex-1 truncate text-muted-foreground">{{ v.name }}</dt><dd class="font-mono">{{ v.value == null ? '—' : `${fmtVal(v)} ${v.unit || ''}` }}</dd></div>
+            <div v-for="v in vals" :key="v.key || v.name" class="flex gap-2"><dt class="flex-1 truncate text-muted-foreground">{{ v.label || v.name }}</dt><dd class="font-mono">{{ v.value == null ? '—' : `${fmtVal(v)} ${v.unit || ''}` }}</dd></div>
           </dl>
-          <p class="mt-2 text-xs text-muted-foreground">这一档只看不改。</p>
+          <p class="mt-2 text-xs text-muted-foreground">测点清单没读到，暂时只能看。刷新页面再试。</p>
         </section>
       </div>
       <footer v-if="isEl" class="flex gap-2 border-t p-3">

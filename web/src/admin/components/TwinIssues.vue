@@ -1,12 +1,14 @@
 <script setup>
 // 问题清单的行（界面设计 1.4）：错误红色圆叉 / 提醒琥珀三角 / 提示灰色圆 i；对象名粗体 + 一句话；导入时带「文档里的位置」。
 // 页签、发布弹窗、导入弹窗共用。locate：点整行在预览图上定位（有对应设备时）。
-// place：给了编辑器地址（能编辑、电脑宽度），「新设备没摆到图上」的行右侧出「去摆放」，进编辑器并选中这台（?select=）。
+// place：给了编辑器地址（能编辑、电脑宽度），「新设备没摆到图上」的行右侧出「去摆放」，进编辑器并选中这台（?select=）；
+// 「必绑测点没绑」的行出「去绑定」（F4b §4.4），再带上 ?bind=测点，进去直接打开那一行的下拉。bind：已经在编辑器里（发布弹窗）→ 抛 bind 事件，不跳转。
 import { CircleX, TriangleAlert, Info } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import { LEVEL } from '../twin.js'
-const props = defineProps({ rows: Array, locate: Boolean, showPath: Boolean, place: String })
-const emit = defineEmits(['locate'])
+import { bindKey } from '../twin-editor/bind.js'
+const props = defineProps({ rows: Array, locate: Boolean, showPath: Boolean, place: String, bind: Boolean })
+const emit = defineEmits(['locate', 'bind'])
 // 整行的回车 / 空格 = 定位；焦点在行里的「去摆放」链接上时不拦，让链接照常跳转
 function rowKey(e, i) { if (e.target !== e.currentTarget || !(props.locate && i.dev)) return; e.preventDefault(); emit('locate', i.dev) }
 const ICON = { error: [CircleX, 'text-destructive'], warn: [TriangleAlert, 'text-warning-ink'], info: [Info, 'text-muted-foreground'] }
@@ -24,6 +26,9 @@ const ICON = { error: [CircleX, 'text-destructive'], warn: [TriangleAlert, 'text
       </div>
       <RouterLink v-if="place && i.code === 'new_device' && i.dev" :to="`${place}?select=${encodeURIComponent(i.dev)}`" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline"
                   data-testid="twin-issue-place" @click.stop>去摆放</RouterLink>
+      <button v-else-if="bind && i.dev && bindKey(i)" type="button" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline" data-testid="twin-issue-bind" @click.stop="emit('bind', i.dev, bindKey(i))">去绑定</button>
+      <RouterLink v-else-if="place && i.dev && bindKey(i)" :to="`${place}?select=${encodeURIComponent(i.dev)}&bind=${encodeURIComponent(bindKey(i))}`" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline"
+                  data-testid="twin-issue-bind" @click.stop>去绑定</RouterLink>
     </li>
   </ul>
 </template>

@@ -12,6 +12,7 @@ export const OVERLAY_SCHEMA = 'newco.twin.overlay/1'
 export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 api_admin_twin.MAX_BYTES）
 import { followPipes, followEnds } from './bends.js'
 import { SCHEMATIC_TYPES } from './library.js'
+import { mergeBindings } from './bind.js'
 import { templatePorts, portSide, inlinePorts, routes2D, portOffset, box2D } from '../../twin/ports.js'
 import { MEDIA, autoLook } from '../../twin/state.js'
 
@@ -206,7 +207,7 @@ export function unplacedIds(layout, ov, ctx) {
  *  管道（F2）：自动时去掉连着隐藏设备的，隐藏的设备恰好一进一出、介质相同就把前后两台接起来（twin_store._bridge）；
  *  manual 时整套用改动层的 topology.pipes，接口不在模板里的、被后画的管占了的去掉（twin_store），再按 compile_site 的规则
  *  去掉重复 id、两端同一个口、介质不认识的，工艺连线按管道重算。
- *  不处理 bindings、换模板（保存后的服务端预览会带上） */
+ *  绑点位（F4b）：改动层 bindings 合到 devices[].points（bind.mergeBindings）。不处理换模板（保存后的服务端预览会带上） */
 export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   const lay = clone(auto)
   if (ov?.schema !== OVERLAY_SCHEMA) ov = {}
@@ -240,6 +241,7 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
     if (t.type === 'part' || a.view === '3d') dev.view = '3d'
     lay.devices.push(dev); ids.add(a.id)
   }
+  mergeBindings(lay.devices, ov.bindings, types)
   const ot = obj(ov.topology)
   if (ot.pipes_mode === 'manual') { manualMerge(lay, ot); relink = true }
   if (relink) lay.links = linksOf(lay)

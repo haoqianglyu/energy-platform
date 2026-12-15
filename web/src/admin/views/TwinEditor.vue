@@ -17,6 +17,8 @@
 //   流向（对调 X）、删管道（Del）、⇧P 用键盘连。第一次动管道先确认一次，再把图上现在的全部管道（id 不变）抄进改动层、之后整套归人管
 //   （model.takeover，和这次改动算撤销栈里一步）；右栏「这张图」里「把管道交还自动」。拖一进一出的图元到管道上 = 串进去，删掉它两段并回一根。
 //   接口收窄过的（自动底图的总管只给 [a, b]）从 export?source=auto 读，用到收窄掉的口时加回 assets.patch.ports。
+// F4b（§4.4，视觉稿 f3-bind）绑点位：右栏每个标准测点一行，下拉选本站测点；必绑没绑的即时算进底栏；刚改的绑定用测点清单的最新值先出读数（bind.previewLive）；
+//   「去绑定」= ?select=&bind=、底栏、发布弹窗，都落到 goBind。
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
@@ -37,6 +39,7 @@ import AlignBar from '../twin-editor/AlignBar.vue'
 import { followEnds } from '../twin-editor/bends.js'
 import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twin-editor/marks.js'
 import { notesOf, areasOf } from '@/twin/marks.js'
+import { setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
 import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
@@ -65,7 +68,7 @@ const seq = ref(0); let sentSeq = 0
 const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present, () => { sentSeq = seq.value })
 const user = () => me.value?.username
 // 模板清单（F0 GET …/twin/library）：左栏示意图元格子、即时画 assets.add 用；读不到按内置表
-const tpls = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value)), types = computed(() => typesOf(tpls.value))
+const tpls = shallowRef(null), points = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value)), types = computed(() => typesOf(tpls.value))
 // 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
 const own = shallowRef(null)
 const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value))
@@ -128,6 +131,19 @@ const dirty = computed(() => editing.value && saver.dirty())
 
 // 自动底图收窄过的接口。读不到时 own 留 null，连管道那一步再读一次（不知道就存，服务端会把接到收窄口上的管道丢掉）
 const loadOwn = () => api.twinExport(sid, { source: 'auto' }).then((r) => { if (alive) own.value = Object.fromEntries((Array.isArray(r?.assets) ? r.assets : []).filter((a) => a && Array.isArray(a.ports)).map((a) => [a.id, a.ports])) }).catch(() => {})
+// 模板清单 + 本站测点（带最新值）。测点值会旧：打开下拉时、有绑定要靠它出读数时再读
+let libAt = 0
+const loadLib = () => { libAt = Date.now(); return api.twinLibrary(sid).then((r) => { if (!alive) return; if (Array.isArray(r?.templates)) tpls.value = r.templates; if (Array.isArray(r?.points)) points.value = r.points }).catch(() => {}) }
+const freshLib = (ms) => { if (Date.now() - libAt >= ms) loadLib() }
+// 客户现在看到的那份布局：实时接口按它算，和画布上的绑定比一比才知道哪几台的读数要换（读不到就不换）
+const seenLay = shallowRef(null)
+let seenBad = false, seenNo = 0   // 没读到：跟着下一次 poll 再读；seenNo：晚到的旧结果不盖新的
+function loadSeen(s) {
+  const no = ++seenNo; seenBad = false
+  if (!s.published && s.source === 'auto') { seenLay.value = auto.value; return }
+  return api.twinPreview(sid, { source: 'current' }).then((r) => { if (alive && no === seenNo) seenLay.value = r?.layout || null }).catch(() => { if (no === seenNo) seenBad = true })
+}
+let bindTo = route.query.bind ? { id: sel.value, key: String([route.query.bind].flat()[0]) } : null   // ?bind= 只用一次（载入对方的会再走一遍 load）
 let asked = false   // 「管道改成你来管？」本次打开问过了
 async function load() {
   phase.value = 'loading'; err.value = ''; fullLay.value = null; seq.value++; autos.stop()   // 载入对方的：在途的旧预览（序号对不上）、排着的自动保存都作废
@@ -136,12 +152,12 @@ async function load() {
     title.value = [p.tenant?.name, p.name].filter(Boolean).join(' · '); st.value = s
     if (!canEditTwin(s)) { phase.value = 'denied'; return }
     if (['repo', 'local'].includes(s.source)) { phase.value = 'file'; return }   // 客户看到的是文件：平台发布会盖掉手写内容（§3.5）
-    api.twinLibrary(sid).then((r) => { if (alive && Array.isArray(r?.templates)) tpls.value = r.templates }).catch(() => {})   // 读不到：格子按内置表出
+    const lib0 = loadLib()   // 读不到：格子按内置表出、右栏不出绑点位
     asked = false; loadOwn()
     const [d, a] = await Promise.all([api.twinDraft(sid), api.twinPreview(sid, { source: 'auto' })])
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
-    auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
+    auto.value = a.layout; seenLay.value = null; loadSeen(s); hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
     mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
     const lv = o.editable && local.read(sid, user()), lc = lv && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
@@ -155,6 +171,8 @@ async function load() {
     phase.value = a.layout?.devices?.length ? 'ready' : 'empty'
     if (can3d && phase.value === 'ready') prefetch3d()
     if (sel.value && !applied.value?.devices.some((x) => x.id === sel.value)) sel.value = null   // ?select= 指向不存在 / 已隐藏的设备：不选
+    const bk = bindTo; bindTo = null
+    if (bk?.id && sel.value === bk.id && o.editable && phase.value === 'ready') { await lib0; if (alive && sel.value === bk.id) goBind(bk.id, bk.key) }
   } catch (e) { err.value = errText(e); phase.value = 'error' }
 }
 
@@ -474,10 +492,28 @@ function pick(id, center) { sel.value = id; group.value = []; if (center) canvas
 // 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
 const issueRows = computed(() => {
   const on = shown.value?.devices || [], devs = [...on, ...(auto.value?.devices || []).filter((d) => !on.some((x) => x.id === d.id))]   // 图上的名字（含改名）优先，隐藏的退回台账名
-  const srv = issues.value.filter((i) => i.code !== 'new_device').map((i) => issueRow(i, devs)).filter((r) => !hidden.value.includes(r.dev))
+  const ub = unboundRows(applied.value, tpls.value)   // 必绑没绑：模板读到了就按本地的绑定即时算
+  const srv = [...issues.value.filter((i) => i.code !== 'new_device' && !(ub && i.code === 'unbound_point')), ...(ub || [])].map((i) => issueRow(i, devs)).filter((r) => !hidden.value.includes(r.dev))
   const un = unplaced.value.map((id) => issueRow({ level: 'warn', code: 'new_device', msg: '新设备没摆到图上：从「未摆放」框拖到图上', device: id }, devs))
-  return [...srv.filter((r) => r.level === 'error'), ...un, ...srv.filter((r) => r.level !== 'error')]
+  return [...srv.filter((r) => r.level === 'error'), ...un, ...srv.filter((r) => r.level === 'warn'), ...srv.filter((r) => !['error', 'warn'].includes(r.level))]
 })
+// ---------- F4b：绑点位 ----------
+const selDev = computed(() => sel.value && applied.value?.devices.find((d) => d.id === sel.value))
+const binds = computed(() => (selDev.value ? bindRows(selDev.value, tpls.value, auto.value, h.value.present, points.value) : null))
+const plive = computed(() => (applied.value && !fullLay.value ? previewLive(live.value, applied.value, seenLay.value, points.value) : { live: live.value, ids: [] }))
+function onBind(id, key, to) {
+  if (!editing.value) return
+  const r = bindRows(devOf(id) || {}, tpls.value, auto.value, h.value.present, points.value)?.find((x) => x.key === key), p = points.value?.find((x) => x.ref === to)
+  if (!r) return
+  act(setBinding(h.value.present, auto.value, id, key, to, r.extra && p ? { label: p.name || p.key, unit: p.unit } : undefined), `${to === null ? '解除绑定' : '绑点位'} ${nameOf(id)}`)
+  say(to === null ? `已解除 ${r.label} 的绑定` : to === undefined ? `${r.label} 已恢复自动绑定` : `${r.label} 已绑到 ${p ? `${p.device_name} ${p.name || p.key}` : to}`)
+}
+// 「去绑定」：选中那台、展开右栏、打开那一行的下拉。正在预览就先回到编辑
+async function goBind(id, key) {
+  if (preview.value) { setMode('edit'); await nextTick() }
+  if (tool.value !== 'select') setTool('select')
+  pick(id, true); panelOpen.value = true; await nextTick(); panel.value?.openBind(key)
+}
 const selPos = computed(() => (sel.value && shown.value?.view2d?.nodes?.[sel.value]?.slice(0, 2)) || null)
 
 // 保存状态（§3.4 表）
@@ -577,7 +613,7 @@ function onPublished(v) { local.clear(sid, user()); toast.success(`第 ${v.seq} 
 async function refresh() {
   const s = await api.twin(sid).catch(() => null)
   if (!s || !st.value) return
-  if ((s.published?.seq ?? null) !== (st.value.published?.seq ?? null)) toast(s.published ? `线上已经换成第 ${s.published.seq} 版` : '线上的发布已经撤回')
+  if ((s.published?.seq ?? null) !== (st.value.published?.seq ?? null)) { loadSeen(s); toast(s.published ? `线上已经换成第 ${s.published.seq} 版` : '线上的发布已经撤回') }
   st.value = s
 }
 // 切走标签页：有没存的马上存；回来：读状态
@@ -649,7 +685,7 @@ function key(e) {
 }
 const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '' } }   // returnValue：Safari 和较老的浏览器只认它
 let timer = 0
-async function poll() { try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
+async function poll() { if (seenBad && st.value) loadSeen(st.value); if (plive.value.ids.length) freshLib(14000); try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
 onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload); document.addEventListener('visibilitychange', vis) })
 onBeforeUnmount(() => { alive = false; clearTimeout(sayT); saver.again = false; clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
 const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40'
@@ -726,18 +762,18 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
              :data-state="unpublished && !fullLay ? 'draft' : 'same'" data-testid="twin-3d-banner">
             <Box class="size-3.5" />{{ banner3d }}
             <Button v-if="fromPub && editing" size="sm" class="ml-3 h-7 gap-1.5" data-testid="twin-3d-continue" @click="publish"><Upload />继续发布</Button></p>
-          <TwinView3D class="min-h-0 flex-1" :layout="shown" :live="live" :selected="sel" @select="(id) => (sel = sel === id ? null : id)" @fallback="leave3d" @back="leave3d()" />
+          <TwinView3D class="min-h-0 flex-1" :layout="shown" :live="plive.live" :selected="sel" @select="(id) => (sel = sel === id ? null : id)" @fallback="leave3d" @back="leave3d()" />
         </div>
         <Library v-if="mode !== '3d' && editing && !preview && libOpen" ref="lib" :class="narrowL && 'absolute inset-y-0 left-0 z-20 shadow-xl'" :auto="auto" :layout="shown" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames"
           :tiles="tiles" :selected="sel" :group="group" :placing="placing" :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href"
           @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => { placing = it; if (it) tool = 'select' }" @drop-key="onDropKey" @restore="onRestore" :tool="tool" @tool="(t) => setTool(tool === t ? 'select' : t)" />
-        <Canvas v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
+        <Canvas v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="plive.live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
           @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
           :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
           :mark="markInfo" @mark-pick="(m) => pickMark(m)" @mark-add="onMarkAdd" @mark-text="onMarkText" @mark-move="onMarkMove" @mark-rect="onMarkRect" @mark-nudge="onMarkNudge" @mark-cancel="setTool('select')" />
-        <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
+        <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :binds="binds" :points="points" @bind="onBind" @bind-open="freshLib(5000)"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
@@ -745,7 +781,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :mark="markInfo" :marks="marks" @mark-pick="(m) => pickMark(m)" @mark-set="onMarkSet" @mark-del="onMarkDel" />
       </template>
     </main>
-    <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />
+    <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" @bind="goBind" />
     <p class="sr-only" aria-live="polite" data-testid="twin-said">{{ said }}</p>
     <Shortcuts v-model:open="keysOpen" />
     <PipeKeys v-model:open="keyPipe" :from="keyOpts.from" :to="keyOpts.to" :name="sel ? nameOf(sel) : ''" @connect="onKeyConnect" />
@@ -753,7 +789,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
     <TwinPublishDialog v-model:open="pubOpen" :project="{ id: sid }" :status="st" :next-seq="nextSeq" locate @published="onPublished" @conflict="refresh"
-      @locate="async (id) => { pubOpen = false; if (preview) { setMode('edit'); await nextTick() } pick(id, true) }" :view3d="can3d" @view3d="pubOpen = false; setMode('3d'); fromPub = true" />
+      @locate="async (id) => { pubOpen = false; if (preview) { setMode('edit'); await nextTick() } pick(id, true) }"  @bind="(id, k) => { pubOpen = false; goBind(id, k) }" :view3d="can3d" @view3d="pubOpen = false; setMode('3d'); fromPub = true" />
     <Dialog :open="!!ask" @update:open="(o) => !o && !busy && !ask?.must && (ask = null)">
       <DialogContent class="sm:max-w-md" :show-close-button="!ask?.must" data-testid="twin-editor-ask">
         <DialogHeader><DialogTitle>{{ ask?.title }}</DialogTitle><DialogDescription>{{ ask?.text }}</DialogDescription></DialogHeader>

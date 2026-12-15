@@ -74,11 +74,20 @@ function evaluate(s, kind, base) {
 }
 
 // 模板清单（同 config/twin/templates.yaml 的名字、中文名、类型、接口；后端 GET …/twin/library）
+const P0 = { key: 'p', label: '压力', unit: 'MPa(G)', dp: 3, required: true }
+const LIB_PTS = { 'compressor.screw': [{ key: 'p_kw', label: '有功功率', unit: 'kW', dp: 2, required: true }, { key: 'energy', label: '有功总电能', unit: 'kWh', dp: 2, required: false }],
+  'tank.vertical': [P0], 'header.air': [P0], 'manifold.block': [P0], 'filter.line': [{ key: 'dp', label: '压差', unit: 'kPa', dp: 1, required: true }], 'zone.workshop': [{ key: 'flow', label: '用气流量', unit: 'm³/h', dp: 1, required: false }] }
 const LIB_TPL = [['compressor.screw', '螺杆空压机', 'compressor', ['out']], ['tank.vertical', '立式储气罐', 'tank', ['in1', 'in2', 'in3', 'out']],
   ['dryer.refrigerated', '冷冻式干燥机', 'dryer', ['in', 'out']], ['filter.line', '管道过滤器', 'filter', ['in', 'out']], ['header.air', '压缩空气总管', 'header', ['a', 'b', 'b2', 'b3', 'b4']],
   ['manifold.block', '分气块', 'header', ['in', 'out1', 'out2', 'out3', 'out4']], ['zone.workshop', '用气车间（示意）', 'workshop', ['a']], ['valve.vent', '放气球阀', 'vent', ['a', 'b']],
   ['cabinet.control', '联控柜 / 电控柜', 'controller', []], ['shelf.pegboard', '洞洞板货架', 'part', []]]
-  .map(([name, label, type, ports]) => ({ name, label, type, ports, points: [], extra_points: false, band: type === 'tank' }))
+  .map(([name, label, type, ports]) => ({ name, label, type, ports, points: LIB_PTS[name] || [], extra_points: false, band: type === 'tank' }))
+// 本站测点（F4b 绑点位下拉）：模拟空压站的电表、采集模块、车间流量计、冷干机。值照看板模拟
+const PT = (device, device_name, key, name, unit, value, measures = null, o = {}) => ({ ref: `${device}:${key}`, device, device_name, key, name, unit, status: 'active', measures, value, quality: value == null ? null : 'GOOD', age_s: value == null ? null : 0.8, ...o })
+const libPoints = () => [...[1, 2, 3, 4].flatMap((i) => [PT(`meter-c${i}`, `${i}# 空压机电表`, 'energy_imp_kwh', '正向有功总电能', 'kWh', 18200 + i * 310, `c${i}`), PT(`meter-c${i}`, `${i}# 空压机电表`, 'p_total', '总有功功率', 'kW', [36.2, 11.8, 0, 35.1][i - 1], `c${i}`)]),
+  PT('ai8-01', '采集模块 AI-01', 'dp_f1', '前置压差', 'kPa', 8), PT('ai8-01', '采集模块 AI-01', 'dp_f2', '精滤压差', 'kPa', 6.2, 'f2'), PT('ai8-01', '采集模块 AI-01', 'p_outlet', '总管压力', 'MPa(G)', 0.614),
+  PT('ai8-01', '采集模块 AI-01', 'p_tank', '储气罐压力', 'MPa(G)', 0.634), PT('ai8-01', '采集模块 AI-01', 'p_tank2', '干罐压力', 'MPa(G)', null, null, { status: 'pending' }),
+  PT('d1', '冷干机', 'dp', '进出口压差', 'kPa', 12), PT('fm-01', '车间流量计', 'flow_m3h', '瞬时流量', 'm³/h', 1260.4), PT('fm-01', '车间流量计', 'temp_c', '气温', '℃', 28.5, null, { age_s: 190 })]
 const vout = (s, v) => { const { content, ...x } = v; return { ...x, current: v.id === s.published } }
 const draftMeta = (s) => s.draft && { mode: s.draft_mode, by: s.by, at: s.at, base_seq: s.versions.find((v) => v.id === s.published)?.seq ?? null, changes: 3, summary: '移动 3 台' }
 const source = (s) => (s.published ? 'db' : 'auto')
@@ -126,7 +135,7 @@ export function twinApi(method, p, q, body, me, ctx) {
     const c = seq ? s.versions.find((v) => v.seq === seq)?.content : src === 'draft' ? s.draft : src === 'published' ? pub?.content : { schema: 'newco.twin.site/2', station: st.code, assets: autoAssets(evaluate(s, 'auto', ctx.layout).layout) }
     return c ? ok(c) : err(404, '没有这一份', 'not_found')
   }
-  if (method === 'GET' && act === 'library') return ok({ templates: LIB_TPL, points: [] })   // F0 模板清单（只给编辑器用到的字段；测点清单 F4 再补）
+  if (method === 'GET' && act === 'library') return ok({ templates: LIB_TPL, points: libPoints() })
   if (method === 'GET' && act === 'draft') {   // 编辑器打开 / 「载入对方的」：没草稿 content 为 null，draft_rev 照给
     return ok({ draft_rev: s.rev, mode: s.draft ? s.draft_mode : null, content: s.draft, by: s.by, at: s.at, base_seq: s.draft ? pub?.seq ?? null : null })
   }
