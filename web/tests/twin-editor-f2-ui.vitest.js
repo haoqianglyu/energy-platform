@@ -46,7 +46,7 @@ async function open({ draft = DRAFT, exportFn } = {}) {
   Object.assign(api, {
     project: async () => P, twin: async () => ({ station_id: 21, source: 'db', published: { id: 7, seq: 7, mode: 'overlay' }, draft_rev: 3, draft: null, can_edit: true, issues: {}, devices: {} }),
     twinLive: async () => ({ devices: {} }),
-    twinExport: vi.fn(async (sid, src) => (src?.source === 'auto' ? { schema: 'newco.twin.site/2', assets: [{ id: 'hdr', template: 'header.air', ports: ['a', 'b'] }] } : { schema: OVERLAY_SCHEMA })),
+    twinExport: vi.fn(async (sid, src) => (src?.source === 'base' ? { schema: 'newco.twin.site/2', assets: [{ id: 'hdr', template: 'header.air', ports: ['a', 'b'] }] } : { schema: OVERLAY_SCHEMA })),
     twinDraft: async () => (draft ? { draft_rev: 5, mode: 'overlay', content: draft } : { draft_rev: 5, mode: null, content: null }),
     twinPreview: vi.fn(async () => ({ layout: LAYOUT(), issues: [] })),
     twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })),
@@ -197,7 +197,7 @@ describe('选中管道：右栏、对调、介质、删（§4.2、§4.6）', () 
   })
   test('接口清单没读到：连管道时再读一次，还读不到就不连、说清楚；读到了照常连', async () => {
     const ok = async () => ({ assets: [{ id: 'hdr', ports: ['a', 'b'] }] }), ends = { from: { id: 'hdr', port: 'b2' }, to: { id: SHOP.id, port: 'a' } }
-    const { cv } = await open({ exportFn: async (sid, src) => { if (src?.source === 'auto') throw new Error('断网'); return ok() } })
+    const { cv } = await open({ exportFn: async (sid, src) => { if (src?.source === 'base') throw new Error('断网'); return ok() } })
     cv.vm.$emit('connect', ends); await settle()
     expect(ask('继续')).toBeNull(); expect(toasts.at(-1)).toContain('接口清单没读到')
     api.twinExport = ok

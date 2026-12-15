@@ -25,7 +25,32 @@ def auto_base(name):
     return twin_auto.generate(x["station"], x["devices"], x["points"], x.get("station_type"))
 
 
-def slim(lay: dict, routes: bool = False) -> dict:
+HAND = ("st-chiller-01", "st-lab-01")   # 仓库里手画的整份文档（F5）：转成可编辑的图以后底图就是它
+NEW = {"code": "zz-new", "name": "新录的泵", "device_type": "pump"}
+
+
+def hand_auto(name):
+    """手画站的自动底图：文件里关联的设备 + 一台图上没画的 zz-new。"""
+    codes = sorted({a["device"] for a in hand_doc(name)["assets"] if a.get("device")})
+    return twin_auto.generate(name, [{"code": c, "name": c, "device_type": "pump"} for c in codes] + [NEW], [])
+
+
+def hand_doc(name):
+    return json.loads((Path(__file__).resolve().parents[1] / "config" / "twin" / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def merge(ov):
+    """case 的 overlay.base 在样例文件里只写站名（"st-chiller-01"），两边各自换成仓库里的那份文档。"""
+    return {**ov, "base": hand_doc(ov["base"])} if isinstance(ov.get("base"), str) else ov
+
+
+def hand_layout(name):
+    """GET …/twin/preview?source=base 的样子：手画的底图 + 没画的设备（不给坐标）。"""
+    lay = twin_site.compile_site(twin_store.root(hand_auto(name), {"schema": twin_store.OVERLAY_SCHEMA, "base": hand_doc(name)}))
+    return slim(lay, hand=True)
+
+
+def slim(lay: dict, routes: bool = False, hand: bool = False) -> dict:
     """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。routes：改动层里有手工走线的样例，连走线和介质一起比。"""
     out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view", "points", "values_meta", "band", "type_label") if d.get(k)} for d in lay["devices"]],
            "links": lay["links"],
@@ -38,6 +63,14 @@ def slim(lay: dict, routes: bool = False) -> dict:
     if routes:
         out["routes"] = v2d.get("pipes") or {}
         out["medium"] = {p["id"]: p.get("medium") for p in lay["topology"]["pipes"]}
+    if hand:   # 手画图里编辑器管不到、但隐藏设备时要跟着改的
+        for d, x in zip(lay["devices"], out["devices"]):
+            x.update({k: d[k] for k in ("part_of", "select", "status_of") if d.get(k)}, **({"model3d": None} if d["model3d"] is None else {}))
+        out["topology"].update(power=lay["topology"]["power"], comm=lay["topology"]["comm"])
+        out["signals"] = lay["signals"]
+        out["scene"] = {k: lay["scene"][k] for k in ("place", "cables", "shots", "pipes") if k in lay["scene"]}
+        if v2d.get("bars"):
+            out.setdefault("view2d", {})["bars"] = v2d["bars"]
     return out
 
 
@@ -138,10 +171,12 @@ class LedgerChangeTest(unittest.TestCase):
 class EditorCasesTest(unittest.TestCase):
     def test_cases_match_backend_merge(self):
         data = json.loads(CASES.read_text(encoding="utf-8"))
-        bases = {n: auto_base(n) for n in {c["station"] for c in data["cases"]}}
+        bases = {n: auto_base(n) for n in {c["station"] for c in data["cases"] if not c["station"].startswith("hand:")}}
         stations = {n: slim(twin_site.compile_site(b)) for n, b in sorted(bases.items())}
         ports = {n: own_ports(b) for n, b in sorted(bases.items())}
-        expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], c["overlay"])[0]), bent(c)) for c in data["cases"]]
+        for n in HAND:
+            stations[f"hand:{n}"], ports[f"hand:{n}"], bases[f"hand:{n}"] = hand_layout(n), own_ports(hand_doc(n)), hand_auto(n)
+        expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], merge(c["overlay"]))[0]), bent(c), c["station"].startswith("hand:")) for c in data["cases"]]
         if os.environ.get("UPDATE_TWIN_EDITOR_CASES") == "1":
             data["stations"] = stations
             data["ports"] = ports
@@ -205,6 +240,65 @@ class EditorCasesTest(unittest.TestCase):
         self.assertEqual((hid["medium"], hid["routes"]), ({"p2": "air", "p3": "air", "p4": "water"}, {}))
         self.assertEqual([(p["id"], p["a"], p["b"]) for p in back["topology"]["pipes"]][-1], ("p5", ["hdr", "b"], ["ws", "a"]))
         self.assertEqual([p["id"] for p in back["topology"]["pipes"]], ["p2", "p3", "p4", "p5"])
+
+
+class HandDrawnTest(unittest.TestCase):
+    """F5 手画图转成可编辑的（编辑器设计 §4.10）：转完不动，图和原来逐项相等。"""
+
+    def look(self, name, ov, auto=None):
+        doc, issues = twin_store.apply(auto or hand_auto(name), ov)
+        return twin_site.compile_site(doc, quiet_ends=doc["topology"].get("hidden_ends") or ()), issues
+
+    def test_converted_looks_the_same(self):
+        for name in HAND:
+            raw = hand_doc(name)
+            ov = twin_store.convert(raw, hand_auto(name))
+            self.assertEqual(ov["assets"], {"hide": ["zz-new"]})
+            lay, issues = self.look(name, ov)
+            lay["topology"].pop("pipes_mode", None)   # 冷站的走线交给改动层管，只多这个标记
+            self.assertEqual(issues, [])
+            self.assertEqual(lay, twin_site.compile_site(raw), name)
+            self.assertEqual(raw, hand_doc(name))
+
+    def test_hide_any_one_still_compiles(self):
+        for name in HAND:
+            ov = twin_store.convert(hand_doc(name), hand_auto(name))
+            for a in ov["base"]["assets"]:
+                lay, issues = self.look(name, {**ov, "assets": {"hide": ["zz-new", a["id"]]}})
+                self.assertEqual((issues, [i for i in lay["issues"] if i["level"] == "error" or i["code"] == "unknown_ref"]), ([], []), f"{name} {a['id']}")
+                self.assertNotIn(a["id"], [d["id"] for d in lay["devices"]])
+
+    def test_new_device_lands_in_tray_and_moves_nothing(self):
+        raw = hand_doc("st-chiller-01")
+        ov = twin_store.convert(raw, hand_auto("st-chiller-01"))
+        del ov["assets"]
+        lay, _ = self.look("st-chiller-01", ov)
+        nodes = dict(lay["view2d"]["nodes"])
+        y = nodes.pop("zz-new")[1]
+        self.assertEqual(nodes, raw["views"]["2d"]["nodes"])
+        self.assertGreater(y, max(p[1] for p in nodes.values()))
+
+    def test_new_device_code_taken_by_a_drawn_node(self):
+        auto = twin_auto.generate("x", [{"code": "ch1", "name": "撞名的泵", "device_type": "pump"}], [])
+        raw = hand_doc("st-chiller-01")
+        ov = twin_store.convert(raw, auto)
+        self.assertNotIn("assets", ov)
+        lay, issues = self.look("st-chiller-01", ov, auto)
+        self.assertEqual([i["path"] for i in issues], ["base.assets"])
+        self.assertEqual(len(lay["devices"]), len(raw["assets"]))
+
+    def test_manual_without_routes_ignores_the_drawn_ones(self):
+        ov = twin_store.convert(hand_doc("st-chiller-01"), hand_auto("st-chiller-01"))
+        ov["views"] = {"2d": {"nodes": {"ch1": [700, 480]}}}   # 走线全没了：底图那份是没挪过的坐标，不能用
+        self.assertNotIn("pipes", self.look("st-chiller-01", ov)[0]["view2d"])
+        ov["topology"]["pipes_mode"] = "auto"
+        self.assertEqual(len(self.look("st-chiller-01", ov)[0]["view2d"]["pipes"]), 22)
+
+    def test_bad_base_falls_back_to_auto(self):
+        for bad in ([], {}, "x", {"schema": twin_site.SCHEMA_V2}, {"version": 1, "devices": []}):
+            doc, issues = twin_store.apply(auto_base("st-demo-01"), {"schema": twin_store.OVERLAY_SCHEMA, "base": bad})
+            self.assertEqual([i["path"] for i in issues], ["base"], bad)
+            self.assertIn("v1", [a["id"] for a in doc["assets"]])
 
 
 if __name__ == "__main__":

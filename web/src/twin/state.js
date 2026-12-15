@@ -83,7 +83,8 @@ export function pipes2D(layout) {
     const out = [...new Set((layout.links || []).map(([a, b]) => `${a}>${b}`))].map((k) => byPair.get(k) || { id: k, a: [k.split('>')[0]], b: [k.split('>')[1]] })
     all = [...out, ...topo.filter((p) => v.pipes?.[p.id] && !out.includes(p))]
   }
-  const on2d = new Set(layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => d.id))
+  // 画成长母管的节点没有占位，接它的管道没折线就画不出来；管道归人管的图由 ports.js 的 barRoute 走线，照算
+  const manual = layout.topology?.pipes_mode === 'manual', on2d = new Set(layout.devices.filter((d) => v.nodes?.[d.id] && (manual || !v.bars?.[d.id])).map((d) => d.id))
   return all.filter((p) => v.pipes?.[p.id] || (on2d.has(p.a?.[0]) && on2d.has(p.b?.[0]) && p.a[0] !== p.b[0]))
 }
 

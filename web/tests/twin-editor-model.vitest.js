@@ -20,20 +20,26 @@ const chCtx = () => ({ auto: CHILLER, layout: CHILLER, freeze: vi.fn(() => { thr
 const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.freeze(o); Object.values(o).forEach(deepFreeze) } return o }
 
 /** 同 tests/test_twin_editor_cases.py 的 slim */
-function slim(lay, routes = false) {
+function slim(lay, routes = false, hand = false) {
   const out = { devices: lay.devices.map((d) => Object.fromEntries(['id', 'name', 'tag', 'type', 'template', 'view', 'band', 'type_label'].filter((k) => k in d).map((k) => [k, d[k]])
     .concat(Object.keys(d.points || {}).length ? [['points', Object.fromEntries(Object.entries(d.points).map(([k, v]) => [k, v.point || v]))]] : [], d.values_meta ? [['values_meta', d.values_meta]] : []))),
     links: lay.links, topology: { pipes: lay.topology.pipes.map(({ id, a, b }) => ({ id, a, b })) } }
   if (typeof lay.title === 'string') out.title = lay.title
   if (lay.view2d?.nodes && Object.keys(lay.view2d.nodes).length) out.view2d = { nodes: lay.view2d.nodes, size: lay.view2d.size }
   if (routes) { out.routes = lay.view2d?.pipes || {}; out.medium = Object.fromEntries(lay.topology.pipes.map((p) => [p.id, p.medium])) }
+  if (hand) {
+    lay.devices.forEach((d, i) => { for (const k of ['part_of', 'select', 'status_of', 'model3d']) if (k in d && (k !== 'model3d' || d[k] === null)) out.devices[i][k] = d[k] })
+    Object.assign(out.topology, { power: lay.topology.power, comm: lay.topology.comm }); out.signals = lay.signals; out.scene = lay.scene
+    if (lay.view2d?.bars) (out.view2d ||= {}).bars = lay.view2d.bars
+  }
   return out
 }
 
 describe('前后端一致：applyOverlay 和 twin_store.apply 同一批样例', () => {
   test.each(FX.cases.map((c) => [c.name, c]))('%s', (_, c) => {
-    const auto = deepFreeze(structuredClone(FX.stations[c.station])), ov = deepFreeze(structuredClone(c.overlay))
-    expect(slim(applyOverlay(auto, ov, FX.templates, FX.ports[c.station]), !!c.overlay.views?.['2d']?.pipes)).toEqual(c.expect)
+    const auto = deepFreeze(structuredClone(FX.stations[c.station])), hand = c.station.startsWith('hand:')
+    const ov = deepFreeze({ ...structuredClone(c.overlay), ...(hand && { base: JSON.parse(readFileSync(resolve(__dirname, `../../config/twin/${c.overlay.base}.json`), 'utf8')) }) })
+    expect(slim(applyOverlay(auto, ov, FX.templates, FX.ports[c.station]), !!c.overlay.views?.['2d']?.pipes, hand)).toEqual(c.expect)
   })
 })
 

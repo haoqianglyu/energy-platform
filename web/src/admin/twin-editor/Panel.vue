@@ -26,7 +26,7 @@ const props = defineProps({ templates: Array, binds: Array, points: Array, layou
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
-  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
+  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, hand: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
   mark: Object, marks: { type: Array, default: () => [] } })   // F3b：{ kind: 'note' | 'area', i, text, size }
 const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
   'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open', 'template', 'band'])
@@ -224,8 +224,8 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
       </section>
       <section class="border-b px-4 py-3" data-testid="twin-pipes-mode" :data-mode="manual ? 'manual' : 'auto'">
         <div class="flex items-center gap-2"><span class="text-xs font-medium text-muted-foreground">管道</span>
-          <span class="text-[13px]">{{ manual ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
-          <button v-if="manual" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
+          <span class="text-[13px]">{{ manual || hand ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
+          <button v-if="manual && !hand" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
         <p v-if="manual" class="mt-1 text-xs leading-relaxed text-muted-foreground">以后新加的设备要自己连。</p>
         <p v-if="broken" class="mt-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipes-broken">有 {{ broken }} 根管道接不上（另一头的设备已经不在图上，或者接口被后画的管道占了），看板不画。<button type="button" class="ml-1 font-medium text-primary hover:underline" data-testid="twin-pipes-drop-broken" @click="emit('drop-broken')">清掉</button></p>
       </section>
@@ -325,7 +325,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-hide" @click="emit('hide', selected)">
           <EyeOff class="size-4" />从图上隐藏<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">H</kbd></button>
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-reset" @click="emit('reset', selected)">
-          <Undo2 class="size-4" />回到自动位置</button>
+          <Undo2 class="size-4" />{{ hand ? '回到原来的位置' : '回到自动位置' }}</button>
       </footer>
     </div>
     </template>

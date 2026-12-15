@@ -1,6 +1,6 @@
 <script setup>
 // 孪生图编辑器（编辑器设计 §3，简易档 E2：外壳和拖动；视觉稿 m1-main / m2-drag / m4-conflict）。由 TwinEditorGate 在电脑宽度、有写能力时才加载。
-// 打开时读（§3.6）：项目、状态、草稿原文（draft_rev 一律用它的）、自动底图 preview?source=auto；没草稿但发布过改动层时从已发布的原文改起。
+// 打开时读（§3.6）：项目、状态、草稿原文（draft_rev 一律用它的）、底图 preview?source=base（自动的，或手画图转来的那份，§4.10）；没草稿但发布过改动层时从已发布的原文改起。
 // 画布画「自动底图 + 当前改动层」的即时合并（model.applyOverlay）；还没坐标的空压站按 freeze2D 的自动位置画（和看板一模一样），
 // 第一次拖动时 moveNode 先固化整张图再挪这一台，撤销栈里只算一步。状态没变（点一下没挪）不进撤销栈。
 // 保存：手动（顶栏 / ⌘S），saver.js 带 draft_rev；409 弹冲突窗。离开时有没保存的改动先问。
@@ -37,7 +37,7 @@ import Shortcuts from '../twin-editor/Shortcuts.vue'
 import Library from '../twin-editor/Library.vue'
 import AlignBar from '../twin-editor/AlignBar.vue'
 import { followEnds } from '../twin-editor/bends.js'
-import { setTemplate, templateLoss, setBand, parseBand } from '../twin-editor/model.js'
+import { handOf, setTemplate, templateLoss, setBand, parseBand } from '../twin-editor/model.js'
 import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twin-editor/marks.js'
 import { notesOf, areasOf } from '@/twin/marks.js'
 import { openPort, fixKey, setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
@@ -48,7 +48,7 @@ import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, opened, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
   isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
-import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, portOffset, insertSpot, routes2D } from '@/twin/ports.js'
+import { portLabel, inlinePorts, templatePorts, hasPort, anchorsOf, box2D, portOffset, insertSpot, routes2D } from '@/twin/ports.js'
 import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
@@ -58,7 +58,7 @@ import TwinView3D from '../components/TwinView3D.vue'
 import { twin3dOk } from '../twin3d.js'
 import { me } from '../me.js'
 import { api, errText } from '../api.js'
-import { canEditTwin, SOURCES, shortTime, issueRow } from '../twin.js'
+import { canEditTwin, SOURCES, shortTime, issueRow, twinErr } from '../twin.js'
 import '../twin-host.css'
 
 const route = useRoute(), router = useRouter(), sid = +route.params.id, tab = `/projects/${sid}?tab=twin`
@@ -131,7 +131,7 @@ const editing = computed(() => phase.value === 'ready' && !fullLay.value)
 const dirty = computed(() => editing.value && saver.dirty())
 
 // 自动底图收窄过的接口。读不到时 own 留 null，连管道那一步再读一次（不知道就存，服务端会把接到收窄口上的管道丢掉）
-const loadOwn = () => api.twinExport(sid, { source: 'auto' }).then((r) => { if (alive) own.value = Object.fromEntries((Array.isArray(r?.assets) ? r.assets : []).filter((a) => a && Array.isArray(a.ports)).map((a) => [a.id, a.ports])) }).catch(() => {})
+const loadOwn = () => api.twinExport(sid, { source: 'base' }).then((r) => { if (alive) own.value = Object.fromEntries((Array.isArray(r?.assets) ? r.assets : []).filter((a) => a && Array.isArray(a.ports)).map((a) => [a.id, a.ports])) }).catch(() => {})
 // 模板清单 + 本站测点（带最新值）。测点值会旧：打开下拉时、有绑定要靠它出读数时再读
 let libAt = 0
 const loadLib = () => { libAt = Date.now(); return api.twinLibrary(sid).then((r) => { if (!alive) return; if (Array.isArray(r?.templates)) tpls.value = r.templates; if (Array.isArray(r?.points)) points.value = r.points }).catch(() => {}) }
@@ -153,15 +153,16 @@ async function load() {
     const [p, s] = await Promise.all([api.project(sid), api.twin(sid)])
     title.value = [p.tenant?.name, p.name].filter(Boolean).join(' · '); st.value = s
     if (!canEditTwin(s)) { phase.value = 'denied'; return }
-    if (['repo', 'local'].includes(s.source)) { phase.value = 'file'; return }   // 客户看到的是文件：平台发布会盖掉手写内容（§3.5）
+    const isFile = ['repo', 'local'].includes(s.source), d0 = isFile ? await api.twinDraft(sid) : null
+    if (isFile && !handOf(d0.content)) { phase.value = 'file'; return }   // 客户看到的是文件：先转成可编辑的（§4.10），不然平台发布会盖掉手写内容（§3.5）
     const lib0 = loadLib()   // 读不到：格子按内置表出、右栏不出绑点位
     asked = false; loadOwn()
-    const [d, a] = await Promise.all([api.twinDraft(sid), api.twinPreview(sid, { source: 'auto' })])
+    const [d, a] = await Promise.all([d0 || api.twinDraft(sid), api.twinPreview(sid, { source: 'base' })])
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
     auto.value = a.layout; seenLay.value = null; loadSeen(s); hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
     mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
-    const lv = o.editable && local.read(sid, user()), lc = lv && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
+    const lv = o.editable && local.read(sid, user()), lc = lv && sameOverlay(lv.overlay.base ?? null, h.value.present.base ?? null) && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
     // 这个框不能点外面 / Esc 关掉（must）：关掉后一改就会用新内容盖掉这份副本，上次的改动就无声丢了，所以只给两个明确的选择
     else if (lc) ask.value = { must: true, title: '有上次没保存上的改动', text: `上次（${shortTime(lc.at)}）有 ${lc.count} 处改动没保存上，要恢复吗？`, acts: [
@@ -254,7 +255,8 @@ const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) =
 // 第一次固化前隐藏、之后又恢复的同理：固化时它不在图上，没有坐标可写，也进未摆放，由人摆。
 // 顶栏「基于…」：没发布过时编辑器总从自动图开始（TWIN_AUTO 关着也一样），别说成客户现在看到的那份。
 // 顶栏只放短的，客户现在看到的是哪份放在悬停提示里（长了会把按钮挤成两行）
-const baseLine = computed(() => (st.value?.published ? `基于第 ${st.value.published.seq} 版` : '基于自动图'))
+const isHand = computed(() => !!handOf(h.value?.present)), relayoutName = computed(() => (isHand.value ? '回到手画的位置' : '重新自动排布'))   // 手画图转来的（§4.10）
+const baseLine = computed(() => (st.value?.published ? `基于第 ${st.value.published.seq} 版` : isHand.value ? '基于手画图' : '基于自动图'))
 const baseHint = computed(() => { const s = st.value
   if (!s || s.published || s.source === 'auto' || !SOURCES[s.source]) return undefined   // 不认识的来源：别写出「是undefined」
   return `客户现在看到的是${s.source === 'default' ? '默认图' : SOURCES[s.source]}，发布后换成这张` })
@@ -370,7 +372,7 @@ function onDropBroken() { const n = broken.value.length; if (!editing.value || p
 const dangling = computed(() => { if (!manual.value || !shown.value) return []
   const N = shown.value.view2d?.nodes || {}, out = []
   for (const p of broken.value) {
-    const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && templatePorts(d).includes(m[1]) ? m : null })
+    const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && hasPort(d, m[1]) ? m : null })
     if (ends.every(Boolean)) continue   // 两头都在、只是接口被后画的管占了：那个口接得好好的，不画红圈
     const ok = ends.find(Boolean), d = ok && devOf(ok[0]), o = d && N[ok[0]] && portOffset(d, ok[1], box2D(d, autoLook(shown.value)))
     if (o) out.push({ x: N[ok[0]][0] + o[0], y: N[ok[0]][1] + o[1] })
@@ -419,6 +421,13 @@ function onBend(id, pts) {
   const was = manual.value
   pipeEdit((o) => setRoute(o, id, pts && !was ? onPorts(o, id, pts) : pts, ctx.value), pts ? '改走线' : '回到自动走线', pts ? '' : '已回到自动走线')
 }
+// 手画的图转成可编辑的（§4.10）：只存草稿，客户看到的不变。从哪份转由服务端定：草稿是整份的用草稿，否则客户看到的那份
+function askConvert() {
+  const s = st.value, mine = s?.draft?.mode === 'full', n = s?.devices?.unplaced || 0
+  ask.value = { title: '转成可编辑的图？', text: `${mine ? '会把这份导入的草稿转成可编辑的，接着在这里改。' : `会把客户现在看到的图做成草稿，接着在这里改。${s?.draft ? '现在的草稿会被替换。' : ''}`}${!mine && n ? `本站有、图上没画的 ${n} 台会放进「已隐藏」。` : ''}发布之前客户看到的不变。`,
+    acts: [{ label: '转', run: async () => {
+      try { await api.twinConvert(sid, { draft_rev: phase.value === 'file' ? s.draft_rev : saver.rev }); local.clear(sid, user()); ask.value = null; toast.success('转好了，可以改了'); await load() } catch (e) { toast.error(`没转成：${e?.code === 'twin_invalid' ? e.items?.find((i) => i.level === 'error')?.msg || '这张图本身有错误' : twinErr(e)}`); if (e?.code === 'draft_conflict') load() }
+    } }] } }
 function askGiveBack() { ask.value = { title: '把管道交还自动？', text: `手画的管道会全部丢掉，管道回到按设备清单自动连。可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '交还自动', variant: 'destructive', run: () => { act(giveBackPipes(h.value.present), '把管道交还自动'); asked = false; selPipe.value = null; say('管道已交还自动') } }] } }
 const TOOL_SAY = { pipe: '管道工具：从一个接口拖到另一个接口', note: '文字工具：在画布上点一下，直接打字', area: '区域框工具：在画布上拖出一个框', select: '选择工具' }
@@ -477,7 +486,7 @@ const keyOpts = computed(() => { if (!keyPipe.value || !shown.value) return { fr
   return { from: me ? free(me) : [], to: on.filter((d) => d.id !== sel.value).flatMap(free) } })
 async function onKeyConnect(from, to) { keyPipe.value = false; onConnect({ from, to }); await nextTick(); if (sel.value) canvas.value?.focusNode(sel.value) }
 function onTitle(t) { act(setTitle(h.value.present, t, ctx.value), '改标题') }
-function onReset(id) { act(resetNode(h.value.present, id, ctx.value), `回到自动位置 ${nameOf(id)}`); say(`${nameOf(id)} 回到了自动位置`) }
+function onReset(id) { const w = isHand.value ? '原来的' : '自动'; act(resetNode(h.value.present, id, ctx.value), `回到${w}位置 ${nameOf(id)}`); say(`${nameOf(id)} 回到了${w}位置`) }
 // 已隐藏设备在右栏清单里显示隐藏前图上的名字（改过名的话，名字在 stash 里）
 const hiddenNames = computed(() => Object.fromEntries(hidden.value.map((id) => [id, stash.get(id)?.patch]).filter(([, p]) => p)))
 const canvas = ref(null), panel = ref(null)
@@ -610,8 +619,10 @@ async function cfOverwrite() {
 
 // 确认框：重新自动排布、离开时有没保存的改动
 const ask = ref(null), busy = ref(false)
-const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。${hasMarks(h.value.present, ctx.value) ? '文字和区域框留在原处，可能要重新对一下。' : ''}可以撤销（${kbd('⌘Z')}）。`,
-  acts: [{ label: '重新排布', run: () => act(relayout(h.value.present, ctx.value, hasMarks(h.value.present, ctx.value)), '重新自动排布') }] } }
+const askRelayout = () => { const run = () => act(relayout(h.value.present, ctx.value, hasMarks(h.value.present, ctx.value)), relayoutName.value, isHand.value)   // 手画图：坐标和走线一起换回去，线不用再跟一次
+  if (isHand.value) { ask.value = { title: '清掉全部手工位置？', text: `所有设备和管道走线回到手画图原来的样子。名称、绑定、隐藏不受影响。可以撤销（${kbd('⌘Z')}）。`, acts: [{ label: '回到原来的位置', run }] }; return }
+  ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。${hasMarks(h.value.present, ctx.value) ? '文字和区域框留在原处，可能要重新对一下。' : ''}可以撤销（${kbd('⌘Z')}）。`,
+  acts: [{ label: '重新排布', run }] } }
 let bypass = false
 onBeforeRouteLeave((to) => {
   if (bypass || !dirty.value) return true
@@ -741,7 +752,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canUndo(h)" :title="UNDO" :aria-label="UNDO" data-testid="twin-undo" @click="doUndo"><Undo2 class="size-4" /></button>
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
-        <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" aria-label="重新自动排布：清掉全部手工位置" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-2xl:hidden">重新自动排布</span></button>
+        <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" :aria-label="`${relayoutName}：清掉全部手工位置`" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-2xl:hidden">{{ relayoutName }}</span></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
         <div class="inline-flex h-8 flex-none items-center gap-0.5 rounded-lg bg-muted p-0.75" role="group" aria-label="工具" data-testid="twin-tools">
           <button v-for="t in [{ k: 'select', label: '选择', key: 'V', icon: MousePointer2 }, { k: 'pipe', label: '管道', key: 'P', icon: Spline }, { k: 'note', label: '文字', key: 'T', icon: Type }, { k: 'area', label: '区域', key: 'R', icon: SquareDashed }]" :key="t.k" type="button" :disabled="preview"
@@ -779,7 +790,8 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <div class="w-full max-w-md rounded-2xl border bg-card shadow-sm">
           <Notice v-if="phase === 'denied'" :icon="Lock" title="没有编辑权限" text="这个项目的孪生图你只能看，不能改。调整孪生图请联系服务商。" :to="tab" />
           <Notice v-else-if="phase === 'file'" :icon="FileLock2" title="这个站的图现在由文件管" :to="tab"
-            :text="`客户现在看到的是${SOURCES[st?.source]}。在这里发布会改成『自动图 + 你的改动』，手写的内容不会带过来。要接管请先在页签里导入那份文件。`" />
+            :text="`客户现在看到的是${SOURCES[st?.source]}。转一下就能在这里接着改，图不会变样。`">
+            <Button variant="outline" class="h-11" data-testid="twin-convert" @click="askConvert"><Pencil />转成可编辑的图</Button></Notice>
           <Notice v-else-if="phase === 'empty'" :icon="Box" title="还没有设备，所以没有图" text="先在设备配置里录入设备，再回来摆图。" :to="tab" />
           <Notice v-else :icon="CircleAlert" :title="`没打开：${err}`" text="可能是网络或服务器出了问题。" :to="tab">
             <Button variant="outline" class="h-11" data-testid="twin-editor-retry" @click="load"><RotateCw />重试</Button></Notice>
@@ -789,7 +801,8 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <p v-if="fb3d && mode !== '3d'" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" role="status" data-testid="twin-3d-fallback">
           <TriangleAlert class="size-4" />{{ fb3d }}<button type="button" class="font-medium text-primary hover:underline" data-testid="twin-3d-retry" @click="setMode('3d')">再试一次</button></p>
         <p v-else-if="fullLay && mode !== '3d'" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
-          <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
+          <TriangleAlert class="size-4" />这张图是整份导入的文件，要先转一下才能改。
+          <button type="button" class="font-medium text-primary hover:underline" data-testid="twin-convert" @click="askConvert">转成可编辑的图</button></p>
         <div v-if="mode === '3d'" class="relative flex min-w-0 flex-1 flex-col bg-[var(--tw-bg)]">
           <p class="flex h-9 flex-none items-center justify-center gap-2 border-b px-4 text-[12.5px]" :class="unpublished && !fullLay ? 'bg-warning/15 font-medium text-warning-ink' : 'bg-card text-muted-foreground'"
              :data-state="unpublished && !fullLay ? 'draft' : 'same'" data-testid="twin-3d-banner">
@@ -800,7 +813,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <Library v-if="mode !== '3d' && editing && !preview && libOpen" ref="lib" :class="narrowL && 'absolute inset-y-0 left-0 z-20 shadow-xl'" :auto="auto" :layout="shown" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames"
           :tiles="tiles" :selected="sel" :group="group" :placing="placing" :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href"
           @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => { placing = it; if (it) tool = 'select' }" @drop-key="onDropKey" @restore="onRestore" :tool="tool" @tool="(t) => setTool(tool === t ? 'select' : t)" />
-        <Canvas v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="plive.live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
+        <Canvas :hand="isHand" v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="plive.live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
           @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
@@ -810,7 +823,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
-          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack"
+          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :hand="isHand" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack"
           :mark="markInfo" :marks="marks" @mark-pick="(m) => pickMark(m)" @mark-set="onMarkSet" @mark-del="onMarkDel" />
       </template>
     </main>

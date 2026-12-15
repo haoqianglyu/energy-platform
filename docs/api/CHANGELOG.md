@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-15 · 孪生图编辑器 F5：手画的图转成可编辑的
+
+- 新增 `POST /api/admin/projects/{station_id}/twin/convert`（`draft_rev`）：仓库 / 主机文件管的、整份导入的图转成改动层草稿，替换现有草稿，不发布。权限同存草稿。没有手画图或已经能编辑 → 409 `nothing_to_convert`；手画图本身有错误 → 422 `twin_invalid`。返回同导入接口。
+- 改动层（`newco.twin.overlay/1`）多一个可选字段 `base`：一份 schema 2 文档，有它时合并用它当底图，不用自动底图。没有 `base` 的改动层结果不变。
+- `GET …/twin/preview`、`GET …/twin/export` 的 `source` 多一种 `base`：编辑器叠改动用的底图。导出它要写权限。
+
 ## 2026-12-15 · 孪生图编辑器 F4c：模板清单带 3D 模型，发布校验压力带
 
 - `GET /api/admin/projects/{station_id}/twin/library`：`templates` 每项多 `model`（`{ type, params }`；一体机内含件为 null）。编辑器换模板后 3D 预览要用。

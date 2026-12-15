@@ -46,8 +46,14 @@ describe('两头的设备挪了', () => {
     expect(followEnds(FIVE, [5, 5], [5, 5])).toEqual(FIVE.map(([x, y]) => [x + 5, y + 5]))
     expect(followEnds(FIVE, [0, 0], [0, 0])).toBe(FIVE)
   })
-  test('保不住 → 退回自动：直管错开、靠近设备的那一段会倒着插回设备里', () => {
-    expect(followEnds([[0, 0], [100, 0]], [0, 10], [0, 0])).toBeNull()
+  test('直管错开了：正中补一个台阶，两头仍从原来的地方、朝原来的方向进出（冷站的竖管）', () => {
+    expect(followEnds([[520, 272], [520, 318]], [0, 0], [60, 50])).toEqual([[520, 272], [520, 320], [580, 320], [580, 368]])
+    expect(followEnds([[520, 483], [520, 422]], [0, 0], [60, 10])).toEqual([[520, 483], [520, 458], [580, 458], [580, 432]])
+    expect(followEnds([[0, 0], [100, 0]], [0, 10], [0, 0])).toEqual([[0, 10], [50, 10], [50, 0], [100, 0]])
+  })
+  test('保不住 → 退回自动：直管错开又放不下台阶、靠近设备的那一段会倒着插回设备里', () => {
+    expect(followEnds([[0, 0], [100, 0]], [90, 10], [0, 0])).toBeNull(); expect(followEnds([[0, 0], [100, 0]], [120, 10], [0, 0])).toBeNull()
+    expect(followEnds([[0, 0], [100, 0]], [120, 0], [0, 0])).toBeNull(); expect(followEnds([[0, 0], [0, 10]], [5, 0], [0, 0])).toBeNull()
     expect(followEnds([[0, 0], [100, 0]], [10, 0], [0, 0])).toEqual([[10, 0], [100, 0]])
     expect(followEnds(FIVE, [60, 0], [0, 0])).toBeNull()   // 起点挪到第一个拐点右边
     const U = [[0, 0], [40, 0], [40, 100], [0, 100]]   // 出口接出口的 U 形管：中间段缩没了
@@ -55,7 +61,7 @@ describe('两头的设备挪了', () => {
     expect(followEnds([[0, 0], [50, 20]], [0, 1], [0, 0])).toBeNull()   // 斜线（手写的）：一动就退回自动
   })
   test('整张图：动了的调，保不住的去掉并报出来，没动的、认不出两头的原样', () => {
-    const r = followPipes({ a: FIVE, b: [[0, 0], [100, 0]], c: Z, x: Z }, { a: ['p', 'q'], b: ['p', 'r'], c: ['q', 'r'] }, { p: [0, 0], q: [1, 1], r: [2, 2] }, { p: [0, 10], q: [1, 1], r: [2, 2] })
+    const r = followPipes({ a: FIVE, b: [[0, 0], [10, 0]], c: Z, x: Z }, { a: ['p', 'q'], b: ['p', 'r'], c: ['q', 'r'] }, { p: [0, 0], q: [1, 1], r: [2, 2] }, { p: [0, 10], q: [1, 1], r: [2, 2] })
     expect(r.lost).toEqual(['b']); expect(Object.keys(r.pipes)).toEqual(['a', 'c', 'x'])
     expect(r.pipes.c).toBe(Z); expect(r.pipes.x).toBe(Z); expect(r.pipes.a[1]).toEqual([40, 10])
   })

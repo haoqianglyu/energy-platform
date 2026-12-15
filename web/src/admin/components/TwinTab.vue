@@ -149,7 +149,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <div class="mt-1 flex flex-wrap items-center gap-2"><b class="text-lg" data-testid="twin-source">{{ st.source === 'db' ? `第 ${st.published.seq} 版` : SOURCES[st.source] }}</b>
             <Badge v-if="st.source === 'db'" variant="outline" class="border-success/40 bg-success/10 text-success-ink"><span class="size-1.5 rounded-full bg-success" />平台已发布</Badge></div>
           <p class="mt-0.5 text-xs text-muted-foreground">{{ st.published ? `${st.published.created_by || '—'} 发布于 ${shortTime(st.published.created_at)}`
-            : st.source === 'local' ? '重建容器会丢，建议导入后发布' : st.source === 'default' ? '自动图还没对这个站开启' : '按设备清单自动生成' }}</p>
+            : st.source === 'local' ? '重建容器会丢，建议进编辑器转成可编辑的图再发布' : st.source === 'default' ? '自动图还没对这个站开启' : '按设备清单自动生成' }}</p>
           <p v-if="st.fallback" class="mt-1 text-xs text-warning-ink">{{ st.fallback }}</p>
           <div class="mt-2 flex flex-wrap items-center gap-1 text-[11px] max-md:hidden" title="按这个顺序取第一份有的。在平台上发布过就以平台为准；撤回发布才回到后面的来源。">
             <template v-for="(k, i) in CHAIN" :key="k"><span v-if="i" class="text-muted-foreground">›</span>

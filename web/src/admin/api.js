@@ -214,6 +214,7 @@ export const api = {
   twinPreview: (sid, src) => req('GET', `/admin/projects/${sid}/twin/preview?${qs(src)}`),
   twinVersions: (sid, params = {}) => req('GET', `/admin/projects/${sid}/twin/versions?${qs(params)}`),
   twinExport: (sid, src) => req('GET', `/admin/projects/${sid}/twin/export?${qs(src)}`),
+  twinConvert: (sid, b) => req('POST', `/admin/projects/${sid}/twin/convert`, b),   // {draft_rev}：手画的图转成可编辑的草稿
   twinImport: (sid, b) => req('POST', `/admin/projects/${sid}/twin/import`, b),   // {draft_rev, content, check_only?}
   twinDiscard: (sid, draft_rev) => req('DELETE', `/admin/projects/${sid}/twin/draft?${qs({ draft_rev })}`),
   twinPublish: (sid, b) => req('POST', `/admin/projects/${sid}/twin/publish`, b),   // {draft_rev, note?}

@@ -1080,7 +1080,7 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
     return lay, {"source": source, "tried": tried, "error": raw_error or warning, "issues": found, "fail_issues": fail,
-                 "ctx": {"devs": devs, "every": every, "pstat": pstat, "stype": stype}}
+                 "ctx": {"devs": devs, "every": every, "pstat": pstat, "every_pstat": every_pstat, "stype": stype}}
 
 
 @app.get("/api/admin/model-library", tags=[T.DEVICES])

@@ -52,13 +52,17 @@ function autoAssets(lay) {
     ...(d.type === 'header' && { ports: ['a', 'b'] }) }))
 }
 
+// 手画图的站（newco.mock.twinBoard = chiller）：没发布过时图由仓库文件管，编辑器里要先「转成可编辑的图」（F5）
+const drawn = (lay) => !!lay.view2d?.bars
+const handDoc = (lay) => ({ schema: 'newco.twin.site/2', assets: lay.devices.map((d) => ({ id: d.id, template: d.template, device: d.device, name: d.name, tag: d.tag })), topology: { pipes: lay.topology.pipes.map(({ a, b, ...p }) => ({ ...p, from: a.join(':'), to: b.join(':') })) }, views: { '2d': lay.view2d } })
+
 function evaluate(s, kind, base) {
   const lay = base(), issues = []
-  if (!lay.devices.some((d) => d.id === 'c4')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
+  if (!drawn(lay) && !lay.devices.some((d) => d.id === 'c4')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
     lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', meter_tag: 'EM-04', points: { p_kw: { point: 'meter-c4:p_total', status: 'active' } } }); lay.links.push(['c4', 'v1'])
   }
   withTopology(lay)
-  if (kind === 'draft') {
+  if (kind === 'draft' && !drawn(lay)) {
     // msg 和后端 twin_site 一样带位置前缀，界面上由 issueText 换成人话
     issues.push({ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' },
       { level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
@@ -67,7 +71,7 @@ function evaluate(s, kind, base) {
     if (nodes && Object.keys(nodes).length && !('c4' in nodes)) issues.unshift({ level: 'warn', code: 'new_device', msg: '本站有这台设备，图上还没摆。', device: 'c4', name: '4# 空压机' })
     if (caseOf() === 'error') issues.unshift({ level: 'error', code: 'dangling_pipe', msg: '悬空管道 P-7：只有一端（起点是「冷干机 · 出口」，终点是空的）。接到设备接口上，或者删掉这根管。', ref: 'd1', path: 'topology.pipes[6]' })
   }
-  if (kind === 'published' || kind === 'version') issues.push({ level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
+  if ((kind === 'published' || kind === 'version') && !drawn(lay)) issues.push({ level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
   const counts = { error: 0, warn: 0, info: 0 }; issues.forEach((i) => counts[i.level]++)
   const total = lay.devices.filter((d) => d.type === 'compressor' || d.type === 'tank').length
   return { layout: lay, issues, counts, devices: { total, on_map: total, unplaced: 0, hidden: 0 } }
@@ -90,7 +94,7 @@ const libPoints = () => [...[1, 2, 3, 4].flatMap((i) => [PT(`meter-c${i}`, `${i}
   PT('d1', '冷干机', 'dp', '进出口压差', 'kPa', 12), PT('fm-01', '车间流量计', 'flow_m3h', '瞬时流量', 'm³/h', 1260.4), PT('fm-01', '车间流量计', 'temp_c', '气温', '℃', 28.5, null, { age_s: 190 })]
 const vout = (s, v) => { const { content, ...x } = v; return { ...x, current: v.id === s.published } }
 const draftMeta = (s) => s.draft && { mode: s.draft_mode, by: s.by, at: s.at, base_seq: s.versions.find((v) => v.id === s.published)?.seq ?? null, changes: 3, summary: '移动 3 台' }
-const source = (s) => (s.published ? 'db' : 'auto')
+const source = (s, lay) => (s.published ? 'db' : drawn(lay) ? 'repo' : 'auto')
 // 只读角色看问题清单：同后端 _for_reader——不含外部信息的码原样（去掉 ref），其余只给级别、码和一句通用说明
 const SAFE = ['device_gone', 'point_gone', 'pipe_dropped', 'overlay_orphan', 'overlay_bad', 'new_device']
 const READER_MSG = { error: '这一份有错误，画不出来或不能发布（详情只给能编辑的人看）', warn: '有一处不完整（详情只给能编辑的人看）', info: '系统已自动处理一处（详情只给能编辑的人看）' }
@@ -114,7 +118,7 @@ export function twinApi(method, p, q, body, me, ctx) {
   const newVersion = (mode, content, note, rb) => { const v = { id: Math.max(0, ...s.versions.map((x) => x.id)) + 1, seq: s.versions.length + 1, mode, note, created_at: now, created_by: me?.display_name || '我', rollback_of_seq: rb, content }; s.versions.push(v); s.published = v.id; return v }
   if (method === 'GET' && act === '') {
     const ev = evaluate(s, s.draft ? 'draft' : 'published', ctx.layout)
-    return ok({ station_id: st.id, station_code: st.code, twin_auto: true, source: source(s), fallback: null, published: pub ? vout(s, pub) : null,
+    return ok({ station_id: st.id, station_code: st.code, twin_auto: true, source: source(s, ctx.layout()), fallback: null, published: pub ? vout(s, pub) : null,
       draft_rev: s.rev, draft: draftMeta(s), issues: { of: s.draft ? 'draft' : 'current', ...ev.counts }, devices: evaluate(s, 'published', ctx.layout).devices, can_edit: canEdit })
   }
   if (method === 'GET' && act === 'preview') {
@@ -159,6 +163,13 @@ export function twinApi(method, p, q, body, me, ctx) {
   if (method === 'DELETE' && act === 'draft') {
     const c = conflict(+q.get('draft_rev')); if (c) return c
     Object.assign(s, { draft: null, draft_mode: null, rev: s.rev + 1 }); return ok({ ok: true, draft_rev: s.rev })
+  }
+  if (method === 'POST' && act === 'convert') {
+    const cf = conflict(body.draft_rev); if (cf) return cf
+    const lay = ctx.layout(); if (!drawn(lay) || s.published) return err(409, '这个站没有手画图，或者已经能在编辑器里改', 'nothing_to_convert')
+    const pipes = lay.topology.pipes.map(({ a, b, pa, pb, ...x }) => x)
+    Object.assign(s, { draft: { schema: OVERLAY, base: handDoc(lay), topology: { pipes_mode: 'manual', pipes }, views: { '2d': { pipes: lay.view2d.pipes } } }, draft_mode: 'overlay', rev: s.rev + 1, by: me?.display_name || '我', at: now })
+    return ok({ saved: true, mode: 'overlay', draft_rev: s.rev, issues: [], counts: { error: 0, warn: 0, info: 0 } })
   }
   if (method === 'POST' && act === 'import') {
     const c = body.content, bad = []

@@ -38,7 +38,7 @@ import { snapMove, snapGrid, TOL } from './snap.js'
 import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
 import { kbd, typing } from './keys.js'
 
-const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean,
+const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean, hand: Boolean,
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, placing: Object, ghosts: Object,
   tool: { type: String, default: 'select' }, used: { type: Array, default: () => [] }, pipe: String, medium: { type: String, default: 'air' },
   dangling: { type: Array, default: () => [] }, mark: Object })
@@ -50,9 +50,14 @@ const drag = shallowRef(null), pan = shallowRef(null), space = ref(false)
 const vb = computed(() => [v.value.x, v.value.y, size.value.w / v.value.z, size.value.h / v.value.z])
 const SVG_STYLE = { width: '100%', height: '100%' }
 
+// 手画的冷站图：温湿度、配电柜画在图上方那排读数卡里，图上没有本体，不参与选框、吸附、小地图（看板一直这么画，TwinSchematic2D 的 INFO）
+const inStrip = (d) => !autoLook(props.layout) && (d.type === 'sensor' || d.type === 'panel') && d.template !== 'flowmeter.emf'   // 流量计画在图上
+// 那排读数卡浮在画布顶上（不占高度，图上的坐标和鼠标才对得上）；strip = 它占的高度，适应窗口、提示条让开它
+const strip = ref(0)
+const measureStrip = () => { const h = el.value?.querySelector('.tsc-info')?.offsetHeight; strip.value = h ? h + 10 : 0 }
 // 设备占位（中心 + 宽高，同自动排布图的 boxH）：吸附、选中框、未摆放框都按它
 const boxes = computed(() => { const V = props.layout?.view2d || {}
-  return (props.layout?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => ({ id: d.id, name: d.name, x: +V.nodes[d.id][0], y: +V.nodes[d.id][1], ...boxH(d) })) })
+  return (props.layout?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id] && !(inStrip(d) && !props.unplaced.includes(d.id))).map((d) => ({ id: d.id, name: d.name, x: +V.nodes[d.id][0], y: +V.nodes[d.id][1], ...boxH(d) })) })
 const boxOf = (id) => boxes.value.find((b) => b.id === id)
 // 拖动中：被拖的那几台换成当前位置、排到最后（画在最上面）再交给渲染器，管道跟着重走。从左栏拖示意图元时多一台影子（PHANTOM）
 const PHANTOM = '__twin-new__'
@@ -293,7 +298,10 @@ function wheel(e) {
 }
 const zoomBy = (k) => { v.value = zoomAt(v.value, v.value.z * k, size.value.w / 2, size.value.h / 2) }
 const zoomTo = (z) => zoomBy(clampZ(z) / v.value.z)
-const fit = () => { if (props.layout && size.value.w) v.value = fitView(frame2D(props.layout), size.value.w, size.value.h - 44) }   // 底下 44 留给缩放条
+const fit = () => { if (!props.layout || !size.value.w) return
+  measureStrip()
+  const f = fitView(frame2D(props.layout), size.value.w, size.value.h - 44 - strip.value)   // 底下 44 留给缩放条，顶上让开读数卡
+  v.value = { ...f, y: f.y - strip.value / f.z } }
 /** 让一台设备露出来（右栏清单点名字、问题条「定位」、?select= 进来）：已经整个在可见区里（留 40 px 边，底下再让出缩放条）就不动，
  *  否则挪到画布正中；缩放不变 */
 function focusOn(id) {
@@ -553,7 +561,7 @@ onMounted(() => {
   addEventListener('keydown', key, true); addEventListener('keyup', key, true)
 })
 // 第一次量到尺寸：适应窗口；?select= 进来（问题清单「去摆放」）再对着那台
-watch(() => [size.value.w, !!props.layout], () => { if (!fitted && size.value.w && props.layout) { fitted = true; fit(); if (props.selected) focusOn(props.selected) } })
+watch(() => [size.value.w, !!props.layout], () => { if (!fitted && size.value.w && props.layout) { fitted = true; fit(); if (props.selected) focusOn(props.selected); nextTick(() => { measureStrip(); if (strip.value) { fit(); if (props.selected) focusOn(props.selected) } }) } })   // 读数卡要等图画出来才量得到
 onBeforeUnmount(() => { ro?.disconnect(); stop(); removeEventListener('keydown', key, true); removeEventListener('keyup', key, true); removeEventListener('blur', blur) })
 // 点阵间距 = 吸附步长 10 px（snap.js GRID）× 缩放；缩到 75% 以下点太密，隔一个画一个（仍落在格点上）
 const dots = computed(() => { if (!grid.value || props.preview) return { backgroundImage: 'none' }
@@ -680,7 +688,7 @@ function mmKey(e) {
       </template>
     </TwinSchematic2D>
     <input v-if="tx" ref="txEl" :value="tx.text" @input="tx && (tx.text = $event.target.value)" class="ted-text" :style="txStyle" :maxlength="tx.kind === 'area' ? 30 : 80" :aria-label="tx.kind === 'area' ? '区域框标题' : '文字内容'" :placeholder="tx.kind === 'area' ? '标题，可以不写' : '打字，回车完成'" data-testid="twin-text" @keydown="txKey" @blur="doneText(true)" @pointerdown.stop @dblclick.stop />
-    <Transition name="ted-fade"><div v-if="marking || dragHint !== null || (placing && !preview) || pipeHint ? true : hint" class="ted-hint" :class="pd?.snap && (pd.ok ? 'ted-hint-ok' : 'ted-hint-bad')" data-testid="twin-hint">
+    <Transition name="ted-fade"><div v-if="marking || dragHint !== null || (placing && !preview) || pipeHint ? true : hint" class="ted-hint" :style="strip ? { top: `${strip + 14}px` } : null" :class="pd?.snap && (pd.ok ? 'ted-hint-ok' : 'ted-hint-bad')" data-testid="twin-hint">
       <template v-if="marking"><span>{{ tool === 'note' ? '在画布上点一下，直接打字 · 回车完成' : '在画布上拖出一个框 · 松开打标题' }}</span><kbd>Esc</kbd><span class="opacity-70">回到选择</span></template>
       <template v-else-if="pipeHint === 'idle'"><span>从接口拖到另一个接口 · 松开完成</span><kbd>Esc</kbd><span class="opacity-70">取消</span><kbd>V</kbd><span class="opacity-70">回到选择</span></template>
       <template v-else-if="pipeHint"><span>{{ pipeHint }}</span><kbd>Esc</kbd><span class="opacity-70">取消</span></template>
@@ -699,7 +707,7 @@ function mmKey(e) {
       </template>
       <template v-else>
         <button type="button" :class="BTN" class="w-7 justify-center px-0" title="从图上隐藏（H）" aria-label="从图上隐藏" data-testid="twin-mini-hide" @click="emit('hide', selected)"><EyeOff class="size-3.5" /></button>
-        <button type="button" :class="BTN" class="w-7 justify-center px-0" title="回到自动位置" aria-label="回到自动位置" data-testid="twin-mini-reset" @click="emit('reset', selected)"><Undo2 class="size-3.5" /></button>
+        <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="hand ? '回到原来的位置' : '回到自动位置'" :aria-label="hand ? '回到原来的位置' : '回到自动位置'" data-testid="twin-mini-reset" @click="emit('reset', selected)"><Undo2 class="size-3.5" /></button>
       </template>
     </div>
     <div v-if="drag?.lib && drag.moved && drag.out" class="ted-libghost" :style="{ left: drag.cx + 'px', top: drag.cy + 'px' }" data-testid="twin-lib-ghost">{{ dragName }}</div>
@@ -728,6 +736,8 @@ function mmKey(e) {
 .ted-stage:focus{outline:none}.ted-stage:focus-visible{outline:2px solid var(--ui-ring);outline-offset:-2px}   /* Esc 取消选中后焦点在画布本身 */
 .ted-stage{position:relative;flex:1;min-width:0;overflow:hidden;touch-action:none;user-select:none;background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px)}
 .ted-stage .tsc-root,.ted-stage .tsc-wrap{height:100%}
+.ted-stage .tsc-info{position:absolute;inset:10px 10px auto;z-index:1;margin:0;pointer-events:none}
+.ted-stage .tsc-info .tsc-ic{pointer-events:auto}
 .ted-stage .tw-node,.ted-stage .tsc-node{cursor:grab}
 .ted-stage.ted-preview .tw-node{cursor:default}
 .ted-stage.ted-dragging,.ted-stage.ted-dragging .tw-node{cursor:grabbing}
