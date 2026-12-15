@@ -25,7 +25,7 @@ const m = computed(() => d.value.snapshot.model)
 const specs = computed(() => (d.value.snapshot.specs || []).filter((s) => s.suffix))
 const lint = computed(() => (d.value.lint_report || []).flatMap((r) => r.items.map((x) => ({ ...x, at: `${r.variant} v${r.version}` }))))
 const notes = computed(() => [['型号', m.value.note], ...(d.value.snapshot.variants || []).map((v) => [`用法 ${v.code}`, v.note]), ...d.value.profile_notes.map((p) => [`点表 ${p.variant} v${p.version}`, p.note])].filter(([, t]) => t))
-const why = (p) => [[p.fresh_devices, '台跑这一版的时间不够'], [p.simulated_devices, '台用过模拟数据'], [p.overridden_devices, '台改过倍率、量程或字节序']].filter(([n]) => n).map(([n, t]) => n + t).join('，')
+const why = (p) => [[p.fresh_devices, '台跑这一版的时间不够'], [p.simulated_devices, '台用过模拟数据'], [p.overridden_devices, '台改过倍率、量程或字节序']].filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join('，')
 const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-sm text-muted-foreground'
 </script>
 
@@ -71,8 +71,8 @@ const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-
             <div v-for="v in p.devices" :key="v.device_id" class="border-t px-3 py-2">
               <p class="text-sm break-words">{{ v.station_name }}，{{ v.name || v.code }}<span v-if="!v.ok" class="text-destructive">，没达标</span></p>
               <ul class="mt-1 divide-y">
-                <li v-for="x in v.points.map(pointRow)" :key="x.key" class="grid grid-cols-2 gap-x-4 gap-y-0.5 py-1.5 text-xs tabular-nums sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1.6fr)]">
-                  <span class="font-mono break-all">{{ x.key }}</span><span>有效率 {{ x.ratio }}<span v-if="x.bad" class="text-muted-foreground">，坏值 {{ x.bad }}</span></span>
+                <li v-for="x in v.points.map(pointRow)" :key="x.key" class="grid grid-cols-2 gap-x-4 gap-y-0.5 py-1.5 text-xs tabular-nums sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1.4fr)_minmax(0,1.6fr)_minmax(0,1.4fr)]">
+                  <span class="font-mono break-all">{{ x.key }}</span><span>有效率 {{ x.ratio }}<span v-if="x.bad" class="whitespace-nowrap text-muted-foreground">，坏值 {{ x.bad }}</span></span>
                   <span :class="x.out && 'text-destructive'">实测 {{ x.seen }}<template v-if="x.out">，超量程</template></span><span class="text-muted-foreground">量程 {{ x.range }}</span></li>
               </ul>
             </div>
@@ -91,7 +91,7 @@ const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-
         <p :class="muted">看看有没有客户名、项目名。有就驳回，让服务商改掉。</p>
         <dl class="grid grid-cols-[minmax(5rem,auto)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
           <template v-if="specs.length"><dt class="text-muted-foreground">规格</dt><dd class="break-words">{{ specs.map((s) => s.model_no).join('、') }}</dd></template>
-          <template v-for="([k, t], i) in notes" :key="i"><dt class="break-all text-muted-foreground">{{ k }}备注</dt><dd class="break-words">{{ t }}</dd></template>
+          <template v-for="([k, t], i) in notes" :key="i"><dt class="break-all text-muted-foreground">{{ k }} 备注</dt><dd class="break-words">{{ t }}</dd></template>
         </dl>
         <p v-if="!specs.length && !notes.length" class="text-sm">没有规格，也没有备注。</p>
       </section>
