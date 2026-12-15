@@ -305,6 +305,20 @@ class HandDrawnTest(unittest.TestCase):
         ov["views"] = {"2d": {"nodes": {a: [1200, 900]}}}
         self.assertEqual(self.look("st-lab-01", ov)[0]["view2d"]["pipes"], {})
 
+    def test_unnamed_pipes_keep_their_numbers(self):
+        """底图的管道没写编号：隐藏一台去掉一根以后，别的管道的编号不往前挪（Opus #240 建议 1）。"""
+        def doc(*ids):
+            pipes = [{"from": f"c{i}:out", "to": f"v:in{i}", "medium": "air", **({"id": k} if k else {})} for i, k in enumerate(ids, 1)]
+            return {"schema": twin_site.SCHEMA_V2, "station": "x", "assets": [*({"id": f"c{i}", "template": "compressor.screw", "name": f"c{i}"} for i in (1, 2, 3)), {"id": "v", "template": "tank.vertical", "name": "v"}],
+                    "topology": {"pipes": pipes}, "views": {"2d": {"nodes": {"c1": [100, 100], "c2": [100, 300], "c3": [100, 500], "v": [500, 300]}, "pipes": {"p2": [[140, 300], [460, 300]]}}}}
+        for ids in ((None, None, None), ("p1", "p2", None)):
+            auto = {"schema": twin_site.SCHEMA_V2, "station": "x", "assets": [], "bindings": {}}
+            ov = twin_store.convert(doc(*ids), auto)
+            ov["assets"] = {"hide": ["c1"]}
+            lay = twin_site.compile_site(twin_store.apply(auto, ov)[0])
+            self.assertEqual([i for i in lay["issues"] if i["level"] == "error"], [])
+            self.assertEqual({p["id"]: p["a"][0] for p in lay["topology"]["pipes"]}, {"p2": "c2", "p3": "c3"}, ids)
+
     def test_manual_without_routes_ignores_the_drawn_ones(self):
         ov = twin_store.convert(hand_doc("st-chiller-01"), hand_auto("st-chiller-01"))
         ov["views"] = {"2d": {"nodes": {"ch1": [700, 480]}}}   # 走线全没了：底图那份是没挪过的坐标，不能用
