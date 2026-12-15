@@ -13,12 +13,13 @@ export const cellOf = (row, f) => row?.cells?.[f] || {}
 export const show = (v) => (v == null ? '' : String(v))
 export const keyName = (k) => KEYS[k]?.[1] || ''
 
-/** 输入框的字 → 发给后端的值：空 = null；倍率能当数字就发数字；没改过（和原值显示一样）返回 undefined */
+/** 输入框的字 → 发给后端的值：空 = null；倍率能当数字就发数字；没改过（发出去和原值一样，如 0.10 和 0.1）返回 undefined */
 export function editValue(f, text, old) {
   const t = String(text ?? '').trim()
   if (t === show(old).trim()) return undefined
   if (t === '') return null
-  return f === 'scale' && /^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(t) && Number.isFinite(Number(t)) ? Number(t) : t
+  const v = f === 'scale' && /^[-+]?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(t) && Number.isFinite(Number(t)) ? Number(t) : t
+  return show(v) === show(old).trim() ? undefined : v
 }
 
 const FLAG = { low_conf: 'AI 把握不大', one_pass: '整理了两遍，只有一遍有这一行', ambiguous: '有相似的行，AI 分不清对应关系', no_source: 'AI 没指出依据的原文' }
@@ -33,6 +34,8 @@ export function rowState(row, i, pending) {
 }
 export const ROW_STATE = { skip: ['不导入', 'none'], error: ['要改', 'destructive'], pending: ['等核对', 'warning'], ok: ['没问题', 'success'] }
 /** 这一行不导入是不是人点的（把读写改成了只写），是才给「恢复导入」 */
+/** 后端会当成只写、跳过的写法（同 profile_checks._skip） */
+export const isWrite = (v) => ['w', 'wo', 'write', '写', '只写', 'writeonly'].includes(show(v).replace(/[\s\-_–]/g, '').toLowerCase())
 export const droppedByUser = (row) => cellOf(row, 'rw').edited === true && cellOf(row, 'rw').v === 'w'
 
 /** 存进点表的样子：地址减过偏移、倍率乘过单位换算，和格子里的原文写法可能不同，给人一起看 */

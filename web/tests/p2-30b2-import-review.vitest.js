@@ -128,6 +128,26 @@ describe('核对', () => {
     expect(api.reviewImport).toHaveBeenCalledWith(31, [{ row: 1, field: 'rw', v: 'w' }]); expect($('cell-rw').textContent).toMatch('你选了不导入这一行'); expect($('review-summary').textContent).toMatch('导入 1 行')
     await click('row-restore'); expect(api.reviewImport).toHaveBeenLastCalledWith(31, [{ row: 1, field: 'rw', v: 'r' }])
   })
+  test('恢复导入：有记录就用不导入之前的值；刷新过页面用 AI 的原值，原值是只写的写法按只读', async () => {
+    const at = (rw, o = {}) => ({ ...RAW[1], cells: { ...RAW[1].cells, rw: c(rw, 0, o) }, issues: [], point: null }), rev = (r) => REV({ rows: [REV().rows[0], r], pending: [] })
+    api.importReview = vi.fn(async () => rev(at('rw', { edited: true }))); api.reviewImport = vi.fn(async () => rev(at('w', { edited: true })))
+    await open(); await click('review-open-1'); await click('row-drop'); expect($('restore-hint')).toBeNull(); await click('row-restore')
+    expect(api.reviewImport).toHaveBeenLastCalledWith(31, [{ row: 1, field: 'rw', v: 'rw' }]); mounted.pop().unmount()
+    api.profileImport = vi.fn(async () => JOB({ result: { rows: [RAW[0], at('只写')] } })); api.importReview = vi.fn(async () => rev(at('w', { edited: true })))
+    await open(); await click('review-open-1'); expect($('restore-hint')).toBeTruthy(); await click('row-restore'); expect(api.reviewImport).toHaveBeenLastCalledWith(31, [{ row: 1, field: 'rw', v: 'r' }])
+  })
+  test('自己存的 0.10 丢了回复、重读到 0.1：不说是别人改的', async () => {
+    await open(); await click('review-open-1'); await type('scale', '0.10'); api.reviewImport = vi.fn(async () => { throw new ApiError(502, 'x') })
+    api.importReview = vi.fn(async () => REV({ rows: [REV().rows[0], { ...RAW[1], cells: { ...RAW[1].cells, scale: c(0.1, 2) }, issues: [], point: {} }] })); await submit('row-save')
+    expect($('clash-scale')).toBeNull(); expect($('row-save').disabled).toBe(true)
+  })
+  test('「下一处」滚到那一行', async () => {
+    const f = vi.fn(); await open(); document.getElementById('review-li-1').scrollIntoView = f; await click('review-next'); expect($('review-detail-1')).toBeTruthy(); expect(f).toHaveBeenCalled()
+  })
+  test('存草稿 422 会重读，新问题马上看得到', async () => {
+    api.importReview = vi.fn(async () => REV({ pending: [] })); await open(); api.saveImportDraft = vi.fn(async () => { throw new ApiError(422, 'x') })
+    api.importReview = vi.fn(async () => REV({ pending: [], errors: [{ code: 'k', level: 'error', row: 0, field: 'key', msg: 'm' }] })); await submit('review-save'); expect($('review-blocked').textContent).toMatch('1 处必须改')
+  })
   test('整张表的问题：提示类能核对，必须改的没有核对按钮', async () => {
     const t = (level, field) => ({ code: level, level, row: null, field, msg: 'm' })
     api.importReview = vi.fn(async () => REV({ issues: [t('warn', 'addr'), t('error', 'key')], pending: [{ row: null, field: 'addr', sig: 'q' }], errors: [t('error', 'key')] })); await open()

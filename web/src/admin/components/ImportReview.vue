@@ -2,7 +2,7 @@
 // 点表 AI 导入：左右对照、逐格核对、存草稿（P2-30b-2）。点开一行 → 左边原文（这几格的出处加亮）、右边 10 个格子；手机上原文在上、格子在下。
 // 每次改值 / 核对都由后端重新检查一遍，整份结果换成返回的那份。核对带着看到时的签名，别人先改过就 409 → 重读、让人再看一眼。
 // 同一时间只有一个写请求（busy）；只有打开着的那一行能有没保存的修改，换行、离开或刷新页面、存草稿前都先拦。父组件按任务 id 给 key，换任务就重建。
-// form = 输入框，base = 填进去时后端的值。每次换成新的结果都 sync：没动过的格跟着更新，动过的留着；别人也改了同一格就说出来（clash）。
+// form = 输入框，base = 填进去时后端的值。每次换成新的结果都 sync：没动过的格跟着更新，动过的留着；重新读到时发现别人也改了同一格就说出来（clash）；改值接口没有版本条件，没重读之前发现不了。
 import { ref, reactive, computed, nextTick, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { Check, ChevronDown, CircleAlert } from '@lucide/vue'
@@ -15,7 +15,7 @@ import { me } from '../me.js'
 import { KEYS } from '../pointKeys.js'
 import { pointTypesExt } from '../pointmapUpload.js'
 import { importErrText, replyLost } from '../profileImport.js'
-import { FIELDS, FIELD_NAME, RW_NAME, ROW_STATE, cellOf, choices, contextLines, droppedByUser, editValue, flagText, keyName, pointText, rowState, show, sourceLines, srcIds } from '../importReview.js'
+import { FIELDS, FIELD_NAME, RW_NAME, ROW_STATE, cellOf, choices, contextLines, droppedByUser, editValue, flagText, isWrite, keyName, pointText, rowState, show, sourceLines, srcIds } from '../importReview.js'
 
 const props = defineProps({ job: { type: Object, required: true } })
 const emit = defineEmits(['saved', 'gone'])
@@ -23,7 +23,7 @@ const s = ref(null), loadErr = ref(''), err = ref(''), busy = ref(''), openRow =
 const form = reactive({}), base = reactive({}), clash = reactive({}), errAt = ref('')   // errAt：报错显示在刚才点的地方（row / draft / top），长表里才看得见
 const before = new Map()   // 行 → 点「不导入」之前的读写值，恢复时改回它
 let alive = true
-const unload = (e) => { if (dirty.value) e.preventDefault() }
+const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '' } }   // returnValue：Safari 和旧浏览器认这个
 window.addEventListener('beforeunload', unload)
 onBeforeUnmount(() => { alive = false; window.removeEventListener('beforeunload', unload) })
 const ext = computed(() => pointTypesExt(me.value))
@@ -63,7 +63,7 @@ function sync() {
   for (const [f] of FIELDS) {
     const now = show(cellOf(cur.value, f).v), touched = editValue(f, form[f], base[f]) !== undefined
     if (now === base[f]) continue
-    if (!touched || show(form[f]).trim() === now) { form[f] = now; clash[f] = '' } else clash[f] = `别人刚把这一格改成了「${now || '空'}」，保存会盖掉它`
+    if (!touched || editValue(f, form[f], now) === undefined) { form[f] = now; clash[f] = '' } else clash[f] = `别人刚把这一格改成了「${now || '空'}」，保存会盖掉它`
     base[f] = now
   }
 }
@@ -89,7 +89,7 @@ async function saveRow() { const i = openRow.value; if (await send(edits.value.m
 const confirmCells = (ps, at) => send(ps.map(({ row, field, sig }) => ({ row, field, sig })), 'confirm', at)
 const rowPending = computed(() => (s.value?.pending || []).filter((p) => p.row === openRow.value && p.row != null))
 // 不导入 = 把读写改成「只写」（后端的检查会跳过只写的行）；恢复 = 改回之前的值。刷新过页面就不记得了：用 AI 整理的原值，原值也是只写的按只读，按钮上方说明
-function rwBack(i) { const v = before.has(i) ? before.get(i) : cellOf(origRows[i], 'rw').v ?? null; return v === 'w' ? 'r' : v }
+function rwBack(i) { const v = before.has(i) ? before.get(i) : cellOf(origRows[i], 'rw').v ?? null; return isWrite(v) ? 'r' : v }
 async function drop(i, on) {
   const v = on ? 'w' : rwBack(i)
   if (on) before.set(i, cellOf(cur.value, 'rw').v ?? null)
@@ -134,7 +134,7 @@ const selCls = 'h-10 w-full min-w-0 rounded-md border border-input bg-transparen
         <button type="button" class="flex min-h-11 w-full min-w-0 items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/60" :aria-expanded="openRow === i" :data-testid="`review-open-${i}`" @click="toggle(i)">
           <span class="w-6 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{{ i + 1 }}</span>
           <span class="min-w-0 flex-1" :class="st === 'skip' && 'text-muted-foreground'"><span class="block [overflow-wrap:anywhere]">{{ show(cellOf(r, 'name').v) || '（没有名称）' }}</span>
-            <span class="block font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{{ [cellOf(r, 'addr').v, cellOf(r, 'type').v, cellOf(r, 'unit').v, cellOf(r, 'scale').v == null ? null : `× ${cellOf(r, 'scale').v}`, r.point?.key].filter((x) => x != null && x !== '').join('  ') }}</span></span>
+            <span class="block font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{{ [cellOf(r, 'addr').v, cellOf(r, 'type').v, mixed ? cellOf(r, 'order').v || '字节序空' : null, cellOf(r, 'unit').v, cellOf(r, 'scale').v == null ? null : `× ${cellOf(r, 'scale').v}`, r.point?.key].filter((x) => x != null && x !== '').join('  ') }}</span></span>
           <span class="ac-badge shrink-0" :data-ac="ROW_STATE[st][1]">{{ ROW_STATE[st][0] }}</span>
           <ChevronDown class="size-4 shrink-0 text-muted-foreground transition-transform" :class="openRow === i && 'rotate-180'" />
         </button>
@@ -185,11 +185,11 @@ const selCls = 'h-10 w-full min-w-0 rounded-md border border-input bg-transparen
     </ul>
     <datalist id="review-keys"><option v-for="(v, k) in KEYS" :key="k" :value="k">{{ v[1] }}</option></datalist>
 
+    <p v-if="err && errAt === 'draft'" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="review-error">{{ err }}</p>
     <form class="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-end" @submit.prevent="saveDraft">
       <div class="flex min-w-0 flex-1 flex-col gap-1.5"><label class="text-sm font-medium" for="review-note">版本说明（选填）</label><Input id="review-note" v-model="note" :class="inputCls" maxlength="500" placeholder="如 按厂家协议 V2.1" :disabled="!!busy" /></div>
       <Button type="submit" class="h-10 md:h-9" :disabled="!!busy || !!blocked" data-testid="review-save">{{ busy === 'draft' ? '正在保存…' : '存成点表草稿' }}</Button>
     </form>
-    <p v-if="err && errAt === 'draft'" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="review-error">{{ err }}</p>
     <p v-if="blocked" class="flex items-center gap-1.5 text-sm text-muted-foreground" data-testid="review-blocked"><CircleAlert class="size-4 shrink-0" /><span>{{ blocked }}，还不能存草稿。</span><Button v-if="loadErr" variant="link" class="h-10 px-1 md:h-8" :disabled="!!busy" data-testid="review-reload" @click="reload">重新读取</Button></p>
   </div>
 </template>
