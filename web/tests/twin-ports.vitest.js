@@ -72,7 +72,7 @@ describe('手画管道的图里串进竖着的管道不绕圈（走线：上下�
   const A = { x: 100, y: 100, w: 80, h: 40 }
   test('侧口可以竖着进出：对得上直接竖着下去；进口在出口左边就从两台之间的缝里横过去；不给接口表（按类型画）照旧绕行', () => {
     expect(routePts(A, { x: 150, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toEqual([[140, 100], [140, 177.5], [130, 177.5], [130, 250]])
-    expect(routePts(A, { x: 180, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toBeTruthy()   // 不重叠：照旧 Z
+    expect(routePts(A, { x: 180, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toHaveLength(4)   // 不重叠：照旧 Z
     expect(routePts(A, { x: 150, y: 250, w: 40, h: 30 }, 'h', 'header', 'filter', [])).toHaveLength(6)   // 没给接口：绕行
     // 左右并排（上下有重叠）、或者缝里有别的设备：绕行
     expect(routePts(A, { x: 90, y: 120, w: 40, h: 30 }, 'h', 'header', 'filter', [], { o: [40, 0], i: [-20, 0] })).toHaveLength(6)
@@ -117,6 +117,24 @@ describe('看板现有的图不按接口走（只有手画管道的图按接口�
     const m = routes2D(lay(true))[0].pts
     expect(m[0]).toEqual([100 + 98, 100 + 24])
     expect(m).not.toEqual(routes2D(L)[0].pts)
+  })
+  test('手画的图里同一对设备的两根管道都画；不是手画的照旧只画一根', () => {
+    const H = (id) => ({ id, template: 'header.water', type: 'water_header', name: id })
+    const pipes = [{ id: '1', a: ['a', 'out1'], b: ['b', 'in1'], medium: 'chw_s' }, { id: '2', a: ['a', 'out2'], b: ['b', 'in2'], medium: 'chw_s' }]
+    const L = { devices: [H('a'), H('b')], topology: { pipes_mode: 'manual', pipes }, view2d: { nodes: { a: [200, 200], b: [700, 300] } } }
+    const r = routes2D(L)
+    expect(r.map((x) => x.p.id)).toEqual(['1', '2']); expect(r[0].pts).not.toEqual(r[1].pts)
+    expect(routes2D({ ...L, topology: { pipes } }).map((x) => x.p.id)).toEqual(['1'])
+  })
+  test('绕行时避开柜子、传感器卡片和编辑器的未摆放框（占位尺寸搬进 ports.js 后照旧）', () => {
+    expect(box2D({ id: 'x', type: 'panel' }, false)).toMatchObject({ w: 220, h: 104 })
+    expect(box2D({ id: 'x', type: 'sensor' }, false)).toMatchObject({ w: 220, h: 86 })
+    const L = lay(false); L.view2d.nodes = { ch: [900, 300], pu: [200, 300], x: [550, 300] }   // 冷机在泵右边：绕行；中间挡着一张卡片
+    const lane = (type) => routes2D({ ...L, devices: [...L.devices, { id: 'x', type, name: 'x' }] })[0].pts[2][1]
+    expect(lane('panel')).toBe(300 - 52 - 56); expect(lane('sensor')).toBe(300 - 43 - 56)
+    const w = mount(TwinSchematic2D, { props: { layout: L, live: null, avoid: [{ x: 550, y: 300, w: 200, h: 300, go: 40 }] } }), d = w.find('path.tsc-pipe').attributes('d')
+    w.unmount()
+    expect(Math.min(...[...d.matchAll(/[\d.]+,([\d.]+)/g)].map((m) => +m[1]))).toBe(300 - 150 - 40)
   })
   test('从发布到看板：后端合并、编译出来的手画布局（tests/test_twin_manual_routes.py 生成），看板画的管道从冷冻水出口出来、接到泵的吸入口', () => {
     const { _note: _n, ...L } = read('../../tests/fixtures/twin_manual_published.json')
