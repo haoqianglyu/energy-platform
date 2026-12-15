@@ -27,7 +27,7 @@ function seed() {
   }
   const [a, p, r] = db.models.slice(-4).map((x) => x.id)
   add(a, 'need_fix', 5, { problems: ['点表 default v1：最近 24 小时的有效数据不够 95%，最好的一台「一号总表」：p_total 81.2%、energy_imp_kwh 80.9%'] })
-  add(p, 'pending', 3); add(r, 'rejected', 60, { reviewed_at: ago(40), review_comment: '手册写的是 V1.0，跟点表对不上，请换成新版手册再核一遍地址。' })
+  add(p, 'pending', 3, { lint_report: [{ profile_id: 0, variant: 'default', version: 1, items: [{ rule: 'manual_version', level: 'warn', where: 'manual', msg: '出处里看不出手册版本' }] }] }); add(r, 'rejected', 60, { reviewed_at: ago(40), review_comment: '手册写的是 V1.0，跟点表对不上，请换成新版手册再核一遍地址。' })
 }
 
 export function reviewApi(method, p, q, body, me) {
@@ -40,6 +40,26 @@ export function reviewApi(method, p, q, body, me) {
   if (list && method === 'GET') {
     const rows = subs.filter((s) => (!q.get('model_id') || s.model_id === +q.get('model_id')) && (!q.get('status') || s.status === q.get('status'))).reverse(), n = +(q.get('page_size') || 20), pg = +(q.get('page') || 1)
     return ok({ items: rows.slice((pg - 1) * n, pg * n).map(out), page: pg, page_size: n, total: rows.length })
+  }
+  const det = p.match(/^\/admin\/model-submissions\/(\d+)(?:\/(approve|reject))?$/)
+  if (det) {   // 平台审核（P2-10b）
+    const s = subs.find((x) => x.id === +det[1]), x = s && model(s.model_id), b = x && db.brands.find((y) => y.id === x.brand_id)
+    if (own) return err(403, '只有平台能审核', 'forbidden')
+    if (!s) return err(404, 'submission not found', 'not_found')
+    if (!det[2]) {
+      const bid = +(q.get('brand_id') || x.brand_id), vs = db.variants.filter((v) => v.model_id === x.id), no4 = x.model_no.slice(0, 4)
+      return ok({ ...out(s), snapshot: { model: { ...x }, brand: { ...b }, specs: [], variants: vs, profiles: pub(x.id).map((y) => ({ id: y.id, variant_id: y.variant_id, version: y.version, content_hash: y.content_hash })) },
+        changed: [], brand_private: !!b.owner_agent_id, profile_notes: pub(x.id).map((y) => ({ profile_id: y.id, variant: 'default', version: y.version, note: y.note })),
+        similar: db.models.filter((y) => !y.owner_agent_id && y.id !== x.id && (y.model_no === x.model_no || (y.brand_id === bid && y.model_no.startsWith(no4)))).map((y) => ({ id: y.id, model_no: y.model_no, name: y.name, status: y.status, brand_id: y.brand_id, brand_name: db.brands.find((z) => z.id === y.brand_id).name, same_no: y.model_no === x.model_no })) })
+    }
+    if (s.status !== 'pending') return err(409, '这张提交单不是待审核状态', 'state_changed')
+    if (det[2] === 'approve') {
+      if (b.owner_agent_id && !body.brand) return err(422, '型号挂在服务商的私有品牌下，请选品牌转公共或并入已有的公共品牌')
+      if (body.brand === 'publish') b.owner_agent_id = null
+      if (body.brand === 'merge') x.brand_id = body.brand_id
+      x.owner_agent_id = null
+    }
+    return ok(out(Object.assign(s, { status: det[2] === 'approve' ? 'approved' : 'rejected', reviewed_at: now(), review_comment: body.comment || '' })))
   }
   if (create && method === 'POST') {
     const x = model(+create[1])
