@@ -12,8 +12,9 @@ import { DECIDE_POLL, LOST_POLL, SUB_STATUS, noReply, reviewErrText } from '../m
 const kind = defineModel('kind', { type: String, default: '' })   // '' 关 / approve / reject
 const props = defineProps({ sub: { type: Object, required: true } })
 const emit = defineEmits(['done'])
-const f = reactive({ brand: '', brand_id: null, comment: '', busy: false, err: '', brands: [], brandErr: '', checking: false, similar: [], looking: false, lookErr: '' })
-const ok = computed(() => (kind.value === 'reject' ? !!f.comment.trim() : !props.sub.brand_private || f.brand === 'publish' || (f.brand === 'merge' && f.brand_id && !f.looking && !same.value)) && !f.busy)
+const f = reactive({ brand: '', brand_id: null, comment: '', busy: false, err: '', brands: [], brandErr: '', checking: false, unknown: false, similar: [], looking: false, lookErr: '' })   // unknown = 没收到回复、提交单也读不出来：只能「再查一次」，关了框再开也一样，读到了才解除
+watch(() => props.sub, () => { f.unknown = false })
+const ok = computed(() => (f.unknown ? true : kind.value === 'reject' ? !!f.comment.trim() : !props.sub.brand_private || f.brand === 'publish' || (f.brand === 'merge' && f.brand_id && !f.looking && !same.value)) && !f.busy)
 const opts = computed(() => f.brands.filter((b) => b.visibility !== 'private' && b.status === 'active').map((b) => ({ value: b.id, label: b.name, hint: b.code })))
 async function loadBrands() { f.brandErr = ''; try { f.brands = await api.modelBrands() } catch (e) { f.brandErr = reviewErrText(e) } }
 watch(kind, (k) => { if (!k) return; Object.assign(f, { brand: '', brand_id: null, comment: '', busy: false, err: '', similar: [], looking: false, lookErr: '' }); if (k === 'approve' && props.sub.brand_private) loadBrands() })
@@ -29,20 +30,22 @@ async function look() {   // 按打算并入的品牌查相近的型号；没查
 }
 watch(() => [f.brand, f.brand_id], look)
 const same = computed(() => f.similar.find((x) => x.same_no)?.model_no || '')
-/** 没收到回复：请求可能还在后台跑，隔一会儿查一次，等状态变了或时间到。返回最后读到的状态，读不出来是 null */
-async function settled(id) {
-  const end = Date.now() + DECIDE_POLL.total
-  for (;;) {
-    let st = null
-    try { st = (await api.modelSubmission(id, { signal: AbortSignal.timeout(DECIDE_POLL.wait) })).status } catch { /* 接着查 */ }
-    if (gone || (st && st !== 'pending') || Date.now() >= end) return st
-    await new Promise((r) => setTimeout(r, DECIDE_POLL.ms))
+/** 没收到回复：请求可能还在后台跑，隔一会儿查一次，等状态变了或时间到（等待和读取都不超过剩下的时间）。返回最后读到的状态，读不出来是 null */
+async function settled(id, total) {
+  const end = Date.now() + total, rest = (n) => Math.min(n, end - Date.now())
+  let st = null
+  while (!gone && rest(1) > 0) {
+    try { st = (await api.modelSubmission(id, { signal: AbortSignal.timeout(rest(DECIDE_POLL.wait)) }))?.status || null } catch { st = null }
+    if (st && st !== 'pending') break
+    if (rest(1) > 0) await new Promise((r) => setTimeout(r, rest(DECIDE_POLL.ms)))
   }
+  return st
 }
 async function go() {
   f.busy = true; f.err = ''
   const c = f.comment.trim(), id = props.sub.id, reject = kind.value === 'reject', brand = props.sub.brand_private ? f.brand : ''
   try {
+    if (f.unknown) throw new TypeError('先查结果')
     const r = reject ? await api.rejectSubmission(id, c) : await api.approveSubmission(id, { ...(c ? { comment: c } : {}), ...(brand ? { brand } : {}), ...(brand === 'merge' ? { brand_id: f.brand_id } : {}) })
     if (r?.status !== (reject ? 'rejected' : 'approved')) throw new TypeError('回复不完整')   // 正文断了：当没收到回复
     toast.success(`${props.sub.model_no} ${reject ? '已驳回' : '已通过，所有服务商都能用了'}`); kind.value = ''; emit('done')
@@ -50,10 +53,11 @@ async function go() {
     if (gone) return
     if (noReply(e)) {
       f.checking = true
-      const st = await settled(id)
+      const st = await settled(id, f.unknown ? DECIDE_POLL.wait : DECIDE_POLL.total)
       if (gone) return
+      f.unknown = !st
       if (st && st !== 'pending') { toast.info(`${props.sub.model_no} 现在是「${SUB_STATUS[st]}」`); kind.value = ''; emit('done') }
-      else f.err = st ? '没收到服务器的回复，提交单还是待审核，请再试一次' : '没收到服务器的回复，提交单也读不出来，不知道办成了没有。网络好了再试一次，已经办成的不会重复'
+      else f.err = st ? '没收到服务器的回复，提交单还是待审核，请再试一次' : '没收到服务器的回复，提交单也读不出来，不知道办成了没有。网络好了再查一次'
     } else { f.err = reviewErrText(e); if ([409, 422].includes(e.status)) emit('done') }   // 重读：可能刚被撤回、改过，或者品牌刚转成公共的
   } finally { f.busy = f.checking = false }
 }
@@ -85,7 +89,7 @@ const radio = (on) => ['flex min-h-10 w-full items-start gap-2 rounded-md border
         <p class="text-xs text-muted-foreground">服务商看得到。</p></div>
       <p v-if="f.err" class="text-sm text-destructive" role="alert" data-testid="rv-err">{{ f.err }}</p>
       <DialogFooter><Button variant="outline" :disabled="f.busy" @click="kind = ''">取消</Button>
-        <Button :variant="kind === 'reject' ? 'destructive' : 'default'" :disabled="!ok" data-testid="rv-ok" @click="go">{{ f.checking ? '没收到回复，正在查结果…' : f.busy ? '处理中…' : kind === 'reject' ? '驳回' : '通过' }}</Button></DialogFooter>
+        <Button :variant="kind === 'reject' ? 'destructive' : 'default'" :disabled="!ok" data-testid="rv-ok" @click="go">{{ f.checking ? '没收到回复，正在查结果…' : f.busy ? '处理中…' : f.unknown ? '再查一次' : kind === 'reject' ? '驳回' : '通过' }}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 </template>

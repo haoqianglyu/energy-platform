@@ -113,6 +113,16 @@ describe('平台审核型号', () => {
       }
     }
   })
+  test('结果不明时只能再查一次：关了框换成驳回也一样，读到还是待审核才放开；查询按总时长收尾', async () => {
+    await open({}); await click('rv-approve'); api.approveSubmission = vi.fn(async () => { throw new TypeError('network') }); api.rejectSubmission = vi.fn()
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => ({ ms }))   // 每次读取都等到超时
+    api.modelSubmission = (_, { signal }) => new Promise((ok, no) => { setTimeout(() => no(new TypeError('timeout')), signal?.ms ?? 0) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try { $('rv-ok').click(); await vi.advanceTimersByTimeAsync(DECIDE_POLL.total); expect([$('rv-ok').textContent, $('rv-ok').disabled]).toEqual(['再查一次', false]) } finally { vi.useRealTimers(); limit.mockRestore() }
+    await w.findComponent(ReviewDialog).vm.$emit('update:kind', ''); await settle(); await click('rv-reject'); expect([$('rv-ok').textContent, $('rv-ok').disabled]).toEqual(['再查一次', false])
+    api.modelSubmission = async () => det({ status: 'approved' }); await click('rv-ok')
+    expect([shown('rv-dialog'), $('rv-status').textContent, api.approveSubmission.mock.calls.length, api.rejectSubmission.mock.calls.length]).toEqual([false, '已通过', 1, 0])
+  })
   test('重读失败留着页面；单号不存在说中文；切换提交单时慢的旧请求不盖新的', async () => {
     await open({}); await click('rv-approve'); api.approveSubmission = async () => { throw new ApiError(409, '型号正被其他操作使用，请稍后重试', 'state_changed') }; api.modelSubmission = async () => { throw new TypeError('network') }
     await click('rv-ok'); expect([shown('rv-dialog'), !!$('rv-status'), document.body.textContent.includes('加载失败')]).toEqual([true, true, true])
