@@ -97,6 +97,35 @@ test('旧格式转模型库失败：回退旧套件（buildPlant），不 emit e
   expect(KIT.calls).toBe(1)                                       // 新格式没有走旧套件
 })
 
+// F4c（#238 Codex 第 1 轮必须修 1）：手写 / 旧版本的压力带缺数时，3D 照常出图，只是不出压力刻度牌和罐压分镜说明
+describe('储气罐压力带缺数：3D 不报错，只少刻度牌', () => {
+  const FULL = { low_mpa: 0.5, load_mpa: 0.6, unload_mpa: 0.7, high_mpa: 0.8 }
+  const BAD = [['缺加载', { low_mpa: 0.5, unload_mpa: 0.7, high_mpa: 0.8 }], ['不是数', { ...FULL, high_mpa: '0.8' }], ['空的', {}]]
+  const plant = (band) => { const L = demo(); Object.assign(L.devices.find((d) => d.id === 'v1'), { band, has_points: true, points: { p: 'x:p' } }); return L }
+  const live = { devices: { ...LIVE.devices, v1: { state: 'MEASURED', label: '实测', values: [{ key: 'p', label: '压力', unit: 'MPa(G)', value: 0.65, quality: 'GOOD', kind: 'measured' }] } } }
+  test.each([['旧套件回退', true], ['模型库场景', false]])('%s', async (_, old) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    FAIL.legacy = old
+    const ok = await mount3d(plant(FULL), live)
+    expect(ok.S.v2).toBe(!old); expect(ok.S.tanks.map((t) => t.id)).toEqual(['v1'])
+    for (const [name, band] of BAD) {
+      const { x, S } = await mount3d(plant(band), live)
+      expect(x.emitted('error'), name).toBeUndefined()
+      expect(S.v2, name).toBe(!old); expect(S.tanks, name).toEqual([])
+      expect([...S.plant.devices.keys()].sort(), name).toEqual([...ok.S.plant.devices.keys()].sort())
+      expect(S.labels.get('v1').el.textContent, name).toContain('0.65')   // 罐压读数照常在标签上
+    }
+  })
+  test('罐压分镜：压力带完整时说明写罐压，缺数时空着，切过去不报错', async () => {
+    const shots = (band) => { const L = read('../docs/platform-plan/组态孪生图-3D效果图/src/data/auto-air.json').layout, t = L.devices.find((d) => d.type === 'tank')
+      Object.assign(t, { band, has_points: true, points: { p: 'x:p' } }); L.scene = { ...L.scene, shots: [{ id: 'tank', targets: [t.id], caption: 'tank' }] }; return [L, t.id] }
+    const cap = async (band) => { const [L, id] = shots(band), { x, S } = await mount3d(L, { devices: { [id]: live.devices.v1 } }), s = S.shotList.find((q) => q.name === 'tank')
+      expect(s).toBeTruthy(); s.run(); const c = s.caption(); await flushPromises(); expect(x.emitted('error')).toBeUndefined(); return c }
+    expect(await cap(FULL)).toMatch(/0\.6/)
+    for (const [name, band] of BAD) expect(await cap(band), name).not.toMatch(/undefined|NaN|0\.6/)
+  })
+})
+
 // F4（#232 Codex 第 1 轮必须修 2）：过滤器压差、车间流量绑上以后，3D 标签和侧边栏都要有读数；没读到时都要写明原因
 describe('过滤器、车间绑了点：3D 标签和侧边栏', () => {
   const BIND = { f1: ['dp', '压差', 'kPa', 6, '6.0'], ws: ['flow', '用气流量', 'm³/h', 120, '120.0'] }
