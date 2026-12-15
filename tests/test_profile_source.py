@@ -194,3 +194,25 @@ class MismatchTest(unittest.TestCase):
     def test_pdf_name_on_another_line_is_fine(self):
         bl = pdf("模式", "34 RW")
         self.assertNotIn("flag", check(bl, [row("34", 1, "模式", 0)])[0]["cells"]["addr"])
+
+
+class MixedScaleTest(unittest.TestCase):
+    def flags(self, *cells):
+        """[(原文, AI 填的倍率), ...]，一行一个，倍率都在第 3 列。"""
+        bl = sheet(*((str(n), f"点{n}", t) for n, (t, _) in enumerate(cells, 1)))
+        rows = []
+        for n, (_, v) in enumerate(cells):
+            r = row(str(n + 1), n * 3, f"点{n + 1}", n * 3 + 1)
+            r["cells"]["scale"] = {"v": v, "conf": 0.9, "src": [{"b": n * 3 + 2}]}
+            rows.append(r)
+        return [r["cells"]["scale"].get("flag") for r in check(bl, rows)]
+
+    def test_both_sides_are_flagged(self):
+        self.assertEqual(self.flags(("100", 0.01), ("1", 1), ("x10", 10.0)), [["scale_mixed"], None, ["scale_mixed"]])
+        self.assertEqual(self.flags(("0–100% × 10", "10"), ("0–100% × 10", 0.1)), [["scale_mixed"]] * 2)   # 值写成字符串、原文带量程
+        self.assertEqual(self.flags(("60", "x60"), ("60", 0.0167)), [["scale_mixed"]] * 2)   # 照抄乘号、倒数取过整
+
+    def test_consistent_column_is_left_alone(self):
+        self.assertEqual(self.flags(("100", 0.01), ("1", 1), ("0.1", 0.1), ("1000", 0.001)), [None] * 4)   # 精度照抄、×1 不算方向
+        self.assertEqual(self.flags(("100", 100), ("10", 10)), [None] * 2)
+        self.assertEqual(self.flags(("100", 0.01), ("10 / 100", 10), ("100", None), ("10", "无")), [None] * 4)   # 看不出方向的不管

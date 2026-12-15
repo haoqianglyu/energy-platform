@@ -7,8 +7,8 @@
 每次调用后 on_call 记下累计用量（也借此发现任务已被取消）。
 result（给 P2-30a / 前端）：{"version": 1, "model", "passes": 2, "chunks", "rows": [{"cells": {字段: 格}, "flag"?: ["one_pass" | "ambiguous" | "no_source" | "missed"]}],
 "calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}。格 = {"v": 值（字符串 / 数字 / null）,
-"conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | "from_note" | "addr_source" | "row_mismatch" | 行的 flag]}。
-missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch、addr_filled 由 profile_source 对照原文标出。
+"conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | "from_note" | "addr_source" | "row_mismatch" | "scale_mixed" | 行的 flag]}。
+missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch、addr_filled、scale_mixed 由 profile_source 对照原文标出。
 """
 from __future__ import annotations
 
