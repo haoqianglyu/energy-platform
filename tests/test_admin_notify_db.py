@@ -197,19 +197,27 @@ class NotifyApiTest(unittest.TestCase):
         r, subs = {"rev": self.rev(i)}, f"/{i}/subscriptions"
         one = f"{subs}/{self.sub(ch)}"
         return [("GET", subs, None, 200, False), ("POST", subs, r, 201, True), ("PATCH", one, {**r, "enabled": False}, 200, True),
-                ("DELETE", f"{one}?rev={r['rev']}", None, 200, True),
+                ("DELETE", f"{one}?rev={r['rev']}", None, 200, True), ("GET", f"/api/admin/notify/deliveries?channel_id={i}", None, 200, False),
                 ("GET", f"/{i}", None, 200, False), ("GET", f"/{i}/test/{tid}", None, 200, False), ("PATCH", f"/{i}", {**r, "name": "zz 新名"}, 200, True),
                 ("POST", f"/{i}/address", {**r, "url": wecom()}, 200, True), ("POST", f"/{i}/enable", r, 200, True),
                 ("POST", f"/{i}/void", {**r, "confirm": name}, 200, True), ("POST", f"/{i}/test", None, 202, True), ("POST", f"/{i}/disable", r, 200, True)]
 
     def test_matrix(self):
-        paths = {re.sub(r"\{\w+\}", "#", r.path).removeprefix(BASE): r for r in N.router.routes}
+        """完整性按（方法, 路径）比。不针对某个渠道的三个各有自己的矩阵：test_list_summary_and_masking、test_create_matrix。"""
+        routes = {(m, re.sub(r"\{\w+\}", "#", r.path).removeprefix(BASE)) for r in N.router.routes for m in r.methods}
+        others = {("GET", ""), ("POST", ""), ("GET", "/api/admin/notify/summary")}
+        als = {x: self.alarm(sid) for x, sid in (("s1", self.s1), ("s2", self.s2))}
         for k, ch in self.ch.items():
             self.verify(ch["id"])
             calls = self.calls(ch)
-            self.assertEqual({re.sub(r"\d+", "#", p.split("?")[0]) for _, p, *_ in calls} | {"", "/api/admin/notify/summary", "/api/admin/notify/deliveries"}, set(paths))   # 新加接口忘了进矩阵会露出来
+            self.assertEqual({(m, re.sub(r"\d+", "#", p.split("?")[0])) for m, p, *_ in calls} | others, routes)   # 漏掉任何一个方法都会露出来
+            rows = {None: self.dlv(ch), **{x: self.dlv(ch, al) for x, al in als.items()}}
             for who in (*self.SEES, *self.DENIED):
                 sees = k in self.SEES.get(who, ())
+                if who not in self.DENIED:   # 发送记录：看得到渠道，且告警所在的站也看得到；系统消息只看渠道
+                    want = {d for x, d in rows.items() if sees and (x is None or x in self.SEES[who])}
+                    self.assertEqual(set(self.sent(who)) & set(rows.values()), want, (who, k))
+                    self.assertEqual(sees and set(self.sent(who, f"&channel_id={ch['id']}")) & set(rows.values()), sees and want, (who, k))
                 for method, path, body, ok, write in calls:
                     want = 403 if who in self.DENIED or (write and who in self.READONLY) else ok if sees else 404
                     with self.subTest(who=who, channel=k, call=(method, path)), self.su.transaction(force_rollback=True):
@@ -304,7 +312,6 @@ class NotifyApiTest(unittest.TestCase):
         self.verify(ch["id"])
         rows = {self.dlv(ch)} | ({self.dlv(ch, self.alarm(ch["station_id"]))} if ch["station_id"] else set())
         self.assertEqual(rows & set(self.sent(who)), rows if sees else set(), who)
-        self.sent(who, f"&channel_id={ch['id']}", 200 if sees else 404)
         for method, path, body, ok, _ in self.calls(ch):
             with self.su.transaction(force_rollback=True):
                 if path.endswith("/disable"):
@@ -410,7 +417,8 @@ class NotifyApiTest(unittest.TestCase):
     def test_switch_off(self):
         on = self.req("platform", "GET", "/api/admin/me").json()
         self.assertEqual((on["features"].pop("notify_channels"), on["caps"].pop("notify_channels")), (True, {"access": "rw", "scope": "platform"}))
-        calls = [*self.calls(self.ch["P"]), ("GET", "", None, 0, 0), ("POST", "", {"url": wecom()}, 0, 0), ("GET", "/x", None, 0, 0), ("GET", "/api/admin/notify/summary", None, 0, 0)]
+        calls = [*self.calls(self.ch["P"]), ("GET", "", None, 0, 0), ("POST", "", {"url": wecom()}, 0, 0), ("GET", "/x", None, 0, 0), ("GET", "/api/admin/notify/summary", None, 0, 0),
+                 ("GET", "/api/admin/notify/deliveries", None, 0, 0)]
         for off in ("0", "", "true"):
             with mock.patch.dict(os.environ, {"NOTIFY_CHANNELS": off}):
                 self.assertEqual(self.req("platform", "GET", "/api/admin/me").text, json.dumps(on, ensure_ascii=False, separators=(",", ":")))
@@ -597,6 +605,18 @@ class NotifyApiTest(unittest.TestCase):
         self.assertEqual([i["action_name"] for i in items], ["删除通知订阅", "修改通知订阅", "修改通知订阅", "新建通知订阅", "新建通知渠道"])
         d = self.q("SELECT detail FROM audit_log WHERE action = 'notify.subscription_update' ORDER BY id LIMIT 1 OFFSET (SELECT count(*) - 2 FROM audit_log WHERE action = 'notify.subscription_update')")[0]
         self.assertEqual((d["subscription_id"], d["before"]["min_severity"], d["after"]["min_severity"]), (x["id"], "warning", "critical"))
+        d = self.q("SELECT detail FROM audit_log WHERE action = 'notify.subscription_delete' ORDER BY id DESC LIMIT 1")[0]
+        self.assertEqual(d["before"], {"scope": "all", "station_ids": [], "min_severity": "critical", "digest_info": True, "quiet_start": "23:30", "quiet_end": "07:00",
+                                       "include_simulated": False, "enabled": True})   # 删掉的是什么查得到
+        same = self.write_sub("manager", ch, 201, quiet_start="08:00", quiet_end="08:00")   # 相同 = 不静默，不拒绝
+        self.assertEqual((same["quiet_start"], same["quiet_end"]), ("08:00", "08:00"))
+        for m in (N.SubscriptionOut, N.SubscriptionPatch, N.SubscriptionCreate):
+            self.assertTrue(all("相同 = 不静默" in m.model_fields[f].description for f in ("quiet_start", "quiet_end")))
+        who = lambda: self.q("SELECT created_by, updated_by FROM notify_subscription WHERE id = %s", same["id"])   # noqa: E731
+        uid = {w: self.q("SELECT user_id FROM auth_session WHERE token_hash = %s", self.auth.token_hash(self.tok[w]))[0] for w in ("manager", "A")}
+        self.assertEqual(who(), (uid["manager"], uid["manager"]))
+        self.write_sub("A", ch, 200, same["id"], digest_info=False)
+        self.assertEqual(who(), (uid["manager"], uid["A"]))
         for bad in ({"min_severity": "info"}, {"quiet_start": "24:00"}, {"quiet_end": "7:00"}, {"quiet_end": "07:00\n"}, {"scope": "stations"}, {"scope": "stations", "station_ids": []},
                     {"scope": "all", "station_ids": [self.s1]}, {"station_ids": [self.s1]}, {"zz": 1}, {"scope": "stations", "station_ids": [0]}):
             self.write_sub("manager", ch, 422, **bad)
@@ -606,6 +626,9 @@ class NotifyApiTest(unittest.TestCase):
 
     def test_sub_scope(self):
         """平台渠道任意站；服务商渠道只名下站；站点渠道只本站。不许订的和不存在的同一句 404。"""
+        for k, note in (("P", "平台上全部项目，以后新增的自动包含"), ("A", "本服务商名下全部项目：以后新增的自动包含，换走的不再发"), ("s1", "只有本项目")):
+            self.assertEqual(self.write_sub("platform", self.ch[k], 201)["scope_note"], note)
+        self.assertEqual(self.write_sub("platform", self.ch["P"], 201, scope="stations", station_ids=[self.s1, self.s2])["scope_note"], "指定的 2 个项目")
         ids = {"s1": self.s1, "s2": self.s2, "no": N.BIG}
         for who, k, ok in (("platform", "P", ("s1", "s2")), ("platform", "A", ("s1",)), ("A", "A", ("s1",)), ("platform", "s1", ("s1",)), ("A", "s1", ("s1",)), ("manager", "s1", ("s1",))):
             said = set()
@@ -664,8 +687,8 @@ class NotifyApiTest(unittest.TestCase):
         self.sub(p, station_ids=[self.s1])
         off = self.sub(p, enabled=False)   # 停用的、只订几个站的都不算
         ok = {"confirm": p["name"]}
-        put = lambda on: self.req("platform", "PATCH", f"/{p['id']}", {"rev": self.rev(p["id"]), "is_fallback": on, **ok}, 200)   # noqa: E731
-        put(True)
+        put = lambda on: self.req("platform", "PATCH", f"/{p['id']}", {"rev": self.rev(p["id"]), "is_fallback": on, **ok}, 200).json()["subscription_hint"]   # noqa: E731
+        self.assertIsNone(put(True))
         items = self.subs("platform", p)["items"]
         auto = items[-1]
         self.assertEqual((len(items), auto["scope"], auto["min_severity"], auto["enabled"]), (3, "all", "critical", True))
@@ -685,11 +708,35 @@ class NotifyApiTest(unittest.TestCase):
         put(False)
         put(True)
         self.assertEqual(len(self.subs("platform", p)["items"]), 2)   # 已有的够用，不再建
-        put(False)
+        self.assertIn("订阅还在", put(False))   # 取消兜底群不删订阅，提示一句
         self.drop_sub("platform", p, other, 200)
+        self.assertIsNone(self.req("platform", "PATCH", f"/{p['id']}", {"rev": self.rev(p["id"]), "mention_mobiles": []}, 200).json()["subscription_hint"])
         new = self.body(owner_kind="platform", is_fallback=True)
         ch = self.req("platform", "POST", "", {**new, "confirm": new["name"]}, 201).json()
         self.assertEqual([(x["scope"], x["min_severity"]) for x in self.subs("platform", ch)["items"]], [("all", "critical")])
+
+    def test_fallback_sub_rolls_back(self):
+        """自动建订阅失败、它的审计失败：渠道、订阅、审计一起回滚，新建和修改两条路都是。"""
+        p = self.ch["P"]
+        new = self.body(owner_kind="platform", is_fallback=True)
+        state = lambda: [self.su.execute(x).fetchall() for x in (   # noqa: E731
+            "SELECT id, is_fallback, rev FROM notify_channel ORDER BY id", "SELECT id FROM notify_subscription ORDER BY id", "SELECT count(*) FROM audit_log")]
+        before, real = state(), N.audit
+
+        def broken(c, request, action, *a, **kw):
+            if action == "notify.subscription_create":
+                raise RuntimeError("zz")
+            return real(c, request, action, *a, **kw)
+        for what in ("订阅", "审计"):
+            for method, path, body in (("PATCH", f"/{p['id']}", {"rev": p["rev"], "is_fallback": True, "confirm": p["name"]}), ("POST", "", {**new, "confirm": new["name"]})):
+                with self.subTest(what=what, method=method):
+                    with self.su.transaction(force_rollback=True), mock.patch.object(N, "audit", broken if what == "审计" else real):
+                        if what == "订阅":
+                            self.su.execute("REVOKE INSERT ON notify_subscription FROM newco_api")
+                        self.req("platform", method, path, body, 500)
+                        self.assertEqual(state(), before)
+                    with self.su.transaction(force_rollback=True):
+                        self.req("platform", method, path, body, 200 if method == "PATCH" else 201)   # 不注入时同一个请求是成的
 
     # ---------- 发送记录 ----------
     def test_deliveries(self):
@@ -751,7 +798,8 @@ class ConcurrentTest(unittest.TestCase):
             su.execute("UPDATE users SET status = 'disabled' WHERE id = %s", (uid,))   # 审计只追加、引用着账号，删不掉
         self.addCleanup(clean)
 
-    def together(self, calls):
+    def together(self, calls, in_order=False):
+        """in_order：一个排上队了再发下一个，放开后就按这个先后执行；状态码也按这个先后返回。"""
         import psycopg
         from fastapi.testclient import TestClient
         from psycopg_pool import ConnectionPool
@@ -767,14 +815,15 @@ class ConcurrentTest(unittest.TestCase):
                 mock.patch.object(api, "pool", pool), mock.patch.dict(os.environ, ENV), ThreadPoolExecutor(n) as ex:
             with psycopg.connect(DSN) as hold:
                 hold.execute("SELECT 1 FROM notify_channel WHERE id = %s FOR UPDATE", (self.cid,))
-                jobs = [ex.submit(one, x) for x in calls]
-                end = time.monotonic() + 20
-                waiting = 0
+                jobs, waiting, end = [], 0, time.monotonic() + 20
                 while waiting < n and time.monotonic() < end:
+                    while len(jobs) < (waiting + 1 if in_order else n):
+                        jobs.append(ex.submit(one, calls[len(jobs)]))
                     time.sleep(0.05)
                     waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = %s AND wait_event_type = 'Lock'", (app,)).fetchone()[0]
             self.assertEqual(waiting, n, "请求没有全部排队等锁，并发没造出来")
-            return sorted(j.result(timeout=20) for j in jobs)
+            out = [j.result(timeout=20) for j in jobs]
+            return out if in_order else sorted(out)
 
     def test_parallel_tests_never_exceed_limit(self):
         """8 个并发的发送测试：正好 3 个成功。"""
@@ -792,6 +841,27 @@ class ConcurrentTest(unittest.TestCase):
         self.assertEqual(self.together([("POST", "/subscriptions", {"rev": 1})] * 2), [201, 409])
         self.assertEqual(self.together([("DELETE", "/subscriptions/%d?rev=2" % self.su.execute("SELECT id FROM notify_subscription WHERE channel_id = %s", (self.cid,)).fetchone(), None),
                                         ("PATCH", "", {"rev": 2, "name": "zz 并发"})]), [200, 409])
+
+    def test_fallback_vs_last_subscription(self):
+        """设兜底群和删除 / 调窄唯一的合格订阅撞在一起，两种先后、后到的带旧 rev 或新 rev：最后要么是兜底群且有合格订阅，要么不是兜底群。"""
+        full = "SELECT count(*) FROM notify_subscription WHERE channel_id = %s AND enabled AND scope = 'all'"
+        station = self.su.execute("SELECT min(id) FROM station").fetchone()[0]
+        for how in ("DELETE", "PATCH"):
+            for first in ("兜底", "订阅"):
+                for late in (1, 2):
+                    with self.subTest(how=how, first=first, late_rev=late):
+                        self.su.execute("DELETE FROM notify_subscription WHERE channel_id = %s", (self.cid,))
+                        self.su.execute("UPDATE notify_channel SET is_fallback = false, rev = 1 WHERE id = %s", (self.cid,))
+                        sid = self.su.execute("INSERT INTO notify_subscription (channel_id, scope) VALUES (%s, 'all') RETURNING id", (self.cid,)).fetchone()[0]
+                        a, b = (1, late) if first == "兜底" else (late, 1)
+                        up = ("PATCH", "", {"rev": a, "is_fallback": True, "confirm": "zz"})
+                        cut = (("DELETE", f"/subscriptions/{sid}?rev={b}&confirm=zz", None) if how == "DELETE" else
+                               ("PATCH", f"/subscriptions/{sid}", {"rev": b, "confirm": "zz", "scope": "stations", "station_ids": [station]}))
+                        got = self.together([up, cut] if first == "兜底" else [cut, up], in_order=True)
+                        fallback = self.su.execute("SELECT is_fallback FROM notify_channel WHERE id = %s", (self.cid,)).fetchone()[0]
+                        n = self.su.execute(full, (self.cid,)).fetchone()[0]
+                        # 后到的：旧 rev 一律 409；新 rev 时，删 / 调窄被兜底群挡住，设兜底群则成功并补建一条
+                        self.assertEqual((got, fallback, n), ([200, 409], True, 1) if first == "兜底" else ([200, 409], False, 0) if late == 1 else ([200, 200], True, 1))
 
 
 if __name__ == "__main__":

@@ -198,10 +198,16 @@ _SUB_OUT = {"id": 5, **{k: v for k, v in _SUB.items() if k != "station_ids"}, "s
 _DLV = {"id": 901, "channel_id": 3, "channel_name": "一厂值班群", "kind": "alarm", "status": "skipped", "reason": "dedup",
         "reason_text": "30 分钟内同一告警已发过", "error": None, "http_status": None, "errcode": None, "attempts": 0, "alarm_id": 77, "station_id": 12,
         "station_name": "一厂空压站", "created_at": "2026-12-15T10:01:00+08:00", "sent_at": None}
+_SAME = "；开始和结束相同 = 不静默"
 _N6 = "；整套防刷屏（N6）上线前不生效"
 Hm = Annotated[str, Field(pattern=_HM)]
 StationIds = Annotated[list[Id], Field(max_length=500)]
 SubId = Annotated[int, Path(ge=1, le=BIG, description="订阅 id")]
+
+
+class ChannelUpdatedOut(ChannelOut):
+    model_config = ConfigDict(json_schema_extra={"examples": [{**_EX, "subscription_hint": None}]})
+    subscription_hint: str | None = _F("取消兜底群后，还有启用着的「全部项目」订阅时的提示；其他情况为 null")
 
 
 class SubStationOut(BaseModel):
@@ -219,8 +225,8 @@ class SubscriptionOut(BaseModel):
     stations: list[SubStationOut] = _F("指定的项目；scope = all 时为空")
     min_severity: Literal["warning", "critical"] = _F("warning = 重要和严重；critical = 只收严重。严重永远包含")
     digest_info: bool = _F("每天 08:00 收不收一般级告警汇总" + _N6)
-    quiet_start: str = _F("静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发" + _N6)
-    quiet_end: str = _F("静默结束，北京时间 HH:MM" + _N6)
+    quiet_start: str = _F("静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发" + _SAME + _N6)
+    quiet_end: str = _F("静默结束，北京时间 HH:MM" + _SAME + _N6)
     include_simulated: bool = _F("模拟站的告警发不发")
     enabled: bool = _F("订阅是否启用")
     will_send: bool = _F("按现在的设置，这条订阅会不会真的往群里发；不看项目是不是模拟站，也不看通知服务的总开关")
@@ -251,8 +257,8 @@ class SubscriptionPatch(RevBody):
     station_ids: StationIds | None = _F("scope = stations 时的项目 id（整个替换），不能有范围外的", default=None)
     min_severity: Literal["warning", "critical"] | None = _F("最低级别：warning = 重要和严重，critical = 只收严重；严重永远包含", default=None)
     digest_info: bool | None = _F("每天 08:00 收不收一般级汇总" + _N6, default=None)
-    quiet_start: Hm | None = _F("静默开始，北京时间 HH:MM" + _N6, default=None)
-    quiet_end: Hm | None = _F("静默结束，北京时间 HH:MM" + _N6, default=None)
+    quiet_start: Hm | None = _F("静默开始，北京时间 HH:MM" + _SAME + _N6, default=None)
+    quiet_end: Hm | None = _F("静默结束，北京时间 HH:MM" + _SAME + _N6, default=None)
     include_simulated: bool | None = _F("模拟站的告警发不发", default=None)
     enabled: bool | None = _F("是否启用", default=None)
 
@@ -520,10 +526,11 @@ def notify_channel_create(body: ChannelCreate, request: Request):
         return {**_json(ch), "duplicate_hint": _duplicate_hint(c, scopes, cid, vals["url_hash"])}
 
 
-@router.patch(BASE + "/{channel_id}", tags=[T.NOTIFY], response_model=ChannelOut, summary="修改通知渠道", responses=_errs(True), openapi_extra=_doc(True))
+@router.patch(BASE + "/{channel_id}", tags=[T.NOTIFY], response_model=ChannelUpdatedOut, summary="修改通知渠道", responses=_errs(True), openapi_extra=_doc(True))
 def notify_channel_update(channel_id: ChannelId, body: ChannelPatch, request: Request):
     """改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的；
-    设为兜底群时，没有「全部项目」的订阅就自动建一条（只收严重）。审计 notify.channel_update。"""
+    设为兜底群时，没有「全部项目」的订阅就自动建一条（只收严重）。
+    取消兜底群时，自动建的订阅还在：普通群放开发送（N6b）后会继续收全平台的严重告警，不需要请删除；响应的 subscription_hint 会提示。审计 notify.channel_update。"""
     with A.pool.connection() as c, c.transaction():
         scopes = _scopes(c, request, True)
         ch = _change(c, request, scopes, channel_id, body)
@@ -532,7 +539,7 @@ def notify_channel_update(channel_id: ChannelId, body: ChannelPatch, request: Re
                "mention_mobiles": None if body.mention_mobiles is None else wire.check_mobiles(body.mention_mobiles)}
         new = {k: v for k, v in new.items() if v is not None and v != ch[k]}
         if not new:
-            return _json(ch)
+            return {**_json(ch), "subscription_hint": None}
         if new.get("is_fallback"):
             if ch["owner_kind"] != "platform":
                 raise _bad("is_fallback", "只有平台渠道能设为兜底群")
@@ -540,7 +547,8 @@ def notify_channel_update(channel_id: ChannelId, body: ChannelPatch, request: Re
         safe = {k: _mask(v) if k == "mention_mobiles" else v for k, v in new.items()}
         out = _save(c, request, scopes, ch, new, "channel_update", {"after": safe})
         _fallback_sub(c, request, out)
-        return _json(out)
+        left = new.get("is_fallback") is False and _has_full_sub(c, channel_id)
+        return {**_json(out), "subscription_hint": "「全部项目」的订阅还在，普通群放开发送后会继续收告警；不需要请删除" if left else None}
 
 
 @router.post(BASE + "/{channel_id}/address", tags=[T.NOTIFY], response_model=ChannelSavedOut, summary="更换机器人地址或密钥", openapi_extra=_doc(True),
@@ -697,10 +705,14 @@ def _covers(s: dict | None) -> bool:
     return s is not None and s["enabled"] and s["scope"] == "all"
 
 
+def _has_full_sub(c, cid: int, skip: int = 0) -> bool:
+    """除了 skip，渠道还有没有 _covers 的订阅。"""
+    return c.execute("SELECT 1 FROM notify_subscription WHERE channel_id = %s AND id <> %s AND enabled AND scope = 'all'", (cid, skip)).fetchone() is not None
+
+
 def _keep_fallback(c, ch: dict, old: dict, new: dict | None) -> None:
     """兜底群至少留一条收全部严重告警的订阅：最后一条不许删、停用、调窄。"""
-    if ch["is_fallback"] and _covers(old) and not _covers(new) and not c.execute(
-            "SELECT 1 FROM notify_subscription WHERE channel_id = %s AND id <> %s AND enabled AND scope = 'all'", (ch["id"], old["id"])).fetchone():
+    if ch["is_fallback"] and _covers(old) and not _covers(new) and not _has_full_sub(c, ch["id"], old["id"]):
         raise ApiError(409, "兜底群要靠这条订阅收全部严重告警，不能删除、停用或缩小范围；请先取消兜底群", "conflict")
 
 
@@ -714,7 +726,7 @@ def _insert_sub(c, request, ch: dict, vals: dict, **extra) -> int:
 
 def _fallback_sub(c, request, ch: dict) -> None:
     """渠道成了兜底群：没有收全部严重告警的订阅就建一条。"""
-    if ch["is_fallback"] and not c.execute("SELECT 1 FROM notify_subscription WHERE channel_id = %s AND enabled AND scope = 'all'", (ch["id"],)).fetchone():
+    if ch["is_fallback"] and not _has_full_sub(c, ch["id"]):
         _insert_sub(c, request, ch, {"scope": "all", "min_severity": "critical"}, auto=True)
 
 

@@ -5089,6 +5089,240 @@
         "title": "ChannelSavedOut",
         "type": "object"
       },
+      "ChannelUpdatedOut": {
+        "examples": [
+          {
+            "enabled": true,
+            "fail_streak": 0,
+            "has_secret": false,
+            "id": 3,
+            "is_fallback": false,
+            "kind": "wecom",
+            "mention_mobiles": [
+              "138****1111"
+            ],
+            "name": "一厂值班群",
+            "owner_kind": "station",
+            "rev": 2,
+            "station_id": 12,
+            "station_name": "一厂空压站",
+            "updated_at": "2026-12-15T10:01:00+08:00",
+            "url_tail": "9f3c",
+            "verified_at": "2026-12-15T10:00:00+08:00",
+            "writable": false
+          }
+        ],
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属服务商 id（owner_kind = agent）",
+            "title": "Agent Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属服务商名称",
+            "title": "Agent Name"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "自动停用的原因；手工停用为 null",
+            "title": "Disabled Reason"
+          },
+          "enabled": {
+            "description": "是否启用",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fail_streak": {
+            "description": "连续发送失败次数",
+            "title": "Fail Streak",
+            "type": "integer"
+          },
+          "has_secret": {
+            "description": "有没有加签密钥（钉钉）",
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "渠道 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_fallback": {
+            "description": "是不是平台兜底群",
+            "title": "Is Fallback",
+            "type": "boolean"
+          },
+          "kind": {
+            "description": "wecom = 企业微信群机器人；dingtalk = 钉钉自定义机器人",
+            "enum": [
+              "wecom",
+              "dingtalk"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次发出消息的时间（不含测试；发送记录保留 90 天）",
+            "title": "Last Sent At"
+          },
+          "mention_mobiles": {
+            "description": "严重告警 @ 的手机号；对这个渠道只读的账号只显示前 3 后 4",
+            "items": {
+              "type": "string"
+            },
+            "title": "Mention Mobiles",
+            "type": "array"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_kind": {
+            "description": "归属：平台 / 服务商 / 项目（站）",
+            "enum": [
+              "platform",
+              "agent",
+              "station"
+            ],
+            "title": "Owner Kind",
+            "type": "string"
+          },
+          "rev": {
+            "description": "版本号，写操作要带上",
+            "title": "Rev",
+            "type": "integer"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属项目 id（owner_kind = station）",
+            "title": "Station Id"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属项目名称",
+            "title": "Station Name"
+          },
+          "subscription_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "取消兜底群后，还有启用着的「全部项目」订阅时的提示；其他情况为 null",
+            "title": "Subscription Hint"
+          },
+          "updated_at": {
+            "description": "最近修改时间",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url_tail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "机器人地址末 4 位；null = 已作废、没有地址",
+            "title": "Url Tail"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前地址最近一次测通的时间；null = 没测通，不能启用",
+            "title": "Verified At"
+          },
+          "writable": {
+            "description": "当前账号能不能改这个渠道",
+            "title": "Writable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "owner_kind",
+          "agent_id",
+          "agent_name",
+          "station_id",
+          "station_name",
+          "url_tail",
+          "has_secret",
+          "mention_mobiles",
+          "is_fallback",
+          "enabled",
+          "verified_at",
+          "fail_streak",
+          "disabled_reason",
+          "last_sent_at",
+          "writable",
+          "rev",
+          "updated_at",
+          "subscription_hint"
+        ],
+        "title": "ChannelUpdatedOut",
+        "type": "object"
+      },
       "ChannelsOut": {
         "examples": [
           {
@@ -16127,7 +16361,7 @@
                 "type": "null"
               }
             ],
-            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "description": "静默结束，北京时间 HH:MM；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet End"
           },
           "quiet_start": {
@@ -16140,7 +16374,7 @@
                 "type": "null"
               }
             ],
-            "description": "静默开始，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "description": "静默开始，北京时间 HH:MM；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet Start"
           },
           "rev": {
@@ -16270,12 +16504,12 @@
             "type": "string"
           },
           "quiet_end": {
-            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "description": "静默结束，北京时间 HH:MM；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet End",
             "type": "string"
           },
           "quiet_start": {
-            "description": "静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发；整套防刷屏（N6）上线前不生效",
+            "description": "静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet Start",
             "type": "string"
           },
@@ -16420,7 +16654,7 @@
                 "type": "null"
               }
             ],
-            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "description": "静默结束，北京时间 HH:MM；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet End"
           },
           "quiet_start": {
@@ -16433,7 +16667,7 @@
                 "type": "null"
               }
             ],
-            "description": "静默开始，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "description": "静默开始，北京时间 HH:MM；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet Start"
           },
           "rev": {
@@ -16543,12 +16777,12 @@
             "type": "string"
           },
           "quiet_end": {
-            "description": "静默结束，北京时间 HH:MM；整套防刷屏（N6）上线前不生效",
+            "description": "静默结束，北京时间 HH:MM；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet End",
             "type": "string"
           },
           "quiet_start": {
-            "description": "静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发；整套防刷屏（N6）上线前不生效",
+            "description": "静默开始，北京时间 HH:MM；只影响重要级，严重级全天即时发；开始和结束相同 = 不静默；整套防刷屏（N6）上线前不生效",
             "title": "Quiet Start",
             "type": "string"
           },
@@ -26190,7 +26424,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的；\n设为兜底群时，没有「全部项目」的订阅就自动建一条（只收严重）。审计 notify.channel_update。",
+        "description": "改名称、@ 手机号、是否兜底群；不影响测通和启用状态。兜底群全平台一个，换之前先取消原来的；\n设为兜底群时，没有「全部项目」的订阅就自动建一条（只收严重）。\n取消兜底群时，自动建的订阅还在：普通群放开发送（N6b）后会继续收全平台的严重告警，不需要请删除；响应的 subscription_hint 会提示。审计 notify.channel_update。",
         "operationId": "notify_channel_update",
         "parameters": [
           {
@@ -26222,7 +26456,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ChannelOut"
+                  "$ref": "#/components/schemas/ChannelUpdatedOut"
                 }
               }
             },

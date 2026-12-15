@@ -15,7 +15,8 @@
 - `GET` / `POST /api/admin/notify/channels/{id}/subscriptions`、`PATCH` / `DELETE …/subscriptions/{sub_id}`。写操作带渠道的 `rev`（`DELETE` 放在查询参数），成功后渠道 `rev` 加 1；兜底群要 `confirm`。服务商渠道只能订名下项目、项目渠道只能订本项目，`station_ids` 里有范围外的一律 404。每个渠道最多 20 条。
 - 每条订阅带 `will_send` / `send_note`：整套防刷屏（N6）上线前只有兜底群和只订实验台的订阅会发；静默时段和 08:00 汇总到那时才生效。
 - `GET /api/admin/notify/deliveries`：发送记录，按渠道、告警、状态、时间筛选，游标分页；不含消息正文。
-- 渠道设为兜底群时，没有「全部项目」的启用订阅就自动建一条（只收严重）；是兜底群期间，最后一条这样的订阅不能删、停用、缩小范围（409）。
+- 渠道设为兜底群时，没有「全部项目」的启用订阅就自动建一条（只收严重）；是兜底群期间，最后一条这样的订阅不能删、停用、缩小范围（409）。取消兜底群后订阅还在，`PATCH …/channels/{id}` 的响应多一个可空的 `subscription_hint` 提示。
+- `quiet_start` 和 `quiet_end` 相同 = 不静默。
 - 操作日志多 `notify.subscription_create` / `update` / `delete`，客户侧范围同渠道操作。
 
 ## 2026-12-15 · 自动化 A 期 N4a：通知渠道（开关 `NOTIFY_CHANNELS`，默认 0）
