@@ -61,7 +61,17 @@ def require_model(c, who, model_id: int | None) -> None:
 
 
 def require_brand(c, who, brand_id: int | None) -> None:
-    _require(c, who, "device_brand b", brand_sql(), brand_id, "品牌")
+    """开关 AGENT_MODELS 开时，停用的公共品牌当作不存在（403），除非这家已经有它的型号或设备（本来就看得到名字）。"""
+    cond = brand_sql()
+    if agent_models():
+        cond += (" AND (b.status = 'active' OR b.owner_agent_id IS NOT NULL OR EXISTS (SELECT 1 FROM device_model m WHERE m.brand_id = b.id AND "
+                 "(m.visibility = 'private' AND m.owner_agent_id = ANY(CAST(%(vis_own)s AS bigint[])) "
+                 "OR EXISTS (SELECT 1 FROM device_asset a WHERE a.model_id = m.id AND a.agent_id = ANY(CAST(%(vis_own)s AS bigint[]))))))")
+    _require(c, who, "device_brand b", cond, brand_id, "品牌")
+
+
+def mine_brand_sql(b: str = "b", own: str = "%(vis_mine)s") -> str:
+    return f"({b}.owner_agent_id = ANY(CAST({own} AS bigint[])))"
 
 
 def is_mine(c, who, model_id: int) -> bool:

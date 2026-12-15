@@ -427,15 +427,31 @@ class SendTest(unittest.TestCase):
         o = w.classify("wecom", 200, b'{"errcode": 1e999}')
         self.assertEqual((o.status, o.retryable), ("failed", True))
 
+    def test_redact_mobile_forms(self):
+        for raw in ("13800001111", "138-0000-1111", "138 0000 1111", "138 00001111", "+8613800001111", "8613800001111", "+86 138-0000-1111",
+                    "+86-138 0000 1111", "008613800001111"):
+            self.assertEqual(w.redact(f"值班{raw}，张"), "值班138****1111，张", raw)
+        self.assertEqual(w.redact("2 138 0000 1111 / 139-0000-2222"), "2 138****1111 / 139****2222")
+        for keep in ("1765756800", "1765756800123", "20261215138000011112", "138-0000-1111-2222", "2026-138-0000-1111", "138.0.0.1:1883",
+                     "2026-12-15 13:00:01", "6222 0213 8000 0111", "128 0000 1111", "告警 1380000", "9913800001111"):
+            self.assertEqual(w.redact(keep), keep)
+
+    def test_system_message_free_text(self):
+        """人填的字段：网址整段打码；数字编号不动。"""
+        now = dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc)
+        body = w.render_system("t", [("渠道", "一号群 HTTPS://example.com/private?a=b 备用"), ("告警编号", 13800001111)], now)
+        self.assertIn("渠道：一号群 *** 备用\n告警编号：13800001111\n", body)
+
     def test_local_failures(self):
-        """本机侧失败标 local（不计入渠道连续失败）、可重试；对方连不上算远端；解析到内网不可重试。"""
+        """本机侧失败标 local（不计入渠道连续失败）、可重试；对方连不上算远端；解析到内网或非法地址也是本机侧（DNS 被劫持），但不可重试。"""
         def boom(exc):
             def f(*a):
                 raise exc
             return f
         ok = httpx.MockTransport(lambda r: httpx.Response(200, json={"errcode": 0}))
         for kw, want in (({"resolve": boom(OSError("x"))}, ("failed", True, True)), ({"deadline_s": 0}, ("failed", True, True)),
-                         ({"resolve": lambda h: ["10.0.0.1"]}, ("failed", False, False)),
+                         ({"resolve": lambda h: ["10.0.0.1"]}, ("failed", False, True)),
+                         ({"resolve": lambda h: ["not-an-ip"]}, ("failed", False, True)), ({"resolve": lambda h: []}, ("failed", False, True)),
                          ({"transport": httpx.MockTransport(boom(httpx.ConnectError("refused")))}, ("failed", True, False)),
                          ({"transport": httpx.MockTransport(boom(httpx.ConnectTimeout("t")))}, ("failed", True, False)), ({}, ("sent", False, False))):
             o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, **{"resolve": PUBLIC, "transport": ok, **kw})

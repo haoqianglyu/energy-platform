@@ -531,7 +531,7 @@ MANY = "many"
 def _check_rows(c, rows: list[ImportRow]) -> tuple[list[dict], list[tuple]]:
     """逐行校验，一次性查库（2000 行 5 秒内）。返回 (错误, 可写的行)。"""
     cats = {r[0]: r[1] for r in c.execute("SELECT code, status FROM device_category").fetchall()}
-    brands, codes = {}, {}   # codes：品牌编码全库唯一，填的就是编码时直接认，不和别人的名称 / 别名比
+    named, codes = {}, {}   # codes：品牌编码全库唯一，填的就是编码时直接认，不和别人的名称 / 别名比
     # 名称对不上唯一一条时（私有品牌 / 型号可能和公共的同名，P2-06a）先认公共的：按「公共在前、id 小的在前」先到先得
     # 公共的没有、几家服务商各有一个私有的（P2-06b）：按名称分不清是谁的，MANY，报错让人处理，不落到 id 小的那家
     def put(d, k, owner, val):
@@ -543,12 +543,23 @@ def _check_rows(c, rows: list[ImportRow]) -> tuple[list[dict], list[tuple]]:
     for bid, code, name, aliases, st, own in c.execute("SELECT id, code, name, aliases, status, owner_agent_id FROM device_brand "
                                                        "ORDER BY owner_agent_id IS NOT NULL, id").fetchall():
         codes[code] = (bid, st, own)
-        for k in (code, name, *aliases):
-            put(brands, _norm(k), own, (bid, st))
+        for k in {_norm(x) for x in (code, name, *aliases)}:
+            named.setdefault(k, []).append((bid, st, own))
     models: dict = {}
     for r in c.execute("SELECT id, category_code, brand_id, model_no, status, CASE WHEN visibility = 'private' THEN owner_agent_id END FROM device_model "
                        "ORDER BY visibility = 'private', id"):
         put(models, (r[1], r[2], _norm(r[3])), r[5], (r[0], r[4]))
+    def pick(r):
+        """(品牌, 型号)。公共品牌和服务商的私有品牌可以同名（P2-06b），依次看：启用的公共、启用的私有、停用的；先认有这个型号的。
+        填的正好是某个品牌的编码就只认它，没有这个型号就报错，不悄悄换到同名的私有品牌。同一级里有几家的 = MANY。"""
+        find = lambda b: models.get((r.category, b[0], _norm(r.model)))   # noqa: E731
+        if coded := codes.get(r.brand.strip()):
+            return coded, find(coded)
+        bs = named.get(_norm(r.brand), [])
+        pub, priv = [b for b in bs if b[2] is None][:1], [b for b in bs if b[2] is not None]
+        groups = [[b for b in g if b[1] == "active"] for g in (pub, priv)] + [pub, priv]
+        hit = next((x for g in groups if (x := [b for b in g if find(b)])), None) or next((g for g in groups if g), [])
+        return (hit[0], find(hit[0])) if len(hit) == 1 else ((None, MANY, None) if hit else None, None)
     errs, ok, seen = [], [], {}
     for i, r in enumerate(rows, 1):
         e = lambda f, m: errs.append({"row": i, "field": f, "message": m})   # noqa: E731
@@ -557,15 +568,14 @@ def _check_rows(c, rows: list[ImportRow]) -> tuple[list[dict], list[tuple]]:
             e("category", f"类别 {r.category} 不存在")
         elif cats[r.category] != "active":
             e("category", f"类别 {r.category} 已停用")
-        b = codes.get(r.brand.strip()) or brands.get(_norm(r.brand))
+        b, m = pick(r)
         if not b:
             e("brand", f"品牌 {r.brand} 不存在（编码 / 名称 / 别名都没对上）")
         elif b[1] == MANY:
             e("brand", f"品牌 {r.brand} 有几家服务商各自的私有品牌重名，请改填品牌编码")
         elif b[1] != "active":
             e("brand", f"品牌 {r.brand} 已停用")
-        m = models.get((r.category, b[0], _norm(r.model))) if b else None
-        if b and r.category in cats and not m:
+        if b and b[1] != MANY and r.category in cats and not m:
             e("model", f"型号 {r.model} 不在该类别 + 品牌下")
         elif m and m[1] == MANY:
             e("model", f"型号 {r.model} 公共库没有，几家服务商各有一个私有的，按型号分不清是哪家的，请在页面上逐台登记")
