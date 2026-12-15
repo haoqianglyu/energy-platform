@@ -1,0 +1,266 @@
+"""P2-09a 型号提交公共库的接口（开关 MODEL_REVIEW，默认关）：规范和实测没过的退回、门槛和有效率怎么算、
+哪些设备不算证据、待审核时不能改、越权。要 TEST_DB_DSN；每个用例在 force_rollback 的事务里跑。"""
+import os
+import unittest
+import uuid
+from datetime import UTC, datetime, timedelta
+from unittest import mock
+
+from psycopg.types.json import Jsonb
+
+from newco import api  # noqa: F401  先加载 api（路由由它挂载）
+from newco import model_review as R
+from tests import test_agent_models_db as T
+
+GOOD = {**T.CONTENT, "manual": "ZZ 用户手册 V1.0", "points": [{**T.CONTENT["points"][0], "range": [0, 100], "expected_interval_s": 60}]}
+
+
+@unittest.skipUnless(T.DSN, "TEST_DB_DSN 未设置")
+class ReviewDbTest(T.AgentModelsDbTest):
+    """沿用服务商写型号那套夹具：A、B 两家服务商各一个私有型号，六个角色的账号。"""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict(os.environ, {"MODEL_REVIEW": "1"})
+        p.start()
+        self.addCleanup(p.stop)
+        # 别的用例刷新过 1 分钟聚合后，水位线以前补插的数据在同一事务里看不到：用同样口径的临时视图代替
+        self.su.execute("CREATE TEMP VIEW telemetry_1m AS SELECT point_id, time_bucket('1 minute', time) AS bucket, min(value) FILTER (WHERE quality = 'GOOD') AS min, "
+                        "max(value) FILTER (WHERE quality = 'GOOD') AS max, count(*) FILTER (WHERE quality = 'GOOD') AS n_good, count(*) AS n FROM telemetry GROUP BY 1, 2")
+        self.su.execute("GRANT SELECT ON pg_temp.telemetry_1m TO newco_api")
+        self.x = self.models["A"]
+        self.su.execute("UPDATE model_profile SET status = 'retired' WHERE id = %s", (self.x["pub"],))
+        self.pid = self.publish(GOOD, 3)
+        self.tenant, self.org = self.q("SELECT tenant_id, org_unit_id FROM station WHERE code = 'st-demo-01'")
+        self.end = datetime.now(UTC).replace(second=0, microsecond=0)
+
+    def publish(self, content, ver):
+        return self.q("INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, published_at) "
+                      "VALUES (%s, %s, %s, 'modbus', %s, 'published', now()) RETURNING id", self.x["m"], self.x["v"], ver, Jsonb(content))[0]
+
+    def device(self, pid=None, agent=None, hours=26, gap=None, since=48, source="field", step="1 minute", ov=None, **kw):
+        """一台在用的设备：since 小时前下发生效，最近 hours 小时每分钟一条；gap = (从, 到) 这几小时没数据。"""
+        n, pid = uuid.uuid4().hex[:8], pid or self.pid
+        sid = self.q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id, simulated) VALUES (%s, %s, %s, 'zz 站', %s, %s) RETURNING id",
+                     self.tenant, self.org, f"zz-{n}", agent or self.A, kw.pop("simulated", None))[0]
+        gw = f"zz-gw-{n}"
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id) VALUES (%s, %s, %s)", (gw, self.tenant, sid))
+        did = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, gateway_id, profile_id, overrides, managed_by) "
+                     "VALUES (%s, %s, 'm1', '一号表', 'meter', %s, %s, %s, 'db') RETURNING id", self.tenant, sid, gw, pid, Jsonb(ov or {}))[0]
+        self.push(gw, 1, pid, since, source, ov)
+        pt = self.q("INSERT INTO point (tenant_id, device_id, key, expected_interval_s) VALUES (%s, %s, 'p_total', 60) RETURNING id", self.tenant, did)[0]
+        a, b = gap or (0, 0)
+        self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT t, %s, %s, 12, 'GOOD', 'SYNCED' "
+                        "FROM generate_series(%s::timestamptz, %s::timestamptz, %s::interval) t WHERE NOT (t >= %s AND t < %s)",
+                        (self.tenant, pt, self.end - timedelta(hours=hours), self.end, step, self.end - timedelta(hours=a), self.end - timedelta(hours=b)))
+        return did, gw, pt
+
+    def push(self, gw, seq, pid, hours_ago, source="field", ov=None, until=0):
+        """网关从 hours_ago 小时前到 until 小时前跑这份配置：按真拼包的结构（siteconf.build_pack）造配置，每半小时一批上报。"""
+        ov, ver = ov or {}, uuid.uuid4().hex[:12]
+        tpl = R.siteconf.apply_overrides(self.q("SELECT content FROM model_profile WHERE id = %s", pid)[0], ov)
+        dev = {"id": "m1", "template": "t", **({"byte_order": ov["byte_order"]} if "byte_order" in ov else {})}
+        cfg = {"data_source": source, "devices": [dev], "profiles": {"t": {"profile_id": pid}}, "templates": {"t": tpl}}
+        self.su.execute("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s)", (gw, seq, ver, Jsonb(cfg)))
+        self.su.execute("DELETE FROM ingest_batch WHERE gateway_id = %s AND ts_recv >= %s AND ts_recv < %s", (gw, *(self.end - timedelta(hours=h) for h in (hours_ago, until))))
+        self.batches(gw, ver, hours_ago, until)
+
+    def batches(self, gw, ver, hours_ago, until=0):
+        self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, cfg_version, n_rows, ts_recv) "
+                        "SELECT %s, %s, gen_random_uuid(), 1, 1, %s, 1, t FROM generate_series(%s::timestamptz, %s::timestamptz - interval '1 second', '30 minutes') t",
+                        (self.tenant, gw, ver, self.end - timedelta(hours=hours_ago), self.end - timedelta(hours=until)))
+
+    def gateway(self, did):
+        """同一个站里再加一台网关。"""
+        return self.q("INSERT INTO gateway (id, tenant_id, station_id) SELECT 'zz-old-' || id, tenant_id, station_id FROM device WHERE id = %s RETURNING id", did)[0]
+
+    def submit(self, who="A", m=None):
+        self.su.execute("ALTER TABLE model_submission DISABLE TRIGGER model_submission_guard")
+        self.su.execute("UPDATE model_submission SET submitted_at = submitted_at - interval '1 hour'")   # 跳过 30 秒间隔
+        self.su.execute("ALTER TABLE model_submission ENABLE TRIGGER model_submission_guard")
+        return self.req(who, "POST", f"/{m or self.x['m']}/submissions", json={"confirm": True})
+
+    def other(self, who, method, path, **kw):
+        return self.req(who, method, "/../model-submissions" + path, **kw)
+
+    def why(self, r):
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json()["status"], "need_fix", r.text)
+        return "；".join(r.json()["problems"])
+
+    def test_pass_freeze_withdraw(self):
+        self.device()
+        r = self.submit()
+        self.assertEqual((r.status_code, r.json()["status"], r.json()["problems"]), (201, "pending", []), r.text)
+        pt = r.json()["evidence"]["profiles"][0]["devices"][0]["points"][0]
+        self.assertEqual((pt["key"], pt["ratio"], pt["bad_ratio"], pt["min"], pt["range"], pt["in_range"]), ("p_total", 1, 0, 12, [0, 100], True))
+        self.assertEqual(self.submit().status_code, 409)
+        self.su.execute("UPDATE device_brand SET owner_agent_id = %s WHERE id = %s", (self.A, self.brand))
+        self.assertEqual(self.req("A", "PATCH", f"/brands/{self.brand}", json={"name": "改名"}).json()["code"], "state_changed")
+        self.assertNotEqual(R.snapshot(self.su, self.x["m"])["brand"], self.q("SELECT snapshot->'brand' FROM model_submission")[0])   # 品牌改了也比得出来
+        self.su.execute("UPDATE device_brand SET owner_agent_id = NULL WHERE id = %s", (self.brand,))
+        for method, path, body, _ in self.writes({**self.x, "pub": self.pid}):
+            r2 = self.req("A", method, path, json=body)
+            self.assertEqual((r2.status_code, r2.json()["code"]), (409, "state_changed"), path)
+        self.assertEqual(self.req("platform", "PATCH", f"/{self.x['m']}", json={"note": "平台能改"}).status_code, 200)
+        snap = self.q("SELECT snapshot FROM model_submission WHERE id = %s", r.json()["id"])[0]
+        self.assertNotEqual(R.snapshot(self.su, self.x["m"]), snap)   # 09b 靠它发现提交后被改过
+        sub = f"/{r.json()['id']}/withdraw"
+        for who in ("B", "platform", "viewer"):
+            self.assertEqual(self.other(who, "POST", sub, json={"confirm": True}).status_code, 403, who)
+        self.assertEqual(self.other("A", "POST", sub, json={"confirm": True}).json()["status"], "withdrawn")
+        self.assertEqual(self.other("A", "POST", sub, json={"confirm": True}).status_code, 409)
+        self.assertEqual(self.req("A", "PATCH", f"/{self.x['m']}", json={"note": "撤回后能改"}).status_code, 200)
+        self.assertEqual([r[0] for r in self.su.execute("SELECT action FROM audit_log WHERE target_type = 'model_submission' AND target_id = %s ORDER BY id", (str(r.json()["id"]),))],
+                         ["model.submit", "model.submit_withdraw"])
+
+    def test_lint_blocks_before_evidence(self):
+        self.device()
+        old = self.publish(T.CONTENT, 2 + 2)   # 没写量程和出处；不是最新也要查，通过后别家都能选到
+        self.pid = self.publish(GOOD, 5)
+        r = self.submit()
+        why = self.why(r)
+        self.assertIn("v4：测点 p_total 没写量程", why)
+        self.assertIn("v4：没写出处", why)
+        self.assertNotIn("v5", why)
+        self.assertIsNone(r.json()["evidence"])
+        self.su.execute("UPDATE model_profile SET status = 'retired' WHERE id = %s", (old,))
+        self.assertNotIn("没写", self.why(self.submit()))   # 停用旧版后只剩实测不够（v5 还没设备用）
+
+    def test_evidence_threshold_counts_missing_time(self):
+        self.device(gap=(10, 8))   # 24 小时里断了 2 小时：有效率约 92%，收到的数据全是好的
+        self.assertRegex(self.why(self.submit()), r"p_total 91\.\d%")
+        with mock.patch.dict(os.environ, {"MODEL_REVIEW_MIN_RATIO": "0.9"}):
+            self.assertEqual(self.submit().json()["status"], "pending")
+
+    def test_devices_that_prove_nothing(self):
+        self.assertIn("没有设备在用", self.why(self.submit()))
+        self.device(simulated=True)
+        self.device(agent=self.B)
+        self.assertIn("没有设备在用", self.why(self.submit()))
+        for ov in ({"points": {"p_total": {"scale": 10}}}, {"byte_order": "CDAB"}):
+            self.device(ov=ov)
+        _, gw, _ = self.device(ov={"points": {"p_total": {"scale": 10}}})   # 一小时前才去掉覆盖：之前的数据是改过倍率采的
+        self.push(gw, 2, self.pid, 1)
+        self.assertIn("3 台改过倍率", self.why(self.submit()))
+        self.device(since=3)   # 网关 3 小时前才开始上报（设备从别的网关挪来的，数据却有一整天）
+        _, gw, _ = self.device()
+        self.su.execute("DELETE FROM ingest_batch WHERE gateway_id = %s", (gw,))   # 现在的网关一批都没报过，数据是以前的
+        did, _, _ = self.device()   # 同站另一台网关这段时间也配着这台设备：分不清数据是谁采的
+        self.push(self.gateway(did), 1, self.x["pub"], 20, until=10)
+        self.device(source="simulated")
+        _, gw, _ = self.device()
+        self.push(gw, 2, self.x["pub"], 5, until=4)   # 中间换到别的版本，又换回来（不管下发记录最后是什么状态）
+        _, gw, _ = self.device()
+        self.su.execute("DELETE FROM ingest_batch WHERE gateway_id = %s AND ts_recv >= %s", (gw, self.end - timedelta(hours=2)))
+        self.batches(gw, "site-yaml", 2)   # 两小时前切回本机 YAML
+        why = self.why(self.submit())
+        for x in ("5 台在网关上跑这一版还不满", "1 台所在网关的配置用的是模拟数据", "3 台改过倍率"):
+            self.assertIn(x, why)
+        did, _, _ = self.device(ov={"points": {"p_total": {"interval_s": 30}}})   # 只改周期不影响
+        self.batches(self.gateway(did), "site-yaml", 20)   # 同站别的网关跑本机 YAML 也不影响
+        self.assertEqual(self.submit().json()["status"], "pending")
+
+    def test_sparse_data_is_not_enough(self):
+        did, _, _ = self.device(step="2 minutes")
+        self.su.execute("UPDATE point SET expected_interval_s = 86400 WHERE device_id = %s", (did,))   # 设备覆盖周期会改它：不能拿它当标准
+        # 每分钟该有一条，实际两分钟一条：每个时间格都有数据，但只有一半
+        self.assertRegex(self.why(self.submit()), r"p_total (50|49\.9)%")
+
+    def test_old_good_device_behind_many_new_ones(self):
+        self.device()
+        for _ in range(R.MAX_DEVICES + 1):
+            self.device(hours=1)
+        r = self.submit().json()
+        self.assertEqual((r["status"], len(r["evidence"]["profiles"][0]["devices"])), ("pending", R.MAX_DEVICES + 1))
+
+    def test_one_scan_per_gateway(self):
+        """同一台网关下很多设备：批次只扫一遍（每秒一批，一天近 9 万行）。"""
+        did, gw, _ = self.device(since=3)
+        for n in range(30):
+            self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, gateway_id, profile_id, managed_by) "
+                            "SELECT tenant_id, station_id, %s, 'zz', 'meter', gateway_id, profile_id, 'db' FROM device WHERE id = %s", (f"n{n}", did))
+        seen, real = [], R._configs
+
+        def count(c, g, start, cache):
+            seen.append(g not in cache)
+            return real(c, g, start, cache)
+        with mock.patch.object(R, "_configs", count):
+            self.assertIn("31 台在网关上跑这一版还不满", self.why(self.submit()))
+        self.assertEqual((len(seen), sum(seen)), (31, 1))
+
+    def test_write_racing_with_submit_rolls_back(self):
+        """改型号的请求过了第一次检查，提交才建好单：写事务里再查一次，整个回滚。"""
+        self.device()
+        self.assertEqual(self.submit().json()["status"], "pending")
+        real, calls = R.check_frozen, []
+
+        def second_only(c, mid, lock=False):
+            calls.append(lock)
+            return real(c, mid, lock) if lock else None
+        for method, path, body, _ in self.writes({**self.x, "pub": self.pid}):
+            with mock.patch.object(R, "check_frozen", second_only):
+                self.assertEqual(self.req("A", method, path, json=body).status_code, 409, path)
+            self.assertIn(True, calls)
+            calls.clear()
+        self.assertEqual(R.snapshot(self.su, self.x["m"]), self.q("SELECT snapshot FROM model_submission")[0])
+
+    def test_changed_while_checking(self):
+        """取证期间型号被停用：建单前重算快照发现，不建单。"""
+        self.device()
+        real = R.evidence
+
+        def slow(c, *a):
+            self.su.execute("RESET ROLE")
+            self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (self.x["m"],))
+            self.su.execute("SET ROLE newco_api")
+            return real(c, *a)
+        with mock.patch.object(R, "evidence", slow):
+            self.assertEqual((r := self.submit()).json()["code"], "state_changed", r.text)
+        self.assertEqual(self.q("SELECT count(*) FROM model_submission")[0], 0)
+        self.assertEqual(self.submit().json()["code"], "conflict")   # 停用的型号不能提交
+
+    def test_two_devices_required(self):
+        self.device()
+        with mock.patch.dict(os.environ, {"MODEL_REVIEW_MIN_DEVICES": "2"}):
+            self.assertIn("只有 1 台", self.why(self.submit()))
+            self.device()
+            self.assertEqual(self.submit().json()["status"], "pending")
+
+    def test_timeout_is_not_a_failure(self):
+        from psycopg.errors import QueryCanceled
+        self.device()
+        with mock.patch.object(R, "_device", side_effect=QueryCanceled):
+            self.assertEqual(self.submit().status_code, 503)
+        self.assertEqual(self.q("SELECT count(*) FROM model_submission")[0], 0)
+
+    def test_who_can_submit_and_see(self):
+        for who in ("platform", "B", "tenant_admin", "site_manager", "operator", "viewer"):
+            self.assertEqual(self.submit(who).status_code, 403, who)
+        self.assertEqual([self.submit(m=m).status_code for m in (self.models["B"]["m"], self.models["pub"]["m"], 10 ** 9)], [403] * 3)
+        self.assertEqual(self.req("A", "POST", f"/{self.x['m']}/submissions", json={"confirm": False}).status_code, 400)
+        self.why(self.submit())
+        self.assertEqual(self.req("A", "POST", f"/{self.x['m']}/submissions", json={"confirm": True}).status_code, 429)
+        n = lambda who, q="": (lambda r: len(r.json()["items"]) if r.status_code == 200 else r.status_code)(self.other(who, "GET", q))   # noqa: E731
+        self.assertEqual([n("A"), n("B"), n("platform"), n("viewer"), n("A", "?model_id=1")], [1, 0, 1, 403, 0])
+
+    def test_switch_off(self):
+        self.device()
+        self.submit()
+        with mock.patch.dict(os.environ, {"MODEL_REVIEW": "0"}):
+            self.assertEqual((self.submit().status_code, self.other("A", "GET", "").status_code), (404, 404))
+            self.assertEqual(self.req("A", "PATCH", f"/{self.x['m']}", json={"note": "x"}).status_code, 200)
+
+
+# 只借夹具，不重跑父类的用例
+for _n in [n for n in dir(T.AgentModelsDbTest) if n.startswith("test_")]:
+    setattr(ReviewDbTest, _n, None)
+del _n
+
+
+def load_tests(loader, tests, pattern):   # 「from tests import ...」带进来的父类不在这里跑
+    return loader.loadTestsFromTestCase(ReviewDbTest)
+
+
+if __name__ == "__main__":
+    unittest.main()
