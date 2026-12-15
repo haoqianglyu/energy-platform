@@ -44,6 +44,8 @@ POST   /api/admin/projects/{id}/license/products 改开通的产品模块（平�
 GET    /api/admin/devices[?station_id=&kind=]   设备台账（第 15 段）：按能力表「设备台账」分范围，全部只读；字段按细则 6
 GET    /api/admin/gateways[?station_id=&status=] 网关状态：在线 / 离线 / 接入中 + 最后上报时间（在线口径同 api._gateway_ages）
 PATCH  /api/admin/projects/{id}/retention     改所属客户的原始数据保留天数（平台）：body {"days" ≥ 90, "confirm": 站码}；审计 tenant.retention
+PATCH  /api/admin/projects/{id}/address       改项目地址 + 所在市（平台 / 本服务商；开关 ADMIN_STATION_ADDRESS_EDIT，默认关 = 404）：
+                                               body {"address", "city_code"}，只改 station，不动客户地址；审计 station.address
 GET    /api/stations/{站码或 id}/access          谁能看这个站的数据（平台合并一行「刻度云平台运维」）
 
 权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用服务商：清掉其管理员的会话，authz 也不再认停用服务商的授权；
@@ -56,6 +58,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 from datetime import date, datetime
 from typing import Literal
 
@@ -202,7 +205,9 @@ def admin_me(request: Request):
                                                                         # 自定义点 x_（P2-32）：关时不出这个键，和合并前逐字相同
                                                                         **({"custom_points": True} if registry.custom_points() else {}),
                                                                         # 点表 AI 导入（P2-28a）：关时不出这个键，和合并前逐字相同
-                                                                        **({"profile_ai_import": True} if profile_import.enabled() else {})}}
+                                                                        **({"profile_ai_import": True} if profile_import.enabled() else {}),
+                                                                        # 改项目地址：只在开时出现，关时响应与改动前一字不差
+                                                                        **({"station_address_edit": True} if address_edit_enabled() else {})}}
 
 
 _PC = "(SELECT count(*) FROM station s WHERE s.agent_id = a.id)"
@@ -480,7 +485,7 @@ def _like(prefixes) -> list[str]:
 
 
 # 操作日志页的「类别」筛选（第 17 段）：类别 → 动作前缀，服务端固定；未知类别 400。客户侧下拉只给 CUSTOMER_CATEGORIES。
-AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
+AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.", "station."),
                     "agent": ("agent.", "brand."), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
                     "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
                     "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",)}
@@ -2176,6 +2181,79 @@ def project_retention(station_id: int, body: RetentionBody, request: Request):
                       {"station_code": r[0], "tenant_id": r[1], "from_days": r[2], "to_days": body.days},
                       station_id=station_id, tenant_id=r[1], agent_id=r[3], principal=P)
         return _load_project(c, P, P.require_admin_scope("projects"), station_id)
+
+
+def address_edit_enabled() -> bool:
+    """改项目地址（ADMIN_STATION_ADDRESS_EDIT，默认关；读法同 ENERGY_CONFIG）。关时接口 404，/api/admin/me 不带 station_address_edit。"""
+    return os.environ.get("ADMIN_STATION_ADDRESS_EDIT", "0") == "1"
+
+
+def _address_edit_on() -> None:
+    """依赖项在请求体 / 路径校验之前跑：开关关时一律 404（不会因为请求体不对先回 422，Codex 审 #215）。"""
+    if not address_edit_enabled():
+        raise ApiError(404, "修改项目地址未开启", "not_found")
+
+
+class AddressBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"address": "江苏省无锡市惠山区堰新路 311 号", "city_code": "320200"}]})
+    address: str = Field(max_length=400, description="项目详细地址（区 / 县 + 街道门牌），去掉首尾空白后 4–200 字，不能换行")
+    city_code: str = Field(description="所在市的市级区划码，要在省市字典里（同登记表单）")
+
+
+class AddressOut(BaseModel):
+    model_config = ConfigDict(extra="allow", json_schema_extra={"examples": [{
+        "id": 22, "code": "st-3f9a1c2e", "name": "惠山二号空压站", "tenant": {"id": "t-wx", "name": "无锡惠山精密机械有限公司"},
+        "address": "江苏省无锡市惠山区堰新路 311 号", "city_code": "320200", "retention_days": 90}]})
+    id: int = Field(description="项目（站）id")
+    code: str = Field(description="站码")
+    name: str = Field(description="项目名称")
+    tenant: dict = Field(description="所属客户 {id, name}")
+    address: str | None = Field(description="项目地址（改后的值）")
+    city_code: str | None = Field(description="所在市区划码（改后的值）")
+    retention_days: int = Field(description="其余字段同 GET /api/admin/projects/{id}（不带 application）")
+
+
+@router.patch("/api/admin/projects/{station_id}/address", tags=[T.PROJECTS], summary="修改项目地址",
+              responses={200: {"model": AddressOut, "description": "改后的项目详情（同 GET 项目详情，不带登记单）"},
+                         401: {"description": "未登录或会话过期"},
+                         403: {"description": "不是平台管理员或服务商管理员、只读账号，或项目不归本服务商（out_of_scope）"},
+                         404: {"description": "功能未开启（ADMIN_STATION_ADDRESS_EDIT，not_found），或项目不存在（平台管理员）"},
+                         400: {"description": "地址为空、少于 4 字、超过 200 字或含换行，或 city_code 不在省市字典里"}},
+              openapi_extra={**perm.admin("projects", True), "x-rate-limit": "无单独限流（走全局会话鉴权）。"},
+              dependencies=[Depends(_address_edit_on)])
+def project_address(body: AddressBody, request: Request, station_id: int = Path(description="项目（站）id")):
+    """改项目（站）的地址和所在市：只改 station.address / city_code，不动客户（租户）的地址（一个客户可以有多个站）。
+    平台管理员改任意项目，服务商管理员只改本服务商名下的项目；不用输站码确认。校验同登记：地址去空白后必填、4–200 字，
+    city_code 要在省市字典里。和现值完全相同 → 不写库、不记审计；否则记操作日志 station.address（改前 / 改后的地址和市）。
+    开关 ADMIN_STATION_ADDRESS_EDIT 关（默认）时 404。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope("projects", write=True)
+        if sc.kind not in ("platform", "agent"):
+            raise ApiError(403, "只有平台管理员和服务商管理员能改项目地址", "forbidden")
+        addr, city = body.address.strip(), body.city_code
+        if len(addr) < 4:
+            raise HTTPException(400, "address: 请填写项目地址（至少 4 个字）" if addr else "address required")
+        if len(addr) > 200 or any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in addr):   # 控制字符、换行、U+2028/2029
+            raise HTTPException(400, "address: 地址最多 200 字，不能换行")
+        if city not in CITIES:
+            raise HTTPException(400, "city_code: 请选择项目所在市（市级区划码，要在省市字典里）")
+        if sc.kind != "platform" and not sc.sees_station(station_id):   # 先判范围再锁行：不归自己的站不去锁（Opus 审 #215）
+            raise ApiError(403, "not your project", "out_of_scope")
+        with c.transaction():
+            r = c.execute("SELECT code, tenant_id, agent_id, address, city_code FROM station WHERE id = %s FOR UPDATE",
+                          (station_id,)).fetchone()
+            if r is None:
+                raise HTTPException(P.missing_status(), f"project {station_id} not found")
+            # 锁住后按当前行再判一次：等锁期间项目被换了服务商，原服务商不能再改（Codex 审 #215）
+            if not sc.sees_station(station_id) or (sc.kind != "platform" and r[2] not in sc.agent_ids):
+                raise ApiError(403, "not your project", "out_of_scope")
+            if (r[3], r[4]) != (addr, city):
+                c.execute("UPDATE station SET address = %s, city_code = %s WHERE id = %s", (addr, city, station_id))
+                audit(c, request, "station.address", "station", station_id,
+                      {"station_code": r[0], "from_address": r[3], "to_address": addr, "from_city_code": r[4], "to_city_code": city},
+                      station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
+        return _load_project(c, P, sc, station_id)
 
 
 # =====================================================================

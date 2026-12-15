@@ -173,7 +173,7 @@ describe('底栏问题条和「去摆放」', () => {
 
 // ---------- 自审（#160）补的 ----------
 const saved = (k = -1) => api.twinSaveDraft.mock.calls.at(k)[2]
-const writes = () => calls.filter((k) => !['project', 'twin', 'twinDraft', 'twinPreview', 'twinExport', 'twinLive'].includes(k))   // 打开时的读之外
+const writes = () => calls.filter((k) => !['project', 'twin', 'twinDraft', 'twinPreview', 'twinExport', 'twinLive', 'twinLibrary'].includes(k))   // 打开时的读之外
 const nodes = Object.fromEntries(Object.entries(pos).map(([k, p]) => [k, [p[0], p[1]]]))
 const DRAFT = { schema: OVERLAY_SCHEMA, views: { '2d': { nodes } }, assets: { patch: { c2: { name: '备用机', tag: 'B-2' } } }, bindings: { c2: { p_kw: 'meter-c2:p_total' } } }
 

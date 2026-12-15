@@ -156,14 +156,14 @@ describe('小浮条、播报、右栏收起', () => {
     $('twin-save').click(); await settle(); expect(said()).toBe('已保存')
     expect($('twin-issue-live').textContent).toBe('0 个错误，1 个提醒')   // 存完换成服务端预览的问题
   })
-  test('F6 / ⇧F6：顶栏 → 画布（落到选中的那台）→ 右栏 → 底栏 → 顶栏，⇧F6 往回', async () => {
+  test('F6 / ⇧F6：顶栏 → 左栏 → 画布（落到选中的那台）→ 右栏 → 底栏 → 顶栏，⇧F6 往回（F1 加了左栏）', async () => {
     const { cv } = await open()
     cv.vm.$emit('select', 'c3'); await settle()
-    const zone = () => ['header', '[data-testid=twin-canvas]', '[data-testid=twin-panel]', '[data-testid=twin-issue-bar]'].findIndex((q) => document.querySelector(q)?.contains(document.activeElement))
+    const zone = () => ['header', '[data-testid=twin-library]', '[data-testid=twin-canvas]', '[data-testid=twin-panel]', '[data-testid=twin-issue-bar]'].findIndex((q) => document.querySelector(q)?.contains(document.activeElement))
     const seen = []
-    for (let i = 0; i < 5; i++) { await press(document.activeElement, 'F6'); seen.push(zone()) }
-    expect(seen).toEqual([0, 1, 2, 3, 0])
-    await press(document.activeElement, 'F6', { shiftKey: true }); expect(zone()).toBe(3)
+    for (let i = 0; i < 6; i++) { await press(document.activeElement, 'F6'); seen.push(zone()) }
+    expect(seen).toEqual([0, 1, 2, 3, 4, 0])
+    await press(document.activeElement, 'F6', { shiftKey: true }); expect(zone()).toBe(4)
     await press(document.activeElement, 'F6', { shiftKey: true }); await press(document.activeElement, 'F6', { shiftKey: true }); expect(document.activeElement).toBe(node('c3'))
   })
   test('F6：图没有问题（底栏一个按钮都没有）时也走得过底栏，落到底栏本身，再按回到顶栏', async () => {

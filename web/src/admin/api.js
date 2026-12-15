@@ -74,6 +74,7 @@ export const api = {
   gateways: (params = {}) => req('GET', `/admin/gateways?${qs(params)}`),   // 页码分页 {items, page, page_size, total, counts, stale_s}；counts 不受 status / q 影响
   overview: () => req('GET', '/admin/overview'),
   setRetention: (id, days, confirm) => req('PATCH', `/admin/projects/${id}/retention`, { days, confirm }),
+  setAddress: (id, address, cityCode) => req('PATCH', `/admin/projects/${id}/address`, { address, city_code: cityCode }),   // 改项目地址（开关 ADMIN_STATION_ADDRESS_EDIT）
   stations: () => req('GET', '/stations').then((r) => r.stations || []),
   stationsBrief: (params = {}) => req('GET', `/stations?${qs({ ...params, view: 'brief' })}`).then((r) => r.items || []),   // 下拉用 {id, code, name, tenant}
   applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}
@@ -199,6 +200,7 @@ export const api = {
   twinPublish: (sid, b) => req('POST', `/admin/projects/${sid}/twin/publish`, b),   // {draft_rev, note?}
   // 编辑器（编辑器设计 §3.6）：读草稿 → {draft_rev, mode, content | null, by, at, base_seq}，draft_rev 没草稿也照给；
   // 存草稿（整份替换，编辑器只存改动层）→ {draft_rev, at}。409 用 draftConflict(e) 取对方信息，413 内容超 512 KB，422 格式不对
+  twinLibrary: (sid) => req('GET', `/admin/projects/${sid}/twin/library`),   // F0：图元模板清单 + 本站测点（编辑器左栏设备库、绑点位）
   twinDraft: (sid) => req('GET', `/admin/projects/${sid}/twin/draft`),
   twinSaveDraft: (sid, draft_rev, content) => req('PUT', `/admin/projects/${sid}/twin/draft`, { draft_rev, mode: 'overlay', content }),
   twinRollback: (sid, seq, confirm) => req('POST', `/admin/projects/${sid}/twin/rollback`, { seq, confirm }),

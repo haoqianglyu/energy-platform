@@ -51,6 +51,12 @@ function evaluate(s, kind, base) {
   return { layout: lay, issues, counts, devices: { total, on_map: total, unplaced: 0, hidden: 0 } }
 }
 
+// 模板清单（同 config/twin/templates.yaml 的名字、中文名、类型、接口；后端 GET …/twin/library）
+const LIB_TPL = [['compressor.screw', '螺杆空压机', 'compressor', ['out']], ['tank.vertical', '立式储气罐', 'tank', ['in1', 'in2', 'in3', 'out']],
+  ['dryer.refrigerated', '冷冻式干燥机', 'dryer', ['in', 'out']], ['filter.line', '管道过滤器', 'filter', ['in', 'out']], ['header.air', '压缩空气总管', 'header', ['a', 'b', 'b2', 'b3', 'b4']],
+  ['manifold.block', '分气块', 'header', ['in', 'out1', 'out2', 'out3', 'out4']], ['zone.workshop', '用气车间（示意）', 'workshop', ['a']], ['valve.vent', '放气球阀', 'vent', ['a', 'b']],
+  ['cabinet.control', '联控柜 / 电控柜', 'controller', []], ['shelf.pegboard', '洞洞板货架', 'part', []]]
+  .map(([name, label, type, ports]) => ({ name, label, type, ports, points: [], extra_points: false, band: type === 'tank' }))
 const vout = (s, v) => { const { content, ...x } = v; return { ...x, current: v.id === s.published } }
 const draftMeta = (s) => s.draft && { mode: s.draft_mode, by: s.by, at: s.at, base_seq: s.versions.find((v) => v.id === s.published)?.seq ?? null, changes: 3, summary: '移动 3 台' }
 const source = (s) => (s.published ? 'db' : 'auto')
@@ -71,7 +77,7 @@ export function twinApi(method, p, q, body, me, ctx) {
   const canEdit = cap.access === 'rw' && (cap.scope === 'platform' || mine.has(st.agent_id))
   // 写、草稿原文、导出草稿 / 版本原文只给能编辑的人；只读角色只能导出自动底图（同后端 twin_export）
   const rawExport = act === 'export' && (q.get('seq') || (q.get('source') || 'published') !== 'auto')
-  if ((method !== 'GET' || act === 'draft' || rawExport) && !canEdit) return err(403, 'forbidden', 'forbidden')
+  if ((method !== 'GET' || act === 'draft' || act === 'library' || rawExport) && !canEdit) return err(403, 'forbidden', 'forbidden')
   const s = seed(st.id, ctx), pub = s.versions.find((v) => v.id === s.published), now = new Date().toISOString()
   const conflict = (rev) => rev !== s.rev && err(409, { message: '别人刚改过这张图的草稿，两份不能自动合并', draft_rev: s.rev, by: '李工', at: s.at || now }, 'draft_conflict')
   const newVersion = (mode, content, note, rb) => { const v = { id: Math.max(0, ...s.versions.map((x) => x.id)) + 1, seq: s.versions.length + 1, mode, note, created_at: now, created_by: me?.display_name || '我', rollback_of_seq: rb, content }; s.versions.push(v); s.published = v.id; return v }
@@ -98,6 +104,7 @@ export function twinApi(method, p, q, body, me, ctx) {
     const c = seq ? s.versions.find((v) => v.seq === seq)?.content : src === 'draft' ? s.draft : src === 'published' ? pub?.content : { schema: 'newco.twin.site/2', station: st.code, assets: [] }
     return c ? ok(c) : err(404, '没有这一份', 'not_found')
   }
+  if (method === 'GET' && act === 'library') return ok({ templates: LIB_TPL, points: [] })   // F0 模板清单（只给编辑器用到的字段；测点清单 F4 再补）
   if (method === 'GET' && act === 'draft') {   // 编辑器打开 / 「载入对方的」：没草稿 content 为 null，draft_rev 照给
     return ok({ draft_rev: s.rev, mode: s.draft ? s.draft_mode : null, content: s.draft, by: s.by, at: s.at, base_seq: s.draft ? pub?.seq ?? null : null })
   }

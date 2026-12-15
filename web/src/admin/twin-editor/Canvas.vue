@@ -8,16 +8,23 @@
 // E3c 键盘（§6）：焦点在画布里时 Tab / ⇧Tab 一行一行地选（先按 y 从上到下，同一行再按 x 从左到右；被别的设备整个压住的也选得到）；方向键挪（抛 nudge，
 // 单按 10 px 即一格、⇧ 微调 1 px）；↵ / F2 改名。选中的设备上方有小浮条：改名、隐藏、回到自动位置。
 // 框和选中框贴着图元本体画（视觉稿 m1 / m2）：本体（卡片 / 罐身，不含名称行）的大小从渲染出来的 DOM 量（每台设备 > g 的第一个 g），量不到（测试环境）退回占位；吸附、重叠仍按占位。
+// F1（§4.3、§4.5，视觉稿 f2-library / f4-multi）：
+// - 多选：空白处拖出选框（⇧ 加选）、⇧ 点设备加选 / 减选，抛 group(ids)；group（≥ 2 个）里的按下就整体拖，按整组外框吸附，松开抛 moveMany；方向键抛 nudgeMany。
+// - 从左栏拖上来：startLib(项, 指针事件)，跟手的影子（在画布外是小胶囊，进了画布是半透明的图元），对齐线照常，松开抛 place(项, [x, y])；
+//   点一下格子再点画布（placing）也抛 place。放下的点不出图幅的左边、上边（往右、往下放会撑大图幅，见 model.growSize）。
+// - ghosts：悬停对齐按钮时预告的位置（虚框）。小地图在右下，点 / 拖 = 平移视窗。
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2 } from '@lucide/vue'
+import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2, Trash2, Copy } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { boxH, frame2D, autoLook, pipes2D, routePts } from '@/twin/state.js'
-import { snapMove, TOL } from './snap.js'
+import { bounds } from './align.js'
+import { snapMove, snapGrid, TOL } from './snap.js'
 import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
 import { kbd, typing } from './keys.js'
 
-const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean })
-const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset'])
+const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean,
+  group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, placing: Object, ghosts: Object })
+const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'delete', 'duplicate'])
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
 const drag = shallowRef(null), pan = shallowRef(null), space = ref(false)
 const vb = computed(() => [v.value.x, v.value.y, size.value.w / v.value.z, size.value.h / v.value.z])
@@ -27,10 +34,16 @@ const SVG_STYLE = { width: '100%', height: '100%' }
 const boxes = computed(() => { const V = props.layout?.view2d || {}
   return (props.layout?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => ({ id: d.id, name: d.name, x: +V.nodes[d.id][0], y: +V.nodes[d.id][1], ...boxH(d) })) })
 const boxOf = (id) => boxes.value.find((b) => b.id === id)
-// 拖动中：被拖的那台换成当前位置、排到最后（画在最上面）再交给渲染器，管道跟着重走
-const shown = computed(() => { const d = drag.value, L = dropPipes(props.layout, new Set(props.unplaced.filter((id) => !(drag.value?.moved && id === drag.value.id)))), V = L?.view2d
-  return d?.moved ? { ...L, devices: [...L.devices.filter((x) => x.id !== d.id), ...L.devices.filter((x) => x.id === d.id)],
-    view2d: { ...V, nodes: { ...V.nodes, [d.id]: [d.x, d.y, ...V.nodes[d.id].slice(2)] } } } : L })
+// 拖动中：被拖的那几台换成当前位置、排到最后（画在最上面）再交给渲染器，管道跟着重走。从左栏拖示意图元时多一台影子（PHANTOM）
+const PHANTOM = '__twin-new__'
+const at2 = (d, id) => (d.ids.length === 1 ? [d.x, d.y] : [rnd(d.starts[id][0] + d.x - d.ox), rnd(d.starts[id][1] + d.y - d.oy)])
+const shown = computed(() => { const d = drag.value, mv = d?.moved && !d.out ? d : null
+  const L0 = dropPipes(props.layout, new Set(props.unplaced.filter((id) => !mv?.ids.includes(id))))
+  if (!mv) return L0
+  const L = mv.lib?.kind === 'element' ? { ...L0, devices: [...L0.devices, { id: PHANTOM, type: mv.lib.type, name: mv.lib.name || mv.lib.label, template: mv.lib.template, points: {} }] } : L0, V = L.view2d || {}
+  const nodes = { ...V.nodes }
+  for (const id of mv.ids) nodes[id] = [...at2(mv, id), ...(V.nodes?.[id] || []).slice(2)]
+  return { ...L, devices: [...L.devices.filter((x) => !mv.ids.includes(x.id)), ...L.devices.filter((x) => mv.ids.includes(x.id))], view2d: { ...V, nodes } } })
 // 图元本体相对设备中心的框 { x, y, w, h }（不含名称行）：DOM 量，和类型、读数行数有关，和位置无关
 const bodies = shallowRef(new Map()), extents = shallowRef(new Map())   // extents：整台画出来的范围（含名称、状态行），小浮条避让用
 function measure() {
@@ -47,7 +60,7 @@ function measure() {
 watch(() => [props.layout, size.value.w], measure, { flush: 'post' })
 const top = (b) => b.y + (bodies.value.get(b.id)?.y ?? -b.h / 2)
 const tray = computed(() => {
-  const bs = props.preview ? [] : boxes.value.filter((b) => props.unplaced.includes(b.id) && !(drag.value?.moved && b.id === drag.value.id))   // 正被拖出来的那台不算（原位有虚框）
+  const bs = props.preview ? [] : boxes.value.filter((b) => props.unplaced.includes(b.id) && !(drag.value?.moved && !drag.value.out && b.id === drag.value.id))   // 正被拖出来的那台不算（原位有虚框）
   if (!bs.length) return null
   const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map(top)) - 30   // 上沿贴着本体，留出「未摆放 · N」一行
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2)) + 16 - x, h: Math.max(...bs.map((b) => b.y + b.h / 2)) + 10 - y, n: bs.length }
@@ -56,17 +69,31 @@ const tray = computed(() => {
 const trayObs = computed(() => { const t = tray.value; return t ? [{ x: t.x + t.w / 2, y: t.y + t.h / 2, w: t.w, h: t.h, go: 40 }] : [] })
 // 占位 b（中心）换成本体的框：选中框、原位虚框按它画
 const tight = (b) => { const r = b && bodies.value.get(b.id); return r ? { ...b, x: b.x + r.x + r.w / 2, y: b.y + r.y + r.h / 2, w: r.w, h: r.h } : b }
-const sel = computed(() => { const d = drag.value, b = boxOf(d?.id || props.selected); return tight(b && (d?.moved ? { ...b, x: d.x, y: d.y } : b)) })
-const ghost = computed(() => { const d = drag.value; return d?.moved && tight({ id: d.id, x: d.ox, y: d.oy, w: d.w, h: d.h }) })
+const sel = computed(() => { const d = drag.value
+  if (d?.lib) return d.moved && !d.out ? tight({ ...(boxOf(d.id) || { id: d.id, w: d.w, h: d.h }), x: d.x, y: d.y }) : null   // 从左栏拖：进了画布才有框
+  if (d && d.ids.length === 1) { const b = boxOf(d.id); return tight(b && (d.moved ? { ...b, x: d.x, y: d.y } : b)) }
+  if (d?.moved || props.group.length > 1) return null
+  return tight(boxOf(props.selected)) })
+// 多选：每台一个选中框 + 整组的虚线外框（拖动中跟着走）
+const grouped = computed(() => { const d = drag.value
+  const ids = d?.moved && d.ids.length > 1 ? d.ids : props.group.length > 1 ? props.group : []
+  const bs = ids.map(boxOf).filter(Boolean).map((b) => tight(d?.moved && d.ids.length > 1 ? { ...b, x: at2(d, b.id)[0], y: at2(d, b.id)[1] } : b))
+  if (!bs.length) return null
+  const o = bounds(bs)
+  return { bs, x: o.l - 10, y: o.t - 10, w: o.r - o.l + 20, h: o.b - o.t + 20 } })
+const ghost = computed(() => { const d = drag.value; return d?.moved && !d.lib && d.ids.length === 1 && tight({ id: d.id, x: d.ox, y: d.oy, w: d.w, h: d.h }) })
+// 对齐按钮悬停预告：挪到的位置画虚框
+const ghostsAt = computed(() => Object.entries(props.ghosts || {}).map(([id, p]) => { const b = boxOf(id); return b && tight({ ...b, x: p[0], y: p[1] }) }).filter(Boolean))
 
 // 对齐线：每个方向只留一条（中线优先），文字「左对齐 · 总装车间」
 const AX = { x: { start: '左对齐', center: '中线对齐', end: '右对齐' }, y: { start: '上对齐', center: '中线对齐', end: '下对齐' } }
 const names = (g) => g.ids.map((i) => boxOf(i)?.name).join('、')
+const dragName = computed(() => { const d = drag.value; return d?.lib ? d.lib.name || d.lib.label : d?.ids.length > 1 ? `${d.ids.length} 台` : boxOf(d?.id)?.name })
 const guides = computed(() => ['x', 'y'].map((ax) => { const a = (drag.value?.guides || []).filter((g) => g.axis === ax); return a.find((g) => g.kind === 'center') || a[0] }).filter(Boolean)
   .map((g) => ({ ...g, lb: labelAt(g) })))
 // 拖动中图上的设备占位（被拖的那台换成当前位置）和管道折线（同渲染器：有折线照折线，没有的 routePts 自动走线；
 // 只在按自动排布样子画的图上算，冷站这类坐标式画法不算管道）：对齐线文字避让用
-const live2 = computed(() => { const d = drag.value; return d?.moved ? boxes.value.map((b) => (b.id === d.id ? { ...b, x: d.x, y: d.y } : b)) : boxes.value })
+const live2 = computed(() => { const d = drag.value; return d?.moved ? boxes.value.map((b) => (d.ids.includes(b.id) ? { ...b, x: at2(d, b.id)[0], y: at2(d, b.id)[1] } : b)) : boxes.value })
 const pipeSegs = computed(() => {
   const L = shown.value; if (!drag.value?.moved || !autoLook(L)) return []
   const bs = live2.value, m = new Map(bs.map((b) => [b.id, b])), type = Object.fromEntries(L.devices.map((x) => [x.id, x.type]))
@@ -87,10 +114,11 @@ const gaps = computed(() => { const d = drag.value; if (!d?.moved) return []
   return d.gaps.map((g) => { const c = g.axis === 'x' ? d.x : d.y, half = (g.axis === 'x' ? d.w : d.h) / 2
     return { ...g, segs: [[g.segs[0][0], c - half], [c + half, g.segs[1][1]]] } }) })
 const dragHint = computed(() => { if (!drag.value?.moved) return null
+  if (drag.value.out) return `拖到画布上放下「${dragName.value}」`
   const hits = drag.value.hits   // 重叠多台只写一句，提示条保持一行
-  return [...(hits.length ? [`与「${hits[0].name}」${hits.length > 1 ? `等 ${hits.length} 台` : ''}重叠`] : []), ...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
-const tip = computed(() => { const d = drag.value; if (!d?.moved) return null
-  const dx = d.x - d.ox, dy = d.y - d.oy
+  return [...(drag.value.ids.length > 1 ? [`整体挪 ${drag.value.ids.length} 台`] : []), ...(hits.length ? [`与「${hits[0].name}」${hits.length > 1 ? `等 ${hits.length} 台` : ''}重叠`] : []), ...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
+const tip = computed(() => { const d = drag.value; if (!d?.moved || d.out) return null
+  const dx = d.lib ? 0 : d.x - d.ox, dy = d.lib ? 0 : d.y - d.oy   // 从左栏拖进来的没有原位，只写坐标
   return { text: [`X ${d.x} · Y ${d.y}`, dx && `${dx > 0 ? '右' : '左'}移 ${Math.abs(dx)}`, dy && `${dy > 0 ? '下' : '上'}移 ${Math.abs(dy)}`].filter(Boolean).join(' · '),
     left: Math.min(Math.max((d.x - v.value.x) * v.value.z, 130), size.value.w - 130), top: (d.y + d.h / 2 - v.value.y) * v.value.z + 10 } })
 
@@ -99,8 +127,31 @@ const at = (e) => { const r = rect(); return toGraph(v.value, e.clientX - r.left
 function nodeDown(id, e) {
   if (props.preview || e.button !== 0 || space.value || !boxOf(id)) return
   e.preventDefault(); nodeEl(id)?.focus({ preventScroll: true })   // 拦了默认行为焦点不会过来：手动给，点完就能用方向键挪、↵ 改名（byPointer 已由 ptrDown 置上）
-  const b = boxOf(id)
-  drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], hits: [], ev: e, fr: frame2D(props.layout) }
+  if (props.placing) return emit('unplace')   // 点格子后又点了设备：不放了
+  // 按下后渲染器还会因为 click 抛一次 select：⇧ 点、在多选里按下（拖完或没拖）都不该把多选拆回单选，这一次吞掉
+  skipSel = e.shiftKey || (props.group.length > 1 && props.group.includes(id))
+  if (e.shiftKey) {   // ⇧ 点：加选 / 减选（不拖）
+    if (props.unplaced.includes(id)) return
+    const cur = props.group.length > 1 ? props.group : props.selected ? [props.selected] : []
+    return emit('group', cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id])
+  }
+  const ids = props.group.length > 1 && props.group.includes(id) ? props.group.filter((x) => boxOf(x)) : [id]
+  const bs = ids.map(boxOf), o = bounds(bs), b = ids.length === 1 ? bs[0] : { x: (o.l + o.r) / 2, y: (o.t + o.b) / 2, w: o.r - o.l, h: o.b - o.t }
+  drag.value = { id, ids, starts: Object.fromEntries(bs.map((x) => [x.id, [x.x, x.y]])), w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY],
+    moved: false, guides: [], gaps: [], hits: [], ev: e, fr: frame2D(props.layout) }
+  listen(true)
+}
+/** 从左栏拖：item = { kind: 'device', id }（未摆放的本站设备）| { kind: 'element', template, type, label, name }（示意图元）。
+ *  动了 3 px 才算拖；在画布外显示小胶囊，进了画布按指针位置放（图元中心对着指针），吸附同拖设备 */
+let skipSel = false
+function nodeSel(id) { if (skipSel) { skipSel = false; return } emit('select', id) }
+function startLib(item, e) {
+  if (props.preview || drag.value) return
+  const b = item.kind === 'device' ? boxOf(item.id) : { ...boxH({ type: item.type, name: item.name || item.label }) }
+  if (!b) return
+  const id = item.kind === 'device' ? item.id : PHANTOM
+  drag.value = { id, ids: [id], starts: {}, lib: item, w: b.w, h: b.h, ox: NaN, oy: NaN, x: 0, y: 0, c0: [e.clientX, e.clientY], moved: false, out: true, guides: [], gaps: [], hits: [], ev: e,
+    fr: frame2D(props.layout), cx: e.clientX, cy: e.clientY }
   listen(true)
 }
 const area = (a, b) => Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2)) * Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2))
@@ -108,21 +159,45 @@ function track(e) {
   const d = drag.value
   if (!d) return
   if (!d.moved && Math.hypot(e.clientX - d.c0[0], e.clientY - d.c0[1]) < 3) return
-  const [gx, gy] = at(e), others = boxes.value.filter((b) => b.id !== d.id && !props.unplaced.includes(b.id))
+  const others = boxes.value.filter((b) => !d.ids.includes(b.id) && !props.unplaced.includes(b.id))
+  if (d.lib) {   // 从左栏拖：指针在画布外只跟着画小胶囊
+    const r = rect(), out = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+    if (out) { drag.value = { ...d, moved: true, out, cx: e.clientX, cy: e.clientY, ev: e }; return }
+  }
+  const [gx, gy] = at(e)
   // 夹在整幅图 ± MARGIN 以内：拖到边上一直自动滚，设备也不会被甩到几万像素外（整幅图尺寸跟着它撑大、存进草稿）
   const cl = (val, a, len) => Math.min(Math.max(val, a - MARGIN), a + len + MARGIN)
-  const s = snapMove({ x: cl(d.ox + gx - d.g0[0], d.fr.x, d.fr.w), y: cl(d.oy + gy - d.g0[1], d.fr.y, d.fr.h), w: d.w, h: d.h }, others, { tol: TOL / v.value.z, free: e.altKey || !snapOn.value })
+  // 从左栏拖进来的：不出图幅的左边、上边（看板的图从 0 起画，放到负坐标上会被裁掉）
+  const px = d.lib ? Math.max(gx, d.w / 2 + 20) : cl(d.ox + gx - d.g0[0], d.fr.x, d.fr.w), py = d.lib ? Math.max(gy, d.h / 2 + 20) : cl(d.oy + gy - d.g0[1], d.fr.y, d.fr.h)
+  const s = snapMove({ x: px, y: py, w: d.w, h: d.h }, others, { tol: TOL / v.value.z, free: e.altKey || !snapOn.value })
   const x = rnd(s.x), y = rnd(s.y)   // 和别的设备占位相交：只提示（选中框变警示色、提示条写「与「干罐」重叠」），照样能放
   const me = { x, y, w: d.w, h: d.h }   // 重叠多台时压得最多的那台排第一（提示条只写它）
-  drag.value = { ...d, moved: true, x, y, guides: s.guides, gaps: s.gaps, hits: overlaps(me, boxes.value.filter((b) => b.id !== d.id)).sort((p, q) => area(me, q) - area(me, p)), ev: e }
+  const ox = Number.isNaN(d.ox) ? x : d.ox, oy = Number.isNaN(d.oy) ? y : d.oy   // 从左栏拖进来的没有原位：移动量从进画布那一刻算
+  drag.value = { ...d, moved: true, out: false, ox, oy, x, y, guides: s.guides, gaps: s.gaps, hits: overlaps(me, boxes.value.filter((b) => !d.ids.includes(b.id))).sort((p, q) => area(me, q) - area(me, p)), ev: e, cx: e.clientX, cy: e.clientY }
   edge(e)
 }
 function drop() {
-  const d = drag.value
+  const d = drag.value, m = box.value
   stop()
-  if (d?.moved && (d.x !== d.ox || d.y !== d.oy)) emit('move', d.id, [d.x, d.y])
+  if (m) return pickBox(m)
+  if (!d?.moved) return
+  if (d.lib) { if (!d.out) emit('place', d.lib, [d.x, d.y]); return }
+  if (d.x === d.ox && d.y === d.oy) return
+  if (d.ids.length === 1) emit('move', d.id, [d.x, d.y])
+  else emit('moveMany', Object.fromEntries(d.ids.map((id) => [id, at2(d, id)])))
 }
-function stop() { drag.value = null; pan.value = null; listen(false); cancelAnimationFrame(raf); raf = 0 }
+function stop() { drag.value = null; pan.value = null; box.value = null; listen(false); cancelAnimationFrame(raf); raf = 0 }
+// 选框：空白处按下拖出一个框，松开选中和它相交的（未摆放的不算）；按着 ⇧ 是在原来选中的基础上加。拖不到 3 px 算点一下（取消选中，按下时已做）
+const box = shallowRef(null)
+const boxRect = computed(() => { const m = box.value; if (!m?.moved) return null
+  return { x: Math.min(m.a[0], m.b[0]), y: Math.min(m.a[1], m.b[1]), w: Math.abs(m.b[0] - m.a[0]), h: Math.abs(m.b[1] - m.a[1]) } })
+function pickBox(m) {
+  if (!m.moved) return
+  const r = boxRect.value || { x: Math.min(m.a[0], m.b[0]), y: Math.min(m.a[1], m.b[1]), w: Math.abs(m.b[0] - m.a[0]), h: Math.abs(m.b[1] - m.a[1]) }
+  const hit = boxes.value.filter((b) => !props.unplaced.includes(b.id) && b.x + b.w / 2 > r.x && b.x - b.w / 2 < r.x + r.w && b.y + b.h / 2 > r.y && b.y - b.h / 2 < r.y + r.h).map((b) => b.id)
+  const ids = [...new Set([...m.base, ...order().filter((id) => hit.includes(id))])]
+  emit('group', ids)
+}
 const MARGIN = 400
 // 拖到画布边上 28 px 以内：每帧往那边滚，越靠边越快
 let raf = 0, push = [0, 0]
@@ -140,10 +215,20 @@ function roll() {
 function bgDown(e) {
   if (drag.value) return
   if (e.button === 1 || (e.button === 0 && space.value)) { e.preventDefault(); pan.value = { c: [e.clientX, e.clientY], v: v.value }; listen(true) }
-  else if (e.button === 0 && !e.target.closest?.('.tw-node, .tsc-node')) emit('select', null)
+  else if (e.button === 0 && !e.target.closest?.('.tw-node, .tsc-node')) {
+    if (props.placing && !props.preview) {   // 点了格子再点画布：放在点的地方（最近的网格点），不出图幅左边、上边
+      const b = boxH({ type: props.placing.type, name: props.placing.name || props.placing.label }), [gx, gy] = at(e)
+      return emit('place', props.placing, [rnd(snapGrid(Math.max(gx, b.w / 2 + 20))), rnd(snapGrid(Math.max(gy, b.h / 2 + 20)))])
+    }
+    const base = e.shiftKey ? (props.group.length > 1 ? props.group : props.selected ? [props.selected] : []) : []
+    if (!e.shiftKey) emit('select', null)
+    if (!props.preview) { box.value = { a: at(e), b: at(e), c0: [e.clientX, e.clientY], base, moved: false }; listen(true) }
+  }
 }
 function move(e) {
   if (drag.value) return track(e)
+  const m = box.value
+  if (m) { if (m.moved || Math.hypot(e.clientX - m.c0[0], e.clientY - m.c0[1]) >= 3) box.value = { ...m, b: at(e), moved: true }; return }
   const p = pan.value
   if (p) v.value = { ...p.v, x: p.v.x - (e.clientX - p.c[0]) / p.v.z, y: p.v.y - (e.clientY - p.c[1]) / p.v.z }
 }
@@ -169,7 +254,12 @@ function focusOn(id) {
   if (b.x - b.w / 2 >= x0 + m && b.x + b.w / 2 <= x1 - m && b.y - b.h / 2 >= y0 + m && b.y + b.h / 2 <= y1 - m) return
   v.value = { ...v.value, x: b.x - w / 2 / z, y: b.y - (h - 44) / 2 / z }   // 对着上面判断用的同一块可见区的中心
 }
-defineExpose({ fit, zoomTo, focusOn, focusNode: (id) => nodeEl(id)?.focus({ preventScroll: true }), order: () => order() })
+/** 对齐 / 等距 / 间距用的框：图元本体（卡片、罐身，不含名称行；同选中框 tight，DOM 量不到时退回占位）。
+ *  x / y 是本体的中心，dx / dy = 本体中心 − 节点坐标（换回节点坐标用） */
+const drawn = (ids) => ids.map(boxOf).filter(Boolean).map((b) => { const t = tight(b); return { id: b.id, x: t.x, y: t.y, w: t.w, h: t.h, dx: t.x - b.x, dy: t.y - b.y } })
+/** 可见区中心（图上的坐标）：键盘放示意图元放这里 */
+const center = () => { const { w, h } = size.value, z = v.value.z; return [v.value.x + w / 2 / z, v.value.y + (h - 44) / 2 / z] }
+defineExpose({ fit, zoomTo, focusOn, focusNode: (id) => nodeEl(id)?.focus({ preventScroll: true }), order: () => order(), startLib, center, drawn })
 
 // 键盘选设备的顺序：从上到下、从左到右（同一行按 x）；不看谁画在上面，所以被整个压住的设备也排得到
 const order = () => [...boxes.value].sort((a, b) => a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1)).map((b) => b.id)
@@ -186,9 +276,13 @@ function roving() {
 }
 watch(() => [props.selected, boxes.value, size.value.w, props.preview], roving, { flush: 'post' })
 // 焦点进了某台设备：选中它（焦点和选中始终是同一台，进来就能用方向键）。从后面（右栏）⇧Tab 进来、还没选中时，落到排序的最后一台
+// 焦点在哪台（画布里的选中框给它加粗，当焦点框用；渲染器自己的焦点圈在编辑器里不画，见 style）
+const focusId = ref(null)
+const focusOut = () => { focusId.value = null }
 function focusIn(e) {
   const n = e.target.closest?.('.tw-node'), id = n?.dataset.id
-  if (!id || byPointer || props.preview || !order().includes(id)) return
+  focusId.value = id || null
+  if (!id || byPointer || props.preview || !order().includes(id) || props.group.includes(id)) return   // 多选里的：焦点进来不拆掉多选（方向键接着整体挪）
   const from = e.relatedTarget, ids = order()
   if (!props.selected && from && !from.closest?.('.tw-node') && (n.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) && id !== ids.at(-1)) return pickKey(ids.at(-1))
   if (id !== props.selected) { emit('select', id); focusOn(id) }
@@ -204,10 +298,12 @@ function nav(e) {
     if (j < 0 || j >= ids.length) return false   // 到头了：让 Tab 照常离开画布
     pickKey(ids[j]); return true
   }
-  if (!id || !mine(e)) return false
+  const multi = props.group.length > 1
+  if ((!id && !multi) || !mine(e)) return false
   const st = e.shiftKey ? 1 : 10, D = {   // 设计 §3.3：方向键挪一格网格（10），⇧ 微调 1
     ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[k]
-  if (D) { emit('nudge', id, ...D); return true }
+  if (D) { multi ? emit('nudgeMany', ...D) : emit('nudge', id, ...D); return true }
+  if (multi) return false
   if (k === 'Enter' || k === 'F2') { emit('rename', id); return true }
   return false
 }
@@ -218,7 +314,8 @@ function key(e) {
   if (e.key === ' ') { space.value = down; if (down && !e.target?.closest?.('button, a')) e.preventDefault() }
   else if (e.key === 'Alt' && d?.moved) track({ clientX: d.ev.clientX, clientY: d.ev.clientY, altKey: down })   // ⌥ 按下 / 松开：当场重算吸附
   else if (!down) return
-  else if (e.key === 'Escape' && d) { e.stopImmediatePropagation(); stop() }
+  else if (e.key === 'Escape' && (d || box.value)) { e.stopImmediatePropagation(); stop() }
+  else if (e.key === 'Escape' && props.placing) { e.stopImmediatePropagation(); emit('unplace') }
   else if (!mod && !e.altKey && !d && !props.preview && nav(e)) { e.preventDefault(); e.stopImmediatePropagation() }
   else if (mod && e.key === '0') { e.preventDefault(); fit() }
   else if (mod && e.key === '1') { e.preventDefault(); zoomTo(1) }
@@ -259,18 +356,55 @@ const bar = computed(() => { const b = sel.value, b0 = props.selected && boxOf(p
   const s = spots.find((p) => cover(p) === 0) || spots.reduce((a, p) => (cover(p) < cover(a) ? p : a))   // 都会盖到（排得密）：挑盖得最少的
   return { side: s.side, left: Math.min(Math.max(s.left, 60), W - 60), top: Math.max(s.top, 6) } })
 const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium hover:bg-muted'
+const isEl = computed(() => props.added.includes(props.selected))
+
+// 小地图（§4.1，视觉稿 f2 / f4 右下）：整幅图 + 当前视窗；点一下 / 拖 = 把视窗中心挪到那里。拖动期间换算比例固定（不随视窗变而抖）
+const MM = { w: 184, h: 116, pad: 6 }
+const mmMap = () => {
+  const f = frame2D(props.layout), [x0, y0, vw, vh] = vb.value
+  const l = Math.min(f.x, x0), t = Math.min(f.y, y0), r = Math.max(f.x + f.w, x0 + vw), b = Math.max(f.y + f.h, y0 + vh)
+  const k = Math.min((MM.w - 2 * MM.pad) / (r - l || 1), (MM.h - 2 * MM.pad) / (b - t || 1))
+  return { k, ox: (MM.w - (r - l) * k) / 2 - l * k, oy: (MM.h - (b - t) * k) / 2 - t * k }
+}
+const mmDrag = shallowRef(null)
+const mini = computed(() => {
+  if (!props.layout?.view2d?.nodes || !size.value.w || props.preview) return null
+  const m = mmDrag.value || mmMap(), [x0, y0, vw, vh] = vb.value, X = (x) => x * m.k + m.ox, Y = (y) => y * m.k + m.oy
+  return { bs: boxes.value.filter((b) => !props.unplaced.includes(b.id)).map((b) => ({ id: b.id, x: X(b.x - b.w / 2), y: Y(b.y - b.h / 2), w: b.w * m.k, h: b.h * m.k,
+    on: b.id === props.selected || props.group.includes(b.id) })), view: { x: X(x0), y: Y(y0), w: vw * m.k, h: vh * m.k } }
+})
+function mmGo(e) {
+  const m = mmDrag.value, r = e.currentTarget.getBoundingClientRect?.() || mmEl.value.getBoundingClientRect()
+  const gx = (e.clientX - r.left - m.ox) / m.k, gy = (e.clientY - r.top - m.oy) / m.k, z = v.value.z
+  v.value = { ...v.value, x: gx - size.value.w / 2 / z, y: gy - (size.value.h - 44) / 2 / z }
+}
+const mmEl = ref(null)
+function mmDown(e) {
+  if (e.button !== 0) return
+  e.preventDefault(); e.stopPropagation(); mmDrag.value = mmMap()
+  const r = mmEl.value.getBoundingClientRect(), go = (ev) => mmGo({ clientX: ev.clientX, clientY: ev.clientY, currentTarget: { getBoundingClientRect: () => r } })
+  const up = () => { mmDrag.value = null; removeEventListener('pointermove', go); removeEventListener('pointerup', up) }
+  go(e); addEventListener('pointermove', go); addEventListener('pointerup', up)
+}
+// 小地图的键盘：方向键平移视窗（每次一个画布的四分之一）
+function mmKey(e) {
+  const D = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+  if (!D) return
+  e.preventDefault(); e.stopPropagation()
+  const z = v.value.z; v.value = { ...v.value, x: v.value.x + D[0] * size.value.w / 4 / z, y: v.value.y + D[1] * size.value.h / 4 / z }
+}
 </script>
 
 <template>
-  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" tabindex="-1" @focusin="focusIn" @pointerdown.capture="ptrDown"
+  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview, 'ted-placing': placing && !preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" tabindex="-1" @focusin="focusIn" @focusout="focusOut" @pointerdown.capture="ptrDown"
        @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="(e) => { const id = !preview && e.target.closest?.('.tw-node')?.dataset.id; if (id) emit('rename', id) }">
-    <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="(id) => emit('select', id)" @node-pointerdown="nodeDown">
+    <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="nodeSel" @node-pointerdown="nodeDown">
       <template #overlay>
         <g class="ted-ov" pointer-events="none" :style="{ fontSize: `${11 / v.z}px`, '--ted-halo': `${3 / v.z}px` }">
           <g v-if="tray" data-testid="twin-tray"><rect class="ted-tray" :x="tray.x" :y="tray.y" :width="tray.w" :height="tray.h" :rx="12" />
             <text class="ted-tray-t" :x="tray.x + 12" :y="tray.y + 18">未摆放 · {{ tray.n }}</text></g>
           <template v-if="drag?.moved">
-            <rect class="ted-ghost" :x="ghost.x - ghost.w / 2" :y="ghost.y - ghost.h / 2" :width="ghost.w" :height="ghost.h" rx="10" />
+            <rect v-if="ghost" class="ted-ghost" :x="ghost.x - ghost.w / 2" :y="ghost.y - ghost.h / 2" :width="ghost.w" :height="ghost.h" rx="10" />
             <g v-for="g in guides" :key="g.axis" data-testid="twin-guide">
               <path class="ted-guide" :d="g.axis === 'x' ? `M${g.at},${g.from - 24}V${g.to + 24}` : `M${g.from - 24},${g.at}H${g.to + 24}`" />
               <rect v-if="!g.lb.clear" class="ted-guide-pill" :x="g.lb.box.x - g.lb.box.w / 2" :y="g.lb.box.y - g.lb.box.h / 2" :width="g.lb.box.w" :height="g.lb.box.h" :rx="g.lb.box.h / 2" />
@@ -283,23 +417,44 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
               </template>
             </g>
           </template>
+          <g v-for="g in ghostsAt" :key="'gh' + g.id" data-testid="twin-align-ghost"><rect class="ted-ghost ted-ghost-a" :x="g.x - g.w / 2" :y="g.y - g.h / 2" :width="g.w" :height="g.h" rx="10" /></g>
+          <g v-if="grouped && !preview" data-testid="twin-group" :data-n="grouped.bs.length">
+            <rect class="ted-group" :x="grouped.x" :y="grouped.y" :width="grouped.w" :height="grouped.h" rx="14" />
+            <rect v-for="b in grouped.bs" :key="b.id" class="ted-sel" :class="b.id === focusId && 'ted-focus'" :data-id="b.id" :x="b.x - b.w / 2 - 4" :y="b.y - b.h / 2 - 4" :width="b.w + 8" :height="b.h + 8" rx="12" />
+          </g>
+          <rect v-if="boxRect" class="ted-marquee" :x="boxRect.x" :y="boxRect.y" :width="boxRect.w" :height="boxRect.h" data-testid="twin-marquee" />
           <g v-if="sel && !preview" data-testid="twin-sel" :class="drag?.hits?.length && 'ted-warn'">
-            <rect class="ted-sel" :x="sel.x - sel.w / 2 - 4" :y="sel.y - sel.h / 2 - 4" :width="sel.w + 8" :height="sel.h + 8" rx="12" />
+            <rect class="ted-sel" :class="sel.id === focusId && 'ted-focus'" :x="sel.x - sel.w / 2 - 4" :y="sel.y - sel.h / 2 - 4" :width="sel.w + 8" :height="sel.h + 8" rx="12" />
             <rect v-for="(c, i) in [[-1, -1], [1, -1], [-1, 1], [1, 1]]" :key="i" class="ted-sel-h" :x="sel.x + c[0] * (sel.w / 2 + 4) - 3.5 / v.z" :y="sel.y + c[1] * (sel.h / 2 + 4) - 3.5 / v.z" :width="7 / v.z" :height="7 / v.z" :rx="1.5 / v.z" />
           </g>
         </g>
       </template>
     </TwinSchematic2D>
-    <Transition name="ted-fade"><div v-if="dragHint !== null ? true : hint" class="ted-hint" data-testid="twin-hint">
-      <template v-if="dragHint !== null"><span v-if="dragHint">{{ dragHint }}</span><span class="opacity-70">按住</span><kbd>{{ kbd('⌥') }}</kbd><span class="opacity-70">暂时不吸附 · Esc 放回原处</span></template>
+    <Transition name="ted-fade"><div v-if="dragHint !== null || (placing && !preview) ? true : hint" class="ted-hint" data-testid="twin-hint">
+      <template v-if="dragHint !== null"><span v-if="dragHint">{{ dragHint }}</span><span class="opacity-70">按住</span><kbd>{{ kbd('⌥') }}</kbd><span class="opacity-70">暂时不吸附 · Esc {{ drag?.lib ? '不放了' : '放回原处' }}</span></template>
+      <template v-else-if="placing && !preview"><span>在画布上点一下，放下「{{ placing.name || placing.label }}」</span><span class="opacity-70">Esc 不放了</span></template>
       <template v-else><Hand class="size-4" />{{ hint }}</template>
     </div></Transition>
     <p class="sr-only" aria-live="polite">{{ dragHint || '' }}</p>
     <div v-if="tip" class="ted-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }" data-testid="twin-drag-tip">{{ tip.text }}</div>
-    <div v-if="bar && selected" class="ted-mini" :style="{ left: bar.left + 'px', top: bar.top + 'px' }" :data-side="bar.side" role="toolbar" aria-label="选中的设备" data-testid="twin-mini" @pointerdown.stop>
+    <div v-if="bar && selected" class="ted-mini" :style="{ left: bar.left + 'px', top: bar.top + 'px' }" :data-side="bar.side" role="toolbar" :aria-label="isEl ? '选中的示意图元' : '选中的设备'" data-testid="twin-mini" @pointerdown.stop>
       <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('改名（↵ / F2）')" aria-label="改名" data-testid="twin-mini-rename" @click="emit('rename', selected)"><Pencil class="size-3.5" /></button>
-      <button type="button" :class="BTN" class="w-7 justify-center px-0" title="从图上隐藏（H）" aria-label="从图上隐藏" data-testid="twin-mini-hide" @click="emit('hide', selected)"><EyeOff class="size-3.5" /></button>
-      <button type="button" :class="BTN" class="w-7 justify-center px-0" title="回到自动位置" aria-label="回到自动位置" data-testid="twin-mini-reset" @click="emit('reset', selected)"><Undo2 class="size-3.5" /></button>
+      <template v-if="isEl">
+        <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('再来一个（⌘D）')" aria-label="再来一个" data-testid="twin-mini-dup" @click="emit('duplicate', selected)"><Copy class="size-3.5" /></button>
+        <button type="button" :class="BTN" class="w-7 justify-center px-0" title="删除（Del）" aria-label="删除" data-testid="twin-mini-delete" @click="emit('delete', selected)"><Trash2 class="size-3.5" /></button>
+      </template>
+      <template v-else>
+        <button type="button" :class="BTN" class="w-7 justify-center px-0" title="从图上隐藏（H）" aria-label="从图上隐藏" data-testid="twin-mini-hide" @click="emit('hide', selected)"><EyeOff class="size-3.5" /></button>
+        <button type="button" :class="BTN" class="w-7 justify-center px-0" title="回到自动位置" aria-label="回到自动位置" data-testid="twin-mini-reset" @click="emit('reset', selected)"><Undo2 class="size-3.5" /></button>
+      </template>
+    </div>
+    <div v-if="drag?.lib && drag.moved && drag.out" class="ted-libghost" :style="{ left: drag.cx + 'px', top: drag.cy + 'px' }" data-testid="twin-lib-ghost">{{ dragName }}</div>
+    <div v-if="mini" ref="mmEl" class="ted-minimap" role="group" tabindex="0" aria-label="小地图：点一下或拖动移到图上那一块，方向键平移" data-testid="twin-minimap"
+         @pointerdown="mmDown" @keydown="mmKey">
+      <svg :width="MM.w" :height="MM.h" aria-hidden="true">
+        <rect v-for="b in mini.bs" :key="b.id" :x="b.x" :y="b.y" :width="Math.max(b.w, 2)" :height="Math.max(b.h, 2)" rx="1.5" :class="b.on ? 'ted-mm-on' : 'ted-mm-b'" />
+        <rect class="ted-mm-view" :x="mini.view.x" :y="mini.view.y" :width="mini.view.w" :height="mini.view.h" rx="3" data-testid="twin-minimap-view" />
+      </svg>
     </div>
     <div class="ted-float" @pointerdown.stop>
       <button type="button" :class="BTN" class="w-7 justify-center px-0 text-muted-foreground" aria-label="缩小" @click="zoomBy(0.8)"><Minus class="size-3.5" /></button>
@@ -344,6 +499,19 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 :root[data-theme="dark"] .ted-float .ted-on{color:#8fd6cb}
 .ted-mini{position:absolute;transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--ui-card);border:1px solid var(--ui-border);box-shadow:0 4px 12px rgb(0 0 0/.12);z-index:3}
 .ted-sep{width:1px;height:16px;background:var(--ui-border);margin:0 3px}
+.ted-stage .tw-node[data-id="__twin-new__"]{opacity:.6}
+/* 渲染器的焦点圈罩着整台（含名称行），和编辑器贴着本体的选中框叠成两个框：编辑器里不画它，焦点那台的选中框加粗当焦点框（§6 的 2 px 焦点框） */
+.ted-stage .tw2d .tw-node:focus-visible>.tw-ring,.ted-stage .tw2d .tw-node:focus-visible>.tw-hit{stroke-opacity:0!important;fill-opacity:0!important}
+.ted-stage .ted-sel.ted-focus{stroke-width:2.25}
+.ted-stage.ted-placing,.ted-stage.ted-placing .tw-node{cursor:crosshair}
+.ted-group{fill:none;stroke:var(--tw-sel);stroke-width:1.25;stroke-dasharray:5 4;vector-effect:non-scaling-stroke}
+.ted-marquee{fill:color-mix(in srgb,var(--tw-sel) 8%,transparent);stroke:var(--tw-sel);stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
+.ted-ghost-a{stroke:var(--ted-guide)}
+.ted-libghost{position:fixed;transform:translate(-50%,-50%);padding:6px 12px;border-radius:8px;background:var(--ui-card);border:1px dashed var(--tw-sel);box-shadow:0 6px 18px rgb(0 0 0/.16);font-size:13px;font-weight:500;opacity:.92;pointer-events:none;z-index:50;white-space:nowrap}
+.ted-minimap{position:absolute;right:14px;bottom:14px;padding:0;border-radius:10px;background:var(--ui-card);border:1px solid var(--ui-border);box-shadow:0 2px 8px rgb(0 0 0/.08);z-index:2;cursor:pointer;line-height:0}
+.ted-minimap:focus-visible{outline:2px solid var(--ui-ring);outline-offset:2px}
+.ted-mm-b{fill:var(--tw-line)}.ted-mm-on{fill:var(--tw-sel)}
+.ted-mm-view{fill:color-mix(in srgb,var(--tw-sel) 8%,transparent);stroke:var(--tw-sel);stroke-width:1.5}
 .ted-fade-enter-active,.ted-fade-leave-active{transition:opacity .15s}.ted-fade-enter-from,.ted-fade-leave-to{opacity:0}
 @media (prefers-reduced-motion:reduce){.ted-fade-enter-active,.ted-fade-leave-active{transition:none}}
 </style>
