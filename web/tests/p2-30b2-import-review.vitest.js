@@ -93,6 +93,12 @@ describe('核对', () => {
     await open(); await click('review-open-1'); api.reviewImport = vi.fn(async () => { throw new ApiError(502, 'x') }); api.importReview = vi.fn(async () => { throw new ApiError(502, 'x') })
     await click('ok-unit'); expect($('review-detail-1').querySelector('[data-testid=review-error]').textContent).toMatch('也没成功')
   })
+  test('存草稿被拒、重读也失败：旧结果不能再存，重新读取成功后才行', async () => {
+    api.importReview = vi.fn(async () => REV({ pending: [], errors: [] })); await open(); expect($('review-save').disabled).toBe(false)
+    const good = api.importReview; api.saveImportDraft = vi.fn(async () => { throw new ApiError(502, 'x') }); api.importReview = vi.fn(async () => { throw new ApiError(502, 'x') })
+    await submit('review-save'); expect($('review-save').disabled).toBe(true); expect($('review-blocked').textContent).toMatch('没读出来')
+    api.importReview = good; await click('review-reload'); expect($('review-save').disabled).toBe(false); expect($('review-error')).toBeNull()
+  })
   test('下拉里没有的值（另一遍写的 UINT32）点「改用另一遍的」也选得中', async () => {
     api.importReview = vi.fn(async () => REV({ rows: [REV().rows[0], { ...row('x', 2, { type: c('uint16', 2, { flag: ['disagree'], alt: 'UINT32' }) }), issues: [], point: {} }] }))
     await open(); await click('review-open-1'); await click('alt-type'); expect($('cell-type').querySelector('select').value).toBe('UINT32')
