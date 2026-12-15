@@ -171,6 +171,11 @@ describe('选中管道：右栏、对调、介质、删（§4.2、§4.6）', () 
     $('twin-pipes-drop-broken').click(); await settle()
     expect($$('twin-dangling').length).toBe(0); expect($('twin-pipes-broken')).toBeNull(); expect((await save()).topology.pipes).toEqual([])
   })
+  test('接口只是被后画的管占了：算接不上、能清掉，但那个口接得好好的，不画红圈；口被自动收窄过的照画', async () => {
+    await open({ draft: { ...DRAFT, topology: { pipes_mode: 'manual', pipes: [{ id: 'old', from: 'c1:out', to: 'v1:in1', medium: 'air' }, { id: 'new', from: 'c2:out', to: 'v1:in1', medium: 'air' }, { id: 'cut', from: 'gone:out', to: 'hdr:b2', medium: 'air' }] } } })
+    expect($('twin-pipes-broken').textContent).toContain('有 2 根管道接不上'); expect($$('twin-dangling').length).toBe(1)
+    expect(Math.abs(+$('twin-dangling').querySelector('circle').getAttribute('cx') - pos.hdr[0])).toBeLessThan(120)
+  })
   test('交还自动以后再动管道：重新问一次', async () => {
     const { cv } = await open()
     const pickP8 = async () => { cv.vm.$emit('pick-pipe', 'p8'); await settle() }

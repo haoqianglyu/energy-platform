@@ -130,10 +130,13 @@ export function restoreNode(ov, id, stash, auto, own) {
     return parts.length > 1 && parts.some((x) => mine.includes(x)) && ends.has(p.from) && ends.has(p.to)
   }
   const rest = ps.filter((p) => !mine.includes(p) && !bridged(p))
-  const used = usedPorts(rest.filter((p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0]))))
+  // 占接口的只有真画得出来的：连着别的隐藏设备的、一头的设备已经从清单里没了的，不能挤掉图上正画着的
+  const devs = auto && new Map(applyOverlay(auto, o).devices.map((d) => [d.id, d]))
+  const on = (p) => [p.from, p.to].every((e) => { const m = endOf(e), d = m && devs?.get(m[0]); return !!m && !hid.has(m[0]) && (!devs || (!!d && templatePorts(d).includes(m[1]))) })
+  const used = usedPorts(rest.filter(on))
   const back = mine.filter((p) => !used.has(p.from) && !used.has(p.to))
   // 两台先后隐藏、再倒着恢复：新旧两根管这时才都在图上、抢同一个接口 → 留后画的（同合并规则），旧的那根不要了
-  const on = (p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0])), keep = ps.filter((p) => rest.includes(p) || back.includes(p)), win = new Set(lastWins(keep.filter(on)))
+  const keep = ps.filter((p) => rest.includes(p) || back.includes(p)), win = new Set(lastWins(keep.filter(on)))
   const gone = keep.filter((p) => on(p) && !win.has(p))
   o.topology.pipes = keep.filter((p) => !gone.includes(p))
   dropRoutes(o, gone.map((p) => p.id).filter((k) => typeof k === 'string'))
@@ -170,15 +173,16 @@ export function setTitle(ov, title, ctx) {
 
 /** 打开时从哪份改起（§3.6）：草稿 → 已发布的改动层 → 空改动层；任一份是 full（整份导入）就不能编辑。
  *  draft：GET …/twin/draft 的返回（draft_rev 一律用它的，状态接口的只用来显示）；published：{ mode, content } | null */
+const opened = (v) => { const o = clone(v); if (isManual(o) && Array.isArray(o.topology.pipes)) o.topology.pipes = withIds(o.topology.pipes); return o }   // 每根管道都有固定编号，选中、删、走线才指得准
 export function openOverlay(draft, published) {
   const rev = draft?.draft_rev ?? 0
   if (draft?.content) {
     if (draft.mode !== 'overlay' || draft.content.schema !== OVERLAY_SCHEMA) return { editable: false, reason: 'full', draft_rev: rev }
-    return { editable: true, from: 'draft', overlay: clone(draft.content), draft_rev: rev }
+    return { editable: true, from: 'draft', overlay: opened(draft.content), draft_rev: rev }
   }
   if (published?.content) {
     if (published.mode !== 'overlay' || published.content.schema !== OVERLAY_SCHEMA) return { editable: false, reason: 'full', draft_rev: rev }
-    return { editable: true, from: 'published', overlay: clone(published.content), draft_rev: rev }
+    return { editable: true, from: 'published', overlay: opened(published.content), draft_rev: rev }
   }
   return { editable: true, from: 'empty', overlay: emptyOverlay(), draft_rev: rev }
 }
@@ -424,10 +428,12 @@ function lastWins(pipes) {
   const taken = new Set()
   return pipes.filter(isObj).reverse().filter((p) => { if (taken.has(p.from) || taken.has(p.to)) return false; taken.add(p.from); taken.add(p.to); return true }).reverse()
 }
+/** 没写 id 的管道（手写导入的）按原来的位置补 p1、p2…：先补再去断管，编号才不会因为少了一根就往前串（同 twin_store） */
+const withIds = (pipes) => pipes.map((p, i) => (isObj(p) && !p.id ? { ...p, id: `p${i + 1}` } : p)).filter((p) => !isObj(p) || typeof p.id !== 'object')
 function manualMerge(lay, ot) {
   const byid = new Map(lay.devices.map((d) => [d.id, d])), ok = []
   const end = (e) => { const m = endOf(e), d = m && byid.get(m[0]); return !!d && templatePorts(d).includes(m[1]) }
-  ok.push(...lastWins(arr(ot.pipes).filter((p) => isObj(p) && end(p.from) && end(p.to))))   // twin_store：一端的节点或接口图上没有、接口被后画的管占了 → 去掉
+  ok.push(...lastWins(withIds(arr(ot.pipes)).filter((p) => isObj(p) && end(p.from) && end(p.to))))   // twin_store：一端的节点或接口图上没有、接口被后画的管占了 → 去掉
   const pids = new Set(), used = new Set(), pipes = []
   ok.forEach((p, i) => {   // compile_site：重复 id、同一个口、kind / medium 不认识、一个口接两根（先到先得）都不画
     const pid = p.id || `p${i + 1}`, a = endOf(p.from), b = endOf(p.to), kind = p.kind ?? 'pipe'
@@ -468,15 +474,16 @@ export function livePipes(ov, layout) {
   const on = (e) => { const m = endOf(e), d = m && devs.get(m[0]); return !!d && templatePorts(d).includes(m[1]) }
   return lastWins(pipesNow(ov, layout).filter((p) => on(p.from) && on(p.to)))
 }
-/** 画不出来的管道：人管的管道里有一头的设备、接口已经没了（设备清单里删了、换了模板），或者接口被后画的管占了。连着隐藏设备的不算 */
-export function brokenPipes(ov, layout) {
+/** 画不出来的管道：人管的管道里有一头的设备、接口已经没了（设备清单里删了、换了模板），或者接口被后画的管占了。连着隐藏设备的不算；
+ *  auto（自动底图）给了：隐藏之后又从清单里删掉的设备不算隐藏（同 twin_store） */
+export function brokenPipes(ov, layout, auto) {
   if (!isManual(ov)) return []
-  const hid = hiddenOf(ov), live = new Set(livePipes(ov, layout))
+  const known = auto && new Set(arr(auto.devices).map((d) => d.id)), hid = new Set([...hiddenOf(ov)].filter((h) => !known || known.has(h))), live = new Set(livePipes(ov, layout))
   return manualPipes(ov).filter((p) => !live.has(p) && ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0])))
 }
 /** 清掉断头管道（连同手工走线） */
-export function dropBroken(ov, layout) {
-  const o = clone(ov), bad = new Set(brokenPipes(o, layout))
+export function dropBroken(ov, layout, auto) {
+  const o = clone(ov), bad = new Set(brokenPipes(o, layout, auto))
   if (!bad.size) return o
   o.topology.pipes = o.topology.pipes.filter((p) => !bad.has(p))
   dropRoutes(o, [...bad].map((p) => p.id).filter((k) => typeof k === 'string'))

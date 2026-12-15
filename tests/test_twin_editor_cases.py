@@ -90,6 +90,23 @@ class LedgerChangeTest(unittest.TestCase):
         back = self.build([], pipes, {"p3": [[0, 0], [9, 0]]})   # c3 回来：接口归后画的那根，不抛错
         self.assertEqual(sorted(back), ["p-new", "p1", "p4", "p5"])
 
+    def test_pipes_without_id_keep_their_number(self):
+        """手写导入、没写 id 的管道：清单少一台设备，编号不往前串（不和别的管道撞，走线也不指错）。"""
+        bare = lambda p: {k: p[k] for k in ("from", "to", "medium")}
+        ps = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        self.assertEqual(sorted(self.build(["c1"], [bare(p) if i == 2 else p for i, p in enumerate(ps)])), ["p2", "p3", "p4", "p5"])
+        got = self.build(["c1"], [bare(p) for p in ps], {"p1": [[0, 0], [9, 0]], "p4": [[5, 0], [6, 0]]})
+        self.assertEqual(sorted(got), ["p2", "p3", "p4", "p5"])
+        self.assertEqual(got["p4"], (["v1", "out"], ["hdr", "a"]))
+
+    def test_unhashable_id_and_ports_are_skipped_not_raised(self):
+        ps = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        ov = {"schema": twin_store.OVERLAY_SCHEMA, "assets": {"patch": {"v1": {"ports": [["in1"], "in1", "in2"]}}},
+              "topology": {"pipes_mode": "manual", "pipes": [{**ps[0], "id": ["q"]}] + ps[1:]}}
+        doc, issues = twin_store.apply(self.base(), ov)
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["p2", "p3", "p4", "p5"])
+        self.assertEqual([i["path"] for i in issues if i["code"] == "overlay_orphan"], ["topology.pipes[0]"])
+
 
 class EditorCasesTest(unittest.TestCase):
     def test_cases_match_backend_merge(self):

@@ -41,7 +41,7 @@ import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../tw
 import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
-  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, followRoutes, routesOf, endOf, newPipeId, allowedPorts } from '../twin-editor/model.js'
+  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
 import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, portOffset, insertSpot, routes2D } from '@/twin/ports.js'
 import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
@@ -336,14 +336,15 @@ const endName = (e) => { const m = endOf(e), d = m && devOf(m[0]); return d ? `$
 // 右栏的管道属性：选中的那根（图上画得出来的）
 const pipeInfo = computed(() => { const p = selPipe.value && pipes.value.find((x) => x.id === selPipe.value)
   return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air', bent: !!routesOf(h.value.present)[p.id] } : null })
-const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value) : []))
+const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value, auto.value) : []))
 function onDropBroken() { const n = broken.value.length; if (!editing.value || preview.value || !n) return
-  act(dropBroken(h.value.present, applied.value), `清掉 ${n} 根接不上的管道`); say(`已清掉 ${n} 根接不上的管道`) }
+  act(dropBroken(h.value.present, applied.value, auto.value), `清掉 ${n} 根接不上的管道`); say(`已清掉 ${n} 根接不上的管道`) }
 // 悬空管道（人管的管道里一端的设备或接口图上没有，服务端会去掉它）：还接着的那一端画红圈
 const dangling = computed(() => { if (!manual.value || !shown.value) return []
   const N = shown.value.view2d?.nodes || {}, out = []
   for (const p of broken.value) {
-    const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && templatePorts(d).includes(m[1]) && allowedPorts(d, h.value.present, own.value).includes(m[1]) ? m : null })
+    const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && templatePorts(d).includes(m[1]) ? m : null })
+    if (ends.every(Boolean)) continue   // 两头都在、只是接口被后画的管占了：那个口接得好好的，不画红圈
     const ok = ends.find(Boolean), d = ok && devOf(ok[0]), o = d && N[ok[0]] && portOffset(d, ok[1], box2D(d, autoLook(shown.value)))
     if (o) out.push({ x: N[ok[0]][0] + o[0], y: N[ok[0]][1] + o[1] })
   }
