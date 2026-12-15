@@ -593,7 +593,9 @@ function renderLabel(lb, d) {
   const val = dev.has_points && pv ? `<span class="tw3-v"><span class="num">${esc(fmtVal(pv))}</span><small>${esc(pv.unit || '')}</small></span>` : ''
   const head = `<span class="tw3-h">${dot}${dev.tag ? `<b class="tw3-tag">${esc(dev.tag)}</b><span class="tw3-n">${esc(dev.name)}</span>` : `<b>${esc(dev.name)}</b>`}${val}</span>`
   let body = ''
-  if (dev.type !== 'workshop') {
+  if (dev.type === 'workshop') {   // 车间绑了流量（F4）但没读到：写明为什么（断线 / 离线…）；有读数、没绑照旧只有第一行
+    if (dev.has_points && pv?.value == null && v.label) body = `<span class="tw3-st tw3-c-${v.cls}">${esc(stText(v.label))}</span>`
+  } else {
     if (!dev.has_points) body = '<span class="tw3-nopt">无测点</span>'
     else {
       body = `<span class="tw3-st tw3-c-${v.cls}">${esc(v.label === '实测' && simStation.value ? '模拟' : stText(v.label))}</span>`

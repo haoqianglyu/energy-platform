@@ -151,8 +151,8 @@ class AirStation(Base):
     def test_editor_templates_have_points(self):
         # 附录 A：过滤器、车间模板以前没有任何测点，绑点位做不了
         T = twin_site.load_templates()
-        self.assertEqual(T["filter.line"]["points"]["dp"], {"label": "压差", "unit": "kPa", "dp": 0, "required": True})
-        self.assertEqual(T["zone.workshop"]["points"]["flow"], {"label": "用气流量", "unit": "m³/h", "dp": 0})
+        self.assertEqual(T["filter.line"]["points"]["dp"], {"label": "压差", "unit": "kPa", "dp": 1, "required": True})
+        self.assertEqual(T["zone.workshop"]["points"]["flow"], {"label": "用气流量", "unit": "m³/h", "dp": 1})
         self.assertEqual(twin_site.template_issues(T), [])
 
     def test_many_compressors_no_port_conflict(self):

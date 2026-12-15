@@ -546,7 +546,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
 
     def meta_values(dev, d):
         for key, meta in (dev.get("values_meta") or {}).items():
-            ma = meta.get("ma")
+            ma = meta.get("ma") if dev["type"] not in ("filter", "workshop") else None   # 反算电流是给采集模块的；过滤器、车间写了量程也照出工程值
             v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1), keep_bad=bool(ma))
             if v and ma and v["value"] is not None:   # 采集模块：工程值反算回通道电流（4–20 mA ↔ 量程）
                 lo, hi = ma
@@ -654,14 +654,15 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             # 自动底图里一个测点都没绑的通用卡片：无测点，不是离线（下面的分支 all([]) 为真会判成离线）。
             # 只限 generic.card：手写布局里其他无绑定节点保持原来的显示（开关关时响应逐字段不变）
             d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
-        elif t in ("sensor", "panel", "module", "lora_gw"):
+        elif t in ("sensor", "panel", "module", "lora_gw") or (t in ("filter", "workshop") and dev["points"] and dev.get("values_meta")):
+            # 过滤器压差、车间流量（编辑器里绑上才有，F4）：和单读数传感器同一套判法；没绑的走最后一支
             meta_values(dev, d)
             ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]
             stale = all(v["quality"] in ("STALE", "PENDING") for v in d["values"])
             pend = d["values"] and all(v["quality"] == "PENDING" for v in d["values"])
             bad = any_bad(d)
             if bad:
-                d.update(state="FAULT", label=f"{bad['label'].split(' ')[0]} 断线" if bad["quality"] == "BAD_OPEN" else "超量程",
+                d.update(state="FAULT", label=f"{str(bad['label'] or bad['key']).split(' ')[0]} 断线" if bad["quality"] == "BAD_OPEN" else "超量程",
                          basis="通道电流 < 3.8 mA 判断线（BAD_OPEN），> 20.5 mA 超量程")
             elif t == "lora_gw":
                 n = len(d["values"])
@@ -692,7 +693,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                 d.update(state="MEASURED" if gateway_online else "OFFLINE", label="在线" if gateway_online else "离线")
                 d["values"].append(_val("age", "最近上报", gateway_age_s, "s 前", "measured", dp=0,
                                         quality="GOOD" if gateway_online else "STALE"))
-        else:   # filter / dryer / controller / workshop / regulator / vent / shelf：一期没有测点
+        else:   # 没绑点的 filter / workshop，和没有测点的 dryer / controller / regulator / vent / shelf
             d.update(state="NO_POINT" if t != "workshop" else "NONE",
                      label=STATE_LABEL["NO_POINT"] if t != "workshop" else "")
         devices[dev["id"]] = d

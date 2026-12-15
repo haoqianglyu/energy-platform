@@ -29,6 +29,8 @@ const emit = defineEmits(['close'])
 
 const v = computed(() => devView(props.dev || {}, props.d))   // 没测点的设备写「无测点」，不当成状态未知（和 2D、3D 标签同一来源）
 const QUAL = { GOOD: '', STALE: '超时', PENDING: '未接入', BAD: '质量差', BAD_COMM: '通讯失败', UNCERTAIN: '不确定' }
+const QUAL_F4 = { BAD_OPEN: '断线', BAD_OVER: '超量程' }   // 绑了点的过滤器、车间（F4a）；别的设备照旧写原码，画面不变
+const qualText = (q) => QUAL[q] || (['filter', 'workshop'].includes(props.dev?.type) && QUAL_F4[q]) || q
 const values = computed(() => props.d?.values || [])
 const chartPoint = computed(() => {
   const p = primaryValue(props.dev, props.d)
@@ -294,7 +296,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
             <th>{{ x.label }}</th>
             <td class="num">{{ fmtVal(x) }}<span class="tws-u">{{ x.unit || '' }}</span>
               <div v-if="x.range" class="tws-range">区间 {{ range2(x.range) }}</div>
-              <div v-if="x.quality && QUAL[x.quality] !== ''" class="tws-q">{{ QUAL[x.quality] || x.quality }}</div>
+              <div v-if="x.quality && QUAL[x.quality] !== ''" class="tws-q">{{ qualText(x.quality) }}</div>
             </td>
             <td><KindBadge :kind="x.kind" :title="x.basis || KIND[x.kind]?.long" /></td>
           </tr>

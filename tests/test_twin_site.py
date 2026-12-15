@@ -258,6 +258,67 @@ class LabSiteTest(unittest.TestCase):
                 self.assertIsInstance(p, str)
 
 
+class BoundFilterWorkshopTest(unittest.TestCase):
+    """F4：过滤器压差、车间流量绑上以后看板要出读数；没绑的逐字段和以前一样。"""
+    T = twin_site.load_templates()
+
+    def live(self, binds, latest):
+        lay = twin_site.compile_site({"schema": twin_site.SCHEMA_V2, "station": "s", "bindings": binds, "assets": [
+            {"id": "f1", "template": "filter.line", "name": "精密过滤"}, {"id": "ws", "template": "zone.workshop", "name": "车间"}]}, self.T)
+        self.assertNotIn("error", [i["level"] for i in lay["issues"]])
+        status = {"ai:dp1": "active", "fm:flow": "active", "ai:new": "pending"}
+        lay = twin.resolve_layout(lay, [], status)
+        return lay["devices"], twin.build_live(lay, latest, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])["devices"]
+
+    def test_bound(self):
+        devs, d = self.live({"f1": {"dp": "ai:dp1"}, "ws": {"flow": "fm:flow"}},
+                            {"ai:dp1": (6.2, "GOOD", 1.0, "active", 1), "fm:flow": (120.4, "GOOD", 1.0, "active", 1)})
+        self.assertTrue(all(x["has_points"] for x in devs))
+        for k, key, val, unit in (("f1", "dp", 6.2, "kPa"), ("ws", "flow", 120.4, "m³/h")):
+            self.assertEqual((d[k]["state"], d[k]["label"]), ("MEASURED", "实测"))
+            v, = d[k]["values"]
+            self.assertEqual((v["key"], v["value"], v["unit"], v["kind"]), (key, val, unit, "measured"))
+
+    def test_no_fresh_value(self):
+        for ref, latest, label in (("ai:dp1", {"ai:dp1": (6.0, "GOOD", 99.0, "active", 1)}, "离线"), ("ai:dp1", {}, "离线"),
+                                   ("ai:new", {"ai:new": (None, None, None, "pending", 1)}, "离线（未接入）")):
+            _, d = self.live({"f1": {"dp": ref}}, latest)
+            self.assertEqual((d["f1"]["state"], d["f1"]["label"], d["f1"]["values"][0]["value"]), ("OFFLINE", label, None))
+        _, d = self.live({"f1": {"dp": "ai:dp1"}}, {"ai:dp1": (0.0, "BAD_OPEN", 1.0, "active", 1)})
+        self.assertEqual((d["f1"]["state"], d["f1"]["label"]), ("FAULT", "压差 断线"))
+        for q, want in (("BAD_OVER", ("FAULT", "超量程")), ("UNCERTAIN", ("UNKNOWN", "数据质量差")), ("BAD_OPEN", ("FAULT", "用气流量 断线"))):
+            _, d = self.live({"ws": {"flow": "fm:flow"}}, {"fm:flow": (9.0, q, 1.0, "active", 1)})
+            self.assertEqual((d["ws"]["state"], d["ws"]["label"], d["ws"]["values"][0]["value"]), (*want, None))
+
+    def test_hand_written_meta(self):
+        for lb in (1, None):   # 标签写坏 + 断线：以前会让整站的实时数据一起报错
+            _, d = self.live({"f1": {"dp": {"point": "ai:dp1", "label": lb}}}, {"ai:dp1": (0.0, "BAD_OPEN", 1.0, "active", 1)})
+            self.assertEqual((d["f1"]["state"], d["f1"]["label"]), ("FAULT", f"{lb or 'dp'} 断线"))
+        _, d = self.live({"f1": {"dp": {"point": "ai:dp1", "ma": [0, 100]}}}, {"ai:dp1": (6.4, "GOOD", 1.0, "active", 1)})
+        self.assertEqual(d["f1"]["values"][0]["value"], 6.4)   # 不反算成电流
+
+    def test_unbound_unchanged(self):
+        devs, d = self.live({}, {})
+        self.assertFalse(any("values_meta" in x or x["has_points"] for x in devs))
+        self.assertEqual(d["f1"], {"values": [], "alarm": None, "state": "NO_POINT", "label": "无测点"})
+        self.assertEqual(d["ws"], {"values": [], "alarm": None, "state": "NONE", "label": ""})
+
+    def test_unbound_full_response_frozen_on_fe8aa47c(self):
+        """过滤器、车间没绑点的站（旧格式 + 新格式）：完整布局和完整实时响应（正常 / 超时 / 断线 / 质量差 / 有告警）
+        和合并前 fe8aa47c 上算出的基线逐字段相同（生成方法见生成脚本）。"""
+        import importlib.util
+        fix = Path(__file__).resolve().parent / "fixtures"
+        spec = importlib.util.spec_from_file_location("twin_unbound_baseline_gen", fix / "twin_unbound_baseline_gen.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        want = json.loads((fix / "twin_unbound_baseline.json").read_text(encoding="utf-8"))
+        want.pop("_note")
+        self.maxDiff = None
+        got = gen.compute()
+        self.assertEqual({s: sorted(x["live"]) for s, x in got.items()}, dict.fromkeys(("old", "v2"), ["alarm", "normal", "open", "stale", "uncertain"]))
+        self.assertEqual(got, want)
+
+
 class StartStopSummaryTest(unittest.TestCase):
     def test_summary_start_stop(self):
         lay = twin.resolve_layout(twin.load_layout("st-lab-01"), [], {})

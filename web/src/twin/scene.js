@@ -24,6 +24,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pipeOD } from './library/models.js'
 import { derivePlace, longSite } from './place3d.js'
 import { devView } from './state.js'
+import { areasOf } from './marks.js'
 
 const MM = 0.001
 const v3 = (a, s = MM) => new THREE.Vector3(a[0] * s, a[1] * s, a[2] * s)
@@ -490,10 +491,10 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     for (const x of devices.values()) if (!x.host && z.types.includes(x.d.type)) zb.union(x.box)
     if (!zb.isEmpty()) zones.push({ label: z.name || '', box: zb.expandByVector(new THREE.Vector3((z.pad ?? 900) * MM, 0, (z.pad ?? 900) * MM)) })
   }
-  for (const a of layout.view2d?.areas || []) {
-    const [ax, ay, aw, ah] = a.rect || [], zb = new THREE.Box3()
+  for (const { m: a } of areasOf(layout.view2d)) {   // 同 2D：写坏的项跳过
+    const [ax, ay, aw, ah] = a.rect, zb = new THREE.Box3()
     for (const [id, n] of nodes2d || []) if (n.x >= ax && n.x <= ax + aw && n.y >= ay && n.y <= ay + ah && devices.get(id) && !devices.get(id).host) zb.union(devices.get(id).box)
-    if (!zb.isEmpty()) zones.push({ label: a.label || '', box: zb.expandByVector(new THREE.Vector3(0.6, 0, 0.6)) })
+    if (!zb.isEmpty()) zones.push({ label: String(a.label ?? ''), box: zb.expandByVector(new THREE.Vector3(0.6, 0, 0.6)) })
   }
 
   const center = bbox.getCenter(new THREE.Vector3())

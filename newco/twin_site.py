@@ -205,7 +205,7 @@ def compile_site(raw: dict, templates: dict | None = None, quiet_ends=()) -> dic
             if (spec or {}).get("required") and key not in pts:
                 issue("warn", "unbound_point", f"{aid}（{a.get('tag') or a.get('name') or ''}）：必绑测点 {key}（{spec.get('label', '')}）未绑", aid, f"bindings.{aid}.{key}")
         dev["points"] = pts
-        if meta and t["type"] in ("sensor", "panel", "module", "lora_gw") + EQUIP_TYPES + ("water_header", "zone"):
+        if meta and t["type"] in ("sensor", "panel", "module", "lora_gw") + EQUIP_TYPES + ("water_header", "zone", "filter", "workshop"):
             dev["values_meta"] = meta
         devices.append(dev)
 

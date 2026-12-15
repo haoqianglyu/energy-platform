@@ -270,7 +270,7 @@ filter.line:
   model: { type: lineFilter }
   ports: [in, out]
   points:
-    dp: { label: 压差, unit: kPa, dp: 0, required: true }   # 滤芯前后压差（压差表 / 变送器），判断滤芯堵没堵；没有自动绑定提示，编辑器里绑
+    dp: { label: 压差, unit: kPa, dp: 1, required: true }   # 滤芯前后压差（压差表 / 变送器），判断滤芯堵没堵；没有自动绑定提示，编辑器里绑
 
 header.air:
   type: header
@@ -286,7 +286,7 @@ zone.workshop:
   model: { type: pipe, params: { path: [[0, 0, 0], [1200, 0, 0]], dn: 50, medium: air, flanges: start } }   # 3D 画成通往车间的供气管
   ports: [a]
   points:
-    flow: { label: 用气流量, unit: m³/h, dp: 0 }   # 车间进气管上的流量计；选填（没有流量计的站多），编辑器里绑
+    flow: { label: 用气流量, unit: m³/h, dp: 1 }   # 车间进气管上的流量计；选填（没有流量计的站多），编辑器里绑
 
 cabinet.control:
   type: controller
