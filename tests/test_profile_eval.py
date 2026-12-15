@@ -52,7 +52,7 @@ class ProfileEvalTest(unittest.TestCase):
             return row
         _, r = self.grid(tweak)
         self.assertEqual(r["scale"], [27, 33])   # 3 个电压 + 3 个电流
-        self.assertEqual(r["key"], [24, 33])     # 9 行必须对上标准点名，其余标准答案是空或可空
+        self.assertEqual(r["key"], [23, 33])     # 10 行必须对上标准点名，其余标准答案是空或可空
         self.assertEqual(r["addr"], [33, 33])
 
     def test_shifted_addresses_score_zero(self):
