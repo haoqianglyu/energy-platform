@@ -18,13 +18,15 @@ let seq = 0
 async function load() {
   const my = ++seq, id = route.params.id
   err.value = ''
-  try { const r = await api.modelSubmission(id); if (my === seq) { d.value = r; if (r.status !== 'pending') kind.value = '' } } catch (e) { if (my === seq) err.value = reviewErrText(e) }
+  try { const r = await api.modelSubmission(id); if (my === seq) { d.value = r; if (r.status !== 'pending') kind.value = '' } } catch (e) { if (my === seq) err.value = e?.code === 'not_found' ? '没有这张提交单' : reviewErrText(e) }
 }
 watch(() => route.params.id, (id) => { if (route.name === 'model-review' && id) { d.value = null; kind.value = ''; load() } }, { immediate: true })
 const m = computed(() => d.value.snapshot.model)
 const specs = computed(() => (d.value.snapshot.specs || []).filter((s) => s.suffix))
 const lint = computed(() => (d.value.lint_report || []).flatMap((r) => r.items.map((x) => ({ ...x, at: `${r.variant} v${r.version}` }))))
-const notes = computed(() => [['型号', m.value.note], ...(d.value.snapshot.variants || []).map((v) => [`用法 ${v.code}`, v.note]), ...d.value.profile_notes.map((p) => [`点表 ${p.variant} v${p.version}`, p.note])].filter(([, t]) => t))
+const aliases = computed(() => (d.value.snapshot.brand?.aliases || []).join('、'))
+const names = computed(() => [['型号名称', m.value.name], ['品牌', d.value.snapshot.brand?.name], ['品牌别名', aliases.value], ['规格', specs.value.map((s) => s.model_no).join('、')], ...(d.value.snapshot.variants || []).map((v) => [`用法 ${v.code}`, v.name])])
+const notes = computed(() => [...names.value, ['型号备注', m.value.note], ...(d.value.snapshot.variants || []).map((v) => [`用法 ${v.code} 备注`, v.note]), ...d.value.profile_notes.map((p) => [`点表 ${p.variant} v${p.version} 备注`, p.note])].filter(([, t]) => t))
 const why = (p) => [[p.fresh_devices, '台跑这一版的时间不够'], [p.simulated_devices, '台用过模拟数据'], [p.overridden_devices, '台改过倍率、量程或字节序']].filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join('，')
 const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-sm text-muted-foreground'
 </script>
@@ -33,8 +35,8 @@ const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-
   <div class="flex max-w-4xl flex-col gap-6" data-testid="model-review">
     <button type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground max-md:h-10" @click="router.push('/model-reviews')"><ArrowLeft class="size-4" />型号审核</button>
     <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">加载失败：{{ err }}<Button variant="link" class="h-10 px-2" @click="load">重试</Button></p>
-    <div v-else-if="!d" class="flex flex-col gap-3"><Skeleton class="h-14 w-96 max-w-full" /><Skeleton class="h-64 w-full" /></div>
-    <template v-else>
+    <div v-if="!d && !err" class="flex flex-col gap-3"><Skeleton class="h-14 w-96 max-w-full" /><Skeleton class="h-64 w-full" /></div>
+    <template v-if="d">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2"><h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight break-all"><TitleIcon />{{ d.model_no }}</h1>
@@ -53,7 +55,7 @@ const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-
 
       <section :class="box" data-testid="rv-similar">
         <h2 :class="h">公共库里相近的型号</h2>
-        <p v-if="!d.similar.length" :class="muted">没有同号或相近的。</p>
+        <p v-if="!d.similar.length" :class="muted">{{ d.brand_private ? '没有同号的。型号挂在私有品牌下，相近的要在通过时选了并入的品牌才查得到。' : '没有同号或相近的。' }}</p>
         <ul v-else class="flex flex-col divide-y rounded-lg border">
           <li v-for="x in d.similar" :key="x.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1 text-sm"><RouterLink :to="`/models/${x.id}`" class="inline-flex min-h-10 items-center font-medium break-all underline-offset-4 hover:underline">{{ x.model_no }}</RouterLink>
             <span class="text-muted-foreground">{{ x.brand_name }}<template v-if="x.name">，{{ x.name }}</template>，{{ MODEL_STATUS[x.status] }}</span><span v-if="x.same_no" class="ac-badge" data-ac="destructive">型号号相同</span></li>
@@ -64,7 +66,7 @@ const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-
         <h2 :class="h">实测数据</h2>
         <p v-if="!d.evidence" :class="muted">规范检查没过，没有取实测数据。</p>
         <template v-else>
-          <p :class="muted">{{ subTime(d.evidence.from) }} 到 {{ subTime(d.evidence.to) }}，要 {{ d.evidence.thresholds.min_devices }} 台设备、每个要看的测点有效率到 {{ +(d.evidence.thresholds.min_ratio * 100).toFixed(1) }}%。有一种用法的最新版达标就能提交，没实测的版本通过后也会公开。</p>
+          <p :class="muted">{{ subTime(d.evidence.from) }} 到 {{ subTime(d.evidence.to) }}，要 {{ d.evidence.thresholds.min_devices }} 台设备、每个要看的测点有效率到 {{ +(d.evidence.thresholds.min_ratio * 100).toFixed(1) }}%。有一种用法的最新版达标就能提交，没实测的版本通过后也会公开。类别有必填测点的只核对必填的，没有的才全部核对；下面没列出来的测点没有核对。</p>
           <div v-for="p in d.evidence.profiles" :key="p.profile_id" class="rounded-lg border">
             <div class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm"><span class="font-mono font-medium break-all">{{ p.variant }} v{{ p.version }}</span><span class="ac-badge" :data-ac="proofOf(p)[1]">{{ proofOf(p)[0] }}</span>
               <span v-if="!p.latest" class="text-xs text-muted-foreground">旧版</span><span v-if="why(p)" class="text-xs text-muted-foreground">{{ why(p) }}</span></div>
@@ -90,10 +92,9 @@ const h = 'text-base font-semibold', box = 'flex flex-col gap-3', muted = 'text-
         <h2 :class="h">会一起公开的文字</h2>
         <p :class="muted">看看有没有客户名、项目名。有就驳回，让服务商改掉。</p>
         <dl class="grid grid-cols-[minmax(5rem,auto)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
-          <template v-if="specs.length"><dt class="text-muted-foreground">规格</dt><dd class="break-words">{{ specs.map((s) => s.model_no).join('、') }}</dd></template>
-          <template v-for="([k, t], i) in notes" :key="i"><dt class="break-all text-muted-foreground">{{ k }} 备注</dt><dd class="break-words">{{ t }}</dd></template>
+          <template v-for="([k, t], i) in notes" :key="i"><dt class="break-all text-muted-foreground">{{ k }}</dt><dd class="break-words">{{ t }}</dd></template>
         </dl>
-        <p v-if="!specs.length && !notes.length" class="text-sm">没有规格，也没有备注。</p>
+        <p class="text-sm" data-testid="rv-more">点表里的测点备注、手册出处、告警文字也会公开，这里没有列，请<RouterLink :to="`/models/${d.model_id}`" class="inline-flex min-h-10 items-center underline underline-offset-4">到型号和点表里看</RouterLink>。</p>
       </section>
       <ReviewDialog v-model:kind="kind" :sub="d" @done="load" />
     </template>

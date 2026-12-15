@@ -142,7 +142,7 @@ export const api = {
   submitModel: (id) => req('POST', `/admin/models/${id}/submissions`, { confirm: true }),   // 要取一天的实测数据，最长约半分钟；没过也是 201，status = need_fix
   withdrawSubmission: (sid) => req('POST', `/admin/model-submissions/${sid}/withdraw`, { confirm: true }),
   modelSubmissions: (params = {}, opts) => req('GET', `/admin/model-submissions?${qs(params)}`, undefined, opts?.signal),   // 页码分页，新在前；服务商只有自己的
-  modelSubmission: (id, brand_id) => req('GET', `/admin/model-submissions/${id}?${qs({ brand_id })}`),   // 审核详情，只给平台；brand_id = 打算并入的品牌，按它找相近型号
+  modelSubmission: (id, { brand_id, signal } = {}) => req('GET', `/admin/model-submissions/${id}?${qs({ brand_id })}`, undefined, signal),   // 审核详情，只给平台；brand_id = 打算并入的品牌，按它找相近型号
   approveSubmission: (id, b) => req('POST', `/admin/model-submissions/${id}/approve`, { confirm: true, ...b }),   // {brand?: publish | merge, brand_id?, comment?}
   rejectSubmission: (id, comment) => req('POST', `/admin/model-submissions/${id}/reject`, { confirm: true, comment }),
   copyModel: (id, model_no) => req('POST', `/admin/models/${id}/copy`, model_no ? { model_no } : {}),
