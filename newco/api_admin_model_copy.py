@@ -29,7 +29,7 @@ class ModelCopyBody(BaseModel):
 
 def _respec(spec_no: str, old: str, new: str) -> str:
     """规格的完整型号以系列型号开头的，换成新系列的开头，后面照抄。开头按查重的口径比（忽略大小写、空白、-、_）；不是这样开头的原样返回。"""
-    m = re.match(r"[\s_-]*".join(re.escape(ch) for ch in _NORM_RE.sub("", old)), spec_no, re.I)
+    m = re.match(r"[\s_-]*" + r"[\s_-]*".join(re.escape(ch) for ch in _NORM_RE.sub("", old)), spec_no, re.I)
     return new + spec_no[m.end():] if m else spec_no
 
 
@@ -56,7 +56,9 @@ def model_copy(model_id: Annotated[int, Path(description="公共型号 id")], bo
                 registry.brand_lock(c, src["brand_id"])
                 # 拿独占锁等平台正在进行的修改提交完，再重看一遍：等锁时停用了的不能抄，抄到一半也不会变
                 c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (model_review.LOCK, model_id))
-                src = _model(c, model_id, False, sc)
+                was, src = src, _model(c, model_id, False, sc)
+                if (src["brand_id"], src["model_no"]) != (was["brand_id"], was["model_no"]):   # 锁的是旧品牌、默认用的是旧型号号
+                    raise ApiError(409, "这个公共型号刚被改过，请刷新后重试", "state_changed")
                 _refs_allowed(c, owner, src["category_code"], src["brand_id"])
                 _no_spec_clash(c, src["brand_id"], no, owner)
                 v = {"category_code": src["category_code"], "brand_id": src["brand_id"], "model_no": no, "name": src["name"], "rated": src["rated"],

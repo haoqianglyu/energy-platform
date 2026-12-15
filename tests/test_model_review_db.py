@@ -480,6 +480,14 @@ class ReviewDbTest(T.AgentModelsDbTest):
             self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (pub,))
         with self.su.transaction(force_rollback=True), mock.patch.object(M.registry, "brand_lock", retired):
             self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)
+
+        def renamed(c, bid):   # 等锁时平台改了型号号
+            lock(c, bid)
+            self.su.execute("UPDATE device_model SET model_no = 'ZZ-AM-改' WHERE id = %s", (pub,))
+        with self.su.transaction(force_rollback=True), mock.patch.object(M.registry, "brand_lock", renamed):
+            self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).json()["code"], "state_changed")
+        from newco.api_admin_model_copy import _respec
+        self.assertEqual([_respec(x, "AB-C", "新") for x in ("ABC-X", "-a b_c-X", "AB-D", "独立")], ["新-X", "新-X", "AB-D", "独立"])
         self.su.execute("UPDATE device_model SET status = 'draft' WHERE id = %s", (pub,))
         self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)
         self.su.execute("UPDATE device_model SET status = 'active', category_code = 'zz_am_plat' WHERE id = %s", (pub,))
