@@ -5,8 +5,9 @@ import { UPLOAD_TYPES } from './pointmapUpload.js'
 
 export const FIELDS = [['name', '名称'], ['key', '标准测点'], ['addr', '地址'], ['fc', '功能码'], ['type', '数据类型'], ['order', '字节序'], ['scale', '倍率'], ['unit', '单位'], ['range', '量程'], ['rw', '读写']]
 export const FIELD_NAME = Object.fromEntries(FIELDS)
-/** 下拉的选项；原文的写法（如 UINT16）不在里面时由页面另加一项 */
-export const choices = (f, ext) => ({ fc: ['03', '04'], type: UPLOAD_TYPES(ext), order: ['ABCD', 'CDAB', 'BADC', 'DCBA'], rw: ['r', 'rw', 'w'] })[f] || null
+/** 下拉的选项：标准写法，加上这一格现在的值和另一遍的值（原文写法如 UINT16 不在标准写法里也要选得中）。不是下拉的字段返回 null */
+export function choices(f, ext, ...more) { const std = STD(ext)[f]; return std && [...new Set([...more.map(show).filter(Boolean), ...std])] }
+const STD = (ext) => ({ fc: ['03', '04'], type: UPLOAD_TYPES(ext), order: ['ABCD', 'CDAB', 'BADC', 'DCBA'], rw: ['r', 'rw', 'w'] })
 export const RW_NAME = { r: '只读', rw: '可读可写', w: '只写（不导入）' }
 export const cellOf = (row, f) => row?.cells?.[f] || {}
 export const show = (v) => (v == null ? '' : String(v))
@@ -34,6 +35,9 @@ export const ROW_STATE = { skip: ['不导入', 'none'], error: ['要改', 'destr
 /** 这一行不导入是不是人点的（把读写改成了只写），是才给「恢复导入」 */
 export const droppedByUser = (row) => cellOf(row, 'rw').edited === true && cellOf(row, 'rw').v === 'w'
 
+/** 存进点表的样子：地址减过偏移、倍率乘过单位换算，和格子里的原文写法可能不同，给人一起看 */
+export const pointText = (p) => (p ? [p.addr == null ? null : `地址 ${p.addr}（0x${Number(p.addr).toString(16).toUpperCase().padStart(4, '0')}）`, `功能码 ${String(p.fc).padStart(2, '0')}`, p.type, p.order, `倍率 ${+Number(p.scale).toPrecision(6)}`, p.unit, p.key].filter(Boolean).join('，') : '')
+
 // ---------- 原文 ----------
 const num = (n) => `第 ${n} 行`
 const place = (b) => (b.page != null ? `第 ${b.page} 页${num(b.line)}` : b.sheet != null ? `${b.sheet} ${num(b.row)}` : b.table != null ? `表 ${b.table} ${num(b.row)}` : b.para != null ? `第 ${b.para} 段` : b.row != null ? num(b.row) : '')
@@ -50,10 +54,10 @@ export function sourceLines(blocks) {
   return { lines, lineOf }
 }
 export const srcIds = (c) => [...(c?.src || []), ...(c?.alt_src || [])].map((s) => s?.b).filter(Number.isInteger)
-/** 一行测点要对照的原文：各格出处所在的那几行，前后各带一行；最多 max 行（出处那几行优先）。不连着的地方 gap = true */
+/** 一行测点要对照的原文：各格出处所在的那几行，前后各带一行。出处一行都不省（省了人就核对不全），max 只管要不要带前后行。不连着的地方 gap = true */
 export function contextLines(src, row, max = 14) {
   const hit = [...new Set(FIELDS.flatMap(([f]) => srcIds(cellOf(row, f))).map((b) => src.lineOf[b]).filter((n) => n != null))].sort((a, b) => a - b)
-  const want = new Set(hit.slice(0, max))
+  const want = new Set(hit)
   for (const n of hit) for (const k of [n - 1, n + 1]) if (want.size < max && src.lines[k]) want.add(k)
   return [...want].sort((a, b) => a - b).map((n, i, all) => ({ ...src.lines[n], n, gap: i > 0 && n !== all[i - 1] + 1 }))
 }

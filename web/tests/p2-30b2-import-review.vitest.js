@@ -81,6 +81,35 @@ describe('核对', () => {
     expect($('review-error').textContent).toMatch('请再看一眼'); api.reviewImport = vi.fn(async () => REV({ pending: [] })); await click('ok-scale')
     expect(api.reviewImport).toHaveBeenCalledWith(31, [P('scale', 'new')])
   })
+  test('409 重读后：没动过的格跟着别人的新值走，不算我改的；我动过的格撞上别人改的要说出来', async () => {
+    const other = { ...RAW[1], issues: [], point: {}, cells: { ...RAW[1].cells, scale: c(0.001, 2), name: c('别人改的', 2) } }
+    await open(); await click('review-open-1'); api.importReview = vi.fn(async () => REV({ rows: [REV().rows[0], other], pending: [P('unit', 'n')] }))
+    api.reviewImport = vi.fn(async () => { throw new ApiError(409, 'x', 'conflict') }); await click('ok-unit')
+    expect($('cell-scale').querySelector('input').value).toBe('0.001'); expect($('ok-unit').disabled).toBe(false); expect($('row-save').disabled).toBe(true)
+    await type('name', '我改的'); await submit('row-save'); expect(api.reviewImport).toHaveBeenLastCalledWith(31, [{ row: 1, field: 'name', v: '我改的' }])
+    other.cells.name = c('又改了', 2); await submit('row-save'); expect($('clash-name').textContent).toMatch('又改了'); expect($('cell-name').querySelector('input').value).toBe('我改的')
+  })
+  test('重新读取也失败时不说「已重新读取」；报错就在那一行里', async () => {
+    await open(); await click('review-open-1'); api.reviewImport = vi.fn(async () => { throw new ApiError(502, 'x') }); api.importReview = vi.fn(async () => { throw new ApiError(502, 'x') })
+    await click('ok-unit'); expect($('review-detail-1').querySelector('[data-testid=review-error]').textContent).toMatch('也没成功')
+  })
+  test('下拉里没有的值（另一遍写的 UINT32）点「改用另一遍的」也选得中', async () => {
+    api.importReview = vi.fn(async () => REV({ rows: [REV().rows[0], { ...row('x', 2, { type: c('uint16', 2, { flag: ['disagree'], alt: 'UINT32' }) }), issues: [], point: {} }] }))
+    await open(); await click('review-open-1'); await click('alt-type'); expect($('cell-type').querySelector('select').value).toBe('UINT32')
+  })
+  test('有没保存的修改时刷新页面会拦，没有就不拦', async () => {
+    const fire = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }
+    await open(); await click('review-open-1'); expect(fire()).toBe(false); await type('name', 'n'); expect(fire()).toBe(true)
+    mounted.pop().unmount(); expect(fire()).toBe(false)
+  })
+  test('字节序不止一种：核对过也不说可以存，说明要先改', async () => {
+    api.importReview = vi.fn(async () => REV({ pending: [], issues: [{ code: 'order_mixed', level: 'warn', row: null, field: 'order', msg: 'm' }] })); await open()
+    expect($('review-blocked').textContent).toMatch('同一种'); expect($('review-summary').textContent).not.toMatch('可以存草稿'); expect($('review-save').disabled).toBe(true)
+  })
+  test('出处再多也全列出来', () => {
+    const s = sourceLines(Array.from({ length: 40 }, (_, i) => ({ page: 1, line: i + 1, text: `${i}` })))
+    expect(contextLines(s, { cells: { name: { src: Array.from({ length: 30 }, (_, b) => ({ b })) } } }, 14).length).toBe(30)
+  })
   test('409 而且任务已被别人存了草稿：切到「已存草稿」', async () => {
     await open(); await click('review-open-1'); api.reviewImport = vi.fn(async () => { throw new ApiError(409, '任务是 saved', 'conflict') })
     api.importReview = vi.fn(async () => REV({ status: 'saved' })); api.profileImport = vi.fn(async () => JOB({ status: 'saved', profile_id: 5 })); await click('ok-scale')
@@ -98,9 +127,10 @@ describe('核对', () => {
     api.importReview = vi.fn(async () => REV({ issues: [t('warn', 'addr'), t('error', 'key')], pending: [{ row: null, field: 'addr', sig: 'q' }], errors: [t('error', 'key')] })); await open()
     expect($('table-ok-key')).toBeNull(); await click('table-ok-addr'); expect(api.reviewImport).toHaveBeenCalledWith(31, [{ row: null, field: 'addr', sig: 'q' }])
   })
-  test('上一个请求没回来时不再发；离开后晚到的结果不报错', async () => {
+  test('上一个请求没回来时不再发；离开后晚到的「已存草稿」不再去读任务', async () => {
     const d = defer(); await open(); await click('review-open-1'); api.reviewImport = vi.fn(() => d.p); $('ok-scale').click(); $('ok-unit').click(); await settle()
-    expect(api.reviewImport).toHaveBeenCalledTimes(1); await router.push('/models/7'); await settle(); d.res(REV()); await settle()
+    expect(api.reviewImport).toHaveBeenCalledTimes(1); await router.push('/models/7'); await settle(); const n = api.profileImport.mock.calls.length
+    d.res(REV({ status: 'saved' })); await settle(); expect(api.profileImport.mock.calls.length).toBe(n)
   })
 })
 
