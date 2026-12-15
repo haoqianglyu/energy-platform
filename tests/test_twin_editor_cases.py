@@ -74,6 +74,7 @@ class LedgerChangeTest(unittest.TestCase):
         ov = {"schema": twin_store.OVERLAY_SCHEMA, "topology": {"pipes_mode": "manual", "pipes": pipes}, "views": {"2d": {"pipes": routes or {}}}}
         lay = twin_store.build({"mode": "overlay", "content": ov}, lambda: self.base(drop), lambda d: d)
         self.assertEqual([i for i in lay["issues"] if i["level"] == "error" or i["code"] == "unknown_ref"], [])
+        self.open_ports = [i["msg"] for i in lay["issues"] if i["code"] == "open_port"]
         return {p["id"]: (p["a"], p["b"]) for p in lay["topology"]["pipes"]}
 
     def test_dropping_first_compressor_keeps_the_others_connected(self):
@@ -82,6 +83,7 @@ class LedgerChangeTest(unittest.TestCase):
         got = self.build(["c1"], routes={"p1": [[0, 0], [9, 0]]})   # 断了的那根，走线也不带
         self.assertEqual(sorted(got), ["p2", "p3", "p4", "p5"])
         self.assertEqual(got["p3"], (["c3", "out"], ["v1", "in3"]))
+        self.assertEqual(self.open_ports, [])   # 断的那根已经报过，空出来的 v1:in1 不再报一遍（#221 Opus 第 1 轮建议 2）
 
     def test_device_back_after_its_port_was_reused(self):
         pipes = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]

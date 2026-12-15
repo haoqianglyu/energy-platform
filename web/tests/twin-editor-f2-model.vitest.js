@@ -5,11 +5,12 @@ import { describe, test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { freeze2D } from '../src/twin/state.js'
-import { routes2D, templatePorts } from '../src/twin/ports.js'
+import { routes2D, templatePorts, portOffset } from '../src/twin/ports.js'
 import {
   OVERLAY_SCHEMA, emptyOverlay, applyOverlay, takeover, isManual, currentPipes, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium,
-  giveBackPipes, splitPipe, deleteElement, addElement, hideNode, restoreNode, usedPorts, pipesNow, newPipeId, livePipes, brokenPipes, dropBroken, openOverlay,
+  giveBackPipes, splitPipe, deleteElement, addElement, hideNode, restoreNode, usedPorts, pipesNow, newPipeId, livePipes, brokenPipes, dropBroken, openOverlay, moveNode, setRoute, followRoutes,
 } from '../src/admin/twin-editor/model.js'
+import { moveBend, isOrtho } from '../src/admin/twin-editor/bends.js'
 import { initHistory, commit, undo } from '../src/admin/twin-editor/history.js'
 
 const read = (p) => JSON.parse(readFileSync(resolve(__dirname, p), 'utf8'))
@@ -210,6 +211,16 @@ describe('恢复隐藏设备时不抢接口（#211 Opus 第 1 轮建议 1）', (
   test('隐藏之后又从清单删掉的设备：连着它的管道算接不上，能清掉', () => {
     const o = hideNode(takeover(emptyOverlay(), lay(), air()), 'c1').overlay, A = less('c1'), L = applyOverlay(A, o)
     expect(brokenPipes(o, lay(o), air())).toEqual([]); expect(brokenPipes(o, L, A).map((q) => q.id)).toEqual(['p1']); expect(dropBroken(o, L, A).topology.pipes.map((q) => q.id)).toEqual(['p2', 'p3', 'p4', 'p5'])
+  })
+  test('绕行的管道：存下来的走线两头接在接口上；隐藏再恢复不丢拐点（#221 Opus 第 1 轮建议 1）', () => {
+    const A = air(), cx = (o) => ({ auto: A, layout: full(o), freeze: () => freeze2D(A) }), full = (o) => applyOverlay(A, o), XY = (o) => full(o).view2d.nodes
+    let o = moveNode(takeover(emptyOverlay(), lay(), A), 'hdr', [60, 600], { auto: A, layout: A, freeze: () => freeze2D(A) })
+    const free = routes2D(full(o)).find((r) => r.p.id === 'p4').pts, v = XY(o).v1, out = [v[0] + portOffset(full(o).devices.find((d) => d.id === 'v1'), 'out', { w: 0 })[0], v[1]]
+    expect(free[0][0]).toBeGreaterThan(out[0] + 10)   // 自动走线绕行时从外框边上起笔
+    o = setRoute(o, 'p4', moveBend(free, 1, [free[1][0] + 20, free[1][1]]), cx(o)); const P = o.views['2d'].pipes.p4
+    expect(P[0]).toEqual(out); expect(isOrtho(P)).toBe(true); expect(P[1][0]).toBe(free[1][0] + 20)
+    const h = hideNode(o, 'hdr'), b = restoreNode(h.overlay, 'hdr', h.stash, A, OWN), r = followRoutes(b, XY(h.overlay), XY(b), full(b))
+    expect(r.lost).toEqual([]); expect(r.overlay.views['2d'].pipes.p4).toEqual(P)
   })
   test('没写 id 的管道：打开时按原位置补编号，少一台设备也不往前串', () => {
     const t = takeover(emptyOverlay(), lay()), bare = { ...t, topology: { ...t.topology, pipes: t.topology.pipes.map(({ id, ...q }) => q) } }

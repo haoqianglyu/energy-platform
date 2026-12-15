@@ -160,11 +160,11 @@ test('右栏「这张图」列出示意图元：点名字选中，垃圾桶删�
 describe('走线不和设备脱开、不留没主的（F3a 自审）', () => {
   const ctx = (L) => ({ layout: L, auto: L, freeze: freeze2D })
   const CH = { devices: [{ id: 'ch', type: 'chiller', template: 'chiller.screw', name: '冷机' }, { id: 'pu', type: 'pump', template: 'pump.vsd', name: '泵' }], links: [], view2d: { nodes: { ch: [300, 200], pu: [700, 400] } } }
-  const N = CH.view2d.nodes, P = [[398, 224], [500.5, 224], [500.5, 400], [660, 400]]
+  const N = CH.view2d.nodes, P = [[398, 224], [500.5, 224], [500.5, 400], [670, 400]]
   const OV = { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [{ id: 'p1', from: 'ch:evapOut', to: 'pu:suction', medium: 'chw_s' }] } }
   test('重新排布：手工走线一起删；管道不在了就不写；半像素取整、和接口对齐的不动', () => {
     const o = setRoute(OV, 'p1', P, ctx(CH))
-    expect(routesOf(o).p1).toEqual([[398, 224], [501, 224], [501, 400], [660, 400]])
+    expect(routesOf(o).p1).toEqual([[398, 224], [501, 224], [501, 400], [670, 400]])
     expect(relayout(o).views).toBeUndefined(); expect(setRoute(OV, 'gone', P, ctx(CH))).toEqual(OV)
   })
   test('「回到自动位置」和挪回原位：有走线的那台仍写着固定坐标', () => {
