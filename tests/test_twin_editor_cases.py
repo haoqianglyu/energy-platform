@@ -24,8 +24,8 @@ def auto_base(name):
     return twin_auto.generate(x["station"], x["devices"], x["points"], x.get("station_type"))
 
 
-def slim(lay: dict) -> dict:
-    """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。"""
+def slim(lay: dict, routes: bool = False) -> dict:
+    """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。routes：改动层里有手工走线的样例，连走线和介质一起比。"""
     out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view") if k in d} for d in lay["devices"]],
            "links": lay["links"],
            "topology": {"pipes": [{"id": p["id"], "a": p["a"], "b": p["b"]} for p in lay["topology"]["pipes"]]}}
@@ -34,7 +34,15 @@ def slim(lay: dict) -> dict:
     v2d = lay.get("view2d") or {}
     if v2d.get("nodes"):
         out["view2d"] = {"nodes": v2d["nodes"], "size": v2d.get("size")}
+    if routes:
+        out["routes"] = v2d.get("pipes") or {}
+        out["medium"] = {p["id"]: p.get("medium") for p in lay["topology"]["pipes"]}
     return out
+
+
+def bent(c: dict) -> bool:
+    v = c["overlay"].get("views")
+    return isinstance(v, dict) and isinstance(v.get("2d"), dict) and "pipes" in v["2d"]
 
 
 def dump(data: dict) -> str:
@@ -59,7 +67,7 @@ class EditorCasesTest(unittest.TestCase):
         bases = {n: auto_base(n) for n in {c["station"] for c in data["cases"]}}
         stations = {n: slim(twin_site.compile_site(b)) for n, b in sorted(bases.items())}
         ports = {n: own_ports(b) for n, b in sorted(bases.items())}
-        expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], c["overlay"])[0])) for c in data["cases"]]
+        expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], c["overlay"])[0]), bent(c)) for c in data["cases"]]
         if os.environ.get("UPDATE_TWIN_EDITOR_CASES") == "1":
             data["stations"] = stations
             data["ports"] = ports
@@ -97,6 +105,12 @@ class EditorCasesTest(unittest.TestCase):
         ch = by["F1 冷站加示意图元：没坐标的落到最下面一行；和底图同 id、没 id 的 add 忽略"]
         self.assertEqual([d["id"] for d in ch["devices"] if d["id"].startswith("m-")], ["m-valve001", "m-filt0001"])
         self.assertEqual([d["name"] for d in ch["devices"] if d["id"] == "ch-1"], [data["stations"]["st-chiller-01"]["devices"][0]["name"]])
+
+        # F3：隐藏期间改管道、存盘、重新打开再恢复——管道 id、两端、介质都还在
+        hid, back = by["F3 隐藏车间期间删管、改介质后存盘：连着车间的管道和它的走线先不带"], by["F3 重新打开后恢复车间：管道接回来，走线回到自动"]
+        self.assertEqual((hid["medium"], hid["routes"]), ({"p2": "air", "p3": "air", "p4": "water"}, {}))
+        self.assertEqual([(p["id"], p["a"], p["b"]) for p in back["topology"]["pipes"]][-1], ("p5", ["hdr", "b"], ["ws", "a"]))
+        self.assertEqual([p["id"] for p in back["topology"]["pipes"]], ["p2", "p3", "p4", "p5"])
 
 
 if __name__ == "__main__":
