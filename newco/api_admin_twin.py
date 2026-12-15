@@ -853,11 +853,16 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 raw, src = (pub, "published") if pub_mode == "full" else (None, "")
             else:
                 where: list[str] = []
-                raw = twin.load_layout(st["code"], st["tenant_id"], where=where, raw_only=True)
+                try:
+                    raw = twin.load_layout(st["code"], st["tenant_id"], where=where, raw_only=True)
+                except (OSError, ValueError, AttributeError) as e:   # 仓库文件不是 JSON、最外层不是对象
+                    raise ApiError(422, [_issue("error", "bad_type", "这份文件不是合法的 JSON，读不了")], "twin_invalid") from e
                 src = where[-1] if where else ""
             if raw is None:
                 raise ApiError(409, "这个站没有手画图，或者已经能在编辑器里改", "nothing_to_convert")
             bad = [_issue(i["level"], i["code"], i["msg"].replace("底图", "文件"), i["path"].removeprefix("base").removeprefix(".")) for i in _base_bad(raw)] if twin_site.is_v2(raw) else []   # 先看类型：核对、编译不认编号是数组、对象的
+            if twin_site.is_v2(raw) and not isinstance(raw.get("assets"), list):
+                bad = [_issue("error", "bad_type", "assets：应是设备清单（数组）", "assets")]
             if bad:
                 raise ApiError(422, bad, "twin_invalid")
             changed: list[dict] = []   # 旧格式升上来和原来画得不一样的地方（正常没有）
@@ -866,6 +871,10 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 if not twin_site.is_v2(doc):
                     if twin_site.is_site_config(doc) or not isinstance(doc.get("devices"), list):
                         raise ApiError(409, "这份文件的格式认不出来，不能转", "nothing_to_convert")
+                    try:   # 看板画不出来的旧文件（类型不认识、缺编号、连线悬空）：客户现在看到的是自动图，不能说「照现在的图转」
+                        twin.resolve_layout(doc, ctx["devs"], {})
+                    except (TypeError, ValueError, KeyError, AttributeError) as e:
+                        raise ApiError(422, [_issue("error", "bad_structure", "这份旧文件看板也画不出来，客户现在看到的是自动图，不能转")], "twin_invalid") from e
                     doc, changed = twin_legacy.upgrade(doc)
             except (TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError) as e:   # 手写的文件写坏了（上面没列到的写法）
                 raise ApiError(422, [_issue("error", "bad_type", "这份文件有写坏的地方，读不了")], "twin_invalid") from e

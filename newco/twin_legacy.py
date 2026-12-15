@@ -1,7 +1,7 @@
 """旧格式（version 1）的孪生图文件 → schema 2 文档（编辑器设计 §4.10，F5「手画图的老站接着编辑」）。
 
 纯函数，不连库。1、2、3 号空压站转完 2D 和转之前一样，3D 只差一处：只进一根管的储气罐，进口低约 35 厘米（模板的进口从 in1 起，同自动图）。
-其他旧文件可能有对不上的（多绑的测点、没有对应模型的设备、接不上的线、写在图上的压力设定），一律写进返回的第二项，给编辑器提示。
+和原来不一样的（这一处、多绑的测点、没有对应模型的设备、接不上的线、写在图上的压力设定），一律写进返回的第二项，给编辑器提示。
 类型换成对应的模板，连线（links）换成管道，尺寸（size，m）换成 3D 模型参数。
 3D 参数的规则同前端 web/src/twin/legacy3d.js（看板画旧格式时用的就是它），两边由 web/tests/twin-legacy-upgrade.vitest.js 拿
 tests/fixtures/twin_legacy_upgrade.json 核对。旧格式的 pos 本来就不用（3D 位置从 2D 推），不带过来。
@@ -17,7 +17,7 @@ from . import twin_site
 TEMPLATE = {"compressor": "compressor.screw", "tank": "tank.vertical", "dryer": "dryer.refrigerated", "filter": "filter.line",
             "regulator": "regulator.frl", "header": "header.air", "workshop": "zone.workshop", "controller": "cabinet.control",
             "pump": "pump.vsd", "vent": "valve.vent", "panel": "panel.distribution", "module": "module.ai8", "gateway": "gateway.sbc",
-            "chiller": "chiller.screw", "tower": "tower.crossflow", "water_header": "header.water", "zone": "zone.ahu"}
+            "plug": "plug.smart", "lora_gw": "lora_gw.indoor", "chiller": "chiller.screw", "tower": "tower.crossflow", "water_header": "header.water", "zone": "zone.ahu"}
 CARD = "generic.card"
 META = ("label", "unit", "dp", "ma")
 QUIET = ("compressor", "tank", "header")   # 看板只画自己认识的测点：多绑的本来就不显示，去掉就行，不用换成读数卡片
@@ -66,10 +66,12 @@ def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]
         meta = d.get("values_meta") if isinstance(d.get("values_meta"), dict) else {}
         kind = d.get("type") if isinstance(d.get("type"), str) else None
         tpl = TEMPLATE.get(kind, CARD)
-        more = [k for k in pts if k not in ((T.get(tpl) or {}).get("points") or {})]
+        more = [] if (T.get(tpl) or {}).get("extra_points") else [k for k in pts if k not in ((T.get(tpl) or {}).get("points") or {})]
+        gone = []
         if more and kind in QUIET:
+            gone = [pts[k] for k in more if isinstance(pts[k], str)]
             pts = {k: v for k, v in pts.items() if k not in more}
-            note(d, f"多绑的测点（{'、'.join(more)}）图上本来就不显示，没有带过来")
+            note(d, f"多绑的测点（{'、'.join(more)}）图上本来就不显示，没有带过来；告警照旧标在这台上")
         elif tpl not in T or more:
             tpl = CARD
         if tpl == CARD:
@@ -84,6 +86,12 @@ def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]
             note(d, "图上写的加载、卸载、目标压力没有带过来，要在设备台账里填")
         a = {k: d[k] for k in (*twin_site.PASS_KEYS, *EXTRA) if k in d}
         a.update(id=d["id"], template=tpl)
+        if gone:   # 去掉的测点还关联着告警（twin.resolve_layout 按绑定算）：写明，标红照旧
+            subj, rules = ([x for x in d.get(k) or [] if isinstance(x, str)] if isinstance(d.get(k), list) else [] for k in ("alarm_subjects", "alarm_rules"))
+            a["alarm_subjects"] = sorted({*subj, *(r.split(":", 1)[0] for r in gone)})
+            rules = {*rules, *(v for k, v in ((":p_tank", "band_wide"), (":p_outlet", "pressure_low")) if any(r.endswith(k) for r in gone))}
+            if rules:
+                a["alarm_rules"] = sorted(rules)
         if tpl != CARD and (p := _params(d)):
             a["params"] = p
         b = {}
@@ -115,9 +123,15 @@ def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]
         used.setdefault(a, []).append(pa)
         used.setdefault(b, []).append(pb)
         pipes.append({"id": f"p{len(pipes) + 1}", "from": f"{a}:{pa}", "to": f"{b}:{pb}", "medium": "air"})
+    for d in devs:   # 一根进气管的罐：模板从 in1 接起，比旧画法低
+        if T[typ[d["id"]]]["type"] == "tank" and len([p for p in used.get(d["id"], []) if p.startswith("in")]) == 1:
+            note(d, "3D 里进气管接在罐上的位置低一些，2D 不变")
+    for d in devs:
+        if T[typ[d["id"]]]["type"] == "header" and any(p not in ("a", "b") for p in used.get(d["id"], [])):
+            note(d, "总管接了不止一个出口，3D 里只画得出第一根出口管，其余的管道和它们接的设备位置会变；2D 不变")
     notes = [{"level": "warn", "code": "convert_changed", "path": "devices", "msg": f"{'、'.join(who)}：{msg}"} for msg, who in why.items()]
     if lost:
-        notes.append({"level": "warn", "code": "convert_changed", "path": "links", "msg": f"{len(lost)} 根连线没有空着的接口可接，没有带过来，要自己补画：{'、'.join(lost)}"})
+        notes.append({"level": "warn", "code": "convert_changed", "path": "links", "msg": f"{len(lost)} 根连线没有空着的接口可接，没有带过来：{'、'.join(lost)}。要补的话，先加一个总管或换成接口更多的图元，再接管道"})
     for a in assets:   # 没接的口收起来，免得一转就多出一串「没有连接」
         ports = T[a["template"]].get("ports") or []
         if ports and used.get(a["id"]) and len(used[a["id"]]) < len(ports):

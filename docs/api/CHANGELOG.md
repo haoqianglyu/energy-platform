@@ -3,16 +3,18 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
-## 2026-12-15 · 孪生图编辑器 F5：手画的图转成可编辑的
+## 2026-12-15 · P2-09b-2：服务商复制公共型号（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
 
-- 新增 `POST /api/admin/projects/{station_id}/twin/convert`（`draft_rev`）：仓库 / 主机文件管的、整份导入的图转成改动层草稿（旧格式 version 1 先升成 schema 2；和原来画得不一样的地方在 `issues` 里，码 `convert_changed`），替换现有草稿，不发布。权限同存草稿。没有手画图或已经能编辑 → 409 `nothing_to_convert`；手画图本身有错误 → 422 `twin_invalid`。返回同导入接口。
-- 改动层（`newco.twin.overlay/1`）多一个可选字段 `base`：一份 schema 2 文档，有它时合并用它当底图，不用自动底图。没有 `base` 的改动层结果不变。
-- `GET …/twin/preview`、`GET …/twin/export` 的 `source` 多一种 `base`：编辑器叠改动用的底图。导出它要写权限。
+- `POST /api/admin/models/{model_id}/copy`：把公共型号复制成自己的私有型号，型号和点表都是草稿；`model_no` 可改。关时 404 `feature_disabled`。
+- `GET /api/admin/me`：开时 `features` 多 `model_review: true`；关时没有这个键，响应不变。
 
-## 2026-12-15 · 孪生图编辑器 F4c：模板清单带 3D 模型，发布校验压力带
+## 2026-12-15 · P2-09b-1：平台审核型号提交（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
 
-- `GET /api/admin/projects/{station_id}/twin/library`：`templates` 每项多 `model`（`{ type, params }`；一体机内含件为 null）。编辑器换模板后 3D 预览要用。
-- 草稿预览、导入、发布的问题清单多一种 `bad_band`（错误）：图上的压力带没有下限、加载、卸载、上限四个数，或顺序不对。带着它不能发布（422 `twin_invalid`）。已经发布的照旧显示，清单里记成提醒。
+新接口，只给平台，关时 404 `feature_disabled`：
+- `GET /api/admin/model-submissions/{submission_id}`：审核详情，含提交时的快照、提交后被改过的部分、公共库里同号和相近的型号。
+- `POST /api/admin/model-submissions/{submission_id}/approve`：通过，型号原地转公共、归平台维护；私有品牌要选 `brand` = `publish` 或 `merge`。
+- `POST /api/admin/model-submissions/{submission_id}/reject`：驳回，`comment` 必填。
+- 提交单多 `agent_id`、`agent_name`；`GET /api/admin/model-submissions` 多 `status` 筛选。
 
 ## 2026-12-15 · P2-09a：型号提交公共库（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
 
@@ -25,6 +27,17 @@
 ## 2026-12-15 · P2-30d：点表 AI 整理标出倍率方向不一（开关 `PROFILE_AI_IMPORT`，默认 0）
 
 接口形状不变：`scale` 格的 `flag` 多 `scale_mixed`（同一列写的都是放大倍数，有的行取了倒数、有的照抄，两边都标）。
+
+## 2026-12-15 · 孪生图编辑器 F5：手画的图转成可编辑的
+
+- 新增 `POST /api/admin/projects/{station_id}/twin/convert`（`draft_rev`）：仓库 / 主机文件管的、整份导入的图转成改动层草稿（旧格式 version 1 先升成 schema 2；和原来画得不一样的地方在 `issues` 里，码 `convert_changed`），替换现有草稿，不发布。权限同存草稿。没有手画图或已经能编辑 → 409 `nothing_to_convert`；手画图本身有错误 → 422 `twin_invalid`。返回同导入接口。旧文件看板现在就画不出来的 → 422 `twin_invalid`（`bad_structure`）。
+- 改动层（`newco.twin.overlay/1`）多一个可选字段 `base`：一份 schema 2 文档，有它时合并用它当底图，不用自动底图。没有 `base` 的改动层结果不变。
+- `GET …/twin/preview`、`GET …/twin/export` 的 `source` 多一种 `base`：编辑器叠改动用的底图。导出它要写权限。
+
+## 2026-12-15 · 孪生图编辑器 F4c：模板清单带 3D 模型，发布校验压力带
+
+- `GET /api/admin/projects/{station_id}/twin/library`：`templates` 每项多 `model`（`{ type, params }`；一体机内含件为 null）。编辑器换模板后 3D 预览要用。
+- 草稿预览、导入、发布的问题清单多一种 `bad_band`（错误）：图上的压力带没有下限、加载、卸载、上限四个数，或顺序不对。带着它不能发布（422 `twin_invalid`）。已经发布的照旧显示，清单里记成提醒。
 
 ## 2026-12-15 · P2-30c：点表 AI 整理对照原文查漏行、错行（开关 `PROFILE_AI_IMPORT`，默认 0）
 

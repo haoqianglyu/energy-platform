@@ -585,12 +585,17 @@ class AdminTwinDbTest(unittest.TestCase):
                "devices": [{"id": "c1", "device": f"{ST_A}-c1", "type": "compressor", "size": [1.5, 1, 1.5], "points": {"p_kw": f"{ST_A}-m1:p_total"}},
                            {"id": "v1", "type": "tank", "name": "罐"}, {"id": "xx", "type": "compressor", "device": f"{ST_B}-m1", "name": B_NAME}],
                "links": [["c1", "v1"], ["xx", "v1"]]}
+        for bad in ({"id": "r1", "type": "rack"}, {"type": "tank"}):   # 看板画不出来的（现在显示自动图）：不转
+            with self.from_file({**old, "devices": [*old["devices"], bad]}):
+                r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+                self.assertEqual((r.status_code, r.json()["detail"][0]["code"]), (422, "bad_structure"))
         with self.from_file({**old, "devices": [{"id": "v1", "type": "tank", "size": [10 ** 400]}]}):   # 尺寸大到算不出来：422，不是 500
             self.assertEqual(self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()}).status_code, 422)
         with self.from_file(old):
             b = self.board()[0]
             r = self.convert()
             self.assertEqual((r["mode"], r["counts"]["error"]), ("overlay", 0))
+            self.assertEqual([i["msg"] for i in r["issues"] if i["code"] == "convert_changed"], ["罐：3D 里进气管接在罐上的位置低一些，2D 不变"])
             a = self.ok(self.req("platform-admin", "GET", self.url("/preview?source=draft")))["layout"]
             pick = lambda l: ([(d["id"], d["type"], d["name"], d["points"], d["alarm_subjects"]) for d in l["devices"]], l["links"], l["title"])
             self.assertEqual(pick(a), pick(b))
@@ -618,6 +623,15 @@ class AdminTwinDbTest(unittest.TestCase):
         with self.from_file(gone):
             self.convert()
         self.assertNotIn(ST_B, json.dumps(self.ok(self.req("platform-admin", "GET", self.url("/draft")))["content"]))
+
+    def test_convert_unreadable_file_is_422(self):
+        for doc in ("文字", [1], self.drawn(assets={"a": 1})):
+            with self.from_file(doc):
+                r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+                self.assertEqual((r.status_code, r.json()["code"]), (422, "twin_invalid"), doc)
+        with self.from_file({}), mock.patch("pathlib.Path.read_text", lambda *a, **k: "{bad"):
+            r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+            self.assertEqual((r.status_code, r.json()["code"]), (422, "twin_invalid"))
 
     def test_overlay_base_checked_like_import(self):
         put = lambda base: self.req("platform-admin", "PUT", self.url("/draft"), json={"draft_rev": self.rev(), "mode": "overlay", "content": ov(base=base)})

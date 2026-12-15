@@ -112,6 +112,9 @@ def root(base: dict, overlay, found: list | None = None) -> dict:
         return doc
     if not isinstance(doc.get("bindings"), dict):
         doc["bindings"] = {}
+    topo = doc.get("topology")
+    if isinstance(topo, dict) and isinstance(topo.get("pipes"), list):   # 先按原来的位置补好编号：隐藏设备去掉几根以后再编，后面的会套上别人的走线
+        topo["pipes"] = pipe_ids(topo["pipes"])
     nodes = [a for a in doc["assets"] if isinstance(a, dict)]
     ids, devs = {a.get("id") for a in nodes if isinstance(a.get("id"), str)}, {a.get("device") for a in nodes if isinstance(a.get("device"), str)}
     for a in base.get("assets") or []:
