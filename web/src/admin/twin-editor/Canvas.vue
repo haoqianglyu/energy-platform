@@ -19,6 +19,9 @@
 //   接口位置来自 twin/ports.js（同一侧共用一个接入点的几个口合成一个圈，接到第一个空着的口）。
 // - 点管道（选择 / 管道工具都行）抛 pickPipe(id)，选中的管道描一圈高亮。
 // - 串进管道：拖一个一进一出的图元（左栏拖来的，或图上还没接管的示意图元）到一根管道上，管道高亮，松开 place / move 多带这根管道的 id。
+// F3（§4.2「走线」）拐点：选中的管道在每个弯上显出小圆点，直接拖（按网格吸附，⌥ 或关掉「吸附」不吸），前后两段跟着平移、始终横平竖直（bends.js）；
+//   双击管道某处拱出一个台阶 = 加拐点；点一下圆点选中它、按 Del 删掉。都抛 bend(管道 id, 折线 | null = 回到自动)，加不下抛 bend(id)。
+//   拖设备时，存了折线的管道两头跟着走，保不住的当场按自动走线画。
 // - dangling：悬空管道还接着的那一端（图上坐标），画红圈。
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2, Trash2, Copy } from '@lucide/vue'
@@ -26,6 +29,7 @@ import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { boxH, frame2D, autoLook, MEDIA } from '@/twin/state.js'
 import { anchorsOf, box2D, inlinePorts, routes2D } from '@/twin/ports.js'
 import { bounds } from './align.js'
+import { moveBend, addBend, removeBend, followPipes } from './bends.js'
 import { snapMove, snapGrid, TOL } from './snap.js'
 import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
 import { kbd, typing } from './keys.js'
@@ -34,8 +38,10 @@ const props = defineProps({ layout: Object, live: Object, unplaced: { type: Arra
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, placing: Object, ghosts: Object,
   tool: { type: String, default: 'select' }, used: { type: Array, default: () => [] }, pipe: String, medium: { type: String, default: 'air' },
   dangling: { type: Array, default: () => [] } })
-const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'delete', 'duplicate', 'connect', 'pickPipe'])
+const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'delete', 'duplicate', 'connect', 'pickPipe', 'bend'])
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
+// 正在拖的拐点 { id: 管道, base: 原来的折线, i: 第几个点, pts: 拖成的折线, c0, moved }
+const bd = shallowRef(null)
 const drag = shallowRef(null), pan = shallowRef(null), space = ref(false)
 const vb = computed(() => [v.value.x, v.value.y, size.value.w / v.value.z, size.value.h / v.value.z])
 const SVG_STYLE = { width: '100%', height: '100%' }
@@ -49,11 +55,13 @@ const PHANTOM = '__twin-new__'
 const at2 = (d, id) => (d.ids.length === 1 ? [d.x, d.y] : [rnd(d.starts[id][0] + d.x - d.ox), rnd(d.starts[id][1] + d.y - d.oy)])
 const shown = computed(() => { const d = drag.value, mv = d?.moved && !d.out ? d : null
   const L0 = dropPipes(props.layout, new Set(props.unplaced.filter((id) => !mv?.ids.includes(id))))
+  if (bd.value?.moved) return { ...L0, view2d: { ...L0.view2d, pipes: { ...L0.view2d?.pipes, [bd.value.id]: bd.value.pts } } }
   if (!mv) return L0
   const L = mv.lib?.kind === 'element' ? { ...L0, devices: [...L0.devices, { id: PHANTOM, type: mv.lib.type, name: mv.lib.name || mv.lib.label, template: mv.lib.template, points: {} }] } : L0, V = L.view2d || {}
   const nodes = { ...V.nodes }
   for (const id of mv.ids) nodes[id] = [...at2(mv, id), ...(V.nodes?.[id] || []).slice(2)]
-  return { ...L, devices: [...L.devices.filter((x) => !mv.ids.includes(x.id)), ...L.devices.filter((x) => mv.ids.includes(x.id))], view2d: { ...V, nodes } } })
+  return { ...L, devices: [...L.devices.filter((x) => !mv.ids.includes(x.id)), ...L.devices.filter((x) => mv.ids.includes(x.id))], view2d: { ...V, nodes, ...(V.pipes && { pipes: followPipes(V.pipes, pipeEnds.value, V.nodes || {}, nodes).pipes }) } } })
+const pipeEnds = computed(() => Object.fromEntries((props.layout?.topology?.pipes || []).map((p) => [p.id, [p.a?.[0], p.b?.[0]]])))
 // 图元本体相对设备中心的框 { x, y, w, h }（不含名称行）：DOM 量，和类型、读数行数有关，和位置无关
 const bodies = shallowRef(new Map()), extents = shallowRef(new Map())   // extents：整台画出来的范围（含名称、状态行），小浮条避让用
 function measure() {
@@ -188,6 +196,7 @@ function track(e) {
 function drop() {
   const d = drag.value, m = box.value, ins = insertAt.value
   if (pd.value) { dropPipe(); return stop() }
+  if (bd.value) { const b = bd.value; stop(); if (b.moved) { bendSel.value = null; if (JSON.stringify(b.pts) !== JSON.stringify(b.base)) emit('bend', b.id, b.pts) } else bendSel.value = b.i; return }
   stop()
   if (m) return pickBox(m)
   if (!d?.moved) return
@@ -196,7 +205,7 @@ function drop() {
   if (d.ids.length === 1) emit('move', d.id, [d.x, d.y], ins || undefined)
   else emit('moveMany', Object.fromEntries(d.ids.map((id) => [id, at2(d, id)])))
 }
-function stop() { drag.value = null; pan.value = null; box.value = null; pd.value = null; listen(false); cancelAnimationFrame(raf); raf = 0 }
+function stop() { drag.value = null; pan.value = null; box.value = null; pd.value = null; bd.value = null; listen(false); cancelAnimationFrame(raf); raf = 0 }
 // 选框：空白处按下拖出一个框，松开选中和它相交的（未摆放的不算）；按着 ⇧ 是在原来选中的基础上加。拖不到 3 px 算点一下（取消选中，按下时已做）
 const box = shallowRef(null)
 const boxRect = computed(() => { const m = box.value; if (!m?.moved) return null
@@ -242,6 +251,7 @@ function bgDown(e) {
 }
 function move(e) {
   if (pd.value) return trackPipe(e)
+  if (bd.value) return trackBend(e)
   if (drag.value) return track(e)
   const m = box.value
   if (m) { if (m.moved || Math.hypot(e.clientX - m.c0[0], e.clientY - m.c0[1]) >= 3) box.value = { ...m, b: at(e), moved: true }; return }
@@ -336,6 +346,33 @@ function pipeAt(x, y, tol, skip = []) {
 }
 const pathOf = (id) => { const r = routes.value.find((x) => x.p.id === id); return r ? r.pts.map((q, i) => `${i ? 'L' : 'M'}${q[0]},${q[1]}`).join('') : null }
 const pipeSel = computed(() => (props.pipe && !props.preview ? pathOf(props.pipe) : null))
+// ---------- F3：拐点 ----------
+const selPts = computed(() => (props.pipe && !props.preview ? routes.value.find((x) => x.p.id === props.pipe)?.pts : null) || null)
+const bends = computed(() => (selPts.value || []).slice(1, -1))
+const bendSel = ref(null)   // 点选的拐点（第几个点），Del 删它
+watch(() => [props.pipe, props.layout, props.preview], () => { bendSel.value = null })
+function bendDown(i, e) {
+  if (props.preview || e.button !== 0 || space.value) return
+  e.preventDefault(); e.stopPropagation(); el.value.focus({ preventScroll: true })
+  bd.value = { id: props.pipe, base: selPts.value, i, pts: selPts.value, c0: [e.clientX, e.clientY], moved: false }; listen(true)
+}
+function trackBend(e) {
+  const b = bd.value
+  if (!b.moved && Math.hypot(e.clientX - b.c0[0], e.clientY - b.c0[1]) < 3) return
+  const free = e.altKey || !snapOn.value, r = (n) => (free ? Math.round(n) : rnd(snapGrid(n))), g = at(e)
+  // 吸附先认前后隔一个的点（拉平了那个弯就没了），再认网格
+  const near = (k, n) => { if (!free) for (const q of [b.base[b.i - 2], b.base[b.i + 2], b.base[0], b.base[b.base.length - 1]]) if (q && Math.abs(q[k] - n) <= 6 / v.value.z) return q[k]; return r(n) }
+  bd.value = { ...b, moved: true, pts: moveBend(b.base, b.i, [near(0, g[0]), near(1, g[1])]) }
+}
+function dbl(e) {
+  if (props.preview) return
+  const id = e.target.closest?.('.tw-node')?.dataset.id
+  if (id) return emit('rename', id)
+  if (e.target.closest?.('.ted-bend, .ted-port, button')) return
+  const [x, y] = at(e), p = pipeAt(x, y, 6 / v.value.z)
+  if (p) emit('bend', p, addBend(routes.value.find((r) => r.p.id === p).pts, [x, y]) || undefined)
+}
+function delBend() { const i = bendSel.value; bendSel.value = null; emit('bend', props.pipe, removeBend(selPts.value, i)) }
 // 串进管道：拖的是一进一出的图元（左栏拖来的，或图上还没接管道的示意图元），中心压在一根管道上
 const inlineDrag = (d) => d && (d.lib ? d.lib.kind === 'element' && !!inlinePorts(d.lib)
   : d.ids.length === 1 && props.added.includes(d.id) && !!inlinePorts(props.layout.devices.find((x) => x.id === d.id) || {}) && !props.used.some((u) => u.startsWith(`${d.id}:`)))
@@ -396,7 +433,9 @@ function key(e) {
   if (e.key === ' ') { space.value = down; if (down && !e.target?.closest?.('button, a')) e.preventDefault() }
   else if (e.key === 'Alt' && d?.moved) track({ clientX: d.ev.clientX, clientY: d.ev.clientY, altKey: down })   // ⌥ 按下 / 松开：当场重算吸附
   else if (!down) return
-  else if (e.key === 'Escape' && (d || box.value || pd.value)) { e.stopImmediatePropagation(); stop() }
+  else if (e.key === 'Escape' && !d && !bd.value && bendSel.value != null) { e.stopImmediatePropagation(); bendSel.value = null }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod && bendSel.value != null && bends.value[bendSel.value - 1]) { e.preventDefault(); e.stopImmediatePropagation(); delBend() }
+  else if (e.key === 'Escape' && (d || box.value || pd.value || bd.value)) { e.stopImmediatePropagation(); stop() }
   else if (e.key === 'Escape' && props.placing) { e.stopImmediatePropagation(); emit('unplace') }
   else if (!mod && !e.altKey && !d && !props.preview && nav(e)) { e.preventDefault(); e.stopImmediatePropagation() }
   else if (mod && e.key === '0') { e.preventDefault(); fit() }
@@ -479,7 +518,7 @@ function mmKey(e) {
 
 <template>
   <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview, 'ted-placing': placing && !preview, 'ted-pipe-tool': tool === 'pipe' && !preview, 'ted-piping': pd }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" :data-tool="preview ? 'preview' : tool" tabindex="-1" @focusin="focusIn" @focusout="focusOut" @pointerdown.capture="ptrDown" @pointerover="over" @pointerleave="hov = null"
-       @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="(e) => { const id = !preview && e.target.closest?.('.tw-node')?.dataset.id; if (id) emit('rename', id) }">
+       @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="dbl">
     <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="nodeSel" @node-pointerdown="nodeDown">
       <template #overlay>
         <g class="ted-ov" pointer-events="none" :style="{ fontSize: `${11 / v.z}px`, '--ted-halo': `${3 / v.z}px` }">
@@ -514,6 +553,11 @@ function mmKey(e) {
           <path v-if="rubber" class="ted-rubber" :class="`tsc-${MED[medium] ? medium : 'air'}`" :d="rubber" data-testid="twin-rubber" />
           <g v-for="(q, i) in preview ? [] : dangling" :key="'dg' + i" data-testid="twin-dangling"><circle class="ted-dangling" :cx="q.x" :cy="q.y" :r="9 / v.z" /></g>
           <circle v-if="pd?.snap" class="ted-snap" :class="pd.ok ? 'ted-snap-ok' : 'ted-snap-bad'" :cx="pd.snap.x" :cy="pd.snap.y" :r="11 / v.z" data-testid="twin-snap" :data-ok="pd.ok" />
+        </g>
+        <g v-if="bends.length && !drag?.moved" class="ted-bends" data-testid="twin-bends">
+          <g v-for="(q, i) in bends" :key="i" class="ted-bend" :class="bendSel === i + 1 && 'ted-bend-on'" data-testid="twin-bend" :data-i="i + 1" @pointerdown="bendDown(i + 1, $event)">
+            <title>拖动改走线；点一下再按 Del 删掉这个拐点</title>
+            <circle class="ted-port-hit" :cx="q[0]" :cy="q[1]" :r="12 / v.z" /><circle class="ted-bend-o" :cx="q[0]" :cy="q[1]" :r="5 / v.z" /></g>
         </g>
         <g v-if="shownAnchors.length" class="ted-ports" data-testid="twin-ports">
           <g v-for="a in shownAnchors" :key="a.dev + a.x + ',' + a.y" class="ted-port" :class="{ 'ted-port-used': !a.free.length, 'ted-port-src': pd && pd.a.dev === a.dev && pd.a.x === a.x && pd.a.y === a.y }"
@@ -618,6 +662,9 @@ function mmKey(e) {
 .ted-port-o{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:1.75;vector-effect:non-scaling-stroke}
 .ted-port-src .ted-port-o{fill:var(--tw-sel)}
 .ted-port:hover .ted-port-o{stroke-width:2.5}
+.ted-bends{pointer-events:all}.ted-bend{cursor:move}
+.ted-bend-o{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:2;vector-effect:non-scaling-stroke}
+.ted-bend:hover .ted-bend-o{stroke-width:3}.ted-bend-on .ted-bend-o{fill:var(--tw-sel)}
 .ted-port-u{fill:var(--tw-line);opacity:.85}
 .ted-stage.ted-pipe-tool,.ted-stage.ted-piping,.ted-stage.ted-piping .tw-node{cursor:crosshair}
 .ted-rubber{fill:none;stroke:var(--m,var(--tw-air));stroke-width:4.5;stroke-dasharray:9 6;stroke-linecap:round;vector-effect:non-scaling-stroke;opacity:.9}

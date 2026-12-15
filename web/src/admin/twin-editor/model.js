@@ -10,6 +10,7 @@
 
 export const OVERLAY_SCHEMA = 'newco.twin.overlay/1'
 export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 api_admin_twin.MAX_BYTES）
+import { followPipes } from './bends.js'
 import { SCHEMATIC_TYPES } from './library.js'
 import { templatePorts, portSide, inlinePorts } from '../../twin/ports.js'
 import { MEDIA } from '../../twin/state.js'
@@ -131,6 +132,7 @@ export function restoreNode(ov, id, stash, auto, own) {
   const used = usedPorts(rest.filter((p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0]))))
   const back = mine.filter((p) => !used.has(p.from) && !used.has(p.to))
   o.topology.pipes = ps.filter((p) => rest.includes(p) || back.includes(p))
+  if (stash?.node === undefined) dropRoutes(o, back.map((p) => p.id).filter((k) => typeof k === 'string'))   // 没有隐藏前的位置可放回（重新打开过）：它会落到未摆放，原来的拐点对不上了
   const dev = auto?.devices?.find((d) => d.id === id)
   if (dev) for (const p of back) for (const e of [endOf(p.from), endOf(p.to)]) if (e?.[0] === id && templatePorts(dev).includes(e[1])) widen(o, dev, e[1], own)
   return o
@@ -538,6 +540,32 @@ export function swapPipe(ov, layout, id) {
   const r = getIn(o, ['views', '2d', 'pipes', id])
   if (Array.isArray(r)) r.reverse()
   return o
+}
+// ---------------- F3：拐点（编辑器设计 §4.2「走线」；几何在 bends.js） ----------------
+const ROUTES = ['views', '2d', 'pipes']
+export const routesOf = (ov) => obj(getIn(ov, ROUTES))
+/** 存 / 删（pts = null：回到自动走线）一根管的手工走线。折线是固定坐标，所以两头的设备也得是固定坐标：
+ *  空压站没固化的先整张固化（同 moveNode）；底图带坐标的站（冷站）把两头那两台写进 views.2d.nodes，免得加减设备后底图网格挪了、线和设备脱开 */
+export function setRoute(ov, id, pts, ctx) {
+  let o = clone(ov)
+  if (!pts) { unsetIn(o, [...ROUTES, id]); return o }
+  if (needsFreeze(o, ctx)) o = freezeNodes(o, ctx)
+  const p = manualPipes(o).find((x) => x.id === id), N = obj(ctx?.layout?.view2d?.nodes)
+  for (const e of p ? [endOf(p.from)?.[0], endOf(p.to)?.[0]] : []) if (e && isPos(N[e]) && !getIn(o, [...NODES, e])) setIn(o, [...NODES, e], [...N[e]])
+  setIn(o, [...ROUTES, id], pts.map(([x, y]) => [x, y]))
+  return o
+}
+/** 设备挪了：存了折线的管道跟着走（bends.followPipes）。before / after：挪之前、之后图上的坐标。返回 { overlay, lost: 保不住、退回自动的管道 id } */
+export function followRoutes(ov, before, after) {
+  const R = routesOf(ov)
+  if (!Object.keys(R).length) return { overlay: ov, lost: [] }
+  const ends = Object.fromEntries(manualPipes(ov).map((p) => [p.id, [endOf(p.from)?.[0], endOf(p.to)?.[0]]]))
+  const r = followPipes(R, ends, before, after)
+  if (!r.lost.length && Object.keys(R).every((k) => r.pipes[k] === R[k])) return { overlay: ov, lost: [] }
+  const o = clone(ov)
+  for (const k of r.lost) unsetIn(o, [...ROUTES, k])
+  for (const [k, p] of Object.entries(r.pipes)) setIn(o, [...ROUTES, k], p)
+  return { overlay: o, lost: r.lost }
 }
 /** 改介质（MEDIA 里的键） */
 export function setPipeMedium(ov, layout, id, medium) {

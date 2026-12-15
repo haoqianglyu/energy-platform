@@ -21,7 +21,7 @@ const props = defineProps({ layout: Object, auto: Object, selected: String, unpl
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
   pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 } })
-const emit = defineEmits(['drop-broken', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
+const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
   'medium', 'swap', 'delete-pipe', 'give-back'])
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
 const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
@@ -52,6 +52,14 @@ const rows = computed(() => all.value.map((d) => {
   const nm = hid ? { ...d, ...props.names[d.id] } : cur
   return { id: d.id, name: nm.name, tag: nm.tag, state: hid ? 'hidden' : un ? 'unplaced' : 'placed' }
 }))
+// 示意图元（改动层加的）：和本站设备分开列，能点选、删除
+// 清单里删：焦点落到下一行的垃圾桶（没有了 → 「这张图」标签），不掉到页面上
+function delEl(id) {
+  const ids = els.value.map((d) => d.id), i = ids.indexOf(id), next = ids[i + 1] ?? ids[i - 1]
+  emit('delete', id, false, true)
+  nextTick(() => (document.querySelector(`[data-testid="twin-el-del-${next}"]`) || tabs.value?.querySelector('[aria-selected="true"]'))?.focus())
+}
+const els = computed(() => (props.layout?.devices || []).filter((d) => props.added.includes(d.id)))
 const count = (s) => rows.value.filter((r) => r.state === s).length
 
 const dev = computed(() => props.selected && onMap.value.get(props.selected))
@@ -126,6 +134,12 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <button type="button" class="mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-pipe-swap" @click="emit('swap')">
             <ArrowLeftRight class="size-4" />对调起点和终点<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">X</kbd></button>
         </section>
+        <section v-if="pipe" data-testid="twin-pipe-route" :data-route="pipe.bent ? 'hand' : 'auto'">
+          <h4 class="mb-2 text-xs font-medium text-muted-foreground">走线</h4>
+          <div class="flex items-center gap-2"><span>{{ pipe.bent ? '手工 · 拖过拐点' : '自动' }}</span>
+            <button v-if="pipe.bent" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipe-auto" @click="emit('auto-route')">回到自动走线</button></div>
+          <p class="mt-1.5 text-xs leading-relaxed text-muted-foreground">拖管道上的小圆点改走线。双击管道加拐点，点一下圆点再按 Del 删掉它。</p>
+        </section>
         <p class="flex gap-1.5 text-xs leading-relaxed text-muted-foreground"><Info class="mt-0.5 size-3.5 flex-none" />空心圈是还能接的接口，灰点是已经接了管的。一个接口只接一根管，要分支就从左边拖一个「分气块」或「总管」上来。拖一个过滤器到管道上，就串进这根管道。</p>
         <p v-if="!manual" class="flex gap-1.5 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipe-auto-note"><Info class="mt-0.5 size-3.5 flex-none" />现在管道是自动连的。画、删、改第一根管道时会问一次：之后管道全部由你来管。</p>
       </div>
@@ -172,7 +186,8 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
         <p v-if="manual" class="mt-1 text-xs leading-relaxed text-muted-foreground">以后新加的设备要自己连。</p>
         <p v-if="broken" class="mt-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipes-broken">有 {{ broken }} 根管道的另一头已经不在图上，看板不画。<button type="button" class="ml-1 font-medium text-primary hover:underline" data-testid="twin-pipes-drop-broken" @click="emit('drop-broken')">清掉</button></p>
       </section>
-      <ul class="min-h-0 flex-1 space-y-1 overflow-y-auto p-2" aria-label="设备清单" data-testid="twin-dev-list">
+      <div class="min-h-0 flex-1 overflow-y-auto p-2">
+      <ul class="space-y-1" aria-label="设备清单" data-testid="twin-dev-list">
         <li v-for="r in rows" :key="r.id" class="flex items-center gap-1 rounded-lg pr-1" :data-state="r.state" :data-id="r.id"
             :class="[r.state === 'unplaced' && 'border border-dashed border-warning/70 bg-warning/5', r.id === selected && 'bg-primary-soft']">
           <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-muted/60 disabled:cursor-default disabled:hover:bg-transparent"
@@ -186,6 +201,17 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
                   @click="emit(r.state === 'hidden' ? 'restore' : 'hide', r.id)"><component :is="r.state === 'hidden' ? EyeOff : Eye" class="size-4" /></button>
         </li>
       </ul>
+      <template v-if="els.length">
+        <h4 class="mb-1 mt-4 px-2.5 text-xs font-medium text-muted-foreground">示意图元 · {{ els.length }}</h4>
+        <ul class="space-y-0.5" aria-label="示意图元" data-testid="twin-els">
+          <li v-for="d in els" :key="d.id" class="flex items-center gap-1 rounded-lg pr-1" :data-id="d.id" :class="d.id === selected && 'bg-primary-soft'">
+            <button type="button" class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-muted/60" :aria-current="d.id === selected ? 'true' : undefined" @click="emit('select', d.id, true)">
+              <span class="truncate">{{ d.name }}</span><span v-if="d.tag" class="flex-none font-mono text-[11px] text-muted-foreground">{{ d.tag }}</span></button>
+            <button type="button" class="inline-flex size-7 flex-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" :aria-label="`删除 ${d.name}`" title="删除（可撤销）" :data-testid="`twin-el-del-${d.id}`" @click="delEl(d.id)"><Trash2 class="size-4" /></button>
+          </li>
+        </ul>
+      </template>
+      </div>
     </div>
 
     <div v-else id="twin-tabpanel" role="tabpanel" aria-labelledby="twin-tab-dev" class="flex min-h-0 flex-1 flex-col" data-testid="twin-dev-props">
