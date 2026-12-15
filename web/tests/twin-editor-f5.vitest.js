@@ -148,9 +148,14 @@ describe('旋转（F6）', () => {
     canvas().vm.$emit('select', 'chwp1'); await settle(); expect($('twin-rotate').textContent).toContain('现在 270°')
     await click('twin-rotate'); expect(at('chwp1').slice(0, 2)).toEqual([520, 505]); expect(at('chwp1')[2] || 0).toBe(0); expect($('twin-rotate').textContent).not.toContain('现在')
     expect(canvas().props('layout').view2d.pipes).not.toHaveProperty('p3'); expect(toast.mock.calls.at(-1)[0]).toContain('手工走线回到自动')
-    await press('R', { shiftKey: true }); expect(at('chwp1')[2]).toBe(90); expect(canvas().props('tool')).toBe('select')
+    await click('twin-mini-rotate'); expect(at('chwp1')[2]).toBe(90); await press('R', { shiftKey: true, repeat: true }); expect(at('chwp1')[2]).toBe(90); expect(canvas().props('tool')).toBe('select')
     await click('twin-save'); expect(api.twinSaveDraft.mock.calls.at(-1)[2].views['2d'].nodes.chwp1).toEqual([520, 505, 90])
     await press('z', { metaKey: true }); await press('z', { metaKey: true }); expect(at('chwp1')).toEqual([520, 505, -90]); expect(canvas().props('layout').view2d.pipes).toEqual(DOC.views['2d'].pipes)
+  })
+  test('断头的管道：红圈跟着转', async () => {
+    const pipes = DOC.topology.pipes.map((p) => (p.id === 'p3' ? { ...p, to: 'ch1:nope' } : p)); await open({ draft: { mode: 'overlay', content: CONV({ topology: { pipes_mode: 'manual', pipes } }) } })
+    const c = () => canvas().props('dangling').map((q) => [q.x, q.y]), before = c(); expect(before).toEqual([[520, 475]])
+    canvas().vm.$emit('rotate', ['chwp1']); await settle(); expect(c()).toEqual([[550, 505]])
   })
   test('预览里按 ⇧R 不转', async () => {
     await open({ draft: { mode: 'overlay', content: CONV() } }); canvas().vm.$emit('select', 'chwp1'); await settle(); await click('twin-mode-2d'); await press('R', { shiftKey: true })

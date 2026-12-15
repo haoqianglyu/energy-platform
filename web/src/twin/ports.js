@@ -114,7 +114,10 @@ export function inlinePorts(dev) {
 const STUB = 16   // 转过的接口外面至少留这么长一截直管
 /** 有一头转过朝向的自动走线：两头各按接口朝向直着出一小段，再用最少的弯接上；不倒着插回接口，尽量不穿过设备，一样好取短的。
  *  P / Q：接口的位置，dp / dq：接口朝外的方向，obs：设备占位（含两头自己） */
-export function turnRoute(P, dp, Q, dq, obs = []) {
+export function turnRoute(P, dp, Q, dq, all = []) {
+  // 只看两头附近的设备：候选线按它们的边取，全算的话几十台的图拖起来会卡
+  const M = 160, [l, r, t, u] = [Math.min(P[0], Q[0]) - M, Math.max(P[0], Q[0]) + M, Math.min(P[1], Q[1]) - M, Math.max(P[1], Q[1]) + M]
+  const obs = all.filter((o) => o.x + o.w / 2 > l && o.x - o.w / 2 < r && o.y + o.h / 2 > t && o.y - o.h / 2 < u)
   const out = (p, d) => [p[0] + d[0] * STUB, p[1] + d[1] * STUB], a = out(P, dp), b = out(Q, dq)
   const xs = [(a[0] + b[0]) / 2], ys = [(a[1] + b[1]) / 2]
   for (const o of obs) { xs.push(o.x - o.w / 2 - STUB, o.x + o.w / 2 + STUB); ys.push(o.y - o.h / 2 - STUB, o.y + o.h / 2 + STUB) }

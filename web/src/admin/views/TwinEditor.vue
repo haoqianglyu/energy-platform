@@ -313,7 +313,8 @@ async function onDelete(id, quiet = false, stay = false) {   // quiet：Del 键�
 function onRotate(ids) {
   if (!editing.value) return
   if (!ids.length) return toast(`先选中要转的图元，再按 ${kbd('⇧R')}`)
-  const r = rotateNodes(h.value.present, ids, ctx.value), what = ids.length > 1 ? `${r.n} 个` : nameOf(ids[0])
+  const off = ids.filter((id) => unplaced.value.includes(id)); if (off.length === ids.length) return toast('还没摆上图，先拖到图上再转')
+  const r = rotateNodes(h.value.present, ids.filter((id) => !off.includes(id)), ctx.value), what = ids.length > 1 ? `${r.n} 个` : nameOf(ids[0])
   if (!r.n) return toast(ids.length > 1 ? '选中的这些都不能转' : `「${nameOf(ids[0])}」不能转：只有泵、流量计、过滤器、调压阀、放气阀、总管能转`)
   act(r.overlay, `旋转 ${what}`, true)
   const tail = [ids.length > r.n && `${ids.length - r.n} 个不能转，没动`, r.lost && `${r.lost} 根管道的手工走线回到自动`].filter(Boolean).join('，')
@@ -708,7 +709,7 @@ function key(e) {
   else if (mod && k === 'd' && editing.value && !preview.value) { e.preventDefault(); if (sel.value) onDuplicate(sel.value) }
   else if (!mod && !e.altKey && editing.value && !preview.value && k === 'p') { e.preventDefault(); e.shiftKey ? openKeyPipe() : setTool('pipe') }   // F2：P 管道工具，⇧P 用键盘连
   else if (!mod && !e.altKey && !e.shiftKey && editing.value && !preview.value && k === 'v') { e.preventDefault(); setTool('select') }
-  else if (!mod && !e.altKey && e.shiftKey && editing.value && !preview.value && k === 'r') { e.preventDefault(); onRotate(group.value.length > 1 ? group.value : sel.value ? [sel.value] : []) }   // F6
+  else if (!mod && !e.altKey && e.shiftKey && editing.value && !preview.value && k === 'r') { e.preventDefault(); if (!e.repeat) onRotate(group.value.length > 1 ? group.value : sel.value ? [sel.value] : []) }   // F6
   else if (!mod && !e.altKey && !e.shiftKey && editing.value && !preview.value && (k === 't' || k === 'r')) { e.preventDefault(); setTool(k === 't' ? 'note' : 'area') }   // F3b
   else if (!mod && editing.value && !preview.value && markInfo.value && (k === 'delete' || k === 'backspace')) { e.preventDefault(); onMarkDel() }
   else if (!mod && !e.altKey && editing.value && !preview.value && k === 'x' && pipeInfo.value) { e.preventDefault(); onSwap() }

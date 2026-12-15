@@ -4,7 +4,7 @@ import { mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
 import { rotOf, portOffset, portDir, anchorsOf, turnRoute, barTurn, routes2D, box2D } from '../src/twin/ports.js'
 import { canTurn, autoLook, freeze2D, frame2D } from '../src/twin/state.js'
-import { OVERLAY_SCHEMA, applyOverlay, rotateNodes, moveNode, takeover, setRoute, routesOf } from '../src/admin/twin-editor/model.js'
+import { OVERLAY_SCHEMA, applyOverlay, rotateNodes, moveNode, takeover, setRoute, routesOf, duplicateElement } from '../src/admin/twin-editor/model.js'
 import Canvas from '../src/admin/twin-editor/Canvas.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 
@@ -126,5 +126,25 @@ describe('图上', () => {
     const one = (r) => ({ devices: [{ id: 'x', name: '甲', type: 'vent', template: 'valve.vent', points: {} }], links: [], view2d: { nodes: { x: [300, 300, r] } } })
     expect(frame2D(one(90)).h).toBeGreaterThan(frame2D(one(0)).h)
     const w = mount(Canvas, { props: { layout: one(90) } }), b = w.vm.$.setupState.boxes[0]; w.unmount(); expect([b.w, b.h]).toEqual([240, 150])
+  })
+  test('冷站那种图：不能转的图元存了朝向也照横着画；放气阀存 -90 按 270 画；泵照旧按原样转', () => {
+    const draw = (type, template, r) => { const L = { devices: [{ id: 'x', name: '甲', type, template, points: {} }, { id: 'ch', name: '冷机', type: 'chiller', template: 'chiller.screw', points: {} }], links: [], view2d: { nodes: { x: [300, 300, r], ch: [700, 300] }, size: [900, 600] } }
+      expect(autoLook(L)).toBe(false); const w = mount(TwinSchematic2D, { props: { layout: L, live: null } }), h = w.find('[data-id=x]').html(); w.unmount(); return h }
+    for (const [t, k] of [['tank', 'tank.vertical'], ['compressor', 'compressor.screw'], ['dryer', 'dryer.refrigerated'], ['workshop', 'zone.workshop'], ['tower', 'tower.crossflow']]) for (const r of [90, -90, 180, 45]) expect(draw(t, k, r), `${t} ${r}`).toBe(draw(t, k, 0))
+    expect(draw('vent', 'valve.vent', -90)).toBe(draw('vent', 'valve.vent', 270)); expect(draw('filter', 'filter.line', -180)).toContain('scale(-1,1)'); expect(draw('pump', 'pump.vsd', 45)).toContain('rotate(45)')
+  })
+  test('接口圈、拖过的线头、再来一个都跟着转', () => {
+    const L = { devices: [{ id: 'x', name: '甲', type: 'filter', template: 'filter.line', points: {} }], links: [], view2d: { nodes: { x: [300, 300, 90] } } }
+    const w = mount(Canvas, { props: { layout: L } }), a = w.vm.$.setupState.anchors.map((q) => [q.x, q.y]); w.unmount(); expect(a).toEqual([[300, 272], [300, 328]])
+    const auto = AIR(), el = { ...OV(), assets: { add: [{ id: 'm-1', template: 'filter.line', name: '滤' }] }, views: { '2d': { nodes: { ...freeze2D(auto), 'm-1': [300, 900, 90] } } } }
+    expect(nodes(duplicateElement(el, 'm-1', 'm-2', '滤 2', [340, 940], ctx(auto, el)))['m-2']).toEqual([340, 940, 90])
+  })
+  test('挪走转一圈再挪回原位：朝向写法不同（270 和 -90）也算没动', () => {
+    const doc = JSON.parse(readFileSync('../config/twin/st-chiller-01.json', 'utf8')), a = JSON.parse(readFileSync('tests/fixtures/twin-chiller-01.json', 'utf8')).layout, ov = { ...OV(), base: doc, views: { '2d': { nodes: { chwp1: [520, 505, 270] } } } }
+    expect(applyOverlay(a, ov).view2d.pipes).toHaveProperty('p3')
+  })
+  test('离得远的设备不影响走线（只看两头 160 以内的）；挡在中间的照样绕开', () => {
+    const A = { x: 0, y: 0, w: 60, h: 60 }, B = { x: 300, y: 300, w: 60, h: 60 }, go = (...o) => turnRoute([0, 30], [0, 1], [300, 270], [0, -1], [A, B, ...o])
+    expect(go({ x: 1000, y: 150, w: 60, h: 60 })).toEqual(go()); const r = go({ x: 150, y: 150, w: 60, h: 60 }); expect(r).not.toEqual(go()); expect(ortho(r)).toBe(true)
   })
 })

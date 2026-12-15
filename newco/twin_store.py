@@ -199,6 +199,14 @@ def convert(doc: dict, auto: dict) -> dict:
     return ov
 
 
+def _at(v):
+    """坐标 + 朝向，比「挪没挪过」用（同前端 model.js 的 sameAt）：-90 和 270 一样，不写、不是 90 的倍数都算 0。"""
+    if not isinstance(v, list):
+        return None
+    r = v[2] if len(v) > 2 and isinstance(v[2], (int, float)) and not isinstance(v[2], bool) else 0
+    return [*v[:2], r % 360 if r % 90 == 0 else 0]
+
+
 def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dict, list[dict]]:
     """overlay 模式：把改动层合并到底图（schema 2 原文档，未编译）上。返回 (新文档, 问题清单)，不改入参。"""
     T = templates if templates is not None else twin_site.load_templates()
@@ -419,8 +427,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             nodes = _place([k for k in flat if k in pinned or k in base_nodes or k not in drawn or not drew], {}, {**{k: v for k, v in base_nodes.items() if _pos(v)}, **pinned})
         if own is not None and ot.get("pipes_mode") != "manual" and "pipes" not in ov2 and isinstance(v2d.get("pipes"), dict):
             # 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着）
-            xyr = lambda v: [*v, 0][:3] if v else None   # 坐标 + 朝向（不写 = 0）
-            at = lambda k: xyr(nodes.get(k)) == xyr(base_nodes.get(k))
+            at = lambda k: _at(nodes.get(k)) == _at(base_nodes.get(k))
             # 底图的管道 + 图上现在的（隐藏一台以后自动接通的「a+b」也在里面）
             for p in pipe_ids((own.get("topology") or {}).get("pipes") or []) + list(topo.get("pipes") or []):
                 ks = [_node(e) for e in (p.get("from"), p.get("to")) if isinstance(e, str)] if isinstance(p, dict) else []

@@ -17,6 +17,8 @@ import { tplOf, templatePorts, hasPort, portSide, inlinePorts, routes2D, portOff
 import { MEDIA, autoLook, canTurn } from '../../twin/state.js'
 
 const NODES = ['views', '2d', 'nodes']
+/** 两个坐标是不是同一处、同一个朝向（-90 和 270 一样；同 twin_store 的 _at） */
+const sameAt = (a, b) => a?.[0] === b?.[0] && a?.[1] === b?.[1] && rotOf(a) === rotOf(b)
 // 固化那一刻整张图的自动位置（只给服务端算改动摘要用：没挪的不算「移动」；合并时 twin_store 不看）
 const AUTO = ['views', '2d', 'auto']
 const NODE_W = 200, NODE_H = 150, STEP_X = 260, STEP_Y = 190, X0 = 160, Y0 = 110   // twin_store 的摆放常数
@@ -318,7 +320,7 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   if (hand && isObj(v2d.bars)) v2d.bars = Object.fromEntries(Object.entries(v2d.bars).filter(([k]) => ids.has(k)))
   const baseEnds = hand && ot.pipes_mode !== 'manual' && !('pipes' in ov2) && isObj(v2d.pipes) ? [...arr(auto.topology?.pipes), ...arr(lay.topology?.pipes)] : []   // 自动接通的「a+b」也算
   // 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着；同 twin_store）
-  const went = (k) => pinned[k] && ![0, 1, 2].every((i) => (pinned[k][i] ?? 0) === (baseNodes[k]?.[i] ?? (i === 2 ? 0 : null)))
+  const went = (k) => pinned[k] && !sameAt(pinned[k], baseNodes[k])
   for (const p of baseEnds) if ([p.a[0], p.b[0]].some(went) && ![p.a[0], p.b[0]].some((k) => v2d.bars?.[k])) v2d.pipes = Object.fromEntries(Object.entries(v2d.pipes).filter(([k]) => k !== p.id))
   if (isObj(v2d.labels)) v2d.labels = Object.fromEntries(Object.entries(v2d.labels).filter(([k]) => ids.has(k)))
   if (Object.keys(pinned).length || Object.keys(baseNodes).length) {
@@ -430,7 +432,9 @@ export function deleteElement(ov, id) {
 export function duplicateElement(ov, id, newId, name, at, ctx) {
   const src = addedOf(ov).find((a) => a.id === id)
   if (!src) return clone(ov)
-  return addElement(ov, { id: newId, template: src.template, name }, at, ctx)
+  const o = addElement(ov, { id: newId, template: src.template, name }, at, ctx), r = rotOf(getIn(ov, [...NODES, id])), to = getIn(o, [...NODES, newId])
+  if (r && isPos(to)) setIn(o, [...NODES, newId], [to[0], to[1], r])   // 朝向也带上
+  return o
 }
 
 /** 改示意图元的名称 / 位号：直接改 assets.add 里那一项（patch 在 add 之前合并，指不到人加的节点）。名称清空不改；位号清空 = 去掉 */
@@ -627,7 +631,7 @@ export function takeover(ov, layout, auto) {
   const now = currentPipes(layout), ids = new Set(now.map((p) => p.id)), hid = hiddenOf(o)
   // 手画图里存着的走线一起接过来：归人管以后只认改动层的走线，不抄就全退回自动走线了
   // 一头已经挪走的（接长母管的，没归人管时留着旧线）不抄：归人管以后能按母管重新走
-  const N = obj(layout?.view2d?.nodes), N0 = obj(getIn(handOf(o), NODES)), off = (e) => { const k = endOf(e)[0]; return !layout?.view2d?.bars?.[k] && !!N0[k] && !!N[k] && [0, 1, 2].some((i) => (N0[k][i] ?? 0) !== (N[k][i] ?? 0)) }
+  const N = obj(layout?.view2d?.nodes), N0 = obj(getIn(handOf(o), NODES)), off = (e) => { const k = endOf(e)[0]; return !layout?.view2d?.bars?.[k] && !!N0[k] && !!N[k] && !sameAt(N0[k], N[k]) }
   const went = new Set(now.filter((p) => off(p.from) || off(p.to)).map((p) => p.id)), drawn = Object.fromEntries(Object.entries(obj(layout?.view2d?.pipes)).filter(([k]) => !went.has(k)))
   if (handOf(o) && Object.keys(drawn).length && !getIn(o, ROUTES)) setIn(o, ROUTES, clone(drawn))
   o.topology.pipes = hid.size && auto ? [...now, ...currentPipes(auto).filter((p) => !ids.has(p.id) && [p.from, p.to].some((e) => hid.has(endOf(e)[0])))] : now
