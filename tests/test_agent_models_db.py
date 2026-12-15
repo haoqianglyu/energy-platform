@@ -183,9 +183,40 @@ class AgentModelsDbTest(unittest.TestCase):
         self.assertEqual(self.req("A", "DELETE", f"/brands/{tmp}").status_code, 200)
         self.assertEqual([r[0] for r in self.su.execute("SELECT DISTINCT agent_id FROM audit_log WHERE action LIKE 'model.brand_%%' AND target_id = ANY(%s)",
                                                         ([str(bid), str(tmp)],))], [self.A])   # 操作日志记在归属服务商名下
+        self.assertTrue(self.q("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = (hashtext('newco.device_brand')::bigint & 4294967295)::oid")[0])   # 查重和写排队
         with mock.patch.dict(os.environ, {"AGENT_MODELS": "0"}):
             self.assertNotIn(bid, brands("A"))
+            for raw, typ in (({"name": "x"}, "missing"), ({"name": "x", "code": None}, "string_type")):   # 关时 422 和之前逐字相同
+                e = self.req("platform", "POST", "/brands", json=raw).json()["detail"]
+                self.assertEqual([(x["type"], x["loc"]) for x in e], [(typ, ["body", "code"])])
             self.assertEqual(set(brands("A")[self.brand]), {"id", "code", "name", "aliases", "status", "locked", "model_count"})
+
+    def test_public_writes_do_not_reach_the_actors_agent(self):
+        """平台账号兼着 A 的授权：改公共品牌 / 型号的日志不带 A，A 的操作日志里看不到。"""
+        self.user("both", [("platform_admin", {}), ("agent_admin", {"agent_id": self.A})])
+        b = self.brand_of(None)
+        calls = [("PATCH", f"/brands/{b}", {"name": f"zz{uuid.uuid4().hex[:6]}"}), ("DELETE", f"/brands/{b}", None), ("PATCH", f"/{self.models['pub']['m']}", {"note": "zz"})]
+        for method, path, body in calls:
+            self.assertEqual(self.req("both", method, path, **({"json": body} if body else {})).status_code, 200)
+        rows = self.su.execute("SELECT l.agent_id, l.actor_agent_id FROM audit_log l JOIN users u ON u.id = l.actor_id WHERE u.login LIKE 'zz-am-both-%%' AND action LIKE 'model.%%'").fetchall()
+        self.assertEqual(rows, [(None, None)] * 3)
+
+    def test_import_finds_private_brand_with_a_public_namesake(self):
+        from newco import api_admin_assets as AS
+        pub, a, b = (self.brand_of(o) for o in (None, self.A, self.B))
+        self.su.execute("UPDATE device_brand SET name = 'zz 同名' WHERE id = ANY(%s)", ([pub, a, b],))
+        for k, bid in (("pub", pub), ("A", a), ("B", b)):
+            self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (bid, self.models[k]["m"]))
+        no = {k: self.q("SELECT model_no FROM device_model WHERE id = %s", x["m"])[0] for k, x in self.models.items()}
+        def look(n):
+            errs, ok = AS._check_rows(self.su, [AS.ImportRow(category="zz_am_agent", brand="zz 同名", model=n, sn="ZZ-ns")])
+            return ok[0][1] if ok else [e["field"] for e in errs]
+        self.assertEqual([look(no[k]) for k in ("pub", "A", "B")], [self.models[k]["m"] for k in ("pub", "A", "B")])
+        self.assertEqual(look("没有这个"), ["model"])
+        self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no["A"], self.models["B"]["m"]))
+        self.assertEqual(look(no["A"]), ["brand"])                    # 两家的同名品牌下都有：分不清，让人填编码
+        self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no["A"], self.models["pub"]["m"]))
+        self.assertEqual(look(no["A"]), self.models["pub"]["m"])      # 公共的也有：认公共的
 
     def test_model_owner_fields_and_filter(self):
         ids = {k: x["m"] for k, x in self.models.items()}

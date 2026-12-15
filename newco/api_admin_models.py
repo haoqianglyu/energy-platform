@@ -183,18 +183,23 @@ class BrandsOut(BaseModel):
     items: list[BrandOut] = _F("品牌，按编码（字典，不分页）")
 
 
-class BrandBody(BaseModel):
+class BrandBodyV0(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
         {"code": "delixi", "name": "德力西", "aliases": ["DELIXI"]}]})
-    code: str | None = _F("品牌编码：小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位。平台建必填；服务商建自己的品牌不填，由平台生成", default=None, max_length=40)
+    code: str = _F("品牌编码", max_length=40)
     name: str = _F("名称", min_length=1, max_length=40)
     aliases: list[str] = _F("别名", default_factory=list, max_length=20)
 
-    @model_validator(mode="after")
-    def _code_needed(self):
-        if self.code is None and not model_vis.agent_models():   # 关时同之前：必填
-            raise PydanticCustomError("missing", "Field required")
-        return self
+
+class BrandBody(BrandBodyV0):
+    code: str | None = _F("品牌编码：小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位。平台建必填；服务商建自己的品牌不填，由平台生成", default=None, max_length=40)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _off_gate(cls, data, handler):
+        if not model_vis.agent_models() and isinstance(data, dict) and data.get("code") is None:   # 关时必填，422 同之前逐字相同
+            BrandBodyV0.model_validate(data)
+        return handler(data)
 
 
 class BrandPatch(BaseModel):
@@ -434,6 +439,7 @@ def _with_owner(c, sc, table: str, items: list[dict]) -> list[dict]:
         own = model_vis.args(sc)["vis_mine"]
         got = {r[0]: r[1:] for r in c.execute(f"SELECT o.id, {private}, o.owner_agent_id, a.name FROM {table} o LEFT JOIN agent a ON a.id = o.owner_agent_id "
                                               "WHERE o.id = ANY(%s)", ([x["id"] for x in items],))}
+        items = [x for x in items if x["id"] in got]   # 两次查询之间刚被删掉的，不列
         for x in items:
             priv, oid, name = got[x["id"]]
             x.update(visibility="private" if priv else "public", mine=priv and oid in own, owner_name=name if priv and _full(sc) else None)
@@ -481,9 +487,9 @@ def _writer(c, request, model_id: int | None = None, profile_id: int | None = No
 
 def _audit(c, request, action: str, target_type: str, target_id, model_id: int, detail: dict):
     """型号库的写审计。私有型号的记在归属服务商名下：它看得到（包括平台改的），别家看不到。不传的话按操作人的服务商放行，
-    管多家的账号改 B 家的会漏给 A 家（P2-06b 评审）。公共型号照旧不带归属。"""
+    管多家的账号改 B 家的会漏给 A 家（P2-06b 评审）。公共型号的只给平台看，平台账号兼着服务商授权也不落到那家的日志里。"""
     r = c.execute("SELECT owner_agent_id FROM device_model WHERE id = %s AND visibility = 'private'", (model_id,)).fetchone()
-    audit(c, request, action, target_type, target_id, detail, agent_id=r[0] if r else None)
+    audit(c, request, action, target_type, target_id, detail, agent_id=r[0] if r else None, platform_only=r is None)
 
 
 def _new_owner(sc) -> int | None:
@@ -841,8 +847,10 @@ def _aliases(xs: list[str]) -> list[str]:
 
 
 def _brand_dup(c, names: list[str], owner: int | None, except_id: int | None = None):
-    """owner = 品牌归属（空 = 公共）。公共品牌之间互相查；服务商的和启用的公共品牌、自己的查，看不见的（别家的、停用的公共品牌）不查也不透露。平台建公共品牌不受私有品牌影响。
+    """在写的事务里调：先拿锁，品牌的「查重 → 写」排队（库里只有编码的唯一约束，拦不住同名）。
+    owner = 品牌归属（空 = 公共）。公共品牌之间互相查；服务商的和启用的公共品牌、自己的查，看不见的（别家的、停用的公共品牌）不查也不透露。平台建公共品牌不受私有品牌影响。
     名称 / 别名 / 编码按归一化（大小写、全半角、空格和连字符）比对，撞上已有品牌 → 409，提示是哪一个。"""
+    c.execute("SELECT pg_advisory_xact_lock(hashtext('newco.device_brand'))")
     want = {_norm(n) for n in names if n}
     for bid, code, name, aliases in c.execute("SELECT id, code, name, aliases FROM device_brand "
                                               "WHERE owner_agent_id = %(o)s OR owner_agent_id IS NULL AND (status = 'active' OR %(o)s::bigint IS NULL)", {"o": owner}).fetchall():
@@ -868,17 +876,17 @@ def brand_create(body: BrandBody, request: Request):
         raise ApiError(400, "code: 小写字母开头，字母、数字、连字符、下划线，2–40 位", "bad_request")
     aliases = _aliases(body.aliases)
     with A.pool.connection() as c:
-        owner = _new_owner(_writer(c, request)[1])
+        owner = _new_owner(_writer(c, request, body=body)[1])
         if (body.code is None) != bool(owner):
             raise ApiError(422, "品牌编码由平台生成，不用填" if owner else "code: 必填", "validation_failed")
         code = f"a{owner}-{secrets.token_hex(4)}" if owner else body.code   # 编码全库唯一；服务商自己取会从「已存在」看出别家有什么
-        _brand_dup(c, [code, body.name.strip(), *aliases], owner)
         v = {"code": code, "name": body.name.strip(), "aliases": aliases}
         try:
             with c.transaction():
+                _brand_dup(c, [code, v["name"], *aliases], owner)
                 bid = c.execute("INSERT INTO device_brand (code, name, aliases, owner_agent_id) VALUES (%(code)s, %(name)s, %(aliases)s, %(owner)s) "
                                 "RETURNING id", {**v, "owner": owner}).fetchone()[0]
-                audit(c, request, "model.brand_create", "device_brand", bid, {**v, **({"owner_agent_id": owner} if owner else {})}, agent_id=owner)
+                audit(c, request, "model.brand_create", "device_brand", bid, {**v, **({"owner_agent_id": owner} if owner else {})}, agent_id=owner, platform_only=owner is None)
         except pg_errors.UniqueViolation:
             raise ApiError(409, "brand code already exists", "already_exists") from None
         return _brand(c, bid)
@@ -897,7 +905,7 @@ def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: 
     if "name" in v:
         v["name"] = v["name"].strip()
     with A.pool.connection() as c:
-        _, sc = _writer(c, request, brand_id=brand_id)
+        _, sc = _writer(c, request, brand_id=brand_id, body=body)
         old, owner = _brand(c, brand_id), _brand_owner(c, brand_id)
         v = {k: x for k, x in v.items() if x != old[k]}
         if "code" in v and not _full(sc):
@@ -906,13 +914,13 @@ def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: 
             raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能改编码", "conflict")
         if not v:
             return old
-        _brand_dup(c, [v.get("code", ""), v.get("name", ""), *v.get("aliases", [])], owner, except_id=brand_id)
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         try:
             with c.transaction():
+                _brand_dup(c, [v.get("code", ""), v.get("name", ""), *v.get("aliases", [])], owner, except_id=brand_id)
                 c.execute(f"UPDATE device_brand SET {sets}, updated_at = now() WHERE id = %(_id)s", {**v, "_id": brand_id})
                 audit(c, request, "model.brand_update", "device_brand", brand_id,
-                      {"code": old["code"], "before": {k: old[k] for k in v}, "after": v}, agent_id=owner)
+                      {"code": old["code"], "before": {k: old[k] for k in v}, "after": v}, agent_id=owner, platform_only=owner is None)
         except pg_errors.UniqueViolation:
             raise ApiError(409, "brand code already exists", "already_exists") from None
         except pg_errors.RestrictViolation:
@@ -932,7 +940,7 @@ def brand_delete(brand_id: Annotated[int, Path(description="品牌 id")], reques
         try:
             with c.transaction():
                 c.execute("DELETE FROM device_brand WHERE id = %s", (brand_id,))
-                audit(c, request, "model.brand_delete", "device_brand", brand_id, {"code": old["code"], "name": old["name"]}, agent_id=owner)
+                audit(c, request, "model.brand_delete", "device_brand", brand_id, {"code": old["code"], "name": old["name"]}, agent_id=owner, platform_only=owner is None)
         except (pg_errors.RestrictViolation, pg_errors.ForeignKeyViolation):
             raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能删除", "conflict") from None
     return {"deleted": old["code"]}
