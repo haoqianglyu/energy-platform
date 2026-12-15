@@ -123,6 +123,13 @@ describe('过滤器、车间绑了点：3D 标签和侧边栏', () => {
       }
     }
   })
+  test.each(['BAD_OPEN', 'BAD_OVER'])('没绑点的站：别的设备侧边栏画面不变，%s 照旧写原码（#232 Codex 第 2 轮必须修 1）', (quality) => {
+    for (const type of ['sensor', 'tank', 'header', 'panel', 'module']) {
+      const dev = { id: 'x', type, name: 'x', has_points: true, points: { p: { point: 'a:b' } } }, d = { state: 'FAULT', label: '故障', values: [{ key: 'p', label: '压力', unit: 'MPa(G)', value: null, quality, kind: 'measured' }] }
+      const sb = mount(TwinSidebar, { props: { dev, d } }); w.push(sb)
+      expect(sb.text(), type).toContain(quality); expect(sb.text(), type).not.toMatch(/断线|超量程/)
+    }
+  })
   test('车间没绑点：3D 标签只有名称一行，不加状态字', async () => {
     const layout = demo(), { S } = await mount3d(layout)
     expect(S.labels.get('ws').el.querySelector('.tw3-b')).toBeNull()
