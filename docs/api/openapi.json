@@ -24622,7 +24622,7 @@
     },
     "/api/admin/models/{model_id}/copy": {
       "post": {
-        "description": "把公共型号复制成自己的私有型号：额定参数、启用的规格、启用的用法，加每个用法最新的已发布点表。出来的型号和点表都是草稿，改好后自己发布。\n公共型号不变，已经在用它的设备也不变。记审计 model.create，copied_from 是源型号 id。",
+        "description": "把公共型号复制成自己的私有型号：额定参数、启用的规格（开关 MODEL_SPEC 开时）、自己看得见的用法，加每个用法最新的已发布点表。出来的型号和点表都是草稿，改好后自己发布。\n公共型号不变，已经在用它的设备也不变。记审计 model.create，copied_from 是源型号 id。",
         "operationId": "model_copy",
         "parameters": [
           {
@@ -24668,7 +24668,7 @@
             "description": "开关 MODEL_REVIEW 没开"
           },
           "409": {
-            "description": "自己名下同品牌已有同号的型号或规格；或这不是公共型号"
+            "description": "自己名下同品牌已有同号的型号或规格；或这不是公共型号；账号管着多家服务商"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

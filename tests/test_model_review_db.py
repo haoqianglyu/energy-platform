@@ -435,8 +435,12 @@ class ReviewDbTest(T.AgentModelsDbTest):
         no, sno = self.q("SELECT model_no FROM device_model WHERE id = %s", x["m"])[0], "ZZ-AM-独立号"
         self.su.execute("UPDATE model_variant SET source_template = 'zz_copy' WHERE id = %s", (x["v"],))
         self.su.execute("UPDATE device_model SET verify = 'field', note = '平台备注' WHERE id = %s", (x["m"],))
-        self.su.execute("UPDATE model_spec SET model_no = %s, variant_id = %s, sort = 3 WHERE id = %s", (no + "X", x["v"], x["s"]))
+        self.su.execute("UPDATE model_spec SET model_no = %s, variant_id = %s, sort = 3 WHERE id = %s", (no.lower().replace("-", " ") + "X", x["v"], x["s"]))
         self.su.execute("INSERT INTO model_spec (model_id, suffix, model_no, status) VALUES (%s, 'Y', %s, 'active'), (%s, 'Z', 'ZZ-AM-停用的', 'retired')", (x["m"], sno, x["m"]))
+        self.su.execute("INSERT INTO model_variant (model_id, code, note) VALUES (%s, 'unreleased', '平台内部')", (x["m"],))   # 启用但没发布过点表：服务商看不见
+        newest = {**T.CONTENT, "manual": "新版"}
+        self.su.execute("INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, published_at, source) VALUES (%s, %s, 5, 'modbus', %s, 'published', now(), 'ai_import')",
+                        (x["m"], x["v"], Jsonb(newest)))
         self.su.execute("INSERT INTO model_variant (model_id, code, status) VALUES (%s, 'old', 'retired')", (x["m"],))
         r = self.req("A", "POST", f"/{x['m']}/copy", json={})
         self.assertEqual((r.status_code, r.json()["model_no"], r.json()["status"], r.json()["verify"]), (201, no, "draft", "manual"), r.text)
@@ -445,7 +449,7 @@ class ReviewDbTest(T.AgentModelsDbTest):
         vs = self.su.execute("SELECT id, code, source_template FROM model_variant WHERE model_id = %s", (m,)).fetchall()
         self.assertEqual([v[1:] for v in vs], [("default", None)])
         self.assertEqual(self.su.execute("SELECT version, status, content, source, verified_at FROM model_profile WHERE model_id = %s", (m,)).fetchall(),
-                         [(1, "draft", T.CONTENT, "manual", None)])   # 只抄已发布的最新一版
+                         [(1, "draft", newest, "ai_import", None)])   # 只抄已发布的最新一版；AI 整理的来源留着
         self.assertEqual(self.su.execute("SELECT suffix, model_no, variant_id, sort, owner_agent_id FROM model_spec WHERE model_id = %s ORDER BY suffix", (m,)).fetchall(),
                          [("", no, None, 0, self.A), ("X", no + "X", vs[0][0], 3, self.A), ("Y", sno, None, 0, self.A)])
         self.assertEqual(self.q("SELECT detail->>'copied_from', agent_id FROM audit_log WHERE action = 'model.create' ORDER BY id DESC LIMIT 1"), (str(x["m"]), self.A))
@@ -466,6 +470,16 @@ class ReviewDbTest(T.AgentModelsDbTest):
             self.assertEqual(self.req(who, "POST", f"/{pub}/copy", json={}).status_code, 403, who)
         self.assertEqual([self.req("A", "POST", f"/{m}/copy", json={}).status_code for m in (self.models["B"]["m"], 10 ** 9, self.x["m"])], [403, 403, 409])
         self.assertEqual([self.req("A", "POST", f"/{pub}/copy", json={"model_no": n}).status_code for n in ("  ", "", "x" * 81)], [422] * 3)
+        with self.su.transaction(force_rollback=True), mock.patch.dict(os.environ, {"MODEL_SPEC": "0"}):   # 规格功能关着：看不见的规格不抄，免得占号
+            m = self.req("A", "POST", f"/{pub}/copy", json={}).json()["id"]
+            self.assertEqual(self.q("SELECT array_agg(suffix) FROM model_spec WHERE model_id = %s", m)[0], [""])
+        lock = M.registry.brand_lock
+
+        def retired(c, bid):   # 等锁时平台把它停用了
+            lock(c, bid)
+            self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (pub,))
+        with self.su.transaction(force_rollback=True), mock.patch.object(M.registry, "brand_lock", retired):
+            self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)
         self.su.execute("UPDATE device_model SET status = 'draft' WHERE id = %s", (pub,))
         self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)
         self.su.execute("UPDATE device_model SET status = 'active', category_code = 'zz_am_plat' WHERE id = %s", (pub,))
