@@ -171,6 +171,24 @@ describe('右栏绑点位', () => {
     await type('压差'); expect(on()).not.toBe('meter-c1:p_total'); await type(''); expect(on()).toBe('meter-c1:p_total')
     await press($('twin-bind-q'), 'Enter'); expect(row('p_kw').dataset.state).toBe('auto')
   })
+  test('绑着的测点没列在下拉里（排在前 100 个以外、已不在本站）：哪都不高亮，直接回车不解除；上下键照常', async () => {
+    const other = Array.from({ length: 130 }, (_, i) => ({ ref: `m${i}:p`, device: `m${i}`, device_name: `表 ${i}`, key: 'p', name: '功率', status: 'active', value: 1, quality: 'GOOD', age_s: 1 })), me_ = { ...LIB.points.find((p) => p.ref === 'meter-c1:p_total'), measures: null }
+    for (const points of [[...other, me_], other]) {
+      await open('/projects/21/twin?select=c1', { twinLibrary: async () => ({ ...LIB, points }) }); const b = row('p_kw').querySelector('[data-testid=twin-bind-btn]'), on = () => $('twin-bind-q').getAttribute('aria-activedescendant')
+      b.click(); await settle(); expect(on()).toBeNull(); await press($('twin-bind-q'), 'Enter'); expect(row('p_kw').dataset.state).toBe('auto')
+      await press($('twin-bind-q'), 'ArrowUp'); expect($(`twin-bind-pop`).querySelector(`#${on()}`).dataset.ref).toBe('m99:p')
+      await press($('twin-bind-q'), 'ArrowDown'); expect($('twin-bind-pop').querySelector(`#${on()}`).dataset.testid).toBe('twin-bind-off')
+      mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+    }
+  })
+  test('客户看到的那份读得慢、期间线上换了版本：晚到的旧结果不盖新的', async () => {
+    const S = (seq) => ({ station_id: 21, source: 'db', published: { seq, mode: 'overlay' }, draft_rev: 0, draft: null, can_edit: true, issues: {}, devices: {} }), wait = []
+    let s = S(1); const bound = applyOverlay(AUTO(), OV({ f2: { dp: 'ai8-01:dp_f2' } }), T)
+    await open(undefined, { twin: async () => s, twinExport: async () => OV(), twinPreview: (_, { source }) => (source === 'current' ? new Promise((r) => wait.push(r)) : Promise.resolve({ layout: AUTO(), issues: [] })) })
+    s = S(2); document.dispatchEvent(new Event('visibilitychange')); await settle(); expect(wait.length).toBe(2)
+    wait[1]({ layout: AUTO() }); await settle(); wait[0]({ layout: bound }); await settle()   // 旧的那份里 f2 已经绑着：盖了新的就会当「没改过」
+    $('twin-bind-btn').click(); await settle(); await press($('twin-bind-q'), 'Enter'); expect(seen('f2')).toContain('6.2 kPa')
+  })
   test('自动没绑的行改过也有「恢复自动绑定」，选了就把改动删掉', async () => {
     await open(); $('twin-bind-btn').click(); await settle(); expect($('twin-bind-auto')).toBeNull()
     await press($('twin-bind-q'), 'Enter'); expect(row('dp').dataset.state).toBe('hand')

@@ -25,8 +25,9 @@ const nameOf = (p) => p.name || p.key
 const oid = (i) => `twin-bind-opt-${i}`
 
 watch(() => props.dev?.id, () => { open.value = null })
-// 没在搜时高亮停在哪：绑着的停在现在这个；没绑的停在「量这台设备的」第一个
-function start() { const g = got.value.groups[0]; return idx.value.get(row.value?.ref) ?? (!row.value?.ref && g?.mine ? idx.value.get(g.items[0].ref) : 0) ?? 0 }
+// 没在搜时高亮停在哪：绑着的停在现在这个；没绑的停在「量这台设备的」第一个；
+// 绑着、但没列出来（排在前 100 个以外、已不在本站）的哪都不停（-1），直接回车不做事，不能落到「解除绑定」上
+function start() { const g = got.value.groups[0], ref = row.value?.ref; return ref ? idx.value.get(ref) ?? -1 : g?.mine ? idx.value.get(g.items[0].ref) : 0 }
 async function openRow(key) {
   if (!props.rows.some((r) => r.key === key)) return
   open.value = key; q.value = ''; emit('open')
@@ -44,7 +45,7 @@ function key(e) {
   if (e.isComposing) return
   const n = opts.value.length, go = (i) => { e.preventDefault(); if (n) { at.value = (i + n) % n; nextTick(seen) } }
   if (e.key === 'ArrowDown') go(at.value + 1)
-  else if (e.key === 'ArrowUp') go(at.value - 1)
+  else if (e.key === 'ArrowUp') go(Math.max(at.value, 0) - 1)
   else if (e.key === 'Enter') { e.preventDefault(); pick(opts.value[at.value]) }
   else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close() }
   else if (e.key === 'Tab') open.value = null
@@ -73,7 +74,7 @@ const OPT = 'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-le
       <!-- 焦点移到别的行的按钮上时先不关：一关下面的行就上移，这一下点击会落空；由那个按钮自己切换 -->
       <div v-if="open === r.key" class="mt-1 overflow-hidden rounded-lg border bg-popover shadow-md" data-testid="twin-bind-pop" @focusout="(e) => e.relatedTarget && !root.contains(e.relatedTarget) && (open = null)">
         <label class="flex items-center gap-2 border-b px-2.5"><Search class="size-3.5 flex-none text-muted-foreground" />
-          <input v-model="q" class="h-9 w-full bg-transparent outline-none" placeholder="搜设备名、测点名、key" role="combobox" aria-expanded="true" aria-controls="twin-bind-list" :aria-activedescendant="opts.length ? oid(at) : undefined" :aria-label="`给「${r.label}」选测点`" data-testid="twin-bind-q" @keydown="key" /></label>
+          <input v-model="q" class="h-9 w-full bg-transparent outline-none" placeholder="搜设备名、测点名、key" role="combobox" aria-expanded="true" aria-controls="twin-bind-list" :aria-activedescendant="opts[at] ? oid(at) : undefined" :aria-label="`给「${r.label}」选测点`" data-testid="twin-bind-q" @keydown="key" /></label>
         <div id="twin-bind-list" class="max-h-72 overflow-y-auto py-1" role="listbox" :aria-label="`${r.label} 的测点`" @mousedown.prevent>
           <template v-if="!q.trim()">
             <div :id="oid(idx.get('off'))" role="option" :aria-selected="!r.ref" :class="[OPT, at === idx.get('off') && 'bg-muted']" class="text-muted-foreground" data-testid="twin-bind-off" @click="pick(opts[idx.get('off')])"><CircleX class="size-3.5 flex-none" />解除绑定{{ r.ref ? '' : '（现在没有绑）' }}</div>
