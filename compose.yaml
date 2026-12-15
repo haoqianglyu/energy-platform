@@ -92,6 +92,7 @@ services:
       - ./deploy/db/init/99zz-notify-channels.sql:/docker-entrypoint-initdb.d/99zz-notify-channels.sql:ro    # 群机器人通知（自动化 A 期 N1）：渠道 / 订阅 / 发送记录、库账号 newco_auto、收回 api 对通知队列的写权限
       - ./deploy/db/init/99zza-station-address.sql:/docker-entrypoint-initdb.d/99zza-station-address.sql:ro    # 改项目地址：api 写 station.address / city_code（开关 ADMIN_STATION_ADDRESS_EDIT）
       - ./deploy/db/init/99zzb-model-spec-owner.sql:/docker-entrypoint-initdb.d/99zzb-model-spec-owner.sql:ro    # 规格唯一性带归属（P2-06b）：model_spec 加 owner_agent_id（触发器从型号抄）
+      - ./deploy/db/init/99zzc-model-submission.sql:/docker-entrypoint-initdb.d/99zzc-model-submission.sql:ro    # 型号提交公共库的审核单（P2-09a，开关 MODEL_REVIEW）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -156,6 +157,10 @@ services:
       AI_CHAT: ${AI_CHAT:-0}   # AI 问询总开关（第二期 AI 线）：0 = 设备别名、找设备、问答建任务 / 取结果接口整组 404；agent 服务里同名一行
       MODEL_SPEC: ${MODEL_SPEC:-0}   # 系列 / 规格（newco/api_admin_models.py，P2-01b）：0 = 规格接口整组 404，/api/admin/me 不带 model_spec，配入设备传 spec_id 报 422
       AGENT_MODELS: ${AGENT_MODELS:-0}   # 服务商建自己的私有型号和品牌（newco/model_vis.py，P2-06b）：0 = 型号库只有平台能写，/api/admin/me 不带 agent_models。先跑迁移 99zzb；服务商页面（P2-07）合并部署后再打开
+      MODEL_REVIEW: ${MODEL_REVIEW:-0}   # 服务商把私有型号提交公共库（newco/api_admin_review.py，P2-09a）：0 = 整组接口 404。要 AGENT_MODELS 也开；审核接口和页面（P2-09b、P2-10）合并部署后再打开
+      MODEL_REVIEW_MIN_DEVICES: ${MODEL_REVIEW_MIN_DEVICES:-1}   # 实测门槛：几台设备达标
+      MODEL_REVIEW_HOURS: ${MODEL_REVIEW_HOURS:-24}   # 实测门槛：看最近几小时
+      MODEL_REVIEW_MIN_RATIO: ${MODEL_REVIEW_MIN_RATIO:-0.95}   # 实测门槛：每个要看的测点有效率
       CATEGORY_FORMS: ${CATEGORY_FORMS:-0}   # 按类别表单族校验（newco/category_forms.py，P2-03b）：0 = 类别接口不带新列、不做新校验、测点计量对象接口 404；打开前先手工执行房间温控器类别种子（P2-03a）和各类别规格参数种子（P2-05 补）
       PROFILE_LINT: ${PROFILE_LINT:-0}   # 型号详情带《型号与点表规范》检查结果 lint（newco/profile_lint.py，P2-08a）：0 = 不带这个字段
       PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}   # 1 = 发布点表时另拦规范 error 级（缺类别必填测点）；0 = 发布判定同合并前
