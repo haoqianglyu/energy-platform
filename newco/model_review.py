@@ -121,29 +121,34 @@ LEFT JOIN LATERAL (SELECT jsonb_build_object('source', coalesce(content->>'data_
                    FROM gateway_config WHERE gateway_id = %(g)s AND cfg_version = v.cfg_version ORDER BY id DESC LIMIT 1) g ON true"""
 
 
-def _configs(c, gateway: str, start: datetime, seen: dict) -> list[tuple[datetime, dict | None]]:
-    """这台网关从窗口开头到现在上报时用过的配置：[(第一批的时间, 配置；库里找不到的 None)]。每秒一批，一天近 9 万行：一次提交里每台网关只扫一遍，结果留在 seen。
+def _configs(c, gateway: str, start: datetime, stop: float, seen: dict) -> list[tuple[datetime, dict | None]]:
+    """这台网关从窗口开头到现在上报时用过的配置：[(第一批的时间, 配置；库里找不到的 None)]。每秒一批，一天近 9 万行：一次提交里每台网关只扫一遍，结果留在 seen；
+    超时的记 None，同网关的设备不再重扫、直接算没查完（QueryCanceled）；过了 stop（monotonic）也一样。
     网关上报的每一批都带着它当时在跑的配置版本号。不看下发记录的状态：顶掉的、超时的、回滚过的，网关都可能真跑过；切回本机 YAML 的，版本号在库里找不到。
     一直看到现在：窗口里采的数据只会在采样之后收到，晚补传的也在里面。批次没记采样时间，窗口刚结束就换了配置的也算进来，宁可多拦一次。"""
     if gateway not in seen:
-        out = []
+        if time.monotonic() > stop:
+            raise pg_errors.QueryCanceled("取证时间用完了")
+        seen[gateway], out = None, []
         for first, g in c.execute(_CONFIGS, {"g": gateway, "a": start}).fetchall():
             if g:
                 devs = g["devices"] if isinstance(g["devices"], list) else []
                 g["devices"] = {d.get("id"): d for d in reversed(devs) if isinstance(d, dict)}
             out.append((first, g))
         seen[gateway] = out
+    if seen[gateway] is None:
+        raise pg_errors.QueryCanceled("这台网关的批次刚才没查完")
     return seen[gateway]
 
 
-def _running(c, gateway: str | None, station: int, code: str, p: dict, judged, start: datetime, end: datetime, seen: dict) -> str:
+def _running(c, gateway: str | None, station: int, code: str, p: dict, judged, start: datetime, end: datetime, stop: float, seen: dict) -> str:
     """这段时间网关跑过的配置里，这台设备用的是不是都是这一版点表原文、读的是现场。
     遥测不记是哪台网关采的：同站别的网关这段时间下发的配置里也有这台设备，就可能有一段是它采的，不作证据。别的网关跑本机 YAML 的不用管：
     入库时设备不归上报网关的点直接丢（ingest.point_id），管理接口也不能给设备换网关，只有 YAML 导入会换。以后要加「换网关」，得记下时间在这里核对。
     ok / fresh 没一直用这一版（刚换过的，前面的数据是旧版采的）/ simulated 配置读的是模拟数据 / changed 用的是这一版，但改过倍率、字节序这些，证明不了原文。"""
     if not gateway:
         return "fresh"
-    rows = _configs(c, gateway, start, seen)
+    rows = _configs(c, gateway, start, stop, seen)
     if any(g and g["source"] != "field" for _, g in rows):
         return "simulated"
     got = [(g, g["devices"].get(code)) if g else (None, None) for _, g in rows]
@@ -153,7 +158,7 @@ def _running(c, gateway: str | None, station: int, code: str, p: dict, judged, s
     if not rows or min(r[0] for r in rows) > start + (end - start) * 0.05:   # 没上报，或开头一段没上报过：设备可能是刚从别的网关挪过来的，前面的数据不是这份配置采的
         return "fresh"
     others = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s AND id <> %s", (station, gateway))]
-    if any(g and code in g["devices"] for o in others for _, g in _configs(c, o, start, seen)):
+    if any(g and code in g["devices"] for o in others for _, g in _configs(c, o, start, stop, seen)):
         return "fresh"
     want = siteconf.apply_overrides(p["content"], {})
 
@@ -207,7 +212,7 @@ def evidence(c, owner: int, category: str, ps: list[dict], now: datetime) -> dic
             try:
                 with c.transaction():
                     c.execute(f"SET LOCAL statement_timeout = {QUERY_MS}")
-                    run = _running(c, gw, sid, code, p, judged, start, end, seen)
+                    run = _running(c, gw, sid, code, p, judged, start, end, t0 + BUDGET_S, seen)
                     if run == "ok":
                         points = _device(c, did, judged, siteconf.point_intervals(p["content"], base), start, th["hours"])
             except pg_errors.QueryCanceled:
@@ -236,7 +241,7 @@ def _why(p: dict, devs: list[dict], no: Counter, passed: int, th: dict) -> str:
     head = f"点表 {p['variant']} v{p['version']}："
     if not devs:
         why = [(no["fresh"], f"在网关上跑这一版还不满 {th['hours']} 小时，或这段时间换过配置、换过网关、网关没上报"),
-               (no["simulated"], "所在网关的配置用的是模拟数据，要改成读现场"),
+               (no["simulated"], f"所在网关这段时间用过模拟数据，改成读现场后要跑满 {th['hours']} 小时"),
                (no["changed"], "改过倍率、量程或字节序，或停用了要看的测点，证明不了点表原文")]
         return head + ("用它的设备都不能作证据：" + "；".join(f"{n} 台{t}" for n, t in why if n) if any(no.values()) else "你的项目里没有设备在用这个版本（模拟站不算）")
     if passed:
