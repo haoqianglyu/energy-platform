@@ -215,3 +215,11 @@ test('3D 标签图标就是 StateIcon 渲染结果；侧边栏无测点设备写
   expect(sb.find('.tws-state .tw-ic').classes()).toContain('st-nopoint')
   sb.unmount()
 })
+
+test('写坏的区域框：3D 场景不抛错，好的框仍在（#224 Opus 第 1 轮老问题）', () => {
+  const scene = (areas) => { const L = SITES['st-chiller-01'](); L.view2d = { ...L.view2d, areas }; return buildScene(L, createLibrary({ theme: 'light' }), { nodes2d: nodes2dOf(L, layout2D) }).zones }
+  const good = { rect: [-1e4, -1e4, 1e5, 1e5], label: '机房' }, one = scene([good]).length
+  expect(scene([good]).map((z) => z.label)).toContain('机房')
+  const z = scene([null, { rect: 5 }, 5, good, { ...good, label: { toString: 0, valueOf: 0 } }]); expect(z.length).toBe(one + 1); expect(z.every((x) => typeof x.label === 'string')).toBe(true)
+  expect(() => scene(5)).not.toThrow()
+})

@@ -244,6 +244,10 @@ describe('自审查出的几处', () => {
     const { cv } = await open({ draft: { ...DRAFT, views: { '2d': { ...DRAFT.views['2d'], notes: [notes[0], ...J.map((v) => ({ at: [10, 10], text: 'n', size: v, anchor: v }))], areas: [areas[0], ...J.map((v) => ({ rect: [0, 100, 90, 90], label: v, labelAt: [1, 2, v] }))] } } } })
     expect($('twin-marks').textContent).toContain('好框'); await dbl([45, 100]); expect(cv.props('mark')?.kind).toBe('area'); expect(input()).not.toBeNull()
   })
+  test('手写导入、内容是数字的文字照样显示（#224 Opus 第 1 轮建议）', () => {
+    const w = mount(TwinSchematic2D, { props: { layout: { ...AIR(), view2d: { nodes: pos, notes: [{ at: [10, 900], text: 2 }, { at: [10, 900], text: 0 }] } } } }); mounted.push(w)
+    expect(w.findAll('.tsc-note').map((n) => n.text())).toEqual(['2', '0'])
+  })
   test('整幅图包住长标题；字号写错的按小号', () => {
     const L = { ...AIR(), view2d: { nodes: pos, areas: [{ rect: [3000, 0, 60, 60], label: 'WIDE WORKSHOP TITLE NUMBER 2' }], notes: [{ at: [0, 0], text: 'x', size: 'toString' }] } }, f = frame2D(L)
     expect(f.x + f.w).toBeGreaterThan(3010 + 28 * 12 * 0.6); expect(Object.values(f).every(Number.isFinite)).toBe(true); expect(noteBox(L.view2d.notes[0]).h).toBeCloseTo(15.6)
