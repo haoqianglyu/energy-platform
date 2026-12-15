@@ -90,6 +90,11 @@ describe('拐点', () => {
     const o = await save(), p = saved(o, 'p-shop')
     expect(o.topology.pipes.some((x) => x.id === 'p-shop')).toBe(true); expect(p.length).toBeLessThan(a.length); expect(isOrtho(p)).toBe(true)
   })
+  test('吸附开着只横着拖：竖着那边留在原处，不跳到网格上', async () => {
+    const { cv } = await open(); await pickPipe(cv, 'p-shop'); const a = ptsOf(cv, 'p-shop')
+    await dragBend(0, [a[1][0] - 60, a[1][1] + 2]); ptr(window, 'pointerup'); await settle()
+    const p = saved(await save(), 'p-shop'); expect(p).toHaveLength(a.length); expect(p[1]).toEqual([Math.round((a[1][0] - 60) / 10) * 10, a[1][1]])
+  })
   test('双击直管：拱出一个台阶；双击设备仍是改名', async () => {
     const { cv } = await open(), a = ptsOf(cv, 'p8'); expect(a).toHaveLength(2)
     await dbl([(a[0][0] + a[1][0]) / 2, a[0][1]])

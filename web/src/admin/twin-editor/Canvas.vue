@@ -360,8 +360,8 @@ function trackBend(e) {
   const b = bd.value
   if (!b.moved && Math.hypot(e.clientX - b.c0[0], e.clientY - b.c0[1]) < 3) return
   const free = e.altKey || !snapOn.value, r = (n) => (free ? Math.round(n) : rnd(snapGrid(n))), g = at(e)
-  // 吸附先认前后隔一个的点（拉平了那个弯就没了），再认网格
-  const near = (k, n) => { if (!free) for (const q of [b.base[b.i - 2], b.base[b.i + 2], b.base[0], b.base[b.base.length - 1]]) if (q && Math.abs(q[k] - n) <= 6 / v.value.z) return q[k]; return r(n) }
+  // 吸附先认它原来的位置（只想横着或竖着拖时另一边不跳格）和前后隔一个的点（拉平了那个弯就没了），再认网格
+  const near = (k, n) => { if (!free) for (const q of [b.base[b.i], b.base[b.i - 2], b.base[b.i + 2], b.base[0], b.base[b.base.length - 1]]) if (q && Math.abs(q[k] - n) <= 6 / v.value.z) return q[k]; return r(n) }
   bd.value = { ...b, moved: true, pts: moveBend(b.base, b.i, [near(0, g[0]), near(1, g[1])]) }
 }
 function dbl(e) {
