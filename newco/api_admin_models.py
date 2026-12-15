@@ -459,6 +459,7 @@ def _iso(v):
     return v.isoformat(timespec="seconds") if v else None
 
 
+_NO_OWN = {"vis_own": [], "vis_mine": []}   # 按平台口径查（full = True）时的占位
 _CAT_SEL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
             "(SELECT count(*) FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.category_code = c.code "
             "AND (%(full)s OR " + model_vis.mine_sql() + " OR (m.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql() + ")))")   # 服务商只数看得见的（关口 E Codex 建议；P2-06a 加归属）
@@ -503,7 +504,7 @@ def _cat_sql() -> tuple[str, tuple]:
 
 def _category(c, code: str) -> dict:
     sql, cols = _cat_sql()
-    r = c.execute(sql + " WHERE c.code = %(code)s", {"code": code, "full": True, "vis_own": []}).fetchone()
+    r = c.execute(sql + " WHERE c.code = %(code)s", {"code": code, "full": True, **_NO_OWN}).fetchone()
     if not r:
         raise ApiError(404, "category not found", "not_found")
     return dict(zip(cols, r))
@@ -534,7 +535,7 @@ def _forms_check(role: str, form_kind: str):
 
 
 def _brand(c, bid: int) -> dict:
-    r = c.execute(BRAND_SQL + " WHERE b.id = %(id)s", {"id": bid, "full": True, "vis_own": []}).fetchone()
+    r = c.execute(BRAND_SQL + " WHERE b.id = %(id)s", {"id": bid, "full": True, **_NO_OWN}).fetchone()
     if not r:
         raise ApiError(404, "brand not found", "not_found")
     return dict(zip(_BRAND_COLS, r))
@@ -548,7 +549,7 @@ def _model(c, mid: int, full: bool = True, sc=None) -> dict:
     if sc is not None:
         model_vis.require_model(c, sc, mid)
     r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else f" AND ({model_vis.mine_sql()} OR {_ACTIVE})"),   # 和列表同一可见条件
-                  {"id": mid, "full": full, "vis_own": [] if sc is None else model_vis.args(sc)["vis_own"]}).fetchone()
+                  {"id": mid, "full": full, **(_NO_OWN if sc is None else model_vis.args(sc))}).fetchone()
     if not r:
         raise ApiError(404, "model not found", "not_found") if sc is None or _full(sc) else ApiError(403, "没有权限使用这个型号", "out_of_scope")
     return dict(zip(_MODEL_COLS, r))
@@ -648,7 +649,7 @@ def models_list(request: Request, category: str | None = Query(None, description
         ids = res["items"]
         rows = {}
         if ids:
-            rows = {r[0]: dict(zip(_MODEL_COLS, r)) for r in c.execute(MODEL_SQL + " WHERE m.id = ANY(%(ids)s)", {"ids": ids, "full": full, "vis_own": args["vis_own"]})}
+            rows = {r[0]: dict(zip(_MODEL_COLS, r)) for r in c.execute(MODEL_SQL + " WHERE m.id = ANY(%(ids)s)", {"ids": ids, "full": full, "vis_own": args["vis_own"], "vis_mine": args["vis_mine"]})}
         res["items"] = [rows[i] for i in ids if i in rows]
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=MODEL_FROM, base=base, filters=filt,
@@ -921,8 +922,12 @@ def model_create(body: ModelBody, request: Request):
         except pg_errors.UniqueViolation:
             raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'], owner)}", "already_exists") from None
         out = _model(c, mid)
-        if owner:   # 只提醒、不拦：公共库里已有同号的，多半直接用公共的就行
-            no = _clash(c, body.brand_id, v["model_no"], None, specs=False) or _clash(c, body.brand_id, v["model_no"], None, specs=True)
+        if owner:   # 只提醒、不拦：公共库里已有同号的，多半直接用公共的就行。只看服务商自己也看得见的（启用的），平台的草稿不透露
+            r = c.execute(f"SELECT m.model_no FROM device_model m JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id "
+                          f"LEFT JOIN model_spec s ON s.model_id = m.id AND s.suffix <> '' AND s.status = 'active' AND {registry.NORM_SQL.format('s.model_no')} = {registry.NORM_SQL.format('%(no)s')} "
+                          f"WHERE m.brand_id = %(b)s AND m.visibility = 'public' AND {_ACTIVE} AND (s.id IS NOT NULL OR {registry.NORM_SQL.format('m.model_no')} = {registry.NORM_SQL.format('%(no)s')}) "
+                          "ORDER BY m.id LIMIT 1", {"b": body.brand_id, "no": v["model_no"]}).fetchone()
+            no = r and r[0]
             out["hint"] = f"公共型号库里已有这个型号：{no}，可以直接用公共的" if no else None
         return out
 

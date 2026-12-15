@@ -179,9 +179,33 @@ class AgentModelsDbTest(unittest.TestCase):
         self.assertEqual((r.status_code, no in r.json()["detail"]), (409, True))
         r = self.req("platform", "POST", "", json=body)
         self.assertEqual((r.status_code, "hint" in r.json()), (201, False), r.text)
+        self.su.execute("UPDATE device_model SET status = 'active' WHERE id = %s", (r.json()["id"],))
         self.user("C", [("agent_admin", {"agent_id": self.q("INSERT INTO agent (code, name) VALUES (%s, 'zz') RETURNING id", f"zz-am-{uuid.uuid4().hex[:6]}")[0]})])
         r = self.req("C", "POST", "", json=body)                       # 公共库已有：提醒，不拦
         self.assertEqual((r.status_code, no in (r.json()["hint"] or "")), (201, True), r.text)
+
+    def test_hint_only_shows_visible_public_models(self):
+        """平台的草稿型号、停用的规格不提示（服务商本来看不见）；启用的型号、规格才提示。"""
+        for status, spec_status, hint_m, hint_s in (("draft", "active", False, False), ("active", "retired", True, False), ("active", "active", True, True)):
+            x = self.make(None)
+            self.su.execute("UPDATE device_model SET status = %s WHERE id = %s", (status, x["m"]))
+            self.su.execute("UPDATE model_spec SET status = %s WHERE id = %s", (spec_status, x["s"]))
+            for tbl, i, want in (("device_model", x["m"], hint_m), ("model_spec", x["s"], hint_s)):
+                no = self.q(f"SELECT model_no FROM {tbl} WHERE id = %s", i)[0]
+                r = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": no})
+                self.assertEqual((r.status_code, bool(r.json()["hint"])), (201, want), (status, spec_status, tbl, r.text))
+
+    def test_switch_off_again_hides_drafts(self):
+        """开着时建的草稿，开关关掉后读写都和没做这个功能时一样：草稿看不见，启用的照看，计数也不算。"""
+        m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": f"ZZ-AM-O-{uuid.uuid4().hex[:6]}"}).json()["id"]
+        count = lambda: next(c["model_count"] for c in self.req("A", "GET", "/categories").json()["items"] if c["code"] == "zz_am_agent")   # noqa: E731
+        ids = lambda: {i["id"] for i in self.req("A", "GET", "", params={"category": "zz_am_agent"}).json()["items"]}   # noqa: E731
+        self.assertEqual((count(), ids()), (3, {self.models["pub"]["m"], self.models["A"]["m"], m}))
+        with mock.patch.dict(os.environ, {"AGENT_MODELS": "0"}):
+            self.assertEqual([self.req("A", "GET", f"/{m}{p}").status_code for p in ("", "/specs")], [403, 403])
+            self.assertEqual((count(), ids()), (2, {self.models["pub"]["m"], self.models["A"]["m"]}))
+            d = self.req("A", "GET", f"/{self.models['A']['m']}").json()
+            self.assertEqual([p["status"] for p in d["profiles"]], ["published"])
 
     def test_category_and_brand_limits(self):
         new = lambda **kw: {"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": f"ZZ-AM-L-{uuid.uuid4().hex[:6]}", **kw}   # noqa: E731

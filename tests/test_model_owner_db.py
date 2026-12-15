@@ -33,7 +33,7 @@ class ModelOwnerPureTest(unittest.TestCase):
         self.assertEqual(model_vis.owners(P(False, (5, 2))), [2, 5])
         self.assertIsNone(model_vis.owners(S("platform", ())))
         self.assertEqual(model_vis.owners(S("agent", (3,))), [3])
-        self.assertEqual(model_vis.args(S("tenant", ())), {"vis_own": []})   # 客户侧只看公共的
+        self.assertEqual(model_vis.args(S("tenant", ())), {"vis_own": [], "vis_mine": []})   # 客户侧只看公共的
         model_vis.require_model(None, P(True, ()), 1)   # 平台管理员、id 为空：不查库
         model_vis.require_brand(None, S("agent", (3,)), None)
 
