@@ -83,6 +83,20 @@ def build(version: dict, base, fix, found: list | None = None) -> dict:
     return doc
 
 
+def pipe_ids(pipes: list) -> list:
+    """手画的管道没写 id 的，按原来的位置补 p1、p2…；和别的管道写明的 id 撞了就在后面加「_」（编辑器 model.js withIds 同一规则）。"""
+    taken, out = {p["id"] for p in pipes if isinstance(p, dict) and isinstance(p.get("id"), str)}, []
+    for i, p in enumerate(pipes):
+        if isinstance(p, dict) and not isinstance(p.get("id"), (dict, list)) and not p.get("id"):
+            k = f"p{i + 1}"
+            while k in taken:
+                k += "_"
+            taken.add(k)
+            p = {**p, "id": k}
+        out.append(p)
+    return out
+
+
 def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dict, list[dict]]:
     """overlay 模式：把改动层合并到底图（schema 2 原文档，未编译）上。返回 (新文档, 问题清单)，不改入参。"""
     T = templates if templates is not None else twin_site.load_templates()
@@ -193,7 +207,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         # 接口按模板算：自动底图按设备台数收窄储气罐的进口，清单里少一台靠前的空压机，后面几台的管道不能跟着断
         pipes, cut, taken = [], set(), set()
         # 没写 id 的（手写导入的）先按原来的位置补 p1、p2…：去掉断管以后再补，编号会往前串，和别的管道撞或者走线指错
-        rows = [(i, {**p, "id": p.get("id") or f"p{i + 1}"} if isinstance(p, dict) else p) for i, p in enumerate(section(ot, "pipes", list, "topology.pipes"))]
+        rows = list(enumerate(pipe_ids(section(ot, "pipes", list, "topology.pipes"))))
         for i, p in reversed(rows):   # 倒着数：同一个接口被两根管占着时留后画的（设备从清单删掉、口接了别的管，之后设备又回来）
             if isinstance(p, dict) and isinstance(p["id"], (dict, list)):
                 note("overlay_orphan", f"topology.pipes[{i}]", "id 不是文字，已忽略")
