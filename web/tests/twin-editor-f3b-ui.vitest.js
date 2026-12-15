@@ -235,6 +235,15 @@ describe('自审查出的几处', () => {
   test('文字工具开着时点左栏的示意图元：回到选择工具，点画布放下的是图元', async () => {
     const { cv } = await open({ tpls: [{ name: 'manifold.block', label: '分气块', type: 'header' }] }); await press('t'); $('twin-lib-tiles').querySelector('[data-template]').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); await settle(); expect($('twin-canvas').dataset.tool).toBe('select'); expect(cv.props('placing')).toBeTruthy()
   })
+  test('字段写坏的文字、区域框：看板和编辑器都不报错，好的照画（#224 Codex 第 1 轮必须修）', async () => {
+    const BAD = [{ toString: 0, valueOf: 0 }, Object.create(null), {}, [], [[]], true, () => 1, Symbol('x'), NaN, 1e999, null, 'x'], J = BAD.filter((v) => typeof v !== 'function' && typeof v !== 'symbol')
+    const notes = [{ at: [10, 900], text: '好的' }, ...BAD.flatMap((v) => [{ at: [10, 10], text: 'n', size: v }, { at: [10, 10], text: 'n', anchor: v }, { at: v, text: 'n' }, { at: [v, 1], text: 'n' }, { at: [1, 1], text: v }, v])]
+    const areas = [{ rect: [0, 0, 90, 90], label: '好框' }, ...BAD.flatMap((v) => [{ rect: [0, 0, 100, 100], label: v }, { rect: [0, 0, 100, 100], label: 'a', labelAt: v }, { rect: [0, 0, 100, 100], label: 'a', labelAt: [1, 2, v] }, { rect: [0, 0, 100, 100], label: 'a', labelAt: [v, v] }, { rect: v }, { rect: [0, 0, v, 1] }, v])]
+    const view2d = { nodes: pos, notes, areas }, w = mount(TwinSchematic2D, { props: { layout: { ...AIR(), view2d } } }); mounted.push(w)
+    expect(w.text()).toContain('好的'); expect(w.text()).toContain('好框'); expect(Object.values(frame2D({ ...AIR(), view2d })).every(Number.isFinite)).toBe(true)
+    const { cv } = await open({ draft: { ...DRAFT, views: { '2d': { ...DRAFT.views['2d'], notes: [notes[0], ...J.map((v) => ({ at: [10, 10], text: 'n', size: v, anchor: v }))], areas: [areas[0], ...J.map((v) => ({ rect: [0, 100, 90, 90], label: v, labelAt: [1, 2, v] }))] } } } })
+    expect($('twin-marks').textContent).toContain('好框'); await dbl([45, 100]); expect(cv.props('mark')?.kind).toBe('area'); expect(input()).not.toBeNull()
+  })
   test('整幅图包住长标题；字号写错的按小号', () => {
     const L = { ...AIR(), view2d: { nodes: pos, areas: [{ rect: [3000, 0, 60, 60], label: 'WIDE WORKSHOP TITLE NUMBER 2' }], notes: [{ at: [0, 0], text: 'x', size: 'toString' }] } }, f = frame2D(L)
     expect(f.x + f.w).toBeGreaterThan(3010 + 28 * 12 * 0.6); expect(Object.values(f).every(Number.isFinite)).toBe(true); expect(noteBox(L.view2d.notes[0]).h).toBeCloseTo(15.6)

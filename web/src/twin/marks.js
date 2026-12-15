@@ -5,9 +5,14 @@ export const notePx = (n) => (typeof NOTE_PX[n?.size] === 'number' ? NOTE_PX[n.s
 const nums = (a, n) => Array.isArray(a) && a.length >= n && a.slice(0, n).every((v) => Number.isFinite(v))
 const okNote = (n) => nums(n?.at, 2) && typeof n.text === 'string'
 const okArea = (a) => nums(a?.rect, 4)
-const list = (v, ok) => (Array.isArray(v) ? v.map((m, i) => ({ m, i })).filter((x) => ok(x.m)) : [])   // i：在原数组里的序号（坏的项跳过，序号不变）
-export const notesOf = (view) => list(view?.notes, okNote)
-export const areasOf = (view) => list(view?.areas, okArea)
+// 位置、内容是好的，其余字段写坏了（手写导入，后端不查这些）：只去掉坏的那个字段，画的时候不会报错。都好的原样返回
+const ANCHOR = ['start', 'middle', 'end'], text1 = (v) => typeof v === 'string' || Number.isFinite(v)
+const drop = (m, bad) => (bad.length ? Object.fromEntries(Object.entries(m).filter(([k]) => !bad.includes(k))) : m)
+const cleanNote = (n) => drop(n, [n.size != null && typeof n.size !== 'string' && 'size', n.anchor != null && !ANCHOR.includes(n.anchor) && 'anchor'].filter(Boolean))
+const cleanArea = (a) => drop(a, [a.label != null && !text1(a.label) && 'label', a.labelAt != null && !(nums(a.labelAt, 2) && (a.labelAt[2] == null || ANCHOR.includes(a.labelAt[2]))) && 'labelAt'].filter(Boolean))
+const list = (v, ok, clean) => (Array.isArray(v) ? v.map((m, i) => ({ m, i })).filter((x) => ok(x.m)).map((x) => ({ m: clean(x.m), i: x.i })) : [])   // i：在原数组里的序号（坏的项跳过，序号不变）
+export const notesOf = (view) => list(view?.notes, okNote, cleanNote)
+export const areasOf = (view) => list(view?.areas, okArea, cleanArea)
 const wide = (c) => (c.charCodeAt(0) > 0x2e80 ? 1 : /[MW@%]/.test(c) ? 0.95 : /[A-Zmw]/.test(c) ? 0.76 : 0.58)
 const textBox = (text, x, y, px, anchor) => {
   const w = [...text].reduce((s, c) => s + px * wide(c), 0)
