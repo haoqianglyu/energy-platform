@@ -13,7 +13,7 @@ export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 
 import { followPipes, followEnds } from './bends.js'
 import { SCHEMATIC_TYPES } from './library.js'
 import { mergeBindings, refOf, META_TYPES } from './bind.js'
-import { tplOf, templatePorts, hasPort, portSide, inlinePorts, routes2D, portOffset, box2D } from '../../twin/ports.js'
+import { tplOf, templatePorts, hasPort, portSide, inlinePorts, routes2D, portOffset, box2D, rotOf } from '../../twin/ports.js'
 import { MEDIA, autoLook } from '../../twin/state.js'
 
 const NODES = ['views', '2d', 'nodes']
@@ -640,7 +640,7 @@ export function swapPipe(ov, layout, id) {
 function portsAt(ov, p, layout, N) {
   const look = layout && autoLook(layout), bars = { ...obj(layout?.view2d?.bars), ...obj(getIn(ov, ['views', '2d', 'bars'])) }   // 自动底图合并出来的不带 bars，看改动层；手画的底图自己带
   return [p.from, p.to].map((e) => {
-    const m = endOf(e), d = m && arr(layout?.devices).find((x) => x.id === m[0]), o = d && isPos(N[m[0]]) && !bars[m[0]] && portOffset(d, m[1], box2D(d, look))
+    const m = endOf(e), d = m && arr(layout?.devices).find((x) => x.id === m[0]), o = d && isPos(N[m[0]]) && !bars[m[0]] && portOffset(d, m[1], box2D(d, look), rotOf(N[m[0]]))
     return o ? [N[m[0]][0] + o[0], N[m[0]][1] + o[1]] : null
   })
 }

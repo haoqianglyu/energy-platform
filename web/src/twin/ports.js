@@ -69,13 +69,18 @@ export function box2D(dev, look) {
 }
 
 const HAS_TYPE_PORT = new Set(['compressor', 'tank', 'filter', 'dryer', 'header', 'workshop', 'regulator', 'vent'])
-/** 接口相对设备中心的偏移 [dx, dy]（box：设备在图上的占位，不在表里的接口按 side 贴边）。不认识的接口 → null */
-export function portOffset(dev, p, box) {
+/** 朝向（views.2d.nodes[id] 的第三项）：只认 0 / 90 / 180 / 270，顺时针；别的当 0 */
+export const rotOf = (at) => { const r = ((+(at?.[2] ?? 0) % 360) + 360) % 360; return r % 90 === 0 ? r : 0 }
+const turn = ([x, y], r) => (r === 90 ? [-y, x] : r === 180 ? [-x, -y] : r === 270 ? [y, -x] : [x, y]).map((v) => v + 0)
+/** 接口朝外的方向 [±1, 0] / [0, ±1]（转过 rot 以后的） */
+export const portDir = (dev, p, rot = 0) => { const s = portSide(dev, p); return s && turn([s === 'in' ? -1 : 1, 0], rot) }
+/** 接口相对设备中心的偏移 [dx, dy]（box：设备在图上的占位，不在表里的接口按 side 贴边；rot：朝向，接口跟着图元转）。不认识的接口 → null */
+export function portOffset(dev, p, box, rot = 0) {
   const s = specs(dev)[p]
   if (!s) return null
   const i = s.side === 'in' ? 0 : 1
   const dx = s.x ?? (HAS_TYPE_PORT.has(dev.type) ? typePort(dev.type, 'h')[i] : (i ? 1 : -1) * (box?.w ?? 40) / 2)
-  return [dx, s.dy ?? 0]
+  return turn([dx, s.dy ?? 0], rot)
 }
 
 /** 一台设备的接入点（同一位置的几个口合成一个）：[{ x, y, side, ports: [口…], label }]，x / y 是图上的坐标。
@@ -84,7 +89,7 @@ export function anchorsOf(dev, at, box, allowed) {
   const out = new Map()
   for (const p of templatePorts(dev)) {
     if (allowed && !allowed.includes(p)) continue
-    const o = portOffset(dev, p, box)
+    const o = portOffset(dev, p, box, rotOf(at))
     if (!o) continue
     const k = `${o[0]},${o[1]}`
     if (!out.has(k)) out.set(k, { x: at[0] + o[0], y: at[1] + o[1], side: portSide(dev, p), ports: [] })
@@ -97,6 +102,35 @@ export function anchorsOf(dev, at, box, allowed) {
 export function inlinePorts(dev) {
   const ps = templatePorts(dev), ins = ps.filter((p) => portSide(dev, p) === 'in'), outs = ps.filter((p) => portSide(dev, p) === 'out')
   return ins.length === 1 && outs.length === 1 ? { in: ins[0], out: outs[0] } : null
+}
+
+const STUB = 16   // 转过的接口外面至少留这么长一截直管
+/** 有一头转过朝向的自动走线：两头各按接口朝向直着出一小段，再用最少的弯接上；不倒着插回接口，尽量不穿过设备，一样好取短的。
+ *  P / Q：接口的位置，dp / dq：接口朝外的方向，obs：设备占位（含两头自己） */
+export function turnRoute(P, dp, Q, dq, obs = []) {
+  const out = (p, d) => [p[0] + d[0] * STUB, p[1] + d[1] * STUB], a = out(P, dp), b = out(Q, dq)
+  const xs = [(a[0] + b[0]) / 2], ys = [(a[1] + b[1]) / 2]
+  for (const o of obs) { xs.push(o.x - o.w / 2 - STUB, o.x + o.w / 2 + STUB); ys.push(o.y - o.h / 2 - STUB, o.y + o.h / 2 + STUB) }
+  const cand = [[], ...xs.map((x) => [[x, a[1]], [x, b[1]]]), ...ys.map((y) => [[a[0], y], [b[0], y]]), [[b[0], a[1]]], [[a[0], b[1]]]]   // 一样好的取前面的：在正中间拐
+  let best = null
+  for (const mid of cand) {
+    const pts = [P, a, ...mid, b, Q].map(([x, y]) => [Math.round(x), Math.round(y)]).filter((q, i, l) => !i || q[0] !== l[i - 1][0] || q[1] !== l[i - 1][1])
+    let bad = 0, back = false, len = 0
+    for (let i = 1; i < pts.length; i++) {
+      const [p, q] = [pts[i - 1], pts[i]], v = [Math.sign(q[0] - p[0]), Math.sign(q[1] - p[1])]
+      if (v[0] && v[1]) back = true   // 斜的
+      const w = i > 1 && [Math.sign(p[0] - pts[i - 2][0]), Math.sign(p[1] - pts[i - 2][1])]
+      if (w && w[0] === -v[0] && w[1] === -v[1]) back = true   // 折回去
+      len += Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1])
+      const [x1, x2] = [Math.min(p[0], q[0]), Math.max(p[0], q[0])], [y1, y2] = [Math.min(p[1], q[1]), Math.max(p[1], q[1])]
+      if (i > 1 && i < pts.length - 1) bad += obs.filter((o) => x2 > o.x - o.w / 2 + 1 && x1 < o.x + o.w / 2 - 1 && y2 > o.y - o.h / 2 + 1 && y1 < o.y + o.h / 2 - 1).length
+    }
+    if (back) continue
+    const line = pts.filter((q, i, l) => !i || i === l.length - 1 || !((l[i - 1][0] === q[0] && q[0] === l[i + 1][0]) || (l[i - 1][1] === q[1] && q[1] === l[i + 1][1])))
+    const cost = bad * 1e6 + line.length * 1e3 + len
+    if (!best || cost < best.cost) best = { cost, line }
+  }
+  return best?.line || null
 }
 
 /** 一头或两头接在长母管（view2d.bars）上的自动走线（只用于 pipes_mode = manual）：从设备朝着母管的那条边出来，落到母管上最近的地方；
@@ -148,7 +182,12 @@ export function routes2D(layout, avoid = []) {
         pts = barRoute(end(p.a[0], A), end(p.b[0], B)); if (pts) out.push({ p, pts }); continue
       }
       if (!byPort) { pts = routePts(A, B, 'h', da?.type, db?.type, obs); if (pts) out.push({ p, pts }); continue }
-      const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B) : null
+      const ra = rotOf(V.nodes?.[p.a[0]]), rb = rotOf(V.nodes?.[p.b[0]])
+      const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A, ra) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B, rb) : null
+      if ((ra || rb) && oa && ob) {
+        pts = turnRoute([A.x + oa[0], A.y + oa[1]], portDir(da, p.a[1], ra), [B.x + ob[0], B.y + ob[1]], portDir(db, p.b[1], rb), obs)
+        if (pts) { out.push({ p, pts }); continue }
+      }
       if (portSide(da, p.a[1]) === 'in' && portSide(db, p.b[1]) === 'out') pts = routePts(B, A, 'h', db.type, da.type, obs, { o: ob, i: oa })?.reverse()
       else pts = routePts(A, B, 'h', da?.type, db?.type, obs, (oa || ob) && { o: oa, i: ob })
     }
