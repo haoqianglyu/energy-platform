@@ -14,6 +14,7 @@ MAX_NAME = 120
 RESERVED = re.compile(r"\W*(?:reserved|保留|预留|备用)[\s\d#_\-.()（）]*", re.I)   # 整个名称就是这个词；「备用电源电压」「保留时间」是真测点
 NEAR = 1000       # 离认出来的同样写法的地址超过这么远的不算：日期、章节号、页码
 RANGE_OPEN = re.compile(r"(?:\bto|至|到|~|～)\s*$", re.I)   # 「301007 to」下一行的「301012」是范围的另一头，不是新的一行
+ADDR = re.compile(r"\W*(?:0X[0-9A-F]+|[0-9A-F]+H?|[34]X\d+|[A-Z]{1,2}\d+)(?:\W.*)?")   # 可以带字母前缀（D100）、括号、范围
 ACCESS = {"R", "W", "RO", "RW", "WO", "R/W"}
 FILLER = re.compile(r"[\W\d_]*|[0-9A-F]+H?|0X[0-9A-F]+|[34]X\d+|TO|至|到|U?INT\d*|FLOAT\d*", re.I)   # 找名称时跳过的词：地址、类型、符号
 
@@ -46,9 +47,9 @@ def _claims(v, text: str) -> bool:
 
 
 def shape(word: str) -> str | None:
-    """一个词的写法：四位以上的数字记位数，短的只记是数字，括号里的不管；没有数字返回 None。"""
+    """一个词的写法：四位以上的数字记位数，短的只记是数字，括号里的不管；不像地址的（「状态1」「CH1_SP」）返回 None。"""
     w = re.sub(r"[(（][^)）]*[)）]?", "()", word.upper())
-    if not re.search(r"\d", w):
+    if not re.search(r"\d", w) or not ADDR.fullmatch(w):
         return None
     if re.fullmatch(r"0X[0-9A-F]+", w):
         return "0x#"
@@ -97,16 +98,23 @@ def missed(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> list
         if not own:
             loose.append(c["v"])   # 没指出出处或指错了：按地址认，免得同一行再补一遍
         for n in own:   # 一行原文认出几个测点（按位、分上下限）的只算一次
-            for k, _, w in _where(blocks, lines[n]):
+            for k, i, w in _where(blocks, lines[n]):
                 if _claims(c["v"], w):
                     seen.add((k, n))
-                    vals.setdefault(k, []).append(_val(w))
-    like = {k for k, n in Counter(k for k, _ in seen).items() if n >= MIN_SEEN}
+                    vals.setdefault(k, []).append((_val(w), i))
+    count = Counter(k for k, _ in seen)
+    cols, best = Counter(), Counter()   # 表格：一张表里认出来的行主要落在哪一列；零星落在别的列（枚举值、位号）的不拿来推
+    for k, n in count.items():
+        if blocks[vals[k][0][1]].get("col") is not None:
+            cols[k[:2]] += n
+    for (area, _), n in cols.items():
+        best[area] = max(best[area], n)
+    like = {k for k, n in count.items() if n >= MIN_SEEN and (k[:2] not in cols or cols[k[:2]] * 2 >= best[k[0]])}
     out = []
     for n, row in enumerate(lines):
         if n in used or _reserved(blocks, row) or n and RANGE_OPEN.search(blocks[lines[n - 1][-1]]["text"]):
             continue
-        got = next(((i, w) for k, i, w in _where(blocks, row) if k in like and min(vals[k]) - NEAR <= _val(w) <= max(vals[k]) + NEAR), None)
+        got = next(((i, w) for k, i, w in _where(blocks, row) if k in like and min(vals[k])[0] - NEAR <= _val(w) <= max(vals[k])[0] + NEAR), None)
         if got and not any(_claims(v, got[1]) for v in loose):
             out.append((n, *got))
     return out

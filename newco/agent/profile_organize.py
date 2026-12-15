@@ -271,7 +271,7 @@ def parse_rows(text: str | None, allowed: set[int], refs: set[int] = frozenset()
         for f in FIELDS:
             c = r.get(f)
             c = list(c) + [None] * 3 if isinstance(c, list) else [c, 0, []]
-            v, conf, src = _value(c[0]), c[1], c[2] if isinstance(c[2], list) else []
+            v, conf, src = None if c[0] == f == "key" else _value(c[0]), c[1], c[2] if isinstance(c[2], list) else []
             try:
                 conf = min(1.0, max(0.0, float(conf)))
             except (TypeError, ValueError):

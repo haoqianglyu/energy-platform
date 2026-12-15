@@ -82,6 +82,13 @@ class MissedTest(unittest.TestCase):
         self.assertEqual([(r["cells"]["addr"]["v"], r["cells"]["addr"]["flag"]) for r in rows],
                          [*((str(40000 + i), ["addr_source"]) for i in range(1, 5)), ("5", ["missed"])])   # 「5」写成 40005：标黄，但不当漏行
 
+    def test_enum_values_are_not_addresses(self):
+        """枚举、位号列在别的列里，AI 偶尔把几个当成地址引用：不能照着把剩下的枚举值都补成漏行。"""
+        bl = sheet(*((str(i), f"点{i}") for i in range(1, 11)), *(("", f"状态{i}", str(i)) for i in range(1, 9)))
+        at = [i for i, b in enumerate(bl) if b["col"] == 3]
+        rows = [*(row(str(i), 2 * i - 2) for i in range(1, 10)), *(row(str(i), at[i - 1]) for i in range(1, 5))]
+        self.assertEqual(missed(bl, rows), ["10"])
+
     def test_scope_is_respected(self):
         bl = pdf(*(f"4010{i} 点" for i in range(6)))
         self.assertEqual(PS.missed(bl, PO.Index(bl, [0, 1, 2, 3]).rows, [row(f"4010{i}", i) for i in range(3)]), [(3, 3, "40103")])   # 圈外的不补
