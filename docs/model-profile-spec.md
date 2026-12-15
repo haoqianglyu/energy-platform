@@ -27,8 +27,9 @@
 | 7 | 出处 | `manual` 写手册名称和版本（例如「××变频器用户手册 V1.0 附录 Modbus 通讯协议」） | 没写：`manual_missing`，提醒；看不出版本（没有 V1 / Rev.2 / 版本 / 第 N 版 / 年份）：`manual_version`，提醒 |
 | 8 | 默认告警 | 告警引用的测点在本点表里；比较符是 `>` `>=` `<` `<=`；默认阈值在可调范围 `bounds` 内 | 发布校验（`validate`，错误） |
 
-**量程、出处目前是提醒**；提交公共库（P2-09a）时是否升为错误由 P2-09a 定。这和原规划 4.4 表里这两项写的「必须写」有出入：
-现有点表几乎都没写量程、多数没写出处（见下面的快照），定成错误的话 `PROFILE_LINT_ENFORCE` 一开就全拦。
+**量程、出处平时是提醒，提交公共库时是错误**（P2-09a，`newco/model_review.py`）：没写量程（`range_missing`）、没写出处（`manual_missing`）的提交不了；
+看不出手册版本（`manual_version`）仍只提醒。`lint()` 本身的级别不变：现有点表几乎都没写量程、多数没写出处（见下面的快照），
+定成错误的话 `PROFILE_LINT_ENFORCE` 一开就全拦。
 
 发布校验（`newco/registry.py` 的 `validate_profile`）报的每一条问题都归为错误，规则名 `validate`，原文照搬。这份规范不改发布校验本身。
 
