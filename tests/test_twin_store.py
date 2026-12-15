@@ -134,7 +134,9 @@ class ApplyTest(unittest.TestCase):
                                                              {"id": "m2", "from": "c3:out", "to": "v1:in3"}]}}
         doc, issues = twin_store.apply(base("st-demo-01"), ov)
         self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m1"])
-        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "topology.pipes[1]")])
+        self.assertEqual(issues, [])   # 另一头是隐藏的节点：留着等恢复，不报
+        gone = {**ov, "assets": {}, "topology": {**ov["topology"], "pipes": [{"id": "m2", "from": "gone-1:out", "to": "v1:in3"}]}}
+        self.assertEqual([(i["code"], i["path"]) for i in twin_store.apply(base("st-demo-01"), gone)[1]], [("overlay_orphan", "topology.pipes[0]")])
         self.assertEqual(errors(doc), [])
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "topology": {"pipes_mode": "auto", "pipes": [{"from": "c1:out"}]}})
         self.assertEqual(doc["topology"], base("st-demo-01")["topology"])   # auto：改动层的 pipes 不用
@@ -455,9 +457,18 @@ class HideBridgeTest(unittest.TestCase):
         ov = {"schema": OV, "assets": {"hide": ["f1"]}, "topology": {"pipes_mode": "manual", "pipes": manual},
               "views": {"2d": {"pipes": {"m1": [[1, 1], [2, 2]]}}}}
         doc, issues = twin_store.apply(b, ov)
-        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m3"])   # 不自动接，连着 f1 的照旧去掉并报
-        self.assertEqual([(i["code"], i["path"]) for i in issues],
-                         [("overlay_orphan", "topology.pipes[0]"), ("overlay_orphan", "topology.pipes[1]")])
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m3"])   # 不自动接；连着 f1 的先不画、不报（恢复后原样回来）
+        self.assertEqual(issues, [])
+        self.assertEqual(doc["topology"]["hidden_ends"], ["d1:in", "v1:out"])
+        self.assertEqual(doc["topology"]["pipes_mode"], "manual")
+        # 编译后还带着 pipes_mode（前端按接口走线靠它），空出来的两个口不报 open_port；自动的图不带
+        lay = twin_store.build({"mode": "overlay", "content": ov}, lambda: copy.deepcopy(b), lambda d: d)
+        self.assertEqual(lay["topology"]["pipes_mode"], "manual")
+        self.assertEqual([i for i in lay["issues"] if i["code"] == "open_port" and any(k in i["msg"] for k in ("v1：接口 out ", "d1：接口 in "))], [])
+        auto = twin_store.build({"mode": "overlay", "content": {"schema": OV}}, lambda: copy.deepcopy(b), lambda d: d)
+        self.assertNotIn("pipes_mode", auto["topology"])
+        doc, issues = twin_store.apply(b, {**ov, "assets": {}})
+        self.assertEqual(([p["id"] for p in doc["topology"]["pipes"]], issues), (["m1", "m2", "m3"], []))
         self.assertEqual(doc["views"]["2d"]["pipes"], {"m1": [[1, 1], [2, 2]]})   # 手工走线不动
 
     def test_bridged_ends_not_quiet(self):

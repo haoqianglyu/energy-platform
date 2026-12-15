@@ -19,7 +19,7 @@ api._twin_layout 串起来；这里提供：
 类型不对的段整段忽略，记 overlay_bad。问题项只写位置（如 assets.hide[2]、views.2d.nodes 第 3 项），不写 id / 名称。
 隐藏（编辑器设计 §9 问题 B = A、§3.6）：指向隐藏节点的 patch / bindings / 坐标 / 3D 摆放静默忽略（不报 orphan），恢复后原样回来；
 管道是自动的时候，隐藏的节点恰好一进一出、介质相同，前一台直接连到后一台（_bridge），其余连着隐藏节点的管道照旧去掉；
-管道归人管（manual）时不自动接。
+管道归人管（manual）时不自动接：连着隐藏节点的管道留在改动层里、先不画（不报），恢复后原样回来。
 
 2D 坐标（PR-1 评审建议 1）：改动层只存人摆过的节点；没摆过的跟着底图走。底图网格坐标会随设备增删变（删掉同排中间一台，
 后面的整体左移），所以合并时没摆过的节点如果和已摆的节点重叠，就沿同一行往右挪到空位；底图没给坐标的节点（空压站底图
@@ -190,13 +190,18 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     # ---- pipes ----
     ot = section(ov, "topology", dict, "topology")
     if ot.get("pipes_mode") == "manual":
-        pipes = []
+        pipes, cut = [], set()
         for i, p in enumerate(section(ot, "pipes", list, "topology.pipes")):
             if ends_ok(p):
                 pipes.append(p)
+            elif isinstance(p, dict) and _touches(p, hidden):   # 另一头是隐藏的节点：不报；空出来的接口也不报 open_port（同 auto）
+                cut |= {e for e in (p.get("from"), p.get("to")) if port_ok(e)}
             else:
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
         topo["pipes"], topo["pipes_mode"] = pipes, "manual"   # 编译后带给前端：手画的图按接口走线（web/src/twin/ports.js routes2D）
+        cut -= {e for p in pipes for e in (p["from"], p["to"])}
+        if cut:
+            topo["hidden_ends"] = sorted(cut)
     elif isinstance(topo.get("pipes"), list):   # auto：底图的管道，去掉连着隐藏节点的；patch 换了模板后接口没了的也去掉
         # 问题 B = A：隐藏的节点恰好一进一出、介质相同 → 前一台直接连到后一台（_bridge）；其余连着隐藏节点的照旧去掉。
         # 走线：两根旧管道都有走线时新管道用两段首尾相接的走线（冷站这类坐标式图只画有走线的管道），否则不带；旧 id 的走线都拿掉

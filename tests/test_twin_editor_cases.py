@@ -26,7 +26,7 @@ def auto_base(name):
 
 def slim(lay: dict) -> dict:
     """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。"""
-    out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "view") if k in d} for d in lay["devices"]],
+    out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view") if k in d} for d in lay["devices"]],
            "links": lay["links"],
            "topology": {"pipes": [{"id": p["id"], "a": p["a"], "b": p["b"]} for p in lay["topology"]["pipes"]]}}
     if isinstance(lay.get("title"), str):
@@ -43,8 +43,14 @@ def dump(data: dict) -> str:
         return json.dumps(v, ensure_ascii=False, separators=(", ", ": "))
 
     st = ",\n".join(f"  {one(k)}: {one(v)}" for k, v in data["stations"].items())
+    ps = ",\n".join(f"  {one(k)}: {one(v)}" for k, v in data["ports"].items())
     cs = ",\n".join(f"  {one(c)}" for c in data["cases"])
-    return f'{{"stations": {{\n{st}\n}},\n"cases": [\n{cs}\n]}}\n'
+    return f'{{"stations": {{\n{st}\n}},\n"ports": {{\n{ps}\n}},\n"cases": [\n{cs}\n]}}\n'
+
+
+def own_ports(base: dict) -> dict:
+    """自动底图里收窄过接口的资产（储气罐按空压机台数、总管只给 [a, b]）：前端即时合并 manual 管道时按它判断接口在不在（F2）。"""
+    return {a["id"]: a["ports"] for a in base.get("assets") or [] if isinstance(a.get("ports"), list)}
 
 
 class EditorCasesTest(unittest.TestCase):
@@ -52,13 +58,16 @@ class EditorCasesTest(unittest.TestCase):
         data = json.loads(CASES.read_text(encoding="utf-8"))
         bases = {n: auto_base(n) for n in {c["station"] for c in data["cases"]}}
         stations = {n: slim(twin_site.compile_site(b)) for n, b in sorted(bases.items())}
+        ports = {n: own_ports(b) for n, b in sorted(bases.items())}
         expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], c["overlay"])[0])) for c in data["cases"]]
         if os.environ.get("UPDATE_TWIN_EDITOR_CASES") == "1":
             data["stations"] = stations
+            data["ports"] = ports
             for c, e in zip(data["cases"], expect):
                 c["expect"] = e
             CASES.write_text(dump(data), encoding="utf-8")
         self.assertEqual(data["stations"], stations, "自动底图变了：UPDATE_TWIN_EDITOR_CASES=1 重新生成")
+        self.assertEqual(data["ports"], ports, "自动底图的接口收窄变了：UPDATE_TWIN_EDITOR_CASES=1 重新生成")
         for c, e in zip(data["cases"], expect):
             self.assertEqual(c["expect"], e, c["name"])
 
