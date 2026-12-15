@@ -55,6 +55,17 @@ async function gatewayCredentials(gid, confirm_id) {
     action: res.headers.get('x-credential-action'), brokerSync: res.headers.get('x-broker-sync') }
 }
 
+// 点表 AI 导入上传：请求体就是文件字节（不用 multipart），参数都在查询串里。confirm=true = 用户已勾选「会发给大模型」
+async function uploadProfileImport(params, file) {
+  const path = `/admin/profile-imports?${qs({ ...params, confirm: true })}`
+  if (useMock()) return req('POST', path, { size: file.size })
+  const res = await fetch(BASE + path, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream' }, body: file })
+  const json = await res.json().catch(() => null)
+  if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json))
+  if (!json?.id) throw new ApiError(0, '回复没收全')   // 201 到了、正文断在半路：已经建了任务，按「没收到回复」处理，不能当成功也不能让人直接重传
+  return json
+}
+
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '')).toString()
 export const api = {
   agents: (params = {}) => req('GET', `/admin/agents?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}；下拉用 view=brief
@@ -135,6 +146,11 @@ export const api = {
   createProfile: (id, b) => req('POST', `/admin/models/${id}/profiles`, b),
   profilePlan: (b) => req('POST', '/admin/models/profile-plan', b),   // 点表上传预演：逐行校验 + 自动轮询块，只算不存（P1-20）
   publishProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/publish`, { confirm: true }),
+  // 点表 AI 导入（P2-30b，开关 PROFILE_AI_IMPORT，只给平台管理员）
+  uploadProfileImport,
+  profileImports: (params = {}) => req('GET', `/admin/profile-imports?${qs(params)}`),   // 不带抽取 / 整理结果
+  profileImport: (id) => req('GET', `/admin/profile-imports/${id}`),   // 带抽出的全部文字，可能很大
+  cancelProfileImport: (id) => req('POST', `/admin/profile-imports/${id}/cancel`, { confirm: true }),
   retireProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/retire`, { confirm: true }),
   // 项目设备配置（/api/admin/*，二期第 7 / 8 段；PROJECT_DEVICE_CONFIG 关时 404，客户侧 403）
   gatewayConfig: (gid) => req('GET', `/admin/gateways/${gid}/device-config`),

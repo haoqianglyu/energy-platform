@@ -430,3 +430,4 @@ export const modelInfo = (id) => { const m = db.models.find((x) => x.id === id);
 export const profileRows = () => db.profiles
 /** 配入时校验 spec_id 用（mockDevcfg.js） */
 export const specRow = (id) => db.specs.find((x) => x.id === id) || null
+export const modelVariants = (id) => db.variants.filter((v) => v.model_id === id)
