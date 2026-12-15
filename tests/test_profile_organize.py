@@ -215,6 +215,23 @@ class OrganizeTest(unittest.TestCase):
             rows = run(FakeModel(lambda p: reply(p, lose)), bl).result["rows"]
             self.assertEqual((len(rows), sum(r.get("flag") == ["one_pass"] for r in rows)), (60, int(lose)))
 
+    def test_lost_row_with_other_function_code_comes_back(self):
+        """03 和 04 区同一个地址是两个点：一个出了，另一个被推掉的照样补回。"""
+        bl = blocks(60)
+
+        def reply(p):
+            rows = [{**r, "fc": ["03", 0.9, r["addr"][2]]} for r in json.loads(rows_for(p))["rows"]]
+            if "前后文·后文" in p:
+                nxt = int(re.search(r"前后文·后文.*?\[(\d+)\]", p, re.S)[1])
+                rows.append({"name": ["另一个点", 0.9, [nxt]], "addr": [bl[nxt + 1]["text"], 0.9, [nxt + 1]], "fc": ["04", 0.9, [nxt]]})
+            return json.dumps({"rows": rows}, ensure_ascii=False)
+        rows = run(FakeModel(reply), bl).result["rows"]
+        self.assertEqual((len(rows), rows[-1]["cells"]["fc"]["v"], rows[-1]["flag"]), (61, "04", ["one_pass"]))
+
+    def test_big_word_table_first_chunk_sees_note_after_it(self):
+        bl = [{"table": 1, "row": r, "col": 1, "text": "x"} for r in range(300)] + [{"para": 1, "text": "所有读数的倍率为 0.1"}]
+        self.assertEqual(PO.notes(bl, list(range(40)), PO.Index(bl, list(range(301)))), [300])
+
     def test_point_split_between_chunks(self):
         """名称在上一片末行、地址在下一片首行：两片都看得到对方几行，归地址所在的那片，只出一行。"""
         bl = [{"page": 1, "line": i, "text": f"x{i}"} for i in range(80)]

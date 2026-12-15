@@ -182,16 +182,17 @@ def notes(blocks: list[dict], part: list[int], ix: Index) -> list[int]:
     rows, areas = ix.rows, {_area(blocks[i]) for i in part}
     lo, hi = ix.at[part[0]], ix.at[part[-1]]
     ok = {n for n in ix.hits if not lo <= n <= hi and _area(blocks[rows[n][0]]) in areas}
+    near = set()   # 表外正文：离表近就算，不管离本片多远（大表的前几片也要看到表后面的话）
     if "table" in blocks[part[0]]:
         span = [n for n, r in enumerate(rows) if _area(blocks[r[0]]) in areas]
         for step, n in ((-1, span[0] - 1), (1, span[-1] + 1)):
             for _ in range(NEAR_LINES):
                 if not 0 <= n < len(rows) or "para" not in blocks[rows[n][0]]:
                     break
-                ok |= {n} & set(ix.hits)
+                near |= {n} & set(ix.hits)
                 n += step
     out, size = [], 0
-    for d, n in sorted((min(abs(n - lo), abs(n - hi)), n) for n in ok):
+    for d, n in sorted((0 if n in near else min(abs(n - lo), abs(n - hi)), n) for n in ok | near):
         k = sum(len(_line(i, blocks[i])) for i in rows[n])
         if d <= NOTE_LINES and size + k <= NOTE_CHARS:   # 太长的一条跳过，后面短的照带
             out += rows[n]
@@ -386,7 +387,7 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
     calls: list[dict] = []
     spent = 0.0
 
-    def ask(prompt: str, part: list[int], refs: list[int], no: int, p: int) -> list[dict]:
+    def ask(prompt: str, part: list[int], refs: list[int], no: int, p: int, off: list) -> list[dict]:
         nonlocal spent
         allowed, msgs = set(part), _msgs(prompt)
         for attempt in range(2):
@@ -414,7 +415,7 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
             if r.finish_reason == "length":
                 raise TooLong
             try:
-                return parse_rows(r.content, allowed, set(refs), lost)
+                return parse_rows(r.content, allowed, set(refs), off)
             except (ValueError, AttributeError):
                 log.warning("第 %d 片第 %d 遍输出不是要的 JSON（第 %d 次）", no, p, attempt + 1)
                 msgs = [*msgs, {"role": "assistant", "content": r.content or ""}, {"role": "user", "content": "上面的输出不是要求的 JSON。请只输出 {\"rows\": [...]} 这一个 JSON 对象。"}]
@@ -439,22 +440,24 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
     todo, no = list(parts), 0
     try:
         while todo:
-            part, no = todo.pop(0), no + 1
+            part, no, off = todo.pop(0), no + 1, []
             refs, edge = notes(blocks, part, ix), edges(blocks, part, ix)
             prompt = _prompt(blocks, part, heads, refs, edge)
             refs = [*refs, *edge[0], *edge[1]]
             try:
-                rows += _mark_notes(compare(blocks, *(ask(prompt, part, refs, no, p) for p in range(1, PASSES + 1))), blocks, part)
+                rows += _mark_notes(compare(blocks, *(ask(prompt, part, refs, no, p, off) for p in range(1, PASSES + 1))), blocks, part)
+                lost += off   # 这一片成了才算：写不下要重拆的，第一遍的不要
             except TooLong:   # 写不下就对半拆，两遍都重来（两遍看到的内容要一样才好比对）；多花的费用照样受单次上限管
                 halves = halve(blocks, part)
                 if not halves:
                     raise Stop(TRUNCATED) from None
                 log.info("第 %d 片一次写不下，拆成两片", no)
                 todo[:0] = halves
-        have = {_norm(r["cells"]["addr"]["v"]) for r in rows}
-        for r in lost:   # 两片互相推，哪片都没出的：补回来，按只有一遍标黄
-            if (a := _norm(r["addr"][0])) not in have:
-                have.add(a)
+        have = [[_norm(r["cells"][f]["v"]) for f in ("addr", "fc", "name")] for r in rows]
+        for r in lost:   # 两片互相推，哪片都没出的：补回来，按只有一遍标黄。同地址要功能码也相同（或有一边没写、名称相同）才算出过了
+            a, fc, name = (_norm(r[f][0]) for f in ("addr", "fc", "name"))
+            if not any(x == a and (y == fc or None in (y, fc) and z == name) for x, y, z in have):
+                have.append([a, fc, name])
                 rows += compare(blocks, [r], [])
     except Stop as e:
         err = str(e)
