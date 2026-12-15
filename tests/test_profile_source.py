@@ -126,6 +126,22 @@ class MissedTest(unittest.TestCase):
         bl = sheet(*((str(i), f"点{i}") for i in range(1, 11)))
         self.assertEqual(missed(bl, [row(str(i), 2 * i - 2) for i in range(1, 4)]), [str(i) for i in range(4, 11)])
 
+    def test_title_splits_long_gaps(self):
+        bl = sheet(*((str(i), f"点{i}") for i in range(1, 7)), *((str(i), f"线圈{i}") for i in (1, 2, 3)), ("二、参数", ""), *((str(i), f"参数{i}") for i in (7, 8, 9)))
+        self.assertEqual(missed(bl, [row(str(i), 2 * i - 2) for i in range(1, 7)]), ["1", "2", "3", "7", "8", "9"])
+
+    def test_neighbour_in_another_notation_is_not_the_other_half(self):
+        bl = sheet(*((str(i), f"点{i}") for i in (90, 95, 100)), ("0101", "另一个"), *((f"0{i}", f"甲{i}") for i in (201, 202, 203)))
+        rows = [row("90", 0), row("95", 2), row("100", 4), *(row(f"0{i}", 2 * k + 8) for k, i in enumerate((201, 202, 203)))]
+        rows[2]["cells"]["addr"]["src"].append({"b": 6})
+        rows[2]["cells"]["type"]["v"] = "float32"
+        self.assertEqual(missed(bl, rows), ["0101"])
+
+    def test_short_address_alone_on_a_pdf_line(self):
+        rows = [row(str(i), i - 1) for i in (1, 2, 3)]
+        self.assertEqual(missed(pdf("1 R 电压", "2 R 电流", "3 R 功率", "4", "频率"), rows), ["4"])
+        self.assertEqual(missed(pdf("1 R 电压", "2 R 电流", "3 R 功率", "12", "第二章"), rows), [])   # 页码
+
     def test_address_wrapped_onto_its_own_pdf_line(self):
         self.assertEqual(missed(pdf("40101 电压", "40102 电流", "40103 功率", "40104", "频率"), [row(f"4010{i}", i - 1) for i in (1, 2, 3)]), ["40104"])
 

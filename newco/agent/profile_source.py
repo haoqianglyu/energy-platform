@@ -110,7 +110,7 @@ def _v(row: dict, f: str):
 def missed(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> list[tuple[int, int, str, int]]:
     """没被认领的地址行：[(第几行原文, 块下标, 地址, 这一条代表几行)]。lines = 圈的范围里按行归拢的块（profile_organize.Index.rows）。"""
     at = {i: n for n, r in enumerate(lines) for i in r}
-    used, seen, loose, vals = set(), set(), [], {}
+    used, seen, loose, vals, read = set(), set(), [], {}, {}
     for r in rows:
         c = r["cells"]["addr"]
         if c["v"] is None:
@@ -128,8 +128,9 @@ def missed(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> list
                 if rank == min(h[0] for h in hit):   # 「序号 1 | 地址 0x0001」两格都对得上：取 AI 指的那格，再取写法一样的
                     seen.add((k, n))
                     vals.setdefault(k, []).append((_val(w), i))
+                    read[n] = w
                     used |= {at[j] for m in (n + 1, n + 2, n + 3) if m < len(lines) for k2, j, w2 in _where(blocks, lines[m])   # 高低字各占一行、合成一个 32 位测点
-                             if j in cited and k2[:2] == k[:2] and 0 < _step(w, w2) < _regs(_v(r, "type"))}
+                             if j in cited and k2[:2] == k[:2] and (k2 == k or "col" not in blocks[i]) and 0 < _step(w, w2) < _regs(_v(r, "type"))}
     count = Counter(k for k, _ in seen)
     cols, best = Counter(), Counter()   # 表格：一张表里认出来的行主要落在哪一列；零星落在别的列（枚举值、位号）的不拿来推
     for k, n in count.items():
@@ -140,13 +141,17 @@ def missed(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> list
     like = {k for k, n in count.items() if n >= MIN_SEEN and (k[:2] not in cols or cols[k[:2]] * 2 >= best[k[0]])}
     runs, known = [[]], {(k[:2], v) for k, vs in vals.items() for v, _ in vs}
     for n, row in enumerate(lines):
-        if n in used:
-            runs.append([])
         if n in used or _reserved(blocks, row) or n and RANGE_OPEN.search(blocks[lines[n - 1][-1]]["text"]):
+            runs.append([])
             continue
         got = next(((i, w, (k[:2], _val(w)) in known) for k, i, w in _where(blocks, row) if k in like and min(vals[k])[0] - NEAR <= _val(w) <= max(vals[k])[0] + NEAR), None)
+        one = blocks[row[0]]["text"].strip()
+        if not got and "col" not in blocks[row[0]] and one.isdecimal() and n - 1 in read and _step(read[n - 1], one) == 1:
+            got = (row[0], one, False)   # PDF 单独一行的短数字多半是页码；紧跟在认出来的上一个地址后面、正好大 1 的才算
         if got and not any(_claims(v, got[1]) for v in loose):
             runs[-1].append((n, *got))
+        else:   # 标题、保留行把两段隔开，不合在一起算
+            runs.append([])
     out = []
     for run in runs:   # 中间没有一行认出来的一大段，地址又和认出来的重复：多半是故障码之类的另一张表，只留一条。不重复的再长也逐行补，免得真漏的没法补全
         many = len(run) >= MIN_RUN and sum(x[3] for x in run) >= MIN_SEEN
