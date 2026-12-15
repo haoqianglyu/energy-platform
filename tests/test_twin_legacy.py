@@ -76,6 +76,11 @@ class LegacyUpgradeTest(unittest.TestCase):
         self.assertEqual(([a["id"] for a in doc["assets"]], doc["topology"]["pipes"], doc["signals"]), (["a", "b", "c", "d"], [], [["a", "b"]]))
         twin_site.compile_site(doc)
 
+    def test_links_of_wrong_type_ignored(self):
+        for bad in (5, True, "x", {"a": 1}):
+            doc, _ = twin_legacy.upgrade({"version": 1, "devices": [{"id": "c1", "type": "compressor"}], "links": bad})
+            self.assertEqual(doc["topology"]["pipes"], [], bad)
+
     def test_fixture_for_the_front_end(self):
         data = {n: dict(zip(("old", "new"), both(n)[:2])) for n in FILES}
         if os.environ.get("UPDATE_TWIN_LEGACY") == "1":
