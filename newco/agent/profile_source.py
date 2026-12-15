@@ -11,6 +11,8 @@ import math
 import re
 from collections import Counter
 
+from ..profile_checks import parse_scale
+
 MIN_SEEN = 3      # 同样位置、同样写法至少认出过这么多行，才拿它当地址的样子
 HEAD_WORDS = 3    # PDF 的一行只看开头这么多个词
 MAX_NAME = 120
@@ -178,17 +180,13 @@ def _mixed(blocks: list[dict], rows: list[dict]) -> None:
     cols: dict[tuple, tuple[list, list]] = {}
     for r in rows:
         cell = r["cells"].get("scale") or {}
-        src = cell.get("src") or []
-        try:
-            v = float(cell.get("v"))   # 模型有时写成字符串 "10"
-        except (TypeError, ValueError):
-            continue
-        if not 0 < v < math.inf or len(src) != 1 or "col" not in (b := blocks[src[0]["b"]]):
+        v, src = parse_scale(cell.get("v"))[0], cell.get("src") or []   # 和导入时一样认「x10」「1/10」
+        if v is None or not 0 < v < math.inf or len(src) != 1 or "col" not in (b := blocks[src[0]["b"]]):
             continue
         ns = {float(x) for x in re.findall(r"[×xX*]\s*(\d+(?:\.\d+)?)", b["text"]) or re.findall(r"\d+(?:\.\d+)?", b["text"])}   # 「0–100% × 10」看乘号后面的
         if len(ns) != 1 or (n := ns.pop()) <= 1:
             continue
-        side = 0 if math.isclose(v, n) else 1 if math.isclose(v * n, 1, rel_tol=1e-6) else None
+        side = 0 if math.isclose(v, n) else 1 if math.isclose(v * n, 1, rel_tol=0.01) else None
         if side is not None:
             cols.setdefault((b.get("sheet"), b.get("page"), b.get("table"), b["col"]), ([], []))[side].append(cell)
     for copied, inverted in cols.values():

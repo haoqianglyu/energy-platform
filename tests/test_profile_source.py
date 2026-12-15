@@ -210,6 +210,7 @@ class MixedScaleTest(unittest.TestCase):
     def test_both_sides_are_flagged(self):
         self.assertEqual(self.flags(("100", 0.01), ("1", 1), ("x10", 10.0)), [["scale_mixed"], None, ["scale_mixed"]])
         self.assertEqual(self.flags(("0–100% × 10", "10"), ("0–100% × 10", 0.1)), [["scale_mixed"]] * 2)   # 值写成字符串、原文带量程
+        self.assertEqual(self.flags(("60", "x60"), ("60", 0.0167)), [["scale_mixed"]] * 2)   # 照抄乘号、倒数取过整
 
     def test_consistent_column_is_left_alone(self):
         self.assertEqual(self.flags(("100", 0.01), ("1", 1), ("0.1", 0.1), ("1000", 0.001)), [None] * 4)   # 精度照抄、×1 不算方向
