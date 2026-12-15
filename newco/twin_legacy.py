@@ -1,6 +1,7 @@
 """旧格式（version 1）的孪生图文件 → schema 2 文档（编辑器设计 §4.10，F5「手画图的老站接着编辑」）。
 
-纯函数，不连库。转完 2D 和转之前一样；3D 只差一处：只进一根管的储气罐，进口低约 35 厘米（模板的进口从 in1 起，同自动图）。
+纯函数，不连库。1、2、3 号空压站转完 2D 和转之前一样，3D 只差一处：只进一根管的储气罐，进口低约 35 厘米（模板的进口从 in1 起，同自动图）。
+其他旧文件可能有对不上的（多绑的测点、没有对应模型的设备、接不上的线、写在图上的压力设定），一律写进返回的第二项，给编辑器提示。
 类型换成对应的模板，连线（links）换成管道，尺寸（size，m）换成 3D 模型参数。
 3D 参数的规则同前端 web/src/twin/legacy3d.js（看板画旧格式时用的就是它），两边由 web/tests/twin-legacy-upgrade.vitest.js 拿
 tests/fixtures/twin_legacy_upgrade.json 核对。旧格式的 pos 本来就不用（3D 位置从 2D 推），不带过来。
@@ -19,6 +20,9 @@ TEMPLATE = {"compressor": "compressor.screw", "tank": "tank.vertical", "dryer": 
             "chiller": "chiller.screw", "tower": "tower.crossflow", "water_header": "header.water", "zone": "zone.ahu"}
 CARD = "generic.card"
 META = ("label", "unit", "dp", "ma")
+QUIET = ("compressor", "tank", "header")   # 看板只画自己认识的测点：多绑的本来就不显示，去掉就行，不用换成读数卡片
+EXTRA = ("view", "label_mode", "status_of", "part_of")   # 除了 PASS_KEYS，照抄的字段（schema 2 写法一样）
+PRESSURE = ("load_mpa", "unload_mpa", "target_mpa")   # schema 2 只认设备台账里的
 
 
 def _mm(v, f) -> int:
@@ -50,23 +54,35 @@ def _params(d: dict) -> dict | None:
 def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]:
     """返回 (schema 2 文档, 和原来不一样的地方)。不改入参；结构不对的项原样跳过（调用方先 reconcile、转完再 compile）。"""
     T = templates if templates is not None else twin_site.load_templates()
-    doc, notes = copy.deepcopy(doc), []
+    doc, why = copy.deepcopy(doc), {}
 
-    def note(i, msg):
-        notes.append({"level": "warn", "code": "convert_changed", "path": f"devices[{i}]", "msg": f"devices[{i}]：{msg}"})
+    def note(d, msg):   # 同一种变化的几台合成一条
+        why.setdefault(msg, []).append(str(d.get("name") or d["id"]))
 
     devs = [d for d in doc.get("devices") or [] if isinstance(d, dict) and isinstance(d.get("id"), str)]
     assets, binds, typ = [], {}, {}
-    for i, d in enumerate(devs):
+    for d in devs:
         pts = d.get("points") if isinstance(d.get("points"), dict) else {}
         meta = d.get("values_meta") if isinstance(d.get("values_meta"), dict) else {}
         kind = d.get("type") if isinstance(d.get("type"), str) else None
         tpl = TEMPLATE.get(kind, CARD)
-        if tpl not in T or any(k not in (T[tpl].get("points") or {}) for k in pts):
+        more = [k for k in pts if k not in ((T.get(tpl) or {}).get("points") or {})]
+        if more and kind in QUIET:
+            pts = {k: v for k, v in pts.items() if k not in more}
+            note(d, f"多绑的测点（{'、'.join(more)}）图上本来就不显示，没有带过来")
+        elif tpl not in T or more:
             tpl = CARD
-        if tpl == CARD and kind != "sensor":
-            note(i, "这台的读数比对应的图元多，改用读数卡片画" if kind in TEMPLATE else "没有对应的图元，改用读数卡片画")
-        a = {k: d[k] for k in twin_site.PASS_KEYS if k in d}
+        if tpl == CARD:
+            note(d, "改用读数卡片画，3D 里是一个柜子；没绑测点的显示「无测点」" if kind == "sensor" else
+                 "读数比对应的图元多，改用读数卡片画：读数都在，但不再显示运行、故障状态，也不接管道，3D 里是一个柜子" if kind in TEMPLATE else
+                 "没有对应的图元，改用读数卡片画，3D 里是一个柜子")
+        elif not _params(d):
+            note(d, "3D 模型换成图元自带的，大小和原来不一样")
+        if kind not in QUIET and any(not isinstance(meta.get(k), dict) for k in pts):
+            note(d, "有读数原来没写名称和单位，转完按图元的显示，状态也可能跟着变")
+        if any(k in d for k in PRESSURE):
+            note(d, "图上写的加载、卸载、目标压力没有带过来，要在设备台账里填")
+        a = {k: d[k] for k in (*twin_site.PASS_KEYS, *EXTRA) if k in d}
         a.update(id=d["id"], template=tpl)
         if tpl != CARD and (p := _params(d)):
             a["params"] = p
@@ -83,7 +99,7 @@ def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]
     ins = lambda t: [p for p in T[t].get("ports") or [] if re.fullmatch(r"in\d*|a|suction", p)]
     outs = lambda t: [p for p in T[t].get("ports") or [] if re.fullmatch(r"out\d*|b\d*|discharge", p)]
     used: dict[str, list[str]] = {}
-    pipes, lost = [], 0
+    pipes, lost, name = [], [], {d["id"]: str(d.get("name") or d["id"]) for d in devs}
 
     def take(aid, ports):
         p = next((x for x in ports if x not in used.get(aid, [])), None)
@@ -94,13 +110,14 @@ def upgrade(doc: dict, templates: dict | None = None) -> tuple[dict, list[dict]]
         a, b = lk
         pa, pb = take(a, outs(typ[a])), take(b, ins(typ[b]))
         if not pa or not pb or a == b:
-            lost += 1
+            lost.append(f"{name[a]} → {name[b]}")
             continue
         used.setdefault(a, []).append(pa)
         used.setdefault(b, []).append(pb)
         pipes.append({"id": f"p{len(pipes) + 1}", "from": f"{a}:{pa}", "to": f"{b}:{pb}", "medium": "air"})
+    notes = [{"level": "warn", "code": "convert_changed", "path": "devices", "msg": f"{'、'.join(who)}：{msg}"} for msg, who in why.items()]
     if lost:
-        notes.append({"level": "warn", "code": "convert_changed", "path": "links", "msg": f"links：{lost} 根连线没有空着的接口可接，没有带过来"})
+        notes.append({"level": "warn", "code": "convert_changed", "path": "links", "msg": f"{len(lost)} 根连线没有空着的接口可接，没有带过来，要自己补画：{'、'.join(lost)}"})
     for a in assets:   # 没接的口收起来，免得一转就多出一串「没有连接」
         ports = T[a["template"]].get("ports") or []
         if ports and used.get(a["id"]) and len(used[a["id"]]) < len(ports):
