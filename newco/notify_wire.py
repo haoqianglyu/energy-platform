@@ -73,7 +73,11 @@ class WireError(ValueError):
 
 
 class ResolveError(WireError):
-    """域名没解析出来（本机或上游 DNS 的问题，可重试）；解析到内网地址不算这一类。"""
+    """域名没解析出来（本机或上游 DNS 的问题，可重试）；解析到内网地址是下面那一类。"""
+
+
+class BadAddressError(WireError):
+    """域名解析到内网或非法地址（官方域名不会这样，多半是本机 DNS 被劫持）：不可重试，算本机侧。"""
 
 
 # ---------------- 白名单 + 防 SSRF ----------------
@@ -98,9 +102,9 @@ def _resolve_public(host: str, resolve) -> list[str]:
     try:
         ok = bool(ips) and all(_public_ip(ip) for ip in ips)
     except (ValueError, TypeError, AttributeError):
-        raise WireError("域名解析到非法地址") from None
+        raise BadAddressError("域名解析到非法地址") from None
     if not ok:
-        raise WireError("域名解析到内网或保留地址")
+        raise BadAddressError("域名解析到内网或保留地址")
     return ips
 
 
@@ -352,6 +356,12 @@ def render_test(channel_name: str, now: dt.datetime) -> str:
     return f"刻度云通知测试：{_cut(channel_name, 200)}，{_fmt_time(now)}"
 
 
+def render_system(title: str, fields, now: dt.datetime, hint: str = "") -> str:
+    """发给兜底群的系统消息。fields = [(名称, 值)]；字符串是人填的显示名（渠道名、站名），逐个 redact_free 并截短。"""
+    lines = [f"【系统消息】{title}", *(f"{k}：{_cut(redact_free(v) if isinstance(v, str) else v, 200)}" for k, v in fields), f"时间：{_fmt_time(now)}"]
+    return "\n".join(lines + ([hint] if hint else []))
+
+
 # ---------------- 发送结果分类 ----------------
 @dataclass(frozen=True)
 class Outcome:
@@ -360,7 +370,7 @@ class Outcome:
     http_status: int | None = None
     errcode: int | None = None
     error: str = ""                # 已脱敏、≤ 300 字
-    local: bool = False            # 本机侧失败（解析失败 / 繁忙、总时长用完）：照样按次数重试，但不计入渠道连续失败
+    local: bool = False            # 本机侧失败（解析失败 / 繁忙 / 到内网、总时长用完）：不计入渠道连续失败；重不重试看 retryable
 
 
 def classify(kind: str, http_status: int | None, body: bytes | str | None = None, exc: BaseException | None = None,
@@ -406,7 +416,11 @@ _RE_QS = re.compile(r"(?i)\b(key|access_token|sign|secret|token)=[^&\s\"'<>]+")
 _RE_SEC = re.compile(r"\bSEC[0-9A-Za-z]{16,}")
 _RE_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _RE_HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b")
-_RE_MOBILE = re.compile(r"(?<!\d)(1\d{2})\d{4}(\d{4})(?!\d)")
+# 手机号：连写 11 位；带 86 / +86 / 0086 前缀；3-4-4 用一个空格或短横线隔开（前后还连着「数字-」的是更长的编号，不算）
+_RE_MOBILE = re.compile(r"(?<!\d)1\d{10}(?!\d)"
+                        r"|(?<!\d)(?:\+|00)?86[ \u3000-]?1[3-9]\d[ \u3000-]?\d{4}[ \u3000-]?\d{4}(?!\d)"
+                        r"|(?<!\d)(?<!\d-)1[3-9]\d[ \u3000-]?\d{4}[ \u3000-]?\d{4}(?!\d)(?!-\d)")
+_RE_URL = re.compile(r"(?i)https?://\S+")
 
 
 def redact(text, *known, limit: int = 300) -> str:
@@ -419,8 +433,13 @@ def redact(text, *known, limit: int = 300) -> str:
     s = _RE_SEC.sub("SEC***", s)
     s = _RE_UUID.sub("***", s)
     s = _RE_HEX.sub("***", s)
-    s = _RE_MOBILE.sub(r"\1****\2", s)
+    s = _RE_MOBILE.sub(lambda m: re.sub(r"\D", "", m[0])[-11:][:3] + "****" + m[0][-4:], s)
     return s if len(s) <= limit else s[:limit - 1] + "…"
+
+
+def redact_free(text) -> str:
+    """人填的显示名（渠道名、站名）进系统消息和审计前：网址整段打码，其余同 redact。认不出登录名和没有特征的短密钥。"""
+    return redact(_RE_URL.sub("***", str(text)))
 
 
 # ---------------- 发送 ----------------
@@ -585,6 +604,8 @@ def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_m
         return Outcome("failed", True, None, None, "域名解析繁忙，稍后重试", local=True)
     except ResolveError as e:
         return Outcome("failed", True, None, None, str(e), local=True)
+    except BadAddressError as e:
+        return Outcome("failed", False, None, None, str(e), local=True)
     except (WireError, TypeError, ValueError) as e:   # TypeError / ValueError：payload 不能序列化
         msg = str(e) if isinstance(e, WireError) else "报文不能序列化"
         return Outcome("failed", False, None, None, redact(msg, *known))

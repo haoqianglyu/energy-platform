@@ -2,7 +2,7 @@
 
 每轮：领到点的 notify_task → 判跳过 → 按订阅路由 → 展开成 notify_delivery（每渠道一行，queued）；
 再一条一条发：短事务领一条（发送前重判）→ 事务外发 HTTP → 短事务记结果。
-N3b-2 接着做：连续失败停用渠道、兜底群系统消息、verified_at、90 天清理；那之前 SENDER_READY = False，ALARM_NOTIFY=1 拒绝启动。
+最终结果之后：连续 5 次失败停用渠道（审计 + 兜底群系统消息）、严重级没送达告诉兜底群、测试成功写 verified_at；进程内每天清一次 90 天前的投递。
 
 - 开关关（ALARM_NOTIFY 不是 1）：把到点的 pending 和没发出去的投递标 skipped / disabled，不展开、不外发。
 - 发 HTTP 中途进程死掉：租约过期后重发，对方可能多收到一次（不做两阶段）；领取时就计次，最多发 4 次。
@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
@@ -28,7 +29,9 @@ log = logging.getLogger("automation.notify")
 LOCK_NOTIFY_SEND = 0x6E6463_05   # 接 diag_task 的 _01.._03（_04 被 PR #58 分支用过）
 ROUND_S, LOCK_RETRY_S, RECONNECT_S = 5, 30, 5
 BATCH, SKIP_BATCH = 200, 5000
-SENDER_READY = False             # N3b-2 合入时删掉
+# 清理每批条数，每轮一批。别调大：merged_into 外键没有索引，每删一行都要全表扫一次，批大了会超过 5 秒的语句时限（N6a 迁移补部分索引）
+PURGE_BATCH = 100
+MAX_FAIL_STREAK = 5              # 连续几条投递最终失败就停用渠道
 # 整套防刷屏（N6）合完，N6b 改成 True；之前只有兜底群和实验台的订阅能发（§9）。
 # 改 True 之前必做：授 newco_auto SELECT (id, status) ON agent，发送前判服务商没被停用（停用只改 agent.status，站仍归它，群照样会收到）
 FULL_SPAM_GUARD = False
@@ -127,9 +130,10 @@ WHERE b.enabled AND c.enabled AND c.url_hash IS NOT NULL"""
 SEND_SQL = """
 SELECT d.id, d.task_id, d.alarm_id, d.channel_id, d.url_hash, d.kind, d.attempts, d.status = 'sending' AS expired,
        d.created_at < now() - interval '30 minutes' AS stale, c.url_hash IS DISTINCT FROM d.url_hash AS url_changed,
-       c.enabled, c.kind AS wire, c.name, c.url_enc, c.secret_enc, c.mention_mobiles, now() AS now
+       c.enabled, c.kind AS wire, c.name, c.url_enc, c.secret_enc, c.mention_mobiles, now() AS now,
+       d.body, c.is_fallback, c.agent_id, c.tenant_id, c.station_id
 FROM notify_delivery d JOIN notify_channel c ON c.id = d.channel_id
-WHERE d.kind IN ('alarm', 'test') AND (d.status = 'queued' AND d.due_at <= now() OR d.status = 'sending' AND d.lease_until <= now())
+WHERE d.kind IN ('alarm', 'test', 'system') AND (d.status = 'queued' AND d.due_at <= now() OR d.status = 'sending' AND d.lease_until <= now())
 ORDER BY d.kind <> 'test', d.due_at, d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED"""
 DEDUP_SQL = """
 SELECT 1 FROM notify_delivery d JOIN alarm a ON a.id = d.alarm_id
@@ -190,6 +194,8 @@ def recheck(cur, d: dict, yaml_sim: set[str]) -> str | None:
         return "stale" if d["stale"] else None
     if not d["enabled"]:
         return "channel_disabled"
+    if d["kind"] == "system":   # 排队期间兜底群换了别的渠道：平台的系统消息不再发到这里
+        return None if d["is_fallback"] else "not_fallback"
     t = d["task"] = cur.execute(TASK_SQL + "WHERE t.id = %s", (d["task_id"],)).fetchone()
     if t is None:
         return "task_gone"
@@ -211,17 +217,90 @@ def defer(c, url_hash: bytes, until, reason: str = "rate_limited") -> None:
               (reason, until, url_hash, until))
 
 
-def timeline(c, d: dict, status: str) -> None:
-    """告警时间线记一条 notified（测试消息没有告警，不记）。不写渠道名：客户侧看得到时间线。
-    单独一个 savepoint：写不进去（例如告警行被锁住）只记日志，不能把「已发出」一起回滚，否则会重发。"""
+@contextmanager
+def aside(c, d: dict, what: str):
+    """记结果时顺带写的东西，单独一个 savepoint：写不进去（例如告警行、渠道行被锁住）只记日志，
+    不能把「已发出」一起回滚，否则会重发。"""
     import psycopg
     try:
         with c.transaction():
-            c.execute("INSERT INTO alarm_event (alarm_id, station_id, kind, detail) SELECT id, station_id, 'notified', %s::jsonb "
-                      "FROM alarm WHERE id = %s",
-                      (json.dumps({"status": status, "delivery_id": d["id"], "channel_id": d["channel_id"]}), d["alarm_id"]))
+            yield
     except psycopg.Error as e:
-        log.error("notify: 投递 %d（%s）的时间线没写进去：%s", d["id"], status, redact(f"{type(e).__name__}: {e}"))
+        log.error("notify: 投递 %d 的%s没写进去：%s", d["id"], what, redact(f"{type(e).__name__}: {e}"))
+
+
+def system_message(c, d: dict, title: str, fields: list, hint: str = "") -> None:
+    """给兜底群排一条系统消息。d 是引起它的投递：兜底群自己出的事不再发（防循环），没有可用的兜底群也只记日志。
+    不挂 alarm_id：它不算「这条告警发过」，也不进告警时间线。"""
+    if not d["is_fallback"] and c.execute(
+            "INSERT INTO notify_delivery (channel_id, url_hash, kind, body) SELECT id, url_hash, 'system', %s FROM notify_channel "
+            "WHERE is_fallback AND enabled", (notify_wire.render_system(title, fields, d["now"], hint),)).rowcount:
+        return
+    log.error("notify: %s（渠道 %d，投递 %d），%s，没有发系统消息", title, d["channel_id"], d["id"],
+              "这就是兜底群" if d["is_fallback"] else "没有可用的兜底群")
+
+
+# 渠道还是领取时的那个机器人：在途时换了地址或密钥，旧机器人的结果不能算到新的头上
+SAME_BOT = (" WHERE id = %(channel_id)s AND (url_enc, url_hash, secret_enc) IS NOT DISTINCT FROM "
+            "(%(url_enc)s::bytea, %(url_hash)s::bytea, %(secret_enc)s::bytea)")
+
+
+def count_failure(c, d: dict) -> None:
+    """连续失败加 1，满了就停用。只数启用中的渠道：并发的另一条等到行锁后看到已停用，不会再停一次。
+    重新启用时由接口把 fail_streak 清零（N4）。"""
+    row = c.execute(
+        "UPDATE notify_channel SET fail_streak = fail_streak + 1, enabled = fail_streak + 1 < %(max)s, "
+        "disabled_reason = CASE WHEN fail_streak + 1 < %(max)s THEN disabled_reason ELSE %(why)s END, "
+        "rev = rev + (fail_streak + 1 >= %(max)s)::int, updated_at = CASE WHEN fail_streak + 1 < %(max)s THEN updated_at ELSE now() END"
+        + SAME_BOT + " AND enabled RETURNING enabled, fail_streak",
+        {**d, "max": MAX_FAIL_STREAK, "why": f"连续 {MAX_FAIL_STREAK} 次发送失败，自动停用"}).fetchone()
+    if row and not row[0]:
+        auto_disabled(c, d, row[1])
+
+
+def auto_disabled(c, d: dict, streak: int) -> None:
+    """停用之后的审计和系统消息，和停用同一个事务。"""
+    c.execute("INSERT INTO audit_log (action, target_type, target_id, agent_id, station_id, tenant_id, detail) VALUES "
+              "('notify.channel_auto_disable', 'notify_channel', %s, coalesce(%s, (SELECT agent_id FROM station WHERE id = %s)), %s, %s, %s::jsonb)",
+              (str(d["channel_id"]), d["agent_id"], d["station_id"], d["station_id"], d["tenant_id"],
+               json.dumps({"name": notify_wire.redact_free(d["name"]), "fail_streak": streak, "delivery_id": d["id"]}, ensure_ascii=False)))
+    left = c.execute("SELECT count(*) FROM notify_delivery WHERE channel_id = %s AND kind = 'alarm' "
+                     "AND status IN ('queued', 'held', 'sending')", (d["channel_id"],)).fetchone()[0]   # 引起停用的这条已记成 failed
+    system_message(c, d, "通知渠道已自动停用", [("渠道", d["name"]), ("原因", f"连续 {streak} 次发送失败")],
+                   (f"还有 {left} 条待发告警不会再发到这个群。\n" if left else "") + "请检查群机器人，发送测试成功后再启用。")
+
+
+def undelivered(c, d: dict) -> None:
+    """告警通知最终没送达：严重级的告诉兜底群。"""
+    a = c.execute("SELECT s.name, a.rule, a.title FROM alarm a JOIN station s ON s.id = a.station_id "
+                  "WHERE a.id = %s AND a.severity = 'critical'", (d["alarm_id"],)).fetchone()
+    if a:
+        system_message(c, d, "严重告警通知未送达", [("渠道", d["name"]), ("站点", a[0]), ("规则", RULE_NAME.get(a[1], a[2])),
+                                           ("告警编号", d["alarm_id"])], "请到管理平台查看这条告警。")
+
+
+def settle(c, d: dict, status: str, counts: bool) -> None:
+    """投递有了最终结果（sent / failed）之后的事，和记结果同一个事务。counts = 这次失败算不算渠道的连续失败。"""
+    if d["kind"] == "test":   # 测试消息不动连续失败次数
+        if status == "sent":
+            with aside(c, d, "测通时间"):
+                c.execute("UPDATE notify_channel SET verified_at = now()" + SAME_BOT, d)
+        return
+    with aside(c, d, "时间线"):   # 不写渠道名：客户侧看得到时间线。系统消息没有 alarm_id，不会写
+        c.execute("INSERT INTO alarm_event (alarm_id, station_id, kind, detail) SELECT id, station_id, 'notified', %s::jsonb "
+                  "FROM alarm WHERE id = %s",
+                  (json.dumps({"status": status, "delivery_id": d["id"], "channel_id": d["channel_id"]}), d["alarm_id"]))
+    with aside(c, d, "连续失败次数"):
+        if status == "sent":
+            c.execute("UPDATE notify_channel SET fail_streak = 0" + SAME_BOT + " AND fail_streak > 0", d)
+        elif counts:
+            count_failure(c, d)
+    if status == "failed":
+        with aside(c, d, "未送达提醒"):
+            if d["kind"] == "system":
+                log.error("notify: 系统消息（投递 %d）没送达兜底群", d["id"])
+            else:
+                undelivered(c, d)
 
 
 def claim(c, yaml_sim: set[str]) -> dict | None:
@@ -235,11 +314,13 @@ def claim(c, yaml_sim: set[str]) -> dict | None:
         end = "UPDATE notify_delivery SET status = %s, reason = %s, lease_until = NULL WHERE id = %s"
         if d["expired"] and d["attempts"] > len(RETRY_S):
             cur.execute(end, ("failed", "lease_expired", d["id"]))
-            timeline(c, d, "failed")
+            settle(c, d, "failed", counts=False)   # 结果没记上是本机的事，不算渠道的
             log.error("notify: 投递 %d 每次都没记上结果，不再重发", d["id"])
             return {}
         if reason := recheck(cur, d, yaml_sim):
             cur.execute(end, ("skipped", reason, d["id"]))
+            if d["kind"] == "system":
+                log.error("notify: 系统消息（投递 %d）没发：%s", d["id"], reason)
             return {}
         if until := cur.execute(WAIT_SQL, {"h": d["url_hash"], "n": RATE_PER_MIN - 1}).fetchone()["greatest"]:
             cur.execute("UPDATE notify_delivery SET status = 'queued', lease_until = NULL WHERE id = %s", (d["id"],))
@@ -260,6 +341,8 @@ def deliver(d: dict, sk, domain: str) -> tuple[str | None, Outcome]:
         mobiles = ()
         if d["kind"] == "test":
             body = notify_wire.render_test(d["name"], d["now"])
+        elif d["kind"] == "system":
+            body = d["body"]   # 排队时本服务自己生成的
         else:
             t = d["task"]
             num = lambda v: None if v is None else round(v, 2)   # noqa: E731
@@ -304,7 +387,9 @@ def record(c, d: dict, body: str | None, o: Outcome) -> bool:
         elif o.status == "failed" and o.retryable and (o.local or o.http_status is None):
             defer(c, d["url_hash"], row[1], "bot_unreachable")   # 连不上的机器人每条要占几秒：让别的机器人先发
         if status in ("sent", "failed"):
-            timeline(c, d, status)
+            # 没拿到 HTTP 响应的不计入连续失败：地址只可能是两个官方域名，连不上说明不了是哪个机器人的问题，
+            # 多半是本机出口断了——计了会把所有渠道连兜底群一起停掉
+            settle(c, d, status, counts=not o.local and o.http_status is not None)
     log.log(logging.INFO if status == "sent" else logging.WARNING, "notify: 投递 %d 第 %d 次：%s %s", d["id"], d["attempts"],
             o.status, redact(o.error))
     return True
@@ -320,6 +405,22 @@ def send_due(c, stop, sk, domain: str, yaml_sim: set[str]) -> int:
     return n
 
 
+def purge_daily(c, last):
+    """进程内每天（库的日期）清一次 90 天前的投递，每次调用删一批；删完返回今天，没删完返回 last（下一轮接着删）。
+    只为减负载，不持久化：重启会再跑一次，重复执行无害。跳过被锁的行，下次再删。notify_task 不删。
+    只删有了结果的；告警没恢复或恢复不满 90 天的留着：恢复通知和升级提醒（N6）要靠它判断「发过」。"""
+    today = c.execute("SELECT now()::date").fetchone()[0]
+    if today == last:
+        return last
+    n = c.execute("DELETE FROM notify_delivery WHERE id = ANY(ARRAY(SELECT d.id FROM notify_delivery d "
+                  "WHERE d.status IN ('sent', 'failed', 'skipped', 'merged') AND coalesce(d.sent_at, d.created_at) < now() - interval '90 days' "
+                  "AND (d.alarm_id IS NULL OR EXISTS (SELECT 1 FROM alarm a WHERE a.id = d.alarm_id AND a.ended_at < now() - interval '90 days')) "
+                  "ORDER BY d.id LIMIT %s FOR UPDATE OF d SKIP LOCKED))", (PURGE_BATCH,)).rowcount
+    if n:
+        log.info("notify: 清理 90 天前的投递 %d 条", n)
+    return today if n < PURGE_BATCH else last
+
+
 def tick(c, on: bool, yaml_sim: set[str], stop=None, sk=None, domain: str = "") -> int:
     n = expand(c, yaml_sim) if on else skip_all(c)
     if n:
@@ -331,7 +432,7 @@ def tick(c, on: bool, yaml_sim: set[str], stop=None, sk=None, domain: str = "") 
 
 def run(stop, connect, on: bool, sk=None, domain: str = "") -> None:
     """线程主体：拿会话锁 → 每 5 秒一轮。一轮出错只记日志；连接断了重连、重新抢锁。stop 置位后在当前语句结束时退出。"""
-    yaml_sim = yaml_simulated()
+    yaml_sim, purged = yaml_simulated(), None
     while not stop.is_set():
         try:
             with connect() as c:
@@ -343,6 +444,7 @@ def run(stop, connect, on: bool, sk=None, domain: str = "") -> None:
                 while not stop.is_set():
                     try:
                         tick(c, on, yaml_sim, stop, sk, domain)
+                        purged = purge_daily(c, purged)
                     except Exception as e:   # noqa: BLE001
                         if c.closed:
                             raise
