@@ -28,7 +28,7 @@ const props = defineProps({ dev: Object, d: Object, stationId: [Number, String] 
 const emit = defineEmits(['close'])
 
 const v = computed(() => devView(props.dev || {}, props.d))   // 没测点的设备写「无测点」，不当成状态未知（和 2D、3D 标签同一来源）
-const QUAL = { GOOD: '', STALE: '超时', PENDING: '未接入', BAD: '质量差', BAD_COMM: '通讯失败', UNCERTAIN: '不确定' }
+const QUAL = { GOOD: '', STALE: '超时', PENDING: '未接入', BAD: '质量差', BAD_COMM: '通讯失败', BAD_OPEN: '断线', BAD_OVER: '超量程', UNCERTAIN: '不确定' }
 const values = computed(() => props.d?.values || [])
 const chartPoint = computed(() => {
   const p = primaryValue(props.dev, props.d)

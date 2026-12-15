@@ -97,6 +97,38 @@ test('旧格式转模型库失败：回退旧套件（buildPlant），不 emit e
   expect(KIT.calls).toBe(1)                                       // 新格式没有走旧套件
 })
 
+// F4（#232 Codex 第 1 轮必须修 2）：过滤器压差、车间流量绑上以后，3D 标签和侧边栏都要有读数；没读到时都要写明原因
+describe('过滤器、车间绑了点：3D 标签和侧边栏', () => {
+  const BIND = { f1: ['dp', '压差', 'kPa', 6, '6.0'], ws: ['flow', '用气流量', 'm³/h', 120, '120.0'] }
+  const CASES = [['MEASURED', '实测', 'GOOD', 'meas'], ['FAULT', '断线', 'BAD_OPEN', 'alarm', '断线'], ['FAULT', '超量程', 'BAD_OVER', 'alarm', '超量程'],
+    ['UNKNOWN', '数据质量差', 'UNCERTAIN', 'unknown', '不确定'], ['OFFLINE', '离线', 'STALE', 'offline', '超时'], ['OFFLINE', '离线（未接入）', 'PENDING', 'offline', '未接入']]
+  test.each(CASES)('%s %s %s', async (state, label, quality, st, qual) => {
+    const layout = demo(), devices = {}
+    for (const d of layout.devices) {
+      const b = BIND[d.id]
+      if (!b) continue
+      Object.assign(d, { points: { [b[0]]: 'x:y' }, has_points: true })
+      devices[d.id] = { state, label: quality === 'BAD_OPEN' ? `${b[1]} 断线` : label, values: [{ key: b[0], label: b[1], unit: b[2], value: quality === 'GOOD' ? b[3] : null, quality, kind: 'measured' }] }
+    }
+    const { S } = await mount3d(layout, { devices })
+    for (const [id, b] of Object.entries(BIND)) {
+      const el = S.labels.get(id).el, dev = layout.devices.find((d) => d.id === id)
+      const sb = mount(TwinSidebar, { props: { dev, d: devices[id] } }); w.push(sb)
+      expect(el.querySelector('.tw-ic').classList.contains(`st-${st}`), id).toBe(true)
+      expect(sb.find('.tws-state').text(), id).toContain(devices[id].label)
+      if (quality === 'GOOD') { for (const t of [el.textContent, sb.text()]) { expect(t, id).toContain(b[4]); expect(t, id).toContain(b[2]) } } else {
+        expect(el.querySelector('.tw3-st')?.textContent, id).toBe(devices[id].label)
+        expect(el.querySelector('.tw3-v .num').textContent, id).toBe('—')
+        expect(sb.text(), id).toContain(qual); expect(sb.text(), id).not.toContain(quality)
+      }
+    }
+  })
+  test('车间没绑点：3D 标签只有名称一行，不加状态字', async () => {
+    const layout = demo(), { S } = await mount3d(layout)
+    expect(S.labels.get('ws').el.querySelector('.tw3-b')).toBeNull()
+  })
+})
+
 test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状（StateIcon 的 st-*）和文字一致', async () => {
   const layout = demo()
   const { S } = await mount3d(layout)

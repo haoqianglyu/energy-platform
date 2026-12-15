@@ -303,6 +303,21 @@ class BoundFilterWorkshopTest(unittest.TestCase):
         self.assertEqual(d["f1"], {"values": [], "alarm": None, "state": "NO_POINT", "label": "无测点"})
         self.assertEqual(d["ws"], {"values": [], "alarm": None, "state": "NONE", "label": ""})
 
+    def test_unbound_full_response_frozen_on_fe8aa47c(self):
+        """过滤器、车间没绑点的站（旧格式 + 新格式）：完整布局和完整实时响应（正常 / 超时 / 断线 / 质量差 / 有告警）
+        和合并前 fe8aa47c 上算出的基线逐字段相同（生成方法见生成脚本）。"""
+        import importlib.util
+        fix = Path(__file__).resolve().parent / "fixtures"
+        spec = importlib.util.spec_from_file_location("twin_unbound_baseline_gen", fix / "twin_unbound_baseline_gen.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        want = json.loads((fix / "twin_unbound_baseline.json").read_text(encoding="utf-8"))
+        want.pop("_note")
+        self.maxDiff = None
+        got = gen.compute()
+        self.assertEqual({s: sorted(x["live"]) for s, x in got.items()}, dict.fromkeys(("old", "v2"), ["alarm", "normal", "open", "stale", "uncertain"]))
+        self.assertEqual(got, want)
+
 
 class StartStopSummaryTest(unittest.TestCase):
     def test_summary_start_stop(self):

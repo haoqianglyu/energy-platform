@@ -1,7 +1,8 @@
 <script setup>
 // 图元外的标签块（界面设计 3.3）：名称 + 位号小框 / 读数（+ 数据性质）/ 状态行，行距 17。
 // 有告警时状态行换成「告警级别 · 原因」（红、半粗），按 w 截断不出占位框；全文在悬停提示（title）、读屏标签和点开后的侧栏里。
-// fit：状态行也按 w 截断（过滤器绑了点以后会有「离线（数据中断 125 s）」这类长状态字）
+// fit：状态行也按 w 截断（过滤器绑了点以后会有「离线（数据中断 125 s）」这类长状态字）。
+//      这一行写的是读数时（给了 st）不截断读数：和挪下来的位号一起放不下，就不写位号（位号在侧栏里）
 // at：第一行基线位置；a：start | middle | end；w：最宽多少（不超出本设备的占位框，告警行就不会压到别的设备）
 import { computed } from 'vue'
 import StateIcon from '../StateIcon.vue'
@@ -27,7 +28,8 @@ const rows = computed(() => {
   const name = two ? two[0] : fitText(nm, p.w - (cw && !split ? cw + 5 : 0)), cut = two ? two.join('') !== nm : name !== nm
   if (name || tag) { const t2 = split ? '' : tag, c2 = split ? 0 : cw, nw = name ? tw(name) : 0, tot = nw + (name && c2 ? 5 : 0) + c2; out.push({ k: 'n', x0: off(tot), name, tag: t2, cw: c2, cx: tot - c2, full: cut ? nm : '' }) }
   if (two?.[1]) out.push({ k: 'n2', x0: off(tw(two[1])), name: two[1], tag: '', cw: 0, cx: 0, full: cut ? nm : '' })
-  const lead = split ? cw + 6 : 0   // 挪下来的位号小框占的宽度
+  const read = p.fit && !!p.st, iw = x.v.st ? 12 : 0   // read：状态行写的是读数；iw：行首图标
+  const lead = split && !(read && !(x.alarm && p.al) && cw + 6 + iw + tw(p.st, 11) > p.w) ? cw + 6 : 0   // 挪下来的位号小框占的宽度
   if (p.val && x.pv) {
     const v = fmtVal(x.pv), u = p.unit ?? x.pv.unit ?? '', vw = tw(v, 13)
     let kt = p.kind ? K(x.pv.kind || 'measured') : ''
@@ -39,8 +41,8 @@ const rows = computed(() => {
     const full = `${SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12 - lead)
     out.push({ k: 'a', x0: off(lead + tw(t, 11) + 12), t, full, sev: x.alarm.severity, lead, tag, cw })
   } else if (!x.alarm || p.st !== '') {
-    const t0 = p.st ?? stText(stLabel(x.v.label)), t = narrow || p.fit ? fitText(t0, p.w - lead - (x.v.st ? 12 : 0), 11) : t0
-    if (t || lead) out.push({ k: 's', x0: off(lead + (t ? tw(t, 11) + (x.v.st ? 12 : 0) : -6)), t, st: x.v.st, lead, tag, cw })
+    const t0 = p.st ?? stText(stLabel(x.v.label)), t = (narrow || p.fit) && !read ? fitText(t0, p.w - lead - iw, 11) : t0
+    if (t || lead) out.push({ k: 's', x0: off(lead + (t ? tw(t, 11) + iw : -6)), t, st: x.v.st, lead, tag, cw })
   } else if (lead) {
     out.push({ k: 's', x0: off(cw), t: '', lead, tag, cw })
   }

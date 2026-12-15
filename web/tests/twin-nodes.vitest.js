@@ -234,3 +234,19 @@ test.each(['h', 'v'])('过滤器压差、车间流量绑上以后图上出读数
   const cut = maskStale({ devices: { f1: { state: 'MEASURED', label: '实测', values: [V('dp', '压差', 'kPa', 6)] } } }, 125000).devices.f1
   const long = (await text(cut))[0]; expect(long).toContain('离线'); expect(long).toContain('…')
 })
+
+// #232 Opus 第 1 轮：长名字把位号挤到读数这一行时，读数一个字都不能少（先去掉位号）；有告警时这一行写告警、读数看侧栏（同单读数传感器）
+test.each(['h', 'v'])('过滤器读数不截断，长名字时先去掉位号；有告警写告警（%s）', async (orient) => {
+  const node = async (name, tag, value, alarm) => {
+    const layout = { devices: solo.devices.map((d) => (d.id === 'f1' ? { ...d, name, tag, has_points: true, points: {} } : d)), links: solo.links }
+    w?.unmount(); w = mount(TwinProcess2D, { props: { layout, live: { devices: { f1: { state: 'MEASURED', label: '实测', values: [V('dp', '压差', 'kPa', value)], alarm } } }, orient } }); await flushPromises()
+    return w.find('.tw-node[data-id="f1"]')
+  }
+  for (const [name, tag, value, want] of [['1# 精密过滤器', 'FL-101', 6, '6.0 kPa'], ['空压站后置精密过滤器', 'FLT-1001', 1200, '1200.0 kPa'], ['过滤器', 'F-1', 6, '6.0 kPa']]) {
+    const n = await node(name, tag, value)
+    expect(n.find('.tw-st').text(), name).toBe(want)
+  }
+  expect((await node('过滤器', 'F-1', 6)).text()).toContain('F-1')   // 放得下时位号照写
+  const a = await node('过滤器', 'F-1', 6, { severity: 'critical', title: '压差高' })
+  expect(a.find('.tw-st.tw-al').text()).toContain('严重'); expect(a.text()).not.toContain('kPa')
+})
