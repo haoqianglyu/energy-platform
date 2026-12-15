@@ -30,6 +30,7 @@ export function fixtureMe(role) {
     const access = MATRIX[role][i]
     return [f, { access, scope: access === NO ? null : f === 'account' ? 'self' : KIND[role] || 'station' }]
   }))
+  if (role === 'platform_admin' || role === 'agent_admin') caps.models_own = { access: RW, scope: KIND[role] }   // P2-06b：后端只在 AGENT_MODELS 开时给；前端先看 features.agent_models
   return {
     username: LOGIN[role], display_name: `${NAMES[role]}（模拟）`, tenant_id: SCOPES[role][0].tenant_id,
     roles: [role], role, role_name: NAMES[role], customer_side: !KIND[role] || role === 'tenant_admin',

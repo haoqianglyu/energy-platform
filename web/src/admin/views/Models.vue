@@ -1,6 +1,8 @@
 <script setup>
 // 型号库（二期第 2 段，计划 §2.1 / §6.1）：型号 / 品牌 / 类别三个页签。接口 /api/admin/models*（newco/api_admin_models.py）。
 // 写入口只对 can('models','rw')（平台管理员）显示；服务商管理员只读，后端也只给启用的型号和已发布版本。
+// P2-07（开关 AGENT_MODELS）：开时服务商（own）的型号页签里分「公共型号」「我的型号」，能新建自己的型号和品牌、改自己的品牌；
+// 平台看得到私有的归哪家。关时和以前一样。
 // 用电大类页签（P1-14）：ENERGY_CONFIG 开、平台 / 服务商侧才出（EnergyDictTab，只有平台管理员能改）。
 // 3D 图元模板清单（/api/admin/model-library）不在这里，看板「3D 图元库」页还在用；新建型号的模板下拉用 /api/admin/models/twin-templates。
 import TitleIcon from '../components/TitleIcon.vue'
@@ -23,7 +25,7 @@ import { api, errText } from '../api.js'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, twinOptions, specOn } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, dupScope, twinOptions, specOn, ownModels, ownCat } from '../models.js'
 import EnergyDictTab from '../components/EnergyDictTab.vue'
 import { me } from '../me.js'
 import { canSeeEnergy } from '../energy.js'
@@ -32,6 +34,8 @@ import { formsOn, blankRated, missing as formMissing, ratedBody } from '../model
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
+const own = computed(() => ownModels(me.value))
+const canEditBrand = (b) => rw.value || (own.value && b.mine === true)
 const energy = computed(() => canSeeEnergy(me.value))
 // 页签随 me 更新（评审 r1 建议 8，同 ProjectDetail）：开关 / 权限变了，看不见的页签回落型号页，地址里要的页签可见了就切过去
 const TABS = computed(() => ['models', 'brands', 'categories', 'station_types', ...(energy.value ? ['energy'] : [])])
@@ -40,8 +44,11 @@ watch(TABS, (t) => { if (!t.includes(tab.value)) tab.value = 'models'; else if (
 
 // 型号页签：服务端页码分页（列表分页规范第 14 项），筛选 / 页码进地址栏；数量来自 facets
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
-  filters: { q: '', category: [], brand_id: [], status: [] }, facets: rw.value ? ['category', 'brand', 'status'] : ['category', 'brand'],
-  fetch: (p) => api.models(p) })
+  filters: { q: '', category: [], brand_id: [], status: [], ...(own.value ? { vis: '' } : {}) }, facets: rw.value || own.value ? ['category', 'brand', 'status'] : ['category', 'brand'],
+  fetch: ({ vis, ...p }) => api.models(own.value ? { ...p, visibility: vis === 'mine' ? 'private' : 'public' } : p) })
+const mine = computed(() => own.value && list.filters.vis === 'mine')
+// 换公共 / 我的：两边的类别、品牌、状态不一样，筛选从头来
+const setVis = (v) => Object.assign(list.filters, { q: '', category: [], brand_id: [], status: [], vis: v })
 watch(tab, (t) => list.setQuery({ tab: t === 'models' ? null : t }))
 // 规格（P2-02，开关 MODEL_SPEC）：开时列表标题叫「系列」并多一列规格数。列表接口不带规格数，按本页逐个取规格列表（一页 ≤ 20 个）；
 // 关时不取、不显示，页面和以前一样
@@ -96,7 +103,7 @@ const facets = computed(() => {
   return [
     { key: 'category', label: '类别', set: fCat, opts: (cats.value || []).filter((c) => n('category', c.code) || fCat.has(c.code)).map((c) => ({ v: c.code, t: c.name, n: n('category', c.code) })) },
     { key: 'brand', label: '品牌', set: fBrand, opts: (brands.value || []).filter((b) => n('brand', b.id) || fBrand.has(b.id)).map((b) => ({ v: b.id, t: b.name, n: n('brand', b.id) })) },
-    ...(rw.value ? [{ key: 'status', label: '状态', set: fStatus, opts: Object.entries(MODEL_STATUS).map(([v, t]) => ({ v, t, n: n('status', v) })) }] : []),
+    ...(rw.value || mine.value ? [{ key: 'status', label: '状态', set: fStatus, opts: Object.entries(MODEL_STATUS).map(([v, t]) => ({ v, t, n: n('status', v) })) }] : []),
   ]
 })
 const anyFilter = computed(() => list.filters.q || fCat.size || fBrand.size || fStatus.size)
@@ -116,7 +123,7 @@ const twins = ref(null), twinsErr = ref(false)
 const twinOpts = computed(() => twinOptions(twins.value))
 async function loadTwins() { twinsErr.value = false; try { twins.value = await api.twinTemplates() } catch { twinsErr.value = true } }
 watch(() => md.open, (o) => { if (o && !twins.value) loadTwins() })
-const catOpts = computed(() => (cats.value || []).filter((c) => c.status === 'active').map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组', hint: c.code })))
+const catOpts = computed(() => (cats.value || []).filter((c) => c.status === 'active' && (!own.value || ownCat(c))).map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组', hint: c.code })))
 // 品牌：本类别下已有型号的排前面一组，其余品牌在下面一组
 const mdBrandN = ref({})
 watch(() => md.f.category_code, async (cc) => {
@@ -137,23 +144,27 @@ async function saveModel() {
   try {
     const f = md.f, rated = mdKind.value ? ratedBody(mdKind.value, md.r, mdCat.value.spec_schema) : null
     const x = await api.createModel({ ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template || null, note: f.note.trim(), ...(rated ? { rated } : {}) })
-    md.open = false; toast.success(`已新建型号 ${x.model_no}（草稿）`); router.push(`/models/${x.id}`)
+    md.open = false; toast.success(`已新建型号 ${x.model_no}（草稿）`); if (x.hint) toast.warning(x.hint); router.push(`/models/${x.id}`)
   } catch (e) { md.err = errText(e) } finally { md.busy = false }
 }
 
 // ---------- 品牌 ----------
 const bd = reactive({ open: false, busy: false, err: '', id: null, f: {} })
-const openBrand = (b) => Object.assign(bd, { open: true, busy: false, err: '', id: b?.id ?? null, locked: !!b?.locked, f: { code: b?.code || '', name: b?.name || '', aliases: (b?.aliases || []).join('、') } })
+const openBrand = (b, pick = false) => Object.assign(bd, { open: true, busy: false, err: '', id: b?.id ?? null, pick, locked: !!b?.locked, f: { code: b?.code || '', name: b?.name || '', aliases: (b?.aliases || []).join('、') } })
 const aliasList = computed(() => (bd.f.aliases || '').split(/[,，、;；\n]/).map((s) => s.trim()).filter(Boolean))
-const nameDup = computed(() => (bd.open ? brandDupHint(brands.value, [bd.f.name], bd.id) : ''))
-const aliasDup = computed(() => (bd.open ? brandDupHint(brands.value, aliasList.value, bd.id) : ''))
-const codeDup = computed(() => (bd.open ? brandDupHint(brands.value, [bd.f.code], bd.id) : ''))
+const dupWith = computed(() => dupScope(brands.value, (brands.value || []).find((b) => b.id === bd.id), rw.value))
+const nameDup = computed(() => (bd.open ? brandDupHint(dupWith.value, [bd.f.name], bd.id) : ''))
+const aliasDup = computed(() => (bd.open ? brandDupHint(dupWith.value, aliasList.value, bd.id) : ''))
+const codeDup = computed(() => (bd.open && !own.value ? brandDupHint(dupWith.value, [bd.f.code], bd.id) : ''))
 async function saveBrand() {
   bd.busy = true; bd.err = ''
   const b = { code: bd.f.code.trim(), name: bd.f.name.trim(), aliases: aliasList.value }
   try {
     if (bd.id) { const o = brands.value.find((x) => x.id === bd.id); await api.updateBrand(bd.id, { ...(o.locked || b.code === o.code ? {} : { code: b.code }), name: b.name, aliases: b.aliases }) }
-    else await api.createBrand(b)
+    else {
+      const x = await api.createBrand(own.value ? { name: b.name, aliases: b.aliases } : b)   // 服务商的品牌编码由平台生成
+      if (bd.pick) { brands.value = [...(brands.value || []), x]; md.f.brand_id = x.id }   // 从新建型号里来的：建好直接选上
+    }
     bd.open = false; toast.success(bd.id ? '品牌已保存' : `已新建品牌「${b.name}」`); brands.value = await api.modelBrands()
   } catch (e) { bd.err = errText(e) } finally { bd.busy = false }
 }
@@ -203,10 +214,10 @@ const field = 'flex flex-col gap-1.5'
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />型号库</h1>
-        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">{{ rw ? '设备类别、品牌和型号，以及每个型号的点表版本。录入设备时按「类别 → 品牌 → 型号」选，点表发布后才能下发。' : '平台已启用的设备型号和已发布的点表。配设备时按「类别 → 品牌 → 型号」选；型号由平台维护。' }}</p>
+        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">{{ own ? '公共型号由平台维护，可以直接用。公共库里没有的，在「我的型号」里自己建，只有你们看得到。' : rw ? '设备类别、品牌和型号，以及每个型号的点表版本。录入设备时按「类别 → 品牌 → 型号」选，点表发布后才能下发。' : '平台已启用的设备型号和已发布的点表。配设备时按「类别 → 品牌 → 型号」选；型号由平台维护。' }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <template v-if="rw">
+        <template v-if="rw || (own && ['models', 'brands'].includes(tab))">
           <Button v-if="tab === 'models'" data-testid="model-new" @click="openModel"><Plus />新建型号</Button>
           <Button v-else-if="tab === 'brands'" data-testid="brand-new" @click="openBrand()"><Plus />新建品牌</Button>
           <Button v-else-if="tab === 'station_types'" data-testid="stype-new" @click="openType()"><Plus />新建站房类型</Button>
@@ -227,6 +238,9 @@ const field = 'flex flex-col gap-1.5'
 
       <!-- 型号 -->
       <TabsContent value="models" class="mt-4 flex flex-col gap-3">
+        <div v-if="own" class="flex w-fit max-w-full gap-1 rounded-lg bg-muted p-1" role="tablist" aria-label="型号归属" data-testid="models-vis">
+          <button v-for="[v, t] in [['', '公共型号'], ['mine', '我的型号']]" :key="v" type="button" role="tab" :aria-selected="list.filters.vis === v" :class="[segBtn(list.filters.vis === v), 'max-md:h-10']" :data-testid="`vis-${v || 'public'}`" @click="list.filters.vis !== v && setVis(v)">{{ t }}</button>
+        </div>
         <div class="flex flex-wrap items-center gap-2">
           <div class="relative w-full sm:w-80">
             <Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -248,7 +262,7 @@ const field = 'flex flex-col gap-1.5'
               <template v-if="!list.loaded && !list.error"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="spec ? 8 : 7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
               <TableRow v-for="m in list.items" v-else :key="m.id" class="cursor-pointer" tabindex="0" :data-testid="`model-row-${m.id}`" @click="router.push(`/models/${m.id}`)" @keydown.enter="router.push(`/models/${m.id}`)">
                 <TableCell class="whitespace-normal">
-                  <div class="font-medium">{{ m.model_no }}</div>
+                  <div class="font-medium">{{ m.model_no }}<Badge v-if="rw && m.visibility === 'private'" variant="outline" class="ml-2 font-normal whitespace-normal" :data-testid="`model-owner-${m.id}`">{{ m.owner_name }}的私有型号</Badge></div>
                   <div class="text-xs text-muted-foreground">{{ m.name }}<span class="md:hidden"> · {{ m.brand_name }} · {{ m.category_name }}</span><span v-if="spec && specN[m.id] != null" class="sm:hidden" :data-testid="`spec-n-sub-${m.id}`"> · {{ specN[m.id] }} 个规格</span></div>
                 </TableCell>
                 <TableCell class="hidden whitespace-nowrap md:table-cell">{{ m.brand_name }}</TableCell>
@@ -259,7 +273,7 @@ const field = 'flex flex-col gap-1.5'
                 <TableCell><span class="ac-badge" :data-ac="MODEL_TONE[m.status]">{{ MODEL_STATUS[m.status] }}</span></TableCell>
                 <TableCell class="hidden whitespace-nowrap text-muted-foreground lg:table-cell">{{ VERIFY[m.verify] || m.verify }}</TableCell>
               </TableRow>
-              <TableRow v-if="(list.loaded || list.error) && !list.items.length"><TableCell :colspan="spec ? 8 : 7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的型号' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
+              <TableRow v-if="(list.loaded || list.error) && !list.items.length"><TableCell :colspan="spec ? 8 : 7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的型号' : mine ? '还没有自己的型号。公共型号里找不到的，点「新建型号」自己建。' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
             </TableBody>
           </Table>
         </div>
@@ -270,17 +284,17 @@ const field = 'flex flex-col gap-1.5'
       <TabsContent value="brands" class="mt-4 flex flex-col gap-3">
         <div class="overflow-x-auto rounded-lg border">
           <Table>
-            <TableHeader><TableRow><TableHead class="min-w-36">品牌</TableHead><TableHead>编码</TableHead><TableHead class="min-w-40">别名</TableHead><TableHead class="text-right">型号数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw" class="w-10" /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead class="min-w-36">品牌</TableHead><TableHead>编码</TableHead><TableHead class="min-w-40">别名</TableHead><TableHead class="text-right">型号数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw || own" class="w-10" /></TableRow></TableHeader>
             <TableBody>
               <template v-if="!brands"><TableRow v-for="i in 5" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
               <TableRow v-for="b in brands" v-else :key="b.id" :data-testid="`brand-row-${b.code}`">
-                <TableCell><span class="flex items-center gap-1.5 font-medium">{{ b.name }}<Lock v-if="b.locked" class="size-3.5 text-muted-foreground" aria-label="已被型号引用（锁定）" /></span></TableCell>
+                <TableCell><span class="flex items-center gap-1.5 font-medium">{{ b.name }}<Lock v-if="b.locked" class="size-3.5 text-muted-foreground" aria-label="已被型号引用（锁定）" /><Badge v-if="b.mine || b.owner_name" variant="outline" class="font-normal whitespace-normal" :data-testid="`brand-owner-${b.id}`">{{ b.mine ? '我的' : `${b.owner_name}的` }}</Badge></span></TableCell>
                 <TableCell class="font-mono text-xs">{{ b.code }}</TableCell>
                 <TableCell class="whitespace-normal"><span v-if="!b.aliases.length" class="text-muted-foreground">—</span><span v-else class="flex flex-wrap gap-1"><Badge v-for="a in b.aliases" :key="a" variant="secondary" class="font-normal">{{ a }}</Badge></span></TableCell>
                 <TableCell class="text-right tabular-nums" :class="!b.model_count && 'text-muted-foreground'">{{ b.model_count }}</TableCell>
                 <TableCell><span class="ac-badge" :data-ac="ON_TONE[b.status]">{{ b.status === 'active' ? '启用' : '停用' }}</span></TableCell>
-                <TableCell v-if="rw">
-                  <DropdownMenu :modal="false">
+                <TableCell v-if="rw || own">
+                  <DropdownMenu v-if="canEditBrand(b)" :modal="false">
                     <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" class="size-8" aria-label="操作" :data-testid="`brand-menu-${b.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem @select="openBrand(b)">编辑</DropdownMenuItem>
@@ -396,6 +410,7 @@ const field = 'flex flex-col gap-1.5'
             <p v-if="twinsErr" class="flex items-center gap-1 text-xs text-destructive" role="alert" data-testid="md-twin-err">模板清单加载失败<Button type="button" variant="link" class="h-10 min-w-10 px-2 text-xs" data-testid="md-twin-retry" @click="loadTwins">重试</Button></p></div>
           <div :class="field"><label :class="label" for="md-note">备注</label><Input id="md-note" v-model="md.f.note" maxlength="500" /></div>
         </div>
+        <p v-if="own" class="-mt-1 text-sm text-muted-foreground">没有要的品牌？<Button type="button" variant="link" class="h-10 px-1" data-testid="md-brand-new" @click="openBrand(null, true)"><Plus />新建品牌</Button></p>
         <p v-if="mdMissing.length" class="text-xs text-muted-foreground" data-testid="md-missing">还差：{{ mdMissing.join('、') }}</p>
         <p v-if="md.err" class="text-sm text-destructive" role="alert">{{ md.err }}</p>
         <DialogFooter>
@@ -412,7 +427,7 @@ const field = 'flex flex-col gap-1.5'
         <div class="flex flex-col gap-4">
           <div :class="field"><label :class="label" for="bd-name">名称</label><Input id="bd-name" v-model="bd.f.name" maxlength="40" placeholder="如 正泰" :aria-invalid="!!nameDup || undefined" data-testid="bd-name" />
             <p v-if="nameDup" class="flex items-center gap-1 text-xs text-destructive" data-testid="bd-dup"><CircleAlert class="size-3.5 shrink-0" />{{ nameDup }}</p></div>
-          <div :class="field"><label :class="label" for="bd-code">编码</label><Input id="bd-code" v-model="bd.f.code" maxlength="40" placeholder="小写字母开头，如 chint" class="font-mono" :disabled="bd.locked" :aria-invalid="!!codeDup || undefined" />
+          <div v-if="!own" :class="field"><label :class="label" for="bd-code">编码</label><Input id="bd-code" v-model="bd.f.code" maxlength="40" placeholder="小写字母开头，如 chint" class="font-mono" :disabled="bd.locked" :aria-invalid="!!codeDup || undefined" />
             <p v-if="bd.locked" class="text-xs text-muted-foreground">已被型号引用，编码不能改。</p><p v-else-if="codeDup" class="flex items-center gap-1 text-xs text-destructive"><CircleAlert class="size-3.5 shrink-0" />{{ codeDup }}</p></div>
           <div :class="field"><label :class="label" for="bd-alias">别名</label><Input id="bd-alias" v-model="bd.f.aliases" placeholder="用顿号或逗号分隔，如 CHINT、CHNT" :aria-invalid="!!aliasDup || undefined" data-testid="bd-alias" />
             <p v-if="aliasDup" class="flex items-center gap-1 text-xs text-destructive" data-testid="bd-alias-dup"><CircleAlert class="size-3.5 shrink-0" />{{ aliasDup }}</p>
@@ -421,7 +436,7 @@ const field = 'flex flex-col gap-1.5'
         <p v-if="bd.err" class="text-sm text-destructive" role="alert">{{ bd.err }}</p>
         <DialogFooter>
           <Button variant="outline" @click="bd.open = false">取消</Button>
-          <Button :disabled="!bd.f.name.trim() || !bd.f.code.trim() || !!nameDup || !!aliasDup || (!bd.locked && !!codeDup) || bd.busy" data-testid="bd-save" @click="saveBrand">{{ bd.busy ? '保存中…' : '保存' }}</Button>
+          <Button :disabled="!bd.f.name.trim() || (!own && !bd.f.code.trim()) || !!nameDup || !!aliasDup || (!bd.locked && !!codeDup) || bd.busy" data-testid="bd-save" @click="saveBrand">{{ bd.busy ? '保存中…' : '保存' }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

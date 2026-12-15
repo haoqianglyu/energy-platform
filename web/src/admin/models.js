@@ -10,6 +10,16 @@ export const TRANSPORT = { modbus: 'Modbus', lorawan: 'LoRaWAN', miot: '米家 M
 
 /** 同后端 _norm：全半角归一、忽略大小写、去掉空格 / 连字符 / 下划线 / 点 / 括号 */
 export const normBrand = (s) => (s || '').normalize('NFKC').toLowerCase().replace(/[\s\-_.·()（）]+/g, '')
+// ---------- 服务商自己的型号和品牌（P2-06b / P2-07，开关 AGENT_MODELS）----------
+/** 开关只认 /api/admin/me 的 features.agent_models === true。开时列表 / 详情每项多 visibility、mine、owner_name（只给平台） */
+export const agentModelsOn = (me) => me?.features?.agent_models === true
+/** 服务商管理员能建、改自己的（平台管理员走 can('models', 'rw')，不算在这里） */
+export const ownModels = (me) => agentModelsOn(me) && me?.caps?.models_own?.access === 'rw' && me?.caps?.models?.access !== 'rw'
+/** 服务商能在哪些类别下建型号：类别接口带 model_scope 时只列 agent 的；没带（开关 CATEGORY_FORMS 关）就都列，不能建的后端会说明 */
+export const ownCat = (c) => c.model_scope == null || c.model_scope === 'agent'
+/** 平台编辑 / 新建品牌时和谁比重名：公共的只和公共的比，私有的和公共的、同一家的比。服务商拿到的列表本来就只有看得见的 */
+export const dupScope = (brands, b, platform) => (!platform ? brands : (brands || []).filter((x) => x.visibility !== 'private' || (b?.visibility === 'private' && x.owner_name === b.owner_name)))
+
 /** 名称 / 别名和已加载的品牌撞上 → 一句提示（空串 = 没撞）。exceptId = 正在编辑的那个品牌 */
 export function brandDupHint(brands, names, exceptId = null) {
   for (const n of names) {

@@ -1,7 +1,7 @@
 <script setup>
 // 型号详情（二期第 2 段）：点表用法（variant）→ 版本 → 点表 / 默认告警。草稿用 JSON 文本框新建（复制已有版本或从空白开始），
 // 或上传文件（Excel / CSV / JSON，P1-20：预览逐行问题、自动生成轮询块，见 PointmapUpload.vue），发布前后端再校验一次。
-// 写入口只对 can('models','rw') 显示；服务商管理员只读，接口只给已发布版本。
+// 写入口只对 can('models','rw') 显示；服务商管理员只读，接口只给已发布版本。P2-07（开关 AGENT_MODELS）：服务商自己的私有型号（mine）可以改，草稿也看得到。
 // P2-02：开关 MODEL_SPEC 开时页面分「点表」「规格」两个页签（规格见 SpecsPanel.vue，页签进地址栏 ?tab=specs）；关时没有页签，和以前一样。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, splitProblems, hex, contentProblems, profileStatus, twinOptions, specOn } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, splitProblems, hex, contentProblems, profileStatus, twinOptions, specOn, ownModels, ownCat } from '../models.js'
 import { SEVERITY, SEV_TONE } from '../alarms.js'   // 型号默认告警的 level 与告警中心同一套级别（alarm_level 表）
 import { keyLabel } from '../pointKeys.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
@@ -28,7 +28,8 @@ import ProfileImports from '../components/ProfileImports.vue'
 import { importOn } from '../profileImport.js'
 
 const route = useRoute(), router = useRouter()
-const rw = computed(() => can('models', 'rw'))
+const own = computed(() => ownModels(me.value))
+const rw = computed(() => can('models', 'rw') || (own.value && d.value?.model.mine === true))
 const d = ref(null), loadErr = ref('')
 const vid = ref(null), pid = ref(null)
 async function load(keep) {
@@ -78,7 +79,7 @@ async function openEdit() {
 async function loadTwins() { me_.twinsErr = false; try { me_.twins = await api.twinTemplates() } catch { me_.twinsErr = true } }
 // 清单外的旧值单列一项（不改它就不发，后端也只校验改动的值）；清单没拿到时只列当前值、不判清单外
 const editTwins = computed(() => twinOptions(me_.twins, d.value?.model.twin_template || ''))
-const editCats = computed(() => me_.cats.filter((c) => c.status === 'active' || c.code === me_.f.category_code).map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组' })))
+const editCats = computed(() => me_.cats.filter((c) => (c.status === 'active' && (!own.value || ownCat(c))) || c.code === me_.f.category_code).map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组' })))
 const editBrands = computed(() => me_.brands.filter((b) => b.status === 'active' || b.id === me_.f.brand_id).map((b) => ({ value: b.id, label: b.name, hint: b.code })))
 async function saveEdit() {
   me_.busy = true; me_.err = ''
@@ -159,6 +160,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
             <span class="ac-badge" :data-ac="MODEL_TONE[d.model.status]" data-testid="model-status">{{ MODEL_STATUS[d.model.status] }}</span>
             <span v-if="d.ai_mark" class="ac-badge" data-ac="warning" data-testid="model-ai-mark">{{ d.ai_mark }}</span>
             <Badge v-if="!rw" variant="outline" class="gap-1 text-muted-foreground" data-testid="readonly-badge"><Eye class="size-3" />只读</Badge>
+            <Badge v-if="d.model.visibility === 'private'" variant="outline" class="font-normal whitespace-normal" data-testid="model-owner">{{ d.model.mine ? '我的型号' : `${d.model.owner_name}的私有型号` }}</Badge>
           </div>
           <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }}的{{ d.model.category_name }}</p>
         </div>

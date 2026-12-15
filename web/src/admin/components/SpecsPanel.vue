@@ -1,7 +1,7 @@
 <script setup>
 // 型号详情的「规格」页签（P2-02，开关 MODEL_SPEC 开时才出）。接口见 newco/api_admin_models.py 规格一节（P2-01b）。
 // 现有型号当「系列」，规格是系列下的具体型号：后缀、完整型号、额定参数、默认点表用法。默认规格（后缀空）跟随系列，只能改排序。
-// 写入口（加一条、粘贴一张表、编辑）只对平台管理员（can('models','rw')）显示；服务商只读，接口也只给启用的规格。
+// 写入口（加一条、粘贴一张表、编辑）由父组件传 rw：平台管理员，或服务商自己的私有型号（P2-07）；其余只读，接口也只给启用的规格。
 // 改后缀时后端不重拼完整型号：完整型号还是「系列号 + 旧后缀」的，这里跟着改好并一起传 model_no。
 import { reactive, computed, watch } from 'vue'
 import { Plus, ClipboardPaste, Pencil, CircleAlert } from '@lucide/vue'
