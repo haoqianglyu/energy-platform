@@ -444,6 +444,21 @@ describe('评审第 2 轮补的', () => {
   })
 })
 
+describe('问题清单「去绑定」（编辑器 F4b）', () => {
+  const UB = [{ level: 'warn', code: 'unbound_point', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', ref: 'f2', path: 'bindings.f2.dp' }]
+  const again = async (setup) => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; setup(); api.twinPreview.mockImplementation(async () => PREVIEW(UB)); await route('/projects/9?tab=twin') }
+  const hrefs = () => $$('twin-issue-bind').map((a) => a.getAttribute('href')), to = '/projects/9/twin?select=f2&bind=dp'
+  test('能编辑、电脑宽度：页签清单和发布弹窗都链到编辑器那一行', async () => {
+    await again(() => {}); expect(hrefs()).toEqual([to])
+    await click('twin-publish'); expect($$('twin-issue-bind', $('twin-publish-dialog')).map((a) => a.getAttribute('href'))).toEqual([to])
+  })
+  test('只读账号、只读能力、手机：问题照列，没有「去绑定」', async () => {
+    for (const f of [() => { as('viewer'); twinApi(STATUS({ can_edit: false })) }, () => { as('platform_admin', 'ro'); twinApi() }, () => { phone = true; as('platform_admin'); twinApi() }]) {
+      await again(f); expect($('twin-issue-list').textContent).toContain('还没绑'); expect(hrefs()).toEqual([])
+    }
+  })
+})
+
 describe('问题清单「去摆放」（编辑器 E3a）', () => {
   const NEW = [{ level: 'warn', code: 'new_device', msg: '本站有这台设备，图上还没摆。', device: 'c3', name: '3# 空压机' }]
   const again = async (setup) => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; setup(); api.twinPreview.mockImplementation(async () => PREVIEW(NEW)); await route('/projects/9?tab=twin') }

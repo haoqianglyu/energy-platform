@@ -15,7 +15,7 @@ const row = computed(() => props.rows.find((r) => r.key === open.value))
 const got = computed(() => (open.value ? pointGroups(props.points, props.dev, q.value) : { groups: [], total: 0, shown: 0 }))
 // 下拉的全部选项（上下键按这个顺序走）：解除、恢复自动、各组测点
 const opts = computed(() => { const r = row.value; if (!r) return []
-  const acts = q.value.trim() ? [] : [{ k: 'off', ref: null }, ...(r.changed && r.base ? [{ k: 'auto', ref: undefined }] : [])]
+  const acts = q.value.trim() ? [] : [{ k: 'off', ref: null }, ...(r.changed ? [{ k: 'auto', ref: undefined }] : [])]
   return [...acts, ...got.value.groups.flatMap((g) => g.items.map((p) => ({ k: p.ref, ref: p.ref })))] })
 const idx = computed(() => new Map(opts.value.map((o, i) => [o.k, i])))
 const bound = computed(() => props.rows.filter((r) => r.ref).length), miss = computed(() => props.rows.some((r) => r.required && !r.ref))
@@ -25,18 +25,20 @@ const nameOf = (p) => p.name || p.key
 const oid = (i) => `twin-bind-opt-${i}`
 
 watch(() => props.dev?.id, () => { open.value = null })
+// 没在搜时高亮停在哪：绑着的停在现在这个；没绑的停在「量这台设备的」第一个
+function start() { const g = got.value.groups[0]; return idx.value.get(row.value?.ref) ?? (!row.value?.ref && g?.mine ? idx.value.get(g.items[0].ref) : 0) ?? 0 }
 async function openRow(key) {
   if (!props.rows.some((r) => r.key === key)) return
   open.value = key; q.value = ''; emit('open')
-  const g = got.value.groups[0]   // 绑着的停在现在这个；没绑的停在「量这台设备的」第一个
-  at.value = idx.value.get(row.value.ref) ?? (!row.value.ref && g?.mine ? idx.value.get(g.items[0].ref) : 0) ?? 0
+  at.value = start()
   await nextTick()
   const el = root.value?.querySelector('[data-testid=twin-bind-pop]')
   el?.querySelector('input')?.focus({ preventScroll: true }); el?.closest('[data-key]')?.scrollIntoView?.({ block: 'nearest' }); seen()
 }
 const seen = () => root.value?.querySelector(`#${oid(at.value)}`)?.scrollIntoView?.({ block: 'nearest' })
 async function close() { const k = open.value; open.value = null; await nextTick(); root.value?.querySelector(`[data-key="${CSS.escape(k)}"] [data-testid=twin-bind-btn]`)?.focus() }
-watch(q, () => { at.value = 0 })
+// 搜索词变了停在第一个结果；清空了回到没搜时的位置，不停在「解除绑定」上。同步执行：openRow 清掉上次的词以后才定位，晚一步会把它冲掉
+watch(q, (v) => { at.value = v.trim() ? 0 : start() }, { flush: 'sync' })
 function pick(o) { if (!o) return; const k = open.value; close(); emit('bind', k, o.ref) }
 function key(e) {
   if (e.isComposing) return
@@ -75,7 +77,7 @@ const OPT = 'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-le
         <div id="twin-bind-list" class="max-h-72 overflow-y-auto py-1" role="listbox" :aria-label="`${r.label} 的测点`" @mousedown.prevent>
           <template v-if="!q.trim()">
             <div :id="oid(idx.get('off'))" role="option" :aria-selected="!r.ref" :class="[OPT, at === idx.get('off') && 'bg-muted']" class="text-muted-foreground" data-testid="twin-bind-off" @click="pick(opts[idx.get('off')])"><CircleX class="size-3.5 flex-none" />解除绑定{{ r.ref ? '' : '（现在没有绑）' }}</div>
-            <div v-if="idx.has('auto')" :id="oid(idx.get('auto'))" role="option" aria-selected="false" :class="[OPT, at === idx.get('auto') && 'bg-muted']" data-testid="twin-bind-auto" @click="pick(opts[idx.get('auto')])"><RotateCcw class="size-3.5 flex-none text-muted-foreground" /><span class="truncate">恢复自动绑定 <small class="font-mono text-muted-foreground">{{ r.base }}</small></span></div>
+            <div v-if="idx.has('auto')" :id="oid(idx.get('auto'))" role="option" aria-selected="false" :class="[OPT, at === idx.get('auto') && 'bg-muted']" data-testid="twin-bind-auto" @click="pick(opts[idx.get('auto')])"><RotateCcw class="size-3.5 flex-none text-muted-foreground" /><span class="truncate">恢复自动绑定 <small class="text-muted-foreground" :class="r.base && 'font-mono'">{{ r.base || '（自动没有绑）' }}</small></span></div>
           </template>
           <div v-for="(g, n) in got.groups" :key="n" role="group" :aria-label="g.label">
             <div class="flex justify-between px-2.5 pb-1 pt-2 text-[11px] text-muted-foreground"><span class="truncate">{{ g.label }}</span><span v-if="!n" class="flex-none">当前值</span></div>

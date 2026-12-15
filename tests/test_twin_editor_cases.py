@@ -180,6 +180,9 @@ class EditorCasesTest(unittest.TestCase):
         self.assertEqual(b["c2"]["points"]["p_kw"], "meter-c3:p_total")
         self.assertNotIn("p_kw", b["c1"].get("points", {}))
         self.assertNotIn("zz", b["ws"]["points"])
+        g = {d["id"]: d for d in by["F4b 通用卡片：换测点带名称单位、解除一个"]["devices"]}["ai-chw"]
+        self.assertEqual((g["points"]["dp_kpa"], g["values_meta"]["dp_kpa"]), ("fm-chw:flow_m3h", {"label": "冷冻水流量", "unit": "m³/h"}))
+        self.assertNotIn("tower2_out_c", g["points"])
         # F1 示意图元（assets.add）：有坐标的照摆、图幅跟着撑大；没坐标的落到最下面一行；和底图同 id、没 id 的忽略
         air = by["F1 空压站固化后加示意图元：储气罐、车间有坐标，名称位号照给；图幅撑大"]
         self.assertEqual(air["view2d"]["nodes"]["m-shop0001"], [1500, 700])

@@ -137,9 +137,11 @@ const loadLib = () => { libAt = Date.now(); return api.twinLibrary(sid).then((r)
 const freshLib = (ms) => { if (Date.now() - libAt >= ms) loadLib() }
 // 客户现在看到的那份布局：实时接口按它算，和画布上的绑定比一比才知道哪几台的读数要换（读不到就不换）
 const seenLay = shallowRef(null)
+let seenBad = false, seenNo = 0   // 没读到：跟着下一次 poll 再读；seenNo：晚到的旧结果不盖新的
 function loadSeen(s) {
+  const no = ++seenNo; seenBad = false
   if (!s.published && s.source === 'auto') { seenLay.value = auto.value; return }
-  return api.twinPreview(sid, { source: 'current' }).then((r) => { if (alive) seenLay.value = r?.layout || null }).catch(() => {})
+  return api.twinPreview(sid, { source: 'current' }).then((r) => { if (alive && no === seenNo) seenLay.value = r?.layout || null }).catch(() => { if (no === seenNo) seenBad = true })
 }
 let bindTo = route.query.bind ? { id: sel.value, key: String([route.query.bind].flat()[0]) } : null   // ?bind= 只用一次（载入对方的会再走一遍 load）
 let asked = false   // 「管道改成你来管？」本次打开问过了
@@ -503,7 +505,7 @@ function onBind(id, key, to) {
   if (!editing.value) return
   const r = bindRows(devOf(id) || {}, tpls.value, auto.value, h.value.present, points.value)?.find((x) => x.key === key), p = points.value?.find((x) => x.ref === to)
   if (!r) return
-  act(setBinding(h.value.present, auto.value, id, key, to), `${to === null ? '解除绑定' : '绑点位'} ${nameOf(id)}`)
+  act(setBinding(h.value.present, auto.value, id, key, to, r.extra && p ? { label: p.name || p.key, unit: p.unit } : undefined), `${to === null ? '解除绑定' : '绑点位'} ${nameOf(id)}`)
   say(to === null ? `已解除 ${r.label} 的绑定` : to === undefined ? `${r.label} 已恢复自动绑定` : `${r.label} 已绑到 ${p ? `${p.device_name} ${p.name || p.key}` : to}`)
 }
 // 「去绑定」：选中那台、展开右栏、打开那一行的下拉。正在预览就先回到编辑
@@ -683,7 +685,7 @@ function key(e) {
 }
 const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '' } }   // returnValue：Safari 和较老的浏览器只认它
 let timer = 0
-async function poll() { if (plive.value.ids.length) freshLib(14000); try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
+async function poll() { if (seenBad && st.value) loadSeen(st.value); if (plive.value.ids.length) freshLib(14000); try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
 onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload); document.addEventListener('visibilitychange', vis) })
 onBeforeUnmount(() => { alive = false; clearTimeout(sayT); saver.again = false; clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
 const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40'

@@ -58,6 +58,16 @@ describe('绑点位纯函数', () => {
     const many = Array.from({ length: 150 }, (_, i) => ({ ref: `m:${i}`, device: `m${i % 3}`, key: String(i) }))
     expect(pointGroups(many, {})).toMatchObject({ total: 150, shown: MAX_SHOWN })
   })
+  test('通用卡片：换测点连名称、单位一起存；解除后这一行还在、原来的位置，能恢复自动', () => {
+    const k = { id: 'g1', type: 'sensor', template: 'generic.card', points: { temp_c: { point: 'g:temp_c' }, rh: { point: 'g:rh' } }, values_meta: { temp_c: { label: '温度', unit: '℃' }, rh: { label: '湿度', unit: '%' } } }
+    const a = { devices: [k] }, tp = [{ name: 'generic.card', type: 'sensor', points: [], extra_points: true }], ty = typesOf(tp)
+    const see = (ov) => bindRows(applyOverlay(a, ov, ty).devices[0], tp, a, ov, [])
+    const ov = setBinding(OV(), a, 'g1', 'temp_c', 'x:t2', { label: '排气温度', unit: undefined })
+    expect(ov).toEqual(OV({ g1: { temp_c: { point: 'x:t2', label: '排气温度' } } })); expect(applyOverlay(a, ov, ty).devices[0].values_meta.temp_c).toEqual({ label: '排气温度' })
+    const off = setBinding(ov, a, 'g1', 'temp_c', null)
+    expect(see(off).map((r) => [r.key, r.label, r.ref, r.base, r.changed])).toEqual([['temp_c', '温度', null, 'g:temp_c', true], ['rh', '湿度', 'g:rh', 'g:rh', false]])
+    expect(setBinding(off, a, 'g1', 'temp_c', undefined)).toEqual(OV())
+  })
   test('unitOff：MPa 和 MPa(G) 算一样；有一边没写不提醒', () => {
     expect(unitOff('MPa(G)', { unit: 'MPa' })).toBe(false); expect(unitOff('MPa(G)', { unit: 'kPa' })).toBe(true); expect(unitOff('kPa', { unit: '' })).toBe(false)
   })
@@ -152,6 +162,49 @@ describe('右栏绑点位', () => {
     expect(row('p_kw').dataset.state).toBe('missing'); expect(seen('c1')).not.toContain('36.2')
     row('p_kw').querySelector('button').click(); await settle(); $('twin-bind-auto').click(); await settle()
     expect(row('p_kw').dataset.state).toBe('auto'); expect(seen('c1')).toContain('36.2')
+  })
+  test('搜过一次再打开：高亮回到该停的地方，直接回车不会解除；清空搜索词也一样', async () => {
+    const on = () => $('twin-bind-pop').querySelector(`#${$('twin-bind-q').getAttribute('aria-activedescendant')}`).dataset.ref
+    await open('/projects/21/twin?select=c1'); const b = row('p_kw').querySelector('[data-testid=twin-bind-btn]')
+    b.click(); await settle(); await type('功率'); await press($('twin-bind-q'), 'ArrowDown'); await press($('twin-bind-q'), 'Escape')
+    b.click(); await settle(); expect(on()).toBe('meter-c1:p_total')
+    await type('压差'); expect(on()).not.toBe('meter-c1:p_total'); await type(''); expect(on()).toBe('meter-c1:p_total')
+    await press($('twin-bind-q'), 'Enter'); expect(row('p_kw').dataset.state).toBe('auto')
+  })
+  test('自动没绑的行改过也有「恢复自动绑定」，选了就把改动删掉', async () => {
+    await open(); $('twin-bind-btn').click(); await settle(); expect($('twin-bind-auto')).toBeNull()
+    await press($('twin-bind-q'), 'Enter'); expect(row('dp').dataset.state).toBe('hand')
+    $('twin-bind-btn').click(); await settle(); expect($('twin-bind-auto').textContent).toContain('自动没有绑'); $('twin-bind-auto').click(); await settle()
+    expect(row('dp').dataset.state).toBe('missing'); $('twin-bind-btn').click(); await settle(); expect($('twin-bind-auto')).toBeNull()
+  })
+  test('通用卡片在编辑器里换测点：存进草稿的带新测点的名称和单位', async () => {
+    const card = () => { const a = AUTO(), d = dev(a, 'f2'); Object.assign(d, { type: 'sensor', template: 'generic.card', points: { temp_c: { point: 'g:temp_c' } }, values_meta: { temp_c: { label: '温度', unit: '℃' } } }); return a }
+    await open('/projects/21/twin?select=f2', { twinPreview: async () => ({ layout: card(), issues: [] }),
+      twinLibrary: async () => ({ ...LIB, templates: [...LIB.templates.filter((t) => t.name !== 'generic.card'), { name: 'generic.card', type: 'sensor', points: [], extra_points: true }] }) })
+    row('temp_c').querySelector('[data-testid=twin-bind-btn]').click(); await settle(); await type('dp_f2'); await press($('twin-bind-q'), 'Enter')
+    $('twin-save').click(); await settle(); const p = LIB.points.find((x) => x.ref === 'ai8-01:dp_f2')
+    expect(api.twinSaveDraft.mock.calls[0][2].bindings).toEqual({ f2: { temp_c: { point: p.ref, label: p.name, unit: p.unit } } })
+  })
+  test('客户看到的那份第一次没读到：下一次刷新实时数据时再读，读到以后绑上的照样出读数', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      let n = 0
+      await open(undefined, { twin: async () => ({ station_id: 21, source: 'db', published: { seq: 1, mode: 'overlay' }, draft_rev: 0, draft: null, can_edit: true, issues: {}, devices: {} }), twinExport: async () => OV(),
+        twinPreview: async (_, { source }) => { if (source === 'current' && !n++) throw new Error('断网'); return { layout: AUTO(), issues: [] } } })
+      $('twin-bind-btn').click(); await settle(); await press($('twin-bind-q'), 'Enter')
+      expect(n).toBe(1); expect(seen('f2')).not.toContain('6.2 kPa')
+      vi.advanceTimersByTime(5000); await settle(); expect(n).toBe(2); expect(seen('f2')).toContain('6.2 kPa')
+      vi.advanceTimersByTime(5000); await settle(); expect(n).toBe(2)   // 读到了就不再读
+    } finally { vi.useRealTimers() }
+  })
+  test('发布弹窗里点「去绑定」：弹窗关掉、选中那台、那一行的下拉打开、焦点在搜索框', async () => {
+    const i = { level: 'warn', code: 'unbound_point', ref: 'f2', msg: 'bindings.f2.dp：f2（F-02）：必绑测点 dp（压差）未绑', path: 'bindings.f2.dp' }, d = { mode: 'overlay', by: '周工', at: '2026-12-10T06:00:00+08:00', changes: 1, summary: '绑点位 1 处' }
+    await open('/projects/21/twin?select=c1', { twinVersions: async () => ({ items: [] }), twinDraft: async () => ({ draft_rev: 3, mode: 'overlay', content: OV({ c1: { energy: 'meter-c1:energy_imp_kwh' } }), at: d.at }),
+      twin: async () => ({ station_id: 21, source: 'auto', published: null, draft_rev: 3, draft: d, can_edit: true, issues: {}, devices: {} }), twinPreview: async () => ({ layout: AUTO(), issues: [i] }) })
+    $('twin-editor-publish').click(); await settle(); const dlg = $('twin-publish-dialog'); expect(dlg).not.toBeNull()
+    dlg.querySelector('[data-testid=twin-issue-bind]').click(); await settle(); await vi.waitFor(() => expect($('twin-publish-dialog')).toBeNull(), 3000); await new Promise((r) => setTimeout(r, 20)); await settle()   // 关闭动画走完，弹窗会把焦点还回去
+    expect(row('p_kw')).toBeNull()
+    expect($('twin-bind-pop').closest('[data-key]').dataset.key).toBe('dp'); expect(document.activeElement).toBe($('twin-bind-q'))
   })
   test('搜不到写明；单位对不上提醒；下拉开着时换选中就关掉', async () => {
     await open('/projects/21/twin?select=v2')

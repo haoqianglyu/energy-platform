@@ -9,8 +9,9 @@ const tplOf = (templates, dev) => (Array.isArray(templates) ? templates : []).fi
 const devIn = (lay, id) => lay?.devices?.find((d) => d.id === id)
 const own = (o, k) => isObj(o) && Object.hasOwn(o, k)
 
-/** 绑 / 解除（ref = null）/ 恢复自动（ref = undefined）。和自动底图一样时删掉这一项，空了连上级一起删 */
-export function setBinding(ov, auto, id, key, ref) {
+/** 绑 / 解除（ref = null）/ 恢复自动（ref = undefined）。和自动底图一样时删掉这一项，空了连上级一起删。
+ *  meta = { label, unit }：模板没有这个测点（通用卡片）时带上，跟绑定一起存；只存 "设备:key" 的话看板没处取名称和单位 */
+export function setBinding(ov, auto, id, key, ref, meta) {
   const o = clone(ov), base = refOf(devIn(auto, id)?.points?.[key])
   const cur = o.bindings?.[id]
   if (ref && refOf(cur?.[key]) === ref) return o   // 同一个测点：手写的 { point, label… } 原样留着
@@ -23,17 +24,17 @@ export function setBinding(ov, auto, id, key, ref) {
   }
   if (!isObj(o.bindings)) o.bindings = {}
   if (!isObj(o.bindings[id])) o.bindings[id] = {}
-  o.bindings[id][key] = ref
+  o.bindings[id][key] = ref && meta ? { point: ref, ...Object.fromEntries(Object.entries(meta).filter(([, x]) => x)) } : ref
   return o
 }
 
-/** 右栏「绑点位」的行：模板的每个标准测点，加上模板外已经绑着的（通用卡片）。模板没读到 → null（不出这一栏） */
+/** 右栏「绑点位」的行：模板的每个标准测点，加上模板外已经绑着的、自动底图绑过的（通用卡片，extra；解除后这一行还在，才能恢复）。模板没读到 → null（不出这一栏） */
 export function bindRows(dev, templates, auto, ov, points) {
   const t = tplOf(templates, dev)
   if (!t || !Array.isArray(t.points)) return null
-  const by = new Map((points || []).map((p) => [p.ref, p])), ob = ov?.bindings?.[dev.id], ap = devIn(auto, dev.id)?.points || {}
-  const extra = Object.keys(dev.points || {}).filter((k) => !t.points.some((p) => p.key === k))
-    .map((k) => ({ key: k, label: dev.values_meta?.[k]?.label || k, unit: dev.values_meta?.[k]?.unit || '', required: false }))
+  const by = new Map((points || []).map((p) => [p.ref, p])), ob = ov?.bindings?.[dev.id], ad = devIn(auto, dev.id), ap = ad?.points || {}
+  const extra = [...new Set([...Object.keys(ap), ...Object.keys(dev.points || {})])].filter((k) => !t.points.some((p) => p.key === k))
+    .map((k) => { const m = dev.values_meta?.[k] || ad?.values_meta?.[k]; return { key: k, label: m?.label || k, unit: m?.unit || '', required: false, extra: true } })
   return [...t.points, ...extra].map((p) => {
     const ref = refOf(dev.points?.[p.key]), base = refOf(ap[p.key]), pt = by.get(ref) || null
     return { ...p, ref, base, point: pt, auto: !!ref && !own(ob, p.key), changed: own(ob, p.key), gone: !!ref && !!points?.length && !pt }
