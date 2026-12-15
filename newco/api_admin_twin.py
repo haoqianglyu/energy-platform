@@ -448,13 +448,20 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
 
     def added(d):
         a = g(d, "assets", "add")
-        return {x["id"]: x for x in (a if isinstance(a, list) else []) if isinstance(x, dict) and isinstance(x.get("id"), str)}
+        out = {}
+        for x in a if isinstance(a, list) else []:
+            if isinstance(x, dict) and isinstance(x.get("id"), str):
+                out.setdefault(x["id"], x)   # id 重复时 twin_store.apply 只认第一个
+        return out
     add0, add1 = added(old), added(new)
     once = add0.keys() ^ add1.keys()   # 只在一边有的示意图元：整个算加 / 删一次
 
     def rest(d, *ks):
+        """这一段去掉只在一边有的示意图元；去掉后空了 = 没有这一段（本来就写着 {} 的照留：那是清空底图的这一段）。"""
         v = g(d, *ks)
-        return ({k: x for k, x in v.items() if k not in once} or None) if isinstance(v, dict) else v
+        if not isinstance(v, dict) or not v.keys() & once:
+            return v
+        return {k: x for k, x in v.items() if k not in once} or None
 
     def patched():
         a, b = (x if isinstance(x, dict) else {} for x in (rest(old, "assets", "patch"), rest(new, "assets", "patch")))
@@ -462,7 +469,10 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
 
     def view3d(d):
         v = g(d, "views", "3d")
-        return ({k: y for k, x in v.items() if (y := rest(d, "views", "3d", "place") if k == "place" else x) is not None} or None) if isinstance(v, dict) else v
+        p = rest(d, "views", "3d", "place")
+        if not isinstance(v, dict) or p == v.get("place"):
+            return v
+        return {k: x for k, x in ({**v, "place": p}).items() if not (k == "place" and x is None)} or None
 
     def moved(a, b):
         a, b = (a if isinstance(a, dict) else {}), (b if isinstance(b, dict) else {})

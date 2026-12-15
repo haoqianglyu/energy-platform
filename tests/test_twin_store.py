@@ -547,6 +547,12 @@ class DiffMoveTest(unittest.TestCase):
     def test_size_alone_and_bad_add_do_not_break_diff(self):
         self.assertEqual(self.elem({}, {"views": {"2d": {"size": [1600, 640]}}}), (1, "改标注 / 区域 / 3D 1 处"))
         self.assertEqual(self.elem({}, {"assets": {"add": [None, {"id": 3}, "x"]}}), (0, "无改动"))
+        # 明写的空段（清空底图的这一段）照算一处
+        for v in ({"2d": {"labels": {}}}, {"2d": {"pipes": {}}}, {"3d": {"place": {}}}):
+            self.assertEqual(self.elem({}, {"views": v}), (1, "改标注 / 区域 / 3D 1 处"))
+        # id 重复：合并时只认第一个，摘要也看第一个
+        dup = lambda name: {"assets": {"add": [{"id": "m-1", "name": name}, {"id": "m-1", "name": "Z"}]}}
+        self.assertEqual(self.elem(dup("A"), dup("B")), (1, "改属性 1 台"))
 
 
 class BuildTest(unittest.TestCase):
