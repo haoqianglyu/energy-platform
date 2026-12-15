@@ -488,13 +488,16 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
         a, b = (Counter(json.dumps(x, sort_keys=True) for x in (v if isinstance(v, list) else g(base2d, k) or []))
                 for v in (g(old, "views", "2d", k), g(new, "views", "2d", k)))
         return max((a - b).total(), (b - a).total())
+    def topo(d):   # 没写 id 的管道两边都补上再比：编辑器打开时会补，这不算改了管道
+        t = g(d, "topology")
+        return {**t, "pipes": twin_store.pipe_ids(t["pipes"])} if isinstance(t, dict) and isinstance(t.get("pipes"), list) else t
     parts = [("移动", n_moved := moved(rest(old, "views", "2d", "nodes"), rest(new, "views", "2d", "nodes")), "台"),
              ("隐藏 / 恢复", listed(g(old, "assets", "hide"), g(new, "assets", "hide")), "台"),
              ("改属性", patched(), "台"),
              ("加示意图元", len(add1.keys() - add0.keys()), "个"),
              ("删示意图元", len(add0.keys() - add1.keys()), "个"),
              ("改绑定", keyed(rest(old, "bindings"), rest(new, "bindings")), "台"),
-             ("改管道", int(g(old, "topology") != g(new, "topology")), "处"),
+             ("改管道", int(topo(old) != topo(new)), "处"),
              ("改走线", int(rest(old, "views", "2d", "pipes") != rest(new, "views", "2d", "pipes")), "处"),
              ("改文字和区域框", marks("notes") + marks("areas"), "处"),
              ("改标题", int(old.get("title") != new.get("title")), "处"),

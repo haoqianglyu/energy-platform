@@ -174,7 +174,7 @@ export function setTitle(ov, title, ctx) {
 
 /** 打开时从哪份改起（§3.6）：草稿 → 已发布的改动层 → 空改动层；任一份是 full（整份导入）就不能编辑。
  *  draft：GET …/twin/draft 的返回（draft_rev 一律用它的，状态接口的只用来显示）；published：{ mode, content } | null */
-const opened = (v) => { const o = clone(v); if (isManual(o) && Array.isArray(o.topology.pipes)) o.topology.pipes = withIds(o.topology.pipes); return o }   // 每根管道都有固定编号，选中、删、走线才指得准
+export const opened = (v) => { const o = clone(v); if (isManual(o) && Array.isArray(o.topology.pipes)) o.topology.pipes = withIds(o.topology.pipes); return o }   // 每根管道都有固定编号，选中、删、走线才指得准
 export function openOverlay(draft, published) {
   const rev = draft?.draft_rev ?? 0
   if (draft?.content) {
@@ -429,8 +429,18 @@ function lastWins(pipes) {
   const taken = new Set()
   return pipes.filter(isObj).reverse().filter((p) => { if (taken.has(p.from) || taken.has(p.to)) return false; taken.add(p.from); taken.add(p.to); return true }).reverse()
 }
-/** 没写 id 的管道（手写导入的）按原来的位置补 p1、p2…：先补再去断管，编号才不会因为少了一根就往前串（同 twin_store） */
-const withIds = (pipes) => pipes.map((p, i) => (isObj(p) && !p.id ? { ...p, id: `p${i + 1}` } : p)).filter((p) => !isObj(p) || typeof p.id !== 'object')
+/** 没写 id 的管道（手写导入的）按原来的位置补 p1、p2…：先补再去断管，编号才不会因为少了一根就往前串；
+ *  和别的管道写明的 id 撞了就在后面加「_」。id 是数组、对象的整根不要（同 twin_store.pipe_ids） */
+function withIds(pipes) {
+  const taken = new Set(pipes.filter(isObj).map((p) => p.id).filter((k) => typeof k === 'string'))
+  return pipes.filter((p) => !isObj(p) || !p.id || typeof p.id !== 'object').map((p) => {
+    if (!isObj(p) || p.id) return p
+    let id = `p${pipes.indexOf(p) + 1}`
+    while (taken.has(id)) id += '_'
+    taken.add(id)
+    return { ...p, id }
+  })
+}
 function manualMerge(lay, ot) {
   const byid = new Map(lay.devices.map((d) => [d.id, d])), ok = []
   const end = (e) => { const m = endOf(e), d = m && byid.get(m[0]); return !!d && templatePorts(d).includes(m[1]) }

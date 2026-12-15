@@ -41,7 +41,7 @@ import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
 import { kbd, typing } from '../twin-editor/keys.js'
-import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
+import { openOverlay, opened, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
   isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
 import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, portOffset, insertSpot, routes2D } from '@/twin/ports.js'
@@ -143,7 +143,7 @@ async function load() {
     const o = openOverlay(d, pub)
     auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
     mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
-    const lc = o.editable && local.read(sid, user())
+    const lv = o.editable && local.read(sid, user()), lc = lv && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
     // 这个框不能点外面 / Esc 关掉（must）：关掉后一改就会用新内容盖掉这份副本，上次的改动就无声丢了，所以只给两个明确的选择
     else if (lc) ask.value = { must: true, title: '有上次没保存上的改动', text: `上次（${shortTime(lc.at)}）有 ${lc.count} 处改动没保存上，要恢复吗？`, acts: [

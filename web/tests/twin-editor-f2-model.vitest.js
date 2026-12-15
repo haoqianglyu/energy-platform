@@ -215,6 +215,9 @@ describe('恢复隐藏设备时不抢接口（#211 Opus 第 1 轮建议 1）', (
     const t = takeover(emptyOverlay(), lay()), bare = { ...t, topology: { ...t.topology, pipes: t.topology.pipes.map(({ id, ...q }) => q) } }
     expect(on(bare, less('c1'))).toEqual(['p2', 'p3', 'p4', 'p5'])
     expect(openOverlay({ mode: 'overlay', draft_rev: 1, content: bare }).overlay).toEqual(t)
+    const q = t.topology.pipes, mix = (pipes) => ({ ...t, topology: { ...t.topology, pipes } }), { id: _, ...p2 } = q[1]
+    expect(on(mix([q[0], q[2], p2, q[3], q[4]]), less('c1'))).toEqual(['p3', 'p3_', 'p4', 'p5'])   // 撞了写明的编号：让开（同后端）
+    expect(on(mix([{ ...q[0], id: ['q'] }, ...q.slice(1), { ...q[0], id: [] }]), air())).toEqual(['p2', 'p3', 'p4', 'p5'])   // id 是数组：整根不要
   })
   test('随机隐藏、恢复、连、删、清单增减：没有抢接口的，恢复不会挤掉画着的，画不出来的都算得出来', () => {
     let s = 11; const rnd = (n) => { s = (s * 1103515245 + 12345) % 2147483648; return (s >> 8) % n }, IDS = ['c1', 'c2', 'c3', 'v1', 'hdr', 'ws']

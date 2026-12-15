@@ -98,14 +98,23 @@ class LedgerChangeTest(unittest.TestCase):
         got = self.build(["c1"], [bare(p) for p in ps], {"p1": [[0, 0], [9, 0]], "p4": [[5, 0], [6, 0]]})
         self.assertEqual(sorted(got), ["p2", "p3", "p4", "p5"])
         self.assertEqual(got["p4"], (["v1", "out"], ["hdr", "a"]))
+        # 补的编号和别的管道写明的撞了：让开，不报重复；改动摘要不把补编号算成改管道
+        mix = [ps[0], ps[2], bare(ps[1]), ps[3], ps[4]]
+        self.assertEqual(sorted(self.build(["c1"], mix)), ["p3", "p3_", "p4", "p5"])
+        self.assertEqual(len(self.build([], mix)), 5)
+        from newco import api  # noqa: F401
+        from newco.api_admin_twin import _diff
+        doc = lambda pipes: {"topology": {"pipes_mode": "manual", "pipes": pipes}}
+        self.assertEqual(_diff(doc(mix), "overlay", doc(twin_store.pipe_ids(mix)), "overlay"), (0, "无改动"))
+        self.assertEqual(_diff(doc(mix), "overlay", doc(mix[1:]), "overlay")[0], 1)
 
     def test_unhashable_id_and_ports_are_skipped_not_raised(self):
         ps = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
         ov = {"schema": twin_store.OVERLAY_SCHEMA, "assets": {"patch": {"v1": {"ports": [["in1"], "in1", "in2"]}}},
-              "topology": {"pipes_mode": "manual", "pipes": [{**ps[0], "id": ["q"]}] + ps[1:]}}
+              "topology": {"pipes_mode": "manual", "pipes": [{**ps[0], "id": ["q"]}] + ps[1:] + [{**ps[0], "id": []}]}}
         doc, issues = twin_store.apply(self.base(), ov)
         self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["p2", "p3", "p4", "p5"])
-        self.assertEqual([i["path"] for i in issues if i["code"] == "overlay_orphan"], ["topology.pipes[0]"])
+        self.assertEqual([i["path"] for i in issues if i["code"] == "overlay_orphan"], ["topology.pipes[5]", "topology.pipes[0]"])
 
 
 class EditorCasesTest(unittest.TestCase):
