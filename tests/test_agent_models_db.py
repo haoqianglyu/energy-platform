@@ -217,6 +217,34 @@ class AgentModelsDbTest(unittest.TestCase):
         self.assertEqual(look(no["A"]), ["brand"])                    # 两家的同名品牌下都有：分不清，让人填编码
         self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no["A"], self.models["pub"]["m"]))
         self.assertEqual(look(no["A"]), self.models["pub"]["m"])      # 公共的也有：认公共的
+        self.su.execute("UPDATE device_model SET model_no = model_no || '-b' WHERE id = %s", (self.models["B"]["m"],))
+        self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (pub,))
+        self.assertEqual(look(no["A"]), self.models["A"]["m"])        # 公共的停用了：不挡启用的私有品牌
+        self.su.execute("UPDATE device_brand SET status = 'active', name = 'zz 另名' WHERE id = %s", (pub,))
+        code = self.q("UPDATE device_brand SET name = (SELECT code FROM device_brand WHERE id = %s) WHERE id = %s RETURNING name", pub, a)[0]
+        self.su.execute("UPDATE device_model SET model_no = model_no || '-p' WHERE id = %s", (self.models["pub"]["m"],))
+        row = AS.ImportRow(category="zz_am_agent", brand=code, model=no["A"], sn="ZZ-ns")
+        self.assertEqual(AS._check_rows(self.su, [row])[1][0][1], self.models["A"]["m"])   # 私有品牌的名称恰好是公共品牌的编码
+
+    def test_disabled_public_brand_looks_missing(self):
+        b = self.brand_of(None)
+        self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (b,))
+        m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": "ZZ-AM-P0"}).json()["id"]
+        def probe(x):
+            new = {"category_code": "zz_am_agent", "brand_id": x, "model_no": "ZZ-AM-P"}
+            rs = [self.req("A", "GET", "", params={"brand_id": x}), self.req("A", "POST", "", json=new), self.req("A", "PATCH", f"/{m}", json={"brand_id": x})]
+            return [(r.status_code, r.json()["detail"]) for r in rs]
+        self.assertEqual(probe(b), probe(999999999))
+        self.assertEqual({s for s, _ in probe(b)}, {403})
+        self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (b, m))
+        self.assertEqual(self.req("A", "GET", "", params={"brand_id": b}).json()["total"], 1)   # 已经有它的型号：照常筛
+
+    def test_own_brand_lock_is_shown(self):
+        a = self.brand_of(self.A)
+        m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": a, "model_no": "ZZ-AM-LK"}).json()["id"]
+        self.assertEqual(self.req("A", "PATCH", f"/{m}", json={"brand_id": self.brand}).status_code, 200)
+        x = next(x for x in self.req("A", "GET", "/brands").json()["items"] if x["id"] == a)
+        self.assertEqual((x["locked"], self.req("A", "DELETE", f"/brands/{a}").status_code), (True, 409))
 
     def test_model_owner_fields_and_filter(self):
         ids = {k: x["m"] for k, x in self.models.items()}

@@ -615,7 +615,7 @@ def _hide_locked(sc, items: list[dict]) -> list[dict]:
     """服务商（开关 AGENT_MODELS 开时）：自己看不到有型号在用、库里却锁着，等于说别家有；按看得见的算。"""
     if model_vis.agent_models() and not _full(sc):
         for x in items:
-            x["locked"] = x["locked"] and x["model_count"] > 0
+            x["locked"] = x["locked"] and (x["model_count"] > 0 or x.get("mine", False))   # 自己的品牌只会被自己的型号锁住，照实给
     return items
 
 
@@ -640,7 +640,7 @@ def brands_list(request: Request):
         sc = _scope(c, request)
         rows = c.execute(BRAND_SQL + ("" if _full(sc) else f" WHERE {model_vis.mine_brand_sql()} OR b.status = 'active' AND {model_vis.brand_sql()}") + " ORDER BY b.code",
                          {"full": _full(sc), **model_vis.args(sc)}).fetchall()
-        return {"items": _with_owner(c, sc, "device_brand", _hide_locked(sc, [dict(zip(_BRAND_COLS, r)) for r in rows]))}
+        return {"items": _hide_locked(sc, _with_owner(c, sc, "device_brand", [dict(zip(_BRAND_COLS, r)) for r in rows]))}
 
 
 def twin_templates() -> list[dict]:
