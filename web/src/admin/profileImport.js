@@ -31,6 +31,7 @@ export const importTime = (t) => (t ? new Date(t).toLocaleString('zh-CN', { time
 export const replyLost = (e) => !e?.status || e.status >= 500
 /** 这组接口的报错原话就是给人看的中文，不走 errText 按关键词的翻译（「50 次」「code」会被误翻）；422 拼出来的「file: 」这类字段名去掉 */
 export function importErrText(e) {
+  if (e?.status === 401) return '登录已过期，请刷新页面重新登录'
   if (e?.status === 403) return '没有权限执行此操作'
   if (replyLost(e)) return '暂时连不上服务器，请稍后再试'
   return (typeof e.detail === 'string' && e.detail || e.message || '请求失败').replace(/(^|；)[a-z_.[\]\d]+: /g, '$1')

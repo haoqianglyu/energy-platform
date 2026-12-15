@@ -62,6 +62,7 @@ async function uploadProfileImport(params, file) {
   const res = await fetch(BASE + path, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream' }, body: file })
   const json = await res.json().catch(() => null)
   if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json))
+  if (!json?.id) throw new ApiError(0, '回复没收全')   // 201 到了、正文断在半路：已经建了任务，按「没收到回复」处理，不能当成功也不能让人直接重传
   return json
 }
 

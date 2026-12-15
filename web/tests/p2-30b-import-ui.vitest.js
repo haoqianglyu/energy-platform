@@ -101,6 +101,8 @@ describe('上传', () => {
     const raw = (await vi.importActual('../src/admin/api.js')).api
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: [{ loc: ['body', 'file'], msg: '文件加密了，不收；请去掉密码再传', type: 'value_error' }], code: 'validation_failed' }), { status: 422, headers: { 'content-type': 'application/json' } })))
     const e = await raw.uploadProfileImport({ model_id: 7 }, file()).catch((x) => x); expect(importErrText(e)).toBe('文件加密了，不收；请去掉密码再传')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{"id": 3', { status: 201, headers: { 'content-type': 'application/json' } })))
+    expect(replyLost(await raw.uploadProfileImport({ model_id: 7 }, file()).catch((x) => x))).toBe(true)
     expect(replyLost(new ApiError(502, 'HTTP 502'))).toBe(true); expect(replyLost(new ApiError(429, 'x'))).toBe(false)
   })
   test('导入记录先列 5 次，点「全部显示」再要后面的', async () => {
@@ -133,8 +135,8 @@ describe('任务页', () => {
     bad = false; await vi.advanceTimersByTimeAsync(5000); await settle(); expect($('import-stale')).toBeNull()
   })
   test('查状态时会话过期：停下并说原因，不再重试', async () => {
-    vi.useFakeTimers(); api.profileImports = vi.fn(async () => { throw new ApiError(401, '未登录或会话过期') })
-    await at('/models/7/imports/31'); await vi.advanceTimersByTimeAsync(3100); await settle(); expect($('import-load-error').textContent).toMatch('会话过期')
+    vi.useFakeTimers(); api.profileImports = vi.fn(async () => { throw new ApiError(401, 'not authenticated', 'not_authenticated') })
+    await at('/models/7/imports/31'); await vi.advanceTimersByTimeAsync(3100); await settle(); expect($('import-load-error').textContent).toMatch('重新登录')
     await vi.advanceTimersByTimeAsync(60000); expect(api.profileImports).toHaveBeenCalledTimes(1)
   })
   test('换到另一个任务后，前一个晚到的详情不覆盖', async () => {
