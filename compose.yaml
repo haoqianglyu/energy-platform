@@ -202,7 +202,7 @@ services:
       mosquitto: { condition: service_started }
     mem_limit: 120m
 
-  # 自动化服务（newco/automation，自动化 A 期 N3）：领通知任务、按订阅路由（发送环节在 N3b）。单副本。
+  # 自动化服务（newco/automation，自动化 A 期 N3）：领通知任务、按订阅路由、发到群机器人。单副本。
   # 只在 .env 的 COMPOSE_PROFILES 含 automation 时起；前提：newco_auto 已由运维设密码（99zz 只建成 NOLOGIN）。做法见 README「自动化服务」
   automation:
     <<: *app
@@ -211,9 +211,10 @@ services:
     environment:
       DB_USER: newco_auto
       DB_PASSWORD: ${AUTO_DB_PASSWORD:-}
-      ALARM_NOTIFY: ${ALARM_NOTIFY:-0}   # 0 = 不外发，只把到点的通知任务标 skipped / disabled；1 = 发群通知（要两把钥匙，N3b 合入前拒绝启动）
+      ALARM_NOTIFY: ${ALARM_NOTIFY:-0}   # 0 = 不外发，只把到点的通知任务标 skipped / disabled；1 = 发群通知（要两把钥匙，N3b-2 合入前拒绝启动）
       NOTIFY_SECRET_KEY: ${NOTIFY_SECRET_KEY:-}   # 解机器人地址的私钥，只注入这一个容器
       NOTIFY_HASH_KEY: ${NOTIFY_HASH_KEY:-}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-}   # 正文里的告警链接；ALARM_NOTIFY=1 时必填
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 200m

@@ -423,6 +423,20 @@ class SendTest(unittest.TestCase):
                    transport=httpx.MockTransport(lambda r: httpx.Response(200)))
         self.assertEqual((o.status, o.retryable, o.error), ("failed", False, "域名解析到非法地址"))
 
+    def test_local_failures(self):
+        """本机侧失败标 local（不计入渠道连续失败）、可重试；对方连不上算远端；解析到内网不可重试。"""
+        def boom(exc):
+            def f(*a):
+                raise exc
+            return f
+        ok = httpx.MockTransport(lambda r: httpx.Response(200, json={"errcode": 0}))
+        for kw, want in (({"resolve": boom(OSError("x"))}, ("failed", True, True)), ({"deadline_s": 0}, ("failed", True, True)),
+                         ({"resolve": lambda h: ["10.0.0.1"]}, ("failed", False, False)),
+                         ({"transport": httpx.MockTransport(boom(httpx.ConnectError("refused")))}, ("failed", True, False)),
+                         ({"transport": httpx.MockTransport(boom(httpx.ConnectTimeout("t")))}, ("failed", True, False)), ({}, ("sent", False, False))):
+            o = w.send("wecom", WECOM, w.build_payload("wecom", "x"), now_ms=NOW_MS, **{"resolve": PUBLIC, "transport": ok, **kw})
+            self.assertEqual((o.status, o.retryable, o.local), want, kw)
+
     # ---- 建议 ②：整次发送总时长上限 ----
     def test_total_deadline(self):
         t = [100.0]

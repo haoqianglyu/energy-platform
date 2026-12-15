@@ -1,28 +1,40 @@
 """通知循环（自动化 A 期 N3，docs/platform-plan/自动化A期-提醒类.md §6.2、§6.4、§6.6）。
 
-N3a（本文件现在的内容）：领到点的 notify_task → 判跳过 → 按订阅路由 → 展开成 notify_delivery（每渠道一行，queued）。
-N3b 接着做：领投递、发 HTTP、记结果、重试、限频、去重、停用渠道；那之前 SENDER_READY = False，ALARM_NOTIFY=1 拒绝启动。
+每轮：领到点的 notify_task → 判跳过 → 按订阅路由 → 展开成 notify_delivery（每渠道一行，queued）；
+再一条一条发：短事务领一条（发送前重判）→ 事务外发 HTTP → 短事务记结果。
+N3b-2 接着做：连续失败停用渠道、兜底群系统消息、verified_at、90 天清理；那之前 SENDER_READY = False，ALARM_NOTIFY=1 拒绝启动。
 
-- 开关关（ALARM_NOTIFY 不是 1）：只把到点的 pending 标 skipped / disabled，不展开、不外发。
+- 开关关（ALARM_NOTIFY 不是 1）：把到点的 pending 和没发出去的投递标 skipped / disabled，不展开、不外发。
+- 发 HTTP 中途进程死掉：租约过期后重发，对方可能多收到一次（不做两阶段）；领取时就计次，最多发 4 次。
 - 单副本靠会话锁 LOCK_NOTIFY_SEND；锁和干活用同一条连接，连接断了锁也没了，不会两个进程同时写。
 - 时间一律用库的 now()。一轮展开是一个短事务：任务状态和投递行一起提交，(task_id, channel_id) 唯一键保证重跑不重复。
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
+import time
 from pathlib import Path
 
 import yaml
 
-from ..notify_wire import redact
+from .. import notify_wire
+from ..alarm_kinds import is_event
+from ..alarm_names import RULE_NAME
+from ..notify_wire import Outcome, redact
 
 log = logging.getLogger("automation.notify")
 LOCK_NOTIFY_SEND = 0x6E6463_05   # 接 diag_task 的 _01.._03（_04 被 PR #58 分支用过）
 ROUND_S, LOCK_RETRY_S, RECONNECT_S = 5, 30, 5
 BATCH, SKIP_BATCH = 200, 5000
-SENDER_READY = False             # N3b 接上发送环节后删掉
-FULL_SPAM_GUARD = False          # 整套防刷屏（N6）合完，N6b 改成 True；之前只有兜底群和实验台的订阅能发（§9）
+SENDER_READY = False             # N3b-2 合入时删掉
+# 整套防刷屏（N6）合完，N6b 改成 True；之前只有兜底群和实验台的订阅能发（§9）。
+# 改 True 之前必做：授 newco_auto SELECT (id, status) ON agent，发送前判服务商没被停用（停用只改 agent.status，站仍归它，群照样会收到）
+FULL_SPAM_GUARD = False
+LEASE_S, SEND_ROUND_S = 60, 30   # 租约要大于一次发送的总时长（10 秒）；一轮最多发 30 秒，再回去展开新任务
+RETRY_S = (10, 60, 300)          # 失败后隔多久再发；首发 + 3 次重试 = 最多 4 次
+RATE_PER_MIN = 15                # 每个机器人（url_hash）60 秒内最多发几条（官方上限 20）
 # 实验台 = 站码 st-lab-01：REVIEW.md §12 和 60-lab-station.sql 都按站码定它，库里没有「实验台」标记列；站码全库唯一（99c）
 LAB_STATION = "st-lab-01"
 CONFIG = Path(__file__).resolve().parents[2] / "config"
@@ -55,11 +67,15 @@ def skip_reason(t: dict) -> str | None:
         return "rule_no_notify"   # 规则告警的通知动作在 R5 才有
     if t["suppressed"]:
         return "suppressed"       # 入队之后进了维护窗口
+    if t["stale"]:
+        return "stale"            # 任务入队超过 30 分钟（服务停过、限频排太久）：不再即时发
+    if t["ended"] and not is_event(t["rule"]):
+        return "ended"            # 还没发就恢复了；一次性事件开出时就带 ended_at，不算恢复
     return None
 
 
 def owner_ok(ch: dict, t: dict) -> bool:
-    """站现在还在不在渠道归属范围内（§6.2）。N3b 发送前要用当时的归属再判一次。"""
+    """站现在还在不在渠道归属范围内（§6.2）。展开和发送前各判一次。"""
     if ch["owner_kind"] == "platform":
         return True
     if ch["owner_kind"] == "agent":
@@ -92,9 +108,13 @@ def route(t: dict, subs: list[dict], lab_id: int | None) -> tuple[dict[int, byte
 
 
 # ---------------- 库 ----------------
-CLAIM_SQL = """
-SELECT t.id, t.kind, t.alarm_id, a.rule, a.severity, a.suppressed, a.station_id, s.code, s.tenant_id, s.agent_id, s.simulated
-FROM notify_task t JOIN alarm a ON a.id = t.alarm_id JOIN station s ON s.id = a.station_id
+TASK_SQL = """
+SELECT t.id, t.kind, t.alarm_id, t.created_at < now() - interval '30 minutes' AS stale, a.ended_at IS NOT NULL AS ended,
+       a.rule, a.subject, a.severity, a.suppressed, a.title, a.descr, a.value, a.threshold, a.started_at,
+       a.station_id, s.code, s.name AS station, s.tenant_id, s.agent_id, s.simulated,
+       (SELECT name FROM device WHERE id = a.device_id) AS device
+FROM notify_task t JOIN alarm a ON a.id = t.alarm_id JOIN station s ON s.id = a.station_id """
+CLAIM_SQL = TASK_SQL + """
 WHERE t.status = 'pending' AND t.due_at <= now()
 ORDER BY t.due_at, t.id LIMIT %s FOR UPDATE OF t SKIP LOCKED"""
 SUBS_SQL = """
@@ -104,11 +124,36 @@ FROM notify_subscription b JOIN notify_channel c ON c.id = b.channel_id
 WHERE b.enabled AND c.enabled AND c.url_hash IS NOT NULL"""
 
 
+SEND_SQL = """
+SELECT d.id, d.task_id, d.alarm_id, d.channel_id, d.url_hash, d.kind, d.attempts, d.status = 'sending' AS expired,
+       d.created_at < now() - interval '30 minutes' AS stale, c.url_hash IS DISTINCT FROM d.url_hash AS url_changed,
+       c.enabled, c.kind AS wire, c.name, c.url_enc, c.secret_enc, c.mention_mobiles, now() AS now
+FROM notify_delivery d JOIN notify_channel c ON c.id = d.channel_id
+WHERE d.kind IN ('alarm', 'test') AND (d.status = 'queued' AND d.due_at <= now() OR d.status = 'sending' AND d.lease_until <= now())
+ORDER BY d.kind <> 'test', d.due_at, d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED"""
+DEDUP_SQL = """
+SELECT 1 FROM notify_delivery d JOIN alarm a ON a.id = d.alarm_id
+WHERE d.url_hash = %s AND d.kind = 'alarm' AND d.status = 'sent' AND d.sent_at > now() - interval '30 minutes'
+  AND a.station_id = %s AND a.rule = %s AND a.subject = %s LIMIT 1"""
+# 这个机器人要等到什么时候：对方报过限频还没到点的，或近 60 秒已发满（等最早那条滑出窗口）；都没有 = NULL
+WAIT_SQL = """
+SELECT greatest(
+    (SELECT max(due_at) FROM notify_delivery
+     WHERE url_hash = %(h)s AND status = 'queued' AND reason = 'rate_limited' AND due_at > now()),
+    (SELECT sent_at + interval '60 seconds' FROM notify_delivery
+     WHERE url_hash = %(h)s AND status = 'sent' AND sent_at > now() - interval '60 seconds'
+     ORDER BY sent_at DESC OFFSET %(n)s LIMIT 1))"""
+
+
 def skip_all(c) -> int:
-    """开关关：到点的 pending 标掉，打开开关时不会把旧告警一次发出去。每轮一批，跳过被锁的行（下一轮再标）。"""
-    return c.execute("UPDATE notify_task SET status = 'skipped', reason = 'disabled', done_at = now() WHERE id IN ("
+    """开关关：到点的 pending 和没发出去的投递（在途的等租约过期）标掉，打开开关时不会把旧告警一次发出去。
+    每轮各一批，跳过被锁的行（下一轮再标）。子查询要包成 ARRAY(…)：写成 IN (…) 时有的执行计划会重复跑它，LIMIT 就不作数。"""
+    n = c.execute("UPDATE notify_delivery SET status = 'skipped', reason = 'disabled', lease_until = NULL WHERE id = ANY(ARRAY("
+                  "SELECT id FROM notify_delivery WHERE status IN ('queued', 'held') OR status = 'sending' AND lease_until <= now() "
+                  "ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED))", (SKIP_BATCH,)).rowcount
+    return n + c.execute("UPDATE notify_task SET status = 'skipped', reason = 'disabled', done_at = now() WHERE id = ANY(ARRAY("
                      "SELECT id FROM notify_task WHERE status = 'pending' AND due_at <= now() "
-                     "ORDER BY due_at, id LIMIT %s FOR UPDATE SKIP LOCKED)", (SKIP_BATCH,)).rowcount
+                     "ORDER BY due_at, id LIMIT %s FOR UPDATE SKIP LOCKED))", (SKIP_BATCH,)).rowcount
 
 
 def expand(c, yaml_sim: set[str]) -> int:
@@ -136,14 +181,146 @@ def expand(c, yaml_sim: set[str]) -> int:
         return len(tasks)
 
 
-def tick(c, on: bool, yaml_sim: set[str]) -> int:
-    n = expand(c, yaml_sim) if on else skip_all(c)
-    if n:
-        log.info("notify: %s %d 个任务", "处理" if on else "开关关，标掉", n)
+# ---------------- 发送（§6.6） ----------------
+def recheck(cur, d: dict, yaml_sim: set[str]) -> str | None:
+    """发送前用当时的数据重判一遍；返回跳过原因。告警投递要用的任务 / 告警数据放进 d["task"]。"""
+    if d["url_changed"]:
+        return "url_changed"
+    if d["kind"] == "test":   # 没测通的渠道本来就没启用，不看 enabled；归属者有外键，删不掉
+        return "stale" if d["stale"] else None
+    if not d["enabled"]:
+        return "channel_disabled"
+    t = d["task"] = cur.execute(TASK_SQL + "WHERE t.id = %s", (d["task_id"],)).fetchone()
+    if t is None:
+        return "task_gone"
+    if t["simulated"] is None:
+        t["simulated"] = t["code"] in yaml_sim
+    if reason := skip_reason(t):
+        return reason
+    lab = cur.execute("SELECT id FROM station WHERE code = %s", (LAB_STATION,)).fetchone()
+    subs = cur.execute(SUBS_SQL + " AND c.id = %s", (d["channel_id"],)).fetchall()
+    if reason := route(t, subs, lab and lab["id"])[1]:
+        return reason
+    sent = cur.execute(DEDUP_SQL, (d["url_hash"], t["station_id"], t["rule"], t["subject"])).fetchone()
+    return "dedup" if sent else None
+
+
+def defer(c, url_hash: bytes, until) -> None:
+    """限频：这个机器人排队中的投递一起顺延到 until，其他机器人照发。"""
+    c.execute("UPDATE notify_delivery SET status = 'queued', lease_until = NULL, reason = 'rate_limited', due_at = %s "
+              "WHERE url_hash = %s AND due_at < %s AND (status = 'queued' OR status = 'sending' AND lease_until <= now())",
+              (until, url_hash, until))
+
+
+def timeline(c, d: dict, status: str) -> None:
+    """告警时间线记一条 notified（测试消息没有告警，不记）。不写渠道名：客户侧看得到时间线。"""
+    c.execute("INSERT INTO alarm_event (alarm_id, station_id, kind, detail) SELECT id, station_id, 'notified', %s::jsonb "
+              "FROM alarm WHERE id = %s",
+              (json.dumps({"status": status, "delivery_id": d["id"], "channel_id": d["channel_id"]}), d["alarm_id"]))
+
+
+def claim(c, yaml_sim: set[str]) -> dict | None:
+    """领一条到点的投递（一个短事务，测试消息优先；租约过期的也算到点）。
+    None = 没有到点的；{} = 这条不用发（跳过 / 顺延 / 次数用完），接着领；否则已置 sending，要发。"""
+    from psycopg.rows import dict_row
+    with c.transaction(), c.cursor(row_factory=dict_row) as cur:
+        d = cur.execute(SEND_SQL).fetchone()
+        if d is None:
+            return None
+        end = "UPDATE notify_delivery SET status = %s, reason = %s, lease_until = NULL WHERE id = %s"
+        if d["expired"] and d["attempts"] > len(RETRY_S):
+            cur.execute(end, ("failed", "lease_expired", d["id"]))
+            timeline(cur, d, "failed")
+            log.error("notify: 投递 %d 每次都没记上结果，不再重发", d["id"])
+            return {}
+        if reason := recheck(cur, d, yaml_sim):
+            cur.execute(end, ("skipped", reason, d["id"]))
+            return {}
+        if until := cur.execute(WAIT_SQL, {"h": d["url_hash"], "n": RATE_PER_MIN - 1}).fetchone()["greatest"]:
+            defer(cur, d["url_hash"], until)
+            return {}
+        d.update(cur.execute("UPDATE notify_delivery SET status = 'sending', reason = NULL, attempts = attempts + 1, "
+                             "lease_until = now() + make_interval(secs => %s) WHERE id = %s RETURNING attempts, lease_until",
+                             (LEASE_S, d["id"])).fetchone())
+        return d
+
+
+def deliver(d: dict, sk, domain: str) -> tuple[str | None, Outcome]:
+    """事务外：解密 → 生成正文 → 发。→ (正文, 结果)。任何异常都变成一次失败，不让一条坏投递堵住队列。"""
+    url = secret = body = None
+    try:
+        url = notify_wire.open_sealed(sk, d["url_enc"], purpose="url")
+        secret = notify_wire.open_sealed(sk, d["secret_enc"], purpose="secret") if d["secret_enc"] else None
+        mobiles = ()
+        if d["kind"] == "test":
+            body = notify_wire.render_test(d["name"], d["now"])
+        else:
+            t = d["task"]
+            num = lambda v: None if v is None else round(v, 2)   # noqa: E731
+            body = notify_wire.render({
+                "kind": "alarm", "alarm_id": t["alarm_id"], "severity": t["severity"], "station": t["station"], "device": t["device"],
+                "rule": RULE_NAME.get(t["rule"], t["title"]), "value": num(t["value"]), "threshold": num(t["threshold"]),
+                "at": t["started_at"], "description": t["descr"]}, domain)
+            if t["severity"] == "critical":
+                mobiles = d["mention_mobiles"]
+        return body, notify_wire.send(d["wire"], url, notify_wire.build_payload(d["wire"], body, mobiles), secret=secret,
+                                      now_ms=int(d["now"].timestamp() * 1000))
+    except Exception as e:   # noqa: BLE001
+        return body, Outcome("failed", not isinstance(e, notify_wire.WireError), None, None,
+                             redact(f"{type(e).__name__}: {e}", url, secret), local=True)
+
+
+def record(c, d: dict, body: str | None, o: Outcome) -> bool:
+    """记结果（一个短事务）。只在「还是我领的这一次」时写：租约过期被重新领走后，晚到的结果不覆盖。"""
+    n, wait = d["attempts"], 0
+    if o.status == "sent":
+        status, reason = "sent", None
+    elif o.status == "rate_limited":   # 限频不计次；钉钉官方限流 10 分钟
+        status, reason, n, wait = "queued", "rate_limited", n - 1, 600 if o.errcode == 410100 else 60
+    elif o.retryable and n <= len(RETRY_S):
+        status, reason, wait = "queued", "retry", RETRY_S[n - 1]
+    else:
+        status, reason = "failed", "send_failed"
+    with c.transaction():
+        row = c.execute(
+            "UPDATE notify_delivery SET status = %s, reason = %s, attempts = %s, lease_until = NULL, http_status = %s, errcode = %s, "
+            "error = %s, body = %s, due_at = CASE WHEN %s > 0 THEN now() + make_interval(secs => %s) ELSE due_at END, "
+            "sent_at = CASE WHEN %s THEN now() END WHERE id = %s AND status = 'sending' AND attempts = %s AND lease_until = %s "
+            "RETURNING due_at",
+            (status, reason, n, o.http_status, o.errcode, redact(o.error) or None, body, wait, wait, status == "sent",
+             d["id"], d["attempts"], d["lease_until"])).fetchone()
+        if row is None:
+            log.warning("notify: 投递 %d 的结果（%s）来晚了，不记", d["id"], o.status)
+            return False
+        if o.status == "rate_limited":
+            defer(c, d["url_hash"], row[0])
+        elif status != "queued":
+            timeline(c, d, status)
+    log.log(logging.INFO if status == "sent" else logging.WARNING, "notify: 投递 %d 第 %d 次：%s %s", d["id"], d["attempts"],
+            o.status, redact(o.error))
+    return True
+
+
+def send_due(c, stop, sk, domain: str, yaml_sim: set[str]) -> int:
+    """串行发到点的投递，每条之间看停止信号；最多 SEND_ROUND_S 秒，剩下的下一轮接着发。返回发了几次。"""
+    n, end = 0, time.monotonic() + SEND_ROUND_S
+    while not stop.is_set() and time.monotonic() < end and (d := claim(c, yaml_sim)) is not None:
+        if d:
+            record(c, d, *deliver(d, sk, domain))
+            n += 1
     return n
 
 
-def run(stop, connect, on: bool) -> None:
+def tick(c, on: bool, yaml_sim: set[str], stop=None, sk=None, domain: str = "") -> int:
+    n = expand(c, yaml_sim) if on else skip_all(c)
+    if n:
+        log.info("notify: %s %d 个", "处理任务" if on else "开关关，标掉任务和投递", n)
+    if on and sk is not None:
+        send_due(c, stop, sk, domain, yaml_sim)
+    return n
+
+
+def run(stop, connect, on: bool, sk=None, domain: str = "") -> None:
     """线程主体：拿会话锁 → 每 5 秒一轮。一轮出错只记日志；连接断了重连、重新抢锁。stop 置位后在当前语句结束时退出。"""
     yaml_sim = yaml_simulated()
     while not stop.is_set():
@@ -156,7 +333,7 @@ def run(stop, connect, on: bool) -> None:
                 log.info("notify: 拿到发送锁")
                 while not stop.is_set():
                     try:
-                        tick(c, on, yaml_sim)
+                        tick(c, on, yaml_sim, stop, sk, domain)
                     except Exception as e:   # noqa: BLE001
                         if c.closed:
                             raise
