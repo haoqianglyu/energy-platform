@@ -38,7 +38,7 @@ db.categories.find((c) => c.code === 'power_supply').status = 'disabled'
 // 类别的表单族（P2-03b，开关 CATEGORY_FORMS 开时类别接口才带；回填同 99zu-category-forms.sql）
 const FORM_KIND = { power_meter: 'meter', pressure_sensor: 'sensor', th_sensor: 'sensor', flow_meter: 'sensor', edge_gateway: 'gateway', lora_gateway: 'gateway' }
 const kindOfCat = (c) => c.form_kind || FORM_KIND[c.code] || (c.role === 'gateway' ? 'gateway' : 'device')
-const catForms = (c) => (mockFlag('newco.mockCategoryForms') ? { form_kind: kindOfCat(c), model_scope: 'platform', spec_schema: c.spec_schema || [] } : {})
+const catForms = (c) => (mockFlag('newco.mockCategoryForms') ? { form_kind: kindOfCat(c), model_scope: ['power_meter', 'chiller'].includes(c.code) ? 'agent' : 'platform', spec_schema: c.spec_schema || [] } : {})
 // 新建型号按表单族分表单（P2-05）：库里的规格参数来自种子 deploy/db/seed/category-spec-schema.sql，这里给几类演示用的（键名同种子，长字段名量窄屏）；
 // 开关开时另有种子 deploy/db/seed/room-thermostat.sql 建的房间温控器类别
 if (mockFlag('newco.mockCategoryForms')) {
@@ -252,7 +252,23 @@ function brandDup(names, exceptId) {
   return null
 }
 
-const MODEL_LIST = { mode: 'page', defaultSort: 'default', search: ['model_no', 'name', 'brand_name'], filters: { category: 'category_code', brand: 'brand_id', status: 'status' }, facets: ['category', 'brand', 'status'],
+// P2-07（newco.mockAgentModels，模拟 AGENT_MODELS 开）：owner_agent_id 有值 = 这家服务商私有的。示例服务商（id 2）自带一个私有品牌和一个草稿型号
+const agentOn = (me) => me?.features?.agent_models === true
+const AGENTS = { 2: '示例服务商（无锡）' }
+const isMine = (me, x) => agentOn(me) && me.caps?.models?.scope === 'agent' && x?.owner_agent_id === 2
+const tagged = (me, o) => {
+  const { owner_agent_id: own, ...x } = o
+  return agentOn(me) ? { ...x, visibility: own ? 'private' : 'public', mine: isMine(me, o), owner_name: own && me.caps.models.scope === 'platform' ? AGENTS[own] : null, owner_id: own || null } : x
+}
+let ownSeeded = false
+function seedOwn() {
+  if (ownSeeded) return
+  ownSeeded = true
+  const b = { id: ++db.seq.brand, code: 'a2-5c1e90b7', name: '锡能仪表', aliases: ['XINENG'], status: 'active', owner_agent_id: 2 }; db.brands.push(b)
+  db.models.push({ id: ++db.seq.model, category_code: 'power_meter', brand_id: b.id, model_no: 'XN-3300', name: '三相多功能电表', rated: {}, status: 'draft', verify: 'manual', twin_template: null, note: '', owner_agent_id: 2 })
+}
+
+const MODEL_LIST = { mode: 'page', defaultSort: 'default', search: ['model_no', 'name', 'brand_name'], filters: { category: 'category_code', brand: 'brand_id', status: 'status', visibility: 'visibility' }, facets: ['category', 'brand', 'status'],
   sorts: { default: [['category_code', false], ['brand_name', false], ['model_no', false], ['id', false]], model_no: [['model_no', false], ['id', false]], '-id': [['id', true]] } }
 export function modelsApi(method, p, q, body, me) {
   if (!p.startsWith('/admin/models')) return null
@@ -260,7 +276,13 @@ export function modelsApi(method, p, q, body, me) {
   if (!acc || acc === 'none') return err(403, 'forbidden')
   const full = acc === 'rw' && me?.caps?.models?.scope === 'platform'
   { const r = specsApi(method, p, body, me, full); if (r) return r }   // 规格：开关关时 404（在 403 之前，同后端）
-  if (method !== 'GET' && !full) return err(403, 'forbidden')
+  if (agentOn(me)) seedOwn()
+  const own = agentOn(me) && !full && me.caps.models.scope === 'agent', mine = (x) => isMine(me, x), sees = (x) => full || mine(x) || !x.owner_agent_id
+  if (method !== 'GET' && !full) {   // 同后端：服务商只能写自己的，类别和公共的都不行
+    const pid = +(p.match(/^\/admin\/models\/profiles\/(\d+)\//)?.[1] || 0), mid = pid ? db.profiles.find((y) => y.id === pid)?.model_id : +(p.match(/^\/admin\/models\/(\d+)/)?.[1] || 0)
+    const bid = +(p.match(/^\/admin\/models\/brands\/(\d+)$/)?.[1] || 0)
+    if (!own || !(['/admin/models', '/admin/models/brands', '/admin/models/profile-plan'].includes(p) || mine(db.models.find((y) => y.id === mid)) || mine(brand(bid)))) return err(403, 'forbidden')
+  }
   let m
   if (p === '/admin/models/categories') {
     if (method === 'GET') return ok({ items: db.categories.filter((c) => full || c.status === 'active').sort((a, b) => a.sort - b.sort).map((c) => ({ ...catOut(c), ...catForms(c) })) })
@@ -276,24 +298,25 @@ export function modelsApi(method, p, q, body, me) {
     Object.assign(c, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(catOut(c))
   }
   if (p === '/admin/models/brands') {
-    if (method === 'GET') return ok({ items: db.brands.filter((b) => full || b.status === 'active').sort((a, b) => a.code.localeCompare(b.code)).map(brandOut) })
+    if (method === 'GET') return ok({ items: db.brands.filter((b) => full || mine(b) || (!b.owner_agent_id && b.status === 'active')).sort((a, b) => a.code.localeCompare(b.code)).map((b) => tagged(me, brandOut(b))) })
+    if (own) body = { ...body, code: `a2-${Math.random().toString(16).slice(2, 10)}` }
     if (!/^[a-z][a-z0-9_-]{1,39}$/.test(body.code || '')) return err(400, 'code: 小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位')
     const d = brandDup([body.code, body.name, ...(body.aliases || [])]); if (d) return err(409, d)
-    const b = { id: ++db.seq.brand, code: body.code, name: body.name, aliases: body.aliases || [], status: 'active' }; db.brands.push(b); return ok(brandOut(b), 201)
+    const b = { id: ++db.seq.brand, code: body.code, name: body.name, aliases: body.aliases || [], status: 'active', ...(own ? { owner_agent_id: 2 } : {}) }; db.brands.push(b); return ok(tagged(me, brandOut(b)), 201)
   }
   if ((m = p.match(/^\/admin\/models\/brands\/(\d+)$/))) {
     const b = brand(+m[1]); if (!b) return err(404, 'brand not found')
     if (method === 'DELETE') { if (brandOut(b).locked) return err(409, '品牌已被型号引用，不能删'); db.brands.splice(db.brands.indexOf(b), 1); return ok({ deleted: b.code }) }
     if (brandOut(b).locked && body.code && body.code !== b.code) return err(409, '品牌已被型号引用，不能改编码')
     const d = brandDup([body.code, body.name, ...(body.aliases || [])], b.id); if (d) return err(409, d)
-    Object.assign(b, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(brandOut(b))
+    Object.assign(b, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(tagged(me, brandOut(b)))
   }
-  if (p === '/admin/models/twin-templates' && method === 'GET') return full ? ok({ items: TWIN.map((t) => ({ ...t })) }) : err(403, 'forbidden')   // 同后端：要型号库写
+  if (p === '/admin/models/twin-templates' && method === 'GET') return full || own ? ok({ items: TWIN.map((t) => ({ ...t })) }) : err(403, 'forbidden')   // 同后端：要型号库写
   if (p === '/admin/models') {
     if (method === 'GET') {   // 同后端：页码分页 + facets（brand 维度对应 brand_id 参数）
       const prm = Object.fromEntries(q || [])
       if (prm.brand_id != null) { prm.brand = prm.brand_id; delete prm.brand_id }
-      const rows = db.models.filter((x) => full || (x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active')).map((x) => modelOut(x, full))
+      const rows = db.models.filter((x) => full || mine(x) || (!x.owner_agent_id && x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active')).map((x) => tagged(me, modelOut(x, full || mine(x))))
       try { return ok(mockList(rows, prm, MODEL_LIST)) } catch (e) { if (e instanceof MockListError) return err(400, e.message); throw e }
     }
     if (!cat(body.category_code) || cat(body.category_code).status !== 'active') return err(400, 'category_code: 类别不存在或已停用')
@@ -303,22 +326,23 @@ export function modelsApi(method, p, q, body, me) {
     const bad = twinBad(body.twin_template); if (bad) return bad
     const ri = mockFlag('newco.mockCategoryForms') ? ratedIssues(kindOfCat(cat(body.category_code)), body.rated) : []
     if (ri.length) return err(422, ri.join('；'))
-    const x = { id: ++db.seq.model, rated: {}, verify: 'manual', note: '', name: '', ...body, twin_template: body.twin_template || null, model_no: body.model_no.trim(), status: 'draft' }   // 同后端：空串 = 不关联，存 null
-    db.models.push(x); return ok(modelOut(x, true), 201)
+    const x = { id: ++db.seq.model, rated: {}, verify: 'manual', note: '', name: '', ...body, twin_template: body.twin_template || null, model_no: body.model_no.trim(), status: 'draft', ...(own ? { owner_agent_id: 2 } : {}) }   // 同后端：空串 = 不关联，存 null
+    db.models.push(x); return ok(tagged(me, modelOut(x, true)), 201)
   }
   if ((m = p.match(/^\/admin\/models\/(\d+)$/))) {
     const x = db.models.find((y) => y.id === +m[1])
-    if (!x || (!full && modelOut(x, false) && !(x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active'))) return err(404, 'model not found')
+    if (!x || !sees(x) || (!full && !mine(x) && modelOut(x, false) && !(x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active'))) return err(404, 'model not found')
     if (method === 'GET') {
-      const ps = db.profiles.filter((y) => y.model_id === x.id && (full || y.status === 'published')).sort((a, b) => b.id - a.id).map(profOut)
-      const vs = db.variants.filter((v) => v.model_id === x.id && (full || ps.some((y) => y.variant_id === v.id))).map((v) => ({ ...v, profiles: ps.filter((y) => y.variant_id === v.id) }))
-      return ok({ model: modelOut(x, full), variants: vs, profiles: ps, ...(me?.features?.model_spec === true ? { specs: specsOf(x, full) } : {}) })
+      const all = full || mine(x)
+      const ps = db.profiles.filter((y) => y.model_id === x.id && (all || y.status === 'published')).sort((a, b) => b.id - a.id).map(profOut)
+      const vs = db.variants.filter((v) => v.model_id === x.id && (all || ps.some((y) => y.variant_id === v.id))).map((v) => ({ ...v, profiles: ps.filter((y) => y.variant_id === v.id) }))
+      return ok({ model: tagged(me, modelOut(x, all)), variants: vs, profiles: ps, ...(me?.features?.model_spec === true ? { specs: specsOf(x, all) } : {}) })
     }
     const ident = ['category_code', 'brand_id', 'model_no'].filter((k) => body[k] != null && body[k] !== x[k])
     if (ident.length && modelOut(x, true).locked) return err(409, '已有发布过的点表：类别、品牌、型号号不能改')
     if (body.twin_template !== undefined) body = { ...body, twin_template: body.twin_template || null }   // 同后端：空串 = 不关联，存 null
     if (body.twin_template !== undefined && body.twin_template !== x.twin_template) { const bad = twinBad(body.twin_template); if (bad) return bad }   // 只校验改动的值
-    Object.assign(x, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))); return ok(modelOut(x, true))
+    Object.assign(x, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))); return ok(tagged(me, modelOut(x, true)))
   }
   if ((m = p.match(/^\/admin\/models\/(\d+)\/variants$/)) && method === 'POST') {
     const x = db.models.find((y) => y.id === +m[1]); if (!x) return err(404, 'model not found')
@@ -390,6 +414,7 @@ export function specsApi(method, p, body, me, full) {
   if (!m0) return null
   if (me?.features?.model_spec !== true) return { status: 404, json: { detail: '规格功能未开启（MODEL_SPEC）', code: 'feature_disabled' } }
   const m = db.models.find((y) => y.id === +m0[1])
+  if (isMine(me, m)) full = true
   if (!m || (!full && m.status !== 'active')) return err(404, 'model not found')
   if (method === 'GET' && !m0[2]) return ok({ items: specsOf(m, full) })
   if (!full) return err(403, 'forbidden')

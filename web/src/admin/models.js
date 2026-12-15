@@ -1,4 +1,6 @@
 // 型号库页面共用的文案、状态色和品牌查重（纯函数）。状态色走 admin.css 的 data-ac（success / warning / none / destructive）。
+import { DIALOG_TOUCH } from './devcfg.js'
+
 export const MODEL_STATUS = { draft: '草稿', active: '启用', retired: '停产' }
 export const MODEL_TONE = { draft: 'warning', active: 'success', retired: 'none' }
 export const PROFILE_STATUS = { draft: '草稿', published: '已发布', retired: '已停用' }
@@ -10,6 +12,23 @@ export const TRANSPORT = { modbus: 'Modbus', lorawan: 'LoRaWAN', miot: '米家 M
 
 /** 同后端 _norm：全半角归一、忽略大小写、去掉空格 / 连字符 / 下划线 / 点 / 括号 */
 export const normBrand = (s) => (s || '').normalize('NFKC').toLowerCase().replace(/[\s\-_.·()（）]+/g, '')
+// ---------- 服务商自己的型号和品牌（P2-06b / P2-07，开关 AGENT_MODELS）----------
+/** 开关只认 /api/admin/me 的 features.agent_models === true。开时列表 / 详情每项多 visibility、mine、owner_id、owner_name（只给平台） */
+export const agentModelsOn = (me) => me?.features?.agent_models === true
+/** 服务商管理员能建、改自己的（平台管理员走 can('models', 'rw')，不算在这里） */
+export const ownModels = (me) => agentModelsOn(me) && me?.caps?.models_own?.access === 'rw' && me?.caps?.models?.access !== 'rw'
+/** 服务商能在哪些类别下建型号：类别接口带 model_scope 时只列 agent 的；没带（开关 CATEGORY_FORMS 关）就都列，不能建的后端会说明 */
+export const ownCat = (c) => c.model_scope == null || c.model_scope === 'agent'
+/** 新建（b 为空）/ 编辑品牌 b 时和谁比重名，同后端：公共的和所有公共的比，私有的和启用的公共的、同一家的比 */
+export const dupScope = (brands, b, platform) => {
+  const priv = b ? b.visibility === 'private' : !platform
+  return (brands || []).filter((x) => (x.visibility !== 'private' ? !priv || x.status === 'active' : priv && (!b || x.owner_id === b.owner_id)))
+}
+/** 型号 m（新建时传 null）能挂品牌 b 吗：公共型号只能挂公共品牌，私有型号还能挂同一家的。和后端同一规则，选了不能挂的会 403 */
+export const brandFits = (b, m, platform) => b.visibility !== 'private' || (m ? m.visibility === 'private' && b.owner_id === m.owner_id : !platform)
+/** 手机上对话框里的输入框、按钮不小于 40px（P2-07，只在服务商能写时加） */
+export const TOUCH = `${DIALOG_TOUCH} max-md:[&_input]:h-10 max-md:[&_button]:h-10 max-md:[&_button]:min-w-10`
+
 /** 名称 / 别名和已加载的品牌撞上 → 一句提示（空串 = 没撞）。exceptId = 正在编辑的那个品牌 */
 export function brandDupHint(brands, names, exceptId = null) {
   for (const n of names) {
