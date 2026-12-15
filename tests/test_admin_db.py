@@ -296,7 +296,10 @@ class AdminDbTest(unittest.TestCase):
                 self.assertEqual(me.status_code, 200, me.text)
                 me = me.json()
                 self.assertEqual(me["role"], role)
+                self.assertNotIn("models_own", me["caps"])   # 开关 AGENT_MODELS 关着不出这一格（P2-06b）
                 for f, row_ in EXPECTED.items():
+                    if f == "models_own":
+                        continue
                     want = row_[ROLES.index(role)]
                     if login == "demo-operator" and f in ("users",):
                         want = None   # operator + viewer 都没有这一格
