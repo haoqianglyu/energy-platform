@@ -37,9 +37,10 @@ import Shortcuts from '../twin-editor/Shortcuts.vue'
 import Library from '../twin-editor/Library.vue'
 import AlignBar from '../twin-editor/AlignBar.vue'
 import { followEnds } from '../twin-editor/bends.js'
+import { setTemplate, templateLoss, setBand, parseBand } from '../twin-editor/model.js'
 import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twin-editor/marks.js'
 import { notesOf, areasOf } from '@/twin/marks.js'
-import { setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
+import { openPort, fixKey, setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
 import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
@@ -144,6 +145,7 @@ function loadSeen(s) {
   return api.twinPreview(sid, { source: 'current' }).then((r) => { if (alive && no === seenNo) seenLay.value = r?.layout || null }).catch(() => { if (no === seenNo) seenBad = true })
 }
 let bindTo = route.query.bind ? { id: sel.value, key: String([route.query.bind].flat()[0]) } : null   // ?bind= 只用一次（载入对方的会再走一遍 load）
+let fixTo = ['pipe', 'broken', 'band'].find((k) => k === [route.query.fix].flat()[0]) || null   // ?fix=（「去解决」）也只用一次
 let asked = false   // 「管道改成你来管？」本次打开问过了
 async function load() {
   phase.value = 'loading'; err.value = ''; fullLay.value = null; seq.value++; autos.stop()   // 载入对方的：在途的旧预览（序号对不上）、排着的自动保存都作废
@@ -171,7 +173,8 @@ async function load() {
     phase.value = a.layout?.devices?.length ? 'ready' : 'empty'
     if (can3d && phase.value === 'ready') prefetch3d()
     if (sel.value && !applied.value?.devices.some((x) => x.id === sel.value)) sel.value = null   // ?select= 指向不存在 / 已隐藏的设备：不选
-    const bk = bindTo; bindTo = null
+    const bk = bindTo, fx = fixTo; bindTo = fixTo = null
+    if (fx && o.editable && phase.value === 'ready') { const id = sel.value; await lib0; if (alive && sel.value === id) goFix(id, fx) }
     if (bk?.id && sel.value === bk.id && o.editable && phase.value === 'ready') { await lib0; if (alive && sel.value === bk.id) goBind(bk.id, bk.key) }
   } catch (e) { err.value = errText(e); phase.value = 'error' }
 }
@@ -490,10 +493,17 @@ async function togglePanel() {
 async function renameKey(id) { sel.value = id; panelOpen.value = true; await nextTick(); panel.value?.focusName() }
 function pick(id, center) { sel.value = id; group.value = []; if (center) canvas.value?.focusOn(id) }
 // 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
+// 打开以后已经解决了的：接口接上了 / 换了模板没这个接口了，断头管道清掉了，压力带改对了
+function solved(i) {
+  const p = openPort(i), d = (p || i.code === 'bad_band') && applied.value?.devices.find((x) => x.id === i.ref)
+  if (p) return !!d && (used.value.includes(`${d.id}:${p}`) || !templatePorts(d).includes(p))
+  if (i.code === 'bad_band') return !!d && (!d.band || !!parseBand(d.band).band)
+  return fixKey(i) === 'broken' && !broken.value.length
+}
 const issueRows = computed(() => {
   const on = shown.value?.devices || [], devs = [...on, ...(auto.value?.devices || []).filter((d) => !on.some((x) => x.id === d.id))]   // 图上的名字（含改名）优先，隐藏的退回台账名
   const ub = unboundRows(applied.value, tpls.value)   // 必绑没绑：模板读到了就按本地的绑定即时算
-  const srv = [...issues.value.filter((i) => i.code !== 'new_device' && !(ub && i.code === 'unbound_point')), ...(ub || [])].map((i) => issueRow(i, devs)).filter((r) => !hidden.value.includes(r.dev))
+  const srv = [...issues.value.filter((i) => i.code !== 'new_device' && !(ub && i.code === 'unbound_point') && !solved(i)), ...(ub || [])].map((i) => issueRow(i, devs)).filter((r) => !hidden.value.includes(r.dev))
   const un = unplaced.value.map((id) => issueRow({ level: 'warn', code: 'new_device', msg: '新设备没摆到图上：从「未摆放」框拖到图上', device: id }, devs))
   return [...srv.filter((r) => r.level === 'error'), ...un, ...srv.filter((r) => r.level === 'warn'), ...srv.filter((r) => !['error', 'warn'].includes(r.level))]
 })
@@ -513,6 +523,27 @@ async function goBind(id, key) {
   if (preview.value) { setMode('edit'); await nextTick() }
   if (tool.value !== 'select') setTool('select')
   pick(id, true); panelOpen.value = true; await nextTick(); panel.value?.openBind(key)
+}
+// ---------- F4c：换模板、压力带、「去解决」 ----------
+function onTemplate(id, name) {
+  if (!editing.value) return
+  const ov = h.value.present, next = setTemplate(ov, id, name, { auto: auto.value, layout: applied.value }, types.value)
+  if (sameOverlay(next, ov)) return
+  const was = nameOf(id), label = types.value[name]?.label || name, x = templateLoss(ov, next, applied.value, applyOverlay(auto.value, next, types.value), id, types.value)
+  const go = () => { if (!sameOverlay(h.value.present, ov)) return; act(next, `换模板 ${was}`); say(`${was} 已换成${label}`) }
+  const lost = [x.pipes && `去掉 ${x.pipes} 根管道`, x.binds.length && `解除 ${x.binds.length} 条绑定（${x.binds.join('、')}）`, x.band && '去掉压力带'].filter(Boolean)
+  if (!lost.length) return go()
+  ask.value = { title: `换成「${label}」？`, text: `新的图元没有原来的接口或测点，会${lost.join('、')}。可以撤销（${kbd('⌘Z')}）。`, acts: [{ label: '换', run: go }] }
+}
+function onBand(id, band) { if (editing.value && id) { act(setBand(h.value.present, id, band, auto.value), `压力带 ${nameOf(id)}`); say(band ? `${nameOf(id)} 的压力带已改` : `${nameOf(id)} 不画压力带了`) } }
+async function goFix(id, kind) {
+  if (preview.value) { setMode('edit'); await nextTick() }
+  panelOpen.value = true
+  if (kind === 'broken') { setTool('select'); pick(null); await nextTick(); return panel.value?.openMap() }
+  if (!id) return
+  setTool('select'); pick(id, true); await nextTick()
+  if (kind === 'band') return document.querySelector('[data-testid=twin-band-low_mpa]')?.focus()
+  setTool('pipe'); toast(`从「${nameOf(id)}」空着的接口拖到另一台设备，就接上了`, { id: 'twin-fix-pipe' })
 }
 const selPos = computed(() => (sel.value && shown.value?.view2d?.nodes?.[sel.value]?.slice(0, 2)) || null)
 
@@ -773,7 +804,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
           :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
           :mark="markInfo" @mark-pick="(m) => pickMark(m)" @mark-add="onMarkAdd" @mark-text="onMarkText" @mark-move="onMarkMove" @mark-rect="onMarkRect" @mark-nudge="onMarkNudge" @mark-cancel="setTool('select')" />
-        <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :binds="binds" :points="points" @bind="onBind" @bind-open="freshLib(5000)"
+        <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :templates="tpls" :binds="binds" :points="points" @template="onTemplate" @band="onBand" @bind="onBind" @bind-open="freshLib(5000)"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
@@ -781,7 +812,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :mark="markInfo" :marks="marks" @mark-pick="(m) => pickMark(m)" @mark-set="onMarkSet" @mark-del="onMarkDel" />
       </template>
     </main>
-    <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" @bind="goBind" />
+    <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" @bind="goBind" @fix="goFix" />
     <p class="sr-only" aria-live="polite" data-testid="twin-said">{{ said }}</p>
     <Shortcuts v-model:open="keysOpen" />
     <PipeKeys v-model:open="keyPipe" :from="keyOpts.from" :to="keyOpts.to" :name="sel ? nameOf(sel) : ''" @connect="onKeyConnect" />
@@ -789,7 +820,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
     <TwinPublishDialog v-model:open="pubOpen" :project="{ id: sid }" :status="st" :next-seq="nextSeq" locate @published="onPublished" @conflict="refresh"
-      @locate="async (id) => { pubOpen = false; if (preview) { setMode('edit'); await nextTick() } pick(id, true) }"  @bind="(id, k) => { pubOpen = false; goBind(id, k) }" :view3d="can3d" @view3d="pubOpen = false; setMode('3d'); fromPub = true" />
+      @locate="async (id) => { pubOpen = false; if (preview) { setMode('edit'); await nextTick() } pick(id, true) }"  @bind="(id, k) => { pubOpen = false; goBind(id, k) }" @fix="(id, k) => { pubOpen = false; goFix(id, k) }" :view3d="can3d" @view3d="pubOpen = false; setMode('3d'); fromPub = true" />
     <Dialog :open="!!ask" @update:open="(o) => !o && !busy && !ask?.must && (ask = null)">
       <DialogContent class="sm:max-w-md" :show-close-button="!ask?.must" data-testid="twin-editor-ask">
         <DialogHeader><DialogTitle>{{ ask?.title }}</DialogTitle><DialogDescription>{{ ask?.text }}</DialogDescription></DialogHeader>

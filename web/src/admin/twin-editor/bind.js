@@ -53,6 +53,15 @@ export function bindKey(i) {
   return id && String(i.path || '').startsWith(pre) ? i.path.slice(pre.length) : null
 }
 
+/** 「去解决」（F4c）：pipe = 接口没接管道，选中那台、换到画管道；broken = 管道接不上，右栏「这张图」里清掉；band = 压力带的数不对 */
+export function fixKey(i) {
+  if (i?.code === 'open_port') return 'pipe'
+  if (i?.code === 'bad_band') return 'band'
+  return i?.code === 'overlay_orphan' && /^topology\.pipes\[/.test(i.path || '') ? 'broken' : null
+}
+/** open_port 说的是哪个接口（后端只写在说明里） */
+export const openPort = (i) => (i?.code === 'open_port' && /接口 (\S+) 没有连接/.exec(i.msg || '')?.[1]) || null
+
 export const MAX_SHOWN = 100
 /** 下拉里的测点，分组：「量这台设备的」（测点本来就在它身上，或量的是它）排最前，其余按所在设备。q：空格分开的词都要命中 */
 export function pointGroups(points, dev, q = '') {
@@ -71,7 +80,7 @@ export const unitOff = (tplUnit, p) => !!p && !!bare(tplUnit) && !!bare(p.unit) 
 
 /** 合并到布局上：改动层 bindings → devices[].points / has_points / values_meta（twin_store.apply + compile_site 的镜像，applyOverlay 用）。
  *  types：{ 模板: { points, extra } }；模板没有的测点名跳过（后端也忽略） */
-const META_TYPES = new Set(['sensor', 'panel', 'module', 'lora_gw', 'chiller', 'pump', 'tower', 'water_header', 'zone', 'filter', 'workshop'])
+export const META_TYPES = new Set(['sensor', 'panel', 'module', 'lora_gw', 'chiller', 'pump', 'tower', 'water_header', 'zone', 'filter', 'workshop'])
 export function mergeBindings(devices, bindings, types) {
   if (!isObj(bindings)) return
   for (const d of devices) {
@@ -92,7 +101,7 @@ export function mergeBindings(devices, bindings, types) {
 }
 
 /** 编辑时的实时数据：看板的实时接口按客户现在看到的那份算，刚改的绑定它还不知道。绑定和那份（seen = preview?source=current 的布局）
- *  不一样的设备，用测点清单里的最新值顶上，
+ *  （或图元类型，F4c 换模板）不一样的设备，用测点清单里的最新值顶上，
  *  绑上马上出读数；发布以后看板按完整规则判状态（空压机加载 / 卸载、压力带…），这里只分有读数 / 离线 / 断线 / 无测点。
  *  返回 { live, ids }：ids = 顶上的那几台 */
 const MAIN = { compressor: 'p_kw', tank: 'p', header: 'p', plug: 'on' }
@@ -107,7 +116,7 @@ export function previewLive(live, layout, seen, points) {
     // 已经不在本站的测点当没绑（后端也摘掉）
     const refsOf = (x) => Object.entries(x?.points || {}).map(([k, v]) => [k, refOf(v)]).filter(([k, r]) => by.has(r) && (!key || k === key))
     const refs = refsOf(d), was = new Map(refsOf(old.get(d.id)))
-    if (refs.length === was.size && refs.every(([k, r]) => was.get(k) === r)) continue
+    if ((!old.has(d.id) || old.get(d.id).type === d.type) && refs.length === was.size && refs.every(([k, r]) => was.get(k) === r)) continue
     const equip = ['chiller', 'pump', 'tower'].includes(d.type), listed = refs.filter(([k]) => !equip || (k !== 'run' && k !== 'fault')), cur = live.devices?.[d.id]
     ids.push(d.id)
     const val = ([k, r]) => {

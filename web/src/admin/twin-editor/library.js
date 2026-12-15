@@ -22,7 +22,13 @@ export function schematicTiles(templates) {
   return SCHEMATIC.filter((s) => by.has(s.template) && by.get(s.template).type !== 'part').map((s) => ({ ...s, type: by.get(s.template).type || s.type }))
 }
 /** 模板清单接口的结果 → applyOverlay 用的 { 模板: { type, label, points, extra } }（内置表兜底，没有 points = 不知道有哪些标准测点） */
-export const typesOf = (templates) => ({ ...SCHEMATIC_TYPES, ...Object.fromEntries((Array.isArray(templates) ? templates : []).map((t) => [t.name, { type: t.type, label: t.label, points: t.points, extra: t.extra_points }])) })
+export const typesOf = (templates) => ({ ...SCHEMATIC_TYPES, ...Object.fromEntries((Array.isArray(templates) ? templates : []).map((t) => [t.name, { type: t.type, label: t.label, points: t.points, extra: t.extra_points, model: t.model }])) })
+
+/** 右栏「模板」下拉（F4c）：只在 3D 里画的部件、离不开宿主的一体机内含件不列；同类型的排前面。现在这个总在里面 */
+export function templateChoices(templates, dev, cur) {
+  const ok = (templates || []).filter((t) => t.name === cur || (t.type !== 'part' && t.model !== null))
+  return [{ label: '同类', items: ok.filter((t) => t.type === dev.type) }, { label: '其他', items: ok.filter((t) => t.type !== dev.type) }].filter((g) => g.items.length)
+}
 
 const ALPHA = 'abcdefghijklmnopqrstuvwxyz0123456789'
 /** 示意图元的 id：m- + 8 位小写字母数字，不和 taken（设备编码、图上已有的 id、改动层里加过的）撞。rand 可换（测试用） */

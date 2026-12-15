@@ -10,22 +10,26 @@
 // F2（§4.2，视觉稿 f1-pipe 右栏）：选中一根管道（pipe）或在管道工具里什么都没选时换成管道属性：介质六个色块（没选管道时是「新管道用的」，
 // 记住上次选的）、流向（起点、终点、对调起点和终点 X）、删管道 Del。「这张图」里多一节「管道」：自动 / 手画几根、把管道交还自动。
 import { ref, computed, watch, nextTick } from 'vue'
-import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed } from '@lucide/vue'
+import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed, ChevronDown } from '@lucide/vue'
 import { fmtVal, MEDIA } from '@/twin/state.js'
 import AlignBar from './AlignBar.vue'
 import BindList from './BindList.vue'
+import BandEdit from './BandEdit.vue'
+import { tplOf } from '@/twin/ports.js'
+import { templateChoices } from './library.js'
 import { gaps } from './align.js'
 import { kbd } from './keys.js'
 
 // F4b（§4.4）：「绑点位」一栏（BindList）换掉只看的读数；模板清单没读到（binds = null）时照旧列读数。
-const props = defineProps({ binds: Array, points: Array, layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
+// F4c：「模板」下拉（templates = 模板清单，没读到不出）和压力带（BandEdit，模板清单写着 band 的才出）
+const props = defineProps({ templates: Array, binds: Array, points: Array, layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
   pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
   mark: Object, marks: { type: Array, default: () => [] } })   // F3b：{ kind: 'note' | 'area', i, text, size }
 const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
-  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open'])
+  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open', 'template', 'band'])
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
 const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
 const curMed = computed(() => props.pipe?.medium || props.medium)
@@ -70,6 +74,10 @@ const els = computed(() => (props.layout?.devices || []).filter((d) => props.add
 const count = (s) => rows.value.filter((r) => r.state === s).length
 
 const dev = computed(() => props.selected && onMap.value.get(props.selected))
+const tpl = computed(() => tplOf(dev.value)), choices = computed(() => (props.templates && dev.value ? templateChoices(props.templates, dev.value, tpl.value) : []))
+const hasBand = computed(() => props.templates?.find((t) => t.name === tpl.value)?.band)
+// 选了先不换：要确认的话可能取消，下拉先退回现在这个，真换了再跟着图变
+function pickTpl(e) { const v = e.target.value; e.target.value = tpl.value; if (v !== tpl.value) emit('template', props.selected, v) }
 const led = computed(() => props.auto?.devices?.find((d) => d.id === props.selected) || {})
 const pos = computed(() => props.layout?.view2d?.nodes?.[props.selected] || null)
 const vals = computed(() => (props.live?.devices?.[props.selected]?.values || []).filter((v) => v.label || v.name))
@@ -111,9 +119,11 @@ const nameInput = ref(null)
 /** 双击图上的名字 / 键盘改名：切到选中设备、焦点进名称框并全选 */
 async function focusName() { tab.value = 'dev'; await nextTick(); nameInput.value?.focus(); nameInput.value?.select() }
 const bindList = ref(null)
+/** 「去解决」断头管道：切到「这张图」 */
+async function openMap() { tab.value = 'map'; await nextTick(); document.querySelector('[data-testid=twin-pipes-drop-broken]')?.focus() }
 /** 「去绑定」：切到选中设备、滚到那一行并打开下拉 */
 async function openBind(key) { tab.value = 'dev'; await nextTick(); bindList.value?.openRow(key) }
-defineExpose({ focusName, openBind })
+defineExpose({ focusName, openBind, openMap })
 const IN = 'h-8 w-full rounded-md border border-input bg-background px-2.5 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30'
 const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
 </script>
@@ -269,6 +279,10 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
             <input ref="nameInput" v-model="f.name" :class="IN" data-testid="twin-name" @input="typing('name')" @keydown.enter="enter" @keydown.esc="cancel('name', $event)" @blur="editing === 'name' && done('name')" /></label>
           <label class="grid grid-cols-[44px_1fr] items-center gap-2"><span>位号</span>
             <input v-model="f.tag" :class="[IN, 'font-mono']" placeholder="不显示" data-testid="twin-tag" @input="typing('tag')" @keydown.enter="enter" @keydown.esc="cancel('tag', $event)" @blur="editing === 'tag' && done('tag')" /></label>
+          <label v-if="choices.length" class="mt-2 grid grid-cols-[44px_1fr] items-center gap-2"><span>模板</span>
+            <span class="relative"><select :class="[IN, 'appearance-none pr-8']" :value="tpl" title="这台在图上用哪种图元画" data-testid="twin-template" @change="pickTpl">
+              <option v-if="!choices.some((g) => g.items.some((t) => t.name === tpl))" :value="tpl">{{ dev.type_label || tpl }}</option>
+              <optgroup v-for="g in choices" :key="g.label" :label="g.label"><option v-for="t in g.items" :key="t.name" :value="t.name">{{ t.label }}</option></optgroup></select><ChevronDown class="pointer-events-none absolute right-2.5 top-2 size-4 text-muted-foreground" /></span></label>
           <p v-if="isEl" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">示意图元是图上画的、设备台账里没有的东西，名字随便起。位号选填。</p>
           <p v-else class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">只改图上的显示。设备台账里仍叫「{{ led.name }}」。
             <button v-if="dev.name !== led.name || (dev.tag ?? '') !== (led.tag ?? '')" type="button" class="font-medium text-primary hover:underline" data-testid="twin-name-reset"
@@ -290,13 +304,14 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <p class="mt-2 text-xs leading-relaxed text-muted-foreground">关掉后进「已隐藏」，连着它的管道一起收起。不会删设备，随时能恢复。</p>
         </section>
         <BindList v-if="binds" ref="bindList" :dev="dev" :rows="binds" :points="points" @bind="(k, r) => emit('bind', selected, k, r)" @open="emit('bind-open')" />
-        <section v-else-if="vals.length">
+        <section v-else-if="vals.length" data-testid="twin-vals-box">
           <h4 class="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><Gauge class="size-3.5" />读数 · {{ vals.length }} 条</h4>
           <dl class="space-y-1.5" data-testid="twin-vals">
             <div v-for="v in vals" :key="v.key || v.name" class="flex gap-2"><dt class="flex-1 truncate text-muted-foreground">{{ v.label || v.name }}</dt><dd class="font-mono">{{ v.value == null ? '—' : `${fmtVal(v)} ${v.unit || ''}` }}</dd></div>
           </dl>
           <p class="mt-2 text-xs text-muted-foreground">测点清单没读到，暂时只能看。刷新页面再试。</p>
         </section>
+        <BandEdit v-if="hasBand" :id="selected" :band="dev.band" @band="(b) => emit('band', selected, b)" />
       </div>
       <footer v-if="isEl" class="flex gap-2 border-t p-3">
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-el-dup" @click="emit('duplicate', selected)">
