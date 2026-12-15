@@ -813,9 +813,15 @@ def brand_delete(brand_id: Annotated[int, Path(description="品牌 id")], reques
 
 
 # ---------- 型号 ----------
-def _same_no(c, brand_id: int, model_no: str) -> str:
+def _owner(c, model_id: int) -> int | None:
+    """型号的归属服务商（空 = 平台）：查重只在同归属里做。"""
+    r = c.execute("SELECT owner_agent_id FROM device_model WHERE id = %s", (model_id,)).fetchone()
+    return r[0] if r else None
+
+
+def _same_no(c, brand_id: int, model_no: str, owner: int | None = None) -> str:
     r = c.execute(f"SELECT model_no FROM device_model WHERE brand_id = %s AND {registry.NORM_SQL.format('model_no')} = "
-                  f"{registry.NORM_SQL.format('%s')}", (brand_id, model_no)).fetchone()
+                  f"{registry.NORM_SQL.format('%s')} AND owner_agent_id IS NOT DISTINCT FROM %s", (brand_id, model_no, owner)).fetchone()
     return r[0] if r else model_no
 
 
@@ -1304,29 +1310,31 @@ def _spec(c, model_id: int, spec_id: int) -> dict:
     return _spec_row(r)
 
 
-def _clash(c, brand_id: int, model_no: str, *, specs: bool, except_id: int | None = None) -> str | None:
-    """同品牌下归一后相同的型号号：specs = True 查非默认规格（默认规格就是系列自己的型号号），False 查系列。返回撞上的那个。"""
+def _clash(c, brand_id: int, model_no: str, owner: int | None, *, specs: bool, except_id: int | None = None) -> str | None:
+    """同品牌、同归属下归一后相同的型号号：specs = True 查非默认规格（默认规格就是系列自己的型号号），False 查系列。返回撞上的那个。"""
     tbl = "model_spec" if specs else "device_model"
     r = c.execute(f"SELECT model_no FROM {tbl} WHERE brand_id = %s AND {registry.NORM_SQL.format('model_no')} = "
-                  f"{registry.NORM_SQL.format('%s')}" + (" AND suffix <> ''" if specs else "") + " AND id IS DISTINCT FROM %s LIMIT 1",
-                  (brand_id, model_no, except_id)).fetchone()
+                  f"{registry.NORM_SQL.format('%s')}" + (" AND suffix <> ''" if specs else "") + " AND id IS DISTINCT FROM %s "
+                  "AND owner_agent_id IS NOT DISTINCT FROM %s LIMIT 1", (brand_id, model_no, except_id, owner)).fetchone()
     return r[0] if r else None
 
 
-def _no_spec_clash(c, brand_id: int, model_no: str):
+def _no_spec_clash(c, brand_id: int, model_no: str, owner: int | None = None):
     """新建 / 改系列型号号时：不能和同品牌的非默认规格重复（开关关着时库里没有非默认规格，不会触发）。"""
-    hit = registry.spec_no_taken(c, brand_id, model_no)
+    hit = registry.spec_no_taken(c, brand_id, model_no, owner)
     if hit:
         raise ApiError(409, f"该品牌下已有这个规格型号：{hit}", "already_exists")
 
 
 def _ident_clash(c, model_id: int, brand_id: int, model_no: str, brand_changed: bool):
-    _no_spec_clash(c, brand_id, model_no)
+    owner = _owner(c, model_id)
+    _no_spec_clash(c, brand_id, model_no, owner)
     if brand_changed:   # 本系列的非默认规格跟着换品牌（外键级联），不能和新品牌下别的系列重复
         for (no,) in c.execute("SELECT model_no FROM model_spec WHERE model_id = %s AND suffix <> ''", (model_id,)).fetchall():
-            hit = _clash(c, brand_id, no, specs=False, except_id=model_id) or \
+            hit = _clash(c, brand_id, no, owner, specs=False, except_id=model_id) or \
                 c.execute(f"SELECT model_no FROM model_spec WHERE brand_id = %s AND model_id <> %s AND suffix <> '' AND "
-                          f"{registry.NORM_SQL.format('model_no')} = {registry.NORM_SQL.format('%s')} LIMIT 1", (brand_id, model_id, no)).fetchone()
+                          f"{registry.NORM_SQL.format('model_no')} = {registry.NORM_SQL.format('%s')} AND owner_agent_id IS NOT DISTINCT FROM %s LIMIT 1",
+                          (brand_id, model_id, no, owner)).fetchone()
             if hit:
                 raise ApiError(409, f"本系列的规格 {no} 和新品牌下的型号 {hit if isinstance(hit, str) else hit[0]} 重复", "already_exists")
 
@@ -1343,10 +1351,11 @@ def _check_spec(c, m: dict, v: dict, except_id: int | None = None) -> list[tuple
         if not 1 <= len(v["model_no"]) <= 80:
             errs.append((422, "完整型号要 1–80 个字"))
         else:
-            hit = _clash(c, m["brand_id"], v["model_no"], specs=False)
+            owner = _owner(c, m["id"])
+            hit = _clash(c, m["brand_id"], v["model_no"], owner, specs=False)
             if hit:
                 errs.append((409, f"完整型号 {v['model_no']} 和该品牌的系列型号 {hit} 重复"))
-            hit = _clash(c, m["brand_id"], v["model_no"], specs=True, except_id=except_id)
+            hit = _clash(c, m["brand_id"], v["model_no"], owner, specs=True, except_id=except_id)
             if hit:
                 errs.append((409, f"该品牌下已有这个规格型号：{hit}"))
     if v.get("variant_id") is not None and not c.execute(

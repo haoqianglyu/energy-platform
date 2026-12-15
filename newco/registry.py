@@ -240,10 +240,11 @@ def brand_lock(c, brand_id: int):
     c.execute("SELECT pg_advisory_xact_lock(hashtext('newco.model_no'), %s::int)", (brand_id,))
 
 
-def spec_no_taken(c, brand_id: int, model_no: str) -> str | None:
-    """同品牌下归一后相同的非默认规格型号（默认规格就是系列自己的型号号），没有返回 None。"""
+def spec_no_taken(c, brand_id: int, model_no: str, owner: int | None = None) -> str | None:
+    """同品牌、同归属（owner 空 = 平台）下归一后相同的非默认规格型号（默认规格就是系列自己的型号号），没有返回 None。
+    别的归属的不算撞：报出来等于告诉他别家有什么（P2-06b，库里的唯一索引同一口径）。"""
     r = c.execute(f"SELECT model_no FROM model_spec WHERE brand_id = %s AND suffix <> '' AND {NORM_SQL.format('model_no')} = "
-                  f"{NORM_SQL.format('%s')} LIMIT 1", (brand_id, model_no)).fetchone()
+                  f"{NORM_SQL.format('%s')} AND owner_agent_id IS NOT DISTINCT FROM %s LIMIT 1", (brand_id, model_no, owner)).fetchone()
     return r[0] if r else None
 
 

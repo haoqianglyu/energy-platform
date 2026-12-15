@@ -66,7 +66,9 @@ class ModelOwnerMigrationDbTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(self.su.transaction(force_rollback=True))
         self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL)")
-        self.fwd, self.rb = strip_tx(FWD.read_text(encoding="utf-8")), strip_tx(RB.read_text(encoding="utf-8"))
+        # 99zzb（规格带归属）依赖 99zw 的列：反向先撤它，正迁时像 migrate.sh 那样跟着重跑
+        self.fwd = "".join(strip_tx(p.read_text(encoding="utf-8")) for p in (FWD, ROOT / "deploy/db/init/99zzb-model-spec-owner.sql"))
+        self.rb = "".join(strip_tx(p.read_text(encoding="utf-8")) for p in (ROOT / "deploy/db/rollback/99zzb-model-spec-owner.sql", RB))
         self.brand = self.q("SELECT id FROM device_brand WHERE code = 'generic'")[0]
 
     def q(self, sql, *a):

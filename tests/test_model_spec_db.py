@@ -21,7 +21,8 @@ MIGRATION = ROOT / "deploy" / "db" / "init" / "99zr-model-spec.sql"
 ROLLBACK = ROOT / "deploy" / "db" / "rollback" / "99zr-model-spec.sql"
 TABLES = ("device", "device_asset", "device_model", "model_variant", "model_spec")
 NEW_CONSTRAINTS = {"device_spec_fk", "device_spec_model_chk", "device_asset_spec_fk"}
-NEW_TRIGGERS = {"device_spec_follow", "device_asset_spec_follow"}
+OWNER = "99zzb-model-spec-owner.sql"   # 规格带归属（P2-06b）依赖 model_spec：反向先撤它，正迁时像 migrate.sh 那样跟着重跑
+NEW_TRIGGERS = {"device_spec_follow", "device_asset_spec_follow", "device_model_owner_sync"}
 
 
 @contextlib.contextmanager
@@ -116,13 +117,15 @@ class ModelSpecDbTest(unittest.TestCase):
         return self.su.execute(sql, a).fetchall()
 
     def forward(self):
-        self.su.execute(_strip_tx(MIGRATION.read_text(encoding="utf-8")))
+        for f in (MIGRATION, MIGRATION.with_name(OWNER)):
+            self.su.execute(_strip_tx(f.read_text(encoding="utf-8")))
 
     def rollback(self):
         self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "
                         "applied_at timestamptz NOT NULL DEFAULT now(), run_count integer NOT NULL DEFAULT 1)")
         self.su.execute("INSERT INTO schema_migrations (filename, sha256) VALUES ('99zr-model-spec.sql', 'x') ON CONFLICT DO NOTHING")
-        self.su.execute(_strip_tx(ROLLBACK.read_text(encoding="utf-8")))
+        for f in (ROLLBACK.with_name(OWNER), ROLLBACK):
+            self.su.execute(_strip_tx(f.read_text(encoding="utf-8")))
 
     def station(self):
         tenant, ou, agent = self.q("SELECT tenant_id, org_unit_id, agent_id FROM station WHERE code = 'st-demo-01'")

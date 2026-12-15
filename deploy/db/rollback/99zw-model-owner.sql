@@ -1,4 +1,5 @@
 -- 99zw-model-owner.sql 的反向 SQL（不放 deploy/db/init/：那里的文件会被 migrate.sh / test-db.sh / CI 当正向迁移执行）。
+-- 库里跑过 99zzb-model-spec-owner.sql 的，先执行它的反向 SQL 再执行本文件：它的触发器认 device_model.owner_agent_id，不先撤这里删列会报错中止。
 -- 用法：先按服务器 /opt/newco/DEPLOYED 回退代码并部署（迁移文件和 compose.yaml 的挂载一起没了），再执行
 --   docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d newco < 99zw-model-owner.sql
 -- deploy.sh 的 rsync 带 --delete，回退后服务器上就没有本文件了：回退前先从本 PR 的提交里取出来保存。
