@@ -208,6 +208,7 @@ COUNTER_KEYS = frozenset(k for k, (_, d) in _KEYS.items() if "计数器" in d)
 COUNTER_NOTE = "当天用电 kwh 取自用能分析（和用能分析页同一口径），不是读数；直接用 kwh，并按 notes 说明"
 COUNTER_HIST = "累计读数（计数器），不是区间用量；要用量请用 get_daily 按天查，不要拿这里的读数相减或当用量"
 COUNTER_DEGRADE = "问答暂不提供这个测点的按天用量，请到用能分析页查看"   # 累计运行小时等非电能计数器、用能分析不可用（404 / 403）、或这块表不在用能分析的在用电表里时
+COUNTER_EXPORT = "平台暂不算反向电能的按天电量（用能分析只算正向）；要看累计读数可以查实时或历史"
 COUNTER_EMPTY = "这一天没有数据，不给用量"
 COUNTER_JUMPS = "期间读数有回退，数值可能偏小（回退的那几个小时不计）"
 COUNTER_INCOMPLETE = "数据不全（覆盖率 {:.0%}），数值只是有数据部分的和，回答必须说明不完整"
@@ -572,6 +573,8 @@ def daily_series(x: dict, energy: dict | None = None) -> dict:
     if not is_counter(str(x["id"])):
         return {**out, "stats": x.get("stats") or {}}
     out = {k: out[k] for k in ("id", "name", "unit")}
+    if str(x["id"]).endswith(":energy_exp_kwh"):   # 用能分析页也没有反向电能，别让人去那里找
+        return {**out, "no_daily": COUNTER_EXPORT}
     if energy is None or not str(x["id"]).endswith(":" + E_KEY):
         return {**out, "no_daily": COUNTER_DEGRADE}
     if not energy.get("coverage"):                     # 0 或 null：这天没有数据（平台此时 kwh 是 0.0，不能当成用了 0）

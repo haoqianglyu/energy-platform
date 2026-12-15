@@ -94,6 +94,7 @@ class ProfileLintPureTest(unittest.TestCase):
         self.assertIn("energy_exp_kwh", NO_RANGE_KEYS)
         self.assertNotIn("energy_exp_kwh", REQUIRED_KEYS["power_meter"])
         self.assertTrue(chat.is_counter("meter-c1:energy_exp_kwh"))
+        self.assertEqual(chat.daily_series({"id": "meter-c1:energy_exp_kwh"})["no_daily"], chat.COUNTER_EXPORT)   # 不指去用能分析页
         self.assertEqual(KEY_NAME["energy_exp_kwh"], "反向有功电能")
         js = (Path(__file__).resolve().parents[1] / "web/src/admin/pointKeys.js").read_text(encoding="utf-8")
         self.assertEqual([k for k in KEYS if f"{k}: ['{KEYS[k][0]}'," not in js], [], "前端字典 pointKeys.js 要和 KEYS 同步")
