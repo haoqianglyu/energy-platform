@@ -139,6 +139,27 @@ describe('画布', () => {
   })
 })
 
+describe('旋转（F6）', () => {
+  const press = async (key, o = {}) => { window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...o })); await settle() }
+  const canvas = () => mounted.at(-1).findComponent({ name: 'Canvas' }), at = (k) => canvas().props('layout').view2d.nodes[k]
+  test('选中一台泵：右栏、浮条、⇧R 各转一次，接着的走线回到自动；⌘Z 撤销；存进草稿', async () => {
+    await open({ draft: { mode: 'overlay', content: CONV() } }); expect(at('chwp1')).toEqual([520, 505, -90])
+    await press('R', { shiftKey: true }); expect(toast.mock.calls.at(-1)[0]).toContain('先选中'); expect(canvas().props('tool')).toBe('select')
+    canvas().vm.$emit('select', 'chwp1'); await settle(); expect($('twin-rotate').textContent).toContain('现在 270°')
+    await click('twin-rotate'); expect(at('chwp1').slice(0, 2)).toEqual([520, 505]); expect(at('chwp1')[2] || 0).toBe(0); expect($('twin-rotate').textContent).not.toContain('现在')
+    expect(canvas().props('layout').view2d.pipes).not.toHaveProperty('p3'); expect(toast.mock.calls.at(-1)[0]).toContain('手工走线回到自动')
+    await press('R', { shiftKey: true }); expect(at('chwp1')[2]).toBe(90); expect(canvas().props('tool')).toBe('select')
+    await click('twin-save'); expect(api.twinSaveDraft.mock.calls.at(-1)[2].views['2d'].nodes.chwp1).toEqual([520, 505, 90])
+    await press('z', { metaKey: true }); await press('z', { metaKey: true }); expect(at('chwp1')).toEqual([520, 505, -90]); expect(canvas().props('layout').view2d.pipes).toEqual(DOC.views['2d'].pipes)
+  })
+  test('冷机不能转：没有按钮，⇧R 说明原因；几台一起转时跳过', async () => {
+    await open({ draft: { mode: 'overlay', content: CONV() } }); canvas().vm.$emit('select', 'ch1'); await settle(); expect($('twin-rotate')).toBeNull(); expect($('twin-mini-rotate')).toBeNull()
+    await press('R', { shiftKey: true }); expect(toast.mock.calls.at(-1)[0]).toContain('不能转'); expect(at('ch1')).toEqual(DOC.views['2d'].nodes.ch1)
+    canvas().vm.$emit('group', ['ch1', 'cwp1', 'cwp2']); await settle(); await press('R', { shiftKey: true })
+    expect([at('cwp1')[2], at('cwp2')[2]]).toEqual([180, 180]); expect(at('ch1')).toEqual(DOC.views['2d'].nodes.ch1); expect(toast.mock.calls.at(-1)[0]).toContain('1 个不能转')
+  })
+})
+
 describe('编辑器入口', () => {
   test('文件管的站：说明里有按钮，先确认再转；转完直接能改，底图读 base，管道不给「交还自动」', async () => {
     await open({ unplaced: 2 }); expect($('twin-canvas')).toBeNull(); await click('twin-convert')

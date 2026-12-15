@@ -2,6 +2,8 @@
    颜色全走 tailwind.css 三套主题里的 --tw-* 画布变量和 --st-* 状态色；状态 = 颜色 + 形状 + 文字（StateIcon.vue） */
 .tw-canvas{border-radius:10px;padding:8px;background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px);background-size:20px 20px}
 .tw2d text,.tsc text{font-family:var(--font-sans);font-size:12px;fill:var(--tw-ink)}
+/* 编辑器里转成竖着的图元：文字在右边，去下一台的管道可能从字上过，给字描一圈底色 */
+.tw-turned text:not(.tw-inst):not(.tw-chip-t){stroke:var(--tw-bg);stroke-width:3px;stroke-linejoin:round;paint-order:stroke}
 /* 图元：浅底圆角卡片 + 1.5 px 淡影；离线 / 无测点虚线，离线整体变淡 */
 .tw-tile{fill:var(--tw-tile);stroke:var(--tw-line);stroke-width:1.25}
 .tw-tile.dashed{stroke-dasharray:4 3;fill:var(--tw-tile-dim)}

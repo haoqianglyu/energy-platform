@@ -29,7 +29,7 @@ const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}${stLabel(
 </script>
 
 <template>
-  <g class="tw-node" :class="[`tw-t-${x.dev.type}`, `st-${x.v.st || 'none'}`, { 'tw-sel': selected, 'tw-has-alarm': x.alarm, 'tw-mini': x.n.mini }]"
+  <g class="tw-node" :class="[`tw-t-${x.dev.type}`, `st-${x.v.st || 'none'}`, { 'tw-sel': selected, 'tw-has-alarm': x.alarm, 'tw-mini': x.n.mini, 'tw-turned': x.rot && o === 'v' }]"
      :transform="`translate(${x.n.x},${x.n.y})`" :data-id="x.dev.id" role="button" tabindex="0" :aria-label="label(x)" :aria-pressed="selected"
      @click="sel" @keydown="onKey">
     <rect class="tw-hit" :x="-x.n.w / 2 + 2" :y="-x.n.h / 2 + 2" :width="x.n.w - 4" :height="x.n.h - 4" rx="10" />
