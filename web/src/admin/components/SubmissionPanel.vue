@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from '../api.js'
 import { TOUCH } from '../models.js'
-import { SUB_STATUS, SUB_TONE, reviewErrText, subTime } from '../modelReview.js'
+import { SUB_STATUS, SUB_TONE, noReply, reviewErrText, subTime } from '../modelReview.js'
 
 const props = defineProps({ model: { type: Object, required: true }, published: Boolean })
 const emit = defineEmits(['pending', 'changed'])
@@ -17,8 +17,9 @@ let seq = 0
 async function load() {
   const my = ++seq
   err.value = ''
-  try { const r = await api.modelSubmissions({ model_id: props.model.id }); if (my === seq) { last.value = r.items[0] || null; loaded.value = true } }
+  try { const r = await api.modelSubmissions({ model_id: props.model.id }); if (my === seq) { last.value = r.items[0] || null; loaded.value = true; return true } }
   catch (e) { if (my === seq) err.value = reviewErrText(e) }
+  return false
 }
 watch(() => props.model.id, () => { last.value = null; loaded.value = false; load() }, { immediate: true })
 const st = computed(() => last.value?.status || '')
@@ -29,13 +30,22 @@ const dlg = reactive({ open: false, kind: 'submit', busy: false, err: '' })
 const ask = (kind) => Object.assign(dlg, { open: true, kind, busy: false, err: '' })
 async function go() {
   dlg.busy = true; dlg.err = ''
+  const was = last.value, id = props.model.id
   try {
     const r = dlg.kind === 'submit' ? await api.submitModel(props.model.id) : await api.withdrawSubmission(last.value.id)
     seq++; last.value = r; dlg.open = false
     if (r.status === 'pending') toast.success('已提交，等平台审核')
     else if (r.status === 'withdrawn') toast.success('已撤回，可以继续改')
     else toast.error('检查没过，没有提交给平台')
-  } catch (e) { dlg.err = reviewErrText(e); if (e.status === 409) { load(); emit('changed') } } finally { dlg.busy = false }
+  } catch (e) {   // 页面上的状态可能旧了（平台刚审完、别的标签页交过），或者办成了没收到回复：重读提交记录再说
+    if (id !== props.model.id) return
+    dlg.err = reviewErrText(e, '没收到服务器的回复，后台可能还在检查，过半分钟再看一下')
+    if (noReply(e) || e.status === 403 || e.status === 409) {
+      const ok = await load(), now = last.value
+      if (ok && id === props.model.id && now && (now.id !== was?.id || now.status !== was?.status)) { dlg.open = false; toast.info(`这次提交现在是「${SUB_STATUS[now.status]}」`) }
+      if (!noReply(e)) emit('changed')
+    }
+  } finally { dlg.busy = false }
 }
 </script>
 
@@ -52,7 +62,7 @@ async function go() {
     <p v-if="err" class="text-sm text-destructive" role="alert">提交记录没读出来：{{ err }}<Button variant="link" class="h-10 px-2" @click="load">重试</Button></p>
     <p v-else-if="st === 'pending'" class="text-sm text-muted-foreground">平台正在审核，这期间不能改这个型号。要改先撤回。</p>
     <template v-else-if="st === 'need_fix'">
-      <p class="text-sm">下面几处改好后再提交：</p>
+      <p class="text-sm">下面几处没过，处理好再提交：</p>
       <ul class="list-disc space-y-1 pl-5 text-sm break-words" data-testid="sub-problems"><li v-for="(p, i) in last.problems" :key="i">{{ p }}</li></ul>
     </template>
     <p v-else-if="st === 'rejected'" class="text-sm break-words" data-testid="sub-comment">驳回原因：{{ last.review_comment }}</p>
@@ -67,8 +77,8 @@ async function go() {
         <DialogDescription>{{ dlg.kind === 'submit' ? '先自动检查点表和最近的实测数据，过了才交给平台审核。' : '撤回后可以继续改这个型号，改好再重新提交。' }}</DialogDescription>
       </DialogHeader>
       <ul v-if="dlg.kind === 'submit'" class="list-disc space-y-1 pl-5 text-sm">
-        <li>通过后，型号、规格、用法和已发布的点表对所有服务商公开，备注也会公开，别写客户名。</li>
-        <li>通过后由平台维护，你不能再改，也不能收回。已经在用的设备不受影响。</li>
+        <li>通过后，型号、品牌、规格、用法和已发布的点表对所有服务商公开，备注也会公开，别写客户名。</li>
+        <li>通过后由平台维护，你不能再改，也不能收回；没发布的草稿你也看不到了。已经在用的设备不受影响。</li>
         <li>审核期间不能改这个型号，要改先撤回。</li>
       </ul>
       <p v-if="dlg.err" class="text-sm text-destructive" role="alert">{{ dlg.err }}</p>

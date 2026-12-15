@@ -15,6 +15,7 @@ import { reviewErrText, reviewOn } from '../src/admin/modelReview.js'
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (t) => document.body.querySelector(`[data-testid="${t}"]`)
 const click = async (t) => { const e = $(t); expect(e, t).not.toBeNull(); e.click(); await settle() }
+const shown = (t) => !!$(t) && $(t).dataset.state !== 'closed'   // 关掉的弹窗在 jsdom 里可能还留着（等收起动画）
 const MINE = { visibility: 'private', mine: true, owner_id: 2 }, PUB = { visibility: 'public', mine: false, owner_id: null }
 const PROF = { id: 3, variant_id: 2, version: 1, status: 'published', transport: 'modbus', published_at: '2026-12-01T00:00:00Z', content: { polls: [], points: [], alarms: [] }, errors: [] }
 const detail = (x, profiles = [PROF]) => ({ model: { id: 7, category_code: 'power_meter', category_name: '电表', brand_id: 1, brand_name: '正泰', model_no: 'XN-50', name: '', status: 'active', verify: 'manual', twin_template: null, note: '', ...x },
@@ -58,13 +59,38 @@ describe('服务商提交型号到公共库', () => {
     api.withdrawSubmission = vi.fn(async () => sub('withdrawn')); await click('sub-withdraw'); await click('sub-ok')
     expect(api.withdrawSubmission.mock.calls).toEqual([[11]]); expect($('model-edit')).not.toBeNull(); expect($('sub-submit')).not.toBeNull()
   })
-  test('报错留在对话框里原话显示；409 重读提交记录', async () => {
+  test('报错先重读提交记录：状态变了关掉对话框，没变的原话留在对话框里', async () => {
     await open(MINE, [])
     api.submitModel = async () => { throw new ApiError(409, '这个型号已经在待审核了', 'already_exists') }; api.modelSubmissions = vi.fn(async () => ({ items: [sub('pending')], total: 1 }))
     await click('sub-submit'); await click('sub-ok')
-    expect($('sub-dialog').textContent).toContain('已经在待审核了'); expect($('sub-status').textContent).toBe('待审核')
-    expect(reviewErrText(new ApiError(503, '实测数据没查完，请过几分钟再提交'))).toContain('没查完'); expect(reviewErrText(new TypeError('x'))).toContain('没收到')
-    expect(reviewErrText(new ApiError(502, 'HTTP 502'))).toContain('没收到')
+    expect(shown('sub-dialog')).toBe(false); expect($('sub-status').textContent).toBe('待审核')
+    expect(reviewErrText(new ApiError(503, '实测数据没查完，请过几分钟再提交', 'service_unavailable'))).toContain('没查完'); expect(reviewErrText(new TypeError('x'))).toContain('没收到')
+    for (const c of [502, 503]) expect(reviewErrText(new ApiError(c, `HTTP ${c}`))).toContain('没收到')
+  })
+  test('平台刚通过时点撤回（403）、提交没收到回复：重读后显示真实状态', async () => {
+    await open(MINE, [sub('pending')])
+    api.withdrawSubmission = async () => { throw new ApiError(403, '只能撤回自己的提交', 'out_of_scope') }
+    api.modelSubmissions = async () => ({ items: [sub('approved', { reviewed_at: '2026-12-15T02:00:00Z' })] }); api.model = vi.fn(async () => detail(PUB))
+    await click('sub-withdraw'); await click('sub-ok')
+    expect([shown('sub-dialog'), $('submission'), !!$('sub-approved'), !!$('model-copy')]).toEqual([false, null, true, true])
+    await open(MINE, [])
+    api.submitModel = async () => { throw new TypeError('network') }
+    await click('sub-submit'); await click('sub-ok'); expect($('sub-dialog').textContent).toContain('过半分钟')   // 还没有记录：可能还在检查
+    api.modelSubmissions = async () => ({ items: [sub('pending')] }); await click('sub-ok')
+    expect([shown('sub-dialog'), $('sub-status').textContent, $('model-edit')]).toEqual([false, '待审核', null])
+  })
+  test('切型号：复制框关掉、编辑入口恢复，慢的旧请求不盖新的；开关关时旧内容留到新的回来', async () => {
+    for (const on of [true, false]) {
+      await open(on ? PUB : MINE, [], on ? {} : { features: { agent_models: true } })
+      if (on) await click('model-copy')
+      const wait = {}; api.model = vi.fn((id) => new Promise((r) => { wait[id] = r }))
+      await router.push('/models/8'); await settle(); expect(!!$('model-status')).toBe(!on)
+      await router.push('/models/9'); await settle()
+      wait[9](detail({ ...MINE, id: 9, model_no: 'NINE' })); await settle(); wait[8](detail({ ...PUB, id: 8, model_no: 'EIGHT' })); await settle()
+      expect(document.querySelector('h1').textContent).toBe('NINE'); expect([shown('copy-dialog'), !!$('model-edit')]).toEqual([false, true])
+    }
+    await open(MINE, [sub('pending')]); expect($('model-edit')).toBe(null)
+    api.modelSubmissions = async () => ({ items: [] }); api.model = async () => detail({ ...MINE, id: 8 }); await router.push('/models/8'); await settle(); expect($('model-edit')).not.toBeNull()
   })
   test('没启用、没发布点表不能提交；驳回看得到原因；通过后的公共型号留一句说明', async () => {
     await open({ ...MINE, status: 'draft' }, []); expect([$('sub-submit'), !!$('sub-notready')]).toEqual([null, true])

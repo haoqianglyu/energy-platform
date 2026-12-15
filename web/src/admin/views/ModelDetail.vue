@@ -39,16 +39,20 @@ const rw = computed(() => can('models', 'rw') || (own.value && d.value?.model.mi
 const ownRetired = computed(() => own.value && d.value?.model.status === 'retired')
 const d = ref(null), loadErr = ref('')
 const vid = ref(null), pid = ref(null)
+let loadSeq = 0   // 切型号时慢的那次后到，不能盖掉新的
 async function load(keep) {
+  const my = ++loadSeq
   loadErr.value = ''
   try {
-    d.value = await api.model(route.params.id)
+    const r = await api.model(route.params.id)
+    if (my !== loadSeq) return
+    d.value = r
     const vs = d.value.variants
     const want = !keep && d.value.profiles.find((p) => p.id === Number(route.query.profile))   // 从 AI 导入存完草稿跳过来：直接选中那一版
     if (want) { vid.value = want.variant_id; pid.value = want.id; return }
     if (!vs.some((v) => v.id === vid.value)) vid.value = vs[0]?.id ?? null
     if (!keep || !d.value.profiles.some((p) => p.id === pid.value)) pid.value = pickDefault()
-  } catch (e) { loadErr.value = errText(e) }
+  } catch (e) { if (my === loadSeq) loadErr.value = errText(e) }
 }
 // 规格页签：开关开、而且这次详情真带了 specs 才出（开关刚关上、后端没给就不出）
 const spec = computed(() => specOn(me.value) && Array.isArray(d.value?.specs))
@@ -60,7 +64,7 @@ const versions = computed(() => [...(variant.value?.profiles || [])].sort((a, b)
 function pickDefault() { const v = versions.value; return (v.find((p) => p.status === 'published') || v[0])?.id ?? null }
 const prof = computed(() => versions.value.find((p) => p.id === pid.value) || null)
 watch(vid, () => { if (!versions.value.some((p) => p.id === pid.value)) pid.value = pickDefault() })
-watch(() => route.params.id, () => { if (route.name !== 'model') return; frozen.value = false; d.value = null; load() })
+watch(() => route.params.id, () => { if (route.name !== 'model') return; frozen.value = copying.value = false; if (review.value) d.value = null; load() })
 load()
 
 // 内容形状不对（polls 不是数组、range 不是数组……）就不渲染表格，改成列出问题，免得整页报错

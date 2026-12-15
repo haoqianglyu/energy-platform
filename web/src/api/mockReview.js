@@ -6,15 +6,15 @@ const err = (status, detail, code) => ({ status, json: { detail, code } })
 const ok = (json, status = 200) => ({ status, json })
 const AGENT = { agent_id: 2, agent_name: '示例服务商（无锡）' }
 const P = (key, addr, unit, range) => ({ key, addr, type: 'float32', unit, scale: 1, range })
-const CONTENT = { manual: '锡能 XN 系列用户手册 V2.1', polls: [{ fc: 3, start: 0, count: 8, interval_s: 5 }], points: [P('p_total', 0, 'kW', [0, 500]), P('e_total', 2, 'kWh', [0, 1e8]), P('freq_hz', 4, 'Hz', [45, 55])], alarms: [] }
+const CONTENT = { manual: '锡能 XN 系列用户手册 V2.1', polls: [{ fc: 3, start: 0, count: 8, interval_s: 5 }], points: [P('p_total', 0, 'kW', [0, 500]), P('energy_imp_kwh', 2, 'kWh', [0, 1e8]), P('freq_hz', 4, 'Hz', [45, 55])], alarms: [] }
 const now = () => new Date().toISOString(), ago = (h) => new Date(Date.parse('2026-12-15T10:00:00+08:00') - h * 3600e3).toISOString()
 const subs = []
 let seeded = false, seq = 0
 const pub = (id) => modelDb().profiles.filter((x) => x.model_id === id && x.status === 'published')
 const evidence = (mid) => ({ thresholds: { min_devices: 1, hours: 24, min_ratio: 0.95 }, from: ago(24), to: ago(0), problems: [], profiles: pub(mid).map((x) => ({ profile_id: x.id, variant: 'default', version: x.version, latest: true, verified: true, incomplete: false,
   overridden_devices: 0, fresh_devices: 0, simulated_devices: 0, devices: [{ device_id: 801, code: 'm1', name: '一号总表', station_id: 31, station_name: '锡山示范厂', ok: true,
-    points: [['p_total', 0.998, 12.4, 318.6, [0, 500]], ['e_total', 0.997, 120344, 121876, [0, 1e8]], ['freq_hz', 0.998, 49.9, 50.1, [45, 55]]].map(([key, ratio, min, max, range]) => ({ key, ratio, samples: 17240, bad_ratio: 0.002, min, max, range, in_range: true })) }] })) })
-const add = (model_id, status, h, x = {}) => { const s = { id: ++seq, model_id, ...AGENT, status, submitted_at: h == null ? now() : ago(h), reviewed_at: null, review_comment: '', problems: [], lint_report: [], evidence: status === 'need_fix' ? null : evidence(model_id), ...x }; subs.push(s); return s }
+    points: [['p_total', 0.998, 12.4, 318.6, [0, 500]], ['energy_imp_kwh', 0.997, 120344, 121876, [0, 1e8]], ['freq_hz', 0.998, 49.9, 50.1, [45, 55]]].map(([key, ratio, min, max, range]) => ({ key, ratio, samples: 17240, bad_ratio: 0.002, min, max, range, in_range: true })) }] })) })
+const add = (model_id, status, h, x = {}) => { const s = { id: ++seq, model_id, ...AGENT, status, submitted_at: h == null ? now() : ago(h), reviewed_at: null, review_comment: '', problems: [], lint_report: [], evidence: evidence(model_id), ...x }; subs.push(s); return s }
 function seed() {
   if (seeded) return
   seeded = true; seedOwn()
@@ -26,7 +26,7 @@ function seed() {
     db.profiles.push({ id: ++db.seq.profile, model_id: id, variant_id: vid, version: 1, transport: 'modbus', content: CONTENT, content_hash: 'f'.repeat(64), status: 'published', note: '按手册录入', created_at: ago(200), published_at: ago(199) })
   }
   const [a, p, r] = db.models.slice(-4).map((x) => x.id)
-  add(a, 'need_fix', 5, { problems: ['点表 default v1：测点 freq_hz 没写量程 range: [下限, 上限]', '点表 default v1：最近 24 小时的有效数据不够 95%，最好的一台「一号总表」：p_total 81.2%、e_total 80.9%'] })
+  add(a, 'need_fix', 5, { problems: ['点表 default v1：最近 24 小时的有效数据不够 95%，最好的一台「一号总表」：p_total 81.2%、energy_imp_kwh 80.9%'] })
   add(p, 'pending', 3); add(r, 'rejected', 60, { reviewed_at: ago(40), review_comment: '手册写的是 V1.0，跟点表对不上，请换成新版手册再核一遍地址。' })
 }
 
@@ -50,7 +50,8 @@ export function reviewApi(method, p, q, body, me) {
   }
   if (copy && method === 'POST') {
     const x = model(+copy[1]), no = (body.model_no || x?.model_no || '').trim()
-    if (!own || !x || x.owner_agent_id) return err(403, '没有权限使用这个型号')
+    if (!own || !x) return err(403, '没有权限使用这个型号')
+    if (x.owner_agent_id) return err(409, '这已经是你自己的型号，不用复制', 'conflict')
     if (db.models.some((y) => y.owner_agent_id === 2 && y.brand_id === x.brand_id && y.model_no === no)) return err(409, `你在该品牌下已有这个型号：${no}`, 'already_exists')
     const id = ++db.seq.model
     db.models.push({ ...x, id, model_no: no, status: 'draft', verify: 'manual', note: `复制自公共型号 ${x.model_no}。${x.note || ''}`, owner_agent_id: 2 })
