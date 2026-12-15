@@ -1,6 +1,6 @@
-"""python -m newco.automation：automation 服务入口（自动化 A 期 N3a）。库账号 newco_auto，单副本。
+"""python -m newco.automation：automation 服务入口（自动化 A 期 N3）。库账号 newco_auto，单副本。
 
-启动检查不过就退出码 2（compose 会反复重启，日志里一直有原因）：没配库密码；ALARM_NOTIFY=1 时钥匙缺失 / 不合法。
+启动检查不过就退出码 2（compose 会反复重启，日志里一直有原因）：没配库密码；ALARM_NOTIFY=1 时钥匙或 ADMIN_DOMAIN 缺失 / 不合法。
 ALARM_NOTIFY=0 时不要求钥匙。日志只写变量名和原因，不带钥匙内容。
 """
 from __future__ import annotations
@@ -15,7 +15,9 @@ from .. import notify_wire
 from . import notify_loop
 
 log = logging.getLogger("automation")
-JOIN_S = 5.0   # 收到停止信号后最多等线程这么久（compose 缺省 10 秒后 SIGKILL）；没做完的事务由库回滚
+# 收到停止信号后最多等线程这么久：要盖过正在发的那一条（发完记上结果，重启后不重发）；compose 的 stop_grace_period 要比它大。
+# 没做完的事务由库回滚，没记上结果的那一条等租约过期重发
+JOIN_S = notify_wire.SEND_DEADLINE_S + 5
 
 
 def _connect():
@@ -35,17 +37,22 @@ def startup_problem(env) -> str | None:
     try:
         notify_wire.load_secret_key(env)
         notify_wire.load_hash_key(env)
+        notify_wire.check_domain(env.get("ADMIN_DOMAIN"))   # 正文里的告警链接要用
     except notify_wire.WireError as e:
-        return f"ALARM_NOTIFY=1 但钥匙不可用：{e}"
+        return f"ALARM_NOTIFY=1 但配置不可用：{e}"
     if not notify_loop.SENDER_READY:
-        return "ALARM_NOTIFY=1 但这个版本还没有发送环节（N3b），不能打开"
+        return "ALARM_NOTIFY=1 但这个版本发送环节还没做完（N3b-2），不能打开"
     return None
+
+
+def quiet_http_logs() -> None:
+    for name in ("httpx", "httpcore"):   # httpx 的 INFO 日志会写出完整请求地址（含机器人令牌）
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    for name in ("httpx", "httpcore"):   # httpx 的 INFO 日志会写出完整请求地址（含机器人令牌）
-        logging.getLogger(name).setLevel(logging.WARNING)
+    quiet_http_logs()
     if problem := startup_problem(os.environ):
         log.error("automation: %s，退出", problem)
         return 2
@@ -54,7 +61,8 @@ def main() -> int:
         signal.signal(s, lambda *_: stop.set())
     on = notify_loop.enabled(os.environ)
     log.info("automation: 启动，ALARM_NOTIFY=%s", "1" if on else "0")
-    t = threading.Thread(target=notify_loop.run, args=(stop, _connect, on), name="notify", daemon=True)
+    sk = notify_wire.load_secret_key() if on else None
+    t = threading.Thread(target=notify_loop.run, args=(stop, _connect, on, sk, os.environ.get("ADMIN_DOMAIN", "")), name="notify", daemon=True)
     t.start()
     while not stop.wait(1):
         if not t.is_alive():   # 线程意外退出：整个进程退出，由 docker 重启，不留一个不干活的空壳

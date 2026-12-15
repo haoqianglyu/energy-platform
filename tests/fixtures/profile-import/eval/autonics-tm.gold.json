@@ -1,0 +1,12 @@
+{"file": "autonics-tm.pdf", "local": true, "sha256": "ae011d841a3a96fbcf235668497856ff7b284c9f9de532d8ee41d0584202e861", "category": null, "scope": "40", "note": "TM2 / TM4 两列地址并排；CH2–CH4 原文只写「同 CH1」，展开或不展开都行，不评（展开会算进「多出」）；功能码和读写写在前一页，这页看不出来，不评", "rows": [
+  {"addr": 1000, "name": ["CH1 Present Value", "CH1 Present Value Present value (PV)", "Present value (PV)", "CH1 Present Value [Present value]"], "key": [null, "temp_c"], "type": "*", "scale": "*", "unit": "*", "rw": "*", "fc": "*", "order": null},
+  {"addr": 1001, "name": ["CH1 Dot Sensor decimal point position", "CH1 Dot", "Sensor decimal point position"], "key": null, "type": "*", "scale": 1, "unit": null, "rw": "*", "fc": "*", "order": null},
+  {"addr": 1002, "name": ["CH1 Unit Sensor temperature unit", "CH1 Unit", "Sensor temperature unit"], "key": null, "type": "*", "scale": 1, "unit": null, "rw": "*", "fc": "*", "order": null},
+  {"addr": 1003, "name": ["CH1 Set Value Set value (SV)", "CH1 Set Value", "Set value (SV)"], "key": [null, "room_sp_c"], "type": "*", "scale": "*", "unit": "*", "rw": "*", "fc": "*", "order": null},
+  {"addr": 1004, "name": ["CH1 Heating_MV Heating MV", "CH1 Heating_MV", "Heating MV"], "key": null, "type": "*", "scale": "*", "unit": "%", "rw": "*", "fc": "*", "order": null},
+  {"addr": 1005, "name": ["CH1 Cooling_MV Cooling MV", "CH1 Cooling_MV", "Cooling MV"], "key": null, "type": "*", "scale": "*", "unit": "%", "rw": "*", "fc": "*", "order": null},
+  {"addr": 1024, "name": ["Indicator", "Indicator Refer to 301025 (0400) bit data"], "key": null, "type": "*", "scale": 1, "unit": null, "rw": "*", "fc": "*", "order": null},
+  {"addr": 1025, "name": ["Unit Address Communication address", "Unit Address", "Communication address"], "key": null, "type": "*", "scale": 1, "unit": null, "rw": "*", "fc": "*", "order": null},
+  {"addr": 1026, "name": ["CT1_Heater Current CT1 Heater current monitoring", "CT1_Heater Current", "CT1 Heater current monitoring"], "key": null, "type": "*", "scale": "*", "unit": "A", "rw": "*", "fc": "*", "order": null},
+  {"addr": 1027, "name": ["CT2_Heater Current CT2 Heater current monitoring", "CT2_Heater Current", "CT2 Heater current monitoring"], "key": null, "type": "*", "scale": "*", "unit": "A", "rw": "*", "fc": "*", "order": null}
+]}

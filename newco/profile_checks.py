@@ -63,13 +63,22 @@ def _typ(row: dict) -> str | None:
 
 # ---------- 地址写法 ----------
 
+ZONE = re.compile(r"(?<![0-9a-z])([34])x(?=\d{4,5}(?![0-9a-z]))")   # 「4X0001」
+
+
+def _bare(v) -> str:
+    """去掉括号里的说明。"""
+    return re.sub(r"[(（].*?[)）]", "", str("" if v is None else v)).strip().lower()
+
+
 def parse_addr(v):
     """一格地址 → ("hex" | "dec" | "bare", 整数或数字串) / None。「40001~40002」「0x10-0x11」取第一个，两头写法不一样（10-0x11）不认；
-    括号里的说明「40001(0x0000)」不看。bare = 纯数字串，十进制还是十六进制看全表。"""
+    括号里的说明「40001(0x0000)」不看。「4X0001」「3X0001」是区号写法，认得出但整表报错让人定（address_mode）。bare = 纯数字串，十进制还是十六进制看全表。"""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return ("dec", int(v)) if isinstance(v, int) or v.is_integer() else None   # inf / nan 也走 None
-    tok = r"(0x[0-9a-f]+|[0-9a-f]+h|[0-9a-f]+)"   # 整格只能是一个地址或一段范围：「12xyz」「1.5」「4x0001」不认
-    m = re.fullmatch(rf"{tok}(?:\s*(?:~|～|-|–|—|至|到)\s*{tok})?", re.sub(r"[(（].*?[)）]", "", str(v or "")).strip().lower())
+    tok = r"(0x[0-9a-f]+|[0-9a-f]+h|[0-9a-f]+)"   # 整格只能是一个地址或一段范围：「12xyz」「1.5」「2x0001」不认
+    s = ZONE.sub(r"\1", _bare(v))
+    m = re.fullmatch(rf"{tok}(?:\s*(?:~|～|-|–|—|至|到)\s*{tok})?", s)
     one = [None if not t else ("hex", int(t.removeprefix("0x").removesuffix("h"), 16)) if t.startswith("0x") or t.endswith("h")
            else ("bare", t) if t.isdigit() else ("hex", int(t, 16)) for t in (m.groups() if m else ())]
     return None if not one or one[1] and one[1][0] != one[0][0] else one[0]
@@ -91,11 +100,14 @@ def _plc(v):
 
 def address_mode(rows: list[dict]) -> tuple[str | None, list[dict]]:
     """全表统一判断地址写法：hex / dec / plc（40001 写法，要减偏移）；混在一起判断不了返回 None，问人。"""
-    rs = [(parse_addr(a), _typ(r), str(a).lower()) for i, r in enumerate(rows) if not _skip(i, r) for a in [_v(r, "addr")]]   # 不导入的行不参与判断
+    rs = [(parse_addr(a), _typ(r), _bare(a)) for i, r in enumerate(rows) if not _skip(i, r) for a in [_v(r, "addr")]]   # 不导入的行不参与判断
     parsed = [p for p, _, _ in rs]
     kinds = {p[0] for p in parsed if p}
     if not kinds:
         return None, []
+    if any(ZONE.search(a) for p, _, a in rs if p):   # 「4X8003」：有的手册就是协议地址 8003，有的要减 1，文字里看不出来，不猜
+        return None, [issue("addr_zone", "error", None, "addr", "地址写成 4X8003 / 3X0001 这种带区号的：有的手册直接就是协议地址（8003），有的要减 1。"
+                                                          "请按手册的报文示例确认，把地址改成协议地址（8003），或要减 1 的改成 40001 写法（48003）")]
     if "hex" in kinds:
         if "dec" in kinds:
             return None, [issue("addr_notation", "error", None, "addr", "地址的写法混在一起（有十六进制也有十进制数字），判断不了，请逐个核对地址")]
@@ -278,6 +290,9 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
         out.append(issue("custom", "info", i, "key", f"{why}，按自定义点 {point['key']} 导入（只显示和画曲线）"))
         if not registry.custom_points():
             out.append(issue("custom_off", "warn", i, "key", "自定义点开关 CUSTOM_POINTS 没开，这个点存得了草稿但发布不了"))
+    if sc_cell is None and u_scale is None and typ not in (None, "bit", "float32") and (unit or point["key"].startswith("pf")):
+        # 倍率常写在表外的注里，漏了会差 10 倍还看不出来；功率因数没单位，整数寄存器里一定带倍率
+        out.append(issue("scale_assumed", "warn", i, "scale", f"没写倍率，按 1 读（读数直接当{unit or '功率因数'}），请核对手册"))
     if not math.isfinite(scale) or scale == 0:
         out.append(issue("scale_bad", "error", i, "scale", f"倍率算下来是 {scale:g}，不能是 0 或无穷大，请核对"))
         scale = 1.0

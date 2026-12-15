@@ -116,6 +116,31 @@ describe('添加设备：直选型号 + 硬件归属', () => {
   })
 })
 
+// ---------- 停产型号 ----------
+describe('添加设备：停产型号只在「从闲置硬件选」里出现', () => {
+  const OLD = { id: 13, brand_id: 2, brand_name: '老牌', model_no: 'M13', name: '停产电表', status: 'retired' }
+  const D = { id: 1, agent: { id: 3, is_direct: false } }
+  const setup = async () => {
+    dlgApi(); api.models = vi.fn(async (p) => page([...MODELS, OLD].filter((m) => p.status.split(',').includes(m.status || 'active'))))
+    const w = await dlg(D); return w.vm.$.setupState
+  }
+  test('按型号新建不列停产的；切到闲置硬件能选停产型号并装回去', async () => {
+    const st = await setup()
+    expect(api.models.mock.calls.at(-1)[0].status).toBe('active'); expect(st.brands.map((b) => b.id)).toEqual(['1'])
+    $('toggle-idle').click(); await settle()
+    expect(api.models.mock.calls.at(-1)[0].status).toBe('active,retired'); expect(st.model).toBe('12')
+    st.brand = '2'; await settle(); st.model = '13'; await settle(); st.asset = '88'; await settle()
+    $('add-save').click(); await settle()
+    expect(lastBody().asset_id).toBe(88)
+  })
+  test('选了停产型号再切回按型号新建：品牌和型号清掉，不能提交', async () => {
+    const st = await setup()
+    $('toggle-idle').click(); await settle(); st.brand = '2'; await settle(); st.model = '13'; await settle()
+    $('toggle-idle').click(); await settle()
+    expect([st.brand, st.model]).toEqual(['', '']); expect($('add-save').disabled).toBe(true); expect($('add-missing').textContent).toContain('型号')
+  })
+})
+
 // ---------- 菜单、路由 ----------
 describe('菜单和硬件详情路由', () => {
   test('菜单里没有设备库（/registry），registry 能力不对应菜单', () => {

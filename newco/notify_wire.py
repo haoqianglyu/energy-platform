@@ -72,6 +72,10 @@ class WireError(ValueError):
     """地址 / 密钥 / 报文不合规。消息里不含地址和密钥。"""
 
 
+class ResolveError(WireError):
+    """域名没解析出来（本机或上游 DNS 的问题，可重试）；解析到内网地址不算这一类。"""
+
+
 # ---------------- 白名单 + 防 SSRF ----------------
 def _public_ip(ip: str) -> bool:
     a = ipaddress.ip_address(ip.split("%", 1)[0])
@@ -90,7 +94,7 @@ def _resolve_public(host: str, resolve) -> list[str]:
     try:
         ips = list(resolve(host))
     except OSError:
-        raise WireError("域名解析失败") from None
+        raise ResolveError("域名解析失败") from None
     try:
         ok = bool(ips) and all(_public_ip(ip) for ip in ips)
     except (ValueError, TypeError, AttributeError):
@@ -310,12 +314,17 @@ def _fmt_time(t) -> str:
 _DOMAIN_RE = re.compile(r"(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}")
 
 
+def check_domain(admin_domain: str | None) -> str:
+    if not _DOMAIN_RE.fullmatch(admin_domain or ""):
+        raise WireError("ADMIN_DOMAIN 不是合法域名")
+    return admin_domain.lower()
+
+
 def render(msg: dict, admin_domain: str) -> str:
     """一条告警通知正文（§6.5），≤ 1500 字节，链接总是完整保留。
     msg 键：kind（alarm / escalate / recovered）、alarm_id、severity、station、device、rule、value、threshold、
     at（带时区的 datetime）、description。不放账号登录名、服务商名（调用方别传进来）。"""
-    if not _DOMAIN_RE.fullmatch(admin_domain or ""):
-        raise WireError("ADMIN_DOMAIN 不是合法域名")
+    domain = check_domain(admin_domain)
     aid = msg.get("alarm_id")
     if not isinstance(aid, int) or isinstance(aid, bool) or not 0 < aid < 2**63:   # bigint
         raise WireError("alarm_id 不对")
@@ -331,7 +340,7 @@ def render(msg: dict, admin_domain: str) -> str:
         lines.append(f"当前值 / 阈值：{cur} / {thr}")
     if msg.get("at") is not None:
         lines.append(f"时间：{_fmt_time(msg['at'])}")
-    link = f"详情（需登录）：https://{admin_domain.lower()}/alarms/{aid}"
+    link = f"详情（需登录）：https://{domain}/alarms/{aid}"
     head = "\n".join(lines)
     room = MAX_BYTES - len(head.encode()) - len(link.encode()) - 2
     desc = _cut(msg.get("description"), room) if msg.get("description") and room > 10 else ""
@@ -351,6 +360,7 @@ class Outcome:
     http_status: int | None = None
     errcode: int | None = None
     error: str = ""                # 已脱敏、≤ 300 字
+    local: bool = False            # 本机侧失败（解析失败 / 繁忙、总时长用完）：照样按次数重试，但不计入渠道连续失败
 
 
 def classify(kind: str, http_status: int | None, body: bytes | str | None = None, exc: BaseException | None = None,
@@ -373,7 +383,7 @@ def classify(kind: str, http_status: int | None, body: bytes | str | None = None
         data = json.loads(body or b"")
         code = data.get("errcode")
         code = int(code) if code is not None and not isinstance(code, bool) else None
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, OverflowError):   # OverflowError：errcode 是 1e999
         return Outcome("failed", True, http_status, None, "返回不是 JSON")
     msg = str(data.get("errmsg") or "")   # 下面两处出口统一 redact（带本次凭据）
     if code == 0:
@@ -402,7 +412,7 @@ _RE_MOBILE = re.compile(r"(?<!\d)(1\d{2})\d{4}(\d{4})(?!\d)")
 def redact(text, *known, limit: int = 300) -> str:
     """日志 / 错误入库前脱敏（§6.8）：令牌参数、钉钉 SEC 密钥、UUID 形的企微 key、长十六进制令牌、
     调用方给的已知明文（地址、密钥）一律打码；手机号只留前 3 后 4；截到 limit 字。"""
-    s = str(text)
+    s = str(text).replace("\0", "")   # 库的 text 存不了 NUL；要在打码之前去，不然夹着 NUL 的令牌打不上码
     for k in sorted((k for k in known if k), key=len, reverse=True):
         s = s.replace(k, "***")
     s = _RE_QS.sub(lambda m: m.group(1) + "=***", s)
@@ -546,7 +556,7 @@ def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_m
         return deadline_s - (clock() - start)
 
     def late(status=None) -> Outcome:
-        return Outcome("failed", True, status, None, f"超过总时长 {deadline_s:g} 秒")
+        return Outcome("failed", True, status, None, f"超过总时长 {deadline_s:g} 秒", local=True)
 
     known = [url, secret or ""]
     try:
@@ -572,7 +582,9 @@ def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_m
     except _Late:
         return late()
     except _Busy:
-        return Outcome("failed", True, None, None, "域名解析繁忙，稍后重试")
+        return Outcome("failed", True, None, None, "域名解析繁忙，稍后重试", local=True)
+    except ResolveError as e:
+        return Outcome("failed", True, None, None, str(e), local=True)
     except (WireError, TypeError, ValueError) as e:   # TypeError / ValueError：payload 不能序列化
         msg = str(e) if isinstance(e, WireError) else "报文不能序列化"
         return Outcome("failed", False, None, None, redact(msg, *known))
