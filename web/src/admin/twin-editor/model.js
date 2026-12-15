@@ -251,7 +251,7 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   const v2d = Object.fromEntries(Object.entries(b2d).filter(([k]) => k !== 'nodes'))
   for (const k of ['size', 'pipes', 'labels', 'notes', 'areas']) if (k in ov2) v2d[k] = ov2[k]
   if (ot.pipes_mode === 'manual' && isObj(v2d.pipes)) {   // 同 twin_store：没画出来的管道（连着隐藏设备…），走线也先不带
-    const on = new Set(lay.topology.pipes.map((p) => p.id)), off = new Set(arr(ot.pipes).filter(isObj).map((p) => p.id).filter((k) => !on.has(k)))
+    const on = new Set(lay.topology.pipes.map((p) => p.id)), off = new Set(withIds(arr(ot.pipes)).filter(isObj).map((p) => p.id).filter((k) => !on.has(k)))
     v2d.pipes = Object.fromEntries(Object.entries(v2d.pipes).filter(([k]) => !off.has(k)))
   }
   if (isObj(v2d.labels)) v2d.labels = Object.fromEntries(Object.entries(v2d.labels).filter(([k]) => ids.has(k)))

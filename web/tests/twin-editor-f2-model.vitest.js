@@ -215,6 +215,8 @@ describe('恢复隐藏设备时不抢接口（#211 Opus 第 1 轮建议 1）', (
     const t = takeover(emptyOverlay(), lay()), bare = { ...t, topology: { ...t.topology, pipes: t.topology.pipes.map(({ id, ...q }) => q) } }
     expect(on(bare, less('c1'))).toEqual(['p2', 'p3', 'p4', 'p5'])
     expect(openOverlay({ mode: 'overlay', draft_rev: 1, content: bare }).overlay).toEqual(t)
+    // 没画出来的那根，走线按补过的编号去掉，同后端（#221 Codex 第 1 轮建议）
+    expect(Object.keys(applyOverlay(less('c1'), { ...bare, views: { '2d': { pipes: { p1: [[0, 0], [9, 0]], p4: [[5, 0], [6, 0]] } } } }).view2d.pipes)).toEqual(['p4'])
     const q = t.topology.pipes, mix = (pipes) => ({ ...t, topology: { ...t.topology, pipes } }), { id: _, ...p2 } = q[1]
     expect(on(mix([q[0], q[2], p2, q[3], q[4]]), less('c1'))).toEqual(['p3', 'p3_', 'p4', 'p5'])   // 撞了写明的编号：让开（同后端）
     expect(on(mix([{ ...q[0], id: ['q'] }, ...q.slice(1), { ...q[0], id: [] }]), air())).toEqual(['p2', 'p3', 'p4', 'p5'])   // id 是数组：整根不要
