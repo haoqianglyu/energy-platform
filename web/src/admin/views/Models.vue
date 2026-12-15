@@ -157,7 +157,7 @@ const dupWith = computed(() => dupScope(brands.value, bdOld.value, rw.value))
 const bdOld = computed(() => (brands.value || []).find((b) => b.id === bd.id))
 const nameDup = computed(() => (bd.open && bd.f.name.trim() !== bdOld.value?.name ? brandDupHint(dupWith.value, [bd.f.name], bd.id) : ''))
 const aliasDup = computed(() => (bd.open ? brandDupHint(dupWith.value, aliasList.value.filter((a) => !bdOld.value?.aliases?.includes(a)), bd.id) : ''))
-const codeDup = computed(() => (bd.open && !own.value ? brandDupHint(dupWith.value, [bd.f.code], bd.id) : ''))
+const codeDup = computed(() => (bd.open && !own.value && bd.f.code.trim() !== bdOld.value?.code ? brandDupHint(dupWith.value, [bd.f.code], bd.id) : ''))
 async function saveBrand() {
   bd.busy = true; bd.err = ''
   const b = { code: bd.f.code.trim(), name: bd.f.name.trim(), aliases: aliasList.value }

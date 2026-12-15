@@ -258,7 +258,7 @@ const AGENTS = { 2: '示例服务商（无锡）' }
 const isMine = (me, x) => agentOn(me) && me.caps?.models?.scope === 'agent' && x?.owner_agent_id === 2
 const tagged = (me, o) => {
   const { owner_agent_id: own, ...x } = o
-  return agentOn(me) ? { ...x, visibility: own ? 'private' : 'public', mine: isMine(me, o), owner_name: own && me.caps.models.scope === 'platform' ? AGENTS[own] : null } : x
+  return agentOn(me) ? { ...x, visibility: own ? 'private' : 'public', mine: isMine(me, o), owner_name: own && me.caps.models.scope === 'platform' ? AGENTS[own] : null, owner_id: own || null } : x
 }
 let ownSeeded = false
 function seedOwn() {

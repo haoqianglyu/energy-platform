@@ -17,7 +17,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises()
 const $ = (t) => document.body.querySelector(`[data-testid="${t}"]`)
 const click = async (t) => { const e = $(t); expect(e, t).not.toBeNull(); e.click(); await settle() }
 const set = async (e, v) => { expect(e).not.toBeNull(); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); await settle() }
-const PUB = { visibility: 'public', mine: false, owner_name: null }, MINE = { visibility: 'private', mine: true, owner_name: null }
+const PUB = { visibility: 'public', mine: false, owner_name: null, owner_id: null }, MINE = { visibility: 'private', mine: true, owner_name: null, owner_id: 2 }
 const M = (id, model_no, x) => ({ id, category_code: 'power_meter', category_name: '电表', brand_id: 1, brand_name: '正泰', model_no, name: '', status: 'active', verify: 'manual', twin_template: null, note: '', variant_count: 0, latest_version: null, ...x })
 const B = (id, code, name, x) => ({ id, code, name, aliases: [], status: 'active', locked: false, model_count: 0, ...x })
 const CAT = (code, name, x) => ({ code, name, group_name: '电气', role: 'asset', legacy_kind: 'other', sort: 1, status: 'active', locked: false, model_count: 0, ...x })
@@ -77,8 +77,8 @@ describe('服务商的型号库', () => {
     api.models = async () => ({ items: [M(7, 'XN-1', { visibility: 'private', mine: false, owner_name: '甲方' })], page: 1, page_size: 20, total: 1, facets: {} })
     await open(Models, 'platform_admin', true)
     expect($('model-owner-7').textContent).toContain('甲方'); expect($('models-vis')).toBe(null); expect(ownModels(me.value)).toBe(false)
-    const bs = [{ id: 1, visibility: 'public', status: 'active' }, { id: 2, visibility: 'private', status: 'active' }, { id: 3, visibility: 'public', status: 'disabled' }]
-    expect([dupScope(bs, undefined, true), dupScope(bs, bs[1], true), dupScope(bs, undefined, false)].map((x) => x.map((b) => b.id))).toEqual([[1, 3], [1], [1, 2, 3]])
+    const bs = [{ id: 1, visibility: 'public', status: 'active' }, { id: 2, visibility: 'private', status: 'active', owner_id: 2 }, { id: 3, visibility: 'public', status: 'disabled' }, { id: 4, visibility: 'private', status: 'active', owner_id: 3 }]
+    expect([[undefined, true], [bs[1], true], [bs[1], false], [undefined, false]].map(([b, p]) => dupScope(bs, b, p).map((x) => x.id))).toEqual([[1, 3], [1, 2], [1, 2], [1, 2, 4]])
   })
   test('详情：自己的能改，公共的只读；开关关时自己的也只读', async () => {
     for (const [on, x, edit] of [[true, MINE, true], [true, PUB, false], [false, {}, false]]) {
@@ -99,9 +99,9 @@ describe('服务商的型号库', () => {
     }
   })
   test('平台给公共型号选品牌：不列服务商私有的；私有型号只列公共的和同一家的', async () => {
-    const pub = { visibility: 'public', owner_name: null }, a = { visibility: 'private', owner_name: '甲' }, b = { visibility: 'private', owner_name: '乙' }
+    const pub = { visibility: 'public', owner_id: null }, a = { visibility: 'private', owner_name: '同名', owner_id: 2 }, b = { visibility: 'private', owner_name: '同名', owner_id: 3 }
     expect([null, pub, a].map((m) => [pub, a, b].map((x) => brandFits(x, m, true)))).toEqual([[true, false, false], [true, false, false], [true, true, false]])
-    expect(brandFits(a, null, false)).toBe(true); expect(brandFits({}, null, true)).toBe(true)   // 开关关时没有 visibility
+    expect([brandFits(a, a, false), brandFits(b, a, false), brandFits(a, null, false)]).toEqual([true, false, true]); expect(brandFits({}, null, true)).toBe(true)   // 开关关时没有 visibility
     api.modelBrands = async () => [B(1, 'chint', '正泰', PUB), B(5, 'a2-00000000', '锡能', { ...MINE, mine: false, owner_name: '甲' })]
     const w = await open(Models, 'platform_admin', true); w.vm.$.setupState.md.f.category_code = 'power_meter'; await settle()
     expect(w.vm.$.setupState.brandOpts.map((o) => o.value)).toEqual([1])
