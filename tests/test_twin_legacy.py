@@ -56,7 +56,11 @@ class LegacyUpgradeTest(unittest.TestCase):
         self.assertEqual([d["id"] for d in new["devices"]], [d["id"] for d in old["devices"]])
         self.assertEqual([i for i in new["issues"] if i["level"] == "error"], [])
         cards = [d["id"] for d in new["devices"] if d["template"] == twin_legacy.CARD and next(o for o in old["devices"] if o["id"] == d["id"])["type"] != "sensor"]
-        self.assertEqual(sum("读数卡片" in n["msg"] for n in notes), len(cards))
+        name = {d["id"]: d["name"] for d in old["devices"]}
+        said = {w for n in notes if "读数卡片" in n["msg"] for w in n["msg"].split("：")[0].split("、")}
+        self.assertLessEqual({name[i] for i in cards}, said)
+        heard = {w for n in notes for w in n["msg"].split("：")[0].split("、")}   # 3D 模型会换的每台都点到名
+        self.assertLessEqual({d["name"] for d in old["devices"] if d["type"] in ("sensor", "panel", "gateway", "regulator", "pump", "module")}, heard)
         for o, d in zip(old["devices"], new["devices"]):   # 图元可能换，读数一条不少
             self.assertEqual(d["points"], o["points"], d["id"])
 
@@ -66,6 +70,19 @@ class LegacyUpgradeTest(unittest.TestCase):
         self.assertEqual([p["to"] for p in doc["topology"]["pipes"]], [f"v:in{i}" for i in range(1, 9)])
         self.assertEqual([n["path"] for n in notes], ["links"])
         self.assertIn("2 根", notes[0]["msg"])
+        self.assertIn("c8 → v、c9 → v", notes[0]["msg"])
+
+    def test_extra_points_keep_the_machine(self):
+        """空压机、储气罐、总管多绑的测点本来就不显示：模板不换，状态、管道都在。"""
+        raw = {"version": 1, "devices": [{"id": "c", "name": "一号机", "type": "compressor", "points": {"p_kw": "m/p", "t_dis": "m/t"}, "load_mpa": 0.6},
+                                         {"id": "v", "type": "tank", "points": {"p": "m/v", "temp": "m/t"}}, {"id": "s", "type": "rack", "view": "3d"}], "links": [["c", "v"]]}
+        doc, notes = twin_legacy.upgrade(raw)
+        self.assertEqual([a["template"] for a in doc["assets"]], ["compressor.screw", "tank.vertical", twin_legacy.CARD])
+        self.assertEqual({k: list(v) for k, v in doc["bindings"].items()}, {"c": ["p_kw"], "v": ["p"]})
+        self.assertEqual((doc["assets"][2]["view"], len(doc["topology"]["pipes"])), ("3d", 1))
+        msgs = [n["msg"] for n in notes]
+        for want in ("一号机：多绑的测点（t_dis）", "v：多绑的测点（temp）", "一号机：图上写的加载", "s：没有对应的图元"):
+            self.assertTrue(any(m.startswith(want) for m in msgs), (want, msgs))
 
     def test_bad_bits_are_skipped_not_raised(self):
         raw = {"version": 1, "devices": [1, {"type": "tank"}, {"id": ["x"], "type": "tank"}, {"id": "a", "type": ["x"]}, {"id": "b", "type": "tank", "points": [], "values_meta": 3, "size": [None, "x"]}, {"id": "c", "type": "compressor", "size": ["1"]}, {"id": "d", "type": "tank", "size": ["1", True]}],
