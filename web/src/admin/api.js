@@ -150,6 +150,9 @@ export const api = {
   uploadProfileImport,
   profileImports: (params = {}) => req('GET', `/admin/profile-imports?${qs(params)}`),   // 不带抽取 / 整理结果
   profileImport: (id) => req('GET', `/admin/profile-imports/${id}`),   // 带抽出的全部文字，可能很大
+  importReview: (id) => req('GET', `/admin/profile-imports/${id}/review`),
+  reviewImport: (id, cells) => req('POST', `/admin/profile-imports/${id}/review`, { cells }),   // 改值 {row, field, v}；核对 {row, field, sig}
+  saveImportDraft: (id, note) => req('POST', `/admin/profile-imports/${id}/draft`, { confirm: true, note }),
   cancelProfileImport: (id) => req('POST', `/admin/profile-imports/${id}/cancel`, { confirm: true }),
   retireProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/retire`, { confirm: true }),
   // 项目设备配置（/api/admin/*，二期第 7 / 8 段；PROJECT_DEVICE_CONFIG 关时 404，客户侧 403）

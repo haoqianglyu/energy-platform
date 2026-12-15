@@ -36,6 +36,8 @@ async function load(keep) {
   try {
     d.value = await api.model(route.params.id)
     const vs = d.value.variants
+    const want = !keep && d.value.profiles.find((p) => p.id === Number(route.query.profile))   // 从 AI 导入存完草稿跳过来：直接选中那一版
+    if (want) { vid.value = want.variant_id; pid.value = want.id; return }
     if (!vs.some((v) => v.id === vid.value)) vid.value = vs[0]?.id ?? null
     if (!keep || !d.value.profiles.some((p) => p.id === pid.value)) pid.value = pickDefault()
   } catch (e) { loadErr.value = errText(e) }

@@ -7,7 +7,7 @@ import { createRouter, createMemoryHistory } from 'vue-router'
 const api = vi.hoisted(() => ({}))
 vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig(), fw = (k) => (...a) => api[k](...a)
-  return { ...m, api: { ...m.api, ...Object.fromEntries(['model', 'profileImports', 'profileImport', 'uploadProfileImport', 'cancelProfileImport'].map((k) => [k, fw(k)])) } }
+  return { ...m, api: { ...m.api, ...Object.fromEntries(['model', 'profileImports', 'profileImport', 'uploadProfileImport', 'cancelProfileImport', 'importReview'].map((k) => [k, fw(k)])) } }
 })
 import { api as realApi, ApiError } from '../src/admin/api.js'
 import { me } from '../src/admin/me.js'
@@ -39,7 +39,8 @@ let anim
 beforeEach(() => {
   anim = Element.prototype.animate; Element.prototype.animate = undefined; me.value = meOf()
   Object.assign(api, { model: vi.fn(async () => MODEL()), profileImports: vi.fn(async () => page([])), profileImport: vi.fn(async () => JOB()),
-    uploadProfileImport: vi.fn(async () => JOB()), cancelProfileImport: vi.fn(async () => JOB({ status: 'cancelled' })) })
+    uploadProfileImport: vi.fn(async () => JOB()), cancelProfileImport: vi.fn(async () => JOB({ status: 'cancelled' })),
+    importReview: vi.fn(async () => ({ status: 'need_review', rows: [], issues: [], pending: [], errors: [], review: {} })) })
 })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); Element.prototype.animate = anim; mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = '' })
 
@@ -125,7 +126,7 @@ describe('任务页', () => {
     await at('/models/7/imports/31'); expect($('import-waiting')).toBeTruthy()
     await vi.advanceTimersByTimeAsync(3100); await settle(); expect(api.profileImports).toHaveBeenCalledTimes(1); expect(api.profileImport).toHaveBeenCalledTimes(1)
     st = 'need_review'; await vi.advanceTimersByTimeAsync(3100); await settle()
-    expect($('import-ready').textContent).toMatch('2 行'); expect(api.profileImport).toHaveBeenCalledTimes(2)
+    expect($('import-review')).toBeTruthy(); expect(api.profileImport).toHaveBeenCalledTimes(2)
     const n = api.profileImports.mock.calls.length; await vi.advanceTimersByTimeAsync(20000); expect(api.profileImports.mock.calls.length).toBe(n)
   })
   test('查状态出错：提示在重试，恢复后提示消失', async () => {
@@ -160,7 +161,7 @@ describe('任务页', () => {
     vi.useFakeTimers(); let st = 'running'; const c = defer()
     api.profileImport = vi.fn(async () => JOB({ status: st })); api.profileImports = vi.fn(async () => page([JOB({ status: st })])); api.cancelProfileImport = vi.fn(() => c.p)
     await at('/models/7/imports/31'); $('import-cancel').click(); await settle(); $('import-cancel-ok').click(); await settle()
-    st = 'need_review'; await vi.advanceTimersByTimeAsync(3100); await settle(); expect($('import-ready')).toBeTruthy()
+    st = 'need_review'; await vi.advanceTimersByTimeAsync(3100); await settle(); expect($('import-review')).toBeTruthy()
     st = 'cancelled'; c.res(JOB({ status: st })); await settle(); expect($('import-status').textContent).toBe('已取消')
     expect($('import-cancel-dialog')?.dataset.state ?? 'closed').toBe('closed')   // 假时钟下退场动画不收尾，看状态
   })
