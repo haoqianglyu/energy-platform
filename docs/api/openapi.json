@@ -12466,6 +12466,38 @@
         "title": "ProfileLintOut",
         "type": "object"
       },
+      "ProfileNoteOut": {
+        "properties": {
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "profile_id": {
+            "description": "点表版本 id",
+            "title": "Profile Id",
+            "type": "integer"
+          },
+          "variant": {
+            "description": "用法编码",
+            "title": "Variant",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "profile_id",
+          "variant",
+          "version",
+          "note"
+        ],
+        "title": "ProfileNoteOut",
+        "type": "object"
+      },
       "ProfileOut": {
         "examples": [
           {
@@ -13924,6 +13956,56 @@
         "title": "SignBody",
         "type": "object"
       },
+      "SimilarModelOut": {
+        "properties": {
+          "brand_id": {
+            "description": "品牌 id",
+            "title": "Brand Id",
+            "type": "integer"
+          },
+          "brand_name": {
+            "description": "品牌",
+            "title": "Brand Name",
+            "type": "string"
+          },
+          "id": {
+            "description": "型号 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_no": {
+            "description": "厂家型号",
+            "title": "Model No",
+            "type": "string"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "same_no": {
+            "description": "true = 系列或规格的型号号和这个型号相同；在同一个公共品牌下就通过不了",
+            "title": "Same No",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "draft / active / retired",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "model_no",
+          "name",
+          "status",
+          "brand_id",
+          "brand_name",
+          "same_no"
+        ],
+        "title": "SimilarModelOut",
+        "type": "object"
+      },
       "SpecBatchBody": {
         "additionalProperties": false,
         "examples": [
@@ -14913,9 +14995,68 @@
         "title": "StatusOut",
         "type": "object"
       },
-      "SubmissionOut": {
+      "SubmissionApproveBody": {
+        "additionalProperties": false,
         "examples": [
           {
+            "confirm": true
+          }
+        ],
+        "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "enum": [
+                  "publish",
+                  "merge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "私有品牌怎么处理：publish 品牌也转公共 / merge 并入 brand_id；型号已在公共品牌下的不填",
+            "title": "Brand"
+          },
+          "brand_id": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "merge 时并入的公共品牌 id",
+            "title": "Brand Id"
+          },
+          "comment": {
+            "default": "",
+            "description": "审核意见，可空，服务商看得到",
+            "maxLength": 1000,
+            "title": "Comment",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "必须为 true：发布 / 停用不可撤销",
+            "title": "Confirm",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "title": "SubmissionApproveBody",
+        "type": "object"
+      },
+      "SubmissionDetailOut": {
+        "examples": [
+          {
+            "agent_id": 7,
+            "agent_name": "示例服务商",
             "id": 3,
             "lint_report": [],
             "model_id": 41,
@@ -14929,6 +15070,181 @@
           }
         ],
         "properties": {
+          "agent_id": {
+            "description": "提交的服务商 id",
+            "title": "Agent Id",
+            "type": "integer"
+          },
+          "agent_name": {
+            "description": "提交的服务商",
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "brand_private": {
+            "description": "型号现在挂在服务商的私有品牌下：通过时要选品牌转公共还是并入公共品牌",
+            "title": "Brand Private",
+            "type": "boolean"
+          },
+          "changed": {
+            "description": "提交后被改过的部分（型号、品牌、规格、用法、已发布的点表），不为空就通过不了；只在待审核时算，其余状态为空",
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "实测证据：thresholds 门槛、from / to 时间段、profiles 每个版本的设备和测点（verified 够门槛、incomplete 时间到了没查完、ratio 有效率、bad_ratio 不好的数据占比、min / max、in_range 是否都在量程内）；规范没过时不取，为 null",
+            "title": "Evidence"
+          },
+          "id": {
+            "description": "提交单 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "lint_report": {
+            "description": "每个已发布点表版本的规范检查：profile_id、variant、version、items（同型号详情的 lint，量程、出处没写的算 error）",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Lint Report",
+            "type": "array"
+          },
+          "model_id": {
+            "description": "型号 id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "model_no": {
+            "description": "厂家型号",
+            "title": "Model No",
+            "type": "string"
+          },
+          "problems": {
+            "description": "没过的原因，一条一句；过了的为空",
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "profile_notes": {
+            "description": "已发布点表版本里写了备注的。备注通过后也公开，审核时看看有没有客户名、项目名",
+            "items": {
+              "$ref": "#/components/schemas/ProfileNoteOut"
+            },
+            "title": "Profile Notes",
+            "type": "array"
+          },
+          "review_comment": {
+            "description": "审核意见",
+            "title": "Review Comment",
+            "type": "string"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "审核时间",
+            "title": "Reviewed At"
+          },
+          "similar": {
+            "description": "公共库里型号号相同的，和同品牌下型号号相近的，最多 20 个；同品牌默认按型号现在的品牌，给了参数 brand_id 按那个品牌",
+            "items": {
+              "$ref": "#/components/schemas/SimilarModelOut"
+            },
+            "title": "Similar",
+            "type": "array"
+          },
+          "snapshot": {
+            "additionalProperties": true,
+            "description": "提交时的内容：model、brand、specs、variants、profiles（点表版本 id 和内容哈希）",
+            "title": "Snapshot",
+            "type": "object"
+          },
+          "status": {
+            "description": "need_fix 没过，按 problems 改好再提交 / pending 待审核 / approved 通过 / rejected 驳回 / withdrawn 已撤回",
+            "enum": [
+              "need_fix",
+              "pending",
+              "approved",
+              "rejected",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "description": "提交时间",
+            "title": "Submitted At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "model_no",
+          "agent_id",
+          "agent_name",
+          "status",
+          "submitted_at",
+          "reviewed_at",
+          "review_comment",
+          "problems",
+          "lint_report",
+          "evidence",
+          "snapshot",
+          "changed",
+          "brand_private",
+          "similar",
+          "profile_notes"
+        ],
+        "title": "SubmissionDetailOut",
+        "type": "object"
+      },
+      "SubmissionOut": {
+        "examples": [
+          {
+            "agent_id": 7,
+            "agent_name": "示例服务商",
+            "id": 3,
+            "lint_report": [],
+            "model_id": 41,
+            "model_no": "XN-3300",
+            "problems": [
+              "点表 default v2：测点 freq_hz 没写量程 range: [下限, 上限]"
+            ],
+            "review_comment": "",
+            "status": "need_fix",
+            "submitted_at": "2026-12-15T10:00:00+08:00"
+          }
+        ],
+        "properties": {
+          "agent_id": {
+            "description": "提交的服务商 id",
+            "title": "Agent Id",
+            "type": "integer"
+          },
+          "agent_name": {
+            "description": "提交的服务商",
+            "title": "Agent Name",
+            "type": "string"
+          },
           "evidence": {
             "anyOf": [
               {
@@ -15013,6 +15329,8 @@
           "id",
           "model_id",
           "model_no",
+          "agent_id",
+          "agent_name",
           "status",
           "submitted_at",
           "reviewed_at",
@@ -15024,11 +15342,40 @@
         "title": "SubmissionOut",
         "type": "object"
       },
+      "SubmissionRejectBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "confirm": true
+          }
+        ],
+        "properties": {
+          "comment": {
+            "description": "驳回原因，必填，服务商看得到",
+            "maxLength": 1000,
+            "title": "Comment",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "必须为 true：发布 / 停用不可撤销",
+            "title": "Confirm",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirm",
+          "comment"
+        ],
+        "title": "SubmissionRejectBody",
+        "type": "object"
+      },
       "SubmissionsOut": {
         "examples": [
           {
             "items": [
               {
+                "agent_id": 7,
+                "agent_name": "示例服务商",
                 "id": 3,
                 "lint_report": [],
                 "model_id": 41,
@@ -22770,6 +23117,31 @@
             }
           },
           {
+            "description": "只看这个状态的",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "need_fix",
+                    "pending",
+                    "approved",
+                    "rejected",
+                    "withdrawn"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只看这个状态的",
+              "title": "Status"
+            }
+          },
+          {
             "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
             "in": "query",
             "name": "page",
@@ -22835,6 +23207,229 @@
           ],
           "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
           "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/model-submissions/{submission_id}": {
+      "get": {
+        "description": "只给平台：提交时的内容、规范检查、实测证据，提交后有没有被改过，公共库里有没有同号、相近的型号。点表内容看型号详情。",
+        "operationId": "submission_detail",
+        "parameters": [
+          {
+            "description": "提交单 id",
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "description": "提交单 id",
+              "title": "Submission Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "打算并入的公共品牌：similar 按它找相近的",
+            "in": "query",
+            "name": "brand_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "打算并入的公共品牌：similar 按它找相近的",
+              "title": "Brand Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "提交单不存在；或开关 MODEL_REVIEW 没开"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "审核详情",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/model-submissions/{submission_id}/approve": {
+      "post": {
+        "description": "整个型号（规格、用法、已发布的点表）原地转成公共的，归平台维护，原服务商不能再改；在用的设备不受影响。没有撤销。\n挂在私有品牌下的要选：brand = publish 品牌也转公共（其余挂在它下面的私有型号仍是私有的），merge 并入已有的公共品牌 brand_id。\n同号的不做合并，409 写明撞了谁。记审计 model.approve，记在提交的服务商名下。",
+        "operationId": "submission_approve",
+        "parameters": [
+          {
+            "description": "提交单 id",
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "description": "提交单 id",
+              "title": "Submission Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionApproveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "提交单不存在；或开关 MODEL_REVIEW 没开"
+          },
+          "409": {
+            "description": "不是待审核状态；提交后型号被改过；公共库同品牌已有同号型号或规格；和已有公共品牌重名；品牌或类别已停用"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "通过提交",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/model-submissions/{submission_id}/reject": {
+      "post": {
+        "description": "驳回，原因必填；型号不动，服务商改好后可以重新提交。记审计 model.reject，记在提交的服务商名下。",
+        "operationId": "submission_reject",
+        "parameters": [
+          {
+            "description": "提交单 id",
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "description": "提交单 id",
+              "title": "Submission Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmissionRejectBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "提交单不存在；或开关 MODEL_REVIEW 没开"
+          },
+          "409": {
+            "description": "不是待审核状态"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "驳回提交",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
