@@ -26,7 +26,7 @@ const props = defineProps({ templates: Array, binds: Array, points: Array, layou
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
-  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
+  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, hand: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
   mark: Object, marks: { type: Array, default: () => [] } })   // F3b：{ kind: 'note' | 'area', i, text, size }
 const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
   'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open', 'template', 'band'])
@@ -74,7 +74,9 @@ const els = computed(() => (props.layout?.devices || []).filter((d) => props.add
 const count = (s) => rows.value.filter((r) => r.state === s).length
 
 const dev = computed(() => props.selected && onMap.value.get(props.selected))
-const tpl = computed(() => tplOf(dev.value)), choices = computed(() => (props.templates && dev.value ? templateChoices(props.templates, dev.value, tpl.value) : []))
+// 一体机里的内含件（机内储气罐）：没有自己的 3D 模型，挂在这台身上。先隐藏了它也算（恢复回来就没处挂了），所以底图也看
+const inner = computed(() => !!dev.value && [props.layout, props.auto].some((l) => l?.devices?.some((d) => d.model3d === null && d.part_of === dev.value.id)))
+const tpl = computed(() => tplOf(dev.value)), choices = computed(() => (props.templates && dev.value ? templateChoices(props.templates, dev.value, tpl.value, inner.value) : []))
 const hasBand = computed(() => props.templates?.find((t) => t.name === tpl.value)?.band)
 // 选了先不换：要确认的话可能取消，下拉先退回现在这个，真换了再跟着图变
 function pickTpl(e) { const v = e.target.value; e.target.value = tpl.value; if (v !== tpl.value) emit('template', props.selected, v) }
@@ -224,8 +226,8 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
       </section>
       <section class="border-b px-4 py-3" data-testid="twin-pipes-mode" :data-mode="manual ? 'manual' : 'auto'">
         <div class="flex items-center gap-2"><span class="text-xs font-medium text-muted-foreground">管道</span>
-          <span class="text-[13px]">{{ manual ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
-          <button v-if="manual" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
+          <span class="text-[13px]">{{ manual || hand ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
+          <button v-if="manual && !hand" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
         <p v-if="manual" class="mt-1 text-xs leading-relaxed text-muted-foreground">以后新加的设备要自己连。</p>
         <p v-if="broken" class="mt-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipes-broken">有 {{ broken }} 根管道接不上（另一头的设备已经不在图上，或者接口被后画的管道占了），看板不画。<button type="button" class="ml-1 font-medium text-primary hover:underline" data-testid="twin-pipes-drop-broken" @click="emit('drop-broken')">清掉</button></p>
       </section>
@@ -285,6 +287,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
             <span class="relative"><select :class="[IN, 'appearance-none pr-8']" :value="tpl" title="这台在图上用哪种图元画" data-testid="twin-template" @change="pickTpl">
               <option v-if="!choices.some((g) => g.items.some((t) => t.name === tpl))" :value="tpl">{{ dev.type_label || tpl }}</option>
               <optgroup v-for="g in choices" :key="g.label" :label="g.label"><option v-for="t in g.items" :key="t.name" :value="t.name">{{ t.label }}</option></optgroup></select><ChevronDown class="pointer-events-none absolute right-2.5 top-2 size-4 text-muted-foreground" /></span></label>
+          <p v-if="inner && templates" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-template-host">这是一体机，机内的设备跟着它，不能换模板。</p>
           <p v-if="isEl" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">示意图元是图上画的、设备台账里没有的东西，名字随便起。位号选填。</p>
           <p v-else class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">只改图上的显示。设备台账里仍叫「{{ led.name }}」。
             <button v-if="dev.name !== led.name || (dev.tag ?? '') !== (led.tag ?? '')" type="button" class="font-medium text-primary hover:underline" data-testid="twin-name-reset"
@@ -325,7 +328,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-hide" @click="emit('hide', selected)">
           <EyeOff class="size-4" />从图上隐藏<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">H</kbd></button>
         <button type="button" class="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-reset" @click="emit('reset', selected)">
-          <Undo2 class="size-4" />回到自动位置</button>
+          <Undo2 class="size-4" />{{ hand ? '回到原来的位置' : '回到自动位置' }}</button>
       </footer>
     </div>
     </template>

@@ -34,7 +34,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, listing, twin_auto, twin_site, twin_store
+from . import authz, listing, twin, twin_auto, twin_site, twin_store
 from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
 from .apidoc import T, perm
 from .audit import audit
@@ -138,7 +138,7 @@ class StatusOut(BaseModel):
 
 class PreviewOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"source": "draft", "seq": None, "used": "pick", "fallback": None, "layout": {"version": 2, "devices": [], "links": []}, "issues": [{"level": "warn", "code": "new_device", "msg": "新录入的设备还没摆到图上（排在「未摆放」行）", "device": "c4", "name": "4 号机"}], "counts": {"error": 0, "warn": 1, "info": 0}, "devices": {"total": 4, "on_map": 4, "unplaced": 1, "hidden": 0}}]})
-    source: Literal["current", "draft", "published", "auto", "version"] = _F("看的是哪一份（带 seq 时为 version）")
+    source: Literal["current", "draft", "published", "auto", "version", "base"] = _F("看的是哪一份（带 seq 时为 version）")
     seq: int | None = _F("看某一版时的版本号")
     used: Literal["db", "repo", "local", "pick", "auto", "default"] = _F("实际画出来的：pick = 就是要看的那份；auto / default = 那份画不出来、退回了自动图 / 默认图")
     fallback: str | None = _F("画不出来的原因；正常为 null")
@@ -180,6 +180,11 @@ class ImportOut(BaseModel):
     draft_rev: int = _F("现在的 draft_rev")
     issues: list[Issue] = _F("问题清单（只有提醒 / 提示；有错误时是 422）")
     counts: Counts = _F("各级问题条数")
+
+
+class ConvertBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"draft_rev": 3}]})
+    draft_rev: int = _F("上次读到的 draft_rev（转换会替换现有草稿）", ge=0)
 
 
 class DraftSaved(BaseModel):
@@ -330,6 +335,33 @@ def _size_ok(content: dict) -> None:
         raise ApiError(413, f"内容 {n // 1024} KB，超过上限 {MAX_BYTES // 1024} KB", "too_large")
 
 
+def _base_bad(b: dict) -> list[dict]:
+    """改动层自带的底图写坏了、合并时没法用的：某一段不是对象 / 数组，设备、管道的编号和引用不是文字。其余的照旧交给编译逐项报。"""
+    d = lambda v: v if isinstance(v, dict) else {}
+    bad = [p for p, v, t in (("bindings", b.get("bindings"), dict), ("topology", b.get("topology"), dict), ("views", b.get("views"), dict),
+                             *((f"views.{k}", d(b.get("views")).get(k), dict) for k in ("2d", "3d")),
+                             *((f"views.2d.{k}", d(d(b.get("views")).get("2d")).get(k), dict) for k in ("nodes", "pipes", "bars", "labels")),
+                             ("topology.pipes", d(b.get("topology")).get("pipes"), list)) if v is not None and not isinstance(v, t)]
+    ls = lambda v: v if isinstance(v, list) else []
+    t, v3 = d(b.get("topology")), d(d(b.get("views")).get("3d"))
+    for path, rows, keys in (("topology.power", t.get("power"), ("from", "to", "kind")), ("topology.comm", t.get("comm"), ("id", "master", "via")),
+                             ("views.3d.cables", v3.get("cables"), ("from", "to")), ("views.3d.shots", v3.get("shots"), ("id",)),
+                             ("assets", b.get("assets"), ("id", "template", "device", "part_of", "slot", "select", "status_of")),
+                             ("topology.pipes", d(b.get("topology")).get("pipes"), ("id", "from", "to", "medium", "kind"))):
+        bad += [f"{path}[{i}].{k}" for i, a in enumerate(rows if isinstance(rows, list) else []) if isinstance(a, dict)
+                for k in keys if isinstance(a.get(k), (dict, list))]
+    for path, refs in (*((k, r) for k in ("links", "signals") for r in ls(b.get(k))), *(("topology.comm", d(x).get("members")) for x in ls(t.get("comm"))),
+                       *((f"views.3d.shots.{k}", d(x).get(k)) for x in ls(v3.get("shots")) for k in ("targets", "show")),
+                       *((f"views.3d.place.{k}", [d(x).get("on")]) for k, x in d(v3.get("place")).items())):
+        bad += [path for r in ls(refs) if isinstance(r, (dict, list))]
+    if not bad:   # 上面没列到的写法：试着编译一次，编译不了的也算写坏了，不留到转换、发布时报 500
+        try:
+            twin_site.compile_site(b)
+        except Exception:   # noqa: BLE001
+            return [_issue("error", "bad_type", "底图里有写坏的地方，编译不了", "base")]
+    return [_issue("error", "bad_type", "底图里这一项的类型不对", f"base.{p}") for p in list(dict.fromkeys(bad))[:50]]
+
+
 def _shape(content: dict, mode: str | None, st: dict) -> str:
     """格式：改动层 / 整份（schema 2 或旧格式）。认不出、和给的 mode 对不上、文件写着别的站 → 422 逐项。"""
     got = ("overlay" if content.get("schema") == twin_store.OVERLAY_SCHEMA else
@@ -343,6 +375,13 @@ def _shape(content: dict, mode: str | None, st: dict) -> str:
     for k, want in (("station", st["code"]), ("tenant", st["tenant_id"])):
         if content.get(k) not in (None, want):
             bad.append(_issue("error", "other_station", f"文件里的 {k} 不是本项目（拷错文件了？）", k))
+    if got == "overlay" and content.get("base") is not None:   # 自带的底图同整份导入：只认 schema 2，站码、租户要对得上
+        if not twin_store.hand(content):
+            bad.append(_issue("error", "unknown_format", "底图要是一份 schema 2 文档（assets）", "base"))
+        else:
+            bad += [_issue("error", "other_station", f"底图里的 {k} 不是本项目（拷错文件了？）", f"base.{k}")
+                    for k, want in (("station", st["code"]), ("tenant", st["tenant_id"])) if content["base"].get(k) not in (None, want)]
+            bad += _base_bad(content["base"])
     if bad:
         raise ApiError(422, bad, "twin_invalid")
     return got
@@ -375,8 +414,10 @@ def _issue(level, code, msg, path=None, **kw) -> dict:
 
 
 def _band_ok(b) -> bool:
+    num = lambda v: all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 1e3 for x in v)
     v = [b.get(k) for k in ("low_mpa", "load_mpa", "unload_mpa", "high_mpa")] if isinstance(b, dict) else [None]
-    return all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 1e3 for x in v) and v[0] <= v[1] < v[2] <= v[3]
+    s = b.get("scale") if isinstance(b, dict) else None   # 刻度的两头，选填（手写文件里才有）
+    return num(v) and v[0] <= v[1] < v[2] <= v[3] and (s is None or (isinstance(s, list) and len(s) == 2 and num(s) and s[0] < s[1]))
 
 
 def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> dict:
@@ -399,24 +440,29 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
     if not fell:
         issues += [_issue("warn", i["code"], i["msg"], i.get("path"), **({"ref": i["ref"]} if isinstance(i.get("ref"), str) else {}))
                    for i in lay.get("issues") or [] if i.get("level") == "warn"]
+        ov_mode = isinstance(content, dict) and content.get("schema") == twin_store.OVERLAY_SCHEMA
         for d in lay["devices"]:   # 压力带少一个数、顺序反了：2D / 3D 的罐画不出来（F4c）
             if d.get("type") == "tank" and d.get("band") is not None and not _band_ok(d["band"]):
                 issues.append(_issue("error" if strict else "warn", "bad_band", f"{d['id']}：压力带要有下限、加载、卸载、上限四个数，从小到大（MPa）",
-                                     f"assets.patch.{d['id']}.band", ref=d["id"]))
+                                     f"assets.patch.{d['id']}.band" if ov_mode else f"assets.{d['id']}.band", ref=d["id"]))
     ctx = meta["ctx"]
     stype = ctx["stype"] if ctx["stype"] is not None else c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
     base = twin_auto.generate(st["code"], ctx["devs"], ctx["pstat"], stype)
     names = {d["code"]: d["name"] for d in ctx["devs"]}
-    want = [a["device"] for a in base.get("assets") or [] if isinstance(a, dict) and a.get("device") in names]
+    ov = content if isinstance(content, dict) and content.get("schema") == twin_store.OVERLAY_SCHEMA and not fell else None
+    if ov is not None and twin_store.hand(ov):   # 改动层自带手画的底图：节点 id 不一定等于设备编码，下面都按它算
+        base = twin_store.root(base, ov)
+    nodes = [a for a in base.get("assets") or [] if isinstance(a, dict)]
+    want = [a["device"] for a in nodes if isinstance(a.get("device"), str) and a["device"] in names]
     on = {d.get("device") for d in lay["devices"]}
     on_map = [x for x in want if x in on]
-    ov = content if isinstance(content, dict) and content.get("schema") == twin_store.OVERLAY_SCHEMA and not fell else None
     hidden = set()
     if ov is not None:   # 改动层：隐藏的；摆过坐标时排在「未摆放」行的（底图和改动层都没给坐标，twin_store._place）
         oa = ov.get("assets") if isinstance(ov.get("assets"), dict) else {}
         hide = oa.get("hide")   # 坏草稿（hide 不是数组）按空处理：合并时 twin_store 已整段忽略并记 overlay_bad
-        hidden = {h for h in hide if isinstance(h, str) and h in names} if isinstance(hide, list) else set()
-        v2 = (ov.get("views") or {}).get("2d") if isinstance(ov.get("views"), dict) else None
+        dev_of = {a["id"]: a.get("device") for a in nodes if isinstance(a.get("id"), str)}
+        hidden = {dev_of[h] for h in hide if isinstance(h, str) and dev_of.get(h) in names} if isinstance(hide, list) else set()
+        v2 = ov["views"].get("2d") if isinstance(ov.get("views"), dict) else None
         pinned = set((v2 or {}).get("nodes") or {}) if isinstance(v2, dict) and isinstance(v2.get("nodes"), dict) else set()
         base_xy = set(((base.get("views") or {}).get("2d") or {}).get("nodes") or {})
         placed = set((lay.get("view2d") or {}).get("nodes") or {})
@@ -440,8 +486,18 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
     示意图元（assets.add）按 id 比：新加 / 删掉的只记一次「加 / 删示意图元」，它自己的坐标、属性、绑定、标签不再另算；
     两边都有、内容变了（改名、改位号）算「改属性」。图幅（views.2d.size）是挪设备、加图元时自动撑大的，有这些改动时不单独算一处。
     文字、区域框按条数（改一条算 1 处）；改动层里没有这一段时是底图自带的那些，第一次改会把它们抄进来，没变的不算。"""
-    if new_mode != "overlay" or (old is not None and old_mode != "overlay"):
+    turned = new_mode == "overlay" and new.get("base") is not None and (old_mode != "overlay" or (old or {}).get("base") != new["base"])
+    if not turned and (new_mode != "overlay" or (old is not None and old_mode != "overlay")):
         return (0, "无改动") if old == new else (1, "整份替换")
+    if turned:   # 手画图转成可编辑的：转的时候自己写进去的隐藏、管道、走线不算改动，只算之后挪的、改的
+        old = {"topology": new.get("topology")}
+        for ks in (("assets", "hide"), ("views", "2d", "pipes")):
+            v = new
+            for k in ks:
+                v = v.get(k) if isinstance(v, dict) else None
+            for k in reversed(ks):
+                v = {k: v}
+            old.update(v)
     old = old or {}
 
     def g(d, *ks):
@@ -501,7 +557,8 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
     def topo(d):   # 没写 id 的管道两边都补上再比：编辑器打开时会补，这不算改了管道
         t = g(d, "topology")
         return {**t, "pipes": twin_store.pipe_ids(t["pipes"])} if isinstance(t, dict) and isinstance(t.get("pipes"), list) else t
-    parts = [("移动", n_moved := moved(rest(old, "views", "2d", "nodes"), rest(new, "views", "2d", "nodes")), "台"),
+    parts = [("手画图转成可编辑的", int(turned), "份"),
+             ("移动", n_moved := moved(rest(old, "views", "2d", "nodes"), rest(new, "views", "2d", "nodes")), "台"),
              ("隐藏 / 恢复", listed(g(old, "assets", "hide"), g(new, "assets", "hide")), "台"),
              ("改属性", patched(), "台"),
              ("加示意图元", len(add1.keys() - add0.keys()), "个"),
@@ -584,13 +641,19 @@ def _pick(c, st: dict, row: dict, source: str, seq: int | None):
         if content is None:
             raise ApiError(404, "还没有发布过（或已撤回）", "not_found")
         return {"id": row["published_id"], "mode": mode, "content": content}, content, mode
+    if source == "base":   # 编辑器叠改动用的底图：草稿（没有就已发布的）自带手画底图的是它，其余是自动底图
+        content, mode = (row["draft"], row["draft_mode"]) if row["draft"] is not None else _published_content(c, st, row["published_id"])
+        if mode == "overlay" and twin_store.hand(content):
+            only = {"schema": twin_store.OVERLAY_SCHEMA, "base": content["base"]}
+            return {"id": None, "mode": "overlay", "content": only}, only, "overlay"
+        source = "auto"
     return ("auto", None, None) if source == "auto" else (None, None, None)
 
 
 @router.get("/api/admin/projects/{station_id}/twin/preview", tags=[T.TWIN_ADMIN], response_model=PreviewOut, summary="孪生图预览",
             responses=_errs((404, "项目不存在 / 没有草稿 / 没发布过 / 版本不存在")), openapi_extra=_doc())
 def twin_preview(station_id: Sid, request: Request,
-                 source: Literal["current", "draft", "published", "auto"] = Query("current", description="current = 客户现在看到的（同看板）；draft 草稿；published 当前发布的版本；auto 通用自动底图（不看 TWIN_AUTO）"),
+                 source: Literal["current", "draft", "published", "auto", "base"] = Query("current", description="current = 客户现在看到的（同看板）；draft 草稿；published 当前发布的版本；auto 通用自动底图（不看 TWIN_AUTO）；base 编辑器叠改动用的底图（手画图转来的是手画的那份，其余同 auto）"),
                  seq: int | None = Query(None, ge=1, description="看某一版（给了就不看 source）")):
     """编译后的布局（和看板同一套渲染）+ 逐项问题清单。草稿里引用了不在本站的设备 / 测点、编译有 error 记 error（发布会被拦）；
     已发布的版本这类问题已自动摘掉，记 info。那一份画不出来时 used 为 auto / default，fallback 写原因。
@@ -601,6 +664,10 @@ def twin_preview(station_id: Sid, request: Request,
         pick, content, _mode = _pick(c, st, _row(c, st), source, seq)
         ev = _evaluate(c, st, pick, source == "draft" and seq is None, content)
         lay, issues, fallback = ev["layout"], ev["issues"], ev["meta"]["error"]
+        if source == "base" and seq is None and content is not None and isinstance(lay.get("view2d"), dict) and ev["base2d"].get("nodes"):
+            # 底图只给手画的坐标：后来补进来的设备还没摆，坐标由编辑器排（同 twin_store.apply）
+            lay = {**lay, "view2d": {**lay["view2d"], "nodes": {k: v for k, v in (lay["view2d"].get("nodes") or {}).items() if k in ev["base2d"]["nodes"]},
+                                     **({"size": ev["base2d"]["size"]} if ev["base2d"].get("size") else {})}}
         if not _can_edit(c, request, st):
             # 布局里带原文的只有编译问题清单 issues 和提示 layout_warning（其余是布局本身，同看板）
             fallback = _reader_note(ev["meta"])
@@ -642,7 +709,7 @@ def twin_draft(station_id: Sid, request: Request):
                 "schema": {"type": "object", "description": "改动层 / schema 2 文档 / 旧格式文档原文"},
                 "example": {"schema": "newco.twin.overlay/1", "views": {"2d": {"nodes": {"c1": [120, 200]}}}}}}}}})
 def twin_export(station_id: Sid, request: Request,
-                source: Literal["draft", "published", "auto"] = Query("published", description="draft 草稿；published 当前发布的版本；auto 通用自动底图（schema 2，可改了再整份导入）"),
+                source: Literal["draft", "published", "auto", "base"] = Query("published", description="draft 草稿；published 当前发布的版本；auto 通用自动底图（schema 2，可改了再整份导入）；base 编辑器叠改动用的底图（同预览的 base，要写权限）"),
                 seq: int | None = Query(None, ge=1, description="导出某一版（给了就不看 source）")):
     """原文，可原样再导入。仓库 / 主机文件不从这里导（在仓库里）。读接口，不记审计。
     草稿 / 版本原文没经过逐项核对（可能含别站引用：草稿暂存的、或版本发布后设备移了站），只给有写权限的人；
@@ -654,6 +721,8 @@ def twin_export(station_id: Sid, request: Request,
             ev = A._twin_compose(st, "auto", conn=c)[1]["ctx"]
             stype = c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
             content = twin_auto.generate(st["code"], ev["devs"], ev["pstat"], stype)
+        elif source == "base" and seq is None:
+            content = content["base"]
         name = f"twin-{st['code']}-{f'v{seq}' if seq else source}.json"
         return JSONResponse(content, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -762,6 +831,59 @@ def twin_import(station_id: Sid, body: ImportBody, request: Request):
             out = _draft_write(c, request, st, body.draft_rev, mode, body.content, "twin_layout.import",
                                {"warn": ev["counts"]["warn"], "info": ev["counts"]["info"]})
             return {"saved": True, "mode": mode, "draft_rev": out["draft_rev"], "issues": ev["issues"], "counts": ev["counts"]}
+
+
+@router.post("/api/admin/projects/{station_id}/twin/convert", tags=[T.TWIN_ADMIN], response_model=ImportOut, summary="把手画的孪生图转成可编辑的草稿",
+             responses=_errs((409, "draft_rev 不一致（draft_conflict）/ 这个站没有手画图，或者已经能编辑（nothing_to_convert）"), (413, "超过 512 KB"),
+                             (422, "手画图本身有错误，画不出来（twin_invalid，逐项）")), openapi_extra=_doc(True))
+def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
+    """仓库 / 主机文件管的、整份导入的图 → 改动层草稿，手画的那份当底图（编辑器设计 §4.10）。图看起来不变，以后能在编辑器里接着改。
+    从哪份转：草稿是整份的用草稿；否则已发布的是整份的用它；否则用仓库 / 主机文件。不在本站的设备 / 测点先摘掉。
+    本站有、图上没画的设备放进「已隐藏」。只存草稿（替换现有草稿），不发布。审计 twin_layout.convert。"""
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, _ = _station(c, request, True, lock=True)
+            row = _row(c, st, lock=True)
+            _conflict(row, body.draft_rev)
+            ctx = A._twin_compose(st, "auto", conn=c)[1]["ctx"]
+            pub, pub_mode = _published_content(c, st, row["published_id"])
+            if row["draft"] is not None and row["draft_mode"] == "full":
+                raw, src = row["draft"], "draft"
+            elif pub is not None:
+                raw, src = (pub, "published") if pub_mode == "full" else (None, "")
+            else:
+                where: list[str] = []
+                try:
+                    raw = twin.load_layout(st["code"], st["tenant_id"], where=where, raw_only=True)
+                except (OSError, ValueError, AttributeError) as e:   # 仓库文件不是 JSON、最外层不是对象
+                    raise ApiError(422, [_issue("error", "bad_type", "这份文件不是合法的 JSON，读不了")], "twin_invalid") from e
+                src = where[-1] if where else ""
+            if raw is None:
+                raise ApiError(409, "这个站没有手画图，或者已经能在编辑器里改", "nothing_to_convert")
+            bad = [_issue(i["level"], i["code"], i["msg"].replace("底图", "文件"), i["path"].removeprefix("base").removeprefix(".")) for i in _base_bad(raw)] if twin_site.is_v2(raw) else []   # 先看类型：核对、编译不认编号是数组、对象的
+            if twin_site.is_v2(raw) and not isinstance(raw.get("assets"), list):
+                bad = [_issue("error", "bad_type", "assets：应是设备清单（数组）", "assets")]
+            if bad:
+                raise ApiError(422, bad, "twin_invalid")
+            try:
+                doc, _found = twin.reconcile(raw, ctx["every"], ctx["every_pstat"])
+            except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:   # 手写的文件写坏了（上面没列到的写法）
+                raise ApiError(422, [_issue("error", "bad_type", "这份文件有写坏的地方，读不了")], "twin_invalid") from e
+            if not twin_site.is_v2(doc) or not isinstance(doc.get("assets"), list):
+                raise ApiError(409, "这张图是旧格式，还不能转", "nothing_to_convert")
+            bad = [_issue("error", i["code"], i["msg"], i.get("path")) for i in twin_site.compile_site(doc)["issues"] if i["level"] == "error"]
+            if bad:
+                raise ApiError(422, bad, "twin_invalid")
+            stype = c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
+            ov = twin_store.convert(doc, twin_auto.generate(st["code"], ctx["devs"], ctx["pstat"], stype))
+            _size_ok(ov)
+            _shape(ov, "overlay", st)
+            ev = _evaluate(c, st, {"id": None, "mode": "overlay", "content": ov}, True, ov)
+            if ev["counts"]["error"]:
+                raise ApiError(422, ev["issues"], "twin_invalid")
+            out = _draft_write(c, request, st, body.draft_rev, "overlay", ov, "twin_layout.convert",
+                               {"source": src, "hidden": len((ov.get("assets") or {}).get("hide") or [])})
+            return {"saved": True, "mode": "overlay", "draft_rev": out["draft_rev"], "issues": ev["issues"], "counts": ev["counts"]}
 
 
 def _new_version(c, request, st: dict, mode: str, content: dict, note: str, rollback_of: int | None) -> int:

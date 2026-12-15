@@ -82,7 +82,7 @@ export function removeBend(pts, i) {
 }
 
 /** 两头的设备挪了（da / db：起点、终点那台挪了多少）：只调靠近设备的那一段，中间的拐点留着。
- *  两头一起挪了同样多 → 整根平移。保不住（直管错开了、靠近设备的那一段会倒着插回设备里或缩没了）→ null（回到自动走线） */
+ *  两头一起挪了同样多 → 整根平移。保不住（直管错开了又放不下台阶、靠近设备的那一段会倒着插回设备里或缩没了）→ null（回到自动走线） */
 export function followEnds(pts, da, db) {
   if (!da[0] && !da[1] && !db[0] && !db[1]) return pts
   if (!isOrtho(pts)) return null
@@ -90,7 +90,13 @@ export function followEnds(pts, da, db) {
   const n = pts.length, out = pts.map((q) => [...q])
   out[0] = [pts[0][0] + da[0], pts[0][1] + da[1]]
   out[n - 1] = [pts[n - 1][0] + db[0], pts[n - 1][1] + db[1]]
-  if (n === 2) return isOrtho(out) && Math.sign(out[1][0] - out[0][0]) === Math.sign(pts[1][0] - pts[0][0]) && Math.sign(out[1][1] - out[0][1]) === Math.sign(pts[1][1] - pts[0][1]) ? out : null
+  if (n === 2) {   // 直管：还在一条线上就跟着伸缩；错开了在正中补一个台阶，两头仍从原来的地方、朝原来的方向进出（手画图的竖管靠这个，F5）
+    const k = horiz(pts[0], pts[1]) ? 0 : 1, s = Math.sign(pts[1][k] - pts[0][k]), L = (out[1][k] - out[0][k]) * s
+    if (isOrtho(out) && out[0][1 - k] === out[1][1 - k]) return L > 0 ? out : null
+    if (L < 2 * STUB) return null   // 两头离得太近或者倒过来了，放不下台阶
+    const m = Math.round((out[0][k] + out[1][k]) / 2), at = (q) => (k ? [q[0], m] : [m, q[1]])
+    return [out[0], at(out[0]), at(out[1]), out[1]]
+  }
   const k0 = horiz(pts[0], pts[1]) ? 1 : 0, k1 = horiz(pts[n - 2], pts[n - 1]) ? 1 : 0
   out[1][k0] = out[0][k0]; out[n - 2][k1] = out[n - 1][k1]
   if (!isOrtho(out)) return null

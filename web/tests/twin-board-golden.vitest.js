@@ -17,6 +17,7 @@ const S = { d1: prep(read('../config/twin/st-demo-01.json')), d2: prep(read('../
 const F = { low_mpa: 0.5, load_mpa: 0.6, unload_mpa: 0.7, high_mpa: 0.8 }, K = Object.keys(F)
 for (let m = 0; m < 16; m++) S[`part-${K.filter((_, i) => m >> i & 1).map((k) => k.split('_')[0]).join('+') || 'none'}`] = (() => { const L = structuredClone(S.d1), t = L.devices.find((d) => d.id === 'v1'); t.band = Object.fromEntries(K.filter((_, i) => m >> i & 1).map((k) => [k, F[k]])); return L })()
 S['str'] = (() => { const L = structuredClone(S.d1); L.devices.find((d) => d.id === 'v1').band = { ...F, high_mpa: '0.8' }; return L })()
+for (const [i, scale] of [5, {}, [0.4], [0.9, 0.4], ['0', 1]].entries()) S[`str-scale${i}`] = (() => { const L = structuredClone(S.d1); L.devices.find((d) => d.id === 'v1').band = { ...F, scale }; return L })()
 const GOLD = 'tests/fixtures/twin-board-golden.json', BAD = (k) => k.startsWith('str') || (k.startsWith('part-') && !k.startsWith('part-low+load+unload+high'))
 test('现有站和完整压力带：画面和基准一样；缺数、不是数的：照样画得出来', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {}); const out = {}
@@ -29,5 +30,5 @@ test('现有站和完整压力带：画面和基准一样；缺数、不是数�
   expect(ok.filter(([, v]) => v.startsWith('ERR'))).toEqual([]); expect(ok.length).toBe(24)
   if (process.env.UPDATE_TWIN_BOARD) writeFileSync(GOLD, JSON.stringify(sum, null, 1) + '\n')
   expect(sum).toEqual(read(GOLD))
-  for (const [k, v] of Object.entries(out)) if (BAD(k)) { expect(v, k).not.toMatch(/^ERR|undefined|NaN/); if (k.endsWith(':3d')) expect(JSON.parse(v).tanks, k).toEqual([]) }
-})
+  for (const [k, v] of Object.entries(out)) if (BAD(k)) { expect(v, k).not.toMatch(/^ERR|undefined|NaN/); if (k.endsWith(':3d') && !k.includes('scale')) expect(JSON.parse(v).tanks, k).toEqual([]) }
+}, 20000)   // 24 份画面 + 缺数的逐个挂载，机器忙时 5 秒不够

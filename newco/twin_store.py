@@ -97,10 +97,114 @@ def pipe_ids(pipes: list) -> list:
     return out
 
 
+def hand(overlay) -> dict | None:
+    """改动层自带的底图（手画图转来的，编辑器设计 §4.10）：一份 schema 2 文档。没有 / 结构不对 → None（用自动底图）。"""
+    b = overlay.get("base") if isinstance(overlay, dict) else None
+    return b if isinstance(b, dict) and twin_site.is_v2(b) and isinstance(b.get("assets"), list) else None
+
+
+def root(base: dict, overlay, found: list | None = None) -> dict:
+    """改动层叠在哪份底图上：自带底图的用它，再补上自动底图里有、它没有的台账设备（按设备编码比；自动底图编的储气罐、总管、车间不补）；
+    没带的就是自动底图。返回新文档。补进来的设备 id（= 设备编码）被手画的节点占了就不补，记 overlay_orphan。"""
+    h = hand(overlay)
+    doc = copy.deepcopy(base if h is None else h)
+    if h is None:
+        return doc
+    if not isinstance(doc.get("bindings"), dict):
+        doc["bindings"] = {}
+    topo = doc.get("topology")
+    if isinstance(topo, dict) and isinstance(topo.get("pipes"), list):   # 先按原来的位置补好编号：隐藏设备去掉几根以后再编，后面的会套上别人的走线
+        topo["pipes"] = pipe_ids(topo["pipes"])
+    nodes = [a for a in doc["assets"] if isinstance(a, dict)]
+    ids, devs = {a.get("id") for a in nodes if isinstance(a.get("id"), str)}, {a.get("device") for a in nodes if isinstance(a.get("device"), str)}
+    for a in base.get("assets") or []:
+        if not a.get("device") or a["device"] in devs:
+            continue
+        if a["id"] in ids:
+            if found is not None:
+                found.append({"level": "warn", "code": "overlay_orphan", "path": "base.assets", "msg": "base.assets：有一台新录的设备和图上已有的节点同 id，没有补进来"})
+            continue
+        doc["assets"].append(copy.deepcopy(a))
+        b = (base.get("bindings") or {}).get(a["id"])
+        if b:
+            doc["bindings"][a["id"]] = copy.deepcopy(b)
+    return doc
+
+
+def _with_parts(doc: dict, hidden: set, T: dict) -> set:
+    """手画图里跟着宿主一起隐藏的：一体机的内含件（模板没有自己的 3D 模型）、装在它身上的部件（type: part）。"""
+    views = doc.get("views") if isinstance(doc.get("views"), dict) else {}
+    v3 = views.get("3d") if isinstance(views.get("3d"), dict) else {}
+    place = v3.get("place") if isinstance(v3.get("place"), dict) else {}
+    out, more = set(hidden), True
+    while more:
+        more = False
+        for a in doc.get("assets") or []:
+            if not isinstance(a, dict) or not isinstance(a.get("id"), str) or a["id"] in out:
+                continue
+            t, pl = _tpl(T, a), place.get(a["id"])
+            if (t and t.get("model") is None and isinstance(a.get("part_of"), str) and a["part_of"] in out) \
+                    or (t.get("type") == "part" and isinstance(pl, dict) and isinstance(pl.get("on"), str) and pl["on"] in out):
+                out.add(a["id"])
+                more = True
+    return out
+
+
+def _forget(doc: dict, hidden: set) -> None:
+    """手画图里指向隐藏节点的供电、总线、连线、挂载、线缆、分镜一起拿掉（就地改）。不拿掉编译会报错，整张图退回自动图。"""
+    on = lambda v: isinstance(v, str) and v in hidden
+    for a in doc.get("assets") or []:
+        for k in ("part_of", "select", "status_of"):
+            if isinstance(a, dict) and on(a.get(k)):
+                del a[k]
+    topo = doc.get("topology") if isinstance(doc.get("topology"), dict) else {}
+    if isinstance(topo.get("power"), list):
+        topo["power"] = [e for e in topo["power"] if not (isinstance(e, dict) and (on(e.get("from")) or on(e.get("to"))))]
+    if isinstance(topo.get("comm"), list):
+        topo["comm"] = [{**b, "members": [m for m in b["members"] if not on(m)]} if isinstance(b, dict) and isinstance(b.get("members"), list) else b
+                        for b in topo["comm"] if not (isinstance(b, dict) and (on(b.get("master")) or on(b.get("via"))))]
+    for k in ("links", "signals"):
+        if isinstance(doc.get(k), list):
+            doc[k] = [x for x in doc[k] if not (isinstance(x, list) and any(on(y) for y in x))]
+    v3 = (doc.get("views") or {}).get("3d") if isinstance(doc.get("views"), dict) else None
+    if not isinstance(v3, dict):
+        return
+    if isinstance(v3.get("place"), dict):   # 挂在它身上的：去掉手工摆放，按自动布局落地
+        v3["place"] = {k: p for k, p in v3["place"].items() if k not in hidden and not (isinstance(p, dict) and on(p.get("on")))}
+    if isinstance(v3.get("cables"), list):
+        v3["cables"] = [c for c in v3["cables"] if not (isinstance(c, dict) and (on(c.get("from")) or on(c.get("to"))))]
+    if isinstance(v3.get("shots"), list):
+        out = []
+        for s in v3["shots"]:
+            if isinstance(s, dict):
+                s = {k: [x for x in v if not on(x)] if k in ("targets", "show") and isinstance(v, list) else v for k, v in s.items()}
+                if s.get("targets") == []:   # 这个分镜只拍它
+                    continue
+            out.append(s)
+        v3["shots"] = out
+
+
+def convert(doc: dict, auto: dict) -> dict:
+    """手画的整份文档（schema 2，逐项核对过）→ 带底图的改动层，看起来和原来一样。本站有、图上没画的设备写进 assets.hide。
+    每根管道都存着走线的图（冷站）把管道和走线抄进改动层：走线是固定坐标，归人管以后挪设备它才跟着走。
+    只有一部分管道存了走线、或者写死了工艺连线 links 的不抄：归人管以后每根管道都画、连线按管道重算，图会变样。"""
+    ov = {"schema": OVERLAY_SCHEMA, "base": copy.deepcopy(doc)}
+    have = {a.get("id") for a in doc["assets"] if isinstance(a, dict) and isinstance(a.get("id"), str)}
+    extra = [a["id"] for a in root(auto, ov)["assets"] if isinstance(a, dict) and isinstance(a.get("id"), str) and a["id"] not in have]
+    if extra:
+        ov["assets"] = {"hide": extra}
+    v2 = (doc.get("views") or {}).get("2d") if isinstance(doc.get("views"), dict) else None
+    pipes = (doc.get("topology") or {}).get("pipes") if isinstance(doc.get("topology"), dict) else None
+    rows = pipe_ids(copy.deepcopy(pipes)) if isinstance(pipes, list) else []
+    if rows and isinstance(v2, dict) and isinstance(v2.get("pipes"), dict) and "links" not in doc and all(isinstance(p, dict) and v2["pipes"].get(p.get("id")) for p in rows):
+        ov["topology"] = {"pipes_mode": "manual", "pipes": rows}
+        ov["views"] = {"2d": {"pipes": copy.deepcopy(v2["pipes"])}}
+    return ov
+
+
 def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dict, list[dict]]:
     """overlay 模式：把改动层合并到底图（schema 2 原文档，未编译）上。返回 (新文档, 问题清单)，不改入参。"""
     T = templates if templates is not None else twin_site.load_templates()
-    doc = copy.deepcopy(base)
     ov = copy.deepcopy(overlay) if isinstance(overlay, dict) else {}
     issues: list[dict] = []
 
@@ -119,6 +223,11 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     if ov.get("schema") != OVERLAY_SCHEMA:
         note("overlay_bad", "schema", f"改动层版本不认识（只认 {OVERLAY_SCHEMA}），按空改动层处理")
         ov = {}
+    own = hand(ov)   # 自带的手画底图
+    if own is None and ov.get("base") is not None:
+        note("overlay_bad", "base", "底图不是整份文档，改用自动底图")
+    drawn = None if own is None else {a.get("id") for a in own["assets"] if isinstance(a, dict) and isinstance(a.get("id"), str)}
+    doc = root(base, ov, issues)
     assets = [a for a in doc.get("assets") or [] if isinstance(a, dict)]
     binds = doc.get("bindings") if isinstance(doc.get("bindings"), dict) else {}
     topo = doc.get("topology") if isinstance(doc.get("topology"), dict) else {}
@@ -132,6 +241,9 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             hidden.add(h)
         else:
             note("overlay_orphan", f"assets.hide[{i}]", "底图里没有这个节点，已忽略")
+    if own is not None and hidden:
+        hidden = _with_parts(doc, hidden, T)
+        _forget(doc, hidden)
     assets = [a for a in assets if a.get("id") not in hidden]
     ids -= hidden
     for h in hidden:
@@ -230,6 +342,13 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         # 没画出来的管道，手工走线也先不带（不然编译报「走线不是拓扑里的管路」）；改动层里留着，恢复后原样回来
         off = {p["id"] for _, p in rows if isinstance(p, dict) and isinstance(p.get("id"), str)} - {p.get("id") for p in pipes}
         topo["pipes"], topo["pipes_mode"] = pipes, "manual"   # 编译后带给前端：手画的图按接口走线（web/src/twin/ports.js routes2D）
+        if own is not None:
+            doc.pop("links", None)   # 文件里写死的工艺连线：管道归人管以后按管道算
+            v3p = ((doc.get("views") or {}).get("3d") or {}).get("pipes") if isinstance((doc.get("views") or {}).get("3d"), dict) else None
+            if isinstance(v3p, dict):   # 3D 走线：管道没了、两头换了的不带
+                was = {p["id"]: (p.get("from"), p.get("to")) for p in pipe_ids((own.get("topology") or {}).get("pipes") or []) if isinstance(p, dict) and isinstance(p.get("id"), str)}
+                now = {p["id"]: (p.get("from"), p.get("to")) for p in pipes}
+                doc["views"]["3d"]["pipes"] = {k: v for k, v in v3p.items() if k not in was or was[k] == now.get(k)}
         cut -= {e for p in pipes for e in (p["from"], p["to"])}
         if cut:
             topo["hidden_ends"] = sorted(cut)
@@ -262,7 +381,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     views = doc.get("views") if isinstance(doc.get("views"), dict) else {}
     b2d = views.get("2d") if isinstance(views.get("2d"), dict) else {}
     base_nodes = {k: v for k, v in (b2d.get("nodes") or {}).items() if k in ids}
-    pinned = {}
+    pinned, drew = {}, bool(b2d.get("nodes"))   # drew：底图自己带坐标
     for n, (k, pos) in enumerate(section(ov2, "nodes", dict, "views.2d.nodes").items(), 1):
         if k in ids and _pos(pos):
             pinned[k] = pos
@@ -272,8 +391,12 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     for k in ("size", "pipes", "labels", "notes", "areas"):
         if k in ov2:
             v2d[k] = ov2[k]
+    if own is not None and ot.get("pipes_mode") == "manual" and "pipes" not in ov2:   # 归人管的手画图：走线只认改动层的（底图那份是没挪过的坐标，设备挪了就对不上）
+        v2d.pop("pipes", None)
     if off and isinstance(v2d.get("pipes"), dict):
         v2d["pipes"] = {k: v for k, v in v2d["pipes"].items() if k not in off}
+    if own is not None and isinstance(v2d.get("bars"), dict):
+        v2d["bars"] = {k: v for k, v in v2d["bars"].items() if k in ids}
     if isinstance(v2d.get("labels"), dict):
         v2d["labels"] = {k: v for k, v in v2d["labels"].items() if k in ids}
     if isinstance(ov2.get("bars"), dict):   # 长母管（编辑器设计 4.3 / 4.6）：{节点 id: [[x1, y1], [x2, y2]]}，整段替换底图的；
@@ -293,11 +416,23 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         note("overlay_bad", "views.2d.bars", "类型不对，整段忽略")
     if pinned or base_nodes:   # 底图带坐标（冷站等）时，人加的节点也要有坐标（否则坐标式渲染器画不出来）：一样走 _place
         flat = [a["id"] for a in assets if a.get("view") != "3d" and _tpl(T, a).get("type") != "part"]
-        nodes = _place(flat, base_nodes, pinned)
+        if drawn is None:
+            nodes = _place(flat, base_nodes, pinned)
+        else:   # 手画的坐标原样用，不避让；只有后来补进来的、人加的排到「未摆放」行（手画图里本来就没坐标的照旧不画）
+            nodes = _place([k for k in flat if k in pinned or k in base_nodes or k not in drawn or not drew], {}, {**{k: v for k, v in base_nodes.items() if _pos(v)}, **pinned})
+        if own is not None and ot.get("pipes_mode") != "manual" and "pipes" not in ov2 and isinstance(v2d.get("pipes"), dict):
+            # 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着）
+            at = lambda k: (nodes.get(k) or [])[:2] == (base_nodes.get(k) or [])[:2]
+            # 底图的管道 + 图上现在的（隐藏一台以后自动接通的「a+b」也在里面）
+            for p in pipe_ids((own.get("topology") or {}).get("pipes") or []) + list(topo.get("pipes") or []):
+                ks = [_node(e) for e in (p.get("from"), p.get("to")) if isinstance(e, str)] if isinstance(p, dict) else []
+                if any(k in pinned and not at(k) for k in ks) and not any(k in (v2d.get("bars") or {}) for k in ks):
+                    v2d["pipes"] = {i: r for i, r in v2d["pipes"].items() if i != p.get("id")}
         if nodes:   # 节点全改成只在 3D 里画（view: "3d"）时没有可摆的：不留空 nodes（PR-3 Codex 第 2 轮建议 1，以前 max() 空序列抛错）
             v2d["nodes"] = nodes
-            w, h = v2d["size"] if _pos(v2d.get("size")) and len(v2d["size"]) == 2 else (1400, 640)
-            v2d["size"] = [max(w, max(p[0] for p in nodes.values()) + X0), max(h, max(p[1] for p in nodes.values()) + Y0)]
+            w, hh = v2d["size"] if _pos(v2d.get("size")) and len(v2d["size"]) == 2 else (1400, 640)
+            far = [p for k, p in nodes.items() if drawn is None or base_nodes.get(k) != p] or [[0, 0]]   # 手画的图幅原样用，挪动过的、后加的放不下才撑大
+            v2d["size"] = [max(w, max(p[0] for p in far) + X0), max(hh, max(p[1] for p in far) + Y0)]
     if v2d:
         views["2d"] = v2d
     else:
@@ -308,12 +443,14 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             if not isinstance(views.get("3d"), dict):
                 views["3d"] = {}
             v3d = views["3d"]
+            old = v3d["place"] if own is not None and isinstance(v3d.get("place"), dict) else {}   # 手画的摆放留着，改动层只盖它写了的那几台
             v3d["place"] = {k: v for k, v in place.items()
                             if k in ids and not (isinstance(v, dict) and v.get("on") is not None and v["on"] not in ids)}
             lost = len([k for k, v in place.items() if k not in hidden and not (isinstance(v, dict) and v.get("on") in hidden)]) \
                 - len(v3d["place"])   # 挂在隐藏节点上的也不报：恢复后原样回来
             if lost:
                 note("overlay_orphan", "views.3d.place", f"{lost} 项的节点图上没有，已忽略")
+            v3d["place"] = {**old, **v3d["place"]}
         else:
             note("overlay_bad", "views.3d.place", "类型不对，整段忽略")
 
@@ -323,7 +460,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     else:
         doc.pop("views", None)
     doc.pop("generated", None)   # 人发布过的图不再是「自动生成」
-    doc["note"] = "自动底图 + 已发布的改动层（newco/twin_store.py）"
+    if own is None:
+        doc["note"] = "自动底图 + 已发布的改动层（newco/twin_store.py）"
     if isinstance(ov.get("title"), str):
         doc["title"] = ov["title"]
     return doc, issues

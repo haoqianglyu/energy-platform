@@ -44,6 +44,8 @@ export const tplOf = (dev) => dev?.template || TYPE_TPL[dev?.type] || null
 const specs = (dev) => PORTS[tplOf(dev)] || {}
 /** 模板的全部接口（模板顺序） */
 export const templatePorts = (dev) => Object.keys(specs(dev))
+/** 这台有没有这个接口。只在 3D 里画的部件（压力变送器的取压口…）不在表里，接在它上面的管道都算接得上（手画图里有，服务端按模板判） */
+export const hasPort = (dev, p) => templatePorts(dev).includes(p) || (dev?.type === 'part' && !!p)
 export const portSide = (dev, p) => specs(dev)[p]?.side || null
 
 const NAME = { in: '进口', out: '出口' }
@@ -97,6 +99,28 @@ export function inlinePorts(dev) {
   return ins.length === 1 && outs.length === 1 ? { in: ins[0], out: outs[0] } : null
 }
 
+/** 一头或两头接在长母管（view2d.bars）上的自动走线（只用于 pipes_mode = manual）：从设备朝着母管的那条边出来，落到母管上最近的地方；
+ *  设备够不着母管的范围时中间折一下。A / B：{ bar } 或设备占位。两根母管：在共同的范围中间直连，没有共同范围就折一下 */
+export function barRoute(A, B) {
+  if (!A || !B) return null
+  if (!A.bar) return barRoute(B, A)?.reverse() || null
+  const [p, q] = A.bar, k = p[1] === q[1] ? 0 : 1, lo = Math.min(p[k], q[k]), hi = Math.max(p[k], q[k]), c = p[1 - k]   // k：母管走向的轴，c：它在另一轴上的位置
+  let at, to
+  if (B.bar) {
+    const [r, s] = B.bar
+    if ((r[1] === s[1] ? 0 : 1) !== k) return null   // 一横一竖两根母管：没有合适的画法，不猜
+    const l = Math.max(lo, Math.min(r[k], s[k])), h = Math.min(hi, Math.max(r[k], s[k]))
+    at = l <= h ? (l + h) / 2 : r[k] > hi ? Math.min(r[k], s[k]) : Math.max(r[k], s[k]); to = r[1 - k]
+  } else {
+    at = k ? B.y : B.x
+    const m = k ? B.x : B.y, half = (k ? B.w : B.h) / 2
+    to = m + Math.sign(c - m || 1) * half
+  }
+  const on = Math.max(lo, Math.min(hi, at)), mid = (c + to) / 2, P = (along, across) => (k ? [across, along] : [along, across]).map(Math.round)
+  if (c === to) return on === at ? null : [P(on, c), P(at, c)]   // 设备的边正好和母管齐平：够得着时没有线可画，够不着就直直接过去
+  return on === at ? [P(on, c), P(on, to)] : [P(on, c), P(on, mid), P(at, mid), P(at, to)]
+}
+
 /**
  * 坐标式图要画的每根管道的折线（TwinSchematic2D 画、编辑器点选 / 串进管道判断用同一份）：[{ p, pts }]。
  * 有折线（view2d.pipes）照折线；没有的自动走线（routePts）。管道是手画的图（topology.pipes_mode = manual）按接口走：
@@ -119,6 +143,10 @@ export function routes2D(layout, avoid = []) {
     if (!pts) {
       seen.add(ab)
       const A = boxes.get(p.a[0]), B = boxes.get(p.b[0]), da = devs.get(p.a[0]), db = devs.get(p.b[0])
+      if (byPort && (V.bars?.[p.a[0]] || V.bars?.[p.b[0]])) {
+        const end = (id, box) => (V.bars?.[id] ? { bar: V.bars[id] } : box)
+        pts = barRoute(end(p.a[0], A), end(p.b[0], B)); if (pts) out.push({ p, pts }); continue
+      }
       if (!byPort) { pts = routePts(A, B, 'h', da?.type, db?.type, obs); if (pts) out.push({ p, pts }); continue }
       const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B) : null
       if (portSide(da, p.a[1]) === 'in' && portSide(db, p.b[1]) === 'out') pts = routePts(B, A, 'h', db.type, da.type, obs, { o: ob, i: oa })?.reverse()
