@@ -105,9 +105,10 @@ describe('服务商提交型号到公共库', () => {
     await open(MINE, []); api.submitModel = async () => { throw new TypeError('network') }
     await click('sub-submit'); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
-      api.modelSubmissions = () => new Promise((_, no) => { setTimeout(() => no(new TypeError('timeout')), LOST_POLL.wait) })
+      const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => ({ ms }))   // 假时钟管不到真的 AbortSignal.timeout
+      api.modelSubmissions = (_, { signal }) => new Promise((ok, no) => { setTimeout(() => no(new TypeError('timeout')), signal.ms) })
       $('sub-ok').click(); await vi.advanceTimersByTimeAsync(30000); expect($('sub-ok').disabled).toBe(true)
-      await vi.advanceTimersByTimeAsync(LOST_POLL.total - 30000 + LOST_POLL.ms + LOST_POLL.wait); expect([$('sub-ok').textContent, $('sub-ok').disabled]).toEqual(['再查一次', false])
+      await vi.advanceTimersByTimeAsync(LOST_POLL.total - 30000); limit.mockRestore(); expect([$('sub-ok').textContent, $('sub-ok').disabled]).toEqual(['再查一次', false])
     } finally { vi.useRealTimers() }
   })
   test('太频繁（429）也重读记录；撤回没收到回复说再试一次', async () => {

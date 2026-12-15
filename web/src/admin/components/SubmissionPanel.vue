@@ -14,10 +14,10 @@ const props = defineProps({ model: { type: Object, required: true }, published: 
 const emit = defineEmits(['pending', 'changed'])
 const last = ref(null), loaded = ref(false), err = ref('')
 let seq = 0
-async function load() {
+async function load(wait) {
   const my = ++seq
   err.value = ''
-  try { const r = await api.modelSubmissions({ model_id: props.model.id }, { signal: AbortSignal.timeout(LOST_POLL.wait) }); if (my === seq) { last.value = r.items[0] || null; loaded.value = true; dlg.unknown = false; return true } }
+  try { const r = await api.modelSubmissions({ model_id: props.model.id }, { signal: AbortSignal.timeout(wait > 0 ? wait : LOST_POLL.wait) }); if (my === seq) { last.value = r.items[0] || null; loaded.value = true; dlg.unknown = false; return true } }
   catch (e) { if (my === seq) err.value = reviewErrText(e) }
   return false
 }
@@ -34,7 +34,7 @@ async function go() {
   dlg.busy = true; dlg.err = ''
   const was = last.value, id = props.model.id, submit = dlg.kind === 'submit'
   const left = () => gone || id !== props.model.id   // 已经切到别的型号：结果和提示都不再显示
-  const moved = async () => { const ok = await load(), now = last.value; return ok ? !!now && (now.id !== was?.id || now.status !== was?.status) : null }   // null = 没读出来
+  const moved = async (wait) => { const ok = await load(wait), now = last.value; return ok ? !!now && (now.id !== was?.id || now.status !== was?.status) : null }   // null = 没读出来
   const shown = () => { dlg.unknown = false; dlg.open = false; toast.info(`这次提交现在是「${SUB_STATUS[last.value.status]}」`) }
   try {
     if (dlg.unknown) throw new ApiError(0, '', 'recheck')
@@ -50,9 +50,9 @@ async function go() {
     const again = e.code === 'recheck', lost = again || noReply(e)
     if (lost || [403, 409, 429].includes(e.status)) {
       dlg.checking = lost && submit   // 后台可能还在检查，隔几秒查一次，查明之前不让再交
-      const end = Date.now() + LOST_POLL.total   // 按总时长算：每次读都等到超时也不会锁太久
+      const end = Date.now() + LOST_POLL.total, rest = (n) => Math.min(n, end - Date.now())   // 等待和读取都不超过剩下的时间，到点一定放开按钮
       let ok = await moved()
-      while (dlg.checking && !again && !ok && !left() && Date.now() < end) { await new Promise((f) => setTimeout(f, LOST_POLL.ms)); if (!left()) ok = await moved() }
+      while (dlg.checking && !again && !ok && !left() && Date.now() < end) { await new Promise((f) => setTimeout(f, rest(LOST_POLL.ms))); if (!left() && rest(1) > 0) ok = await moved(rest(LOST_POLL.wait)) }
       if (left()) return
       dlg.unknown = lost && submit && ok === null
       if (ok) shown()
@@ -73,7 +73,7 @@ async function go() {
       <Button v-if="st === 'pending'" variant="outline" size="sm" class="max-md:h-10" data-testid="sub-withdraw" @click="ask('withdraw')"><Undo2 />撤回</Button>
       <Button v-else-if="loaded && ready" variant="outline" size="sm" class="max-md:h-10" data-testid="sub-submit" @click="ask('submit')"><Send />{{ last ? '重新提交' : '提交到公共库' }}</Button>
     </div>
-    <p v-if="err" class="text-sm text-destructive" role="alert">提交记录没读出来：{{ err }}<Button variant="link" class="h-10 px-2" @click="load">重试</Button></p>
+    <p v-if="err" class="text-sm text-destructive" role="alert">提交记录没读出来：{{ err }}<Button variant="link" class="h-10 px-2" @click="load()">重试</Button></p>
     <p v-else-if="st === 'pending'" class="text-sm text-muted-foreground">平台正在审核，这期间不能改这个型号。要改先撤回。</p>
     <template v-else-if="st === 'need_fix'">
       <p class="text-sm">下面几处没过，处理好再提交：</p>
