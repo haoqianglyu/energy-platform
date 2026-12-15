@@ -33,6 +33,8 @@ CHUNK_ROWS = 40           # 每片的行数上限：一个测点要输出一百�
 HEAD_CHARS = 600          # 后面几片带上同一张表开头这么多字当「表头参考」（认列名用，不从里面出行）
 NOTE_CHARS = 1000         # 每片再带上片外离得最近的注释行，最多这么多字（倍率、单位、数据类型常常只写在表下面的注里）
 NOTE_LINES = 200          # 只在前后这么多行里找
+NEAR_LINES = 5            # Word 表格上下这么多段正文算这张表的说明
+EDGE_LINES = 4            # 每片再带上前后各这么多行「前后文」：一个测点的名称、地址可能分在几行，正好被切开
 MAX_OUT_TOKENS = 6000     # 每次调用的输出上限
 CALL_TIMEOUT_S = 180      # 单次调用（输出几千 token 要一两分钟）
 TOTAL_TIMEOUT_S = 900     # 整理整体
@@ -64,7 +66,8 @@ rw 读写（"r" / "w" / "rw"）；range 量程或取值范围（照原文）。
 列表（只用本片的编号，没有依据给 []）。原文没有的字段整个省略，不要写 null。表下面的注、表头上面的说明里写的倍率、单位、数据类型、功能码，\
 适用的行都要填上。本片里的每个寄存器都要输出一行，\
 不管有没有标准点名、是不是设定值、状态、报警、只写。说明、目录、页眉等不是寄存器的内容不要输出。\
-「表头参考」只用来认列名；「注释参考」是片外的说明，适用于本片的行就要用上，也可以引用它的编号。不要从这两段里出行。
+「表头参考」只用来认列名；「注释参考」是片外的说明，适用于本片的行就要用上，也可以引用它的编号；「前后文」是紧挨着本片的几行，\
+一个测点的文字被切成两半时用来补全，也可以引用：地址写在本片里的才输出，地址写在前后文里的归别的片，不要输出。不要从表头参考、注释参考里出行。
 标准点名清单："""
 
 
@@ -158,33 +161,59 @@ def halve(blocks: list[dict], part: list[int]) -> list[list[int]]:
 
 
 NOTE = re.compile(r"^\W*(?:注|备注|说明|notes?\b|remarks?\b)|倍率|系数|变比|实际值|对应关系|有符号|无符号|字节序|高字|低字|"
-                  r"scal(?:e|ing)\b|(?<!power )factor|signed|byte order|word order|addressing|[=＝].*(?:[×*÷]|/\s*\d)", re.I)
+                  r"功能码\D{0,6}0?[34](?!\d)|scal(?:e|ing)\b|(?<!power )factor|signed|byte order|word order|addressing|[=＝].*(?:[×*÷]|/\s*\d)", re.I)
+
+
+def _rows_of(blocks: list[dict], keep: list[int]) -> list[list[int]]:
+    """圈的范围里的块按行归拢（Excel、Word 表格同一行的几格算一行），按原文顺序。"""
+    out: dict = {}
+    for i in keep:
+        out.setdefault(_row_key(blocks[i]), []).append(i)
+    return list(out.values())
 
 
 def notes(blocks: list[dict], part: list[int], keep: list[int]) -> list[int]:
-    """片外（同一区域、圈的范围内）离本片最近的注释行，够 NOTE_CHARS 为止，按原文顺序返回。一张表切成几片时，每片都要看得到表下面的注。"""
-    inside, areas = set(part), {_area(blocks[i]) for i in part}
-    lines: dict = {}   # 按整行取：Excel 里「注：」和内容常常分在两格
-    for i in keep:
-        if i not in inside and _area(blocks[i]) in areas:
-            lines.setdefault(_row_key(blocks[i]), []).append(i)
-    near = [(min(abs(r[0] - part[0]), abs(r[0] - part[-1])), r) for r in lines.values() if any(NOTE.search(blocks[i]["text"]) for i in r)]
+    """片外（圈的范围内）离本片最近的注释行，够 NOTE_CHARS 为止，按原文顺序返回。一张表切成几片时，每片都要看得到表下面的注。
+    在同一区域里找；Word 的表格另外看表格上下 NEAR_LINES 段正文（功能码、倍率常写在表外面）。距离按行算，整行一起带。"""
+    rows, inside = _rows_of(blocks, keep), set(part)
+    areas = {_area(blocks[i]) for i in part}
+    mine = [n for n, r in enumerate(rows) if r[0] in inside]
+    span = [n for n, r in enumerate(rows) if _area(blocks[r[0]]) in areas]
+    tab = all("table" in blocks[i] for i in part)
+
+    def near(n, r):
+        return _area(blocks[r[0]]) in areas or tab and "para" in blocks[r[0]] and span[0] - NEAR_LINES <= n <= span[-1] + NEAR_LINES
+    found = sorted((min(abs(n - mine[0]), abs(n - mine[-1])), r) for n, r in enumerate(rows)
+                   if r[0] not in inside and near(n, r) and any(NOTE.search(blocks[i]["text"]) for i in r))
     out, size = [], 0
-    for d, r in sorted(near):
-        size += sum(len(_line(i, blocks[i])) for i in r)
-        if d > NOTE_LINES or size > NOTE_CHARS:
-            break
-        out += r
+    for d, r in found:
+        n = sum(len(_line(i, blocks[i])) for i in r)
+        if d <= NOTE_LINES and size + n <= NOTE_CHARS:   # 太长的一条跳过，后面短的照带
+            out += r
+            size += n
     return sorted(out)
 
 
-def _prompt(blocks: list[dict], part: list[int], heads: dict, refs: list[int] = ()) -> str:
+def edges(blocks: list[dict], part: list[int], keep: list[int]) -> tuple[list[int], list[int]]:
+    """紧挨着本片前后、同一区域的各 EDGE_LINES 行。"""
+    rows, inside = _rows_of(blocks, keep), set(part)
+    mine = [n for n, r in enumerate(rows) if r[0] in inside]
+
+    def take(rs, i):
+        return [x for r in rs if _area(blocks[r[0]]) == _area(blocks[i]) for x in r]
+    return take(rows[max(0, mine[0] - EDGE_LINES):mine[0]], part[0]), take(rows[mine[-1] + 1:mine[-1] + 1 + EDGE_LINES], part[-1])
+
+
+def _prompt(blocks: list[dict], part: list[int], heads: dict, refs: list[int] = (), edge: tuple = ((), ())) -> str:
     """片里每个区域（工作表 / 表格）若不是从头开始，带上该区域自己的开头几行当表头参考。"""
     first = {_area(blocks[i]): i for i in reversed(part)}
     head = [_line(i, blocks[i]) for i in sorted(j for a, f in first.items() for j in heads[a] if j < f)]
     text = "\n".join(_line(i, blocks[i]) for i in part)
     ref = f"表头参考（不出行）：\n<data>\n{chr(10).join(head)}\n</data>\n" if head else ""
-    if refs:
+    for name, ids in zip(("前文", "后文"), edge):
+        if ids:
+            ref += f"前后文·{name}（地址不在本片的不出行）：\n<data>\n{chr(10).join(_line(i, blocks[i]) for i in ids)}\n</data>\n"
+    if refs := [i for i in refs if i not in {*edge[0], *edge[1]}]:
         ref += f"注释参考（不出行）：\n<data>\n{chr(10).join(_line(i, blocks[i]) for i in refs)}\n</data>\n"
     return f"{ref}本片文字：\n<data>\n{text}\n</data>"
 
@@ -197,7 +226,8 @@ def _value(v):
 
 
 def parse_rows(text: str | None, allowed: set[int], refs: set[int] = frozenset()) -> list[dict]:
-    """模型原话 → [{字段: (值, 把握, 出处)}]；不是要的 JSON 抛 ValueError。出处只留本片的编号；只引用表头参考的行丢掉。"""
+    """模型原话 → [{字段: (值, 把握, 出处)}]；不是要的 JSON 抛 ValueError。出处只留本片和参考段（refs）的编号。
+    地址（没写地址出处的看名称）的出处全在本片外的行丢掉：那是别的片的测点，或是从表头、注释里出的行。别的格引用了哪里不影响留不留。"""
     s = (text or "").strip()
     a, z = s.find("{"), s.rfind("}")
     if a < 0 or z < a:
@@ -209,7 +239,7 @@ def parse_rows(text: str | None, allowed: set[int], refs: set[int] = frozenset()
     for r in rows:
         if not isinstance(r, dict):
             continue
-        row, cited, kept = {}, False, False
+        row, cited = {}, {}
         for f in FIELDS:
             c = r.get(f)
             c = list(c) + [None] * 3 if isinstance(c, list) else [c, 0, []]
@@ -219,9 +249,10 @@ def parse_rows(text: str | None, allowed: set[int], refs: set[int] = frozenset()
             except (TypeError, ValueError):
                 conf = 0.0
             ok = [i for i in src if isinstance(i, int) and not isinstance(i, bool) and (i in allowed or i in refs)]
-            cited, kept = cited or bool(src), kept or any(i in allowed for i in ok)
+            cited[f] = (bool(src), any(i in allowed for i in ok))
             row[f] = (v, conf, sorted(set(ok)))
-        if any(v is not None for v, _, _ in row.values()) and (kept or not cited):
+        has, kept = cited["addr"] if cited["addr"][0] else cited["name"]
+        if any(v is not None for v, _, _ in row.values()) and (kept or not has):
             out.append(row)
     return out
 
@@ -248,6 +279,8 @@ def _loose(row: dict):
 
 
 def _cell(blocks, a, b=None, extra=()) -> dict:
+    if b is not None and a[0] is None and b[0] is not None:   # 只有一遍写了：展示有值的那个，照样标不一致
+        a, b = b, a
     v, conf, src = a
     same = b is not None and _norm(v) == _norm(b[0])
 
@@ -299,7 +332,7 @@ def compare(blocks: list[dict], one: list[dict], two: list[dict]) -> list[dict]:
             used.add(id(other))
             flag = [] if other else ["ambiguous" if not ks or mine[ks[0]] > 1 or theirs[ks[0]] > 1 else "one_pass"]
             cells = {f: _cell(blocks, r[f], other[f] if other else None, flag) for f in FIELDS}
-            if not any(c["src"] for c in cells.values()):   # 按展示值的出处判断（第二遍备选值的出处不算）
+            if not (cells["addr"]["src"] or cells["name"]["src"]):   # 按展示值的出处判断（第二遍备选值的出处不算）；只有倍率等引用了注释的也算没出处
                 flag.append("no_source")
                 cells = {f: _cell(blocks, r[f], other[f] if other else None, flag) for f in FIELDS}
             out.append({"cells": cells, "flag": flag} if flag else {"cells": cells})
@@ -373,7 +406,7 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
         h = heads.setdefault(_area(blocks[i]), [])
         if sum(len(_line(j, blocks[j])) for j in h) < HEAD_CHARS:
             h.append(i)
-    prompts = [_prompt(blocks, part, heads, notes(blocks, part, keep)) for part in parts]
+    prompts = [_prompt(blocks, part, heads, notes(blocks, part, keep), edges(blocks, part, keep)) for part in parts]
     est = sum(PASSES * _call_cny(_msgs(p), ic) for p in prompts)
     if est > cap_cny:
         return Outcome(None, TOO_COSTLY.format(cap=cap_cny, est=est), 0, 0.0)
@@ -384,8 +417,9 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
     try:
         while todo:
             part, no = todo.pop(0), no + 1
-            refs = notes(blocks, part, keep)
-            prompt = _prompt(blocks, part, heads, refs)
+            refs, edge = notes(blocks, part, keep), edges(blocks, part, keep)
+            prompt = _prompt(blocks, part, heads, refs, edge)
+            refs = [*refs, *edge[0], *edge[1]]
             try:
                 rows += compare(blocks, *(ask(prompt, part, refs, no, p) for p in range(1, PASSES + 1)))
             except TooLong:   # 写不下就对半拆，两遍都重来（两遍看到的内容要一样才好比对）；多花的费用照样受单次上限管

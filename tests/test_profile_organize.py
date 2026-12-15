@@ -167,6 +167,54 @@ class OrganizeTest(unittest.TestCase):
         keep = list(range(92))
         self.assertEqual(PO.notes(bl, PO.chunk(bl, keep)[0], keep), [90, 91])
 
+    def test_note_distance_counts_rows(self):
+        bl = [{"sheet": "S", "row": r, "col": c, "text": "x"} for r in range(1, 91) for c in range(1, 11)]
+        bl += [{"sheet": "S", "row": r, "col": 1, "text": t} for r, t in ((91, "注：" + "长" * PO.NOTE_CHARS), (92, "注：读数除以 10"))]
+        keep = list(range(len(bl)))
+        self.assertEqual([PO.notes(bl, p, keep) for p in PO.chunk(bl, keep)[:2]], [[901], [901]])   # 格子多不算远；太长的一条跳过，后面的照带
+        far = [{"page": 1, "line": i, "text": "x"} for i in range(PO.NOTE_LINES + 50)] + [{"page": 9, "line": 1, "text": "注：读数除以 10"}]
+        self.assertEqual(PO.notes(far, list(range(40)), list(range(len(far)))), [])
+
+    def test_word_table_gets_notes_outside_it(self):
+        bl = [{"para": 1, "text": "注：别的章节"}, *({"para": i, "text": "x"} for i in range(2, 9)), {"para": 9, "text": "用功能码 04 读"}]
+        bl += [{"table": 1, "row": r, "col": c, "text": "x"} for r in range(1, 4) for c in (1, 2)] + [{"para": 10, "text": "实际值 = 读数 / 10"}]
+        self.assertEqual(PO.notes(bl, list(range(9, 15)), list(range(len(bl)))), [8, 15])
+
+    def test_point_split_between_chunks(self):
+        """名称在上一片末行、地址在下一片首行：两片都看得到对方几行，归地址所在的那片，只出一行。"""
+        bl = [{"page": 1, "line": i, "text": f"x{i}"} for i in range(80)]
+        keep = list(range(80))
+        a, b = PO.chunk(bl, keep)
+        self.assertEqual((PO.edges(bl, a, keep), PO.edges(bl, b, keep)), (([], [40, 41, 42, 43]), ([36, 37, 38, 39], [])))
+        p = PO._prompt(bl, b, {"doc": []}, [], PO.edges(bl, b, keep))
+        self.assertLess(p.index('"x39"'), p.index("本片文字"))
+        text = json.dumps({"rows": [{"name": ["模式", 0.9, [39]], "addr": ["34", 0.9, [40]]}]})
+        self.assertEqual([len(PO.parse_rows(text, set(x), {*e[0], *e[1]})) for x, e in ((a, PO.edges(bl, a, keep)), (b, PO.edges(bl, b, keep)))], [0, 1])
+
+    def test_row_citing_only_a_note_survives(self):
+        """名称、地址没写出处，只有倍率引用了片外注释：行要留下，并标没有出处。"""
+        bl = [*blocks(60), {"sheet": "点表", "row": 99, "col": 1, "text": "注：读数除以 10"}]
+        note = len(bl) - 1
+        seen = []
+
+        def reply(p):
+            seen.append("注释参考" in p)
+            return rows_for(p, lambda r: {**r, "name": [r["name"][0], 0.9, []], "addr": [r["addr"][0], 0.9, []], "scale": [0.1, 0.9, [note]]})
+        rows = run(FakeModel(reply), bl).result["rows"]
+        self.assertEqual((len(rows), seen[0], rows[0]["cells"]["scale"]["src"][0]["b"]), (60, True, note))   # 片外注释真的传给了模型、出处也留着
+        self.assertTrue(all(r["flag"] == ["no_source"] for r in rows))
+
+    def test_one_pass_value_is_shown(self):
+        out = run(FakeModel(rows_for, lambda p: rows_for(p, lambda r: {**r, "fc": ["04", 0.9, r["addr"][2]]})))
+        c = out.result["rows"][0]["cells"]["fc"]
+        self.assertEqual((c["v"], c["alt"], c["flag"]), ("04", None, ["disagree", "low_conf"]))   # 空的那遍不盖掉有值的
+
+    def test_loose_pairing_needs_unique_rows(self):
+        dup = lambda p: json.dumps({"rows": [r for r in json.loads(rows_for(p))["rows"] for _ in (1, 2)]}, ensure_ascii=False)   # noqa: E731
+        with_fc = lambda p: rows_for(p, lambda r: {**r, "fc": ["03", 0.9, r["addr"][2]]})   # noqa: E731
+        rows = run(FakeModel(with_fc, dup)).result["rows"]
+        self.assertEqual((len(rows), all(r.get("flag") for r in rows)), (9, True))   # 一对多：不猜，全标
+
     def test_chunk_row_limit_and_key_list(self):
         pdf = [{"page": 1, "line": i, "text": "x"} for i in range(100)]
         self.assertEqual([len(p) for p in PO.chunk(pdf, list(range(100)))], [40, 40, 20])
