@@ -8943,6 +8943,12 @@
                 "band": false,
                 "extra_points": false,
                 "label": "压缩空气总管",
+                "model": {
+                  "params": {
+                    "dn": 80
+                  },
+                  "type": "pipe"
+                },
                 "name": "header.air",
                 "points": [
                   {
@@ -15545,6 +15551,19 @@
             "description": "中文名",
             "title": "Label",
             "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "3D 模型 { type, params }；null = 一体机内含件，要有宿主，不能单独上图",
+            "title": "Model"
           },
           "name": {
             "description": "模板名（assets[].template）",

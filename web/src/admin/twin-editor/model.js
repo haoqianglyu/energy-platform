@@ -12,8 +12,8 @@ export const OVERLAY_SCHEMA = 'newco.twin.overlay/1'
 export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 api_admin_twin.MAX_BYTES）
 import { followPipes, followEnds } from './bends.js'
 import { SCHEMATIC_TYPES } from './library.js'
-import { mergeBindings } from './bind.js'
-import { templatePorts, portSide, inlinePorts, routes2D, portOffset, box2D } from '../../twin/ports.js'
+import { mergeBindings, refOf, META_TYPES } from './bind.js'
+import { tplOf, templatePorts, portSide, inlinePorts, routes2D, portOffset, box2D } from '../../twin/ports.js'
 import { MEDIA, autoLook } from '../../twin/state.js'
 
 const NODES = ['views', '2d', 'nodes']
@@ -113,7 +113,7 @@ export function hideNode(ov, id) {
 }
 
 /** 恢复：assets.hide 去掉 id；有 stash（本次打开期间隐藏的）就把拿掉的项放回去（已有的不覆盖）。auto / own：自动底图、它收窄过的接口（同 applyOverlay） */
-export function restoreNode(ov, id, stash, auto, own) {
+export function restoreNode(ov, id, stash, auto, own, types) {
   const o = clone(ov), hide = getIn(o, ['assets', 'hide'])
   if (Array.isArray(hide)) {
     const left = hide.filter((h) => h !== id)
@@ -123,7 +123,7 @@ export function restoreNode(ov, id, stash, auto, own) {
   for (const [k, path] of Object.entries(HIDE_DROP)) {
     if (stash?.[k] !== undefined && getIn(o, [...path, id]) === undefined) setIn(o, [...path, id], clone(stash[k]))
   }
-  if (!isManual(o)) { unsetIn(o, ['assets', 'patch', id, 'ports']); return o }   // ports 只在手画管道时加宽过，交还自动以后不带回来
+  if (!isManual(o)) { if (Array.isArray(getIn(o, ['assets', 'patch', id, 'ports']))) unsetIn(o, ['assets', 'patch', id, 'ports']); return o }   // 手画管道时加宽过的 ports，交还自动以后不带回来（null = 换过模板，留着）
   // 连着它的管道跟着回来：自动时替它接通的那根（id 是「a+b」，两头正是 a、b 的头）换回原来的两根；口这段时间接了别的管的，那根不要了
   const ps = manualPipes(o), mine = ps.filter((p) => touches(p, id)), byId = new Map(ps.map((p) => [p.id, p])), hid = hiddenOf(o)
   const bridged = (p) => {
@@ -133,7 +133,7 @@ export function restoreNode(ov, id, stash, auto, own) {
   }
   const rest = ps.filter((p) => !mine.includes(p) && !bridged(p))
   // 占接口的只有真画得出来的：连着别的隐藏设备的、一头的设备已经从清单里没了的，不能挤掉图上正画着的
-  const devs = auto && new Map(applyOverlay(auto, o).devices.map((d) => [d.id, d]))
+  const devs = auto && new Map(applyOverlay(auto, o, types).devices.map((d) => [d.id, d]))
   const on = (p) => [p.from, p.to].every((e) => { const m = endOf(e), d = m && devs?.get(m[0]); return !!m && !hid.has(m[0]) && (!devs || (!!d && templatePorts(d).includes(m[1]))) })
   const used = usedPorts(rest.filter(on))
   const back = mine.filter((p) => !used.has(p.from) && !used.has(p.to))
@@ -207,7 +207,8 @@ export function unplacedIds(layout, ov, ctx) {
  *  管道（F2）：自动时去掉连着隐藏设备的，隐藏的设备恰好一进一出、介质相同就把前后两台接起来（twin_store._bridge）；
  *  manual 时整套用改动层的 topology.pipes，接口不在模板里的、被后画的管占了的去掉（twin_store），再按 compile_site 的规则
  *  去掉重复 id、两端同一个口、介质不认识的，工艺连线按管道重算。
- *  绑点位（F4b）：改动层 bindings 合到 devices[].points（bind.mergeBindings）。不处理换模板（保存后的服务端预览会带上） */
+ *  绑点位（F4b）：改动层 bindings 合到 devices[].points（bind.mergeBindings）。换模板、压力带（F4c）：patch 的 template / band；
+ *  模板清单没读到（types 里没有这个模板）时照旧画原来的 */
 export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   const lay = clone(auto)
   if (ov?.schema !== OVERLAY_SCHEMA) ov = {}
@@ -224,7 +225,7 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
     relink = br.n > 0
     lay.topology.pipes = br.pipes.filter((p) => !touch(p))
   }
-  const byid = new Map(lay.devices.map((d) => [d.id, d]))
+  const byid = new Map(lay.devices.map((d) => [d.id, d])), swapped = new Set()
   for (const [k, p] of Object.entries(obj(oa.patch))) {
     if (!byid.has(k) || !isObj(p)) continue
     for (const f of ['name', 'tag']) {
@@ -232,12 +233,21 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
       if (p[f] === null) delete byid.get(k)[f]
       else byid.get(k)[f] = p[f]
     }
+    if (p.band === null) delete byid.get(k).band
+    else if (p.band !== undefined) byid.get(k).band = clone(p.band)
+    if (typeof p.template === 'string' && p.template !== tplOf(byid.get(k)) && types?.[p.template]) { retype(byid.get(k), p.template, types); swapped.add(k) }
+  }
+  // 换了模板：自动的管道里接口对不上的去掉（twin_store 同样去掉；手画的在 manualMerge 里按模板判）
+  if (swapped.size && Array.isArray(lay.topology?.pipes)) {
+    const on = (e) => !swapped.has(e?.[0]) || templatePorts(byid.get(e[0])).includes(e[1]), n = lay.topology.pipes.length
+    lay.topology.pipes = lay.topology.pipes.filter((p) => on(p.a) && on(p.b))
+    if (lay.topology.pipes.length < n) relink = true
   }
   // add：同 twin_store.apply——没有 id、和底图（含隐藏的）同 id 的忽略；人加的节点没有设备行
   for (const a of arr(oa.add)) {
     if (!isObj(a) || typeof a.id !== 'string' || ids.has(a.id) || hidden.has(a.id)) continue
     const t = obj(types?.[a.template])
-    const dev = { ...Object.fromEntries(['name', 'tag'].filter((k) => a[k] != null).map((k) => [k, a[k]])), id: a.id, type: t.type || 'sensor', template: a.template, type_label: t.label, points: {} }
+    const dev = { ...Object.fromEntries(['name', 'tag'].filter((k) => a[k] != null).map((k) => [k, a[k]])), id: a.id, type: t.type || 'sensor', template: a.template, type_label: t.label, points: {}, ...(a.band != null && { band: clone(a.band) }), ...(t.model && { model3d: clone(t.model) }) }
     if (t.type === 'part' || a.view === '3d') dev.view = '3d'
     lay.devices.push(dev); ids.add(a.id)
   }
@@ -269,6 +279,21 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   if (Object.keys(v2d).length) lay.view2d = v2d
   else delete lay.view2d
   return lay
+}
+
+/** 换图元画法（twin_site.compile_site 按新模板重算的那几项）：类型、3D 模型、留下来的绑定和它们的名称单位 */
+function retype(d, name, types) {
+  const was = types[tplOf(d)], t = types[name], spec = (x, k) => x?.points?.find((p) => p.key === k)
+  Object.assign(d, { template: name, type: t.type, type_label: t.label })
+  if (t.model) d.model3d = clone(t.model)
+  else if (t.model === null) d.model3d = null
+  const keep = Object.entries(obj(d.points)).filter(([k]) => !t.points || t.extra || spec(t, k)), old = obj(d.values_meta)
+  d.points = Object.fromEntries(keep)
+  if ('has_points' in d) d.has_points = keep.length > 0
+  // 原来模板里没有的测点（通用卡片），名称单位写在绑定里，跟着走
+  const meta = Object.fromEntries(keep.map(([k]) => [k, { ...Object.fromEntries(['label', 'unit', 'dp', 'ma'].filter((f) => spec(t, k)?.[f] != null).map((f) => [f, spec(t, k)[f]])), ...(was?.points && !spec(was, k) && old[k]) }]))
+  if (keep.length && META_TYPES.has(t.type)) d.values_meta = meta
+  else delete d.values_meta
 }
 
 /** twin_store._place：人摆过的原样；其余用底图坐标，和已占的重叠就沿同一行往右挪；底图没坐标的放到最下面一行 */
@@ -423,7 +448,7 @@ function linksOf(lay) {
 export function allowedPorts(dev, ov, own) {
   if (!dev) return []
   const tp = templatePorts(dev), add = addedOf(ov).find((a) => a.id === dev.id), pt = getIn(ov, ['assets', 'patch', dev.id, 'ports'])
-  const mine = add ? add.ports : Array.isArray(pt) ? pt : own?.[dev.id]
+  const mine = add ? add.ports : pt === null ? null : Array.isArray(pt) ? pt : own?.[dev.id]   // null：换过模板，底图按原模板收窄的不作数
   return Array.isArray(mine) ? tp.filter((p) => mine.includes(p)) : tp
 }
 /** 同一个接口被两根管占着：留后画的（同 twin_store） */
@@ -638,12 +663,12 @@ export function setPipeMedium(ov, layout, id, medium) {
   if (p && medium in MEDIA) p.medium = medium
   return o
 }
-/** 把管道交还自动：topology 整段删掉、views.2d.pipes 删掉；手画时加宽过的接口（assets.patch.ports，只有 widen 会写）也收回，免得和自动管道抢口、误报没接 */
+/** 把管道交还自动：topology 整段删掉、views.2d.pipes 删掉；手画时加宽过的接口（assets.patch.ports，widen 写的数组；null 是换模板写的，留着）也收回，免得和自动管道抢口、误报没接 */
 export function giveBackPipes(ov) {
   const o = clone(ov)
   delete o.topology
   unsetIn(o, ['views', '2d', 'pipes'])
-  for (const id of Object.keys(obj(getIn(o, ['assets', 'patch'])))) unsetIn(o, ['assets', 'patch', id, 'ports'])
+  for (const id of Object.keys(obj(getIn(o, ['assets', 'patch'])))) if (Array.isArray(getIn(o, ['assets', 'patch', id, 'ports']))) unsetIn(o, ['assets', 'patch', id, 'ports'])
   return o
 }
 /** 把一进一出的图元串进管道：这根管断成两段，前一段 id 不变、接到图元的进口，后一段（newId）从图元的出口接到原来的终点；
@@ -671,4 +696,80 @@ function mergeThrough(pipes, dev) {
   const ins = near.filter((p) => p.to === ref(id, inl.in) && endOf(p.from)?.[0] !== id), outs = near.filter((p) => p.from === ref(id, inl.out) && endOf(p.to)?.[0] !== id)
   if (near.length !== 2 || ins.length !== 1 || outs.length !== 1 || endOf(ins[0].from)[0] === endOf(outs[0].to)[0]) return null
   return { keep: { ...ins[0], to: outs[0].to }, gone: [ins[0], outs[0]] }
+}
+
+// ---------------- F4c：换模板、压力带（编辑器设计 §4.4） ----------------
+/** 换图元的模板：本站设备写 assets.patch[id].template（和自动底图一样就删掉），示意图元直接改 assets.add 那一项。
+ *  ports: null 去掉底图按原模板收窄的接口；新模板没有的测点解除绑定，没有的接口上的手画管道（连走线）一起删；不是储气罐就不留压力带。
+ *  layout：改之前图上的样子；types：typesOf(模板清单)，没读到清单不改 */
+export function setTemplate(ov, id, name, { auto, layout }, types) {
+  const o = clone(ov), d = layout?.devices?.find((x) => x.id === id), t = types?.[name]
+  if (!d || !t || tplOf(d) === name) return o
+  const led = autoDev({ auto }, id), add = addedOf(o).find((a) => a.id === id), P = ['assets', 'patch', id], was = types[tplOf(d)]
+  if (add) { add.template = name; delete add.ports; if (t.type !== 'tank') delete add.band }
+  else {
+    const back = name === tplOf(led)
+    for (const [k, v] of [['template', name], ['ports', null]]) if (back) unsetIn(o, [...P, k]); else setIn(o, [...P, k], v)
+    if (t.type !== 'tank') unsetIn(o, [...P, 'band'])
+  }
+  const has = (x, k) => !!x?.points?.some((p) => p.key === k), base = obj(led.points), b = { ...obj(getIn(o, ['bindings', id])) }
+  for (const k of new Set([...Object.keys(base), ...Object.keys(b)])) {
+    const old = has(was, k) || was?.extra
+    if (!has(t, k) && !t.extra) { if (k in base) b[k] = null; else delete b[k]; continue }
+    if (b[k] === null && !old) delete b[k]   // 上次换模板时解除的，换回来就恢复
+    const ref = refOf(d.points?.[k]), back = !add && name === tplOf(led) && ref === refOf(base[k])
+    if (!has(t, k)) {   // 新模板不认识的测点（通用卡片）：名称单位跟绑定一起存，看板没处取
+      const m = d.values_meta?.[k] || was?.points?.find((p) => p.key === k)
+      if (ref && !back && typeof b[k] !== 'object') b[k] = { point: ref, ...Object.fromEntries(['label', 'unit'].filter((f) => m?.[f]).map((f) => [f, m[f]])) }
+    } else if (isObj(b[k]) && !has(was, k)) {   // 上面那样补过名称单位、又换回认识它的模板：还原
+      const p = t.points.find((x) => x.key === k)
+      if (back) delete b[k]
+      else if (Object.keys(b[k]).every((f) => f === 'point' || b[k][f] === p[f])) b[k] = ref
+    }
+  }
+  if (Object.keys(b).length) setIn(o, ['bindings', id], b)
+  else unsetIn(o, ['bindings', id])
+  if (isManual(o)) {
+    const ports = templatePorts({ template: name }), bad = (e) => { const m = endOf(e); return m?.[0] === id && !ports.includes(m[1]) }
+    const gone = manualPipes(o).filter((p) => bad(p.from) || bad(p.to))
+    o.topology.pipes = o.topology.pipes.filter((p) => !gone.includes(p))
+    // 留下来的管道：接口在图元上的位置变了，拖过的拐点线头就对不上，回到自动走线
+    const look = autoLook(layout), nd = { ...d, template: name, type: t.type }, at = (x, p) => String(portOffset(x, p, box2D(x, look)))
+    const off = (e) => { const m = endOf(e); return m?.[0] === id && at(d, m[1]) !== at(nd, m[1]) }
+    dropRoutes(o, [...gone, ...manualPipes(o).filter((p) => off(p.from) || off(p.to))].map((p) => p.id).filter((k) => typeof k === 'string'))
+  }
+  return o
+}
+/** 换模板会丢什么：{ pipes: 少几根管道（hid：其中几根连着隐藏的设备、现在没画）, routes: 几根的手工走线回到自动, binds: 解除的测点名, band: 压力带没了 }。before / after：换之前、之后的布局 */
+export function templateLoss(ov, next, before, after, id, types) {
+  const d = before.devices.find((x) => x.id === id), e = after.devices.find((x) => x.id === id), was = types?.[tplOf(d)]
+  const left = new Set(livePipes(next, after).map((p) => p.id)), name = (k) => was?.points?.find((p) => p.key === k)?.label || d.values_meta?.[k]?.label || k
+  const seen = livePipes(ov, before).filter((p) => !left.has(p.id)).length, kept = new Set(manualPipes(next)), ids = new Set([...kept].map((p) => p.id)), r0 = routesOf(ov), r1 = routesOf(next)
+  const hid = isManual(ov) ? Math.max(0, manualPipes(ov).length - kept.size - seen) : 0
+  return { pipes: seen + hid, hid, routes: Object.keys(r0).filter((k) => ids.has(k) && !(k in r1)).length, binds: Object.keys(obj(d.points)).filter((k) => !(k in obj(e?.points))).map(name), band: !!d.band && !e?.band }
+}
+
+export const BAND = [['low_mpa', '下限'], ['load_mpa', '加载'], ['unload_mpa', '卸载'], ['high_mpa', '上限']]
+/** 压力带四个数（输入框里的字）→ { band } 或 { err }；四个都空 = { band: null }（不要压力带） */
+export function parseBand(f) {
+  const s = BAND.map(([k]) => String(f[k] ?? '').trim())
+  if (s.every((x) => !x)) return { band: null }
+  if (s.some((x) => !x)) return { err: `还差${BAND.filter((_, i) => !s[i]).map(([, t]) => t).join('、')}，四个数都填上才画` }
+  const v = s.map(Number)
+  if (v.some((x) => !Number.isFinite(x) || x < 0)) return { err: '要填不小于 0 的数' }
+  if (v[3] > 10) return { err: '单位是 MPa：7 bar 填 0.7' }
+  if (!(v[0] <= v[1] && v[1] < v[2] && v[2] <= v[3])) return { err: '要从小到大：下限 ≤ 加载 < 卸载 ≤ 上限' }
+  return { band: Object.fromEntries(BAND.map(([k], i) => [k, v[i]])) }
+}
+/** 改压力带：四个数换掉，别的说明（手写的 low_note…）留着；刻度范围 scale 装不下新的数就去掉（看板按上下限自己定） */
+export function setBand(ov, id, band, auto) {
+  const o = clone(ov), add = addedOf(o).find((a) => a.id === id), led = autoDev({ auto }, id).band, P = ['assets', 'patch', id, 'band']
+  const cur = add ? add.band : getIn(o, P) ?? led
+  const next = band && { ...obj(cur), ...band }
+  if (next && !(Array.isArray(next.scale) && next.scale[0] <= next.low_mpa && next.scale[1] >= next.high_mpa)) delete next.scale
+  if (add) { if (next) add.band = next; else delete add.band }
+  else if (next) setIn(o, P, next)
+  else if (led) setIn(o, P, null)
+  else unsetIn(o, P)
+  return o
 }

@@ -373,6 +373,19 @@ class AdminTwinDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": 3})
         self.assertEqual((r.status_code, r.json()["code"]), (409, "state_changed"))
 
+    def test_bad_band_blocks_publish(self):
+        """F4c：压力带少一个数、顺序反了、不是数 → 草稿能存，发布 422（看板和 3D 画压力条要四个数都在）；改对了能发布。"""
+        add = lambda band: ov(assets={"add": [{"id": "m-tank0001", "template": "tank.vertical", "name": "备用罐", "band": band}]})
+        good = {"low_mpa": 0.5, "load_mpa": 0.6, "unload_mpa": 0.7, "high_mpa": 0.8}
+        for bad in ({k: v for k, v in good.items() if k != "high_mpa"}, {**good, "load_mpa": 0.75}, {**good, "low_mpa": "0.5"}, {**good, "low_mpa": True}):
+            self.save(add(bad))
+            r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()})
+            self.assertEqual((r.status_code, [(i["code"], i.get("ref")) for i in r.json()["detail"] if i["level"] == "error"]), (422, [("bad_band", "m-tank0001")]), bad)
+        self.save(ov(assets={"add": [{"id": "m-filter01", "template": "filter.line", "name": "过滤器", "band": {"low_mpa": 0.5}}]}))   # 不是储气罐：不画压力带，不拦
+        self.assertNotIn("bad_band", self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}).text)
+        self.save(add({**good, "low_note": "待确认"}))
+        self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
+
     def test_move_summary_counts_only_real_moves(self):
         """E3d：「移动」只数位置真变了的——状态里草稿摘要和发布摘要都是。冷站（底图自带 2D 坐标，走 base2d）；
         空压站（编辑器固化时把自动位置记在 views.2d.auto）。没挪的那些不算。"""

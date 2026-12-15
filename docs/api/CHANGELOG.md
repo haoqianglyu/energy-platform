@@ -28,6 +28,11 @@
 
 接口形状不变：`scale` 格的 `flag` 多 `scale_mixed`（同一列写的都是放大倍数，有的行取了倒数、有的照抄，两边都标）。
 
+## 2026-12-15 · 孪生图编辑器 F4c：模板清单带 3D 模型，发布校验压力带
+
+- `GET /api/admin/projects/{station_id}/twin/library`：`templates` 每项多 `model`（`{ type, params }`；一体机内含件为 null）。编辑器换模板后 3D 预览要用。
+- 草稿预览、导入、发布的问题清单多一种 `bad_band`（错误）：图上的压力带没有下限、加载、卸载、上限四个数，或顺序不对。带着它不能发布（422 `twin_invalid`）。已经发布的照旧显示，清单里记成提醒。
+
 ## 2026-12-15 · P2-30c：点表 AI 整理对照原文查漏行、错行（开关 `PROFILE_AI_IMPORT`，默认 0）
 
 接口形状不变（`openapi.json` 无变化），开关开时整理结果多几种取值：

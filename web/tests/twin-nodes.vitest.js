@@ -259,3 +259,12 @@ test.each(['h', 'v'])('过滤器读数不截断，长名字时先去掉位号；
   const a = await node('过滤器', 'F-1', 6, { severity: 'critical', title: '压差高' })
   expect(a.find('.tw-st.tw-al').text()).toContain('严重'); expect(a.text()).not.toContain('kPa')
 })
+
+// F4c：手写的草稿、旧版本里压力带可能缺一个数 → 只是不画压力条，整张图照画
+test('压力带缺一个数：罐照画、不画压力条，别的图元不受影响', async () => {
+  const at = async (band) => { w?.unmount(); w = mount(TwinProcess2D, { props: { layout: { devices: solo.devices.map((d) => (d.id === 'v1' ? { ...d, band } : d)), links: solo.links }, live: { devices: {} }, orient: 'h' } }); await flushPromises(); return w }
+  const full = { low_mpa: 0.52, high_mpa: 0.78, load_mpa: 0.57, unload_mpa: 0.75 }
+  expect((await at(full)).find('.tw-node[data-id="v1"] .tw-bar').exists()).toBe(true)
+  const { load_mpa, ...half } = full
+  for (const b of [half, { ...full, high_mpa: 'x' }]) { await at(b); expect(w.find('.tw-bar').exists()).toBe(false); expect(w.findAll('.tw-node').length).toBe(solo.devices.length) }
+})

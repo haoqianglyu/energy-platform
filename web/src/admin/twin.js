@@ -45,6 +45,7 @@ export function issueText(i, named = false) {
     if (named) m = m.replace(new RegExp(`^${esc}(（[^）]*）)?：`), '')
     m = m.replace(new RegExp(`^${esc}\\.(part_of|select|status_of) `), (_, k) => (named ? REF_KEY[k] : `${ref} 的${REF_KEY[k]}`))
   }
+  if (i.code === 'bad_band') m = '压力带的数不对：要有下限、加载、卸载、上限四个数，从小到大'
   if (i.code === 'unbound_point') m = m.replace(/必绑测点 (\S+?)（(.*?)）未绑/, (_, k, label) => `必绑测点「${label || k}」还没绑`)
   if (i.code === 'open_port') m = m.replace(/接口 (\S+) 没有连接（管路敞口或漏配拓扑）/, (_, p) => `${portName(p).replace(/[\da-zA-Z]$/, '$& ')}没接管道（管道敞口，或拓扑里漏了这根管）`)
   return m

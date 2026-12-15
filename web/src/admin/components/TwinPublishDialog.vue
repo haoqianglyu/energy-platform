@@ -11,7 +11,7 @@ import { twinErr, issueRow, SHEET } from '../twin.js'
 import TwinIssues from './TwinIssues.vue'
 
 const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number, locate: Boolean, view3d: Boolean, place: String })   // view3d：编辑器里给「先看 3D」（关掉弹窗切到 3D 预览）
-const emit = defineEmits(['update:open', 'published', 'conflict', 'locate', 'view3d', 'bind'])
+const emit = defineEmits(['update:open', 'published', 'conflict', 'locate', 'view3d', 'bind', 'fix'])
 // stale：发布时遇到 409（别人改了 / 已经发布了），页签已重新载入，但这里的问题清单还是旧草稿的——发布按钮锁住，要关掉重开才能再发
 const issues = ref(null), note = ref(''), busy = ref(false), error = ref(''), devices = ref([]), stale = ref(false)
 watch(() => props.open, async (o) => {
@@ -57,7 +57,7 @@ async function go() {
           <div class="flex items-center gap-2 px-4 py-2 font-medium" :class="errors ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning-ink'">
             <component :is="errors ? CircleX : TriangleAlert" class="size-4" />{{ errors ? `${errors} 个错误 · 要先解决` : `${rows.length} 个提醒 · 可以带着发布` }}
           </div>
-          <TwinIssues :rows="rows" :locate="locate" :bind="locate" :place="locate ? undefined : place" @bind="(id, k) => emit('bind', id, k)" class="max-h-56 overflow-y-auto" @locate="(id) => emit('locate', id)" />
+          <TwinIssues :rows="rows" :locate="locate" :bind="locate" :place="locate ? undefined : place" @bind="(id, k) => emit('bind', id, k)" @fix="(id, k) => emit('fix', id, k)" class="max-h-56 overflow-y-auto" @locate="(id) => emit('locate', id)" />
         </div>
         <label v-if="!errors" class="flex flex-col gap-1.5">
           <span><span class="font-medium">备注</span><span class="text-muted-foreground">（选填，写给以后翻版本记录的人；不填就用上面的改动摘要）</span></span>

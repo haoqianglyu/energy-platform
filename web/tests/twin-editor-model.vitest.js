@@ -21,7 +21,7 @@ const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.freeze(o); 
 
 /** 同 tests/test_twin_editor_cases.py 的 slim */
 function slim(lay, routes = false) {
-  const out = { devices: lay.devices.map((d) => Object.fromEntries(['id', 'name', 'tag', 'type', 'template', 'view'].filter((k) => k in d).map((k) => [k, d[k]])
+  const out = { devices: lay.devices.map((d) => Object.fromEntries(['id', 'name', 'tag', 'type', 'template', 'view', 'band', 'type_label'].filter((k) => k in d).map((k) => [k, d[k]])
     .concat(Object.keys(d.points || {}).length ? [['points', Object.fromEntries(Object.entries(d.points).map(([k, v]) => [k, v.point || v]))]] : [], d.values_meta ? [['values_meta', d.values_meta]] : []))),
     links: lay.links, topology: { pipes: lay.topology.pipes.map(({ id, a, b }) => ({ id, a, b })) } }
   if (typeof lay.title === 'string') out.title = lay.title

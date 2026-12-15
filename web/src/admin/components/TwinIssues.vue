@@ -6,9 +6,12 @@
 import { CircleX, TriangleAlert, Info } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import { LEVEL } from '../twin.js'
-import { bindKey } from '../twin-editor/bind.js'
+import { bindKey, fixKey } from '../twin-editor/bind.js'
 const props = defineProps({ rows: Array, locate: Boolean, showPath: Boolean, place: String, bind: Boolean })
-const emit = defineEmits(['locate', 'bind'])
+const emit = defineEmits(['locate', 'bind', 'fix'])
+// 「去解决」（F4c）：进编辑器 ?fix=pipe / broken / band；断头管道不指着某一台，不带 select
+const fixTo = (i) => `${props.place}?${fixKey(i) !== 'broken' ? `select=${encodeURIComponent(i.dev)}&` : ''}fix=${fixKey(i)}`
+const canFix = (i) => !!fixKey(i) && (!!i.dev || fixKey(i) === 'broken')
 // 整行的回车 / 空格 = 定位；焦点在行里的「去摆放」链接上时不拦，让链接照常跳转
 function rowKey(e, i) { if (e.target !== e.currentTarget || !(props.locate && i.dev)) return; e.preventDefault(); emit('locate', i.dev) }
 const ICON = { error: [CircleX, 'text-destructive'], warn: [TriangleAlert, 'text-warning-ink'], info: [Info, 'text-muted-foreground'] }
@@ -29,6 +32,8 @@ const ICON = { error: [CircleX, 'text-destructive'], warn: [TriangleAlert, 'text
       <button v-else-if="bind && i.dev && bindKey(i)" type="button" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline" data-testid="twin-issue-bind" @click.stop="emit('bind', i.dev, bindKey(i))">去绑定</button>
       <RouterLink v-else-if="place && i.dev && bindKey(i)" :to="`${place}?select=${encodeURIComponent(i.dev)}&bind=${encodeURIComponent(bindKey(i))}`" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline"
                   data-testid="twin-issue-bind" @click.stop>去绑定</RouterLink>
+      <button v-else-if="bind && canFix(i)" type="button" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline" data-testid="twin-issue-fix" @click.stop="emit('fix', i.dev, fixKey(i))">去解决</button>
+      <RouterLink v-else-if="place && canFix(i)" :to="fixTo(i)" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline" data-testid="twin-issue-fix" @click.stop>去解决</RouterLink>
     </li>
   </ul>
 </template>

@@ -27,7 +27,7 @@ def auto_base(name):
 
 def slim(lay: dict, routes: bool = False) -> dict:
     """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。routes：改动层里有手工走线的样例，连走线和介质一起比。"""
-    out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view", "points", "values_meta") if d.get(k)} for d in lay["devices"]],
+    out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view", "points", "values_meta", "band", "type_label") if d.get(k)} for d in lay["devices"]],
            "links": lay["links"],
            "topology": {"pipes": [{"id": p["id"], "a": p["a"], "b": p["b"]} for p in lay["topology"]["pipes"]]}}
     if isinstance(lay.get("title"), str):
@@ -183,6 +183,15 @@ class EditorCasesTest(unittest.TestCase):
         g = {d["id"]: d for d in by["F4b 通用卡片：换测点带名称单位、解除一个"]["devices"]}["ai-chw"]
         self.assertEqual((g["points"]["dp_kpa"], g["values_meta"]["dp_kpa"]), ("fm-chw:flow_m3h", {"label": "冷冻水流量", "unit": "m³/h"}))
         self.assertNotIn("tower2_out_c", g["points"])
+        # F4c 换模板、压力带
+        x = by["F4c 换模板：自动管道里接口对不上的去掉，测点名对得上的绑定留着；压力带"]
+        d = {d["id"]: d for d in x["devices"]}
+        self.assertEqual((d["hdr"]["type"], d["hdr"]["points"], d["c1"]["type"], d["c1"]["values_meta"]["energy"]["label"]),
+                         ("header", {"p": "ai8-01:p_outlet"}, "sensor", "有功总电能"))
+        self.assertEqual(d["v1"]["band"]["unload_mpa"], 0.7)
+        self.assertFalse([p for p in x["topology"]["pipes"] if {"hdr", "c1"} & {p["a"][0], p["b"][0]}])
+        m = by["F4c 手画管道时换模板：同一个接口名的管道留着，其余去掉"]
+        self.assertEqual([p["id"] for p in m["topology"]["pipes"]], ["p4"])
         # F1 示意图元（assets.add）：有坐标的照摆、图幅跟着撑大；没坐标的落到最下面一行；和底图同 id、没 id 的忽略
         air = by["F1 空压站固化后加示意图元：储气罐、车间有坐标，名称位号照给；图幅撑大"]
         self.assertEqual(air["view2d"]["nodes"]["m-shop0001"], [1500, 700])
