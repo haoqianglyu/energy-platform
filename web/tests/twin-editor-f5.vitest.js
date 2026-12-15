@@ -152,6 +152,10 @@ describe('旋转（F6）', () => {
     await click('twin-save'); expect(api.twinSaveDraft.mock.calls.at(-1)[2].views['2d'].nodes.chwp1).toEqual([520, 505, 90])
     await press('z', { metaKey: true }); await press('z', { metaKey: true }); expect(at('chwp1')).toEqual([520, 505, -90]); expect(canvas().props('layout').view2d.pipes).toEqual(DOC.views['2d'].pipes)
   })
+  test('预览里按 ⇧R 不转', async () => {
+    await open({ draft: { mode: 'overlay', content: CONV() } }); canvas().vm.$emit('select', 'chwp1'); await settle(); await click('twin-mode-2d'); await press('R', { shiftKey: true })
+    await click('twin-mode-edit'); expect(at('chwp1')).toEqual([520, 505, -90])
+  })
   test('冷机不能转：没有按钮，⇧R 说明原因；几台一起转时跳过', async () => {
     await open({ draft: { mode: 'overlay', content: CONV() } }); canvas().vm.$emit('select', 'ch1'); await settle(); expect($('twin-rotate')).toBeNull(); expect($('twin-mini-rotate')).toBeNull()
     await press('R', { shiftKey: true }); expect(toast.mock.calls.at(-1)[0]).toContain('不能转'); expect(at('ch1')).toEqual(DOC.views['2d'].nodes.ch1)
