@@ -26,9 +26,9 @@
 //   拖区域框时框里的设备和文字一起走。都只抛事件（mark-*），改动层由 TwinEditor 算。
 // - dangling：悬空管道还接着的那一端（图上坐标），画红圈。
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2, Trash2, Copy } from '@lucide/vue'
+import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2, Trash2, Copy, RotateCw } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
-import { boxH, frame2D, autoLook, MEDIA } from '@/twin/state.js'
+import { boxH, frame2D, autoLook, canTurn, turnBox, MEDIA } from '@/twin/state.js'
 import { anchorsOf, box2D, inlinePorts, routes2D } from '@/twin/ports.js'
 import { bounds } from './align.js'
 import { moveBend, addBend, removeBend, followPipes } from './bends.js'
@@ -42,7 +42,7 @@ const props = defineProps({ layout: Object, live: Object, unplaced: { type: Arra
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, placing: Object, ghosts: Object,
   tool: { type: String, default: 'select' }, used: { type: Array, default: () => [] }, pipe: String, medium: { type: String, default: 'air' },
   dangling: { type: Array, default: () => [] }, mark: Object })
-const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'delete', 'duplicate', 'connect', 'pickPipe', 'bend', 'markPick', 'markAdd', 'markText', 'markMove', 'markRect', 'markNudge', 'markCancel'])
+const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'rotate', 'delete', 'duplicate', 'connect', 'pickPipe', 'bend', 'markPick', 'markAdd', 'markText', 'markMove', 'markRect', 'markNudge', 'markCancel'])
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
 // 正在拖的拐点 { id: 管道, base: 原来的折线, i: 第几个点, pts: 拖成的折线, c0, moved }
 const bd = shallowRef(null)
@@ -57,7 +57,8 @@ const strip = ref(0)
 const measureStrip = () => { const h = el.value?.querySelector('.tsc-info')?.offsetHeight; strip.value = h ? h + 10 : 0 }
 // 设备占位（中心 + 宽高，同自动排布图的 boxH）：吸附、选中框、未摆放框都按它
 const boxes = computed(() => { const V = props.layout?.view2d || {}
-  return (props.layout?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id] && !(inStrip(d) && !props.unplaced.includes(d.id))).map((d) => ({ id: d.id, name: d.name, x: +V.nodes[d.id][0], y: +V.nodes[d.id][1], ...boxH(d) })) })
+  return (props.layout?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id] && !(inStrip(d) && !props.unplaced.includes(d.id))).map((d) => ({ id: d.id, name: d.name, x: +V.nodes[d.id][0], y: +V.nodes[d.id][1], ...boxH(d), ...turnBox(d, V.nodes[d.id], look.value) })) })
+const turnable = computed(() => canTurn(props.layout?.devices?.find((d) => d.id === props.selected), look.value) && !props.unplaced.includes(props.selected))
 const boxOf = (id) => boxes.value.find((b) => b.id === id)
 // 拖动中：被拖的那几台换成当前位置、排到最后（画在最上面）再交给渲染器，管道跟着重走。从左栏拖示意图元时多一台影子（PHANTOM）
 const PHANTOM = '__twin-new__'
@@ -324,7 +325,7 @@ const usedSet = computed(() => new Set(props.used))
 // 接入点：每台在图上的设备（不含未摆放、母管条）按接口位置表合成的圈 { dev, name, x, y, side, ports, free, label }
 const anchors = computed(() => { const L = shown.value, V = L?.view2d || {}
   return (L?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id] && d.id !== PHANTOM && !props.unplaced.includes(d.id))
-    .flatMap((d) => anchorsOf(d, V.nodes[d.id], box2D(d, look.value)).map((a) => ({ ...a, dev: d.id, name: d.name, free: a.ports.filter((p) => !usedSet.value.has(`${d.id}:${p}`)) }))) })
+    .flatMap((d) => anchorsOf(d, V.nodes[d.id], box2D(d, look.value, V.nodes[d.id])).map((a) => ({ ...a, dev: d.id, name: d.name, free: a.ports.filter((p) => !usedSet.value.has(`${d.id}:${p}`)) }))) })
 const hov = ref(null)   // 选择工具下鼠标停在哪台设备上（显出它的接口）
 function over(e) { if (props.tool === 'pipe') return; const t = e.target.closest?.('.tw-node, .ted-port')
   hov.value = t ? (t.dataset.dev || t.dataset.id || null) : null }
@@ -701,6 +702,7 @@ function mmKey(e) {
     <div v-if="tip" class="ted-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }" data-testid="twin-drag-tip">{{ tip.text }}</div>
     <div v-if="bar && selected" class="ted-mini" :style="{ left: bar.left + 'px', top: bar.top + 'px' }" :data-side="bar.side" role="toolbar" :aria-label="isEl ? '选中的示意图元' : '选中的设备'" data-testid="twin-mini" @pointerdown.stop>
       <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('改名（↵ / F2）')" aria-label="改名" data-testid="twin-mini-rename" @click="emit('rename', selected)"><Pencil class="size-3.5" /></button>
+      <button v-if="turnable" type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('旋转 90°（⇧R）')" aria-label="旋转 90°" data-testid="twin-mini-rotate" @click="emit('rotate', [selected])"><RotateCw class="size-3.5" /></button>
       <template v-if="isEl">
         <button type="button" :class="BTN" class="w-7 justify-center px-0" :title="kbd('再来一个（⌘D）')" aria-label="再来一个" data-testid="twin-mini-dup" @click="emit('duplicate', selected)"><Copy class="size-3.5" /></button>
         <button type="button" :class="BTN" class="w-7 justify-center px-0" title="删除（Del）" aria-label="删除" data-testid="twin-mini-delete" @click="emit('delete', selected)"><Trash2 class="size-3.5" /></button>

@@ -10,8 +10,8 @@
 // F2（§4.2，视觉稿 f1-pipe 右栏）：选中一根管道（pipe）或在管道工具里什么都没选时换成管道属性：介质六个色块（没选管道时是「新管道用的」，
 // 记住上次选的）、流向（起点、终点、对调起点和终点 X）、删管道 Del。「这张图」里多一节「管道」：自动 / 手画几根、把管道交还自动。
 import { ref, computed, watch, nextTick } from 'vue'
-import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed, ChevronDown } from '@lucide/vue'
-import { fmtVal, MEDIA } from '@/twin/state.js'
+import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed, ChevronDown, RotateCw } from '@lucide/vue'
+import { fmtVal, MEDIA, autoLook, canTurn, rotOf } from '@/twin/state.js'
 import AlignBar from './AlignBar.vue'
 import BindList from './BindList.vue'
 import BandEdit from './BandEdit.vue'
@@ -29,7 +29,9 @@ const props = defineProps({ templates: Array, binds: Array, points: Array, layou
   pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, hand: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
   mark: Object, marks: { type: Array, default: () => [] } })   // F3b：{ kind: 'note' | 'area', i, text, size }
 const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
-  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open', 'template', 'band'])
+  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open', 'template', 'band', 'rotate'])
+// 旋转（F6）：能转的图元才有按钮；还没摆上图的不给
+const rot = computed(() => (canTurn(dev.value, autoLook(props.layout)) && !props.unplaced.includes(props.selected) ? rotOf(props.layout?.view2d?.nodes?.[props.selected]) : null))
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
 const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
 const curMed = computed(() => props.pipe?.medium || props.medium)
@@ -299,6 +301,8 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
             <label v-for="k in ['x', 'y']" :key="k" class="flex items-center gap-2"><span class="w-3 uppercase text-muted-foreground">{{ k }}</span>
               <input v-model="f[k]" type="number" step="10" :class="[IN, 'font-mono']" :data-testid="`twin-pos-${k}`" @input="typing(k)" @keydown.enter="enter" @keydown.esc="cancel(k, $event)" @blur="editing === k && done(k)" /></label>
           </div>
+          <button v-if="rot !== null" type="button" class="mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-rotate" @click="emit('rotate', [selected])">
+            <RotateCw class="size-4" />旋转 90°<span v-if="rot" class="text-muted-foreground">现在 {{ rot }}°</span><kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">{{ kbd('⇧R') }}</kbd></button>
         </section>
         <section v-if="!isEl">
           <h4 class="mb-2 text-xs font-medium text-muted-foreground">在图上显示</h4>

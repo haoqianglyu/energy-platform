@@ -2,7 +2,7 @@
 // 每个图元组件的入参都是 nodeProps：
 //   x：节点视图 { dev（布局里的设备）, d（live 里这台的实时数据）, v（view(d)）, pv（primaryValue）, alarm, card, n: { x, y, w, h, mini } }
 //   o：'h' 横向（桌面；坐标式图固定横向）| 'v' 纵向（手机自动排布）
-//   x 另有：kind（坐标式图的 pump / fm）、rot（泵的出口方向）、lb（流量计标签位置）、n.flush（卡片 = 占位框，坐标式图）
+//   x 另有：kind（坐标式图的 pump / fm）、rot（朝向 90 / 180 / 270，坐标式图；90、270 时 o = 'v'。泵是出口方向）、lb（流量计标签位置）、n.flush（卡片 = 占位框，坐标式图）
 import { tw } from '../../../twin/state.js'
 import { kindShort, simStation } from '../../../twin/sim.js'
 

@@ -38,8 +38,8 @@ const segs = (pts) => pts.slice(1).map((q, i) => [pts[i], q])
 // 设备占位 { x, y, w, h }：autoLook 同自动排布图（boxH），否则按坐标式的规格；没有折线的管道按它自动走线
 // 占位的规格在 ports.js 的 box2D（编辑器算接口位置用同一份）
 const boxes = computed(() => new Map(props.layout.devices.filter((d) => V.value.nodes?.[d.id] && !V.value.bars?.[d.id]).map((dev) => {
-  const [x, y] = V.value.nodes[dev.id], b = box2D(dev, look.value)
-  return [dev.id, look.value ? { x, y, w: b.w, h: b.h, ...(b.wrap && { wrap: b.wrap }) } : { x, y, w: b.w, h: b.h, kind: b.kind }]
+  const [x, y] = V.value.nodes[dev.id], b = box2D(dev, look.value, V.value.nodes[dev.id]), r = b.rot && { rot: b.rot }
+  return [dev.id, look.value ? { x, y, w: b.w, h: b.h, ...(b.wrap && { wrap: b.wrap }), ...r } : { x, y, w: b.w, h: b.h, kind: b.kind, ...r }]
 })))
 // 走线（ports.js routes2D，编辑器点选管道用同一份）：有折线照折线，没有的自动走线；同一对设备只画一根（手画的图每根都画）。
 // avoid：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
@@ -97,11 +97,11 @@ const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(
   const rot = V.value.nodes[dev.id][2] || 0
   const d = D.value[dev.id]
   // autoLook：和自动排布图（TwinProcess2D）给 TwinNode 的完全一样——按 isCard 画卡片（水泵也是卡片），信息卡留在图内
-  if (look.value) return { dev, n: boxes.value.get(dev.id), d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev) }
+  if (look.value) return { dev, n: boxes.value.get(dev.id), d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev), rot: boxes.value.get(dev.id).rot }
   const { x, y, w, h, kind } = boxes.value.get(dev.id)
   const vals = (d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault'), info = !AIR(dev) && !kind && INFO.has(dev.type)
   const n = (!AIR(dev) && !kind && !info && !vals.length && !d?.alarm && compact(dev.id, { x, y, w, h })) || { x, y, w, h }
-  return { dev, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot, lb: V.value.labels?.[dev.id],
+  return { dev, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot: kind ? rot : boxes.value.get(dev.id).rot, lb: V.value.labels?.[dev.id],
     vals, info, n: { ...n, flush: true } }
 }))
 // 室外温湿度 / 配电箱这类信息卡和环路摘要不在工艺流程里：移出横滑区，图上方单独一排卡片（Fable 4c ①）
@@ -261,7 +261,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <text class="tw-drop-t" :x="drop.cx" :y="drop.y - 8" text-anchor="middle">{{ drop.text }}</text>
           <text v-if="drop.warnText" class="tw-drop-t tw-drop-warn" :x="drop.cx" :y="drop.y - 24" text-anchor="middle">⚠ {{ drop.warnText }}</text>
         </g>
-        <TwinNode v-for="x in flowNodes" :key="x.dev.id" :x="x" :selected="selected === x.dev.id" @select="sel" @pointerdown="down($event, x.dev.id)" />
+        <TwinNode v-for="x in flowNodes" :key="x.dev.id" :x="x" :o="(x.rot || 0) % 180 && !x.kind ? 'v' : 'h'" :selected="selected === x.dev.id" @select="sel" @pointerdown="down($event, x.dev.id)" />
       </g>
       </g>
       <!-- 编辑器的叠加层（选中框、对齐线、接口圈）：和图同一套坐标，不算进内容范围 -->
