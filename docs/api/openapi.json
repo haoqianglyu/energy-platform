@@ -25433,7 +25433,7 @@
     },
     "/api/admin/notify/channels/{channel_id}/disable": {
       "post": {
-        "description": "停用后不再往这个群发告警；地址和测通状态保留，可以直接再启用。审计 notify.channel_disable。",
+        "description": "停用后不再往这个群发告警；地址和测通状态保留，可以直接再启用。通知密钥没配好也能停用。审计 notify.channel_disable。",
         "operationId": "notify_channel_disable",
         "parameters": [
           {
@@ -25736,7 +25736,7 @@
     },
     "/api/admin/notify/channels/{channel_id}/void": {
       "post": {
-        "description": "地址泄漏时用：停用并清空地址和密钥，confirm 填渠道名称。之后要先填新地址、重新测通才能启用。群里的旧机器人要自己到群里删除。审计 notify.channel_void。",
+        "description": "地址泄漏时用：停用并清空地址和密钥，confirm 填渠道名称。之后要先填新地址、重新测通才能启用。群里的旧机器人要自己到群里删除。通知密钥没配好也能作废。审计 notify.channel_void。",
         "operationId": "notify_channel_void",
         "parameters": [
           {

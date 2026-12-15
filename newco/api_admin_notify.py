@@ -465,11 +465,10 @@ def notify_channel_enable(channel_id: ChannelId, body: RevBody, request: Request
 
 @router.post(BASE + "/{channel_id}/disable", tags=[T.NOTIFY], response_model=ChannelOut, summary="停用通知渠道", responses=_errs(True), openapi_extra=_doc(True))
 def notify_channel_disable(channel_id: ChannelId, body: RevBody, request: Request):
-    """停用后不再往这个群发告警；地址和测通状态保留，可以直接再启用。审计 notify.channel_disable。"""
+    """停用后不再往这个群发告警；地址和测通状态保留，可以直接再启用。通知密钥没配好也能停用。审计 notify.channel_disable。"""
     with A.pool.connection() as c, c.transaction():
         scopes = _scopes(c, request, True)
         ch = _change(c, request, scopes, channel_id, body)
-        _keys()
         if not ch["enabled"]:
             raise ApiError(409, "渠道已经是停用状态", "state_changed")
         return _json(_save(c, request, scopes, ch, {"enabled": False, "disabled_reason": None}, "channel_disable", {}))
@@ -477,11 +476,10 @@ def notify_channel_disable(channel_id: ChannelId, body: RevBody, request: Reques
 
 @router.post(BASE + "/{channel_id}/void", tags=[T.NOTIFY], response_model=ChannelOut, summary="一键作废机器人地址", responses=_errs(True), openapi_extra=_doc(True))
 def notify_channel_void(channel_id: ChannelId, body: RevBody, request: Request):
-    """地址泄漏时用：停用并清空地址和密钥，confirm 填渠道名称。之后要先填新地址、重新测通才能启用。群里的旧机器人要自己到群里删除。审计 notify.channel_void。"""
+    """地址泄漏时用：停用并清空地址和密钥，confirm 填渠道名称。之后要先填新地址、重新测通才能启用。群里的旧机器人要自己到群里删除。通知密钥没配好也能作废。审计 notify.channel_void。"""
     with A.pool.connection() as c, c.transaction():
         scopes = _scopes(c, request, True)
         ch = _change(c, request, scopes, channel_id, body)
-        _keys()
         _confirm(body.confirm, ch["name"], "作废会清空机器人地址和密钥")
         if ch["url_tail"] is None:
             raise ApiError(409, "渠道已经作废", "state_changed")

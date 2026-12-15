@@ -246,13 +246,21 @@ class NotifyApiTest(unittest.TestCase):
     def test_keys_missing_or_bad(self):
         import base64
         zero = base64.b64encode(bytes(32)).decode()
-        writes = [x for x in self.calls(self.ch["s1"]) if x[4]] + [("POST", "", self.body(owner_kind="platform"), 0, 0)]
+        stop = ("/disable", "/void")   # 停用和作废不用钥匙：地址泄漏时钥匙坏了也要能停
+        writes = [x for x in self.calls(self.ch["s1"]) if x[4] and not x[1].endswith(stop)] + [("POST", "", self.body(owner_kind="platform"), 0, 0)]
         for env in ({"NOTIFY_PUBLIC_KEY": ""}, {"NOTIFY_HASH_KEY": ""}, {"NOTIFY_PUBLIC_KEY": "zz不是base64"}, {"NOTIFY_PUBLIC_KEY": zero}, {"NOTIFY_HASH_KEY": "QUJD"}):
             with mock.patch.dict(os.environ, env):
                 for method, path, body, *_ in writes:
                     r = self.req("platform", method, path, body, 409).json()
                     self.assertEqual((r["code"], r["detail"]), ("not_configured", "通知密钥未配置，请联系平台管理员"))
                 self.req("platform", "GET", "", want=200)
+        i, name = self.ch["s1"]["id"], self.ch["s1"]["name"]
+        self.verify(i)
+        self.su.execute("UPDATE notify_channel SET enabled = true WHERE id = %s", (i,))
+        with mock.patch.dict(os.environ, {"NOTIFY_PUBLIC_KEY": "", "NOTIFY_HASH_KEY": ""}):
+            self.req("platform", "POST", f"/{i}/disable", {"rev": self.rev(i)}, 200)
+            self.req("platform", "POST", f"/{i}/void", {"rev": self.rev(i), "confirm": name}, 200)
+        self.assertEqual(self.q("SELECT enabled, url_enc, url_hash, secret_enc FROM notify_channel WHERE id = %s", i), (False, None, None, None))
 
     # ---------- 地址、测试、启停、作废 ----------
     def test_sealed_and_validation(self):
