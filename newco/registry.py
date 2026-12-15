@@ -240,10 +240,11 @@ def brand_lock(c, brand_id: int):
     c.execute("SELECT pg_advisory_xact_lock(hashtext('newco.model_no'), %s::int)", (brand_id,))
 
 
-def spec_no_taken(c, brand_id: int, model_no: str) -> str | None:
-    """同品牌下归一后相同的非默认规格型号（默认规格就是系列自己的型号号），没有返回 None。"""
+def spec_no_taken(c, brand_id: int, model_no: str, owner: int | None) -> str | None:
+    """同品牌、同归属（owner 空 = 平台）下归一后相同的非默认规格型号（默认规格就是系列自己的型号号），没有返回 None。
+    别的归属的不算撞：报出来等于告诉他别家有什么（P2-06b，库里的唯一索引同一口径）。"""
     r = c.execute(f"SELECT model_no FROM model_spec WHERE brand_id = %s AND suffix <> '' AND {NORM_SQL.format('model_no')} = "
-                  f"{NORM_SQL.format('%s')} LIMIT 1", (brand_id, model_no)).fetchone()
+                  f"{NORM_SQL.format('%s')} AND owner_agent_id IS NOT DISTINCT FROM %s LIMIT 1", (brand_id, model_no, owner)).fetchone()
     return r[0] if r else None
 
 
@@ -281,7 +282,7 @@ def import_models(c, templates: dict[str, dict]) -> dict:
                             "AND owner_agent_id IS NULL", (brand[0], model_no)).fetchone()   # 只认平台型号：服务商私有的可以同号（99zw）
             if not row:
                 brand_lock(c, brand[0])
-                hit = spec_no_taken(c, brand[0], model_no)
+                hit = spec_no_taken(c, brand[0], model_no, None)
                 if hit:   # 和 pointmap.yaml 里的其他问题一样整批报错（事务回滚、什么都不写），部署日志里看得到；不静默跳过
                     raise ValueError(f"模板 {name}：型号 {model_no} 和该品牌已有的规格型号 {hit} 重复（P2-01b），请改模板或改规格")
                 row = c.execute(
@@ -346,7 +347,7 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
     brand_lock(c, brand_id)
     for i in range(1, 100):   # 别的类别已有同名占位型号（Codex 必修 5）：不合并，改名「型号号（类别[-n]）」，每次命中都核类别
         r = c.execute(q, (brand_id, model_no)).fetchone()
-        if (r and r[1] == category) or (not r and not spec_no_taken(c, brand_id, model_no)):   # 撞了规格型号（P2-01b）也改名
+        if (r and r[1] == category) or (not r and not spec_no_taken(c, brand_id, model_no, None)):   # 撞了规格型号（P2-01b）也改名
             break
         suf = f"（{category}）" if i == 1 else f"（{category}-{i}）"
         model_no = base[:80 - len(suf)] + suf

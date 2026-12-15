@@ -1,4 +1,5 @@
 -- 99zr-model-spec.sql 的反向 SQL（不放 deploy/db/init/：那里的文件会被 migrate.sh / test-db.sh / CI 当正向迁移执行）。
+-- 库里跑过 99zzb-model-spec-owner.sql 的，先执行它的反向 SQL 再执行本文件：它在 device_model 上有触发器会写 model_spec，不先撤会留下一个指向没了的表的触发器。
 -- 用法：先按服务器 /opt/newco/DEPLOYED 回退代码并部署（迁移文件和 compose.yaml 的挂载一起没了），再执行
 --   docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d newco < 99zr-model-spec.sql
 -- deploy.sh 的 rsync 带 --delete，回退后服务器上就没有本文件了：回退前先从本 PR 的提交里取出来保存。
