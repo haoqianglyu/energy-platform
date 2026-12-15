@@ -54,6 +54,7 @@ const TWIN = [{ click: '[data-testid=tab-twin]' }]
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 const OWN = { 'newco.mockAgentModels': '1', 'newco.mockCategoryForms': '1', 'newco.adminMockRole': 'agent_admin' }
 const REV = { ...OWN, 'newco.mockModelReview': '1' }   // 型号提交公共库（P2-10）：模拟 MODEL_REVIEW 开
+const RV = { 'newco.mockAgentModels': '1', 'newco.mockModelReview': '1' }   // 平台审核（P2-10b）
 const AI = { 'newco.mockAiImport': '1' }   // 点表 AI 导入（P2-30b）：模拟 PROFILE_AI_IMPORT 开
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
   { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
@@ -145,6 +146,10 @@ export const PAGES = [
   { app: 'admin', path: '/models', query: '?tab=station_types', name: '管理 型号库·服务商·站房类型', storage: OWN, ready: '[data-testid^=stype-row-]', strict: ['[data-testid=models-page] table'], viewports: W360 },
   { app: 'admin', path: '/alarms', name: '管理 告警中心' },
   { app: 'admin', path: '/maintenance', name: '管理 维护窗口' },
+  { app: 'admin', path: '/model-reviews', name: '管理 型号审核', storage: RV, ready: '[data-testid^=rv-card-], [data-testid^=rv-row-]', strict: ['[data-testid=model-reviews]'], viewports: W360 },
+  { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号', storage: RV, ready: '[data-testid=rv-evidence]', strict: ['[data-testid=model-review]'], viewports: W360 },
+  { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·通过', storage: RV, steps: [{ click: '[data-testid=rv-approve]' }, { click: '[data-testid=rv-merge]' }], ready: '[data-testid=rv-brand-pick]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
+  { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·驳回', storage: RV, steps: [{ click: '[data-testid=rv-reject]' }], ready: '[data-testid=rv-dialog]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
   { app: 'admin', path: '/logs', name: '管理 操作日志' },
   { app: 'admin', path: '/settings', name: '管理 平台设置' },
   // 品牌设置（P1-18）：只给服务商范围，storage 切成服务商管理员的样例账号（me.js 读 newco.adminMockRole）；假数据里服务商 2 有演示牌子

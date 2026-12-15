@@ -10,6 +10,13 @@ export const noReply = (e) => replyLost(e) && e?.code !== 'service_unavailable'
 export const reviewOn = (me) => agentModelsOn(me) && me?.features?.model_review === true
 export const SUB_STATUS = { need_fix: '检查没过', pending: '待审核', approved: '已通过', rejected: '被驳回', withdrawn: '已撤回' }
 export const SUB_TONE = { need_fix: 'destructive', pending: 'warning', approved: 'success', rejected: 'destructive', withdrawn: 'none' }
+/** 审核列表的页签 → status 参数 */
+export const REVIEW_TABS = [['pending', '待审核'], ['approved', '已通过'], ['rejected', '已驳回'], ['all', '全部']]
+const fmt = (n) => (n == null ? '—' : String(+(+n).toPrecision(6)))
+/** 一个测点的实测结果 → 一行要显示的字 */
+export const pointRow = (p) => ({ key: p.key, ratio: `${Math.floor(p.ratio * 1000) / 10}%`, seen: p.min == null ? '没有好数据' : `${fmt(p.min)} 到 ${fmt(p.max)}`,
+  range: Array.isArray(p.range) ? `${fmt(p.range[0])} 到 ${fmt(p.range[1])}` : '没写', out: p.in_range === false, bad: p.bad_ratio > 0 ? `${Math.ceil(p.bad_ratio * 1000) / 10}%` : '' })
+export const proofOf = (p) => (p.verified ? ['已实测', 'success'] : p.incomplete ? ['没查完', 'warning'] : ['未实测', 'warning'])
 export const subTime = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '')
 /** 这几个接口的报错原话就是给人看的中文，不走 errText 按关键词的翻译（型号号里的「50」会被误翻成「上限」）；422 拼出来的字段名去掉 */
 export function reviewErrText(e, lost = '没收到服务器的回复，可能已经办成了，请刷新页面看一下再试') {

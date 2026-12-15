@@ -16,6 +16,8 @@ export const NAV_GROUPS = [
     { name: 'devices', path: '/devices', title: '设备台账', icon: 'drive', cap: 'devices', desc: '设备台账（一期只读）。可按资产编码、铭牌序列号找一台硬件。' },
     { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', cap: 'gateways', desc: '边缘网关在线状态（一期只读）。' },
     { name: 'models', path: '/models', title: '型号库', icon: 'box', cap: 'models', desc: '设备类别、品牌、型号与点表版本；录入设备时按 类别 → 品牌 → 型号 选。' },
+    // 型号审核（P2-10b）：只给平台，开关 MODEL_REVIEW 开时才有（feature = /api/admin/me 的 features 里的键）
+    { name: 'model-reviews', path: '/model-reviews', title: '型号审核', icon: 'clipboard', cap: 'models', only: 'platform', feature: 'model_review', desc: '服务商提交到公共库的型号，审核通过后所有服务商都能用。' },
   ] },
   // 二期第 18 段：告警中心、维护窗口（PR-K）。两个能力六个角色都有读权限
   { label: '告警', items: [
@@ -36,8 +38,8 @@ export const can = (me, feature, level = 'ro') => {
   const a = me?.caps?.[feature]?.access
   return level === 'rw' ? a === 'rw' : a === 'rw' || a === 'ro'
 }
-/** 能看到这个菜单：有能力，且 only（若有）和能力范围一致 */
-export const canSee = (me, i) => can(me, i.cap) && (!i.only || me?.caps?.[i.cap]?.scope === i.only)
+/** 能看到这个菜单：有能力，only（若有）和能力范围一致，feature（若有）的开关开着 */
+export const canSee = (me, i) => can(me, i.cap) && (!i.feature || me?.features?.[i.feature] === true) && (!i.only || me?.caps?.[i.cap]?.scope === i.only)
 export const visibleGroups = (me) => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canSee(me, i)) })).filter((g) => g.items.length)
 /** 落地页：能看到的第一个菜单；没有任何有效授权（scopes 空）或一个菜单都看不到 → /forbidden */
 export const homePath = (me) => (me?.scopes?.length ? visibleGroups(me)[0]?.items[0]?.path : null) || '/forbidden'

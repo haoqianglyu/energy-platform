@@ -22,6 +22,8 @@ const ProjectDetail = () => import('./views/ProjectDetail.vue')
 const Applications = () => import('./views/Applications.vue')
 const Models = () => import('./views/Models.vue')
 const ModelDetail = () => import('./views/ModelDetail.vue')
+const ModelReviews = () => import('./views/ModelReviews.vue')   // 型号审核（P2-10b）
+const ModelReview = () => import('./views/ModelReview.vue')
 const ProfileImport = () => import('./views/ProfileImport.vue')   // 点表 AI 导入任务页（P2-30b）
 const AssetDetail = () => import('./views/AssetDetail.vue')
 const Logs = () => import('./views/Logs.vue')
@@ -33,7 +35,7 @@ const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一�
 const BrandPage = () => import('./views/BrandPage.vue')
 const TwinEditor = () => import('./views/TwinEditorGate.vue')   // 孪生图编辑器：门口先看宽度和权限，编辑器本体再按需分包（编辑器设计 §5）
 
-const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance, brand: BrandPage }
+const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, 'model-reviews': ModelReviews, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance, brand: BrandPage }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
@@ -54,6 +56,7 @@ export const router = createRouter({
       { path: 'projects/:id(\\d+)', name: 'project', component: ProjectDetail, meta: { title: '项目详情', cap: 'projects', nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       { path: 'models/:id(\\d+)/imports/:iid(\\d+)', name: 'profile-import', component: ProfileImport, meta: { title: 'AI 导入点表', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
+      { path: 'model-reviews/:id(\\d+)', name: 'model-review', component: ModelReview, meta: { title: '审核型号', cap: 'models', gated: true, nav: NAV.find((n) => n.name === 'model-reviews') } },
       // 我的账号：从用户菜单进入，不在侧栏
       // 硬件详情（原设备库的设备详情，P1-10 改名）：不进菜单，从项目设备列表、设备台账点资产编码进；侧栏高亮挂在设备台账上。旧链接 /registry/:id 转过来
       { path: 'hardware/:id(\\d+)', name: 'asset', component: AssetDetail, meta: { title: '硬件详情', cap: 'registry', nav: NAV.find((n) => n.name === 'devices') } },
@@ -81,7 +84,7 @@ router.beforeEach(async (to) => {
   if (home === '/forbidden') return to.name === 'forbidden' ? true : { name: 'forbidden' }
   if (to.name === 'home' || to.name === 'forbidden') return home
   if (to.meta.cap && !can(m, to.meta.cap)) return home
-  if (to.meta.nav?.only && to.name === to.meta.nav.name && !canSee(m, to.meta.nav)) return home   // 品牌设置只给服务商范围（平台在服务商详情里改）
+  if (to.meta.nav?.only && (to.name === to.meta.nav.name || to.meta.gated) && !canSee(m, to.meta.nav)) return home   // 品牌设置只给服务商范围（平台在服务商详情里改）；型号审核只给平台、看开关
   if (to.meta.app && !['platform', 'agent'].includes(m?.caps?.projects?.scope)) return home
   return true
 })
