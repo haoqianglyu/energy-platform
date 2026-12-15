@@ -8,7 +8,7 @@
 // 三台空压机的管道汇到罐的同一个进口点），编辑器里显示成一个圈，接到这个圈上 = 接到这一侧第一个空着的口。
 // 这样空压站现有的图一个像素不变；冷站这类（冷机、分集水器）不同的口有不同的纵向位置。
 // 只在 3D 里出现的部件（type: part，压力变送器的取压口等）不进 2D，不在表里。
-import { port as typePort, boxH, nodeBox, isCard, DRAWN_TYPES, autoLook, pipes2D, routePts } from './state.js'
+import { port as typePort, boxH, nodeBox, isCard, DRAWN_TYPES, autoLook, pipes2D, routePts, rotOf, turnOf, turnBox } from './state.js'
 
 const I = { side: 'in' }, O = { side: 'out' }
 const n = (k, s, from = 1) => Object.fromEntries(Array.from({ length: k }, (_, i) => [`${s}${i + from}`, s.startsWith('in') ? I : O]))
@@ -61,7 +61,12 @@ export function portLabel(dev, p) {
 /** 设备在坐标式图上的占位 { w, h }（同 TwinSchematic2D：autoLook 按自动排布的占位，否则按坐标式规格） */
 const CARD_SIZE = { chiller: [196, 106], tower: [176, 96], zone: [150, 140], panel: [220, 104], sensor: [220, 86] }
 const airDrawn = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
-export function box2D(dev, look) {
+/*  at：这台的坐标 [x, y, 朝向]，转过的多带 rot，竖着时占位跟着换 */
+export function box2D(dev, look, at) {
+  const rot = turnOf(dev, at, look), b = size2D(dev, look)
+  return rot ? { ...b, ...turnBox(dev, at, look), rot } : b
+}
+function size2D(dev, look) {
   if (look) return boxH(dev)
   const kind = airDrawn(dev) ? undefined : dev.type === 'pump' ? 'pump' : dev.template === 'flowmeter.emf' ? 'fm' : undefined
   const [w, h] = airDrawn(dev) ? nodeBox(dev.type) : kind === 'pump' ? [60, 60] : kind === 'fm' ? [44, 44] : CARD_SIZE[dev.type] || [200, 90]
@@ -69,16 +74,18 @@ export function box2D(dev, look) {
 }
 
 const HAS_TYPE_PORT = new Set(['compressor', 'tank', 'filter', 'dryer', 'header', 'workshop', 'regulator', 'vent'])
-/** 朝向（views.2d.nodes[id] 的第三项）：只认 0 / 90 / 180 / 270，顺时针；别的当 0 */
-export const rotOf = (at) => { const r = ((+(at?.[2] ?? 0) % 360) + 360) % 360; return r % 90 === 0 ? r : 0 }
+export { rotOf }
 const turn = ([x, y], r) => (r === 90 ? [-y, x] : r === 180 ? [-x, -y] : r === 270 ? [y, -x] : [x, y]).map((v) => v + 0)
 /** 接口朝外的方向 [±1, 0] / [0, ±1]（转过 rot 以后的） */
 export const portDir = (dev, p, rot = 0) => { const s = portSide(dev, p); return s && turn([s === 'in' ? -1 : 1, 0], rot) }
-/** 接口相对设备中心的偏移 [dx, dy]（box：设备在图上的占位，不在表里的接口按 side 贴边；rot：朝向，接口跟着图元转）。不认识的接口 → null */
-export function portOffset(dev, p, box, rot = 0) {
+/** 接口相对设备中心的偏移 [dx, dy]（box：设备在图上的占位，不在表里的接口按 side 贴边；box.rot：朝向，接口跟着图元转）。不认识的接口 → null */
+export function portOffset(dev, p, box) {
   const s = specs(dev)[p]
   if (!s) return null
   const i = s.side === 'in' ? 0 : 1
+  const rot = box?.rot || 0
+  // 竖着：空压站图元用手机竖排的那套画法（nodes/*.vue 的 o = 'v'），接口也用那一套；放气阀的排气口在阀往下 24 + 24
+  if (rot % 180 && HAS_TYPE_PORT.has(dev.type)) { const y = s.x != null ? s.x + 24 : typePort(dev.type, 'v')[i]; return [0, rot === 90 ? y : -y] }
   const dx = s.x ?? (HAS_TYPE_PORT.has(dev.type) ? typePort(dev.type, 'h')[i] : (i ? 1 : -1) * (box?.w ?? 40) / 2)
   return turn([dx, s.dy ?? 0], rot)
 }
@@ -89,7 +96,7 @@ export function anchorsOf(dev, at, box, allowed) {
   const out = new Map()
   for (const p of templatePorts(dev)) {
     if (allowed && !allowed.includes(p)) continue
-    const o = portOffset(dev, p, box, rotOf(at))
+    const o = portOffset(dev, p, box)
     if (!o) continue
     const k = `${o[0]},${o[1]}`
     if (!out.has(k)) out.set(k, { x: at[0] + o[0], y: at[1] + o[1], side: portSide(dev, p), ports: [] })
@@ -165,7 +172,7 @@ export function barRoute(A, B) {
 export function routes2D(layout, avoid = []) {
   const V = layout.view2d || {}, look = autoLook(layout)
   const devs = new Map(layout.devices.map((d) => [d.id, d]))
-  const boxes = new Map(layout.devices.filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => [d.id, { x: V.nodes[d.id][0], y: V.nodes[d.id][1], ...box2D(d, look) }]))
+  const boxes = new Map(layout.devices.filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => [d.id, { x: V.nodes[d.id][0], y: V.nodes[d.id][1], ...box2D(d, look, V.nodes[d.id]) }]))
   const obs = [...boxes.values(), ...avoid], seen = new Set(), out = []
   // 按接口走线（接口位置表的位置、从进口画到出口的管道倒过来走、上下错开时的 L / Z）只用于管道是在编辑器里手画的图（topology.pipes_mode = manual）；
   // 别的图（站点文件、自动底图、没动过管道的改动层）照看板原来的走法：按两端类型的进 / 出偏移（state.port），看板现有的图一个点都不变
@@ -181,13 +188,13 @@ export function routes2D(layout, avoid = []) {
         const end = (id, box) => (V.bars?.[id] ? { bar: V.bars[id] } : box)
         pts = barRoute(end(p.a[0], A), end(p.b[0], B)); if (pts) out.push({ p, pts }); continue
       }
-      if (!byPort) { pts = routePts(A, B, 'h', da?.type, db?.type, obs); if (pts) out.push({ p, pts }); continue }
-      const ra = rotOf(V.nodes?.[p.a[0]]), rb = rotOf(V.nodes?.[p.b[0]])
-      const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A, ra) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B, rb) : null
-      if ((ra || rb) && oa && ob) {
+      const ra = A?.rot || 0, rb = B?.rot || 0
+      const oa = p.a[1] != null && A ? portOffset(da, p.a[1], A) : null, ob = p.b[1] != null && B ? portOffset(db, p.b[1], B) : null
+      if ((ra || rb) && oa && ob) {   // 有一头转过：不管管道归谁管都按接口走，不然线接在图元的旁边
         pts = turnRoute([A.x + oa[0], A.y + oa[1]], portDir(da, p.a[1], ra), [B.x + ob[0], B.y + ob[1]], portDir(db, p.b[1], rb), obs)
         if (pts) { out.push({ p, pts }); continue }
       }
+      if (!byPort) { pts = routePts(A, B, 'h', da?.type, db?.type, obs); if (pts) out.push({ p, pts }); continue }
       if (portSide(da, p.a[1]) === 'in' && portSide(db, p.b[1]) === 'out') pts = routePts(B, A, 'h', db.type, da.type, obs, { o: ob, i: oa })?.reverse()
       else pts = routePts(A, B, 'h', da?.type, db?.type, obs, (oa || ob) && { o: oa, i: ob })
     }

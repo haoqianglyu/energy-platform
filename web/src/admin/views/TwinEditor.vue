@@ -47,7 +47,7 @@ import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../tw
 import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, opened, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
-  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
+  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, rotateNodes, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
 import { portLabel, inlinePorts, templatePorts, hasPort, anchorsOf, box2D, portOffset, insertSpot, routes2D } from '@/twin/ports.js'
 import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
@@ -309,6 +309,16 @@ async function onDelete(id, quiet = false, stay = false) {   // quiet：Del 键�
   if (!quiet) say(`已删除 ${name}，${kbd('⌘Z')} 可以撤销`)
   if (!stay && (!a || a === document.body || cv?.contains(a))) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
 }
+// 旋转 90°（F6）：一台或多台，一步；不能转的图元跳过并说一声
+function onRotate(ids) {
+  if (!editing.value) return
+  if (!ids.length) return toast(`先选中要转的图元，再按 ${kbd('⇧R')}`)
+  const r = rotateNodes(h.value.present, ids, ctx.value), what = ids.length > 1 ? `${r.n} 个` : nameOf(ids[0])
+  if (!r.n) return toast(ids.length > 1 ? '选中的这些都不能转' : `「${nameOf(ids[0])}」不能转：只有泵、流量计、过滤器、调压阀、放气阀、总管能转`)
+  act(r.overlay, `旋转 ${what}`, true)
+  const tail = [ids.length > r.n && `${ids.length - r.n} 个不能转，没动`, r.lost && `${r.lost} 根管道的手工走线回到自动`].filter(Boolean).join('，')
+  say(`${what} 转了 90°${tail ? `。${tail}` : ''}`); if (tail) toast(`${tail}。${kbd('⌘Z')} 可以撤销`, { id: 'twin-rotate' })
+}
 function onDuplicate(id) {
   if (!editing.value || !id) return
   if (!isEl(id)) return toast('本站设备不能复制：新设备要先在设备配置里录入')
@@ -376,7 +386,7 @@ const dangling = computed(() => { if (!manual.value || !shown.value) return []
   for (const p of broken.value) {
     const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && hasPort(d, m[1]) ? m : null })
     if (ends.every(Boolean)) continue   // 两头都在、只是接口被后画的管占了：那个口接得好好的，不画红圈
-    const ok = ends.find(Boolean), d = ok && devOf(ok[0]), o = d && N[ok[0]] && portOffset(d, ok[1], box2D(d, autoLook(shown.value)))
+    const ok = ends.find(Boolean), d = ok && devOf(ok[0]), o = d && N[ok[0]] && portOffset(d, ok[1], box2D(d, autoLook(shown.value), N[ok[0]]))
     if (o) out.push({ x: N[ok[0]][0] + o[0], y: N[ok[0]][1] + o[1] })
   }
   return out })
@@ -698,6 +708,7 @@ function key(e) {
   else if (mod && k === 'd' && editing.value && !preview.value) { e.preventDefault(); if (sel.value) onDuplicate(sel.value) }
   else if (!mod && !e.altKey && editing.value && !preview.value && k === 'p') { e.preventDefault(); e.shiftKey ? openKeyPipe() : setTool('pipe') }   // F2：P 管道工具，⇧P 用键盘连
   else if (!mod && !e.altKey && !e.shiftKey && editing.value && !preview.value && k === 'v') { e.preventDefault(); setTool('select') }
+  else if (!mod && !e.altKey && e.shiftKey && editing.value && !preview.value && k === 'r') { e.preventDefault(); onRotate(group.value.length > 1 ? group.value : sel.value ? [sel.value] : []) }   // F6
   else if (!mod && !e.altKey && !e.shiftKey && editing.value && !preview.value && (k === 't' || k === 'r')) { e.preventDefault(); setTool(k === 't' ? 'note' : 'area') }   // F3b
   else if (!mod && editing.value && !preview.value && markInfo.value && (k === 'delete' || k === 'backspace')) { e.preventDefault(); onMarkDel() }
   else if (!mod && !e.altKey && editing.value && !preview.value && k === 'x' && pipeInfo.value) { e.preventDefault(); onSwap() }
@@ -817,14 +828,14 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           @select="(id) => pick(id, true)" @grab="(it, e) => canvas?.startLib(it, e)" @arm="(it) => { placing = it; if (it) tool = 'select' }" @drop-key="onDropKey" @restore="onRestore" :tool="tool" @tool="(t) => setTool(tool === t ? 'select' : t)" />
         <Canvas :hand="isHand" v-if="mode !== '3d'" ref="canvas" :layout="shown" :live="plive.live" :unplaced="unplaced" :selected="sel" :hint="canvasHint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
-          @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
+          @rotate="onRotate" @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
           :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
           :mark="markInfo" @mark-pick="(m) => pickMark(m)" @mark-add="onMarkAdd" @mark-text="onMarkText" @mark-move="onMarkMove" @mark-rect="onMarkRect" @mark-nudge="onMarkNudge" @mark-cancel="setTool('select')" />
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :templates="tpls" :binds="binds" :points="points" @template="onTemplate" @band="onBand" @bind="onBind" @bind-open="freshLib(5000)"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
-          :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
+          :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @rotate="onRotate" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
           :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :hand="isHand" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack"
           :mark="markInfo" :marks="marks" @mark-pick="(m) => pickMark(m)" @mark-set="onMarkSet" @mark-del="onMarkDel" />
       </template>

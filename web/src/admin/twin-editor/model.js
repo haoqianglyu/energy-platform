@@ -14,7 +14,7 @@ import { followPipes, followEnds } from './bends.js'
 import { SCHEMATIC_TYPES } from './library.js'
 import { mergeBindings, refOf, META_TYPES } from './bind.js'
 import { tplOf, templatePorts, hasPort, portSide, inlinePorts, routes2D, portOffset, box2D, rotOf } from '../../twin/ports.js'
-import { MEDIA, autoLook } from '../../twin/state.js'
+import { MEDIA, autoLook, canTurn } from '../../twin/state.js'
 
 const NODES = ['views', '2d', 'nodes']
 // 固化那一刻整张图的自动位置（只给服务端算改动摘要用：没挪的不算「移动」；合并时 twin_store 不看）
@@ -316,7 +316,7 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   if (hand && isObj(v2d.bars)) v2d.bars = Object.fromEntries(Object.entries(v2d.bars).filter(([k]) => ids.has(k)))
   const baseEnds = hand && ot.pipes_mode !== 'manual' && !('pipes' in ov2) && isObj(v2d.pipes) ? arr(auto.topology?.pipes) : []
   // 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着；同 twin_store）
-  const went = (k) => pinned[k] && !(pinned[k][0] === baseNodes[k]?.[0] && pinned[k][1] === baseNodes[k]?.[1])
+  const went = (k) => pinned[k] && ![0, 1, 2].every((i) => (pinned[k][i] ?? 0) === (baseNodes[k]?.[i] ?? (i === 2 ? 0 : null)))
   for (const p of baseEnds) if ([p.a[0], p.b[0]].some(went) && ![p.a[0], p.b[0]].some((k) => v2d.bars?.[k])) v2d.pipes = Object.fromEntries(Object.entries(v2d.pipes).filter(([k]) => k !== p.id))
   if (isObj(v2d.labels)) v2d.labels = Object.fromEntries(Object.entries(v2d.labels).filter(([k]) => ids.has(k)))
   if (Object.keys(pinned).length || Object.keys(baseNodes).length) {
@@ -664,7 +664,7 @@ export function swapPipe(ov, layout, id) {
 function portsAt(ov, p, layout, N) {
   const look = layout && autoLook(layout), bars = { ...obj(layout?.view2d?.bars), ...obj(getIn(ov, ['views', '2d', 'bars'])) }   // 自动底图合并出来的不带 bars，看改动层；手画的底图自己带
   return [p.from, p.to].map((e) => {
-    const m = endOf(e), d = m && arr(layout?.devices).find((x) => x.id === m[0]), o = d && isPos(N[m[0]]) && !bars[m[0]] && portOffset(d, m[1], box2D(d, look), rotOf(N[m[0]]))
+    const m = endOf(e), d = m && arr(layout?.devices).find((x) => x.id === m[0]), o = d && isPos(N[m[0]]) && !bars[m[0]] && portOffset(d, m[1], box2D(d, look, N[m[0]]))
     return o ? [N[m[0]][0] + o[0], N[m[0]][1] + o[1]] : null
   })
 }
@@ -760,6 +760,24 @@ function mergeThrough(pipes, dev) {
 }
 
 // ---------------- F4c：换模板、压力带（编辑器设计 §4.4） ----------------
+/** 旋转 90°（F6）：ids 里能转的各转一次（顺时针），朝向写在 views.2d.nodes[id] 的第三项；还是自动排布的图先固化。
+ *  接在它们上面的管道，手工走线回到自动（接口换了位置和方向）。返回 { overlay, n: 转了几台, lost: 几根走线回到自动 } */
+export function rotateNodes(ov, ids, ctx) {
+  const look = autoLook(ctx.layout), ok = new Set(ids.filter((id) => canTurn(ctx.layout?.devices?.find((d) => d.id === id), look)))
+  if (!ok.size) return { overlay: ov, n: 0, lost: 0 }
+  const o = needsFreeze(ov, ctx) ? freezeNodes(ov, ctx) : clone(ov), base = baseXY(ctx)
+  let n = 0
+  for (const id of ok) {
+    const at = [getIn(o, [...NODES, id]), base[id], ctx.layout.view2d?.nodes?.[id]].find(isPos)
+    if (!at) continue
+    const r = (rotOf(at) + 90) % 360, b = base[id]; n++
+    if (isPos(b) && b[0] === at[0] && b[1] === at[1] && rotOf(b) === r) unsetIn(o, [...NODES, id])
+    else setIn(o, [...NODES, id], r ? [at[0], at[1], r] : [at[0], at[1]])
+  }
+  const R = routesOf(o), lost = manualPipes(o).filter((p) => R[p.id] && [p.from, p.to].some((e) => ok.has(endOf(e)?.[0]))).map((p) => p.id)
+  dropRoutes(o, lost)
+  return { overlay: o, n, lost: lost.length }
+}
 /** 换图元的模板：本站设备写 assets.patch[id].template（和自动底图一样就删掉），示意图元直接改 assets.add 那一项。
  *  ports: null 去掉底图按原模板收窄的接口；新模板没有的测点解除绑定，没有的接口上的手画管道（连走线）一起删；不是储气罐就不留压力带。
  *  layout：改之前图上的样子；types：typesOf(模板清单)，没读到清单不改 */
@@ -797,7 +815,7 @@ export function setTemplate(ov, id, name, { auto, layout }, types) {
     const gone = manualPipes(o).filter((p) => bad(p.from) || bad(p.to))
     o.topology.pipes = o.topology.pipes.filter((p) => !gone.includes(p))
     // 留下来的管道：接口在图元上的位置变了，拖过的拐点线头就对不上，回到自动走线
-    const look = autoLook(layout), nd = { ...d, template: name, type: t.type }, at = (x, p) => String(portOffset(x, p, box2D(x, look)))
+    const look = autoLook(layout), nd = { ...d, template: name, type: t.type }, at = (x, p) => String(portOffset(x, p, box2D(x, look, layout.view2d?.nodes?.[id])))
     const off = (e) => { const m = endOf(e); return m?.[0] === id && at(d, m[1]) !== at(nd, m[1]) }
     dropRoutes(o, [...gone, ...manualPipes(o).filter((p) => off(p.from) || off(p.to))].map((p) => p.id).filter((k) => typeof k === 'string'))
   }

@@ -419,7 +419,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             nodes = _place([k for k in flat if k in pinned or k in base_nodes or k not in drawn or not drew], {}, {**{k: v for k, v in base_nodes.items() if _pos(v)}, **pinned})
         if own is not None and ot.get("pipes_mode") != "manual" and "pipes" not in ov2 and isinstance(v2d.get("pipes"), dict):
             # 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着）
-            at = lambda k: (nodes.get(k) or [])[:2] == (base_nodes.get(k) or [])[:2]
+            xyr = lambda v: [*v, 0][:3] if v else None   # 坐标 + 朝向（不写 = 0）
+            at = lambda k: xyr(nodes.get(k)) == xyr(base_nodes.get(k))
             rows = pipe_ids((own.get("topology") or {}).get("pipes") or [])
             for p in rows:
                 ks = [_node(e) for e in (p.get("from"), p.get("to")) if isinstance(e, str)] if isinstance(p, dict) else []

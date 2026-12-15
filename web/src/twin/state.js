@@ -62,6 +62,15 @@ export const DRAWN_TYPES = new Set(['compressor', 'tank', 'filter', 'dryer', 'he
 /** 多读数的传感器（温湿度 + 大气压 + RSSI…）、自动底图的通用卡片（generic.card，模板类型是 sensor）也用卡片画 */
 export const isCard = (d) => CARD_TYPES.has(d.type) || !DRAWN_TYPES.has(d.type) || d.template === 'generic.card' ||
   (d.type === 'sensor' && Object.keys(d.values_meta || {}).length > 1)
+/** 旋转（编辑器设计 §4.6，F6）。朝向 = views.2d.nodes[id] 的第三项，顺时针；只认 0 / 90 / 180 / 270，别的当 0 */
+export const rotOf = (at) => { const r = ((+(at?.[2] ?? 0) % 360) + 360) % 360; return r % 90 === 0 ? r : 0 }
+const TURN = { filter: [260, 80], regulator: [260, 80], header: [260, 90], vent: [240, 150] }   // 转成竖着时的占位：用手机竖排的画法，文字在右边
+/** 能转的图元：管道从中间穿过、上下左右都说得通的。罐、空压机、冷干机、各种卡片有上下之分或者满是字，不转。look：autoLook，泵画成卡片 */
+export const canTurn = (d, look) => !!d && (TURN[d.type] ? !isCard(d) : !look && (d.type === 'pump' || d.template === 'flowmeter.emf'))
+/** 这台现在的朝向（不能转的图元不看坐标里的第三项） */
+export const turnOf = (d, at, look) => (canTurn(d, look) ? rotOf(at) : 0)
+/** 竖着时占位换成 { w, h }；不用换 → null */
+export const turnBox = (d, at, look) => { const t = turnOf(d, at, look) % 180 && TURN[d.type]; return t ? { w: t[0], h: t[1] } : null }
 /** 只在 3D 里出现的布局对象（货架等家具）：2D 工艺图不画 */
 export const only3d = (layout) => (!layout ? layout : { ...layout, devices: layout.devices.filter((d) => d.view !== '3d') })
 /** 自动排布画不了的类型（冷机、冷却塔、分集水器、末端）：和后端 twin_auto.SCHEMATIC_ONLY 同一张清单（tests/twin-e0.vitest.js 钉住两边一致）。
@@ -534,7 +543,7 @@ export function freeze2D(layout) {
  *  不用 view2d.size：后端合并时会把它撑到至少 1400 × 640（twin_store 合并改动层） */
 export function frame2D(layout) {
   const v = layout.view2d || {}, P = 20, flow = new Set((layout.links || []).flat())
-  const bs = layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => ({ ...boxH(d), x: +v.nodes[d.id][0], y: +v.nodes[d.id][1], ex: !flow.has(d.id) }))
+  const bs = layout.devices.filter((d) => v.nodes?.[d.id] && !v.bars?.[d.id]).map((d) => ({ ...boxH(d), ...turnBox(d, v.nodes[d.id], true), x: +v.nodes[d.id][0], y: +v.nodes[d.id][1], ex: !flow.has(d.id) }))
   // 手画的母管 / 折线也包进来（固化出来的图没有这些，不影响和自动排布图一样）
   for (const q of [...Object.values(v.bars || {}).flat(), ...Object.values(v.pipes || {}).flat()]) if (Array.isArray(q)) bs.push({ x: +q[0], y: +q[1], w: 0, h: 0 })
   for (const m of markBoxes(v)) bs.push({ x: m.x + m.w / 2, y: m.y + m.h / 2, w: m.w, h: m.h })   // 文字、区域框
