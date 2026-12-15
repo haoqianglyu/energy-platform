@@ -35,6 +35,12 @@ class AddressTest(unittest.TestCase):
         self.assertEqual([[(x["code"], x["level"]) for x in run([row(addr=a, type="uint16") for a in t])[1]] for t in (("0x10", "D100"), ("0x10", "11h"))],
                          [[("addr_hex", "warn")], []])   # 没带 0x / H 的要人核对
 
+    def test_missing_scale_is_flagged(self):
+        out, _ = run([row(addr=str(i), type=t, unit=u, scale=sc) for i, (t, u, sc) in enumerate(
+            (("uint16", "V", None), ("uint16", "V", 1), ("uint16", None, None), ("float32", "V", None), ("uint16", "0.1V", None)))])
+        self.assertEqual(has(out, "scale_assumed"), [True, False, False, False, False])
+        self.assertEqual([has(run([row(addr="1", type=t, key="pf_total")])[0], "scale_assumed") for t in ("int16", "float32")], [[True], [False]])
+
     def test_mixed_notation_asks_human(self):
         for a, b in (("0x10", 17), ("40001", "100")):
             out, table = run([row(addr=a, type="uint16"), row(addr=b, type="uint16")])
@@ -188,8 +194,15 @@ class SkipTest(unittest.TestCase):
 class ReviewTest(unittest.TestCase):   # 评审 r1 / r2 的回归
     def test_addr_forms(self):
         self.assertEqual(PC._custom_key("中文", -1, 0, set()), "x_r_1")   # 负地址兜底名不死循环
-        self.assertEqual([PC.parse_addr(x) for x in ("12xyz", "1.5", "4x0001", float("inf"), float("nan"), "10-0x11", "40001~40002", "0x10-0x11",
+        self.assertEqual([PC.parse_addr(x) for x in ("12xyz", "1.5", "2x0001", float("inf"), float("nan"), "10-0x11", "40001~40002", "0x10-0x11",
                                                      "40001(0x0000)")], [None] * 6 + [("bare", "40001"), ("hex", 16), ("bare", "40001")])
+        mode = lambda *a: PC.address_mode([{"cells": {"addr": {"v": x}}} for x in a])   # noqa: E731
+        for t in (("4X8003", "4X8004"), ("3X0001", "0x0010")):     # 带区号的：有的手册不减 1（易事特 4X8001 的报文就是 8001），不猜，整表报错
+            self.assertEqual([(m, x[0]["code"], x[0]["level"]) for m, x in [mode(*t)]], [(None, "addr_zone", "error")])
+        self.assertEqual(mode("8003", "8004")[0], "dec")           # 人改成协议地址后就认了
+        self.assertEqual(mode("0x0000(4X0001)", "0x0002")[0], "hex")   # 括号里的区号只是说明，不算混用
+        self.assertEqual([PC.parse_addr(x) for x in ("4X8003", "3x0001", "4x00001", "0x4001", "14x0001", "4x01")],   # 区号写法只认 4X / 3X；0X 仍是十六进制
+                         [("bare", "48003"), ("bare", "30001"), ("bare", "400001"), ("hex", 0x4001), None, None])
         out, _ = run([row(addr=65535, type="float32", order="ABCD"), row(addr=65535, type="uint16")])   # 32 位点要放得下
         self.assertEqual(has(out, "addr_bad"), [True, False])
 

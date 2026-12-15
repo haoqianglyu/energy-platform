@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-15 · P2-29b-3：点表 AI 整理适应大表（开关 `PROFILE_AI_IMPORT`，默认 0）
+
+接口形状不变（`openapi.json` 无变化），开关开时整理结果和检查结果的取值多了几种：
+- 格子的 `flag` 多 `from_note`：倍率只依据 Word 表格外面的正文，要核对说的是不是这张表。一遍空、一遍有值的格，`v` 给有值的那个（仍标 `disagree`，`alt` 为 null）。
+- 检查问题多 `scale_assumed`（warn：整数寄存器有单位、或是功率因数，却没写倍率，按 1 读）和 `addr_zone`（error：地址写成 `4X8003` / `3X0001`，减不减 1 各手册不同，要人改成协议地址或 40001 写法）。
+
 ## 2026-12-13 · 改项目地址（开关 `ADMIN_STATION_ADDRESS_EDIT`，默认 0）
 
 - 新增 `PATCH /api/admin/projects/{id}/address`（`{"address", "city_code"}`）：平台管理员改任意项目，服务商管理员只改本服务商名下的项目，客户侧 / 只读账号 403。只改站（`station.address` / `city_code`），不动客户（租户）地址。校验同登记：地址去空白后 4–200 字，`city_code` 要在省市字典里，否则 400。返回改后的项目详情（同 `GET /api/admin/projects/{id}`，不带登记单）。和现值相同不写库、不记审计；改了记操作日志 `station.address`（`station_code`、`from_address` / `to_address`、`from_city_code` / `to_city_code`）。开关关时 404。

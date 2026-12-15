@@ -56,7 +56,7 @@ class ReviewStatePureTest(unittest.TestCase):
         rows = [ROWS[0], edit(ROWS, 3, "addr", "4")[3]]   # Codex：原来没有警告（旧确认记录），改地址后出现 addr_one_based
         self.assertNotIn("*:addr", review_state({"rows": rows}, None, None)["sigs"])   # 不黄的格不让确认
         self.assertIn((None, "addr"), self.pend(edit(rows, 0, "addr", "1"), {"*:addr": {"sig": "旧"}}))
-        rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf")}}, edit(ROWS, 3, "addr", "4")[3]]   # B：同一格先因 flag 黄、确认
+        rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf"), "scale": cell(1)}}, edit(ROWS, 3, "addr", "4")[3]]   # B：同一格先因 flag 黄、确认
         self.assertEqual(self.pend(rows, done := ok(rows, {}, "0:type")), [])
         self.assertIn((0, "type"), self.pend(rows := edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
         r3 = [{"cells": {"addr": cell(a), "type": cell("uint16"), "fc": cell(f)}} for a, f in (("0", "03"), ("2", "03"), ("2", "04"))]
@@ -214,7 +214,7 @@ class ProfileReviewDbTest(unittest.TestCase):
         iid = self.job(rows=[*edit(rows, 1, "key", "p_total"), {"cells": {"name": cell("柜内温度"), "addr": cell("6"), "type": cell("uint16"), "unit": cell("°C")}}])
         with mock.patch.dict(os.environ, {"CUSTOM_POINTS": "0"}):
             pend = self.req("GET", f"{URL}/{iid}/review").json()["pending"]
-            self.assertEqual({(p["row"], p["field"]) for p in pend}, {(0, "order"), (1, "order"), (1, "unit"), (2, "order"), (3, "key")})   # 3：custom_off
+            self.assertEqual({(p["row"], p["field"]) for p in pend}, {(0, "order"), (1, "order"), (1, "unit"), (2, "order"), (3, "key"), (3, "scale")})   # 3：custom_off、没写倍率
             self.review(iid, *[{"row": p["row"], "field": p["field"], "sig": p["sig"]} for p in pend])
             r = self.draft(iid)
         pts = self.q("SELECT content FROM model_profile WHERE id = %s", r.json()["profile_id"])[0]["points"]
