@@ -357,8 +357,8 @@ def render_test(channel_name: str, now: dt.datetime) -> str:
 
 
 def render_system(title: str, fields, now: dt.datetime, hint: str = "") -> str:
-    """发给兜底群的系统消息。fields = [(名称, 值)]；值是人填的（渠道名、站名），逐个脱敏并截短。"""
-    lines = [f"【系统消息】{title}", *(f"{k}：{_cut(redact(v), 200)}" for k, v in fields), f"时间：{_fmt_time(now)}"]
+    """发给兜底群的系统消息。fields = [(名称, 值)]；字符串是人填的显示名（渠道名、站名），逐个 redact_free 并截短。"""
+    lines = [f"【系统消息】{title}", *(f"{k}：{_cut(redact_free(v) if isinstance(v, str) else v, 200)}" for k, v in fields), f"时间：{_fmt_time(now)}"]
     return "\n".join(lines + ([hint] if hint else []))
 
 
@@ -416,7 +416,11 @@ _RE_QS = re.compile(r"(?i)\b(key|access_token|sign|secret|token)=[^&\s\"'<>]+")
 _RE_SEC = re.compile(r"\bSEC[0-9A-Za-z]{16,}")
 _RE_UUID = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 _RE_HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b")
-_RE_MOBILE = re.compile(r"(?<!\d)(1\d{2})\d{4}(\d{4})(?!\d)")
+# 手机号：连写 11 位；带 86 / +86 / 0086 前缀；3-4-4 用一个空格或短横线隔开（前后还连着「数字-」的是更长的编号，不算）
+_RE_MOBILE = re.compile(r"(?<!\d)1\d{10}(?!\d)"
+                        r"|(?<!\d)(?:\+|00)?86[ \u3000-]?1[3-9]\d[ \u3000-]?\d{4}[ \u3000-]?\d{4}(?!\d)"
+                        r"|(?<!\d)(?<!\d-)1[3-9]\d[ \u3000-]?\d{4}[ \u3000-]?\d{4}(?!\d)(?!-\d)")
+_RE_URL = re.compile(r"(?i)https?://\S+")
 
 
 def redact(text, *known, limit: int = 300) -> str:
@@ -429,8 +433,13 @@ def redact(text, *known, limit: int = 300) -> str:
     s = _RE_SEC.sub("SEC***", s)
     s = _RE_UUID.sub("***", s)
     s = _RE_HEX.sub("***", s)
-    s = _RE_MOBILE.sub(r"\1****\2", s)
+    s = _RE_MOBILE.sub(lambda m: re.sub(r"\D", "", m[0])[-11:][:3] + "****" + m[0][-4:], s)
     return s if len(s) <= limit else s[:limit - 1] + "…"
+
+
+def redact_free(text) -> str:
+    """人填的显示名（渠道名、站名）进系统消息和审计前：网址整段打码，其余同 redact。认不出登录名和没有特征的短密钥。"""
+    return redact(_RE_URL.sub("***", str(text)))
 
 
 # ---------------- 发送 ----------------

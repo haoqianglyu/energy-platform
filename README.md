@@ -60,13 +60,13 @@ docker compose up -d --build                    # 起哪些模拟由 .env 的 CO
 - **自动化服务 `automation`（群通知，默认不起）**：照 `sim` 的做法，由服务器 `.env` 的 `COMPOSE_PROFILES` 决定。第一次打开：
   ① 核实内存够再加 200 MB（`free -m`，加上 `compose.yaml` 各容器 `mem_limit` 的合计）；② 给库账号设密码：`docker compose exec db psql -U postgres -d newco` 里 `\password newco_auto`，
   再 `ALTER ROLE newco_auto LOGIN`，同一个密码写进 `.env` 的 `AUTO_DB_PASSWORD`；③ `COMPOSE_PROFILES` 末尾加 `,automation`，
-  `ALARM_NOTIFY` 保持 0（只把到点的通知任务标成 `skipped / disabled`，不外发；90 天前的发送记录每天清一次）；
+  `ALARM_NOTIFY` 保持 0（只把到点的通知任务标成 `skipped / disabled`，不外发；已有结果、告警也恢复满 90 天的旧发送记录每天清一批）；
   ④ 首次启动前记下积压作基线：`SELECT count(*), min(created_at), max(created_at) FROM notify_task WHERE status = 'pending'`，
   启动后应降到 0（到点时间还没到的除外）。
   **打开 `ALARM_NOTIFY=1` 之前**：先以 0 跑至少一天、日志没有报错；配好两把钥匙和 `ADMIN_DOMAIN`（缺了拒绝启动）；兜底群已登记并测通；
   并先定两件事——**级别升高不去重**：同一告警先按重要级发过，30 分钟内以严重级重开，现在会被去重、不 @ 值班手机；
   **重要升严重不入队**：未恢复的告警从重要升到严重，现在不产生通知任务，只收严重级的群收不到。
-  渠道连续 5 条投递最终失败会自动停用（限频和本机侧失败不算），记操作日志并告诉兜底群；没有兜底群时只有 error 日志。
+  渠道连续 5 条投递最终失败会自动停用（只算对方有响应的失败；限频、连不上、本机侧失败不算），记操作日志并告诉兜底群；没有兜底群时只有 error 日志。
   部署脚本缺省的 `SERVICES` 不含它，缺省部署只补起、不换新代码；要随代码更新就写全：
   `SERVICES="mosquitto ingest api agent caddy automation" sh scripts/deploy.sh`（`SERVICES` 是整体替换，不是追加）。
   停掉：`docker compose stop automation`，并从 `COMPOSE_PROFILES` 去掉。

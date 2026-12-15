@@ -212,6 +212,26 @@ class RunLoopTest(unittest.TestCase):
             self.assertNotIn(leak, logs)
 
 
+    def test_purge_once_a_day_per_process(self):
+        """清过的日期留在循环里，同一进程不重复清；重启从头再来。"""
+        c, rounds, purges = mock.MagicMock(closed=False), [], []
+        c.__enter__.return_value = c
+
+        def tick(*a):
+            rounds.append(1)
+            if len(rounds) % 3 == 0:
+                stop.set()
+
+        def purge(_, last):
+            purges.append(last)
+            return "今天"
+        with mock.patch.multiple(nl, tick=tick, purge_daily=purge, ROUND_S=0.01):
+            for _ in range(2):
+                stop = threading.Event()
+                nl.run(stop, lambda: c, False)
+        self.assertEqual(purges, [None, "今天", "今天"] * 2)
+
+
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class DbCase(unittest.TestCase):
     def setUp(self):
@@ -875,11 +895,10 @@ class SendDbTest(DbCase):
 
     def test_five_failures_disable_channel(self):
         """连续 5 条最终失败：停用 + 审计 + 兜底群一条系统消息；已领走的、排队的不会再停一次。"""
-        mobile = "13800001111"
         fb = self.channel(**self.bot(), is_fallback=True)
         self.c.execute("UPDATE notify_subscription SET enabled = false WHERE channel_id = %s", (fb,))
         tenant = self.q("SELECT tenant_id, agent_id FROM station WHERE id = %s", self.lab)
-        cid = self.lab_channel(name=f"值班 {mobile}", owner_kind="station", station_id=self.lab, tenant_id=tenant[0])
+        cid = self.lab_channel(name="值班 +86 138-0000-1111 https://x.example/private", owner_kind="station", station_id=self.lab, tenant_id=tenant[0])
         token, rev = self.token, self.chan(cid, "rev")[0]
         self.reply = lambda req: {"errcode": 93000, "errmsg": "bad"} if token in str(req.url) else OK
         for n in range(1, 5):
@@ -903,10 +922,47 @@ class SendDbTest(DbCase):
         (to, body, status, task_id, alarm_id), = self.system()
         self.assertEqual((to, status, task_id, alarm_id), (fb, "sent", None, None))
         self.assertIn("通知渠道已自动停用", body)
-        self.assertIn("138****1111", body)
+        self.assertIn("渠道：值班 138****1111 ***\n", body)
+        self.assertEqual(detail["name"], "值班 138****1111 ***")
+        self.assertIn("还有 2 条待发告警不会再发到这个群", body)   # 已领走的一条 + 排着的一条
         self.assertEqual(json.loads(self.seen[-1].content)["text"], {"content": body})   # 真发到兜底群，不 @ 人
-        self.assertNotIn(mobile, body + str(detail))
         self.assertNotIn(token, body + str(detail))
+
+    def test_disable_message_counts_waiting_alarms(self):
+        """排队、攒着、别的在途的告警投递都算；有结果的、测试消息、别的渠道的不算；没有就不写。"""
+        fb, cid, other = self.channel(**self.bot(), is_fallback=True), self.lab_channel(), self.lab_channel()
+        self.assertEqual(fb, self.q("SELECT id FROM notify_channel WHERE is_fallback")[0])
+        d = {"id": 1, "channel_id": cid, "name": "zz", "is_fallback": False, "now": self.q("SELECT now()")[0],
+             "agent_id": None, "station_id": None, "tenant_id": None}
+        nl.auto_disabled(self.c, d, 5)
+        self.assertNotIn("待发告警", self.system()[0][1])
+        aid = self.q("SELECT alarm_id FROM notify_task WHERE id = %s", self.alarm(self.lab))[0]
+        for n, (to, kind, status) in enumerate([(cid, "alarm", s) for s in ("queued", "held", "sending", "sent", "failed", "skipped")]
+                                               + [(cid, "test", "queued"), (other, "alarm", "queued")]):
+            self.c.execute("INSERT INTO notify_delivery (task_id, alarm_id, channel_id, url_hash, kind, status) VALUES (%s, %s, %s, 'h', %s, %s)",
+                           (*((None, None) if kind == "test" else (-n - 1, aid)), to, kind, status))
+        nl.auto_disabled(self.c, d, 5)
+        self.assertIn("还有 3 条待发告警", self.system()[1][1])
+
+    def test_no_response_never_disables(self):
+        """本机出口断了：所有机器人都连不上。各 5 条最终失败后都还启用、不计数；严重级照样走未送达提醒。"""
+        import ssl
+        fb, cid = self.channel(**self.bot(), is_fallback=True), self.lab_channel()
+        for exc in (httpx.ConnectTimeout("t"), httpx.ConnectError("refused"), httpx.ReadTimeout("t"), ssl.SSLError("x")):
+            with self.subTest(type(exc).__name__):
+                self.c.execute("SAVEPOINT one")
+                tids = [self.alarm(self.lab) for _ in range(5)]
+
+                def reply(req, exc=exc):
+                    raise exc
+                self.reply = reply
+                for _ in range(21):   # 每轮每个机器人只试一条（其余让位）
+                    self.run_send()
+                    self.make_due()
+                self.assertEqual([self.row(t, c)[0] for t in tids for c in (fb, cid)], ["failed"] * 10)
+                self.assertEqual([self.chan(c) for c in (fb, cid)], [(True, 0, None)] * 2)
+                self.assertEqual(sum("严重告警通知未送达" in r[1] for r in self.system()), 5)
+                self.c.execute("ROLLBACK TO one")
 
     def test_concurrent_failures_disable_once(self):
         """两条连接同时记第 5 次失败：后到的等行锁，看到已停用就不再停。"""
@@ -938,7 +994,8 @@ class SendDbTest(DbCase):
         for what, o, sql, want in (
                 ("最终失败", out("failed", False, 404), None, 4), ("成功", out("sent", False, 200, 0), None, 0),
                 ("限频", out("rate_limited", False, 429), None, 3), ("还要重试", out("failed", True, 502), None, 3),
-                ("本机侧", out("failed", False, local=True), None, 3),
+                ("本机侧", out("failed", False, 200, local=True), None, 3), ("没有响应", out("failed", False), None, 3),
+                ("5xx", out("failed", False, 502), None, 4),
                 ("换了地址", out("failed", False, 404), "url_hash = 'new'", 3), ("换了密钥", out("sent", False, 200, 0), "secret_enc = 'new'", 3)):
             with self.subTest(what):
                 self.c.execute("SAVEPOINT one")
@@ -1014,6 +1071,38 @@ class SendDbTest(DbCase):
             self.run_send()
         self.assertEqual((self.seen, self.system()[0][2]), ([], "skipped"))
 
+    def test_system_message_when_fallback_disabled_meanwhile(self):
+        fb = self.channel(**self.bot(), is_fallback=True)
+        did = self.q("INSERT INTO notify_delivery (channel_id, url_hash, kind, body) SELECT id, url_hash, 'system', 'zz' FROM notify_channel "
+                     "WHERE id = %s RETURNING id", fb)[0]
+        self.c.execute("UPDATE notify_channel SET enabled = false WHERE id = %s", (fb,))
+        with self.assertLogs("automation.notify", "ERROR"):
+            self.run_send()
+        self.assertEqual((self.seen, self.q("SELECT status, reason FROM notify_delivery WHERE id = %s", did)), ([], ("skipped", "channel_disabled")))
+
+    def test_side_writes_do_not_roll_back_result(self):
+        """测通时间、未送达提醒写不进去：只记日志，投递的结果照记、不重发。"""
+        self.channel(**self.bot(), is_fallback=True)
+        self.c.execute("UPDATE notify_subscription SET enabled = false")
+        new = self.channel(**self.bot(), enabled=False)
+        self.c.execute("UPDATE notify_channel SET verified_at = NULL WHERE id = %s", (new,))
+        did = self.q("SELECT notify_request_test(%s, NULL)", new)[0]
+        self.c.execute("ALTER TABLE notify_channel ADD CONSTRAINT zz_fail CHECK (verified_at IS NULL) NOT VALID")
+        with self.assertLogs("automation.notify", "ERROR") as cm:
+            self.run_send()
+        self.run_send()
+        self.assertEqual((self.q("SELECT status FROM notify_delivery WHERE id = %s", did)[0], len(self.seen)), ("sent", 1))
+        self.assertIn("测通时间没写进去", cm.output[0])
+        self.c.execute("ALTER TABLE notify_channel DROP CONSTRAINT zz_fail")
+        cid, tid = self.lab_channel(), self.alarm(self.lab)
+        self.c.execute("ALTER TABLE notify_delivery ADD CONSTRAINT zz_fail CHECK (kind <> 'system') NOT VALID")
+        self.reply = lambda req: {"errcode": 93000}
+        with self.assertLogs("automation.notify", "ERROR") as cm:
+            self.run_send()
+        self.run_send()
+        self.assertEqual((self.row(tid, cid)[0], len(self.seen), self.notified(tid), self.chan(cid, "fail_streak")[0]), ("failed", 2, ["failed"], 1))
+        self.assertIn("未送达提醒没写进去", cm.output[0])
+
     def test_disable_is_atomic(self):
         """审计写不进去：停用一起回滚，投递的失败照记；不会出现「停了但没审计」。"""
         cid = self.lab_channel()
@@ -1068,6 +1157,7 @@ class SendDbTest(DbCase):
             self.c.execute(add, (cid, 91, 1))
             self.assertEqual(purge(today), (today, 3))                        # 今天清过了
             self.assertEqual(purge(today - timedelta(days=1)), (today, 2))    # 第二天再清
+            self.assertEqual(purge(None), (today, 2))                         # 同一天重启又跑一次：没到期的不动
         self.assertEqual(self.state(tid)[0], "pending")
         su = psycopg.connect(DSN, autocommit=True)
         self.addCleanup(su.close)
@@ -1082,6 +1172,26 @@ class SendDbTest(DbCase):
         with su.transaction():
             su.execute("SELECT 1 FROM notify_delivery WHERE id = (SELECT min(id) FROM notify_delivery WHERE channel_id = %s) FOR UPDATE", (cid,))
             self.assertEqual(purge(None)[1], 1)
+
+    def test_purge_keeps_what_is_still_needed(self):
+        """没结果的、刚发出的、告警没恢复或恢复不满 90 天的都留着；有结果且都过期的才删。"""
+        cid, want = self.lab_channel(), {}
+        for n, (status, sent, ended, kept) in enumerate((
+                ("queued", None, 100, True), ("held", None, 100, True), ("sending", None, 100, True),
+                ("sent", 0, 100, True), ("sent", 89, 100, True), ("sent", 100, None, True), ("sent", 100, 89, True), ("failed", None, None, True),
+                ("sent", 91, 91, False), ("failed", None, 91, False), ("skipped", None, 91, False), ("merged", None, 91, False))):
+            aid = self.q("SELECT alarm_id FROM notify_task WHERE id = %s", self.alarm(self.lab))[0]
+            self.c.execute("UPDATE alarm SET started_at = now() - interval '200 days', ended_at = now() - make_interval(days => %s) WHERE id = %s",
+                           (ended, aid))
+            did = self.q("INSERT INTO notify_delivery (task_id, alarm_id, channel_id, url_hash, kind, status, created_at, sent_at) VALUES "
+                         "(%s, %s, %s, 'h', 'alarm', %s, now() - interval '100 days', now() - make_interval(days => %s)) RETURNING id",
+                         -n - 1, aid, cid, status, sent)[0]
+            want[did] = kept
+        self.c.execute("SET LOCAL ROLE newco_auto")
+        nl.purge_daily(self.c, None)
+        self.c.execute("RESET ROLE")
+        left = {r[0] for r in self.c.execute("SELECT id FROM notify_delivery WHERE channel_id = %s", (cid,))}
+        self.assertEqual({i: i in left for i in want}, want)
 
     def test_http_outside_transaction_and_stop(self):
         """真提交：发 HTTP 时连接不在事务里、别的连接已看得到 sending；停止信号来了不发下一条。"""

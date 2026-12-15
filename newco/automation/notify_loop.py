@@ -2,7 +2,7 @@
 
 每轮：领到点的 notify_task → 判跳过 → 按订阅路由 → 展开成 notify_delivery（每渠道一行，queued）；
 再一条一条发：短事务领一条（发送前重判）→ 事务外发 HTTP → 短事务记结果。
-最终结果之后：连续 5 次失败停用渠道（审计 + 兜底群系统消息）、严重级没送达告诉兜底群、测试成功写 verified_at；每天清一次 90 天前的投递。
+最终结果之后：连续 5 次失败停用渠道（审计 + 兜底群系统消息）、严重级没送达告诉兜底群、测试成功写 verified_at；进程内每天清一次 90 天前的投递。
 
 - 开关关（ALARM_NOTIFY 不是 1）：把到点的 pending 和没发出去的投递标 skipped / disabled，不展开、不外发。
 - 发 HTTP 中途进程死掉：租约过期后重发，对方可能多收到一次（不做两阶段）；领取时就计次，最多发 4 次。
@@ -29,7 +29,8 @@ log = logging.getLogger("automation.notify")
 LOCK_NOTIFY_SEND = 0x6E6463_05   # 接 diag_task 的 _01.._03（_04 被 PR #58 分支用过）
 ROUND_S, LOCK_RETRY_S, RECONNECT_S = 5, 30, 5
 BATCH, SKIP_BATCH = 200, 5000
-PURGE_BATCH = 500                # 清理每批条数；每轮一批，不耽误发送
+# 清理每批条数，每轮一批。别调大：merged_into 外键没有索引，每删一行都要全表扫一次，批大了会超过 5 秒的语句时限（N6a 迁移补部分索引）
+PURGE_BATCH = 100
 MAX_FAIL_STREAK = 5              # 连续几条投递最终失败就停用渠道
 # 整套防刷屏（N6）合完，N6b 改成 True；之前只有兜底群和实验台的订阅能发（§9）。
 # 改 True 之前必做：授 newco_auto SELECT (id, status) ON agent，发送前判服务商没被停用（停用只改 agent.status，站仍归它，群照样会收到）
@@ -262,9 +263,11 @@ def auto_disabled(c, d: dict, streak: int) -> None:
     c.execute("INSERT INTO audit_log (action, target_type, target_id, agent_id, station_id, tenant_id, detail) VALUES "
               "('notify.channel_auto_disable', 'notify_channel', %s, coalesce(%s, (SELECT agent_id FROM station WHERE id = %s)), %s, %s, %s::jsonb)",
               (str(d["channel_id"]), d["agent_id"], d["station_id"], d["station_id"], d["tenant_id"],
-               json.dumps({"name": redact(d["name"]), "fail_streak": streak, "delivery_id": d["id"]}, ensure_ascii=False)))
+               json.dumps({"name": notify_wire.redact_free(d["name"]), "fail_streak": streak, "delivery_id": d["id"]}, ensure_ascii=False)))
+    left = c.execute("SELECT count(*) FROM notify_delivery WHERE channel_id = %s AND kind = 'alarm' "
+                     "AND status IN ('queued', 'held', 'sending')", (d["channel_id"],)).fetchone()[0]   # 引起停用的这条已记成 failed
     system_message(c, d, "通知渠道已自动停用", [("渠道", d["name"]), ("原因", f"连续 {streak} 次发送失败")],
-                   "请检查群机器人，发送测试成功后再启用。")
+                   (f"还有 {left} 条待发告警不会再发到这个群。\n" if left else "") + "请检查群机器人，发送测试成功后再启用。")
 
 
 def undelivered(c, d: dict) -> None:
@@ -384,7 +387,9 @@ def record(c, d: dict, body: str | None, o: Outcome) -> bool:
         elif o.status == "failed" and o.retryable and (o.local or o.http_status is None):
             defer(c, d["url_hash"], row[1], "bot_unreachable")   # 连不上的机器人每条要占几秒：让别的机器人先发
         if status in ("sent", "failed"):
-            settle(c, d, status, counts=not o.local)
+            # 没拿到 HTTP 响应的不计入连续失败：地址只可能是两个官方域名，连不上说明不了是哪个机器人的问题，
+            # 多半是本机出口断了——计了会把所有渠道连兜底群一起停掉
+            settle(c, d, status, counts=not o.local and o.http_status is not None)
     log.log(logging.INFO if status == "sent" else logging.WARNING, "notify: 投递 %d 第 %d 次：%s %s", d["id"], d["attempts"],
             o.status, redact(o.error))
     return True
@@ -401,13 +406,16 @@ def send_due(c, stop, sk, domain: str, yaml_sim: set[str]) -> int:
 
 
 def purge_daily(c, last):
-    """每天（库的日期）清一次 90 天前的投递，每次调用删一批；删完返回今天，没删完返回 last（下一轮接着删）。
-    跳过被锁的行，明天再删。notify_task 不删。"""
+    """进程内每天（库的日期）清一次 90 天前的投递，每次调用删一批；删完返回今天，没删完返回 last（下一轮接着删）。
+    只为减负载，不持久化：重启会再跑一次，重复执行无害。跳过被锁的行，下次再删。notify_task 不删。
+    只删有了结果的；告警没恢复或恢复不满 90 天的留着：恢复通知和升级提醒（N6）要靠它判断「发过」。"""
     today = c.execute("SELECT now()::date").fetchone()[0]
     if today == last:
         return last
-    n = c.execute("DELETE FROM notify_delivery WHERE id = ANY(ARRAY(SELECT id FROM notify_delivery "
-                  "WHERE created_at < now() - interval '90 days' ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED))", (PURGE_BATCH,)).rowcount
+    n = c.execute("DELETE FROM notify_delivery WHERE id = ANY(ARRAY(SELECT d.id FROM notify_delivery d "
+                  "WHERE d.status IN ('sent', 'failed', 'skipped', 'merged') AND coalesce(d.sent_at, d.created_at) < now() - interval '90 days' "
+                  "AND (d.alarm_id IS NULL OR EXISTS (SELECT 1 FROM alarm a WHERE a.id = d.alarm_id AND a.ended_at < now() - interval '90 days')) "
+                  "ORDER BY d.id LIMIT %s FOR UPDATE OF d SKIP LOCKED))", (PURGE_BATCH,)).rowcount
     if n:
         log.info("notify: 清理 90 天前的投递 %d 条", n)
     return today if n < PURGE_BATCH else last
