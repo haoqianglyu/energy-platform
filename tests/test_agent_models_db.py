@@ -22,9 +22,8 @@ class OwnDocTest(unittest.TestCase):
             for m, op in ops.items():
                 if p.startswith("/api/admin/models") and (op.get("x-permission") or {}).get("write"):
                     (own if "x-own-models" in op else plat).add((m, p.removeprefix("/api/admin/models")))
-        self.assertEqual(plat, {("post", "/categories"), ("patch", "/categories/{code}"), ("delete", "/categories/{code}"),
-                                ("post", "/brands"), ("patch", "/brands/{brand_id}"), ("delete", "/brands/{brand_id}")})
-        self.assertEqual(own, {("get", "/twin-templates"), ("post", "/profile-plan"), ("post", ""), ("patch", "/{model_id}"),
+        self.assertEqual(plat, {("post", "/categories"), ("patch", "/categories/{code}"), ("delete", "/categories/{code}")})
+        self.assertEqual(own, {("post", "/brands"), ("patch", "/brands/{brand_id}"), ("delete", "/brands/{brand_id}"), ("get", "/twin-templates"), ("post", "/profile-plan"), ("post", ""), ("patch", "/{model_id}"),
                                ("post", "/{model_id}/variants"), ("patch", "/{model_id}/variants/{variant_id}"), ("post", "/{model_id}/profiles"),
                                ("post", "/profiles/{profile_id}/publish"), ("post", "/profiles/{profile_id}/retire"),
                                ("post", "/{model_id}/specs"), ("patch", "/{model_id}/specs/{spec_id}"), ("post", "/{model_id}/specs/batch")})
@@ -127,11 +126,139 @@ class AgentModelsDbTest(unittest.TestCase):
                 self.check(who, self.writes(k), 403)
             self.check(who, self.free_writes(), 403)
         cat = [("POST", "/categories", {"code": "zz_am_x", "name": "x", "group_name": "x", "role": "asset", "legacy_kind": "other"}, 201),
-               ("PATCH", "/categories/zz_am_agent", {"name": "x"}, 200), ("DELETE", "/categories/zz_am_plat", None, 200),
-               ("POST", "/brands", {"code": "zz-am-x", "name": "zz am x"}, 201), ("PATCH", f"/brands/{self.brand}", {"name": "zz am y"}, 200),
-               ("DELETE", f"/brands/{self.brand}", None, 409)]
+               ("PATCH", "/categories/zz_am_agent", {"name": "x"}, 200), ("DELETE", "/categories/zz_am_plat", None, 200)]
         self.check("platform", cat)
-        self.check("A", cat, 403)   # 类别、公共品牌仍只给平台
+        self.check("A", cat, 403)   # 类别仍只给平台
+
+    def brand_of(self, owner):
+        return self.q("INSERT INTO device_brand (code, name, owner_agent_id) VALUES (%s, %s, %s) RETURNING id",
+                      f"zz-am-{uuid.uuid4().hex[:6]}", f"zz牌{uuid.uuid4().hex[:6]}", owner)[0]
+
+    def test_brand_matrix(self):
+        new = lambda: f"zz新{uuid.uuid4().hex[:6]}"   # noqa: E731
+        own = lambda b: [("PATCH", f"/brands/{b}", {"name": new()}, 200), ("DELETE", f"/brands/{b}", None, 200)]   # noqa: E731
+        pub, a, b = (self.brand_of(o) for o in (None, self.A, self.B))
+        create = [("POST", "/brands", {"name": new()}, 201)]
+        self.check("platform", [*own(pub), *own(a), *own(b), ("POST", "/brands", {"code": "zz-am-x", "name": new()}, 201)])
+        self.check("A", own(a) + create)
+        for x in (pub, b, 999999999):
+            self.check("A", own(x), 403)
+        for who in ("tenant_admin", "site_manager", "operator", "viewer"):
+            self.check(who, own(pub) + own(a) + create, 403)
+        self.check("A", [("POST", "/brands", {"code": "zz-am-x", "name": new()}, 0), ("PATCH", f"/brands/{a}", {"code": "zz-am-y"}, 0)], 422)   # 编码由平台生成
+        self.check("platform", create, 422)
+        with mock.patch.dict(os.environ, {"AGENT_MODELS": "0"}):
+            self.check("A", [*own(a), ("POST", "/brands", {"code": "zz-am-x", "name": new()}, 0)], 403)
+            self.check("platform", create, 422)
+        login = self.user("ro", [("agent_admin", {"agent_id": self.A})])
+        with mock.patch.object(authz, "READONLY_LOGINS", frozenset({login})):
+            self.check("ro", own(a) + create, 403)
+
+    def test_brand_lifecycle_and_duplicates(self):
+        name = f"zz牌{uuid.uuid4().hex[:6]}"
+        mk = lambda who, n, **kw: self.req(who, "POST", "/brands", json={"name": n, **kw})   # noqa: E731
+        r = mk("B", name)
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertRegex(r.json()["code"], rf"^a{self.B}-[0-9a-f]{{8}}$")
+        a = mk("A", name)                                             # 别家有同名的：照建，不透露
+        self.assertEqual(a.status_code, 201, a.text)
+        self.assertEqual(mk("A", name.upper()).status_code, 409)      # 自己重复
+        self.assertEqual(mk("platform", name, code="zz-am-pub").status_code, 201)   # 平台建公共品牌不受私有的影响
+        pub, hidden = f"zz牌{uuid.uuid4().hex[:6]}", f"zz牌{uuid.uuid4().hex[:6]}"
+        for n, st in ((pub, "active"), (hidden, "disabled")):
+            self.su.execute("INSERT INTO device_brand (code, name, status) VALUES (%s, %s, %s)", (f"zz-am-{uuid.uuid4().hex[:6]}", n, st))
+        self.assertEqual([mk("A", n).status_code for n in (pub, hidden)], [409, 201])   # 公共的已有就用公共的；停用的看不见，不透露
+        bid = a.json()["id"]
+        brands = lambda who: {b["id"]: b for b in self.req(who, "GET", "/brands").json()["items"]}   # noqa: E731
+        self.assertEqual([(brands(w)[bid]["visibility"], brands(w)[bid]["mine"], brands(w)[bid]["owner_name"]) for w in ("A", "platform")],
+                         [("private", True, None), ("private", False, "zz 写型号")])
+        self.assertNotIn(bid, brands("B"))
+        self.assertEqual((brands("A")[self.brand]["visibility"], brands("A")[self.brand]["mine"]), ("public", False))
+        m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": bid, "model_no": "ZZ-AM-B1"})
+        self.assertEqual(m.status_code, 201, m.text)
+        self.assertEqual(self.req("A", "DELETE", f"/brands/{bid}").status_code, 409)   # 有型号了只能停用
+        self.assertEqual(self.req("A", "PATCH", f"/brands/{bid}", json={"status": "disabled"}).status_code, 200)
+        self.assertEqual(brands("A")[bid]["status"], "disabled")      # 停用了自己还看得到，能再启用
+        tmp = mk("A", f"zz牌{uuid.uuid4().hex[:6]}").json()["id"]
+        self.assertEqual(self.req("A", "DELETE", f"/brands/{tmp}").status_code, 200)
+        self.assertEqual([r[0] for r in self.su.execute("SELECT DISTINCT agent_id FROM audit_log WHERE action LIKE 'model.brand_%%' AND target_id = ANY(%s)",
+                                                        ([str(bid), str(tmp)],))], [self.A])   # 操作日志记在归属服务商名下
+        self.assertTrue(self.q("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = (hashtext('newco.device_brand')::bigint & 4294967295)::oid")[0])   # 查重和写排队
+        with mock.patch.dict(os.environ, {"AGENT_MODELS": "0"}):
+            self.assertNotIn(bid, brands("A"))
+            for raw, typ in (({"name": "x"}, "missing"), ({"name": "x", "code": None}, "string_type")):   # 关时 422 和之前逐字相同
+                e = self.req("platform", "POST", "/brands", json=raw).json()["detail"]
+                self.assertEqual([(x["type"], x["loc"]) for x in e], [(typ, ["body", "code"])])
+            self.assertEqual(set(brands("A")[self.brand]), {"id", "code", "name", "aliases", "status", "locked", "model_count"})
+
+    def test_public_writes_do_not_reach_the_actors_agent(self):
+        """平台账号兼着 A 的授权：改公共品牌 / 型号的日志不带 A，A 的操作日志里看不到。"""
+        self.user("both", [("platform_admin", {}), ("agent_admin", {"agent_id": self.A})])
+        b = self.brand_of(None)
+        calls = [("PATCH", f"/brands/{b}", {"name": f"zz{uuid.uuid4().hex[:6]}"}), ("DELETE", f"/brands/{b}", None), ("PATCH", f"/{self.models['pub']['m']}", {"note": "zz"})]
+        for method, path, body in calls:
+            self.assertEqual(self.req("both", method, path, **({"json": body} if body else {})).status_code, 200)
+        rows = self.su.execute("SELECT l.agent_id, l.actor_agent_id FROM audit_log l JOIN users u ON u.id = l.actor_id WHERE u.login LIKE 'zz-am-both-%%' AND action LIKE 'model.%%'").fetchall()
+        self.assertEqual(rows, [(None, None)] * 3)
+
+    def test_import_finds_private_brand_with_a_public_namesake(self):
+        from newco import api_admin_assets as AS
+        pub, a, b = (self.brand_of(o) for o in (None, self.A, self.B))
+        self.su.execute("UPDATE device_brand SET name = 'zz 同名' WHERE id = ANY(%s)", ([pub, a, b],))
+        for k, bid in (("pub", pub), ("A", a), ("B", b)):
+            self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (bid, self.models[k]["m"]))
+        no = {k: self.q("SELECT model_no FROM device_model WHERE id = %s", x["m"])[0] for k, x in self.models.items()}
+        def look(n):
+            errs, ok = AS._check_rows(self.su, [AS.ImportRow(category="zz_am_agent", brand="zz 同名", model=n, sn="ZZ-ns")])
+            return ok[0][1] if ok else [e["field"] for e in errs]
+        self.assertEqual([look(no[k]) for k in ("pub", "A", "B")], [self.models[k]["m"] for k in ("pub", "A", "B")])
+        self.assertEqual(look("没有这个"), ["model"])
+        self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no["A"], self.models["B"]["m"]))
+        self.assertEqual(look(no["A"]), ["brand"])                    # 两家的同名品牌下都有：分不清，让人填编码
+        self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no["A"], self.models["pub"]["m"]))
+        self.assertEqual(look(no["A"]), self.models["pub"]["m"])      # 公共的也有：认公共的
+        self.su.execute("UPDATE device_model SET model_no = model_no || '-b' WHERE id = %s", (self.models["B"]["m"],))
+        self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (pub,))
+        self.assertEqual(look(no["A"]), self.models["A"]["m"])        # 公共的停用了：不挡启用的私有品牌
+        self.su.execute("UPDATE device_brand SET status = 'active', name = 'zz 另名' WHERE id = %s", (pub,))
+        code = self.q("UPDATE device_brand SET name = (SELECT code FROM device_brand WHERE id = %s) WHERE id = %s RETURNING name", pub, a)[0]
+        self.su.execute("UPDATE device_model SET model_no = model_no || '-p' WHERE id = %s", (self.models["pub"]["m"],))
+        row = AS.ImportRow(category="zz_am_agent", brand=code, model=no["A"], sn="ZZ-ns")
+        self.assertEqual([e["field"] for e in AS._check_rows(self.su, [row])[0]], ["model"])   # 填的是公共品牌的编码：报错，不落到恰好叫这个名字的私有品牌
+
+    def test_disabled_public_brand_looks_missing(self):
+        b = self.brand_of(None)
+        self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (b,))
+        m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": "ZZ-AM-P0"}).json()["id"]
+        def probe(x):
+            new = {"category_code": "zz_am_agent", "brand_id": x, "model_no": "ZZ-AM-P"}
+            rs = [self.req("A", "GET", "", params={"brand_id": x}), self.req("A", "POST", "", json=new), self.req("A", "PATCH", f"/{m}", json={"brand_id": x})]
+            return [(r.status_code, r.json()["detail"]) for r in rs]
+        self.assertEqual(probe(b), probe(999999999))
+        self.assertEqual({s for s, _ in probe(b)}, {403})
+        self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (b, m))
+        self.assertEqual(self.req("A", "GET", "", params={"brand_id": b}).json()["total"], 1)   # 已经有它的型号：照常筛
+
+    def test_own_brand_lock_is_shown(self):
+        a = self.brand_of(self.A)
+        m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": a, "model_no": "ZZ-AM-LK"}).json()["id"]
+        self.assertEqual(self.req("A", "PATCH", f"/{m}", json={"brand_id": self.brand}).status_code, 200)
+        x = next(x for x in self.req("A", "GET", "/brands").json()["items"] if x["id"] == a)
+        self.assertEqual((x["locked"], self.req("A", "DELETE", f"/brands/{a}").status_code), (True, 409))
+
+    def test_model_owner_fields_and_filter(self):
+        ids = {k: x["m"] for k, x in self.models.items()}
+        get = lambda who, **kw: {i["id"]: i for i in self.req(who, "GET", "", params={"category": "zz_am_agent", **kw}).json()["items"]}   # noqa: E731
+        self.assertEqual([set(get("A", **kw)) for kw in ({}, {"visibility": "public"}, {"visibility": "private"})],
+                         [{ids["pub"], ids["A"]}, {ids["pub"]}, {ids["A"]}])
+        self.assertEqual(set(get("platform", visibility="private")), {ids["A"], ids["B"]})
+        f = lambda x: (x["visibility"], x["mine"], x["owner_name"])   # noqa: E731
+        self.assertEqual([f(get(w)[ids["A"]]) for w in ("A", "platform")], [("private", True, None), ("private", False, "zz 写型号")])
+        self.assertEqual(f(self.req("A", "GET", f"/{ids['A']}").json()["model"]), ("private", True, None))
+        self.assertEqual(self.req("A", "GET", "", params={"visibility": "x"}).status_code, 400)
+        with mock.patch.dict(os.environ, {"AGENT_MODELS": "0"}):
+            got = get("A", visibility="private")                      # 关时不认这个筛选、不带新字段，同之前
+            self.assertEqual((set(got), "mine" in got[ids["A"]]), ({ids["pub"], ids["A"]}, False))
 
     def test_switch_off_and_readonly(self):
         mine = self.writes(self.models["A"]) + self.free_writes()

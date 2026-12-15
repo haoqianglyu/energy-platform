@@ -3116,10 +3116,17 @@
             "type": "array"
           },
           "code": {
-            "description": "品牌编码：小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位",
-            "maxLength": 40,
-            "title": "Code",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "品牌编码：小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位。平台建必填；服务商建自己的品牌不填，由平台生成",
+            "title": "Code"
           },
           "name": {
             "description": "名称",
@@ -3130,7 +3137,6 @@
           }
         },
         "required": [
-          "code",
           "name"
         ],
         "title": "BrandBody",
@@ -3293,6 +3299,18 @@
             "title": "Locked",
             "type": "boolean"
           },
+          "mine": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是不是自己的私有品牌（能改）",
+            "title": "Mine"
+          },
           "model_count": {
             "description": "引用它的型号数",
             "title": "Model Count",
@@ -3303,10 +3321,34 @@
             "title": "Name",
             "type": "string"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "私有品牌的归属服务商名（只给平台管理员；其他情况为 null）",
+            "title": "Owner Name"
+          },
           "status": {
             "description": "active / disabled",
             "title": "Status",
             "type": "string"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）",
+            "title": "Visibility"
           }
         },
         "required": [
@@ -9797,6 +9839,18 @@
             "description": "最新已发布点表版本号；没有为空",
             "title": "Latest Version"
           },
+          "mine": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是不是自己的私有型号（能改）",
+            "title": "Mine"
+          },
           "model_no": {
             "description": "厂家型号",
             "title": "Model No",
@@ -9811,6 +9865,18 @@
             "description": "备注",
             "title": "Note",
             "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "私有型号的归属服务商名（只给平台管理员；其他情况为 null）",
+            "title": "Owner Name"
           },
           "profile_count": {
             "description": "点表版本数（服务商只计已发布的）",
@@ -9849,6 +9915,18 @@
             "description": "核对方式：manual 按手册 / capture 抓包 / field 现场",
             "title": "Verify",
             "type": "string"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）",
+            "title": "Visibility"
           }
         },
         "required": [
@@ -10055,6 +10133,18 @@
             "description": "最新已发布点表版本号；没有为空",
             "title": "Latest Version"
           },
+          "mine": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是不是自己的私有型号（能改）",
+            "title": "Mine"
+          },
           "model_no": {
             "description": "厂家型号",
             "title": "Model No",
@@ -10069,6 +10159,18 @@
             "description": "备注",
             "title": "Note",
             "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "私有型号的归属服务商名（只给平台管理员；其他情况为 null）",
+            "title": "Owner Name"
           },
           "profile_count": {
             "description": "点表版本数（服务商只计已发布的）",
@@ -10107,6 +10209,18 @@
             "description": "核对方式：manual 按手册 / capture 抓包 / field 现场",
             "title": "Verify",
             "type": "string"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "public 公共 / private 服务商私有（开关 AGENT_MODELS 开时才有这三个字段，只在列表和详情里）",
+            "title": "Visibility"
           }
         },
         "required": [
@@ -22489,6 +22603,24 @@
             }
           },
           {
+            "description": "public 公共 / private 私有（服务商只有自己的）；开关 AGENT_MODELS 关时忽略",
+            "in": "query",
+            "name": "visibility",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "public 公共 / private 私有（服务商只有自己的）；开关 AGENT_MODELS 关时忽略",
+              "title": "Visibility"
+            }
+          },
+          {
             "description": "搜索型号、名称、品牌名（不分大小写的包含匹配）",
             "in": "query",
             "name": "q",
@@ -22655,7 +22787,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -22670,7 +22802,7 @@
     },
     "/api/admin/models/brands": {
       "get": {
-        "description": "型号库的品牌码表，带别名。平台管理员看全部；服务商管理员只看已启用的公共品牌和自己的私有品牌。",
+        "description": "型号库的品牌码表，带别名。平台管理员看全部；服务商管理员只看已启用的公共品牌和自己的私有品牌\n（开关 AGENT_MODELS 开时停用的也看得到；每项另带 visibility、mine、owner_name）。",
         "operationId": "brands_list",
         "responses": {
           "200": {
@@ -22707,7 +22839,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "新建品牌。名称、别名、编码按大小写 / 全半角 / 空格不敏感的方式和已有品牌的名称、别名、编码查重，撞上 → 409 并说明撞了哪个。",
+        "description": "新建品牌。名称、别名、编码按大小写 / 全半角 / 空格不敏感的方式和已有品牌的名称、别名、编码查重，撞上 → 409 并说明撞了哪个。\n开关 AGENT_MODELS 开时服务商也能建自己的私有品牌：不填 code（平台生成），只和公共品牌、自己的品牌查重。",
         "operationId": "brand_create",
         "requestBody": {
           "content": {
@@ -22750,6 +22882,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -22810,6 +22943,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -22881,6 +23015,7 @@
         "tags": [
           "型号库"
         ],
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23163,7 +23298,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23237,7 +23372,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23311,7 +23446,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23350,7 +23485,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23480,7 +23615,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23551,7 +23686,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23678,7 +23813,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23749,7 +23884,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23834,7 +23969,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23908,7 +24043,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
@@ -23987,7 +24122,7 @@
         "tags": [
           "型号库"
         ],
-        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号（能力 models_own）；公共的、别家的、不存在的都是 403。",
+        "x-own-models": "开关 AGENT_MODELS（默认关）开时，服务商管理员也能调用，只限自己的私有型号、私有品牌（能力 models_own）；公共的、别家的、不存在的都是 403。",
         "x-permission": {
           "feature": "models",
           "kind": "admin",
