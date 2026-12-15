@@ -23,7 +23,7 @@ OLD_INDEX = ("CREATE UNIQUE INDEX model_spec_brand_no_key ON public.model_spec U
 class SpecOwnerFilesTest(unittest.TestCase):
     def test_files(self):
         fwd, rb = FWD.read_text(encoding="utf-8"), RB.read_text(encoding="utf-8")
-        head = r"(?s)\nBEGIN;\nSET LOCAL lock_timeout = '5s';\nLOCK TABLE device_model IN SHARE ROW EXCLUSIVE MODE;\nLOCK TABLE model_spec IN ACCESS EXCLUSIVE MODE;\n.*\nCOMMIT;\n$"
+        head = r"(?s)\nBEGIN;\nSET LOCAL lock_timeout = '500ms';\nLOCK TABLE device_model IN SHARE ROW EXCLUSIVE MODE;\nLOCK TABLE model_spec IN ACCESS EXCLUSIVE MODE;\n.*\nCOMMIT;\n$"
         for sql in (fwd, rb):
             self.assertRegex(sql, head)
         self.assertGreater(FWD.name, "99zza-station-address.sql")   # 字节序，同 migrate.sh
@@ -126,6 +126,32 @@ class SpecOwnerDbTest(unittest.TestCase):
                     M._ident_clash(self.su, m["id"], self.brand, no, False)
             else:
                 M._ident_clash(self.su, m["id"], self.brand, no, False)
+
+    def test_brand_change_checks_own_numbers_only(self):
+        other = self.q("INSERT INTO device_brand (code, name) VALUES (%s, %s) RETURNING id", *[f"zzso{uuid.uuid4().hex[:8]}"] * 2)[0]
+        mine = self.model(self.a)
+        no, series = f"ZZ-SO-{uuid.uuid4().hex[:6]}", f"ZZ-SO-{uuid.uuid4().hex[:6]}"
+        self.spec(mine, no, "X")
+        self.spec(mine, series, "Y")
+
+        def rival(owner):   # 新品牌下：一条规格和 no 同号，一个系列和 series 同号
+            ids = [self.q("INSERT INTO device_model (category_code, brand_id, model_no, owner_agent_id, visibility) VALUES ('power_meter', %s, %s, %s, %s) RETURNING id",
+                          other, n, owner, "private" if owner else "public")[0] for n in (f"ZZ-SO-{uuid.uuid4().hex[:8]}", series)]
+            self.spec(ids[0], no)
+            return ids
+        rival(self.b)
+        rival(None)
+        M._ident_clash(self.su, mine, other, "ZZ-SO-FREE", True)   # 别家、平台的同号不拦
+        ids = rival(self.a)
+        for drop in (None, ids[0]):                                # 规格同号、系列同号各拦一次
+            if drop:
+                self.q("DELETE FROM model_spec WHERE model_id = %s RETURNING id", drop)
+            with self.assertRaises(ApiError):
+                M._ident_clash(self.su, mine, other, "ZZ-SO-FREE", True)
+        self.assertEqual([M._same_no(self.su, other, series.lower(), o) for o in (None, self.a, self.b)], [series] * 3)
+        self.q("DELETE FROM device_model WHERE id = %s RETURNING id", ids[1])
+        self.assertEqual(M._same_no(self.su, other, series.lower(), self.a), series.lower())   # 只有别家有：不报别家的写法
+        M._ident_clash(self.su, mine, other, "ZZ-SO-FREE", True)
 
     def test_placeholder_model_ignores_private_spec(self):
         no = f"ZZ-SO-{uuid.uuid4().hex[:6]}"

@@ -6,9 +6,9 @@
 -- 旧代码配新库照常跑（不读新列，触发器自己维护），所以不是必须执行的；执行前要把关人确认。
 -- 不用备份：这一列是从 device_model 抄的，重跑正向迁移就能补回来。
 -- 库里已有不同归属的同号规格时，旧的唯一索引建不起来，整个事务报错中止、什么都没改；先人工处理那几条再执行。
--- 锁：device_model → model_spec，同正向。
+-- 锁：同正向，等 500 毫秒拿不到就报 55P03、什么都没改，重新执行即可。
 BEGIN;
-SET LOCAL lock_timeout = '5s';
+SET LOCAL lock_timeout = '500ms';
 LOCK TABLE device_model IN SHARE ROW EXCLUSIVE MODE;
 LOCK TABLE model_spec IN ACCESS EXCLUSIVE MODE;
 DROP TRIGGER IF EXISTS device_model_owner_sync ON device_model;

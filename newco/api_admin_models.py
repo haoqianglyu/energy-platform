@@ -819,7 +819,7 @@ def _owner(c, model_id: int) -> int | None:
     return r[0] if r else None
 
 
-def _same_no(c, brand_id: int, model_no: str, owner: int | None = None) -> str:
+def _same_no(c, brand_id: int, model_no: str, owner: int | None) -> str:
     r = c.execute(f"SELECT model_no FROM device_model WHERE brand_id = %s AND {registry.NORM_SQL.format('model_no')} = "
                   f"{registry.NORM_SQL.format('%s')} AND owner_agent_id IS NOT DISTINCT FROM %s", (brand_id, model_no, owner)).fetchone()
     return r[0] if r else model_no
@@ -859,7 +859,7 @@ def model_create(body: ModelBody, request: Request):
         try:
             with c.transaction():
                 registry.brand_lock(c, body.brand_id)
-                _no_spec_clash(c, body.brand_id, v["model_no"])
+                _no_spec_clash(c, body.brand_id, v["model_no"], None)
                 mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, verify, twin_template, "
                                 "note, created_by) VALUES (%(category_code)s, %(brand_id)s, %(model_no)s, %(name)s, %(rated)s, "
                                 "%(verify)s, %(twin_template)s, %(note)s, %(uid)s) RETURNING id",
@@ -867,7 +867,7 @@ def model_create(body: ModelBody, request: Request):
                 audit(c, request, "model.create", "device_model", mid, v)
                 registry.ensure_default_specs(c, mid)   # 开关关着也建（P2-01b），响应不变
         except pg_errors.UniqueViolation:
-            raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'])}", "already_exists") from None
+            raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'], None)}", "already_exists") from None
         return _model(c, mid)
 
 
@@ -1319,7 +1319,7 @@ def _clash(c, brand_id: int, model_no: str, owner: int | None, *, specs: bool, e
     return r[0] if r else None
 
 
-def _no_spec_clash(c, brand_id: int, model_no: str, owner: int | None = None):
+def _no_spec_clash(c, brand_id: int, model_no: str, owner: int | None):
     """新建 / 改系列型号号时：不能和同品牌的非默认规格重复（开关关着时库里没有非默认规格，不会触发）。"""
     hit = registry.spec_no_taken(c, brand_id, model_no, owner)
     if hit:
