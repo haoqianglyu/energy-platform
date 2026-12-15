@@ -68,7 +68,8 @@ const OPT = 'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-le
       <p v-if="r.gone" class="mt-1 text-xs text-warning-ink">这个测点已经不在本站，看板不显示。</p>
       <p v-else-if="unitOff(r.unit, r.point)" class="mt-1 flex gap-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-bind-unit"><TriangleAlert class="mt-0.5 size-3.5 flex-none" />测点的单位是 {{ r.point.unit }}，看板会写成 {{ r.unit }}，数值不换算。先确认是不是这个测点。</p>
 
-      <div v-if="open === r.key" class="mt-1 overflow-hidden rounded-lg border bg-popover shadow-md" data-testid="twin-bind-pop" @focusout="(e) => e.relatedTarget && !e.currentTarget.parentElement.contains(e.relatedTarget) && (open = null)">
+      <!-- 焦点移到别的行的按钮上时先不关：一关下面的行就上移，这一下点击会落空；由那个按钮自己切换 -->
+      <div v-if="open === r.key" class="mt-1 overflow-hidden rounded-lg border bg-popover shadow-md" data-testid="twin-bind-pop" @focusout="(e) => e.relatedTarget && !root.contains(e.relatedTarget) && (open = null)">
         <label class="flex items-center gap-2 border-b px-2.5"><Search class="size-3.5 flex-none text-muted-foreground" />
           <input v-model="q" class="h-9 w-full bg-transparent outline-none" placeholder="搜设备名、测点名、key" role="combobox" aria-expanded="true" aria-controls="twin-bind-list" :aria-activedescendant="opts.length ? oid(at) : undefined" :aria-label="`给「${r.label}」选测点`" data-testid="twin-bind-q" @keydown="key" /></label>
         <div id="twin-bind-list" class="max-h-72 overflow-y-auto py-1" role="listbox" :aria-label="`${r.label} 的测点`" @mousedown.prevent>

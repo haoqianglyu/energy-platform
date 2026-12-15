@@ -33,6 +33,8 @@ describe('绑点位纯函数', () => {
     expect(setBinding(off, a, 'c1', 'p_kw', undefined)).toEqual(OV())
     expect(setBinding(off, a, 'c1', 'p_kw', 'meter-c1:p_total')).toEqual(OV())
     const obj = OV({ f2: { dp: { point: 'ai8-01:dp_f2', label: '滤芯' } } })
+    const same = OV({ c1: { p_kw: { point: 'meter-c1:p_total', label: '主机功率' } } })               // 和自动的是同一个测点也一样
+    expect(setBinding(same, a, 'c1', 'p_kw', 'meter-c1:p_total')).toEqual(same); expect(setBinding(same, a, 'c1', 'p_kw', undefined)).toEqual(OV())
     expect(setBinding(obj, a, 'f2', 'dp', 'ai8-01:dp_f2')).toEqual(obj)                               // 手写的标签不丢
   })
   test('bindRows：自动 / 手工 / 没绑；模板没读到 → null；不在本站的测点标出来', () => {
@@ -60,7 +62,7 @@ describe('绑点位纯函数', () => {
     expect(unitOff('MPa(G)', { unit: 'MPa' })).toBe(false); expect(unitOff('MPa(G)', { unit: 'kPa' })).toBe(true); expect(unitOff('kPa', { unit: '' })).toBe(false)
   })
   const pv = (ov, pts = LIB.points, live = { devices: { c1: { state: 'LOAD', values: [{ key: 'p_kw', value: 30, kind: 'measured', point: 'meter-c1:p_total' }, { key: 'load_pct', value: 80, kind: 'estimated' }], alarm: { severity: 'info', title: 'x' } }, f2: { state: 'NO_POINT', values: [] } } }) =>
-    previewLive(live, applyOverlay(AUTO(), ov, T), ov, pts)
+    previewLive(live, applyOverlay(AUTO(), ov, T), AUTO(), pts)
   test('previewLive：绑定没变的用看板的实时数据；新绑的用清单最新值；过期、断线、未接入各写各的', () => {
     expect(pv(OV()).ids).toEqual([])
     const a = pv(OV({ f2: { dp: 'ai8-01:dp_f2' } }))
@@ -76,6 +78,27 @@ describe('绑点位纯函数', () => {
     expect(a).toMatchObject({ state: 'NO_POINT', values: [], alarm: { title: 'x' } })
     expect(pv(OV({ c1: { energy: 'meter-c1:energy_imp_kwh' } })).ids).toEqual([])
     expect(pv(OV({ ws: { flow: 'fm-01:flow_m3h' } })).live.devices.ws).toMatchObject({ state: 'MEASURED', values: [{ value: 1260.4 }] })
+  })
+})
+
+// 自审 1–3：和客户现在看到的那份比，不从实时数据里猜
+describe('previewLive 和客户现在看到的那份比', () => {
+  const P = (o) => Object.fromEntries(Object.entries(o).map(([k, r]) => [k, { point: r }]))
+  const pts = [['a:run', 1], ['b:run', 0], ['s1:on', 1], ['s2:on', 0]].map(([ref, value]) => ({ ref, key: ref.split(':')[1], name: ref, status: 'active', value, quality: 'GOOD', age_s: 1 }))
+  const run = (type, now, was, live = {}) => previewLive({ devices: { x: live } }, { devices: [{ id: 'x', type, points: P(now) }] }, { devices: [{ id: 'x', type, points: P(was) }] }, pts)
+  test('水泵手工绑过运行信号、这次没改：真实状态原样留着；改了（含恢复自动）才换', () => {
+    const off = { state: 'OFFLINE', values: [] }
+    expect(run('pump', { run: 'a:run' }, { run: 'a:run' }, off)).toMatchObject({ ids: [], live: { devices: { x: off } } })
+    expect(run('pump', { run: 'b:run' }, { run: 'a:run' }, { state: 'RUN', values: [] }).live.devices.x).toMatchObject({ state: 'STOP' })
+  })
+  test('客户看到的那份解除过、现在恢复自动：读数跟着回来；那份没读到就不换', () => {
+    const now = AUTO(), was = applyOverlay(AUTO(), OV({ c1: { p_kw: null } }), T), live = { devices: { c1: { state: 'NO_POINT', values: [] } } }
+    expect(previewLive(live, now, was, LIB.points).live.devices.c1).toMatchObject({ state: 'MEASURED', values: [{ value: 36.2 }] })
+    expect(previewLive(live, now, null, LIB.points).ids).toEqual([])
+  })
+  test('智能插座换测点：通电 / 断电跟着换；解除写无测点', () => {
+    expect(run('plug', { on: 's2:on' }, { on: 's1:on' }).live.devices.x).toMatchObject({ state: 'STOP', label: '断电', values: [{ value: '断电' }] })
+    expect(run('plug', {}, { on: 's1:on' }).live.devices.x).toMatchObject({ state: 'NO_POINT' })
   })
 })
 
@@ -152,6 +175,14 @@ describe('右栏绑点位', () => {
     const l = mount(TwinIssues, { props: { rows: [i], place: '/projects/21/twin' }, global: { plugins: [router] } }); mounted.push(l)
     expect(l.find('[data-testid=twin-issue-bind]').attributes('href')).toBe('/projects/21/twin?select=f2&bind=dp')
     const ro = mount(TwinIssues, { props: { rows: [i], locate: true } }); mounted.push(ro); expect(ro.find('[data-testid=twin-issue-bind]').exists()).toBe(false)   // 手机、只读：没有入口
+  })
+  test('?bind= 等清单时已经选了别的设备：不抢；一行开着时焦点移到另一行，先不关，点了直接换过去', async () => {
+    let give; await open('/projects/21/twin?select=f2&bind=dp', { twinLibrary: () => new Promise((r) => { give = r }) })
+    $('twin-panel-map').click(); await settle(); document.querySelector('[data-testid=twin-dev-list] [data-id=c1] button').click(); await settle()
+    give(LIB); await settle(); expect($('twin-bind-pop')).toBeNull()
+    const [a, b] = ['p_kw', 'energy'].map((k) => row(k).querySelector('[data-testid=twin-bind-btn]'))
+    a.click(); await settle(); b.focus(); await settle(); expect(row('p_kw').querySelector('[data-testid=twin-bind-pop]')).not.toBeNull()
+    b.click(); await settle(); expect(row('energy').querySelector('[data-testid=twin-bind-pop]')).not.toBeNull(); expect($$('twin-bind-pop').length).toBe(1)
   })
   test('老后端没有清单：不出绑点位，照旧列读数；底栏用服务端的问题清单', async () => {
     await open('/projects/21/twin?select=c1', { twinLibrary: async () => { throw new Error('404') } })

@@ -13,6 +13,7 @@ const own = (o, k) => isObj(o) && Object.hasOwn(o, k)
 export function setBinding(ov, auto, id, key, ref) {
   const o = clone(ov), base = refOf(devIn(auto, id)?.points?.[key])
   const cur = o.bindings?.[id]
+  if (ref && refOf(cur?.[key]) === ref) return o   // 同一个测点：手写的 { point, label… } 原样留着
   if (ref === undefined || ref === base) {
     if (!own(cur, key)) return o
     delete cur[key]
@@ -20,7 +21,6 @@ export function setBinding(ov, auto, id, key, ref) {
     if (!Object.keys(o.bindings).length) delete o.bindings
     return o
   }
-  if (refOf(cur?.[key]) === ref && ref) return o   // 同一个测点：手写的 { point, label… } 原样留着
   if (!isObj(o.bindings)) o.bindings = {}
   if (!isObj(o.bindings[id])) o.bindings[id] = {}
   o.bindings[id][key] = ref
@@ -90,24 +90,24 @@ export function mergeBindings(devices, bindings, types) {
   }
 }
 
-/** 编辑时的实时数据：看板的实时接口按客户现在看到的那份算，刚改的绑定它还不知道。绑定和它对不上的设备，用测点清单里的最新值顶上，
+/** 编辑时的实时数据：看板的实时接口按客户现在看到的那份算，刚改的绑定它还不知道。绑定和那份（seen = preview?source=current 的布局）
+ *  不一样的设备，用测点清单里的最新值顶上，
  *  绑上马上出读数；发布以后看板按完整规则判状态（空压机加载 / 卸载、压力带…），这里只分有读数 / 离线 / 断线 / 无测点。
  *  返回 { live, ids }：ids = 顶上的那几台 */
-const MAIN = { compressor: 'p_kw', tank: 'p', header: 'p' }
+const MAIN = { compressor: 'p_kw', tank: 'p', header: 'p', plug: 'on' }
 const FRESH_S = 180   // 清单里的值多旧算离线：接口不给测点的周期，取最慢的一种（LoRa 60 秒 × 3）
-export function previewLive(live, layout, ov, points) {
-  if (!live || !points) return { live, ids: [] }
-  const by = new Map(points.map((p) => [p.ref, p])), devices = { ...live.devices }, ids = []
+export function previewLive(live, layout, seen, points) {
+  if (!live || !points || !seen) return { live, ids: [] }
+  const by = new Map(points.map((p) => [p.ref, p])), devices = { ...live.devices }, ids = [], old = new Map((seen.devices || []).map((d) => [d.id, d]))
   for (const d of layout?.devices || []) {
-    // 看板只显示主读数的类型（空压机功率、罐和总管压力）只比那一个；其余有 values_meta 的全部列出来；别的类型绑了也没有读数，不用管
+    // 看板只显示主读数的类型（空压机功率、罐和总管压力、插座通断）只比那一个；其余有 values_meta 的全比；别的类型绑了也没有读数，不用管
     const key = MAIN[d.type]
     if (!key && !META_TYPES.has(d.type)) continue
-    const refs = Object.entries(d.points || {}).map(([k, v]) => [k, refOf(v)]).filter(([k, r]) => r && (!key || k === key)), cur = live.devices?.[d.id]
-    const equip = ['chiller', 'pump', 'tower'].includes(d.type), sig = (k) => equip && (k === 'run' || k === 'fault')
-    const shown = (cur?.values || []).filter((v) => v.kind === 'measured' || v.point), listed = refs.filter(([k]) => !sig(k)), b = ov?.bindings?.[d.id]
-    const touched = isObj(b) || shown.some((v) => v.point)
-    const same = listed.every(([k, r]) => cur?.values?.some((v) => v.key === k && (!v.point || v.point === r))) && shown.every((v) => listed.some(([k]) => k === v.key))
-    if (!touched || (same && !(equip && (own(b, 'run') || own(b, 'fault'))))) continue
+    // 已经不在本站的测点当没绑（后端也摘掉）
+    const refsOf = (x) => Object.entries(x?.points || {}).map(([k, v]) => [k, refOf(v)]).filter(([k, r]) => by.has(r) && (!key || k === key))
+    const refs = refsOf(d), was = new Map(refsOf(old.get(d.id)))
+    if (refs.length === was.size && refs.every(([k, r]) => was.get(k) === r)) continue
+    const equip = ['chiller', 'pump', 'tower'].includes(d.type), listed = refs.filter(([k]) => !equip || (k !== 'run' && k !== 'fault')), cur = live.devices?.[d.id]
     ids.push(d.id)
     const val = ([k, r]) => {
       const p = by.get(r), ok = p?.status !== 'pending' && p?.value != null && p.quality === 'GOOD' && (p.age_s ?? 0) <= FRESH_S, m = d.values_meta?.[k] || {}
@@ -115,11 +115,17 @@ export function previewLive(live, layout, ov, points) {
       return { key: k, label: m.label || p?.name || k, unit: m.unit ?? (['tank', 'header'].includes(d.type) ? 'MPa(G)' : p?.unit ?? ''), value: ok ? p.value : null, kind: 'measured', point: r,
         quality: p?.status === 'pending' ? 'PENDING' : ok || bad ? p.quality : p?.value != null && p.quality !== 'GOOD' && (p.age_s ?? 0) <= FRESH_S ? p.quality : 'STALE' }
     }
+    if (d.type === 'plug') { devices[d.id] = { ...(cur?.alarm && { alarm: cur.alarm }), ...plugOf(refs.map(val)[0]) }; continue }
     const values = listed.map(val), run = equip && refs.find(([k]) => k === 'run'), flt = equip && refs.find(([k]) => k === 'fault')
     const main = equip ? (run ? [val(run)] : []) : values
     devices[d.id] = { ...(cur?.alarm && { alarm: cur.alarm }), ...stateOf(d, main, equip && main[0]?.value != null && flt ? val(flt) : null, equip), values }
   }
   return ids.length ? { live: { ...live, devices }, ids } : { live, ids }
+}
+function plugOf(v) {   // 同后端 build_live 的 plug：读数写「通电 / 断电」
+  if (!v) return { state: 'NO_POINT', label: '无测点', values: [] }
+  const on = v.value == null ? null : v.value >= 0.5, t = on ? '通电' : '断电', x = { ...v, label: '插座', unit: null, value: on === null ? null : t }
+  return on === null ? { state: 'OFFLINE', label: v.quality === 'PENDING' ? '离线（未接入）' : '离线', values: [x] } : { state: on ? 'RUN' : 'STOP', label: t, values: [x] }
 }
 function stateOf(d, main, fault, equip) {
   if (!main.length) return d.type === 'workshop' ? { state: 'NONE', label: '' } : { state: 'NO_POINT', label: '无测点' }

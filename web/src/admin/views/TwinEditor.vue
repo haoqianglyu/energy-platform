@@ -135,6 +135,13 @@ const loadOwn = () => api.twinExport(sid, { source: 'auto' }).then((r) => { if (
 let libAt = 0
 const loadLib = () => { libAt = Date.now(); return api.twinLibrary(sid).then((r) => { if (!alive) return; if (Array.isArray(r?.templates)) tpls.value = r.templates; if (Array.isArray(r?.points)) points.value = r.points }).catch(() => {}) }
 const freshLib = (ms) => { if (Date.now() - libAt >= ms) loadLib() }
+// 客户现在看到的那份布局：实时接口按它算，和画布上的绑定比一比才知道哪几台的读数要换（读不到就不换）
+const seenLay = shallowRef(null)
+function loadSeen(s) {
+  if (!s.published && s.source === 'auto') { seenLay.value = auto.value; return }
+  return api.twinPreview(sid, { source: 'current' }).then((r) => { if (alive) seenLay.value = r?.layout || null }).catch(() => {})
+}
+let bindTo = route.query.bind ? { id: sel.value, key: String([route.query.bind].flat()[0]) } : null   // ?bind= 只用一次（载入对方的会再走一遍 load）
 let asked = false   // 「管道改成你来管？」本次打开问过了
 async function load() {
   phase.value = 'loading'; err.value = ''; fullLay.value = null; seq.value++; autos.stop()   // 载入对方的：在途的旧预览（序号对不上）、排着的自动保存都作废
@@ -148,7 +155,7 @@ async function load() {
     const [d, a] = await Promise.all([api.twinDraft(sid), api.twinPreview(sid, { source: 'auto' })])
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
-    auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
+    auto.value = a.layout; seenLay.value = null; loadSeen(s); hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
     mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
     const lv = o.editable && local.read(sid, user()), lc = lv && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
@@ -162,8 +169,8 @@ async function load() {
     phase.value = a.layout?.devices?.length ? 'ready' : 'empty'
     if (can3d && phase.value === 'ready') prefetch3d()
     if (sel.value && !applied.value?.devices.some((x) => x.id === sel.value)) sel.value = null   // ?select= 指向不存在 / 已隐藏的设备：不选
-    const bk = [route.query.bind].flat()[0]
-    if (bk && sel.value && o.editable && phase.value === 'ready') { await lib0; if (alive && sel.value) goBind(sel.value, String(bk)) }
+    const bk = bindTo; bindTo = null
+    if (bk?.id && sel.value === bk.id && o.editable && phase.value === 'ready') { await lib0; if (alive && sel.value === bk.id) goBind(bk.id, bk.key) }
   } catch (e) { err.value = errText(e); phase.value = 'error' }
 }
 
@@ -491,7 +498,7 @@ const issueRows = computed(() => {
 // ---------- F4b：绑点位 ----------
 const selDev = computed(() => sel.value && applied.value?.devices.find((d) => d.id === sel.value))
 const binds = computed(() => (selDev.value ? bindRows(selDev.value, tpls.value, auto.value, h.value.present, points.value) : null))
-const plive = computed(() => (applied.value && !fullLay.value ? previewLive(live.value, applied.value, h.value.present, points.value) : { live: live.value, ids: [] }))
+const plive = computed(() => (applied.value && !fullLay.value ? previewLive(live.value, applied.value, seenLay.value, points.value) : { live: live.value, ids: [] }))
 function onBind(id, key, to) {
   if (!editing.value) return
   const r = bindRows(devOf(id) || {}, tpls.value, auto.value, h.value.present, points.value)?.find((x) => x.key === key), p = points.value?.find((x) => x.ref === to)
@@ -604,7 +611,7 @@ function onPublished(v) { local.clear(sid, user()); toast.success(`第 ${v.seq} 
 async function refresh() {
   const s = await api.twin(sid).catch(() => null)
   if (!s || !st.value) return
-  if ((s.published?.seq ?? null) !== (st.value.published?.seq ?? null)) toast(s.published ? `线上已经换成第 ${s.published.seq} 版` : '线上的发布已经撤回')
+  if ((s.published?.seq ?? null) !== (st.value.published?.seq ?? null)) { loadSeen(s); toast(s.published ? `线上已经换成第 ${s.published.seq} 版` : '线上的发布已经撤回') }
   st.value = s
 }
 // 切走标签页：有没存的马上存；回来：读状态
