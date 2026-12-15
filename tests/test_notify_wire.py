@@ -491,6 +491,57 @@ class SendTest(unittest.TestCase):
         self.assertEqual((o.status, o.retryable, seen), ("failed", True, []))
         self.assertIn("总时长", o.error)
 
+    # ---- 第 3 轮必须修 1：解析线程有上限，起不了线程也给可重试结果 ----
+    def test_dns_threads_bounded(self):
+        import threading
+        gate, calls = threading.Event(), []
+
+        def stuck(h):
+            calls.append(h)
+            gate.wait(10)
+            return ["203.119.0.10"]
+
+        def alive():
+            return [t for t in threading.enumerate() if t.name == "notify-dns"]
+        payload = w.build_payload("wecom", "x")
+        self.assertEqual(w._DNS_SLOTS._initial_value, 4)   # 生产上限；下面换一个同样大小、没被别的用例占用的
+        with mock.patch.object(w, "_DNS_SLOTS", threading.BoundedSemaphore(4)):
+            before = set(alive())
+            try:
+                for _ in range(10):
+                    o = w.send("wecom", WECOM, payload, now_ms=NOW_MS, resolve=stuck, deadline_s=0.05)
+                    self.assertEqual((o.status, o.retryable), ("failed", True))
+                mine = [t for t in alive() if t not in before]
+                self.assertEqual((len(mine), len(calls)), (4, 4))
+                self.assertIn("解析繁忙", o.error)
+            finally:
+                gate.set()
+            for t in mine:
+                t.join(5)
+            o, _ = self.run_send("wecom", lambda r: httpx.Response(200, json={"errcode": 0}))
+            self.assertEqual(o.status, "sent")   # 线程结束后名额归还
+
+    def test_dns_thread_cannot_start(self):
+        import threading
+        with mock.patch.object(w, "_DNS_SLOTS", threading.BoundedSemaphore(4)):
+            with mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+                for _ in range(6):   # 多于名额数：每次失败都要还名额
+                    o, _ = self.run_send("wecom", lambda r: httpx.Response(200, json={"errcode": 0}))
+                    self.assertEqual((o.status, o.retryable), ("failed", True))
+            o, _ = self.run_send("wecom", lambda r: httpx.Response(200, json={"errcode": 0}))
+            self.assertEqual(o.status, "sent")
+
+    # ---- 第 3 轮必须修 2：不把 TLS 会话密钥写进 SSLKEYLOGFILE ----
+    def test_no_tls_keylog(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "keys.log")
+            with mock.patch.dict(os.environ, {"SSLKEYLOGFILE": path}):
+                self.assertIsNone(w._ssl_context().keylog_filename)
+            self.assertFalse(os.path.exists(path))
+            with mock.patch.dict(os.environ, {"SSLKEYLOGFILE": os.path.join(d, "no", "keys.log")}):
+                w._ssl_context()   # 不可写的路径也不影响发送
+
     def test_ip_redacted(self):
         for ips, echo in ((["203.119.0.10"], "203.119.0.10"), (["2400:da00::1"], "2400:da00::1"),
                           (["2400:da00::1"], "[2400:da00::1]")):
@@ -570,7 +621,8 @@ class LocalTLSTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def serve(self, tag, mode):
-        """起一个只接一次连接的 https 服务。mode：ok = 正常回 errcode 0；slow = 每 50 ms 吐一个响应头字节。"""
+        """起一个只接一次连接的 https 服务。mode：ok = 正常回 errcode 0；slow = 每 50 ms 吐一个响应头字节；
+        stall = 收完请求一个字节都不回。"""
         import re
         import socket
         import ssl
@@ -602,6 +654,8 @@ class LocalTLSTest(unittest.TestCase):
                         body = b'{"errcode":0,"errmsg":"ok"}'
                         tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
                                     b"Content-Length: %d\r\n\r\n" % len(body) + body)
+                    elif mode == "stall":
+                        tls.recv(1)   # 等到客户端断开
                     else:
                         for b in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"a" * 400:
                             tls.sendall(bytes([b]))
@@ -634,6 +688,7 @@ class LocalTLSTest(unittest.TestCase):
             port, info = self.serve("bad", "ok")
             o = self.send_local(kind, port)
             self.assertEqual((o.status, o.retryable), ("failed", True))
+            self.assertIn("CERTIFICATE_VERIFY_FAILED", o.error)
             self.assertNotIn("head", info)   # 握手就断了，请求没发出去
 
     def test_untrusted_ca_rejected(self):
@@ -642,17 +697,20 @@ class LocalTLSTest(unittest.TestCase):
         with mock.patch.object(w, "_CONNECT_PORT", port), mock.patch.object(w, "_public_ip", lambda ip: True):
             o = w.send("wecom", url, w.build_payload("wecom", "x"), now_ms=NOW_MS, resolve=lambda h: ["127.0.0.1"])
         self.assertEqual(o.status, "failed")
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", o.error)
         self.assertNotIn("head", info)
 
-    def test_slow_response_headers_bounded(self):
+    def test_slow_or_stalled_response_bounded(self):
         import time
-        port, _ = self.serve("good", "slow")
-        t0 = time.monotonic()
-        o = self.send_local("wecom", port, deadline_s=0.8)   # 每次读都远不到 5 秒，靠总时长截住
-        took = time.monotonic() - t0
-        self.assertEqual((o.status, o.retryable), ("failed", True))
-        self.assertIn("总时长", o.error)
-        self.assertLess(took, 1.5)
+        # slow：每次读都远不到 5 秒，靠总时长截住；stall：一次读就卡死，靠「单次超时取剩余时长」截住
+        for mode in ("slow", "stall"):
+            port, _ = self.serve("good", mode)
+            t0 = time.monotonic()
+            o = self.send_local("wecom", port, deadline_s=0.8)
+            took = time.monotonic() - t0
+            self.assertEqual((o.status, o.retryable), ("failed", True), mode)
+            self.assertIn("总时长", o.error)
+            self.assertLess(took, 1.5, mode)
 
 
 class RedactTest(unittest.TestCase):

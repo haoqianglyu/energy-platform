@@ -419,14 +419,24 @@ MAX_RESPONSE_BYTES = 4096
 _CONNECT_PORT = 443      # 只有本机 TLS 测试会改它
 
 
+_DNS_SLOTS = threading.BoundedSemaphore(4)   # 在途解析线程上限：超时后线程还挂在 getaddrinfo 里，不能无限堆
+
+
 class _Late(Exception):
     """总时长用完。"""
 
 
+class _Busy(Exception):
+    """解析线程占满或起不了线程：本次没发，稍后可重试。"""
+
+
 def _resolve_in_time(host: str, resolve, limit: float) -> list[str]:
-    """带超时的解析：getaddrinfo 本身不能设超时，放到守护线程里等 limit 秒；到点不等（线程自己结束，无副作用）。"""
+    """带超时的解析：getaddrinfo 本身不能设超时，放到守护线程里等 limit 秒；到点不等（线程自己结束，无副作用）。
+    名额由解析线程自己结束时归还，所以卡住的线程最多 4 个；占满或线程起不来抛 _Busy。"""
     if limit <= 0:
         raise _Late
+    if not _DNS_SLOTS.acquire(blocking=False):
+        raise _Busy
     box: dict = {}
 
     def run():
@@ -434,8 +444,14 @@ def _resolve_in_time(host: str, resolve, limit: float) -> list[str]:
             box["ips"] = _resolve_public(host, resolve)
         except BaseException as e:   # noqa: BLE001  原样带回调用线程
             box["err"] = e
+        finally:
+            _DNS_SLOTS.release()
     t = threading.Thread(target=run, name="notify-dns", daemon=True)
-    t.start()
+    try:
+        t.start()
+    except RuntimeError:   # can't start new thread：run 没跑，名额在这里还
+        _DNS_SLOTS.release()
+        raise _Busy from None
     t.join(limit)
     if t.is_alive():
         raise _Late
@@ -445,10 +461,13 @@ def _resolve_in_time(host: str, resolve, limit: float) -> list[str]:
 
 
 def _ssl_context(cafile: str | None = None):
-    """证书必须校验、且按官方域名（SNI）校验主机名；不读 SSL_CERT_FILE 等环境变量。cafile 只给本机 TLS 测试用。"""
+    """证书必须校验、且按官方域名（SNI）校验主机名；cafile 只给本机 TLS 测试用。
+    不用 ssl.create_default_context：它会读 SSLKEYLOGFILE，把 TLS 会话密钥写进文件。这里也不读 SSL_CERT_FILE 等环境变量。"""
     import ssl
     import certifi
-    ctx = ssl.create_default_context(cafile=cafile or certifi.where())
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)   # 默认就校验证书和主机名
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_verify_locations(cafile=cafile or certifi.where())
     if not ctx.check_hostname or ctx.verify_mode != ssl.CERT_REQUIRED:   # 防将来默认值被改
         raise RuntimeError("TLS 上下文没有校验证书")
     return ctx
@@ -517,7 +536,8 @@ def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_m
     - 时长：每次 IO 的超时是 min(5 秒, 剩余总时长)；DNS 也限在剩余时长内。总时长 deadline_s（10 秒）覆盖 DNS、连接、
       TLS、写、响应头、正文全过程，到点返回 failed / 可重试「超过总时长」。真实上限 = deadline_s + 本地计算的毫秒级开销。
     - 不跟随跳转、不读代理和证书环境变量、证书必须校验、返回体最多读 4 KB。
-    now_ms 用库的 now()（§11.1）。不抛异常，结果都在 Outcome 里；所有错误文本按本次地址、令牌、密钥、sign、IP 打码。
+    now_ms 用库的 now()（§11.1）。网络和输入问题不抛异常，结果都在 Outcome 里
+    （只有依赖结构不符、TLS 上下文没校验证书时抛 RuntimeError，故意大声失败）；所有错误文本按本次地址、令牌、密钥、sign、IP 打码。
     transport 只给测试注入（注入时不套 IO 级总时长，只做阶段检查）。"""
     import httpx
     start = clock()
@@ -551,6 +571,8 @@ def send(kind: str, url: str, payload: dict, *, secret: str | None = None, now_m
         known.append(target)
     except _Late:
         return late()
+    except _Busy:
+        return Outcome("failed", True, None, None, "域名解析繁忙，稍后重试")
     except (WireError, TypeError, ValueError) as e:   # TypeError / ValueError：payload 不能序列化
         msg = str(e) if isinstance(e, WireError) else "报文不能序列化"
         return Outcome("failed", False, None, None, redact(msg, *known))
