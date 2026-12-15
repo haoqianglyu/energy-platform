@@ -4,6 +4,7 @@
 import { describe, test, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { flow } from './twin-editor-roundtrip.mjs'
 import {
   OVERLAY_SCHEMA, emptyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, needsFreeze,
   applyOverlay, openOverlay, sameOverlay, overlayBytes, unplacedIds, pinnedOf,
@@ -19,18 +20,19 @@ const chCtx = () => ({ auto: CHILLER, layout: CHILLER, freeze: vi.fn(() => { thr
 const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.freeze(o); Object.values(o).forEach(deepFreeze) } return o }
 
 /** 同 tests/test_twin_editor_cases.py 的 slim */
-function slim(lay) {
+function slim(lay, routes = false) {
   const out = { devices: lay.devices.map((d) => Object.fromEntries(['id', 'name', 'tag', 'type', 'template', 'view'].filter((k) => k in d).map((k) => [k, d[k]]))),
     links: lay.links, topology: { pipes: lay.topology.pipes.map(({ id, a, b }) => ({ id, a, b })) } }
   if (typeof lay.title === 'string') out.title = lay.title
   if (lay.view2d?.nodes && Object.keys(lay.view2d.nodes).length) out.view2d = { nodes: lay.view2d.nodes, size: lay.view2d.size }
+  if (routes) { out.routes = lay.view2d?.pipes || {}; out.medium = Object.fromEntries(lay.topology.pipes.map((p) => [p.id, p.medium])) }
   return out
 }
 
 describe('前后端一致：applyOverlay 和 twin_store.apply 同一批样例', () => {
   test.each(FX.cases.map((c) => [c.name, c]))('%s', (_, c) => {
     const auto = deepFreeze(structuredClone(FX.stations[c.station])), ov = deepFreeze(structuredClone(c.overlay))
-    expect(slim(applyOverlay(auto, ov, undefined, FX.ports[c.station]))).toEqual(c.expect)
+    expect(slim(applyOverlay(auto, ov, undefined, FX.ports[c.station]), !!c.overlay.views?.['2d']?.pipes)).toEqual(c.expect)
   })
 })
 
@@ -174,4 +176,9 @@ describe('其他', () => {
     expect(sameOverlay({ a: [1, 2] }, { a: [2, 1] })).toBe(false)
     expect(overlayBytes({ t: '图' })).toBe(JSON.stringify({ t: '' }).length + 3)
   })
+})
+
+test('贯通：隐藏 → 改管道 → 存盘 → 重新打开 → 恢复，写出的改动层就是前后端都算过的那两份样例', () => {
+  const by = (s) => FX.cases.find((c) => c.name.startsWith(s)).overlay, r = flow()
+  expect(r.saved).toEqual(by('F3 隐藏车间期间')); expect(r.restored).toEqual(by('F3 重新打开后恢复车间'))
 })

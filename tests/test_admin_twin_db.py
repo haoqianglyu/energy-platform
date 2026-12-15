@@ -520,6 +520,42 @@ class AdminTwinDbTest(unittest.TestCase):
         finally:
             self.su.execute("DELETE FROM device WHERE id = %s", (new,))
 
+    def test_manual_pipes_survive_ledger_changes(self):
+        """手画管道发布后设备清单变了（F3a）：少一台靠前的空压机、那台又回来而接口已接了别的管 → 看板仍是人发布的那份，好管道和拐点都在。"""
+        base = self.ok(self.req("platform-admin", "GET", self.url("/export?source=auto")))
+        pipes = [{k: p[k] for k in ("id", "from", "to", "medium") if k in p} for p in base["topology"]["pipes"]]
+        c1, c2, c3 = (f"{ST_A}-c{i}" for i in (1, 2, 3))
+        node = {a.get("device"): a["id"] for a in base["assets"]}
+        of = {c: next(p for p in pipes if p["from"].split(":")[0] == node[c]) for c in (c1, c2, c3)}
+        line = {of[c]["id"]: [[0, 0], [9, 0], [9, 9], [20, 9]] for c in (c1, c3)}
+        new = {"id": "p-new", "from": of[c2]["from"], "to": of[c1]["to"], "medium": "air"}   # 2# 改接到 1# 原来的进口
+
+        def look():
+            with self.api._cache_lock:
+                self.api._cache.clear()
+            lay, _ = self.board()
+            self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url()))["source"], "db")
+            self.assertEqual(lay["topology"].get("pipes_mode"), "manual")   # 没有整份退回自动图
+            return {p["id"] for p in lay["topology"]["pipes"]}, set(lay["view2d"]["pipes"])
+
+        def overlay(ps):
+            return ov(topology={"pipes_mode": "manual", "pipes": ps}, views={"2d": {"nodes": {node[c3]: [100, 400]}, "pipes": line}})
+
+        self.publish(overlay(pipes))
+        ids = {p["id"] for p in pipes}
+        self.assertEqual(look(), (ids, set(line)))
+        self.su.execute("UPDATE device SET measures_device_id = NULL WHERE measures_device_id = %s", (self.dev["c1"],))
+        self.su.execute("UPDATE device SET station_id = %s WHERE id = %s", (self.sid[ST_B], self.dev["c1"]))   # 1# 从这个站的清单里拿掉
+        try:
+            self.assertEqual(look(), (ids - {of[c1]["id"]}, {of[c3]["id"]}))
+            self.publish(overlay([p for p in pipes if p is not of[c2]] + [new]))
+            gone = {of[c1]["id"], of[c2]["id"]}
+            self.assertEqual(look(), (ids - gone | {"p-new"}, {of[c3]["id"]}))
+        finally:
+            self.su.execute("UPDATE device SET station_id = %s WHERE id = %s", (self.sid[ST_A], self.dev["c1"]))
+            self.su.execute("UPDATE device SET measures_device_id = %s WHERE code = %s", (self.dev["c1"], f"{ST_A}-m1"))
+        self.assertEqual(look(), (ids - gone | {"p-new"}, {of[c3]["id"]}))   # 1# 回来：进口归后画的那根，图还是人发布的
+
     def test_customer_sees_platform_publisher_masked(self):
         self.publish(ov(), who="platform-admin")
         self.publish(rename(f"{ST_A}-c1", "x"), who="agent_demo")

@@ -167,9 +167,24 @@ describe('选中管道：右栏、对调、介质、删（§4.2、§4.6）', () 
     expect($$('twin-dangling').length).toBe(1)
     const c = $('twin-dangling').querySelector('circle')
     expect(+c.getAttribute('cx')).toBeGreaterThan(pos.c1[0])   // 画在出口上，不在设备中心
-    expect($('twin-pipes-broken').textContent).toContain('有 1 根管道的另一头已经不在图上')
+    expect($('twin-pipes-broken').textContent).toContain('有 1 根管道接不上')
     $('twin-pipes-drop-broken').click(); await settle()
     expect($$('twin-dangling').length).toBe(0); expect($('twin-pipes-broken')).toBeNull(); expect((await save()).topology.pipes).toEqual([])
+  })
+  test('接口只是被后画的管占了：算接不上、能清掉，但那个口接得好好的，不画红圈；口被自动收窄过的照画', async () => {
+    await open({ draft: { ...DRAFT, topology: { pipes_mode: 'manual', pipes: [{ id: 'old', from: 'c1:out', to: 'v1:in1', medium: 'air' }, { id: 'new', from: 'c2:out', to: 'v1:in1', medium: 'air' }, { id: 'cut', from: 'gone:out', to: 'hdr:b2', medium: 'air' }] } } })
+    expect($('twin-pipes-broken').textContent).toContain('有 2 根管道接不上'); expect($$('twin-dangling').length).toBe(1)
+    expect(Math.abs(+$('twin-dangling').querySelector('circle').getAttribute('cx') - pos.hdr[0])).toBeLessThan(120)
+  })
+  test('隐藏之后又从清单删掉的设备：右栏说接不上，点「清掉」真的清掉', async () => {
+    await open({ draft: { ...DRAFT, assets: { ...DRAFT.assets, hide: ['gone'] }, topology: { pipes_mode: 'manual', pipes: [{ id: 'a', from: 'gone:out', to: 'v1:in1', medium: 'air' }, { id: 'b', from: 'c2:out', to: 'v1:in2', medium: 'air' }] } } })
+    expect($('twin-pipes-broken').textContent).toContain('有 1 根管道接不上'); $('twin-pipes-drop-broken').click(); await settle()
+    expect($('twin-pipes-broken')).toBeNull(); expect((await save()).topology.pipes.map((p) => p.id)).toEqual(['b'])
+  })
+  test('恢复旧的本地副本：没写编号的管道也补上，能删', async () => {
+    localStorage.setItem('newco.twinEditor.local.21.admin', JSON.stringify({ rev: 5, at: '2026-12-10T06:00:00Z', count: 1, overlay: { ...DRAFT, topology: { pipes_mode: 'manual', pipes: [{ from: 'c1:out', to: 'v1:in1', medium: 'air' }] } } }))
+    const { cv } = await open()
+    ask('恢复').click(); await settle(); expect(cv.props('layout').topology.pipes.map((p) => p.id)).toEqual(['p1']); expect((await save()).topology.pipes[0].id).toBe('p1')
   })
   test('交还自动以后再动管道：重新问一次', async () => {
     const { cv } = await open()

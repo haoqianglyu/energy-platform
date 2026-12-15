@@ -34,14 +34,15 @@ import IssueBar from '../twin-editor/IssueBar.vue'
 import Shortcuts from '../twin-editor/Shortcuts.vue'
 import Library from '../twin-editor/Library.vue'
 import AlignBar from '../twin-editor/AlignBar.vue'
+import { followEnds } from '../twin-editor/bends.js'
 import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
 import { kbd, typing } from '../twin-editor/keys.js'
-import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
+import { openOverlay, opened, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
-  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, endOf, newPipeId, allowedPorts } from '../twin-editor/model.js'
-import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, portOffset, insertSpot } from '@/twin/ports.js'
+  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
+import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, portOffset, insertSpot, routes2D } from '@/twin/ports.js'
 import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
@@ -65,7 +66,7 @@ const user = () => me.value?.username
 const tpls = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value)), types = computed(() => typesOf(tpls.value))
 // 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
 const own = shallowRef(null)
-const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value, own.value))
+const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value))
 // 图上的示意图元（改动层 assets.add 里、合并后真画出来的）
 const added = computed(() => { const on = new Set((applied.value?.devices || []).map((d) => d.id)); return addedOf(h.value.present).map((a) => a.id).filter((id) => on.has(id)) })
 const isEl = (id) => added.value.includes(id)
@@ -140,7 +141,7 @@ async function load() {
     const o = openOverlay(d, pub)
     auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
     h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
-    const lc = o.editable && local.read(sid, user())
+    const lv = o.editable && local.read(sid, user()), lc = lv && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
     // 这个框不能点外面 / Esc 关掉（must）：关掉后一改就会用新内容盖掉这份副本，上次的改动就无声丢了，所以只给两个明确的选择
     else if (lc) ask.value = { must: true, title: '有上次没保存上的改动', text: `上次（${shortTime(lc.at)}）有 ${lc.count} 处改动没保存上，要恢复吗？`, acts: [
@@ -156,8 +157,15 @@ async function load() {
 }
 
 // 一步操作：和现在一样（点一下没挪、拖回原处）就不进撤销栈
-function act(next, label) {
+// 存了手工走线的管道跟着设备走（F3）：比这一步前后图上的坐标；保不住的退回自动走线，说一声。raw：整份换进来的（恢复本地副本），坐标和走线本来就是一套，不调
+const coords = (l) => l?.view2d?.nodes || (l ? freeze2D(l) : {})
+function act(next, label, raw) {
   if (sameOverlay(next, h.value.present)) return
+  if (!raw && Object.keys(routesOf(next)).length) {
+    const L = applyOverlay(auto.value, next, types.value), r = followRoutes(next, coords(applied.value), coords(L), L)
+    next = r.overlay
+    if (r.lost.length) toast(`${r.lost.length === 1 ? '有一根管道' : `有 ${r.lost.length} 根管道`}的拐点保不住，已回到自动走线。${kbd('⌘Z')} 可以撤销`, { id: 'twin-lost-route' })   // 同一个 id：方向键连着挪只占一条
+  }
   h.value = commit(h.value, next, label); since.value ??= new Date().toISOString(); tipSeen(); changed()
 }
 // 每一步改动之后：序号加 1、本地副本跟上、30 秒后自动存（冲突没处理完时不自动存，等人在冲突窗里选）
@@ -173,7 +181,7 @@ function prune() {
 const keepLocal = () => (dirty.value ? local.write(sid, user(), { overlay: h.value.present, rev: saver.rev, count: mine.value.count }) : local.clear(sid, user()))
 // 恢复本地副本：算一步改动。草稿在这期间被人存过（draft_rev 变大了）就带当时的 draft_rev 存，让服务端报冲突、弹冲突窗，不悄悄盖掉别人的
 // 先改 draft_rev 再 act：act 会马上把本地副本重写一遍，要写进去的是旧的 draft_rev，不然再崩一次、再恢复就带着新的 draft_rev 悄悄盖掉对方
-function restoreLocal(lc) { if (lc.rev != null && lc.rev < saver.rev) saver.rev = lc.rev; act(lc.overlay, '恢复上次没保存的改动') }
+function restoreLocal(lc) { if (lc.rev != null && lc.rev < saver.rev) saver.rev = lc.rev; act(lc.overlay, '恢复上次没保存的改动', true) }
 function onMove(id, xy, pipeId) {
   const cur = shown.value.view2d?.nodes?.[id]
   if (cur && cur[0] === xy[0] && cur[1] === xy[1]) return   // 放回原处：连第一次的固化也不做（图没变，不该出草稿）
@@ -263,14 +271,14 @@ async function onDropKey(item) {
   const id = onPlace(item, [x, y])
   if (id) { await nextTick(); canvas.value?.focusOn(id); canvas.value?.focusNode(id) }
 }
-async function onDelete(id, quiet = false) {   // quiet：Del 键删的，提示条已经说了，不再念一遍
+async function onDelete(id, quiet = false, stay = false) {   // quiet：Del 键删的，提示条已经说了，不再念一遍；stay：在右栏清单里删的，焦点留在清单，不跳去画布
   if (!editing.value || !id) return
   if (!isEl(id)) return onHide(id)
   const cv = document.querySelector('[data-testid=twin-canvas]'), a = document.activeElement
   const ids = canvas.value?.order?.() || [], i = ids.indexOf(id), next = ids[i + 1] ?? ids[i - 1], name = nameOf(id)
   act(deleteElement(h.value.present, id), `删除 ${name}`); if (sel.value === id) sel.value = null
   if (!quiet) say(`已删除 ${name}，${kbd('⌘Z')} 可以撤销`)
-  if (!a || a === document.body || cv?.contains(a)) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
+  if (!stay && (!a || a === document.body || cv?.contains(a))) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
 }
 function onDuplicate(id) {
   if (!editing.value || !id) return
@@ -327,15 +335,16 @@ const devOf = (id) => applied.value?.devices.find((d) => d.id === id)
 const endName = (e) => { const m = endOf(e), d = m && devOf(m[0]); return d ? `${d.name} · ${portLabel(d, m[1])}` : e }
 // 右栏的管道属性：选中的那根（图上画得出来的）
 const pipeInfo = computed(() => { const p = selPipe.value && pipes.value.find((x) => x.id === selPipe.value)
-  return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air' } : null })
-const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value, own.value) : []))
+  return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air', bent: !!routesOf(h.value.present)[p.id] } : null })
+const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value, auto.value) : []))
 function onDropBroken() { const n = broken.value.length; if (!editing.value || preview.value || !n) return
-  act(dropBroken(h.value.present, applied.value, own.value), `清掉 ${n} 根断头管道`); say(`已清掉 ${n} 根断头管道`) }
+  act(dropBroken(h.value.present, applied.value, auto.value), `清掉 ${n} 根接不上的管道`); say(`已清掉 ${n} 根接不上的管道`) }
 // 悬空管道（人管的管道里一端的设备或接口图上没有，服务端会去掉它）：还接着的那一端画红圈
 const dangling = computed(() => { if (!manual.value || !shown.value) return []
   const N = shown.value.view2d?.nodes || {}, out = []
   for (const p of broken.value) {
-    const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && templatePorts(d).includes(m[1]) && allowedPorts(d, h.value.present, own.value).includes(m[1]) ? m : null })
+    const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && templatePorts(d).includes(m[1]) ? m : null })
+    if (ends.every(Boolean)) continue   // 两头都在、只是接口被后画的管占了：那个口接得好好的，不画红圈
     const ok = ends.find(Boolean), d = ok && devOf(ok[0]), o = d && N[ok[0]] && portOffset(d, ok[1], box2D(d, autoLook(shown.value)))
     if (o) out.push({ x: N[ok[0]][0] + o[0], y: N[ok[0]][1] + o[1] })
   }
@@ -366,6 +375,22 @@ function onMedium(m) {
   medium.value = m
   const p = pipeInfo.value
   if (p && p.medium !== m) pipeEdit((o) => setPipeMedium(o, applied.value, p.id, m), '改介质', `介质改成 ${MEDIA[m]}`)
+}
+// 管道刚从自动改成人管：走线从「按类型」换成「按接口」（冷机冷冻水口偏 24…），折线的两头跟到接口上
+function onPorts(o, id, pts) {
+  const L = applyOverlay(auto.value, o, types.value), q = routes2D({ ...L, view2d: { ...L.view2d, nodes: coords(L) } }).find((r) => r.p.id === id)?.pts
+  const d = (a, b) => [a[0] - b[0], a[1] - b[1]]
+  const r = q && followEnds(pts, d(q[0], pts[0]), d(q.at(-1), pts.at(-1)))
+  if (!r) toast('拐点对不上接口，已按自动走线画')
+  return r || null
+}
+// F3：拐点。pts：拖 / 加 / 删之后的折线；null = 回到自动走线；undefined = 这一段太短，加不下
+function onBend(id, pts) {
+  if (pts === undefined) { const t = '这一段太短，加不下拐点'; toast(t); return say(t) }
+  selPipe.value = id
+  if (!pts && !routesOf(h.value.present)[id]) { const t = '这个拐点是自动走线要用的，删不掉。拖动它可以改走线'; toast(t); return say(t) }
+  const was = manual.value
+  pipeEdit((o) => setRoute(o, id, pts && !was ? onPorts(o, id, pts) : pts, ctx.value), pts ? '改走线' : '回到自动走线', pts ? '' : '已回到自动走线')
 }
 function askGiveBack() { ask.value = { title: '把管道交还自动？', text: `手画的管道会全部丢掉，管道回到按设备清单自动连。可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '交还自动', variant: 'destructive', run: () => { act(giveBackPipes(h.value.present), '把管道交还自动'); asked = false; selPipe.value = null; say('管道已交还自动') } }] } }
@@ -541,6 +566,7 @@ function key(e) {
   if (e.isComposing || (typing(e) && e.key !== 'F6')) return   // 打字、输入法选词时快捷键都不管；F6 是跳区键，输入框里也放行
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase()
   if (ask.value || cfOpen.value || pubOpen.value || keysOpen.value || keyPipe.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
+  if (e.repeat && (k === 'delete' || k === 'backspace')) { e.preventDefault(); return }   // 按住不放只删一次：删了拐点，连发的下一下不能接着删管道
   if (mod && k === 's') { e.preventDefault(); save() }
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value && !preview.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
@@ -665,12 +691,12 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
           @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
-          :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" />
+          :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend" />
         <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
-          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @give-back="askGiveBack" />
+          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />

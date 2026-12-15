@@ -482,13 +482,16 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
             auto.update(x if isinstance(x, dict) else {})
         at = lambda d, k: list(d[k]) if k in d and isinstance(d[k], list) else d.get(k, auto.get(k))
         return sum(at(a, k) != at(b, k) for k in set(a) | set(b))
+    def topo(d):   # 没写 id 的管道两边都补上再比：编辑器打开时会补，这不算改了管道
+        t = g(d, "topology")
+        return {**t, "pipes": twin_store.pipe_ids(t["pipes"])} if isinstance(t, dict) and isinstance(t.get("pipes"), list) else t
     parts = [("移动", n_moved := moved(rest(old, "views", "2d", "nodes"), rest(new, "views", "2d", "nodes")), "台"),
              ("隐藏 / 恢复", listed(g(old, "assets", "hide"), g(new, "assets", "hide")), "台"),
              ("改属性", patched(), "台"),
              ("加示意图元", len(add1.keys() - add0.keys()), "个"),
              ("删示意图元", len(add0.keys() - add1.keys()), "个"),
              ("改绑定", keyed(rest(old, "bindings"), rest(new, "bindings")), "台"),
-             ("改管道", int(g(old, "topology") != g(new, "topology")), "处"),
+             ("改管道", int(topo(old) != topo(new)), "处"),
              ("改标注 / 区域 / 3D", sum(rest(old, *p) != rest(new, *p) for p in (("views", "2d", k) for k in ("pipes", "labels", "notes", "areas", "bars")))
               + int(not (n_moved or once) and g(old, "views", "2d", "size") != g(new, "views", "2d", "size"))
               + int(view3d(old) != view3d(new)) + int(old.get("title") != new.get("title")), "处")]

@@ -24,8 +24,8 @@ def auto_base(name):
     return twin_auto.generate(x["station"], x["devices"], x["points"], x.get("station_type"))
 
 
-def slim(lay: dict) -> dict:
-    """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。"""
+def slim(lay: dict, routes: bool = False) -> dict:
+    """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。routes：改动层里有手工走线的样例，连走线和介质一起比。"""
     out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "template", "view") if k in d} for d in lay["devices"]],
            "links": lay["links"],
            "topology": {"pipes": [{"id": p["id"], "a": p["a"], "b": p["b"]} for p in lay["topology"]["pipes"]]}}
@@ -34,7 +34,15 @@ def slim(lay: dict) -> dict:
     v2d = lay.get("view2d") or {}
     if v2d.get("nodes"):
         out["view2d"] = {"nodes": v2d["nodes"], "size": v2d.get("size")}
+    if routes:
+        out["routes"] = v2d.get("pipes") or {}
+        out["medium"] = {p["id"]: p.get("medium") for p in lay["topology"]["pipes"]}
     return out
+
+
+def bent(c: dict) -> bool:
+    v = c["overlay"].get("views")
+    return isinstance(v, dict) and isinstance(v.get("2d"), dict) and "pipes" in v["2d"]
 
 
 def dump(data: dict) -> str:
@@ -53,13 +61,69 @@ def own_ports(base: dict) -> dict:
     return {a["id"]: a["ports"] for a in base.get("assets") or [] if isinstance(a.get("ports"), list)}
 
 
+class LedgerChangeTest(unittest.TestCase):
+    """接管管道以后设备清单变了（#211 Opus 第 1 轮建议 2、3）：好的管道不能跟着断，已发布的图不能整份退回自动图。"""
+
+    def base(self, drop=()):
+        x = json.loads((FIX / "twin_auto_st-demo-01.json").read_text(encoding="utf-8"))
+        return twin_auto.generate(x["station"], [d for d in x["devices"] if d["code"] not in drop],
+                                  [p for p in x["points"] if p.split(":")[0] not in drop], x.get("station_type"))
+
+    def build(self, drop=(), pipes=None, routes=None):
+        pipes = pipes or [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        ov = {"schema": twin_store.OVERLAY_SCHEMA, "topology": {"pipes_mode": "manual", "pipes": pipes}, "views": {"2d": {"pipes": routes or {}}}}
+        lay = twin_store.build({"mode": "overlay", "content": ov}, lambda: self.base(drop), lambda d: d)
+        self.assertEqual([i for i in lay["issues"] if i["level"] == "error" or i["code"] == "unknown_ref"], [])
+        return {p["id"]: (p["a"], p["b"]) for p in lay["topology"]["pipes"]}
+
+    def test_dropping_first_compressor_keeps_the_others_connected(self):
+        ids = [a["id"] for a in self.base(["c1"])["assets"]]
+        self.assertNotIn("c1", ids)
+        got = self.build(["c1"], routes={"p1": [[0, 0], [9, 0]]})   # 断了的那根，走线也不带
+        self.assertEqual(sorted(got), ["p2", "p3", "p4", "p5"])
+        self.assertEqual(got["p3"], (["c3", "out"], ["v1", "in3"]))
+
+    def test_device_back_after_its_port_was_reused(self):
+        pipes = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        pipes = [p for p in pipes if p["id"] != "p2"] + [{"id": "p-new", "from": "c2:out", "to": "v1:in3", "medium": "air"}]
+        self.assertEqual(sorted(self.build(["c3"], pipes)), ["p-new", "p1", "p4", "p5"])
+        back = self.build([], pipes, {"p3": [[0, 0], [9, 0]]})   # c3 回来：接口归后画的那根，不抛错
+        self.assertEqual(sorted(back), ["p-new", "p1", "p4", "p5"])
+
+    def test_pipes_without_id_keep_their_number(self):
+        """手写导入、没写 id 的管道：清单少一台设备，编号不往前串（不和别的管道撞，走线也不指错）。"""
+        bare = lambda p: {k: p[k] for k in ("from", "to", "medium")}
+        ps = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        self.assertEqual(sorted(self.build(["c1"], [bare(p) if i == 2 else p for i, p in enumerate(ps)])), ["p2", "p3", "p4", "p5"])
+        got = self.build(["c1"], [bare(p) for p in ps], {"p1": [[0, 0], [9, 0]], "p4": [[5, 0], [6, 0]]})
+        self.assertEqual(sorted(got), ["p2", "p3", "p4", "p5"])
+        self.assertEqual(got["p4"], (["v1", "out"], ["hdr", "a"]))
+        # 补的编号和别的管道写明的撞了：让开，不报重复；改动摘要不把补编号算成改管道
+        mix = [ps[0], ps[2], bare(ps[1]), ps[3], ps[4]]
+        self.assertEqual(sorted(self.build(["c1"], mix)), ["p3", "p3_", "p4", "p5"])
+        self.assertEqual(len(self.build([], mix)), 5)
+        from newco import api  # noqa: F401
+        from newco.api_admin_twin import _diff
+        doc = lambda pipes: {"topology": {"pipes_mode": "manual", "pipes": pipes}}
+        self.assertEqual(_diff(doc(mix), "overlay", doc(twin_store.pipe_ids(mix)), "overlay"), (0, "无改动"))
+        self.assertEqual(_diff(doc(mix), "overlay", doc(mix[1:]), "overlay")[0], 1)
+
+    def test_unhashable_id_and_ports_are_skipped_not_raised(self):
+        ps = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        ov = {"schema": twin_store.OVERLAY_SCHEMA, "assets": {"patch": {"v1": {"ports": [["in1"], "in1", "in2"]}}},
+              "topology": {"pipes_mode": "manual", "pipes": [{**ps[0], "id": ["q"]}] + ps[1:] + [{**ps[0], "id": []}]}}
+        doc, issues = twin_store.apply(self.base(), ov)
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["p2", "p3", "p4", "p5"])
+        self.assertEqual([i["path"] for i in issues if i["code"] == "overlay_orphan"], ["topology.pipes[5]", "topology.pipes[0]"])
+
+
 class EditorCasesTest(unittest.TestCase):
     def test_cases_match_backend_merge(self):
         data = json.loads(CASES.read_text(encoding="utf-8"))
         bases = {n: auto_base(n) for n in {c["station"] for c in data["cases"]}}
         stations = {n: slim(twin_site.compile_site(b)) for n, b in sorted(bases.items())}
         ports = {n: own_ports(b) for n, b in sorted(bases.items())}
-        expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], c["overlay"])[0])) for c in data["cases"]]
+        expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], c["overlay"])[0]), bent(c)) for c in data["cases"]]
         if os.environ.get("UPDATE_TWIN_EDITOR_CASES") == "1":
             data["stations"] = stations
             data["ports"] = ports
@@ -97,6 +161,12 @@ class EditorCasesTest(unittest.TestCase):
         ch = by["F1 冷站加示意图元：没坐标的落到最下面一行；和底图同 id、没 id 的 add 忽略"]
         self.assertEqual([d["id"] for d in ch["devices"] if d["id"].startswith("m-")], ["m-valve001", "m-filt0001"])
         self.assertEqual([d["name"] for d in ch["devices"] if d["id"] == "ch-1"], [data["stations"]["st-chiller-01"]["devices"][0]["name"]])
+
+        # F3：隐藏期间改管道、存盘、重新打开再恢复——管道 id、两端、介质都还在
+        hid, back = by["F3 隐藏车间期间删管、改介质后存盘：连着车间的管道和它的走线先不带"], by["F3 重新打开后恢复车间：管道接回来，走线回到自动"]
+        self.assertEqual((hid["medium"], hid["routes"]), ({"p2": "air", "p3": "air", "p4": "water"}, {}))
+        self.assertEqual([(p["id"], p["a"], p["b"]) for p in back["topology"]["pipes"]][-1], ("p5", ["hdr", "b"], ["ws", "a"]))
+        self.assertEqual([p["id"] for p in back["topology"]["pipes"]], ["p2", "p3", "p4", "p5"])
 
 
 if __name__ == "__main__":
