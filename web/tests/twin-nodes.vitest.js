@@ -211,3 +211,17 @@ test('坐标式图（经 TwinProcess2D 转给 TwinSchematic2D，看板就是这�
   await keys(w.find('.tw2d .tw-node.tw-t-tank'))
   expect(got).toEqual(['v1', 'v1'])
 })
+
+// F4：过滤器绑了压差，状态行换成读数；没读到写离线；没绑照旧「无测点」。横、竖两个方向都有，手机上不再压成小图标
+test.each(['h', 'v'])('过滤器压差、车间流量绑上以后图上出读数（%s）', async (orient) => {
+  const layout = { devices: solo.devices.map((d) => (['f1', 'ws'].includes(d.id) ? { ...d, has_points: true, points: {} } : d)), links: solo.links }
+  const text = async (f1) => {
+    const live = { devices: { f1, ws: { state: 'MEASURED', label: '实测', values: [V('flow', '用气流量', 'm³/h', 120)] } } }
+    w?.unmount(); w = mount(TwinProcess2D, { props: { layout, live, orient } }); await flushPromises()
+    return [w.find('.tw-node[data-id="f1"]').text(), w.find('.tw-node[data-id="ws"]').text()]
+  }
+  const [f, ws] = await text({ state: 'MEASURED', label: '实测', values: [V('dp', '压差', 'kPa', 6)] })
+  expect(f).toContain('6.0 kPa'); expect(f).not.toContain('无测点'); expect(ws).toContain('120.0')
+  expect((await text({ state: 'OFFLINE', label: '离线', values: [V('dp', '压差', 'kPa', null, 'STALE')] }))[0]).toContain('离线')
+  expect((await text({ state: 'NO_POINT', label: '无测点', values: [] }))[0]).toContain('无测点')
+})
