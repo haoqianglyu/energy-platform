@@ -420,8 +420,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         if own is not None and ot.get("pipes_mode") != "manual" and "pipes" not in ov2 and isinstance(v2d.get("pipes"), dict):
             # 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着）
             at = lambda k: (nodes.get(k) or [])[:2] == (base_nodes.get(k) or [])[:2]
-            rows = pipe_ids((own.get("topology") or {}).get("pipes") or [])
-            for p in rows:
+            # 底图的管道 + 图上现在的（隐藏一台以后自动接通的「a+b」也在里面）
+            for p in pipe_ids((own.get("topology") or {}).get("pipes") or []) + list(topo.get("pipes") or []):
                 ks = [_node(e) for e in (p.get("from"), p.get("to")) if isinstance(e, str)] if isinstance(p, dict) else []
                 if any(k in pinned and not at(k) for k in ks) and not any(k in (v2d.get("bars") or {}) for k in ks):
                     v2d["pipes"] = {i: r for i, r in v2d["pipes"].items() if i != p.get("id")}
