@@ -286,6 +286,16 @@ class BoundFilterWorkshopTest(unittest.TestCase):
             self.assertEqual((d["f1"]["state"], d["f1"]["label"], d["f1"]["values"][0]["value"]), ("OFFLINE", label, None))
         _, d = self.live({"f1": {"dp": "ai:dp1"}}, {"ai:dp1": (0.0, "BAD_OPEN", 1.0, "active", 1)})
         self.assertEqual((d["f1"]["state"], d["f1"]["label"]), ("FAULT", "压差 断线"))
+        for q, want in (("BAD_OVER", ("FAULT", "超量程")), ("UNCERTAIN", ("UNKNOWN", "数据质量差")), ("BAD_OPEN", ("FAULT", "用气流量 断线"))):
+            _, d = self.live({"ws": {"flow": "fm:flow"}}, {"fm:flow": (9.0, q, 1.0, "active", 1)})
+            self.assertEqual((d["ws"]["state"], d["ws"]["label"], d["ws"]["values"][0]["value"]), (*want, None))
+
+    def test_hand_written_meta(self):
+        for lb in (1, None):   # 标签写坏 + 断线：以前会让整站的实时数据一起报错
+            _, d = self.live({"f1": {"dp": {"point": "ai:dp1", "label": lb}}}, {"ai:dp1": (0.0, "BAD_OPEN", 1.0, "active", 1)})
+            self.assertEqual((d["f1"]["state"], d["f1"]["label"]), ("FAULT", f"{lb or 'dp'} 断线"))
+        _, d = self.live({"f1": {"dp": {"point": "ai:dp1", "ma": [0, 100]}}}, {"ai:dp1": (6.4, "GOOD", 1.0, "active", 1)})
+        self.assertEqual(d["f1"]["values"][0]["value"], 6)   # 不反算成电流
 
     def test_unbound_unchanged(self):
         devs, d = self.live({}, {})

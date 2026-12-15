@@ -546,7 +546,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
 
     def meta_values(dev, d):
         for key, meta in (dev.get("values_meta") or {}).items():
-            ma = meta.get("ma")
+            ma = meta.get("ma") if dev["type"] not in ("filter", "workshop") else None   # 反算电流是给采集模块的；过滤器、车间写了量程也照出工程值
             v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1), keep_bad=bool(ma))
             if v and ma and v["value"] is not None:   # 采集模块：工程值反算回通道电流（4–20 mA ↔ 量程）
                 lo, hi = ma
@@ -662,7 +662,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             pend = d["values"] and all(v["quality"] == "PENDING" for v in d["values"])
             bad = any_bad(d)
             if bad:
-                d.update(state="FAULT", label=f"{bad['label'].split(' ')[0]} 断线" if bad["quality"] == "BAD_OPEN" else "超量程",
+                d.update(state="FAULT", label=f"{str(bad['label'] or bad['key']).split(' ')[0]} 断线" if bad["quality"] == "BAD_OPEN" else "超量程",
                          basis="通道电流 < 3.8 mA 判断线（BAD_OPEN），> 20.5 mA 超量程")
             elif t == "lora_gw":
                 n = len(d["values"])
