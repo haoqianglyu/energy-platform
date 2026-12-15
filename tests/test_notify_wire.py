@@ -423,6 +423,10 @@ class SendTest(unittest.TestCase):
                    transport=httpx.MockTransport(lambda r: httpx.Response(200)))
         self.assertEqual((o.status, o.retryable, o.error), ("failed", False, "域名解析到非法地址"))
 
+    def test_errcode_infinite(self):
+        o = w.classify("wecom", 200, b'{"errcode": 1e999}')
+        self.assertEqual((o.status, o.retryable), ("failed", True))
+
     def test_local_failures(self):
         """本机侧失败标 local（不计入渠道连续失败）、可重试；对方连不上算远端；解析到内网不可重试。"""
         def boom(exc):

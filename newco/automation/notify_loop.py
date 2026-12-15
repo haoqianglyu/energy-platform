@@ -67,8 +67,8 @@ def skip_reason(t: dict) -> str | None:
         return "rule_no_notify"   # 规则告警的通知动作在 R5 才有
     if t["suppressed"]:
         return "suppressed"       # 入队之后进了维护窗口
-    if t["stale"]:
-        return "stale"            # 任务入队超过 30 分钟（服务停过、限频排太久）：不再即时发
+    if t["stale"] and not (t["severity"] == "critical" and not t["ended"]):
+        return "stale"            # 任务入队超过 30 分钟（服务停过、限频排太久）不再即时发；严重级还没恢复的，晚了也发
     if t["ended"] and not is_event(t["rule"]):
         return "ended"            # 还没发就恢复了；一次性事件开出时就带 ended_at，不算恢复
     return None
@@ -205,18 +205,23 @@ def recheck(cur, d: dict, yaml_sim: set[str]) -> str | None:
     return "dedup" if sent else None
 
 
-def defer(c, url_hash: bytes, until) -> None:
-    """限频：这个机器人排队中的投递一起顺延到 until，其他机器人照发。"""
-    c.execute("UPDATE notify_delivery SET status = 'queued', lease_until = NULL, reason = 'rate_limited', due_at = %s "
-              "WHERE url_hash = %s AND due_at < %s AND (status = 'queued' OR status = 'sending' AND lease_until <= now())",
-              (until, url_hash, until))
+def defer(c, url_hash: bytes, until, reason: str = "rate_limited") -> None:
+    """这个机器人排队中的投递一起顺延到 until（不计次），其他机器人照发。在途的不动：租约过期的由 claim 按次数处理。"""
+    c.execute("UPDATE notify_delivery SET reason = %s, due_at = %s WHERE url_hash = %s AND due_at < %s AND status = 'queued'",
+              (reason, until, url_hash, until))
 
 
 def timeline(c, d: dict, status: str) -> None:
-    """告警时间线记一条 notified（测试消息没有告警，不记）。不写渠道名：客户侧看得到时间线。"""
-    c.execute("INSERT INTO alarm_event (alarm_id, station_id, kind, detail) SELECT id, station_id, 'notified', %s::jsonb "
-              "FROM alarm WHERE id = %s",
-              (json.dumps({"status": status, "delivery_id": d["id"], "channel_id": d["channel_id"]}), d["alarm_id"]))
+    """告警时间线记一条 notified（测试消息没有告警，不记）。不写渠道名：客户侧看得到时间线。
+    单独一个 savepoint：写不进去（例如告警行被锁住）只记日志，不能把「已发出」一起回滚，否则会重发。"""
+    import psycopg
+    try:
+        with c.transaction():
+            c.execute("INSERT INTO alarm_event (alarm_id, station_id, kind, detail) SELECT id, station_id, 'notified', %s::jsonb "
+                      "FROM alarm WHERE id = %s",
+                      (json.dumps({"status": status, "delivery_id": d["id"], "channel_id": d["channel_id"]}), d["alarm_id"]))
+    except psycopg.Error as e:
+        log.error("notify: 投递 %d（%s）的时间线没写进去：%s", d["id"], status, redact(f"{type(e).__name__}: {e}"))
 
 
 def claim(c, yaml_sim: set[str]) -> dict | None:
@@ -230,13 +235,14 @@ def claim(c, yaml_sim: set[str]) -> dict | None:
         end = "UPDATE notify_delivery SET status = %s, reason = %s, lease_until = NULL WHERE id = %s"
         if d["expired"] and d["attempts"] > len(RETRY_S):
             cur.execute(end, ("failed", "lease_expired", d["id"]))
-            timeline(cur, d, "failed")
+            timeline(c, d, "failed")
             log.error("notify: 投递 %d 每次都没记上结果，不再重发", d["id"])
             return {}
         if reason := recheck(cur, d, yaml_sim):
             cur.execute(end, ("skipped", reason, d["id"]))
             return {}
         if until := cur.execute(WAIT_SQL, {"h": d["url_hash"], "n": RATE_PER_MIN - 1}).fetchone()["greatest"]:
+            cur.execute("UPDATE notify_delivery SET status = 'queued', lease_until = NULL WHERE id = %s", (d["id"],))
             defer(cur, d["url_hash"], until)
             return {}
         d.update(cur.execute("UPDATE notify_delivery SET status = 'sending', reason = NULL, attempts = attempts + 1, "
@@ -267,7 +273,7 @@ def deliver(d: dict, sk, domain: str) -> tuple[str | None, Outcome]:
                                       now_ms=int(d["now"].timestamp() * 1000))
     except Exception as e:   # noqa: BLE001
         return body, Outcome("failed", not isinstance(e, notify_wire.WireError), None, None,
-                             redact(f"{type(e).__name__}: {e}", url, secret), local=True)
+                             redact(f"{type(e).__name__}: {e}", url, secret, url and url.split("=", 1)[-1]), local=True)
 
 
 def record(c, d: dict, body: str | None, o: Outcome) -> bool:
@@ -281,20 +287,23 @@ def record(c, d: dict, body: str | None, o: Outcome) -> bool:
         status, reason, wait = "queued", "retry", RETRY_S[n - 1]
     else:
         status, reason = "failed", "send_failed"
+    errcode = o.errcode if o.errcode is not None and abs(o.errcode) < 2**31 else None   # 列是 int4；原值在 error 里
     with c.transaction():
         row = c.execute(
             "UPDATE notify_delivery SET status = %s, reason = %s, attempts = %s, lease_until = NULL, http_status = %s, errcode = %s, "
             "error = %s, body = %s, due_at = CASE WHEN %s > 0 THEN now() + make_interval(secs => %s) ELSE due_at END, "
             "sent_at = CASE WHEN %s THEN now() END WHERE id = %s AND status = 'sending' AND attempts = %s AND lease_until = %s "
-            "RETURNING due_at",
-            (status, reason, n, o.http_status, o.errcode, redact(o.error) or None, body, wait, wait, status == "sent",
-             d["id"], d["attempts"], d["lease_until"])).fetchone()
+            "RETURNING due_at, now() + make_interval(secs => %s)",
+            (status, reason, n, o.http_status, errcode, redact(o.error) or None, body, wait, wait, status == "sent",
+             d["id"], d["attempts"], d["lease_until"], RETRY_S[0])).fetchone()
         if row is None:
             log.warning("notify: 投递 %d 的结果（%s）来晚了，不记", d["id"], o.status)
             return False
         if o.status == "rate_limited":
             defer(c, d["url_hash"], row[0])
-        elif status != "queued":
+        elif o.status == "failed" and o.retryable and (o.local or o.http_status is None):
+            defer(c, d["url_hash"], row[1], "bot_unreachable")   # 连不上的机器人每条要占几秒：让别的机器人先发
+        if status in ("sent", "failed"):
             timeline(c, d, status)
     log.log(logging.INFO if status == "sent" else logging.WARNING, "notify: 投递 %d 第 %d 次：%s %s", d["id"], d["attempts"],
             o.status, redact(o.error))

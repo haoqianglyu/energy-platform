@@ -15,7 +15,9 @@ from .. import notify_wire
 from . import notify_loop
 
 log = logging.getLogger("automation")
-JOIN_S = 5.0   # 收到停止信号后最多等线程这么久（compose 缺省 10 秒后 SIGKILL）；没做完的事务由库回滚，没记上结果的那一条等租约过期重发
+# 收到停止信号后最多等线程这么久：要盖过正在发的那一条（发完记上结果，重启后不重发）；compose 的 stop_grace_period 要比它大。
+# 没做完的事务由库回滚，没记上结果的那一条等租约过期重发
+JOIN_S = notify_wire.SEND_DEADLINE_S + 5
 
 
 def _connect():

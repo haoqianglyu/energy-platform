@@ -215,6 +215,7 @@ services:
       NOTIFY_SECRET_KEY: ${NOTIFY_SECRET_KEY:-}   # 解机器人地址的私钥，只注入这一个容器
       NOTIFY_HASH_KEY: ${NOTIFY_HASH_KEY:-}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-}   # 正文里的告警链接；ALARM_NOTIFY=1 时必填
+    stop_grace_period: 20s   # 大于 __main__.JOIN_S（15 秒）：停止时等正在发的那一条记上结果
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 200m

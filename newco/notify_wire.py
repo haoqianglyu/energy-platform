@@ -383,7 +383,7 @@ def classify(kind: str, http_status: int | None, body: bytes | str | None = None
         data = json.loads(body or b"")
         code = data.get("errcode")
         code = int(code) if code is not None and not isinstance(code, bool) else None
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, OverflowError):   # OverflowError：errcode 是 1e999
         return Outcome("failed", True, http_status, None, "返回不是 JSON")
     msg = str(data.get("errmsg") or "")   # 下面两处出口统一 redact（带本次凭据）
     if code == 0:
@@ -412,7 +412,7 @@ _RE_MOBILE = re.compile(r"(?<!\d)(1\d{2})\d{4}(\d{4})(?!\d)")
 def redact(text, *known, limit: int = 300) -> str:
     """日志 / 错误入库前脱敏（§6.8）：令牌参数、钉钉 SEC 密钥、UUID 形的企微 key、长十六进制令牌、
     调用方给的已知明文（地址、密钥）一律打码；手机号只留前 3 后 4；截到 limit 字。"""
-    s = str(text)
+    s = str(text).replace("\0", "")   # 库的 text 存不了 NUL；要在打码之前去，不然夹着 NUL 的令牌打不上码
     for k in sorted((k for k in known if k), key=len, reverse=True):
         s = s.replace(k, "***")
     s = _RE_QS.sub(lambda m: m.group(1) + "=***", s)
