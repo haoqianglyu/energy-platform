@@ -108,6 +108,10 @@ describe('删示意图元（真删除：连它的管道、绑定、走线一起�
     const ov = FULL(); ov.views['3d'].place = { c1: { x: 2 }, v1: { on: TANK.id, x: 1 }, v2: { on: 'c1', x: 3 } }
     expect(deleteElement(deepFreeze(ov), TANK.id).views['3d'].place).toEqual({ c1: { x: 2 }, v2: { on: 'c1', x: 3 } })
   })
+  test('views.2d.auto 里它那一项也拿掉（别的留着）', () => {
+    const ov = FULL(); ov.views['2d'].auto = { [TANK.id]: [1, 2], c1: [5, 6] }
+    expect(deleteElement(deepFreeze(ov), TANK.id).views['2d'].auto).toEqual({ c1: [5, 6] })
+  })
   test('删掉最后一个：assets.add 整段拿掉，不留空数组', () => {
     const o = deleteElement(addElement(OV(), TANK, [300, 120], chCtx()), TANK.id)
     expect(o).toEqual(OV())

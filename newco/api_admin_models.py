@@ -44,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from pydantic_core import PydanticCustomError
 
 from . import api as A
-from . import authz, category_forms, listing, model_vis, pollplan, profile_lint, registry, twin_site
+from . import authz, category_forms, listing, model_vis, pollplan, profile_import, profile_lint, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -261,6 +261,9 @@ class LintItemOut(BaseModel):
 
 class ProfileLintOut(ProfileOut):
     lint: list[LintItemOut] | None = _F("《型号与点表规范》检查结果；只在开关 PROFILE_LINT=1 时有这个字段", default=None)
+    source: str | None = _F("来源：manual 手写 / file 模板上传 / ai_import AI 导入；下面三项只在开关 PROFILE_AI_IMPORT=1 时有", default=None)
+    verified_at: str | None = _F("第一次在真网关上试读通过的时间（只说明现场读通了，不代表倍率、字节序核对过）；空 = 未实测", default=None)
+    ai_mark: str | None = _F("AI 导入且还没实测时为「AI 整理，未实测」，否则为空（摘了也不代表数值核对过，见 verified_at）", default=None)
 
 
 class VariantDetailOut(VariantOut):
@@ -277,6 +280,8 @@ class ModelDetailOut(BaseModel):
     variants: list[VariantDetailOut] = _F("点表用法及其版本（服务商只看启用且有已发布版本的）")
     profiles: list[ProfileLintOut] = _F("全部点表版本（扁平），新的在前（服务商只看已发布的）")
     specs: list[SpecOut] | None = _F("规格（开关 MODEL_SPEC 开时才有这个字段；服务商只看启用的）", default=None)
+    ai_mark: str | None = _F("型号的标记：有可见的点表版本是 AI 导入且还没实测时为「AI 整理，未实测」，否则为空；只在开关 PROFILE_AI_IMPORT=1 时有",
+                             default=None)
 
 
 class SpecOut(BaseModel):
@@ -877,7 +882,12 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
                          " ORDER BY p.published_at DESC NULLS FIRST, p.created_at DESC, p.id DESC", (model_id,)).fetchall()
         vrows = c.execute(VARIANT_SQL + " WHERE model_id = %s" + ("" if full else " AND status = 'active'") +
                           " ORDER BY (code <> 'default'), id", (model_id,)).fetchall()
+        ai = _ai_marks(c, model_id) if profile_import.enabled() else None
     profiles = [_profile(r) for r in rows]
+    if ai is not None:
+        for p in profiles:
+            src, at = ai.get(p["id"], ("manual", None))
+            p.update(source=src, verified_at=_iso(at), ai_mark=profile_import.AI_MARK if src == "ai_import" and not at else None)
     if profile_lint.enabled():
         for p in profiles:
             p["lint"] = profile_lint.lint(p["content"], m["category_code"])
@@ -889,6 +899,8 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
             variants.append(v)
     seen = {v["id"] for v in variants}
     out = {"model": m, "variants": variants, "profiles": [p for p in profiles if p["variant_id"] in seen]}
+    if ai is not None:
+        out["ai_mark"] = profile_import.AI_MARK if any(p["ai_mark"] for p in out["profiles"]) else None
     if specs is not None:
         out["specs"] = specs
     return out
@@ -944,6 +956,40 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         except pg_errors.DeadlockDetected:   # 改品牌级联改规格，和并发配入撞锁时兜底（配入已先锁型号行，正常不会到这里）
             raise ApiError(409, "型号正被其他操作使用，请稍后重试", "state_changed") from None
         return _model(c, model_id)
+
+
+# 问题 N12：「未实测」不改 configd，读详情时推算。库里没有逐台的试读结果（configd 不存回执里的 checks），按宁少勿错的条件推：
+# 某次下发（1）status = applied（回执 applied + 收到新版本数据；观察窗内回滚会改成 failed），且 ack 已过 VERIFY_AFTER_S；
+# （2）这份配置的 data_source 是现场；（3）用这个版本的设备一定进了试读：同网关上一份生效的配置里没有这台设备（按设备 id），
+# 或它那时用的点表内容（templates 里的整份）和现在不同——gwconfig.changed_devices 也比这些，另外比的总线、连接参数这里不看
+# （只会少标）；两次生效之间夹着别的下发（superseded / failed 等，网关实际基线说不准）就不算；（4）版本是 modbus（推送型的试读是 skipped）。设备实例覆盖（byte_order、测点 scale 等）会让试读跑的是覆盖后的
+# 点表，这里不区分。「已实测」只说明现场读通了，不代表倍率、字节序这些数值核对过。只写 verified_at 为空的，写过不再改。
+VERIFY_AFTER_S = 3600   # 网关的观察窗 gwconfig.WATCH_S（300 秒）只算进程实际运行的时间，断电不计：墙上时间放宽到 1 小时（tests 核对）
+_PROFILES = "jsonb_each(CASE WHEN jsonb_typeof({0}.content->'profiles') = 'object' THEN {0}.content->'profiles' END)"
+_DEVICES = "jsonb_array_elements(CASE WHEN jsonb_typeof({0}->'devices') = 'array' THEN {0}->'devices' END)"
+_VERIFY_SQL = f"""
+UPDATE model_profile p SET verified_at = v.at FROM (
+    SELECT (e.value->>'profile_id') AS pid, min(cp.ack_applied_at) AS at
+    FROM gateway_config_push cp JOIN gateway_config gc ON gc.id = cp.config_id CROSS JOIN LATERAL {_PROFILES.format("gc")} e
+    LEFT JOIN LATERAL (SELECT x.id, k.content FROM gateway_config_push x JOIN gateway_config k ON k.id = x.config_id
+                       WHERE x.gateway_id = cp.gateway_id AND x.id < cp.id AND x.status = 'applied' ORDER BY x.id DESC LIMIT 1) pc ON true
+    WHERE cp.status = 'applied' AND NOT EXISTS (SELECT 1 FROM gateway_config_push y WHERE y.gateway_id = cp.gateway_id
+                                                AND y.id < cp.id AND y.id > coalesce(pc.id, 0))
+      AND cp.ack_applied_at < now() - make_interval(secs => {VERIFY_AFTER_S})
+      AND coalesce(gc.content->>'data_source', 'field') = 'field' AND e.value->>'profile_id' = ANY(%(ids)s)
+      AND EXISTS (SELECT 1 FROM {_DEVICES.format("gc.content")} d WHERE d->>'template' = e.key
+                  AND NOT EXISTS (SELECT 1 FROM {_DEVICES.format("pc.content")} od WHERE od->>'id' = d->>'id'
+                                  AND pc.content->'templates'->(od->>'template') = gc.content->'templates'->e.key))
+    GROUP BY 1) v
+WHERE p.id::text = v.pid AND p.verified_at IS NULL AND p.transport = 'modbus'"""
+
+
+def _ai_marks(c, model_id: int) -> dict[int, tuple]:
+    """开关开时：{版本 id: (source, verified_at)}，顺带给还没实测的 AI 导入版本补 verified_at。"""
+    rows = c.execute("SELECT id, source, verified_at FROM model_profile WHERE model_id = %s", (model_id,)).fetchall()
+    todo = [str(i) for i, src, at in rows if src == "ai_import" and at is None]
+    done = dict(c.execute(_VERIFY_SQL + " RETURNING p.id, p.verified_at", {"ids": todo}).fetchall()) if todo else {}
+    return {i: (src, done.get(i, at)) for i, src, at in rows}
 
 
 # ---------- 点表版本 ----------
@@ -1021,18 +1067,27 @@ def profile_create(model_id: Annotated[int, Path(description="型号 id")], body
         if tr is not None and tr not in registry.TRANSPORTS:   # 列上有 CHECK，撞上去是 500；这里先挡成 422
             raise ApiError(422, f"transport {tr!r} 不支持（{' / '.join(registry.TRANSPORTS)}）", "validation_failed")
         with c.transaction():
-            var = _variant(c, model_id, body.variant_id, lock=True)
-            if var["status"] != "active":
-                raise ApiError(409, f"用法 {var['code']} 已停用，不能再加点表版本", "conflict")
-            pid, ver = c.execute(
-                "INSERT INTO model_profile (model_id, variant_id, version, transport, content, note, created_by) "
-                "SELECT %(m)s, %(v)s, COALESCE(max(version), 0) + 1, %(d)s, %(c)s, %(n)s, %(u)s FROM model_profile "
-                "WHERE variant_id = %(v)s RETURNING id, version",
-                {"m": model_id, "v": var["id"], "d": registry.transport_of(content), "c": Jsonb(content), "n": body.note,
-                 "u": P.user["id"]}).fetchone()
-            audit(c, request, "model.profile_create", "model_profile", pid,
-                  {"model_id": model_id, "model_no": m["model_no"], "variant": var["code"], "version": ver})
+            pid = insert_draft(c, request, m, body.variant_id, content, body.note)
         return _profile(_get_profile(c, pid))
+
+
+def insert_draft(c, request: Request, m: dict, variant_id: int, content: dict, note: str, import_id: int | None = None) -> int:
+    """在事务里存一个新草稿版本（对用法行加锁，版本号 = 现有最大 + 1），记审计 model.profile_create；返回版本 id。
+    import_id 给了 = 点表 AI 导入存的（P2-30a），source 记 ai_import。"""
+    var = _variant(c, m["id"], variant_id, lock=True)
+    if var["status"] != "active":
+        raise ApiError(409, f"用法 {var['code']} 已停用，不能再加点表版本", "conflict")
+    pid, ver = c.execute(
+        "INSERT INTO model_profile (model_id, variant_id, version, transport, content, note, created_by"
+        + (", source, import_id" if import_id else "") + ") "
+        "SELECT %(m)s, %(v)s, COALESCE(max(version), 0) + 1, %(d)s, %(c)s, %(n)s, %(u)s"
+        + (", 'ai_import', %(i)s" if import_id else "") + " FROM model_profile WHERE variant_id = %(v)s RETURNING id, version",
+        {"m": m["id"], "v": var["id"], "d": registry.transport_of(content), "c": Jsonb(content), "n": note,
+         "u": request.state.user["id"], "i": import_id}).fetchone()
+    audit(c, request, "model.profile_create", "model_profile", pid,
+          {"model_id": m["id"], "model_no": m["model_no"], "variant": var["code"], "version": ver,
+           **({"import_id": import_id} if import_id else {})})
+    return pid
 
 
 def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) -> dict:

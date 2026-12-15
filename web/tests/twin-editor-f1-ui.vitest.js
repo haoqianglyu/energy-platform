@@ -362,6 +362,21 @@ describe('小地图（§4.1）', () => {
     await press('ArrowLeft', {}, mm); expect($('twin-canvas').querySelector('svg').getAttribute('viewBox')).not.toBe(vb1)
     expect(cv.props('selected')).toBeNull()   // 方向键在小地图上是平移，不挪设备
   })
+  test('按住拖动：视窗跟着平移；松开后再移动鼠标视窗不动', async () => {
+    await open()
+    const mm = $('twin-minimap'), vb = () => $('twin-canvas').querySelector('svg').getAttribute('viewBox')
+    mm.getBoundingClientRect = () => ({ left: 0, top: 0, right: 184, bottom: 116, width: 184, height: 116 })
+    ptr(mm, 'pointerdown', { clientX: 40, clientY: 40 }); await settle()
+    const seen = [vb()]
+    for (const x of [70, 100, 130]) { ptr(window, 'pointermove', { clientX: x, clientY: 60 }); await settle(); seen.push(vb()) }
+    expect(new Set(seen).size).toBe(4)   // 每次移动都挪了
+    const x0 = (s) => +s.split(' ')[0]
+    expect(x0(seen[3])).toBeGreaterThan(x0(seen[1]))
+    ptr(window, 'pointerup', { clientX: 130, clientY: 60 }); await settle()
+    const end = vb()
+    ptr(window, 'pointermove', { clientX: 10, clientY: 10 }); ptr(window, 'pointermove', { clientX: 180, clientY: 110 }); await settle()
+    expect(vb()).toBe(end)
+  })
 })
 
 describe('2D / 3D 预览里 F1 的键都不起作用', () => {
@@ -369,11 +384,20 @@ describe('2D / 3D 预览里 F1 的键都不起作用', () => {
     const { w } = await open()
     await keyTile('tank.vertical'); const id = newIds(w.findComponent(Canvas))[0]
     $(`twin-mode-${m}`).click(); await settle()
-    const undo = $('twin-undo').getAttribute('title'), lib = !!$('twin-library')
+    const undo = $('twin-undo').getAttribute('title')
+    // 预览里没有左栏、小地图；2D 预览的画布上空白处拖框不选东西
+    expect($('twin-library')).toBeNull(); expect($('twin-minimap')).toBeNull()
+    if (m === '2d') {
+      const st = $('twin-canvas'); st.getBoundingClientRect = () => ({ left: 0, top: 0, right: W, bottom: H, width: W, height: H, x: 0, y: 0 })
+      ptr(st, 'pointerdown', { clientX: 2, clientY: 2 }); ptr(window, 'pointermove', { clientX: W - 2, clientY: H - 2 }); await settle()
+      expect($('twin-marquee')).toBeNull()
+      ptr(window, 'pointerup', { clientX: W - 2, clientY: H - 2 }); await settle()
+      expect(w.findComponent(Canvas).props('group')).toEqual([])
+    }
     for (const [k, o] of [['a', { metaKey: true }], ['d', { metaKey: true }], ['Delete', {}], ['[', {}], ['/', {}]]) {
       const e = await press(k, o); expect(e.defaultPrevented, k).toBe(false)
     }
-    expect($('twin-undo').getAttribute('title')).toBe(undo); expect(!!$('twin-library')).toBe(lib); expect(toasts.join()).not.toContain('已删除')
+    expect($('twin-undo').getAttribute('title')).toBe(undo); expect(toasts.join()).not.toContain('已删除')
     $('twin-mode-edit').click(); await settle()
     const cv = w.findComponent(Canvas); expect(devs(cv)).toContain(id); expect(newIds(cv)).toHaveLength(1); expect(cv.props('group')).toEqual([])
   })
