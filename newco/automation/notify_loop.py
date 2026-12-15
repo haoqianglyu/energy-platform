@@ -20,7 +20,7 @@ from ..notify_wire import redact
 log = logging.getLogger("automation.notify")
 LOCK_NOTIFY_SEND = 0x6E6463_05   # 接 diag_task 的 _01.._03（_04 被 PR #58 分支用过）
 ROUND_S, LOCK_RETRY_S, RECONNECT_S = 5, 30, 5
-BATCH = 200
+BATCH, SKIP_BATCH = 200, 5000
 SENDER_READY = False             # N3b 接上发送环节后删掉
 FULL_SPAM_GUARD = False          # 整套防刷屏（N6）合完，N6b 改成 True；之前只有兜底群和实验台的订阅能发（§9）
 # 实验台 = 站码 st-lab-01：REVIEW.md §12 和 60-lab-station.sql 都按站码定它，库里没有「实验台」标记列；站码全库唯一（99c）
@@ -105,9 +105,10 @@ WHERE b.enabled AND c.enabled AND c.url_hash IS NOT NULL"""
 
 
 def skip_all(c) -> int:
-    """开关关：到点的 pending 全部标掉，打开开关时不会把旧告警一次发出去。"""
-    return c.execute("UPDATE notify_task SET status = 'skipped', reason = 'disabled', done_at = now() "
-                     "WHERE status = 'pending' AND due_at <= now()").rowcount
+    """开关关：到点的 pending 标掉，打开开关时不会把旧告警一次发出去。每轮一批，跳过被锁的行（下一轮再标）。"""
+    return c.execute("UPDATE notify_task SET status = 'skipped', reason = 'disabled', done_at = now() WHERE id IN ("
+                     "SELECT id FROM notify_task WHERE status = 'pending' AND due_at <= now() "
+                     "ORDER BY due_at, id LIMIT %s FOR UPDATE SKIP LOCKED)", (SKIP_BATCH,)).rowcount
 
 
 def expand(c, yaml_sim: set[str]) -> int:

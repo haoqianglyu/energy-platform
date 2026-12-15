@@ -2,6 +2,7 @@
 
 不外发：N3a 没有发送环节。库用例要 TEST_DB_DSN；展开都以 newco_auto 的身份跑（顺带验证 99zz 的授权够用），在回滚的事务里做。
 """
+import logging
 import os
 import signal
 import subprocess
@@ -107,6 +108,33 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertIn("NOTIFY_SECRET_KEY 长度不对", r.stderr)
         self.assertNotIn("c2hvcnQtc2VjcmV0", r.stdout + r.stderr)
+
+    def test_dead_thread_exits_and_http_log_quiet(self):
+        """线程意外结束 → 进程以 1 退出（不留空壳）；httpx 的 INFO 日志会写完整地址，必须压掉。"""
+        for name in ("httpx", "httpcore"):
+            lg = logging.getLogger(name)
+            self.addCleanup(lg.setLevel, lg.level)
+            lg.setLevel(logging.NOTSET)
+        for s in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, s, signal.getsignal(s))
+        with mock.patch.dict(os.environ, {"DB_PASSWORD": "x", "ALARM_NOTIFY": "0"}), mock.patch.object(nl, "run", lambda *a: None), \
+                mock.patch("logging.basicConfig"), self.assertLogs("automation") as cm:
+            got = []
+            t = threading.Timer(10, signal.raise_signal, (signal.SIGTERM,))   # 没发现线程死掉时别挂住测试
+            t.daemon = True
+            t.start()
+            try:
+                got.append(service.main())
+            finally:
+                t.cancel()
+        self.assertEqual(got, [1])
+        self.assertIn("意外退出", "\n".join(cm.output))
+        for name in ("httpx", "httpcore"):
+            self.assertFalse(logging.getLogger(name).isEnabledFor(logging.INFO))
+
+    def test_lock_number_unique(self):
+        from newco import diag_task as d
+        self.assertNotIn(nl.LOCK_NOTIFY_SEND, (d.LOCK_DIAG, d.LOCK_ALARM, d.LOCK_LIFECYCLE))
 
     def test_compose(self):
         svc = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))["services"]
@@ -225,6 +253,62 @@ class ExpandDbTest(unittest.TestCase):
         self.c.execute("UPDATE notify_task SET status = 'pending' WHERE id = %s", (tid,))   # 任务被重新领到：幂等键兜底
         self.assertEqual(self.expand(), 1)
         self.assertEqual(self.q("SELECT count(*) FROM notify_delivery WHERE task_id = %s", tid)[0], 1)
+
+    def test_expand_due_only(self):
+        self.channel(is_fallback=True)
+        later = self.alarm()
+        self.c.execute("UPDATE notify_task SET due_at = now() + interval '1 hour' WHERE id = %s", (later,))
+        self.assertEqual(self.expand(), 0)
+        self.assertEqual((self.state(later)[0], self.sent_to(later)), ("pending", set()))
+
+    def test_expand_all_or_nothing(self):
+        """第二个任务出错：第一个已插的投递和任务状态一起回滚；重试后各一条。"""
+        fb = self.channel(is_fallback=True)
+        ids, real, calls = [self.alarm(), self.alarm()], nl.route, []
+
+        def route(*a):
+            calls.append(1)
+            if len(calls) == 2:
+                self.assertEqual(self.q("SELECT count(*) FROM notify_delivery WHERE task_id = ANY(%s)", ids)[0], 1)
+                raise RuntimeError("boom")
+            return real(*a)
+        with mock.patch.object(nl, "route", route), self.assertRaisesRegex(RuntimeError, "boom"):
+            self.expand()
+        self.c.execute("RESET ROLE")
+        self.assertEqual([(self.state(i)[0], self.sent_to(i)) for i in ids], [("pending", set())] * 2)
+        self.assertEqual(self.expand(), 2)
+        self.assertEqual([self.q("SELECT count(*) FROM notify_delivery WHERE task_id = %s", i)[0] for i in ids], [1, 1])
+        self.assertEqual(self.sent_to(ids[0]), {fb})
+
+    def test_locked_task_skipped_not_waited(self):
+        """另一个连接锁着第一条：展开和标掉都处理第二条，不等、不报锁超时。"""
+        import psycopg
+        su = psycopg.connect(DSN, autocommit=True)
+        self.addCleanup(su.close)
+        clean = "DELETE FROM alarm WHERE rule LIKE 'zz_n3_lock%'"
+        su.execute(clean)
+        su.execute("INSERT INTO alarm (tenant_id, station_id, rule, severity, title, started_at) SELECT tenant_id, id, 'zz_n3_lock' || g, "
+                   "'critical', 'zz', now() FROM station, generate_series(1, 2) g WHERE code = 'st-demo-01'")
+        self.addCleanup(su.execute, clean)
+        self.addCleanup(self.c.rollback)
+        ids = [r[0] for r in su.execute("SELECT t.id FROM notify_task t JOIN alarm a ON a.id = t.alarm_id "
+                                        "WHERE a.rule LIKE 'zz_n3_lock%' ORDER BY a.rule")]
+        su.execute("UPDATE notify_task SET due_at = now() - interval '1 hour' WHERE id = ANY(%s)", (ids,))   # self.c 的 now() 停在事务开头
+        self.channel(is_fallback=True)
+        self.c.execute("SET LOCAL lock_timeout = '1s'")
+        for on, done in ((True, "done"), (False, "skipped")):
+            self.c.execute("SAVEPOINT one")
+            with su.transaction():
+                su.execute("SELECT 1 FROM notify_task WHERE id = %s FOR UPDATE", (ids[0],))
+                self.assertEqual(self.expand(on=on), 1)
+            self.assertEqual([self.state(i)[0] for i in ids], ["pending", done])
+            self.c.execute("ROLLBACK TO one")
+
+    def test_switch_off_in_batches(self):
+        for _ in range(3):
+            self.alarm()
+        with mock.patch.object(nl, "SKIP_BATCH", 2):
+            self.assertEqual([self.expand(on=False) for _ in range(3)], [2, 1, 0])
 
     def test_skips(self):
         self.channel(is_fallback=True)
