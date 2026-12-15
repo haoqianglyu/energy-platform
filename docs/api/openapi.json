@@ -14913,6 +14913,173 @@
         "title": "StatusOut",
         "type": "object"
       },
+      "SubmissionOut": {
+        "examples": [
+          {
+            "id": 3,
+            "lint_report": [],
+            "model_id": 41,
+            "model_no": "XN-3300",
+            "problems": [
+              "点表 default v2：测点 freq_hz 没写量程 range: [下限, 上限]"
+            ],
+            "review_comment": "",
+            "status": "need_fix",
+            "submitted_at": "2026-12-15T10:00:00+08:00"
+          }
+        ],
+        "properties": {
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "实测证据：thresholds 门槛、from / to 时间段、profiles 每个版本的设备和测点（verified 够门槛、incomplete 时间到了没查完、ratio 有效率、bad_ratio 不好的数据占比、min / max、in_range 是否都在量程内）；规范没过时不取，为 null",
+            "title": "Evidence"
+          },
+          "id": {
+            "description": "提交单 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "lint_report": {
+            "description": "每个已发布点表版本的规范检查：profile_id、variant、version、items（同型号详情的 lint，量程、出处没写的算 error）",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Lint Report",
+            "type": "array"
+          },
+          "model_id": {
+            "description": "型号 id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "model_no": {
+            "description": "厂家型号",
+            "title": "Model No",
+            "type": "string"
+          },
+          "problems": {
+            "description": "没过的原因，一条一句；过了的为空",
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "review_comment": {
+            "description": "审核意见",
+            "title": "Review Comment",
+            "type": "string"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "审核时间",
+            "title": "Reviewed At"
+          },
+          "status": {
+            "description": "need_fix 没过，按 problems 改好再提交 / pending 待审核 / approved 通过 / rejected 驳回 / withdrawn 已撤回",
+            "enum": [
+              "need_fix",
+              "pending",
+              "approved",
+              "rejected",
+              "withdrawn"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "description": "提交时间",
+            "title": "Submitted At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "model_no",
+          "status",
+          "submitted_at",
+          "reviewed_at",
+          "review_comment",
+          "problems",
+          "lint_report",
+          "evidence"
+        ],
+        "title": "SubmissionOut",
+        "type": "object"
+      },
+      "SubmissionsOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "id": 3,
+                "lint_report": [],
+                "model_id": 41,
+                "model_no": "XN-3300",
+                "problems": [
+                  "点表 default v2：测点 freq_hz 没写量程 range: [下限, 上限]"
+                ],
+                "review_comment": "",
+                "status": "need_fix",
+                "submitted_at": "2026-12-15T10:00:00+08:00"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "新的在前",
+            "items": {
+              "$ref": "#/components/schemas/SubmissionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "页码",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "总数",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "SubmissionsOut",
+        "type": "object"
+      },
       "SubmitBody": {
         "additionalProperties": false,
         "examples": [
@@ -22579,6 +22746,174 @@
         ]
       }
     },
+    "/api/admin/model-submissions": {
+      "get": {
+        "description": "服务商看自己名下的提交，平台看全部，新的在前。",
+        "operationId": "submissions_list",
+        "parameters": [
+          {
+            "description": "只看这个型号的",
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只看这个型号的",
+              "title": "Model Id"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_REVIEW 没开（整组接口当作不存在）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "提交记录",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/model-submissions/{submission_id}/withdraw": {
+      "post": {
+        "description": "撤回待审核的提交，之后可以继续改型号、再提交。只有型号所属的服务商能撤。记审计 model.submit_withdraw。",
+        "operationId": "submission_withdraw",
+        "parameters": [
+          {
+            "description": "提交单 id",
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "description": "提交单 id",
+              "title": "Submission Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/newco__api_admin_models__ConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_REVIEW 没开（整组接口当作不存在）"
+          },
+          "409": {
+            "description": "不是待审核状态"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "撤回提交",
+        "tags": [
+          "型号库"
+        ],
+        "x-own-models": "开关 MODEL_REVIEW、AGENT_MODELS（都默认关）都开时可用；服务商管理员只限自己的私有型号，公共的、别家的、不存在的都是 403。",
+        "x-permission": {
+          "feature": "models_own",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/models": {
       "get": {
         "description": "型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；服务商管理员只看已启用（active）且类别 / 品牌都启用的型号，\n范围是公共型号加自己的私有型号（类别、品牌列表的型号数同样只数这些）。",
@@ -24016,6 +24351,87 @@
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/submissions": {
+      "post": {
+        "description": "服务商把自己的私有型号提交给平台审核，通过后整个型号（规格、用法、已发布的点表）公开给所有服务商，由平台维护。confirm 必须为 true。\n先按《型号与点表规范》查每个已发布版本，再从自己项目里取最近 24 小时的实测数据；没过的存成 need_fix、problems 写明原因，改好后重新提交；\n过了的存成 pending，待审核期间不能改这个型号，要改先撤回。记审计 model.submit。",
+        "operationId": "submission_create",
+        "parameters": [
+          {
+            "description": "型号 id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号 id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/newco__api_admin_models__ConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmissionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_REVIEW 没开（整组接口当作不存在）"
+          },
+          "409": {
+            "description": "已有待审核的提交；型号没启用或没有已发布的点表；取证期间型号被改了"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "description": "同一型号 30 秒内提交过，或正在给别的型号取证"
+          },
+          "503": {
+            "description": "实测数据没查完"
+          }
+        },
+        "summary": "提交型号到公共库",
+        "tags": [
+          "型号库"
+        ],
+        "x-own-models": "开关 MODEL_REVIEW、AGENT_MODELS（都默认关）都开时可用；服务商管理员只限自己的私有型号，公共的、别家的、不存在的都是 403。",
+        "x-permission": {
+          "feature": "models_own",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "同一型号 30 秒一次。"
       }
     },
     "/api/admin/models/{model_id}/variants": {
