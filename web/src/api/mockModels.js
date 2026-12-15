@@ -431,3 +431,9 @@ export const profileRows = () => db.profiles
 /** 配入时校验 spec_id 用（mockDevcfg.js） */
 export const specRow = (id) => db.specs.find((x) => x.id === id) || null
 export const modelVariants = (id) => db.variants.filter((v) => v.model_id === id)
+// AI 导入存草稿（mockImport.js）：带「AI 整理，未实测」标记
+export function addAiDraft(model_id, variant_id, content, note) {
+  const version = Math.max(0, ...db.profiles.filter((y) => y.variant_id === variant_id).map((y) => y.version)) + 1, id = ++db.seq.profile
+  db.profiles.push({ id, model_id, variant_id, version, transport: 'modbus', content, content_hash: hash(content), status: 'draft', note, created_at: new Date().toISOString(), published_at: null, source: 'ai_import', verified_at: null, ai_mark: 'AI 整理，未实测' })
+  return id
+}

@@ -61,6 +61,36 @@ def own_ports(base: dict) -> dict:
     return {a["id"]: a["ports"] for a in base.get("assets") or [] if isinstance(a.get("ports"), list)}
 
 
+class LedgerChangeTest(unittest.TestCase):
+    """接管管道以后设备清单变了（#211 Opus 第 1 轮建议 2、3）：好的管道不能跟着断，已发布的图不能整份退回自动图。"""
+
+    def base(self, drop=()):
+        x = json.loads((FIX / "twin_auto_st-demo-01.json").read_text(encoding="utf-8"))
+        return twin_auto.generate(x["station"], [d for d in x["devices"] if d["code"] not in drop],
+                                  [p for p in x["points"] if p.split(":")[0] not in drop], x.get("station_type"))
+
+    def build(self, drop=(), pipes=None, routes=None):
+        pipes = pipes or [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        ov = {"schema": twin_store.OVERLAY_SCHEMA, "topology": {"pipes_mode": "manual", "pipes": pipes}, "views": {"2d": {"pipes": routes or {}}}}
+        lay = twin_store.build({"mode": "overlay", "content": ov}, lambda: self.base(drop), lambda d: d)
+        self.assertEqual([i for i in lay["issues"] if i["level"] == "error" or i["code"] == "unknown_ref"], [])
+        return {p["id"]: (p["a"], p["b"]) for p in lay["topology"]["pipes"]}
+
+    def test_dropping_first_compressor_keeps_the_others_connected(self):
+        ids = [a["id"] for a in self.base(["c1"])["assets"]]
+        self.assertNotIn("c1", ids)
+        got = self.build(["c1"], routes={"p1": [[0, 0], [9, 0]]})   # 断了的那根，走线也不带
+        self.assertEqual(sorted(got), ["p2", "p3", "p4", "p5"])
+        self.assertEqual(got["p3"], (["c3", "out"], ["v1", "in3"]))
+
+    def test_device_back_after_its_port_was_reused(self):
+        pipes = [{k: p[k] for k in ("id", "from", "to", "medium")} for p in self.base()["topology"]["pipes"]]
+        pipes = [p for p in pipes if p["id"] != "p2"] + [{"id": "p-new", "from": "c2:out", "to": "v1:in3", "medium": "air"}]
+        self.assertEqual(sorted(self.build(["c3"], pipes)), ["p-new", "p1", "p4", "p5"])
+        back = self.build([], pipes, {"p3": [[0, 0], [9, 0]]})   # c3 回来：接口归后画的那根，不抛错
+        self.assertEqual(sorted(back), ["p-new", "p1", "p4", "p5"])
+
+
 class EditorCasesTest(unittest.TestCase):
     def test_cases_match_backend_merge(self):
         data = json.loads(CASES.read_text(encoding="utf-8"))

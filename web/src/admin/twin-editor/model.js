@@ -6,7 +6,7 @@
 //   auto   自动底图编译后的布局（preview?source=auto）：全部设备的台账名称、位号，底图坐标 view2d.nodes（冷站有、空压站没有）
 //   layout 当前画布上的布局（固化用）。freeze 只按拓扑算自动位置、不看手工坐标（E0 freeze2D 即如此），所以已固化后也能用它算「回到自动位置」
 //   freeze (layout) => { 设备 id: [x, y] }：整张图当前的自动位置（E0 的 freeze2D）
-// 改动层里编辑器不管的部分（topology、bindings 的其他项、views.2d.labels / notes / areas、views.3d…）原样保留。
+// 改动层里编辑器不管的部分（bindings 的其他项、views.2d.labels / notes / areas、views.3d…）原样保留。
 
 export const OVERLAY_SCHEMA = 'newco.twin.overlay/1'
 export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 api_admin_twin.MAX_BYTES）
@@ -133,7 +133,11 @@ export function restoreNode(ov, id, stash, auto, own) {
   const rest = ps.filter((p) => !mine.includes(p) && !bridged(p))
   const used = usedPorts(rest.filter((p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0]))))
   const back = mine.filter((p) => !used.has(p.from) && !used.has(p.to))
-  o.topology.pipes = ps.filter((p) => rest.includes(p) || back.includes(p))
+  // 两台先后隐藏、再倒着恢复：新旧两根管这时才都在图上、抢同一个接口 → 留后画的（同合并规则），旧的那根不要了
+  const on = (p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0])), keep = ps.filter((p) => rest.includes(p) || back.includes(p)), win = new Set(lastWins(keep.filter(on)))
+  const gone = keep.filter((p) => on(p) && !win.has(p))
+  o.topology.pipes = keep.filter((p) => !gone.includes(p))
+  dropRoutes(o, gone.map((p) => p.id).filter((k) => typeof k === 'string'))
   if (stash?.node === undefined) dropRoutes(o, back.map((p) => p.id).filter((k) => typeof k === 'string'))   // 没有隐藏前的位置可放回（重新打开过）：它会落到未摆放，原来的拐点对不上了
   const dev = auto?.devices?.find((d) => d.id === id)
   if (dev) for (const p of back) for (const e of [endOf(p.from), endOf(p.to)]) if (e?.[0] === id && templatePorts(dev).includes(e[1])) widen(o, dev, e[1], own)
@@ -196,11 +200,10 @@ export function unplacedIds(layout, ov, ctx) {
 /** 即时预览：把改动层合并到自动底图编译后的布局上（twin_store.apply 的 hide / patch 名称位号 / add / title / views.2d 的镜像）。
  *  add（F1 示意图元）：按模板定类型（types = { 模板: { type, label } }，默认内置表 library.SCHEMATIC_TYPES），没有读数。
  *  管道（F2）：自动时去掉连着隐藏设备的，隐藏的设备恰好一进一出、介质相同就把前后两台接起来（twin_store._bridge）；
- *  manual 时整套用改动层的 topology.pipes，接口不在（收窄后的）模板接口里的去掉（twin_store），再按 compile_site 的规则
- *  去掉重复 id、两端同一个口、一个口接两根、介质不认识的，工艺连线按管道重算。own = { 设备 id: 底图里收窄过的接口 }（自动底图原文
- *  assets[].ports，编辑器从 export?source=auto 读；没有 = 用模板全部接口）。
+ *  manual 时整套用改动层的 topology.pipes，接口不在模板里的、被后画的管占了的去掉（twin_store），再按 compile_site 的规则
+ *  去掉重复 id、两端同一个口、介质不认识的，工艺连线按管道重算。
  *  不处理 bindings、换模板（保存后的服务端预览会带上） */
-export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES, own = null) {
+export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES) {
   const lay = clone(auto)
   if (ov?.schema !== OVERLAY_SCHEMA) ov = {}
   const oa = obj(ov.assets)
@@ -234,7 +237,7 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES, own = null) {
     lay.devices.push(dev); ids.add(a.id)
   }
   const ot = obj(ov.topology)
-  if (ot.pipes_mode === 'manual') { manualMerge(lay, ov, own, ot); relink = true }
+  if (ot.pipes_mode === 'manual') { manualMerge(lay, ot); relink = true }
   if (relink) lay.links = linksOf(lay)
   if (typeof ov.title === 'string') lay.title = ov.title
   const ov2 = obj(obj(ov.views)['2d'])
@@ -243,8 +246,8 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES, own = null) {
   const pinned = Object.fromEntries(Object.entries(obj(ov2.nodes)).filter(([k, p]) => ids.has(k) && isPos(p)))
   const v2d = Object.fromEntries(Object.entries(b2d).filter(([k]) => k !== 'nodes'))
   for (const k of ['size', 'pipes', 'labels', 'notes', 'areas']) if (k in ov2) v2d[k] = ov2[k]
-  if (ot.pipes_mode === 'manual' && isObj(v2d.pipes)) {   // 同 twin_store：连着隐藏设备的管道先不画，它的走线也先不带
-    const off = new Set(arr(ot.pipes).filter((p) => isObj(p) && [p.from, p.to].some((e) => hidden.has(endOf(e)?.[0]))).map((p) => p.id))
+  if (ot.pipes_mode === 'manual' && isObj(v2d.pipes)) {   // 同 twin_store：没画出来的管道（连着隐藏设备…），走线也先不带
+    const on = new Set(lay.topology.pipes.map((p) => p.id)), off = new Set(arr(ot.pipes).filter(isObj).map((p) => p.id).filter((k) => !on.has(k)))
     v2d.pipes = Object.fromEntries(Object.entries(v2d.pipes).filter(([k]) => !off.has(k)))
   }
   if (isObj(v2d.labels)) v2d.labels = Object.fromEntries(Object.entries(v2d.labels).filter(([k]) => ids.has(k)))
@@ -417,10 +420,15 @@ export function allowedPorts(dev, ov, own) {
   const mine = add ? add.ports : Array.isArray(pt) ? pt : own?.[dev.id]
   return Array.isArray(mine) ? tp.filter((p) => mine.includes(p)) : tp
 }
-function manualMerge(lay, ov, own, ot) {
+/** 同一个接口被两根管占着：留后画的（同 twin_store） */
+function lastWins(pipes) {
+  const taken = new Set()
+  return pipes.filter(isObj).reverse().filter((p) => { if (taken.has(p.from) || taken.has(p.to)) return false; taken.add(p.from); taken.add(p.to); return true }).reverse()
+}
+function manualMerge(lay, ot) {
   const byid = new Map(lay.devices.map((d) => [d.id, d])), ok = []
-  const end = (e) => { const m = endOf(e); return m && allowedPorts(byid.get(m[0]), ov, own).includes(m[1]) ? m : null }
-  for (const p of arr(ot.pipes)) if (isObj(p) && end(p.from) && end(p.to)) ok.push(p)   // twin_store：一端的节点或接口图上没有 → 去掉
+  const end = (e) => { const m = endOf(e), d = m && byid.get(m[0]); return !!d && templatePorts(d).includes(m[1]) }
+  ok.push(...lastWins(arr(ot.pipes).filter((p) => isObj(p) && end(p.from) && end(p.to))))   // twin_store：一端的节点或接口图上没有、接口被后画的管占了 → 去掉
   const pids = new Set(), used = new Set(), pipes = []
   ok.forEach((p, i) => {   // compile_site：重复 id、同一个口、kind / medium 不认识、一个口接两根（先到先得）都不画
     const pid = p.id || `p${i + 1}`, a = endOf(p.from), b = endOf(p.to), kind = p.kind ?? 'pipe'
@@ -459,18 +467,17 @@ const hiddenOf = (ov) => new Set(arr(getIn(ov, ['assets', 'hide'])).filter((h) =
 export function livePipes(ov, layout) {
   const devs = new Map(arr(layout?.devices).map((d) => [d.id, d]))
   const on = (e) => { const m = endOf(e), d = m && devs.get(m[0]); return !!d && templatePorts(d).includes(m[1]) }
-  return pipesNow(ov, layout).filter((p) => on(p.from) && on(p.to))
+  return lastWins(pipesNow(ov, layout).filter((p) => on(p.from) && on(p.to)))
 }
-/** 断头管道：人管的管道里有一头的设备、接口已经没了（设备清单里删了、换了模板）。连着隐藏设备的不算 */
-export function brokenPipes(ov, layout, own) {
+/** 画不出来的管道：人管的管道里有一头的设备、接口已经没了（设备清单里删了、换了模板），或者接口被后画的管占了。连着隐藏设备的不算 */
+export function brokenPipes(ov, layout) {
   if (!isManual(ov)) return []
-  const devs = new Map(arr(layout?.devices).map((d) => [d.id, d])), hid = hiddenOf(ov)
-  const on = (e) => { const m = endOf(e); return !!m && allowedPorts(devs.get(m[0]), ov, own).includes(m[1]) }
-  return manualPipes(ov).filter((p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0])) && !(on(p.from) && on(p.to)))
+  const hid = hiddenOf(ov), live = new Set(livePipes(ov, layout))
+  return manualPipes(ov).filter((p) => !live.has(p) && ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0])))
 }
 /** 清掉断头管道（连同手工走线） */
-export function dropBroken(ov, layout, own) {
-  const o = clone(ov), bad = new Set(brokenPipes(o, layout, own))
+export function dropBroken(ov, layout) {
+  const o = clone(ov), bad = new Set(brokenPipes(o, layout))
   if (!bad.size) return o
   o.topology.pipes = o.topology.pipes.filter((p) => !bad.has(p))
   dropRoutes(o, [...bad].map((p) => p.id).filter((k) => typeof k === 'string'))

@@ -1,6 +1,6 @@
 // 点表 AI 导入的模拟数据（P2-30b；开关 localStorage['newco.mockAiImport'] = '1'，关时 404，同后端）。
 // 上传后按墙钟推进：4 秒排队 → 8 秒整理 → 等人核对。文字都是编的，不是任何厂家的说明书。
-import { mockFlag, modelInfo, modelVariants } from './mockModels.js'
+import { addAiDraft, mockFlag, modelInfo, modelVariants } from './mockModels.js'
 
 const ok = (json, status = 200) => ({ status, json }), err = (status, detail, code) => ({ status, json: { detail, code } })
 const HOUR = 3600e3, iso = (ms) => new Date(ms).toISOString()
@@ -12,7 +12,7 @@ const ROW = (b, name, key, addr, type, unit, scale, more = {}) => ({ cells: { ke
 const result = () => ({ version: 1, model: 'mock', passes: 2, chunks: 1, calls: [], rows: [
   ROW(2, 'A 相电压', 'u_a', '0x0000', 'uint16', 'V', 0.1), ROW(3, 'A 相电流', 'i_a', '0x0001', 'uint16', 'A', 0.01, { scale: C(0.01, 3, 0.5, { alt: 0.001, flag: ['disagree', 'low_conf'] }) }),
   ROW(4, '有功功率', 'p_total', '0x0002', 'int32', 'W', 1), ROW(5, '功率因数', 'pf_total', '0x0004', 'uint16', null, 0.001), ROW(6, '频率', 'freq', '0x0005', 'uint16', 'Hz', 0.01),
-  ROW(7, '正向有功电能', 'energy_imp_kwh', '0x0006', 'uint32', 'kWh', 0.01), ROW(8, '通讯地址', null, '0x0010', 'uint16', null, 1, { rw: C('rw', 8) })] })
+  ROW(7, '正向有功电能', 'energy_imp_kwh', '0x0006', 'uint32', 'kWh', 0.01), ROW(8, '通讯地址', null, '0x0010', null, null, 1, { rw: C('rw', 8) })] })
 const T0 = Date.now()
 const J = (id, filename, status, ago, more = {}) => ({ id, model_id: 2, variant_id: modelVariants(2)[0].id, filename, mime: 'application/pdf', size: 482113, sha256: '0'.repeat(64), scope: null, status,
   tokens: 0, cost_cny: 0, duration_s: null, error: null, profile_id: null, created_by: 1, created_at: iso(T0 - ago * HOUR), started_at: null, finished_at: null, extracted: null, result: null, review: null, ...more })
@@ -27,6 +27,49 @@ function step(x) {
 }
 const brief = ({ extracted, result: r, review, auto, ...x }) => x   // eslint-disable-line no-unused-vars
 const full = ({ auto, ...x }) => JSON.parse(JSON.stringify(x))   // eslint-disable-line no-unused-vars
+
+// 核对用的简化检查：只够页面演示和截图，规则以 newco/profile_checks.py 为准
+const FS = ['key', 'name', 'addr', 'fc', 'type', 'order', 'scale', 'unit', 'rw', 'range'], WIDE = ['uint32', 'int32', 'float32'], TYPES = ['uint16', 'int16', ...WIDE]
+const val = (r, f) => r.cells[f]?.v ?? null
+function reviewOf(x) {
+  const done = x.review?.cells || {}, pending = [], errors = []
+  const rows = x.result.rows.map((r0, i) => {
+    const r = JSON.parse(JSON.stringify(r0)), issues = [], add = (code, level, field, msg) => issues.push({ code, level, row: i, field, msg })
+    for (const f of FS) if (done[`${i}:${f}`] && 'v' in done[`${i}:${f}`]) { const { flag, ...c } = r.cells[f]; r.cells[f] = { ...c, v: done[`${i}:${f}`].v, edited: true } }   // eslint-disable-line no-unused-vars
+    if (['w'].includes(val(r, 'rw'))) { add('write_only', 'skip', 'rw', '写寄存器，不导入（平台只读，网关只发 03 / 04）'); return { ...r, issues, point: null } }
+    const t = val(r, 'type'), key = val(r, 'key'), point = { key: key || `x_row${i + 1}`, addr: Number(val(r, 'addr')), fc: 3, type: t, unit: val(r, 'unit') || '', scale: Number(val(r, 'scale') ?? 1) }
+    if (!TYPES.includes(t)) add('type_missing', 'error', 'type', t ? `数据类型「${t}」认不出，请改成 ${TYPES.join(' / ')}` : '没写数据类型，请补上')
+    if (!/^(0x[0-9a-f]+|\d+)$/i.test(val(r, 'addr') || '')) add('addr_bad', 'error', 'addr', '地址认不出，请补上')
+    if (WIDE.includes(t) && !val(r, 'order')) add('order_missing', 'warn', 'order', '字节序原文没写：存成草稿后按表里别的行的字节序，都没写就按网关默认 ABCD 读，请核对手册或改成具体字节序')
+    if (key === 'p_total' && val(r, 'unit') === 'W') { add('unit_convert', 'warn', 'unit', '单位 W 换成标准点的 kW，倍率乘 0.001，请确认'); Object.assign(point, { unit: 'kW', scale: point.scale * 0.001 }) }
+    if (!key) add('custom', 'info', 'key', `对不上标准点名，按自定义点 ${point.key} 导入（只显示和画曲线）`)
+    return { ...r, issues, point }
+  })
+  rows.forEach((r, i) => {
+    if (r.issues.some((y) => y.level === 'skip')) return
+    for (const f of FS) { const ws = r.issues.filter((y) => y.field === f && y.level === 'warn').map((y) => y.msg), fl = r.cells[f]?.flag
+      if (ws.length || fl) { const sig = String([...JSON.stringify([ws, fl, FS.map((g) => val(r, g))])].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7)); if (done[`${i}:${f}`]?.sig !== sig) pending.push({ row: i, field: f, sig }) } }
+    errors.push(...r.issues.filter((y) => y.level === 'error'))
+  })
+  return { status: x.status, rows, issues: [], review: x.review || {}, pending, errors }
+}
+function reviewPost(x, cells) {
+  if (x.status !== 'need_review') return err(409, `任务是 ${x.status}，只有等人确认（need_review）的任务能确认`, 'conflict')
+  const done = { ...(x.review?.cells || {}) }, k = (c) => `${c.row ?? '*'}:${c.field}`
+  for (const c of cells) if ('v' in c) done[k(c)] = { v: c.v }
+  const p = reviewOf({ ...x, review: { cells: done } }).pending
+  for (const [j, c] of cells.entries()) if (!('v' in c)) { if (!p.some((y) => y.row === c.row && y.field === c.field && y.sig === c.sig)) return err(409, `第 ${j + 1} 格已变化或已不再标黄，请刷新`, 'conflict'); done[k(c)] = { ...done[k(c)], sig: c.sig } }
+  x.review = { cells: done }; return ok(reviewOf(x))
+}
+function draftPost(x, body) {
+  if (x.status !== 'need_review') return err(409, `任务是 ${x.status}，只有等人确认（need_review）的任务能确认`, 'conflict')
+  const s = reviewOf(x)
+  if (s.errors.length) return err(422, `还有必须改的问题：${s.errors.map((e) => `第 ${e.row + 1} 行 ${e.msg}`).join('；')}`, 'validation_failed')
+  if (s.pending.length) return err(409, `还有 ${s.pending.length} 个标黄的格没确认`, 'review_incomplete')
+  const points = s.rows.filter((r) => r.point).map((r) => r.point)
+  const id = addAiDraft(x.model_id, x.variant_id, { polls: [{ fc: 3, start: 0, count: 8, interval_s: 5 }], points, manual: `AI 导入：${x.filename}` }, body?.note || '')
+  Object.assign(x, { status: 'saved', profile_id: id, finished_at: iso(Date.now()) }); return ok(brief(x))
+}
 
 export function importApi(method, p, q, body, me) {
   if (!p.startsWith('/admin/profile-imports')) return null
@@ -43,12 +86,15 @@ export function importApi(method, p, q, body, me) {
     const x = J(Math.max(...all().map((y) => y.id)) + 1, q.get('filename'), 'uploaded', 0, { model_id: +q.get('model_id'), variant_id: +q.get('variant_id'), size: body?.size || 0, scope: q.get('scope') || null, created_at: iso(Date.now()), auto: true })
     all().push(x); return ok(brief(x), 201)
   }
-  const m = p.match(/^\/admin\/profile-imports\/(\d+)(?:\/(cancel))?$/), x = m && all().find((y) => y.id === +m[1])
+  const m = p.match(/^\/admin\/profile-imports\/(\d+)(?:\/(cancel|review|draft))?$/), x = m && all().find((y) => y.id === +m[1])
   if (!x) return err(404, '导入任务不存在', 'not_found')
   step(x)
   if (m[2] === 'cancel' && method === 'POST') {
     if (!['uploaded', 'running', 'need_review'].includes(x.status)) return err(409, `任务已是 ${x.status}，不能取消`, 'conflict')
     Object.assign(x, { status: 'cancelled', finished_at: iso(Date.now()) }); return ok(brief(x))
   }
+  if ((m[2] === 'review' || m[2] === 'draft') && !x.result) return err(409, 'AI 还没整理完', 'conflict')
+  if (m[2] === 'review') return method === 'POST' ? reviewPost(x, body?.cells || []) : ok(reviewOf(x))
+  if (m[2] === 'draft') return draftPost(x, body)
   return ok(full(x))
 }

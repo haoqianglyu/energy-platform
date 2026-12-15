@@ -1,11 +1,12 @@
 <script setup>
 // 点表 AI 导入的任务页（P2-30b）：排队 → AI 整理 → 等人核对 → 存草稿。整理中每 3 秒查一次状态；
 // 查状态走列表接口（详情带整份抽出的文字，可能几 MB，只在状态变了时读一次）。换任务 / 离开页面后晚到的结果丢掉（seq）。
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { shallowRef, ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Check, CircleAlert, LoaderCircle } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import TitleIcon from '../components/TitleIcon.vue'
+import ImportReview from '../components/ImportReview.vue'
 import ConfirmImportCancel from '../components/ConfirmImportCancel.vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -18,7 +19,8 @@ const POLL_MS = 3000
 const route = useRoute(), router = useRouter()
 const mid = computed(() => Number(route.params.id)), iid = computed(() => Number(route.params.iid))
 const on = computed(() => importOn(me.value))
-const d = ref(null), err = ref(''), stale = ref(false), ask = ref(false), cancelling = ref(false), cancelErr = ref('')
+const d = shallowRef(null)   // 带整份原文，只整体替换，不做深层响应
+const err = ref(''), stale = ref(false), ask = ref(false), cancelling = ref(false), cancelErr = ref('')
 let seq = 0, act = 0   // act：换任务 / 离开页面才变
 async function load() {
   const my = ++seq
@@ -57,10 +59,11 @@ async function cancel() {
   finally { if (my === act) cancelling.value = false }
 }
 const back = () => router.push(`/models/${mid.value}`)
+const toDraft = () => router.push(`/models/${mid.value}?profile=${d.value.profile_id}`)
+function saved() { toast.success('已存成点表草稿'); load() }
 // 三步进度：当前这一步转圈，前面的打勾
 const STEPS = ['读文件', 'AI 整理', '人工核对']
 const at = computed(() => ({ uploaded: 0, running: 1, need_review: 2, saved: 3 })[d.value?.status] ?? -1)
-const rowCount = computed(() => (Array.isArray(d.value?.result?.rows) ? d.value.result.rows.length : 0))
 </script>
 
 <template>
@@ -89,8 +92,8 @@ const rowCount = computed(() => (Array.isArray(d.value?.result?.rows) ? d.value.
       <div v-if="d.status === 'failed'" class="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert" data-testid="import-failed"><CircleAlert class="mt-0.5 size-4 shrink-0 text-destructive" />
         <div class="min-w-0"><p class="font-medium">这次没整理成功</p><p class="mt-1 [overflow-wrap:anywhere]">{{ d.error || '没有记下原因' }}</p></div></div>
       <p v-if="d.status === 'cancelled'" class="text-sm text-muted-foreground">这次导入已取消，没有存成点表。</p>
-      <p v-if="d.status === 'saved'" class="text-sm" data-testid="import-saved">已存成点表草稿。到型号详情里核对、发布。</p>
-      <p v-if="d.status === 'need_review'" class="text-sm" data-testid="import-ready">AI 整理出 {{ rowCount }} 行，等人核对。</p>
+      <p v-if="d.status === 'saved'" class="flex flex-wrap items-center gap-x-2 text-sm" data-testid="import-saved">已存成点表草稿，还没发布。<Button variant="link" class="h-10 px-0" data-testid="import-to-draft" @click="toDraft">去看草稿</Button></p>
+      <ImportReview v-if="d.status === 'need_review'" :key="d.id" :job="d" @saved="saved" @gone="load" />
     </template>
     <ConfirmImportCancel v-model:open="ask" :busy="cancelling" :error="cancelErr" :review="d?.status === 'need_review'" @confirm="cancel" />
   </div>

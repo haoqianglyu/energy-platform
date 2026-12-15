@@ -5,7 +5,7 @@ import { describe, test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { freeze2D } from '../src/twin/state.js'
-import { routes2D } from '../src/twin/ports.js'
+import { routes2D, templatePorts } from '../src/twin/ports.js'
 import {
   OVERLAY_SCHEMA, emptyOverlay, applyOverlay, takeover, isManual, currentPipes, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium,
   giveBackPipes, splitPipe, deleteElement, addElement, hideNode, restoreNode, usedPorts, pipesNow, newPipeId, livePipes, brokenPipes, dropBroken,
@@ -182,3 +182,33 @@ describe('删设备连带删管道；串进管道 = 一根变两根，删掉 = �
   })
 })
 
+
+describe('恢复隐藏设备时不抢接口（#211 Opus 第 1 轮建议 1）', () => {
+  // 两头都在图上的管道，一个接口只能有一根
+  const clash = (o) => { const hid = new Set(o.assets?.hide || []), es = (o.topology?.pipes || []).filter((p) => ![p.from, p.to].some((e) => hid.has(e.split(':')[0]))).flatMap((p) => [p.from, p.to]); return es.filter((e, i) => es.indexOf(e) !== i) }
+  const back = (o, id) => restoreNode(o, id, undefined, air(), OWN)
+  test('两台相连的先后隐藏、倒着恢复：留后画的那根，旧的不要了', () => {
+    let o = hideNode({ ...takeover(emptyOverlay(), lay(), air()), assets: { add: [SHOP] } }, 'ws').overlay
+    o = connectPipe(o, lay(o), { id: 'p-new', from: { id: 'hdr', port: 'b' }, to: { id: SHOP.id, port: 'a' } }, OWN)
+    expect(o.topology.pipes.map((p) => p.id)).toContain('p-new')
+    o = back(back(hideNode(o, 'hdr').overlay, 'ws'), 'hdr')
+    expect(clash(o)).toEqual([]); expect(o.topology.pipes.map((p) => p.id)).toContain('p-new'); expect(o.topology.pipes.map((p) => p.id)).not.toContain('p5')
+    expect(lay(o).topology.pipes.map((p) => p.id)).toContain('p-new'); expect(brokenPipes(o, lay(o))).toEqual([])
+  })
+  test('随机隐藏、恢复、连、删：始终没有抢接口的，画不出来的也都算得出来', () => {
+    let s = 11; const rnd = (n) => { s = (s * 1103515245 + 12345) % 2147483648; return s % n }, IDS = ['c1', 'c2', 'c3', 'v1', 'hdr', 'ws']
+    for (let k = 0; k < 150; k++) {
+      let o = { ...takeover(emptyOverlay(), lay(), air()), assets: { add: [SHOP, FILTER] } }
+      for (let j = 0; j < 12; j++) {
+        const op = rnd(4), id = IDS[rnd(6)], L = lay(o), hid = o.assets.hide || []
+        if (op === 0 && !hid.includes(id)) o = hideNode(o, id).overlay
+        else if (op === 1 && hid.length) o = back(o, hid[rnd(hid.length)])
+        else if (op === 2 && L.topology.pipes.length) o = deletePipe(o, L, L.topology.pipes[rnd(L.topology.pipes.length)].id)
+        else { const A = L.devices[rnd(L.devices.length)], Z = L.devices[rnd(L.devices.length)], P = templatePorts(A), Q = templatePorts(Z), c = { from: { id: A.id, port: P[rnd(P.length)] }, to: { id: Z.id, port: Q[rnd(Q.length)] } }
+          if (canConnect(o, L, c.from, c.to).ok) o = connectPipe(o, L, { id: `n${k}-${j}`, ...c }, OWN) }
+        expect(clash(o), JSON.stringify(o)).toEqual([]); const on = new Set(lay(o).topology.pipes.map((p) => p.id)), h = new Set(o.assets.hide || [])
+        expect(o.topology.pipes.filter((p) => !on.has(p.id) && ![p.from, p.to].some((e) => h.has(e.split(':')[0]))).map((p) => p.id)).toEqual(brokenPipes(o, lay(o)).map((p) => p.id))
+      }
+    }
+  })
+})

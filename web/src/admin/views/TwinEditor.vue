@@ -68,7 +68,7 @@ const user = () => me.value?.username
 const tpls = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value)), types = computed(() => typesOf(tpls.value))
 // 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
 const own = shallowRef(null)
-const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value, own.value))
+const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value))
 // 图上的示意图元（改动层 assets.add 里、合并后真画出来的）
 const added = computed(() => { const on = new Set((applied.value?.devices || []).map((d) => d.id)); return addedOf(h.value.present).map((a) => a.id).filter((id) => on.has(id)) })
 const isEl = (id) => added.value.includes(id)
@@ -164,7 +164,7 @@ const coords = (l) => l?.view2d?.nodes || (l ? freeze2D(l) : {})
 function act(next, label, raw) {
   if (sameOverlay(next, h.value.present)) return
   if (!raw && Object.keys(routesOf(next)).length) {
-    const L = applyOverlay(auto.value, next, types.value, own.value), r = followRoutes(next, coords(applied.value), coords(L), L)
+    const L = applyOverlay(auto.value, next, types.value), r = followRoutes(next, coords(applied.value), coords(L), L)
     next = r.overlay
     if (r.lost.length) toast(`${r.lost.length === 1 ? '有一根管道' : `有 ${r.lost.length} 根管道`}的拐点保不住，已回到自动走线。${kbd('⌘Z')} 可以撤销`, { id: 'twin-lost-route' })   // 同一个 id：方向键连着挪只占一条
   }
@@ -339,9 +339,9 @@ const endName = (e) => { const m = endOf(e), d = m && devOf(m[0]); return d ? `$
 // 右栏的管道属性：选中的那根（图上画得出来的）
 const pipeInfo = computed(() => { const p = selPipe.value && pipes.value.find((x) => x.id === selPipe.value)
   return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air', bent: !!routesOf(h.value.present)[p.id] } : null })
-const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value, own.value) : []))
+const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value) : []))
 function onDropBroken() { const n = broken.value.length; if (!editing.value || preview.value || !n) return
-  act(dropBroken(h.value.present, applied.value, own.value), `清掉 ${n} 根断头管道`); say(`已清掉 ${n} 根断头管道`) }
+  act(dropBroken(h.value.present, applied.value), `清掉 ${n} 根接不上的管道`); say(`已清掉 ${n} 根接不上的管道`) }
 // 悬空管道（人管的管道里一端的设备或接口图上没有，服务端会去掉它）：还接着的那一端画红圈
 const dangling = computed(() => { if (!manual.value || !shown.value) return []
   const N = shown.value.view2d?.nodes || {}, out = []
@@ -380,7 +380,7 @@ function onMedium(m) {
 }
 // 管道刚从自动改成人管：走线从「按类型」换成「按接口」（冷机冷冻水口偏 24…），折线的两头跟到接口上
 function onPorts(o, id, pts) {
-  const L = applyOverlay(auto.value, o, types.value, own.value), q = routes2D({ ...L, view2d: { ...L.view2d, nodes: coords(L) } }).find((r) => r.p.id === id)?.pts
+  const L = applyOverlay(auto.value, o, types.value), q = routes2D({ ...L, view2d: { ...L.view2d, nodes: coords(L) } }).find((r) => r.p.id === id)?.pts
   const d = (a, b) => [a[0] - b[0], a[1] - b[1]]
   const r = q && followEnds(pts, d(q[0], pts[0]), d(q.at(-1), pts.at(-1)))
   if (!r) toast('拐点对不上接口，已按自动走线画')
