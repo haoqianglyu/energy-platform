@@ -155,7 +155,7 @@ class ReviewDbTest(T.AgentModelsDbTest):
         self.su.execute("DELETE FROM ingest_batch WHERE gateway_id = %s AND ts_recv >= %s", (gw, self.end - timedelta(hours=2)))
         self.batches(gw, "site-yaml", 2)   # 两小时前切回本机 YAML
         why = self.why(self.submit())
-        for x in ("5 台在网关上跑这一版还不满", "1 台所在网关的配置用的是模拟数据", "3 台改过倍率"):
+        for x in ("5 台在网关上跑这一版还不满", "1 台所在网关这段时间用过模拟数据", "3 台改过倍率"):
             self.assertIn(x, why)
         did, _, _ = self.device(ov={"points": {"p_total": {"interval_s": 30}}})   # 只改周期不影响
         self.batches(self.gateway(did), "site-yaml", 20)   # 同站别的网关跑本机 YAML 也不影响
@@ -182,9 +182,9 @@ class ReviewDbTest(T.AgentModelsDbTest):
                             "SELECT tenant_id, station_id, %s, 'zz', 'meter', gateway_id, profile_id, 'db' FROM device WHERE id = %s", (f"n{n}", did))
         seen, real = [], R._configs
 
-        def count(c, g, start, cache):
+        def count(c, g, start, stop, cache):
             seen.append(g not in cache)
-            return real(c, g, start, cache)
+            return real(c, g, start, stop, cache)
         with mock.patch.object(R, "_configs", count):
             self.assertIn("31 台在网关上跑这一版还不满", self.why(self.submit()))
         self.assertEqual((len(seen), sum(seen)), (31, 1))
@@ -233,6 +233,20 @@ class ReviewDbTest(T.AgentModelsDbTest):
         with mock.patch.object(R, "_device", side_effect=QueryCanceled):
             self.assertEqual(self.submit().status_code, 503)
         self.assertEqual(self.q("SELECT count(*) FROM model_submission")[0], 0)
+
+    def test_slow_gateway_is_scanned_once(self):
+        """一台网关的批次超时：它下面别的设备不再重扫，后面的网关照样查得到。"""
+        self.device()
+        did, bad, _ = self.device()
+        for n in range(5):
+            self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, gateway_id, profile_id, managed_by) "
+                            "SELECT tenant_id, station_id, %s, 'zz', 'meter', gateway_id, profile_id, 'db' FROM device WHERE id = %s", (f"n{n}", did))
+        self.su.execute("CREATE TEMP SEQUENCE zz_scans")
+        self.su.execute("GRANT USAGE ON SEQUENCE pg_temp.zz_scans TO newco_api")
+        slow = f"SELECT nextval('zz_scans'), pg_sleep(CASE WHEN %(g)s = '{bad}' THEN 2 ELSE 0 END)"
+        with mock.patch.object(R, "QUERY_MS", 300), mock.patch.object(R, "_CONFIGS", f"WITH z AS MATERIALIZED ({slow}) SELECT x.* FROM z, LATERAL ({R._CONFIGS}) x"):
+            self.assertEqual(self.submit().json()["status"], "pending")
+        self.assertEqual(self.q("SELECT last_value FROM zz_scans")[0], 2)
 
     def test_who_can_submit_and_see(self):
         for who in ("platform", "B", "tenant_admin", "site_manager", "operator", "viewer"):
