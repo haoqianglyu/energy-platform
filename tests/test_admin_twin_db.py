@@ -635,6 +635,9 @@ class AdminTwinDbTest(unittest.TestCase):
         pipe = lambda **k: self.drawn(topology={"pipes": [{**self.drawn()["topology"]["pipes"][0], **k}]})
         for base, path in ((self.drawn(views=[1]), "base.views"), (self.drawn(views={"2d": [1]}), "base.views.2d"), (self.drawn(views={"2d": {"nodes": [1]}}), "base.views.2d.nodes"),
                            (self.drawn(topology=[1]), "base.topology"), (self.drawn(topology={"pipes": {}}), "base.topology.pipes"), (self.drawn(bindings=[1]), "base.bindings"),
+                           (self.drawn(topology={"power": [{"from": ["x"], "to": "n1"}]}), "base.topology.power[0].from"), (self.drawn(topology={"comm": [{"master": "n1", "members": [["x"]]}]}), "base.topology.comm"),
+                           (self.drawn(links=[[["x"], "n1"]]), "base.links"), (self.drawn(views={"3d": {"place": {"n1": {"on": ["x"]}}}}), "base.views.3d.place.n1"),
+                           (self.drawn(views={"3d": {"shots": [{"id": "a", "targets": [["x"]]}]}}), "base.views.3d.shots.targets"), (self.drawn(views={"3d": {"cables": [{"from": ["x"], "to": "n1"}]}}), "base.views.3d.cables[0].from"),
                            (asset(device=["x"]), "base.assets[0].device"), (asset(part_of={}), "base.assets[0].part_of"), (pipe(id=[1]), "base.topology.pipes[0].id")):
             r = put(ov(base=base))
             self.assertEqual((r.status_code, r.json()["detail"][0]["path"]), (422, path))
@@ -644,10 +647,11 @@ class AdminTwinDbTest(unittest.TestCase):
                 r = self.req("platform-admin", m, self.url(u), json=b)
                 self.assertLess(r.status_code, 500, (bad, u, r.text[:200]))
             self.assertIsNone(self.board()[0].get("layout_warning"), bad)
-        for doc, path in ((asset(template=["x"]), "assets[0].template"), (asset(part_of=["x"]), "assets[0].part_of"), (pipe(id={"a": 1}), "topology.pipes[0].id")):
+        for doc, path in ((asset(template=["x"]), "assets[0].template"), (asset(part_of=["x"]), "assets[0].part_of"), (pipe(id={"a": 1}), "topology.pipes[0].id"),
+                          (self.drawn(topology={"power": [{"from": ["x"], "to": "n1"}]}), "topology.power[0].from"), (self.drawn(views={"3d": {"cables": [{"via": 5}]}}), None)):
             self.assertEqual(put(doc, "full").status_code, 200)
             r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
-            self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"][0]["path"]), (422, "twin_invalid", path))
+            self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"][0].get("path")), (422, "twin_invalid", path))
 
     def test_all_nodes_3d_only_publishes(self):
         """PR-3 Codex 第 2 轮建议 1：改动层把所有节点都改成 view: "3d" 不再退回自动图；冷站式底图（带坐标）上也不报错。"""

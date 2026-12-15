@@ -421,8 +421,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             # 管道没归人管的手画图：存着的走线是固定坐标，一头的设备挪了就对不上，这根退回自动走线（接长母管的自动走不了，留着）
             xyr = lambda v: [*v, 0][:3] if v else None   # 坐标 + 朝向（不写 = 0）
             at = lambda k: xyr(nodes.get(k)) == xyr(base_nodes.get(k))
-            rows = pipe_ids((own.get("topology") or {}).get("pipes") or [])
-            for p in rows:
+            # 底图的管道 + 图上现在的（隐藏一台以后自动接通的「a+b」也在里面）
+            for p in pipe_ids((own.get("topology") or {}).get("pipes") or []) + list(topo.get("pipes") or []):
                 ks = [_node(e) for e in (p.get("from"), p.get("to")) if isinstance(e, str)] if isinstance(p, dict) else []
                 if any(k in pinned and not at(k) for k in ks) and not any(k in (v2d.get("bars") or {}) for k in ks):
                     v2d["pipes"] = {i: r for i, r in v2d["pipes"].items() if i != p.get("id")}

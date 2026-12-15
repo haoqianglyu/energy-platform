@@ -81,7 +81,7 @@ def slim(lay: dict, routes: bool = False, hand: bool = False) -> dict:
 
 def bent(c: dict) -> bool:
     v = c["overlay"].get("views")
-    return isinstance(v, dict) and isinstance(v.get("2d"), dict) and ("pipes" in v["2d"] or c.get("routes") is True)
+    return c.get("routes") is True or (isinstance(v, dict) and isinstance(v.get("2d"), dict) and "pipes" in v["2d"])
 
 
 def dump(data: dict) -> str:
@@ -291,6 +291,19 @@ class HandDrawnTest(unittest.TestCase):
         lay, issues = self.look("st-chiller-01", ov, auto)
         self.assertEqual([i["path"] for i in issues], ["base.assets"])
         self.assertEqual(len(lay["devices"]), len(raw["assets"]))
+
+    def test_bridged_route_follows_the_move(self):
+        """隐藏中间一台、前后自动接通：接成的那根走线也认「挪过」，不留在原地（F5a 第 2 次自审必改 1；前端同名用例在 twin-editor-f5）。"""
+        raw, auto = hand_doc("st-lab-01"), hand_auto("st-lab-01")
+        raw["views"]["2d"] = {"pipes": {"g1": [[350, 100], [550, 100]], "g2": [[550, 100], [750, 100]]}}
+        near = {p["id"]: (p["from"], p["to"]) for p in raw["topology"]["pipes"]}
+        a, b = near["g1"][0].split(":")[0], near["g2"][1].split(":")[0]
+        raw["views"]["2d"]["nodes"] = {a: [350, 100], near["g1"][1].split(":")[0]: [550, 100], b: [750, 100]}
+        ov = twin_store.convert(raw, auto)
+        ov["assets"]["hide"].append(near["g1"][1].split(":")[0])
+        self.assertEqual(self.look("st-lab-01", ov)[0]["view2d"]["pipes"], {"g1+g2": [[350, 100], [750, 100]]})
+        ov["views"] = {"2d": {"nodes": {a: [1200, 900]}}}
+        self.assertEqual(self.look("st-lab-01", ov)[0]["view2d"]["pipes"], {})
 
     def test_manual_without_routes_ignores_the_drawn_ones(self):
         ov = twin_store.convert(hand_doc("st-chiller-01"), hand_auto("st-chiller-01"))

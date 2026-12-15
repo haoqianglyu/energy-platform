@@ -74,8 +74,8 @@ const els = computed(() => (props.layout?.devices || []).filter((d) => props.add
 const count = (s) => rows.value.filter((r) => r.state === s).length
 
 const dev = computed(() => props.selected && onMap.value.get(props.selected))
-// 一体机里的内含件（机内储气罐）：没有自己的 3D 模型，挂在这台身上
-const inner = computed(() => !!dev.value && (props.layout?.devices || []).some((d) => d.model3d === null && d.part_of === dev.value.id))
+// 一体机里的内含件（机内储气罐）：没有自己的 3D 模型，挂在这台身上。先隐藏了它也算（恢复回来就没处挂了），所以底图也看
+const inner = computed(() => !!dev.value && [props.layout, props.auto].some((l) => l?.devices?.some((d) => d.model3d === null && d.part_of === dev.value.id)))
 const tpl = computed(() => tplOf(dev.value)), choices = computed(() => (props.templates && dev.value ? templateChoices(props.templates, dev.value, tpl.value, inner.value) : []))
 const hasBand = computed(() => props.templates?.find((t) => t.name === tpl.value)?.band)
 // 选了先不换：要确认的话可能取消，下拉先退回现在这个，真换了再跟着图变
