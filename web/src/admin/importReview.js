@@ -22,7 +22,7 @@ export function editValue(f, text, old) {
   return show(v) === show(old).trim() ? undefined : v
 }
 
-const FLAG = { low_conf: 'AI 把握不大', one_pass: '整理了两遍，只有一遍有这一行', ambiguous: '有相似的行，AI 分不清对应关系', no_source: 'AI 没指出依据的原文' }
+const FLAG = { low_conf: 'AI 把握不大', one_pass: '整理了两遍，只有一遍有这一行', ambiguous: '有相似的行，AI 分不清对应关系', no_source: 'AI 没指出依据的原文', from_note: '倍率来自表格外面的一段话，请核对说的是不是这张表' }
 /** AI 自己标的疑点 → 给人看的话 */
 export const flagText = (c) => (c?.flag || []).map((k) => (k === 'disagree' ? `整理了两遍，结果不一样：另一遍是「${c.alt == null ? '空' : c.alt}」` : FLAG[k] || k))
 
