@@ -44,6 +44,7 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
     "twin_layout": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},     # 孪生图（组态孪生图计划 §2.2）：平台 / 服务商可编辑发布（服务商限本服务商，接口里判），客户侧只读
     "alarms":   {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 告警中心（二期第 16 段，§6.2）：巡查员 / AI 巡检账号只读
     "maintenance": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 维护窗口：时长上限按角色在接口里判（alarm_lifecycle.MAINT_MAX_S）
+    "notify_channels": {"platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "ro"},  # 通知渠道（自动化 A 期 N4，开关 NOTIFY_CHANNELS）：各写各范围内的（接口里判），巡查员 / AI 账号没有；关时 admin_me 不出这一格
     "settings": {"platform_admin": "rw"},                                          # 平台设置（占位）
     "brand":    {"platform_admin": "rw", "agent_admin": "rw"},                     # 品牌（贴牌，P1-17）：服务商只能读写自己的（接口里判）；开通 / 关闭只给平台
     "account":  {r: "rw" for r in ROLE_ORDER},                                     # 我的账号（本人）
@@ -88,6 +89,11 @@ LEFT JOIN org_unit o ON o.id = sc.org_unit_id LEFT JOIN station st ON st.id = sc
 LEFT JOIN agent ag ON ag.id = sc.agent_id
 ORDER BY sc.id
 """
+
+
+def notify_channels() -> bool:
+    """通知渠道接口的开关（自动化 A 期 N4，newco/api_admin_notify.py）：缺省关，整组 404。"""
+    return os.environ.get("NOTIFY_CHANNELS", "0") == "1"
 
 
 @dataclass(frozen=True)
@@ -207,6 +213,8 @@ class Principal:
         caps = {}
         for f in ADMIN_CAPS:
             if f == "models_own" and not model_vis.agent_models():
+                continue
+            if f == "notify_channels" and not notify_channels():
                 continue
             sc = self.admin_scope(f)
             caps[f] = {"access": sc.access if sc else "none", "scope": sc.kind if sc else None}

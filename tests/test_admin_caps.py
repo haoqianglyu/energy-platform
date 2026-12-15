@@ -26,6 +26,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "registry": (W, W, N, N, N, N),
     "alarms":   (W, W, W, W, W, R),   # 二期第 16 段 §6.2：告警中心；巡查员（含 AI 巡检账号）只读
     "maintenance": (W, W, W, W, W, R),   # 维护窗口（时长上限按角色在接口里判）
+    "notify_channels": (W, W, W, W, R, N),   # 自动化 A 期 N4：开关 NOTIFY_CHANNELS 关时 admin_me 不出
     "settings": (W, N, N, N, N, N),
     "brand":    (W, W, N, N, N, N),   # P1-17 贴牌：服务商只能写自己的（接口里判），开通 / 关闭只给平台
     "twin_models": (R, N, N, N, N, N),
@@ -92,7 +93,7 @@ class CapsMatrixTest(unittest.TestCase):
         self.assertFalse(P.require_admin_scope("users").sees_station(2))
         self.assertTrue(principal("platform_admin").require_admin_scope("users").sees_station(99))
 
-    @mock.patch.dict(os.environ, {"AGENT_MODELS": "1"})
+    @mock.patch.dict(os.environ, {"AGENT_MODELS": "1", "NOTIFY_CHANNELS": "1"})
     def test_admin_me_six_roles(self):
         for role in ROLES:
             with self.subTest(role=role):

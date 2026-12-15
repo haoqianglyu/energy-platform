@@ -208,6 +208,8 @@ def admin_me(request: Request):
                                                                         **({"profile_ai_import": True} if profile_import.enabled() else {}),
                                                                         # 服务商建私有型号（P2-06b）：关时不出这个键，和合并前逐字相同
                                                                         **({"agent_models": True} if model_vis.agent_models() else {}),
+                                                                        # 通知渠道（自动化 A 期 N4）：关时不出这个键，和合并前逐字相同
+                                                                        **({"notify_channels": True} if authz.notify_channels() else {}),
                                                                         # 改项目地址：只在开时出现，关时响应与改动前一字不差
                                                                         **({"station_address_edit": True} if address_edit_enabled() else {})}}
 

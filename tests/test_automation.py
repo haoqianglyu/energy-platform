@@ -238,6 +238,7 @@ class DbCase(unittest.TestCase):
         import psycopg
         self.c = psycopg.connect(DSN)
         self.addCleanup(self.c.close)      # 不提交：关连接即回滚
+        self.c.execute("SET lock_timeout = '3s'")   # 有的用例要 ALTER TABLE：拿不到锁就失败，不挂住
         self.c.execute("UPDATE notify_task SET status = 'skipped' WHERE status = 'pending'")
         self.c.execute("UPDATE notify_delivery SET status = 'skipped' WHERE status IN ('queued', 'held', 'sending')")
         self.c.execute("UPDATE notify_channel SET enabled = false, is_fallback = false")

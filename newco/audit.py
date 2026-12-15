@@ -83,6 +83,9 @@ ACTION_LABELS = {
     "brand.image_set": "上传品牌图片", "brand.image_delete": "删除品牌图片",
     "device_alias.create": "添加设备别名", "device_alias.delete": "删除设备别名",
     "ai.chat_ask": "AI 问答提问", "notify.channel_auto_disable": "通知渠道自动停用",
+    "notify.channel_create": "新建通知渠道", "notify.channel_update": "修改通知渠道", "notify.channel_address": "更换通知渠道地址",
+    "notify.channel_enable": "启用通知渠道", "notify.channel_disable": "停用通知渠道", "notify.channel_void": "作废通知渠道地址",
+    "notify.channel_test": "测试通知渠道",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "服务商管理员", "tenant_admin": "租户管理员",
