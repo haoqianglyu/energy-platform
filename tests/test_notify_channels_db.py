@@ -154,15 +154,29 @@ class NotifyChannelsDbTest(unittest.TestCase):
         self.su.execute(self.rb)
         self.assertEqual(self.q("SELECT escalate_min FROM alarm_level WHERE severity = 'critical'")[0], [30, 120])
 
+    def test_rollback_keeps_escalate_edited_after_migration(self):
+        """本迁移改过、之后又有人经接口改过（updated_by 有值）：反向 SQL 不覆盖，哪怕改后的值恰好还是 {30,120}。"""
+        self.skip_if_role_shared()
+        for val in ([20, 60], [30, 120]):
+            with self.subTest(val=val), self.su.transaction(force_rollback=True):
+                self.su.execute("DELETE FROM notify_escalate_99zz")
+                self.su.execute("UPDATE alarm_level SET escalate_min = '{10,30}', updated_by = NULL WHERE severity = 'critical'")
+                self.su.execute(self.fwd)
+                self.assertEqual(self.q("SELECT old_value FROM notify_escalate_99zz WHERE severity = 'critical'")[0], [10, 30])
+                self.su.execute("UPDATE alarm_level SET escalate_min = %s, updated_by = %s WHERE severity = 'critical'", (val, self.admin))
+                self.su.execute(self.rb)
+                self.assertEqual(self.q("SELECT escalate_min FROM alarm_level WHERE severity = 'critical'")[0], val)
+
     # ---------- ⑤ 授权白名单：新表 / 新函数的全部授权、newco_auto 在全库的全部授权，逐项等于期望 ----------
     GRANTS_SQL = """
-        SELECT c.relname, r.rolname, a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-          CROSS JOIN aclexplode(c.relacl) a JOIN pg_roles r ON r.oid = a.grantee
+        SELECT c.relname, coalesce(r.rolname, 'PUBLIC'), a.privilege_type FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+          CROSS JOIN aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
          WHERE a.grantee <> c.relowner AND (c.relname = ANY(%(new)s) OR r.rolname = 'newco_auto')
         UNION ALL
-        SELECT c.relname || '.' || at.attname, r.rolname, a.privilege_type FROM pg_attribute at JOIN pg_class c ON c.oid = at.attrelid
+        SELECT c.relname || '.' || at.attname, coalesce(r.rolname, 'PUBLIC'), a.privilege_type FROM pg_attribute at JOIN pg_class c ON c.oid = at.attrelid
           JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-          CROSS JOIN aclexplode(at.attacl) a JOIN pg_roles r ON r.oid = a.grantee
+          CROSS JOIN aclexplode(at.attacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
          WHERE c.relname = ANY(%(new)s) OR r.rolname = 'newco_auto'
         UNION ALL
         SELECT p.proname || '()', coalesce(r.rolname, 'PUBLIC'), a.privilege_type FROM pg_proc p CROSS JOIN aclexplode(p.proacl) a
@@ -210,6 +224,10 @@ class NotifyChannelsDbTest(unittest.TestCase):
         got = set(self.su.execute(self.GRANTS_SQL, {"new": self.NEW_RELS}).fetchall())
         want = self.expected_grants()
         self.assertEqual((sorted(got - want), sorted(want - got)), ([], []), "（多出来的, 缺的）")
+        # 给 PUBLIC 的授权（表、列）也查得出来，不会因为 PUBLIC 不在 pg_roles 里而漏掉
+        self.su.execute("GRANT SELECT ON notify_delivery TO PUBLIC; GRANT SELECT (url_enc) ON notify_channel TO PUBLIC")
+        got = set(self.su.execute(self.GRANTS_SQL, {"new": self.NEW_RELS}).fetchall())
+        self.assertEqual(got - want, {("notify_delivery", "PUBLIC", "SELECT"), ("notify_channel.url_enc", "PUBLIC", "SELECT")})
 
     # ---------- ③ 积压 ----------
     def test_backlog_cutoff(self):
