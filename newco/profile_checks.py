@@ -63,13 +63,22 @@ def _typ(row: dict) -> str | None:
 
 # ---------- 地址写法 ----------
 
+ZONE = re.compile(r"(?<![0-9a-z])([34])x(?=\d{4,5}(?![0-9a-z]))")   # 「4X0001」
+
+
+def _bare(v) -> str:
+    """去掉括号里的说明。"""
+    return re.sub(r"[(（].*?[)）]", "", str("" if v is None else v)).strip().lower()
+
+
 def parse_addr(v):
     """一格地址 → ("hex" | "dec" | "bare", 整数或数字串) / None。「40001~40002」「0x10-0x11」取第一个，两头写法不一样（10-0x11）不认；
-    括号里的说明「40001(0x0000)」不看。bare = 纯数字串，十进制还是十六进制看全表。"""
+    括号里的说明「40001(0x0000)」不看。「4X0001」「3X0001」是区号写法，当 40001 / 30001。bare = 纯数字串，十进制还是十六进制看全表。"""
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return ("dec", int(v)) if isinstance(v, int) or v.is_integer() else None   # inf / nan 也走 None
-    tok = r"(0x[0-9a-f]+|[0-9a-f]+h|[0-9a-f]+)"   # 整格只能是一个地址或一段范围：「12xyz」「1.5」「4x0001」不认
-    m = re.fullmatch(rf"{tok}(?:\s*(?:~|～|-|–|—|至|到)\s*{tok})?", re.sub(r"[(（].*?[)）]", "", str(v or "")).strip().lower())
+    tok = r"(0x[0-9a-f]+|[0-9a-f]+h|[0-9a-f]+)"   # 整格只能是一个地址或一段范围：「12xyz」「1.5」「2x0001」不认
+    s = ZONE.sub(r"\1", _bare(v))
+    m = re.fullmatch(rf"{tok}(?:\s*(?:~|～|-|–|—|至|到)\s*{tok})?", s)
     one = [None if not t else ("hex", int(t.removeprefix("0x").removesuffix("h"), 16)) if t.startswith("0x") or t.endswith("h")
            else ("bare", t) if t.isdigit() else ("hex", int(t, 16)) for t in (m.groups() if m else ())]
     return None if not one or one[1] and one[1][0] != one[0][0] else one[0]
@@ -91,14 +100,14 @@ def _plc(v):
 
 def address_mode(rows: list[dict]) -> tuple[str | None, list[dict]]:
     """全表统一判断地址写法：hex / dec / plc（40001 写法，要减偏移）；混在一起判断不了返回 None，问人。"""
-    rs = [(parse_addr(a), _typ(r), str(a).lower()) for i, r in enumerate(rows) if not _skip(i, r) for a in [_v(r, "addr")]]   # 不导入的行不参与判断
+    rs = [(parse_addr(a), _typ(r), _bare(a)) for i, r in enumerate(rows) if not _skip(i, r) for a in [_v(r, "addr")]]   # 不导入的行不参与判断
     parsed = [p for p, _, _ in rs]
     kinds = {p[0] for p in parsed if p}
     if not kinds:
         return None, []
     if "hex" in kinds:
-        if "dec" in kinds:
-            return None, [issue("addr_notation", "error", None, "addr", "地址的写法混在一起（有十六进制也有十进制数字），判断不了，请逐个核对地址")]
+        if "dec" in kinds or any(ZONE.search(a) for p, _, a in rs if p):
+            return None, [issue("addr_notation", "error", None, "addr", "地址的写法混在一起（有十六进制也有十进制数字或 4X 区号），判断不了，请逐个核对地址")]
         return "hex", ([issue("addr_hex", "warn", None, "addr", "地址按十六进制读（表里有 0x / H 或 A–F 写法），没带 0x / H 的（D100、1A、纯数字）"
                                                      "也按十六进制；若是 PLC 的 D 寄存器号或十进制地址会读错，请核对")]
                        if any(p and not re.search(r"0x|[0-9a-f]h", a) for p, _, a in rs) else [])

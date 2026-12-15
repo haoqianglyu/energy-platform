@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from newco.agent import profile_organize as PO
 from newco.agent.llm import ModelError, ModelReply
+from newco.device_types import keys
 
 IC = SimpleNamespace(price_input_cny_per_m=0.8, price_output_cny_per_m=2.0)
 CELL = {"key": ["ua", 0.5, []], "type": ["uint16", 0.95, []], "scale": [0.1, 0.9, []], "unit": ["V", 0.9, []], "rw": ["r", 0.9, []]}
@@ -122,6 +123,56 @@ class OrganizeTest(unittest.TestCase):
         self.assertEqual(run(FakeModel('{"rows": []}')).error, PO.NO_ROWS)
         t = iter([0, 0, PO.TOTAL_TIMEOUT_S])
         self.assertIn("整理超时", run(FakeModel(rows_for), clock=lambda: next(t)).error)
+
+    def test_too_long_output_splits_the_chunk(self):
+        trunc = ModelReply(content='{"rows": [', finish_reason="length", usage={"prompt_tokens": 10, "completion_tokens": 6000})
+        m = FakeModel(rows_for, trunc, rows_for)   # 第二遍才写不下：两遍都按拆小的重来，不留半份
+        out = run(m, blocks(6))
+        self.assertEqual((out.error, len(m.prompts), out.result["chunks"]), (None, 6, 3))
+        names = [r["cells"]["name"]["v"] for r in out.result["rows"]]
+        self.assertEqual((len(names), len(set(names))), (6, 6))
+        self.assertEqual(sum(c["completion_tokens"] for c in out.result["calls"]), 6000 + 5 * 500)   # 白花的那次也记账
+        self.assertEqual(run(FakeModel(trunc), blocks(6)).error, PO.TRUNCATED)   # 拆到一行还写不下才停
+        self.assertEqual(run(FakeModel(trunc), blocks(6), cap=0.02).error[:4], PO.TOO_COSTLY[:4])   # 或者先到费用上限
+        bl = blocks(4)
+        a, b = PO.halve(bl, list(range(len(bl))))
+        self.assertEqual(a + b, list(range(len(bl))))
+        self.assertNotEqual(PO._row_key(bl[a[-1]]), PO._row_key(bl[b[0]]))
+
+    def test_one_pass_without_fc_still_pairs(self):
+        def no_fc(p):
+            return json.dumps({"rows": [{k: v for k, v in r.items() if k != "fc"} for r in json.loads(rows_for(p))["rows"]]}, ensure_ascii=False)
+        with_fc = lambda p: rows_for(p, lambda r: {**r, "fc": ["03", 0.9, r["addr"][2]]})   # noqa: E731
+        out = run(FakeModel(with_fc, no_fc))
+        self.assertEqual(len(out.result["rows"]), 3)   # 不再一个测点出两行
+        self.assertTrue(all("flag" not in r and "disagree" in r["cells"]["fc"]["flag"] for r in out.result["rows"]))
+        other = lambda p: rows_for(p, lambda r: {**r, "fc": ["04", 0.9, r["addr"][2]]})   # noqa: E731
+        self.assertEqual(len(run(FakeModel(with_fc, other)).result["rows"]), 6)   # 两遍写了不同的功能码：是两个点，照旧不配
+
+    def test_notes_after_the_table_reach_every_chunk(self):
+        bl = [{"page": 1, "line": i, "text": f"{40000 + i} 电压{i} 1"} for i in range(1, 91)] + [{"page": 2, "line": 1, "text": "注：电压 U=Ai/10，Ai=无符号整数，单位 V"}]
+        keep = list(range(91))
+        parts = PO.chunk(bl, keep)
+        self.assertEqual([PO.notes(bl, p, keep) for p in parts], [[90], [90], []])   # 最后一片里本来就有
+        self.assertEqual(PO.notes(bl, parts[0], keep[:90]), [])                       # 圈的范围外的不带
+        p = PO._prompt(bl, parts[0], {"doc": []}, [90])
+        self.assertLess(p.index("无符号整数"), p.index("本片文字"))
+        text = json.dumps({"rows": [{"name": ["电压1", 0.9, [0]], "scale": [0.1, 0.9, [90]]}, {"name": ["注", 0.9, [90]]}]})
+        rows = PO.parse_rows(text, set(parts[0]), {90})
+        self.assertEqual([(r["name"][0], r["scale"][2]) for r in rows], [("电压1", [90])])   # 能引用注释，但不从注释出行
+
+    def test_note_split_over_cells_comes_whole(self):
+        bl = [{"sheet": "S", "row": r, "col": 1, "text": f"{40000 + r} 电压"} for r in range(1, 91)]
+        bl += [{"sheet": "S", "row": 91, "col": c, "text": t} for c, t in ((1, "注："), (2, "所有读数除以 10"))]
+        keep = list(range(92))
+        self.assertEqual(PO.notes(bl, PO.chunk(bl, keep)[0], keep), [90, 91])
+
+    def test_chunk_row_limit_and_key_list(self):
+        pdf = [{"page": 1, "line": i, "text": "x"} for i in range(100)]
+        self.assertEqual([len(p) for p in PO.chunk(pdf, list(range(100)))], [40, 40, 20])
+        s = PO.system()
+        self.assertTrue(all(f"{k} " in s for k in keys()))
+        self.assertIn("energy_imp_kwh 正向有功电能（kWh）", s)
 
     def test_cancel_stops_after_call(self):
         seen = []

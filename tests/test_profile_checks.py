@@ -188,8 +188,13 @@ class SkipTest(unittest.TestCase):
 class ReviewTest(unittest.TestCase):   # 评审 r1 / r2 的回归
     def test_addr_forms(self):
         self.assertEqual(PC._custom_key("中文", -1, 0, set()), "x_r_1")   # 负地址兜底名不死循环
-        self.assertEqual([PC.parse_addr(x) for x in ("12xyz", "1.5", "4x0001", float("inf"), float("nan"), "10-0x11", "40001~40002", "0x10-0x11",
+        self.assertEqual([PC.parse_addr(x) for x in ("12xyz", "1.5", "2x0001", float("inf"), float("nan"), "10-0x11", "40001~40002", "0x10-0x11",
                                                      "40001(0x0000)")], [None] * 6 + [("bare", "40001"), ("hex", 16), ("bare", "40001")])
+        mode = lambda *a: PC.address_mode([{"cells": {"addr": {"v": x}}} for x in a])   # noqa: E731
+        self.assertEqual((mode("4X0001", "4X0003")[0], mode("4X0001", "0x0010")[0]), ("plc", None))   # 区号和十六进制混用：不猜，报错
+        self.assertEqual(mode("0x0000(4X0001)", "0x0002")[0], "hex")   # 括号里的区号只是说明，不算混用
+        self.assertEqual([PC.parse_addr(x) for x in ("4X8003", "3x0001", "4x00001", "0x4001", "14x0001", "4x01")],   # 区号写法只认 4X / 3X；0X 仍是十六进制
+                         [("bare", "48003"), ("bare", "30001"), ("bare", "400001"), ("hex", 0x4001), None, None])
         out, _ = run([row(addr=65535, type="float32", order="ABCD"), row(addr=65535, type="uint16")])   # 32 位点要放得下
         self.assertEqual(has(out, "addr_bad"), [True, False])
 
