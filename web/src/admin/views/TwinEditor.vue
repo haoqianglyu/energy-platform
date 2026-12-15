@@ -40,8 +40,8 @@ import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../tw
 import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
-  isManual, manualPipes, pipesNow, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, endOf, newPipeId, allowedPorts } from '../twin-editor/model.js'
-import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, insertSpot } from '@/twin/ports.js'
+  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, endOf, newPipeId, allowedPorts } from '../twin-editor/model.js'
+import { portLabel, inlinePorts, templatePorts, anchorsOf, box2D, portOffset, insertSpot } from '@/twin/ports.js'
 import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
@@ -123,6 +123,9 @@ const unplaced = computed(() => (applied.value && !fullLay.value ? unplacedIds(a
 const editing = computed(() => phase.value === 'ready' && !fullLay.value)
 const dirty = computed(() => editing.value && saver.dirty())
 
+// 自动底图收窄过的接口。读不到时 own 留 null，连管道那一步再读一次（不知道就存，服务端会把接到收窄口上的管道丢掉）
+const loadOwn = () => api.twinExport(sid, { source: 'auto' }).then((r) => { if (alive) own.value = Object.fromEntries((Array.isArray(r?.assets) ? r.assets : []).filter((a) => a && Array.isArray(a.ports)).map((a) => [a.id, a.ports])) }).catch(() => {})
+let asked = false   // 「管道改成你来管？」本次打开问过了
 async function load() {
   phase.value = 'loading'; err.value = ''; fullLay.value = null; seq.value++; autos.stop()   // 载入对方的：在途的旧预览（序号对不上）、排着的自动保存都作废
   try {
@@ -131,7 +134,7 @@ async function load() {
     if (!canEditTwin(s)) { phase.value = 'denied'; return }
     if (['repo', 'local'].includes(s.source)) { phase.value = 'file'; return }   // 客户看到的是文件：平台发布会盖掉手写内容（§3.5）
     api.twinLibrary(sid).then((r) => { if (alive && Array.isArray(r?.templates)) tpls.value = r.templates }).catch(() => {})   // 读不到：格子按内置表出
-    api.twinExport(sid, { source: 'auto' }).then((r) => { if (alive && Array.isArray(r?.assets)) own.value = Object.fromEntries(r.assets.filter((a) => a && Array.isArray(a.ports)).map((a) => [a.id, a.ports])) }).catch(() => {})
+    asked = false; loadOwn()
     const [d, a] = await Promise.all([api.twinDraft(sid), api.twinPreview(sid, { source: 'auto' })])
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
@@ -177,7 +180,7 @@ function onMove(id, xy, pipeId) {
   const name = applied.value.devices.find((d) => d.id === id)?.name || id
   if (pipeId && isEl(id)) xy = insertSpot(applied.value, pipeId, applied.value.devices.find((d) => d.id === id) || { id }, xy)
   const next = growSize(moveNode(h.value.present, id, xy, ctx.value), [id], ctx.value)
-  if (pipeId && isEl(id)) { insertInto(pipeId, id, next, `${name} 串进管道`, `${name} 串进了这根管道`); sel.value = id; return }
+  if (pipeId && isEl(id)) { insertInto(pipeId, id, next, `${name} 串进管道`, `${name} 串进了这根管道`, () => { sel.value = id }); return }
   act(next, `${unplaced.value.includes(id) ? '摆上图' : '移动'} ${name}`)
   sel.value = id; say(`已移到 X ${xy[0]} Y ${xy[1]}`)
 }
@@ -233,7 +236,7 @@ async function onHide(id) {
   act(r.overlay, `隐藏 ${nameOf(id)}`); if (sel.value === id) sel.value = null; say(`已隐藏 ${nameOf(id)}，可在右栏恢复`)
   if (!a || a === document.body || cv?.contains(a)) { await nextTick(); next ? canvas.value?.focusNode(next) : cv?.focus() }
 }
-function onRestore(id) { if (editing.value) { act(restoreNode(h.value.present, id, stash.get(id)), `恢复 ${nameOf(id)}`); say(`已恢复 ${nameOf(id)}`) } }
+function onRestore(id) { if (editing.value) { act(restoreNode(h.value.present, id, stash.get(id), auto.value, own.value), `恢复 ${nameOf(id)}`); say(`已恢复 ${nameOf(id)}`) } }
 function onRename(id, v) { act(isEl(id) ? renameElement(h.value.present, id, v) : renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
 
 // ---------- F1：示意图元 ----------
@@ -246,8 +249,8 @@ function onPlace(item, xy, pipeId) {
   const id = newElementId(takenIds()), name = nextName(item.name || item.label, (applied.value?.devices || []).map((d) => d.name))
   if (pipeId) xy = insertSpot(applied.value, pipeId, { id, template: item.template, type: item.type }, xy)
   const next = growSize(addElement(h.value.present, { id, template: item.template, name }, xy, ctx.value), [id], ctx.value)
-  if (pipeId) insertInto(pipeId, id, next, `加 ${name}，串进管道`, `已加上 ${name}，串进了这根管道`)
-  else act(next, `加 ${name}`)
+  if (pipeId) { insertInto(pipeId, id, next, `加 ${name}，串进管道`, `已加上 ${name}，串进了这根管道`, () => { sel.value = id }); return id }
+  act(next, `加 ${name}`)
   sel.value = id; say(`已加上 ${name}，在 X ${xy[0]} Y ${xy[1]}`)
   return id
 }
@@ -317,33 +320,37 @@ async function toggleLib() {
 async function findInLib() { libOpen.value = true; await nextTick(); lib.value?.focusSearch() }
 // ---------- F2：管道 ----------
 const pipes = computed(() => (applied.value ? pipesNow(h.value.present, applied.value) : []))
-const used = computed(() => [...usedPorts(pipes.value)])
+const live2 = computed(() => (applied.value ? livePipes(h.value.present, applied.value) : []))
+const used = computed(() => [...usedPorts(live2.value)])
 const manual = computed(() => isManual(h.value.present))
 const devOf = (id) => applied.value?.devices.find((d) => d.id === id)
 const endName = (e) => { const m = endOf(e), d = m && devOf(m[0]); return d ? `${d.name} · ${portLabel(d, m[1])}` : e }
 // 右栏的管道属性：选中的那根（图上画得出来的）
 const pipeInfo = computed(() => { const p = selPipe.value && pipes.value.find((x) => x.id === selPipe.value)
   return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air' } : null })
+const broken = computed(() => (applied.value ? brokenPipes(h.value.present, applied.value, own.value) : []))
+function onDropBroken() { const n = broken.value.length; if (!editing.value || preview.value || !n) return
+  act(dropBroken(h.value.present, applied.value, own.value), `清掉 ${n} 根断头管道`); say(`已清掉 ${n} 根断头管道`) }
 // 悬空管道（人管的管道里一端的设备或接口图上没有，服务端会去掉它）：还接着的那一端画红圈
 const dangling = computed(() => { if (!manual.value || !shown.value) return []
   const N = shown.value.view2d?.nodes || {}, out = []
-  for (const p of manualPipes(h.value.present)) {
+  for (const p of broken.value) {
     const ends = [p.from, p.to].map((e) => { const m = endOf(e), d = m && devOf(m[0]); return d && templatePorts(d).includes(m[1]) && allowedPorts(d, h.value.present, own.value).includes(m[1]) ? m : null })
-    if (ends[0] && ends[1]) continue
-    const ok = ends.find(Boolean)
-    if (ok && N[ok[0]]) out.push({ x: N[ok[0]][0], y: N[ok[0]][1] })
+    const ok = ends.find(Boolean), d = ok && devOf(ok[0]), o = d && N[ok[0]] && portOffset(d, ok[1], box2D(d, autoLook(shown.value)))
+    if (o) out.push({ x: N[ok[0]][0] + o[0], y: N[ok[0]][1] + o[1] })
   }
   return out })
-let asked = false
 /** 动管道的一步：管道还是自动的，先确认一次（之后整套归人管），继续了再做；这一步（接管 + 这次改动）撤销栈里算一步 */
-function pipeEdit(run, label, text) {
+function pipeEdit(run, label, text, done) {
   if (!editing.value || preview.value) return
-  const go = () => { act(run(h.value.present), label); if (text) say(text) }
+  const go = () => { act(run(takeover(h.value.present, applied.value, auto.value)), label); done?.(); if (text) say(text) }
   if (manual.value || asked) return go()
   ask.value = { title: '管道改成你来管？', text: '动了管道以后，管道就全部由你来管，以后新加的设备要自己连。继续？', acts: [{ label: '继续', run: () => { asked = true; go() } }] }
 }
 const WHY = { used: '这个接口已经接了管。要分支，拖一个「分气块」上来', self: '不能接到同一台设备上', port: '这台设备没有这个接口', missing: '设备不在图上' }
-function onConnect({ from, to }) {
+async function onConnect({ from, to }) {
+  if (!own.value) { await loadOwn(); if (!alive) return }
+  if (!own.value) { const t = '设备的接口清单没读到，这根管道先没连。检查网络后再试一次'; toast(t); say(t); return }
   const c = canConnect(h.value.present, applied.value, from, to)
   if (!c.ok) { toast(WHY[c.why]); say(WHY[c.why]); return }
   const id = newPipeId(pipes.value.map((p) => p.id)), A = endName(`${from.id}:${from.port}`), B = endName(`${to.id}:${to.port}`)
@@ -361,14 +368,14 @@ function onMedium(m) {
   if (p && p.medium !== m) pipeEdit((o) => setPipeMedium(o, applied.value, p.id, m), '改介质', `介质改成 ${MEDIA[m]}`)
 }
 function askGiveBack() { ask.value = { title: '把管道交还自动？', text: `手画的管道会全部丢掉，管道回到按设备清单自动连。可以撤销（${kbd('⌘Z')}）。`,
-  acts: [{ label: '交还自动', variant: 'destructive', run: () => { act(giveBackPipes(h.value.present), '把管道交还自动'); selPipe.value = null; say('管道已交还自动') } }] } }
+  acts: [{ label: '交还自动', variant: 'destructive', run: () => { act(giveBackPipes(h.value.present), '把管道交还自动'); asked = false; selPipe.value = null; say('管道已交还自动') } }] } }
 function setTool(t) { if (!editing.value || preview.value) return; tool.value = t; if (t === 'pipe') { placing.value = null; say('管道工具：从一个接口拖到另一个接口') } else say('选择工具') }
 // 串进管道：放下的示意图元（左栏拖来的 / 图上挪过去的）压在一根管道上 → 加 / 挪 + 断管串进去，一步
-function insertInto(pipeId, id, base, label, text) {
+function insertInto(pipeId, id, base, label, text, done) {
   const dev = { id, template: addedOf(base).find((a) => a.id === id)?.template }
-  if (!inlinePorts(dev)) return act(base, label)
+  if (!inlinePorts(dev)) { act(base, label); done?.(); return }
   const nid = newPipeId(pipes.value.map((p) => p.id))
-  pipeEdit(() => splitPipe(base, applied.value, pipeId, dev, nid), label, text)
+  pipeEdit(() => splitPipe(takeover(base, applied.value, auto.value), applied.value, pipeId, dev, nid), label, text, done)
 }
 // ⇧P：选中设备后用键盘连管道（§6）
 function openKeyPipe() { if (!editing.value || preview.value) return; if (!sel.value) { toast('先选中一台设备，再按 ⇧P 连管道'); return } keyPipe.value = true }
@@ -663,7 +670,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
-          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="pipes.length" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @give-back="askGiveBack" />
+          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @give-back="askGiveBack" />
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />

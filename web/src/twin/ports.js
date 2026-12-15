@@ -102,7 +102,7 @@ export function inlinePorts(dev) {
  * 有折线（view2d.pipes）照折线；没有的自动走线（routePts）。管道是手画的图（topology.pipes_mode = manual）按接口走：
  * 接口位置来自本表，从一台的进口画到另一台的出口（流向对调过的）时按正常方向走线再倒过来，路线不变、只是流向反了；
  * 其余的图照看板原来的走法（两端类型的进 / 出偏移，不看接口），现有的图不变（twin-routes-golden 钉住）。
- * 同一对设备之间没有折线的多根管道只画一根（自动走线会重合，同自动排布图的 links）。
+ * 同一对设备之间没有折线的多根管道只画一根（自动走线会重合，同自动排布图的 links）；手画的图每根都画，不然画了看不见、也点不到。
  */
 export function routes2D(layout, avoid = []) {
   const V = layout.view2d || {}, look = autoLook(layout)
@@ -114,7 +114,7 @@ export function routes2D(layout, avoid = []) {
   const byPort = layout.topology?.pipes_mode === 'manual'
   for (const p of pipes2D(layout)) {
     const ab = `${p.a[0]}>${p.b[0]}`
-    if (!V.pipes?.[p.id] && seen.has(ab)) continue
+    if (!byPort && !V.pipes?.[p.id] && seen.has(ab)) continue
     let pts = V.pipes?.[p.id]
     if (!pts) {
       seen.add(ab)

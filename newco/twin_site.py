@@ -421,7 +421,7 @@ def compile_site(raw: dict, templates: dict | None = None, quiet_ends=()) -> dic
 
     keep = {k: v for k, v in raw.items() if k not in ("assets", "bindings", "topology", "views", "schema", "links", "signals")}
     return {**keep, "version": 2, "schema": SCHEMA_V2, "devices": devices, "links": links, "signals": signals,
-            "topology": {"pipes": pipes, "power": power, "comm": comm},
+            "topology": {"pipes": pipes, "power": power, "comm": comm, **({"pipes_mode": "manual"} if topo.get("pipes_mode") == "manual" else {})},
             "scene": {**v3, "place": place}, "display": display, **({"view2d": v2d} if v2d else {}), "issues": issues}
 
 

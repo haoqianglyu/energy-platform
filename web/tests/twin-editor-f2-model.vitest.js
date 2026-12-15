@@ -5,9 +5,10 @@ import { describe, test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { freeze2D } from '../src/twin/state.js'
+import { routes2D } from '../src/twin/ports.js'
 import {
   OVERLAY_SCHEMA, emptyOverlay, applyOverlay, takeover, isManual, currentPipes, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium,
-  giveBackPipes, splitPipe, deleteElement, addElement, hideNode, restoreNode, usedPorts, pipesNow, newPipeId,
+  giveBackPipes, splitPipe, deleteElement, addElement, hideNode, restoreNode, usedPorts, pipesNow, newPipeId, livePipes, brokenPipes, dropBroken,
 } from '../src/admin/twin-editor/model.js'
 import { initHistory, commit, undo } from '../src/admin/twin-editor/history.js'
 
@@ -104,15 +105,62 @@ describe('删设备连带删管道；串进管道 = 一根变两根，删掉 = �
     const ov = connectPipe(addElement(emptyOverlay(), SHOP, [1200, 300], ctx), lay(addElement(emptyOverlay(), SHOP, [1200, 300], ctx)), { id: 'q1', from: { id: 'hdr', port: 'b2' }, to: { id: SHOP.id, port: 'a' } }, OWN)
     expect(deleteElement(ov, SHOP.id).topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5'])
   })
-  test('管道归人管时隐藏本站设备：连着它的管道拿掉（服务端不会自动收起），恢复时放回去；自动时不动管道（服务端自己收起 / 接通）', () => {
-    const m = takeover(emptyOverlay(), lay())
-    const { overlay: o, stash } = hideNode(m, 'hdr')
-    expect(o.topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3'])
-    expect(stash.pipes.map((p) => p.id)).toEqual(['p4', 'p5'])
-    expect(restoreNode(o, 'hdr', stash).topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5'])
+  test('管道归人管时隐藏本站设备：连着它的管道留在改动层里，图上不画、不占接口；恢复后原样回来（不靠本次打开的记录，重新打开也一样）', () => {
+    const m = takeover(emptyOverlay(), lay()), { overlay: o } = hideNode(m, 'hdr')
+    expect(o.topology.pipes).toEqual(m.topology.pipes)
+    expect(lay(o).topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3'])
+    expect(livePipes(o, lay(o)).map((p) => p.id)).toEqual(['p1', 'p2', 'p3'])
+    expect(brokenPipes(o, lay(o), OWN)).toEqual([])
+    expect(restoreNode(o, 'hdr', undefined, AIR, OWN)).toEqual(m)
+    // 两台相连的都隐藏，先后恢复：管道都回来
+    const two = hideNode(hideNode(m, 'hdr').overlay, 'ws').overlay
+    expect(lay(restoreNode(restoreNode(two, 'hdr'), 'ws')).topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5'])
     expect(hideNode(emptyOverlay(), 'hdr').overlay.topology).toBeUndefined()
     // 自动时隐藏一进一出的总管：即时合并把储气罐直接接到车间（同后端 _bridge）
     expect(lay(hideNode(emptyOverlay(), 'hdr').overlay).topology.pipes.at(-1)).toMatchObject({ id: 'p4+p5', a: ['v1', 'out'], b: ['ws', 'a'] })
+  })
+  test('隐藏期间它那头的口接了别的管：恢复时让着新管，旧管不要了', () => {
+    const add = addElement(emptyOverlay(), SHOP, [1200, 300], ctx), o = hideNode(takeover(add, lay(add)), 'hdr').overlay
+    const c = connectPipe(o, lay(o), { id: 'q', from: { id: 'v1', port: 'out' }, to: { id: SHOP.id, port: 'a' } }, OWN)
+    expect(lay(c).topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'q'])
+    expect(restoreNode(c, 'hdr', undefined, AIR, OWN).topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p5', 'q'])
+  })
+  test('管道自动时隐藏总管，再动管道接管，再恢复总管：替它接通的那根换回原来的两根', () => {
+    const h0 = hideNode(emptyOverlay(), 'hdr').overlay, t = setPipeMedium(takeover(h0, lay(h0), AIR), lay(h0), 'p1', 'water')
+    expect(lay(t).topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4+p5'])
+    const r = restoreNode(t, 'hdr', undefined, AIR, OWN)
+    expect(lay(r).topology.pipes.map((p) => p.id).sort()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5'])
+    expect(r.topology.pipes.find((p) => p.id === 'p1').medium).toBe('water')
+  })
+  test('串进过滤器 → 隐藏总管 → 删过滤器 → 恢复总管：储气罐直接接回总管，没有断头管道占着口', () => {
+    const add = addElement(emptyOverlay(), FILTER, [800, 300], ctx), s = splitPipe(add, lay(add), 'p4', FILTER, 'p-new')
+    const r = restoreNode(deleteElement(hideNode(s, 'hdr').overlay, FILTER.id), 'hdr', undefined, AIR, OWN)
+    expect(r.topology.pipes).toEqual(takeover(emptyOverlay(), lay()).topology.pipes)
+  })
+  test('断头管道（设备清单里删了一头）：不占接口，能清掉；清掉后别的管道不动', () => {
+    const o = takeover(emptyOverlay(), lay())
+    o.topology.pipes[4] = { ...o.topology.pipes[4], to: 'gone-1:a' }
+    expect(brokenPipes(o, lay(o), OWN).map((p) => p.id)).toEqual(['p5'])
+    expect(canConnect(o, lay(o), { id: 'hdr', port: 'b' }, { id: 'ws', port: 'a' })).toEqual({ ok: true })
+    const d = dropBroken(o, lay(o), OWN)
+    expect(d.topology.pipes.map((p) => p.id)).toEqual(['p1', 'p2', 'p3', 'p4']); expect(brokenPipes(d, lay(d), OWN)).toEqual([])
+  })
+  test('手画的图合并后带 pipes_mode（走线按接口）：对调只是流向反过来、路线不绕圈；同一对设备的两根都画', () => {
+    const ov = emptyOverlay(), full = (o) => { const l = lay(o); return { ...l, view2d: { ...l.view2d, nodes: freeze2D(AIR) } } }
+    expect(lay(ov).topology.pipes_mode).toBeUndefined()
+    const t = takeover(ov, lay()), s = swapPipe(ov, lay(), 'p4'), at = (o, id) => routes2D(full(o)).find((r) => r.p.id === id)?.pts
+    expect(lay(t).topology.pipes_mode).toBe('manual')
+    expect(at(s, 'p4')).toEqual([...at(t, 'p4')].reverse())
+    const H = (id) => ({ id, template: 'header.water', type: 'water_header' })
+    const L = { devices: [H('a'), H('b')], topology: { pipes_mode: 'manual', pipes: [{ id: '1', a: ['a', 'out1'], b: ['b', 'in1'] }, { id: '2', a: ['a', 'out2'], b: ['b', 'in2'] }] }, view2d: { nodes: { a: [100, 100], b: [500, 100] } } }
+    expect(routes2D(L).map((r) => r.p.id)).toEqual(['1', '2'])
+    expect(routes2D({ ...L, topology: { pipes: L.topology.pipes } }).map((r) => r.p.id)).toEqual(['1'])
+  })
+  test('交还自动：手画时加宽过的接口一起收回，改过的名字留着', () => {
+    const add = addElement(emptyOverlay(), SHOP, [1200, 300], ctx)
+    const o = connectPipe({ ...add, assets: { ...add.assets, patch: { hdr: { name: '主管' } } } }, lay(add), { id: 'q', from: { id: 'hdr', port: 'b2' }, to: { id: SHOP.id, port: 'a' } }, OWN)
+    expect(o.assets.patch.hdr.ports).toEqual(['a', 'b', 'b2'])
+    expect(giveBackPipes(o).assets.patch).toEqual({ hdr: { name: '主管' } })
   })
   test('过滤器串进储气罐 → 总管那根：p4 接到过滤器进口，新的一根从过滤器出口接到总管；删掉过滤器两根并回原来的 p4', () => {
     const add = addElement(emptyOverlay(), FILTER, [800, 300], ctx)

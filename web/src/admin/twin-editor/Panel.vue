@@ -20,8 +20,8 @@ const props = defineProps({ layout: Object, auto: Object, selected: String, unpl
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
-  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 } })
-const emit = defineEmits(['select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
+  pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 } })
+const emit = defineEmits(['drop-broken', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
   'medium', 'swap', 'delete-pipe', 'give-back'])
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
 const MEDS = [['air', '压缩空气'], ['water', '水'], ['chw_s', '冷冻水 · 供'], ['chw_r', '冷冻水 · 回'], ['cw_s', '冷却水 · 供'], ['cw_r', '冷却水 · 回']]
@@ -170,6 +170,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <span class="text-[13px]">{{ manual ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
           <button v-if="manual" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
         <p v-if="manual" class="mt-1 text-xs leading-relaxed text-muted-foreground">以后新加的设备要自己连。</p>
+        <p v-if="broken" class="mt-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipes-broken">有 {{ broken }} 根管道的另一头已经不在图上，看板不画。<button type="button" class="ml-1 font-medium text-primary hover:underline" data-testid="twin-pipes-drop-broken" @click="emit('drop-broken')">清掉</button></p>
       </section>
       <ul class="min-h-0 flex-1 space-y-1 overflow-y-auto p-2" aria-label="设备清单" data-testid="twin-dev-list">
         <li v-for="r in rows" :key="r.id" class="flex items-center gap-1 rounded-lg pr-1" :data-state="r.state" :data-id="r.id"

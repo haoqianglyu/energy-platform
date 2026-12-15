@@ -40,7 +40,7 @@ const SHOP = { id: 'm-shop0001', template: 'zone.workshop', name: '喷涂车间'
 // 草稿：固化过的整张图 + 一个还没接管的喷涂车间（在用气车间下面）
 const DRAFT = { schema: OVERLAY_SCHEMA, assets: { add: [SHOP] }, views: { '2d': { nodes: { ...pos, [SHOP.id]: [pos.ws[0], pos.ws[1] + 220] } } } }
 const TPL = [{ name: 'filter.line', label: '管道过滤器', type: 'filter' }, { name: 'zone.workshop', label: '用气车间（示意）', type: 'workshop' }, { name: 'manifold.block', label: '分气块', type: 'header' }]
-async function open({ draft = DRAFT } = {}) {
+async function open({ draft = DRAFT, exportFn } = {}) {
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   me.value = fixtureMe('platform_admin')
   Object.assign(api, {
@@ -52,6 +52,7 @@ async function open({ draft = DRAFT } = {}) {
     twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })),
     twinLibrary: vi.fn(async () => ({ templates: TPL, points: [] })),
   })
+  if (exportFn) api.twinExport = exportFn
   const routes = [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }]
   const router = createRouter({ history: createMemoryHistory(), routes }); router.push('/projects/21/twin'); await router.isReady()
   const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle()
@@ -164,6 +165,29 @@ describe('选中管道：右栏、对调、介质、删（§4.2、§4.6）', () 
   test('悬空管道（一端的设备不在了）：还接着的那一端画红圈', async () => {
     await open({ draft: { ...DRAFT, topology: { pipes_mode: 'manual', pipes: [{ id: 'p1', from: 'c1:out', to: 'gone:a', medium: 'air' }] } } })
     expect($$('twin-dangling').length).toBe(1)
+    const c = $('twin-dangling').querySelector('circle')
+    expect(+c.getAttribute('cx')).toBeGreaterThan(pos.c1[0])   // 画在出口上，不在设备中心
+    expect($('twin-pipes-broken').textContent).toContain('有 1 根管道的另一头已经不在图上')
+    $('twin-pipes-drop-broken').click(); await settle()
+    expect($$('twin-dangling').length).toBe(0); expect($('twin-pipes-broken')).toBeNull(); expect((await save()).topology.pipes).toEqual([])
+  })
+  test('交还自动以后再动管道：重新问一次', async () => {
+    const { cv } = await open()
+    const pickP8 = async () => { cv.vm.$emit('pick-pipe', 'p8'); await settle() }
+    await pickP8(); await press('x'); ask('继续').click(); await settle()
+    cv.vm.$emit('pick-pipe', null); await settle()   // 没选中东西时右栏才是「这张图」
+    $('twin-pipes-giveback').click(); await settle(); ask('交还自动').click(); await settle()
+    await pickP8(); await press('x')
+    expect(ask('继续')).not.toBeNull()
+  })
+  test('接口清单没读到：连管道时再读一次，还读不到就不连、说清楚；读到了照常连', async () => {
+    const ok = async () => ({ assets: [{ id: 'hdr', ports: ['a', 'b'] }] }), ends = { from: { id: 'hdr', port: 'b2' }, to: { id: SHOP.id, port: 'a' } }
+    const { cv } = await open({ exportFn: async (sid, src) => { if (src?.source === 'auto') throw new Error('断网'); return ok() } })
+    cv.vm.$emit('connect', ends); await settle()
+    expect(ask('继续')).toBeNull(); expect(toasts.at(-1)).toContain('接口清单没读到')
+    api.twinExport = ok
+    cv.vm.$emit('connect', ends); await settle(); ask('继续').click(); await settle()
+    expect((await save()).assets.patch).toEqual({ hdr: { ports: ['a', 'b', 'b2'] } })
   })
 })
 
@@ -193,7 +217,9 @@ describe('串进管道（§4.2）', () => {
     ptr(window, 'pointermove', screen([x, y])); await settle()
     expect($('twin-pipe-insert')?.dataset.id).toBe('p9'); expect(hint()).toContain('串进这根管道')
     ptr(window, 'pointerup', screen([x, y])); await settle()
+    expect($('twin-said').textContent).not.toContain('已加上')   // 还没点「继续」：不念
     ask('继续').click(); await settle()
+    expect($('twin-said').textContent).toContain('串进了这根管道')
     const id = cv.props('layout').devices.find((d) => d.template === 'filter.line' && d.id.startsWith('m-')).id
     const o = await save(), ps = o.topology.pipes
     expect(ps.find((p) => p.id === 'p9')).toEqual({ id: 'p9', from: 'hdr:b', to: `${id}:in`, medium: 'air' })

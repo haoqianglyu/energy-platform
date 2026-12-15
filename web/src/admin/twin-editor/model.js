@@ -101,19 +101,15 @@ export function hideNode(ov, id) {
     const v = getIn(o, [...path, id])
     if (v !== undefined) { stash[k] = v; unsetIn(o, [...path, id]) }
   }
-  // F2：管道归人管时服务端不会自动收起连着它的管（只会逐根报「一端图上没有」），这里一起拿掉，恢复时放回去
-  if (isManual(o)) {
-    const gone = manualPipes(o).filter((p) => endOf(p.from)?.[0] === id || endOf(p.to)?.[0] === id)
-    if (gone.length) { stash.pipes = gone; o.topology.pipes = o.topology.pipes.filter((p) => !gone.includes(p)) }
-  }
+  // F2：管道归人管时，连着它的管道留在改动层里（两边都先不画、不占接口），恢复后原样回来；存过、重新打开也不会丢
   const hide = getIn(o, ['assets', 'hide'])
   if (!Array.isArray(hide)) setIn(o, ['assets', 'hide'], [id])
   else if (!hide.includes(id)) hide.push(id)
   return { overlay: o, stash }
 }
 
-/** 恢复：assets.hide 去掉 id；有 stash（本次打开期间隐藏的）就把拿掉的项放回去（已有的不覆盖） */
-export function restoreNode(ov, id, stash) {
+/** 恢复：assets.hide 去掉 id；有 stash（本次打开期间隐藏的）就把拿掉的项放回去（已有的不覆盖）。auto / own：自动底图、它收窄过的接口（同 applyOverlay） */
+export function restoreNode(ov, id, stash, auto, own) {
   const o = clone(ov), hide = getIn(o, ['assets', 'hide'])
   if (Array.isArray(hide)) {
     const left = hide.filter((h) => h !== id)
@@ -123,10 +119,20 @@ export function restoreNode(ov, id, stash) {
   for (const [k, path] of Object.entries(HIDE_DROP)) {
     if (stash?.[k] !== undefined && getIn(o, [...path, id]) === undefined) setIn(o, [...path, id], clone(stash[k]))
   }
-  if (Array.isArray(stash?.pipes) && isManual(o)) {   // 隐藏时一起拿掉的管道：两头的口还空着、id 没被占的放回去
-    const ps = manualPipes(o), used = usedPorts(ps), ids = new Set(ps.map((p) => p.id))
-    for (const p of stash.pipes) if (!used.has(p.from) && !used.has(p.to) && !ids.has(p.id)) o.topology.pipes.push(clone(p))
+  if (!isManual(o)) { unsetIn(o, ['assets', 'patch', id, 'ports']); return o }   // ports 只在手画管道时加宽过，交还自动以后不带回来
+  // 连着它的管道跟着回来：自动时替它接通的那根（id 是「a+b」，两头正是 a、b 的头）换回原来的两根；口这段时间接了别的管的，那根不要了
+  const ps = manualPipes(o), mine = ps.filter((p) => touches(p, id)), byId = new Map(ps.map((p) => [p.id, p])), hid = hiddenOf(o)
+  const bridged = (p) => {
+    const parts = String(p.id ?? '').split('+').map((k) => byId.get(k)).filter(Boolean)
+    const ends = new Set(parts.flatMap((x) => [x.from, x.to]))
+    return parts.length > 1 && parts.some((x) => mine.includes(x)) && ends.has(p.from) && ends.has(p.to)
   }
+  const rest = ps.filter((p) => !mine.includes(p) && !bridged(p))
+  const used = usedPorts(rest.filter((p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0]))))
+  const back = mine.filter((p) => !used.has(p.from) && !used.has(p.to))
+  o.topology.pipes = ps.filter((p) => rest.includes(p) || back.includes(p))
+  const dev = auto?.devices?.find((d) => d.id === id)
+  if (dev) for (const p of back) for (const e of [endOf(p.from), endOf(p.to)]) if (e?.[0] === id && templatePorts(dev).includes(e[1])) widen(o, dev, e[1], own)
   return o
 }
 
@@ -416,7 +422,7 @@ function manualMerge(lay, ov, own, ot) {
     used.add(p.from); used.add(p.to)
     pipes.push({ ...p, id: pid, a, b, kind })
   })
-  lay.topology = { ...obj(lay.topology), pipes }
+  lay.topology = { ...obj(lay.topology), pipes, pipes_mode: 'manual' }   // 同 compile_site：routes2D 看它决定按接口走线
 }
 
 /** 图上现在的管道 → 改动层格式（id 不变）。编译后的布局有 topology.pipes 就用它；旧布局只有工艺连线 links（看板模拟数据）时
@@ -439,15 +445,40 @@ export function currentPipes(layout) {
 }
 /** 现在在用的管道（改动层格式）：人管的用改动层的，自动的按图上现在的 */
 export const pipesNow = (ov, layout) => (isManual(ov) ? manualPipes(ov) : currentPipes(layout))
+const touches = (p, id) => endOf(p.from)?.[0] === id || endOf(p.to)?.[0] === id
+const hiddenOf = (ov) => new Set(arr(getIn(ov, ['assets', 'hide'])).filter((h) => typeof h === 'string'))
+/** 两头都还在图上的管道：占接口的只有它们。连着隐藏设备的（先不画、恢复后回来）、连着已经没了的设备的不占 */
+export function livePipes(ov, layout) {
+  const devs = new Map(arr(layout?.devices).map((d) => [d.id, d]))
+  const on = (e) => { const m = endOf(e), d = m && devs.get(m[0]); return !!d && templatePorts(d).includes(m[1]) }
+  return pipesNow(ov, layout).filter((p) => on(p.from) && on(p.to))
+}
+/** 断头管道：人管的管道里有一头的设备、接口已经没了（设备清单里删了、换了模板）。连着隐藏设备的不算 */
+export function brokenPipes(ov, layout, own) {
+  if (!isManual(ov)) return []
+  const devs = new Map(arr(layout?.devices).map((d) => [d.id, d])), hid = hiddenOf(ov)
+  const on = (e) => { const m = endOf(e); return !!m && allowedPorts(devs.get(m[0]), ov, own).includes(m[1]) }
+  return manualPipes(ov).filter((p) => ![p.from, p.to].some((e) => hid.has(endOf(e)?.[0])) && !(on(p.from) && on(p.to)))
+}
+/** 清掉断头管道（连同手工走线） */
+export function dropBroken(ov, layout, own) {
+  const o = clone(ov), bad = new Set(brokenPipes(o, layout, own))
+  if (!bad.size) return o
+  o.topology.pipes = o.topology.pipes.filter((p) => !bad.has(p))
+  dropRoutes(o, [...bad].map((p) => p.id).filter((k) => typeof k === 'string'))
+  return o
+}
 /** 已经接了管的接口 "节点:接口" */
 export const usedPorts = (pipes) => new Set(pipes.flatMap((p) => [p.from, p.to]).filter((e) => typeof e === 'string'))
 
-/** 第一次动管道：pipes_mode = manual，图上现在的全部管道（id 不变）抄进 topology.pipes；已经是人管的原样返回（复制一份） */
-export function takeover(ov, layout) {
+/** 第一次动管道：pipes_mode = manual，图上现在的全部管道（id 不变）抄进 topology.pipes；已经是人管的原样返回（复制一份）。
+ *  auto（自动底图）给了：连着隐藏设备的那几根也抄进来（先不画），恢复它时管道才回得来 */
+export function takeover(ov, layout, auto) {
   const o = clone(ov)
   if (isManual(o)) return o
   setIn(o, [...TOPO, 'pipes_mode'], 'manual')
-  o.topology.pipes = currentPipes(layout)
+  const now = currentPipes(layout), ids = new Set(now.map((p) => p.id)), hid = hiddenOf(o)
+  o.topology.pipes = hid.size && auto ? [...now, ...currentPipes(auto).filter((p) => !ids.has(p.id) && [p.from, p.to].some((e) => hid.has(endOf(e)[0])))] : now
   return o
 }
 
@@ -460,7 +491,7 @@ export function canConnect(ov, layout, from, to) {
     if (!templatePorts(d).includes(e.port)) return { ok: false, why: 'port' }
   }
   if (from.id === to.id) return { ok: false, why: 'self' }
-  const used = usedPorts(pipesNow(ov, layout))
+  const used = usedPorts(livePipes(ov, layout))
   if (used.has(ref(from.id, from.port)) || used.has(ref(to.id, to.port))) return { ok: false, why: 'used' }
   return { ok: true }
 }
@@ -514,18 +545,23 @@ export function setPipeMedium(ov, layout, id, medium) {
   if (p && medium in MEDIA) p.medium = medium
   return o
 }
-/** 把管道交还自动：topology 整段删掉、views.2d.pipes 删掉 */
+/** 把管道交还自动：topology 整段删掉、views.2d.pipes 删掉；手画时加宽过的接口（assets.patch.ports，只有 widen 会写）也收回，免得和自动管道抢口、误报没接 */
 export function giveBackPipes(ov) {
   const o = clone(ov)
   delete o.topology
   unsetIn(o, ['views', '2d', 'pipes'])
+  for (const id of Object.keys(obj(getIn(o, ['assets', 'patch'])))) unsetIn(o, ['assets', 'patch', id, 'ports'])
   return o
 }
 /** 把一进一出的图元串进管道：这根管断成两段，前一段 id 不变、接到图元的进口，后一段（newId）从图元的出口接到原来的终点；
  *  介质、kind 照旧。dev：图元（要模板），不是一进一出、管道不在、图元的口已经接了管 → 原样（复制一份） */
 export function splitPipe(ov, layout, pipeId, dev, newId) {
-  const o = takeover(ov, layout), inl = inlinePorts(dev), i = o.topology.pipes.findIndex((p) => p.id === pipeId)
+  const o = takeover(ov, layout), inl = inlinePorts(dev)
+  let i = o.topology.pipes.findIndex((p) => p.id === pipeId)
   if (!inl || i < 0) return o
+  const live = new Set(livePipes(o, layout).map((p) => p.id)), at = o.topology.pipes[i]
+  o.topology.pipes = o.topology.pipes.filter((p) => p === at || !touches(p, dev.id) || live.has(p.id))   // 它身上连着隐藏设备的旧管道让位
+  i = o.topology.pipes.indexOf(at)
   const used = usedPorts(o.topology.pipes)
   if (used.has(ref(dev.id, inl.in)) || used.has(ref(dev.id, inl.out))) return o
   const p = o.topology.pipes[i]
