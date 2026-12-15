@@ -2,8 +2,8 @@
 import { agentModelsOn } from './models.js'
 import { replyLost } from './profileImport.js'
 
-/** 提交没收到回复时隔多久查一次、查几次：后台检查最长约半分钟，合起来要比它长 */
-export const LOST_POLL = { ms: 5000, times: 8 }
+/** 提交没收到回复时隔多久查一次、查几次（后台检查最长约半分钟，合起来要比它长）；wait = 读一次提交记录最多等多久 */
+export const LOST_POLL = { ms: 5000, times: 8, wait: 10000 }
 export const noReply = (e) => replyLost(e) && e?.code !== 'service_unavailable'
 
 /** 开关只认 /api/admin/me 的 features.model_review === true */
