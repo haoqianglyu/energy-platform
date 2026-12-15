@@ -144,10 +144,13 @@ def submission_withdraw(submission_id: Annotated[int, Path(description="提交�
             raise ApiError(403, "只能撤回自己的提交", "out_of_scope")
         if body.confirm is not True:
             raise ApiError(400, "confirm: 必须为 true", "confirm_required")
-        with c.transaction():
-            if not c.execute("UPDATE model_submission SET status = 'withdrawn' WHERE id = %s AND status = 'pending' RETURNING id", (submission_id,)).fetchone():
-                raise ApiError(409, "这张提交单不是待审核状态", "state_changed")
-            _audit(c, request, "model.submit_withdraw", "model_submission", submission_id, r[0], {"model_id": r[0]})
+        try:
+            with c.transaction():
+                if not c.execute("UPDATE model_submission SET status = 'withdrawn' WHERE id = %s AND status = 'pending' RETURNING id", (submission_id,)).fetchone():
+                    raise ApiError(409, "这张提交单不是待审核状态", "state_changed")
+                _audit(c, request, "model.submit_withdraw", "model_submission", submission_id, r[0], {"model_id": r[0]})
+        except pg_errors.DeadlockDetected:
+            raise ApiError(409, "型号正被其他操作使用，请稍后重试", "state_changed") from None
         return _out(c.execute(_SQL + " WHERE s.id = %s", (submission_id,)).fetchone())
 
 
@@ -179,11 +182,19 @@ class SimilarModelOut(BaseModel):
     same_no: bool = _F("true = 系列或规格的型号号和这个型号相同；在同一个公共品牌下就通过不了")
 
 
+class ProfileNoteOut(BaseModel):
+    profile_id: int = _F("点表版本 id")
+    variant: str = _F("用法编码")
+    version: int = _F("版本号")
+    note: str = _F("备注")
+
+
 class SubmissionDetailOut(SubmissionOut):
     snapshot: dict[str, Any] = _F("提交时的内容：model、brand、specs、variants、profiles（点表版本 id 和内容哈希）")
     changed: list[str] = _F("提交后被改过的部分（型号、品牌、规格、用法、已发布的点表），不为空就通过不了；只在待审核时算，其余状态为空")
     brand_private: bool = _F("型号现在挂在服务商的私有品牌下：通过时要选品牌转公共还是并入公共品牌")
-    similar: list[SimilarModelOut] = _F("公共库里型号号相同的，和同品牌下型号号相近的，最多 20 个")
+    similar: list[SimilarModelOut] = _F("公共库里型号号相同的，和同品牌下型号号相近的，最多 20 个；同品牌默认按型号现在的品牌，给了参数 brand_id 按那个品牌")
+    profile_notes: list[ProfileNoteOut] = _F("已发布点表版本里写了备注的。备注通过后也公开，审核时看看有没有客户名、项目名")
 
 
 class SubmissionApproveBody(ConfirmBody):
@@ -228,7 +239,7 @@ def _close(c, P, sid: int, status: str, comment: str) -> None:
 
 @router.get("/api/admin/model-submissions/{submission_id}", tags=[T.MODELS], response_model=SubmissionDetailOut, summary="审核详情",
             responses=_errs(_GONE), openapi_extra=_REVIEW)
-def submission_detail(submission_id: _Sid, request: Request):
+def submission_detail(submission_id: _Sid, request: Request, brand_id: int | None = Query(None, ge=1, le=2**31 - 1, description="打算并入的公共品牌：similar 按它找相近的")):
     """只给平台：提交时的内容、规范检查、实测证据，提交后有没有被改过，公共库里有没有同号、相近的型号。点表内容看型号详情。"""
     _gate()
     with A.pool.connection() as c:
@@ -237,7 +248,10 @@ def submission_detail(submission_id: _Sid, request: Request):
         snap = c.execute("SELECT snapshot FROM model_submission WHERE id = %s", (submission_id,)).fetchone()[0]
         bid, private = c.execute("SELECT b.id, b.owner_agent_id IS NOT NULL FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.id = %s", (r[1],)).fetchone()
         return {**_out(r), "snapshot": snap, "changed": model_review.changed(snap, model_review.snapshot(c, r[1])) if r[3] == "pending" else [],
-                "brand_private": private, "similar": model_review.similar(c, r[1], bid)}
+                "brand_private": private, "similar": model_review.similar(c, r[1], brand_id or bid),
+                "profile_notes": [dict(zip(("profile_id", "variant", "version", "note"), x)) for x in c.execute(
+                    "SELECT p.id, v.code, p.version, p.note FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
+                    "WHERE p.model_id = %s AND p.status = 'published' AND p.note <> '' ORDER BY v.id, p.version DESC", (r[1],))]}
 
 
 @router.post("/api/admin/model-submissions/{submission_id}/approve", tags=[T.MODELS], response_model=SubmissionOut, summary="通过提交",
@@ -299,8 +313,8 @@ def _approve_brand(c, mid: int, old: int, body: SubmissionApproveBody) -> int:
     r = c.execute("SELECT owner_agent_id, status FROM device_brand WHERE id = %s FOR SHARE", (new,)).fetchone()
     if body.brand == "merge" and (not r or r[0] is not None):
         raise ApiError(422, "brand_id: 要选一个公共品牌", "validation_failed")
-    if r[1] != "active" or not c.execute(
-            "SELECT 1 FROM device_category g JOIN device_model m ON m.category_code = g.code WHERE m.id = %s AND g.status = 'active'", (mid,)).fetchone():
+    cat = c.execute("SELECT g.status FROM device_category g JOIN device_model m ON m.category_code = g.code WHERE m.id = %s FOR SHARE OF g", (mid,)).fetchone()[0]
+    if r[1] != "active" or cat != "active":
         raise ApiError(409, "品牌或类别已停用，通过了别人也看不到，请先启用", "conflict")
     return new
 

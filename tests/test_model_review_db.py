@@ -9,6 +9,7 @@ from unittest import mock
 from psycopg.types.json import Jsonb
 
 from newco import api  # noqa: F401  先加载 api（路由由它挂载）
+from newco import api_admin_models as M
 from newco import model_review as R
 from tests import test_agent_models_db as T
 
@@ -378,6 +379,55 @@ class ReviewDbTest(T.AgentModelsDbTest):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual((self.model(), self.q("SELECT brand_id, owner_agent_id FROM model_spec WHERE id = %s", self.x["s"])), (("public", None, self.brand), (self.brand, None)))
         self.assertEqual(self.q("SELECT owner_agent_id FROM device_brand WHERE id = %s", b)[0], self.A)
+
+    def test_parts_merge_clash_and_switch(self):
+        b = self.private_brand()
+        sid, m = self.pending(), self.x["m"]
+        self.su.execute("UPDATE model_profile SET note = '给张三厂里用的' WHERE id = %s", (self.pid,))
+        d = self.other("platform", "GET", f"/{sid}").json()
+        self.assertEqual((d["profile_notes"], d["changed"]), ([{"profile_id": self.pid, "variant": "default", "version": 3, "note": "给张三厂里用的"}], []))
+        self.assertEqual([d["similar"], [x["id"] for x in self.other("platform", "GET", f"/{sid}?brand_id={self.brand}").json()["similar"] if x["id"] == self.models["pub"]["m"]]],
+                         [[], [self.models["pub"]["m"]]])
+        for sql, oid, part in (("UPDATE device_model SET note = 'x' WHERE id = %s", m, "型号"), ("UPDATE device_brand SET name = 'zz改' WHERE id = %s", b, "品牌"),
+                               ("UPDATE model_variant SET note = 'x' WHERE id = %s", self.x["v"], "用法"), ("UPDATE model_profile SET status = 'retired' WHERE id = %s", self.pid, "已发布的点表")):
+            with self.su.transaction(force_rollback=True):
+                self.su.execute(sql, (oid,))
+                self.assertEqual(self.other("platform", "GET", f"/{sid}").json()["changed"], [part])
+        with self.su.transaction(force_rollback=True):
+            self.su.execute("UPDATE model_spec SET model_no = (SELECT model_no FROM device_model WHERE id = %s) WHERE id = %s", (m, self.models["pub"]["s"]))
+            self.assertEqual(self.act(sid, "approve", brand="merge", brand_id=self.brand).json()["code"], "already_exists")
+        with mock.patch.dict(os.environ, {"MODEL_REVIEW": "0"}):
+            self.assertEqual([self.other("platform", "GET", f"/{sid}").status_code, self.act(sid, "approve").status_code, self.act(sid, "reject", comment="x").status_code], [404] * 3)
+
+    def test_approved_between_check_and_write(self):
+        """服务商的写请求过了归属检查，型号、品牌就转成公共的：写事务里再查归属，403 回滚。平台加规格等锁时型号被并走：409。"""
+        b, x = self.private_brand(), {**self.x, "pub": self.pid}
+        real, lock = R.check_frozen, M.registry.brand_lock
+
+        def approved(c, mid, lock=False):
+            real(c, mid, lock)
+            if not lock:
+                self.su.execute("UPDATE device_model SET visibility = 'public', owner_agent_id = NULL WHERE id = %s", (mid,))
+        for method, path, body, _ in self.writes(x):
+            with self.subTest(path=path), self.su.transaction(force_rollback=True), mock.patch.object(R, "check_frozen", approved):
+                n = self.q("SELECT count(*) FROM audit_log")[0]
+                self.assertEqual((self.req("A", method, path, json=body).status_code, self.q("SELECT count(*) FROM audit_log")[0]), (403, n))
+        real_b = R.check_brand_frozen
+
+        def published(c, bid, lock=False):
+            real_b(c, bid, lock)
+            if not lock:
+                self.su.execute("UPDATE device_brand SET owner_agent_id = NULL WHERE id = %s", (bid,))
+        with self.su.transaction(force_rollback=True), mock.patch.object(R, "check_brand_frozen", published):
+            self.assertEqual(self.req("A", "PATCH", f"/brands/{b}", json={"name": "改名"}).status_code, 403)
+
+        def merged(c, bid):
+            lock(c, bid)
+            self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (self.brand, x["m"]))
+        for method, path, body, _ in self.writes(x):
+            if "/specs" in path:
+                with self.subTest(path=path), self.su.transaction(force_rollback=True), mock.patch.object(M.registry, "brand_lock", merged):
+                    self.assertEqual(self.req("platform", method, path, json=body).json()["code"], "state_changed")
 
 
 # 只借夹具，不重跑父类的用例

@@ -483,13 +483,13 @@ def _writer(c, request, model_id: int | None = None, profile_id: int | None = No
         raise ApiError(403, "只能改自己的私有型号", "out_of_scope")
     if own and model_id is not None and not submitting:
         model_review.check_frozen(c, model_id)
-        request.state.model_own_write = True   # _audit 在写事务里再查一次
+        request.state.model_own_write = sc.agent_ids   # _audit 在写事务里再查一次
     if own and brand_id is not None and not c.execute(f"SELECT 1 FROM device_brand b WHERE b.id = %(id)s AND {model_vis.mine_brand_sql()}",
                                               {"id": brand_id, **model_vis.args(sc)}).fetchone():
         raise ApiError(403, "只能改自己的私有品牌", "out_of_scope")
     if own and brand_id is not None:
         model_review.check_brand_frozen(c, brand_id)
-        request.state.model_own_write = True
+        request.state.model_own_write = sc.agent_ids
     if body is not None:   # 先鉴权再看内容
         _storable(body)
     return P, sc
@@ -498,12 +498,15 @@ def _writer(c, request, model_id: int | None = None, profile_id: int | None = No
 def _audit(c, request, action: str, target_type: str, target_id, model_id: int, detail: dict):
     """型号库的写审计。私有型号的记在归属服务商名下：它看得到（包括平台改的），别家看不到。不传的话按操作人的服务商放行，
     管多家的账号改 B 家的会漏给 A 家（P2-06b 评审）。公共型号的只给平台看，平台账号兼着服务商授权也不落到那家的日志里。
-    每个写型号的事务都会走到这里，所以服务商的写也在这里拦「同时正在提交审核」（P2-09a）：抛错，整个事务回滚。"""
-    if getattr(request.state, "model_own_write", False):
+    每个写型号的事务都会走到这里，所以服务商的写也在这里拦「同时正在提交审核」（P2-09a）、「刚通过、已经转成公共的」（P2-09b）：抛错，整个事务回滚。"""
+    own = getattr(request.state, "model_own_write", None)
+    if own is not None:
         model_review.check_frozen(c, model_id, lock=True)
     else:
         model_review.write_lock(c, model_id)
     r = c.execute("SELECT owner_agent_id FROM device_model WHERE id = %s AND visibility = 'private'", (model_id,)).fetchone()
+    if own is not None and (r is None or r[0] not in own):
+        raise ApiError(403, "只能改自己的私有型号", "out_of_scope")
     audit(c, request, action, target_type, target_id, detail, agent_id=r[0] if r else None, platform_only=r is None)
 
 
@@ -935,8 +938,11 @@ def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: 
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         try:
             with c.transaction():
-                if getattr(request.state, "model_own_write", False):
+                own = getattr(request.state, "model_own_write", None)
+                if own is not None:
                     model_review.check_brand_frozen(c, brand_id, lock=True)
+                    if _brand_owner(c, brand_id) not in own:   # 等锁时审核通过，品牌已经转成公共的
+                        raise ApiError(403, "只能改自己的私有品牌", "out_of_scope")
                 _brand_dup(c, [v.get("code", ""), v.get("name", ""), *(a for a in v.get("aliases", []) if a not in old["aliases"])], owner, except_id=brand_id)
                 c.execute(f"UPDATE device_brand SET {sets}, updated_at = now() WHERE id = %(_id)s", {**v, "_id": brand_id})
                 audit(c, request, "model.brand_update", "device_brand", brand_id,
@@ -1305,6 +1311,8 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
                                "reason": f"发布点表 {r[11]} v{r[2]}"})
         except pg_errors.CheckViolation as e:
             raise ApiError(409, db_msg(e), "state_changed") from None
+        except pg_errors.DeadlockDetected:   # 和审核通过互等
+            raise ApiError(409, "型号正被其他操作使用，请稍后重试", "state_changed") from None
         return _profile(_get_profile(c, pid))
 
 
@@ -1505,6 +1513,13 @@ def _ident_clash(c, model_id: int, brand_id: int, model_no: str, brand_changed: 
                 raise ApiError(409, f"本系列的规格 {no} 和新品牌下的型号 {hit if isinstance(hit, str) else hit[0]} 重复", "already_exists")
 
 
+def _spec_lock(c, m: dict):
+    """拿品牌的查重锁，再核对型号还在这个品牌下：等锁时审核通过可能已经把它并入别的品牌（P2-09b），按旧品牌查重就白查了。"""
+    registry.brand_lock(c, m["brand_id"])
+    if c.execute("SELECT brand_id FROM device_model WHERE id = %s", (m["id"],)).fetchone()[0] != m["brand_id"]:
+        raise ApiError(409, "型号刚换了品牌，请刷新后重试", "state_changed")
+
+
 def _check_spec(c, m: dict, v: dict, except_id: int | None = None) -> list[tuple[int, str]]:
     """校验并就地规整 v 里出现的 suffix / model_no / variant_id，返回 [(状态码, 问题)]。"""
     errs = []
@@ -1603,7 +1618,7 @@ def spec_create(model_id: Annotated[int, Path(description="型号（系列）id"
         v = _spec_values(m, body)
         try:
             with c.transaction():
-                registry.brand_lock(c, m["brand_id"])
+                _spec_lock(c, m)
                 _raise_first(_check_spec(c, m, v))
                 registry.ensure_default_specs(c, model_id)
                 sid = _new_spec(c, request, m, v)
@@ -1633,7 +1648,7 @@ def spec_update(model_id: Annotated[int, Path(description="型号（系列）id"
             return old
         try:
             with c.transaction():
-                registry.brand_lock(c, m["brand_id"])
+                _spec_lock(c, m)
                 _raise_first(_check_spec(c, m, v, except_id=spec_id))
                 v = {k: x for k, x in v.items() if x != old[k]}
                 if not v:
@@ -1658,7 +1673,7 @@ def spec_batch(model_id: Annotated[int, Path(description="型号（系列）id")
         m, _ = _spec_model(c, request, model_id, body, create=True)
         try:
             with c.transaction():
-                registry.brand_lock(c, m["brand_id"])
+                _spec_lock(c, m)
                 rows = _batch_rows(c, m, body.items)
                 registry.ensure_default_specs(c, model_id)
                 ids = [_new_spec(c, request, m, v, via="batch") for v in rows]

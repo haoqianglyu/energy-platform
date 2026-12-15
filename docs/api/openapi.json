@@ -12466,6 +12466,38 @@
         "title": "ProfileLintOut",
         "type": "object"
       },
+      "ProfileNoteOut": {
+        "properties": {
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "profile_id": {
+            "description": "点表版本 id",
+            "title": "Profile Id",
+            "type": "integer"
+          },
+          "variant": {
+            "description": "用法编码",
+            "title": "Variant",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "profile_id",
+          "variant",
+          "version",
+          "note"
+        ],
+        "title": "ProfileNoteOut",
+        "type": "object"
+      },
       "ProfileOut": {
         "examples": [
           {
@@ -15106,6 +15138,14 @@
             "title": "Problems",
             "type": "array"
           },
+          "profile_notes": {
+            "description": "已发布点表版本里写了备注的。备注通过后也公开，审核时看看有没有客户名、项目名",
+            "items": {
+              "$ref": "#/components/schemas/ProfileNoteOut"
+            },
+            "title": "Profile Notes",
+            "type": "array"
+          },
           "review_comment": {
             "description": "审核意见",
             "title": "Review Comment",
@@ -15124,7 +15164,7 @@
             "title": "Reviewed At"
           },
           "similar": {
-            "description": "公共库里型号号相同的，和同品牌下型号号相近的，最多 20 个",
+            "description": "公共库里型号号相同的，和同品牌下型号号相近的，最多 20 个；同品牌默认按型号现在的品牌，给了参数 brand_id 按那个品牌",
             "items": {
               "$ref": "#/components/schemas/SimilarModelOut"
             },
@@ -15171,7 +15211,8 @@
           "snapshot",
           "changed",
           "brand_private",
-          "similar"
+          "similar",
+          "profile_notes"
         ],
         "title": "SubmissionDetailOut",
         "type": "object"
@@ -23184,6 +23225,26 @@
               "description": "提交单 id",
               "title": "Submission Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "打算并入的公共品牌：similar 按它找相近的",
+            "in": "query",
+            "name": "brand_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "打算并入的公共品牌：similar 按它找相近的",
+              "title": "Brand Id"
             }
           }
         ],
