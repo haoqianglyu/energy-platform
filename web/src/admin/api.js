@@ -138,6 +138,11 @@ export const api = {
   updateModel: (id, b) => req('PATCH', `/admin/models/${id}`, b),
   createVariant: (id, b) => req('POST', `/admin/models/${id}/variants`, b),
   updateVariant: (id, vid, b) => req('PATCH', `/admin/models/${id}/variants/${vid}`, b),
+  // 型号提交公共库和审核（P2-09 / P2-10，开关 MODEL_REVIEW，关时 404）
+  submitModel: (id) => req('POST', `/admin/models/${id}/submissions`, { confirm: true }),   // 要取一天的实测数据，最长约半分钟；没过也是 201，status = need_fix
+  withdrawSubmission: (sid) => req('POST', `/admin/model-submissions/${sid}/withdraw`, { confirm: true }),
+  modelSubmissions: (params = {}, opts) => req('GET', `/admin/model-submissions?${qs(params)}`, undefined, opts?.signal),   // 页码分页，新在前；服务商只有自己的
+  copyModel: (id, model_no) => req('POST', `/admin/models/${id}/copy`, model_no ? { model_no } : {}),
   // 规格（P2-01b，开关 MODEL_SPEC，关时 404）：读 = 平台 / 服务商管理员（服务商只看启用的），写只给平台管理员
   specs: (id) => req('GET', `/admin/models/${id}/specs`).then((r) => r.items),
   createSpec: (id, b) => req('POST', `/admin/models/${id}/specs`, b),
