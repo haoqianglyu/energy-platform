@@ -4,6 +4,8 @@
 import { describe, test, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { mount } from '@vue/test-utils'
+import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { PORTS, templatePorts, portSide, portOffset, anchorsOf, inlinePorts, routes2D, box2D, portLabel, insertSpot } from '../src/twin/ports.js'
 import { freeze2D, routePts, pipes2D, port } from '../src/twin/state.js'
 
@@ -115,5 +117,16 @@ describe('看板现有的图不按接口走（只有手画管道的图按接口�
     const m = routes2D(lay(true))[0].pts
     expect(m[0]).toEqual([100 + 98, 100 + 24])
     expect(m).not.toEqual(routes2D(L)[0].pts)
+  })
+  test('从发布到看板：后端合并、编译出来的手画布局（tests/test_twin_manual_routes.py 生成），看板画的管道从冷冻水出口出来、接到泵的吸入口', () => {
+    const { _note: _n, ...L } = read('../../tests/fixtures/twin_manual_published.json')
+    const N = L.view2d.nodes, at = (lay) => { const w = mount(TwinSchematic2D, { props: { layout: lay, live: null } }), d = w.findAll('path.tsc-pipe').map((p) => p.attributes('d')); w.unmount(); return d }
+    const d = at(L)
+    expect(d).toHaveLength(1)
+    const n = d[0].match(/-?[\d.]+/g).map(Number)
+    expect(n.slice(0, 2)).toEqual([N['ch-1'][0] + 98, N['ch-1'][1] + 24])
+    expect(n.slice(-2)).toEqual([N['chwp-1'][0] - 30, N['chwp-1'][1]])
+    const auto = structuredClone(L); delete auto.topology.pipes_mode
+    expect(at(auto)[0].match(/-?[\d.]+/g).map(Number)[1]).toBe(N['ch-1'][1])   // 没有标记：照原来从中间出
   })
 })
