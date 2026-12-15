@@ -13,7 +13,8 @@ import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { Card } from '@/components/ui/card'
 import TwinNode from './nodes/TwinNode.vue'
 import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText,
-  autoLook, boxH, pipes2D, routePts, frame2D, depths, dropSpan, dropText } from '../../twin/state.js'
+  autoLook, frame2D, depths, dropSpan, dropText } from '../../twin/state.js'
+import { box2D, routes2D } from '../../twin/ports.js'
 import { simStation } from '../../twin/sim.js'
 
 // fit：展示模式等比缩放填满，不横滑；viewBox：[x, y, w, h]，给了就按它画（编辑器控制视窗）；svgStyle：autoLook 时 TwinProcess2D 按自动排布图的规则给的尺寸
@@ -33,21 +34,16 @@ const flows = computed(() => linkFlows(props.layout, props.live))
 const stl = (l) => (l === '实测' && simStation.value ? '模拟' : l)
 const segs = (pts) => pts.slice(1).map((q, i) => [pts[i], q])
 // 设备占位 { x, y, w, h }：autoLook 同自动排布图（boxH），否则按坐标式的规格；没有折线的管道按它自动走线
+// 占位的规格在 ports.js 的 box2D（编辑器算接口位置用同一份）
 const boxes = computed(() => new Map(props.layout.devices.filter((d) => V.value.nodes?.[d.id] && !V.value.bars?.[d.id]).map((dev) => {
-  const [x, y] = V.value.nodes[dev.id]
-  if (look.value) return [dev.id, { x, y, ...boxH(dev) }]
-  const kind = AIR(dev) ? undefined : dev.type === 'pump' ? 'pump' : dev.template === 'flowmeter.emf' ? 'fm' : undefined
-  const [w, h] = AIR(dev) ? nodeBox(dev.type) : kind === 'pump' ? [60, 60] : kind === 'fm' ? [44, 44] : SIZE[dev.type] || [200, 90]
-  return [dev.id, { x, y, w, h, kind }]
+  const [x, y] = V.value.nodes[dev.id], b = box2D(dev, look.value)
+  return [dev.id, look.value ? { x, y, w: b.w, h: b.h, ...(b.wrap && { wrap: b.wrap }) } : { x, y, w: b.w, h: b.h, kind: b.kind }]
 })))
-const typeOf = computed(() => Object.fromEntries(props.layout.devices.map((d) => [d.id, d.type])))
+// 走线（ports.js routes2D，编辑器点选管道用同一份）：有折线照折线，没有的按两端接口自动走线；同一对设备只画一根。
+// avoid：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
 const pipes = computed(() => {
-  const drawn = [], auto = new Set(), obs = [...boxes.value.values(), ...props.avoid]   // obs：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
-  return pipes2D(props.layout).map((p) => {
-    const ab = `${p.a[0]}>${p.b[0]}`
-    if (!V.value.pipes?.[p.id] && auto.has(ab)) return null   // 同一对设备之间多根管（不同接口）：自动走线会重合，只画一根（同自动排布图的 links）
-    const pts = V.value.pipes?.[p.id] || (auto.add(ab), routePts(boxes.value.get(p.a[0]), boxes.value.get(p.b[0]), 'h', typeOf.value[p.a[0]], typeOf.value[p.b[0]], obs))
-    if (!pts) return null
+  const drawn = []
+  return routes2D(props.layout, props.avoid).map(({ p, pts }) => {
     const loop = props.live?.scene?.loops?.[LOOP_OF[p.medium]]
     const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
     const m = medium(p.medium)
@@ -80,7 +76,6 @@ const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]
   return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: medium(med), alarm: d?.alarm }
 }))
 // 通用卡片的大小（冷站各类）；空压站类型按自动排布图的占位（nodeBox）；泵、流量计是圆
-const SIZE = { chiller: [196, 106], tower: [176, 96], zone: [150, 140], panel: [220, 104], sensor: [220, 86] }
 // 没有读数的卡片（如末端区域 AHU）：不留大空框，缩成名字标签——贴着管道接入的那一侧，高度只包住接入点
 function compact(id, b) {
   const ends = (props.layout.topology?.pipes || []).flatMap((p) => {

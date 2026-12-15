@@ -196,7 +196,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 pipes.append(p)
             else:
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
-        topo["pipes"] = pipes
+        topo["pipes"], topo["pipes_mode"] = pipes, "manual"   # 编译后带给前端：手画的图按接口走线（web/src/twin/ports.js routes2D）
     elif isinstance(topo.get("pipes"), list):   # auto：底图的管道，去掉连着隐藏节点的；patch 换了模板后接口没了的也去掉
         # 问题 B = A：隐藏的节点恰好一进一出、介质相同 → 前一台直接连到后一台（_bridge）；其余连着隐藏节点的照旧去掉。
         # 走线：两根旧管道都有走线时新管道用两段首尾相接的走线（冷站这类坐标式图只画有走线的管道），否则不带；旧 id 的走线都拿掉
