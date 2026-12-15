@@ -2,6 +2,7 @@
 // 关时：解析结果、发去预演的请求、预演结果、上传面板（模板说明、下载链接、预览、改一行的表单）与改动前逐字相同——
 // __snapshots__/p227b/off-*.json / *.html 是在改动前的代码（5c1b2c6）上生成的（提交 3799e09 只加了测试和这几份文件），
 // 这里直接读文件比较、不走 toMatchFileSnapshot，vitest -u 也改不了它们。HTML 比较前去掉 Vue 的 v-if 占位注释（<!--v-if-->，看不见）。
+// 12-15 加反向有功测点 energy_exp_kwh 后，三份 off-*.html 的测点键下拉各手工加了这一项，其余没动。
 import { test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
