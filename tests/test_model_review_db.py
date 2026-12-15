@@ -472,6 +472,8 @@ class ReviewDbTest(T.AgentModelsDbTest):
         self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)   # 只能由平台建的类别
         with mock.patch.dict(os.environ, {"MODEL_REVIEW": "0"}):
             self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 404)
+            self.assertNotIn("model_review", self.req("A", "GET", "/../me").json()["features"])
+        self.assertIs(self.req("A", "GET", "/../me").json()["features"]["model_review"], True)
 
 
 # 只借夹具，不重跑父类的用例
