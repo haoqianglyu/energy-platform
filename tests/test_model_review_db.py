@@ -429,6 +429,74 @@ class ReviewDbTest(T.AgentModelsDbTest):
                 with self.subTest(path=path), self.su.transaction(force_rollback=True), mock.patch.object(M.registry, "brand_lock", merged):
                     self.assertEqual(self.req("platform", method, path, json=body).json()["code"], "state_changed")
 
+    # ---------- 复制为我的型号（P2-09b） ----------
+    def test_copy(self):
+        x = self.models["pub"]
+        no, sno = self.q("SELECT model_no FROM device_model WHERE id = %s", x["m"])[0], "ZZ-AM-独立号"
+        self.su.execute("UPDATE model_variant SET source_template = 'zz_copy' WHERE id = %s", (x["v"],))
+        self.su.execute("UPDATE device_model SET verify = 'field', note = '平台备注' WHERE id = %s", (x["m"],))
+        self.su.execute("UPDATE model_spec SET model_no = %s, variant_id = %s, sort = 3 WHERE id = %s", (no.lower().replace("-", " ") + "X", x["v"], x["s"]))
+        self.su.execute("INSERT INTO model_spec (model_id, suffix, model_no, status) VALUES (%s, 'Y', %s, 'active'), (%s, 'Z', 'ZZ-AM-停用的', 'retired')", (x["m"], sno, x["m"]))
+        self.su.execute("INSERT INTO model_variant (model_id, code, note) VALUES (%s, 'unreleased', '平台内部')", (x["m"],))   # 启用但没发布过点表：服务商看不见
+        newest = {**T.CONTENT, "manual": "新版"}
+        self.su.execute("INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, published_at, source) VALUES (%s, %s, 5, 'modbus', %s, 'published', now(), 'ai_import')",
+                        (x["m"], x["v"], Jsonb(newest)))
+        self.su.execute("INSERT INTO model_variant (model_id, code, status) VALUES (%s, 'old', 'retired')", (x["m"],))
+        r = self.req("A", "POST", f"/{x['m']}/copy", json={})
+        self.assertEqual((r.status_code, r.json()["model_no"], r.json()["status"], r.json()["verify"]), (201, no, "draft", "manual"), r.text)
+        m = r.json()["id"]
+        self.assertEqual(self.model(m), ("private", self.A, self.brand))
+        vs = self.su.execute("SELECT id, code, source_template FROM model_variant WHERE model_id = %s", (m,)).fetchall()
+        self.assertEqual([v[1:] for v in vs], [("default", None)])
+        self.assertEqual(self.su.execute("SELECT version, status, content, source, verified_at FROM model_profile WHERE model_id = %s", (m,)).fetchall(),
+                         [(1, "draft", newest, "ai_import", None)])   # 只抄已发布的最新一版；AI 整理的来源留着
+        self.assertEqual(self.su.execute("SELECT suffix, model_no, variant_id, sort, owner_agent_id FROM model_spec WHERE model_id = %s ORDER BY suffix", (m,)).fetchall(),
+                         [("", no, None, 0, self.A), ("X", no + "X", vs[0][0], 3, self.A), ("Y", sno, None, 0, self.A)])
+        self.assertEqual(self.q("SELECT detail->>'copied_from', agent_id FROM audit_log WHERE action = 'model.create' ORDER BY id DESC LIMIT 1"), (str(x["m"]), self.A))
+        self.assertEqual([self.req(w, "GET", f"/{m}").status_code for w in ("A", "B")], [200, 403])
+        self.assertEqual(self.req("A", "POST", f"/{x['m']}/copy", json={}).json()["code"], "already_exists")
+        n = self.q("SELECT count(*) FROM device_model")[0]
+        self.assertEqual(self.req("A", "POST", f"/{x['m']}/copy", json={"model_no": "ZZ-AM-2"}).json()["code"], "already_exists")   # 独立号的规格撞上第一份
+        self.assertEqual(self.q("SELECT count(*) FROM device_model")[0], n)
+        self.su.execute("DELETE FROM model_spec WHERE model_id = %s AND suffix = 'Y'", (m,))
+        r = self.req("A", "POST", f"/{x['m']}/copy", json={"model_no": " ZZ-AM-2 "})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(self.q("SELECT model_no FROM model_spec WHERE model_id = %s AND suffix = 'X'", r.json()["id"])[0], "ZZ-AM-2X")
+        self.assertEqual(self.req("B", "POST", f"/{x['m']}/copy", json={}).status_code, 201)
+
+    def test_copy_refused(self):
+        pub = self.models["pub"]["m"]
+        for who in ("platform", "tenant_admin", "viewer"):
+            self.assertEqual(self.req(who, "POST", f"/{pub}/copy", json={}).status_code, 403, who)
+        self.assertEqual([self.req("A", "POST", f"/{m}/copy", json={}).status_code for m in (self.models["B"]["m"], 10 ** 9, self.x["m"])], [403, 403, 409])
+        self.assertEqual([self.req("A", "POST", f"/{pub}/copy", json={"model_no": n}).status_code for n in ("  ", "", "x" * 81)], [422] * 3)
+        with self.su.transaction(force_rollback=True), mock.patch.dict(os.environ, {"MODEL_SPEC": "0"}):   # 规格功能关着：看不见的规格不抄，免得占号
+            m = self.req("A", "POST", f"/{pub}/copy", json={}).json()["id"]
+            self.assertEqual(self.q("SELECT array_agg(suffix) FROM model_spec WHERE model_id = %s", m)[0], [""])
+        lock = M.registry.brand_lock
+
+        def retired(c, bid):   # 等锁时平台把它停用了
+            lock(c, bid)
+            self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (pub,))
+        with self.su.transaction(force_rollback=True), mock.patch.object(M.registry, "brand_lock", retired):
+            self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)
+
+        def renamed(c, bid):   # 等锁时平台改了型号号
+            lock(c, bid)
+            self.su.execute("UPDATE device_model SET model_no = 'ZZ-AM-改' WHERE id = %s", (pub,))
+        with self.su.transaction(force_rollback=True), mock.patch.object(M.registry, "brand_lock", renamed):
+            self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).json()["code"], "state_changed")
+        from newco.api_admin_model_copy import _respec
+        self.assertEqual([_respec(x, "AB-C", "新") for x in ("ABC-X", "-a b_c-X", "AB-D", "独立")], ["新-X", "新-X", "AB-D", "独立"])
+        self.su.execute("UPDATE device_model SET status = 'draft' WHERE id = %s", (pub,))
+        self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)
+        self.su.execute("UPDATE device_model SET status = 'active', category_code = 'zz_am_plat' WHERE id = %s", (pub,))
+        self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 403)   # 只能由平台建的类别
+        with mock.patch.dict(os.environ, {"MODEL_REVIEW": "0"}):
+            self.assertEqual(self.req("A", "POST", f"/{pub}/copy", json={}).status_code, 404)
+            self.assertNotIn("model_review", self.req("A", "GET", "/../me").json()["features"])
+        self.assertIs(self.req("A", "GET", "/../me").json()["features"]["model_review"], True)
+
 
 # 只借夹具，不重跑父类的用例
 for _n in [n for n in dir(T.AgentModelsDbTest) if n.startswith("test_")]:
