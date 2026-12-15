@@ -1,14 +1,14 @@
 <script setup>
 // 型号详情里的「公共型号库」（P2-10，服务商看）：自己的型号提交给平台审核、看结果、撤回；通过后型号变成公共的，这里只留一句说明。
 // 父组件按 reviewOn + ownModels 决定要不要挂；pending 通知父组件把编辑入口收起来（后端也会 409）。
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { Send, Undo2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from '../api.js'
 import { TOUCH } from '../models.js'
-import { SUB_STATUS, SUB_TONE, noReply, reviewErrText, subTime } from '../modelReview.js'
+import { LOST_POLL, SUB_STATUS, SUB_TONE, noReply, reviewErrText, subTime } from '../modelReview.js'
 
 const props = defineProps({ model: { type: Object, required: true }, published: Boolean })
 const emit = defineEmits(['pending', 'changed'])
@@ -26,26 +26,35 @@ const st = computed(() => last.value?.status || '')
 watch(st, (s) => emit('pending', s === 'pending'))
 const ready = computed(() => props.model.status === 'active' && props.published)
 
-const dlg = reactive({ open: false, kind: 'submit', busy: false, err: '' })
-const ask = (kind) => Object.assign(dlg, { open: true, kind, busy: false, err: '' })
+const dlg = reactive({ open: false, kind: 'submit', busy: false, checking: false, err: '' })
+const ask = (kind) => Object.assign(dlg, { open: true, kind, busy: false, checking: false, err: '' })
+let gone = false
+onBeforeUnmount(() => { gone = true })
 async function go() {
   dlg.busy = true; dlg.err = ''
-  const was = last.value, id = props.model.id
+  const was = last.value, id = props.model.id, submit = dlg.kind === 'submit'
+  const left = () => gone || id !== props.model.id   // 已经切到别的型号：结果和提示都不再显示
+  const moved = async () => { const ok = await load(), now = last.value; return ok && !left() && !!now && (now.id !== was?.id || now.status !== was?.status) }
   try {
-    const r = dlg.kind === 'submit' ? await api.submitModel(props.model.id) : await api.withdrawSubmission(last.value.id)
+    const r = submit ? await api.submitModel(id) : await api.withdrawSubmission(was.id)
+    if (left()) return
     seq++; last.value = r; dlg.open = false
     if (r.status === 'pending') toast.success('已提交，等平台审核')
     else if (r.status === 'withdrawn') toast.success('已撤回，可以继续改')
     else toast.error('检查没过，没有提交给平台')
   } catch (e) {   // 页面上的状态可能旧了（平台刚审完、别的标签页交过），或者办成了没收到回复：重读提交记录再说
-    if (id !== props.model.id) return
-    dlg.err = reviewErrText(e, '没收到服务器的回复，后台可能还在检查，过半分钟再看一下')
-    if (noReply(e) || e.status === 403 || e.status === 409) {
-      const ok = await load(), now = last.value
-      if (ok && id === props.model.id && now && (now.id !== was?.id || now.status !== was?.status)) { dlg.open = false; toast.info(`这次提交现在是「${SUB_STATUS[now.status]}」`) }
-      if (!noReply(e)) emit('changed')
+    if (left()) return
+    const lost = noReply(e)
+    if (lost || [403, 409, 429].includes(e.status)) {
+      let ok = await moved()
+      dlg.checking = lost && submit   // 后台可能还在检查，隔几秒查一次，查明之前不让再交
+      for (let i = 0; dlg.checking && !ok && !left() && i < LOST_POLL.times; i++) { await new Promise((f) => setTimeout(f, LOST_POLL.ms)); if (!left()) ok = await moved() }
+      if (left()) return
+      if (ok) { dlg.open = false; toast.info(`这次提交现在是「${SUB_STATUS[last.value.status]}」`) }
+      if (!lost) emit('changed')
     }
-  } finally { dlg.busy = false }
+    dlg.err = reviewErrText(e, submit ? '没收到服务器的回复，也没查到这次提交，请再试一次' : '没收到服务器的回复，请再试一次')
+  } finally { if (!left()) dlg.busy = dlg.checking = false }
 }
 </script>
 
@@ -83,7 +92,7 @@ async function go() {
       </ul>
       <p v-if="dlg.err" class="text-sm text-destructive" role="alert">{{ dlg.err }}</p>
       <DialogFooter><Button variant="outline" :disabled="dlg.busy" @click="dlg.open = false">取消</Button>
-        <Button :disabled="dlg.busy" data-testid="sub-ok" @click="go">{{ dlg.busy ? (dlg.kind === 'submit' ? '正在检查，最长约半分钟…' : '处理中…') : dlg.kind === 'submit' ? '检查并提交' : '撤回' }}</Button></DialogFooter>
+        <Button :disabled="dlg.busy" data-testid="sub-ok" @click="go">{{ dlg.checking ? '没收到回复，正在查结果…' : dlg.busy ? (dlg.kind === 'submit' ? '正在检查，最长约半分钟…' : '处理中…') : dlg.kind === 'submit' ? '检查并提交' : '撤回' }}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 </template>

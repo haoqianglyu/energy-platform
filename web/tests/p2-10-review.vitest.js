@@ -2,6 +2,7 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { toast } from 'vue-sonner'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
@@ -10,7 +11,7 @@ vi.mock('../src/admin/api.js', async (orig) => { const m = await orig(); return 
 import { ApiError } from '../src/admin/api.js'
 import { me } from '../src/admin/me.js'
 import ModelDetail from '../src/admin/views/ModelDetail.vue'
-import { reviewErrText, reviewOn } from '../src/admin/modelReview.js'
+import { LOST_POLL, reviewErrText, reviewOn } from '../src/admin/modelReview.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (t) => document.body.querySelector(`[data-testid="${t}"]`)
@@ -74,10 +75,37 @@ describe('服务商提交型号到公共库', () => {
     await click('sub-withdraw'); await click('sub-ok')
     expect([shown('sub-dialog'), $('submission'), !!$('sub-approved'), !!$('model-copy')]).toEqual([false, null, true, true])
     await open(MINE, [])
-    api.submitModel = async () => { throw new TypeError('network') }
-    await click('sub-submit'); await click('sub-ok'); expect($('sub-dialog').textContent).toContain('过半分钟')   // 还没有记录：可能还在检查
-    api.modelSubmissions = async () => ({ items: [sub('pending')] }); await click('sub-ok')
-    expect([shown('sub-dialog'), $('sub-status').textContent, $('model-edit')]).toEqual([false, '待审核', null])
+    api.submitModel = vi.fn(async () => { throw new TypeError('network') })
+    await click('sub-submit')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const tick = async (n) => { for (let i = 0; i < n; i++) await vi.advanceTimersByTimeAsync(LOST_POLL.ms) }
+    try {
+      $('sub-ok').click(); await tick(2)   // 还没有记录：后台可能还在检查，接着查，不让再交
+      expect([$('sub-ok').disabled, $('sub-ok').textContent]).toEqual([true, '没收到回复，正在查结果…'])
+      api.modelSubmissions = async () => ({ items: [sub('need_fix', { problems: ['没写量程'] })] }); await tick(1)
+      expect([shown('sub-dialog'), $('sub-problems').textContent, api.submitModel.mock.calls.length]).toEqual([false, '没写量程', 1])
+      api.modelSubmissions = async () => ({ items: [sub('need_fix', { problems: ['没写量程'] })] }); $('sub-submit').click(); await tick(1)
+      $('sub-ok').click(); await tick(LOST_POLL.times + 1)   // 一直没查到新的记录：可以再试
+      expect([$('sub-ok').disabled, $('sub-dialog').textContent.includes('也没查到这次提交')]).toEqual([false, true])
+    } finally { vi.useRealTimers() }
+    expect(LOST_POLL.ms * LOST_POLL.times).toBeGreaterThan(30000)
+  })
+  test('太频繁（429）也重读记录；撤回没收到回复说再试一次', async () => {
+    await open(MINE, [])
+    api.submitModel = async () => { throw new ApiError(429, '提交太频繁', 'rate_limited') }; api.modelSubmissions = async () => ({ items: [sub('need_fix', { problems: ['没写量程'] })] })
+    await click('sub-submit'); await click('sub-ok'); expect([shown('sub-dialog'), $('sub-problems').textContent]).toEqual([false, '没写量程'])
+    await open(MINE, [sub('pending')]); api.withdrawSubmission = async () => { throw new TypeError('network') }
+    await click('sub-withdraw'); await click('sub-ok'); expect($('sub-dialog').textContent).toContain('没收到服务器的回复，请再试一次')
+  })
+  test('提交、撤回的回复在切型号之后才到：不提示，也不盖新型号的状态', async () => {
+    for (const [kind, subs, done] of [['submit', [], 'pending'], ['withdraw', [sub('pending')], 'withdrawn']]) {
+      await open(MINE, subs)
+      let reply; api[kind === 'submit' ? 'submitModel' : 'withdrawSubmission'] = () => new Promise((f) => { reply = f })
+      const ok = vi.spyOn(toast, 'success'); await click(`sub-${kind}`); await click('sub-ok')
+      api.modelSubmissions = async () => ({ items: [] }); api.model = async () => detail({ ...MINE, id: 8 }); await router.push('/models/8'); await settle()
+      reply(sub(done)); await settle()
+      expect([ok.mock.calls.length, $('sub-status'), !!$('sub-submit')]).toEqual([0, null, true]); ok.mockRestore()
+    }
   })
   test('切型号：复制框关掉、编辑入口恢复，慢的旧请求不盖新的；开关关时旧内容留到新的回来', async () => {
     for (const on of [true, false]) {
