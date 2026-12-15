@@ -342,11 +342,24 @@ def _base_bad(b: dict) -> list[dict]:
                              *((f"views.{k}", d(b.get("views")).get(k), dict) for k in ("2d", "3d")),
                              *((f"views.2d.{k}", d(d(b.get("views")).get("2d")).get(k), dict) for k in ("nodes", "pipes", "bars", "labels")),
                              ("topology.pipes", d(b.get("topology")).get("pipes"), list)) if v is not None and not isinstance(v, t)]
-    for path, rows, keys in (("assets", b.get("assets"), ("id", "template", "device", "part_of", "slot", "select", "status_of")),
+    ls = lambda v: v if isinstance(v, list) else []
+    t, v3 = d(b.get("topology")), d(d(b.get("views")).get("3d"))
+    for path, rows, keys in (("topology.power", t.get("power"), ("from", "to", "kind")), ("topology.comm", t.get("comm"), ("id", "master", "via")),
+                             ("views.3d.cables", v3.get("cables"), ("from", "to")), ("views.3d.shots", v3.get("shots"), ("id",)),
+                             ("assets", b.get("assets"), ("id", "template", "device", "part_of", "slot", "select", "status_of")),
                              ("topology.pipes", d(b.get("topology")).get("pipes"), ("id", "from", "to", "medium", "kind"))):
         bad += [f"{path}[{i}].{k}" for i, a in enumerate(rows if isinstance(rows, list) else []) if isinstance(a, dict)
                 for k in keys if isinstance(a.get(k), (dict, list))]
-    return [_issue("error", "bad_type", "底图里这一项的类型不对", f"base.{p}") for p in bad[:50]]
+    for path, refs in (*((k, r) for k in ("links", "signals") for r in ls(b.get(k))), *(("topology.comm", d(x).get("members")) for x in ls(t.get("comm"))),
+                       *((f"views.3d.shots.{k}", d(x).get(k)) for x in ls(v3.get("shots")) for k in ("targets", "show")),
+                       *((f"views.3d.place.{k}", [d(x).get("on")]) for k, x in d(v3.get("place")).items())):
+        bad += [path for r in ls(refs) if isinstance(r, (dict, list))]
+    if not bad:   # 上面没列到的写法：试着编译一次，编译不了的也算写坏了，不留到转换、发布时报 500
+        try:
+            twin_site.compile_site(b)
+        except Exception:   # noqa: BLE001
+            return [_issue("error", "bad_type", "底图里有写坏的地方，编译不了", "base")]
+    return [_issue("error", "bad_type", "底图里这一项的类型不对", f"base.{p}") for p in list(dict.fromkeys(bad))[:50]]
 
 
 def _shape(content: dict, mode: str | None, st: dict) -> str:
@@ -844,10 +857,13 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 src = where[-1] if where else ""
             if raw is None:
                 raise ApiError(409, "这个站没有手画图，或者已经能在编辑器里改", "nothing_to_convert")
-            bad = [{**i, "path": i["path"].removeprefix("base.")} for i in _base_bad(raw)] if twin_site.is_v2(raw) else []   # 先看类型：核对、编译不认编号是数组、对象的
+            bad = [_issue(i["level"], i["code"], i["msg"].replace("底图", "文件"), i["path"].removeprefix("base").removeprefix(".")) for i in _base_bad(raw)] if twin_site.is_v2(raw) else []   # 先看类型：核对、编译不认编号是数组、对象的
             if bad:
                 raise ApiError(422, bad, "twin_invalid")
-            doc, _found = twin.reconcile(raw, ctx["every"], ctx["every_pstat"])
+            try:
+                doc, _found = twin.reconcile(raw, ctx["every"], ctx["every_pstat"])
+            except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:   # 手写的文件写坏了（上面没列到的写法）
+                raise ApiError(422, [_issue("error", "bad_type", "这份文件有写坏的地方，读不了")], "twin_invalid") from e
             if not twin_site.is_v2(doc) or not isinstance(doc.get("assets"), list):
                 raise ApiError(409, "这张图是旧格式，还不能转", "nothing_to_convert")
             bad = [_issue("error", i["code"], i["msg"], i.get("path")) for i in twin_site.compile_site(doc)["issues"] if i["level"] == "error"]

@@ -78,6 +78,21 @@ describe('合并', () => {
     expect(routes2D(mv).some((r) => r.p.id === 'c3')).toBe(true)
     expect(takeover(ov, x).views['2d'].pipes).toEqual(a.view2d.pipes); expect(takeover(CONV(), x).views['2d'].pipes).toEqual(DOC.views['2d'].pipes)
   })
+  test('隐藏中间一台、前后自动接通：走线接成一根；挪了一头，这根退回自动，不留在原地', () => {
+    const a = structuredClone(FX.stations['hand:st-lab-01']), P = Object.fromEntries(a.topology.pipes.map((p) => [p.id, p])), [x, m, z] = [P.g1.a[0], P.g1.b[0], P.g2.b[0]]
+    a.view2d = { nodes: { [x]: [350, 100], [m]: [550, 100], [z]: [750, 100] }, pipes: { g1: [[350, 100], [550, 100]], g2: [[550, 100], [750, 100]] } }
+    const ov = { schema: OVERLAY_SCHEMA, base: LAB, assets: { hide: [m] } }; expect(applyOverlay(a, ov).view2d.pipes).toEqual({ 'g1+g2': [[350, 100], [750, 100]] })
+    expect(applyOverlay(a, { ...ov, views: { '2d': { nodes: { [x]: [1200, 900] } } } }).view2d.pipes).toEqual({})
+  })
+  test('文件里写死了工艺连线的图：自动接通以后连线照旧，不按管道重算', () => {
+    const a = LAY(), base = { ...DOC, links: [['chwp2', 'ch2']] }; a.links = [['chwp2', 'ch2']]
+    expect(applyOverlay(a, { schema: OVERLAY_SCHEMA, base, assets: { hide: ['cwp1'] } }).links).toEqual([['chwp2', 'ch2']])
+  })
+  test('接长母管的旧线：设备挪过以后接管管道，不抄旧线，按母管重新走', () => {
+    const a = LAY(), ov = { schema: OVERLAY_SCHEMA, base: DOC, views: { '2d': { nodes: { ch1: [300, 700] } } } }, x = applyOverlay(a, ov); expect(x.view2d.pipes.p5).toEqual(DOC.views['2d'].pipes.p5)
+    const t = takeover(ov, x); expect(t.views['2d'].pipes).not.toHaveProperty('p5'); expect(t.views['2d'].pipes).toHaveProperty('p6')
+    const r = routes2D(applyOverlay(a, t)).find((q) => q.p.id === 'p5').pts; expect(r[0]).toEqual([300, 647]); expect(r.at(-1)[1]).toBe(a.view2d.bars.sh[0][1])
+  })
   test('一体机（机内有储气罐）不给换模板，别的照常', () => {
     const T = [{ name: 'compressor.screw', type: 'compressor', model: {} }, { name: 'tank.vertical', type: 'tank', model: {} }]
     expect(templateChoices(T, { type: 'compressor' }, 'compressor.oilfree', true)).toEqual([]); expect(templateChoices(T, { type: 'compressor' }, 'compressor.oilfree', false).length).toBe(2)
@@ -139,6 +154,7 @@ describe('编辑器入口', () => {
     await open({ draft: { mode: 'overlay', content: CONV() }, twinPreview: async () => ({ layout: inside(), issues: [] }), twinLibrary: async () => ({ points: [], templates: [{ name: 'chiller.screw', label: '螺杆机', type: 'chiller', ports: [], points: [], model: {} }, { name: 'pump.vsd', label: '水泵', type: 'pump', ports: [], points: [], model: {} }] }) })
     const cv = mounted.at(-1).findComponent({ name: 'Canvas' }); cv.vm.$emit('select', 'ch1'); await settle(); expect($('twin-template')).toBeNull(); expect($('twin-template-host').textContent).toContain('不能换模板')
     cv.vm.$emit('select', 'ch2'); await settle(); expect($('twin-template')).not.toBeNull(); expect($('twin-template-host')).toBeNull()
+    cv.vm.$emit('hide', 'env'); await settle(); cv.vm.$emit('select', 'ch1'); await settle(); expect($('twin-template')).toBeNull(); expect($('twin-template-host')).not.toBeNull()   // 先隐藏机内的罐也绕不过
   })
   test('转过、还没发布：再打开直接是编辑器（客户看到的还是文件）', async () => { await open({ draft: { mode: 'overlay', content: CONV() } }); expect($('twin-save')).not.toBeNull() })
   test('文件管的站有一份老的改动层草稿：不能直接改，确认里说会被替换', async () => {
