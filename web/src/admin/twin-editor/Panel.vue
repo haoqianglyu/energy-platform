@@ -184,7 +184,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <span class="text-[13px]">{{ manual ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
           <button v-if="manual" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
         <p v-if="manual" class="mt-1 text-xs leading-relaxed text-muted-foreground">以后新加的设备要自己连。</p>
-        <p v-if="broken" class="mt-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipes-broken">有 {{ broken }} 根管道的另一头已经不在图上，看板不画。<button type="button" class="ml-1 font-medium text-primary hover:underline" data-testid="twin-pipes-drop-broken" @click="emit('drop-broken')">清掉</button></p>
+        <p v-if="broken" class="mt-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipes-broken">有 {{ broken }} 根管道接不上（另一头的设备已经不在图上，或者接口被后画的管道占了），看板不画。<button type="button" class="ml-1 font-medium text-primary hover:underline" data-testid="twin-pipes-drop-broken" @click="emit('drop-broken')">清掉</button></p>
       </section>
       <div class="min-h-0 flex-1 overflow-y-auto p-2">
       <ul class="space-y-1" aria-label="设备清单" data-testid="twin-dev-list">

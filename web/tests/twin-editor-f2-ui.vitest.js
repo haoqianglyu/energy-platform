@@ -167,7 +167,7 @@ describe('选中管道：右栏、对调、介质、删（§4.2、§4.6）', () 
     expect($$('twin-dangling').length).toBe(1)
     const c = $('twin-dangling').querySelector('circle')
     expect(+c.getAttribute('cx')).toBeGreaterThan(pos.c1[0])   // 画在出口上，不在设备中心
-    expect($('twin-pipes-broken').textContent).toContain('有 1 根管道的另一头已经不在图上')
+    expect($('twin-pipes-broken').textContent).toContain('有 1 根管道接不上')
     $('twin-pipes-drop-broken').click(); await settle()
     expect($$('twin-dangling').length).toBe(0); expect($('twin-pipes-broken')).toBeNull(); expect((await save()).topology.pipes).toEqual([])
   })

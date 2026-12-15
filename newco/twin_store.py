@@ -167,15 +167,15 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     # 底图变了（设备没了、型号换了模板）以后，改动层里嵌套的引用也逐项忽略，不让 compile_site 报 error 整份退回（§4.3）
     tpl = {a["id"]: _tpl(T, a) for a in assets if isinstance(a.get("id"), str)}
 
-    def port_ok(e) -> bool:
+    def port_ok(e, any_port: bool = False) -> bool:   # any_port：不管底图把接口收窄成什么样，只看模板（手画的管道用）
         if not isinstance(e, str) or ":" not in e:
             return False
         aid, port = e.split(":", 1)
         own = next((a.get("ports") for a in assets if a.get("id") == aid), None)
-        return aid in tpl and port in (tpl[aid].get("ports") or []) and (not isinstance(own, list) or port in own)
+        return aid in tpl and port in (tpl[aid].get("ports") or []) and (any_port or not isinstance(own, list) or port in own)
 
-    def ends_ok(p) -> bool:
-        return isinstance(p, dict) and port_ok(p.get("from")) and port_ok(p.get("to"))
+    def ends_ok(p, any_port: bool = False) -> bool:
+        return isinstance(p, dict) and port_ok(p.get("from"), any_port) and port_ok(p.get("to"), any_port)
 
     for k, b in list(binds.items()):   # 绑定的 key 不在（patch 后的）模板里
         if tpl.get(k) and isinstance(b, dict) and not tpl[k].get("extra_points"):
@@ -190,15 +190,26 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     # ---- pipes ----
     ot, off = section(ov, "topology", dict, "topology"), set()
     if ot.get("pipes_mode") == "manual":
-        pipes, cut = [], set()
-        for i, p in enumerate(section(ot, "pipes", list, "topology.pipes")):
-            if ends_ok(p):
-                pipes.append(p)
+        # 接口按模板算：自动底图按设备台数收窄储气罐的进口，清单里少一台靠前的空压机，后面几台的管道不能跟着断
+        pipes, cut, taken = [], set(), set()
+        rows = list(enumerate(section(ot, "pipes", list, "topology.pipes")))
+        for i, p in reversed(rows):   # 倒着数：同一个接口被两根管占着时留后画的（设备从清单删掉、口接了别的管，之后设备又回来）
+            if ends_ok(p, True):
+                if {p["from"], p["to"]} & taken:
+                    note("overlay_orphan", f"topology.pipes[{i}]", "接口已经被后画的管道占用，已忽略")
+                    continue
+                taken |= {p["from"], p["to"]}
+                pipes.insert(0, p)
             elif isinstance(p, dict) and _touches(p, hidden):   # 另一头是隐藏的节点：不报；空出来的接口也不报 open_port（同 auto）
-                cut |= {e for e in (p.get("from"), p.get("to")) if port_ok(e)}
-                off |= {p["id"]} if isinstance(p.get("id"), str) else set()   # 它的手工走线也先不带，恢复后原样回来
+                cut |= {e for e in (p.get("from"), p.get("to")) if port_ok(e, True)}
             else:
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
+        for a in assets:   # 用到了收窄掉的口：补回这台的 ports，compile_site 才认
+            use = {e.split(":", 1)[1] for e in taken if e.split(":", 1)[0] == a.get("id")}
+            if isinstance(a.get("ports"), list) and use - set(a["ports"]):
+                a["ports"] = [x for x in tpl[a["id"]]["ports"] if x in a["ports"] or x in use]
+        # 没画出来的管道，手工走线也先不带（不然编译报「走线不是拓扑里的管路」）；改动层里留着，恢复后原样回来
+        off = {p["id"] for _, p in rows if isinstance(p, dict) and isinstance(p.get("id"), str)} - {p.get("id") for p in pipes}
         topo["pipes"], topo["pipes_mode"] = pipes, "manual"   # 编译后带给前端：手画的图按接口走线（web/src/twin/ports.js routes2D）
         cut -= {e for p in pipes for e in (p["from"], p["to"])}
         if cut:
