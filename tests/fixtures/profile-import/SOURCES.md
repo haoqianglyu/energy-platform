@@ -3,11 +3,11 @@
 `eval/` 里的文件是网上公开的厂家点表，每份配一个同名的 `.gold.json` 人工标准答案，`scripts/profile-eval.py` 用它们算各类格子的准确率。
 本目录其余文件（`points.*`、`bad.xlsx`、加密 / 超页数 PDF）是 P2-28b 自己生成的抽取夹具，不属于评测集；`LICENSES/` 是进仓库文件的许可原文。
 
-**这是首批**：只有 4 份、全是 xlsx，规划要的 10 到 20 份（含几份 PDF）还没凑齐。版权文件现在只记地址；要不要把版权文件放进
-本地 gitignore 目录、只把我们自己做的标准答案提交进仓库，等强哥定，后续 PR 再补。
+现在共 12 份：4 份许可允许转存的原件进仓库（都是 xlsx），8 份厂家版权 PDF 只提交标准答案，原件放本地。
 
-收录口径（保守）：许可明确允许转存的才进仓库，并配标准答案；没有许可、或只写了版权的厂家文件**不进仓库、也不提交标准答案**，
-只记地址，以后要量时手工下载到本地、另做标准答案。下载日期都是 2026-12-11，sha256 是当天下载的文件。
+收录口径：许可明确允许转存的，原件和标准答案都进仓库。厂家版权文件**原件不进仓库**，只提交我们自己做的标准答案
+（gold 里 `"local": true`，带原件的 sha256）。要跑评测时按下面的地址下载，改成表里的文件名，放进 `local/`（已 gitignore），
+再跑 `scripts/profile-eval.py --real`；没放的会跳过并列出来，内容和 sha256 对不上的会报错。
 
 ## 进仓库的（有标准答案）
 
@@ -25,20 +25,29 @@ Victron 三份是原表的节选（改动过，MIT 允许）：只留「Field li
 `sunspec-103.xlsx` 的改动说明（Apache-2.0 第 4(b) 条）：由 SunSpec Alliance 的 `models_workbook.xlsx` 改成，**已删去其余工作表**，
 只留「103」一张（单元格内容未改），文件从 505 KB 缩到 11 KB。
 
-## 只记地址的（不进仓库、没有标准答案）
+## 原件只放本地的（标准答案在 `eval/`）
 
-都是厂家版权文件，页面和文件里没有允许转存的许可。
+都是厂家版权文件，页面和文件里没有允许转存的许可。首批下载于 2026-12-11，12-15 重新下载核对过 sha256；后两份下载于 2026-12-15。
 
-| 设备 | 文件 | 地址 | 备注 |
-|---|---|---|---|
-| 电表 | Eastron SDM630MCT-ML Protocol V1.2（PDF 14 页） | https://res.cloudinary.com/fastron-electronics/image/upload/v1625457388/Eastron%20Europe/SDM630MCT-ML_Protocol_V1.2.pdf | Eastron 欧洲代理 Fastron 托管；sha256 c2acc13c… |
-| 电表 | 正泰 DTSU666 使用说明书（PDF 113 页，多语种） | https://aiot.chint.com/upload/img/2025-11/6909a503b7a95.pdf | 厂家站；寄存器表在英文部分第 11–12 页；sha256 2883f07c… |
-| 电表 | Schneider PM5100 / PM5300 Modbus 寄存器表 | https://www.se.com/ww/en/faqs/FA234017 （FAQ 页的附件） | 附件是 .xls（不在导入白名单，要另存成 xlsx）；未下载 |
-| 冷机 | Daikin Applied ED 19111（WME 离心机 BACnet / Modbus 点表，PDF 38 页） | https://tahoeweb.daikinapplied.com/api/general/DownloadDocumentByName/media/ED19111.pdf | 厂家站；sha256 ddd21717… |
-| 冷机 | Vertiv CoolLoop 螺杆冷机通讯点表（PDF 92 页、9 MB） | https://www.vertiv.com/4aad3b/globalassets/shared/80340-coolloop-chiller-screw-communication-rev-a_10-25.pdf | 厂家站；要圈页码；sha256 2194ecf2… |
-| 温控器 | Autonics TK 系列通讯手册（PDF 42 页） | https://cdn.automationdirect.com/static/manuals/autonics/autonicstkcommunicationsmanual.pdf | 代理商 AutomationDirect 托管；sha256 76c23134… |
-| 温控器 | Autonics TM 系列通讯手册（PDF 70 页） | https://cdn.automationdirect.com/static/manuals/autonics/tmseriescommmanual.pdf | 同上；sha256 ae011d84… |
-| 温控器 | Omron E5□C-T 通讯手册 H186（PDF 186 页） | https://files.omron.eu/downloads/latest/manual/en/h186_e5_c-t_digital_temperature_controllers_communications_manual_en.pdf | 厂家站；PDF 设了权限加密，导入会按「PDF 加密」拒收 |
-| 机柜空调 | Seifert RDTG2001 标准 Modbus 表（PDF 10 页） | https://cdn.automationdirect.com/static/manuals/seifertac/modbustable.pdf | AutomationDirect 托管；sha256 ffaf4a7b… |
+| 放进 `local/` 的文件名 | 设备 | 原件 | 评的页 | 地址 |
+|---|---|---|---|---|
+| `eastron-sdm630mct.pdf` | 三相电表 | Eastron SDM630MCT-ML Protocol V1.2 | 1–2 | https://res.cloudinary.com/fastron-electronics/image/upload/v1625457388/Eastron%20Europe/SDM630MCT-ML_Protocol_V1.2.pdf |
+| `abb-bm300.pdf` | 三相电表（中文） | ABB BM300 说明书 1SXF470007M2001 RevB | 26–28 | https://library.e.abb.com/public/57ccb939f5dc4575ae6a597c01502d21/BM300_Manual_ZH_1SXF470007M2001_RevB.pdf |
+| `daikin-wme.pdf` | 离心冷机 | Daikin Applied ED 19111 | 17–18、22 | https://tahoeweb.daikinapplied.com/api/general/DownloadDocumentByName/media/ED19111.pdf |
+| `vertiv-coolloop.pdf` | 螺杆冷机 | Vertiv CoolLoop 通讯点表 Rev A | 21、24 | https://www.vertiv.com/4aad3b/globalassets/shared/80340-coolloop-chiller-screw-communication-rev-a_10-25.pdf |
+| `autonics-tk.pdf` | 温控器 | Autonics TK 系列通讯手册 | 25–26 | https://cdn.automationdirect.com/static/manuals/autonics/autonicstkcommunicationsmanual.pdf |
+| `autonics-tm.pdf` | 多路温控器 | Autonics TM 系列通讯手册 | 40 | https://cdn.automationdirect.com/static/manuals/autonics/tmseriescommmanual.pdf |
+| `seifert-rdtg2001.pdf` | 机柜空调 | Seifert RDTG2001 标准 Modbus 表 | 2 | https://cdn.automationdirect.com/static/manuals/seifertac/modbustable.pdf |
+| `east-crac.pdf` | 机房空调（中文） | 易事特 Modbus 通讯协议规格书 Ver10 | 48 | https://support.sundray.com.cn/supportFile/getFile/cd79031d1ae34a51b2fc5ece5da83d1b3740 |
 
-空压机：没找到厂家自己网站上公开的 Modbus 点表（Atlas Copco、英格索兰等只见于 Scribd 和手册聚合站的转贴），首期缺这一类。
+标准答案只评上表写的页。原文没写清的格子不评（`"*"`）。
+
+## 试过、没收的
+
+| 设备 | 文件 | 为什么 |
+|---|---|---|
+| 电表 | 正泰 DTSU666 使用说明书（PDF 113 页），https://aiot.chint.com/upload/img/2025-11/6909a503b7a95.pdf | 抽出的文字里没有寄存器表 |
+| 电表 | Schneider PM5100 / PM5300 寄存器表，https://www.se.com/ww/en/faqs/FA234017 | 附件是 .xls，不在导入白名单；未下载 |
+| 温控器 | Omron E5□C-T 通讯手册 H186，https://files.omron.eu/downloads/latest/manual/en/h186_e5_c-t_digital_temperature_controllers_communications_manual_en.pdf | PDF 设了权限加密，导入会拒收 |
+
+空压机：没找到厂家自己网站上公开的 Modbus 点表，还缺这一类。

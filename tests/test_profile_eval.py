@@ -1,8 +1,10 @@
 """P2-29b-2 点表导入评测：夹具和来源登记对得上；假模型（照标准答案应答）跑通 抽取 → 整理 → 检查 → 打分，全对；
 打分本身能抓到错格、缺行、整理失败（不连库、不调真模型）。"""
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("profile_eval", ROOT / "scripts" / "profile-eval.py")
@@ -13,7 +15,8 @@ spec.loader.exec_module(ev)
 class ProfileEvalTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.golds = ev.load_gold()
+        cls.all = ev.load_gold()
+        cls.golds = [g for g in cls.all if not g.get("local")]   # 原件在仓库里的；版权原件只在本地，CI 里没有
         cls.res = dict((g["id"], r) for g, r in ev.evaluate(cls.golds))
 
     def test_fixtures_and_sources(self):
@@ -26,6 +29,32 @@ class ProfileEvalTest(unittest.TestCase):
             self.assertIn(f"`eval/{name}`", sources, name)   # 每份都登记了来源和许可
         for p in ev.EVAL.iterdir():
             self.assertLessEqual(p.stat().st_size, 1 << 20, p.name)
+
+    def test_local_only_golds(self):
+        local = [g for g in self.all if g.get("local")]
+        self.assertGreaterEqual(len(self.all), 10)
+        self.assertEqual(ev.validate(local), [])   # 原件没下载也能过
+        sources = (ROOT / "tests" / "fixtures" / "profile-import" / "SOURCES.md").read_text(encoding="utf-8")
+        for g in local:
+            self.assertRegex(g["sha256"], r"^[0-9a-f]{64}$", g["id"])
+            self.assertIn(f"`{g['file']}`", sources, g["id"])
+            self.assertFalse((ev.EVAL / g["file"]).exists(), g["id"])   # 版权原件不能放进会提交的目录
+        self.assertIn("/tests/fixtures/profile-import/local/", (ROOT / ".gitignore").read_text(encoding="utf-8"))
+
+    def test_local_file_must_be_the_same_version(self):
+        g = next(g for g in self.all if g.get("local"))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ev, "LOCAL", Path(d)):
+            (Path(d) / g["file"]).write_bytes(b"%PDF-other")
+            self.assertIn("sha256", "".join(ev.validate([g])))
+
+    def test_address_alternatives(self):
+        gold = {"category": None, "rows": [{"addr": [99, 100], "name": "Uab"}]}
+        for a, want in ((99, 1), (100, 1), (101, 0)):
+            self.assertEqual(ev.score(gold, self.result({"name": "Uab", "addr": a}))["addr"], [want, 1])
+        gold["rows"].append({"addr": [100, 101], "name": "Ubc"})   # 整张表要用同一种
+        for pair, want in (((99, 100), 2), ((100, 101), 2), ((99, 101), 1)):
+            got = self.result({"name": "Uab", "addr": pair[0]}, {"name": "Ubc", "addr": pair[1]})
+            self.assertEqual(ev.score(gold, got)["addr"], [want, 2], pair)
 
     def grid(self, tweak=None):
         g = next(g for g in self.golds if g["id"] == "victron-grid")
@@ -54,6 +83,14 @@ class ProfileEvalTest(unittest.TestCase):
         self.assertEqual(r["scale"], [27, 33])   # 3 个电压 + 3 个电流
         self.assertEqual(r["key"], [23, 33])     # 10 行必须对上标准点名，其余标准答案是空或可空
         self.assertEqual(r["addr"], [33, 33])
+
+    def test_silent_errors_counted(self):
+        """错了但没标黄、程序也没提示的格单独数；标黄的、留空有提示的不算。"""
+        gold = {"category": None, "rows": [{"addr": 100, "name": "Uab", "type": "uint16", "scale": 0.1, "unit": "V", "fc": "03"}]}
+        one = lambda flag=None, **kw: ev.score(gold, {"rows": [{"cells": {f: {"v": v, **({"flag": flag} if flag and f == "scale" else {})} for f, v in   # noqa: E731
+                                                                         {"name": "Uab", "addr": 100, "type": "uint16", "unit": "V", "fc": "03", **kw}.items()}}]})
+        self.assertEqual([(r["silent"], r["scaled"]) for r in (one(scale=0.1), one(scale=1), one(["disagree"], scale=1), one())],
+                         [([], [1, 1]), (["100.scale"], [0, 1]), ([], [0, 1]), ([], [0, 1])])
 
     def test_shifted_addresses_score_zero(self):
         _, r = self.grid(lambda row: {**row, "addr": [row["addr"][0] + 1, 0.9, row["addr"][2]]})
