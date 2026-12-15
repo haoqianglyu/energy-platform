@@ -12,7 +12,6 @@ from collections import Counter
 MIN_SEEN = 3      # 同样位置、同样写法至少认出过这么多行，才拿它当地址的样子
 HEAD_WORDS = 3    # PDF 的一行只看开头这么多个词
 MAX_NAME = 120
-ONE_REG = {"uint16", "int16", "bit"}
 MIN_RUN = 6       # 连着这么多行没认领才考虑合成一条
 RESERVED = re.compile(r"\W*(?:reserved|保留|预留|备用)[\s\d#_\-.()（）]*", re.I)   # 整个名称就是这个词；「备用电源电压」「保留时间」是真测点
 NEAR = 1000       # 离认出来的同样写法的地址超过这么远的不算：日期、章节号、页码
@@ -73,8 +72,6 @@ def _where(blocks: list[dict], row: list[int]):
             if words and (s := shape(words[0])):
                 yield (blocks[i].get("sheet", blocks[i].get("table")), blocks[i]["col"], s), i, words[0]
             continue
-        if len(words) == 1:   # 一格一行的 PDF：单独一个数字，分不出是地址、倍率还是量程
-            continue
         for n, w in enumerate(words[:HEAD_WORDS]):
             if s := shape(w):
                 after = words[n + 1].upper() if n + 1 < len(words) else ""
@@ -95,6 +92,17 @@ def _val(word: str) -> int:
     return int(got[-1][:12], 16) if got else 0
 
 
+def _step(a: str, b: str) -> int:
+    """两个地址词差几：都是纯数字按十进制，否则按十六进制。"""
+    return int(b) - int(a) if a.isdecimal() and b.isdecimal() and max(len(a), len(b)) < 13 else _val(b) - _val(a)
+
+
+def _regs(typ) -> int:
+    """类型占几个寄存器；没写、认不出的按 1 个。"""
+    t = str(typ or "").lower()
+    return 4 if "64" in t or "double" in t else 2 if "32" in t or "float" in t or "long" in t or "dword" in t else 1
+
+
 def _v(row: dict, f: str):
     return row["cells"][f]["v"]
 
@@ -109,17 +117,19 @@ def missed(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> list
             continue
         own = {at[s["b"]] for s in c["src"] if s["b"] in at and _claims(c["v"], blocks[s["b"]]["text"])}
         used |= own
-        if _v(r, "type") not in ONE_REG:   # 高低字各占一行、合成一个 32 位测点的：挨着的那行也算认领了
-            used |= {n for s in c["src"] if (n := at.get(s["b"])) is not None and {n - 1, n + 1} & own}
         if not own:
             loose.append(c["v"])   # 没指出出处或指错了：按地址认，免得同一行再补一遍
         cited = {s["b"] for s in c["src"]}
         for n in own:   # 一行原文认出几个测点（按位、分上下限）的只算一次
             hit = [((i not in cited, _squash(w) != _squash(c["v"])), k, i, w) for k, i, w in _where(blocks, lines[n]) if _claims(c["v"], w)]
             for rank, k, i, w in hit:
+                if len(blocks[i]["text"].split()) == 1 and "col" not in blocks[i]:
+                    continue   # 一格一行的 PDF：单独一个数字，分不出是地址、倍率还是量程，不拿它学写法
                 if rank == min(h[0] for h in hit):   # 「序号 1 | 地址 0x0001」两格都对得上：取 AI 指的那格，再取写法一样的
                     seen.add((k, n))
                     vals.setdefault(k, []).append((_val(w), i))
+                    used |= {at[j] for m in (n + 1, n + 2, n + 3) if m < len(lines) for k2, j, w2 in _where(blocks, lines[m])   # 高低字各占一行、合成一个 32 位测点
+                             if j in cited and k2[:2] == k[:2] and 0 < _step(w, w2) < _regs(_v(r, "type"))}
     count = Counter(k for k, _ in seen)
     cols, best = Counter(), Counter()   # 表格：一张表里认出来的行主要落在哪一列；零星落在别的列（枚举值、位号）的不拿来推
     for k, n in count.items():
@@ -138,8 +148,8 @@ def missed(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> list
         if got and not any(_claims(v, got[1]) for v in loose):
             runs[-1].append((n, *got))
     out = []
-    for run in runs:   # 中间没有一行认出来的一大段，地址还和认出来的重复、或比认出来的还多：多半是故障码之类的另一张表，只留一条
-        many = len(run) >= MIN_RUN and (any(x[3] for x in run) or len(run) > len(used))
+    for run in runs:   # 中间没有一行认出来的一大段，地址又和认出来的重复：多半是故障码之类的另一张表，只留一条。不重复的再长也逐行补，免得真漏的没法补全
+        many = len(run) >= MIN_RUN and sum(x[3] for x in run) >= MIN_SEEN
         out += [(*run[0][:3], len(run))] if many else [(*x[:3], 1) for x in run]
     return out
 
@@ -177,7 +187,7 @@ def check(blocks: list[dict], lines: list[list[int]], rows: list[dict], fields: 
                 _flag(addr, "row_mismatch")
     out, bare = list(rows), {}
     for r in rows:
-        if _v(r, "addr") is None and (n := line(r)) is not None:
+        if _v(r, "addr") is None and _v(r, "name") is not None and (n := line(r)) is not None and _squash(_v(r, "name")) in _squash(" ".join(blocks[j]["text"] for j in lines[n])):
             bare.setdefault(n, []).append(r)
     for n, i, word, count in missed(blocks, lines, rows):
         if n in bare and count == 1:   # AI 出了这一行，只是没写地址

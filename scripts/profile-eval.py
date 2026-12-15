@@ -204,7 +204,7 @@ def _score(gold: dict, result: dict | None) -> dict:
     lost = [g for gi, g in enumerate(G) if gi not in pairs]
     free, hinted = list(told_lost), 0
     for g in lost:   # 一行占位只抵一行漏的
-        if (k := next((k for k, r in enumerate(free) if ok("addr", r["cells"]["addr"]["v"], g["addr"], mode) or profile_source.has_addr(g["addr"], r["cells"]["addr"]["v"])), None)) is not None:
+        if (k := next((k for k, r in enumerate(free) if ok("addr", r["cells"]["addr"]["v"], g["addr"], mode)), None)) is not None:
             free.pop(k)
             hinted += 1
     pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.fullmatch(str(c["name"] or ""))]

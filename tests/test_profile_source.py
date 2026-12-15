@@ -114,7 +114,20 @@ class MissedTest(unittest.TestCase):
         for v in ("{0}", "{0}-{1}", "{0} to {1}"):
             rows = [pair(i, v.format(40001 + i, 40002 + i), "uint32") for i in range(0, 12, 2)]
             self.assertEqual([r["cells"]["addr"].get("flag") for r in check(bl, rows)], [None] * 6)
-        self.assertEqual(len(missed(bl, [pair(i, str(40001 + i), "uint16") for i in range(0, 12, 2)])), 6)   # 16 位的占不了两行
+        for typ in ("uint16", None):   # 16 位的占不了两行；没写类型的不能凭引用就算认领
+            self.assertEqual(len(missed(bl, [pair(i, str(40001 + i), typ) for i in range(0, 12, 2)])), 6)
+        bl = sheet(*((str(40001 + 2 * i), f"电量{i}") for i in range(6)))   # 隔 2 个地址一行：引用到下一行是引错了，不是另一半
+        rows = [row(str(40001 + 2 * i), 2 * i) for i in (0, 1, 2, 4)]
+        rows[2]["cells"]["addr"]["src"].append({"b": 6})
+        rows[2]["cells"]["type"]["v"] = "float32"
+        self.assertEqual(missed(bl, rows), ["40007", "40011"])
+
+    def test_long_gap_is_filled_row_by_row(self):
+        bl = sheet(*((str(i), f"点{i}") for i in range(1, 11)))
+        self.assertEqual(missed(bl, [row(str(i), 2 * i - 2) for i in range(1, 4)]), [str(i) for i in range(4, 11)])
+
+    def test_address_wrapped_onto_its_own_pdf_line(self):
+        self.assertEqual(missed(pdf("40101 电压", "40102 电流", "40103 功率", "40104", "频率"), [row(f"4010{i}", i - 1) for i in (1, 2, 3)]), ["40104"])
 
     def test_another_table_below_gives_one_hint(self):
         bl = sheet(*((str(i), f"点{i}") for i in range(1, 7)), ("故障码", "含义"), *((str(i), f"故障{i}") for i in range(1, 31)))
@@ -131,6 +144,9 @@ class MissedTest(unittest.TestCase):
         rows = check(bl, [row(str(i) if i != 4 else None, 2 * i - 2 if i != 4 else None, f"点{i}", 2 * i - 1) for i in range(1, 6)])
         self.assertEqual([(r["cells"]["addr"]["v"], r["cells"]["name"]["v"]) for r in rows], [(str(i), f"点{i}") for i in range(1, 6)])
         self.assertEqual(rows[3]["cells"]["addr"]["flag"], ["addr_filled"])
+        rows = check(bl, [*(row(str(i), 2 * i - 2, f"点{i}", 2 * i - 1) for i in (1, 2, 3)), row(None, None, "点5", 7)])   # 名称的出处指错到第 4 行：不能把 4 填给「点5」
+        self.assertEqual([(r["cells"]["addr"]["v"], r["cells"]["name"]["v"]) for r in rows if r["cells"]["addr"].get("flag") != ["missed"]][3:], [(None, "点5")])
+        self.assertEqual([r["cells"]["addr"]["v"] for r in rows if r.get("flag")], ["4", "5"])
 
     def test_odd_input_does_not_raise(self):
         bl = sheet(*((f"({i}){i}", f"点{i}") for i in range(1, 6)), ("9" * 5000, "x"), ("１", "说明"))
