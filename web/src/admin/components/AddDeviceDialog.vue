@@ -108,7 +108,7 @@ const ready = computed(() => (!!run.value || !!created.value || !missing.value.l
 function autoFill(n) { if (!n) return; if (!name.value.trim() || name.value === autoName.value) name.value = n; autoName.value = n }
 
 // 级联请求只认最新一次：换类别 / 型号 / 搜索词时旧响应丢弃
-const fetchModels = latestOnly((category, q) => api.models({ category, ...(q ? { q } : {}), page_size: MODEL_N }))
+const fetchModels = latestOnly((category, q) => api.models({ category, status: 'active', ...(q ? { q } : {}), page_size: MODEL_N }))
 let specSeq = 0   // 只认最新一次（失败也只认最新的，换了型号旧请求的报错不落到新型号上）
 async function loadSpecs() {
   const my = ++specSeq

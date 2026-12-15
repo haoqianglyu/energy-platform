@@ -172,7 +172,9 @@ class AgentModelsDbTest(unittest.TestCase):
     def test_same_number(self):
         no = f"ZZ-AM-D-{uuid.uuid4().hex[:6]}"
         body = {"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": no}
-        self.assertEqual(self.req("B", "POST", "", json=body).json()["hint"], None)
+        b = self.req("B", "POST", "", json=body).json()
+        self.assertEqual(b["hint"], None)
+        self.su.execute("UPDATE device_model SET status = 'active' WHERE id = %s", (b["id"],))   # 启用的也不透露
         r = self.req("A", "POST", "", json=body)                       # 别家有同号的：照建，不透露
         self.assertEqual((r.status_code, r.json()["hint"]), (201, None))
         r = self.req("A", "POST", "", json={**body, "model_no": no.lower()})   # 自己重复
@@ -206,6 +208,58 @@ class AgentModelsDbTest(unittest.TestCase):
             self.assertEqual((count(), ids()), (2, {self.models["pub"]["m"], self.models["A"]["m"]}))
             d = self.req("A", "GET", f"/{self.models['A']['m']}").json()
             self.assertEqual([p["status"] for p in d["profiles"]], ["published"])
+
+    def test_audit_stays_with_the_owner(self):
+        """管 A、B 两家的账号和平台改 B 的型号：操作日志只有 B（和平台）看得到，A 看不到；平台改公共型号，两家都看不到。"""
+        self.user("two", [("agent_admin", {"agent_id": a}) for a in (self.A, self.B)])
+        since = self.q("SELECT coalesce(max(id), 0) FROM audit_log")[0]
+        for x, whos in ((self.models["B"], ("two", "platform")), (self.models["pub"], ("platform",))):
+            for who in whos:
+                for method, path, body, ok in self.writes({**x, "draft": self.make(self.B if x is self.models["B"] else None)["draft"],
+                                                           "pub": self.make(self.B if x is self.models["B"] else None)["pub"]}):
+                    r = self.req(who, method, path, json=body)
+                    self.assertEqual(r.status_code, ok, r.text)
+        rows = self.su.execute("SELECT action, agent_id FROM audit_log WHERE id > %s AND action LIKE 'model.%%'", (since,)).fetchall()
+        self.assertEqual({a for a, _ in rows}, {"model.update", "model.variant_create", "model.variant_update", "model.profile_create", "model.profile_publish",
+                                                "model.profile_retire", "model.spec_create", "model.spec_update"})
+        self.assertEqual((sum(o == self.B for _, o in rows), sum(o is None for _, o in rows)), (17, 9))   # 9 个写接口各一条；第二遍改规格排序没变化，不记
+
+        def seen(who):
+            from fastapi.testclient import TestClient
+            cl = TestClient(api.app)
+            cl.cookies.set(self.auth.COOKIE, self.tok[who])
+            r = cl.get("/api/admin/audit", params={"page_size": 100})
+            self.assertEqual(r.status_code, 200, r.text)
+            return sum(x["action"].startswith("model.") for x in r.json()["items"])
+        self.assertEqual((seen("A"), seen("B")), (0, 17))
+        m = self.req("A", "POST", "", json={"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": f"ZZ-AM-U-{uuid.uuid4().hex[:6]}"}).json()["id"]
+        self.assertEqual(self.q("SELECT agent_id, (detail->>'owner_agent_id')::bigint FROM audit_log WHERE action = 'model.create' AND target_id = %s", str(m)),
+                         (self.A, self.A))
+
+    def test_own_retired_spec_counts_and_lock(self):
+        self.su.execute("UPDATE model_spec SET status = 'retired' WHERE id = %s", (self.models["A"]["s"],))
+        self.assertIn(self.models["A"]["s"], [x["id"] for x in self.req("A", "GET", f"/{self.models['A']['m']}/specs").json()["items"]])
+        b = self.q("INSERT INTO device_brand (code, name) VALUES (%s, 'zz 锁') RETURNING id", f"zz-am-{uuid.uuid4().hex[:6]}")[0]
+        mk = lambda who: self.req(who, "POST", "", json={"category_code": "zz_am_agent", "brand_id": b, "model_no": f"ZZ-AM-K-{uuid.uuid4().hex[:6]}"})   # noqa: E731
+        look = lambda who: next((x["locked"], x["model_count"]) for x in self.req(who, "GET", "/brands").json()["items"] if x["id"] == b)   # noqa: E731
+        self.assertEqual(mk("B").status_code, 201)
+        self.assertEqual((look("A"), look("B"), look("platform")), ((False, 0), (True, 1), (True, 1)))   # A 看不出别家用了这个品牌；草稿计入自己的数
+
+    def test_nul_in_profile_is_422(self):
+        x = self.models["A"]
+        r = self.req("A", "POST", f"/{x['m']}/profiles", json={"variant_id": x["v"], "content": {**CONTENT, "manual": "a\x00b"}})
+        self.assertEqual(r.status_code, 422, r.text)
+
+    def test_asset_import_does_not_guess_the_owner(self):
+        from newco import api_admin_assets as AS
+        rows = lambda no: [AS.ImportRow(category="zz_am_agent", brand="generic", model=no, sn=f"ZZ-{uuid.uuid4().hex[:8]}")]   # noqa: E731
+        no = lambda k: self.q("SELECT model_no FROM device_model WHERE id = %s", self.models[k]["m"])[0]   # noqa: E731
+        self.assertEqual(AS._check_rows(self.su, rows(no("A")))[1][0][1], self.models["A"]["m"])   # 只有一家有：认得出
+        self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no("A"), self.models["B"]["m"]))
+        errs, ok = AS._check_rows(self.su, rows(no("A")))
+        self.assertEqual(([e["field"] for e in errs], ok), (["model"], []))
+        self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no("A"), self.models["pub"]["m"]))
+        self.assertEqual(AS._check_rows(self.su, rows(no("A")))[1][0][1], self.models["pub"]["m"])   # 公共的有：认公共的
 
     def test_category_and_brand_limits(self):
         new = lambda **kw: {"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": f"ZZ-AM-L-{uuid.uuid4().hex[:6]}", **kw}   # noqa: E731

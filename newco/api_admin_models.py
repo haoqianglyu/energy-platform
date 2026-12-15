@@ -30,6 +30,7 @@ POST   /api/admin/models/{id}/specs/batch        批量粘贴规格（≤ 200 �
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -436,6 +437,13 @@ def _writer(c, request, model_id: int | None = None, profile_id: int | None = No
     return P, sc
 
 
+def _audit(c, request, action: str, target_type: str, target_id, model_id: int, detail: dict):
+    """型号库的写审计。私有型号的记在归属服务商名下：它看得到（包括平台改的），别家看不到。不传的话按操作人的服务商放行，
+    管多家的账号改 B 家的会漏给 A 家（P2-06b 评审）。公共型号照旧不带归属。"""
+    r = c.execute("SELECT owner_agent_id FROM device_model WHERE id = %s AND visibility = 'private'", (model_id,)).fetchone()
+    audit(c, request, action, target_type, target_id, detail, agent_id=r[0] if r else None)
+
+
 def _new_owner(sc) -> int | None:
     """新建的型号归谁：平台建的是公共的；服务商建的归自己。"""
     if _full(sc):
@@ -555,6 +563,14 @@ def _model(c, mid: int, full: bool = True, sc=None) -> dict:
     return dict(zip(_MODEL_COLS, r))
 
 
+def _hide_locked(sc, items: list[dict]) -> list[dict]:
+    """服务商（开关 AGENT_MODELS 开时）：自己看不到有型号在用、库里却锁着，等于说别家有；按看得见的算。"""
+    if model_vis.agent_models() and not _full(sc):
+        for x in items:
+            x["locked"] = x["locked"] and x["model_count"] > 0
+    return items
+
+
 @router.get("/api/admin/models/categories", tags=[T.MODELS], response_model=CategoriesOut, summary="类别列表",
             responses=_errs(), openapi_extra=_doc(), response_model_exclude_unset=True)
 def categories_list(request: Request):
@@ -564,7 +580,7 @@ def categories_list(request: Request):
         sc = _scope(c, request)
         rows = c.execute(sql + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code",
                          {"full": _full(sc), **model_vis.args(sc)}).fetchall()
-    return {"items": [dict(zip(cols, r)) for r in rows]}
+    return {"items": _hide_locked(sc, [dict(zip(cols, r)) for r in rows])}
 
 
 @router.get("/api/admin/models/brands", tags=[T.MODELS], response_model=BrandsOut, summary="品牌列表",
@@ -575,7 +591,7 @@ def brands_list(request: Request):
         sc = _scope(c, request)
         rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active' AND " + model_vis.brand_sql()) + " ORDER BY b.code",
                          {"full": _full(sc), **model_vis.args(sc)}).fetchall()
-    return {"items": [dict(zip(_BRAND_COLS, r)) for r in rows]}
+    return {"items": _hide_locked(sc, [dict(zip(_BRAND_COLS, r)) for r in rows])}
 
 
 def twin_templates() -> list[dict]:
@@ -595,7 +611,7 @@ def _check_twin_template(name: str | None):
             responses=_errs(), openapi_extra=_doc(True, own=True))
 def twin_templates_list(request: Request):
     """型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。
-    只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；服务商管理员 403。"""
+    只有新建 / 编辑型号用得到，按最小权限要型号库写：平台管理员；开关 AGENT_MODELS 开时服务商管理员也能看，关时 403。"""
     with A.pool.connection() as c:
         _writer(c, request)
     return {"items": twin_templates()}
@@ -615,7 +631,7 @@ MODEL_FACETS = ("category", "brand", "status")
             responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
 def models_list(request: Request, category: str | None = Query(None, description="按类别编码筛选，逗号分隔多值"),
                 brand_id: str | None = Query(None, description="按品牌 id 筛选，逗号分隔多值"),
-                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（服务商只有 active）"),
+                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（服务商只看得到启用的；开关 AGENT_MODELS 开时自己的私有型号各状态都有）"),
                 q: str | None = Query(None, description="搜索型号、名称、品牌名（不分大小写的包含匹配）"),
                 sort: str | None = Query(None, description="default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）"),
                 facets: str | None = Query(None, description="逗号分隔：category,brand,status。每个维度不应用自己的筛选"),
@@ -917,7 +933,7 @@ def model_create(body: ModelBody, request: Request):
                                 "note, created_by, owner_agent_id, visibility) VALUES (%(category_code)s, %(brand_id)s, %(model_no)s, %(name)s, %(rated)s, "
                                 "%(verify)s, %(twin_template)s, %(note)s, %(uid)s, %(owner)s, %(vis)s) RETURNING id",
                                 {**v, "rated": Jsonb(v["rated"]), "uid": P.user["id"], "owner": owner, "vis": "private" if owner else "public"}).fetchone()[0]
-                audit(c, request, "model.create", "device_model", mid, {**v, **({"owner_agent_id": owner} if owner else {})})
+                _audit(c, request, "model.create", "device_model", mid, mid, {**v, **({"owner_agent_id": owner} if owner else {})})
                 registry.ensure_default_specs(c, mid)   # 开关关着也建（P2-01b），响应不变
         except pg_errors.UniqueViolation:
             raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'], owner)}", "already_exists") from None
@@ -1015,7 +1031,7 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
                     registry.brand_lock(c, v.get("brand_id", old["brand_id"]))
                     _ident_clash(c, model_id, v.get("brand_id", old["brand_id"]), v.get("model_no", old["model_no"]), "brand_id" in v)
                 c.execute(f"UPDATE device_model SET {sets}, updated_at = now() WHERE id = %(_id)s", args)
-                audit(c, request, "model.update", "device_model", model_id,
+                _audit(c, request, "model.update", "device_model", model_id, model_id,
                       {"model_no": old["model_no"], "before": {k: old[k] for k in v}, "after": v})
                 registry.ensure_default_specs(c, model_id)
                 if "model_no" in v or "rated" in v:   # 默认规格跟随系列（P2-01b）；非默认规格不动
@@ -1093,7 +1109,7 @@ def variant_create(model_id: Annotated[int, Path(description="型号 id")], body
             with c.transaction():
                 vid = c.execute("INSERT INTO model_variant (model_id, code, name, note) VALUES (%s, %s, %s, %s) RETURNING id",
                                 (model_id, body.code, body.name.strip(), body.note)).fetchone()[0]
-                audit(c, request, "model.variant_create", "model_variant", vid,
+                _audit(c, request, "model.variant_create", "model_variant", vid, model_id,
                       {"model_id": model_id, "model_no": m["model_no"], "code": body.code, "name": body.name})
         except pg_errors.UniqueViolation:
             raise ApiError(409, f"该型号已有用法 {body.code}", "already_exists") from None
@@ -1115,7 +1131,7 @@ def variant_update(model_id: Annotated[int, Path(description="型号 id")], vari
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         with c.transaction():
             c.execute(f"UPDATE model_variant SET {sets}, updated_at = now() WHERE id = %(_id)s", {**v, "_id": variant_id})
-            audit(c, request, "model.variant_update", "model_variant", variant_id,
+            _audit(c, request, "model.variant_update", "model_variant", variant_id, model_id,
                   {"model_id": model_id, "code": old["code"], "before": {k: old[k] for k in v}, "after": v})
         return _variant(c, model_id, variant_id)
 
@@ -1132,6 +1148,8 @@ def profile_create(model_id: Annotated[int, Path(description="型号 id")], body
         if m["status"] == "retired":
             raise ApiError(409, "型号已停产，不能再加点表版本", "conflict")
         content = registry.template_content(body.content)
+        if "\\u0000" in json.dumps(content) or "\0" in body.note:   # jsonb / text 不收 NUL，写库会 500
+            raise ApiError(422, "点表内容里有空字符（\\u0000），请去掉再导入", "validation_failed")
         tr = content.get("transport")
         if tr is not None and tr not in registry.TRANSPORTS:   # 列上有 CHECK，撞上去是 500；这里先挡成 422
             raise ApiError(422, f"transport {tr!r} 不支持（{' / '.join(registry.TRANSPORTS)}）", "validation_failed")
@@ -1153,7 +1171,7 @@ def insert_draft(c, request: Request, m: dict, variant_id: int, content: dict, n
         + (", 'ai_import', %(i)s" if import_id else "") + " FROM model_profile WHERE variant_id = %(v)s RETURNING id, version",
         {"m": m["id"], "v": var["id"], "d": registry.transport_of(content), "c": Jsonb(content), "n": note,
          "u": request.state.user["id"], "i": import_id}).fetchone()
-    audit(c, request, "model.profile_create", "model_profile", pid,
+    _audit(c, request, "model.profile_create", "model_profile", pid, m["id"],
           {"model_id": m["id"], "model_no": m["model_no"], "variant": var["code"], "version": ver,
            **({"import_id": import_id} if import_id else {})})
     return pid
@@ -1189,13 +1207,13 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
                 c.execute("UPDATE model_profile SET status = %s" +
                           (", published_at = now(), published_by = %s" if to == "published" else "") + " WHERE id = %s",
                           (to, P.user["id"], pid) if to == "published" else (to, pid))
-                audit(c, request, f"model.profile_{'publish' if to == 'published' else 'retire'}", "model_profile", pid,
+                _audit(c, request, f"model.profile_{'publish' if to == 'published' else 'retire'}", "model_profile", pid, r[1],
                       {"model_id": r[1], "variant": r[11], "version": r[2], "content_hash": r[5]})
                 if to == "published":   # 草稿型号发布第一版点表即启用（同一事务、同样记审计），服务商才看得到
                     act = c.execute("UPDATE device_model SET status = 'active', updated_at = now() "
                                     "WHERE id = %s AND status = 'draft' RETURNING model_no", (r[1],)).fetchone()
                     if act:
-                        audit(c, request, "model.update", "device_model", r[1],
+                        _audit(c, request, "model.update", "device_model", r[1], r[1],
                               {"model_no": act[0], "before": {"status": "draft"}, "after": {"status": "active"},
                                "reason": f"发布点表 {r[11]} v{r[2]}"})
         except pg_errors.CheckViolation as e:
@@ -1434,7 +1452,7 @@ def _raise_first(errs: list[tuple[int, str]]):
 def _new_spec(c, request, m: dict, v: dict, via: str | None = None) -> int:
     sid = c.execute("INSERT INTO model_spec (model_id, suffix, model_no, rated, variant_id, sort) VALUES (%s, %s, %s, %s, %s, %s) "
                     "RETURNING id", (m["id"], v["suffix"], v["model_no"], Jsonb(v["rated"]), v["variant_id"], v["sort"])).fetchone()[0]
-    audit(c, request, "model.spec_create", "model_spec", sid, {"model_id": m["id"], "series": m["model_no"], **v,
+    _audit(c, request, "model.spec_create", "model_spec", sid, m["id"], {"model_id": m["id"], "series": m["model_no"], **v,
                                                                **({"via": via} if via else {})})
     return sid
 
@@ -1535,7 +1553,7 @@ def spec_update(model_id: Annotated[int, Path(description="型号（系列）id"
                     return old
                 args = {**v, "_id": spec_id, **({"rated": Jsonb(v["rated"])} if "rated" in v else {})}
                 c.execute(f"UPDATE model_spec SET {', '.join(f'{k} = %({k})s' for k in v)}, updated_at = now() WHERE id = %(_id)s", args)
-                audit(c, request, "model.spec_update", "model_spec", spec_id,
+                _audit(c, request, "model.spec_update", "model_spec", spec_id, model_id,
                       {"model_id": model_id, "model_no": old["model_no"], "before": {k: old[k] for k in v}, "after": v})
         except pg_errors.UniqueViolation:
             raise ApiError(409, "后缀或完整型号已存在", "already_exists") from None

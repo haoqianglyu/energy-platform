@@ -525,18 +525,28 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s_-]+", "", s).lower()
 
 
+MANY = "many"
+
+
 def _check_rows(c, rows: list[ImportRow]) -> tuple[list[dict], list[tuple]]:
     """逐行校验，一次性查库（2000 行 5 秒内）。返回 (错误, 可写的行)。"""
     cats = {r[0]: r[1] for r in c.execute("SELECT code, status FROM device_category").fetchall()}
     brands = {}
     # 名称对不上唯一一条时（私有品牌 / 型号可能和公共的同名，P2-06a）先认公共的：按「公共在前、id 小的在前」先到先得
-    for bid, code, name, aliases, st in c.execute("SELECT id, code, name, aliases, status FROM device_brand "
-                                                  "ORDER BY owner_agent_id IS NOT NULL, id").fetchall():
+    # 公共的没有、几家服务商各有一个私有的（P2-06b）：按名称分不清是谁的，MANY，报错让人处理，不落到 id 小的那家
+    def put(d, k, owner, val):
+        old = d.get(k)
+        if old is None:
+            d[k] = (*val, owner)
+        elif None not in (old[-1], owner) and old[-1] != owner:
+            d[k] = (*val[:-1], MANY, owner)
+    for bid, code, name, aliases, st, own in c.execute("SELECT id, code, name, aliases, status, owner_agent_id FROM device_brand "
+                                                       "ORDER BY owner_agent_id IS NOT NULL, id").fetchall():
         for k in (code, name, *aliases):
-            brands.setdefault(_norm(k), (bid, st))
+            put(brands, _norm(k), own, (bid, st))
     models: dict = {}
-    for r in c.execute("SELECT id, category_code, brand_id, model_no, status FROM device_model ORDER BY owner_agent_id IS NOT NULL, id"):
-        models.setdefault((r[1], r[2], _norm(r[3])), (r[0], r[4]))
+    for r in c.execute("SELECT id, category_code, brand_id, model_no, status, owner_agent_id FROM device_model ORDER BY owner_agent_id IS NOT NULL, id"):
+        put(models, (r[1], r[2], _norm(r[3])), r[5], (r[0], r[4]))
     errs, ok, seen = [], [], {}
     for i, r in enumerate(rows, 1):
         e = lambda f, m: errs.append({"row": i, "field": f, "message": m})   # noqa: E731
@@ -548,11 +558,15 @@ def _check_rows(c, rows: list[ImportRow]) -> tuple[list[dict], list[tuple]]:
         b = brands.get(_norm(r.brand))
         if not b:
             e("brand", f"品牌 {r.brand} 不存在（编码 / 名称 / 别名都没对上）")
+        elif b[1] == MANY:
+            e("brand", f"品牌 {r.brand} 有几家服务商各自的私有品牌重名，请改填品牌编码")
         elif b[1] != "active":
             e("brand", f"品牌 {r.brand} 已停用")
         m = models.get((r.category, b[0], _norm(r.model))) if b else None
         if b and r.category in cats and not m:
             e("model", f"型号 {r.model} 不在该类别 + 品牌下")
+        elif m and m[1] == MANY:
+            e("model", f"型号 {r.model} 公共库没有，几家服务商各有一个私有的，按型号分不清是哪家的，请在页面上逐台登记")
         elif m and m[1] != "active":
             e("model", f"型号 {r.model} 是{'草稿' if m[1] == 'draft' else '停产'}状态，不能录入")
         sn = r.sn.strip()
