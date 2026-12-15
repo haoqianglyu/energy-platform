@@ -425,7 +425,9 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
 def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base2d: dict | None = None) -> tuple[int, str]:
     """改动摘要：和当前发布的版本比。两边都是改动层时按段数改了几处；其余（整份 / 格式变了）算整份替换。
     「移动」只数位置真变了的：一台原来在哪 = 旧改动层里的坐标，没有就是自动位置（编辑器固化时记在 views.2d.auto；
-    底图自带坐标的站用 base2d）。第一次拖动会把整张图固化进 nodes，没挪的那些不算（E3d 修 3）"""
+    底图自带坐标的站用 base2d）。第一次拖动会把整张图固化进 nodes，没挪的那些不算（E3d 修 3）。
+    示意图元（assets.add）按 id 比：新加 / 删掉的只记一次「加 / 删示意图元」，它自己的坐标、属性、绑定、标签不再另算；
+    两边都有、内容变了（改名、改位号）算「改属性」。图幅（views.2d.size）是挪设备、加图元时自动撑大的，有这些改动时不单独算一处。"""
     if new_mode != "overlay" or (old is not None and old_mode != "overlay"):
         return (0, "无改动") if old == new else (1, "整份替换")
     old = old or {}
@@ -443,6 +445,25 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
         a, b = (a if isinstance(a, list) else []), (b if isinstance(b, list) else [])
         sa, sb = {json.dumps(x, sort_keys=True) for x in a}, {json.dumps(x, sort_keys=True) for x in b}
         return len(sa ^ sb)
+
+    def added(d):
+        a = g(d, "assets", "add")
+        return {x["id"]: x for x in (a if isinstance(a, list) else []) if isinstance(x, dict) and isinstance(x.get("id"), str)}
+    add0, add1 = added(old), added(new)
+    once = add0.keys() ^ add1.keys()   # 只在一边有的示意图元：整个算加 / 删一次
+
+    def rest(d, *ks):
+        v = g(d, *ks)
+        return ({k: x for k, x in v.items() if k not in once} or None) if isinstance(v, dict) else v
+
+    def patched():
+        a, b = (x if isinstance(x, dict) else {} for x in (rest(old, "assets", "patch"), rest(new, "assets", "patch")))
+        return len({k for k in a.keys() | b.keys() if a.get(k) != b.get(k)} | {k for k in add0.keys() & add1.keys() if add0[k] != add1[k]})
+
+    def view3d(d):
+        v = g(d, "views", "3d")
+        return ({k: y for k, x in v.items() if (y := rest(d, "views", "3d", "place") if k == "place" else x) is not None} or None) if isinstance(v, dict) else v
+
     def moved(a, b):
         a, b = (a if isinstance(a, dict) else {}), (b if isinstance(b, dict) else {})
         auto = {**(base2d or {})}
@@ -451,14 +472,16 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
             auto.update(x if isinstance(x, dict) else {})
         at = lambda d, k: list(d[k]) if k in d and isinstance(d[k], list) else d.get(k, auto.get(k))
         return sum(at(a, k) != at(b, k) for k in set(a) | set(b))
-    parts = [("移动", moved(g(old, "views", "2d", "nodes"), g(new, "views", "2d", "nodes")), "台"),
+    parts = [("移动", n_moved := moved(rest(old, "views", "2d", "nodes"), rest(new, "views", "2d", "nodes")), "台"),
              ("隐藏 / 恢复", listed(g(old, "assets", "hide"), g(new, "assets", "hide")), "台"),
-             ("改属性", keyed(g(old, "assets", "patch"), g(new, "assets", "patch")), "台"),
-             ("增删示意图元", listed(g(old, "assets", "add"), g(new, "assets", "add")), "个"),
-             ("改绑定", keyed(g(old, "bindings"), g(new, "bindings")), "台"),
+             ("改属性", patched(), "台"),
+             ("加示意图元", len(add1.keys() - add0.keys()), "个"),
+             ("删示意图元", len(add0.keys() - add1.keys()), "个"),
+             ("改绑定", keyed(rest(old, "bindings"), rest(new, "bindings")), "台"),
              ("改管道", int(g(old, "topology") != g(new, "topology")), "处"),
-             ("改标注 / 区域 / 3D", sum(g(old, *p) != g(new, *p) for p in (("views", "2d", k) for k in ("size", "pipes", "labels", "notes", "areas", "bars")))
-              + int(g(old, "views", "3d") != g(new, "views", "3d")) + int(old.get("title") != new.get("title")), "处")]
+             ("改标注 / 区域 / 3D", sum(rest(old, *p) != rest(new, *p) for p in (("views", "2d", k) for k in ("pipes", "labels", "notes", "areas", "bars")))
+              + int(not (n_moved or once) and g(old, "views", "2d", "size") != g(new, "views", "2d", "size"))
+              + int(view3d(old) != view3d(new)) + int(old.get("title") != new.get("title")), "处")]
     n = sum(x for _, x, _ in parts)
     return n, "、".join(f"{a} {x} {u}" for a, x, u in parts if x) or "无改动"
 
