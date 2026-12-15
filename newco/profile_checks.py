@@ -263,8 +263,6 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
         else:
             out.append(issue("scale_from_unit", "warn", i, "scale", f"单位「{unit_cell}」里带倍率，已拆成倍率 {u_scale:g}，请确认"))
             scale = u_scale
-    elif sc_cell is None and unit_cell is not None and typ not in (None, "bit", "float32"):   # 倍率常写在表外的注里，漏了会差 10 倍还看不出来
-        out.append(issue("scale_assumed", "warn", i, "scale", f"没写倍率，按 1 读（读数直接当 {unit_cell}），请核对手册"))
     if unit_in_scale and unit is not None and norm_unit(unit) != norm_unit(unit_in_scale):
         out.append(issue("unit_conflict", "error", i, "unit", f"倍率格写的单位「{unit_in_scale}」和单位「{unit}」不一致，请核对"))
     unit = norm_unit(unit if unit is not None else unit_in_scale)
@@ -292,6 +290,9 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
         out.append(issue("custom", "info", i, "key", f"{why}，按自定义点 {point['key']} 导入（只显示和画曲线）"))
         if not registry.custom_points():
             out.append(issue("custom_off", "warn", i, "key", "自定义点开关 CUSTOM_POINTS 没开，这个点存得了草稿但发布不了"))
+    if sc_cell is None and u_scale is None and typ not in (None, "bit", "float32") and (unit or point["key"].startswith("pf")):
+        # 倍率常写在表外的注里，漏了会差 10 倍还看不出来；功率因数没单位，整数寄存器里一定带倍率
+        out.append(issue("scale_assumed", "warn", i, "scale", f"没写倍率，按 1 读（读数直接当{unit or '功率因数'}），请核对手册"))
     if not math.isfinite(scale) or scale == 0:
         out.append(issue("scale_bad", "error", i, "scale", f"倍率算下来是 {scale:g}，不能是 0 或无穷大，请核对"))
         scale = 1.0

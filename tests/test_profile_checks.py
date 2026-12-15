@@ -39,6 +39,7 @@ class AddressTest(unittest.TestCase):
         out, _ = run([row(addr=str(i), type=t, unit=u, scale=sc) for i, (t, u, sc) in enumerate(
             (("uint16", "V", None), ("uint16", "V", 1), ("uint16", None, None), ("float32", "V", None), ("uint16", "0.1V", None)))])
         self.assertEqual(has(out, "scale_assumed"), [True, False, False, False, False])
+        self.assertEqual([has(run([row(addr="1", type=t, key="pf_total")])[0], "scale_assumed") for t in ("int16", "float32")], [[True], [False]])
 
     def test_mixed_notation_asks_human(self):
         for a, b in (("0x10", 17), ("40001", "100")):
