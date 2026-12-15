@@ -1,0 +1,169 @@
+<script setup>
+// 点表 AI 导入：左右对照、逐格核对、存草稿（P2-30b-2）。点开一行 → 左边原文（这几格的出处加亮）、右边 10 个格子；手机上原文在上、格子在下。
+// 每次改值 / 核对都由后端重新检查一遍，整份结果换成返回的那份。核对带着看到时的签名，别人先改过就 409 → 重读、让人再看一眼。
+// 同一时间只有一个写请求（busy）；只有打开着的那一行能有没保存的修改，换行、离开页面、存草稿前都先拦。父组件按任务 id 给 key，换任务就重建。
+import { ref, reactive, computed, onBeforeUnmount } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { Check, ChevronDown, CircleAlert } from '@lucide/vue'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import TickBox from './TickBox.vue'
+import { api } from '../api.js'
+import { me } from '../me.js'
+import { KEYS } from '../pointKeys.js'
+import { pointTypesExt } from '../pointmapUpload.js'
+import { importErrText, replyLost } from '../profileImport.js'
+import { FIELDS, FIELD_NAME, RW_NAME, ROW_STATE, cellOf, choices, contextLines, droppedByUser, editValue, flagText, keyName, rowState, show, sourceLines, srcIds } from '../importReview.js'
+
+const props = defineProps({ job: { type: Object, required: true } })
+const emit = defineEmits(['saved', 'gone'])
+const s = ref(null), loadErr = ref(''), err = ref(''), busy = ref(''), openRow = ref(null), focus = ref(''), todoOnly = ref(false), note = ref('')
+const form = reactive({})
+let alive = true
+onBeforeUnmount(() => { alive = false })
+const ext = computed(() => pointTypesExt(me.value))
+const src = sourceLines(props.job.extracted?.blocks)
+const origRows = (props.job.result?.rows || []).filter((r) => r && typeof r === 'object' && !Array.isArray(r))   // 行号同后端：只数对象行
+
+async function load() {
+  loadErr.value = ''
+  try { const r = await api.importReview(props.job.id); if (alive) take(r) } catch (e) {
+    if (!alive) return
+    if (e?.status === 409) emit('gone'); else loadErr.value = importErrText(e)   // 409 = 任务已取消 / 失败
+  }
+}
+function take(r) { if (r.status !== 'need_review') return emit('gone'); s.value = r }
+load()
+
+const rows = computed(() => (s.value?.rows || []).map((r, i) => ({ r, i, st: rowState(r, i, s.value.pending) })))
+const n = computed(() => Object.fromEntries(Object.keys(ROW_STATE).map((k) => [k, rows.value.filter((x) => x.st === k).length])))
+const todo = computed(() => n.value.error + n.value.pending)
+const shown = computed(() => (todoOnly.value ? rows.value.filter((x) => x.st === 'error' || x.st === 'pending' || x.i === openRow.value) : rows.value))
+const cur = computed(() => s.value?.rows[openRow.value] || null)
+const context = computed(() => (cur.value ? contextLines(src, cur.value) : []))
+const hot = computed(() => new Set((focus.value ? [focus.value] : FIELDS.map(([f]) => f)).flatMap((f) => srcIds(cellOf(cur.value, f)))))
+const tablePending = (f) => s.value.pending.find((p) => p.row == null && p.field === f)
+const pend = (i, f) => s.value.pending.find((p) => p.row === i && p.field === f)
+const issuesOf = (r, f) => r.issues.filter((x) => x.field === f)
+const others = (r) => r.issues.filter((x) => !FIELD_NAME[x.field])
+
+const edits = computed(() => (cur.value ? FIELDS.map(([f]) => [f, editValue(f, form[f], cellOf(cur.value, f).v)]).filter(([, v]) => v !== undefined) : []))
+const dirty = computed(() => edits.value.length > 0)
+const okToLeave = () => !dirty.value || window.confirm('这一行改了还没保存，放弃这些修改？')
+function fill() { for (const [f] of FIELDS) form[f] = show(cellOf(cur.value, f).v) }
+function toggle(i) {
+  if (busy.value || !okToLeave()) return
+  openRow.value = openRow.value === i ? null : i; focus.value = ''; err.value = ''; fill()
+}
+onBeforeRouteLeave(okToLeave); onBeforeRouteUpdate(okToLeave)
+
+/** 发一批核对 / 修改。成功返回 true；409 = 别人先动过（或任务已结束），重读一遍 */
+async function send(cells, what) {
+  if (busy.value || !cells.length) return false
+  busy.value = what; err.value = ''
+  try { const r = await api.reviewImport(props.job.id, cells); if (alive) take(r); return alive }
+  catch (e) {
+    if (!alive) return false
+    err.value = importErrText(e)
+    if (e?.status === 409 || replyLost(e)) { await load(); if (alive && e?.status === 409) err.value += '。已重新读取，请再看一眼' }
+    return false
+  } finally { busy.value = '' }
+}
+async function saveRow() { const i = openRow.value; if (await send(edits.value.map(([field, v]) => ({ row: i, field, v })), 'save')) fill() }
+const confirmCells = (ps) => send(ps.map(({ row, field, sig }) => ({ row, field, sig })), 'confirm')
+const rowPending = computed(() => (s.value?.pending || []).filter((p) => p.row === openRow.value && p.row != null))
+// 不导入 = 把读写改成「只写」（后端的检查会跳过只写的行）；恢复 = 改回 AI 整理出来的原值
+async function drop(i, on) { if (await send([{ row: i, field: 'rw', v: on ? 'w' : cellOf(origRows[i], 'rw').v ?? null }], 'drop')) fill() }
+function useAlt(f) { form[f] = show(cellOf(cur.value, f).alt) }
+function next() { const a = rows.value.filter((x) => x.st === 'error' || x.st === 'pending'); const x = a.find((y) => y.i > (openRow.value ?? -1)) || a[0]; if (x && x.i !== openRow.value) toggle(x.i) }
+
+const blocked = computed(() => (dirty.value ? '有一行改了还没保存' : s.value.errors.length ? `还有 ${s.value.errors.length} 处必须改` : s.value.pending.length ? `还有 ${s.value.pending.length} 处没核对` : rows.value.length === n.value.skip ? '没有要导入的行' : ''))
+async function saveDraft() {
+  if (busy.value || blocked.value) return
+  busy.value = 'draft'; err.value = ''
+  try { const r = await api.saveImportDraft(props.job.id, note.value.trim()); if (alive) emit('saved', r) }
+  catch (e) { if (alive) { err.value = importErrText(e); if (e?.status === 409 || replyLost(e)) await load() } }
+  finally { busy.value = '' }
+}
+const inputCls = 'h-10 min-w-0 text-base md:h-9 md:text-sm'
+const selCls = 'h-10 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-base md:h-9 md:text-sm dark:bg-input/[0.13]'
+</script>
+
+<template>
+  <p v-if="loadErr && !s" class="text-sm text-destructive" role="alert">整理结果没读出来：{{ loadErr }}<Button variant="link" class="h-10 px-2" @click="load">重试</Button></p>
+  <Skeleton v-else-if="!s" class="h-64 w-full" />
+  <div v-else class="flex min-w-0 flex-col gap-4" data-testid="import-review">
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <p class="text-sm tabular-nums" aria-live="polite" data-testid="review-summary">共 {{ rows.length }} 行，导入 {{ rows.length - n.skip }} 行。<template v-if="s.errors.length"><b class="text-destructive">{{ s.errors.length }} 处必须改</b>，</template><template v-if="s.pending.length"><b class="text-[var(--ui-warning)]">{{ s.pending.length }} 处等你核对</b>。</template><template v-else-if="!s.errors.length">都核对完了，可以存草稿。</template><template v-else>改完才能存草稿。</template></p>
+      <div class="flex flex-wrap items-center gap-3"><TickBox class="text-sm" :checked="todoOnly" data-testid="review-todo-only" @change="todoOnly = $event.target.checked">只看要处理的（{{ todo }} 行）</TickBox>
+        <Button v-if="todo" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" data-testid="review-next" @click="next">下一处</Button></div>
+    </div>
+    <ul v-if="s.issues.length" class="flex flex-col gap-2" data-testid="table-issues">
+      <li v-for="(x, k) in s.issues" :key="k" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm" :class="x.level === 'error' ? 'border-destructive/40 bg-destructive/5' : 'bg-[var(--ui-warning)]/10'">
+        <span class="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">整张表的{{ FIELD_NAME[x.field] || '' }}：{{ x.msg }}</span>
+        <Button v-if="tablePending(x.field)" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" :data-testid="`table-ok-${x.field}`" @click="confirmCells([tablePending(x.field)])"><Check />核对过了</Button>
+      </li>
+    </ul>
+    <p v-if="err" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="review-error">{{ err }}</p>
+
+    <ul class="flex flex-col divide-y rounded-lg border" data-testid="review-rows">
+      <li v-for="{ r, i, st } in shown" :key="i" :data-testid="`review-row-${i}`" :data-state="st">
+        <button type="button" class="flex min-h-11 w-full min-w-0 items-center gap-3 px-3 py-2 text-left text-sm hover:bg-accent/60" :aria-expanded="openRow === i" :data-testid="`review-open-${i}`" @click="toggle(i)">
+          <span class="w-6 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{{ i + 1 }}</span>
+          <span class="min-w-0 flex-1" :class="st === 'skip' && 'text-muted-foreground'"><span class="block [overflow-wrap:anywhere]">{{ show(cellOf(r, 'name').v) || '（没有名称）' }}</span>
+            <span class="block font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{{ [cellOf(r, 'addr').v, cellOf(r, 'type').v, cellOf(r, 'unit').v, cellOf(r, 'scale').v == null ? null : `× ${cellOf(r, 'scale').v}`, r.point?.key].filter((x) => x != null && x !== '').join('  ') }}</span></span>
+          <span class="ac-badge shrink-0" :data-ac="ROW_STATE[st][1]">{{ ROW_STATE[st][0] }}</span>
+          <ChevronDown class="size-4 shrink-0 text-muted-foreground transition-transform" :class="openRow === i && 'rotate-180'" />
+        </button>
+        <div v-if="openRow === i" class="grid min-w-0 gap-4 border-t bg-muted/30 p-3 lg:grid-cols-2" :data-testid="`review-detail-${i}`">
+          <section class="flex min-w-0 flex-col gap-2" aria-label="说明书原文">
+            <h3 class="text-sm font-medium">说明书原文</h3>
+            <p v-if="!context.length" class="text-sm text-muted-foreground" data-testid="source-none">AI 没指出这一行的出处，请打开说明书核对。</p>
+            <ol v-else class="flex flex-col rounded-md border bg-background text-sm lg:sticky lg:top-4" data-testid="source">
+              <li v-for="l in context" :key="l.n" class="flex min-w-0 flex-col gap-0.5 px-3 py-1.5" :class="l.gap && 'border-t border-dashed'">
+                <span class="text-xs text-muted-foreground tabular-nums">{{ l.at }}</span>
+                <span class="flex flex-wrap gap-x-3 [overflow-wrap:anywhere]"><span v-for="c in l.cells" :key="c.b" class="min-w-0" :class="hot.has(c.b) && 'rounded-sm bg-[var(--ui-warning)]/20 px-1 font-medium'" :data-hot="hot.has(c.b) || undefined">{{ c.text }}</span></span>
+              </li>
+            </ol>
+          </section>
+          <form class="flex min-w-0 flex-col gap-3" @submit.prevent="saveRow">
+            <h3 class="text-sm font-medium">整理成的测点</h3>
+            <div v-for="[f, label] in FIELDS" :key="f" class="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1" :data-testid="`cell-${f}`" @focusin="focus = f">
+              <label :for="`c-${i}-${f}`" class="pt-2 text-sm text-muted-foreground">{{ label }}</label>
+              <select v-if="choices(f, ext)" :id="`c-${i}-${f}`" v-model="form[f]" :class="selCls" :disabled="!!busy"><option value="">（空）</option>
+                <option v-if="show(cellOf(r, f).v) && !choices(f, ext).includes(show(cellOf(r, f).v))" :value="show(cellOf(r, f).v)">{{ show(cellOf(r, f).v) }}（原文）</option>
+                <option v-for="o in choices(f, ext)" :key="o" :value="o">{{ f === 'rw' ? RW_NAME[o] : o }}</option></select>
+              <Input v-else :id="`c-${i}-${f}`" v-model="form[f]" :class="[inputCls, f !== 'name' && 'font-mono']" maxlength="200" :list="f === 'key' ? 'review-keys' : undefined" autocapitalize="off" :disabled="!!busy" />
+              <div class="col-start-2 flex min-w-0 flex-col gap-1 text-xs empty:hidden">
+                <span v-if="f === 'key' && keyName(form.key)" class="text-muted-foreground">{{ keyName(form.key) }}</span>
+                <template v-if="st !== 'skip'">
+                  <span v-for="t in flagText(cellOf(r, f))" :key="t" class="text-[var(--ui-warning)] [overflow-wrap:anywhere]">{{ t }}</span>
+                  <button v-if="cellOf(r, f).flag?.includes('disagree')" type="button" class="flex min-h-10 w-fit items-center text-primary underline underline-offset-4 md:min-h-6" :disabled="!!busy" :data-testid="`alt-${f}`" @click="useAlt(f)">改用另一遍的</button>
+                </template>
+                <span v-for="x in issuesOf(r, f)" :key="x.code" class="[overflow-wrap:anywhere]" :class="{ error: 'text-destructive', warn: 'text-[var(--ui-warning)]' }[x.level] || 'text-muted-foreground'">{{ x.code === 'write_only' && droppedByUser(r) ? '你选了不导入这一行' : x.msg }}</span>
+                <Button v-if="pend(i, f)" type="button" variant="outline" size="sm" class="w-fit max-md:h-10" :disabled="!!busy || dirty" :data-testid="`ok-${f}`" @click="confirmCells([pend(i, f)])"><Check />核对过了</Button>
+              </div>
+            </div>
+            <p v-for="x in others(r)" :key="x.code" class="text-xs text-destructive">{{ x.msg }}</p>
+            <p v-if="dirty && rowPending.length" class="text-xs text-muted-foreground">先保存修改，再点核对。</p>
+            <div class="flex flex-wrap justify-end gap-2">
+              <Button v-if="droppedByUser(r)" type="button" variant="outline" class="max-md:h-10" :disabled="!!busy || dirty" data-testid="row-restore" @click="drop(i, false)">恢复导入</Button>
+              <Button v-else-if="st !== 'skip'" type="button" variant="outline" class="max-md:h-10" :disabled="!!busy || dirty" data-testid="row-drop" @click="drop(i, true)">不导入这一行</Button>
+              <Button v-if="rowPending.length > 1" type="button" variant="outline" class="max-md:h-10" :disabled="!!busy || dirty" data-testid="row-ok" @click="confirmCells(rowPending)"><Check />这一行 {{ rowPending.length }} 处都核对过了</Button>
+              <Button type="submit" class="max-md:h-10" :disabled="!dirty || !!busy" data-testid="row-save">{{ busy === 'save' ? '正在保存…' : '保存修改' }}</Button>
+            </div>
+          </form>
+        </div>
+      </li>
+      <li v-if="!shown.length" class="px-3 py-6 text-center text-sm text-muted-foreground">没有要处理的行了。</li>
+    </ul>
+    <datalist id="review-keys"><option v-for="(v, k) in KEYS" :key="k" :value="k">{{ v[1] }}</option></datalist>
+
+    <form class="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-end" @submit.prevent="saveDraft">
+      <div class="flex min-w-0 flex-1 flex-col gap-1.5"><label class="text-sm font-medium" for="review-note">版本说明（选填）</label><Input id="review-note" v-model="note" :class="inputCls" maxlength="500" placeholder="如 按厂家协议 V2.1" :disabled="!!busy" /></div>
+      <Button type="submit" class="h-10 md:h-9" :disabled="!!busy || !!blocked" data-testid="review-save">{{ busy === 'draft' ? '正在保存…' : '存成点表草稿' }}</Button>
+    </form>
+    <p v-if="blocked" class="flex items-center gap-1.5 text-sm text-muted-foreground" data-testid="review-blocked"><CircleAlert class="size-4 shrink-0" />{{ blocked }}，还不能存草稿。</p>
+  </div>
+</template>
