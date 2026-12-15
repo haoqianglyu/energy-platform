@@ -23,7 +23,7 @@
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2, Trash2, Copy } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
-import { boxH, frame2D, autoLook, pipes2D, routePts, MEDIA } from '@/twin/state.js'
+import { boxH, frame2D, autoLook, MEDIA } from '@/twin/state.js'
 import { anchorsOf, box2D, inlinePorts, routes2D } from '@/twin/ports.js'
 import { bounds } from './align.js'
 import { snapMove, snapGrid, TOL } from './snap.js'
@@ -101,14 +101,12 @@ const names = (g) => g.ids.map((i) => boxOf(i)?.name).join('、')
 const dragName = computed(() => { const d = drag.value; return d?.lib ? d.lib.name || d.lib.label : d?.ids.length > 1 ? `${d.ids.length} 台` : boxOf(d?.id)?.name })
 const guides = computed(() => ['x', 'y'].map((ax) => { const a = (drag.value?.guides || []).filter((g) => g.axis === ax); return a.find((g) => g.kind === 'center') || a[0] }).filter(Boolean)
   .map((g) => ({ ...g, lb: labelAt(g) })))
-// 拖动中图上的设备占位（被拖的那台换成当前位置）和管道折线（同渲染器：有折线照折线，没有的 routePts 自动走线；
+// 拖动中图上的设备占位（被拖的那台换成当前位置）和管道折线（同渲染器 routes2D；
 // 只在按自动排布样子画的图上算，冷站这类坐标式画法不算管道）：对齐线文字避让用
 const live2 = computed(() => { const d = drag.value; return d?.moved ? boxes.value.map((b) => (d.ids.includes(b.id) ? { ...b, x: at2(d, b.id)[0], y: at2(d, b.id)[1] } : b)) : boxes.value })
 const pipeSegs = computed(() => {
-  const L = shown.value; if (!drag.value?.moved || !autoLook(L)) return []
-  const bs = live2.value, m = new Map(bs.map((b) => [b.id, b])), type = Object.fromEntries(L.devices.map((x) => [x.id, x.type]))
-  return pipes2D(L).flatMap((p) => { const pts = L.view2d.pipes?.[p.id] || routePts(m.get(p.a[0]), m.get(p.b[0]), 'h', type[p.a[0]], type[p.b[0]], [...bs, ...trayObs.value]) || []
-    return pts.slice(1).map((q, i) => [pts[i], q]) })
+  if (!drag.value?.moved || !autoLook(shown.value)) return []
+  return routes.value.flatMap(({ pts }) => pts.slice(1).map((q, i) => [pts[i], q]))
 })
 // 对齐线文字放线的哪一头：竖线上端 / 下端，横线中间 / 左端 / 右端；避开设备、管道和坐标小黑条，都避不开就画成小胶囊（placeLabel）
 const textW = (t) => [...t].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? 11 : 6.8), 0)
