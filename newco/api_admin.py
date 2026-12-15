@@ -492,8 +492,8 @@ def _like(prefixes) -> list[str]:
 AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.", "station."),
                     "agent": ("agent.", "brand."), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
                     "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
-                    "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",)}
-CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "maintenance", "license")
+                    "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",), "notify": ("notify.",)}
+CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "maintenance", "license", "notify")   # notify 只给管得了渠道的两种角色，见 _notify_audit
 
 
 def _esc_like(s: str) -> str:
@@ -508,7 +508,8 @@ def audit_filters(conds: list, args: dict, customer: bool, *, category: str | No
     """类别 / 结果 / 操作人三个筛选（纯逻辑，单测直接测）：只往 conds 里追加 AND 条件，不会放宽范围。
     full_sql：按行判定「这一行是否按平台 / 服务商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
     if category:
-        if category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled()):   # ai（P2-12a）：开关关时同合并前，未知类别
+        if (category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled())   # ai（P2-12a）、notify（自动化 A 期 N4）：
+                or (category == "notify" and not authz.notify_channels())):                        # 开关关时同合并前，未知类别
             raise HTTPException(400, f"category: 未知类别 {category}")
         args["cat_like"] = _like(AUDIT_CATEGORIES[category])
         conds.append("l.action LIKE ANY(%(cat_like)s)")
@@ -527,6 +528,18 @@ def audit_filters(conds: list, args: dict, customer: bool, *, category: str | No
             conds.append("l.actor_role <> 'platform_admin'")
         elif full_sql and full_sql != "TRUE":   # 混合角色：按客户侧展示的那些行同样不许按平台操作人登录名命中
             conds.append(f"({full_sql} OR l.actor_role <> 'platform_admin')")
+
+
+def _notify_audit(P: authz.Principal, args: dict) -> str | None:
+    """客户侧看自己渠道的操作（自动化 A 期 N4）：只给租户管理员、站点管理员（其他客户侧角色和演示账号不能靠日志看到渠道），
+    只有现在仍归这个站和这个客户的站点渠道；站换了客户，新旧客户都看不到旧渠道的记录。所以不放进 CUSTOMER_AUDIT_PREFIXES。"""
+    sids = [] if P.readonly else sorted(s for s, rs in P.stations.items() if rs & {"tenant_admin", "site_manager"})
+    if not sids or not authz.notify_channels():
+        return None
+    args.update(notify_sids=sids, notify_like=_esc_like("notify.channel_") + "%")
+    return ("(l.station_id = ANY(%(notify_sids)s) AND l.target_type = 'notify_channel' AND l.action LIKE %(notify_like)s AND EXISTS ("
+            "SELECT 1 FROM notify_channel nc JOIN station ns ON ns.id = nc.station_id WHERE nc.id::text = l.target_id "
+            "AND nc.station_id = l.station_id AND nc.tenant_id = ns.tenant_id))")
 
 
 def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
@@ -550,6 +563,8 @@ def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
     if sc.roles & authz.CUSTOMER_ROLES:
         args.update(cust_sids=cust, cust_like=_like(CUSTOMER_AUDIT_PREFIXES))
         parts.append("(l.station_id = ANY(%(cust_sids)s) AND l.action LIKE ANY(%(cust_like)s))")
+        if own := _notify_audit(P, args):
+            parts.append(own)
     return ["(" + " OR ".join(parts) + ")"], args, not sc.agent_ids
 
 

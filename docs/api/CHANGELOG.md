@@ -15,7 +15,8 @@
 - 读（平台、服务商、租户管理员、站点管理员、运维员，各看各范围内的）：`GET /channels`、`GET /channels/{id}`、`GET /channels/{id}/test/{test_id}`、`GET /summary`（自动停用的渠道数）。
 - 写（运维员和演示账号 403）：`POST /channels`、`PATCH /channels/{id}`、`POST /channels/{id}/address|enable|disable|void|test`。
 - 地址和加签密钥只写不读，响应只有末 4 位和 `has_secret`；这一组的 422 只有 `type` / `loc` / `msg`，不带回输入。手机号对只读账号只显示前 3 后 4。
-- 写操作带 `rev`（发送测试除外），不是最新 409 `state_changed`；改兜底群和一键作废要 `confirm` = 渠道名称；密钥没配好时写接口 409 `not_configured`；每个渠道 60 秒内最多测试 3 次，超了 429。
+- 操作日志（开关开时）：类别筛选多 `notify`（关时照旧 400）；租户管理员、站点管理员看得到自己项目站点渠道的操作，运维员、巡查员、演示账号看不到。
+- 写操作带 `rev`（发送测试除外），不是最新 409 `state_changed`；改兜底群和一键作废要 `confirm` = 渠道名称；密钥没配好时写接口 409 `not_configured`（停用和作废除外）；每个渠道 60 秒内最多测试 3 次，超了 429。
 - 订阅和发送记录的接口在 N4b。
 
 ## 2026-12-15 · P2-06b-3：服务商的私有品牌、列表带归属（开关 `AGENT_MODELS`，默认 0）

@@ -25352,7 +25352,7 @@
     },
     "/api/admin/notify/channels/{channel_id}/address": {
       "post": {
-        "description": "换地址、只换钉钉加签密钥，或把同一地址重新提交：测通作废、渠道转停用（库触发器保证），要重新测试再启用。作废过的渠道也从这里填新地址。\n审计 notify.channel_address，只记末 4 位。",
+        "description": "换地址、只换钉钉加签密钥，或把同一地址重新提交：测通作废、渠道转停用（库触发器保证），要重新测试再启用。作废过的渠道也从这里填新地址。\n连续失败次数和自动停用原因一并清零（那是旧机器人的）。\n审计 notify.channel_address，只记末 4 位。",
         "operationId": "notify_channel_address",
         "parameters": [
           {

@@ -30,6 +30,7 @@ from fastapi.routing import APIRoute
 from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.routing import Match
 
 from . import api as A
 from . import authz, listing
@@ -45,17 +46,18 @@ BASE = "/api/admin/notify/channels"
 
 
 class _Route(APIRoute):
-    """开关关着时先于参数校验就 404；校验报错只说哪里不对，不带回输入（缺省会把地址、密钥原样带回）。"""
+    """开关关着时这组路由当作不存在（404，别的方法也不会变成 405）；校验报错只说哪里不对，不带回输入（缺省会把地址、密钥原样带回）。"""
+    def matches(self, scope):
+        return super().matches(scope) if authz.notify_channels() else (Match.NONE, {})
+
     def get_route_handler(self):
         inner = super().get_route_handler()
 
         async def handle(request: Request):
-            if not authz.notify_channels():
-                raise ApiError(404, "Not Found", "not_found")
             try:
                 return await inner(request)
             except RequestValidationError as e:
-                raise ApiError(422, [{"type": x["type"], "loc": [p if isinstance(p, int) else wire.redact_free(p) for p in x["loc"]],
+                raise ApiError(422, [{"type": x["type"], "loc": [p if isinstance(p, int) or p in _LOC else "未知字段" for p in x["loc"]],
                                       "msg": x["msg"]} for x in e.errors()], "validation_failed") from None
         return handle
 
@@ -183,6 +185,10 @@ class ChannelAddress(RevBody):
     secret: str | None = _F("钉钉加签密钥；换钉钉地址时必填", default=None, max_length=200)
 
 
+# 422 的 loc 里能原样出现的片段；其余是请求里带来的键名，可能就是令牌，不回显
+_LOC = {"body", "path", "query", "channel_id", "test_id", "page", "page_size", *ChannelCreate.model_fields, *ChannelPatch.model_fields, *ChannelAddress.model_fields}
+
+
 # ---------- 权限和取数 ----------
 def _scopes(c, request, write: bool) -> tuple[authz.AdminScope, authz.AdminScope | None]:
     """→ (能看的范围, 能写的范围)。没有这一格、或要写而只读 → 403。"""
@@ -273,7 +279,7 @@ _RE_PHONE = re.compile(r"(?<!\d)(?:(?:00)?86[\W_]*)?1[\W_]*[3-9](?:[\W_]*\d){9}(
 
 def _name(raw: str) -> str:
     s = raw.strip()
-    if not 1 <= len(s) <= 60 or any(unicodedata.category(ch) in ("Cc", "Cf", "Cs") for ch in s):
+    if not 1 <= len(s) <= 60 or any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") for ch in s):
         raise _bad("name", "名称要 1–60 个字，不能有换行和不可见字符")
     n = unicodedata.normalize("NFKC", s)
     if wire.redact_free(n) != n or _RE_DOMAIN.search(n) or _RE_PHONE.search(n):
@@ -431,6 +437,7 @@ def notify_channel_update(channel_id: ChannelId, body: ChannelPatch, request: Re
              responses=_errs(True, _503="机器人官方域名解析失败（service_unavailable）"))
 def notify_channel_address(channel_id: ChannelId, body: ChannelAddress, request: Request):
     """换地址、只换钉钉加签密钥，或把同一地址重新提交：测通作废、渠道转停用（库触发器保证），要重新测试再启用。作废过的渠道也从这里填新地址。
+    连续失败次数和自动停用原因一并清零（那是旧机器人的）。
     审计 notify.channel_address，只记末 4 位。"""
     with A.pool.connection() as c, c.transaction():
         kind = _change(c, request, _scopes(c, request, True), channel_id, body)["kind"]
@@ -440,7 +447,7 @@ def notify_channel_address(channel_id: ChannelId, body: ChannelAddress, request:
         ch = _change(c, request, scopes, channel_id, body)
         if "url_enc" not in sets and ch["url_tail"] is None:
             raise ApiError(409, "渠道已作废，请先填新地址", "conflict")
-        out = _save(c, request, scopes, ch, sets, "channel_address",
+        out = _save(c, request, scopes, ch, {**sets, "fail_streak": 0, "disabled_reason": None}, "channel_address",
                     {"url_changed": "url_enc" in sets, "url_tail": sets.get("url_tail", ch["url_tail"]), "secret_changed": "secret_enc" in sets})
         hint = _duplicate_hint(c, scopes, channel_id, sets["url_hash"]) if "url_hash" in sets else None
         return {**_json(out), "duplicate_hint": hint}

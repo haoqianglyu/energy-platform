@@ -49,7 +49,7 @@ class StaticTest(unittest.TestCase):
         for ok in ("一厂值班群", "值班 2026-12-15", "18:00-24:00 夜班", "A.B 组", "3 号站 1380000"):
             self.assertEqual(N._name(f" {ok} "), ok)
         for bad in ("", " ", "a\nb", "a​b", "x" * 61, "群 https://a.example/x", "www.abc", "群 abc.com", "Ｗｗｗ.abc.ｃｎ", "值班" + MOBILE,
-                    "值班138  0000  1111", "2 138–0000–1111", "(138)00001111", "+86 138.0000.1111", "１３８００００１１１１", "SEC" + "a1" * 16, uuid.uuid4().hex):
+                    "值班138  0000  1111", "2 138–0000–1111", "(138)00001111", "+86 138.0000.1111", "１３８００００１１１１", "a\u2028b", "a\u2029b", "SEC" + "a1" * 16, uuid.uuid4().hex):
             with self.subTest(bad), self.assertRaises(N.ApiError) as cm:
                 N._name(bad)
             self.assertEqual(cm.exception.status_code, 422)
@@ -69,7 +69,8 @@ class NotifyApiTest(unittest.TestCase):
     def setUp(self):
         from tests.test_model_spec_db import _OnePool
         self.enterContext(self.su.transaction(force_rollback=True))
-        self.dns = mock.Mock(return_value=["203.119.0.10"])
+        self.depths = []   # 查 DNS 时占着几条库连接：scan 里要求都是 0
+        self.dns = mock.Mock(side_effect=lambda host: self.depths.append(api.pool.depth) or ["203.119.0.10"])
         for p in (mock.patch.object(api, "pool", _OnePool(self.su)), mock.patch.dict(os.environ, ENV), mock.patch.object(wire, "_system_resolve", self.dns)):
             p.start()
             self.addCleanup(p.stop)
@@ -104,6 +105,7 @@ class NotifyApiTest(unittest.TestCase):
         """全部响应 + 新增审计：没有明文地址、令牌、密钥；审计里没有手机号全号。"""
         audits = "\n".join(str(r) for r in self.su.execute("SELECT action, detail::text FROM audit_log WHERE id > %s", (self.audit0,)))
         self.assertTrue(self.texts and audits)
+        self.assertEqual(set(self.depths), {0})
         for s in self.secrets:
             self.assertNotIn(s, audits)
             for t in self.texts:
@@ -192,6 +194,41 @@ class NotifyApiTest(unittest.TestCase):
             self.req(who, "GET", "", want=403)
             self.req(who, "GET", "/api/admin/notify/summary", want=403)
 
+    def test_patch_mobiles_and_name(self):
+        cid, new = self.ch["s1"]["id"], "139" + "0000" + "2222"
+        r = self.req("manager", "PATCH", f"/{cid}", {"rev": self.rev(cid), "mention_mobiles": [new]}, 200).json()
+        self.assertEqual(r["mention_mobiles"], [new])
+        self.assertEqual(self.q("SELECT mention_mobiles FROM notify_channel WHERE id = %s", cid)[0], [new])
+        detail = self.q("SELECT detail::text FROM audit_log WHERE action = 'notify.channel_update' ORDER BY id DESC LIMIT 1")[0]
+        self.assertIn("139****2222", detail)
+        self.assertNotIn(new, detail)
+        for bad in ({"name": "值班" + MOBILE}, {"name": "群 abc.com"}, {"mention_mobiles": ["123"]}):
+            self.req("manager", "PATCH", f"/{cid}", {"rev": self.rev(cid), **bad}, 422)
+
+    def test_summary_counts_only_auto_disabled(self):
+        a, s = self.ch["A"]["id"], self.ch["s1"]["id"]
+        self.su.execute("UPDATE notify_channel SET disabled_reason = 'zz 自动停用', verified_at = now() WHERE id = %s", (s,))
+        count = lambda: self.req("A", "GET", "/api/admin/notify/summary", want=200).json()["auto_disabled"]   # noqa: E731
+        self.assertEqual(count(), 1)      # A 从没启用过，不算
+        self.verify(a)
+        self.act("enable", a, who="A")
+        self.act("disable", a, who="A")   # 手工停用，不算
+        self.assertEqual(count(), 1)
+        self.act("enable", s, who="A")
+        self.assertEqual(count(), 0)
+
+    def test_last_sent_and_audit_name(self):
+        """最近发送不含测试消息；库里的旧名字带手机号，审计里也打码（scan 查全号）。"""
+        cid = self.ch["P"]["id"]
+        for kind, ago in (("test", 1), ("system", 2)):
+            self.su.execute("INSERT INTO notify_delivery (channel_id, url_hash, kind, status, sent_at) SELECT id, url_hash, %s, 'sent', "
+                            "now() - make_interval(hours => %s) FROM notify_channel WHERE id = %s", (kind, ago, cid))
+        got = self.req("platform", "GET", f"/{cid}").json()["last_sent_at"]
+        self.assertTrue(self.q("SELECT %s::timestamptz = now() - interval '2 hours'", got)[0])
+        self.su.execute("UPDATE notify_channel SET name = %s WHERE id = %s", ("zz" + MOBILE, cid))
+        self.req("platform", "POST", f"/{cid}/test", want=202)
+        self.assertEqual(self.q("SELECT detail->>'name' FROM audit_log ORDER BY id DESC LIMIT 1")[0], "zz138****1111")
+
     def test_create_matrix(self):
         owners = {"P": {"owner_kind": "platform"}, "A": {"owner_kind": "agent", "agent_id": self.A}, "B": {"owner_kind": "agent", "agent_id": self.B},
                   "s1": {"owner_kind": "station", "station_id": self.s1}, "s2": {"owner_kind": "station", "station_id": self.s2}}
@@ -209,11 +246,91 @@ class NotifyApiTest(unittest.TestCase):
             self.req("platform", "POST", "", self.body(**bad), 404)
         self.req("platform", "POST", "", self.body(owner_kind="platform", agent_id=self.A), 422)
 
+    def logged(self, who, query="&category=notify"):
+        """这个账号的操作日志里看得到哪几个渠道的记录。"""
+        ours = {str(c["id"]): k for k, c in self.ch.items()}
+        r = self.req(who, "GET", "/api/admin/audit?page_size=100" + query, want=200).json()
+        return {ours[x["target_id"]] for x in r["items"] if x["target_type"] == "notify_channel" and x["target_id"] in ours}
+
+    def access(self, who, k, sees):
+        """who 在列表、停用数、每个单渠道接口上对渠道 k 的范围一致。"""
+        ch = self.ch[k]
+        self.su.execute("UPDATE notify_channel SET enabled = false, disabled_reason = 'zz' WHERE id = %s", (ch["id"],))
+        before = self.req(who, "GET", "/api/admin/notify/summary", want=200).json()["auto_disabled"]
+        with self.su.transaction(force_rollback=True):
+            self.su.execute("UPDATE notify_channel SET disabled_reason = NULL WHERE id = %s", (ch["id"],))
+            self.assertEqual(before - self.req(who, "GET", "/api/admin/notify/summary").json()["auto_disabled"], int(sees), who)
+        self.assertEqual(ch["id"] in [x["id"] for x in self.req(who, "GET", "?page_size=100", want=200).json()["items"]], sees, who)
+        self.verify(ch["id"])
+        for method, path, body, ok, _ in self.calls(ch):
+            with self.su.transaction(force_rollback=True):
+                if path.endswith("/disable"):
+                    self.su.execute("UPDATE notify_channel SET enabled = true WHERE id = %s", (ch["id"],))
+                self.su.execute("UPDATE notify_delivery SET created_at = now() - interval '2 minutes' WHERE channel_id = %s", (ch["id"],))   # 别撞上限频
+                self.req(who, method, path, body, ok if sees else 404)
+
+    def test_station_moved_to_other_agent(self):
+        """站从乙换到甲：渠道接口跟着站走，乙马上什么都看不到。操作日志照所有动作的通用口径（不为通知单独改）：新服务商甲看得到这个站的全部记录；
+        乙只剩自己任内的旧记录（写审计时存了当时的服务商），换手之后的新操作看不到。"""
+        self.assertEqual((self.logged("A"), self.logged("B")), ({"A", "s1"}, {"B", "s2"}))
+        self.access("B", "s2", True)
+        self.access("A", "s2", False)
+        self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.A, self.s2))
+        self.assertEqual(self.logged("A"), {"A", "s1", "s2"})
+        s2 = self.ch["s2"]["id"]
+        self.req("A", "PATCH", f"/{s2}", {"rev": self.rev(s2), "mention_mobiles": []}, 200)
+        acts = lambda who: [x["action"] for x in self.req(who, "GET", f"/api/admin/audit?target_type=notify_channel&target_id={s2}", want=200).json()["items"]]   # noqa: E731
+        self.assertEqual((acts("A"), acts("B")), (["notify.channel_update", "notify.channel_create"], ["notify.channel_create"]))
+        self.access("A", "s2", True)
+        self.access("B", "s2", False)
+        self.req("B", "POST", "", self.body(owner_kind="station", station_id=self.s2), 404)
+
     def test_station_moved_to_other_customer(self):
-        """站换了客户：原客户留下的站点渠道，新客户看不到。"""
-        self.su.execute("UPDATE notify_channel SET tenant_id = %s WHERE id = %s", (self.t2, self.ch["s1"]["id"]))
-        for who in ("tenant", "manager", "operator"):
-            self.req(who, "GET", f"/{self.ch['s1']['id']}", want=404)
+        """站换了客户：原客户留下的站点渠道和它的日志，新旧客户都看不到。st-demo-01 有设备和测点按 (客户, 站) 外键引用着，
+        换不了客户，所以用新建的空站 s2。"""
+        uid = self.q("INSERT INTO users (login, display_name, password_hash, tenant_id) VALUES (%s, 'zz', 'x', %s) RETURNING id", "zz-nt-old-" + self.t2, self.t2)[0]
+        self.su.execute("INSERT INTO user_scopes (user_id, role, tenant_id) VALUES (%s, 'tenant_admin', %s)", (uid, self.t2))
+        self.session("old", uid)
+        self.assertEqual((self.logged("old"), self.logged("tenant")), ({"s2"}, {"s1"}))
+        self.access("old", "s2", True)
+        self.access("tenant", "s2", False)
+        self.su.execute("UPDATE station SET tenant_id = %s, org_unit_id = (SELECT org_unit_id FROM station WHERE id = %s) WHERE id = %s", (self.t1, self.s1, self.s2))
+        self.assertEqual((self.logged("old"), self.logged("tenant")), (set(), {"s1"}))
+        self.access("old", "s2", False)
+        self.access("tenant", "s2", False)
+
+    def test_customer_audit(self):
+        """租户管理员、站点管理员看得到自己站点渠道的操作（字段照客户侧裁），其他客户侧角色和演示账号看不到；平台、服务商的渠道客户看不到。"""
+        for who in ("tenant", "manager"):
+            for query in ("", "&category=notify", "&action=notify.channel_create"):
+                self.assertEqual(self.logged(who, query), {"s1"}, (who, query))
+        r = self.req("manager", "GET", "/api/admin/audit?category=notify").json()["items"][0]
+        self.assertEqual((r["actor_login"], r["action_name"]), ("刻度云平台运维", "新建通知渠道"))
+        self.assertFalse({"ip", "agent_id", "actor_agent_id"} & set(r))
+        for who in ("operator", "viewer", "demo-admin", "ai-agent"):
+            for query in ("", "&category=notify"):
+                self.assertEqual(self.logged(who, query), set(), (who, query))
+        self.req("ai-chat", "GET", "/api/admin/audit", want=403)
+
+    def test_void_while_test_in_flight(self):
+        """发送循环领走测试之后渠道被作废：旧结果不写测通，填回同一地址也要重测。没作废的照常测通。"""
+        from newco.automation import notify_loop as nl
+        self.su.execute("UPDATE notify_delivery SET status = 'skipped' WHERE status IN ('queued', 'held', 'sending')")
+        for void in (True, False):
+            with self.subTest(void=void):
+                url = wecom()
+                ch = self.make({"owner_kind": "platform"}, url=url)
+                cid = ch["id"]
+                tid = self.req("platform", "POST", f"/{cid}/test", want=202).json()["test_id"]
+                d = nl.claim(self.su, set())
+                self.assertEqual(d["id"], tid)
+                if void:
+                    self.act("void", cid, confirm=ch["name"])
+                    self.act("address", cid, url=url)
+                self.assertTrue(nl.record(self.su, d, "zz", wire.Outcome("sent", http_status=200, errcode=0)))
+                r = self.req("platform", "GET", f"/{cid}/test/{tid}").json()
+                self.assertEqual((r["status"], r["verified"]), ("sent", not void))
+                self.act("enable", cid, 409 if void else 200)
 
     def test_manager_here_operator_there(self):
         """同一账号在本站是管理员、在别的站是运维员：别的站的渠道看得到（手机号遮住）、改不了、也建不了。"""
@@ -242,6 +359,10 @@ class NotifyApiTest(unittest.TestCase):
                 for method, path, body, *_ in calls:
                     self.req("platform", method, path, body, 404)
                 self.req("platform", "POST", "", want=404, content="{bad", headers={"Content-Type": "application/json"})
+                self.req("platform", "PUT", "", {}, 404)
+                self.assertEqual(self.req("platform", "GET", "").text, self.req("platform", "GET", "/api/admin/zz-none").text)
+                self.req("tenant", "GET", "/api/admin/audit?category=notify", want=400)
+                self.assertEqual(self.logged("tenant", ""), set())
 
     def test_keys_missing_or_bad(self):
         import base64
@@ -276,6 +397,11 @@ class NotifyApiTest(unittest.TestCase):
                     {"mention_mobiles": ["1３800001111"]}, {"name": "zz " + MOBILE}, {"name": "a\0b"}):
             r = self.req("platform", "POST", "", self.body(**p, **bad), 422)
             self.assertTrue(all(set(d) <= {"type", "loc", "msg"} for d in r.json()["detail"]), r.text)
+        for key in ("AbCd1234", wecom(), MOBILE):   # 把令牌、地址当键名交上来：不回显
+            r = self.req("platform", "POST", "", self.body(**p, **{key: 1}), 422)
+            self.assertEqual(r.json()["detail"][0]["loc"], ["body", "未知字段"])
+            self.assertNotIn(key, r.text)
+        self.assertEqual(self.req("platform", "POST", "", self.body(**p, mention_mobiles=["1"]), 422).json()["detail"][0]["loc"], ["body", "mention_mobiles", 0])
         self.req("platform", "POST", "", {"url": wecom()}, 422)   # 缺字段：缺省会带回整个请求体
         for ips in (["10.0.0.1"], OSError("x")):
             self.dns.side_effect = [ips]
@@ -322,6 +448,11 @@ class NotifyApiTest(unittest.TestCase):
             with self.subTest(what):
                 self.verify(cid)
                 self.act("enable", cid, who="A")
+                self.su.execute("UPDATE notify_channel SET enabled = false, fail_streak = 5, disabled_reason = 'zz 自动停用' WHERE id = %s", (cid,))
+                r = self.act("address", cid, who="A", **body)
+                self.assertEqual((r["fail_streak"], r["disabled_reason"]), (0, None))   # 旧机器人的失败不算到新的头上
+                self.verify(cid)
+                self.act("enable", cid, who="A")
                 r = self.act("address", cid, who="A", **body)
                 self.assertEqual((r["enabled"], r["verified_at"], r["url_tail"]), (False, None, url2[-4:]))
                 self.act("enable", cid, 409, who="A")
@@ -334,10 +465,11 @@ class NotifyApiTest(unittest.TestCase):
         cid = ch["id"]
         self.verify(cid)
         self.act("enable", cid)
+        self.su.execute("UPDATE notify_channel SET disabled_reason = 'zz' WHERE id = %s", (cid,))
         self.assertEqual(self.act("void", cid, 400)["code"], "confirm_required")
         self.act("void", cid, 400, confirm="别的")
         v = self.act("void", cid, confirm=ch["name"])
-        self.assertEqual((v["enabled"], v["url_tail"], v["has_secret"], v["verified_at"]), (False, None, False, None))
+        self.assertEqual((v["enabled"], v["url_tail"], v["has_secret"], v["verified_at"], v["disabled_reason"]), (False, None, False, None, None))
         self.assertEqual(self.q("SELECT num_nonnulls(url_enc, url_hash, secret_enc) FROM notify_channel WHERE id = %s", cid)[0], 0)
         self.req("platform", "POST", f"/{cid}/test", want=409)
         self.act("enable", cid, 409)
@@ -378,6 +510,7 @@ class NotifyApiTest(unittest.TestCase):
         self.req("platform", "POST", "", dup, 400)
         self.assertEqual(self.req("platform", "POST", "", {**dup, "confirm": dup["name"]}, 409).json()["code"], "conflict")
         self.verify(p["id"])
+        self.assertEqual(self.act("enable", p["id"], 400)["code"], "confirm_required")
         self.act("enable", p["id"], confirm=p["name"])
         for what in ("disable", "address", "void"):
             self.assertEqual(self.act(what, p["id"], 400, **({"url": wecom()} if what == "address" else {}))["code"], "confirm_required")
@@ -397,21 +530,19 @@ class NotifyApiTest(unittest.TestCase):
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class ConcurrentTest(unittest.TestCase):
-    def test_parallel_tests_never_exceed_limit(self):
-        """8 个并发的发送测试（真连接、真提交）：先占住渠道行，等 8 个都排上队再放开，正好 3 个成功。"""
+    """真连接、真提交：先占住渠道行，等请求都排上队再一起放开。"""
+    def setUp(self):
         import psycopg
-        from fastapi.testclient import TestClient
-        from psycopg_pool import ConnectionPool
 
         from newco import auth
-        su = psycopg.connect(DSN, autocommit=True)
+        self.su = su = psycopg.connect(DSN, autocommit=True)
         self.addCleanup(su.close)
-        login, tok = "zz-nt-" + uuid.uuid4().hex[:8], auth.new_token()
+        login, self.tok = "zz-nt-" + uuid.uuid4().hex[:8], auth.new_token()
         uid = su.execute("INSERT INTO users (login, display_name, password_hash) VALUES (%s, 'zz', 'x') RETURNING id", (login,)).fetchone()[0]
         su.execute("INSERT INTO user_scopes (user_id, role) VALUES (%s, 'platform_admin')", (uid,))
-        su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')", (auth.token_hash(tok), uid))
-        cid = su.execute("INSERT INTO notify_channel (name, kind, owner_kind, url_enc, url_tail, url_hash) VALUES ('zz', 'wecom', 'platform', 'x', 'abcd', %s) RETURNING id",
-                         (uuid.uuid4().bytes,)).fetchone()[0]
+        su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')", (auth.token_hash(self.tok), uid))
+        self.cid = cid = su.execute("INSERT INTO notify_channel (name, kind, owner_kind, url_enc, url_tail, url_hash) VALUES "
+                                    "('zz', 'wecom', 'platform', 'x', 'abcd', %s) RETURNING id", (uuid.uuid4().bytes,)).fetchone()[0]
 
         def clean():
             su.execute("DELETE FROM notify_delivery WHERE channel_id = %s", (cid,))
@@ -421,22 +552,39 @@ class ConcurrentTest(unittest.TestCase):
             su.execute("UPDATE users SET status = 'disabled' WHERE id = %s", (uid,))   # 审计只追加、引用着账号，删不掉
         self.addCleanup(clean)
 
-        def one(_):
+    def together(self, calls):
+        import psycopg
+        from fastapi.testclient import TestClient
+        from psycopg_pool import ConnectionPool
+
+        from newco import auth
+        n = len(calls)
+
+        def one(call):
             cl = TestClient(api.app)
-            cl.cookies.set(auth.COOKIE, tok)
-            return cl.post(f"{BASE}/{cid}/test").status_code
-        with ConnectionPool(DSN, min_size=8, max_size=8, kwargs={"autocommit": True}, configure=lambda c: c.execute("SET ROLE newco_api") and None) as pool, \
-                mock.patch.object(api, "pool", pool), mock.patch.dict(os.environ, ENV), ThreadPoolExecutor(8) as ex:
+            cl.cookies.set(auth.COOKIE, self.tok)
+            return cl.request(call[0], f"{BASE}/{self.cid}{call[1]}", json=call[2]).status_code
+        with ConnectionPool(DSN, min_size=n, max_size=n, kwargs={"autocommit": True}, configure=lambda c: c.execute("SET ROLE newco_api") and None) as pool, \
+                mock.patch.object(api, "pool", pool), mock.patch.dict(os.environ, ENV), ThreadPoolExecutor(n) as ex:
             with psycopg.connect(DSN) as hold:
-                hold.execute("SELECT 1 FROM notify_channel WHERE id = %s FOR UPDATE", (cid,))
-                jobs = [ex.submit(one, i) for i in range(8)]
+                hold.execute("SELECT 1 FROM notify_channel WHERE id = %s FOR UPDATE", (self.cid,))
+                jobs = [ex.submit(one, x) for x in calls]
                 end = time.monotonic() + 20
-                while su.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' "
-                                 "AND query LIKE '%notify%'").fetchone()[0] < 8 and time.monotonic() < end:
+                while self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' "
+                                      "AND query LIKE '%notify%'").fetchone()[0] < n and time.monotonic() < end:
                     time.sleep(0.05)
-            got = sorted(j.result(timeout=20) for j in jobs)
-        self.assertEqual(got, [202] * 3 + [429] * 5)
-        self.assertEqual(su.execute("SELECT count(*) FROM notify_delivery WHERE channel_id = %s", (cid,)).fetchone()[0], 3)
+            return sorted(j.result(timeout=20) for j in jobs)
+
+    def test_parallel_tests_never_exceed_limit(self):
+        """8 个并发的发送测试：正好 3 个成功。"""
+        self.assertEqual(self.together([("POST", "/test", None)] * 8), [202] * 3 + [429] * 5)
+        self.assertEqual(self.su.execute("SELECT count(*) FROM notify_delivery WHERE channel_id = %s", (self.cid,)).fetchone()[0], 3)
+
+    def test_same_rev_only_one_wins(self):
+        """带同一个 rev 的并发写：只成功一个，另一个 409，只记一条审计。"""
+        self.assertEqual(self.together([("PATCH", "", {"rev": 1, "name": f"zz 并发 {x}"}) for x in "甲乙"]), [200, 409])
+        self.assertEqual(self.su.execute("SELECT rev FROM notify_channel WHERE id = %s", (self.cid,)).fetchone()[0], 2)
+        self.assertEqual(self.su.execute("SELECT count(*) FROM audit_log WHERE target_type = 'notify_channel' AND target_id = %s", (str(self.cid),)).fetchone()[0], 1)
 
 
 if __name__ == "__main__":
