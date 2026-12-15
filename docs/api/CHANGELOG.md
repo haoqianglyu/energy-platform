@@ -8,6 +8,14 @@
 - `GET /api/admin/projects/{station_id}/twin/library`：`templates` 每项多 `model`（`{ type, params }`；一体机内含件为 null）。编辑器换模板后 3D 预览要用。
 - 草稿预览、导入、发布的问题清单多一种 `bad_band`（错误）：图上的压力带没有下限、加载、卸载、上限四个数，或顺序不对。带着它不能发布（422 `twin_invalid`）。已经发布的照旧显示，清单里记成提醒。
 
+## 2026-12-15 · P2-09a：型号提交公共库（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
+
+新接口，关时 404 `feature_disabled`：
+- `POST /api/admin/models/{model_id}/submissions`：服务商提交自己的私有型号。规范检查或实测没过 → `need_fix`，`problems` 写明原因；过了 → `pending`。
+- `POST /api/admin/model-submissions/{submission_id}/withdraw`：撤回待审核的。
+- `GET /api/admin/model-submissions`：提交记录，服务商看自己的，平台看全部。
+- 开时，待审核的型号服务商改不了：型号库各写接口返回 409 `state_changed`，要先撤回。
+
 ## 2026-12-15 · P2-30d：点表 AI 整理标出倍率方向不一（开关 `PROFILE_AI_IMPORT`，默认 0）
 
 接口形状不变：`scale` 格的 `flag` 多 `scale_mixed`（同一列写的都是放大倍数，有的行取了倒数、有的照抄，两边都标）。
