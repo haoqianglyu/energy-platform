@@ -115,6 +115,11 @@ describe('编辑器入口', () => {
     cv.vm.$emit('move', 'ct1', [700, 80]); await settle(); await click('twin-save')
     const c = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(c.base).toEqual(DOC); expect(c.views['2d'].nodes.ct1.slice(0, 2)).toEqual([700, 80])
   })
+  test('旧格式转完有和原来不一样的：说清楚哪几处；都一样就只说转好了', async () => {
+    await open({ twinConvert: async () => ({ saved: true, issues: [{ level: 'warn', code: 'convert_changed', msg: 'devices[3]：没有对应的图元，改用读数卡片画' }, { level: 'warn', code: 'unbound_point', msg: 'x' }] }) })
+    await click('twin-convert'); await click('twin-ask-转')
+    expect(toast).toHaveBeenCalledWith('转好了。有 1 处和原来不一样', expect.objectContaining({ description: '没有对应的图元，改用读数卡片画' })); expect(toast.success).not.toHaveBeenCalled()
+  })
   test('转过、还没发布：再打开直接是编辑器（客户看到的还是文件）', async () => { await open({ draft: { mode: 'overlay', content: CONV() } }); expect($('twin-save')).not.toBeNull() })
   test('文件管的站有一份老的改动层草稿：不能直接改，确认里说会被替换', async () => {
     await open({ draft: { mode: 'overlay', content: { schema: OVERLAY_SCHEMA } } }); await click('twin-convert'); expect($('twin-editor-ask').textContent).toContain('现在的草稿会被替换')

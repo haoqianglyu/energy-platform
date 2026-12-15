@@ -1,0 +1,87 @@
+"""旧格式（version 1）的手画图转成可编辑的（编辑器设计 §4.10，F5b）：转前、转后编译出的布局逐项比。
+
+前端那一半（2D 走线、3D 模型参数和摆位）在 web/tests/twin-legacy-upgrade.vitest.js，用这里生成的 tests/fixtures/twin_legacy_upgrade.json。
+更新：UPDATE_TWIN_LEGACY=1 python -m unittest tests.test_twin_legacy
+"""
+import copy
+import json
+import os
+import unittest
+from pathlib import Path
+
+from newco import twin, twin_auto, twin_legacy, twin_site, twin_store
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "tests" / "fixtures" / "twin_legacy_upgrade.json"
+SITES = ("st-demo-01", "st-demo-02", "st-demo-03")
+FILES = {**{n: ROOT / "config" / "twin" / f"{n}.json" for n in SITES}, "demo-b": ROOT / "tests" / "fixtures" / "twin_demo_site.json"}
+
+
+def load(name):
+    return json.loads(FILES[name].read_text(encoding="utf-8"))
+
+
+def both(name):
+    """(转之前看板拿到的布局, 转成改动层再合并编译后的布局, 和原来不一样的地方)；台账按文件里关联的设备编。"""
+    raw = load(name)
+    devs = [{"code": c, "name": c, "kind": "compressor", "device_type": "compressor", "model": "M", "rated": {"rated_kw": 37}} for c in sorted({d["device"] for d in raw["devices"] if d.get("device")})]
+    stat = {r: "active" for d in raw["devices"] for r in (d.get("points") or {}).values()}
+    doc, notes = twin_legacy.upgrade(raw)
+    auto = twin_auto.generate(raw["station"], devs, [])
+    merged, issues = twin_store.apply(auto, twin_store.convert(doc, auto))
+    assert issues == [], issues
+    return twin.resolve_layout(raw, devs, stat), twin.resolve_layout(twin_site.compile_site(merged), devs, stat), notes
+
+
+def view(d):
+    """一台设备看板用得到的字段；pos / size 旧格式才有（3D 用，前端那边比模型参数），grade 没有地方用。"""
+    return {k: v for k, v in d.items() if k not in ("pos", "size", "grade", "template", "type_label", "model3d", "values_meta")}
+
+
+class LegacyUpgradeTest(unittest.TestCase):
+    def test_repo_sites_look_the_same(self):
+        for name in SITES:
+            with self.subTest(name):
+                old, new, notes = both(name)
+                self.assertEqual(notes, [])
+                self.assertEqual([i for i in new["issues"] if i["level"] == "error"], [])
+                self.assertEqual([view(d) for d in new["devices"]], [view(d) for d in old["devices"]])
+                for k in ("title", "links", "station"):
+                    self.assertEqual(new[k], old[k], k)
+                self.assertEqual(new.get("signals") or [], old.get("signals") or [])
+                self.assertFalse((new.get("view2d") or {}).get("nodes"))   # 没有坐标：照旧自动排布
+
+    def test_demo_file_says_what_changed(self):
+        old, new, notes = both("demo-b")
+        self.assertEqual([d["id"] for d in new["devices"]], [d["id"] for d in old["devices"]])
+        self.assertEqual([i for i in new["issues"] if i["level"] == "error"], [])
+        cards = [d["id"] for d in new["devices"] if d["template"] == twin_legacy.CARD and next(o for o in old["devices"] if o["id"] == d["id"])["type"] != "sensor"]
+        self.assertEqual(sum("读数卡片" in n["msg"] for n in notes), len(cards))
+        for o, d in zip(old["devices"], new["devices"]):   # 图元可能换，读数一条不少
+            self.assertEqual(d["points"], o["points"], d["id"])
+
+    def test_ports_never_shared_and_extra_links_reported(self):
+        raw = {"version": 1, "devices": [{"id": f"c{i}", "type": "compressor"} for i in range(10)] + [{"id": "v", "type": "tank"}], "links": [[f"c{i}", "v"] for i in range(10)]}
+        doc, notes = twin_legacy.upgrade(raw)
+        self.assertEqual([p["to"] for p in doc["topology"]["pipes"]], [f"v:in{i}" for i in range(1, 9)])
+        self.assertEqual([n["path"] for n in notes], ["links"])
+        self.assertIn("2 根", notes[0]["msg"])
+
+    def test_bad_bits_are_skipped_not_raised(self):
+        raw = {"version": 1, "devices": [1, {"type": "tank"}, {"id": ["x"], "type": "tank"}, {"id": "a", "type": ["x"]}, {"id": "b", "type": "tank", "points": [], "values_meta": 3, "size": [None, "x"]}, {"id": "c", "type": "compressor", "size": ["1"]}, {"id": "d", "type": "tank", "size": ["1", True]}],
+               "links": [3, ["a"], ["b", ["c"]], ["b", "b"], ["b", "zz"]], "signals": [1, ["a", 2], ["a", "b"]]}
+        was = copy.deepcopy(raw)
+        doc, _ = twin_legacy.upgrade(raw)
+        self.assertEqual(raw, was)
+        self.assertEqual(([a["id"] for a in doc["assets"]], doc["topology"]["pipes"], doc["signals"]), (["a", "b", "c", "d"], [], [["a", "b"]]))
+        twin_site.compile_site(doc)
+
+    def test_fixture_for_the_front_end(self):
+        data = {n: dict(zip(("old", "new"), both(n)[:2])) for n in FILES}
+        if os.environ.get("UPDATE_TWIN_LEGACY") == "1":
+            FIXTURE.write_text("{\n" + ",\n".join(f"  {json.dumps(n)}: {json.dumps(v, ensure_ascii=False)}" for n, v in data.items()) + "\n}\n", encoding="utf-8")
+        self.assertEqual(json.loads(FIXTURE.read_text(encoding="utf-8")), json.loads(json.dumps(data)), "改了转换规则要更新样例（见文件头）")
+
+
+if __name__ == "__main__":
+    unittest.main()

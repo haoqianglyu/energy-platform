@@ -34,7 +34,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, listing, twin, twin_auto, twin_site, twin_store
+from . import authz, listing, twin, twin_auto, twin_legacy, twin_site, twin_store
 from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
 from .apidoc import T, perm
 from .audit import audit
@@ -821,8 +821,13 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
             if raw is None:
                 raise ApiError(409, "这个站没有手画图，或者已经能在编辑器里改", "nothing_to_convert")
             doc, _found = twin.reconcile(raw, ctx["every"], ctx["every_pstat"])
-            if not twin_site.is_v2(doc) or not isinstance(doc.get("assets"), list):
-                raise ApiError(409, "这张图是旧格式，还不能转", "nothing_to_convert")
+            changed: list[dict] = []   # 旧格式升上来和原来画得不一样的地方（正常没有）
+            if not twin_site.is_v2(doc):
+                if twin_site.is_site_config(doc) or not isinstance(doc.get("devices"), list):
+                    raise ApiError(409, "这份文件的格式认不出来，不能转", "nothing_to_convert")
+                doc, changed = twin_legacy.upgrade(doc)
+            if not isinstance(doc.get("assets"), list):
+                raise ApiError(409, "这份文件的格式认不出来，不能转", "nothing_to_convert")
             bad = [_issue("error", i["code"], i["msg"], i.get("path")) for i in twin_site.compile_site(doc)["issues"] if i["level"] == "error"]
             if bad:
                 raise ApiError(422, bad, "twin_invalid")
@@ -835,7 +840,8 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 raise ApiError(422, ev["issues"], "twin_invalid")
             out = _draft_write(c, request, st, body.draft_rev, "overlay", ov, "twin_layout.convert",
                                {"source": src, "hidden": len((ov.get("assets") or {}).get("hide") or [])})
-            return {"saved": True, "mode": "overlay", "draft_rev": out["draft_rev"], "issues": ev["issues"], "counts": ev["counts"]}
+            issues = changed + ev["issues"]
+            return {"saved": True, "mode": "overlay", "draft_rev": out["draft_rev"], "issues": issues, "counts": {k: sum(i["level"] == k for i in issues) for k in ("error", "warn", "info")}}
 
 
 def _new_version(c, request, st: dict, mode: str, content: dict, note: str, rollback_of: int | None) -> int:
