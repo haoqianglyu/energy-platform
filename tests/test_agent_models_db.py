@@ -224,7 +224,7 @@ class AgentModelsDbTest(unittest.TestCase):
         code = self.q("UPDATE device_brand SET name = (SELECT code FROM device_brand WHERE id = %s) WHERE id = %s RETURNING name", pub, a)[0]
         self.su.execute("UPDATE device_model SET model_no = model_no || '-p' WHERE id = %s", (self.models["pub"]["m"],))
         row = AS.ImportRow(category="zz_am_agent", brand=code, model=no["A"], sn="ZZ-ns")
-        self.assertEqual(AS._check_rows(self.su, [row])[1][0][1], self.models["A"]["m"])   # 私有品牌的名称恰好是公共品牌的编码
+        self.assertEqual([e["field"] for e in AS._check_rows(self.su, [row])[0]], ["model"])   # 填的是公共品牌的编码：报错，不落到恰好叫这个名字的私有品牌
 
     def test_disabled_public_brand_looks_missing(self):
         b = self.brand_of(None)

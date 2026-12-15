@@ -551,13 +551,12 @@ def _check_rows(c, rows: list[ImportRow]) -> tuple[list[dict], list[tuple]]:
         put(models, (r[1], r[2], _norm(r[3])), r[5], (r[0], r[4]))
     def pick(r):
         """(品牌, 型号)。公共品牌和服务商的私有品牌可以同名（P2-06b），依次看：启用的公共、启用的私有、停用的；先认有这个型号的。
-        填的是编码就先认编码；但公共品牌的编码可能恰好是私有品牌的名称，它下面没有这个型号时接着按名称找。同一级里有几家的 = MANY。"""
+        填的正好是某个品牌的编码就只认它，没有这个型号就报错，不悄悄换到同名的私有品牌。同一级里有几家的 = MANY。"""
         find = lambda b: models.get((r.category, b[0], _norm(r.model)))   # noqa: E731
-        coded = codes.get(r.brand.strip())
-        if coded and (coded[2] is not None or find(coded)):
+        if coded := codes.get(r.brand.strip()):
             return coded, find(coded)
         bs = named.get(_norm(r.brand), [])
-        pub, priv = [coded] if coded else [b for b in bs if b[2] is None][:1], [b for b in bs if b[2] is not None]
+        pub, priv = [b for b in bs if b[2] is None][:1], [b for b in bs if b[2] is not None]
         groups = [[b for b in g if b[1] == "active"] for g in (pub, priv)] + [pub, priv]
         hit = next((x for g in groups if (x := [b for b in g if find(b)])), None) or next((g for g in groups if g), [])
         return (hit[0], find(hit[0])) if len(hit) == 1 else ((None, MANY, None) if hit else None, None)
