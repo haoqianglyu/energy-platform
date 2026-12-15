@@ -642,7 +642,7 @@ function mmKey(e) {
             <rect class="ted-group" :x="grouped.x" :y="grouped.y" :width="grouped.w" :height="grouped.h" rx="14" />
             <rect v-for="b in grouped.bs" :key="b.id" class="ted-sel" :class="b.id === focusId && 'ted-focus'" :data-id="b.id" :x="b.x - b.w / 2 - 4" :y="b.y - b.h / 2 - 4" :width="b.w + 8" :height="b.h + 8" rx="12" />
           </g>
-          <rect v-if="markBox" class="ted-sel" :x="markBox.x" :y="markBox.y" :width="markBox.w" :height="markBox.h" :rx="markBox.area ? 12 : 4" data-testid="twin-mark-sel" :data-kind="mark.kind" />
+          <rect v-if="markBox" class="ted-sel ted-sel-m" :x="markBox.x" :y="markBox.y" :width="markBox.w" :height="markBox.h" :rx="markBox.area ? 12 : 4" data-testid="twin-mark-sel" :data-kind="mark.kind" />
           <rect v-if="newRect" class="ted-marquee" :x="newRect[0]" :y="newRect[1]" :width="newRect[2]" :height="newRect[3]" rx="12" data-testid="twin-area-new" />
           <rect v-if="boxRect" class="ted-marquee" :x="boxRect.x" :y="boxRect.y" :width="boxRect.w" :height="boxRect.h" data-testid="twin-marquee" />
           <g v-if="sel && !preview" data-testid="twin-sel" :class="drag?.hits?.length && 'ted-warn'">
@@ -773,6 +773,7 @@ function mmKey(e) {
 .ted-port:hover .ted-port-o{stroke-width:2.5}
 .ted-bends{pointer-events:all}.ted-bend{cursor:move}
 .ted-bend-o{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:2;vector-effect:non-scaling-stroke}
+.ted-ov .ted-sel-m{fill:none}
 .ted-marking,.ted-marking .tw-node{cursor:crosshair}
 .ted-corner-1,.ted-corner-4{cursor:nwse-resize}.ted-corner-2,.ted-corner-3{cursor:nesw-resize}
 .ted-text{position:absolute;z-index:3;padding:4px 6px;border:1px solid var(--ui-ring);border-radius:6px;background:var(--ui-card);color:var(--tw-ink);outline:none;box-shadow:0 2px 8px rgb(0 0 0/.12);font-weight:500;max-width:60%}
