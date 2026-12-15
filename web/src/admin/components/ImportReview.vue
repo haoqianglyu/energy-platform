@@ -73,10 +73,11 @@ function toggle(i) {
 }
 onBeforeRouteLeave(okToLeave); onBeforeRouteUpdate(okToLeave)
 
-/** 发一批核对 / 修改。成功返回 true；409 = 别人先动过（或任务已结束），重读一遍 */
+/** 发一批核对 / 修改。成功返回 true；409 = 别人先动过（或任务已结束），重读一遍。上次没重读成功的，这次只重读不发：页面上的可能是旧的 */
 async function send(cells, what, at = 'row') {
   if (busy.value || !cells.length) return false
   busy.value = what; err.value = ''; errAt.value = at
+  if (loadErr.value) { const ok = await load(); busy.value = ''; if (alive) err.value = ok ? '刚才页面上的可能是旧的，没有提交。已重新读取，请看一眼再点' : '最新的核对结果还是没读出来，没有提交。请稍后再试'; return false }
   try { const r = await api.reviewImport(props.job.id, cells); if (alive) take(r); return alive }
   catch (e) {
     if (!alive) return false
@@ -92,7 +93,7 @@ const rowPending = computed(() => (s.value?.pending || []).filter((p) => p.row =
 function rwBack(i) { const v = before.has(i) ? before.get(i) : cellOf(origRows[i], 'rw').v ?? null; return isWrite(v) ? 'r' : v }
 async function drop(i, on) {
   const v = on ? 'w' : rwBack(i)
-  if (on) before.set(i, cellOf(cur.value, 'rw').v ?? null)
+  if (on && !loadErr.value) before.set(i, cellOf(cur.value, 'rw').v ?? null)
   if (await send([{ row: i, field: 'rw', v }], 'drop')) fill()
 }
 function useAlt(f) { form[f] = show(cellOf(cur.value, f).alt) }

@@ -92,6 +92,9 @@ describe('核对', () => {
   test('重新读取也失败时不说「已重新读取」；报错就在那一行里', async () => {
     await open(); await click('review-open-1'); api.reviewImport = vi.fn(async () => { throw new ApiError(502, 'x') }); api.importReview = vi.fn(async () => { throw new ApiError(502, 'x') })
     await click('ok-unit'); expect($('review-detail-1').querySelector('[data-testid=review-error]').textContent).toMatch('也没成功')
+    api.reviewImport = vi.fn(async () => REV({ pending: [] })); await click('row-drop'); expect(api.reviewImport).not.toHaveBeenCalled()   // 旧结果上不许改
+    api.importReview = vi.fn(async () => REV()); await click('row-drop'); expect(api.reviewImport).not.toHaveBeenCalled(); expect($('review-error').textContent).toMatch('请看一眼再点')
+    await click('row-drop'); expect(api.reviewImport).toHaveBeenCalledWith(31, [{ row: 1, field: 'rw', v: 'w' }])
   })
   test('存草稿被拒、重读也失败：旧结果不能再存，重新读取成功后才行', async () => {
     api.importReview = vi.fn(async () => REV({ pending: [], errors: [] })); await open(); expect($('review-save').disabled).toBe(false)
