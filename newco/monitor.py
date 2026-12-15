@@ -25,7 +25,7 @@ KEY_NAME = {
     "p_total": "有功功率", "p_a": "A 相有功", "p_b": "B 相有功", "p_c": "C 相有功", "q_total": "无功功率",
     "pf_total": "功率因数", "u": "电压", "i": "电流", "u_ab": "AB 线电压", "u_bc": "BC 线电压", "u_ca": "CA 线电压",
     "u_a": "A 相电压", "u_b": "B 相电压", "u_c": "C 相电压", "i_a": "A 相电流", "i_b": "B 相电流", "i_c": "C 相电流",
-    "freq": "频率", "energy_imp_kwh": "正向有功电能", "p_tank": "储气罐压力", "p_outlet": "出口压力",
+    "freq": "频率", "energy_imp_kwh": "正向有功电能", "energy_exp_kwh": "反向有功电能", "p_tank": "储气罐压力", "p_outlet": "出口压力",
     "temp_c": "温度", "rh_pct": "相对湿度", "p_atm_kpa": "大气压", "battery_pct": "电池电量",
     "rssi_dbm": "信号强度 RSSI", "snr_db": "信噪比 SNR", "power_on": "通电状态",
     "p_suction": "进口压力", "p_discharge": "出口压力",

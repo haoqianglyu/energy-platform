@@ -47,6 +47,9 @@
 | 冷机 `chiller` | `run` 运行、`chw_supply_c` 冷冻水供水温度、`chw_return_c` 冷冻水回水温度 |
 | 房间温控器 `room_thermostat` | `temp_c` 室温、`room_sp_c` 设定温度、`on_off` 开关、`hvac_mode` 运行模式、`fan_speed` 风速（`device_types.THERMOSTAT_KEYS`）|
 
+电表的反向有功电能用 `energy_exp_kwh`（累计量，选填）；用能分析只按正向 `energy_imp_kwh` 算。手册里的「总 / 组合有功电能」
+各厂算法不同（正加反或正减反），没有标准测点，不要填到这两个点上。
+
 其余类别暂不查必填点：采集模块、LoRa 采集节点是通用采集件，测什么看现场接线；压力变送器测的是储气罐还是出口压力因站而异；
 空压机、水泵、冷却塔、电源暂时没有点表；网关不挂点表。
 
