@@ -24,6 +24,7 @@ INIT = ROOT / "deploy/db/init"
 FWD = INIT / "99zz-notify-channels.sql"
 RB = ROOT / "deploy/db/rollback/99zz-notify-channels.sql"
 MIG_ZE = INIT / "99ze-notify.sql"
+R2_RB = ROOT / "deploy/db/rollback/99zzd-automation-rules.sql"   # R2 依赖 99zz 建的 newco_auto：本文件的用例都先撤掉它，站在 99zz 刚跑完的库上
 CUTOFF = "2026-12-12 07:00:00+00"
 TABLES = ("notify_channel", "notify_subscription", "notify_delivery")
 
@@ -79,6 +80,7 @@ class NotifyChannelsDbTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(self.su.transaction(force_rollback=True))
         self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL)")
+        self.su.execute(strip_tx(R2_RB.read_text(encoding="utf-8")))
         self.fwd, self.rb = strip_tx(FWD.read_text(encoding="utf-8")), strip_tx(RB.read_text(encoding="utf-8"))
         self.sid, self.tenant = self.q("SELECT id, tenant_id FROM station WHERE code = 'st-demo-01'")
         self.admin = self.q("SELECT id FROM users WHERE login = 'platform-admin'")[0]
