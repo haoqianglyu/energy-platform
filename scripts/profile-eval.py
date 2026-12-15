@@ -68,13 +68,14 @@ def addrs(r: dict) -> list:
     return r["addr"] if isinstance(r["addr"], list) else [r["addr"]]
 
 
-def validate(golds: list[dict]) -> list[str]:
+def validate(golds: list[dict], local_files: bool = True) -> list[str]:
+    """local_files=False（假模型）：本地原件不会读，也就不核对是不是同一份。"""
     errs = []
     for g in golds:
         if not path(g).is_file():
             if not g.get("local"):
                 errs.append(f"{g['id']}：文件 {g['file']} 不在 eval/ 里")
-        elif g.get("local") and hashlib.sha256(path(g).read_bytes()).hexdigest() != g["sha256"]:
+        elif local_files and g.get("local") and hashlib.sha256(path(g).read_bytes()).hexdigest() != g["sha256"]:
             errs.append(f"{g['id']}：{path(g)} 和做标准答案时的文件不是同一份（sha256 不同）")
         if Path(g["file"]).suffix not in PI.TYPES:
             errs.append(f"{g['id']}：{g['file']} 不是能导入的格式")
@@ -290,7 +291,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     LOCAL, DUMP = a.local_dir or LOCAL, a.dump
     golds = load_gold(set(a.only.split(",")) if a.only else None)
-    if errs := validate(golds):
+    if errs := validate(golds, local_files=a.real):
         print("\n".join(errs))
         return 2
     if a.real:

@@ -46,6 +46,7 @@ class ProfileEvalTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ev, "LOCAL", Path(d)):
             (Path(d) / g["file"]).write_bytes(b"%PDF-other")
             self.assertIn("sha256", "".join(ev.validate([g])))
+            self.assertEqual(ev.validate([g], local_files=False), [])   # 假模型不读原件，不拦
 
     def test_address_alternatives(self):
         gold = {"category": None, "rows": [{"addr": [99, 100], "name": "Uab"}]}

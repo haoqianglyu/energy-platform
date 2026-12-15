@@ -16,7 +16,7 @@
   {"addr": 8026, "name": "内风机控制转速 3", "key": null, "type": "*", "scale": 1, "unit": "%", "rw": ["r", null], "fc": "*", "order": null},
   {"addr": 8030, "name": "电加热 1 累计运行时间", "key": [null, "run_hours"], "type": "*", "scale": 1, "unit": "h", "rw": ["r", null], "fc": "*", "order": null},
   {"addr": 8031, "name": "电加热 2 累计运行时间", "key": [null, "run_hours"], "type": "*", "scale": 1, "unit": "h", "rw": ["r", null], "fc": "*", "order": null},
-  {"addr": 8032, "name": "风压差", "key": [null, "dp_kpa"], "type": "*", "scale": 1, "unit": "Pa", "rw": ["r", null], "fc": "*", "order": null},
+  {"addr": 8032, "name": "风压差", "key": null, "type": "*", "scale": 1, "unit": "Pa", "rw": ["r", null], "fc": "*", "order": null},
   {"addr": 8101, "name": "系统高压保护", "key": [null, "fault"], "type": ["bit", null], "scale": 1, "unit": null, "rw": ["r", null], "fc": "01", "order": null},
   {"addr": 8102, "name": "系统低压保护", "key": [null, "fault"], "type": ["bit", null], "scale": 1, "unit": null, "rw": ["r", null], "fc": "01", "order": null},
   {"addr": 8103, "name": "高压开关故障", "key": [null, "fault"], "type": ["bit", null], "scale": 1, "unit": null, "rw": ["r", null], "fc": "01", "order": null},
