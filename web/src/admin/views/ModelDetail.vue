@@ -24,6 +24,8 @@ import { keyLabel } from '../pointKeys.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
 import SpecsPanel from '../components/SpecsPanel.vue'
 import { me } from '../me.js'
+import ProfileImports from '../components/ProfileImports.vue'
+import { importOn } from '../profileImport.js'
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
@@ -153,6 +155,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
           <div class="flex flex-wrap items-center gap-2">
             <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight break-all"><TitleIcon />{{ d.model.model_no }}</h1>
             <span class="ac-badge" :data-ac="MODEL_TONE[d.model.status]" data-testid="model-status">{{ MODEL_STATUS[d.model.status] }}</span>
+            <span v-if="d.ai_mark" class="ac-badge" data-ac="warning" data-testid="model-ai-mark">{{ d.ai_mark }}</span>
             <Badge v-if="!rw" variant="outline" class="gap-1 text-muted-foreground" data-testid="readonly-badge"><Eye class="size-3" />只读</Badge>
           </div>
           <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }}的{{ d.model.category_name }}</p>
@@ -186,6 +189,8 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
         </div>
       </section>
 
+      <ProfileImports v-if="importOn(me)" :model="d.model" :variants="d.variants" :variant="variant" />
+
       <div v-if="variant" class="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <!-- 版本 -->
         <nav class="flex min-w-0 flex-col gap-2" aria-label="点表版本">
@@ -208,7 +213,8 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2"><h3 class="font-mono text-lg font-semibold">v{{ prof.version }}</h3><span class="ac-badge" :data-ac="PROFILE_TONE[prof.status]">{{ profileStatus(prof) }}</span>
-                <Badge variant="secondary" class="font-normal">{{ TRANSPORT[prof.transport] || prof.transport }}</Badge></div>
+                <Badge variant="secondary" class="font-normal">{{ TRANSPORT[prof.transport] || prof.transport }}</Badge>
+                <span v-if="prof.ai_mark" class="ac-badge" data-ac="warning" data-testid="profile-ai-mark">{{ prof.ai_mark }}</span></div>
               <p class="mt-1 text-sm text-muted-foreground">{{ prof.note || '没有说明' }}<template v-if="prof.published_at">。{{ when(prof.published_at) }} 发布</template></p>
             </div>
             <div v-if="rw" class="flex gap-2">

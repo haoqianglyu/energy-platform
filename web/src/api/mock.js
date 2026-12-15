@@ -1,5 +1,6 @@
 import { PROVINCES } from '../admin/regions.js'
 import { modelsApi } from './mockModels.js'
+import { importApi } from './mockImport.js'
 import { assetsApi, assetRows } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset, devcfgDevices } from './mockDevcfg.js'
@@ -545,6 +546,7 @@ export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = twinApi(method, p, q, body, me, { stationOf: (id) => projDb.stations.find((s) => s.id === id), layout: mockTwinLayout, live: mockTwinLive }); if (r) return r }   // 孪生图页签（PR-6）
+  { const r = importApi(method, p, q, body, me); if (r) return r }   // 点表 AI 导入（P2-30b）
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
   { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)(\/events)?$/), r = m && devcfgAsset(+m[1], me, adminDb.agents, !!m[2],
     { nameOf: (sid) => projDb.stations.find((s) => s.id === sid)?.name, stations: projDb.stations.map((s) => s.id), gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid) }); if (r) return r }   // 设备配置假数据自带的台账

@@ -52,6 +52,7 @@ const TWIN = [{ click: '[data-testid=tab-twin]' }]
 // 系列 / 规格（P2-02）：模拟 MODEL_SPEC 开（me.js 读 newco.mockModelSpec）。2 号型号 DTSU666 在假数据里有三条规格。
 // viewports 会替换标准视口，所以把标准三个和 360 一起列上（规划 2.1：另加 360 宽）
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
+const AI = { 'newco.mockAiImport': '1' }   // 点表 AI 导入（P2-30b）：模拟 PROFILE_AI_IMPORT 开
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
   { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
 const CF = { 'newco.mockCategoryForms': '1' }
@@ -286,6 +287,13 @@ export const PAGES = [
     steps: [...DEVCFG, ...ADD_SENSOR, { click: 'label:has([data-testid=sf-access-ai_channel])' }] },
   { app: 'admin', path: '/models', name: '管理 型号库（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
+  // 点表 AI 导入（P2-30b）：开关开；2 号型号有四次导入（401 等核对、402 整理中、403 失败、404 已取消）
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·AI 导入', storage: AI, viewports: W360, ready: '[data-testid=import-list]', strict: ['[data-testid=profile-imports]'] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·AI 导入·上传', storage: AI, viewports: W360, ready: '[data-testid=import-agree]', strict: ['[data-testid=import-dialog]'], steps: [{ click: '[data-testid=import-new]' }] },
+  { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·等核对', storage: AI, viewports: W360, ready: '[data-testid=import-ready]', strict: ['[data-testid=import-page]'] },
+  { app: 'admin', path: '/models/2/imports/402', name: '管理 AI 导入·整理中', storage: AI, viewports: W360, ready: '[data-testid=import-waiting]', strict: ['[data-testid=import-page]'] },
+  { app: 'admin', path: '/models/2/imports/403', name: '管理 AI 导入·失败', storage: AI, viewports: W360, ready: '[data-testid=import-failed]', strict: ['[data-testid=import-page]'] },
+  { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·取消确认', storage: AI, viewports: W360, ready: '[data-testid=import-cancel-ok]', strict: ['[data-testid=import-cancel-dialog]'], steps: [{ click: '[data-testid=import-cancel]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }], ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
     steps: [...DEVCFG, { click: '[data-testid=add-device]' }] },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
