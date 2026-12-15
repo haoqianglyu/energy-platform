@@ -620,6 +620,15 @@ class AdminTwinDbTest(unittest.TestCase):
             self.convert()
         self.assertNotIn(ST_B, json.dumps(self.ok(self.req("platform-admin", "GET", self.url("/draft")))["content"]))
 
+    def test_convert_unreadable_file_is_422(self):
+        for doc in ("文字", [1], self.drawn(assets={"a": 1})):
+            with self.from_file(doc):
+                r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+                self.assertEqual((r.status_code, r.json()["code"]), (422, "twin_invalid"), doc)
+        with self.from_file({}), mock.patch("pathlib.Path.read_text", lambda *a, **k: "{bad"):
+            r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+            self.assertEqual((r.status_code, r.json()["code"]), (422, "twin_invalid"))
+
     def test_overlay_base_checked_like_import(self):
         put = lambda base: self.req("platform-admin", "PUT", self.url("/draft"), json={"draft_rev": self.rev(), "mode": "overlay", "content": ov(base=base)})
         for base, path in ((self.drawn(station=ST_B), "base.station"), (self.drawn(tenant="别家"), "base.tenant"), ({"version": 1, "devices": []}, "base"), ("x", "base")):
