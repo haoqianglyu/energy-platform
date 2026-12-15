@@ -368,7 +368,7 @@ function dbl(e) {
   if (props.preview) return
   const id = e.target.closest?.('.tw-node')?.dataset.id
   if (id) return emit('rename', id)
-  if (e.target.closest?.('.ted-bend, .ted-port, button')) return
+  if (e.target.closest?.('.ted-bend, .ted-port, .ted-minimap, .ted-float, .ted-mini, button')) return
   const [x, y] = at(e), p = pipeAt(x, y, 6 / v.value.z)
   if (p) emit('bend', p, addBend(routes.value.find((r) => r.p.id === p).pts, [x, y]) || undefined)
 }
@@ -426,6 +426,7 @@ function nav(e) {
   if (k === 'Enter' || k === 'F2') { emit('rename', id); return true }
   return false
 }
+const dialogUp = () => !!document.querySelector('[role="dialog"], [role="alertdialog"]')
 function key(e) {
   if (typing(e)) return
   const mod = e.metaKey || e.ctrlKey
@@ -433,8 +434,9 @@ function key(e) {
   if (e.key === ' ') { space.value = down; if (down && !e.target?.closest?.('button, a')) e.preventDefault() }
   else if (e.key === 'Alt' && d?.moved) track({ clientX: d.ev.clientX, clientY: d.ev.clientY, altKey: down })   // ⌥ 按下 / 松开：当场重算吸附
   else if (!down) return
-  else if (e.key === 'Escape' && !d && !bd.value && bendSel.value != null) { e.stopImmediatePropagation(); bendSel.value = null }
-  else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod && bendSel.value != null && bends.value[bendSel.value - 1]) { e.preventDefault(); e.stopImmediatePropagation(); delBend() }
+  else if (e.key === 'Escape' && !d && !bd.value && !dialogUp() && bendSel.value != null) { e.stopImmediatePropagation(); bendSel.value = null }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && bd.value) { e.preventDefault(); e.stopImmediatePropagation() }   // 正拖着拐点：不删管道
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod && !e.repeat && !dialogUp() && bendSel.value != null && bends.value[bendSel.value - 1]) { e.preventDefault(); e.stopImmediatePropagation(); delBend() }
   else if (e.key === 'Escape' && (d || box.value || pd.value || bd.value)) { e.stopImmediatePropagation(); stop() }
   else if (e.key === 'Escape' && props.placing) { e.stopImmediatePropagation(); emit('unplace') }
   else if (!mod && !e.altKey && !d && !props.preview && nav(e)) { e.preventDefault(); e.stopImmediatePropagation() }

@@ -12,7 +12,7 @@ export const OVERLAY_SCHEMA = 'newco.twin.overlay/1'
 export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 api_admin_twin.MAX_BYTES）
 import { followPipes } from './bends.js'
 import { SCHEMATIC_TYPES } from './library.js'
-import { templatePorts, portSide, inlinePorts } from '../../twin/ports.js'
+import { templatePorts, portSide, inlinePorts, routes2D } from '../../twin/ports.js'
 import { MEDIA } from '../../twin/state.js'
 
 const NODES = ['views', '2d', 'nodes']
@@ -86,13 +86,14 @@ export function resetNode(ov, id, ctx) {
   return o
 }
 
-/** 重新自动排布：删掉整个 views.2d.nodes */
+/** 重新自动排布：删掉整个 views.2d.nodes，手工走线一起删（折线是固定坐标，设备重排了就对不上） */
 export function relayout(ov) {
   const o = clone(ov)
-  unsetIn(o, NODES); unsetIn(o, AUTO)
+  unsetIn(o, NODES); unsetIn(o, AUTO); unsetIn(o, ROUTES)
   return o
 }
 
+const ROUTES = ['views', '2d', 'pipes']
 const HIDE_DROP = { node: NODES, patch: ['assets', 'patch'], binding: ['bindings'] }
 /** 隐藏：assets.hide 加上 id，并拿掉它在 views.2d.nodes、assets.patch、bindings 里的项（否则服务端每项报一条 overlay_orphan）。
  *  返回 { overlay, stash }：stash 是拿掉的项，本次打开期间恢复时放回去 */
@@ -241,6 +242,10 @@ export function applyOverlay(auto, ov, types = SCHEMATIC_TYPES, own = null) {
   const pinned = Object.fromEntries(Object.entries(obj(ov2.nodes)).filter(([k, p]) => ids.has(k) && isPos(p)))
   const v2d = Object.fromEntries(Object.entries(b2d).filter(([k]) => k !== 'nodes'))
   for (const k of ['size', 'pipes', 'labels', 'notes', 'areas']) if (k in ov2) v2d[k] = ov2[k]
+  if (ot.pipes_mode === 'manual' && isObj(v2d.pipes)) {   // 同 twin_store：连着隐藏设备的管道先不画，它的走线也先不带
+    const off = new Set(arr(ot.pipes).filter((p) => isObj(p) && [p.from, p.to].some((e) => hidden.has(endOf(e)?.[0]))).map((p) => p.id))
+    v2d.pipes = Object.fromEntries(Object.entries(v2d.pipes).filter(([k]) => !off.has(k)))
+  }
   if (isObj(v2d.labels)) v2d.labels = Object.fromEntries(Object.entries(v2d.labels).filter(([k]) => ids.has(k)))
   if (Object.keys(pinned).length || Object.keys(baseNodes).length) {
     const nodes = place(lay.devices.filter((d) => d.view !== '3d').map((d) => d.id), baseNodes, pinned)
@@ -542,7 +547,6 @@ export function swapPipe(ov, layout, id) {
   return o
 }
 // ---------------- F3：拐点（编辑器设计 §4.2「走线」；几何在 bends.js） ----------------
-const ROUTES = ['views', '2d', 'pipes']
 export const routesOf = (ov) => obj(getIn(ov, ROUTES))
 /** 存 / 删（pts = null：回到自动走线）一根管的手工走线。折线是固定坐标，所以两头的设备也得是固定坐标：
  *  空压站没固化的先整张固化（同 moveNode）；底图带坐标的站（冷站）把两头那两台写进 views.2d.nodes，免得加减设备后底图网格挪了、线和设备脱开 */
@@ -550,17 +554,34 @@ export function setRoute(ov, id, pts, ctx) {
   let o = clone(ov)
   if (!pts) { unsetIn(o, [...ROUTES, id]); return o }
   if (needsFreeze(o, ctx)) o = freezeNodes(o, ctx)
-  const p = manualPipes(o).find((x) => x.id === id), N = obj(ctx?.layout?.view2d?.nodes)
-  for (const e of p ? [endOf(p.from)?.[0], endOf(p.to)?.[0]] : []) if (e && isPos(N[e]) && !getIn(o, [...NODES, e])) setIn(o, [...NODES, e], [...N[e]])
-  setIn(o, [...ROUTES, id], pts.map(([x, y]) => [x, y]))
+  if (!manualPipes(o).some((x) => x.id === id)) return o   // 管道已经没了
+  const a = pts[0], z = pts[pts.length - 1], r = (v, k) => (v === a[k] || v === z[k] ? v : Math.round(v))   // 自动走线的中点可能带半像素；和接口对齐的不动
+  setIn(o, [...ROUTES, id], pts.map((q) => [r(q[0], 0), r(q[1], 1)]))
+  return pinEnds(o, obj(ctx?.layout?.view2d?.nodes))
+}
+/** 有手工走线的管道，两头的设备都写上固定坐标（N：图上现在的坐标）：挪回原位、「回到自动位置」会删掉那一项，线就靠不住了 */
+function pinEnds(o, N) {
+  const R = routesOf(o)
+  for (const p of manualPipes(o)) if (R[p.id]) for (const e of [endOf(p.from)?.[0], endOf(p.to)?.[0]]) if (e && isPos(N[e]) && !getIn(o, [...NODES, e])) setIn(o, [...NODES, e], [...N[e]])
   return o
 }
 /** 设备挪了：存了折线的管道跟着走（bends.followPipes）。before / after：挪之前、之后图上的坐标。返回 { overlay, lost: 保不住、退回自动的管道 id } */
-export function followRoutes(ov, before, after) {
+export function followRoutes(ov, before, after, layout) {
+  if (!isManual(ov) || !Object.keys(routesOf(ov)).length) return { overlay: ov, lost: [] }
+  // 管道已经不在的走线清掉（恢复设备时换回原来两根、串图元时让位…），免得服务端一直报「走线不是拓扑里的管路」
+  const all = new Set(manualPipes(ov).map((p) => p.id)), dead = Object.keys(routesOf(ov)).filter((k) => !all.has(k))
+  ov = pinEnds(clone(ov), after)
+  dropRoutes(ov, dead)
   const R = routesOf(ov)
-  if (!Object.keys(R).length) return { overlay: ov, lost: [] }
   const ends = Object.fromEntries(manualPipes(ov).map((p) => [p.id, [endOf(p.from)?.[0], endOf(p.to)?.[0]]]))
   const r = followPipes(R, ends, before, after)
+  // 刚恢复到图上的设备：没有「挪之前」可比，直接看线头还在不在接口上
+  const fresh = Object.keys(r.pipes).filter((k) => ends[k]?.some((e) => e && after[e] && !before[e]))
+  if (fresh.length && layout) {
+    const free = new Map(routes2D({ ...layout, view2d: { ...layout.view2d, nodes: after, pipes: {} } }).map((x) => [x.p.id, x.pts]))
+    const near = (a, b) => Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1
+    for (const k of fresh) { const f = free.get(k), p = r.pipes[k]; if (f && !(near(f[0], p[0]) && near(f[f.length - 1], p[p.length - 1]))) { delete r.pipes[k]; r.lost.push(k) } }
+  }
   if (!r.lost.length && Object.keys(R).every((k) => r.pipes[k] === R[k])) return { overlay: ov, lost: [] }
   const o = clone(ov)
   for (const k of r.lost) unsetIn(o, [...ROUTES, k])

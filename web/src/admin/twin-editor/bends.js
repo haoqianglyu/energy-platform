@@ -19,10 +19,22 @@ export function tidy(pts) {
 }
 const len = (pts) => pts.reduce((s, q, i) => (i ? s + Math.abs(q[0] - pts[i - 1][0]) + Math.abs(q[1] - pts[i - 1][1]) : 0), 0)
 
-/** 拖第 i 个拐点到 [x, y]：前后两段跟着平移。挨着的是管道的头（接口上，不能动）时，在那一段中间补一个台阶，线还是横平竖直 */
+// 两头进出设备的方向 [起点 x, y, 终点 x, y]（正负号）；改完方向变了 = 线倒着插回设备里
+const dirs = (p) => [p[0], p[1], p[p.length - 2], p[p.length - 1]].reduce((o, q, i, a) => (i % 2 ? [...o, Math.sign(q[0] - a[i - 1][0]), Math.sign(q[1] - a[i - 1][1])] : o), [])
+const sameDirs = (p, q) => p.length > 1 && q.length > 1 && String(dirs(p)) === String(dirs(q))
+const STUB = 8   // 接口外面至少留这么长一截直管
+
+/** 拖第 i 个拐点到 [x, y]：前后两段跟着平移，拖不过接口（线不倒插回设备）。挨着的是管道的头（接口上，不能动）时，在那一段中间补一个台阶，线还是横平竖直 */
 export function moveBend(pts, i, [x, y]) {
   if (i <= 0 || i >= pts.length - 1) return pts.map((q) => [...q])
   const last = pts.length - 1, q = [x, y]
+  const keep = (e, n) => {   // e：接口，n：它外面第一个拐点；那一段沿 k 轴，留在接口朝外的一侧
+    const k = horiz(e, n) ? 0 : 1, s = Math.sign(n[k] - e[k]), m = Math.min(STUB, Math.abs(n[k] - e[k]))
+    if ((q[k] - e[k]) * s < m) q[k] = e[k] + s * m
+  }
+  if (i <= 2) keep(pts[0], pts[1])
+  if (i >= last - 2) keep(pts[last], pts[last - 1])
+  ;[x, y] = q
   const side = (k, end) => {   // k：挨着的那个点；返回从 k 到 q 之间要画的点（不含 q）
     const n = pts[k]
     if (horiz(n, pts[i])) {
@@ -34,7 +46,8 @@ export function moveBend(pts, i, [x, y]) {
     const m = Math.round((n[1] + y) / 2)
     return n[0] === x ? [n] : [n, [n[0], m], [x, m]]
   }
-  return tidy([...pts.slice(0, i - 1), ...side(i - 1, i - 1 === 0), q, ...side(i + 1, i + 1 === last).reverse(), ...pts.slice(i + 2)])
+  const out = tidy([...pts.slice(0, i - 1), ...side(i - 1, i - 1 === 0), q, ...side(i + 1, i + 1 === last).reverse(), ...pts.slice(i + 2)])
+  return sameDirs(out, pts) ? out : pts.map((p) => [...p])
 }
 
 const BUMP = 40, MIN = 24
@@ -54,7 +67,7 @@ export function addBend(pts, [x, y]) {
   return tidy([...pts.slice(0, i), p(c - s * w, 0), p(c - s * w, -BUMP), p(c + s * w, -BUMP), p(c + s * w, 0), ...pts.slice(i)])
 }
 
-/** 删第 i 个拐点：连同挨着的一个一起去掉，再用最少的弯接上（弯数一样取短的）。只剩一个弯、或者少不了 → null（回到自动走线） */
+/** 删第 i 个拐点：连同挨着的一个一起去掉，再用最少的弯接上（弯数一样取短的）。两头进出设备的方向不变；做不到 → null（回到自动走线） */
 export function removeBend(pts, i) {
   const last = pts.length - 1
   if (i <= 0 || i >= last) return null
@@ -64,7 +77,7 @@ export function removeBend(pts, i) {
     const a = pts[s - 1], b = pts[s + 2]
     for (const c of [[b[0], a[1]], [a[0], b[1]]]) cand.push(tidy([...pts.slice(0, s), c, ...pts.slice(s + 2)]))
   }
-  const best = cand.filter((p) => p.length < pts.length && p.length > 1).sort((p, q) => p.length - q.length || len(p) - len(q))[0]
+  const best = cand.filter((p) => p.length < pts.length && sameDirs(p, pts)).sort((p, q) => p.length - q.length || len(p) - len(q))[0]
   return best || null
 }
 
@@ -83,7 +96,8 @@ export function followEnds(pts, da, db) {
   if (!isOrtho(out)) return null
   const dir = (p, i, k) => Math.sign(p[i + 1][1 - k] - p[i][1 - k])
   if (dir(out, 0, k0) !== dir(pts, 0, k0) || dir(out, n - 2, k1) !== dir(pts, n - 2, k1)) return null
-  return tidy(out)
+  const r = tidy(out)   // 中间段缩没了的（U 形管）并完再查一次
+  return sameDirs(r, pts) ? r : null
 }
 
 /** 存了折线的管道跟着设备走：before / after 是挪之前、之后的坐标 { 设备 id: [x, y] }，ends：{ 管道 id: [起点设备, 终点设备] }。

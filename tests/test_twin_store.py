@@ -460,6 +460,8 @@ class HideBridgeTest(unittest.TestCase):
         self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m3"])   # 不自动接；连着 f1 的先不画、不报（恢复后原样回来）
         self.assertEqual(issues, [])
         self.assertEqual(doc["topology"]["hidden_ends"], ["d1:in", "v1:out"])
+        self.assertEqual(doc["views"]["2d"]["pipes"], {})   # 先不画的管道，走线也先不带，免得编译报「走线不是拓扑里的管路」（F3a）
+        self.assertEqual(ov["views"]["2d"]["pipes"], {"m1": [[1, 1], [2, 2]]})   # 改动层里留着，恢复后原样回来
         self.assertEqual(doc["topology"]["pipes_mode"], "manual")
         # 编译后还带着 pipes_mode（前端按接口走线靠它），空出来的两个口不报 open_port；自动的图不带
         lay = twin_store.build({"mode": "overlay", "content": ov}, lambda: copy.deepcopy(b), lambda d: d)

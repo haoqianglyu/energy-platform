@@ -13,6 +13,11 @@ describe('拖拐点', () => {
     expect(moveBend(Z, 1, [70, 0])).toEqual([[0, 0], [70, 0], [70, 100], [200, 100]])
     expect(moveBend(Z, 1, [50, 30])).toEqual([[0, 0], [25, 0], [25, 30], [50, 30], [50, 100], [200, 100]])
   })
+  test('拖不过接口：接口外面留一截直管，不倒插回设备里', () => {
+    expect(moveBend(Z, 1, [-50, 0])).toEqual([[0, 0], [8, 0], [8, 100], [200, 100]])
+    expect(moveBend(Z, 2, [400, 100])).toEqual([[0, 0], [192, 0], [192, 100], [200, 100]])
+    expect(moveBend(FIVE, 2, [-30, 80])[1]).toEqual([8, 0])   // 隔一个的拐点也会带着第一段走
+  })
   test('两头的点不能拖；入参不变', () => {
     const p = JSON.parse(JSON.stringify(Z)); moveBend(p, 1, [9, 9]); expect(p).toEqual(Z)
     expect(moveBend(Z, 0, [9, 9])).toEqual(Z); expect(moveBend(Z, 3, [9, 9])).toEqual(Z)
@@ -26,11 +31,11 @@ describe('加、删拐点', () => {
     expect(addBend(Z, [52, 50])).toEqual([[0, 0], [50, 0], [50, 25], [10, 25], [10, 75], [50, 75], [50, 100], [200, 100]])
     expect(addBend([[0, 0], [20, 0]], [10, 0])).toBeNull()
   })
-  test('删台阶上的一个角：拉直；Z 删一个角剩一个弯；只剩一个弯再删 → 回到自动', () => {
+  test('删台阶上的一个角：拉直；删了就会换方向进出接口的（Z、单弯）→ null，回到自动', () => {
     const b = addBend([[0, 0], [200, 0]], [100, 0])
     for (const i of [1, 2, 3, 4]) expect(removeBend(b, i)).toEqual([[0, 0], [200, 0]])   // 删哪个角，整个台阶都没了
-    const l = removeBend(Z, 1); expect(l).toHaveLength(3); expect(isOrtho(l)).toBe(true)
-    expect(removeBend(l, 1)).toBeNull(); expect(removeBend(Z, 0)).toBeNull()
+    expect(removeBend(Z, 1)).toBeNull(); expect(removeBend([[0, 0], [50, 0], [50, 90]], 1)).toBeNull(); expect(removeBend(Z, 0)).toBeNull()
+    for (const i of [1, 2, 3, 4]) { const p = removeBend(FIVE, i); expect(p).toHaveLength(4); expect(p[1][1]).toBe(0); expect(p[2][1]).toBe(200) }   // 还是横着出、横着进
   })
 })
 
@@ -45,6 +50,8 @@ describe('两头的设备挪了', () => {
     expect(followEnds([[0, 0], [100, 0]], [0, 10], [0, 0])).toBeNull()
     expect(followEnds([[0, 0], [100, 0]], [10, 0], [0, 0])).toEqual([[10, 0], [100, 0]])
     expect(followEnds(FIVE, [60, 0], [0, 0])).toBeNull()   // 起点挪到第一个拐点右边
+    const U = [[0, 0], [40, 0], [40, 100], [0, 100]]   // 出口接出口的 U 形管：中间段缩没了
+    expect(followEnds(U, [0, 100], [0, 0])).toBeNull(); expect(followEnds(U, [0, 100], [-30, 0])).toBeNull()
     expect(followEnds([[0, 0], [50, 20]], [0, 1], [0, 0])).toBeNull()   // 斜线（手写的）：一动就退回自动
   })
   test('整张图：动了的调，保不住的去掉并报出来，没动的、认不出两头的原样', () => {
@@ -64,6 +71,8 @@ test('随机拖、加、删、挪：结果始终横平竖直，两头不动（�
       const q = op === 0 ? moveBend(p, i, [rnd(400), rnd(300)]) : op === 1 ? addBend(p, [rnd(300), rnd(200)]) : op === 2 ? removeBend(p, i) : followEnds(p, d, [0, 0])
       if (!q) continue
       expect(isOrtho(q), JSON.stringify([op, p, q])).toBe(true); expect(tidy(q)).toEqual(q)
+      const dir = (r) => [[r[0], r[1]], [r.at(-2), r.at(-1)]].map(([v, w]) => [Math.sign(w[0] - v[0]), Math.sign(w[1] - v[1])])
+      expect(dir(q), JSON.stringify([op, p, q])).toEqual(dir(p))   // 进出设备的方向不变
       expect(q[0]).toEqual(op === 3 ? [a[0] + d[0], a[1] + d[1]] : a); expect(q[q.length - 1]).toEqual(b)
       p = q
     }

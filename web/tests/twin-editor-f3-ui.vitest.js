@@ -11,7 +11,7 @@ vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
 vi.mock('../src/admin/twin3d.js', () => ({ twin3dOk: () => false, env3d: () => ({ phone: false, webgl2: true, dpr: 1 }) }))
 import { me } from '../src/admin/me.js'
-import { OVERLAY_SCHEMA } from '../src/admin/twin-editor/model.js'
+import { OVERLAY_SCHEMA, setRoute, routesOf, followRoutes, relayout, resetNode, moveNode, hideNode, applyOverlay } from '../src/admin/twin-editor/model.js'
 import { isOrtho } from '../src/admin/twin-editor/bends.js'
 import { freeze2D } from '../src/twin/state.js'
 import { routes2D } from '../src/twin/ports.js'
@@ -62,6 +62,9 @@ const pickPipe = async (cv, id) => { cv.vm.$emit('pick-pipe', id); await settle(
 const dragBend = async (n, to, o = {}) => { const g = $$('twin-bend')[n], c = g.querySelector('circle'); ptr(g, 'pointerdown', screen([+c.getAttribute('cx'), +c.getAttribute('cy')])); ptr(window, 'pointermove', { ...screen(to), ...o }); await settle() }
 const dbl = async (at) => { $('twin-canvas').querySelector('svg').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, ...screen(at) })); await settle() }
 const saved = (o, id) => o.views['2d'].pipes?.[id]
+const has = (o) => o.topology.pipes.some((x) => x.id === 'p-shop')
+const clickBend = async (cv, i) => { ptr($$('twin-bend')[i], 'pointerdown', screen(ptsOf(cv, 'p-shop')[i + 1])); ptr(window, 'pointerup'); await settle() }
+const STEP = (a) => [a[0], [a[0][0] + 10, a[0][1]], [a[0][0] + 10, a[0][1] + 100], [a[0][0] + 20, a[0][1] + 100], [a[0][0] + 20, a.at(-1)[1]], a.at(-1)]
 const ask = () => document.querySelector('[data-testid="twin-ask-继续"]')
 
 describe('拐点', () => {
@@ -84,16 +87,32 @@ describe('拐点', () => {
     const a = ptsOf(cv, 'p-shop')
     await dragBend(0, [a[1][0], a[1][1] + 60]); await press('Escape'); ptr(window, 'pointerup'); await settle()
     expect($('twin-undo').disabled).toBe(true); expect($$('twin-bend')).toHaveLength(a.length - 2)
-    ptr($$('twin-bend')[0], 'pointerdown', screen(a[1])); ptr(window, 'pointerup'); await settle()
-    expect($$('twin-bend')[0].classList.contains('ted-bend-on')).toBe(true)
-    await press('Delete')
+    await clickBend(cv, 0); expect($$('twin-bend')[0].classList.contains('ted-bend-on')).toBe(true)
+    await press('Delete'); expect(toasts.at(-1)).toContain('删不掉'); expect($('twin-undo').disabled).toBe(true)   // 自动 Z 形管的两个弯少不了
+    cv.vm.$emit('bend', 'p-shop', STEP(a)); await settle()
+    await clickBend(cv, 1); await press('Delete')
+    for (const key of ['Delete', 'Backspace']) await press(key, { repeat: true })   // 按住不放：连发的不能接着删管道
     const o = await save(), p = saved(o, 'p-shop')
-    expect(o.topology.pipes.some((x) => x.id === 'p-shop')).toBe(true); expect(p.length).toBeLessThan(a.length); expect(isOrtho(p)).toBe(true)
+    expect(has(o)).toBe(true); expect(p).toHaveLength(4); expect(isOrtho(p)).toBe(true)
+  })
+  test('拖着拐点按 Del：不删管道；快捷键表开着按 Del：不在背后删拐点', async () => {
+    const { cv } = await open(); await pickPipe(cv, 'p-shop'); const a = ptsOf(cv, 'p-shop')
+    await dragBend(0, [a[1][0] + 6, a[1][1]], { altKey: true }); await press('Delete'); ptr(window, 'pointerup'); await settle()
+    const o = await save(); expect(has(o)).toBe(true); expect(saved(o, 'p-shop')[1][0]).toBe(a[1][0] + 6)
+    cv.vm.$emit('bend', 'p-shop', STEP(a)); await settle(); await clickBend(cv, 1); await press('?')
+    const b = document.querySelector('[role=dialog]'); expect(b).not.toBeNull()
+    b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); await settle()
+    expect(ptsOf(cv, 'p-shop')).toEqual(STEP(a))
+  })
+  test('双击小地图、缩放条：底下正好有管道也不加拐点', async () => {
+    const { cv } = await open(), a = ptsOf(cv, 'p8')
+    for (const s of ['.ted-minimap', '.ted-float']) { document.querySelector(s).dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, ...screen([(a[0][0] + a[1][0]) / 2, a[0][1]]) })); await settle() }
+    expect($('twin-undo').disabled).toBe(true)
   })
   test('吸附开着只横着拖：竖着那边留在原处，不跳到网格上', async () => {
     const { cv } = await open(); await pickPipe(cv, 'p-shop'); const a = ptsOf(cv, 'p-shop')
-    await dragBend(0, [a[1][0] - 60, a[1][1] + 2]); ptr(window, 'pointerup'); await settle()
-    const p = saved(await save(), 'p-shop'); expect(p).toHaveLength(a.length); expect(p[1]).toEqual([Math.round((a[1][0] - 60) / 10) * 10, a[1][1]])
+    await dragBend(0, [a[1][0] + 9, a[1][1] + 2]); ptr(window, 'pointerup'); await settle()
+    const p = saved(await save(), 'p-shop'); expect(p).toHaveLength(a.length); expect(p[1]).toEqual([1060, a[1][1]])
   })
   test('双击直管：拱出一个台阶；双击设备仍是改名', async () => {
     const { cv } = await open(), a = ptsOf(cv, 'p8'); expect(a).toHaveLength(2)
@@ -102,7 +121,7 @@ describe('拐点', () => {
   })
   test('挪设备：靠近它的那一段跟着走，拐点留着；挪过头保不住 → 回到自动走线并说一声；一步撤销回来', async () => {
     const { cv } = await open(), a = ptsOf(cv, 'p-shop')
-    cv.vm.$emit('bend', 'p-shop', [a[0], [a[0][0] + 10, a[0][1]], [a[0][0] + 10, a[0][1] + 100], [a[0][0] + 20, a[0][1] + 100], [a[0][0] + 20, a.at(-1)[1]], a.at(-1)]); await settle()
+    cv.vm.$emit('bend', 'p-shop', STEP(a)); await settle()
     const at = DRAFT.views['2d'].nodes[SHOP.id]
     cv.vm.$emit('move', SHOP.id, [at[0] + 30, at[1] + 40]); await settle()
     const p = saved(await save(), 'p-shop')
@@ -136,4 +155,36 @@ test('右栏「这张图」列出示意图元：点名字选中，垃圾桶删�
   await press('Escape'); $(`twin-el-del-${SHOP.id}`).click(); await settle()
   expect($('twin-els')).toBeNull(); expect($$('twin-counts')[0].textContent).toBe(n)
   expect((await save()).topology.pipes.some((p) => p.id === 'p-shop')).toBe(false)
+})
+
+describe('走线不和设备脱开、不留没主的（F3a 自审）', () => {
+  const ctx = (L) => ({ layout: L, auto: L, freeze: freeze2D })
+  const CH = { devices: [{ id: 'ch', type: 'chiller', template: 'chiller.screw', name: '冷机' }, { id: 'pu', type: 'pump', template: 'pump.vsd', name: '泵' }], links: [], view2d: { nodes: { ch: [300, 200], pu: [700, 400] } } }
+  const N = CH.view2d.nodes, P = [[398, 224], [500.5, 224], [500.5, 400], [660, 400]]
+  const OV = { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [{ id: 'p1', from: 'ch:evapOut', to: 'pu:suction', medium: 'chw_s' }] } }
+  test('重新排布：手工走线一起删；管道不在了就不写；半像素取整、和接口对齐的不动', () => {
+    const o = setRoute(OV, 'p1', P, ctx(CH))
+    expect(routesOf(o).p1).toEqual([[398, 224], [501, 224], [501, 400], [660, 400]])
+    expect(relayout(o).views).toBeUndefined(); expect(setRoute(OV, 'gone', P, ctx(CH))).toEqual(OV)
+  })
+  test('「回到自动位置」和挪回原位：有走线的那台仍写着固定坐标', () => {
+    const o = setRoute(OV, 'p1', P, ctx(CH))
+    for (const x of [resetNode(o, 'ch', ctx(CH)), moveNode(o, 'ch', [300, 200], ctx(CH))]) expect(followRoutes(x, N, N).overlay.views['2d'].nodes).toEqual(N)
+  })
+  test('管道没了的走线清掉；连着隐藏设备的管道，走线在图上先不带、改动层里留着', () => {
+    const o = setRoute(OV, 'p1', P, ctx(CH))
+    o.views['2d'].pipes['p1+p2'] = P; expect(Object.keys(routesOf(followRoutes(o, N, N).overlay))).toEqual(['p1'])
+    const h = hideNode(setRoute(OV, 'p1', P, ctx(CH)), 'pu').overlay
+    expect(applyOverlay(CH, h).view2d.pipes).toEqual({}); expect(routesOf(h).p1).toBeTruthy()
+  })
+  test('隐藏 → 恢复 → 挪动 → 再隐藏 → 撤销三次 → 恢复：线头还在接口上，或者回到自动', async () => {
+    const { cv } = await open(), id = DRAFT.topology.pipes.find((p) => p.to === 'ws:a').id, n = DRAFT.views['2d'].nodes.ws
+    const w = ptsOf(cv, id); await dbl([(w[0][0] + w[1][0]) / 2, w[0][1]]); expect(saved(await save(), id)).toBeTruthy()
+    const rest = async () => { await press('Escape'); await press('Escape'); $('twin-eye-ws').click(); await settle() }
+    cv.vm.$emit('hide', 'ws'); await settle(); await rest(); cv.vm.$emit('move', 'ws', [n[0] + 100, n[1] + 60]); await settle(); cv.vm.$emit('hide', 'ws'); await settle()
+    for (let i = 0; i < 3; i++) await press('z', { metaKey: true })
+    await rest()
+    const at = (await save()).views['2d'].nodes.ws, end = ptsOf(cv, id).at(-1)
+    expect([end[0] - at[0], end[1] - at[1]]).toEqual([w.at(-1)[0] - n[0], w.at(-1)[1] - n[1]])
+  })
 })

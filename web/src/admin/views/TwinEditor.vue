@@ -162,9 +162,9 @@ const coords = (l) => l?.view2d?.nodes || (l ? freeze2D(l) : {})
 function act(next, label, raw) {
   if (sameOverlay(next, h.value.present)) return
   if (!raw && Object.keys(routesOf(next)).length) {
-    const r = followRoutes(next, coords(applied.value), coords(applyOverlay(auto.value, next, types.value, own.value)))
+    const L = applyOverlay(auto.value, next, types.value, own.value), r = followRoutes(next, coords(applied.value), coords(L), L)
     next = r.overlay
-    if (r.lost.length) toast(`${r.lost.length === 1 ? '有一根管道' : `有 ${r.lost.length} 根管道`}的拐点保不住，已回到自动走线。${kbd('⌘Z')} 可以撤销`)
+    if (r.lost.length) toast(`${r.lost.length === 1 ? '有一根管道' : `有 ${r.lost.length} 根管道`}的拐点保不住，已回到自动走线。${kbd('⌘Z')} 可以撤销`, { id: 'twin-lost-route' })   // 同一个 id：方向键连着挪只占一条
   }
   h.value = commit(h.value, next, label); since.value ??= new Date().toISOString(); tipSeen(); changed()
 }
@@ -379,13 +379,15 @@ function onMedium(m) {
 function onPorts(o, id, pts) {
   const L = applyOverlay(auto.value, o, types.value, own.value), q = routes2D({ ...L, view2d: { ...L.view2d, nodes: coords(L) } }).find((r) => r.p.id === id)?.pts
   const d = (a, b) => [a[0] - b[0], a[1] - b[1]]
-  return (q && followEnds(pts, d(q[0], pts[0]), d(q.at(-1), pts.at(-1)))) || pts
+  const r = q && followEnds(pts, d(q[0], pts[0]), d(q.at(-1), pts.at(-1)))
+  if (!r) toast('拐点对不上接口，已按自动走线画')
+  return r || null
 }
 // F3：拐点。pts：拖 / 加 / 删之后的折线；null = 回到自动走线；undefined = 这一段太短，加不下
 function onBend(id, pts) {
   if (pts === undefined) { const t = '这一段太短，加不下拐点'; toast(t); return say(t) }
   selPipe.value = id
-  if (!pts && !routesOf(h.value.present)[id]) return
+  if (!pts && !routesOf(h.value.present)[id]) { const t = '这个拐点是自动走线要用的，删不掉。拖动它可以改走线'; toast(t); return say(t) }
   const was = manual.value
   pipeEdit((o) => setRoute(o, id, pts && !was ? onPorts(o, id, pts) : pts, ctx.value), pts ? '改走线' : '回到自动走线', pts ? '' : '已回到自动走线')
 }
@@ -563,6 +565,7 @@ function key(e) {
   if (e.isComposing || (typing(e) && e.key !== 'F6')) return   // 打字、输入法选词时快捷键都不管；F6 是跳区键，输入框里也放行
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase()
   if (ask.value || cfOpen.value || pubOpen.value || keysOpen.value || keyPipe.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
+  if (e.repeat && (k === 'delete' || k === 'backspace')) { e.preventDefault(); return }   // 按住不放只删一次：删了拐点，连发的下一下不能接着删管道
   if (mod && k === 's') { e.preventDefault(); save() }
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value && !preview.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }

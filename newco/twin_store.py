@@ -188,7 +188,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 del binds[k]
 
     # ---- pipes ----
-    ot = section(ov, "topology", dict, "topology")
+    ot, off = section(ov, "topology", dict, "topology"), set()
     if ot.get("pipes_mode") == "manual":
         pipes, cut = [], set()
         for i, p in enumerate(section(ot, "pipes", list, "topology.pipes")):
@@ -196,6 +196,7 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 pipes.append(p)
             elif isinstance(p, dict) and _touches(p, hidden):   # 另一头是隐藏的节点：不报；空出来的接口也不报 open_port（同 auto）
                 cut |= {e for e in (p.get("from"), p.get("to")) if port_ok(e)}
+                off |= {p["id"]} if isinstance(p.get("id"), str) else set()   # 它的手工走线也先不带，恢复后原样回来
             else:
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
         topo["pipes"], topo["pipes_mode"] = pipes, "manual"   # 编译后带给前端：手画的图按接口走线（web/src/twin/ports.js routes2D）
@@ -241,6 +242,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     for k in ("size", "pipes", "labels", "notes", "areas"):
         if k in ov2:
             v2d[k] = ov2[k]
+    if off and isinstance(v2d.get("pipes"), dict):
+        v2d["pipes"] = {k: v for k, v in v2d["pipes"].items() if k not in off}
     if isinstance(v2d.get("labels"), dict):
         v2d["labels"] = {k: v for k, v in v2d["labels"].items() if k in ids}
     if isinstance(ov2.get("bars"), dict):   # 长母管（编辑器设计 4.3 / 4.6）：{节点 id: [[x1, y1], [x2, y2]]}，整段替换底图的；
