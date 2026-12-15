@@ -53,6 +53,7 @@ const TWIN = [{ click: '[data-testid=tab-twin]' }]
 // viewports 会替换标准视口，所以把标准三个和 360 一起列上（规划 2.1：另加 360 宽）
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 const OWN = { 'newco.mockAgentModels': '1', 'newco.mockCategoryForms': '1', 'newco.adminMockRole': 'agent_admin' }
+const REV = { ...OWN, 'newco.mockModelReview': '1' }   // 型号提交公共库（P2-10）：模拟 MODEL_REVIEW 开
 const AI = { 'newco.mockAiImport': '1' }   // 点表 AI 导入（P2-30b）：模拟 PROFILE_AI_IMPORT 开
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
   { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
@@ -136,6 +137,10 @@ export const PAGES = [
   { app: 'admin', path: '/models/14', name: '管理 型号详情·服务商自己的', storage: OWN, ready: '[data-testid=model-edit]', strict: ['[data-testid=model-detail]'], viewports: W360 },
   { app: 'admin', path: '/models/14', name: '管理 型号详情·服务商自己的·编辑', storage: OWN, steps: [{ click: '[data-testid=model-edit]' }], ready: '[data-testid=model-edit-dialog]', strict: ['[data-testid=model-edit-dialog]'], viewports: W360 },
   { app: 'admin', path: '/models/14', name: '管理 型号详情·服务商自己的·新增用法', storage: OWN, steps: [{ click: '[data-testid=variant-new]' }], ready: '[data-testid=variant-dialog]', strict: ['[data-testid=variant-dialog]'], viewports: W360 },
+  { app: 'admin', path: '/models/15', name: '管理 型号详情·提交检查没过', storage: REV, ready: '[data-testid=sub-problems]', strict: ['[data-testid=submission]'], viewports: W360 },
+  { app: 'admin', path: '/models/16', name: '管理 型号详情·待审核撤回', storage: REV, steps: [{ click: '[data-testid=sub-withdraw]' }], ready: '[data-testid=sub-dialog]', strict: ['[data-testid=submission]', '[data-testid=sub-dialog]'], viewports: W360 },
+  { app: 'admin', path: '/models/18', name: '管理 型号详情·提交到公共库', storage: REV, steps: [{ click: '[data-testid=sub-submit]' }], ready: '[data-testid=sub-dialog]', strict: ['[data-testid=sub-dialog]'], viewports: W360 },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·复制为我的型号', storage: REV, steps: [{ click: '[data-testid=model-copy]' }], ready: '[data-testid=copy-dialog]', strict: ['[data-testid=copy-dialog]'], viewports: W360 },
   { app: 'admin', path: '/models', query: '?tab=categories', name: '管理 型号库·服务商·类别', storage: OWN, ready: '[data-testid^=cat-row-]', strict: ['[data-testid=models-page] table'], viewports: W360 },
   { app: 'admin', path: '/models', query: '?tab=station_types', name: '管理 型号库·服务商·站房类型', storage: OWN, ready: '[data-testid^=stype-row-]', strict: ['[data-testid=models-page] table'], viewports: W360 },
   { app: 'admin', path: '/alarms', name: '管理 告警中心' },
