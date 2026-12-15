@@ -245,10 +245,29 @@ class AgentModelsDbTest(unittest.TestCase):
         self.assertEqual(mk("B").status_code, 201)
         self.assertEqual((look("A"), look("B"), look("platform")), ((False, 0), (True, 1), (True, 1)))   # A 看不出别家用了这个品牌；草稿计入自己的数
 
-    def test_nul_in_profile_is_422(self):
+    def test_unstorable_values_are_422(self):
+        """空字符、孤立代理项、NaN、无穷大：型号 / 用法 / 点表 / 规格的写接口都是 422，不是 500；没权限的先 403。"""
         x = self.models["A"]
-        r = self.req("A", "POST", f"/{x['m']}/profiles", json={"variant_id": x["v"], "content": {**CONTENT, "manual": "a\x00b"}})
-        self.assertEqual(r.status_code, 422, r.text)
+        m, no = f"/{x['m']}", f"ZZ-AM-Q-{uuid.uuid4().hex[:6]}"
+        new = '{"category_code":"zz_am_agent","brand_id":%d,"model_no":"%s",%%s}' % (self.brand, no)
+        calls = lambda v: [("POST", "", new % f'"rated":{{"a":{v}}}'), ("PATCH", m, f'{{"rated":{{"a":{v}}}}}'),   # noqa: E731
+                           ("POST", m + "/profiles", f'{{"variant_id":{x["v"]},"content":{{"manual":{v}}}}}'),
+                           ("POST", m + "/specs", f'{{"suffix":"Q","rated":{{"a":{v}}}}}'), ("PATCH", f"{m}/specs/{x['s']}", f'{{"rated":{{"a":{v}}}}}'),
+                           ("POST", m + "/specs/batch", f'{{"items":[{{"suffix":"Q","rated":{{"a":{v}}}}}]}}')]
+        strs = lambda v: [("POST", "", new % f'"note":{v}'), ("PATCH", m, f'{{"note":{v}}}'), ("POST", m + "/variants", f'{{"code":"q","name":{v}}}'),   # noqa: E731
+                          ("PATCH", f"{m}/variants/{x['v']}", f'{{"name":{v}}}'), ("PATCH", f"{m}/specs/{x['s']}", f'{{"suffix":{v}}}')]
+        nul, half = '"a\\u0000b"', '"\\ud83d"'
+        for v in (nul, half, "NaN", "-Infinity", "1e999", '["x",{"y":[%s]}]' % nul, '{%s:1}' % nul):
+            for method, path, body in calls(v) + (strs(v) if v in (nul, half) else []):
+                with self.subTest(v=v, call=(method, path)):
+                    r = self.req("A", method, path, content=body, headers={"content-type": "application/json"})
+                    self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(self.req("B", "PATCH", m, json={"note": "a\x00"}).status_code, 403)
+        for raw in ('{"\\ud83d":1}', '{"sort":NaN}'):   # 字段名本身残缺、数字字段给 NaN：框架的校验错误也编得出来
+            r = self.req("A", "PATCH", f"{m}/specs/{x['s']}", content=raw, headers={"content-type": "application/json"})
+            self.assertEqual((r.status_code, r.json()["code"]), (422, "validation_failed"))
+        r = self.req("A", "POST", m + "/profiles", json={"variant_id": x["v"], "content": {**CONTENT, "manual": "写着 \\u0000 这几个字"}})
+        self.assertEqual(r.status_code, 201, r.text)
 
     def test_asset_import_does_not_guess_the_owner(self):
         from newco import api_admin_assets as AS
@@ -260,6 +279,17 @@ class AgentModelsDbTest(unittest.TestCase):
         self.assertEqual(([e["field"] for e in errs], ok), (["model"], []))
         self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (no("A"), self.models["pub"]["m"]))
         self.assertEqual(AS._check_rows(self.su, rows(no("A")))[1][0][1], self.models["pub"]["m"])   # 公共的有：认公共的
+        # 公不公共看 visibility：服务商的型号转成公共的、归属还留着，也按公共的认
+        self.su.execute("UPDATE device_model SET model_no = model_no || '-x' WHERE id = %s", (self.models["pub"]["m"],))
+        self.su.execute("UPDATE device_model SET visibility = 'public' WHERE id = %s", (self.models["B"]["m"],))
+        self.assertEqual(AS._check_rows(self.su, rows(no("A")))[1][0][1], self.models["B"]["m"])
+        # 填的是编码就直接认这个品牌，别的公共品牌拿它当别名也不抢
+        code = f"zz-am-{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO device_brand (code, name, aliases) VALUES (%s, 'zz 抢', %s)", (code + "-2", [code]))
+        b = self.q("INSERT INTO device_brand (code, name, owner_agent_id) VALUES (%s, 'zz 私', %s) RETURNING id", code, self.A)[0]
+        self.su.execute("UPDATE device_model SET brand_id = %s WHERE id = %s", (b, self.models["A"]["m"]))
+        row = AS.ImportRow(category="zz_am_agent", brand=code, model=no("A"), sn="ZZ-code")
+        self.assertEqual(AS._check_rows(self.su, [row])[1][0][1], self.models["A"]["m"])
 
     def test_category_and_brand_limits(self):
         new = lambda **kw: {"category_code": "zz_am_agent", "brand_id": self.brand, "model_no": f"ZZ-AM-L-{uuid.uuid4().hex[:6]}", **kw}   # noqa: E731

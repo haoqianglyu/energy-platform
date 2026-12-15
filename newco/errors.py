@@ -152,7 +152,13 @@ async def http_exception_handler(request, exc: StarletteHTTPException):
 
 
 async def validation_exception_handler(request, exc: RequestValidationError):
-    return JSONResponse(body(jsonable_encoder(exc.errors()), "validation_failed"), status_code=422)
+    errs = jsonable_encoder(exc.errors())
+    try:
+        return JSONResponse(body(errs, "validation_failed"), status_code=422)
+    except ValueError:   # 原样带回的输入里有 NaN / 残缺字符，编不成 JSON（以前成了 500）：去掉输入，只说哪里不对
+        clean = lambda v: v.encode("utf-8", "replace").decode() if isinstance(v, str) else v   # noqa: E731
+        errs = [{"type": e["type"], "loc": [clean(x) for x in e["loc"]], "msg": clean(e["msg"])} for e in errs]
+        return JSONResponse(body(errs, "validation_failed"), status_code=422)
 
 
 async def unhandled_exception_handler(request, exc: Exception):

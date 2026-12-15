@@ -108,7 +108,8 @@ const ready = computed(() => (!!run.value || !!created.value || !missing.value.l
 function autoFill(n) { if (!n) return; if (!name.value.trim() || name.value === autoName.value) name.value = n; autoName.value = n }
 
 // 级联请求只认最新一次：换类别 / 型号 / 搜索词时旧响应丢弃
-const fetchModels = latestOnly((category, q) => api.models({ category, status: 'active', ...(q ? { q } : {}), page_size: MODEL_N }))
+// 按型号新建只能用启用的；移出后闲置的硬件，型号停产了也能装回去
+const fetchModels = latestOnly((category, q) => api.models({ category, status: idle.value ? 'active,retired' : 'active', ...(q ? { q } : {}), page_size: MODEL_N }))
 let specSeq = 0   // 只认最新一次（失败也只认最新的，换了型号旧请求的报错不落到新型号上）
 async function loadSpecs() {
   const my = ++specSeq
@@ -155,6 +156,13 @@ watch(open, async (o) => {
 })
 watch(cat, () => { brand.value = ''; modelQ.value = ''; loadModels() })
 watch(modelQ, debounced(loadModels))
+// 两种选法能选的型号不一样：切换后重新拉，原来选的不在里面就清掉
+watch(idle, async (v) => {
+  if (!cat.value) return
+  const my = openSeq; await loadModels(); if (my !== openSeq || v !== idle.value) return
+  if (model.value && !chosen.value) model.value = ''
+  if (brand.value && !modelOpts.value.length) brand.value = ''
+})
 watch(brand, () => { model.value = '' })
 watch(model, () => { if (chosen.value) autoFill(chosen.value.name) })
 watch([model, idle], () => { asset.value = ''; assetQ.value = ''; loadAssets() })

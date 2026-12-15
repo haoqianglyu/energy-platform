@@ -422,18 +422,31 @@ def _full(sc) -> bool:
     return sc.kind == "platform"
 
 
-def _writer(c, request, model_id: int | None = None, profile_id: int | None = None) -> tuple[authz.Principal, authz.AdminScope]:
+def _storable(body: BaseModel):
+    """写库前统一查：空字符、半个 emoji（孤立代理项）、NaN / Infinity，jsonb 和 text 都不收，放过去就是 500。"""
+    try:
+        s = json.dumps(body.model_dump(), ensure_ascii=False, allow_nan=False)
+        s.encode()
+    except ValueError:   # UnicodeEncodeError 也是 ValueError
+        raise ApiError(422, "内容里有存不了的值（NaN、无穷大或残缺的字符），请改掉再提交", "validation_failed") from None
+    if "\\u0000" in s.replace("\\\\", ""):   # 先去掉转义的反斜杠：正文里写着 \\u0000 这几个字的不算
+        raise ApiError(422, "内容里有空字符（\\u0000），请去掉再提交", "validation_failed")
+
+
+def _writer(c, request, model_id: int | None = None, profile_id: int | None = None,
+            body: BaseModel | None = None) -> tuple[authz.Principal, authz.AdminScope]:
     """写型号库：平台管理员照旧。开关 AGENT_MODELS 开时服务商也能写，给了型号 / 点表版本的，必须是自己的私有型号，
     公共的、别家的、不存在的都 403（看不出区别）。类别、公共品牌不走这里，仍只给平台。"""
     P = authz.principal(c, request)
-    if not model_vis.agent_models() or P.admin_scope(FEATURE, True):
-        return P, P.require_admin_scope(FEATURE, True)
-    sc = P.require_admin_scope(OWN, True)
-    if profile_id is not None:
+    own = model_vis.agent_models() and not P.admin_scope(FEATURE, True)
+    sc = P.require_admin_scope(OWN if own else FEATURE, True)
+    if own and profile_id is not None:
         r = c.execute("SELECT model_id FROM model_profile WHERE id = %s", (profile_id,)).fetchone()
         model_id = r[0] if r else 0
-    if model_id is not None and not model_vis.is_mine(c, sc, model_id):
+    if own and model_id is not None and not model_vis.is_mine(c, sc, model_id):
         raise ApiError(403, "只能改自己的私有型号", "out_of_scope")
+    if body is not None:   # 先鉴权再看内容
+        _storable(body)
     return P, sc
 
 
@@ -918,7 +931,7 @@ def model_create(body: ModelBody, request: Request):
     v["model_no"] = registry.norm_model_no(v["model_no"])
     v["twin_template"] = v["twin_template"] or None   # 空串 = 不关联
     with A.pool.connection() as c:
-        P, sc = _writer(c, request)
+        P, sc = _writer(c, request, body=body)
         owner = _new_owner(sc)
         model_vis.require_brand(c, sc, body.brand_id)
         _refs_active(c, body.category_code, body.brand_id)
@@ -1001,7 +1014,7 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
     if "twin_template" in v:
         v["twin_template"] = v["twin_template"] or None
     with A.pool.connection() as c:
-        _, sc = _writer(c, request, model_id)
+        _, sc = _writer(c, request, model_id, body=body)
         old = _model(c, model_id)
         v = {k: x for k, x in v.items() if x != old[k]}
         if "twin_template" in v:   # 只校验本次改动的值：库里已有的清单外旧值原样带回来不算改
@@ -1099,7 +1112,7 @@ def _variant(c, model_id: int, vid: int, lock: bool = False) -> dict:
 def variant_create(model_id: Annotated[int, Path(description="型号 id")], body: VariantBody, request: Request):
     """同一硬件的另一份点表（例如采集模块接压力 / 接温度、电表全点表 / 精简点表）。建好后在它下面导入点表草稿再发布。"""
     with A.pool.connection() as c:
-        _writer(c, request, model_id)   # 先鉴权：服务商传坏编码也是 403，不是 400
+        _writer(c, request, model_id, body=body)   # 先鉴权：服务商传坏编码也是 403，不是 400
         if not VARIANT_RE.match(body.code):
             raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，1–40 位", "bad_request")
         m = _model(c, model_id)
@@ -1123,7 +1136,7 @@ def variant_update(model_id: Annotated[int, Path(description="型号 id")], vari
     """改用法的名称、备注或启停。编码不能改（项目配置按 用法 + 版本 钉住）。停用后不能再建草稿，已发布的版本不受影响。"""
     v = body.model_dump(exclude_unset=True, exclude_none=True)
     with A.pool.connection() as c:
-        _writer(c, request, model_id)
+        _writer(c, request, model_id, body=body)
         old = _variant(c, model_id, variant_id)
         v = {k: x for k, x in v.items() if x != old[k]}
         if not v:
@@ -1143,13 +1156,11 @@ def profile_create(model_id: Annotated[int, Path(description="型号 id")], body
     """把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成某个用法的新草稿版本，版本号 = 该用法现有最大 + 1
     （对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存（transport 不支持例外，直接 422），响应里的 errors 列出问题；发布时再校验一次，不过不让发。"""
     with A.pool.connection() as c:
-        _writer(c, request, model_id)
+        _writer(c, request, model_id, body=body)
         m = _model(c, model_id)
         if m["status"] == "retired":
             raise ApiError(409, "型号已停产，不能再加点表版本", "conflict")
         content = registry.template_content(body.content)
-        if "\\u0000" in json.dumps(content) or "\0" in body.note:   # jsonb / text 不收 NUL，写库会 500
-            raise ApiError(422, "点表内容里有空字符（\\u0000），请去掉再导入", "validation_failed")
         tr = content.get("transport")
         if tr is not None and tr not in registry.TRANSPORTS:   # 列上有 CHECK，撞上去是 500；这里先挡成 422
             raise ApiError(422, f"transport {tr!r} 不支持（{' / '.join(registry.TRANSPORTS)}）", "validation_failed")
@@ -1483,9 +1494,9 @@ def _batch_rows(c, m: dict, items: list[SpecBody]) -> list[dict]:
     return rows
 
 
-def _spec_model(c, request, model_id: int, write: bool, create: bool = False) -> tuple[dict, bool]:
+def _spec_model(c, request, model_id: int, body: BaseModel | None, create: bool = False) -> tuple[dict, bool]:
     _spec_gate()
-    sc = _writer(c, request, model_id)[1] if write else _scope(c, request)
+    sc = _writer(c, request, model_id, body=body)[1] if body is not None else _scope(c, request)
     full = _full(sc)
     m = _model(c, model_id, full, sc)
     full = full or model_vis.is_mine(c, sc, model_id)
@@ -1502,7 +1513,7 @@ _SPEC_ERRS = ((404, "开关 MODEL_SPEC 没开（整组接口当作不存在）�
 def specs_list(model_id: Annotated[int, Path(description="型号（系列）id")], request: Request):
     """系列下的规格，默认规格在前。平台管理员看全部；服务商管理员只看启用的型号下启用的规格（配设备时选）。"""
     with A.pool.connection() as c:
-        m, full = _spec_model(c, request, model_id, False)
+        m, full = _spec_model(c, request, model_id, None)
         return {"items": _specs(c, m["id"], full)}
 
 
@@ -1512,7 +1523,7 @@ def specs_list(model_id: Annotated[int, Path(description="型号（系列）id")
 def spec_create(model_id: Annotated[int, Path(description="型号（系列）id")], body: SpecBody, request: Request):
     """在系列下加一条规格。完整型号不填 = 系列型号号 + 后缀。记审计 model.spec_create。"""
     with A.pool.connection() as c:
-        m, _ = _spec_model(c, request, model_id, True, create=True)
+        m, _ = _spec_model(c, request, model_id, body, create=True)
         v = _spec_values(m, body)
         try:
             with c.transaction():
@@ -1537,7 +1548,7 @@ def spec_update(model_id: Annotated[int, Path(description="型号（系列）id"
     if any(x is None for k, x in v.items() if k != "variant_id"):
         raise ApiError(400, "除 variant_id 外的字段不能为 null", "bad_request")
     with A.pool.connection() as c:
-        m, _ = _spec_model(c, request, model_id, True)
+        m, _ = _spec_model(c, request, model_id, body)
         old = _spec(c, model_id, spec_id)
         v = {k: x for k, x in v.items() if x != old[k]}
         if old["is_default"] and set(v) - {"sort"}:
@@ -1568,7 +1579,7 @@ def spec_batch(model_id: Annotated[int, Path(description="型号（系列）id")
     """粘贴一张规格表（≤ 200 行）一次建好。逐行按「新建规格」校验，另查本批内后缀 / 完整型号重复；全部通过才在一个事务里写入，
     有一行不对整批不写，422 的 rows 逐行列出问题。每行记一条审计 model.spec_create（via = batch）。返回本次建的规格。"""
     with A.pool.connection() as c:
-        m, _ = _spec_model(c, request, model_id, True, create=True)
+        m, _ = _spec_model(c, request, model_id, body, create=True)
         try:
             with c.transaction():
                 registry.brand_lock(c, m["brand_id"])
