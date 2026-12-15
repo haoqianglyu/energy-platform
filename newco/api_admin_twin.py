@@ -34,7 +34,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, listing, twin, twin_auto, twin_site, twin_store
+from . import authz, listing, twin, twin_auto, twin_legacy, twin_site, twin_store
 from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
 from .apidoc import T, perm
 from .audit import audit
@@ -865,12 +865,21 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 bad = [_issue("error", "bad_type", "assets：应是设备清单（数组）", "assets")]
             if bad:
                 raise ApiError(422, bad, "twin_invalid")
+            changed: list[dict] = []   # 旧格式升上来和原来画得不一样的地方（正常没有）
             try:
                 doc, _found = twin.reconcile(raw, ctx["every"], ctx["every_pstat"])
-            except (TypeError, ValueError, KeyError, AttributeError, IndexError) as e:   # 手写的文件写坏了（上面没列到的写法）
+                if not twin_site.is_v2(doc):
+                    if twin_site.is_site_config(doc) or not isinstance(doc.get("devices"), list):
+                        raise ApiError(409, "这份文件的格式认不出来，不能转", "nothing_to_convert")
+                    try:   # 看板画不出来的旧文件（类型不认识、缺编号、连线悬空）：客户现在看到的是自动图，不能说「照现在的图转」
+                        twin.resolve_layout(doc, ctx["devs"], {})
+                    except (TypeError, ValueError, KeyError, AttributeError) as e:
+                        raise ApiError(422, [_issue("error", "bad_structure", "这份旧文件看板也画不出来，客户现在看到的是自动图，不能转")], "twin_invalid") from e
+                    doc, changed = twin_legacy.upgrade(doc)
+            except (TypeError, ValueError, KeyError, AttributeError, IndexError, OverflowError) as e:   # 手写的文件写坏了（上面没列到的写法）
                 raise ApiError(422, [_issue("error", "bad_type", "这份文件有写坏的地方，读不了")], "twin_invalid") from e
-            if not twin_site.is_v2(doc) or not isinstance(doc.get("assets"), list):
-                raise ApiError(409, "这张图是旧格式，还不能转", "nothing_to_convert")
+            if not isinstance(doc.get("assets"), list):
+                raise ApiError(409, "这份文件的格式认不出来，不能转", "nothing_to_convert")
             bad = [_issue("error", i["code"], i["msg"], i.get("path")) for i in twin_site.compile_site(doc)["issues"] if i["level"] == "error"]
             if bad:
                 raise ApiError(422, bad, "twin_invalid")
@@ -883,7 +892,8 @@ def twin_convert(station_id: Sid, body: ConvertBody, request: Request):
                 raise ApiError(422, ev["issues"], "twin_invalid")
             out = _draft_write(c, request, st, body.draft_rev, "overlay", ov, "twin_layout.convert",
                                {"source": src, "hidden": len((ov.get("assets") or {}).get("hide") or [])})
-            return {"saved": True, "mode": "overlay", "draft_rev": out["draft_rev"], "issues": ev["issues"], "counts": ev["counts"]}
+            issues = changed + ev["issues"]
+            return {"saved": True, "mode": "overlay", "draft_rev": out["draft_rev"], "issues": issues, "counts": {k: sum(i["level"] == k for i in issues) for k in ("error", "warn", "info")}}
 
 
 def _new_version(c, request, st: dict, mode: str, content: dict, note: str, rollback_of: int | None) -> int:

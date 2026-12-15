@@ -579,6 +579,35 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url("/draft")))["content"]["base"]["title"], "发布过的")
         self.assertEqual([x["source"] for _, x in self.audits("twin_layout.convert")], ["draft", "published"])
 
+    def test_convert_legacy_file(self):
+        """旧格式（F5b）：图、读数、连线不变，3D 有摆法；别站的先摘掉；认不出格式的不转。"""
+        old = {"version": 1, "station": ST_A, "tenant": self.tenant, "title": "老图",
+               "devices": [{"id": "c1", "device": f"{ST_A}-c1", "type": "compressor", "size": [1.5, 1, 1.5], "points": {"p_kw": f"{ST_A}-m1:p_total"}},
+                           {"id": "v1", "type": "tank", "name": "罐"}, {"id": "xx", "type": "compressor", "device": f"{ST_B}-m1", "name": B_NAME}],
+               "links": [["c1", "v1"], ["xx", "v1"]]}
+        for bad in ({"id": "r1", "type": "rack"}, {"type": "tank"}):   # 看板画不出来的（现在显示自动图）：不转
+            with self.from_file({**old, "devices": [*old["devices"], bad]}):
+                r = self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()})
+                self.assertEqual((r.status_code, r.json()["detail"][0]["code"]), (422, "bad_structure"))
+        with self.from_file({**old, "devices": [{"id": "v1", "type": "tank", "size": [10 ** 400]}]}):   # 尺寸大到算不出来：422，不是 500
+            self.assertEqual(self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()}).status_code, 422)
+        with self.from_file(old):
+            b = self.board()[0]
+            r = self.convert()
+            self.assertEqual((r["mode"], r["counts"]["error"]), ("overlay", 0))
+            self.assertEqual([i["msg"] for i in r["issues"] if i["code"] == "convert_changed"], ["罐：3D 里进气管接在罐上的位置低一些，2D 不变"])
+            a = self.ok(self.req("platform-admin", "GET", self.url("/preview?source=draft")))["layout"]
+            pick = lambda l: ([(d["id"], d["type"], d["name"], d["points"], d["alarm_subjects"]) for d in l["devices"]], l["links"], l["title"])
+            self.assertEqual(pick(a), pick(b))
+            self.assertIn("scene", a)
+            self.assertNotIn(ST_B, json.dumps(self.ok(self.req("platform-admin", "GET", self.url("/draft")))["content"]))
+            self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
+            self.assertEqual(pick(self.board()[0]), pick(b))
+        with self.from_file({"title": "什么都没有"}):
+            self.ok(self.req("platform-admin", "POST", self.url("/withdraw"), json={"confirm": ST_A}))
+            self.ok(self.req("platform-admin", "DELETE", self.url(f"/draft?draft_rev={self.rev()}")))
+            self.assertEqual(self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": self.rev()}).json()["code"], "nothing_to_convert")
+
     def test_convert_refuses(self):
         self.assertEqual(self.req("platform-admin", "POST", self.url("/convert"), json={"draft_rev": 0}).json()["code"], "nothing_to_convert")   # 没有手画图
         with self.from_file(self.drawn()):

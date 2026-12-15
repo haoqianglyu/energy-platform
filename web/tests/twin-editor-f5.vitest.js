@@ -149,6 +149,11 @@ describe('编辑器入口', () => {
     cv.vm.$emit('move', 'ct1', [700, 80]); await settle(); await click('twin-save')
     const c = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(c.base).toEqual(DOC); expect(c.views['2d'].nodes.ct1.slice(0, 2)).toEqual([700, 80])
   })
+  test('旧格式转完有和原来不一样的：说清楚哪几处；都一样就只说转好了', async () => {
+    await open({ twinConvert: async () => ({ saved: true, issues: [{ level: 'warn', code: 'convert_changed', msg: '货架、插座：没有对应的图元，改用读数卡片画' }, { level: 'warn', code: 'unbound_point', msg: 'x' }] }) })
+    await click('twin-convert'); await click('twin-ask-转')
+    expect(toast).toHaveBeenCalledWith('转好了。有 1 处和原来不一样', expect.objectContaining({ description: '货架、插座：没有对应的图元，改用读数卡片画' })); expect(toast.success).not.toHaveBeenCalled()
+  })
   test('选中一体机：没有模板下拉，说明原因；别的设备有下拉', async () => {
     const inside = () => { const l = LAY(); Object.assign(l.devices.find((d) => d.id === 'env'), { part_of: 'ch1', model3d: null }); return l }
     await open({ draft: { mode: 'overlay', content: CONV() }, twinPreview: async () => ({ layout: inside(), issues: [] }), twinLibrary: async () => ({ points: [], templates: [{ name: 'chiller.screw', label: '螺杆机', type: 'chiller', ports: [], points: [], model: {} }, { name: 'pump.vsd', label: '水泵', type: 'pump', ports: [], points: [], model: {} }] }) })
