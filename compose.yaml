@@ -202,6 +202,22 @@ services:
       mosquitto: { condition: service_started }
     mem_limit: 120m
 
+  # 自动化服务（newco/automation，自动化 A 期 N3）：领通知任务、按订阅路由（发送环节在 N3b）。单副本。
+  # 只在 .env 的 COMPOSE_PROFILES 含 automation 时起；前提：newco_auto 已由运维设密码（99zz 只建成 NOLOGIN）。做法见 README「自动化服务」
+  automation:
+    <<: *app
+    command: ["python", "-m", "newco.automation"]
+    profiles: [automation]
+    environment:
+      DB_USER: newco_auto
+      DB_PASSWORD: ${AUTO_DB_PASSWORD:-}
+      ALARM_NOTIFY: ${ALARM_NOTIFY:-0}   # 0 = 不外发，只把到点的通知任务标 skipped / disabled；1 = 发群通知（要两把钥匙，N3b 合入前拒绝启动）
+      NOTIFY_SECRET_KEY: ${NOTIFY_SECRET_KEY:-}   # 解机器人地址的私钥，只注入这一个容器
+      NOTIFY_HASH_KEY: ${NOTIFY_HASH_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+    mem_limit: 200m
+
   # 云端 AI 巡检 + 日报（newco/agent/service.py）：内置调度，每小时 :05（insight.patrol_every_hours 可改间隔）巡检启用的站、每天 07:00 出前一日日报（config/agent.yaml:insight）。
   # 工具经内网直连 api:8000（不走公网），只读平台账号 ai-agent；结果写 agent_insight（库账号 newco_agent，只能写这张表）。
   # 百炼 key 只注入这一个容器（llm-relay 暂缓）；不用 :? 必填插值——缺 key 时巡检记 failed，其他服务照常。

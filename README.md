@@ -57,6 +57,13 @@ docker compose up -d --build                    # 起哪些模拟由 .env 的 CO
   `sim` = 1、2 号模拟站；`lab-sim` = 实验台模拟（simulator-lab / collector-lab）。**部署默认不重启正在跑的模拟器 / 模拟网关**
   （`--no-recreate`），模拟器代码改了才用 `RESTART_SIM=1 sh scripts/deploy.sh`。`site-lab.yaml` 切到 `data_source: field`
   而 `COMPOSE_PROFILES` 还含 `lab-sim` 时 deploy.sh 直接中止（防止模拟网关和真网关抢同一个 MQTT 身份）。
+- **自动化服务 `automation`（群通知，默认不起）**：照 `sim` 的做法，由服务器 `.env` 的 `COMPOSE_PROFILES` 决定。第一次打开：
+  ① 核实内存够再加 200 MB；② 给库账号设密码：`docker compose exec db psql -U postgres -d newco` 里 `\password newco_auto`，
+  再 `ALTER ROLE newco_auto LOGIN`，同一个密码写进 `.env` 的 `AUTO_DB_PASSWORD`；③ `COMPOSE_PROFILES` 末尾加 `,automation`，
+  `ALARM_NOTIFY` 保持 0（只把到点的通知任务标成 `skipped / disabled`，不外发）。
+  部署脚本缺省的 `SERVICES` 不含它，缺省部署只补起、不换新代码；要随代码更新就写全：
+  `SERVICES="mosquitto ingest api agent caddy automation" sh scripts/deploy.sh`（`SERVICES` 是整体替换，不是追加）。
+  停掉：`docker compose stop automation`，并从 `COMPOSE_PROFILES` 去掉。
 
 ## 怎么看
 
