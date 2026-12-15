@@ -4,9 +4,12 @@ import json
 import re
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
+from newco import api  # noqa: F401  先加载 api（api_admin_import 由它挂载）
 from newco.agent import profile_organize as PO
 from newco.agent.llm import ModelError, ModelReply
+from newco.api_admin_import import review_state
 from newco.device_types import keys
 
 IC = SimpleNamespace(price_input_cny_per_m=0.8, price_output_cny_per_m=2.0)
@@ -23,8 +26,8 @@ def blocks(n: int, sheet: str = "点表") -> list[dict]:
 def rows_for(prompt: str, tweak=None) -> str:
     """按本片的块编出行（名称在前、地址在后），tweak(行) 可以改动某些格。"""
     part = prompt.split("本片文字：", 1)[1]
-    ids = [int(i) for i in re.findall(r"^\[(\d+)\]", part, re.M)]
-    texts = dict(zip(ids, (json.loads(x) for x in re.findall(r'^\[\d+\] "[^"]*" (".*")$', part, re.M))))
+    texts = {int(i): json.loads(x) for i, x in re.findall(r'\[(\d+)\](?:列\d+| "[^"]*") ("(?:[^"\\]|\\.)*")', part)}
+    ids = list(texts)
     rows = []
     for i in ids:
         if texts[i].startswith("电压"):
@@ -72,6 +75,22 @@ class OrganizeTest(unittest.TestCase):
         self.assertEqual(row["cells"]["scale"], {"v": 0.1, "conf": 0.9, "src": []})
         self.assertEqual((out.tokens, out.cost), (3000, round(2 * (1000 * 0.8 + 500 * 2.0) / 1e6, 5)))
         self.assertEqual([(c["chunk"], c["pass"]) for c in res["calls"]], [(1, 1), (1, 2)])
+
+    def test_missed_row_reaches_the_review_page(self):
+        """整理 → 对照原文 → 核对页：漏的一行补出来、要人处理；对照这一步出错时，整理结果照给。"""
+        def skip(p):
+            return json.dumps({"rows": [r for r in json.loads(rows_for(p))["rows"] if r["addr"][0] != "40004"]})
+        rows = run(FakeModel(skip), blocks(5)).result["rows"]
+        self.assertEqual([(r["cells"]["addr"]["v"], r.get("flag")) for r in rows][2], ("40004", ["missed"]))
+        st = review_state({"rows": rows}, None, None)
+        self.assertEqual([x["row"] for x in st["errors"]], [2])
+        self.assertTrue({(2, "addr"), (2, "name")} <= {(x["row"], x["field"]) for x in st["pending"]})
+        with mock.patch.object(PO.profile_source, "check", side_effect=IndexError), self.assertLogs("agent.profile_organize", "ERROR"):
+            out = run(FakeModel(skip), blocks(5))
+        self.assertEqual((out.error, len(out.result["rows"])), (None, 4))
+
+    def test_value_wrapped_once_more(self):
+        self.assertEqual([PO._value(v) for v in ([["ua", 0.9, [1]], 0.9], [None, 0, []], "[null, 0, []]", "null", [], "ua")], ["ua", None, None, None, None, "ua"])
 
     def test_disagreement_and_one_pass_rows_are_flagged(self):
         def second(p):
@@ -358,7 +377,7 @@ class OrganizeTest(unittest.TestCase):
             self.assertNotEqual(PO._row_key(bl[a[-1]]), PO._row_key(bl[b[0]]))
         m = FakeModel(rows_for)
         self.assertEqual(len(run(m, bl=bl).result["rows"]), 405)   # 表头参考里的行不重复出
-        self.assertIn('"乙 R1C1" "名称"', m.prompts[4][1]["content"])   # 从表中间开始的片带本表自己的表头
+        self.assertRegex(m.prompts[4][1]["content"], r'- \[\d+\]列1 "名称" \[\d+\]列2 "地址"')   # 从表中间开始的片带本表自己的表头
         self.assertNotIn('"甲 R1C1"', m.prompts[4][1]["content"])
 
 
