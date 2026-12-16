@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import islice
 
 from . import device_types
 
@@ -64,7 +65,7 @@ def has_error(issues: list[dict]) -> bool:
 
 
 def is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) <= 1e15   # 顺带挡掉 NaN、无穷和转不成浮点的大整数
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) <= 1e308   # 顺带挡掉 NaN、无穷和转不成浮点的大整数
 
 
 def is_int(v) -> bool:
@@ -86,13 +87,16 @@ class _Shape:
         if not isinstance(v, dict):
             self.err(path, MISSING if v is None else "格式不对", "missing" if v is None else "bad_type")
             return False
-        for k in v:
-            if k not in need and k not in opt:
-                self.err(f"{path}.{k}" if path else str(k), f"认不出这一项：{str(k)[:40]}", "unknown_field")
+        self.unknown(v, path, need + opt)
         missing = [k for k in need if v.get(k) is None]
         for k in missing:
             self.err(f"{path}.{k}" if path else k, MISSING, "missing")
         return not missing
+
+    def unknown(self, v: dict, path: str, allowed: tuple) -> None:
+        """没见过的字段名是用户随便写的，可能很长、很多：名字截断，最多报 5 个。"""
+        for k in islice((str(k)[:40] for k in v if k not in allowed), 5):
+            self.err(f"{path}.{k}" if path else k, f"认不出这一项：{k}", "unknown_field")
 
     def num(self, v, path: str) -> None:
         if not is_num(v):
@@ -307,9 +311,7 @@ def check_shape(content) -> list[dict]:
         return [issue("error", "bad_type", "规则内容要是一个对象")]
     if content.get("schema") != SCHEMA:
         return [issue("error", "bad_schema", f"认不出的规则格式（要 {SCHEMA}）", "schema")]
-    for k in content:
-        if k not in ("schema", "trigger", "conditions", "hold", "actions"):
-            s.err(str(k)[:40], f"认不出这一项：{str(k)[:40]}", "unknown_field")
+    s.unknown(content, "", ("schema", "trigger", "conditions", "hold", "actions"))
     targeted = s.trigger(content.get("trigger"))
     s.conditions(content.get("conditions"), targeted)
     s.hold(content.get("hold"))
@@ -437,4 +439,5 @@ def check(content, ctx: Context) -> list[dict]:
                 for _, dev in resolve(d, f"{path}.devices"):
                     if not dev.points:
                         add("error", "no_points", f"{dev.name} 自己没有读数", f"{path}.devices")
-    return list({(i["level"], i["code"], i["msg"], i["path"]): i for i in out}.values())   # 同一句只报一次
+    uniq = {(i["level"], i["code"], i["msg"], i["path"]): i for i in out}.values()        # 同一句只报一次
+    return sorted(uniq, key=lambda i: i["level"] != "error")[:MAX_ISSUES]                 # 错误在前，截断时不会只剩提醒

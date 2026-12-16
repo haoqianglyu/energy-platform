@@ -132,10 +132,13 @@ class CheckTest(unittest.TestCase):
         empty = {"op": "and", "items": []}
         for c in (rule(conds=[empty] * 100000), rule(conds=[{"op": "and", "items": [empty] * 100000}]), rule(conds=[{"op": "or", "items": ["x"] * 100000}] * 10),
                   rule(**{f"k{i}": 1 for i in range(100000)}), rule(low(**{f"k{i}": 1 for i in range(100000)})), rule(actions=["x"] * 100000),
-                  rule(low(targets=[1] * 100000)), rule(conds=[{"type": "fresh", "devices": ["x"] * 50}] * 10)):
+                  rule(low(**{"x" * 1000000: 1})), rule(**{"x" * 1000000: 1}), rule(low(targets=[1] * 100000)), rule(conds=[{"type": "fresh", "devices": ["x"] * 50}] * 10)):
             got = S.check(c, CTX)
             self.assertTrue(0 < len(got) <= S.MAX_ISSUES, len(got))
             self.assertLess(len(json.dumps(got)), 20000)
+        none = S.Context({i: S.Device(str(i), str(i)) for i in range(1, 51)}, years=(2027,))   # 引用这一步也有上限，截断时错误优先
+        got = S.check(rule({"type": "schedule", "at": "20:00", "days": "workday"}, [{"type": "fresh", "devices": list(range(1, 51))}] * 10), none)
+        self.assertEqual((len(got), {i["level"] for i in got}), (S.MAX_ISSUES, {"error"}))
 
     def test_references(self):
         cases = [
