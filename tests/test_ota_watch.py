@@ -77,11 +77,13 @@ class WatchTest(WorldTest):
 
     def test_abort_in_trial_survives_kill(self):
         """收下取消之后、链接换回去之前断电：起来接着退，不会又确认成新版本。"""
-        steps = []
+        steps, on = [], []
         w = self.world()
+        w.fault = lambda s: steps.append(s) if on else None        # 启动前就要装好，中途换掉不生效
         w.send()
-        w.at(1200, lambda: (w.send(seq=8, action="abort"), vars(w).update(fault=steps.append)))
+        w.at(1200, lambda: (w.send(seq=8, action="abort"), on.append(1)))
         self.end(w, "rolled_back", "平台取消")
+        self.assertIn("flip:a", steps)
         for step in dict.fromkeys(steps):
             with self.subTest(step):
                 w = self.world()
