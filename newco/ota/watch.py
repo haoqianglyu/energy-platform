@@ -7,7 +7,9 @@ from __future__ import annotations
 import logging
 import os
 
+from .download import Backoff, Retry
 from .judge import Control, Meter, Trial, read_health
+from .package import Failed
 from .updater import FRESH_S, SAVE_S, TICK_S, Flow
 
 log = logging.getLogger("ota")
@@ -25,6 +27,7 @@ class Updater(Flow):
         ticks = self.lay.trial / "ticks"
         last = saved = self.clock()
         probed, probe_ok = float("-inf"), None
+        again, backoff = float("-inf"), Backoff()
         while True:
             if not self.lay.trial.exists():
                 return self.look_again()  # 守卫抢先回滚了（随后会重启本进程）
@@ -39,11 +42,13 @@ class Updater(Flow):
             v = tr.step(read_health(self.health), now - last, self.boot, pub_n, probe_ok)
             last = now
             if v.action == "pass":
-                why = self.check_self(self.slots.st["task"])
+                why = self.try_self(backoff) if now >= again else None
                 if why == "":
                     return self.confirm(tr)
-                if why:
+                if isinstance(why, str):
                     return self.roll_back(f"updater_selftest: {why}", tr)
+                if why is not None:
+                    again = now + why
                 v = v._replace(waiting="network")
             elif v.action == "rollback":
                 return self.roll_back(v.reason, tr, v.control)
@@ -60,6 +65,18 @@ class Updater(Flow):
             if now - self.t_report >= REPORT_S:
                 self.publish()
             self.sleep(TICK_S)
+
+    def try_self(self, backoff: Backoff) -> str | float:
+        """新升级器自检：空串 = 过了，别的字串 = 不行的原因，数 = 平台不通，过这么多秒再来（每次都要试解一遍包，不能一直试）。"""
+        try:
+            return self.check_self(self.slots.st["task"])
+        except Retry as e:
+            try:
+                wait = backoff.next(e)
+            except Failed as f:
+                return str(f)
+            log.info("升级器自检时平台不通，%d 秒后再来：%s", wait, e)
+            return wait
 
     def try_task(self, **kw) -> None:
         """磁盘写满时少存一次进度，不耽误判定和回滚：新版本自己把磁盘写满，正是要回滚的时候。"""

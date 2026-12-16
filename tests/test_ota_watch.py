@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from newco.ota import trust
+from newco.ota.download import Retry
 from newco.ota.state import load_state
 from newco.ota.watch import Updater
 from ota_world import WorldTest
@@ -45,7 +46,6 @@ class WatchTest(WorldTest):
         w.go()                                                                      # 再被拉起来一次：什么都不做，结果还在
         self.assertEqual((w.status()["result"], w.status()["seq"]), ("committed", 7))
 
-
     def test_rollback_with_disk_full(self):
         """新版本把磁盘写满：什么文件都写不进去，也要判得出来、换得回去。"""
         w = self.w
@@ -68,7 +68,6 @@ class WatchTest(WorldTest):
         w.at(1200, lambda: w.send(seq=8, action="abort"))
         self.end(w, "rolled_back", "平台取消", seq=7, control="n/a", running="0.4.0", updater="0.4.0")
 
-
     def test_rollbacks(self):
         for code, new, control in (("B5", {"link": lambda d, t: "retry"}, "recovered"), ("B1", {"link": lambda d, t: "none"}, "n/a"), ("B2", {"exc": 5}, "n/a"),
                                    ("A3", {"frozen": True}, "n/a"), ("C1", {"net": False}, "recovered"), ("C3", {"relay": False}, "n/a")):
@@ -81,7 +80,6 @@ class WatchTest(WorldTest):
                 self.assertEqual(w.calls[-2:], ["newco-gateway", "newco-ota"])
                 self.assertFalse((w.lay.slot("b") / ".complete").exists())
                 self.assertEqual(load_state(w.lay.state)["fails"], {w.sha(): 1})
-
 
     def test_control_not_recovered(self):
         w = self.w
@@ -96,18 +94,29 @@ class WatchTest(WorldTest):
         self.end(w, "rolled_back", "B5", control="not_recovered")
         self.assertIn("pending", [r.get("control") for r in w.reports])
 
-
     def test_updater_selftest(self):
         w = self.w
         w.check_self = lambda t: "解包不对"
         w.send()
         self.end(w, "rolled_back", "updater_selftest: 解包不对", control="n/a")
         w = self.world()
-        w.check_self = lambda t: "" if w.t > 5000 + 3000 else None      # 平台不通，验不了：等
+        tries = []
+
+        def check(t, denied=False, until=8000):
+            tries.append(w.t)
+            if w.t < until:
+                raise Retry("HTTP 404" if denied else "断网", denied=denied)
+            return ""
+        w.check_self = check                                            # 平台不通，验不了：等，越等越久
         w.send()
         self.end(w, "committed")
         self.assertGreater(w.t, 8000)
-
+        self.assertLess(len(tries), 12)
+        for until, want in ((6700, "committed"), (1e9, "rolled_back")):  # 平台说没有这个包：开关刚被关过的会好，一直这样的才回滚
+            w = self.world()
+            w.check_self = lambda t, until=until: check(t, True, until)
+            w.send()
+            self.end(w, want, *(["updater_selftest: 平台一直说没有"] if want == "rolled_back" else []))
 
     def test_guard_rolled_back_first(self):
         w = self.w
@@ -121,7 +130,6 @@ class WatchTest(WorldTest):
         w.at(1200, guard)
         w.send()
         self.end(w, "rolled_back", "守卫", control="n/a")
-
 
     def test_power_loss_in_rollback(self):
         steps = []
