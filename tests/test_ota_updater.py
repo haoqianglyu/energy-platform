@@ -1,0 +1,171 @@
+"""网关升级器主流程的前半：收指令、下载、安装、切换的前提。也顺带走到确认，每个落盘点断一次电。"""
+import os
+import unittest
+from unittest import mock
+
+from newco.ota import download
+from newco.ota.env import Conf
+from newco.ota.slots import Slots
+from newco.ota.state import load_state
+from ota_world import GW, KEY, PLAT, WorldTest, seal
+
+
+class UpdaterTest(WorldTest):
+    # ------------------------------------------------------------ 走通
+    def test_power_loss_at_every_step(self):
+        self.power_loss()
+
+    # ------------------------------------------------------------ 拒收
+    def test_rejected(self):
+        bad_sig = seal({"type": "ota.cmd.v1"}, KEY)
+        for reason, prep in (("disabled", lambda w: setattr(w, "conf", Conf(False, GW, "https://x", PLAT.public_b64))),
+                             ("bad_kid", lambda w: w.raw(bad_sig)), ("too_large", lambda w: w.raw("x" * 20000)),
+                             ("disk_low", lambda w: setattr(w, "free", (1 << 30) - 1)),
+                             ("same_version", lambda w: w.send(rel={"version": "0.4.0", "artifacts": [
+                                 {"arch": "aarch64", "python": "3.13", "glibc": "2.34", "file": "newco-gateway-0.4.0-aarch64-py313.tar.gz", "size": 1,
+                                  "sha256": "a" * 64, "tar_sha256": "b" * 64}]})),
+                             ("base_layout", lambda w: w.send(rel={"base_layout": 2})),
+                             ("trust_broken", lambda w: w.lay.trust.write_text("{"))):
+            with self.subTest(reason):
+                w = self.world()
+                w.send()
+                prep(w)
+                s = self.end(w, "rejected", reason)
+                self.assertEqual((w.calls, (w.runs / "ota-cmd.json").exists()), ([], False))
+                self.assertTrue(s["detail"])
+                self.assertEqual(s["seq"], None if reason in ("disabled", "bad_kid", "too_large") else 7)    # 没验过签的不带序号
+
+    def test_resend_and_stale(self):
+        w = self.w
+        w.free = 0
+        w.send()
+        n = self.end(w, "rejected", "disk_low")["n"]
+        w.free = 1 << 40
+        w.send()                                        # 原样重发：回当时的结果，不重做
+        self.assertEqual(self.end(w, "rejected", "disk_low", seq=7)["n"], n + 1)
+        w.send(rollout=4)                               # 同序号换了内容
+        self.end(w, "rejected", "stale", watermark=7, rollout=4)
+        w.send(seq=8)
+        self.end(w, "committed", seq=8)
+
+    # ------------------------------------------------------------ 下载和安装
+    def test_offline_then_resumes(self):
+        w = self.w
+        w.net = False
+        w.gw.net = False
+        w.send()
+
+        def up():
+            w.net = w.gw.net = True
+        w.at(2000, up)
+        self.end(w, "committed")
+
+    def test_download_gives_up(self):
+        w = self.w
+        w.limit = w.t + 26 * 3600
+        w.http = lambda req: 503
+        w.send()
+        t0 = w.t
+        self.end(w, "failed", "download_timeout")
+        self.assertTrue(24 * 3600 <= w.t - t0 <= 24 * 3600 + 700)
+        w = self.world()
+        w.http = lambda req: 404
+        w.send()
+        self.end(w, "failed", "download_denied")
+
+    def test_bad_package_downloaded_twice(self):
+        for fixed in (True, False):
+            w, n = self.world(), []
+
+            def http(req, n=n, w=w, fixed=fixed):
+                n.append(1)
+                return w.body if fixed and len(n) > 1 else w.body[:-1] + b"?"
+            w.http = http
+            w.send()
+            self.end(w, *(("committed",) if fixed else ("failed", "bad_package")))
+            self.assertEqual(len(n), 2)
+
+    def test_selftest_fails_then_blocked(self):
+        w = self.w
+        w.selftest = lambda slot: "gateway 自检不过：不认现有配置"
+        for seq in (7, 8):
+            w.send(seq=seq)
+            s = self.end(w, "failed", "selftest")
+            self.assertIn("不认现有配置", s["detail"])
+        w.send(seq=9)
+        self.end(w, "rejected", "blocked")
+        self.assertEqual(w.calls, [])                   # 采集一秒没停
+
+    # ------------------------------------------------------------ 取消、换新
+    def test_abort_before_switch(self):
+        w = self.w
+        w.send()
+        w.at(300, lambda: w.send(seq=8, action="abort"))
+        s = self.end(w, "aborted", "平台取消", watermark=8)
+        self.assertEqual((s["seq"], w.calls), (7, []))
+
+    def test_newer_install_replaces(self):
+        w = self.w
+        w.send()
+        w.at(300, lambda: w.send(seq=8))
+        self.end(w, "committed", seq=8)
+
+    def test_disabled_midway(self):
+        w = self.w
+        w.send()
+        w.kill_at = "complete"
+        w.at(1, lambda: setattr(w, "conf", Conf(False, GW, "", "")))
+        self.end(w, "aborted", "关掉")
+
+    # ------------------------------------------------------------ 切换的前提
+    def test_waits_before_switch(self):
+        for code, off, on in (("offline", {"net": False}, {"net": True}), ("gateway", {"frozen": True}, {"frozen": False})):
+            with self.subTest(code):
+                w = self.world()
+                w.gw.__dict__.update(off)
+                seen = []
+                w.at(3000, lambda w=w, seen=seen: seen.append((w.status()["waiting"], w.lay.cur())))
+                w.at(3000, lambda w=w, on=on: w.gw.__dict__.update(on))
+                w.send()
+                self.end(w, "committed")
+                self.assertEqual(seen, [(code, "a")])
+
+    def test_min_interval_between_switches(self):
+        w = self.w
+        w.lay.since_switch.write_text("x")
+        w.send()
+        t0 = w.t
+        self.end(w, "committed")
+        self.assertGreaterEqual(w.t - t0, 28 * 60)
+
+    def test_guard_moved_slots_before_switch(self):
+        """要切换时发现槽位被守卫动过：不切，按磁盘上的样子收尾。"""
+        w, switch = self.w, Slots.switch
+
+        def broken(me, resume=False):
+            os.unlink(w.lay.current)
+            os.symlink("slots/b", w.lay.current)
+            return switch(me, resume)
+        w.send()
+        with mock.patch.object(Slots, "switch", broken):
+            self.end(w, "failed", "slot_changed", cur="b")
+        self.assertEqual(w.calls, [])
+
+    def test_disk_low_before_switch(self):
+        w = self.w
+        w.at(600, lambda: setattr(w, "free", download.MIN_FREE - 1))
+        w.send()
+        self.end(w, "failed", "disk_low")
+
+    # ------------------------------------------------------------ 其他
+    def test_lost_status_file_keeps_growing(self):
+        w = self.w
+        w.send()
+        n = w.go()["n"]
+        (w.lay.var / "status.json").unlink()
+        w.go()
+        self.assertGreater(w.status()["n"], n + 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()
