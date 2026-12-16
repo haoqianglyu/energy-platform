@@ -124,6 +124,7 @@ class OtaEngine:
         self.c, self.publish, self.signer = c, publish, signer
         self.now = now or (lambda: dt.datetime.now(dt.timezone.utc))
         self.on = on or enabled
+        self.resting = True                 # 刚启动、或开关关着：这段时间没看着网关，排队多久不能算数
 
     # ------------------------------------------------------------ 工具
     def _q(self, sql, *a):
@@ -203,7 +204,11 @@ class OtaEngine:
         self._each(self._send_abort, "t.status = ANY(%s) AND t.next_retry_at <= %s", list(OVER), self.now())
         self._each(self._put_back, "t.status IN ('accepted', 'trial') AND t.next_retry_at IS NOT NULL")
         if not self.on():
+            self.resting = True
             return self._each(self._withdraw, "t.status IN ('sent', 'waiting')")
+        if self.resting:
+            self._q("UPDATE gateway_rollout_target SET updated_at = %s WHERE status = 'queued'", self.now())
+            self.resting = False
         self._each(self._step, "t.status IN ('sent', 'waiting', 'accepted', 'trial')")
         self._rollouts()
         self._each(self._skip, "t.status = 'queued' AND o.status = 'running' AND t.updated_at <= %s", self.now() - dt.timedelta(seconds=SKIP_S))

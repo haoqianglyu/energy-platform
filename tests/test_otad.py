@@ -440,6 +440,18 @@ class EngineTest(unittest.TestCase):
         self.assertIn("不在线", self.row(off, "reason"))
         self.assertIsNone(self.alarm(off))
 
+    def test_skip_counts_again_after_switch_off(self):
+        """急停了几天再开：这几天没看着，不能一开就跳过。"""
+        g = self.add(online=False)
+        self.tick()
+        self.on = False
+        self.tick(3 * otad.SKIP_S)
+        self.on = True
+        self.tick(5)
+        self.assertEqual(self.row(g), "queued")
+        self.tick(otad.SKIP_S + 60)
+        self.assertEqual(self.row(g), "skipped")
+
     def test_skip_stops_what_was_sent(self):
         """发出过又撤回的：网关可能其实接了，跳过时也要叫停。"""
         g = self.add()
@@ -472,6 +484,13 @@ class EngineTest(unittest.TestCase):
             self.ack(a, "accepted")
             self.tick()
             self.assertEqual(self.row(c), "queued")
+            self.online(b, False)                           # 掉线等着的也占着名额：它一上线就接着做
+            self.tick()
+            self.tick(5)
+            self.assertEqual([self.row(x) for x in (b, c)], ["waiting", "queued"])
+            self.online(b)
+            self.tick(5)
+            self.assertEqual([self.row(x) for x in (b, c)], ["sent", "queued"])
             self.ack(a, "trial")                                                # 试运行的不占名额
             self.tick()
             self.assertEqual(self.row(c), "sent")
