@@ -120,6 +120,65 @@ class GuardTest(unittest.TestCase):
             (self.lay.trial / "ticks").write_text("")    # 升级器每 30 秒清一次
         self.assertEqual(self.lay.cur(), "b")
 
+    def test_restart_failure_does_not_stop_rollback(self):
+        self.trial(ticks=10)
+        sh = self.d / "bin/systemctl"
+        sh.write_text(sh.read_text() + '\ncase "$*" in *newco-ota) exit 1;; esac\n')
+        self.assertIn("restart --no-block newco-gateway", self.guard("tick"))
+
+    def test_power_loss_at_every_command(self):
+        """脚本每跑一个改磁盘的命令之前断一次电，再开机：有得启动，该回滚的回滚完，该应急的应急完。"""
+        real = {n: shutil.which(n, path=self.env["PATH"]) for n in ("rm", "ln", "mv", "sync")}
+        kill = self.d / "kill"
+        kill.mkdir()
+        for n, p in real.items():
+            (kill / n).write_text(f'#!/bin/sh\nn=$(($(cat {self.d}/n) - 1)); echo $n > {self.d}/n\nif [ $n -eq 0 ]; then kill -9 $PPID; exit 1; fi\nexec {p} "$@"\n')
+            (kill / n).chmod(0o755)
+        keys = self.d / "keys"
+        keys.write_text(json.dumps({"seq": 0, "release": []}))
+
+        def prepare(what):
+            for p in (self.lay.trial, self.lay.trial_rb, self.d / "ota-run"):
+                shutil.rmtree(p, ignore_errors=True)
+            for p in (self.lay.emergency, self.lay.fallback_ok, self.lay.state):
+                p.unlink(missing_ok=True)
+            for s in "ab":
+                (self.lay.slot(s) / ".complete").touch()
+            s = Slots(self.lay, keys, sync=lambda: None)
+            if what == "emergency":
+                self.point("b")
+                self.lay.fallback_ok.touch()
+                self.lay.crashes.write_text("x" * 20)
+            else:
+                self.point("a")
+                s.save(phase="baseline", task={"seq": 7, "sha256": "c" * 64, "slot_from": "a", "slot_to": "b"})
+                s.switch()
+                s.save(phase="switching")                        # 升级器停在「链接换了、状态没写」
+                self.lay.crashes.write_text("xxx")
+        for what, want in (("trial", ("control", "idle")), ("emergency", ("idle", "idle"))):
+            for upgrader_first in (False, True):
+                for i in range(1, 30):
+                    prepare(what)
+                    (self.d / "n").write_text(str(i))
+                    env = {**self.env, "PATH": f"{kill}{os.pathsep}{self.env['PATH']}"}
+                    r = subprocess.run(["sh", str(GUARD), "pre"], env=env, capture_output=True, text=True, timeout=30)
+                    if r.returncode == 0:
+                        break
+                    with self.subTest(what, i=i, upgrader_first=upgrader_first):
+                        self.assertTrue(self.lay.complete(self.lay.cur()))
+                        shutil.rmtree(self.d / "ota-run", ignore_errors=True)    # 重新开机
+                        s = Slots(self.lay, keys, sync=lambda: None)
+                        if not upgrader_first or (self.lay.cur() == "b" and not self.lay.emergency.exists()):
+                            self.starts(1)                       # 开机那次不算短命；还没换的接着数
+                            self.starts(1)
+                        got = s.recover()
+                        if got == "restart":
+                            got = s.recover()
+                        self.assertEqual((self.lay.cur(), got), ("a", want[0]))
+                else:
+                    self.fail("没跑完")
+                self.assertGreater(i, 4)
+
     def test_old_slot_broken_no_rollback(self):
         self.trial(ticks=30)
         (self.lay.slot("a") / ".complete").unlink()
@@ -134,6 +193,7 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.lay.cur(), "b")
         self.starts(1)
         self.assertEqual((self.lay.cur(), self.lay.fallback_ok.exists(), self.lay.crashes.read_text()), ("a", False, ""))
+        self.assertEqual(read_text(self.lay.emergency).split("\n")[0], "a")
         self.assertIn("20 次", read_text(self.lay.emergency))
         self.starts(25)
         self.assertEqual(self.lay.cur(), "a")

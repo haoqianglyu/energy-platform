@@ -25,11 +25,11 @@ say()   { logger -t newco-guard "$1"; }
 rollback_trial() {   # $1 = 原因。和升级器的回滚做同样的事，升级器随后看到 trial.rb 来收尾
   prev=$(cat "$S/trial/prev" 2>/dev/null)
   ok "$prev" || { say "要回滚但旧槽位 ${prev:-?} 不完整，没有动"; return 1; }
-  echo "$1" > "$S/trial/reason"
+  echo "$1" > "$S/trial/reason"; sync         # 先落盘：断在下一步之后，升级器凭它知道是要回滚，不会再切过去
   flip "$prev" || return 1
   rm -rf "$S/trial.rb"; mv -T "$S/trial" "$S/trial.rb"; : > "$S/crashes"; sync
   say "试运行回滚到槽位 ${prev}：$1"
-  systemctl restart --no-block newco-ota      # 新槽位的升级器可能还活着或卡死，换成旧槽位的
+  systemctl restart --no-block newco-ota || true   # 新槽位的升级器可能还活着或卡死，换成旧槽位的；重启不成也算回滚了
 }
 
 pre() {
@@ -45,12 +45,12 @@ pre() {
       rollback_trial "守卫：新版本连续 $n 次启动后 ${SHORT_RUN_S} 秒内退出"
     fi
   elif [ "$n" -ge $MAX_CRASH_COMMITTED ] && [ -f "$S/fallback-ok" ] && ok "$(other "$c")"; then
-    rm -f "$S/fallback-ok"; sync       # 先收回标记：只许用一次，不在两个槽位之间来回跳
-    if flip "$(other "$c")"; then
-      echo "守卫：已确认的版本连续 $n 次短命启动，改用另一个槽位" > "$S/emergency"; : > "$S/crashes"; sync
-      say "已确认的版本反复崩溃，应急换到槽位 $(cur)"
-    fi
+    # 一次改名同时做两件事：收回标记（只许用一次，不在两个槽位之间来回跳）、记下要换到哪。断在后面哪一步，下次启动接着换
+    printf '%s\n%s\n' "$(other "$c")" "守卫：已确认的版本连续 $n 次短命启动，改用另一个槽位" > "$S/fallback-ok"; sync
+    mv -T "$S/fallback-ok" "$S/emergency"; : > "$S/crashes"; sync
   fi
+  e=$(sed -n 1p "$S/emergency" 2>/dev/null)
+  if [ ! -d "$S/trial" ] && [ "$e" != "$c" ] && ok "$e" && flip "$e"; then say "已确认的版本反复崩溃，应急换到槽位 ${e}"; fi
   ok "$(cur)" && return 0
   for s in "$(cat "$S/good" 2>/dev/null)" a b; do      # current 不可用（正常不会发生）：找一个完整的槽位
     if ok "$s"; then flip "$s"; say "current 不可用，改指槽位 $s"; return 0; fi
