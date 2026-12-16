@@ -116,6 +116,19 @@ def set_aside_unknown(path: str, now_ms: int, held) -> int | None:
     return fmt
 
 
+def _use_wal(db: sqlite3.Connection, wait_s: float = 30) -> None:
+    """切到 WAL。两个进程同时新建一个库时，SQLite 对这一句直接报 locked、不按 timeout 等，所以自己等。"""
+    end = time.monotonic() + wait_s
+    while True:
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or time.monotonic() >= end:
+                raise
+            time.sleep(0.02)
+
+
 class Buffer:
     @classmethod
     def readonly(cls, path: str) -> Buffer:
@@ -144,7 +157,7 @@ class Buffer:
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
         if new:
             self.db.execute("PRAGMA auto_vacuum=INCREMENTAL")   # 只能在建表前设
-        self.db.execute("PRAGMA journal_mode=WAL")
+        _use_wal(self.db)
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript(SCHEMA)
         meta = dict(self.db.execute("SELECT k, v FROM meta").fetchall())
