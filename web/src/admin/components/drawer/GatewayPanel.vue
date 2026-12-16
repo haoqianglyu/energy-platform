@@ -8,6 +8,7 @@ import ListDrawer from './ListDrawer.vue'
 import GatewayRejects from './GatewayRejects.vue'
 import GatewayPush from './GatewayPush.vue'
 import GatewayCreds from './GatewayCreds.vue'
+import GatewayOta from './GatewayOta.vue'
 import { can } from '../../me.js'
 import { GW_DATA, GW_DATA_ROW, GW_DOT, ago, stamp } from '../../ledger.js'
 
@@ -38,6 +39,7 @@ const rev = ref(0)   // 账号 / 启停变了 → 下发块重新取详情（Cod
         <Button as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { gateway_id: g.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
       </div>
       <GatewayPush :key="`p-${g.id}-${rev}`" :gateway-id="g.id" />
+      <GatewayOta :key="`o-${g.id}`" :gateway-id="g.id" />
       <GatewayCreds :key="`c-${g.id}`" :gateway-id="g.id" @changed="rev++; $emit('changed')" />
       <GatewayRejects :key="g.id" :gateway-id="g.id" :now="now" />
     </template>

@@ -24,7 +24,7 @@ watch(() => props.open, (o) => { if (o) typed.value = '' })
       <div class="flex flex-col gap-2 text-sm">
         <slot />
         <div class="flex flex-wrap items-center gap-x-1 gap-y-1"><label for="confirm-input">请输入{{ expectLabel }}</label><span class="inline-flex items-center gap-0.5 rounded bg-muted py-0.5 pl-1.5 pr-0.5"><code class="font-mono text-foreground" data-testid="confirm-expect">{{ expect }}</code><CopyCode :value="expect" :label="expectLabel" /></span><span>以确认</span></div>
-        <Input id="confirm-input" v-model="typed" autocomplete="off" :placeholder="expect" @keydown.enter="typed === expect && !busy && emit('confirm', typed)" />
+        <Input id="confirm-input" v-model="typed" autocomplete="off" :placeholder="expect" @keydown.enter="typed === expect && !busy && !blocked && emit('confirm', typed)" />
         <p v-if="error" class="text-destructive">{{ error }}</p>
       </div>
       <DialogFooter>
