@@ -230,7 +230,8 @@ class Slots:
         busy 最后删：它在，守卫就会把升级器叫起来接着收尾。"""
         if self.st["phase"] != "idle":
             t = self.st["task"] or {}
-            last = {"result": result, "reason": reason, "seq": t.get("seq", 0), "rollout": t.get("rollout"), "from": t.get("from"), "to": t.get("to"), **extra}
+            last = {"result": result, "reason": reason, "seq": t.get("seq", 0), "rollout": t.get("rollout"), "from": t.get("from"), "to": t.get("to"),
+                    **({"stats": t["stats"]} if t.get("stats") else {}), **extra}
             self.save(phase="idle", task=None, last=last, fails=self.st["fails"] if fails is None else fails)
         if mark:
             self._drop(mark)
