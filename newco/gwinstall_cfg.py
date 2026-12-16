@@ -11,13 +11,17 @@
   site-copy SITE ETC [replace]  把站点文件和它用相对路径引用的点表原样拷成 ETC/site.yaml、ETC/<点表>；已有且内容不同 → 退出 2（加 replace 就备份后换）
   site-move CFG PREFIX ETC    CFG 的 site_config 在 PREFIX/app/ 里（老布局）→ 拷到 ETC 并改 CFG，打印新路径；本来就不在 → 什么都不做
   acl-split CUR LOCAL KNOWN   mosquitto 规则：CUR 里有、KNOWN 和 LOCAL 里都没有的规则补进 LOCAL（原地改写），打印补了几条
+  pkg-check PKG MANIFEST KEYS [TRUST]  安装包在清单里、清单签名对（Ed25519，用 openssl 验）；信任的公钥取 TRUST（轮换过的）或 KEYS，不对 → 退出 2
   acl-check FILE              mosquitto 规则有没有它看不懂的行（有 → 退出 2）
 
 OUT 先读回校验，再同目录临时文件 + rename 原子落盘（OUT 可以和 NEW 是同一个文件）。
 """
+import base64
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -285,6 +289,52 @@ def acl_check(path: str) -> None:
         raise CfgError(f"{path} 里有 mosquitto 看不懂的行（装上去本机 mosquitto 会起不来）：" + "；".join(bad[:5]))
 
 
+def _json(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+    except (OSError, ValueError) as e:
+        raise CfgError(f"{path} 读不了：{type(e).__name__}")
+    if not isinstance(v, dict):
+        raise CfgError(f"{path} 内容不对")
+    return v
+
+
+def pkg_check(pkg: str, manifest: str, keys: str, trust: str = "") -> str:
+    """跑包里的代码之前的门槛：只看签名和 sha256。版本、架构、最低允许版本由包里的 ota install 再查（newco/ota/verify.py，同一种信封）。"""
+    try:
+        k = (_json(trust).get("keys") if trust and os.path.exists(trust) else None) or _json(keys)
+        pubs = {hashlib.sha256(raw).hexdigest()[:16]: raw for raw in (base64.b64decode(x, validate=True) for x in k["release"])}
+        env = _json(manifest)
+        pub, text, sig = pubs.get(env["kid"]), env["payload"].encode(), base64.b64decode(env["sig"], validate=True)
+        if pub is None:
+            raise CfgError("清单不是本机信任的公钥签的" if pubs else "本机还没有信任任何发布公钥，正式包装不了")
+        with tempfile.TemporaryDirectory() as d:
+            der, msg, sf = (os.path.join(d, n) for n in ("k", "m", "s"))
+            for p, b in ((der, bytes.fromhex("302a300506032b6570032100") + pub), (msg, text), (sf, sig)):
+                with open(p, "wb") as f:
+                    f.write(b)
+            r = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", der, "-rawin", "-in", msg, "-sigfile", sf],
+                               capture_output=True, text=True)
+        if r.returncode:
+            raise CfgError("清单的签名不对")
+        shas = [a["sha256"] for a in json.loads(text)["artifacts"]]
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise CfgError(f"发布清单或公钥文件的格式不对：{type(e).__name__}")
+    except OSError as e:
+        raise CfgError(f"openssl 跑不了：{e}")
+    h = hashlib.sha256()
+    try:
+        with open(pkg, "rb") as f:
+            while b := f.read(1 << 20):
+                h.update(b)
+    except OSError as e:
+        raise CfgError(f"{pkg} 读不了：{e}")
+    if h.hexdigest() not in shas:
+        raise CfgError(f"{os.path.basename(pkg)} 的 sha256 不在清单里：包不完整，或被换过内容")
+    return h.hexdigest()
+
+
 def main(argv) -> int:
     try:
         if len(argv) == 3 and argv[0] == "get":
@@ -305,13 +355,15 @@ def main(argv) -> int:
             print(acl_split_files(argv[1], [argv[3]], argv[2]))
         elif len(argv) == 2 and argv[0] == "acl-check":
             acl_check(argv[1])
+        elif len(argv) in (4, 5) and argv[0] == "pkg-check":
+            pkg_check(*argv[1:])
         elif len(argv) >= 4 and argv[0] == "keep":
             write(argv[3], keep(load(argv[1]), load(argv[2], missing_ok=True), argv[4:]))
         else:
             print(__doc__, file=sys.stderr)
             return 2
     except CfgError as e:
-        print(f"{'mosquitto 规则' if argv[0].startswith('acl') else 'config.yaml'} 处理失败：{e}", file=sys.stderr)
+        print(f"{'mosquitto 规则处理失败' if argv[0].startswith('acl') else '安装包没通过核对' if argv[0] == 'pkg-check' else 'config.yaml 处理失败'}：{e}", file=sys.stderr)
         return 2
     return 0
 

@@ -1,4 +1,6 @@
 """install.sh 换新布局用到的 gwinstall_cfg 子命令，和脚本的参数门槛。整套安装在 CI 的 ota-package 里用带 systemd 的容器真跑（tests/gateway-install/）。"""
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -7,6 +9,8 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+from newco import configd
 
 ROOT = Path(__file__).resolve().parents[1]
 PY, SH = ROOT / "newco/gwinstall_cfg.py", ROOT / "deploy/gateway/install.sh"
@@ -113,7 +117,76 @@ class CfgTest(unittest.TestCase):
         self.run_py("site-copy", src, self.etc, "replace")
 
 
+class PkgCheckTest(unittest.TestCase):
+    """跑包里的代码之前的那道核对。签名用升级器认的同一种信封。"""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name)
+        self.a, self.b = configd.Signer.generate(), configd.Signer.generate()
+        self.pkg = self.d / "p.tar.gz"
+        self.pkg.write_bytes(b"pkg")
+        self.keys(self.a)
+
+    def keys(self, *signers):
+        (self.d / "keys.json").write_text(json.dumps({"seq": 1, "release": [s.public_b64 for s in signers]}))
+
+    def check(self, signer=None, sha=None, trust="", edit=lambda e: None):
+        signer = signer or self.a
+        text = configd.canonical({"artifacts": [{"sha256": sha or hashlib.sha256(b"pkg").hexdigest()}]})
+        e = {"kid": signer.kid, "payload": text, "sig": signer.sign(text.encode())}
+        edit(e)
+        (self.d / "m.json").write_text(json.dumps(e))
+        r = subprocess.run([sys.executable, "-I", str(PY), "pkg-check", str(self.pkg), str(self.d / "m.json"), str(self.d / "keys.json"), str(trust)],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2 if r.stderr else 0)
+        return r.stderr
+
+    def test_signed_package(self):
+        self.assertEqual(self.check(), "")
+        self.pkg.write_bytes(b"pkg2")
+        self.assertIn("不在清单里", self.check())
+
+    def test_bad_signatures(self):
+        self.assertIn("不是本机信任", self.check(self.b))
+        self.assertIn("签名不对", self.check(edit=lambda e: e.update(payload=e["payload"] + " ")))
+        self.assertIn("签名不对", self.check(self.b, edit=lambda e: e.update(kid=self.a.kid)))
+        for k, v in (("sig", "?"), ("sig", None), ("payload", 3)):
+            self.assertIn("格式不对", self.check(edit=lambda e: e.update({k: v})))
+        self.keys()
+        self.assertIn("还没有信任", self.check())
+
+    def test_rotated_keys(self):
+        """换过公钥的机器只认换过之后的，随脚本带的旧公钥不算数；没换过的认随脚本带的。"""
+        t = self.d / "trust.json"
+        t.write_text(json.dumps({"format": 1, "floor": "0.4.0", "keys": {"seq": 2, "release": [self.b.public_b64]}}))
+        self.assertIn("不是本机信任", self.check(trust=t))
+        self.assertEqual(self.check(self.b, trust=t), "")
+        t.write_text(json.dumps({"format": 1, "floor": "0.4.0", "keys": None}))
+        self.assertEqual(self.check(trust=t), "")
+        t.write_text("{")
+        self.assertIn("读不了", self.check(trust=t))
+
+
 class ScriptTest(unittest.TestCase):
+    def test_verified_before_any_package_code(self):
+        """核对在解包之前，解包在跑包里的 bin/ota 之前；核对和解开的是同一份拷贝。"""
+        s = SH.read_text()
+        order = [s.index(x) for x in ('cp "$PACKAGE" "$PKGD/in/', "pkg-check", 'tar --no-same-owner -xzf "$PACKAGE"', "left=$(ota in-flight)")]
+        self.assertEqual(order, sorted(order))
+
+    def test_reconfigure_keeps_site_file(self):
+        """只改驱动、没给站点文件：接着用现场那份，不会指到一个不存在的文件上。"""
+        with tempfile.TemporaryDirectory() as t:
+            cfg = Path(t) / "config.yaml"
+            cfg.write_text("gateway_id: g\nsite: s\nsite_config: /etc/newco-gateway/site-x.yaml\ndriver: sim\n")
+            for args, want in ((["--driver", "rtu"], "site-x.yaml"), (["--site-config", "/x/y.yaml"], "site.yaml")):
+                r = subprocess.run(["sh", str(SH), "--reconfigure", "--dry-run-config", t, *args], capture_output=True, text=True,
+                                   env={**os.environ, "PATH": f"{os.path.dirname(sys.executable)}:{os.environ['PATH']}"})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(yaml.safe_load(cfg.read_text())["site_config"], f"/etc/newco-gateway/{want}")
+
     def test_help_and_bad_options(self):
         r = subprocess.run(["sh", str(SH), "--help"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)

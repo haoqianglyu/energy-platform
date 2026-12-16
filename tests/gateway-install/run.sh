@@ -60,6 +60,53 @@ ls /etc/systemd/system/newco-gateway.service.bak.* >/dev/null || die "手工改�
 grep -q 'enabled: true' $E/config.yaml || die "开关没写进去"
 ! journalctl _SYSTEMD_UNIT=newco-gateway.service --no-pager | grep -A40 Traceback || die "采集程序报过错"
 
+site() {   # 造一份换了站点编号的站点文件：site <网关编号> <站点编号> <目录>
+  rm -rf "$3"; mkdir "$3"; cp $E/pointmap.yaml "$3/"; sed "s/id: gw-lab-01, tenant: t-demo, site: st-lab-01/id: $1, tenant: t-demo, site: $2/" $E/site.yaml > "$3/site.yaml"; }
+etc() { (cd $E && sha256sum config.yaml site.yaml pointmap.yaml mqtt-password); }
+
+step "装到一半不成：配置放回原样，旧程序重启照样能跑"
+was=$(etc); before=$(pid); site gw-other st-b /tmp/s1
+inst v1 --reconfigure --site-config /tmp/s1/site.yaml --ota off && die "编号对不上也装了"       # 站点文件是别的网关的
+eq "$(etc)" "$was" "配置"; eq "$(cur)" slots/b "当前槽位"; eq "$(pid)" "$before" "采集进程"
+systemctl restart newco-gateway; sleep 3; samples
+
+step "换站点和新包一起来；再换回去"
+cp -p $E/site.yaml /tmp/lab-site.yaml; cp -p $E/pointmap.yaml /tmp/; site gw-b st-b /tmp/s2
+inst v1 --reconfigure --gateway-id gw-b --site st-b --site-config /tmp/s2/site.yaml
+eq "$(cur)" slots/a "当前槽位"; grep -q '^gateway_id: "*gw-b' $E/config.yaml || die "编号没换"; samples
+mkdir /tmp/lab; mv /tmp/lab-site.yaml /tmp/lab/site.yaml; mv /tmp/pointmap.yaml /tmp/lab/
+inst v2 --reconfigure --site-config /tmp/lab/site.yaml; eq "$(cur)" slots/b "当前槽位"; samples
+
+step "有清单的正式包：签名对才装；内容被换过的，里面的代码一行都不跑"
+cp -R /kit /tmp/kit2; mkdir /tmp/evil
+python3 - "/pkg/v1/artifacts.json" <<'PY'
+import base64, hashlib, json, subprocess, sys
+run = lambda *a: subprocess.run(a, check=True, capture_output=True).stdout
+run("openssl", "genpkey", "-algorithm", "ed25519", "-out", "/tmp/k.pem")
+raw = run("openssl", "pkey", "-in", "/tmp/k.pem", "-pubout", "-outform", "DER")[-32:]
+keys = {"seq": 1, "release": [base64.b64encode(raw).decode()]}
+json.dump(keys, open("/tmp/kit2/ota-release-keys.json", "w"))
+r = json.load(open(sys.argv[1]))
+text = json.dumps({**r, "type": "ota.release.v1", "created_at": "x", "rollback_floor": "0.4.0", "min_from": "0.3.0", "keys": keys})
+open("/tmp/m", "w").write(text)
+run("openssl", "pkeyutl", "-sign", "-inkey", "/tmp/k.pem", "-rawin", "-in", "/tmp/m", "-out", "/tmp/sig")
+json.dump({"kid": hashlib.sha256(raw).hexdigest()[:16], "payload": text, "sig": base64.b64encode(open("/tmp/sig", "rb").read()).decode()}, open("/tmp/release.json", "w"))
+PY
+tar -xzf "$(pkg v1)" -C /tmp/evil; echo 'import os; open("/tmp/pwned", "w").write(str(os.geteuid()))' > /tmp/evil/bin/ota
+mkdir /tmp/evilpkg; tar -czf "/tmp/evilpkg/$(basename "$(pkg v1)")" -C /tmp/evil .
+sh /tmp/kit2/install.sh --package /tmp/evilpkg/*.tar.gz --manifest /tmp/release.json && die "换过内容的包也收了"
+[ ! -e /tmp/pwned ] || die "包里的代码已经跑了"
+sh /tmp/kit2/install.sh --package "$(pkg v1)" --manifest /tmp/release.json; eq "$(cur)" slots/a "当前槽位"
+newco-gw ota status | grep -q "槽位 a：.*开发包" && die "没记上清单"
+sh /tmp/kit2/install.sh --package "$(pkg v2)" --dev; eq "$(cur)" slots/b "当前槽位"; samples
+
+step "装的时候 ssh 断了：切换以后的步骤照样做完"
+rm -f $P/app; mkdir $P/app      # 装成还没挪旧程序的样子
+{ sh /kit/install.sh --package "$(pkg v1)" --dev 2>&1 || true; } | sed '/current → slots/q' > /dev/null
+eq "$(cur)" slots/a "当前槽位"; [ -L $P/app ] && [ -d $P/legacy-app ] || die "兼容链接没建"
+sleep 8; systemctl is-active --quiet newco-ota-guard.timer || die "守卫定时器没开"; rm -rf $P/legacy-app
+samples; inst v2 --ota on; eq "$(cur)" slots/b "当前槽位"
+
 step "有没走完的升级任务：不装；--force 才装"
 systemctl stop newco-ota-guard.timer; touch $V/busy
 inst v2 && die "没拦住"
