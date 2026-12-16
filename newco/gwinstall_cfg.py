@@ -127,11 +127,12 @@ def acl_rules(text: str) -> tuple[list[tuple[str | None, tuple, str, list[str]]]
     pattern 对所有账号生效、和写在哪一段无关，也记 None。口径同 mosquitto：有一行看不懂，它整个文件都不认、起不来。
     看不懂的不是 topic / pattern（多半是 user 写错了）→ 到下一个 user 为止的 topic 不知道是谁的，也不收，免得算到上一个账号头上。"""
     out, bad, user, lost, notes = [], [], None, False, []
-    for no, raw in enumerate(text.splitlines(), 1):
-        line = raw.strip()
+    for no, raw in enumerate(text.split("\n"), 1):
+        line = raw.rstrip(" \t\r\v\f")        # 它只认 \n 换行、第一列的 #，行首只跳过空格（不跳 Tab、全角空格）
         if not line or line.startswith("#"):
             notes = [*notes, line] if line else []
             continue
+        line = line.lstrip(" ")
         mine, notes = notes, []
         if m := ACL_USER_RE.fullmatch(line):
             user, lost = m[1], False

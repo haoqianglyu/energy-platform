@@ -237,7 +237,7 @@ EOF
       || { echo "生成本机 mosquitto 账号失败，$pwf 没有改动：$(cat "$tmpd/err")" >&2; exit 1; }
     if [ -f "$pwf" ]; then
       cp -p "$pwf" "$tmpd/prev/"
-      { grep -v -e '^gw-local:' -e '^ug65-lab-01:' "$pwf" || true; } > "$tmpd/newco.passwd"
+      { grep -a -v -e '^gw-local:' -e '^ug65-lab-01:' "$pwf" || true; } > "$tmpd/newco.passwd"
     fi
     cat "$tmpd/own.passwd" >> "$tmpd/newco.passwd"
     put600 "$tmpd/newco.passwd" "$pwf" mosquitto:mosquitto; mchanged=1
@@ -506,12 +506,14 @@ if ! cmp -s "$tmpd/newco.conf" /etc/mosquitto/conf.d/newco.conf; then install -m
 systemctl enable mosquitto >/dev/null 2>&1
 if [ "$mchanged" = 1 ] || ! systemctl is-active --quiet mosquitto; then systemctl restart mosquitto || true; fi
 if ! systemctl is-active --quiet mosquitto; then
-  journalctl -u mosquitto -n 20 --no-pager
+  journalctl -u mosquitto -n 20 --no-pager || true
   for f in newco.acl newco.passwd; do   # 换上的规则 / 账号它不认：放回原来的，先让 LoRa 数据接着走
     if [ -f "$tmpd/prev/$f" ]; then cp -p "$tmpd/prev/$f" "/etc/mosquitto/$f"; fi
   done
   if [ -f "$tmpd/prev/.local-acl-last" ]; then cp -p "$tmpd/prev/.local-acl-last" "$PREFIX/"; fi
-  rm -f "$PREFIX/.local-pw-hash"; rm -rf "$tmpd"; systemctl restart mosquitto || true
+  rm -f "$PREFIX/.local-pw-hash"; rm -rf "$tmpd"
+  systemctl reset-failed mosquitto || true   # 刚才连着起不来，别让启动次数限制把这次也挡了
+  systemctl restart mosquitto || true
   if systemctl is-active --quiet mosquitto; then echo "本机 mosquitto 不认新的规则 / 账号文件，已换回原来的；看上面的日志" >&2
   else echo "本机 mosquitto 没起来" >&2; fi
   exit 1

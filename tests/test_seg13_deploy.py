@@ -520,7 +520,9 @@ class LocalMosquittoTest(unittest.TestCase):
         """解析器说看不懂的，真 mosquitto 也不认；说看得懂的，它也认。"""
         import time
         for line in ("topic a", "topic read a b", "topic  read   a/+/#", "topic deny a", "pattern read x/%c", "user a b", "# x", "topic a b", "topic Read a",
-                     "topic read a/#/b", "topic a+", "topic", "user", "User x", "nonsense", "topic\tread a"):
+                     "topic read a/#/b", "topic a+", "topic", "user", "User x", "nonsense", "topic\tread a",
+                     "  topic a", "\ttopic a", "  # x", "\t# x", "\u3000topic a", "topic a\u3000", "topic a \t", "topic a\r", "topic a\x0btopic b", "topic a\rnonsense",
+                     "\t", "  ", "\u3000", "topic a\u2028nonsense"):
             (self.d / "t.acl").write_text(f"user u\n{line}\n")
             (self.d / "t.acl").chmod(0o600)
             (self.d / "t.conf").write_text(f"listener 0 {self.d}/s\nallow_anonymous true\nacl_file {self.d}/t.acl\n")
@@ -530,6 +532,15 @@ class LocalMosquittoTest(unittest.TestCase):
             p.terminate()
             p.wait(10)
             self.assertEqual(gwinstall_cfg.acl_rules(f"user u\n{line}\n")[1] == [], ok, line)
+
+    def test_indented_lines_refused(self):
+        self.run_sh()
+        before = self.acl.read_bytes()
+        for bad in ("  # 真 UG65", "\t# 真 UG65", "\ttopic readwrite lab/#", "\u3000topic readwrite lab/#"):
+            with self.subTest(bad):
+                self.local.write_text(f"user ug65\n{bad}\n")
+                self.assertIn("第 2 行", self.run_sh(ok=False).stderr)
+                self.assertEqual(self.acl.read_bytes(), before)
 
     def test_missing_passwd_warns(self):
         self.run_sh()
