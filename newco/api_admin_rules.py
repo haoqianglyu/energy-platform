@@ -39,6 +39,7 @@ MAX_BYTES = 64 * 1024
 BIG = 2**63 - 1
 NUL = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")   # 真的 \\0（字面写的「\\\\u0000」前面多一个反斜杠，不算）
 BASE = "/api/admin/projects/{station_id}/automation"
+MAX_DEPTH = 32   # 合法的规则不到 10 层
 AUDIT_DRAFT_EVERY = "10 minutes"   # 自动保存很密：同一个人接着改，10 分钟记一条审计
 
 
@@ -255,8 +256,14 @@ def lock(c, st: dict, rid: int, draft_rev: int | None = None) -> dict:
     return r
 
 
+def _too_deep(v, left: int = MAX_DEPTH) -> bool:
+    return isinstance(v, (dict, list)) and (left == 0 or any(_too_deep(x, left - 1) for x in (v.values() if isinstance(v, dict) else v)))
+
+
 def _jsonb(content: dict) -> Jsonb:
-    """大小 + 库存得下（不能有 \\u0000、孤立的代理字符、NaN / Infinity）。"""
+    """大小 + 库存得下（不能有 \\u0000、孤立的代理字符、NaN / Infinity）+ 回得出去（太深的响应编不出来，而那时已经提交了）。"""
+    if _too_deep(content):
+        raise _bad("content", f"内容嵌套超过 {MAX_DEPTH} 层")
     try:
         raw = json.dumps(content, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
     except (ValueError, RecursionError):   # UnicodeEncodeError 也是 ValueError

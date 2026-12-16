@@ -15,6 +15,7 @@ import yaml
 
 from newco import api
 from newco import api_admin_rules as R
+from newco import rule_data
 from newco import rule_schema as S
 from newco.diag_task import lock_alarm_eval
 
@@ -179,6 +180,17 @@ class RulesApiTest(RulesApiBase):
             self.assertNotIn(mark, page.text + one.text)
             self.req(who, "GET", f"/rules/{only}", want=404)
             self.assertEqual(self.req(who, "GET", "/rules?status=draft", want=200).json()["total"], 0)
+        # 草稿填得完整、和现行版本不一样：级别和一句人话仍是现行版本的（能改规则的人看列表也是）
+        new = self.content(value=0.123) | {"actions": [{"type": "alarm", "severity": "info"}]}
+        self.assertEqual(self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": rev + 1, "content": new}, 200).json()["issues"], [])
+        for who in (*READERS, "A"):
+            row, one = self.req(who, "GET", "/rules?status=enabled", want=200).json()["items"][0], self.req(who, "GET", f"/rules/{rid}", want=200).json()
+            for r in (row, one):
+                self.assertEqual(r["severity"], "critical", who)
+                self.assertIn("低于 0.6 MPa", r["sentence"])
+            self.assertIn("0.6", "".join(p[0] for p in one["parts"]))
+            if who != "A":
+                self.assertNotIn("0.123", json.dumps([row, one]))
 
     def test_no_account_mixes_writer_and_customer_roles(self):
         """「在甲站能写、在乙站只能读」的混合账号库里建不出来（user_scopes_owner_chk）：两个方向都试。哪天放开了，这里会红，要补混合范围的用例。"""
@@ -272,7 +284,8 @@ class RulesApiTest(RulesApiBase):
         deep = '{"a":' * 5000 + "1" + "}" * 5000
         deep_list = '{"a":' + "[" * 100000 + "]" * 100000 + "}"
         head = {"content-type": "application/json"}
-        for raw in ('{"a":"\\u0000"}', '{"a":"\\ud800"}', '{"\\ud800":1}', '{"a":NaN}', '{"a":1e999}', deep, deep_list, '{"a":"' + "x" * 70000 + '"}', '{"a":1' + "0" * 5000 + "}"):
+        nest = [f(n) for n in (R.MAX_DEPTH, 260, 300, 1000, 3000) for f in (lambda n: '{"a":' * (n + 1) + "1" + "}" * (n + 1), lambda n: '{"a":' + "[" * n + "]" * n + "}")]
+        for raw in (*nest, '{"a":"\\u0000"}', '{"a":"\\ud800"}', '{"\\ud800":1}', '{"a":NaN}', '{"a":1e999}', deep, deep_list, '{"a":"' + "x" * 70000 + '"}', '{"a":1' + "0" * 5000 + "}"):
             for m, p, body in (("POST", "/rules", '{"name":"zz 新","content":%s}' % raw), ("PUT", f"/rules/{rid}/draft", '{"draft_rev":1,"content":%s}' % raw)):
                 with self.subTest(raw[:40], m=m):
                     self.assertIn(self.req("A", m, p, content=body, headers=head).status_code, (400, 413, 422))
@@ -281,9 +294,13 @@ class RulesApiTest(RulesApiBase):
                 with self.subTest(name, m=m):
                     self.assertIn(self.req("A", m, p, content='{"name":%s}' % name, headers=head).status_code, (400, 422))
         self.assertEqual(self.q("SELECT count(*), max(draft_rev), max(name) FROM auto_rule WHERE station_id = %s", self.s1), (1, 1, "zz 规则"))
-        for ok in ({"a": 10**400}, {"a": [[[]]] * 100}, {"trigger": {"type": "threshold", "value": -10**400}}):   # 存得下的怪内容：存，问题清单照回
+        edge = 1
+        for _ in range(R.MAX_DEPTH - 1):
+            edge = [edge]
+        for ok in ({"a": edge}, {"a": 10**400}, {"a": [[[]]] * 100}, {"trigger": {"type": "threshold", "value": -10**400}}):   # 存得下的怪内容：存，问题清单照回
             rev = self.q("SELECT draft_rev FROM auto_rule WHERE id = %s", rid)[0]
             self.assertTrue(self.req("A", "PUT", f"/rules/{rid}/draft", content=json.dumps({"draft_rev": rev, "content": ok}), headers=head, want=200).json()["issues"])
+            self.req("A", "GET", f"/rules/{rid}", want=200)   # 存进去的都读得出来
 
     def test_discard_goes_back_to_published(self):
         rid = self.create()["id"]
@@ -349,6 +366,56 @@ class RulesApiTest(RulesApiBase):
         self.assertEqual((lib()[comp]["states"], lib()[comp]["points"]), (["running", "stopped"], []))
         r = self.create("zz 超量程", self.content(value=2))
         self.assertEqual([(i["code"], i["path"]) for i in r["draft"]["issues"]], [("out_of_range", "trigger.value")])
+        # 只认在用的、已接入的电表
+        for sql, back in (("UPDATE device SET status = 'retired' WHERE id = %s", "UPDATE device SET status = 'active' WHERE id = %s"),
+                          ("UPDATE device SET kind = 'sensor' WHERE id = %s", "UPDATE device SET kind = 'meter' WHERE id = %s"),
+                          ("UPDATE point SET status = 'pending' WHERE device_id = %s", "UPDATE point SET status = 'active' WHERE device_id = %s")):
+            with self.subTest(sql):
+                self.su.execute(sql, (meter,))
+                self.assertNotIn(comp, lib())
+                self.su.execute(back, (meter,))
+                self.assertIn(comp, lib())
+
+    def test_site_data(self):
+        """rule_data 的口径：已移出的设备不算；量程先用设备改过的、再用点表的；自己有运行信号的不靠电表；上报周期照测点。"""
+        def site():
+            return rule_data.load_site(self.su, self.s1)
+        with self.su.transaction():   # 造一份点表（只为量程，外键链不走）
+            self.su.execute("SET LOCAL session_replication_role = replica")
+            prof = self.q("INSERT INTO model_profile (model_id, variant_id, version, transport, content) VALUES (-1, -1, 1, 'modbus', %s) RETURNING id",
+                          json.dumps({"points": [{"key": "t_zz", "range": [5, 6]}, {"key": "p_outlet", "range": [0, 1.0]}]}))[0]
+            self.su.execute("UPDATE device SET profile_id = %s WHERE id = %s", (prof, self.dev))
+            self.su.execute("SET LOCAL session_replication_role = origin")
+        self.su.execute("UPDATE point SET expected_interval_s = 900 WHERE device_id = %s AND key = 'p_outlet'", (self.dev,))
+        p = site().devices[self.dev].points["p_outlet"]
+        self.assertEqual((p.range, p.iv, p.unit), ((0, 1.0), 900, "MPa"))
+        self.assertEqual([i["code"] for i in self.create("zz 慢", self.content() | {"trigger": {"type": "data_gap", "targets": [self.dev], "gap_s": 600}})["draft"]["issues"]], ["gap_too_short"])
+        self.su.execute("UPDATE device SET overrides = %s WHERE id = %s", (json.dumps({"points": {"p_outlet": {"range": [0, 1.6]}}}), self.dev))
+        self.assertEqual(site().devices[self.dev].points["p_outlet"].range, (0, 1.6))
+        chiller = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, rated) VALUES (%s, %s, 'zz-ch', 'zz 冷机', 'compressor', '{\"rated_kw\": 90}') RETURNING id", self.t1, self.s1)[0]
+        meter = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, measures_device_id) VALUES (%s, %s, 'zz-cm', 'zz 冷机电表', 'meter', %s) RETURNING id", self.t1, self.s1, chiller)[0]
+        for d, k in ((chiller, "run"), (chiller, "fault"), (meter, "p_total")):
+            self.su.execute("INSERT INTO point (tenant_id, device_id, key) VALUES (%s, %s, %s)", (self.t1, d, k))
+        s = site()
+        self.assertTrue(s.devices[chiller].runs)
+        self.assertNotIn(chiller, s.meters)
+        self.su.execute("DELETE FROM point WHERE device_id = %s AND key = 'run'", (chiller,))
+        self.assertEqual(site().meters[chiller], (meter, 90.0))
+        rid = self.create("zz 移出")["id"]
+        self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (self.dev,))
+        self.assertNotIn(self.dev, site().devices)
+        self.assertNotIn(self.dev, {d["id"] for d in self.req("A", "GET", "/library", want=200).json()["devices"]})
+        got = self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": 1, "content": self.content()}, 200).json()["issues"]
+        self.assertIn(("device_gone", "trigger.targets"), [(i["code"], i["path"]) for i in got])
+
+    def test_calendar_years(self):
+        """12 月起连明年的节假日一起查。"""
+        self.su.execute("DELETE FROM cn_calendar")
+        self.su.execute("INSERT INTO cn_calendar (day, kind) VALUES ('2031-10-01', 'holiday'), ('2033-01-01', 'holiday')")
+        site = rule_data.load_site(self.su, self.s1)
+        for at, years, have in ((datetime(2031, 11, 30), (2031,), {2031}), (datetime(2031, 12, 1), (2031, 2032), {2031}), (datetime(2032, 12, 1), (2032, 2033), {2033})):
+            ctx = rule_data.context(self.su, site, at)
+            self.assertEqual((tuple(ctx.years), ctx.calendar_years), (years, have))
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
