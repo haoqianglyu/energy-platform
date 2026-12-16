@@ -220,7 +220,7 @@ class Trial:
         push_bad = self.push_up and _sec(h, "push").get("connected") is not True
         d["off_s"] = 0 if up else d["off_s"] + alive
         d["push_off_s"] = d["push_off_s"] + alive if push_bad else 0
-        proved = _num(ota.get("pub_n")) >= pub_n and ota.get("cmd_seq") == self.seq and _num(ota.get("cmd_mono")) >= h["started_mono"]
+        proved = _num(ota.get("pub_n")) >= pub_n and _num(ota.get("cmd_seq")) >= self.seq and _num(ota.get("cmd_mono")) >= h["started_mono"]
         self.proved = up and proved
         # 只数「探测是通的」那段时间：平台刚恢复时采集程序还在等下一次重连，不能拿平台挂着的那段算它的账
         d["reach_s"] = d["reach_s"] + alive if probe_ok and not up else 0
