@@ -52,7 +52,7 @@ class PureTest(unittest.TestCase):
         self.assertEqual(len(self.blockers(**late, done=NOW - dt.timedelta(hours=1))[0]), 1)
 
 
-class RolloutDbTest(OtaApiBase):
+class RolloutBase(OtaApiBase):
     def setUp(self):
         super().setUp()
         self.gws: list[str] = []
@@ -61,7 +61,8 @@ class RolloutDbTest(OtaApiBase):
 
     def drop(self):
         self.clean()
-        self.su.execute("DELETE FROM gateway_config_state WHERE gateway_id = ANY(%s)", (self.gws,))
+        for t in ("gateway_ota_state", "gateway_config_state"):
+            self.su.execute(f"DELETE FROM {t} WHERE gateway_id = ANY(%s)", (self.gws,))
         self.su.execute("DELETE FROM gateway WHERE id = ANY(%s)", (self.gws,))
 
     def gw(self, station="st-demo-01", ver="0.4.1", caps='{"ota.v1": true}', online=True, status="active"):
@@ -79,6 +80,8 @@ class RolloutDbTest(OtaApiBase):
     def post(self, path="", who="platform-admin", **kw):
         return self.req(who, "POST", URL + path, json=self.body(**kw))
 
+
+class RolloutDbTest(RolloutBase):
     def test_preview_then_create(self):
         good = [self.gw() for _ in range(5)] + [self.gw(online=False)]
         same, old = self.gw(ver="0.4.2"), self.gw(caps="{}")

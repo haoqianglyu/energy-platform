@@ -68,8 +68,9 @@ CODES: dict[str, tuple[int, str, str]] = {
     "multi_total_confirm": (409, "本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表", "向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发"),
     "in_use": (409, "要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着", "按 detail 先把引用改掉再删"),
     "release_not_ready": (409, "网关程序版本还有包没传完，或已经下架", "换一个 ready 的版本"),
+    "not_ready": (409, "还不能放行下一批网关升级；detail 是原因清单", "按清单处理，或等观察期满"),
     "rollout_active": (409, "已有在跑或暂停的网关升级任务，同一时刻只能有一个", "等它走完，或先取消它"),
-    "ota_in_progress": (409, "网关正在远程升级程序，暂不能下发 / 回滚配置", "等升级结束（一般一小时内）再来"),
+    "ota_in_progress": (409, "网关正在远程升级程序，暂不能下发 / 回滚配置，也不能重试升级", "等升级结束（一般一小时内）再来"),
     "gateway_caps_missing": (409, "网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发", "先升级网关程序"),
     "alarm_active": (409, "告警仍在触发中，不能关闭", "等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口"),
     "alarm_closed": (409, "告警已关闭，不能再关闭或指派（备注、确认仍可以）", "刷新"),
@@ -98,7 +99,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "daily_quota_exceeded": (429, "当天的费用上限已到（AI 问答：每站每天估算 5 元；点表 AI 导入：全平台每天 10 元、50 次）", "等 Retry-After 秒（到站本地 / 北京时间次日 0 点）"),
     "internal_error": (500, "未预期的错误", "稍后重试，带上时间点联系平台"),
     "service_unavailable": (503, "503 的默认码，依赖的服务暂不可用", "稍后重试"),
-    "configd_unavailable": (503, "下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出", "检查 configd 服务和 CONFIG_PUSH 开关后重试"),
+    "configd_unavailable": (503, "下发服务 configd 心跳超过 2 分钟，或配置下发的开关未开，任务不会被发出", "检查 configd 服务（下发配置还要看 CONFIG_PUSH 开关）后重试"),
 }
 
 # 状态码 → 默认码（旧代码没指定码时用）。表外的状态码补 http_<状态码>，不进登记表。
