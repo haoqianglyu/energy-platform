@@ -97,6 +97,10 @@ energy_subitem|SELECT * FROM energy_subitem WHERE station_id IN $S
 station_area|SELECT * FROM station_area WHERE station_id IN $S
 twin_layout|SELECT * FROM twin_layout WHERE station_id IN $S
 twin_layout_version|SELECT * FROM twin_layout_version WHERE station_id IN $S
+auto_rule|SELECT * FROM auto_rule WHERE station_id IN $S
+auto_rule_version|SELECT * FROM auto_rule_version WHERE station_id IN $S
+auto_rule_run|SELECT * FROM auto_rule_run WHERE station_id IN $S
+auto_calendar_day|SELECT * FROM auto_calendar_day WHERE station_id IN $S
 ingest_reject|SELECT * FROM ingest_reject WHERE gateway_id IN $G
 ingest_batch_stats|SELECT count(*) AS n, min(ts_recv), max(ts_recv) FROM ingest_batch WHERE gateway_id IN $G AND ts_recv > $SINCE
 "
@@ -225,6 +229,20 @@ DO \$\$ BEGIN
     ALTER TABLE twin_layout_version DISABLE TRIGGER twin_layout_version_guard;
     DELETE FROM twin_layout_version WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
     ALTER TABLE twin_layout_version ENABLE TRIGGER twin_layout_version_guard;
+  END IF;
+  -- 规则（自动化 A 期 99zzd）：先删引用版本的几张表，规则行和版本行互相引用，删版本前先把规则退成没发布过（关着触发器）
+  IF to_regclass('auto_rule') IS NOT NULL THEN
+    DELETE FROM auto_job WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    DELETE FROM auto_rule_run WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    DELETE FROM auto_rule_state WHERE rule_id IN (SELECT id FROM auto_rule WHERE station_id = ANY(current_setting('reset.st')::bigint[]));
+    ALTER TABLE auto_rule DISABLE TRIGGER auto_rule_lifecycle;
+    ALTER TABLE auto_rule_version DISABLE TRIGGER auto_rule_version_guard;
+    UPDATE auto_rule SET status = 'draft', published_id = NULL, draft = '{}', draft_base_id = NULL, disabled_reason = NULL, disabled_by = NULL, disabled_at = NULL
+      WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    DELETE FROM auto_rule_version WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    ALTER TABLE auto_rule_version ENABLE TRIGGER auto_rule_version_guard;
+    ALTER TABLE auto_rule ENABLE TRIGGER auto_rule_lifecycle;
+    DELETE FROM auto_rule WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
   END IF;
 END \$\$;
 DELETE FROM station WHERE id = ANY(:'st'::bigint[]);

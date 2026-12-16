@@ -5,7 +5,7 @@
 --
 -- 不变量：
 --   版本只增不改（触发器拒 UPDATE / DELETE，同 twin_layout_version）；回滚 = 用旧内容发新版本（rollback_of）。
---   版本、状态、运行记录、任务的 station_id 必须是规则自己的站（复合外键）；published_id 等指向的版本必须是本规则的。
+--   版本、运行记录、任务的 station_id 必须是规则自己的站（复合外键）；published_id 等指向的版本必须是本规则的。
 --   status = 'draft' 当且仅当从没发布过。从没发布过的规则可以真删；发布过的删不掉：版本行用普通外键指着它（历史告警靠编号显示规则名）。
 -- 授权：newco_api 写规则、版本、项目例外日，状态 / 运行记录 / 心跳只读；newco_auto（automation 服务）反过来。
 --   newco_auto 写 alarm、读 telemetry 的授权随 R5b（那时才知道要读哪些表）。
@@ -39,9 +39,13 @@ CREATE TABLE IF NOT EXISTS auto_rule (
     FOREIGN KEY (tenant_id, station_id) REFERENCES station (tenant_id, id),
     CONSTRAINT auto_rule_published_chk CHECK ((status = 'draft') = (published_id IS NULL)),
     CONSTRAINT auto_rule_draft_chk CHECK (published_id IS NOT NULL OR (draft IS NOT NULL AND draft_base_id IS NULL)),
-    CONSTRAINT auto_rule_disabled_chk CHECK (CASE WHEN status = 'disabled' THEN num_nulls(disabled_reason, disabled_at) = 0
+    CONSTRAINT auto_rule_disabled_chk CHECK (CASE WHEN status = 'disabled' THEN num_nulls(disabled_reason, disabled_by, disabled_at) = 0
                                                   ELSE num_nonnulls(disabled_reason, disabled_by, disabled_at) = 0 END)
 );
+
+-- 反向 SQL 删表但保留告警：再正迁时编号要接着 alarm 里用过的最大 ur_ 往后排，否则新规则会顶着旧告警的编号
+SELECT setval('auto_rule_id_seq', m) FROM (SELECT max(substr(rule, 4)::bigint) AS m FROM alarm WHERE rule ~ '^ur_[0-9]{1,15}$') x
+WHERE m >= (SELECT last_value FROM auto_rule_id_seq);
 
 CREATE TABLE IF NOT EXISTS auto_rule_version (
     id           bigserial PRIMARY KEY,
@@ -75,9 +79,27 @@ BEGIN
     RAISE EXCEPTION '规则版本发布后不可修改或删除' USING ERRCODE = 'check_violation';
 END $$;
 REVOKE ALL ON FUNCTION auto_rule_version_guard() FROM PUBLIC;
-DROP TRIGGER IF EXISTS auto_rule_version_guard ON auto_rule_version;
-CREATE TRIGGER auto_rule_version_guard BEFORE UPDATE OR DELETE ON auto_rule_version
+-- CREATE OR REPLACE（不先 DROP）：DROP 要 AccessExclusiveLock，会和正在判的规则线程死锁（它先读规则表、再写 alarm；
+-- 本文件先锁 alarm）。死锁报 40P01，migrate.sh 不重试，部署就失败。下面的 auto_rule_lifecycle 同理
+CREATE OR REPLACE TRIGGER auto_rule_version_guard BEFORE UPDATE OR DELETE ON auto_rule_version
     FOR EACH ROW EXECUTE FUNCTION auto_rule_version_guard();
+
+-- 生命周期：发布过就退不回「从没发布过」（否则有版本的规则会显示成草稿）；转启用时停用信息一并清掉（newco_api 没有这三列的 UPDATE，
+-- 所以它也没法绕过 auto_rule_disable() 直接把规则改成停用：那样告警不恢复、状态不清、没有运行记录）。
+CREATE OR REPLACE FUNCTION auto_rule_lifecycle() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+    IF OLD.published_id IS NOT NULL AND NEW.published_id IS NULL THEN
+        RAISE EXCEPTION '发布过的规则不能改回没发布过' USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.status = 'enabled' THEN
+        NEW.disabled_reason := NULL;
+        NEW.disabled_by := NULL;
+        NEW.disabled_at := NULL;
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION auto_rule_lifecycle() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER auto_rule_lifecycle BEFORE UPDATE ON auto_rule FOR EACH ROW EXECUTE FUNCTION auto_rule_lifecycle();
 
 -- ---------- 持续计时：一条规则 × 一个对象（设备 code；整站为空串）一行 ----------
 -- 时间列全部由调用方用库的 now() 写。只在相位变化时写，另每 60 秒写一次 last_eval_at（R5b）。
@@ -85,9 +107,10 @@ CREATE TABLE IF NOT EXISTS auto_rule_state (
     rule_id       bigint NOT NULL REFERENCES auto_rule(id),
     subject       text   NOT NULL,
     version_id    bigint NOT NULL,
-    phase         text   NOT NULL CHECK (phase IN ('idle', 'pending', 'active', 'clearing', 'unknown')),
+    phase         text   NOT NULL CHECK (phase IN ('idle', 'pending', 'active', 'clearing')),
     cond_since    timestamptz,
     clear_since   timestamptz,
+    unknown_since timestamptz,                                  -- 数据不可信、没在判（phase 保持原样，计时冻结）；判得出时为空
     last_eval_at  timestamptz NOT NULL,
     last_values   jsonb  NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(last_values) = 'object' AND pg_column_size(last_values) <= 4096),
     alarm_id      bigint REFERENCES alarm(id) ON DELETE SET NULL,
@@ -111,6 +134,7 @@ CREATE TABLE IF NOT EXISTS auto_rule_run (
     FOREIGN KEY (rule_id, version_id) REFERENCES auto_rule_version (rule_id, id)
 );
 CREATE INDEX IF NOT EXISTS auto_rule_run_rule_idx ON auto_rule_run (rule_id, at DESC);
+CREATE INDEX IF NOT EXISTS auto_rule_run_at_idx ON auto_rule_run (at);   -- 180 天清理
 CREATE INDEX IF NOT EXISTS auto_rule_run_alarm_idx ON auto_rule_run (alarm_id) WHERE alarm_id IS NOT NULL;
 
 -- ---------- 线程心跳：每个线程一行，每轮写一次 ----------
@@ -172,32 +196,34 @@ CREATE TABLE IF NOT EXISTS auto_calendar_day (
 -- 为什么是函数：newco_api 写不了状态和运行记录，停用却要动它们。返回恢复了几条告警。
 -- 先拿站级咨询锁（7202 = diag_task.ALARM_STATION_LOCK，规则线程判这个站时也拿它），再锁规则行：不会和正在判的一轮互相覆盖。
 -- 规则行用 FOR NO KEY UPDATE：不挡外键检查要的 KEY SHARE。调用方不要在调用前自己锁规则行（顺序会反）。
--- 规则不在这个站 / 没在启用 → 报 55000，什么都不改。原因为空或过长由表上的 CHECK 拒。
+-- 规则不在这个站 / 没在启用 → 报 55000，什么都不改。原因为空或过长、没有操作人由表上的 CHECK 拒。
 -- 每条恢复的告警记一行 disabled（恢复通知据此跳过，§6.4）；一条开着的都没有时也记一行，历史里看得到停用。
 CREATE OR REPLACE FUNCTION auto_rule_disable(p_station bigint, p_rule bigint, p_user bigint, p_reason text) RETURNS int
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
     v_version bigint;
     v_ended   int;
+    v_now     timestamptz;
 BEGIN
     PERFORM pg_advisory_xact_lock(7202, p_station::int);
+    v_now := clock_timestamp();   -- 不用 now()：那是事务开始的时刻，等锁期间规则线程可能刚开了一条告警，恢复会早于触发
     SELECT published_id INTO v_version FROM auto_rule
     WHERE id = p_rule AND station_id = p_station AND status = 'enabled' FOR NO KEY UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'auto_rule_disable: 规则 % 不在这个项目或没有启用', p_rule USING ERRCODE = 'object_not_in_prerequisite_state';
     END IF;
     WITH ended AS (
-        UPDATE alarm SET ended_at = now(), updated_at = now()
+        UPDATE alarm SET ended_at = v_now, updated_at = v_now
         WHERE station_id = p_station AND rule = 'ur_' || p_rule AND ended_at IS NULL RETURNING id, subject)
-    INSERT INTO auto_rule_run (rule_id, version_id, station_id, subject, kind, alarm_id, detail)
-    SELECT p_rule, v_version, p_station, subject, 'disabled', id, jsonb_build_object('reason', p_reason) FROM ended;
+    INSERT INTO auto_rule_run (rule_id, version_id, station_id, subject, at, kind, alarm_id, detail)
+    SELECT p_rule, v_version, p_station, subject, v_now, 'disabled', id, jsonb_build_object('reason', p_reason) FROM ended;
     GET DIAGNOSTICS v_ended = ROW_COUNT;
     IF v_ended = 0 THEN
-        INSERT INTO auto_rule_run (rule_id, version_id, station_id, kind, detail)
-        VALUES (p_rule, v_version, p_station, 'disabled', jsonb_build_object('reason', p_reason));
+        INSERT INTO auto_rule_run (rule_id, version_id, station_id, at, kind, detail)
+        VALUES (p_rule, v_version, p_station, v_now, 'disabled', jsonb_build_object('reason', p_reason));
     END IF;
     DELETE FROM auto_rule_state WHERE rule_id = p_rule;
-    UPDATE auto_rule SET status = 'disabled', disabled_reason = p_reason, disabled_by = p_user, disabled_at = now() WHERE id = p_rule;
+    UPDATE auto_rule SET status = 'disabled', disabled_reason = p_reason, disabled_by = p_user, disabled_at = v_now WHERE id = p_rule;
     RETURN v_ended;
 END $$;
 REVOKE ALL ON FUNCTION auto_rule_disable(bigint, bigint, bigint, text) FROM PUBLIC;
@@ -207,8 +233,7 @@ GRANT EXECUTE ON FUNCTION auto_rule_disable(bigint, bigint, bigint, text) TO new
 -- newco_api：改不了规则的归属（tenant_id / station_id / kind）；DELETE 只删得掉没有版本的规则（外键挡住）
 GRANT SELECT, INSERT, DELETE ON auto_rule TO newco_api;
 REVOKE UPDATE ON auto_rule FROM newco_api;   -- 先撤表级（连同各列）再按列授，重跑结果相同
-GRANT UPDATE (name, status, published_id, draft, draft_rev, draft_base_id, draft_by, draft_at, disabled_reason, disabled_by, disabled_at)
-    ON auto_rule TO newco_api;
+GRANT UPDATE (name, status, published_id, draft, draft_rev, draft_base_id, draft_by, draft_at) ON auto_rule TO newco_api;   -- 没有 disabled_*
 GRANT SELECT, INSERT ON auto_rule_version TO newco_api;
 GRANT SELECT ON auto_rule_state, auto_rule_run, auto_heartbeat, cn_calendar TO newco_api;
 GRANT SELECT, INSERT (rule_id, station_id, source, version_id, content, t0, t1, requested_by), UPDATE (status) ON auto_job TO newco_api;

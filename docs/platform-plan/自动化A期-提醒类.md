@@ -96,7 +96,7 @@
 
 **`auto_rule_version`（不可变）**：`id`、`rule_id`、`station_id`、`seq`、`content`（3.2）、`summary`（改动摘要）、`sentence`（一句人话）、`rollback_of`、`note`、`created_by`、`created_at`。触发器拒 UPDATE / DELETE（照抄 `twin_layout_version_guard`）。
 
-**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing` / `unknown`）、`cond_since`、`clear_since`、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。只在相位变化时写，另每 60 秒写一次 `last_eval_at`。
+**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing`）、`cond_since`、`clear_since`、`unknown_since`（数据不可信的起点，相位保持原样、计时冻结）、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。只在相位变化时写，另每 60 秒写一次 `last_eval_at`。
 
 **`auto_rule_run`（运行记录）**：`id`、`rule_id`、`version_id`、`station_id`、`subject`、`at`、`kind`（`fired` / `cleared` / `skipped_unknown` / `suppressed` / `action_failed` / `disabled`）、`alarm_id`、`detail`（读数、每个条件真假、动作结果，≤ 8 KB）、`ledger`（「记一笔」）。索引 `(rule_id, at DESC)`、`(alarm_id)`。保留 180 天。
 
@@ -108,7 +108,7 @@
 
 **`auto_template` / `auto_template_version`（R10）**：A 期只有平台模板（`owner_kind` 列 CHECK 只放 `platform`，A+ 再放 `agent`）；版本不可变，`content` = 规则内容 + `slots`（要选的设备）+ `params`（名称、类型、默认、上下限、步长、单位）。
 
-授权：`newco_api` 对规则、版本 SELECT / INSERT，规则按列 UPDATE（同 99zn）；对规则另有 DELETE，但只删得掉从没发布过的：版本行用普通外键（不级联）指着规则，有任何版本就删不掉。项目例外日可增删改，`cn_calendar` 只读（平台用种子维护）。对 `auto_rule_run`、`auto_rule_state`、`auto_heartbeat` 只 SELECT——停用规则要动这些表，只能经 SECURITY DEFINER 函数 `auto_rule_disable(站, 规则, 操作人, 原因)`；对 `auto_job` SELECT / INSERT、UPDATE 只给 `status`。`newco_auto` 对状态、运行记录、心跳、任务读写，对规则 / 版本 / 模板 / 日历只读；写 `alarm`、读 `telemetry` 等的授权随 R5。
+授权：`newco_api` 对规则、版本 SELECT / INSERT，规则按列 UPDATE（同 99zn）；对规则另有 DELETE，但只删得掉从没发布过的：版本行用普通外键（不级联）指着规则，有任何版本就删不掉。项目例外日可增删改，`cn_calendar` 只读（平台用种子维护）。对 `auto_rule_run`、`auto_rule_state`、`auto_heartbeat` 只 SELECT——停用规则要动这些表，只能经 SECURITY DEFINER 函数 `auto_rule_disable(站, 规则, 操作人, 原因)`（停用信息三列不给 UPDATE，绕不过去；转启用时触发器自动清掉）；对 `auto_job` SELECT / INSERT、UPDATE 只给 `status`。`newco_auto` 对状态、运行记录、心跳、任务读写，对规则 / 版本 / 模板 / 日历只读；写 `alarm`、读 `telemetry` 等的授权随 R5。
 
 ### 3.2 规则内容（`newco.rule/1`）
 
@@ -424,7 +424,7 @@ sentence(content, names) -> str
       N2 ┘   N4（要 N1、N2）→ N5（要 N3）
 规则  R1 ┐
       R2 ┼→ R4 → R5 → R6 → R7 → R8
-      R3 ┘          └→ R9      R6 → R10     N5 → R6（界面串行）
+      R3 ┘          └→ R9      R6 → R10
 节点  N1–N5 =「配一个群 → 现有告警进群」     N1–N5 + R1–R6 = 最小可演示集（通知暂停期间：R1–R6 = 平台里看得到规则告警）
 尾包  R1 → T1（切库，强哥点头）→ T2
 ```
