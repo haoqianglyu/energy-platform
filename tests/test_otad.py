@@ -39,6 +39,16 @@ class PureTest(unittest.TestCase):
         self.assertTrue({"from", "progress", "waiting"}.isdisjoint(got))
         self.assertLess(len(json.dumps(got)), 4000)
 
+    def test_stage_sizes(self):
+        for n, want in ((1, [1]), (2, [1, 2]), (3, [1, 2, 3]), (5, [1, 2, 3, 5]), (10, [1, 2, 5, 10]), (30, [1, 3, 15, 30]), (300, [1, 30, 150, 300])):
+            self.assertEqual(otad.stage_sizes(n), want)
+        for n in range(1, 400):
+            s = otad.stage_sizes(n)
+            self.assertEqual((s, s[-1], len(s) <= 4), (sorted(set(s)), n, True))
+
+    def test_pause_at(self):
+        self.assertEqual([otad.pause_at(n) for n in (1, 20, 21, 150)], [1, 1, 2, 8])
+
     def test_worse(self):
         for a, b, want in ((1, .69, True), (1, .71, False), (.2, .1, True), (0, 0, False), (None, .1, False), (.5, None, False)):
             s = {"baseline": {"ratio": a} if a is not None else {}, "trial": {"ratio": b} if b is not None else {}}
@@ -70,7 +80,8 @@ class EngineTest(unittest.TestCase):
         self.n, self.gws, self.ver = 0, [], f"9.{uuid.uuid4().int % 9999}.{uuid.uuid4().int % 9999}"
         self.rel = self.q("INSERT INTO gateway_release (version, manifest, kid, git_sha, rollback_floor, min_from, base_layout, buffer_writes, buffer_reads, "
                           "keys_seq, status) VALUES (%s, %s, %s, %s, '0.4.0', '0.4.0', 1, 1, '{1}', 1, 'ready') RETURNING id", self.ver, "m" * 2000, "0" * 16, "0" * 40)[0]
-        self.ro = self.q("INSERT INTO gateway_rollout (release_id, stage_sizes, status, stage) VALUES (%s, '{1}', 'running', 1) RETURNING id", self.rel)[0]
+        self.ro = self.q("INSERT INTO gateway_rollout (release_id, stage_sizes, status, stage, window_start, window_end) VALUES (%s, '{1,9}', 'running', 1, '00:00', '24:00') "
+                         "RETURNING id", self.rel)[0]
         self.addCleanup(self.clean)
 
     def clean(self):
@@ -88,7 +99,7 @@ class EngineTest(unittest.TestCase):
     def q(self, sql, *a):
         return self.su.execute(sql, a).fetchone()
 
-    def add(self, status="queued", online=True, data=True):
+    def add(self, status="queued", online=True, data=True, stage=1):
         g = f"gw-zo{uuid.uuid4().hex[:6]}"
         self.gws.append(g)
         self.q("INSERT INTO gateway (id, tenant_id, station_id, name, status, config_source) VALUES (%s, %s, %s, 'ota', 'active', 'yaml') RETURNING id",
@@ -96,8 +107,8 @@ class EngineTest(unittest.TestCase):
         self.online(g, online)
         if data:
             self.data(g, -60)
-        self.q("INSERT INTO gateway_rollout_target (rollout_id, gateway_id, stage, ord, to_version, status) VALUES (%s, %s, 1, %s, %s, %s) RETURNING id",
-               self.ro, g, len(self.gws), self.ver, status)
+        self.q("INSERT INTO gateway_rollout_target (rollout_id, gateway_id, stage, ord, to_version, status) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+               self.ro, g, stage, len(self.gws), self.ver, status)
         return g
 
     def topic(self, g, kind="ota"):
@@ -174,7 +185,7 @@ class EngineTest(unittest.TestCase):
                         (lambda: self.su.execute("UPDATE gateway_rollout SET status = 'paused' WHERE id = %s", (self.ro,)),
                          lambda: self.su.execute("UPDATE gateway_rollout SET status = 'running' WHERE id = %s", (self.ro,))),
                         (lambda: self.su.execute("UPDATE gateway_release SET status = 'yanked' WHERE id = %s", (self.rel,)),
-                         lambda: self.su.execute("UPDATE gateway_release SET status = 'ready' WHERE id = %s", (self.rel,)))):
+                         lambda: (self.su.execute("UPDATE gateway_release SET status = 'ready' WHERE id = %s", (self.rel,)), self.rollout(status="running")))):
             off()
             self.tick()
             self.assertEqual((self.row(g, "status", "message"), self.broker.log), (("queued", None), []))
@@ -281,6 +292,9 @@ class EngineTest(unittest.TestCase):
                 self.assertIn(says, self.alarm(g))
                 self.tick()
                 self.assertIsNone(self.cmd(g))
+                self.assertEqual(self.rollout()[0], "paused")
+                self.rollout(status="running", resumed_at=self.t)                # 接着试下一种
+                self.t += dt.timedelta(seconds=1)
 
     def test_control_then_inconclusive(self):
         g = self.add()
@@ -324,6 +338,137 @@ class EngineTest(unittest.TestCase):
         self.ack(g, "idle", "emergency_fallback", reason="连续 5 次短命")
         self.assertEqual(self.row(g), "confirmed")
         self.assertIn("连续 5 次短命", self.alarm(g))
+
+    # ---------- 整个任务 ----------
+    def rollout(self, **kw):
+        if kw:
+            self.su.execute(f"UPDATE gateway_rollout SET {', '.join(f'{k} = %s' for k in kw)} WHERE id = %s", (*kw.values(), self.ro))
+        return self.q("SELECT status, pause_reason, stage_done_at, finished_at FROM gateway_rollout WHERE id = %s", self.ro)
+
+    def finish(self, g, result="committed", **kw):
+        """走到有结果为止。"""
+        self.ack(g, "trial")
+        if result == "committed":
+            self.online(g, version=self.ver)
+        self.ack(g, "idle", result, **kw)
+        self.data(g, 1)
+        self.tick(5)
+
+    def test_rollout_stages_and_done(self):
+        a, b = self.add(), self.add("pending", stage=2)
+        self.tick()
+        self.assertEqual((self.row(a), self.row(b), self.rollout()[2]), ("sent", "pending", None))       # 下一批等人放
+        self.finish(a)
+        self.tick(60)
+        st, _, done, _ = self.rollout()
+        self.assertEqual((st, done), ("running", self.row(a, "finished_at")))
+        self.assertEqual(self.row(b), "pending")
+        self.rollout(stage=2)
+        self.su.execute("UPDATE gateway_rollout_target SET status = 'queued' WHERE gateway_id = %s", (b,))
+        self.tick()
+        self.assertEqual((self.row(b), self.rollout()[2]), ("sent", None))
+        self.finish(b)
+        self.tick()
+        self.assertEqual((self.rollout()[0], self.rollout()[3]), ("done", self.t))
+
+    def test_auto_pause(self):
+        fail = {"reason": "disk_full", "detail": "磁盘写满"}
+        for name, step, says in (("失败", lambda g: self.ack(g, "idle", "failed", **fail), "磁盘写满"),
+                                 ("回滚", lambda g: self.finish(g, "rolled_back", reason="B1"), "B1"),
+                                 ("超时", lambda g: (self.ack(g, "trial"), self.tick(otad.TRIAL_MAX_S + 60)), "没有结果"),
+                                 ("确认后崩溃", lambda g: (self.finish(g), self.ack(g, "idle", "emergency_fallback", reason="短命")), "短命"),
+                                 ("下架", lambda g: self.su.execute("UPDATE gateway_release SET status = 'yanked' WHERE id = %s", (self.rel,)), "下架")):
+            with self.subTest(name):
+                self.su.execute("DELETE FROM gateway_rollout_target WHERE rollout_id = %s", (self.ro,))
+                self.rollout(status="running", pause_reason="", stage=1)
+                g, mate, later = self.add(), self.add(), self.add("pending", stage=2)
+                self.tick()
+                self.ack(mate, "trial")
+                wait = self.add()
+                self.online(wait, False)
+                step(g)
+                self.tick()
+                self.assertEqual((self.rollout()[0], says in self.rollout()[1]), ("paused", True), self.rollout())
+                self.online(wait)
+                self.tick()
+                self.assertEqual((self.row(mate) in ("trial", "timeout"), self.row(wait), self.row(later)), (True, "queued", "pending"))    # 发出去的走完，没发的不发
+
+    def test_no_pause_for_inconclusive(self):
+        g, other = self.add(), self.add()
+        self.tick()
+        self.finish(g, "rolled_back", reason="B5", control="not_recovered")
+        self.tick()
+        self.assertEqual((self.rollout()[0], self.row(other)), ("running", "sent"))
+
+    def test_resume_is_not_paused_again(self):
+        """点了继续，之前那台失败不再是由头；再失败一台才又停。"""
+        a, b, c = self.add(), self.add(), self.add()
+        self.tick()
+        self.ack(a, "idle", "failed", reason="x")
+        self.tick()
+        self.assertEqual(self.rollout()[0], "paused")
+        self.t += dt.timedelta(seconds=60)
+        self.rollout(status="running", pause_reason="", resumed_at=self.t)
+        self.tick(5)
+        self.assertEqual(self.rollout()[0], "running")
+        self.ack(b, "idle", "failed", reason="y")
+        self.tick(5)
+        self.assertEqual((self.rollout()[0], "失败 2 台" in self.rollout()[1]), ("paused", True))
+        self.ack(c, "idle", "failed", reason="z")
+        self.tick(60)
+        self.rollout(status="running", resumed_at=self.t, stage_sizes=[3])
+        self.tick(5)
+        self.assertEqual(self.rollout()[0], "done")
+
+    def test_skip_after_a_day(self):
+        off, blink, caps = self.add(online=False), self.add(online=False), self.add()
+        self.online(caps, caps=())
+        self.su.execute("UPDATE gateway_rollout_target SET updated_at = %s WHERE rollout_id = %s", (self.t, self.ro))
+        self.tick(otad.SKIP_S - 600)
+        self.online(blink)
+        self.online(blink, False)
+        self.tick(700)
+        self.assertEqual([self.row(x) for x in (off, blink, caps)], ["skipped", "queued", "skipped"])
+        self.tick(otad.SKIP_S)
+        self.assertEqual([self.row(x) for x in (blink, caps)], ["skipped"] * 2)
+        self.assertIn("不在线", self.row(off, "reason"))
+        self.assertIsNone(self.alarm(off))
+
+    def test_window(self):
+        """缺省 10:00–16:00，北京时间。"""
+        self.rollout(window_start="10:00", window_end="16:00")
+        day = self.t.date() + dt.timedelta(days=1)
+        for utc, want in (("01:59", "queued"), ("08:00", "queued"), ("02:00", "sent"), ("07:59", "sent")):
+            g = self.add()
+            self.t = dt.datetime.fromisoformat(f"{day}T{utc}+00:00")
+            self.tick()
+            self.assertEqual(self.row(g), want, utc)
+            self.su.execute("DELETE FROM gateway_rollout_target WHERE gateway_id = %s", (g,))
+
+    def test_in_flight_limit(self):
+        with mock.patch.object(otad, "MAX_IN_FLIGHT", 2):
+            a, b, c = self.add(), self.add(), self.add()
+            self.tick()
+            self.assertEqual([self.row(x) for x in (a, b, c)], ["sent", "sent", "queued"])
+            self.ack(a, "accepted")
+            self.tick()
+            self.assertEqual(self.row(c), "queued")
+            self.ack(a, "trial")                                                # 试运行的不占名额
+            self.tick()
+            self.assertEqual(self.row(c), "sent")
+
+    def test_waits_for_config_push(self):
+        g = self.add()
+        self.gws.remove(g)                       # 配置版本删不掉，这台网关留在临时库里
+        cid = self.q("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, 1, %s, '{}') RETURNING id", g, uuid.uuid4().hex[:12])[0]
+        self.q("INSERT INTO gateway_config_push (gateway_id, config_id, seq, initiator_role, status) VALUES (%s, %s, 1, 'platform', 'received') RETURNING id", g, cid)
+        self.tick()
+        self.assertEqual(self.row(g), "queued")
+        self.su.execute("UPDATE gateway_config_push SET status = 'applied', finished_at = %s WHERE gateway_id = %s", (self.t, g))
+        self.tick(otad.CONFIG_QUIET_S - 60)
+        self.assertEqual(self.row(g), "queued")
+        self.tick(120)
+        self.assertEqual(self.row(g), "sent")
 
     # ---------- 取消、换序号、重试 ----------
     def test_cancel(self):
@@ -452,7 +597,8 @@ class EngineTest(unittest.TestCase):
         self.cancel_all()
         self.tick()
         self.tick(otad.ABORT_KEEP_S - 600)
-        ro2 = self.q("INSERT INTO gateway_rollout (release_id, stage_sizes, status, stage) VALUES (%s, '{1}', 'running', 1) RETURNING id", self.rel)[0]
+        ro2 = self.q("INSERT INTO gateway_rollout (release_id, stage_sizes, status, stage, window_start, window_end) "
+                     "VALUES (%s, '{1}', 'running', 1, '00:00', '24:00') RETURNING id", self.rel)[0]
         self.addCleanup(self.su.execute, "DELETE FROM gateway_rollout WHERE id = %s", (ro2,))
         self.addCleanup(self.su.execute, "DELETE FROM gateway_rollout_target WHERE rollout_id = %s", (ro2,))
         self.q("INSERT INTO gateway_rollout_target (rollout_id, gateway_id, stage, ord, to_version, status) VALUES (%s, %s, 1, 1, %s, 'queued') RETURNING id",
