@@ -13516,6 +13516,7 @@
             "default": "",
             "description": "说明",
             "maxLength": 2000,
+            "pattern": "^[^\\x00]*$",
             "title": "Notes",
             "type": "string"
           }
@@ -18580,6 +18581,7 @@
             "description": "下架原因",
             "maxLength": 500,
             "minLength": 1,
+            "pattern": "^[^\\x00]*$",
             "title": "Reason",
             "type": "string"
           }
@@ -27735,7 +27737,7 @@
     },
     "/api/admin/ota/releases/{release_id}/yank": {
       "post": {
-        "description": "下架后不能再建升级任务，进行中的任务自动暂停；已经装了它的网关不受影响。不能恢复，版本号也不能再用。审计 `ota.release_yank`。",
+        "description": "下架后不能再建升级任务，没传齐的包也不再收；已经装了它的网关不受影响。不能恢复，版本号也不能再用。审计 `ota.release_yank`。",
         "operationId": "ota_release_yank",
         "parameters": [
           {
@@ -34287,7 +34289,7 @@
     },
     "/api/gateway/ota/a/{sha256}": {
       "get": {
-        "description": "给网关的升级器用：`Authorization: Bearer <升级指令里的令牌>`，不用登录会话。只支持 `Range: bytes=N-` 一种续传写法，别的写法当没带。",
+        "description": "给网关的升级器用：`Authorization: Bearer <升级指令里的令牌>`，不用登录会话。支持 `Range: bytes=N-`（续传）和 `bytes=N-M`（只取一段），别的写法当没带。",
         "operationId": "ota_download",
         "parameters": [
           {
@@ -34316,7 +34318,7 @@
             "description": "整个文件"
           },
           "206": {
-            "description": "从 Range 指定的位置到结尾"
+            "description": "Range 指定的那一段"
           },
           "404": {
             "description": "功能未开启、令牌无效或已过期、没有这个包（不区分）"

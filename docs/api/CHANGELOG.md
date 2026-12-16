@@ -7,7 +7,7 @@
 
 开关关时全部 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_ota: true`。
 - 只给平台管理员：`GET /api/admin/ota/releases`（版本列表，分页）、`POST /api/admin/ota/releases`（上传离线签好的发布清单）、`PUT /api/admin/ota/releases/{release_id}/artifacts/{sha256}`（上传包文件，请求体是原始字节，包到齐自动变 `ready`）、`POST /api/admin/ota/releases/{release_id}/yank`（下架，`confirm` = 版本号）。
-- `GET /api/gateway/ota/a/{sha256}`：网关下载包，不用登录会话，`Authorization: Bearer <升级指令里的令牌>`；支持 `Range: bytes=N-`。
+- `GET /api/gateway/ota/a/{sha256}`：网关下载包，不用登录会话，`Authorization: Bearer <升级指令里的令牌>`；支持 `Range: bytes=N-`（续传）和 `bytes=N-M`（只取一段）。
 - 新错误码：`manifest_invalid`、`manifest_signature`、`artifact_mismatch`（400），`version_exists`、`keys_seq_regress`、`buffer_format_rule`（409），`range_not_satisfiable`（416）。
 
 ## 2026-12-16 · 网关列表带程序版本

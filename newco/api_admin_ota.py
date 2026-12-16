@@ -39,6 +39,7 @@ KEYS_FILE = Path(__file__).resolve().parents[1] / "config/ota-release-keys.json"
 MAX_JSON = 64 * 1024
 RELEASE_LOCK = 7210       # pg_advisory_xact_lock(7210, 0)（命名空间同 api_admin_review.EVIDENCE_LOCK 7209）
 STALE_PART_S = 24 * 3600
+NO_NUL = r"^[^\x00]*$"       # 数据库的 text 存不了 NUL；换行可以
 
 
 def enabled() -> bool:
@@ -140,7 +141,7 @@ class ReleasesOut(BaseModel):
 class ReleaseBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"manifest": "{\"kid\": \"…\", \"payload\": \"…\", \"sig\": \"…\"}", "notes": ""}]})
     manifest: str = _F("签好的发布清单信封原文", min_length=1, max_length=MAX_CMD)
-    notes: str = _F("说明", default="", max_length=2000)
+    notes: str = _F("说明", default="", max_length=2000, pattern=NO_NUL)
 
 
 class ArtifactUploaded(BaseModel):
@@ -154,7 +155,7 @@ class ArtifactUploaded(BaseModel):
 class YankBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": "0.4.1", "reason": "Modbus 重连有问题"}]})
     confirm: str = _F("二次确认：输入版本号", max_length=20)
-    reason: str = _F("下架原因", min_length=1, max_length=500)
+    reason: str = _F("下架原因", min_length=1, max_length=500, pattern=NO_NUL)
 
 
 # ---------- 查询 ----------
@@ -317,7 +318,7 @@ async def ota_artifact_upload(release_id: RelId, sha256: Sha, request: Request):
 @router.post(BASE + "/{release_id}/yank", tags=[T.DEVICES], response_model=ReleaseOut, summary="下架网关程序版本",
              responses=_errs((400, "confirm 不是版本号（confirm_required）"), (409, "已经下架（state_changed）")), openapi_extra=_doc(True))
 def ota_release_yank(release_id: RelId, body: YankBody, request: Request):
-    """下架后不能再建升级任务，进行中的任务自动暂停；已经装了它的网关不受影响。不能恢复，版本号也不能再用。审计 `ota.release_yank`。"""
+    """下架后不能再建升级任务，没传齐的包也不再收；已经装了它的网关不受影响。不能恢复，版本号也不能再用。审计 `ota.release_yank`。"""
     with A.pool.connection() as c, c.transaction():
         r = c.execute("SELECT version, status FROM gateway_release WHERE id = %s FOR UPDATE", (release_id,)).fetchone()
         if not r:

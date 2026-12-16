@@ -150,6 +150,8 @@ class OtaApiDbTest(unittest.TestCase):
         y = f"{URL}/{d['id']}/yank"
         self.code(self.req("platform-admin", "POST", y, json={"confirm": "0.4.2", "reason": "x"}), 400, "confirm_required")
         self.code(self.req("platform-admin", "POST", y, json={"confirm": "0.4.1", "reason": ""}), 422, "validation_failed")
+        for body in ({"url": y, "json": {"confirm": "0.4.1", "reason": "a\0"}}, {"url": URL, "json": {"manifest": "x", "notes": "a\0"}}):
+            self.code(self.req("platform-admin", "POST", body["url"], json=body["json"]), 422, "validation_failed")
         r = self.req("platform-admin", "POST", y, json={"confirm": "0.4.1", "reason": "有问题"})
         self.assertEqual((r.json()["status"], r.json()["yank_reason"]), ("yanked", "有问题"))
         self.code(self.req("platform-admin", "POST", y, json={"confirm": "0.4.1", "reason": "x"}), 409, "state_changed")
@@ -207,6 +209,34 @@ class OtaApiDbTest(unittest.TestCase):
         self.put(rid, f)
         self.assertEqual(sorted(p.name for p in self.store.iterdir()), sorted([fresh.name, f"{s}.tar.gz"]))
 
+    def test_yanked_while_uploading(self):
+        rid = self.create().json()["id"]
+        f, prepare = self.files("0.4.1")["aarch64"], O._prepare
+
+        def then_yank(*a):
+            got = prepare(*a)
+            self.su.execute("UPDATE gateway_release SET status = 'yanked', yanked_at = now() WHERE id = %s", (rid,))
+            return got
+        with mock.patch.object(O, "_prepare", then_yank):
+            self.code(self.put(rid, f), 409, "state_changed")
+        self.assertEqual(list(self.store.iterdir()), [])
+        self.assertIsNone(self.q("SELECT uploaded_at FROM gateway_release_artifact WHERE sha256 = %s", sha(f))[0])
+
+    def test_last_two_at_once(self):
+        """最后两个包同时传完：后提交的那个要看到前一个，版本才会变 ready。"""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        rid = self.create().json()["id"]
+        both, real = threading.Barrier(2, timeout=20), O._store
+
+        def together(*a):
+            both.wait()
+            return real(*a)
+        with mock.patch.object(O, "_store", together), ThreadPoolExecutor(2) as ex:
+            got = [r.json()["release_status"] for r in ex.map(lambda b: self.put(rid, b), self.files("0.4.1").values())]
+        self.assertEqual(sorted(got), ["ready", "uploading"])
+        self.assertEqual(self.q("SELECT status FROM gateway_release WHERE id = %s", rid)[0], "ready")
+
     def test_only_platform_admin(self):
         rid = self.create().json()["id"]
         f = self.files("0.4.1")["aarch64"]
@@ -253,7 +283,10 @@ class OtaApiDbTest(unittest.TestCase):
         r = self.get(s, tok, f"bytes={n}-")
         self.code(r, 416, "range_not_satisfiable")
         self.assertEqual(r.headers["content-range"], f"bytes */{n}")
-        for odd in ("bytes=-5", "bytes=1-5", "bytes=1-,5-", "x"):
+        for a, b in ((0, 1023), (5, 5), (n - 3, n - 1), (n - 3, n + 100)):             # 网关确认前的自检只取一小段
+            r, end = self.get(s, tok, f"bytes={a}-{b}"), min(b, n - 1)
+            self.assertEqual((r.status_code, r.content == f[a:end + 1], r.headers["content-range"]), (206, True, f"bytes {a}-{end}/{n}"))
+        for odd in ("bytes=-5", "bytes=5-1", "bytes=1-,5-", "bytes=1-5,8-9", "x"):
             self.assertEqual(self.get(s, tok, odd).status_code, 200, odd)
         for bad in (self.get(s), self.get(s, "U" * 43), self.get(s, "T"), self.get("b" * 64, tok), self.get("x", tok), self.get(s.upper(), tok),
                     self.req("platform-admin", "GET", D.PREFIX + s)):
@@ -265,9 +298,10 @@ class OtaApiDbTest(unittest.TestCase):
             self.su.execute("UPDATE gateway_rollout_target SET status = %s WHERE id = %s", (st, tid))
             self.assertEqual(self.get(s, tok).status_code, want, st)
         self.su.execute("UPDATE gateway_rollout_target SET status = 'sent' WHERE id = %s", (tid,))
-        O.file_of(s).unlink()
-        with self.assertLogs("newco.api_gateway_ota", "ERROR"):
-            self.code(self.get(s, tok), 503, "service_unavailable")
+        for broken in (lambda: O.file_of(s).write_bytes(f[:-1]), O.file_of(s).unlink):          # 截短的也不当好文件发
+            broken()
+            with self.assertLogs("newco.api_gateway_ota", "ERROR"):
+                self.code(self.get(s, tok, "bytes=5-"), 503, "service_unavailable")
         self.assertEqual(D._slots._value, D.MAX_DOWNLOADS)                           # 每条路都把名额还了
 
     def test_download_limit(self):
