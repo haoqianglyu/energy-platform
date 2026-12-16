@@ -13,7 +13,8 @@ CI 和服务器上都没有发布私钥。就算两边都被攻破，网关也�
 3. 备用钥匙同样做一遍：`scripts/ota-release.py keygen ~/ota-spare.age`，也试一次。
 4. 两个 `.age` 文件拷到一只 U 盘，和电脑放在不同的地方。确认 U 盘上的能解开以后，把电脑上的 `ota-spare.age` 删掉。
 5. 口令和恢复方法写在纸上，放在第三个地方，不和 U 盘放一起。
-6. 把两个**公钥**填进 `config/ota-release-keys.json`，走 PR 合并：
+6. 在 GitHub 仓库设置里加一条标签规则：`gateway-v*` 只许管理员建和改。能推标签的人可以连工作流一起改，CI 的检查拦不住他；签名前的核对拦得住，这条是多一道。
+7. 把两个**公钥**填进 `config/ota-release-keys.json`，走 PR 合并：
 
    ```json
    {"seq": 1, "release": ["主公钥", "备用公钥"]}
@@ -36,12 +37,12 @@ CI 和服务器上都没有发布私钥。就算两边都被攻破，网关也�
 4. **核对并签名**：
 
    ```bash
-   mkdir /tmp/rel && gh release download gateway-v0.4.1 --dir /tmp/rel
-   git fetch --tags && age -d ~/ota-main.age | scripts/ota-release.py sign --dir /tmp/rel --tag gateway-v0.4.1 \
+   REL=$(mktemp -d) && gh release download gateway-v0.4.1 --dir "$REL" && echo "$REL"
+   git fetch origin --tags && age -d ~/ota-main.age | scripts/ota-release.py sign --dir "$REL" --tag gateway-v0.4.1 \
      --rollback-floor 0.4.0 --min-from 0.4.0
    ```
 
-   脚本会从本机 git 的同一个标签重打一遍，解开以后和 CI 的逐字节一样才签。**报「内容不一样」就停下来查，不要绕过。**
+   脚本先看标签是不是在 origin/main 上，再从本机 git 的同一个标签重打一遍，解开以后和 CI 的逐字节一样才签。**报「内容不一样」就停下来查，不要绕过。**
 
    | 参数 | 怎么填 |
    |---|---|
@@ -52,7 +53,7 @@ CI 和服务器上都没有发布私钥。就算两边都被攻破，网关也�
 6. **先试再铺开**：先给实验台网关升，没问题再建大范围的任务。签好的清单也挂到 Release 上再发布，现场手工装机要用：
 
    ```bash
-   gh release upload gateway-v0.4.1 /tmp/rel/release-0.4.1.json && gh release edit gateway-v0.4.1 --draft=false
+   gh release upload gateway-v0.4.1 "$REL/release-0.4.1.json" && gh release edit gateway-v0.4.1 --draft=false
    ```
 
 版本号用过就不能再用。签错了、传错了：在平台下架，改成下一个版本号重新发。

@@ -5,7 +5,7 @@
   age -d FILE.age | scripts/ota-release.py pub           看公钥，顺便确认口令和文件是好的
   age -d FILE.age | scripts/ota-release.py sign --dir 下载目录 --tag gateway-v0.4.1 --rollback-floor 0.4.0 --min-from 0.4.0
 
-sign 不相信 CI：从本机 git 的同一个标签重打一遍，tar 的内容逐字节一样才签。私钥只从标准输入读，不接受文件名或环境变量。
+sign 不相信 CI：标签要在 origin/main 上，再从本机 git 的同一个标签重打一遍，tar 的内容逐字节一样才签。私钥只从标准输入读，不接受文件名或环境变量。
 """
 from __future__ import annotations
 
@@ -121,6 +121,8 @@ def sign(a, key: Ed25519PrivateKey, repo: Path = ROOT) -> Path:
     if not a.tag.startswith(TAG):
         raise SystemExit(f"标签要写成 {TAG}0.4.1 这样")
     c = B.Commit(f"refs/tags/{a.tag}", repo)
+    if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", c.sha, "refs/remotes/origin/main"], stderr=subprocess.DEVNULL).returncode:
+        raise SystemExit(f"{a.tag} 指的提交 {c.sha[:12]} 不在 origin/main 上，没评审过的代码不签。刚合的话先 git fetch")
     rel = B.describe(c)
     if a.tag != TAG + rel["version"]:
         raise SystemExit(f"标签是 {a.tag}，程序里的 VERSION 是 {rel['version']}")

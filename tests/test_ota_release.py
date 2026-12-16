@@ -69,6 +69,7 @@ class SignTest(TB.FakeRepo):
         (self.repo / "config/ota-release-keys.json").write_text(json.dumps(k))
         self.commit()
         self.git("tag", "-f", tag)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
 
     def sign(self, key=None, **kw):
         a = argparse.Namespace(**{"dir": self.ci, "tag": "gateway-v0.4.1", "rollback_floor": "0.4.0", "min_from": "0.4.0", "wheels": self.cache, **kw})
@@ -102,6 +103,16 @@ class SignTest(TB.FakeRepo):
             self.refuse("不一样|解不开")
         f.unlink()
         self.refuse("里没有")
+
+    def test_tag_must_be_on_main(self):
+        """有人把标签推到没合的提交上，连 CI 的检查也一起改掉：签名前在本机拦。"""
+        (self.repo / "newco/buffer.py").write_text("FORMAT, READS = 1, (1,)\n")
+        self.commit()
+        self.git("tag", "-f", "gateway-v0.4.1")
+        R.B.build(R.B.Commit("HEAD", self.repo), "aarch64", "3.13", self.ci, self.cache)
+        self.refuse("不在 origin/main 上")
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.refuse("不在 origin/main 上")
 
     def test_refuse_inputs(self):
         self.refuse("不在清单要带的公钥里", key=R.Ed25519PrivateKey.generate())
