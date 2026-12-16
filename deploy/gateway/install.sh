@@ -188,39 +188,58 @@ warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
 # 本机 mosquitto 的规则和账号：只管 gw-local、ug65-lab-01 两个账号和它们的规则，现场另加的（接真 UG65 等）原样留着。
 #   newco-local.acl  现场规则，本脚本只往里补、不删不改
 #   newco.acl        生成的 = 现场规则 + 本脚本的规则（mosquitto 的 acl_file 只能是一个文件；同一个 user 写几段是累加的）
-# 现场直接改过 newco.acl（和上次生成的不一样，或来自不分开存的老版本）：先把多出来的规则收进 newco-local.acl 再生成。
+# 现场直接改过 newco.acl：和上次生成的那份（$STATE/.local-acl-last）比，多出来的规则先收进 newco-local.acl 再生成；
+# 没有上次那份（老版本装的），或现场文件不见了，就和本脚本自己的规则比。
 # 现场规则放前面：它开头可以有不属于任何 user 的匿名规则，放后面会被算到 ug65-lab-01 头上。
 mosq_own() { if [ -z "$DRY_MOSQ" ]; then chown "$1" "$2"; fi; }
 put600() { install -m 600 "$1" "$2.new"; mosq_own "$3" "$2.new"; mv "$2.new" "$2"; }   # 源 目标 属主：同目录改名，断电不留半个文件
-mosq_files() {   # 要 $MOSQ $STATE $LOCAL_PW $UG65_PW $tmpd；有变化置 mchanged=1
-  acl=$MOSQ/newco.acl; lacl=$MOSQ/newco-local.acl; pwf=$MOSQ/newco.passwd; stamp=$(date +%Y%m%d%H%M%S)
+mosq_check() {   # 现场规则写错一行，mosquitto 就整个起不来：动任何东西之前先拦下
+  if [ -f "$MOSQ/newco-local.acl" ]; then cfgpy acl-check "$MOSQ/newco-local.acl" || { echo "改好这个文件再重跑" >&2; exit 1; }; fi
+}
+mosq_files() {   # 要 $MOSQ $STATE $LOCAL_PW $UG65_PW $tmpd；有变化置 mchanged=1，换掉的旧文件在 $tmpd/prev
+  acl=$MOSQ/newco.acl; lacl=$MOSQ/newco-local.acl; pwf=$MOSQ/newco.passwd; last=$STATE/.local-acl-last; stamp=$(date +%Y%m%d%H%M%S)
+  mosq_check; mkdir "$tmpd/prev"
   cat > "$tmpd/base.acl" <<EOF
 user gw-local
 topic read lora/+/uplink
 user ug65-lab-01
 topic write lora/ug65-lab-01/uplink
 EOF
-  if [ -f "$lacl" ]; then cp "$lacl" "$tmpd/local.acl"; else echo "# 现场自己加的 mosquitto 规则，install.sh 不删不改；改完重跑 install.sh 生效" > "$tmpd/local.acl"; fi
-  if [ -f "$acl" ] && { [ ! -f "$lacl" ] || [ "$(sha256sum < "$acl" | cut -c1-16)" != "$(cat "$STATE/.local-acl-hash" 2>/dev/null)" ]; }; then
-    n=$(cfgpy acl-split "$acl" "$tmpd/base.acl" "$tmpd/local.acl") || { echo "$acl 处理失败，没有改动" >&2; exit 1; }
-    if ! cmp -s "$acl" "$tmpd/base.acl"; then cp -p "$acl" "$acl.bak.$stamp"; fi
-    if [ "$n" != 0 ]; then warn "$acl 里有 $n 条现场加的规则，已收进 ${lacl}（原文件备份为 $acl.bak.${stamp}）"; fi
+  known=$tmpd/base.acl
+  if [ -f "$lacl" ]; then
+    cp "$lacl" "$tmpd/local.acl"; if [ -f "$last" ]; then known=$last; fi
+  else echo "# 现场自己加的 mosquitto 规则，install.sh 不删不改；改完重跑 install.sh 生效" > "$tmpd/local.acl"; fi
+  if [ -f "$acl" ] && ! cmp -s "$acl" "$known"; then
+    n=$(cfgpy acl-split "$acl" "$tmpd/local.acl" "$known") || { echo "$acl 处理失败，没有改动" >&2; exit 1; }
+    cp -p "$acl" "$acl.bak.$stamp"
+    if [ "$n" != 0 ]; then warn "$acl 里有 $n 条现场加的规则，已收进 ${lacl}；不要的从那里删掉再重跑（原文件备份为 $acl.bak.${stamp}）"; fi
   fi
   if ! cmp -s "$tmpd/local.acl" "$lacl"; then put600 "$tmpd/local.acl" "$lacl" root:root; fi
   { echo "# install.sh 生成。现场规则写在 newco-local.acl（要删规则也在那里删）"; echo; cat "$tmpd/local.acl"; echo; cat "$tmpd/base.acl"; } > "$tmpd/newco.acl"
-  if ! cmp -s "$tmpd/newco.acl" "$acl"; then put600 "$tmpd/newco.acl" "$acl" mosquitto:mosquitto; mchanged=1; fi
-  sha256sum < "$acl" | cut -c1-16 > "$STATE/.local-acl-hash"
+  if ! cmp -s "$tmpd/newco.acl" "$acl"; then
+    if [ -f "$acl" ]; then cp -p "$acl" "$tmpd/prev/"; fi
+    put600 "$tmpd/newco.acl" "$acl" mosquitto:mosquitto; mchanged=1
+  fi
+  if ! cmp -s "$acl" "$last"; then
+    if [ -f "$last" ]; then cp -p "$last" "$tmpd/prev/"; fi
+    put600 "$acl" "$last" root:root
+  fi
 
   # 密码文件每次生成的哈希加盐不同，不能直接比文件：按「账号 + 明文」的摘要判断要不要换
   pwh=$(printf 'gw-local:%s ug65-lab-01:%s' "$LOCAL_PW" "$UG65_PW" | sha256sum | cut -c1-16)
   if [ ! -f "$pwf" ] || [ "$(cat "$STATE/.local-pw-hash" 2>/dev/null)" != "$pwh" ] || ! grep -q '^gw-local:' "$pwf" || ! grep -q '^ug65-lab-01:' "$pwf"; then
-    : > "$tmpd/newco.passwd"; chmod 600 "$tmpd/newco.passwd"
+    if [ ! -f "$pwf" ] && [ -f "$STATE/.local-pw-hash" ]; then
+      warn "$pwf 不见了，重新生成；现场另加过的账号（如真 UG65 的）要重新添加：sudo mosquitto_passwd $pwf 账号名"
+    fi
+    # 自己的两行单独生成，现场的行原样抄过来：mosquitto_passwd 遇到注释 / 空行就不往下读，直接让它改现场文件会丢账号
+    : > "$tmpd/own.passwd"; chmod 600 "$tmpd/own.passwd"
+    mosquitto_passwd -b "$tmpd/own.passwd" gw-local "$LOCAL_PW" 2> "$tmpd/err" && mosquitto_passwd -b "$tmpd/own.passwd" ug65-lab-01 "$UG65_PW" 2> "$tmpd/err" \
+      || { echo "生成本机 mosquitto 账号失败，$pwf 没有改动：$(cat "$tmpd/err")" >&2; exit 1; }
     if [ -f "$pwf" ]; then
-      cat "$pwf" > "$tmpd/newco.passwd"
-      if [ -n "$(tail -c 1 "$pwf")" ]; then echo >> "$tmpd/newco.passwd"; fi   # 末行没换行：不补会和新账号连成一行
-    elif [ -f "$STATE/.local-pw-hash" ]; then warn "$pwf 不见了，重新生成；现场另加过的账号（如真 UG65 的）要重新添加：sudo mosquitto_passwd $pwf 账号名"; fi
-    mosquitto_passwd -b "$tmpd/newco.passwd" gw-local "$LOCAL_PW" 2> "$tmpd/err" && mosquitto_passwd -b "$tmpd/newco.passwd" ug65-lab-01 "$UG65_PW" 2> "$tmpd/err" \
-      || { echo "更新 $pwf 失败，没有改动：$(cat "$tmpd/err")" >&2; exit 1; }
+      cp -p "$pwf" "$tmpd/prev/"
+      { grep -v -e '^gw-local:' -e '^ug65-lab-01:' "$pwf" || true; } > "$tmpd/newco.passwd"
+    fi
+    cat "$tmpd/own.passwd" >> "$tmpd/newco.passwd"
     put600 "$tmpd/newco.passwd" "$pwf" mosquitto:mosquitto; mchanged=1
     echo "$pwh" > "$STATE/.local-pw-hash"
   fi
@@ -305,6 +324,8 @@ if [ -n "$DRY_MOSQ" ]; then
 fi
 if [ -n "$DRY" ]; then gen_config; finish_bundle; exit 0; fi
 [ "$(id -u)" = 0 ] || { echo "要用 root 执行：sudo sh $0 ..." >&2; exit 1; }
+MOSQ=/etc/mosquitto
+if [ -f "$MOSQ/newco-local.acl" ]; then [ -n "$PY" ] || pick_py; mosq_check; fi
 
 # 克隆镜像常见问题：machine-id 空 / 占位（uninitialized）/ 全 0 → 多台网关同一个 id（hw_serial 兜底会撞号）
 mid=$(cat /etc/machine-id 2>/dev/null || true)
@@ -480,12 +501,22 @@ password_file /etc/mosquitto/newco.passwd
 acl_file /etc/mosquitto/newco.acl
 EOF
 [ -n "$PY" ] || pick_py
-mchanged=0; MOSQ=/etc/mosquitto; STATE=$PREFIX; mosq_files
+mchanged=0; STATE=$PREFIX; mosq_files
 if ! cmp -s "$tmpd/newco.conf" /etc/mosquitto/conf.d/newco.conf; then install -m 644 "$tmpd/newco.conf" /etc/mosquitto/conf.d/newco.conf; mchanged=1; fi
-rm -rf "$tmpd"
 systemctl enable mosquitto >/dev/null 2>&1
-if [ "$mchanged" = 1 ] || ! systemctl is-active --quiet mosquitto; then systemctl restart mosquitto; fi
-systemctl is-active --quiet mosquitto || { journalctl -u mosquitto -n 20 --no-pager; echo "本机 mosquitto 没起来" >&2; exit 1; }
+if [ "$mchanged" = 1 ] || ! systemctl is-active --quiet mosquitto; then systemctl restart mosquitto || true; fi
+if ! systemctl is-active --quiet mosquitto; then
+  journalctl -u mosquitto -n 20 --no-pager
+  for f in newco.acl newco.passwd; do   # 换上的规则 / 账号它不认：放回原来的，先让 LoRa 数据接着走
+    if [ -f "$tmpd/prev/$f" ]; then cp -p "$tmpd/prev/$f" "/etc/mosquitto/$f"; fi
+  done
+  if [ -f "$tmpd/prev/.local-acl-last" ]; then cp -p "$tmpd/prev/.local-acl-last" "$PREFIX/"; fi
+  rm -f "$PREFIX/.local-pw-hash"; rm -rf "$tmpd"; systemctl restart mosquitto || true
+  if systemctl is-active --quiet mosquitto; then echo "本机 mosquitto 不认新的规则 / 账号文件，已换回原来的；看上面的日志" >&2
+  else echo "本机 mosquitto 没起来" >&2; fi
+  exit 1
+fi
+rm -rf "$tmpd"
 
 # ---------------------------------------------------------------- 配置文件
 [ -z "$PUBKEY" ] && [ -n "$BUNDLE" ] && [ -s "$BUNDLE/platform-pubkey" ] && PUBKEY=$BUNDLE/platform-pubkey

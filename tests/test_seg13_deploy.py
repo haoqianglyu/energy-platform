@@ -372,10 +372,10 @@ GW_BASE_ACL = "user gw-local\ntopic read lora/+/uplink\nuser ug65-lab-01\ntopic 
 # 实验台网关的样子：老版 install.sh 写的两段里手工加了真 UG65 的规则
 GW_SITE_ACL = ("user gw-local\ntopic read lora/+/uplink\n# 真 UG65\ntopic read lab/lora/#\n"
                "user ug65-lab-01\ntopic write lora/ug65-lab-01/uplink\n\nuser ug65\ntopic readwrite lab/lora/#\n")
-# CI 没有 mosquitto_passwd 时的替身：只认 -b 文件 账号 密码，同名先删再加；文件不存在报错（和真的一样）
+# CI 没有 mosquitto_passwd 时的替身：只认 -b 文件 账号 密码，文件不存在报错；和真的一样，读到不是「账号:哈希」的行就不往下读了
 FAKE_PASSWD = """#!/bin/sh
 [ "$1" = -b ] && [ -f "$2" ] || { echo "Error: Unable to open file" >&2; exit 1; }
-grep -v "^$3:" "$2" > "$2.t"; echo "$3:hash-of-$4" >> "$2.t"; cat "$2.t" > "$2"; rm "$2.t"
+awk '!/^[^#:]+:/ {exit} {print}' "$2" | grep -v "^$3:" > "$2.t"; echo "$3:hash-of-$4" >> "$2.t"; cat "$2.t" > "$2"; rm "$2.t"
 """
 
 
@@ -404,7 +404,7 @@ class LocalMosquittoTest(unittest.TestCase):
         return r
 
     def rules(self, p=None):
-        return {(u, *x) for u, x, _, _ in gwinstall_cfg.acl_rules((p or self.acl).read_text())}
+        return {(u, *x) for u, x, _, _ in gwinstall_cfg.acl_rules((p or self.acl).read_text())[0]}
 
     BASE = {("gw-local", "topic", "read", "lora/+/uplink"), ("ug65-lab-01", "topic", "write", "lora/ug65-lab-01/uplink")}
     SITE = {("gw-local", "topic", "read", "lab/lora/#"), ("ug65", "topic", "readwrite", "lab/lora/#")}
@@ -467,11 +467,69 @@ class LocalMosquittoTest(unittest.TestCase):
         self.assertEqual(self.rules(), self.BASE | self.SITE)
 
     def test_anonymous_and_pattern_stay_global(self):
-        self.acl.write_text("topic read pub/#\n" + GW_BASE_ACL + "pattern write dev/%u/up\ntopic lab/x y\nnonsense\n")
+        self.acl.write_text("topic read pub/#\n" + GW_BASE_ACL + "pattern write dev/%u/up\ntopic lab/x\ntopic lab/x y\nnonsense\ntopic read lost/#\npattern read all/%c\n")
         r = self.run_sh()
-        self.assertIn("nonsense", r.stderr)
-        self.assertEqual(self.rules(), self.BASE | {(None, "topic", "read", "pub/#"), (None, "pattern", "write", "dev/%u/up"),
-                                                    ("ug65-lab-01", "topic", "readwrite", "lab/x y")})
+        for x in ("第 8 行 topic lab/x y", "nonsense", "topic read lost/#"):
+            self.assertIn(x, r.stderr)
+        self.assertEqual(self.rules(), self.BASE | {(None, "topic", "read", "pub/#"), (None, "pattern", "write", "dev/%u/up"), (None, "pattern", "read", "all/%c"),
+                                                    ("ug65-lab-01", "topic", "readwrite", "lab/x")})
+
+    def test_bad_user_line_does_not_widen_other_account(self):
+        """Opus 第 1 轮必须修 2：user 写错，下面的规则不能算到上一个账号头上。"""
+        for bad in ("User ug65", "username ug65", "user"):
+            self.local.unlink(missing_ok=True)
+            self.acl.write_text(GW_BASE_ACL + bad + "\ntopic readwrite #\nuser ok\ntopic read a\n")
+            self.assertIn("topic readwrite #", self.run_sh().stderr)
+            self.assertEqual(self.rules(), self.BASE | {("ok", "topic", "read", "a")}, bad)
+
+    def test_revoked_rule_stays_revoked(self):
+        """Codex 第 1 轮必须修 1：在现场文件里撤掉一条，同时有人直接改了生成的文件，撤掉的不能回来。"""
+        self.acl.write_text(GW_SITE_ACL)
+        self.run_sh()
+        self.local.write_text("user ug65\ntopic readwrite lab/lora/#\n")      # 撤掉 gw-local 的那条
+        self.acl.write_text(self.acl.read_text() + "user ug65\ntopic write new/#\n")
+        self.run_sh()
+        self.assertEqual(self.rules(), self.BASE | {("ug65", "topic", "readwrite", "lab/lora/#"), ("ug65", "topic", "write", "new/#")})
+
+    def test_bad_local_file_refused_before_any_change(self):
+        """Codex 第 1 轮必须修 2：现场文件写错，报错停下，正在用的文件不动。"""
+        self.acl.write_text(GW_SITE_ACL)
+        self.run_sh()
+        before = self.acl.read_bytes(), self.pw.read_bytes()
+        for bad in ("nonsense", "topic red lab/#", "topic Read a", "topic read a/#/b", "topic read a+", "topic", "user"):
+            self.local.write_text(f"user ug65\n{bad}\n")
+            self.assertIn("第 2 行", self.run_sh("pw9", ok=False).stderr)
+            self.assertEqual((self.acl.read_bytes(), self.pw.read_bytes()), before, bad)
+
+    def test_passwd_with_comment_keeps_site_account(self):
+        """Opus 第 1 轮必须修 1：mosquitto_passwd 读到注释 / 空行就停，现场的行不能经过它。"""
+        for order in ("site_first", "site_last"):
+            with self.subTest(order):
+                self.run_sh("pw1")
+                own = "".join(x + "\n" for x in self.pw.read_text().splitlines() if x.startswith(("gw-local:", "ug65-lab-01:")))
+                site = "# 现场账号\n\nug65:site-hash\n"
+                self.pw.write_text(site + own if order == "site_first" else own + site)
+                old = self.users()["gw-local"]
+                self.run_sh("pw9")
+                self.assertEqual(self.users().get("ug65"), "ug65:site-hash")
+                self.assertNotEqual(self.users()["gw-local"], old)
+                self.assertIn("# 现场账号", self.pw.read_text())
+
+    @unittest.skipUnless(shutil.which("mosquitto", path=BROKER_PATH), "没有 mosquitto")
+    def test_parser_agrees_with_broker(self):
+        """解析器说看不懂的，真 mosquitto 也不认；说看得懂的，它也认。"""
+        import time
+        for line in ("topic a", "topic read a b", "topic  read   a/+/#", "topic deny a", "pattern read x/%c", "user a b", "# x", "topic a b", "topic Read a",
+                     "topic read a/#/b", "topic a+", "topic", "user", "User x", "nonsense", "topic\tread a"):
+            (self.d / "t.acl").write_text(f"user u\n{line}\n")
+            (self.d / "t.acl").chmod(0o600)
+            (self.d / "t.conf").write_text(f"listener 0 {self.d}/s\nallow_anonymous true\nacl_file {self.d}/t.acl\n")
+            p = subprocess.Popen([shutil.which("mosquitto", path=BROKER_PATH), "-c", str(self.d / "t.conf")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.4)
+            ok = p.poll() is None
+            p.terminate()
+            p.wait(10)
+            self.assertEqual(gwinstall_cfg.acl_rules(f"user u\n{line}\n")[1] == [], ok, line)
 
     def test_missing_passwd_warns(self):
         self.run_sh()
