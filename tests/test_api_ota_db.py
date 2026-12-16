@@ -1,9 +1,11 @@
 """网关远程升级 P2：上传发布清单和包、下架、网关下载。清单用现生成的临时钥匙签。库用例要 TEST_DB_DSN，没设时跳过。"""
 import hashlib
+import io
 import json
 import os
 import tempfile
 import unittest
+import urllib.error
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -11,6 +13,7 @@ from unittest import mock
 from newco import api, auth, configd
 from newco import api_admin_ota as O
 from newco import api_gateway_ota as D
+from newco.ota import download, selftest
 
 DSN = os.environ.get("TEST_DB_DSN")
 ROOT = Path(__file__).resolve().parents[1]
@@ -303,6 +306,36 @@ class OtaApiDbTest(unittest.TestCase):
             with self.assertLogs("newco.api_gateway_ota", "ERROR"):
                 self.code(self.get(s, tok, "bytes=5-"), 503, "service_unavailable")
         self.assertEqual(D._slots._value, D.MAX_DOWNLOADS)                           # 每条路都把名额还了
+
+    def test_updater_talks_to_this(self):
+        """网关那头的真代码（下载、续传、确认前的自检）接到这个接口上：两边对区间的理解要一致。"""
+        rid, tok = self.ready(), "T" * 43
+        self.target(rid, tok)
+        f, seen = self.files("0.4.1")["aarch64"], []
+        s = sha(f)
+
+        class Reply(io.BytesIO):
+            pass
+
+        class Opener:
+            def open(_, req, timeout=None):
+                r = self.req(None, "GET", req.full_url, headers=dict(req.header_items()))
+                seen.append((req.get_header("Range"), r.status_code))
+                if r.status_code >= 400:
+                    raise urllib.error.HTTPError(req.full_url, r.status_code, "", r.headers, io.BytesIO(r.content))
+                out = Reply(r.content)
+                out.status, out.headers = r.status_code, r.headers
+                return out
+        url, art, op = f"http://testserver{D.PREFIX}{s}", {"sha256": s, "size": len(f)}, Opener()
+        kw = {"staging": self.store.parent / "staging", "rate_kbps": 10 ** 9, "free": lambda p: 1 << 40}
+        with self.assertRaises(download.Retry):
+            download.fetch(op, url, tok, art, stop=lambda: True, **kw)
+        pkg = download.fetch(op, url, tok, art, **kw)
+        self.assertEqual((pkg.read_bytes() == f, seen), (True, [(None, 200), (f"bytes={download.CHUNK}-", 206)]))
+        self.assertEqual(selftest.check_download(pkg, len(f), url, tok, op), "")
+        self.assertIn("令牌", selftest.check_download(pkg, len(f), url, "U" * 43, op))
+        pkg.write_bytes(b"?" * len(f))
+        self.assertIn("不一致", selftest.check_download(pkg, len(f), url, tok, op))
 
     def test_download_limit(self):
         rid, tok = self.ready(), "T" * 43
