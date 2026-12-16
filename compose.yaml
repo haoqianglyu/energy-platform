@@ -180,6 +180,7 @@ services:
       ALARM_ARCHIVE_DAYS: ${ALARM_ARCHIVE_DAYS:-7}   # 告警归档（newco/alarm_lifecycle.py）：恢复超过 N 天仍未关闭的关成 expired；0 = 不归档（回滚开关）
       MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409
       REGISTRY_ENFORCE: ${REGISTRY_ENFORCE:-0}   # 与 ingest 同一开关；api 只用来在网关拒收页显示开关状态
+      GATEWAY_OTA: ${GATEWAY_OTA:-0}           # 网关程序远程升级总开关：0 = /api/admin/ota/* 和网关下载接口整组 404
       CONFIG_PUSH: ${CONFIG_PUSH:-0}           # 1 = 开下发 / 回滚接口（二期第 11 段）；0 = 整组 404。api 不持有 MQTT 凭据和签名私钥
       PROJECT_STAGE_ENFORCE: ${PROJECT_STAGE_ENFORCE:-0}   # 项目阶段拦截（newco/stage.py，P1-07）：1 = 跟进阶段的项目不能登记网关 / 配设备 / 下发（409 project_lead）；0 = 不拦
       PROJECT_STAGE_FLOW: ${PROJECT_STAGE_FLOW:-0}   # 审核通过 = 跟进、不建许可（P1-07）：0 = 原流程（必须带许可日期、通过时建许可）；1 = 两步走，签合同时建许可
@@ -191,6 +192,7 @@ services:
       NEWCO_CONFIG_LOCAL: /app/config-local    # 主机 ./config-local 只补不盖（newco/cfglocal.py）：孪生图、额外开启 AI 巡检的站；目录空 = 同上线前
     volumes:
       - mqttauth:/var/lib/newco/mqttauth
+      - otadata:/var/lib/newco/ota              # 网关升级包（<sha256>.tar.gz）。不进数据库备份：GitHub Release 上有同样的一份，丢了重传
       - ./config-local:/app/config-local:ro     # 与 agent 同一份；不进 git，deploy.sh 的 rsync 不删
       - ${CONFIGD_PUBLIC_KEY_PATH:-./secrets/configd-signing.pub}:/run/secrets/configd-signing.pub:ro
     depends_on:
@@ -423,6 +425,7 @@ services:
 
 volumes:
   mqttauth:
+  otadata:
   pgdata:
   mqttdata:
   mqttlog:
