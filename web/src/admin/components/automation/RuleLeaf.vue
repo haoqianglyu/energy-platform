@@ -32,7 +32,7 @@ const known = computed(() => LEAVES.some(([k]) => k === props.leaf.type))
           <span v-if="leaf.agg === 'avg'" class="text-[13px] text-muted-foreground" data-testid="leaf-avg">按最近 {{ leaf.window_s / 60 }} 分钟的平均值，<button type="button" class="font-medium text-primary underline underline-offset-4 max-md:min-h-10" :data-path="`${path}.window_s`" @click="plain(leaf)">改成按当前读数</button></span>
         </template>
         <Pick v-else-if="leaf.type === 'state'" v-model="leaf.is" class="md:w-28" :options="stateOpts(lib, on, leaf.is)" aria-label="什么状态" :aria-invalid="bad(`${path}.is`)" :data-path="`${path}.is`" />
-        <div v-else-if="leaf.type === 'fresh'" class="flex items-center gap-2 text-sm"><Duration :model-value="leaf.within_s ?? 180" label="多久内" :path="`${path}.within_s`" :bad="bad(`${path}.within_s`)" @update:model-value="(v) => (leaf.within_s = v)" /><span>内有数据</span></div>
+        <div v-else-if="leaf.type === 'fresh'" class="flex items-center gap-2 text-sm"><Duration :model-value="leaf.within_s" :fallback="180" label="多久内" :path="`${path}.within_s`" :bad="bad(`${path}.within_s`)" @update:model-value="(v) => (leaf.within_s = v)" /><span>内有数据</span></div>
       </div>
       <button type="button" aria-label="删掉这一条" class="flex size-9 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground max-md:absolute max-md:top-3 max-md:right-2 max-md:size-11" @click="emit('remove')"><Trash2 class="size-4" /></button>
     </div>

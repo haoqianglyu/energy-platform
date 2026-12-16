@@ -1,7 +1,7 @@
 <script setup>
 // 项目详情「自动化」页签（自动化 A 期 R6a，设计图 1、2、6、7）：本站规则列表、按状态看、停用 / 启用、「规则没有在判断」的提示。
 // 只读角色看得到发布过的规则，没有按钮。新建和修改（搭建页）在 R6b。停在第一页时每分钟自动刷新（心跳、触发次数）；翻到后面不刷，免得看着看着行挪了位（列表共用规矩，useServerList 第 8 条）。
-import { ref, computed } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import { toast } from 'vue-sonner'
 import { Plus, TriangleAlert, Workflow } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -29,13 +29,14 @@ const stopped = computed(() => meta.value && !meta.value.judging && meta.value.c
 const off = ref(null), busy = ref(null)
 // 新建：直接建一条草稿进搭建页，名字先叫「新规则」，在那边改；重名就往后编号
 const router = useRouter(), making = ref(false)
+let here = true; onUnmounted(() => { here = false })   // 建好时人已经去别处了：不拽过来，草稿留在列表里
 const open = (rid) => router.push(`/projects/${sid}/automation/rules/${rid}`)
 async function create(type) {
   if (making.value) return
   making.value = true
   try {
     for (let n = 1; ; n++) {
-      try { return open((await api.createRule(sid, n > 1 ? `新规则 ${n}` : '新规则', blank(type))).id) } catch (e) { if (e?.code !== 'already_exists' || n >= 50) throw e }
+      try { const { id } = await api.createRule(sid, n > 1 ? `新规则 ${n}` : '新规则', blank(type)); return here && open(id) } catch (e) { if (e?.code !== 'already_exists' || n >= 50) throw e }
     }
   } catch (e) { toast.error(`没有新建：${ruleErr(e, '新建')}`) } finally { making.value = false }
 }

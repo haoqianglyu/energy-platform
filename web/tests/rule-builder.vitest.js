@@ -42,6 +42,7 @@ async function open(path = '/projects/9/automation/rules/7') {
   w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); await settle()
 }
 const sent = () => api.saveRuleDraft.mock.calls.at(-1)[3]
+const hold = (name) => { let a, b; api[name].mockImplementationOnce(() => new Promise((x, y) => { a = x; b = y })); return { ok: async (v) => { a(v); await settle() }, no: async (e) => { b(e); await settle() } } }   // 先挂着，要它回来时再回
 let anim
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
@@ -187,6 +188,12 @@ describe('改和存', () => {
     await open(); const kinds = { 读数: { type: 'compare', op: '<' }, 时间段: { type: 'period', days: 'workday', during: ['08:00', '20:00'] }, 设备状态: { type: 'state', is: 'running' }, 数据新鲜: { type: 'fresh', devices: ['$target'] } }
     for (const [name, want] of Object.entries(kinds)) { await pick(at('conditions.items.1.items.0.type'), name); await wait(800); expect(sent().conditions.items[1].items[0]).toEqual(want) }
   })
+  test.each([['hold.for_s', 3], ['hold.clear_after_s', 2], ['conditions.items.2.within_s', 3]])('时长 %s：删空了框就空着，接着打算新的；失焦还空着才填回缺省', async (p, dflt) => {
+    const five = { ...FULL, hold: { for_s: 300, clear_after_s: 300 }, conditions: { op: 'and', items: [...FULL.conditions.items.slice(0, 2), { type: 'fresh', devices: ['$target'], within_s: 300 }] } }, get = () => p.split('.').reduce((o, k) => o[k], sent())
+    rule = R({ draft: draft(five) }); await open(); const el = at(p); await type(el, ''); await wait(800); expect([el.value, get()]).toEqual(['', null]); await type(el, el.value + '1'); await wait(800); expect([el.value, get()]).toEqual(['1', 60])
+    await type(el, ''); await type(el, '', 'change'); await wait(800); const s0 = p === 'hold.for_s' ? 0 : dflt; expect([el.value, get()]).toEqual([String(s0), s0 * 60])
+  })
+  test('时长没写的照缺省显示，不因此算改过', async () => { rule = R({ draft: draft({ ...FULL, hold: {} }) }); await open(); expect([at('hold.for_s').value, at('hold.clear_after_s').value]).toEqual(['0', '2']); await wait(60000); expect(api.saveRuleDraft).not.toHaveBeenCalled() })
   test('平均值、指定读数：能改回一般的', async () => {
     await open(); await click(at('trigger.window_s')); await click(at('conditions.items.1.items.0.window_s')); await wait(800)
     expect([$('trigger-avg'), $('leaf-avg')]).toEqual([null, null]); expect(sent().trigger).toEqual({ type: 'threshold', targets: [1], key: 'p_outlet', op: '<', value: 0.6, clear: 0.62 }); expect(sent().conditions.items[1].items[0]).toEqual({ type: 'compare', device: 1, key: 'temp', op: '>', value: 40 })
@@ -257,6 +264,24 @@ describe('存不上、别人也在改、离开', () => {
     await wait(60000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1); await type(at('trigger.value'), '0.4'); await wait(800); expect(api.saveRuleDraft.mock.calls[1].slice(0, 3)).toEqual([9, 8, 30])
     go = slow(); await type(at('trigger.value'), '0.3'); await wait(800); router.push('/x'); await settle(); expect($('elsewhere')).toBeNull(); go(); await settle(); expect($('elsewhere')).not.toBeNull()
   })
+  const eight = () => R({ id: 8, name: '第二条', draft: { ...draft(FULL), rev: 30 } }), v = (value) => ({ ...FULL, trigger: { ...FULL.trigger, value } })
+  test('还在存就改回原样：存完后接着再存，不停在中间那一版', async () => {
+    await open(); const s = hold('saveRuleDraft'); await type(at('trigger.value'), '0.5'); await wait(800); await type(at('trigger.value'), '0.6'); await s.ok({ ...draft(v(0.5)), rev: 5 }); await wait(800)
+    expect([api.saveRuleDraft.mock.calls.length, sent().trigger.value, $('rule-state').textContent.trim()]).toEqual([2, 0.6, '草稿已保存 10:00']); await wait(60000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(2)
+  })
+  test('还在存就改回原样、再离开：补存完直接走，不问', async () => {
+    const ask = vi.fn(() => true); window.confirm = ask; await open(); const s = hold('saveRuleDraft'); await type(at('trigger.value'), '0.5'); await wait(800); await type(at('trigger.value'), '0.6'); router.push('/x'); await settle()
+    await s.ok({ ...draft(v(0.5)), rev: 5 }); expect([$('elsewhere') !== null, ask.mock.calls.length, api.saveRuleDraft.mock.calls.length, sent().trigger.value]).toEqual([true, 0, 2, 0.6])
+  })
+  test('「用我的覆盖」还没回就换了规则：成功、又冲突、断网晚到，都不碰新规则', async () => {
+    window.confirm = () => true
+    for (const end of [(s) => s.ok({ ...draft(FULL), rev: 10 }), (s) => s.no(clash()), (s) => s.no(new TypeError('x'))]) {
+      api.saveRuleDraft.mockClear(); rule = R(); await open(); api.saveRuleDraft.mockRejectedValueOnce(clash()); await type(at('trigger.value'), '0.5'); await wait(800); const s = hold('saveRuleDraft'); await click($('conflict-mine'))
+      rule = eight(); await router.push('/projects/9/automation/rules/8'); await settle(); await end(s); expect([$('rule-sentence').textContent, $('rule-state').textContent.trim(), $('rule-conflict')?.dataset.state ?? 'closed']).toEqual(['草稿的话，严重', '草稿已保存 10:00', 'closed'])
+      await wait(60000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(2); api.saveRuleDraft.mockRejectedValueOnce(clash()); await type(at('trigger.value'), '0.4'); await wait(800); expect(api.saveRuleDraft.mock.calls.at(-1).slice(0, 3)).toEqual([9, 8, 30]); expect($('conflict-mine').disabled).toBe(false)
+      w.unmount(); w = null; document.body.innerHTML = ''
+    }
+  })
   test('离开前先存完；存不上问一句，不走就留下', async () => {
     await open(); await type(at('trigger.value'), '0.5'); await router.push('/x'); await settle(); expect(sent().trigger.value).toBe(0.5); expect($('elsewhere')).not.toBeNull()
     w.unmount(); await open(); api.saveRuleDraft.mockRejectedValue(new TypeError('x')); const ask = vi.fn(() => false); vi.stubGlobal('confirm', ask); window.confirm = ask
@@ -297,6 +322,7 @@ describe('从列表进来', () => {
     await tab([]); api.createRule.mockRejectedValueOnce(new ApiError(409, 'x', 'already_exists')); await click($('start-data_gap'))
     expect(api.createRule.mock.calls).toEqual([[9, '新规则', blank('data_gap')], [9, '新规则 2', blank('data_gap')]]); expect(router.currentRoute.value.path).toBe('/projects/9/automation/rules/88')
   })
+  test('新建还没回就去了别处：建好也不把人拽过来', async () => { await tab([]); const c = hold('createRule'); await click($('start-threshold')); w.unmount(); w = null; await router.push('/elsewhere'); await c.ok({ id: 88 }); expect(router.currentRoute.value.path).toBe('/elsewhere') })
   test('建不成：说原因，留在列表', async () => {
     await tab([R()]); api.createRule.mockRejectedValue(new ApiError(403, 'x')); await click($('rule-new')); expect(api.createRule).toHaveBeenCalledTimes(1); expect(toast.error.mock.calls[0][0]).toContain('没有权限'); expect(router.currentRoute.value.path).toBe('/')
     api.createRule.mockRejectedValue(new TypeError('x')); await click($('rule-new')); expect(api.createRule).toHaveBeenCalledTimes(2); expect(toast.error.mock.calls[1][0]).toContain('网络'); expect($('rule-new').disabled).toBe(false)

@@ -32,24 +32,27 @@ const said = ref(null), issues = ref([]), hasDraft = ref(false)   // 服务端�
 let cur = {}   // 正在改的是哪个项目的哪条；地址换了、请求还没回时，晚到的不认
 provide('ruleIssues', issues)
 
-const saver = makeSaver(async (rev, body) => {
-  const at = cur, d = await api.saveRuleDraft(at.sid, at.rid, rev, body)
+// 每打开一次换一个新的保存器：上一条规则晚到的结果只写它自己那个，碰不到现在这条（排着的下一次也取消：它取的是「现在」的内容）
+const newSaver = (at) => makeSaver(async (rev, body) => {
+  const d = await api.saveRuleDraft(at.sid, at.rid, rev, body)
   if (at === cur) take(d)
   return { draft_rev: d.rev, at: d.at }
 }, () => JSON.parse(JSON.stringify(content.value)))
-const autos = makeAutosave(() => (saver.status === 'conflict' ? 'conflict' : save()), 800)
-const dirty = ref(false)
+const saver = shallowRef(newSaver(cur))
+const autos = makeAutosave(() => (saver.value.status === 'conflict' ? 'conflict' : save()), 800)
+const dirty = ref(false), cfBusy = ref(false)
 function take(d) { said.value = d.sentence; issues.value = d.issues; hasDraft.value = d.content !== null }
 async function save(overwrite) {
-  const at = cur, r = await (overwrite ? saver.overwrite() : saver.save())
+  const at = cur, r = await (overwrite ? saver.value.overwrite() : saver.value.save())
   if (at !== cur) return r
-  dirty.value = saver.dirty()
-  if (r === 'error') { if (retryable(saver.error)) autos.failed(retryAfterMs(saver.error)) } else autos.reset()
+  dirty.value = saver.value.dirty()
+  if (r === 'error') { if (retryable(saver.value.error)) autos.failed(retryAfterMs(saver.value.error)) } else autos.reset()
+  if (r === 'ok' && dirty.value) autos.touch()   // 存的这会儿又改了，哪怕是改回原样（那一刻和上次存的一样，没排上）
   return r
 }
 async function load() {
   const at = cur = { sid: +route.params.id, rid: +route.params.rid }
-  autos.stop(); error.value = null; content.value = rule.value = ren.value = null; dirty.value = false
+  autos.stop(); saver.value.again = false; saver.value = newSaver(at); cfBusy.value = false; error.value = null; content.value = rule.value = ren.value = null; dirty.value = false
   try {
     const [r, p] = await Promise.all([api.rule(at.sid, at.rid), api.project(at.sid).catch(() => null)])
     const l = r.can_edit ? (await api.ruleLibrary(at.sid)).devices : []
@@ -58,25 +61,25 @@ async function load() {
     if (r.draft) {
       const c = normalize(r.draft.content ?? r.content)
       take(r.draft); if (!r.draft.content) said.value = r.parts
-      saver.open(r.draft.rev, c, r.draft.at); content.value = JSON.parse(JSON.stringify(c))
+      saver.value.open(r.draft.rev, c, r.draft.at); content.value = JSON.parse(JSON.stringify(c))
     }
     rule.value = r
   } catch (e) { if (at === cur) error.value = e }
 }
-watch(content, (n, o) => { if (!n || n !== o) return; dirty.value = saver.dirty(); if (dirty.value && saver.status !== 'conflict') autos.touch() }, { deep: true })
-const pending = computed(() => dirty.value || saver.busy)
+watch(content, (n, o) => { if (!n || n !== o) return; dirty.value = saver.value.dirty(); if (dirty.value && saver.value.status !== 'conflict') autos.touch() }, { deep: true })
+const pending = computed(() => dirty.value || saver.value.busy)
 
 /** 离开前存完；存不上才问 */
 async function flush() {
   autos.stop()
-  if (content.value && saver.status !== 'conflict') { await saver.settled(); if (saver.dirty()) await save(); await saver.settled(); autos.stop() }
-  return !content.value || !saver.dirty()
+  if (content.value && saver.value.status !== 'conflict') { await saver.value.settled(); if (saver.value.dirty()) await save(); await saver.value.settled(); autos.stop() }
+  return !content.value || !saver.value.dirty()
 }
 const leave = async () => (await flush()) || window.confirm('有改动没存上，离开就丢了。确定离开？')
 onBeforeRouteLeave(leave); onBeforeRouteUpdate(async (to, from) => (to.params.id === from.params.id && to.params.rid === from.params.rid) || leave())
 watch(() => [route.params.id, route.params.rid], ([a, b], [c, d]) => { if (route.name === 'rule' && (a !== c || b !== d)) load() })
 const unload = (e) => { if (pending.value) { autos.now(); e.preventDefault() } }
-const hide = () => { if (document.hidden && dirty.value && saver.status !== 'conflict') autos.now() }
+const hide = () => { if (document.hidden && dirty.value && saver.value.status !== 'conflict') autos.now() }
 onMounted(() => { load(); addEventListener('beforeunload', unload); document.addEventListener('visibilitychange', hide) })
 onBeforeUnmount(() => { cur = {}; autos.stop(); removeEventListener('beforeunload', unload); document.removeEventListener('visibilitychange', hide) })
 onUnmounted(() => { crumb.value = '' })
@@ -113,13 +116,13 @@ function goTo(path) {
     if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); return }
   }
 }
-const state = computed(() => (saver.status === 'conflict' ? 'conflict' : saver.busy ? 'saving' : saver.status === 'error' && dirty.value ? 'error' : dirty.value ? 'dirty' : hasDraft.value ? 'saved' : 'clean'))
-const savedAt = computed(() => when(saver.at).replace(/^今天 /, ''))
+const state = computed(() => (saver.value.status === 'conflict' ? 'conflict' : saver.value.busy ? 'saving' : saver.value.status === 'error' && dirty.value ? 'error' : dirty.value ? 'dirty' : hasDraft.value ? 'saved' : 'clean'))
+const savedAt = computed(() => when(saver.value.at).replace(/^今天 /, ''))
 
 // ---------- 冲突、改名 ----------
-const cfOpen = ref(false), cfBusy = ref(false)
-watch(() => saver.conflict, (c) => { cfOpen.value = !!c })
-async function mine() { cfBusy.value = true; await save(true); cfBusy.value = false }
+const cfOpen = ref(false)
+watch(() => saver.value.conflict, (c) => { cfOpen.value = !!c })
+async function mine() { const at = cur; cfBusy.value = true; await save(true); if (at === cur) cfBusy.value = false }
 const ren = ref(null)   // { name, busy, err }
 async function rename() {
   const n = ren.value, name = oneLine(n.name), at = cur
@@ -215,11 +218,11 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
               <div class="flex flex-wrap gap-2"><Button variant="outline" size="sm" class="max-md:h-11 max-md:flex-1" data-testid="cond-add" @click="add(leaf('compare'))"><Plus />加一条</Button><Button variant="outline" size="sm" class="max-md:h-11 max-md:flex-1" data-testid="cond-add-group" @click="add({ op: 'or', items: [leaf('compare')] })"><ListPlus />加一组</Button></div>
             </div>
             <div class="grid gap-x-6 gap-y-4 border-t px-4 py-4 text-sm md:grid-cols-2 md:px-5" data-path="hold" tabindex="-1">
-              <div><div class="font-medium">连续多久才算</div><Duration :model-value="content.hold.for_s ?? 0" class="mt-2" label="连续多久" path="hold.for_s" :bad="bad('hold.for_s')" @update:model-value="(v) => (content.hold.for_s = v)" /><p class="mt-1.5 text-[13px] text-muted-foreground">上面的情况一直没断，才产生告警。填 0 就是一出现就算。</p><FieldMsg path="hold.for_s" /></div>
+              <div><div class="font-medium">连续多久才算</div><Duration :model-value="content.hold.for_s" :fallback="0" class="mt-2" label="连续多久" path="hold.for_s" :bad="bad('hold.for_s')" @update:model-value="(v) => (content.hold.for_s = v)" /><p class="mt-1.5 text-[13px] text-muted-foreground">上面的情况一直没断，才产生告警。填 0 就是一出现就算。</p><FieldMsg path="hold.for_s" /></div>
               <div><div class="font-medium">怎样算恢复</div>
                 <div v-if="t.type === 'threshold'" class="mt-2 flex flex-wrap items-center gap-2"><span>{{ keyName }}回到</span><NumField v-model="t.clear" aria-label="恢复值" :aria-invalid="bad('trigger.clear')" data-path="trigger.clear" :placeholder="String(t.value ?? '')" /><span>{{ unit }} {{ low ? '以上' : '以下' }}{{ conds.length ? '，或者别的条件不满足了' : '' }}</span></div>
                 <div v-else class="mt-2">上面说的情况没有了</div><FieldMsg path="trigger.clear" />
-                <div class="mt-2 flex flex-wrap items-center gap-2"><span>这样持续</span><Duration :model-value="content.hold.clear_after_s ?? 120" label="恢复要持续" path="hold.clear_after_s" :bad="bad('hold.clear_after_s')" @update:model-value="(v) => (content.hold.clear_after_s = v)" /><span>就算恢复</span></div><FieldMsg path="hold.clear_after_s" />
+                <div class="mt-2 flex flex-wrap items-center gap-2"><span>这样持续</span><Duration :model-value="content.hold.clear_after_s" :fallback="120" label="恢复要持续" path="hold.clear_after_s" :bad="bad('hold.clear_after_s')" @update:model-value="(v) => (content.hold.clear_after_s = v)" /><span>就算恢复</span></div><FieldMsg path="hold.clear_after_s" />
                 <p v-if="t.type === 'threshold'" class="mt-1.5 text-[13px] text-muted-foreground">恢复值比{{ typeof t.value === 'number' ? ` ${t.value} ` : '上面的值' }}{{ low ? '高' : '低' }}一点，免得读数来回跳、告警反复响。不填就按同一个值算。</p></div>
             </div>
           </section>
