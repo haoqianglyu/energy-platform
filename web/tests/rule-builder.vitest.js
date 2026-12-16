@@ -13,6 +13,7 @@ import RuleBuilder from '../src/admin/views/RuleBuilder.vue'
 import AutomationTab from '../src/admin/components/automation/AutomationTab.vue'
 import { blank, dayKey, joinSecs, normalize, parseNum, parseTime, pathLabel, retype, setDays, splitSecs } from '../src/admin/rule-draft.js'
 import { mockAdmin } from '../src/api/mock.js'
+import SENT from '../../tests/fixtures/rule_builder_sent.json'   // 搭建页填出来的规则；后端测试拿同一份过格式校验（tests/test_rule_schema.py）
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
@@ -127,7 +128,7 @@ describe('改和存', () => {
     await type(at('trigger.value'), 'abc'); await wait(800); expect(sent().trigger.value).toBe('abc')
   })
   test('四种开始方式', async () => {
-    await open(); await click($('type-schedule')); await type(at('trigger.during'), '800', 'change'); await wait(800)
+    await open(); await click($('type-schedule')); await type(at('trigger.during'), '800'); await wait(800)
     expect(sent().trigger).toEqual({ type: 'schedule', days: 'all', during: ['08:00', '08:00'] })
     await pick(document.querySelector('[aria-label="几点还是一段时间"]'), '到几点'); await wait(800); expect(sent().trigger).toEqual({ type: 'schedule', days: 'all', at: '08:00' })
     await click($('type-state_change')); expect(at('trigger.targets').closest('.flex-1, div').textContent).not.toBeNull(); await wait(800); expect(sent().trigger).toEqual({ type: 'state_change', targets: [], to: 'fault' })
@@ -160,6 +161,53 @@ describe('改和存', () => {
     await open(); const names = () => [...at('conditions.items.1.items.0.device').options].map((o) => o.textContent)
     expect(names()).toEqual(['一号压力', '二号压力']); await click(at('trigger.targets')); await click([...document.querySelectorAll('[role=checkbox]')].find((b) => b.textContent.includes('二号'))); expect(names()[0]).toBe('触发的那台设备')
   })
+  test('时间：不失焦，停手也存；打到一半的字不动，失焦才整理', async () => {
+    rule = R({ draft: draft({ ...FULL, trigger: { type: 'schedule', days: 'all', at: '20:00' } }) }); await open(); const el = at('trigger.at'); el.focus()
+    await type(el, '730'); await wait(800); expect(sent().trigger.at).toBe('07:30'); expect([at('trigger.at') === el, document.activeElement === el, el.value]).toEqual([true, true, '730'])
+    await type(el, '73'); await wait(800); expect(sent().trigger.at).toBe('73'); await type(el, '9:05'); await type(el, '9:05', 'change'); expect(el.value).toBe('09:05')
+    const d = at('conditions.items.0.during'); d.focus(); await type(d, '630'); await wait(800); expect(sent().conditions.items[0].during).toEqual(['06:30', '20:00']); expect(document.activeElement).toBe(d)
+  })
+  test('从头填：四种开始方式、四种条件，存的内容和后端认的格式一致', async () => {
+    const tick = async (path, name) => { await click(at(path)); await click([...document.querySelectorAll('[role=checkbox]')].find((b) => b.textContent.includes(name))); await click(at(path)) }
+    rule = R({ seq: null, status: 'draft', content: null, parts: null, draft: draft(blank()) }); await open()
+    await tick('trigger.targets', '一号'); await pick(at('trigger.key'), '出口压力'); await pick(at('trigger.op'), '高于'); await type(at('trigger.value'), '0.8'); await type(at('trigger.clear'), '0.75')
+    for (let i = 0; i < 4; i++) await click($('cond-add'))
+    const kind = (i, name) => pick(at(`conditions.items.${i}.type`), name), C = (i, k) => at(`conditions.items.${i}.${k}`)
+    await pick(C(0, 'device'), '一号压力'); await pick(C(0, 'key'), '温度'); await pick(C(0, 'op'), '不低于'); await type(C(0, 'value'), '40')
+    await kind(1, '时间段'); await pick(C(1, 'days'), '自己选星期'); await click($$('cond')[1].querySelector('[aria-label="周六"]')); await type(C(1, 'during'), '9:00'); await type($$('cond')[1].querySelector('[aria-label="结束时间"]'), '1830')
+    await kind(2, '设备状态'); await pick(C(2, 'device'), '1# 空压机'); await pick(C(2, 'is'), '停机')
+    await kind(3, '数据新鲜'); await tick('conditions.items.3.devices', '二号'); await type(C(3, 'within_s'), '5'); await wait(800)
+    expect(sent()).toEqual(SENT.threshold)
+    await click($('type-state_change')); await pick(at('trigger.to'), '离线'); await wait(800); expect(sent()).toEqual(SENT.state_change)
+    await click($('type-data_gap')); await type(at('trigger.gap_s'), '15'); await wait(800); expect(sent()).toEqual(SENT.data_gap)
+    await click($$('cond')[3].querySelector('[aria-label="删掉这一条"]')); await click($('type-schedule')); await pick(at('trigger.days'), '工作日（按节假日调休）'); await wait(800); expect(sent()).toEqual(SENT.schedule)
+    await pick(document.querySelector('[aria-label="几点还是一段时间"]'), '到几点'); await type(at('trigger.at'), '8:30'); await wait(800); expect(sent()).toEqual(SENT.schedule_at)
+  })
+  test('换条件种类：只留新种类的字段，旧的不带过去', async () => {
+    await open(); const kinds = { 读数: { type: 'compare', op: '<' }, 时间段: { type: 'period', days: 'workday', during: ['08:00', '20:00'] }, 设备状态: { type: 'state', is: 'running' }, 数据新鲜: { type: 'fresh', devices: ['$target'] } }
+    for (const [name, want] of Object.entries(kinds)) { await pick(at('conditions.items.1.items.0.type'), name); await wait(800); expect(sent().conditions.items[1].items[0]).toEqual(want) }
+  })
+  test('平均值、指定读数：能改回一般的', async () => {
+    await open(); await click(at('trigger.window_s')); await click(at('conditions.items.1.items.0.window_s')); await wait(800)
+    expect([$('trigger-avg'), $('leaf-avg')]).toEqual([null, null]); expect(sent().trigger).toEqual({ type: 'threshold', targets: [1], key: 'p_outlet', op: '<', value: 0.6, clear: 0.62 }); expect(sent().conditions.items[1].items[0]).toEqual({ type: 'compare', device: 1, key: 'temp', op: '>', value: 40 })
+    w.unmount(); rule = R({ draft: draft({ ...FULL, trigger: { type: 'data_gap', targets: [1], gap_s: 600, keys: ['temp'] } }) }); await open(); await click(at('trigger.keys')); await wait(800); expect(sent().trigger).toEqual({ type: 'data_gap', targets: [1], gap_s: 600 })
+  })
+  // 后端 rule_schema.py 会给的路径，各种规则一条条点「去改」：都要落到那一格，没有那一格的落到它所在的那一块
+  const C0 = 'conditions.items.0', C1 = 'conditions.items.1', SAME = (...a) => a.map((p) => [p, p])
+  const leafs = { compare: { type: 'compare', device: 1, key: 'temp', op: '>', value: 1, agg: 'avg', window_s: 60 }, period: { type: 'period', days: 'all', during: ['08:00', '09:00'] }, state: { type: 'state', device: 3, is: 'running' }, fresh: { type: 'fresh', devices: [1], within_s: 60 } }
+  test.each([
+    ['threshold', FULL.trigger, leafs.compare, [...SAME('trigger.type', 'trigger.targets', 'trigger.key', 'trigger.op', 'trigger.value', 'trigger.clear', 'trigger.window_s'), ['trigger.agg', 'trigger'], ['trigger.foo', 'trigger'], ...['type', 'device', 'key', 'op', 'value', 'window_s'].map((k) => [`${C0}.${k}`, `${C0}.${k}`]), [`${C0}.foo`, C0]]],
+    ['schedule 一段时间', { type: 'schedule', days: 'all', during: ['08:00', '09:00'] }, leafs.period, [...SAME('trigger.days', 'trigger.during', `${C0}.days`, `${C0}.during`), ['trigger.calendar', 'trigger'], [`${C0}.calendar`, C0]]],
+    ['schedule 几点', { type: 'schedule', days: 'all', at: '08:00' }, leafs.state, [...SAME('trigger.at', `${C0}.device`, `${C0}.is`), ['trigger.during', 'trigger']]],
+    ['state_change', { type: 'state_change', targets: [3], to: 'fault' }, leafs.fresh, SAME('trigger.to', `${C0}.devices`, `${C0}.within_s`, `${C0}.type`)],
+    ['data_gap', { type: 'data_gap', targets: [1], gap_s: 600, keys: ['temp'] }, leafs.state, [...SAME('trigger.gap_s', 'trigger.keys', 'hold.for_s', 'hold.clear_after_s', 'hold', 'conditions', C1, `${C1}.items.0.type`, 'actions', 'actions.1.severity', 'actions.1.title'),
+      ['conditions.op', 'conditions'], [`${C1}.op`, C1], [`${C1}.items`, C1], ['actions.0.channel_ids', 'actions'], ['actions.1.type', 'actions'], ['hold.foo', 'hold']]],
+  ])('「去改」落得到地方：%s', async (_, trigger, x, paths) => {
+    Element.prototype.scrollIntoView = vi.fn(); issues = paths.map(([path]) => ({ level: 'error', code: 'bad_value', msg: `错在 ${path}`, path }))
+    rule = R({ draft: draft({ ...FULL, trigger, conditions: { op: 'and', items: [x, { op: 'or', items: [leafs.state] }] } }) }); await open(); const bs = $$('check-error').map((e) => e.querySelector('button'))
+    for (const [i, [path, want]] of paths.entries()) { document.activeElement.blur(); await click(bs[i]); expect([path, document.activeElement.dataset.path]).toEqual([path, want]) }
+  })
+  test('页面上改不了的问题（格式版本）：只说，不给「去改」', async () => { issues = [{ level: 'error', code: 'bad_schema', msg: '认不出的规则格式', path: 'schema' }]; rule.draft = draft(FULL); await open(); expect($('check-error').querySelector('button')).toBeNull() })
   test('级别、标题、多久', async () => {
     await open(); await click($('sev-info')); expect($('sev-info-tip').textContent).toContain('不会即时通知'); await type(at('actions.1.title'), ''); await type(at('hold.clear_after_s'), '90')
     await pick(document.querySelector('[aria-label="恢复要持续的单位"]'), '秒'); await wait(800)
@@ -196,6 +244,19 @@ describe('存不上、别人也在改、离开', () => {
     await open(); api.saveRuleDraft.mockRejectedValueOnce(clash()); await type(at('trigger.value'), '0.5'); await wait(800); rev = 9; rule = R({ draft: draft({ ...FULL, trigger: { ...FULL.trigger, value: 0.7 } }) })
     await click($('conflict-theirs')); expect(at('trigger.value').value).toBe('0.7'); await wait(5000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1)
   })
+  test('冲突：用我的时对方又改了 → 再问一次，带新的 rev；这中间不自动存', async () => {
+    const again = clash(); again.info = { draft_rev: 12, by: '李工', at: null }
+    await open(); api.saveRuleDraft.mockRejectedValueOnce(clash()).mockRejectedValueOnce(again); await type(at('trigger.value'), '0.5'); await wait(800); await click($('conflict-mine'))
+    expect($('rule-conflict').dataset.state).toBe('open'); expect($('rule-conflict').textContent).toContain('李工'); await wait(5000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(2)
+    await click($('conflict-mine')); expect([api.saveRuleDraft.mock.calls[2][2], sent().trigger.value]).toEqual([12, 0.5]); expect($('rule-state').textContent).toContain('草稿已保存')
+  })
+  test('还在存就换规则、离开：等这次存完才走；新规则用自己的 rev，不受上一条影响', async () => {
+    const slow = () => { let go; api.saveRuleDraft.mockImplementationOnce((s, r, v, c) => new Promise((res) => { go = () => res({ ...draft(c), rev: v + 1 }) })); return () => go() }
+    await open(); let go = slow(); await type(at('trigger.value'), '0.5'); await wait(800); rule = R({ id: 8, name: '第二条', draft: { ...draft(FULL), rev: 30 } })
+    router.push('/projects/9/automation/rules/8'); await settle(); expect([$('rule-name').textContent, api.rule.mock.calls.length]).toEqual(['压力偏低', 1]); go(); await settle(); expect($('rule-name').textContent).toBe('第二条'); expect($('rule-sentence').textContent).toBe('草稿的话，严重')
+    await wait(60000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1); await type(at('trigger.value'), '0.4'); await wait(800); expect(api.saveRuleDraft.mock.calls[1].slice(0, 3)).toEqual([9, 8, 30])
+    go = slow(); await type(at('trigger.value'), '0.3'); await wait(800); router.push('/x'); await settle(); expect($('elsewhere')).toBeNull(); go(); await settle(); expect($('elsewhere')).not.toBeNull()
+  })
   test('离开前先存完；存不上问一句，不走就留下', async () => {
     await open(); await type(at('trigger.value'), '0.5'); await router.push('/x'); await settle(); expect(sent().trigger.value).toBe(0.5); expect($('elsewhere')).not.toBeNull()
     w.unmount(); await open(); api.saveRuleDraft.mockRejectedValue(new TypeError('x')); const ask = vi.fn(() => false); vi.stubGlobal('confirm', ask); window.confirm = ask
@@ -212,6 +273,20 @@ describe('存不上、别人也在改、离开', () => {
   })
 })
 
+describe('改名、新建的其他情况', () => {
+  test('空名、超长不发；没权限、断网说在弹窗里，名字还在', async () => {
+    await open(); await click($('rule-rename')); await type($('rename-input'), '  '); expect($('rename-ok').disabled).toBe(true); await type($('rename-input'), '长'.repeat(61)); expect($('rename-err').textContent).toContain('60'); await click($('rename-ok')); expect(api.renameRule).not.toHaveBeenCalled()
+    await type($('rename-input'), '新名'); for (const [e, say] of [[new ApiError(403, 'x'), '没有权限'], [new TypeError('x'), '网络']]) { api.renameRule.mockRejectedValueOnce(e); await click($('rename-ok')); expect($('rename-err').textContent).toContain(say); expect($('rename-input').value).toBe('新名') }
+    expect($('rule-name').textContent).toBe('压力偏低')
+  })
+  test('改名还没回就换了规则：晚到的结果不改新规则的名字和弹窗', async () => {
+    for (const ok of [true, false]) {
+      let end; await open(); api.renameRule.mockImplementationOnce(() => new Promise((a, b) => { end = () => (ok ? a({ ...rule, name: '晚到' }) : b(new ApiError(403, 'x'))) })); await click($('rule-rename')); await type($('rename-input'), '晚到'); await click($('rename-ok'))
+      rule = R({ id: 8, name: '第二条' }); await router.push('/projects/9/automation/rules/8'); await settle(); expect($('rename-dialog')?.dataset.state ?? 'closed').toBe('closed'); await click($('rule-rename')); end(); await settle(); expect([$('rule-name').textContent, $('rename-input').value, $('rename-err')]).toEqual(['第二条', '第二条', null]); w.unmount(); document.body.innerHTML = ''; rule = R()
+    }
+  })
+})
+
 describe('从列表进来', () => {
   const page = (items, can_edit = true) => ({ items, page: 1, page_size: 20, total: items.length, can_edit, judging: true, judged_at: null, counts: { draft: 0, enabled: items.length, disabled: 0 } })
   async function tab(items, edit) {
@@ -224,6 +299,7 @@ describe('从列表进来', () => {
   })
   test('建不成：说原因，留在列表', async () => {
     await tab([R()]); api.createRule.mockRejectedValue(new ApiError(403, 'x')); await click($('rule-new')); expect(api.createRule).toHaveBeenCalledTimes(1); expect(toast.error.mock.calls[0][0]).toContain('没有权限'); expect(router.currentRoute.value.path).toBe('/')
+    api.createRule.mockRejectedValue(new TypeError('x')); await click($('rule-new')); expect(api.createRule).toHaveBeenCalledTimes(2); expect(toast.error.mock.calls[1][0]).toContain('网络'); expect($('rule-new').disabled).toBe(false)
   })
   test('有草稿叫「继续改」，点了进那一条；只读角色没有这些按钮', async () => {
     await tab([R(), R({ id: 8, has_draft: false })]); expect($$('rule-edit').map((b) => b.textContent.trim())).toEqual(['继续改', '修改']); await click($$('rule-edit')[1]); expect(router.currentRoute.value.path).toBe('/projects/9/automation/rules/8')

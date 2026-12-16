@@ -21,6 +21,8 @@ const ERROR_TITLE = { device_gone: '引用了不在本站的设备', point_gone:
 /** 手机上弹窗改成从底部升起的面板（界面设计 1.9）；加在 DialogContent 上 */
 export const SHEET = 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none! max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl max-md:max-h-[90svh] max-md:overflow-y-auto max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-md:data-[state=open]:zoom-in-100 max-md:data-[state=closed]:zoom-out-100 max-md:data-[state=open]:slide-in-from-bottom max-md:data-[state=closed]:slide-out-to-bottom'
 
+export const CLOSE_BIG = 'max-md:[&>[data-slot=dialog-close]]:top-1 max-md:[&>[data-slot=dialog-close]]:right-1 max-md:[&>[data-slot=dialog-close]]:grid max-md:[&>[data-slot=dialog-close]]:size-11 max-md:[&>[data-slot=dialog-close]]:place-items-center'   // 手机上右上角的叉放大到好点
+
 /** 问题清单的一条：标题优先用图上的设备「名称 + 位号」，其次问题码的中文叫法；dev = 用来在预览图上定位的设备 id */
 export function issueRow(i, devices = []) {
   const d = devices.find((x) => x.id === (i.device || i.ref) || (i.device && x.device === i.device))

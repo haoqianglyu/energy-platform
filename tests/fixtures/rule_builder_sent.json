@@ -1,0 +1,288 @@
+{
+ "threshold": {
+  "schema": "newco.rule/1",
+  "trigger": {
+   "type": "threshold",
+   "targets": [
+    1
+   ],
+   "op": ">",
+   "key": "p_outlet",
+   "value": 0.8,
+   "clear": 0.75
+  },
+  "hold": {
+   "for_s": 180,
+   "clear_after_s": 120
+  },
+  "actions": [
+   {
+    "type": "alarm",
+    "severity": "warning"
+   }
+  ],
+  "conditions": {
+   "op": "and",
+   "items": [
+    {
+     "type": "compare",
+     "op": ">=",
+     "device": 1,
+     "key": "temp",
+     "value": 40
+    },
+    {
+     "type": "period",
+     "days": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "during": [
+      "09:00",
+      "18:30"
+     ]
+    },
+    {
+     "type": "state",
+     "is": "stopped",
+     "device": 3
+    },
+    {
+     "type": "fresh",
+     "devices": [
+      "$target",
+      2
+     ],
+     "within_s": 300
+    }
+   ]
+  }
+ },
+ "state_change": {
+  "schema": "newco.rule/1",
+  "trigger": {
+   "type": "state_change",
+   "targets": [
+    1
+   ],
+   "to": "offline"
+  },
+  "hold": {
+   "for_s": 0,
+   "clear_after_s": 120
+  },
+  "actions": [
+   {
+    "type": "alarm",
+    "severity": "warning"
+   }
+  ],
+  "conditions": {
+   "op": "and",
+   "items": [
+    {
+     "type": "compare",
+     "op": ">=",
+     "device": 1,
+     "key": "temp",
+     "value": 40
+    },
+    {
+     "type": "period",
+     "days": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "during": [
+      "09:00",
+      "18:30"
+     ]
+    },
+    {
+     "type": "state",
+     "is": "stopped",
+     "device": 3
+    },
+    {
+     "type": "fresh",
+     "devices": [
+      "$target",
+      2
+     ],
+     "within_s": 300
+    }
+   ]
+  }
+ },
+ "data_gap": {
+  "schema": "newco.rule/1",
+  "trigger": {
+   "type": "data_gap",
+   "targets": [
+    1
+   ],
+   "gap_s": 900
+  },
+  "hold": {
+   "for_s": 0,
+   "clear_after_s": 120
+  },
+  "actions": [
+   {
+    "type": "alarm",
+    "severity": "warning"
+   }
+  ],
+  "conditions": {
+   "op": "and",
+   "items": [
+    {
+     "type": "compare",
+     "op": ">=",
+     "device": 1,
+     "key": "temp",
+     "value": 40
+    },
+    {
+     "type": "period",
+     "days": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "during": [
+      "09:00",
+      "18:30"
+     ]
+    },
+    {
+     "type": "state",
+     "is": "stopped",
+     "device": 3
+    },
+    {
+     "type": "fresh",
+     "devices": [
+      "$target",
+      2
+     ],
+     "within_s": 300
+    }
+   ]
+  }
+ },
+ "schedule": {
+  "schema": "newco.rule/1",
+  "trigger": {
+   "type": "schedule",
+   "days": "workday",
+   "during": [
+    "20:00",
+    "08:00"
+   ]
+  },
+  "hold": {
+   "for_s": 0,
+   "clear_after_s": 120
+  },
+  "actions": [
+   {
+    "type": "alarm",
+    "severity": "warning"
+   }
+  ],
+  "conditions": {
+   "op": "and",
+   "items": [
+    {
+     "type": "compare",
+     "op": ">=",
+     "device": 1,
+     "key": "temp",
+     "value": 40
+    },
+    {
+     "type": "period",
+     "days": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "during": [
+      "09:00",
+      "18:30"
+     ]
+    },
+    {
+     "type": "state",
+     "is": "stopped",
+     "device": 3
+    }
+   ]
+  }
+ },
+ "schedule_at": {
+  "schema": "newco.rule/1",
+  "trigger": {
+   "type": "schedule",
+   "days": "workday",
+   "at": "08:30"
+  },
+  "hold": {
+   "for_s": 0,
+   "clear_after_s": 120
+  },
+  "actions": [
+   {
+    "type": "alarm",
+    "severity": "warning"
+   }
+  ],
+  "conditions": {
+   "op": "and",
+   "items": [
+    {
+     "type": "compare",
+     "op": ">=",
+     "device": 1,
+     "key": "temp",
+     "value": 40
+    },
+    {
+     "type": "period",
+     "days": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "during": [
+      "09:00",
+      "18:30"
+     ]
+    },
+    {
+     "type": "state",
+     "is": "stopped",
+     "device": 3
+    }
+   ]
+  }
+ }
+}

@@ -2,6 +2,7 @@
 import copy
 import json
 import unittest
+from pathlib import Path
 
 from newco import device_types, rule_schema as S
 
@@ -28,6 +29,17 @@ CTX = S.Context({
     5: S.Device("box", "没有读数的箱子"),
     6: S.Device("m1", "1# 空压机电表", {"p_total": S.Point("", "kW", 1), "energy_imp_kwh": S.Point("", "kWh", 60)}),
 }, frozenset({2026}), (2026,))
+
+
+class BuilderTest(unittest.TestCase):
+    def test_what_the_builder_sends(self):
+        """搭建页填出来的规则（前端测试 web/tests/rule-builder.vitest.js 断言存的就是这几份）：格式都过。"""
+        sent = json.loads((Path(__file__).parent / "fixtures/rule_builder_sent.json").read_text(encoding="utf-8"))
+        self.assertEqual({c["trigger"]["type"] for c in sent.values()}, {"threshold", "schedule", "state_change", "data_gap"})
+        self.assertEqual({x["type"] for c in sent.values() for _, x in S.leaves(c)}, {"compare", "period", "state", "fresh"})
+        for name, c in sent.items():
+            with self.subTest(name):
+                self.assertEqual(S.check_shape(c), [])
 
 
 class CheckTest(unittest.TestCase):

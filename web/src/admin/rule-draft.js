@@ -18,6 +18,8 @@ const copy = (v) => JSON.parse(JSON.stringify(v))
 
 export const newTrigger = (type, targets = []) => ({ type, ...{ threshold: { targets, op: '<' }, schedule: { days: 'all', during: ['20:00', '08:00'] }, state_change: { targets, to: 'fault' }, data_gap: { targets, gap_s: 600 } }[type] })
 export const newLeaf = (type, targeted) => ({ type, ...{ compare: { op: '<' }, period: { days: 'workday', during: ['08:00', '20:00'] }, state: { is: 'running' }, fresh: { devices: targeted ? [TARGET] : [] } }[type] })
+/** 不取平均了，按当前读数判断（第一版不让新选平均值，接口写进来的能去掉） */
+export function plain(o) { delete o.agg; delete o.window_s }
 /** 只有读数会来回跳，要攒一会儿；别的情况一出现就算 */
 const HOLD = { threshold: 180 }
 export const blank = (type = 'threshold') => ({ schema: SCHEMA, trigger: newTrigger(type), hold: { for_s: HOLD[type] || 0, clear_after_s: 120 }, actions: [{ type: 'alarm', severity: 'warning' }] })
@@ -89,6 +91,6 @@ export function pathLabel(path) {
   const c = /^conditions\.items\.(\d+)(?:\.items\.(\d+))?/.exec(path)
   if (c) return c[2] === undefined ? `第 ${+c[1] + 1} 条条件` : `第 ${+c[1] + 1} 条条件（组）里的第 ${+c[2] + 1} 条`
   return { 'trigger.type': '出现什么情况', 'trigger.targets': '哪台设备', 'trigger.key': '哪个读数', 'trigger.op': '到什么程度', 'trigger.value': '到什么程度', 'trigger.clear': '恢复值', 'trigger.to': '变成什么状态',
-    'trigger.gap_s': '多久没有数据', 'trigger.at': '几点', 'trigger.during': '时间', 'trigger.days': '哪些天', 'hold.for_s': '连续多久', 'hold.clear_after_s': '恢复要持续' }[path]
+    'trigger.gap_s': '多久没有数据', 'trigger.keys': '指定的读数', 'trigger.window_s': '取平均的时间', 'trigger.at': '几点', 'trigger.during': '时间', 'trigger.days': '哪些天', 'hold.for_s': '连续多久', 'hold.clear_after_s': '恢复要持续' }[path]
     || (/^actions\.\d+\.severity$/.test(path) ? '告警级别' : /^actions\.\d+\.title$/.test(path) ? '告警标题' : path.startsWith('conditions') ? '条件' : '')
 }

@@ -1,6 +1,6 @@
 // 自动化 A 期 R6：提醒类规则的模拟（/api/admin/projects/{id}/automation/*）。形状照 newco/api_admin_rules.py、api_admin_rule_versions.py，后端才是最终裁决；状态存在内存里。
 // 开关：localStorage['newco.mockAutomation'] = '1'（me.js 同一个键）。种子：21（惠山一号）和 31（演示空压站，只读角色用）有 5 条；其余站没有。
-// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）。
+// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）；'conflict'：存草稿总说别人刚改过。
 const flag = (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }
 const err = (status, detail, code) => ({ status, json: { detail, code } })
 const ok = (json, status = 200) => ({ status, json })
@@ -102,7 +102,7 @@ export function rulesApi(method, p, q, body, me, visible) {
   }
   if (m[3] === 'draft') {
     if (method !== 'PUT') return err(405, 'Method Not Allowed')
-    if (body.draft_rev !== r.rev) return err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict')
+    if (body.draft_rev !== r.rev || flag('newco.mock.rulesCase') === 'conflict') return err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict')
     Object.assign(r, { draft: body.content, rev: r.rev + 1, at: ago(0), has_draft: true }); refresh(r); return ok(draftOut(r))
   }
   if (m[3] === 'disable') {

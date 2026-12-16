@@ -21,8 +21,8 @@ import RuleLeaf from '../components/automation/RuleLeaf.vue'
 import { api } from '../api.js'
 import { SEV, STATUS, ruleErr, when } from '../automation.js'
 import { crumb } from '../crumb.js'
-import { OPS, TYPES, devOpts, hasPoints, keyOpts, newLeaf, normalize, pathLabel, retype, stateOpts, unitOf, withCurrent } from '../rule-draft.js'
-import { SHEET } from '../twin.js'
+import { OPS, TYPES, devOpts, hasPoints, keyOpts, newLeaf, normalize, pathLabel, plain, retype, stateOpts, unitOf, withCurrent } from '../rule-draft.js'
+import { CLOSE_BIG, SHEET } from '../twin.js'
 import { makeAutosave, retryAfterMs, retryable } from '../twin-editor/autosave.js'
 import { makeSaver } from '../twin-editor/saver.js'
 
@@ -49,7 +49,7 @@ async function save(overwrite) {
 }
 async function load() {
   const at = cur = { sid: +route.params.id, rid: +route.params.rid }
-  autos.stop(); error.value = null; content.value = rule.value = null; dirty.value = false
+  autos.stop(); error.value = null; content.value = rule.value = ren.value = null; dirty.value = false
   try {
     const [r, p] = await Promise.all([api.rule(at.sid, at.rid), api.project(at.sid).catch(() => null)])
     const l = r.can_edit ? (await api.ruleLibrary(at.sid)).devices : []
@@ -105,10 +105,10 @@ const pathOf = (i, j) => `conditions.items.${i}${j === undefined ? '' : `.items.
 // ---------- 发布前检查 ----------
 const errors = computed(() => issues.value.filter((i) => i.level === 'error')), warns = computed(() => issues.value.filter((i) => i.level === 'warn'))
 const line = (i) => { const l = pathLabel(i.path); return l ? `${l}：${i.msg}` : i.msg }
-/** 去那一栏：找不到正好那一格就往上一级找 */
+/** 去那一栏：找不到正好那一格就往上一级找，最上面是「开始 / 条件 / 多久 / 动作」这几块；不在这几块里的（格式版本之类）页面上改不了，不给「去改」 */
+const reach = (path) => /^(trigger|conditions|hold|actions)\b/.test(path)
 function goTo(path) {
-  const alias = { 'trigger.op': 'trigger.value' }[path] || path
-  for (let p = alias; p; p = p.includes('.') ? p.slice(0, p.lastIndexOf('.')) : '') {
+  for (let p = path; p; p = p.includes('.') ? p.slice(0, p.lastIndexOf('.')) : '') {
     const el = document.querySelector(`[data-path="${CSS.escape(p)}"]`)
     if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); return }
   }
@@ -125,7 +125,7 @@ async function rename() {
   const n = ren.value, name = n.name.trim(), at = cur
   if (n.busy || !name || [...name].length > 60) return
   Object.assign(n, { busy: true, err: '' })
-  try { const r = await api.renameRule(at.sid, at.rid, name); if (at === cur) { rule.value = { ...rule.value, name: r.name }; ren.value = null } } catch (e) { if (ren.value) Object.assign(ren.value, { busy: false, err: e.code === 'already_exists' ? '本项目已经有同名的规则，换一个名字。' : ruleErr(e, '改名') }) }
+  try { const r = await api.renameRule(at.sid, at.rid, name); if (at === cur) { rule.value = { ...rule.value, name: r.name }; ren.value = null } } catch (e) { if (ren.value === n) Object.assign(n, { busy: false, err: e.code === 'already_exists' ? '本项目已经有同名的规则，换一个名字。' : ruleErr(e, '改名') }) }
 }
 const Step = (p) => h('span', { class: 'flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg bg-primary px-2 font-serif text-base font-semibold text-primary-foreground' }, p.t)
 Step.props = ['t']
@@ -171,7 +171,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
         <div class="flex min-w-0 flex-col gap-4">
           <section class="rounded-xl border bg-card">
             <div :class="HEAD"><Step t="当" /><h2 class="text-base font-semibold">出现什么情况</h2></div>
-            <div class="flex flex-col gap-4 p-4 md:p-5">
+            <div class="flex flex-col gap-4 p-4 md:p-5" data-path="trigger" tabindex="-1">
               <div class="grid grid-cols-2 gap-2 md:grid-cols-4" role="group" aria-label="出现什么情况">
                 <button v-for="([k, ic, name, x], i) in TYPES" :key="k" type="button" :aria-pressed="t.type === k" :data-testid="`type-${k}`" :data-path="i ? undefined : 'trigger.type'" class="flex flex-col gap-1 rounded-md border px-3 py-2.5 text-left text-sm" :class="t.type === k && 'border-primary bg-primary/5 ring-1 ring-primary'" @click="pickType(k)">
                   <span class="flex items-center gap-1.5 font-medium" :class="t.type === k && 'text-primary'"><component :is="ic" class="size-4" />{{ name }}</span><span class="text-[13px] text-muted-foreground">{{ x }}</span></button>
@@ -186,11 +186,11 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
                 <div :class="FIELD"><span class="text-muted-foreground">哪台设备</span><PickMany :model-value="targets" :options="devs" label="哪台设备" path="trigger.targets" :bad="bad('trigger.targets')" data-testid="rule-targets" @update:model-value="(v) => (t.targets = v)" /><span class="text-[13px] text-muted-foreground">可以选多台，每台分开判断</span><FieldMsg path="trigger.targets" /></div>
                 <template v-if="t.type === 'threshold'">
                   <div :class="FIELD"><span class="text-muted-foreground">哪个读数</span><Pick v-model="t.key" :options="keys" :hint="targets.length ? '请选择' : '先选设备'" aria-label="哪个读数" :aria-invalid="bad('trigger.key')" data-path="trigger.key" /><FieldMsg path="trigger.key" /></div>
-                  <div :class="FIELD"><span class="text-muted-foreground">到什么程度</span><div class="flex items-center gap-2"><Pick v-model="t.op" class="w-24 max-md:flex-1" :options="OPS" aria-label="比较" /><NumField v-model="t.value" aria-label="数值" :aria-invalid="bad('trigger.value')" data-path="trigger.value" /><span class="text-muted-foreground">{{ unit }}</span></div>
-                    <span v-if="t.agg === 'avg'" class="text-[13px] text-muted-foreground" data-testid="trigger-avg">按最近 {{ t.window_s / 60 }} 分钟的平均值判断</span><FieldMsg path="trigger.value" /><FieldMsg path="trigger.window_s" /></div>
+                  <div :class="FIELD"><span class="text-muted-foreground">到什么程度</span><div class="flex items-center gap-2"><Pick v-model="t.op" class="w-24 max-md:flex-1" :options="OPS" aria-label="比较" :aria-invalid="bad('trigger.op')" data-path="trigger.op" /><NumField v-model="t.value" aria-label="数值" :aria-invalid="bad('trigger.value')" data-path="trigger.value" /><span class="text-muted-foreground">{{ unit }}</span></div>
+                    <span v-if="t.agg === 'avg'" class="text-[13px] text-muted-foreground" data-testid="trigger-avg">按最近 {{ t.window_s / 60 }} 分钟的平均值判断，<button type="button" class="font-medium text-primary underline underline-offset-4 max-md:min-h-10" data-path="trigger.window_s" @click="plain(t)">改成按当前读数</button></span><FieldMsg path="trigger.value" /><FieldMsg path="trigger.window_s" /></div>
                 </template>
                 <div v-else-if="t.type === 'state_change'" :class="FIELD"><span class="text-muted-foreground">变成什么状态</span><Pick v-model="t.to" :options="stateOpts(lib, targets, t.to)" aria-label="变成什么状态" :aria-invalid="bad('trigger.to')" data-path="trigger.to" /><FieldMsg path="trigger.to" /></div>
-                <div v-else-if="t.type === 'data_gap'" :class="FIELD"><span class="text-muted-foreground">多久没有数据</span><Duration v-model="t.gap_s" label="多久没有数据" path="trigger.gap_s" :bad="bad('trigger.gap_s')" /><span v-if="t.keys?.length" class="text-[13px] text-muted-foreground" data-testid="trigger-keys">只看 {{ t.keys.length }} 个指定的读数，其中一个断了就算</span><FieldMsg path="trigger.gap_s" /><FieldMsg path="trigger.keys" deep /></div>
+                <div v-else-if="t.type === 'data_gap'" :class="FIELD"><span class="text-muted-foreground">多久没有数据</span><Duration v-model="t.gap_s" label="多久没有数据" path="trigger.gap_s" :bad="bad('trigger.gap_s')" /><span v-if="t.keys?.length" class="text-[13px] text-muted-foreground" data-testid="trigger-keys">只看 {{ t.keys.length }} 个指定的读数，其中一个断了就算，<button type="button" class="font-medium text-primary underline underline-offset-4 max-md:min-h-10" data-path="trigger.keys" @click="delete t.keys">改成看整台设备</button></span><FieldMsg path="trigger.gap_s" /><FieldMsg path="trigger.keys" deep /></div>
               </div>
               <template v-if="t.type === 'schedule'"><FieldMsg v-for="k in ['at', 'during', 'days']" :key="k" :path="`trigger.${k}`" /></template>
             </div>
@@ -201,7 +201,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
             <div class="flex flex-col gap-3 p-4 md:p-5" data-path="conditions" tabindex="-1">
               <p v-if="!conds.length" class="text-sm text-muted-foreground" data-testid="conds-none">没有别的条件。需要的话可以加，比如只在工作时间才算。</p>
               <template v-for="(x, i) in conds" :key="keyOf(x)">
-                <div v-if="x.items" class="rounded-lg border bg-muted/40 p-3" data-testid="cond-group">
+                <div v-if="x.items" class="rounded-lg border bg-muted/40 p-3" data-testid="cond-group" :data-path="pathOf(i)" tabindex="-1">
                   <div class="flex items-center gap-2"><span class="text-sm font-medium max-md:hidden">一组条件</span><AnyAll v-model="x.op" label="这一组" /><Button variant="ghost" size="sm" class="ml-auto shrink-0 text-muted-foreground max-md:h-11 max-md:px-1" @click="remove(conds, i)">删掉这组</Button></div>
                   <div class="mt-3 flex flex-col">
                     <template v-for="(y, j) in x.items" :key="keyOf(y)"><div v-if="j" class="py-1 pl-4 text-[13px] text-muted-foreground">{{ x.op === 'or' ? '或者' : '并且' }}</div>
@@ -214,7 +214,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
               <FieldMsg path="conditions" />
               <div class="flex flex-wrap gap-2"><Button variant="outline" size="sm" class="max-md:h-11 max-md:flex-1" data-testid="cond-add" @click="add(leaf('compare'))"><Plus />加一条</Button><Button variant="outline" size="sm" class="max-md:h-11 max-md:flex-1" data-testid="cond-add-group" @click="add({ op: 'or', items: [leaf('compare')] })"><ListPlus />加一组</Button></div>
             </div>
-            <div class="grid gap-x-6 gap-y-4 border-t px-4 py-4 text-sm md:grid-cols-2 md:px-5">
+            <div class="grid gap-x-6 gap-y-4 border-t px-4 py-4 text-sm md:grid-cols-2 md:px-5" data-path="hold" tabindex="-1">
               <div><div class="font-medium">连续多久才算</div><Duration :model-value="content.hold.for_s ?? 0" class="mt-2" label="连续多久" path="hold.for_s" :bad="bad('hold.for_s')" @update:model-value="(v) => (content.hold.for_s = v)" /><p class="mt-1.5 text-[13px] text-muted-foreground">上面的情况一直没断，才产生告警。填 0 就是一出现就算。</p><FieldMsg path="hold.for_s" /></div>
               <div><div class="font-medium">怎样算恢复</div>
                 <div v-if="t.type === 'threshold'" class="mt-2 flex flex-wrap items-center gap-2"><span>{{ keyName }}回到</span><NumField v-model="t.clear" aria-label="恢复值" :aria-invalid="bad('trigger.clear')" data-path="trigger.clear" :placeholder="String(t.value ?? '')" /><span>{{ unit }} {{ low ? '以上' : '以下' }}{{ conds.length ? '，或者别的条件不满足了' : '' }}</span></div>
@@ -226,7 +226,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
 
           <section class="rounded-xl border bg-card">
             <div :class="HEAD"><Step t="就" /><h2 class="text-base font-semibold">要做什么</h2></div>
-            <div class="flex flex-col gap-3 p-4 md:p-5">
+            <div class="flex flex-col gap-3 p-4 md:p-5" data-path="actions" tabindex="-1">
               <div class="rounded-lg border p-4">
                 <div class="flex items-center gap-2 text-sm font-medium"><BellRing class="size-4" />产生一条告警</div>
                 <div class="mt-3 grid gap-x-3 gap-y-4 md:grid-cols-[auto_minmax(0,1fr)]">
@@ -247,7 +247,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
           <section class="rounded-xl border bg-card text-sm" data-testid="rule-checks">
             <div class="border-b px-4 py-3 font-semibold">发布前检查</div>
             <ul class="flex flex-col gap-3 px-4 py-3">
-              <li v-for="i in errors" :key="i.path + i.msg" class="flex gap-2" data-testid="check-error"><CircleX class="mt-0.5 size-4 shrink-0 text-destructive" /><span class="min-w-0">{{ line(i) }} <button type="button" class="font-medium text-primary underline underline-offset-4 max-md:min-h-10 max-md:px-1.5" @click="goTo(i.path)">去{{ i.code === 'missing' ? '填' : '改' }}</button></span></li>
+              <li v-for="i in errors" :key="i.path + i.msg" class="flex gap-2" data-testid="check-error"><CircleX class="mt-0.5 size-4 shrink-0 text-destructive" /><span class="min-w-0">{{ line(i) }} <button v-if="reach(i.path)" type="button" class="font-medium text-primary underline underline-offset-4 max-md:min-h-10 max-md:px-1.5" @click="goTo(i.path)">去{{ i.code === 'missing' ? '填' : '改' }}</button></span></li>
               <li v-if="!errors.length" class="flex gap-2" data-testid="check-ok"><CircleCheck class="mt-0.5 size-4 shrink-0 text-success-ink" />设备和读数都能用</li>
               <li v-for="i in warns" :key="i.path + i.msg" class="flex gap-2" data-testid="check-warn"><TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning-ink" /><span class="min-w-0">{{ line(i) }}</span></li>
               <li class="flex gap-2"><TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning-ink" /><span>通知方式待定，告警先只显示在告警中心</span></li>
@@ -258,13 +258,13 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
     </template>
 
     <Dialog v-model:open="cfOpen">
-      <DialogContent :class="['sm:max-w-md', SHEET]" data-testid="rule-conflict">
+      <DialogContent :class="['sm:max-w-md', SHEET, CLOSE_BIG]" data-testid="rule-conflict">
         <DialogHeader><DialogTitle>别人刚改过这份草稿</DialogTitle><DialogDescription>{{ saver.conflict?.by || '有人' }}{{ saver.conflict?.at ? ` ${when(saver.conflict.at)} ` : '' }}改过、或者发布了这条规则。你刚才的改动还没存进去，选一份留下。</DialogDescription></DialogHeader>
         <DialogFooter><Button variant="outline" class="max-md:h-11" data-testid="conflict-theirs" :disabled="cfBusy" @click="load()">用对方的，丢掉我的</Button><Button class="max-md:h-11" data-testid="conflict-mine" :disabled="cfBusy" @click="mine">用我的覆盖</Button></DialogFooter>
       </DialogContent>
     </Dialog>
     <Dialog :open="!!ren" @update:open="(v) => { if (!v) ren = null }">
-      <DialogContent v-if="ren" :class="['sm:max-w-md', SHEET]">
+      <DialogContent v-if="ren" :class="['sm:max-w-md', SHEET, CLOSE_BIG]" data-testid="rename-dialog">
         <DialogHeader><DialogTitle>改名字</DialogTitle><DialogDescription>改了马上生效，不用重新发布；以前的告警也显示新名字。</DialogDescription></DialogHeader>
         <form class="flex flex-col gap-4" @submit.prevent="rename">
           <Input v-model="ren.name" aria-label="规则名" class="max-md:h-11" data-testid="rename-input" /><p v-if="ren.err || [...ren.name.trim()].length > 60" class="text-sm text-destructive" role="alert" data-testid="rename-err">{{ ren.err || '名字最多 60 个字' }}</p>

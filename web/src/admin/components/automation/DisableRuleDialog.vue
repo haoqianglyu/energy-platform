@@ -8,9 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '../../api.js'
 import { ruleErr } from '../../automation.js'
-import { SHEET } from '../../twin.js'
+import { CLOSE_BIG, SHEET } from '../../twin.js'
 
-const CLOSE_BIG = 'max-md:[&>[data-slot=dialog-close]]:top-1 max-md:[&>[data-slot=dialog-close]]:right-1 max-md:[&>[data-slot=dialog-close]]:grid max-md:[&>[data-slot=dialog-close]]:size-11 max-md:[&>[data-slot=dialog-close]]:place-items-center'   // 手机上右上角的叉放大到好点
 const props = defineProps({ rule: { type: Object, default: null }, sid: { type: [Number, String], required: true }, onSaved: { type: Function, required: true }, onGone: { type: Function, required: true } })
 const emit = defineEmits(['close'])
 const shown = ref(null), reason = ref(''), open = ref(null), busy = ref(false), err = ref('')   // shown：关闭动画期间标题不变空；open：开着几条告警，null = 还不知道（在取，或没取到）
