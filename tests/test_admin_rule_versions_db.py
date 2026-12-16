@@ -3,6 +3,7 @@ import json
 import os
 import unittest
 import uuid
+from pathlib import Path
 from unittest import mock
 
 from newco import api  # noqa: F401 —— 先加载 api，再取路由模块（它们互相引用）
@@ -24,18 +25,48 @@ class SummaryTest(unittest.TestCase):
             ("内容没有变化", rule(low(), for_s=300)),
             ("开始：出口压力低于 0.6 MPa → 出口压力低于 0.5 MPa；连续多久：5 分钟 → 10 分钟", rule(low(value=0.5), for_s=600)),
             ("恢复值：没填 → 0.62；恢复要持续：2 分钟 → 0 秒", rule(low(clear=0.62), for_s=300, clear_after_s=0)),
-            ("条件：0 条 → 1 条；级别：严重 → 警告", rule(low(), [run], for_s=300, sev="warning")),
-            ("告警标题：自动 → 压力低；改了通知", rule(low(), for_s=300, actions=[{"type": "alarm", "severity": "critical", "title": "压力低"}, {"type": "notify"}])),
+            ("新增条件：1# 空压机正在运行；级别：严重 → 警告", rule(low(), [run], for_s=300, sev="warning")),
+            ("告警标题：自动 → 压力低；通知：有改动", rule(low(), for_s=300, actions=[{"type": "alarm", "severity": "critical", "title": "压力低"}, {"type": "notify"}])),
         ):
             self.assertEqual(C.summary(base, new, NAMES), want)
         self.assertEqual(C.summary(None, base, NAMES), "第一版")
         self.assertEqual(C.summary(rule(low(clear=1234567)), rule(low(clear=1234568)), NAMES), "恢复值：1234567 → 1234568")   # 大数不写成 1.23457e+06
         two = [run, {"type": "state", "device": 2, "is": "stopped"}]
-        self.assertEqual(C.summary(rule(conds=two), rule(conds=two, op="or"), NAMES), "改了条件")
+        self.assertEqual(C.summary(rule(conds=two), rule(conds=two, op="or"), NAMES), "几个条件：全部满足 → 满足一条就行")
         many = C.Names({i: f"设备{i}" for i in range(1, 9)})
         a, b = (rule({"type": "state_change", "targets": t, "to": "running"}) for t in ([1, 2, 3, 4], [1, 2, 3, 5]))
-        self.assertEqual(C.summary(a, b, many), "改了开始的设备或时间")
+        self.assertEqual(C.summary(a, b, many), "开始：改了设备或时间")
         self.assertEqual((len(C.clip("x" * 2000, 1000)), C.clip("ab", 2)), (1000, "ab"))
+
+    def test_changes(self):
+        """逐条列出来，给搭建页和发布确认看。"""
+        run, stop = ({"type": "state", "device": 2, "is": x} for x in ("running", "stopped"))
+        day = {"type": "period", "days": "workday", "during": ["08:00", "20:00"]}
+        cold = {"type": "compare", "device": 1, "key": "p_outlet", "op": "<", "value": 0.65, "agg": "avg", "window_s": 300}
+        one = {"op": "or", "items": [run, cold]}
+        says = "出口压力 5 分钟平均值低于 0.65 MPa，或者1# 空压机正在运行"
+        for want, a, b in (
+            ([("新增条件", "", says), ("新增条件", "", "工作日 08:00 到 20:00")], rule(low()), rule(low(), [day, one])),
+            ([("去掉条件", says, "")], rule(low(), [day, one]), rule(low(), [day])),
+            ([("去掉条件", "1# 空压机正在运行", ""), ("新增条件", "", "1# 空压机停着")], rule(low(), [day, run]), rule(low(), [day, stop])),
+            ([("新增条件", "", "1# 空压机停着"), ("几个条件", "全部满足", "满足一条就行")], rule(low(), [run]), rule(low(), [run, stop], op="or")),
+            ([("去掉条件", "1# 空压机正在运行", "")], rule(low(), [run, run, stop]), rule(low(), [stop, run])),
+            ([("恢复值", "0.62", "没填")], rule(low(clear=0.62)), rule(low())),
+            ([], rule(low(), [day, run]), rule(low(), [run, day])),
+        ):
+            with self.subTest(want=want):
+                self.assertEqual(C.changes(a, b, NAMES), want)
+        t = {"type": "schedule", "days": "workday", "at": "08:00"}   # 开始也是时间：照样分得开
+        self.assertEqual(C.changes(rule(t), rule(t, [day, run]), NAMES), [("新增条件", "", "工作日 08:00 到 20:00"), ("新增条件", "", "1# 空压机正在运行")])
+
+    def test_changes_contract(self):
+        """前端模拟接口（web/src/api/mockRules.js 的 diff）拿同一份对：两边列出来的一样。意思一样的反过来比也是没改。"""
+        names = C.Names({1: "出口总管压力变送器", 2: "储气罐压力变送器", 3: "1# 空压机", 4: "1# 空压机电表"}, frozenset({"p_outlet", "p_tank"}))
+        for x in json.loads((Path(__file__).parent / "fixtures/rule_changes_cases.json").read_text(encoding="utf-8")):
+            with self.subTest(x["what"]):
+                self.assertEqual(S.check_shape(x["old"]) + S.check_shape(x["new"]), [])
+                self.assertEqual([list(i) for i in C.changes(x["old"], x["new"], names)], x["want"])
+                self.assertEqual(bool(C.changes(x["new"], x["old"], names)), bool(x["want"]))
 
     def test_same_meaning_is_no_change(self):
         """写不写都一样的内容不报改动；意思真变了的要报。"""
@@ -57,6 +88,8 @@ class SummaryTest(unittest.TestCase):
             (rule(conds=[run]), rule(conds=[run], op="or")),
             (rule(conds=[run, stop]), rule(conds=[run, {"op": "or", "items": [stop]}])),
             (rule(conds=[run, stop]), rule(conds=[stop, run])),
+            (rule(conds=[run, stop, cmp_]), rule(conds=[run, {"op": "and", "items": [stop, cmp_]}])),
+            (rule(conds=[run, stop, cmp_], op="or"), rule(conds=[{"op": "or", "items": [cmp_, run]}, stop], op="or")),
             (rule(conds=[run, stop], op="or"), rule(conds=[{"op": "or", "items": [stop, run]}])),
             (rule(conds=[{"type": "fresh", "devices": [1, 2]}]), rule(conds=[{"type": "fresh", "devices": [2, 1], "within_s": 180}])),
             ({**rule(), "conditions": None}, {**rule(), "conditions": {"op": "or", "items": []}}),
@@ -72,6 +105,8 @@ class SummaryTest(unittest.TestCase):
             (rule({**t, "days": "workday"}), rule({**t, "days": "workday", "calendar": False})),
             (rule(conds=[run, stop]), rule(conds=[stop, {"op": "or", "items": [run, cmp_]}])),
             (rule(conds=[run, stop]), rule(conds=[run, stop], op="or")),
+            (rule(conds=[run, stop, cmp_]), rule(conds=[run, {"op": "or", "items": [stop, cmp_]}])),
+            (rule(conds=[run, stop, cmp_], op="or"), rule(conds=[run, {"op": "and", "items": [stop, cmp_]}], op="or")),
             (rule(conds=[run, stop]), rule(conds=[{"op": "or", "items": [stop, run]}])),
             (rule(conds=[{"type": "fresh", "devices": [1]}]), rule(conds=[{"type": "fresh", "devices": [1], "within_s": 60}])),
             (rule(low()), rule(low(value=0))),
@@ -108,6 +143,19 @@ class VersionsApiTest(RulesApiBase):
     def last_audit(self):
         return self.q("SELECT action, detail FROM audit_log WHERE id > %s ORDER BY id DESC LIMIT 1", self.audit0)
 
+    def test_draft_says_what_changed(self):
+        """草稿带「和现行版本比改了什么」；没填完、没有草稿、从没发布过的不比；现行版本换了就跟新的比。"""
+        rid = self.make()
+        get = lambda i=rid: self.req("A", "GET", f"/rules/{i}", want=200).json()["draft"]  # noqa: E731
+        self.assertEqual((get()["content"], get()["changes"]), (None, None))
+        rev = self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": get()["rev"], "content": self.content(value=0.5)}, 200).json()
+        self.assertEqual([c[0] for c in rev["changes"]], ["开始"])
+        self.assertTrue(rev["changes"][0][2].endswith("低于 0.5 MPa"))
+        self.assertEqual(get()["changes"], rev["changes"])
+        self.assertEqual(self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": rev["rev"], "content": self.content()}, 200).json()["changes"], [])
+        self.assertIsNone(self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": rev["rev"] + 1, "content": {"schema": S.SCHEMA}}, 200).json()["changes"])
+        self.assertIsNone(get(self.create("zz 没发布过", self.content())["id"])["changes"])
+
     def test_permission_matrix(self):
         rid, draft = self.make(), self.create("zz 没发布")["id"]
         calls = {("POST", "/publish"): {"draft_rev": 99}, ("POST", "/rollback"): {"seq": 9, "confirm": "zz 规则"}, ("POST", "/disable"): {"reason": "zz"}, ("POST", "/enable"): None,
@@ -135,6 +183,7 @@ class VersionsApiTest(RulesApiBase):
         rid = self.create("zz 规则", self.content(), "A")["id"]
         self.assertEqual(self.post(rid, "publish", {"draft_rev": 0}, 409)["code"], "draft_conflict")
         r = self.post(rid, "publish", {"draft_rev": 1, "note": " 试运行 "})
+        self.assertIsNone(r["rule"]["draft"]["changes"])
         self.assertEqual((r["seq"], r["summary"], r["issues"], r["rule"]["status"], r["rule"]["draft"]["content"], r["rule"]["draft"]["rev"], r["rule"]["content"]),
                          (1, "第一版", [], "enabled", None, 2, self.content()))
         self.assertEqual(self.post(rid, "publish", {"draft_rev": 2}, 409)["code"], "state_changed")   # 没有草稿

@@ -50,6 +50,39 @@ function parts(c, action = true) {
   return action ? [...out, ['，就产生一条', ''], [`${{ critical: '严重', warning: '警告', info: '提示' }[sev]}级告警`, sev], ['。', '']] : out
 }
 
+/** 去掉写不写都一样的部分（同 rule_core._same），只用来比两版 */
+function tidy(x) {
+  if (Array.isArray(x)) return x.map(tidy)
+  if (!x || typeof x !== 'object') return x
+  const o = Object.fromEntries(Object.entries(x).filter(([k, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length) && !(k === 'agg' && v === 'last') && !(k === 'within_s' && v === 180)).map(([k, v]) => [k, tidy(v)]).sort(([p], [q]) => (p < q ? -1 : 1)))
+  for (const k of ['targets', 'devices', 'keys', 'days']) if (Array.isArray(o[k])) o[k] = o[k].sort()
+  if (o.days === 'all' || o.days?.length === 7 && Array.isArray(o.days)) delete o.days
+  if (!['workday', 'offday'].includes(o.days) || o.calendar === true) delete o.calendar
+  if (x.items) {
+    o.items = (o.items || []).flatMap((v) => (v.items && (v.items.length === 1 || v.op === x.op) ? v.items : [v])).sort((p, q) => (JSON.stringify(p) < JSON.stringify(q) ? -1 : 1))
+    if (o.items.length === 1 && o.items[0].items) return o.items[0]
+    if (o.items.length < 2) delete o.op
+  }
+  return o
+}
+/** 两版差在哪，项目和说法同 rule_core.changes（tests/fixtures/rule_changes_cases.json 两边都拿来对） */
+export function diff(a, b) {
+  if (!a || !b || !parts(a) || !parts(b)) return null
+  a = tidy(a); b = tidy(b)
+  const out = [], J = JSON.stringify, put = (k, p, q) => p !== q && out.push([k, p, q]), val = (v) => (v == null ? '没填' : String(v)), al = (c) => c.actions.find((i) => i.type === 'alarm')
+  const start = (c) => parts({ ...c, conditions: undefined }, false)[0][0], bare = ({ clear: _c, ...t }) => J(t), rest = (c) => J(c.actions.filter((i) => i.type !== 'alarm'))
+  const say = (x) => { const s = parts({ ...a, conditions: { op: 'and', items: [x] } }, false)[2][0]; return s[0] === '（' && s.at(-1) === '）' ? s.slice(1, -1) : s }
+  put('开始', start(a), start(b)); if (!out.length && bare(a.trigger) !== bare(b.trigger)) out.push(['开始', '', '改了设备或时间'])
+  put('恢复值', val(a.trigger.clear), val(b.trigger.clear))
+  const added = [...(b.conditions?.items || [])]
+  for (const x of a.conditions?.items || []) { const i = added.findIndex((y) => J(y) === J(x)); if (i < 0) out.push(['去掉条件', say(x), '']); else added.splice(i, 1) }
+  added.forEach((x) => out.push(['新增条件', '', say(x)]))
+  const op = (c) => (c.conditions?.op === 'or' ? '满足一条就行' : '全部满足'), SEVN = { critical: '严重', warning: '警告', info: '提示' }
+  put('几个条件', op(a), op(b)); put('连续多久', dur(a.hold?.for_s || 0), dur(b.hold?.for_s || 0)); put('恢复要持续', dur(a.hold?.clear_after_s ?? 120), dur(b.hold?.clear_after_s ?? 120))
+  put('级别', SEVN[al(a).severity], SEVN[al(b).severity]); put('告警标题', al(a).title || '自动', al(b).title || '自动'); if (rest(a) !== rest(b)) out.push(['通知', '', '有改动'])
+  return out
+}
+
 function seed(sid) {
   if (db.has(sid)) return db.get(sid)
   const r = (name, status, severity, sentence, kw = {}) => ({ id: nextId++, rev: 1, at: ago(2), content: null, draft: null, name, status, severity, sentence, seq: status === 'draft' ? null : 1, has_draft: status === 'draft',
@@ -68,13 +101,13 @@ function seed(sid) {
 
 export function rulesApi(method, p, q, body, me, visible) {
   const lib = p.match(/^\/admin\/projects\/(\d+)\/automation\/library$/)
-  const m = lib || p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable|draft))?)?$/)
+  const m = lib || p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable|draft|publish))?)?$/)
   if (!m) return null
   if (!flag('newco.mockAutomation')) return err(404, '功能未开启', 'feature_disabled')
   const sid = +m[1], edit = me?.caps?.automation?.access === 'rw'
   if (!visible(sid)) return err(404, '项目不存在', 'not_found')
   if (lib) return edit ? ok({ devices: DEVS }) : err(403, 'forbidden', 'forbidden')
-  const rows = seed(sid), draftOut = (r) => ({ rev: r.rev, content: r.draft, sentence: parts(r.draft), issues: r.draft ? check(r.draft) : [], by: r.draft ? '张工' : null, at: r.draft ? r.at : null, base_seq: r.seq })
+  const rows = seed(sid), draftOut = (r) => ({ rev: r.rev, content: r.draft, sentence: parts(r.draft), issues: r.draft ? check(r.draft) : [], by: r.draft ? '张工' : null, at: r.draft ? r.at : null, base_seq: r.seq, changes: diff(r.content, r.draft) })
   const out = (r) => ({ ...r, has_draft: edit && r.has_draft, parts: parts(r.content), draft: edit ? draftOut(r) : null, can_edit: edit })
   const refresh = (r) => { const c = r.content || r.draft; r.sentence = parts(c, false)?.map(([x]) => x).join('') || null; r.severity = r.sentence && c.actions.find((a) => a.type === 'alarm').severity }
   const taken = (name, r) => rows.some((x) => x !== r && x.name === name)
@@ -95,14 +128,31 @@ export function rulesApi(method, p, q, body, me, visible) {
   if (!r || (!edit && r.status === 'draft')) return err(404, '规则不存在', 'not_found')
   if (!m[3] && method === 'GET') return ok(out(r))
   if (!edit) return err(403, 'forbidden', 'forbidden')
+  const stale = (v) => (+v === r.rev && flag('newco.mock.rulesCase') !== 'conflict' ? null : err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict'))
+  if (!m[3] && method === 'DELETE') {
+    if (r.seq) return err(409, '发布过的规则不能删，不用了就停用', 'conflict')
+    return stale(q.get('draft_rev')) || (rows.splice(rows.indexOf(r), 1), ok({ ok: true }))
+  }
   if (!m[3]) {
     if (method !== 'PATCH') return err(405, 'Method Not Allowed')
     if (taken(body.name, r)) return err(409, '本项目已经有同名的规则', 'already_exists')
     r.name = body.name; return ok(out(r))
   }
+  if (m[3] === 'publish') {
+    if (stale(body.draft_rev)) return stale(body.draft_rev)
+    if (!r.draft) return err(409, '没有改动可以发布', 'state_changed')
+    if (check(r.draft).length) return err(422, check(r.draft), 'rule_invalid')
+    Object.assign(r, { content: r.draft, draft: null, has_draft: false, rev: r.rev + 1, seq: (r.seq || 0) + 1, status: 'enabled', disabled_reason: null, disabled_by: null, disabled_at: null }); refresh(r)
+    return ok({ seq: r.seq, summary: '', issues: [], rule: out(r) }, 201)
+  }
+  if (m[3] === 'draft' && method === 'DELETE') {
+    if (!r.seq) return err(409, '规则从没发布过', 'conflict')
+    if (stale(q.get('draft_rev'))) return stale(q.get('draft_rev'))
+    Object.assign(r, { draft: null, has_draft: false, rev: r.rev + 1 }); return ok(out(r))
+  }
   if (m[3] === 'draft') {
     if (method !== 'PUT') return err(405, 'Method Not Allowed')
-    if (body.draft_rev !== r.rev || flag('newco.mock.rulesCase') === 'conflict') return err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict')
+    if (stale(body.draft_rev)) return stale(body.draft_rev)
     Object.assign(r, { draft: body.content, rev: r.rev + 1, at: ago(0), has_draft: true }); refresh(r); return ok(draftOut(r))
   }
   if (m[3] === 'disable') {

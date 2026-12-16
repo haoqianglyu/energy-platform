@@ -13894,6 +13894,13 @@
                 "at": "2026-12-16T10:00:00+08:00",
                 "base_seq": 2,
                 "by": "张工",
+                "changes": [
+                  [
+                    "连续多久",
+                    "3 分钟",
+                    "5 分钟"
+                  ]
+                ],
                 "content": {
                   "schema": "newco.rule/1"
                 },
@@ -13950,6 +13957,13 @@
             "at": "2026-12-16T10:00:00+08:00",
             "base_seq": 2,
             "by": "张工",
+            "changes": [
+              [
+                "连续多久",
+                "3 分钟",
+                "5 分钟"
+              ]
+            ],
             "content": {
               "schema": "newco.rule/1"
             },
@@ -14000,6 +14014,26 @@
             ],
             "description": "最后保存人",
             "title": "By"
+          },
+          "changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "和现行版本比改了什么：[哪一项, 原来, 现在]，没有的一边是空串；[] = 没有变化；从没发布过、没有草稿、没填完为 null",
+            "title": "Changes"
           },
           "content": {
             "anyOf": [
@@ -14055,7 +14089,8 @@
           "issues",
           "by",
           "at",
-          "base_seq"
+          "base_seq",
+          "changes"
         ],
         "title": "RuleDraft",
         "type": "object"
@@ -14301,6 +14336,13 @@
               "at": "2026-12-16T10:00:00+08:00",
               "base_seq": 2,
               "by": "张工",
+              "changes": [
+                [
+                  "连续多久",
+                  "3 分钟",
+                  "5 分钟"
+                ]
+              ],
               "content": {
                 "schema": "newco.rule/1"
               },
@@ -14670,6 +14712,13 @@
                 "at": "2026-12-16T10:00:00+08:00",
                 "base_seq": 2,
                 "by": "张工",
+                "changes": [
+                  [
+                    "连续多久",
+                    "3 分钟",
+                    "5 分钟"
+                  ]
+                ],
                 "content": {
                   "schema": "newco.rule/1"
                 },
