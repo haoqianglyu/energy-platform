@@ -24,7 +24,7 @@ def static() -> str:
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    from . import judge, probe  # noqa: F401  能 import 就行
+    from . import judge, probe, watch  # noqa: F401  能 import 就行
     k = Ed25519PrivateKey.generate()
     sig = k.sign(b"newco")
     k.public_key().verify(sig, b"newco")

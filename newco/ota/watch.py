@@ -1,0 +1,113 @@
+"""升级器主流程的后半，切换之后由新槽位的升级器接着跑：试运行 → 确认或回滚；回滚之后旧槽位的升级器做对照。
+
+判定在 judge.py，这里管多久看一次、什么时候探测、什么时候落盘，以及告诉守卫「升级器还在转」。
+"""
+from __future__ import annotations
+
+import logging
+import os
+
+from .judge import Control, Meter, Trial, read_health
+from .updater import FRESH_S, SAVE_S, TICK_S, Flow
+
+log = logging.getLogger("ota")
+
+REPORT_S, PROBE_S = 300, 60
+
+
+class Updater(Flow):
+    # ------------------------------------------------------------ 试运行
+    def trial(self) -> str | None:
+        t = self.slots.st["task"]
+        tr = Trial(Meter(data=t.get("base")), bool(t.get("push_up")), str(self.lay.slot(self.lay.cur()).resolve()), t["seq"], t.get("trial"))
+        self.meter, self.waiting = tr.m, ""
+        pub_n = self.publish()
+        ticks = self.lay.trial / "ticks"
+        last = saved = self.clock()
+        probed, probe_ok = float("-inf"), None
+        while True:
+            if not self.lay.trial.exists():
+                return self.look_again()  # 守卫抢先回滚了（随后会重启本进程）
+            if do := self.command():
+                return do
+            now = self.clock()
+            if not tr.want_probe():
+                probe_ok = None
+            elif now - probed >= PROBE_S:
+                probe_ok, probed = self.probe(), now
+            now = self.clock()
+            v = tr.step(read_health(self.health), now - last, self.boot, pub_n, probe_ok)
+            last = now
+            if v.action == "pass":
+                why = self.check_self(self.slots.st["task"])
+                if why == "":
+                    return self.confirm(tr)
+                if why:
+                    return self.roll_back(f"updater_selftest: {why}", tr)
+                v = v._replace(waiting="network")
+            elif v.action == "rollback":
+                return self.roll_back(v.reason, tr, v.control)
+            elif v.action == "restart":
+                log.warning("新版本的采集程序没有起来，重启一次")
+                self.sysctl("restart", "newco-gateway")
+            if now - saved >= SAVE_S:
+                saved = now
+                self.task(trial=tr.dump())
+                with self.lay.lock():        # 告诉守卫：升级器还在转
+                    if ticks.exists():
+                        os.truncate(ticks, 0)
+            self.wait_for(v.waiting)
+            if now - self.t_report >= REPORT_S:
+                self.publish()
+            self.sleep(TICK_S)
+
+    def confirm(self, tr: Trial) -> str:
+        self.task(stats={**(self.slots.st["task"].get("stats") or {}), "trial": tr.m.stats()})
+        if not self.slots.commit():
+            return self.look_again()
+        log.info("新版本确认")
+        self.publish()
+        return "idle"
+
+    def roll_back(self, reason: str, tr: Trial | None = None, control: dict | None = None) -> str | None:
+        log.error("试运行不通过，换回旧版本：%s", reason)
+        self.task(check=control, **({"stats": {**(self.slots.st["task"].get("stats") or {}), "trial": tr.m.stats()}} if tr else {}))
+        if not self.slots.rollback(reason):
+            return self.look_again()
+        return self.restarted()
+
+    # ------------------------------------------------------------ 回滚之后
+    def control(self) -> str:
+        t, slot = self.slots.st["task"], str(self.lay.slot(self.lay.cur()).resolve())
+        self.publish()
+        self.right_slot(slot)
+        spec, result = t.get("check"), "n/a"
+        if spec and t.get("base") and t.get("reason", "").startswith(f"{spec['code']}:"):      # 守卫抢先回滚的，原因对不上，不对照
+            c, last = Control(Meter(data=t["base"]), spec, t.get("control")), self.clock()
+            while True:
+                now = self.clock()
+                if r := c.step(read_health(self.health), now - last, self.boot, slot):
+                    result = r
+                    break
+                last = now
+                self.command()               # 取消的指令收下；新的安装指令留着
+                if now - self.t_save >= SAVE_S:
+                    self.t_save = now
+                    self.task(control=c.dump())
+                self.sleep(TICK_S)
+        self.slots.finish_rollback(result)
+        self.publish()
+        return "idle"
+
+    def right_slot(self, slot: str) -> None:
+        """链接换回去了、还没来得及重启就断了：采集程序还是坏槽位的那个，换掉它。健康文件可能是上个进程留下的，等到新的再下结论。"""
+        t0 = self.clock()
+        while (now := self.clock()) - t0 < FRESH_S:
+            h = read_health(self.health)
+            if h and now - h["mono"] < FRESH_S:
+                if h.get("slot") == slot:
+                    return
+                if h["mono"] > t0 + TICK_S:
+                    log.warning("采集程序还是从 %s 跑的，重启", h.get("slot"))
+                    return self.sysctl("restart", "newco-gateway")
+            self.sleep(TICK_S / 2)
