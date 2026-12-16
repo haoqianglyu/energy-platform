@@ -268,8 +268,8 @@ describe('存不上、别人也在改、离开', () => {
     late(R({ name: '第一条' })); await settle(); expect($('rule-name').textContent).toBe('第二条'); await type(at('trigger.value'), '0.5'); await wait(800); expect(api.saveRuleDraft.mock.calls[0].slice(0, 2)).toEqual([9, 8])
   })
   test('改名：重名说清楚；改完标题跟着变，不动草稿', async () => {
-    await open(); api.renameRule.mockRejectedValueOnce(new ApiError(409, 'x', 'already_exists')); await click($('rule-rename')); await type($('rename-input'), ' 新名字 '); await click($('rename-ok'))
-    expect($('rename-err').textContent).toContain('同名'); await click($('rename-ok')); expect(api.renameRule).toHaveBeenLastCalledWith(9, 7, '新名字'); expect($('rule-name').textContent).toBe('新名字'); expect(api.saveRuleDraft).not.toHaveBeenCalled()
+    await open(); api.renameRule.mockRejectedValueOnce(new ApiError(409, 'x', 'already_exists')); await click($('rule-rename')); await type($('rename-input'), ' 新\t名字 '); await click($('rename-ok'))
+    expect($('rename-err').textContent).toContain('同名'); await click($('rename-ok')); expect(api.renameRule).toHaveBeenLastCalledWith(9, 7, '新 名字'); expect($('rule-name').textContent).toBe('新 名字'); expect(api.saveRuleDraft).not.toHaveBeenCalled()
   })
 })
 

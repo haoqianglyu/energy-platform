@@ -19,7 +19,7 @@ import PickMany from '../components/automation/PickMany.vue'
 import TimeField from '../components/automation/TimeField.vue'
 import RuleLeaf from '../components/automation/RuleLeaf.vue'
 import { api } from '../api.js'
-import { SEV, STATUS, ruleErr, when } from '../automation.js'
+import { SEV, STATUS, oneLine, ruleErr, when } from '../automation.js'
 import { crumb } from '../crumb.js'
 import { OPS, TYPES, devOpts, hasPoints, keyOpts, newLeaf, normalize, pathLabel, plain, retype, stateOpts, unitOf, withCurrent } from '../rule-draft.js'
 import { CLOSE_BIG, SHEET } from '../twin.js'
@@ -122,7 +122,7 @@ watch(() => saver.conflict, (c) => { cfOpen.value = !!c })
 async function mine() { cfBusy.value = true; await save(true); cfBusy.value = false }
 const ren = ref(null)   // { name, busy, err }
 async function rename() {
-  const n = ren.value, name = n.name.trim(), at = cur
+  const n = ren.value, name = oneLine(n.name), at = cur
   if (n.busy || !name || [...name].length > 60) return
   Object.assign(n, { busy: true, err: '' })
   try { const r = await api.renameRule(at.sid, at.rid, name); if (at === cur) { rule.value = { ...rule.value, name: r.name }; ren.value = null } } catch (e) { if (ren.value === n) Object.assign(n, { busy: false, err: e.code === 'already_exists' ? '本项目已经有同名的规则，换一个名字。' : ruleErr(e, '改名') }) }
@@ -263,12 +263,12 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
         <DialogFooter><Button variant="outline" class="max-md:h-11" data-testid="conflict-theirs" :disabled="cfBusy" @click="load()">用对方的，丢掉我的</Button><Button class="max-md:h-11" data-testid="conflict-mine" :disabled="cfBusy" @click="mine">用我的覆盖</Button></DialogFooter>
       </DialogContent>
     </Dialog>
-    <Dialog :open="!!ren" @update:open="(v) => { if (!v) ren = null }">
+    <Dialog :open="!!ren" @update:open="(v) => { if (!v && !ren?.busy) ren = null }">
       <DialogContent v-if="ren" :class="['sm:max-w-md', SHEET, CLOSE_BIG]" data-testid="rename-dialog">
         <DialogHeader><DialogTitle>改名字</DialogTitle><DialogDescription>改了马上生效，不用重新发布；以前的告警也显示新名字。</DialogDescription></DialogHeader>
         <form class="flex flex-col gap-4" @submit.prevent="rename">
           <Input v-model="ren.name" aria-label="规则名" class="max-md:h-11" data-testid="rename-input" /><p v-if="ren.err || [...ren.name.trim()].length > 60" class="text-sm text-destructive" role="alert" data-testid="rename-err">{{ ren.err || '名字最多 60 个字' }}</p>
-          <DialogFooter><Button type="button" variant="outline" class="max-md:h-11" @click="ren = null">取消</Button><Button type="submit" class="max-md:h-11" data-testid="rename-ok" :disabled="ren.busy || !ren.name.trim()">改名</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" class="max-md:h-11" :disabled="ren.busy" @click="ren = null">取消</Button><Button type="submit" class="max-md:h-11" data-testid="rename-ok" :disabled="ren.busy || !ren.name.trim()">改名</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

@@ -198,6 +198,21 @@ describe('停用、启用的其他报错', () => {
     await tab(); await click($$('rule-disable')[0]); await type('rule-disable-reason', 'x'); const n = api.rules.mock.calls.length; api.disableRule.mockRejectedValueOnce(new ApiError(404, 'x', 'not_found')); await click($('rule-disable-save'))
     expect(toast.warning.mock.calls[0][0]).toContain('不存在'); expect(api.rules.mock.calls.length).toBe(n + 1)
   })
+  test('停用提交中不让关：取消、Esc 都不行；回来报错还在原来的弹窗里', async () => {
+    let no; await tab(); await click($$('rule-disable')[0]); await type('rule-disable-reason', '大修'); api.disableRule.mockImplementationOnce(() => new Promise((a, b) => { no = b })); await click($('rule-disable-save'))
+    const cancel = () => [...$('rule-disable-dialog').querySelectorAll('button')].find((b) => b.textContent === '取消'); expect(cancel().disabled).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); expect($('rule-disable-dialog').dataset.state).toBe('open')
+    no(new ApiError(503, 'HTTP 503')); await settle(); expect($('rule-disable-error').textContent).toContain('停用没有成功'); expect(cancel().disabled).toBe(false); await click(cancel()); expect($('rule-disable-dialog')?.dataset.state ?? 'closed').toBe('closed')
+  })
+  test('停用原因里粘进制表符：换成空格再发；接口说格式不对时不念英文', async () => {
+    await tab(); await click($$('rule-disable')[0]); await type('rule-disable-reason', '大修\t两周'); api.disableRule.mockRejectedValueOnce(new ApiError(422, 'reason: String should match pattern', 'validation_failed')); await click($('rule-disable-save'))
+    expect(api.disableRule).toHaveBeenCalledWith(9, 1, '大修 两周'); expect($('rule-disable-error').textContent).toBe('填的内容不合要求，改一下再试。')
+  })
+  test('换开另一条之后，前一条的告警条数才回来：不显示在这一条里', async () => {
+    let late; api.rule.mockImplementationOnce(() => new Promise((r) => { late = r })); await tab(); await click($$('rule-disable')[0]); await click([...$('rule-disable-dialog').querySelectorAll('button')].find((b) => b.textContent === '取消'))
+    await click($$('rule-disable')[1]); late({ open_alarms: 7 }); await settle(); expect($('rule-disable-alarms').textContent).toContain('有 2 条')
+  })
+  test('手机卡片上的启用', async () => { await tab(); await click($('rule-card-enable')); expect(api.enableRule).toHaveBeenCalledWith(9, 4) })
   test('停用：还没取到有几条告警时，先说笼统的，也能提交；取到 0 条就收起', async () => {
     let got; api.rule.mockImplementationOnce(() => new Promise((r) => { got = r })); await tab(); await click($$('rule-disable')[0]); expect($('rule-disable-alarms').textContent).toContain('如果有')
     got({ open_alarms: 0 }); await settle(); expect($('rule-disable-alarms')).toBeNull(); mounted.pop().unmount(); document.body.innerHTML = ''
