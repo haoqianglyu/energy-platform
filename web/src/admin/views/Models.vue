@@ -275,7 +275,7 @@ const field = 'flex flex-col gap-1.5'
                 <TableCell><span class="ac-badge" :data-ac="MODEL_TONE[m.status]">{{ MODEL_STATUS[m.status] }}</span></TableCell>
                 <TableCell class="hidden whitespace-nowrap text-muted-foreground lg:table-cell">{{ VERIFY[m.verify] || m.verify }}</TableCell>
               </TableRow>
-              <TableRow v-if="(list.loaded || list.error) && !list.items.length"><TableCell :colspan="spec ? 8 : 7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的型号' : mine ? '还没有自己的型号。公共型号里找不到的，点「新建型号」自己建。' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
+              <TableRow v-if="(list.loaded || list.error) && !list.items.length"><TableCell :colspan="spec ? 8 : 7" :class="['h-24 text-center text-muted-foreground', own && 'whitespace-normal']">{{ loadErr || (anyFilter ? '没有符合条件的型号' : mine ? '还没有自己的型号。公共型号里找不到的，点「新建型号」自己建。' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
             </TableBody>
           </Table>
         </div>
