@@ -262,7 +262,7 @@ def import_cancel(import_id: ImportId, body: ImportCancelBody, request: Request)
 # ---------- 逐格确认（P2-30a-1）、存草稿（P2-30a-2，要求 pending、errors 都为空） ----------
 FIELDS = ("key", "name", "addr", "fc", "type", "order", "scale", "unit", "rw", "range")   # 同 agent/profile_organize.FIELDS
 _REVIEW_DOC = ("review 记录（没有时为 {}）：`{\"cells\": {\"行:字段\": {\"by\", \"at\", \"v\"?: 改成的值, \"sig\"?: 确认时的签名}}}`，整表问题的行写 `*`。"
-               "标黄 = 格上有 AI 的 flag（两遍一致、只是把握不大的量程 / 读写 / 类型 / 有出处的功能码除外），或程序检查（profile_checks）报 warn；签名 = flag + warn 的 (code, msg) + 参与检查的值，变了就重新标黄（宁可多标）；"
+               "标黄 = 格上有 AI 的 flag（两遍一致、只是把握不大的量程 / 读写 / 有出处的类型和功能码除外），或程序检查（profile_checks）报 warn；签名 = flag + warn 的 (code, msg) + 参与检查的值，变了就重新标黄（宁可多标）；"
                "error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。")
 
 
@@ -283,9 +283,9 @@ def _sig(*parts) -> str:
 
 
 def _no_confirm(f: str, c: dict) -> bool:
-    """AI 的标记不用人逐格确认的（页面上照样显示值和标记）：量程、读写、数据类型，两遍一致、只是把握不大；功能码同上，
-    还要指得出原文出处（没出处的是推断的）。两遍不一样（含只有一遍写了）、只有一遍有这行、出处有问题的都照样要确认；程序检查的 warn 另算。"""
-    return set(c["flag"]) == {"low_conf"} and (f in ("range", "rw", "type") or f == "fc" and bool(c.get("src")))
+    """AI 的标记不用人逐格确认的（页面上照样显示值和标记）：量程、读写，两遍一致、只是把握不大；数据类型、功能码同上，
+    还要指得出原文出处（没出处的是推断的，错了直接影响读数）。两遍不一样（含只有一遍写了）、只有一遍有这行、出处有问题的都照样要确认；程序检查的 warn 另算。"""
+    return set(c["flag"]) == {"low_conf"} and (f in ("range", "rw") or f in ("type", "fc") and bool(c.get("src")))
 
 
 def review_state(result, review, category: str | None) -> dict:
@@ -311,8 +311,8 @@ def review_state(result, review, category: str | None) -> dict:
         if any(x["level"] == "skip" for x in r["issues"]):
             continue
         warns = [x for x in r["issues"] if x["level"] == "warn"]
-        flags = {f: c["flag"] for f, c in r["cells"].items() if isinstance(c, dict) and c.get("flag") and not _no_confirm(f, c)}
-        for f in sorted(set(flags) | {x["field"] for x in warns}, key=str):   # 签名的输入宁宽勿窄（多标黄可以，漏标不行）
+        flags = {f: c["flag"] for f, c in r["cells"].items() if isinstance(c, dict) and c.get("flag")}
+        for f in sorted({f for f in flags if not _no_confirm(f, r["cells"][f])} | {x["field"] for x in warns}, key=str):   # 签名的输入宁宽勿窄（多标黄可以，漏标不行）
             ws = sorted((x["code"], x["msg"]) for x in warns if x["field"] == f)
             ctx = (col(f, "type", "rw", "fc") if i is None
                    else [{g: PC._v(r, g) for g in FIELDS}, [col(*SIG_COLS[w[0]]) for w in ws if w[0] in SIG_COLS]])

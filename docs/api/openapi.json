@@ -8575,7 +8575,7 @@
           },
           "review": {
             "additionalProperties": true,
-            "description": "review 记录（没有时为 {}）：`{\"cells\": {\"行:字段\": {\"by\", \"at\", \"v\"?: 改成的值, \"sig\"?: 确认时的签名}}}`，整表问题的行写 `*`。标黄 = 格上有 AI 的 flag（两遍一致、只是把握不大的量程 / 读写 / 类型 / 有出处的功能码除外），或程序检查（profile_checks）报 warn；签名 = flag + warn 的 (code, msg) + 参与检查的值，变了就重新标黄（宁可多标）；error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。",
+            "description": "review 记录（没有时为 {}）：`{\"cells\": {\"行:字段\": {\"by\", \"at\", \"v\"?: 改成的值, \"sig\"?: 确认时的签名}}}`，整表问题的行写 `*`。标黄 = 格上有 AI 的 flag（两遍一致、只是把握不大的量程 / 读写 / 有出处的类型和功能码除外），或程序检查（profile_checks）报 warn；签名 = flag + warn 的 (code, msg) + 参与检查的值，变了就重新标黄（宁可多标）；error 级的必须改到没有；skip 的行（写寄存器、暂不支持的类型）不导入，不用确认。",
             "title": "Review",
             "type": "object"
           },

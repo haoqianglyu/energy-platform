@@ -59,11 +59,15 @@ class ReviewStatePureTest(unittest.TestCase):
             self.assertFalse(pend(f, {**cell(v, "low_conf"), "src": src}), f)
             for other in (["disagree"], ["disagree", "low_conf"], ["one_pass", "low_conf"], ["low_conf", "ambiguous"], ["low_conf", "no_source"], ["low_conf", "row_mismatch"]):
                 self.assertTrue(pend(f, {**cell(v, *other), "src": src, "alt": None}), (f, other))
-        self.assertTrue(pend("fc", cell("03", "low_conf")))   # 没出处的功能码是推断的
+        for f in ("fc", "type"):
+            self.assertTrue(pend(f, cell(vals[f], "low_conf")), f)   # 没出处的是推断的
         for f, v in (("addr", "0"), ("key", "u_a"), ("name", "A相电压"), ("scale", "1"), ("unit", "V"), ("order", "ABCD")):
             self.assertTrue(pend(f, {**cell(v, "low_conf"), "src": src}), f)
-        rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf"), "scale": cell(1)}}, edit(ROWS, 3, "addr", "2")[3]]
+        rows = [{"cells": {**ROWS[0]["cells"], "type": {**cell("uint16", "low_conf"), "src": src}, "scale": cell(1)}}, edit(ROWS, 3, "addr", "2")[3]]
         self.assertIn((0, "type"), self.pend(rows, {}))   # 程序检查的 warn（type_spacing）照样要确认
+        with mock.patch("newco.api_admin_import._no_confirm", return_value=False):
+            old = ok(rows, {}, "0:type")
+        self.assertNotIn((0, "type"), self.pend(rows, old))   # 签名照旧算上原来的 flag：这条规则上线前确认过的不作废
 
     def test_stale_confirm_reflags(self):
         """评审 r1 / r2：确认存签名（flag + warn + 输入），之后签名变了就重新标黄。"""

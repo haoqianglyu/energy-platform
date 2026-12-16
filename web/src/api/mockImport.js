@@ -47,7 +47,7 @@ function reviewOf(x) {
   })
   rows.forEach((r, i) => {
     if (r.issues.some((y) => y.level === 'skip')) return
-    for (const f of FS) { const ws = r.issues.filter((y) => y.field === f && y.level === 'warn').map((y) => y.msg), c = r.cells[f], fl = c?.flag && !(String(c.flag) === 'low_conf' && (['range', 'rw', 'type'].includes(f) || f === 'fc' && c.src?.length)) ? c.flag : null   // 同后端 _no_confirm
+    for (const f of FS) { const ws = r.issues.filter((y) => y.field === f && y.level === 'warn').map((y) => y.msg), c = r.cells[f], fl = c?.flag && !(String(c.flag) === 'low_conf' && (['range', 'rw'].includes(f) || ['type', 'fc'].includes(f) && c.src?.length)) ? c.flag : null   // 同后端 _no_confirm
       if (ws.length || fl) { const sig = String([...JSON.stringify([ws, fl, FS.map((g) => val(r, g))])].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7)); if (done[`${i}:${f}`]?.sig !== sig) pending.push({ row: i, field: f, sig }) } }
     errors.push(...r.issues.filter((y) => y.level === 'error'))
   })
