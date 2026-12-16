@@ -55,7 +55,8 @@ const TWIN = [{ click: '[data-testid=tab-twin]' }]
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 const OWN = { 'newco.mockAgentModels': '1', 'newco.mockCategoryForms': '1', 'newco.adminMockRole': 'agent_admin' }
 const REV = { ...OWN, 'newco.mockModelReview': '1' }   // 型号提交公共库（P2-10）：模拟 MODEL_REVIEW 开
-const OTA = { 'newco.mockOta': '1' }   // 网关远程升级
+const OTA = { 'newco.mockOta': '1' }, OTA_NEW = { ...OTA, 'newco.mockOtaIdle': '1' }   // 网关远程升级；Idle = 没有在跑的任务，能新建
+const OTA_WIZ = [{ click: '[data-testid=ota-new]' }, { click: '[data-testid=ota-w-next]' }]
 const RV = { 'newco.mockAgentModels': '1', 'newco.mockModelReview': '1' }   // 平台审核（P2-10b）
 const AI = { 'newco.mockAiImport': '1' }   // 点表 AI 导入（P2-30b）：模拟 PROFILE_AI_IMPORT 开
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
@@ -153,8 +154,11 @@ export const PAGES = [
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号', storage: RV, ready: '[data-testid=rv-evidence]', strict: ['[data-testid=model-review]'], viewports: W360 },
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·通过', storage: RV, steps: [{ click: '[data-testid=rv-approve]' }, { click: '[data-testid=rv-merge]' }], ready: '[data-testid=rv-brand-pick]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·驳回', storage: RV, steps: [{ click: '[data-testid=rv-reject]' }], ready: '[data-testid=rv-dialog]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
-  { app: 'admin', path: '/gateway-ota', name: '管理 网关升级·版本', storage: OTA, ready: '[data-testid^=ota-rel-card-], [data-testid^=ota-rel-row-]', strict: ['[data-testid=ota]'], viewports: W360 },
-  { app: 'admin', path: '/gateway-ota', name: '管理 网关升级·上传版本', storage: OTA, steps: [{ click: '[data-testid=ota-upload-open]' }], ready: '[data-testid=ota-upload]', strict: ['[data-testid=ota-upload]'], viewports: W360 },
+  { app: 'admin', path: '/gateway-ota', query: '?tab=releases', name: '管理 网关升级·版本', storage: OTA, ready: '[data-testid^=ota-rel-card-], [data-testid^=ota-rel-row-]', strict: ['[data-testid=ota]'], viewports: W360 },
+  { app: 'admin', path: '/gateway-ota', query: '?tab=releases', name: '管理 网关升级·上传版本', storage: OTA, steps: [{ click: '[data-testid=ota-upload-open]' }], ready: '[data-testid=ota-upload]', strict: ['[data-testid=ota-upload]'], viewports: W360 },
+  { app: 'admin', path: '/gateway-ota', name: '管理 网关升级·任务', storage: OTA, ready: '[data-testid^=ota-ro-]', strict: ['[data-testid=ota]'], viewports: W360 },
+  { app: 'admin', path: '/gateway-ota', name: '管理 网关升级·新建·选网关', storage: OTA_NEW, steps: [...OTA_WIZ, { click: '[data-testid=ota-w-kind-gateway_ids]' }], ready: '[data-testid=ota-w-pick]', strict: ['[data-testid=ota-wizard]'], viewports: W360 },
+  { app: 'admin', path: '/gateway-ota', name: '管理 网关升级·新建·核对', storage: OTA_NEW, steps: [...OTA_WIZ, { click: '[data-testid=ota-w-next]' }, { click: '[data-testid=ota-w-excluded] button' }], ready: '[data-testid=ota-w-stage-1]', strict: ['[data-testid=ota-wizard]'], viewports: W360 },
   { app: 'admin', path: '/gateways', name: '管理 网关状态·程序升级', storage: OTA, steps: [{ click: '[data-testid^=gw-card-], [data-testid^=gw-sw-]' }], ready: '[data-testid=drawer-ota-history]', strict: ['[data-testid=drawer-ota]'], viewports: W360 },
   { app: 'admin', path: '/logs', name: '管理 操作日志' },
   { app: 'admin', path: '/settings', name: '管理 平台设置' },

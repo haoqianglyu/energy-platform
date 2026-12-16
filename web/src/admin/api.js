@@ -286,6 +286,9 @@ export const api = {
   createOtaRelease: (b) => req('POST', '/admin/ota/releases', b),
   uploadOtaArtifact,
   yankOtaRelease: (id, b) => req('POST', `/admin/ota/releases/${id}/yank`, b),
+  rollouts: (params = {}) => req('GET', `/admin/ota/rollouts?${qs(params)}`),
+  previewRollout: (b) => req('POST', '/admin/ota/rollouts/preview', b),
+  createRollout: (b) => req('POST', '/admin/ota/rollouts', b),
   gatewayOta: (id) => req('GET', `/admin/gateways/${id}/ota`),
   exportAudit,
 }
