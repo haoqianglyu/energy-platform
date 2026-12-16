@@ -6,6 +6,7 @@ check_self()   试运行通过之后、确认之前跑：把这次升级里由�
 """
 from __future__ import annotations
 
+import http.client
 import random
 import shutil
 from pathlib import Path
@@ -34,8 +35,10 @@ def static() -> str:
     return "验签对错误的内容也通过了"
 
 
-def check_self(slots: Slots, task: dict, base_url: str, opener) -> str | None:
-    """空串 = 都过；None = 平台不通，现在验不了下载；否则是哪里不对。"""
+def check_self(slots: Slots, task: dict, base_url: str, opener) -> str:
+    """空串 = 都过，否则是哪里不对。平台不通、现在验不了下载的抛 Retry，调用方等一会儿再来。"""
+    if not base_url:
+        return "本机配置读不了，不知道平台的地址"
     lay, sha = slots.lay, task["sha256"]
     pkg, trial = lay.staging / f"{sha}.pkg", lay.staging / "selftest"
     try:
@@ -59,19 +62,20 @@ def check_self(slots: Slots, task: dict, base_url: str, opener) -> str | None:
     return check_download(pkg, task["art"]["size"], f"{base_url}{task['path']}{sha}", task["token"], opener)
 
 
-def check_download(pkg: Path, size: int, url: str, token: str, opener) -> str | None:
-    """开头一段、中间随便一段：带区间取回来，和手上这份包比。"""
+def check_download(pkg: Path, size: int, url: str, token: str, opener) -> str:
+    """开头一段、中间随便一段：带区间取回来，和手上这份包比。平台一时的问题（含断在半路、说没有这个包）都抛 Retry：
+    一次 404 分不清是令牌不对还是平台刚把开关关了，连着几次才算数（Backoff）。"""
     for first in (0, random.randrange(max(1, size - SAMPLE))):
         n = min(SAMPLE, size - first)
-        try:
-            with dl.request(opener, url, token, first, first + n - 1) as r:
-                if r.status != 206 or r.headers.get("Content-Range") != f"bytes {first}-{first + n - 1}/{size}":
-                    return "平台不支持断点续传，或区间不对"
+        with dl.request(opener, url, token, first, first + n - 1) as r:
+            if r.status != 206 or r.headers.get("Content-Range") != f"bytes {first}-{first + n - 1}/{size}":
+                return "平台不支持断点续传，或区间不对"
+            try:
                 got = r.read(n + 1)
-        except dl.Retry as e:
-            return f"下载接口不认本机的令牌：{e}" if e.denied else None
-        except OSError:
-            return None
+            except (OSError, http.client.HTTPException) as e:
+                raise dl.Retry(f"断在半路：{type(e).__name__}") from None
+        if len(got) < n:
+            raise dl.Retry("断在半路")
         with open(pkg, "rb") as f:
             f.seek(first)
             if got != f.read(n):

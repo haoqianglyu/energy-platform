@@ -12,6 +12,8 @@ from email.message import Message
 from pathlib import Path
 from unittest import mock
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from newco import configd
 from newco.ota import env, package, probe, selftest, state
 from newco.ota.download import Retry
@@ -161,9 +163,10 @@ class CheckSelfTest(unittest.TestCase):
         return r
 
     def check(self):
-        why = selftest.check_self(self.slots, self.task, "https://x", mock.Mock(open=self.open))
-        self.assertEqual([p.name for p in self.lay.staging.iterdir()], [p.name for p in (self.pkg,) if p.exists()])     # 试解的清掉了
-        return why
+        try:
+            return selftest.check_self(self.slots, self.task, "https://x", mock.Mock(open=self.open))
+        finally:
+            self.assertEqual([p.name for p in self.lay.staging.iterdir()], [p.name for p in (self.pkg,) if p.exists()])     # 试解的清掉了
 
     def test_ok(self):
         self.assertEqual(self.check(), "")
@@ -191,10 +194,20 @@ class CheckSelfTest(unittest.TestCase):
         self.assertIn("断点续传", self.check())
         self.reply = lambda a, b: (206, b"?" * (b - a + 1), ok(a, b)[2])
         self.assertIn("不一致", self.check())
-        with mock.patch.object(selftest.dl, "request", side_effect=Retry("断网")):
-            self.assertIsNone(self.check())
-        with mock.patch.object(selftest.dl, "request", side_effect=Retry("HTTP 404", denied=True)):
-            self.assertIn("令牌", self.check())
+        for short in (0, 300):                                        # 断在半路：平台的事，等会儿再来
+            self.reply = lambda a, b, n=short: (206, self.body[a:a + n], ok(a, b)[2])
+            with self.assertRaises(Retry):
+                self.check()
+        for e in (Retry("断网"), Retry("HTTP 404", denied=True)):
+            with mock.patch.object(selftest.dl, "request", side_effect=e), self.assertRaises(Retry) as cm:
+                self.check()
+            self.assertIs(cm.exception, e)
+        self.assertIn("地址", selftest.check_self(self.slots, self.task, "", None))
+
+    def test_static(self):
+        self.assertEqual(selftest.static(), "")
+        with mock.patch.object(Ed25519PrivateKey, "generate", return_value=mock.Mock()):        # 什么签名都说对
+            self.assertIn("也通过了", selftest.static())
 
 
 if __name__ == "__main__":

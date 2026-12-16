@@ -25,7 +25,7 @@ class Conf:
 
 
 def load_conf(path: str) -> Conf:
-    """读采集程序的 config.yaml。读不了就当没开：在途的试运行和回滚不靠它。"""
+    """读采集程序的 config.yaml。读不了就当没开；在途的试运行照样判、照样能回滚，只是确认不了（探测和下载都要用到它）。"""
     try:
         import yaml                          # 在依赖里；坏了也不能拦着回滚，所以用到才 import
         c = yaml.safe_load(Path(path).read_text()) or {}

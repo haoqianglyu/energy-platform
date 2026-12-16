@@ -333,7 +333,9 @@ class OtaApiDbTest(unittest.TestCase):
         pkg = download.fetch(op, url, tok, art, **kw)
         self.assertEqual((pkg.read_bytes() == f, seen), (True, [(None, 200), (f"bytes={download.CHUNK}-", 206)]))
         self.assertEqual(selftest.check_download(pkg, len(f), url, tok, op), "")
-        self.assertIn("令牌", selftest.check_download(pkg, len(f), url, "U" * 43, op))
+        with self.assertRaises(download.Retry) as cm:
+            selftest.check_download(pkg, len(f), url, "U" * 43, op)
+        self.assertTrue(cm.exception.denied)
         pkg.write_bytes(b"?" * len(f))
         self.assertIn("不一致", selftest.check_download(pkg, len(f), url, tok, op))
 
