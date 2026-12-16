@@ -46,13 +46,19 @@ class CheckTest(unittest.TestCase):
         self.ok(rule({"type": "state_change", "targets": [2, 4], "to": "running"}, [{"type": "state", "device": "$target", "is": "running"}]))
         self.ok(rule({"type": "state_change", "targets": [4], "to": "fault"}))
         self.ok(rule({"type": "data_gap", "targets": [6], "gap_s": 600}))
+        self.ok(rule({"type": "data_gap", "targets": [6], "gap_s": 600, "keys": []}))   # 空 = 整台设备
         self.ok(rule({"type": "schedule", "at": "20:00", "days": [6, 7]}))
+        self.ok(rule({"type": "schedule", "at": "20:00"}, [{"type": "state", "device": 2, "is": "running"}], for_s=30))
         self.ok(rule({"type": "schedule", "during": ["20:00", "07:00"]}, [{"type": "state", "device": 2, "is": "running"}], for_s=1800))
         self.ok(rule(low(agg="avg", window_s=300)))
         self.ok(rule(actions=[{"type": "alarm", "severity": "info", "title": "压力低"}, {"type": "notify"}]))
 
     def test_not_yet(self):
         """A+ 和后面 PR 才做的：一律拒，不能发布了却不生效。"""
+        msgs = [S.check(c, CTX)[0]["msg"] for c in (rule({"type": "alarm"}), rule(conds=[{"type": "count"}]),
+                                                    rule(actions=[{"type": "alarm", "severity": "info"}, {"type": "ai_note"}]),
+                                                    rule(actions=[{"type": "alarm", "severity": "info"}, {"type": "log"}]))]
+        self.assertEqual(["A+" in m for m in msgs], [True, True, True, False])
         self.assertEqual(self.codes(rule({"type": "alarm"})), [("not_yet", "trigger.type")])
         self.assertEqual(self.codes(rule(conds=[{"type": "count"}])), [("not_yet", "conditions.items.0.type")])
         for k in ("assign", "log", "ai_note"):
@@ -77,7 +83,7 @@ class CheckTest(unittest.TestCase):
             (rule({"type": "schedule", "at": "20:00", "days": [0]}), "trigger.days"),
             (rule({"type": "state_change", "targets": [2], "to": "on"}), "trigger.to"),
             (rule({"type": "data_gap", "targets": [6], "gap_s": 59}), "trigger.gap_s"),
-            (rule({"type": "data_gap", "targets": [6], "gap_s": 600, "keys": []}), "trigger.keys"),
+            (rule({"type": "data_gap", "targets": [6], "gap_s": 600, "keys": ["p_total"] * 2}), "trigger.keys"),
             (rule(conds=[{"op": "and", "items": []}]), "conditions.items.0.items"),
             (rule(conds=[{"op": "and", "items": [{"op": "and", "items": [period]}]}]), "conditions.items.0.items.0"),   # 第三层
             (rule(conds=[period], op="xor"), "conditions.op"), (rule(conds=[period] * 11), "conditions"),
@@ -109,7 +115,7 @@ class CheckTest(unittest.TestCase):
                 yield from walk(v, (*path, k))
         n = 0
         for path in list(walk(full)):
-            for junk in (None, 1, -1, 1.5, "x", "", [], {}, [[]], [{}], {"type": []}, True, float("inf"), 10**30):
+            for junk in (None, 1, -1, 1.5, "x", "", [], {}, [[]], [{}], {"type": []}, True, float("inf"), 10**400, -10**400):
                 c = copy.deepcopy(full)
                 if path:
                     at = c
@@ -121,6 +127,15 @@ class CheckTest(unittest.TestCase):
                 S.check(c, CTX)
                 n += 1
         self.assertGreater(n, 400)
+
+    def test_huge_draft_is_bounded(self):
+        empty = {"op": "and", "items": []}
+        for c in (rule(conds=[empty] * 100000), rule(conds=[{"op": "and", "items": [empty] * 100000}]), rule(conds=[{"op": "or", "items": ["x"] * 100000}] * 10),
+                  rule(**{f"k{i}": 1 for i in range(100000)}), rule(low(**{f"k{i}": 1 for i in range(100000)})), rule(actions=["x"] * 100000),
+                  rule(low(targets=[1] * 100000)), rule(conds=[{"type": "fresh", "devices": ["x"] * 50}] * 10)):
+            got = S.check(c, CTX)
+            self.assertTrue(0 < len(got) <= S.MAX_ISSUES, len(got))
+            self.assertLess(len(json.dumps(got)), 20000)
 
     def test_references(self):
         cases = [
@@ -136,7 +151,7 @@ class CheckTest(unittest.TestCase):
             (rule(conds=[{"type": "state", "device": 99, "is": "running"}]), ("device_gone", "conditions.items.0.device")),
             (rule(conds=[{"op": "or", "items": [{"type": "compare", "device": 3, "key": "p_outlet", "op": "<", "value": 1}]}]),
              ("point_gone", "conditions.items.0.items.0.key")),
-            (rule({"type": "schedule", "at": "20:00"}, for_s=60), ("at_with_hold", "hold.for_s")),
+            (rule({"type": "schedule", "at": "20:00"}, for_s=31), ("at_with_hold", "hold.for_s")),
         ]
         for content, want in cases:
             with self.subTest(want=want):
@@ -158,6 +173,8 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(warn(rule(conds=[short], for_s=1800)), [("never_fires", "hold.for_s")])
         self.assertEqual(warn(rule(conds=[short], op="or", for_s=1800)), [])
         self.assertEqual(warn(rule(conds=[{"op": "or", "items": [short, {"type": "state", "device": 2, "is": "running"}]}], for_s=1800)), [])
+        for days, want in (([6], [("never_fires", "hold.for_s")]), ([1, 3], [("never_fires", "hold.for_s")]), ([1, 7], []), (list(range(1, 8)), [])):
+            self.assertEqual(warn(rule(conds=[{"type": "period", "days": days}], for_s=86400)), want, days)   # 相邻两天连着算
         ctx = S.Context(CTX.devices, frozenset({2026}), (2026, 2027))
         wd = {"type": "period", "days": "workday"}
         self.assertEqual([(i["level"], i["code"]) for i in S.check(rule(conds=[wd]), ctx)], [("warn", "no_calendar")])

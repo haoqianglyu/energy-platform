@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass, field
 
@@ -20,10 +19,13 @@ STATES = ("running", "stopped", "fault", "offline")
 SEVERITIES = ("critical", "warning", "info")
 DAYS = ("workday", "offday", "all")
 MAX_TARGETS, MAX_CONDITIONS, MAX_HOLD_S = 50, 10, 86400
+MAX_ISSUES = 50    # 问题清单最多这么多条：乱填的大草稿不能让校验和响应跟着变大
+AT_HOLD_S = 30     # 「几点」只成立那一分钟、约 10 秒判一轮，连续多久再长就攒不够了
 CLEAR_AFTER_S, FRESH_S = 120, 180   # 缺省值：恢复要持续多久、「数据新鲜」的界限
 TARGET = "$target"
 HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 LATER = "这一项还没开放"
+LATER_A2 = "这一项要到下一期（A+）才开放"
 MISSING = "还没填"
 
 
@@ -54,7 +56,7 @@ class Context:
 
 def issue(level: str, code: str, msg: str, path: str = "") -> dict:
     """同孪生图的问题清单（api_admin_twin._issue）。"""
-    return {"level": level, "code": code, "message": msg, "path": path}
+    return {"level": level, "code": code, "msg": msg, "path": path}
 
 
 def has_error(issues: list[dict]) -> bool:
@@ -62,7 +64,7 @@ def has_error(issues: list[dict]) -> bool:
 
 
 def is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) <= 1e15   # 顺带挡掉 NaN、无穷和转不成浮点的大整数
 
 
 def is_int(v) -> bool:
@@ -76,7 +78,8 @@ class _Shape:
         self.leaves = 0
 
     def err(self, path: str, msg: str, code: str = "bad_value") -> None:
-        self.out.append(issue("error", code, msg, path))
+        if len(self.out) < MAX_ISSUES:
+            self.out.append(issue("error", code, msg, path))
 
     def obj(self, v, path: str, need: tuple, opt: tuple = ()) -> bool:
         """v 是对象、必填的都在、没有多余的字段。"""
@@ -148,7 +151,7 @@ class _Shape:
         p = "trigger"
         kind = t.get("type") if isinstance(t, dict) else None
         if kind == "alarm":
-            self.err(f"{p}.type", LATER, "not_yet")
+            self.err(f"{p}.type", LATER_A2, "not_yet")
         elif kind == "threshold":
             if self.obj(t, p, ("type", "targets", "key", "op", "value"), ("clear", "agg", "window_s")):
                 self.devices(t["targets"], f"{p}.targets")
@@ -179,7 +182,7 @@ class _Shape:
                 self.devices(t["targets"], f"{p}.targets")
                 self.secs(t["gap_s"], f"{p}.gap_s", 60, 7 * 86400)
                 ks = t.get("keys")
-                if ks is not None and (not isinstance(ks, list) or not ks or len(ks) > 20 or not all(isinstance(k, str) for k in ks)
+                if ks is not None and (not isinstance(ks, list) or len(ks) > 20 or not all(isinstance(k, str) for k in ks)
                                        or len(set(ks)) != len(ks)):
                     self.err(f"{p}.keys", "读数写得不对或有重复")
         else:
@@ -218,6 +221,9 @@ class _Shape:
         if not isinstance(g["items"], list):
             self.err(f"{path}.items", "格式不对", "bad_type")
             return False
+        if len(g["items"]) > MAX_CONDITIONS:   # 空组不算条件，光数条件拦不住一长串空组
+            self.err(path, f"条件最多 {MAX_CONDITIONS} 条")
+            return False
         return True
 
     def leaf(self, x, p: str, targeted: bool) -> None:
@@ -226,7 +232,7 @@ class _Shape:
             return
         kind = x.get("type") if isinstance(x, dict) else None
         if kind == "count":
-            self.err(f"{p}.type", LATER, "not_yet")
+            self.err(f"{p}.type", LATER_A2, "not_yet")
         elif kind == "compare":
             if self.obj(x, p, ("type", "device", "key", "op", "value"), ("agg", "window_s")):
                 self.ref(x["device"], f"{p}.device", targeted)
@@ -286,7 +292,7 @@ class _Shape:
                 if self.obj(a, p, ("type",), ("channel_ids",)) and a.get("channel_ids") not in (None, []):
                     self.err(f"{p}.channel_ids", "通知方式还没确定，先不能选发到哪", "not_yet")
             elif kind in ("assign", "log", "ai_note"):
-                self.err(f"{p}.type", LATER, "not_yet")
+                self.err(f"{p}.type", LATER_A2 if kind == "ai_note" else LATER, "not_yet")
             else:
                 self.err(f"{p}.type", "选一种动作", "missing")
         if len(acts) > 10:
@@ -333,6 +339,12 @@ def period_s(p: dict) -> int:
         return 86400
     a, b = (int(x[:2]) * 60 + int(x[3:]) for x in p["during"])
     return (b - a) % 1440 * 60
+
+
+def spans_days(p: dict) -> bool:
+    """全天、而且哪些天里有相邻的两天：能一直成立到第二天。"""
+    d = p.get("days", "all")
+    return not p.get("during") and (not isinstance(d, list) or any(x % 7 + 1 in d for x in d))
 
 
 def check(content, ctx: Context) -> list[dict]:
@@ -386,7 +398,7 @@ def check(content, ctx: Context) -> list[dict]:
             for y in ctx.years:
                 if y not in ctx.calendar_years:
                     add("warn", "no_calendar", f"{y} 年的节假日还没导入，先按周一到周五算工作日", f"{path}.days")
-        if must and for_s and period_s(o) <= for_s:   # 「满足一条就行」里的时段不一定要成立
+        if must and for_s and period_s(o) <= for_s and not spans_days(o):   # 「满足一条就行」里的时段不一定要成立
             add("warn", "never_fires", "这个时段比「连续多久」还短，规则不会触发", "hold.for_s")
 
     devs = resolve(TARGET, "trigger.targets")
@@ -408,8 +420,8 @@ def check(content, ctx: Context) -> list[dict]:
             add("error", "gap_too_short", f"这里有读数约 {max(p.iv for p in ps):g} 秒才上报一次，至少要填 {3 * max(p.iv for p in ps):g} 秒", "trigger.gap_s")
     elif t.get("at"):
         calendar({**t, "during": None}, "trigger")
-        if for_s:
-            add("error", "at_with_hold", "「几点」开始的规则不能再要求连续多久", "hold.for_s")
+        if for_s > AT_HOLD_S:
+            add("error", "at_with_hold", f"「几点」开始的规则，「连续多久」最多 {AT_HOLD_S} 秒", "hold.for_s")
     else:
         calendar(t, "trigger")
 
@@ -425,4 +437,4 @@ def check(content, ctx: Context) -> list[dict]:
                 for _, dev in resolve(d, f"{path}.devices"):
                     if not dev.points:
                         add("error", "no_points", f"{dev.name} 自己没有读数", f"{path}.devices")
-    return list({(i["level"], i["code"], i["message"], i["path"]): i for i in out}.values())   # 同一句只报一次
+    return list({(i["level"], i["code"], i["msg"], i["path"]): i for i in out}.values())   # 同一句只报一次
