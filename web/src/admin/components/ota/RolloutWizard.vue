@@ -55,7 +55,7 @@ async function create() {
   const my = gen
   Object.assign(f, { busy: true, err: '' })
   try {
-    const r = await api.createRollout({ ...body(), first_gateway_id: f.plan.targets[0].gateway_id, window_start: f.from, window_end: f.to, note: f.note.trim() })
+    const r = await api.createRollout({ ...body(), window_start: f.from, window_end: f.to, note: f.note.trim() })
     if (my !== gen) return
     toast.success('草稿建好了，点「开始」才会发'); open.value = false; emit('created', r)
   } catch (e) { if (my === gen) f.err = otaErr(e, '没收到服务器的回复，可能已经建好了，先看看任务列表里有没有') } finally { if (my === gen) f.busy = false }

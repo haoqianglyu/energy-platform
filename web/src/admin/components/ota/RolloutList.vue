@@ -11,17 +11,22 @@ import { api } from '../../api.js'
 import { subTime } from '../../modelReview.js'
 import { R_STATUS, R_TONE, countText, otaErr, totalOf } from '../../ota.js'
 
-const list = useServerList({ mode: 'page', pageSize: 20, filters: {}, poll: 30000, fetch: (p) => api.rollouts(p) })
+const on = ref(null)      // 还没走完的那个任务；不一定在当前这一页，有翻页时另查最近 100 个
+async function load(p) {
+  const r = await api.rollouts(p), near = r.total > r.items.length ? (await api.rollouts({ page: 1, page_size: 100 })).items : r.items
+  on.value = near.find((x) => x.status === 'running' || x.status === 'paused') || null
+  return r
+}
+const list = useServerList({ mode: 'page', pageSize: 20, filters: {}, poll: 30000, fetch: load })
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const empty = computed(() => (list.error ? `加载失败：${otaErr(list.error)}` : '还没有升级任务'))
-const active = computed(() => list.items.find((r) => r.status === 'running' || r.status === 'paused'))
 const wiz = ref(false)
 </script>
 
 <template>
   <div class="flex flex-col gap-4" data-testid="ota-rollouts">
-    <div class="flex flex-wrap items-center justify-end gap-3"><span v-if="active" class="text-sm text-muted-foreground" data-testid="ota-active">任务 {{ active.id }} 还没结束，结束或取消后才能建新的</span>
-      <Button class="max-md:h-10 max-md:w-full" :disabled="!rows || !!active" data-testid="ota-new" @click="wiz = true"><Plus />新建任务</Button></div>
+    <div class="flex flex-wrap items-center justify-end gap-3"><span v-if="on" class="text-sm text-muted-foreground" data-testid="ota-active">任务 {{ on.id }} 还没结束，结束或取消后才能建新的</span>
+      <Button class="max-md:h-10 max-md:w-full" :disabled="!rows || !!on" data-testid="ota-new" @click="wiz = true"><Plus />新建任务</Button></div>
     <div class="flex flex-col divide-y rounded-lg border">
       <template v-if="!rows"><div v-for="i in 3" :key="i" class="p-4"><Skeleton class="h-12 w-full" /></div></template>
       <div v-for="r in rows" v-else :key="r.id" class="flex flex-col gap-1.5 p-4 text-sm" :data-testid="`ota-ro-${r.id}`">

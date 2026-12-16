@@ -45,6 +45,11 @@ describe('任务列表', () => {
   })
 })
 
+test('没走完的任务不在这一页，也不让新建', async () => {
+  api.rollouts = vi.fn(async (p) => ({ items: p.page_size === 100 ? [ro({ id: 9, status: 'draft' }), ro({ status: 'running' })] : [ro({ id: 9, status: 'draft' })], total: 2, page: 1, page_size: 1 }))
+  await open(); expect($('ota-new').disabled).toBe(true); expect($('ota-active').textContent).toContain('任务 5')
+})
+
 describe('新建任务', () => {
   test('全部网关：只列能用的版本，换一台先升会重新排，建出来的就是预览的那样', async () => {
     await open(); await click('ota-new')
@@ -71,7 +76,7 @@ describe('新建任务', () => {
     await click('ota-w-back'); api.previewRollout = vi.fn(async (b) => { if (b.first_gateway_id) throw new ApiError(422, '指定先升的 c 不行：没开启', 'first_gateway_invalid'); return plan() })
     await click('ota-w-next'); await click('ota-w-first-c')
     expect($('ota-w-err').textContent).toContain('指定先升的 c 不行'); await click('ota-w-create')
-    expect(api.createRollout.mock.calls[0][0].first_gateway_id).toBe('a')
+    expect(api.createRollout.mock.calls[0][0].first_gateway_id).toBeNull()
   })
   test('没收到回复：提醒先看列表，不说成失败', async () => {
     api.createRollout = vi.fn(async () => { throw new ApiError(0, '断了') })
