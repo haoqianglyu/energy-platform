@@ -205,7 +205,7 @@ class RuleNamesApiTest(RulesApiBase):
             before = once()   # 没有这一步时的样子
         for (_, method, path, _), a, b in zip(calls, now, before):
             with self.subTest(method=method, path=path):
-                self.assertEqual(a, b)
+                self.assertEqual(*([re.sub(r'"duration_s":\d+', '"duration_s":0', x[0]), x[1]] for x in (a, b)))     # 没恢复的算到现在，两遍可能跨秒
                 self.assertTrue(a[1])
                 self.assertEqual([x for x in a[1] if "auto_rule" in x], [])
         # 上面两遍跑的都是现在的代码；下面和加规则名之前（R4b）的样子比：响应逐字段、查几条 SQL。
