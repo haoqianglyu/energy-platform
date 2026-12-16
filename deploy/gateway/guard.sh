@@ -12,7 +12,9 @@ MAX_CRASH_TRIAL=3        # 试运行期间连续短命启动这么多次 → 换
 MAX_CRASH_COMMITTED=20   # 已确认的版本连续短命启动这么多次 → 用掉唯一一次应急退路
 MAX_TICKS=10             # 试运行期间升级器这么多分钟没清过计数 → 换回旧槽位
 mkdir -p "$R"
-exec 9>>"$S/lock" || exit 0
+# exec 和 : 的重定向失败，dash 会让整个脚本当场退出：锁文件先在子 shell 里试一下，清空文件一律用 printf
+( : >> "$S/lock" ) 2>/dev/null || exit 0
+exec 9>>"$S/lock"
 flock -w "${NEWCO_LOCK_WAIT:-20}" 9 || exit 0
 
 cur()   { readlink "$P/current" 2>/dev/null | sed 's#^slots/##'; }
@@ -27,7 +29,7 @@ rollback_trial() {   # $1 = 原因。和升级器的回滚做同样的事，升�
   ok "$prev" || { say "要回滚但旧槽位 ${prev:-?} 不完整，没有动"; return 1; }
   echo "$1" > "$S/trial/reason"; sync         # 先落盘：断在下一步之后，升级器凭它知道是要回滚，不会再切过去
   flip "$prev" || return 1
-  rm -rf "$S/trial.rb"; mv -T "$S/trial" "$S/trial.rb"; : > "$S/crashes"; sync
+  rm -rf "$S/trial.rb"; mv -T "$S/trial" "$S/trial.rb"; printf '' > "$S/crashes"; sync
   say "试运行回滚到槽位 ${prev}：$1"
   systemctl restart --no-block newco-ota || true   # 新槽位的升级器可能还活着或卡死，换成旧槽位的；重启不成也算回滚了
 }
@@ -36,20 +38,21 @@ pre() {
   now=$(cut -d. -f1 "$UPTIME"); last=$(cat "$R/last-start" 2>/dev/null)
   case "$last" in
     ''|*[!0-9]*) ;;                    # 刚开机：既不加也不清（断电重启不算程序崩溃）
-    *) if [ $((now - last)) -lt $SHORT_RUN_S ]; then printf x >> "$S/crashes"; else : > "$S/crashes"; fi ;;
+    *) if [ $((now - last)) -lt $SHORT_RUN_S ]; then printf x >> "$S/crashes"; else printf '' > "$S/crashes"; fi ;;
   esac
   echo "$now" > "$R/last-start"
-  n=$(size "$S/crashes"); c=$(cur)
+  n=$(size "$S/crashes"); c=$(cur); e=
   if [ -d "$S/trial" ]; then
     if [ "$c" = "$(cat "$S/trial/slot" 2>/dev/null)" ] && [ "$n" -ge $MAX_CRASH_TRIAL ]; then
       rollback_trial "守卫：新版本连续 $n 次启动后 ${SHORT_RUN_S} 秒内退出"
     fi
   elif [ "$n" -ge $MAX_CRASH_COMMITTED ] && [ -f "$S/fallback-ok" ] && ok "$(other "$c")"; then
+    e=$(other "$c")                    # 磁盘满时下面的内容可能写不进去，这一次照样换
     # 一次改名同时做两件事：收回标记（只许用一次，不在两个槽位之间来回跳）、记下要换到哪。断在后面哪一步，下次启动接着换
-    printf '%s\n%s\n' "$(other "$c")" "守卫：已确认的版本连续 $n 次短命启动，改用另一个槽位" > "$S/fallback-ok"; sync
-    mv -T "$S/fallback-ok" "$S/emergency"; : > "$S/crashes"; sync
+    printf '%s\n%s\n' "$e" "守卫：已确认的版本连续 $n 次短命启动，改用另一个槽位" > "$S/fallback-ok"; sync
+    mv -T "$S/fallback-ok" "$S/emergency"; printf '' > "$S/crashes"; sync
   fi
-  e=$(sed -n 1p "$S/emergency" 2>/dev/null)
+  [ -n "$e" ] || e=$(sed -n 1p "$S/emergency" 2>/dev/null)
   if [ ! -d "$S/trial" ] && [ "$e" != "$c" ] && ok "$e" && flip "$e"; then say "已确认的版本反复崩溃，应急换到槽位 ${e}"; fi
   ok "$(cur)" && return 0
   for s in "$(cat "$S/good" 2>/dev/null)" a b; do      # current 不可用（正常不会发生）：找一个完整的槽位
@@ -66,7 +69,7 @@ tick() {
       systemctl restart --no-block newco-gateway
     fi
   fi
-  if [ -e "$GR/ota-cmd.json" ] || [ -e "$S/busy" ] || [ -d "$S/trial" ] || [ -d "$S/trial.rb" ] || [ -e "$S/emergency" ]; then
+  if [ -e "$GR/ota-cmd.json" ] || [ -e "$S/busy" ] || [ -d "$S/trial" ] || [ -d "$S/trial.rb" ] || [ -d "$S/trial.done" ] || [ -e "$S/emergency" ]; then
     systemctl is-active --quiet newco-ota || systemctl start --no-block newco-ota
   fi
 }

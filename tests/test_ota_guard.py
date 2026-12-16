@@ -31,7 +31,7 @@ class GuardTest(unittest.TestCase):
         for s in "ab":
             (lay.slot(s) / "bin").mkdir(parents=True)
             (lay.slot(s) / "bin/gateway").touch()
-            (lay.slot(s) / ".complete").touch()
+            (lay.slot(s) / ".complete").write_text("c" * 64 + "\n")
         self.point("a")
         lay.good.write_text("a\n")
         sh = {"systemctl": f'echo "$*" >> {self.calls}; case "$1" in is-active) [ -e {self.d}/active ];; esac', "logger": f'echo "log $3" >> {self.d}/log'}
@@ -143,7 +143,7 @@ class GuardTest(unittest.TestCase):
             for p in (self.lay.emergency, self.lay.fallback_ok, self.lay.state):
                 p.unlink(missing_ok=True)
             for s in "ab":
-                (self.lay.slot(s) / ".complete").touch()
+                (self.lay.slot(s) / ".complete").write_text("c" * 64 + "\n")
             s = Slots(self.lay, keys, sync=lambda: None)
             if what == "emergency":
                 self.point("b")
@@ -198,6 +198,47 @@ class GuardTest(unittest.TestCase):
         self.starts(25)
         self.assertEqual(self.lay.cur(), "a")
 
+    def test_files_not_writable(self):
+        """几个状态文件都写不了（拿目录顶在那个位置上）：该换的照样换，脚本不半路退出。"""
+        def block(*ps):
+            for p in ps:
+                p.unlink(missing_ok=True)
+                p.mkdir()
+
+        def pre():
+            self.t += 7
+            (self.d / "uptime").write_text(f"{self.t}.5 1\n")
+            return subprocess.run(["sh", str(GUARD), "pre"], env=self.env, capture_output=True, text=True, timeout=30).returncode
+        self.trial()
+        block(self.lay.trial / "reason")
+        self.starts(3)
+        self.assertEqual((pre(), self.lay.cur(), self.lay.trial.exists()), (0, "a", False))
+        shutil.rmtree(self.lay.trial_rb)
+        block(self.lay.crashes)
+        self.point("a")
+        (self.lay.slot("a") / ".complete").unlink()
+        self.assertEqual((pre(), self.lay.cur()), (0, "b"))      # 数不了崩溃次数，坏链接照样修
+        (self.lay.var / "lock").unlink()
+        block(self.lay.var / "lock")
+        self.assertEqual(pre(), 0)
+
+    def test_emergency_when_mark_cannot_be_written(self):
+        """磁盘满：退路标记里写不进目标槽位，这一次照样换过去，只换一次。"""
+        self.point("b")
+        self.lay.fallback_ok.touch()
+        self.lay.fallback_ok.chmod(0o444)
+        self.starts(20)
+        self.t += 7
+        (self.d / "uptime").write_text(f"{self.t}.5 1\n")
+        if os.geteuid() == 0:
+            self.skipTest("root 不受文件权限限制")
+        self.assertEqual(subprocess.run(["sh", str(GUARD), "pre"], env=self.env, capture_output=True, timeout=30).returncode, 0)
+        self.assertEqual((self.lay.cur(), self.lay.emergency.read_text()), ("a", ""))
+        self.starts(25)
+        self.assertEqual(self.lay.cur(), "a")
+        s = Slots(self.lay, self.d / "keys", sync=lambda: None)
+        self.assertEqual((s.recover(), s.st["last"]["result"]), ("idle", "emergency_fallback"))
+
     def test_no_emergency_without_mark_or_slot(self):
         self.point("b")
         self.starts(25)
@@ -232,6 +273,9 @@ class GuardTest(unittest.TestCase):
         self.lay.since_switch.write_text("x" * 1440)
         self.guard("tick")
         self.assertEqual(len(self.lay.since_switch.read_text()), 1440)
+        self.lay.trial_done.mkdir()
+        self.assertEqual(len(self.guard("tick")), 2)
+        self.lay.trial_done.rmdir()
         for p in (self.run_dir / "ota-cmd.json", self.lay.busy, self.lay.emergency):
             p.touch()
             self.assertEqual(self.guard("tick"), ["is-active --quiet newco-ota", "start --no-block newco-ota"])
