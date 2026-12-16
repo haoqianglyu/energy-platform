@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import sys
 from dataclasses import dataclass, field
+from decimal import Decimal
 from itertools import islice
 
 from . import device_types
@@ -25,7 +26,7 @@ MAX_ISSUES = 50    # 问题清单最多这么多条：乱填的大草稿不能�
 AT_HOLD_S = 30     # 「几点」只成立那一分钟、约 10 秒判一轮，连续多久再长就攒不够了
 CLEAR_AFTER_S, FRESH_S = 120, 180   # 缺省值：恢复要持续多久、「数据新鲜」的界限
 TARGET = "$target"
-HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")   # 不用 \d：它认全角数字
 LATER = "这一项还没开放"
 LATER_A2 = "这一项要到下一期（A+）才开放"
 MISSING = "还没填"
@@ -69,6 +70,12 @@ def is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) <= sys.float_info.max   # NaN、无穷、转不成浮点的大整数都不过
 
 
+def num_text(v: float) -> str:
+    """给人看的数：不用科学记数法，不丢位数。"""
+    s = f"{v:.15g}"
+    return format(Decimal(s), "f") if "e" in s and 1e-9 < abs(v) < 1e18 else s
+
+
 def is_int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
@@ -109,7 +116,7 @@ class _Shape:
 
     def choice(self, v, path: str, allowed: tuple) -> None:
         if not isinstance(v, str) or v not in allowed:
-            self.err(path, f"只能是 {' / '.join(allowed)}")
+            self.err(path, "从给出的几项里选一个")
 
     def devices(self, v, path: str) -> None:
         if not isinstance(v, list) or not v:
@@ -203,6 +210,7 @@ class _Shape:
         if c is None:
             return
         if self.group(c, "conditions"):
+            either = c["op"] == "or" and len(c["items"]) > 1
             for i, x in enumerate(c["items"]):
                 p = f"conditions.items.{i}"
                 if isinstance(x, dict) and "items" in x:
@@ -213,9 +221,9 @@ class _Shape:
                             if isinstance(y, dict) and "items" in y:
                                 self.err(f"{p}.items.{j}", "条件最多两层，组里不能再放组", "too_deep")
                             else:
-                                self.leaf(y, f"{p}.items.{j}", targeted)
+                                self.leaf(y, f"{p}.items.{j}", targeted, either or x["op"] == "or" and len(x["items"]) > 1)
                 else:
-                    self.leaf(x, p, targeted)
+                    self.leaf(x, p, targeted, either)
         if self.leaves > MAX_CONDITIONS:
             self.err("conditions", f"条件最多 {MAX_CONDITIONS} 条")
 
@@ -231,7 +239,7 @@ class _Shape:
             return False
         return True
 
-    def leaf(self, x, p: str, targeted: bool) -> None:
+    def leaf(self, x, p: str, targeted: bool, either: bool) -> None:
         self.leaves += 1
         if self.leaves > MAX_CONDITIONS:   # 超了只报一次，不逐条展开
             return
@@ -255,6 +263,8 @@ class _Shape:
                 self.ref(x["device"], f"{p}.device", targeted)
                 self.choice(x["is"], f"{p}.is", STATES)
         elif kind == "fresh":
+            if either:   # 不新鲜时整条规则都不判；放进「或者」，说出来的话和判定就不是一回事了
+                self.err(f"{p}.type", "「数据新鲜」只能和别的条件同时满足，不能放在「满足一条就行」里")
             if self.obj(x, p, ("type", "devices"), ("within_s",)):
                 ds = x["devices"]
                 if not isinstance(ds, list) or not ds or len(ds) > MAX_TARGETS:
@@ -350,6 +360,11 @@ def spans_days(p: dict) -> bool:
     return not p.get("during") and (not isinstance(d, list) or any(x % 7 + 1 in d for x in d))
 
 
+def at_in(at: str, during: list) -> bool:
+    a, b = during
+    return a <= at < b if a < b else at >= a or at < b
+
+
 def check(content, ctx: Context) -> list[dict]:
     out = check_shape(content)
     if out:
@@ -382,10 +397,15 @@ def check(content, ctx: Context) -> list[dict]:
         for name in names:
             if o.get(name) is not None and any(p.range and not p.range[0] <= o[name] <= p.range[1] for p in ps):
                 lo, hi = next(p.range for p in ps if p.range and not p.range[0] <= o[name] <= p.range[1])
-                add("error", "out_of_range", f"超出这个读数的量程（{lo:g} 到 {hi:g}）", f"{path}.{name}")
+                add("error", "out_of_range", f"超出这个读数的量程（{num_text(lo)} 到 {num_text(hi)}）", f"{path}.{name}")
+        v, low = o["value"], o["op"][0] == "<"
+        if any(p.range and v == p.range[0 if low else 1] for p in ps) and o["op"] in ("<", ">"):
+            add("warn", "never_fires", f"{num_text(v)} 已经是这个读数量程的{'下' if low else '上'}限，不会再{'低' if low else '高'}了", f"{path}.value")
         slow = max((p.iv for p in ps), default=0)
         if slow >= 60 and for_s < 3 * slow:
             add("warn", "slow_point", f"这个读数约 {slow:g} 秒才上报一次，「连续多久」建议不少于 {3 * slow:g} 秒", "hold.for_s")
+        if o.get("agg") == "avg" and o["window_s"] < 3 * slow:
+            add("warn", "slow_point", f"这个读数约 {slow:g} 秒才上报一次，取平均的时间建议不少于 {3 * slow:g} 秒", f"{path}.window_s")
 
     def state(devs, want, path) -> None:
         for _, d in devs:
@@ -411,7 +431,7 @@ def check(content, ctx: Context) -> list[dict]:
         level(t, reading(devs, t["key"], "trigger.key"), "trigger", ("value", "clear"))
         c = t.get("clear")
         if c is not None and not (c > t["value"] if t["op"][0] == "<" else c < t["value"]):
-            add("error", "clear_direction", f"恢复值要比 {t['value']:g} {'高' if t['op'][0] == '<' else '低'}", "trigger.clear")
+            add("error", "clear_direction", f"恢复值要比 {num_text(t['value'])} {'高' if t['op'][0] == '<' else '低'}", "trigger.clear")
     elif t["type"] == "state_change":
         state(devs, t["to"], "trigger.to")
     elif t["type"] == "data_gap":
@@ -419,8 +439,10 @@ def check(content, ctx: Context) -> list[dict]:
         for _, d in devs:
             if not d.points:
                 add("error", "no_points", f"{d.name} 自己没有读数，判断不出数据中断", "trigger.targets")
-        if ps and t["gap_s"] < 3 * max(p.iv for p in ps):
-            add("error", "gap_too_short", f"这里有读数约 {max(p.iv for p in ps):g} 秒才上报一次，至少要填 {3 * max(p.iv for p in ps):g} 秒", "trigger.gap_s")
+        # 没指定读数 = 整台都没数据才算，所以看每台里报得最勤的那个
+        slow = max((p.iv for p in ps), default=0) if t.get("keys") else max((min(p.iv for p in d.points.values()) for _, d in devs if d.points), default=0)
+        if t["gap_s"] < 3 * slow:
+            add("error", "gap_too_short", f"这里约 {slow:g} 秒才上报一次，至少要填 {3 * slow:g} 秒", "trigger.gap_s")
     elif t.get("at"):
         calendar({**t, "during": None}, "trigger")
         if for_s > AT_HOLD_S:
@@ -434,11 +456,20 @@ def check(content, ctx: Context) -> list[dict]:
         elif x["type"] == "state":
             state(resolve(x["device"], f"{path}.device"), x["is"], f"{path}.is")
         elif x["type"] == "period":
-            calendar(x, path, path.count("items") == 1 and content["conditions"]["op"] == "and")
+            must = path.count("items") == 1 and content["conditions"]["op"] == "and"
+            calendar(x, path, must)
+            if must and t.get("at") and x.get("during") and not at_in(t["at"], x["during"]):
+                add("warn", "never_fires", f"{t['at']} 不在这个时段里，规则不会触发", f"{path}.during")
         else:
             for d in x["devices"]:
                 for _, dev in resolve(d, f"{path}.devices"):
                     if not dev.points:
-                        add("error", "no_points", f"{dev.name} 自己没有读数", f"{path}.devices")
+                        add("error", "no_points", f"{dev.name} 自己没有读数，改选量它的电表", f"{path}.devices")
+                    elif (x.get("within_s") or FRESH_S) < 3 * min(p.iv for p in dev.points.values()):
+                        iv = min(p.iv for p in dev.points.values())
+                        add("warn", "slow_point", f"{dev.name} 约 {iv:g} 秒才上报一次，「多久内有数据」建议不少于 {3 * iv:g} 秒", f"{path}.within_s")
+            both = set(targets) <= {i for d in x["devices"] for i in (targets if d == TARGET else [d])}
+            if t["type"] == "data_gap" and not t.get("keys") and both and t["gap_s"] >= (x.get("within_s") or FRESH_S):
+                add("warn", "never_fires", "要求同一台设备「断了」又「有数据」，规则不会触发", path)
     uniq = {(i["level"], i["code"], i["msg"], i["path"]): i for i in out}.values()        # 同一句只报一次
     return sorted(uniq, key=lambda i: i["level"] != "error")[:MAX_ISSUES]                 # 错误在前，截断时不会只剩提醒

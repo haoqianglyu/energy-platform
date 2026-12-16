@@ -90,6 +90,14 @@ class CheckTest(unittest.TestCase):
             (rule(conds=[{"type": "period"}]), "conditions.items.0.during"), (rule(conds=["x"]), "conditions.items.0.type"),
             (rule(conds=[{"type": "fresh", "devices": []}]), "conditions.items.0.devices"),
             (rule({"type": "schedule", "at": "20:00"}, [{"type": "state", "device": "$target", "is": "running"}]), "conditions.items.0.device"),
+            (rule(low(agg="avg", window_s=59)), "trigger.window_s"), (rule(low(agg="avg", window_s=3601)), "trigger.window_s"),
+            (rule({"type": "data_gap", "targets": [6], "gap_s": 7 * 86400 + 1}), "trigger.gap_s"),
+            (rule({"type": "data_gap", "targets": [6], "gap_s": 600, "keys": [f"k{i}" for i in range(21)]}), "trigger.keys"),
+            (rule(conds=[{"type": "fresh", "devices": [1], "within_s": 29}]), "conditions.items.0.within_s"),
+            (rule(conds=[{"type": "fresh", "devices": [1], "within_s": 86401}]), "conditions.items.0.within_s"),
+            (rule(conds=[{**period, "calendar": 1}]), "conditions.items.0.calendar"), (rule({"type": "schedule", "at": "1０:00"}), "trigger.at"),
+            (rule(actions=[{"type": "alarm", "severity": "info", "title": "x" * 61}]), "actions.0.title"),
+            (rule(actions=[{"type": "alarm", "severity": "info"}] + [{"type": "notify"}] * 10), "actions"),
             (rule(for_s=86401), "hold.for_s"), (rule(for_s=1.5), "hold.for_s"), (rule(clear_after_s=-1), "hold.clear_after_s"),
             (rule(actions=[]), "actions"), (rule(actions=[{"type": "notify"}]), "actions"), (rule(actions=[{"type": "x"}]), "actions.0.type"),
             (rule(actions=[{"type": "alarm", "severity": "info"}] * 2), "actions.1"), (rule(sev="high"), "actions.0.severity"),
@@ -100,6 +108,29 @@ class CheckTest(unittest.TestCase):
                 got = S.check(content, CTX)
                 self.assertIn(path, [i["path"] for i in got if i["level"] == "error"])
                 json.dumps(got, ensure_ascii=False)
+
+    def test_exactly_at_limits(self):
+        many = S.Context({i: CTX.devices[1] for i in range(1, 51)})
+        self.assertEqual(S.check(rule(low(targets=list(range(1, 51)))), many), [])
+        for c in (rule(low(agg="avg", window_s=60)), rule(low(agg="avg", window_s=3600)), rule(conds=[{"type": "fresh", "devices": [1], "within_s": 30}]),
+                  rule(conds=[{"type": "fresh", "devices": [1], "within_s": 86400}]), rule({"type": "data_gap", "targets": [6], "gap_s": 60}),
+                  rule({"type": "data_gap", "targets": [6], "gap_s": 7 * 86400}), rule(conds=[{"type": "state", "device": 2, "is": "running"}] * 10),
+                  rule(for_s=86400, clear_after_s=86400), rule(actions=[{"type": "alarm", "severity": "info", "title": "x" * 60}])):
+            self.ok(c)
+
+    def test_fresh_only_in_and(self):
+        """不新鲜时整条规则都不判，所以只能是「必须满足」的条件。"""
+        run, fresh = {"type": "state", "device": 2, "is": "running"}, {"type": "fresh", "devices": [1]}
+        for c, path in ((rule(conds=[run, fresh], op="or"), "conditions.items.1.type"),
+                        (rule(conds=[run, {"op": "and", "items": [run, fresh]}], op="or"), "conditions.items.1.items.1.type"),
+                        (rule(conds=[{"op": "or", "items": [fresh, run]}]), "conditions.items.0.items.0.type")):
+            self.assertEqual(self.codes(c), [("bad_value", path)])
+        for c in (rule(conds=[run, fresh]), rule(conds=[{"op": "and", "items": [run, fresh]}]), rule(conds=[fresh], op="or")):   # 只有一条时「或者」等于「并且」
+            self.ok(c)
+
+    def test_num_text(self):
+        self.assertEqual([S.num_text(v) for v in (0.6, 12, 12.0, 1234567, 1234568.5, 0.00001, -3, 1e16)],
+                         ["0.6", "12", "12", "1234567", "1234568.5", "0.00001", "-3", "10000000000000000"])
 
     def test_garbage_never_raises(self):
         """草稿什么都可能是：每个位置换成各种类型的值，校验只报问题、不抛错。"""
@@ -155,7 +186,8 @@ class CheckTest(unittest.TestCase):
             (rule({"type": "state_change", "targets": [2], "to": "fault"}), ("no_fault_state", "trigger.to")),
             (rule({"type": "state_change", "targets": [5], "to": "offline"}), ("no_points", "trigger.to")),
             (rule({"type": "data_gap", "targets": [5], "gap_s": 600}), ("no_points", "trigger.targets")),
-            (rule({"type": "data_gap", "targets": [6], "gap_s": 170}), ("gap_too_short", "trigger.gap_s")),
+            (rule({"type": "data_gap", "targets": [6], "gap_s": 170, "keys": ["p_total", "energy_imp_kwh"]}), ("gap_too_short", "trigger.gap_s")),
+            (rule(conds=[{"type": "fresh", "devices": [5]}]), ("no_points", "conditions.items.0.devices")),
             (rule(conds=[{"type": "state", "device": 99, "is": "running"}]), ("device_gone", "conditions.items.0.device")),
             (rule(conds=[{"op": "or", "items": [{"type": "compare", "device": 3, "key": "p_outlet", "op": "<", "value": 1}]}]),
              ("point_gone", "conditions.items.0.items.0.key")),
@@ -177,6 +209,20 @@ class CheckTest(unittest.TestCase):
             return self.codes(c, "warn")
         self.assertEqual(warn(rule({"type": "threshold", "targets": [4], "key": "chw_supply_c", "op": ">", "value": 12}, for_s=60)), [("slow_point", "hold.for_s")])
         self.assertEqual(warn(rule({"type": "threshold", "targets": [4], "key": "chw_supply_c", "op": ">", "value": 12}, for_s=180)), [])
+        self.ok(rule({"type": "data_gap", "targets": [6], "gap_s": 170}))   # 整台都断才算：看报得最勤的读数
+        chw = {"type": "threshold", "targets": [4], "key": "chw_supply_c", "op": ">", "value": 12}
+        self.assertEqual(warn(rule({**chw, "agg": "avg", "window_s": 60}, for_s=180)), [("slow_point", "trigger.window_s")])
+        slow = S.Context({1: S.Device("x", "x", {"p_outlet": S.Point("", "", 600)})})
+        self.assertEqual([i["code"] for i in S.check(rule(conds=[{"type": "fresh", "devices": [1]}], for_s=1800), slow)], ["slow_point"])
+        self.assertEqual(warn(rule(low(value=0))), [("never_fires", "trigger.value")])
+        self.assertEqual(warn(rule(low(op=">", value=1.6))), [("never_fires", "trigger.value")])
+        self.ok(rule(low(op="<=", value=0)))
+        fresh = {"type": "fresh", "devices": ["$target"]}
+        self.assertEqual(warn(rule({"type": "data_gap", "targets": [6], "gap_s": 600}, [fresh])), [("never_fires", "conditions.items.0")])
+        self.ok(rule({"type": "data_gap", "targets": [6], "gap_s": 600, "keys": ["p_total"]}, [fresh]))   # 指定读数断了，别的还在报
+        for at, during, want in (("20:00", ["08:00", "10:00"], [("never_fires", "conditions.items.0.during")]), ("08:00", ["08:00", "10:00"], []),
+                                 ("10:00", ["08:00", "10:00"], [("never_fires", "conditions.items.0.during")]), ("03:00", ["20:00", "07:00"], [])):
+            self.assertEqual(warn(rule({"type": "schedule", "at": at}, [{"type": "period", "during": during}])), want, (at, during))
         short = {"type": "period", "during": ["08:00", "08:30"]}
         self.assertEqual(warn(rule(conds=[short], for_s=1800)), [("never_fires", "hold.for_s")])
         self.assertEqual(warn(rule(conds=[short], op="or", for_s=1800)), [])
