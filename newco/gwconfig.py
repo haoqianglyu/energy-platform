@@ -659,6 +659,13 @@ class Runtime:
             self.site = self.ap.load_current()
         self.inbox: queue.Queue = queue.Queue(4)
         self.bus_lock = None
+        self.handling = False
+
+    @property
+    def busy(self) -> bool:
+        """配置观察窗还开着、切换 / 回滚没收尾，或正在处理配置包：这时不适合升级程序。"""
+        st = self.ap.state
+        return bool(self.handling or not self.inbox.empty() or st.get("watch") or st.get("switching") or st.get("rolling_back"))
 
     @property
     def current_seq(self) -> int:
@@ -694,10 +701,13 @@ class Runtime:
                     continue
                 try:
                     msg = self.inbox.get(timeout=1)
+                    self.handling = True
                     a2, n2 = ap.handle(msg)
                     acks, need = acks + a2, need or n2
                 except queue.Empty:
                     pass
+                finally:
+                    self.handling = False
                 for a in acks:
                     if a is not ap.state.get("pending_ack"):
                         publish_ack(a)

@@ -166,6 +166,10 @@ class BusWorker(threading.Thread):
         self.carry: list = []          # 上一拍因预算不够没读的 (设备, poll)，本拍优先读
         self.down = False
         self.stop = False
+        # 启动以来的累计结果，只有本线程写，健康文件（newco/gwhealth.py）读。一个「设备 + 轮询段」算一次，重试不另算
+        self.counts = {"attempts": 0, "ok": 0, "fail_retry": 0, "fail_other": 0, "bad_config": 0, "bus_exc": 0}
+        self.dev_counts: dict[str, list] = {d.id: [0, 0, None] for d in devices}   # 设备 → [次数, 成功, 最近成功的单调时刻]
+        self.last_attempt: float | None = None
         self.lock = threading.Lock()   # 云端配置试读时持有（同一总线同一时刻只一个请求）
 
     def trigger(self, tick: int, deadline: float | None = None) -> bool:
@@ -189,6 +193,7 @@ class BusWorker(threading.Thread):
                     out = self.poll_once(tick, deadline)
             except Exception:  # noqa: BLE001  总线线程不能死
                 log.exception("bus %s poll failed", self.bus_id)
+                self.counts["bus_exc"] += 1
                 out = []
             self.busy = False
             put_drop_oldest(self.out, (tick, self.bus_id, out), self.stats)
@@ -200,8 +205,17 @@ class BusWorker(threading.Thread):
         if self.fails.get(dev.id, 0) >= FAIL_BACKOFF_N:
             log.info("bus %s: %s back", self.bus_id, dev.id)
         self.fails[dev.id] = 0
+        self.counts["ok"] += 1
+        c = self.dev_counts[dev.id]
+        c[1], c[2] = c[1] + 1, self.clock()
+
+    def _attempt(self, dev) -> None:
+        self.counts["attempts"] += 1
+        self.dev_counts[dev.id][0] += 1
+        self.last_attempt = self.clock()
 
     def _fail(self, dev, pl, e, tries: int) -> list[Reading]:
+        self.counts["fail_retry" if e.retryable else "fail_other"] += 1
         n = self.fails[dev.id] = self.fails.get(dev.id, 0) + 1
         if n == 1 or n == FAIL_BACKOFF_N:
             log.warning("bus %s: %s read failed (%d): %s%s%s", self.bus_id, dev.id, n, e,
@@ -217,6 +231,7 @@ class BusWorker(threading.Thread):
             self.carry = []
         drv = self.driver
         if drv is None:
+            self.counts["bad_config"] += len(due)
             return [r for dev, pl in due for r in bad_readings(dev, pl, BAD_CONFIG)]
         retry: list = []   # [设备, poll, 最后一次的错误, 已发次数]
         # 本拍有失败真的耗掉了时间（比一次正常请求要的时间长，即等超时）之后，首读才按预算跳过 / 压超时；
@@ -230,6 +245,7 @@ class BusWorker(threading.Thread):
                 _bump(self.stats, "budget_skip")
                 continue
             t0 = self.clock()
+            self._attempt(dev)
             try:
                 out += drv.read(dev, pl, timeout_s=left)
                 self._ok(dev)
@@ -277,6 +293,7 @@ class Core:
         self.site, self.state, self.publish, self.time_quality = site, state, publish, time_quality
         self.bid = boot_id()
         self.stats: dict = {}
+        self.ticks = 0             # 主循环走过的拍数（健康文件用）
 
     def sample_tq(self, time_source: str) -> str:
         if time_source == "ns":   # 网络服务器（UG65）时间：确认 UG65 已对时才算 SYNCED（方案 v3 修订 §3.1 / §3.5）
@@ -370,6 +387,8 @@ def poll_loop(core, workers: list, results: queue.Queue, push_q: queue.Queue, pu
             core.emit(rs, t_ns, time.monotonic_ns(), rs[0].time_source)
         next_t += interval
         tick += 1
+        if core is not None:
+            core.ticks += 1
         if next_t < time.time():  # 采集超时 / 墙钟往前跳：跳过错过的周期，不追帧
             next_t = (time.time() // interval + 1) * interval
             tick = int(next_t // interval)

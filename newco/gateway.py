@@ -37,7 +37,7 @@ import yaml
 
 from .buffer import Buffer
 from .collector import (QUEUE_MAX, Core, boot_id, build_drivers, poll_loop, start_workers, stop_drivers)
-from . import gwconfig
+from . import gwconfig, gwhealth
 from .pointmap import Site, load_site
 from .timesync import TimeSync
 
@@ -199,6 +199,7 @@ class Uplink:
         self.boot = boot_id()
         self.connected = threading.Event()
         self.connected_since: float | None = None
+        self.connects = 0
         self.last_ack: float | None = None
         self.mid_map: dict[int, int] = {}          # puback 模式：只在发送线程里读写
         self.puback_q: queue.SimpleQueue = queue.SimpleQueue()
@@ -251,6 +252,7 @@ class Uplink:
             "status": "online", "session": self.buf.session, "data_source": self.site.data_source,
             "host": socket.gethostname(), "version": VERSION, "cfg_version": self.site.cfg_version, **self.status_extra()}), qos=1, retain=True)
         self.connected_since = time.monotonic()
+        self.connects += 1
         self.connected.set()
 
     def _on_disconnect(self, c, userdata, flags, rc, props=None):
@@ -412,6 +414,18 @@ def placeholder_site(cfg: dict) -> Site:
                 simulator={}, cfg_version="", data_source="field")
 
 
+def health_snapshot(core, up: Uplink, buf: Buffer, workers: list, pushers: list, interval: float, gc, collecting: bool) -> dict:
+    """健康文件的内容（newco/gwhealth.py 另加 v / pid / slot / 时刻）。"""
+    s, since = up.stats, up.connected_since
+    bad = s["rejected"] + s["conflict"]
+    return {"version": VERSION, "config_source": "cloud" if gc else "local", "cfg_version": core.site.cfg_version, "collecting": collecting,
+            "cfg_busy": gc.busy if gc else False, "time_synced": core.ts.synced(),
+            "poll": gwhealth.poll_section(workers, core.ticks, interval), "push": gwhealth.push_section(pushers),
+            "buffer": {"rows": buf.backlog(), "adds": buf.adds, "last_add_mono": buf.last_add},
+            "mqtt": {"connected": up.connected.is_set(), "connects": up.connects, "connected_mono": since,
+                     "acked": s["acked"] - bad, "rejected": bad, "last_ack_mono": up.last_ack}}
+
+
 def run(cfg: dict) -> None:
     gc = gwconfig.Runtime(cfg, VERSION) if cfg["config_source"] == "cloud" else None
     site = build_site(cfg) if gc is None else (gc.site or placeholder_site(cfg))
@@ -433,6 +447,8 @@ def run(cfg: dict) -> None:
                 w.lock = shared.setdefault(gwconfig.endpoint(site.buses[w.bus_id]), w.lock)
     results = start_workers(workers)
     up.start()
+    hf = gwhealth.HealthFile(lambda: health_snapshot(core, up, buf, workers, pushers, interval, gc, collecting))
+    hf.start()
     stop = threading.Event()
     if gc:
         gc.bus_lock = lambda ep, timeout=None: borrow_endpoint(workers, site, ep, timeout)
@@ -455,16 +471,20 @@ def run(cfg: dict) -> None:
         while not stop.wait(1):
             pass
     log.info("stopping at seq=%d backlog=%s", buf.next_seq - 1, buf.count())
+    hf.stop_ev.set()
     stop_drivers(workers, pushers)
     up.stop()
     buf.close()
 
 
 def cmd_status(cfg: dict) -> None:
-    buf = Buffer(cfg["buffer"]["path"], cfg["gateway_id"])
+    path = cfg["buffer"]["path"]
+    if not Path(path).exists():
+        raise SystemExit(f"还没有缓存库 {path}：网关服务没起来过？")
+    buf = Buffer.readonly(path)
     out = {"gateway": cfg["gateway_id"], "session": buf.session, "next_seq": buf.next_seq,
            "time_synced": TimeSync(cfg["time"]["mode"]).synced(), "buffer": buf.count(),
-           "size_mb": round(buf.size_bytes() / (1 << 20), 1), "gaps_recent": buf.recent_gaps(5)}
+           "size_mb": round(buf.size_bytes() / (1 << 20), 1), "buffer_format": buf.format, "gaps_recent": buf.recent_gaps(5)}
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 
