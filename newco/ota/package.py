@@ -24,7 +24,7 @@ from .verify import loads
 log = logging.getLogger("ota")
 
 MAX_BYTES, MAX_FILES = 200 * 1024 * 1024, 20000
-OURS = ("META/release.json", ".complete")       # 装完由我们写；包里自带的话，没核对完就会被当成装好了
+OURS = ("META/release.json", ".complete", ".complete.tmp")       # 装完由我们写；包里自带的话，没核对完就会被当成装好了
 NOT_IN_LIST = ("META/files.sha256", *OURS)
 # 这些系统错误是包的内容引起的，不是机器的问题（gzip 的 BadGzipFile 是没有错误号的 OSError）
 BAD_ERRNO = (None, errno.EEXIST, errno.ENOTDIR, errno.EISDIR, errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ)
