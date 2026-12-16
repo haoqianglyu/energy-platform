@@ -1,4 +1,5 @@
 """网关升级器的槽位动作：安装、切换、确认、回滚，以及在每一个落盘点断电 / 磁盘满之后能不能收尾。"""
+import contextlib
 import errno
 import json
 import os
@@ -177,11 +178,83 @@ class FlowTest(Base):
         s.commit()
         os.unlink(self.lay.current)
         os.symlink("slots/a", self.lay.current)
-        self.lay.emergency.write_text("连续 20 次短命启动")
+        self.lay.emergency.write_text("a\n连续 20 次短命启动\n")
         s = self.s()
         self.assertEqual((s.recover(), s.recover()), ("idle", "idle"))
         last = s.st["last"]
         self.assertEqual((last["result"], last["from"], last["to"], read_text(self.lay.good)), ("emergency_fallback", "0.4.1", "0.4.0", "a"))
+
+    def point(self, name):
+        os.unlink(self.lay.current)
+        os.symlink(f"slots/{name}", self.lay.current)
+
+    def test_emergency_interrupted(self):
+        """守卫记下了要换到哪、还没换就断电：升级器替它换完。"""
+        s = self.s()
+        self.install(s)
+        s.switch()
+        s.commit()
+        self.lay.fallback_ok.unlink()
+        self.lay.emergency.write_text("a\n反复崩溃\n")
+        self.assertEqual((self.s().recover(), self.lay.cur(), self.s().recover()), ("restart", "a", "idle"))
+        self.assertEqual((self.s().st["last"]["result"], self.s().st["last"]["reason"]), ("emergency_fallback", "反复崩溃"))
+
+    def test_emergency_during_download(self):
+        """旧版本在下载期间反复崩，守卫换了槽位：任务到此为止，不接着往现在用的槽位里装。"""
+        self.install(self.s())
+        self.s().save(phase="downloading")
+        self.point("b")
+        self.lay.emergency.write_text("b\n反复崩溃\n")
+        s = self.s()
+        self.assertEqual((s.recover(), s.st["phase"], s.st["last"]["result"], s.st["last"]["seq"]), ("idle", "idle", "emergency_fallback", 7))
+        self.check()
+
+    def test_slot_changed(self):
+        self.install(self.s())
+        self.s().save(phase="baseline")
+        self.point("b")
+        s = self.s()
+        self.assertEqual((s.recover(), s.st["last"]["reason"]), ("idle", "slot_changed"))
+
+    def test_guard_acts_before_lock(self):
+        """升级器等锁的时候守卫动过了：拿到锁以后按新的样子来。"""
+        def guard_first(act):
+            lock = Layout.lock
+
+            @contextlib.contextmanager
+            def late(lay):
+                if acts:
+                    acts.pop()()
+                with lock(lay):
+                    yield
+            acts = [act]
+            return mock.patch.object(Layout, "lock", late)
+        self.install(self.s())                                  # b 完整、能当退路
+        s = self.s()
+        with guard_first(lambda: self.point("b")):              # 挑槽位之前守卫换到了 b：装到 a，不动 b
+            self.assertEqual(self.install(s), "a")
+        self.check()
+
+        def rolled_back():
+            (self.lay.trial / "reason").write_text("守卫")
+            self.point("a")
+            os.replace(self.lay.trial, self.lay.trial_rb)
+        for cut in (True, False):                               # 断在 trial 已建、链接没换；恢复时守卫抢先回滚
+            self.fresh()
+            s = self.s()
+            self.install(s)
+            s.fault = lambda step: (_ for _ in ()).throw(Boom()) if step == "flip:b" else None
+            with self.assertRaises(Boom):
+                s.switch()
+            s = self.s()
+            if cut:
+                (self.lay.trial / "reason").write_text("")      # 守卫写了原因、换回了链接，还没改名
+                self.assertEqual(s.recover(), "control")
+            else:
+                with mock.patch.object(Slots, "switch", autospec=True, side_effect=lambda me, resume=False, real=Slots.switch: (rolled_back(), real(me, resume))[1]):
+                    self.assertEqual(s.recover(), "control")
+            self.assertEqual((self.lay.cur(), self.lay.trial.exists()), ("a", False))
+        self.assertFalse(self.s().switch())                     # 不在该在的槽位状态上：不切
 
     def test_broken_current(self):
         s = self.s()

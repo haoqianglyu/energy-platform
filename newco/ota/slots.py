@@ -70,18 +70,19 @@ class Slots:
     # ------------------------------------------------------------ 安装
     def install(self, pkg: Path, art: dict, rel: dict, envelope: str, selftest) -> str:
         """把核对过 sha256 的包装到空闲槽位，返回槽位名。selftest(槽位目录) → 空串 = 过，否则是原因。做不成抛 Failed，当前槽位没被碰过。"""
-        lay, name = self.lay, self.spare()
-        if lay.trial.exists() or not lay.complete(lay.cur()):
-            raise Failed("busy", "正在试运行，或当前槽位不完整，不能安装")
-        to, new, old = lay.slot(name), lay.slots / f"{name}.new", lay.slots / f"{name}.del"
+        lay = self.lay
         try:
-            with lay.lock():
+            with lay.lock():      # 挑槽位、收回标记、挪走要一气呵成：守卫随时可能用掉应急退路，把 current 换到另一个槽位
+                name = self.spare()
+                if lay.trial.exists() or not lay.complete(lay.cur()):
+                    raise Failed("busy", "正在试运行，或当前槽位不完整，不能安装")
+                to, new, old = lay.slot(name), lay.slots / f"{name}.new", lay.slots / f"{name}.del"
                 self._drop(lay.fallback_ok)     # 先收回「另一个槽位能当退路」的标记，再动它
-            self.fault("slot_away")
-            remove_tree(old)
-            if to.exists():
-                os.replace(to, old)
-                fsync_dir(lay.slots)
+                self.fault("slot_away")
+                remove_tree(old)
+                if to.exists():
+                    os.replace(to, old)
+                    fsync_dir(lay.slots)
             remove_tree(old)
             remove_tree(new)
             self.fault("unpack")
@@ -89,11 +90,11 @@ class Slots:
             self._rename(new, to)
         except OSError as e:
             if e.errno in (errno.ENOSPC, errno.EDQUOT):
-                remove_tree(new)
+                self._drop_new()
                 raise Failed("disk_full", "磁盘写满") from None
             raise
         except Failed:
-            remove_tree(new)
+            self._drop_new()
             raise
         self.fault("selftest")
         if why := selftest(to):
@@ -102,13 +103,20 @@ class Slots:
             raise Failed("selftest", why)
         return name
 
+    def _drop_new(self) -> None:
+        for p in self.lay.slots.glob("*.new"):
+            remove_tree(p)
+
     # ------------------------------------------------------------ 切换
-    def switch(self) -> None:
-        """从 task 记的旧槽位切到新槽位，开始试运行。返回后调用方重启采集服务和升级器自己。每一步都可以重做。"""
+    def switch(self, resume: bool = False) -> bool:
+        """从 task 记的旧槽位切到新槽位，开始试运行。返回后调用方重启采集服务和升级器自己。每一步都可以重做。
+        resume：上次建好了 trial/ 还没换链接。返回 False = 守卫抢先动过，什么都没做，重新 recover。"""
         lay, t = self.lay, self.st["task"]
         self.save(phase="switching")
         with lay.lock():
-            if not lay.trial.exists():
+            if lay.cur() != t["slot_from"] or lay.trial.exists() != resume or (lay.trial / "reason").exists() or not lay.complete(t["slot_to"]):
+                return False
+            if not resume:
                 tmp = lay.var / "trial.tmp"
                 remove_tree(tmp)
                 tmp.mkdir()
@@ -121,6 +129,7 @@ class Slots:
             self._flip(t["slot_to"])
             self._touch(lay.since_switch)
         self.save(phase="trial")
+        return True
 
     # ------------------------------------------------------------ 确认
     def commit(self) -> bool:
@@ -232,13 +241,13 @@ class Slots:
         if load_state(lay.state) is None:     # 丢了 / 坏了 / 别的版本的格式：先落一份空的，下面按磁盘事实补
             self.save()
         phase, task = self.st["phase"], self.st["task"] or {}
-        if not lay.complete(lay.cur()):       # 守卫启动前也会修；这里再兜一次
-            for s in (read_text(lay.good), "a", "b"):
-                if lay.complete(s):
-                    log.error("current 不可用，改指槽位 %s", s)
-                    with lay.lock():
+        with lay.lock():
+            if not lay.complete(lay.cur()):   # 守卫启动前也会修；这里再兜一次
+                for s in (read_text(lay.good), "a", "b"):
+                    if lay.complete(s):
+                        log.error("current 不可用，改指槽位 %s", s)
                         self._flip(s)
-                    break
+                        break
         cur = lay.cur()
 
         if lay.trial.exists():
@@ -247,9 +256,9 @@ class Slots:
                 if phase != "trial":          # state.json 丢了或停在前后一步
                     self._adopt_trial(slot, prev)
                 return "trial"
-            if phase == "switching" and cur == prev and task.get("slot_to") == slot and lay.complete(slot):
-                self.switch()
-                return "restart"
+            # reason 在 = 守卫已经判了回滚，断在「链接换回去了、还没改名」：接着回滚，不能再切过去
+            if phase == "switching" and cur == prev and task.get("slot_to") == slot and lay.complete(slot) and not (lay.trial / "reason").exists():
+                return "restart" if self.switch(resume=True) else self.recover()
             self._rollback_files("切换没做完就中断了")
         if lay.trial_done.exists():
             if phase not in ("idle", "committing"):
@@ -265,6 +274,12 @@ class Slots:
             self.after_rollback()
             return "control"
         if lay.emergency.exists():
+            to = (read_text(lay.emergency).splitlines() or [""])[0]
+            if to != cur and lay.complete(to):     # 守卫记下了要换到哪、还没换就断电了：替它换完
+                with lay.lock():
+                    self._flip(to)
+                self._after_emergency(to)
+                return "restart"
             self._after_emergency(cur)
             return "idle"
         if phase in ("trial", "committing", "rolling_back", "control"):
@@ -272,8 +287,11 @@ class Slots:
             done = cur == task.get("slot_to")
             self.finish("committed" if done else "rolled_back", "" if done else task.get("reason", ""), fails={} if done else None)
             return "idle"
+        if phase != "idle" and cur != task.get("slot_from"):
+            self.finish("failed", "slot_changed")  # 还没切换，当前槽位却换了人（坏了被守卫换掉）：重来要平台再发
+            return "idle"
         if phase == "switching":
-            if lay.complete(task.get("slot_to", "")) and cur == task.get("slot_from"):
+            if lay.complete(task.get("slot_to", "")):
                 return "baseline"             # 还没建 trial：切换的前提条件重新看一遍再切
             return "install"
         if phase == "baseline":
@@ -297,13 +315,14 @@ class Slots:
         self.save(phase=phase, task=t)
 
     def _after_emergency(self, cur: str) -> None:
-        """守卫用掉了应急退路：当前槽位就是以后认可的，坏掉的那个作废。"""
+        """守卫用掉了应急退路：当前槽位就是以后认可的，坏掉的那个作废。在做的任务（还没切换的）也到此为止。"""
         lay = self.lay
         with lay.lock():
             trust.write_atomic(lay.good, f"{cur}\n".encode(), fault=self.fault)
-        if self.st["phase"] == "idle":
-            bad = package_info(lay.slot(self.spare())).get("version")
-            last = {"result": "emergency_fallback", "reason": read_text(lay.emergency), "seq": (self.st["last"] or {}).get("seq", 0),
-                    "rollout": (self.st["last"] or {}).get("rollout"), "from": bad, "to": package_info(lay.slot(cur)).get("version")}
-            self.save(last=last)
+        why = read_text(lay.emergency).partition("\n")[2]        # 第一行是换到哪个槽位，后面是原因
+        job = self.st["task"] or self.st["last"] or {}
+        last = {"result": "emergency_fallback", "reason": why, "seq": job.get("seq", 0), "rollout": job.get("rollout"),
+                "from": package_info(lay.slot(self.spare())).get("version"), "to": package_info(lay.slot(cur)).get("version")}
+        self.save(phase="idle", task=None, last=last)
         self._drop(lay.emergency)
+        self._cleanup()
