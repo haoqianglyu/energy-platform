@@ -6,6 +6,13 @@
 ## 2026-12-16 · 点表 AI 导入：少核对几类格（开关 `PROFILE_AI_IMPORT`）
 
 - `GET /api/admin/profile-imports/{import_id}` 等返回的 `pending` 变少：两遍一致、只是把握不大（flag 只有 `low_conf`）的量程、读写，以及有原文出处的数据类型、功能码，不再要求确认。格上的值和 `flag` 照旧返回。请求和响应的结构没变。
+## 2026-12-16 · 自动化 A 期 R4b：提醒类规则（二）发布、版本、停用、运行记录（开关 `AUTOMATION_RULES`，默认 0）
+
+「自动化规则」分组多 7 个接口，都在 `/api/admin/projects/{station_id}/automation/rules/{rid}` 下，开关关时 404：
+- `POST /publish`（带 `draft_rev`）：有错 422 `rule_invalid`，`detail` 是问题清单；停用中的规则发布后一并启用。`POST /rollback`（`confirm` = 规则名）：旧内容按现在的设备重新校验，启用 / 停用不变，草稿不动。
+- `POST /disable`（原因必填）：开着的告警一起结束，返回结束了几条。`POST /enable`：从头计时。
+- `GET /versions`、`GET /versions/{seq}`、`GET /runs`（游标分页）：只读角色也能看；从没发布过的规则对只读角色 404。
+- 启用的规则到上限 409 `rule_limit`：每站 200 条，或 `AUTOMATION_QUOTA_PER_STATION`（0 = 不限）。
 
 ## 2026-12-16 · 自动化 A 期 R4a：提醒类规则（一）（开关 `AUTOMATION_RULES`，默认 0）
 

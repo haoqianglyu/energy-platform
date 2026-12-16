@@ -85,6 +85,7 @@ ACTION_LABELS = {
     "device_alias.create": "添加设备别名", "device_alias.delete": "删除设备别名",
     "automation.rule_create": "新建规则", "automation.rule_rename": "规则改名", "automation.rule_draft_save": "保存规则草稿",
     "automation.rule_draft_discard": "丢弃规则草稿", "automation.rule_delete": "删除规则草稿",
+    "automation.rule_publish": "发布规则", "automation.rule_rollback": "回滚规则", "automation.rule_disable": "停用规则", "automation.rule_enable": "启用规则",
     "ai.chat_ask": "AI 问答提问", "notify.channel_auto_disable": "通知渠道自动停用",
 }
 

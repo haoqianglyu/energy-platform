@@ -425,3 +425,45 @@ def sentence_parts(content: dict, names: Names, action: bool = True) -> list[Par
 
 def sentence(content: dict, names: Names, action: bool = True) -> str:
     return "".join(p[0] for p in sentence_parts(content, names, action))
+
+
+def summary(old: dict | None, new: dict, names: Names) -> str:
+    """和上一版比改了什么，给版本列表看。"""
+    if old is None:
+        return "第一版"
+    out: list[str] = []
+
+    def put(label: str, a: str, b: str) -> None:
+        out.append(f"{label}：{a} → {b}")
+
+    def text(c: dict, **kw) -> str:
+        return sentence({"trigger": c["trigger"], "actions": c["actions"], **kw}, names, action=False)
+
+    def alarm(c: dict) -> dict:
+        return next(a for a in c["actions"] if a["type"] == "alarm")
+    if text(old) != text(new):
+        put("开始", text(old), text(new))
+    elif {k: v for k, v in old["trigger"].items() if k != "clear"} != {k: v for k, v in new["trigger"].items() if k != "clear"}:
+        out.append("改了开始的设备或时间")   # 说法一样、内容不同：多台设备只念得出台数
+    if old["trigger"].get("clear") != new["trigger"].get("clear"):
+        put("恢复值", *("没填" if (v := c["trigger"].get("clear")) is None else f"{v:g}" for c in (old, new)))
+    if (old.get("conditions") or {}).get("items", []) != (new.get("conditions") or {}).get("items", []) or \
+            len((new.get("conditions") or {}).get("items", [])) > 1 and old["conditions"]["op"] != new["conditions"]["op"]:
+        a, b = (len(list(leaves(c))) for c in (old, new))
+        out.append("改了条件" if a == b else f"条件：{a} 条 → {b} 条")
+    for i, label in enumerate(("连续多久", "恢复要持续")):
+        a, b = hold_s(old)[i], hold_s(new)[i]
+        if a != b:
+            put(label, duration(a), duration(b))
+    a, b = alarm(old), alarm(new)
+    if a["severity"] != b["severity"]:
+        put("级别", SEVERITY_NAME[a["severity"]], SEVERITY_NAME[b["severity"]])
+    if a.get("title") != b.get("title"):
+        put("告警标题", a.get("title") or "自动", b.get("title") or "自动")
+    if [x for x in old["actions"] if x["type"] != "alarm"] != [x for x in new["actions"] if x["type"] != "alarm"]:
+        out.append("改了通知")
+    return clip("；".join(out) or "内容没有变化", 1000)
+
+
+def clip(s: str, n: int) -> str:
+    return s if len(s) <= n else s[:n - 1] + "…"
