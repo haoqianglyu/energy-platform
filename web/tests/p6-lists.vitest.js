@@ -94,7 +94,7 @@ describe('网关状态', () => {
     await router.replace('/gateways?open=gw-0'); await settle()
     expect(document.querySelector('[data-testid="drawer-sw-version"]').textContent).toBe('0.3.0')
     await router.replace('/gateways?open=gw-1'); await settle()
-    expect(document.querySelector('[data-testid="drawer-sw-version"]').textContent).toBe('网关还没报过')
+    expect(document.querySelector('[data-testid="drawer-sw-version"]').textContent).toBe('暂无')
   })
 })
 
