@@ -168,6 +168,9 @@ class LocalTest(unittest.TestCase):
         self.assertEqual(self.ota("install", "--package", p, "--manifest", self.manifest(p, "0.4.0")), "a 0.4.0")
         self.assertNotIn("开发包", self.ota("status"))
         self.assertEqual(json.loads(self.lay.trust.read_text())["floor"], "0.4.0")
+        self.lay.trust.unlink()                                     # 断在「清单写了、信任没更新」：重跑补上
+        self.ota("install", "--package", p, "--manifest", self.manifest(p, "0.4.0"))
+        self.assertEqual(json.loads(self.lay.trust.read_text())["floor"], "0.4.0")
 
     def test_state_read_under_lock(self):
         self.install("0.4.0")

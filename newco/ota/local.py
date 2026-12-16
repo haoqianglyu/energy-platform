@@ -81,7 +81,7 @@ def install(slots: Slots, pkg: Path, manifest: Path | None, selftest) -> tuple[s
         raise Failed("base_layout", f"包要基础布局 {rel['base_layout']}，本机是 {base or '没有'}：install.sh 和包的版本要配套")
     cur = lay.cur()
     if lay.complete(cur) and read_text(lay.slot(cur) / ".complete") == sha:
-        if env and read_text(lay.slot(cur) / "META/release.json") != env.strip():
+        if env and read_text(lay.good) == cur:         # 重复做结果一样：上次断在半路的也补齐
             slots.adopt_release(env)
         return cur, rel["version"]
     return slots.install(pkg, art, rel, env, selftest, by_hand=True), rel["version"]

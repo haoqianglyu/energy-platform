@@ -4,7 +4,7 @@ bin/ota run                                          systemd 用
 bin/ota selftest                                     装好槽位后由旧升级器调
 bin/ota status                                       给人看现状
 下面几个给 install.sh 用：
-bin/ota install --package 包 [--manifest 清单]       装到空闲槽位，不切换；打印「槽位 版本」
+bin/ota install --package 包 [--manifest 清单]       装到空闲槽位，不切换；打印「槽位 版本」。只自检升级器：现有配置可能正是要换掉的
 bin/ota switch a|b                                   换到这个槽位并认可它，不试运行
 bin/ota in-flight                                    有没走完的升级任务就打印出来
 bin/ota abandon                                      没走完的任务作废；正在试运行的先换回上一个版本，打印换到的槽位
@@ -70,7 +70,7 @@ def by_hand(argv: list[str]) -> int:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             slots = _slots()                 # 拿到锁再读状态：先读的话，存回去的可能是旧的
             if a.cmd == "install":
-                print(*local.install(slots, a.package, a.manifest, slot_selftest(CONFIG)))
+                print(*local.install(slots, a.package, a.manifest, slot_selftest(None)))     # 采集程序的自检由 install.sh 在切换前用新配置做
             elif a.cmd == "switch":
                 slots.switch_by_hand(a.slot)
             elif a.cmd == "abandon":
