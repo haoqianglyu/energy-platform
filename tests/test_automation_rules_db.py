@@ -118,6 +118,7 @@ class RulesDbTest(unittest.TestCase):
         self.su.execute("INSERT INTO auto_rule_run (rule_id, version_id, station_id, kind) VALUES (%s, %s, %s, 'fired')", (rid, vid, self.sid))
         self.su.execute("INSERT INTO auto_job (rule_id, station_id, source, version_id, t0, t1, status, result) "
                         "VALUES (%s, %s, 'version', %s, now() - interval '1 day', now(), 'done', '{}')", (rid, self.sid, vid))
+        self.su.execute("DELETE FROM cn_calendar")   # 各年的种子也在里面：只留一行，好数备份
         self.su.execute("INSERT INTO cn_calendar (day, kind) VALUES ('2099-01-01', 'holiday')")
         self.su.execute("INSERT INTO auto_calendar_day (station_id, day, kind) VALUES (%s, '2099-01-02', 'off')", (self.sid,))
         self.su.execute(fwd)
