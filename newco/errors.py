@@ -26,6 +26,9 @@ log = logging.getLogger(__name__)
 CODES: dict[str, tuple[int, str, str]] = {
     "bad_request": (400, "400 的默认码，参数业务校验不通过", "按 detail 修正后重试"),
     "confirm_required": (400, "危险操作缺少 confirm 或值不对", "请求体带上要求的确认值（站码、登录名等）"),
+    "manifest_invalid": (400, "网关程序发布清单的格式或字段不对", "按 detail 重新生成清单并签名"),
+    "manifest_signature": (400, "网关程序发布清单验签不过，或签名的公钥平台不认识", "确认用的是正式发布私钥，清单签好后没改过"),
+    "artifact_mismatch": (400, "上传的网关程序包大小或 sha256 和清单不一致", "重新传，或确认传的是清单里的那个文件"),
     "invalid_time_range": (400, "起止时间不合法或跨度超限", "缩小时间范围"),
     "invalid_sort": (400, "sort 不在该接口的排序白名单里，或用了逗号多字段排序", "按接口文档的可选排序重传"),
     "invalid_filter": (400, "筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识", "按接口文档修正筛选参数"),
@@ -47,6 +50,9 @@ CODES: dict[str, tuple[int, str, str]] = {
     "method_not_allowed": (405, "路径存在但不支持这个 HTTP 方法", "换成文档里写的方法"),
     "conflict": (409, "409 的默认码，状态冲突", "刷新后重试"),
     "already_exists": (409, "编码、登录名、信用代码重复，或授权已存在", "换一个值"),
+    "version_exists": (409, "这个网关程序版本号已经上传过（下架的也算）", "换一个新版本号重新打包签名"),
+    "keys_seq_regress": (409, "发布清单里的公钥序号小于已有版本的", "按现在用的公钥序号重新生成清单"),
+    "buffer_format_rule": (409, "新版本写的缓存格式，没有更早的已就绪版本读得了（升上去退不回来）", "先发一个只学会读新格式的版本"),
     "station_type_disabled": (409, "登记选的站房类型已停用", "刷新后重选站房类型"),
     "last_active": (409, "要停用的是最后一个启用的站房类型", "先启用或新建另一个类型再停用"),
     "state_changed": (409, "对象已被别人处理（登记单已审核、密码被并发修改）", "刷新"),
@@ -79,10 +85,11 @@ CODES: dict[str, tuple[int, str, str]] = {
     "invalid_assignee": (422, "负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 服务商的人）", "从候选人列表里选"),
     "window_too_long": (422, "维护窗口超过本人在该项目上的时长上限（平台 30 天；服务商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数", "缩短窗口，或请权限更高的人开"),
     "brand_invalid": (422, "品牌设置校验不通过：名称 / 副标题 / 联系方式超长或格式不对，开通时没有品牌名称，图片不是 PNG、超过 256 KB 或尺寸不在范围内", "按 detail 修正后重试"),
+    "range_not_satisfiable": (416, "下载的 Range 起点超出文件大小", "从头下载"),
     "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),
-    "too_large": (413, "内容超过上限（孪生图 JSON 512 KB；规则内容 64 KB；点表上传预演请求体 256 KB；点表 AI 导入文件 8 MB）", "精简内容（如去掉不用的 3D 部件）后重试"),
+    "too_large": (413, "内容超过上限（孪生图 JSON 512 KB；规则内容 64 KB；点表上传预演请求体 256 KB；点表 AI 导入文件 8 MB；网关程序包 32 MB）", "精简内容（如去掉不用的 3D 部件）后重试"),
     "too_many_attempts": (429, "登录或改密失败次数过多", "等 Retry-After 秒"),
-    "rate_limited": (429, "调用太频繁（点表上传预演：每个账号 60 秒内 30 次；AI 问答：每个账号 60 秒内 6 问）", "等 Retry-After 秒"),
+    "rate_limited": (429, "调用太频繁（点表上传预演：每个账号 60 秒内 30 次；AI 问答：每个账号 60 秒内 6 问；网关下载升级包：全平台同时 10 个）", "等 Retry-After 秒"),
     "daily_quota_exceeded": (429, "当天的费用上限已到（AI 问答：每站每天估算 5 元；点表 AI 导入：全平台每天 10 元、50 次）", "等 Retry-After 秒（到站本地 / 北京时间次日 0 点）"),
     "internal_error": (500, "未预期的错误", "稍后重试，带上时间点联系平台"),
     "service_unavailable": (503, "503 的默认码，依赖的服务暂不可用", "稍后重试"),
@@ -92,7 +99,7 @@ CODES: dict[str, tuple[int, str, str]] = {
 # 状态码 → 默认码（旧代码没指定码时用）。表外的状态码补 http_<状态码>，不进登记表。
 DEFAULT_CODE: dict[int, str] = {
     400: "bad_request", 401: "not_authenticated", 402: "license_suspended", 403: "forbidden",
-    404: "not_found", 405: "method_not_allowed", 409: "conflict", 413: "too_large", 415: "unsupported_media_type", 503: "service_unavailable",
+    404: "not_found", 405: "method_not_allowed", 409: "conflict", 413: "too_large", 415: "unsupported_media_type", 416: "range_not_satisfiable", 503: "service_unavailable",
     422: "validation_failed", 429: "too_many_attempts", 500: "internal_error",
 }
 

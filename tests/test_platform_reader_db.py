@@ -30,7 +30,7 @@ XFF = {"X-Forwarded-For": "203.0.113.7"}
 ADMIN_GET_OK = {"/api/admin/me", "/api/admin/settings/public"}
 WRITE_OK = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout")}
 SWITCHES_ON = {"PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "1", "CONFIG_PUSH": "1", "MQTT_DB_AUTH": "1", "AI_CHAT": "1",
-               "MODEL_SPEC": "1", "PROFILE_AI_IMPORT": "1", "AGENT_MODELS": "1", "MODEL_REVIEW": "1", "AUTOMATION_RULES": "1"}   # #159 规格、P2-28a 点表 AI 导入的接口关时 404，要开着才能测到 403
+               "MODEL_SPEC": "1", "PROFILE_AI_IMPORT": "1", "AGENT_MODELS": "1", "MODEL_REVIEW": "1", "AUTOMATION_RULES": "1", "GATEWAY_OTA": "1"}   # #159 规格、P2-28a 点表 AI 导入的接口关时 404，要开着才能测到 403
 REQUIRED_QUERY = {"since": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "address": "无锡", "draft_rev": "1", "points": "site:p_total", "start": "0",
                   "model_id": "1", "variant_id": "1", "filename": "a.csv"}   # P2-28a 上传
 # 看板读接口（问答工具现在用到的几类）
@@ -42,6 +42,7 @@ DASH_GET_OK = {"/api/auth/me", "/api/health", "/api/stations", "/api/points", "/
                "/api/sites/{site}/ai/patrols", "/api/sites/{site}/ai/reports", "/api/sites/{site}/ai/daily", "/api/runs",
                "/api/stations/{station}/energy/breakdown", "/api/stations/{station}/energy/trend", "/api/brand",
                "/api/brand/logo/{agent_id}/{kind}",
+               "/api/gateway/ota/a/{sha256}",   # 网关下载升级包：不认会话，只认升级指令里的令牌，没有就 404；用例在 test_api_ota_db
                "/api/sites/{site}/devices/find"}   # P2-12b 放宽给全站只读账号（问答 agent 找设备），用例在 test_devfind_db
 DASH = ("/api/overview", "/api/realtime", "/api/alarms")
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import sys
 import threading
@@ -119,6 +120,8 @@ def allowed_origins(env) -> frozenset[str]:
 # 请求体是文件原始字节的接口（P2-28a 点表 AI 导入上传，开关 PROFILE_AI_IMPORT 开时）另收 application/octet-stream：
 # 它不在 CORS 免预检的三种类型里，浏览器跨源发照样先预检，和只收 JSON 一样挡得住跨站伪造。
 RAW_BODY_PATHS = frozenset({"/api/admin/profile-imports"})
+# 上传网关升级包（开关 GATEWAY_OTA 开时）：理由同上，另收 application/gzip（同样不在免预检的三种里）
+OTA_UPLOAD_RE = re.compile(r"/api/admin/ota/releases/[0-9]{1,18}/artifacts/[0-9a-f]{64}")
 
 
 def write_request_problem(method: str, path: str, headers, allowed: frozenset[str]) -> tuple[int, str] | None:
@@ -145,6 +148,10 @@ def write_request_problem(method: str, path: str, headers, allowed: frozenset[st
     if mt == "application/octet-stream" and path in RAW_BODY_PATHS:
         from . import profile_import   # 开关关时照旧 415（同合并前）
         if profile_import.enabled():
+            return None
+    if mt in ("application/octet-stream", "application/gzip") and method.upper() == "PUT" and OTA_UPLOAD_RE.fullmatch(path):
+        from . import api_admin_ota
+        if api_admin_ota.enabled():
             return None
     if mt != "application/json":
         return 415, "Content-Type must be application/json"

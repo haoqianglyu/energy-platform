@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 网关程序远程升级 P2：发布版本和下载（开关 `GATEWAY_OTA`，默认 0）
+
+开关关时全部 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_ota: true`。
+- 只给平台管理员：`GET /api/admin/ota/releases`（版本列表，分页）、`POST /api/admin/ota/releases`（上传离线签好的发布清单）、`PUT /api/admin/ota/releases/{release_id}/artifacts/{sha256}`（上传包文件，请求体是原始字节，包到齐自动变 `ready`）、`POST /api/admin/ota/releases/{release_id}/yank`（下架，`confirm` = 版本号）。
+- `GET /api/gateway/ota/a/{sha256}`：网关下载包，不用登录会话，`Authorization: Bearer <升级指令里的令牌>`；支持 `Range: bytes=N-`（续传）和 `bytes=N-M`（只取一段）。
+- 新错误码：`manifest_invalid`、`manifest_signature`、`artifact_mismatch`（400），`version_exists`、`keys_seq_regress`、`buffer_format_rule`（409），`range_not_satisfiable`（416）。
+
 ## 2026-12-16 · 网关列表带程序版本
 
 `GET /api/admin/gateways` 每台多 `sw_version`（网关上线时自报的程序版本，如 `0.3.0`；没报过为 null）。没有开关，其余不变。

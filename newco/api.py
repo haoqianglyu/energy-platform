@@ -96,7 +96,8 @@ errors.install(app)   # 所有错误响应带顶层 code（接口文档计划 §
 # =====================================================================
 # 登录 / 会话
 # =====================================================================
-PUBLIC_PATHS = {"/api/auth/login", "/api/health"}
+OTA_DOWNLOAD = "/api/gateway/ota/a/"   # 网关下载升级包：按升级指令里的一次性令牌鉴权（newco/api_gateway_ota.py），不走会话
+PUBLIC_PATHS = {"/api/auth/login", "/api/health", OTA_DOWNLOAD + "{sha256}"}   # 带花括号的是路由模板，给接口文档标「不需要登录」用
 limiter = auth.FailLimiter()
 
 
@@ -150,7 +151,7 @@ ALLOWED_ORIGINS = auth.allowed_origins(os.environ)
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/") and path not in PUBLIC_PATHS:
+    if path.startswith("/api/") and path not in PUBLIC_PATHS and not path.startswith(OTA_DOWNLOAD):
         user = await run_in_threadpool(_session_user, request.cookies.get(auth.COOKIE))
         if user is None:
             return errors.response(401, "not authenticated", "not_authenticated")
@@ -2075,6 +2076,8 @@ from . import api_admin_rules  # noqa: E402
 from . import api_admin_rule_versions  # noqa: E402
 from . import api_admin_model_copy  # noqa: E402
 from . import api_admin_review  # noqa: E402
+from . import api_admin_ota  # noqa: E402
+from . import api_gateway_ota  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -2098,3 +2101,5 @@ app.include_router(api_admin_rules.router)
 app.include_router(api_admin_rule_versions.router)
 app.include_router(api_admin_review.router)
 app.include_router(api_admin_model_copy.router)
+app.include_router(api_admin_ota.router)
+app.include_router(api_gateway_ota.router)
