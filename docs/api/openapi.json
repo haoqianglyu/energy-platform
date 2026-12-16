@@ -14673,7 +14673,9 @@
         "examples": [
           {
             "draft_rev": 4,
-            "note": "夜里不用管"
+            "note": "夜里不用管",
+            "seen_seq": 2,
+            "seen_status": "enabled"
           }
         ],
         "properties": {
@@ -14691,10 +14693,36 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "title": "Note",
             "type": "string"
+          },
+          "seen_seq": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上次读到的 seq（现行是第几版），从没发布过填 null。回滚也不动 draft_rev",
+            "title": "Seen Seq"
+          },
+          "seen_status": {
+            "description": "上次读到的 status。停用不动 draft_rev，要另外核对，免得把别人刚停用的规则又启用",
+            "enum": [
+              "draft",
+              "enabled",
+              "disabled"
+            ],
+            "title": "Seen Status",
+            "type": "string"
           }
         },
         "required": [
-          "draft_rev"
+          "draft_rev",
+          "seen_status",
+          "seen_seq"
         ],
         "title": "RulePublishBody",
         "type": "object"
@@ -29026,7 +29054,7 @@
     },
     "/api/admin/projects/{station_id}/automation/rules/{rid}/publish": {
       "post": {
-        "description": "全量校验 → 新版本 → 现行；草稿清空；停用中的规则一并启用。攒到一半的计时从头来，已经开着的告警按新版本接着判。\n审计 automation.rule_publish。",
+        "description": "规则的状态和现行版本要和用户看到的一样，不一样就拒绝，让他刷新了再决定。\n全量校验 → 新版本 → 现行；草稿清空；停用中的规则一并启用。攒到一半的计时从头来，已经开着的告警按新版本接着判。\n审计 automation.rule_publish。",
         "operationId": "rule_publish",
         "parameters": [
           {
@@ -29087,7 +29115,7 @@
             "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
           },
           "409": {
-            "description": "草稿被别人改过（draft_conflict）；没有草稿（state_changed）；启用的规则到上限（rule_limit）"
+            "description": "草稿被别人改过（draft_conflict）；没有草稿，或规则刚被停用、启用、换了版本（state_changed）；启用的规则到上限（rule_limit）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

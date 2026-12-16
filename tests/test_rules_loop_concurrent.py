@@ -15,7 +15,7 @@ from newco import diag_task as DT
 from newco import rule_schema as S
 from newco.automation import __main__ as service
 from newco.automation import notify_loop, rules_loop as L
-from tests.test_admin_rules_db import DSN, ConcurrentBase
+from tests.test_admin_rules_db import DSN, ConcurrentBase, seen
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -156,7 +156,7 @@ class RulesConcurrentTest(ConcurrentBase):
         """发布一版不再成立的：撞上的那一轮按哪一版判都行，下一轮一定按新的——告警恢复。"""
         def call():
             rev = self.su.execute("UPDATE auto_rule SET draft = %s, draft_rev = draft_rev + 1 WHERE id = %s RETURNING draft_rev", (json.dumps(self.content(0.4)), self.rid)).fetchone()[0]
-            return "POST", self.rule_path("publish"), {"draft_rev": rev}
+            return "POST", self.rule_path("publish"), {"draft_rev": rev, **seen(lambda sql, *a: self.su.execute(sql, a).fetchone(), self.rid)}
         for first in self.both_orders(call):
             self.tick()
             self.assertEqual(([a for a in self.alarms() if a[1]], self.state()[0]), ([], "idle"), first)

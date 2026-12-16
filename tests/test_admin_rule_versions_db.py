@@ -11,7 +11,7 @@ from newco import api_admin_rule_versions as V
 from newco.api_admin import PLATFORM_ACTOR_LABEL
 from newco import rule_core as C
 from newco import rule_schema as S
-from tests.test_admin_rules_db import DSN, READERS, WRITERS, ConcurrentBase, RulesApiBase
+from tests.test_admin_rules_db import DSN, READERS, WRITERS, ConcurrentBase, RulesApiBase, seen
 from tests.test_rule_schema import low, rule
 
 NAMES = C.Names({1: "出口总管压力变送器", 2: "1# 空压机"}, frozenset({"p_outlet"}))
@@ -354,6 +354,45 @@ class VersionsApiTest(RulesApiBase):
         self.assertEqual(self.post(rid, "publish", {"draft_rev": rev})["rule"]["status"], "enabled")
         self.assertEqual(self.last_audit()[1]["from_status"], "disabled")
 
+    def test_publish_needs_the_state_the_user_saw(self):
+        """停用、启用、回滚都不动 draft_rev：看到的状态或版本过时就 409，什么都不改；照新看到的再发才成。"""
+        rid, name = self.make(), "zz 规则"
+        rev = self.edit(rid, 2, value=0.5)
+
+        def refused(status, seq, say):
+            self.su.execute("INSERT INTO auto_rule_state (rule_id, subject, version_id, phase, cond_since, last_eval_at) SELECT id, 'zz-pt', published_id, 'pending', now() - interval '1 minute', now() "
+                            "FROM auto_rule WHERE id = %s", (rid,))   # 有攒到一半的计时，拒绝后要原样还在
+            before = self.snapshot(rid)
+            self.assertEqual(len(before["auto_rule_state"]), 1)
+            r = self.post(rid, "publish", {"draft_rev": rev, "seen_status": status, "seen_seq": seq}, 409)
+            self.assertEqual(r["code"], "state_changed")
+            self.assertIn(say, r["detail"])
+            self.assertEqual(self.snapshot(rid), before)
+            self.su.execute("DELETE FROM auto_rule_state WHERE rule_id = %s", (rid,))
+        self.post(rid, "disable", {"reason": "大修"}, 200)
+        refused("enabled", 1, "刚被停用")
+        self.post(rid, "enable", None, 200)
+        refused("disabled", 1, "状态刚变了")
+        self.post(rid, "publish", {"draft_rev": rev, "seen_status": "enabled", "seen_seq": 1})      # 第 2 版
+        rev = self.edit(rid, rev + 1, value=0.4)
+        self.post(rid, "rollback", {"seq": 1, "confirm": name})                                      # 第 3 版，草稿和 rev 不动
+        self.assertEqual(self.req("A", "GET", f"/rules/{rid}", want=200).json()["draft"]["rev"], rev)
+        refused("enabled", 2, "第 3 版")
+        refused("enabled", None, "第 3 版")
+        self.assertEqual(self.post(rid, "publish", {"draft_rev": rev, "seen_status": "enabled", "seen_seq": 3})["seq"], 4)
+        new = self.create("zz 没发布过", self.content(), "A")["id"]
+        self.assertEqual(self.post(new, "publish", {"draft_rev": 1, "seen_status": "enabled", "seen_seq": 1}, 409)["code"], "state_changed")
+        self.post(new, "publish", {"draft_rev": 1, "seen_status": "draft", "seen_seq": None})
+
+    def test_publish_must_say_what_was_seen(self):
+        """没带看到的状态、版本不能发：老页面、漏传都挡住。"""
+        rid = self.create("zz 规则", self.content(), "A")["id"]
+        for body in ({"draft_rev": 1}, {"draft_rev": 1, "seen_status": "draft"}, {"draft_rev": 1, "seen_seq": None}, {"draft_rev": 1, "seen_status": "zz", "seen_seq": None},
+                     {"draft_rev": 1, "seen_status": "draft", "seen_seq": 0}):
+            with self.subTest(body):
+                self.req("A", "POST", f"/rules/{rid}/publish", None, 422, json=body)
+        self.assertEqual(self.q("SELECT status FROM auto_rule WHERE id = %s", rid)[0], "draft")
+
     def test_limit(self):
         with mock.patch.dict(os.environ, {"AUTOMATION_QUOTA_PER_STATION": "2"}):
             a, _ = self.make("zz 1"), self.make("zz 2")
@@ -411,6 +450,8 @@ class VersionsConcurrentTest(ConcurrentBase):
         return self.su.execute("SELECT count(*) FROM auto_rule WHERE station_id = %s AND status = 'enabled'", (self.sid,)).fetchone()[0]
 
     def one(self, rid, what, body=None):
+        if what == "publish":
+            body = {**seen(lambda sql, *a: self.su.execute(sql, a).fetchone(), rid), **body}
         return ("POST", "/" + what, body, rid)
 
     def test_last_place(self):
@@ -431,6 +472,19 @@ class VersionsConcurrentTest(ConcurrentBase):
         self.assertEqual(self.together([self.one(self.a, "publish", {"draft_rev": 2})], station=True), [201])
         name = self.su.execute("SELECT name FROM auto_rule WHERE id = %s", (self.a,)).fetchone()[0]
         self.assertEqual(self.together([self.one(self.a, "rollback", {"seq": 1, "confirm": name})], station=True), [201])
+
+    def test_publish_never_undoes_a_disable(self):
+        """发布和停用撞上，谁先谁后都行，最后一定是停用的：别人停用的规则不会被悄悄启用。"""
+        self.assertEqual(self.together([self.one(self.a, "publish", {"draft_rev": 1})], station=True), [201])
+        for first in ("publish", "disable"):
+            with self.subTest(first=first):
+                self.su.execute("UPDATE auto_rule SET draft = %s WHERE id = %s", (self.good, self.a))
+                rev = self.su.execute("SELECT draft_rev FROM auto_rule WHERE id = %s", (self.a,)).fetchone()[0]
+                calls = {"publish": self.one(self.a, "publish", {"draft_rev": rev}), "disable": self.one(self.a, "disable", {"reason": "zz"})}
+                got = self.together([calls.pop(first), *calls.values()], station=True, in_turn=True)
+                self.assertEqual(got, [201, 200] if first == "publish" else [200, 409])
+                self.assertEqual(self.su.execute("SELECT status FROM auto_rule WHERE id = %s", (self.a,)).fetchone()[0], "disabled")
+                self.assertEqual(self.together([self.one(self.a, "enable")], station=True), [200])
 
     def test_against_saving_draft(self):
         """存草稿只锁规则行，发布 / 回滚 / 停用先拿站锁：一起来不死锁，谁的结果都不丢。"""

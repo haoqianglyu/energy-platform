@@ -66,8 +66,10 @@ class RuleVersionOut(RuleVersion):
 
 
 class RulePublishBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"draft_rev": 4, "note": "夜里不用管"}]})
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"draft_rev": 4, "seen_status": "enabled", "seen_seq": 2, "note": "夜里不用管"}]})
     draft_rev: int = _F("上次读到的 rev：发布的就是用户看到的那一份", ge=0, le=2**31 - 1)
+    seen_status: Literal["draft", "enabled", "disabled"] = _F("上次读到的 status。停用不动 draft_rev，要另外核对，免得把别人刚停用的规则又启用")
+    seen_seq: int | None = _F("上次读到的 seq（现行是第几版），从没发布过填 null。回滚也不动 draft_rev", ge=1, le=2**31 - 1)
     note: Line = _F("备注，最多 200 字", default="")
 
 
@@ -161,19 +163,25 @@ def _insert(c, request, st: dict, rid: int, old: dict | None, content: dict, nam
 
 # ---------- 发布、回滚 ----------
 @router.post(BASE + "/publish", status_code=201, tags=[T.AUTOMATION], response_model=RulePublishOut, summary="发布规则",
-             responses=R._errs(_409="草稿被别人改过（draft_conflict）；没有草稿（state_changed）；启用的规则到上限（rule_limit）", _422="草稿有错（rule_invalid，detail 是问题清单）"),
+             responses=R._errs(_409="草稿被别人改过（draft_conflict）；没有草稿，或规则刚被停用、启用、换了版本（state_changed）；启用的规则到上限（rule_limit）", _422="草稿有错（rule_invalid，detail 是问题清单）"),
              openapi_extra=R._doc(True))
 def rule_publish(station_id: R.Sid, rid: R.Rid, body: RulePublishBody, request: Request):
-    """全量校验 → 新版本 → 现行；草稿清空；停用中的规则一并启用。攒到一半的计时从头来，已经开着的告警按新版本接着判。
+    """规则的状态和现行版本要和用户看到的一样，不一样就拒绝，让他刷新了再决定。
+    全量校验 → 新版本 → 现行；草稿清空；停用中的规则一并启用。攒到一半的计时从头来，已经开着的告警按新版本接着判。
     审计 automation.rule_publish。"""
     with A.pool.connection() as c, c.transaction():
         st, sc = R.station(c, request, True)
         r = _lock(c, st, rid, body.draft_rev)
         if r["draft"] is None:
             raise ApiError(409, "没有改动可以发布", "state_changed")
+        old = _version(c, rid, "id", r["published_id"]) if r["published_id"] else None
+        seq = old and old[1]
+        if r["status"] != body.seen_status:
+            raise ApiError(409, ("规则刚被停用了" if r["status"] == "disabled" else "规则的状态刚变了") + "，请刷新，看过现在的情况再发布", "state_changed")
+        if seq != body.seen_seq:
+            raise ApiError(409, f"现行版本刚变成第 {seq} 版，请刷新，看过现在的情况再发布", "state_changed")
         _room(c, st, rid)
         issues, names = _check(c, st, r["draft"])
-        old = _version(c, rid, "id", r["published_id"]) if r["published_id"] else None
         vid, seq, what = _insert(c, request, st, rid, old and old[2], r["draft"], names, body.note, None)
         c.execute("UPDATE auto_rule SET status = 'enabled', published_id = %s, draft = NULL, draft_base_id = NULL, draft_rev = draft_rev + 1, draft_by = NULL, draft_at = NULL "
                   "WHERE id = %s", (vid, rid))

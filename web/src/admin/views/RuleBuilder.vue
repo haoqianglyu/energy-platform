@@ -152,7 +152,7 @@ async function rename() {
 // ---------- 发布、丢弃 / 删除草稿 ----------
 const noNews = computed(() => !!rule.value?.seq && (!hasDraft.value || changes.value?.length === 0) && !dirty.value)   // 和现行版本一样，没有要发布的
 const canPublish = computed(() => !errors.value.length && !noNews.value && state.value !== 'conflict' && !pubBusy.value)
-/** 先存完，再重新读一遍这条规则才弹：打开页面以后别人可能停用了它、发布了别的版本，这两样都不改 draft_rev，接口不会拦 */
+/** 先存完，再重新读一遍这条规则才弹：打开页面以后别人可能停用了它、发布了别的版本，弹窗要照现在的情况说；弹窗开着的那会儿再变，由接口按看到的状态、版本拦 */
 async function publish() {
   const at = cur
   if (pubBusy.value) return
@@ -178,10 +178,15 @@ function published(r, at) {
   if (at !== cur) return void toast.success(`「${r.rule.name}」已发布第 ${r.seq} 版`)
   pubOpen.value = false; show(r.rule); toast.success(`已发布第 ${r.seq} 版，从现在开始按它判断`)
 }
+/** 打开弹窗后规则被停用、回滚了：换成现在的样子。没读到不要紧，再点发布时还会重新读；确认框已经又开了就不动，免得字在眼前变 */
+async function reread(at) {
+  const r = await api.rule(at.sid, at.rid).catch(() => null)
+  if (at === cur && !pubOpen.value && r?.draft && r.draft.rev === saver.value.rev && !saver.value.dirty()) { rule.value = r; take(r.draft) }
+}
 /** 返回 true = 这边处理了，弹窗关掉 */
 function notPublished(e, at, name) {
   if (at !== cur) { toast.error(`「${name}」没有发布：${draftConflict(e) ? '别人刚改过草稿。' : ruleErr(e, '发布')}`); return true }
-  if (e?.code === 'rule_invalid') { issues.value = e.items || []; toast.error('设备或读数刚变了，有地方要改，没有发布') } else if (!conflicted(e)) return false
+  if (e?.code === 'state_changed') { toast.error(`没有发布：${ruleErr(e, '发布')}`); reread(at) } else if (e?.code === 'rule_invalid') { issues.value = e.items || []; toast.error('设备或读数刚变了，有地方要改，没有发布') } else if (!conflicted(e)) return false
   pubOpen.value = false; return true
 }
 async function drop() {

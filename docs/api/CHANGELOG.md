@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 自动化 A 期 R6d：发布规则要带看到的状态和版本（开关 `AUTOMATION_RULES`，默认 0）
+
+`POST /rules/{rid}/publish` 的请求多两个必填：`seen_status`、`seen_seq`（上次读到的 `status`、`seq`）。和现在的不一样 409 `state_changed`，什么都不改。停用、启用、回滚都不动 `draft_rev`，以前打开确认框后别人停用了规则，点发布会把它又启用。接口还没上线，没有别的调用方。
+
 ## 2026-12-16 · 点表 AI 导入：少核对几类格（开关 `PROFILE_AI_IMPORT`）
 
 - `GET /api/admin/profile-imports/{import_id}` 等返回的 `pending` 变少：两遍一致、只是把握不大（flag 只有 `low_conf`）的量程、读写，以及有原文出处的数据类型、功能码，不再要求确认。格上的值和 `flag` 照旧返回。请求和响应的结构没变。

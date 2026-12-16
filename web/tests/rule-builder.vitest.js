@@ -335,7 +335,7 @@ describe('发布、丢弃、删除', () => {
   test('发布：先把没存的存掉，发的是存完的那一版；发完页面换成新版本', async () => {
     await open(); await type(at('trigger.value'), '0.5'); await click($('rule-publish')); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1)
     expect($('publish-dialog').textContent).toContain('发布为第 3 版'); expect($('publish-about').textContent).toContain('替换第 2 版'); expect($('publish-sentence').textContent).toBe('第 5 次')
-    await type($('publish-note'), ' 太\t敏感 '); await click($('publish-ok')); expect(api.publishRule.mock.calls).toEqual([[9, 7, 5, '太 敏感']])
+    await type($('publish-note'), ' 太\t敏感 '); await click($('publish-ok')); expect(api.publishRule.mock.calls).toEqual([[9, 7, 5, expect.objectContaining({ status: 'enabled', seq: 2 }), '太 敏感']])
     gone('publish-dialog'); expect([$('rule-sentence').textContent, $('rule-has-draft'), $('rule-publish').disabled]).toEqual(['第三版的话', null, true]); expect(toast.success.mock.calls[0][0]).toContain('第 3 版')
     await type(at('trigger.value'), '0.4'); await wait(800); expect(api.saveRuleDraft.mock.calls.at(-1)[2]).toBe(9)
   })
@@ -380,9 +380,36 @@ describe('发布、丢弃、删除', () => {
     await open(); const h = hold('saveRuleDraft'); await type(at('trigger.value'), '0.5'); await click($('rule-publish')); rule = R({ id: 8, name: '第二条' }); router.push('/projects/9/automation/rules/8'); await settle()
     await h.ok({ ...draft(FULL), rev: 5 }); expect($('rule-name').textContent).toBe('第二条'); gone('publish-dialog')
   })
-  test('发布：没有改动可发布、别的 422 → 留在弹窗里说，改动还在', async () => {
-    await open(); await click($('rule-publish')); for (const [e, say] of [[new ApiError(409, '没有改动可以发布', 'state_changed'), '没有改动可以发布'], [new ApiError(422, 'note: String should', 'validation_failed'), '不合要求']]) { api.publishRule.mockRejectedValueOnce(e); await click($('publish-ok')); expect($('publish-err').textContent).toContain(say); expect($('publish-ok').disabled).toBe(false) }
+  test('发布：别的 422 → 留在弹窗里说，改动还在', async () => {
+    await open(); await click($('rule-publish')); for (const [e, say] of [[new ApiError(422, 'note: String should', 'validation_failed'), '不合要求']]) { api.publishRule.mockRejectedValueOnce(e); await click($('publish-ok')); expect($('publish-err').textContent).toContain(say); expect($('publish-ok').disabled).toBe(false) }
     expect(at('trigger.value').value).toBe('0.6')
+  })
+  test('确认框开着时别人停用了：没发布，关掉、说清、页面换成停用中；再点发布照新情况说，发的也是新情况', async () => {
+    const off = () => api.publishRule.mockRejectedValueOnce(new ApiError(409, '规则刚被停用了，请刷新，看过现在的情况再发布', 'state_changed'))
+    await open(); await click($('rule-publish')); expect($('publish-about').textContent).toContain('替换第 2 版'); rule = R({ status: 'disabled', disabled_reason: '大修' }); off(); await click($('publish-ok'))
+    gone('publish-dialog'); expect(toast.error.mock.calls[0][0]).toBe('没有发布：规则刚被停用了，请刷新，看过现在的情况再发布。'); expect($('rule-about').textContent).toContain('停用中'); expect(at('trigger.value').value).toBe('0.6'); expect($('rule-conflict')?.dataset.state ?? 'closed').toBe('closed')
+    await click($('rule-publish')); expect($('publish-about').textContent).toContain('一起启用'); await click($('publish-ok')); expect(api.publishRule.mock.calls.map((c) => [c[2], c[3].status, c[3].seq])).toEqual([[4, 'enabled', 2], [4, 'disabled', 2]])
+    w.unmount(); rule = R(); await open(); await click($('rule-publish')); api.rule.mockRejectedValueOnce(new TypeError('x')); off(); await click($('publish-ok')); gone('publish-dialog'); expect($('rule-about').textContent).not.toContain('停用中'); expect($('rule-publish').disabled).toBe(false)
+  })
+  test('真的发出去的请求：看到的状态、版本就是弹窗里显示的那一份；被拒、重新读过之后带新的', async () => {
+    const { api: real } = await vi.importActual('../src/admin/api.js'), calls = [], answers = []; api.publishRule = (...a) => real.publishRule(...a)
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => { calls.push([init.method, String(url), JSON.parse(init.body)]); const [status, body] = answers.shift() ?? [201, { seq: 1, summary: '', issues: [], rule: after() }]; return { ok: status < 400, status, headers: { get: () => 'application/json' }, json: async () => body } }))
+    const last = () => calls.at(-1)[2]
+    rule = fresh(); await open(); await click($('rule-publish')); await click($('publish-ok')); expect(calls[0][0]).toBe('POST'); expect(calls[0][1]).toContain('/admin/projects/9/automation/rules/7/publish'); expect(last()).toEqual({ draft_rev: 4, seen_status: 'draft', seen_seq: null, note: '' })
+    w.unmount(); rule = R(); await open(); await click($('rule-publish')); expect($('publish-about').textContent).toContain('替换第 2 版'); await type($('publish-note'), '试试')
+    rule = R({ status: 'disabled', seq: 3 }); answers.push([409, { detail: '规则刚被停用了', code: 'state_changed' }]); await click($('publish-ok')); expect(last()).toEqual({ draft_rev: 4, seen_status: 'enabled', seen_seq: 2, note: '试试' }); gone('publish-dialog')
+    await click($('rule-publish')); expect($('publish-dialog').textContent).toContain('发布为第 4 版'); expect($('publish-about').textContent).toContain('一起启用'); await click($('publish-ok')); expect(last()).toEqual({ draft_rev: 4, seen_status: 'disabled', seen_seq: 3, note: '' })
+    vi.unstubAllGlobals()
+  })
+  test('被拒后重新读得慢：别人又存了新草稿 → 不动；确认框已经又开了 → 框里的字不变，发的就是框里说的', async () => {
+    const off = () => api.publishRule.mockRejectedValueOnce(new ApiError(409, '规则刚被停用了', 'state_changed'))
+    await open(); await click($('rule-publish')); off(); let h = hold('rule'); await click($('publish-ok')); await h.ok(R({ status: 'disabled', draft: { ...draft(FULL), rev: 12 } })); expect($('rule-about').textContent).not.toContain('停用中')
+    await click($('rule-publish')); off(); h = hold('rule'); await click($('publish-ok')); await click($('rule-publish')); await h.ok(R({ status: 'disabled' })); expect($('publish-about').textContent).toContain('替换第 2 版'); await click($('publish-ok')); expect(api.publishRule.mock.calls.at(-1)[3].status).toBe('enabled')
+  })
+  test('同上，重新读的时候又改了一处、又换了规则：都不动', async () => {
+    const off = () => api.publishRule.mockRejectedValueOnce(new ApiError(409, '规则刚被停用了', 'state_changed')), no = R({ status: 'disabled' })
+    await open(); await click($('rule-publish')); off(); let h = hold('rule'); await click($('publish-ok')); await type(at('trigger.value'), '0.5'); await h.ok(no); expect($('rule-about').textContent).not.toContain('停用中'); expect(at('trigger.value').value).toBe('0.5'); await wait(800); expect(sent().trigger.value).toBe(0.5)
+    await click($('rule-publish')); off(); h = hold('rule'); await click($('publish-ok')); await next(); await h.ok(R({ status: 'disabled', draft: { ...draft(FULL), rev: 30 } })); eight(); expect($('rule-about').textContent).not.toContain('停用中')
   })
   test('丢弃、删除时别人刚改过：转成冲突让人选，内容还在，不自动存', async () => {
     for (const [f, b] of [['discardRuleDraft', 'rule-discard'], ['deleteRule', 'rule-delete']]) {
@@ -479,7 +506,9 @@ describe('从列表进来', () => {
     const list = call('GET', '/rules').json; expect(list.items[0]).not.toHaveProperty('draft'); const id = list.items[0].id, one = call('GET', `/rules/${id}`).json; expect(one.draft.issues).toEqual([]); expect(one.draft.sentence.at(-2)).toEqual(['严重级告警', 'critical'])
     expect(one.draft.changes.map(([k]) => k)).toEqual(['新增条件', '连续多久'])
     expect(call('PUT', `/rules/${id}/draft`, { draft_rev: 1, content: one.draft.content }).json.rev).toBe(2); expect(call('PUT', `/rules/${id}/draft`, { draft_rev: 1, content: {} }).json.code).toBe('draft_conflict')
-    expect(call('POST', `/rules/${id}/publish`, { draft_rev: 2, note: '' }).json).toMatchObject({ seq: 3, rule: { has_draft: false, draft: { rev: 3, changes: null } } }); expect(call('DELETE', `/rules/${id}?draft_rev=3`).status).toBe(409)
+    const pub = (seen_status, seen_seq) => call('POST', `/rules/${id}/publish`, { draft_rev: 2, seen_status, seen_seq, note: '' }), said = (...l) => l.map((x) => [x.status, x.json.code]); expect(said(pub('disabled', 2), pub('enabled', 1), pub('enabled', 2 ** 31 - 1))).toEqual(Array(3).fill([409, 'state_changed']))
+    expect(said(pub(), pub('enabled'), pub(undefined, 2), pub('zz', 2), pub('enabled', 0), pub('enabled', 1.5), pub('enabled', 2 ** 31))).toEqual(Array(7).fill([422, 'validation_failed']))
+    expect(pub('enabled', 2).json).toMatchObject({ seq: 3, rule: { has_draft: false, draft: { rev: 3, changes: null } } }); expect(call('DELETE', `/rules/${id}?draft_rev=3`).status).toBe(409)
     expect(call('PUT', `/rules/${id}/draft`, { draft_rev: 3, content: {} }).json.changes).toBeNull(); expect(call('DELETE', `/rules/${id}/draft?draft_rev=4`).json.draft.content).toBeNull()
     expect(call('POST', '/rules', { name: '新规则', content: blank() }).status).toBe(201); expect(call('POST', '/rules', { name: '新规则' }).json.code).toBe('already_exists'); expect(call('PATCH', `/rules/${id}`, { name: '新规则' }).status).toBe(409); expect(call('GET', '/library').json.devices.length).toBeGreaterThan(1); vi.unstubAllGlobals()
   })
