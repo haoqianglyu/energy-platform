@@ -139,7 +139,7 @@ class OtaEngine:
         self._q("SELECT 1 FROM gateway WHERE id = %s FOR UPDATE", gw)
         with self.c.cursor(row_factory=dict_row) as cur:
             return cur.execute(
-                "SELECT t.*, o.status AS rollout_status, (%s AT TIME ZONE 'Asia/Shanghai')::time >= o.window_start AND (%s AT TIME ZONE 'Asia/Shanghai')::time < o.window_end AS in_window, r.status AS release_status, g.status AS gw_status, g.caps, coalesce(s.online, false) AS online, "
+                "SELECT t.*, o.status AS rollout_status, o.resumed_at, (%s AT TIME ZONE 'Asia/Shanghai')::time >= o.window_start AND (%s AT TIME ZONE 'Asia/Shanghai')::time < o.window_end AS in_window, r.status AS release_status, g.status AS gw_status, g.caps, coalesce(s.online, false) AS online, "
                 "s.sw_version, s.seen_at, 'v1/' || g.tenant_id || '/' || st.code || '/' || g.id || '/ota' AS topic "
                 "FROM gateway_rollout_target t JOIN gateway_rollout o ON o.id = t.rollout_id JOIN gateway_release r ON r.id = o.release_id "
                 "JOIN gateway g ON g.id = t.gateway_id JOIN station st ON st.id = g.station_id LEFT JOIN gateway_config_state s ON s.gateway_id = g.id "
@@ -254,10 +254,11 @@ class OtaEngine:
         log.warning("ota: 升级任务 %s 自动暂停：%s", rid, why)
 
     def _skip(self, t: dict) -> None:
-        """轮到了，24 小时都不在线（或停用、没开远程升级）。"""
+        """轮到了，24 小时都不在线（或停用、没开远程升级）。不看 seen_at：configd 每次重连、网关反复重连都会刷新它。"""
         why = self.unfit(t)
-        if t["status"] == "queued" and t["rollout_status"] == "running" and why and self._age(max(t["updated_at"], t["seen_at"] or t["updated_at"])) > SKIP_S:
-            self._over(t, "skipped", f"{why}超过 {SKIP_S // 3600} 小时，这次跳过")
+        since = max(t["updated_at"], t["resumed_at"] or t["updated_at"])
+        if t["status"] == "queued" and t["rollout_status"] == "running" and why and why == t["reason"] and self._age(since) > SKIP_S:
+            self._abort(t, "skipped", f"{why}超过 {SKIP_S // 3600} 小时，这次跳过")
 
     def _alone(self, gw: str, fn):
         """一台出错只记日志，不耽误别的。"""
@@ -320,7 +321,7 @@ class OtaEngine:
         if self._q("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND (status IN ('queued', 'sent', 'waiting', 'received') "
                    "OR (status = 'applied' AND finished_at > %s)) LIMIT 1", t["gateway_id"], self.now() - dt.timedelta(seconds=CONFIG_QUIET_S)).fetchone():
             return "正在下发配置，或配置刚生效"
-        if self._q("SELECT count(*) FROM gateway_rollout_target WHERE status IN ('sent', 'accepted')").fetchone()[0] >= MAX_IN_FLIGHT:
+        if self._q("SELECT count(*) FROM gateway_rollout_target WHERE status IN ('sent', 'waiting', 'accepted')").fetchone()[0] >= MAX_IN_FLIGHT:
             return "同时在做的太多"
         return ""
 
@@ -336,7 +337,13 @@ class OtaEngine:
         """False = 发布没确认，这一轮别再发了。"""
         with self.c.transaction():           # 第一步：信封和「可能已发出」单独提交。发布后、改状态前崩溃，先撤，再发的是库里这同一份
             t = self._lock(gw, tid)
-            if t["status"] != "queued" or self.blocked(t) or (t["message"] is None and not self._issue(t)):
+            if t["status"] != "queued":
+                return True
+            if why := self.blocked(t):       # 写出在等什么。原因没变就不动 updated_at，_skip 靠它算这个样子多久了
+                if why != t["reason"]:
+                    self._set(t, reason=why)
+                return True
+            if t["message"] is None and not self._issue(t):
                 return True
             self._set(t, clear_pending=True)
         with self.c.transaction():
@@ -346,7 +353,7 @@ class OtaEngine:
             if not self.publish(t["topic"], t["message"], True):
                 return False
             now = self.now()
-            self._set(t, status="sent", attempts=1, sent_at=now, next_retry_at=now + dt.timedelta(seconds=WAITS_S[0]), clear_pending=False)
+            self._set(t, status="sent", attempts=1, sent_at=now, next_retry_at=now + dt.timedelta(seconds=WAITS_S[0]), clear_pending=False, reason="")
         log.info("ota: 指令发给 %s，序号 %s，目标 %s", gw, t["cmd_seq"], t["to_version"])
         return True
 

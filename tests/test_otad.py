@@ -424,15 +424,34 @@ class EngineTest(unittest.TestCase):
         off, blink, caps = self.add(online=False), self.add(online=False), self.add()
         self.online(caps, caps=())
         self.su.execute("UPDATE gateway_rollout_target SET updated_at = %s WHERE rollout_id = %s", (self.t, self.ro))
+        self.tick()
+        self.assertEqual([self.row(x, "reason") for x in (off, caps)], ["网关不在线", "网关没有开启远程升级"])       # 页面上看得出在等什么
         self.tick(otad.SKIP_S - 600)
+        self.rollout(window_start="00:00", window_end="00:01")      # 上线过一会儿，只是不在时段里
         self.online(blink)
+        self.tick()
         self.online(blink, False)
+        self.online(off, False)                                     # 重连后又收到一遍保留的「离线」，不重新计
+        self.online(caps, caps=())
         self.tick(700)
         self.assertEqual([self.row(x) for x in (off, blink, caps)], ["skipped", "queued", "skipped"])
-        self.tick(otad.SKIP_S)
+        self.tick(otad.SKIP_S + 60)
         self.assertEqual([self.row(x) for x in (blink, caps)], ["skipped"] * 2)
         self.assertIn("不在线", self.row(off, "reason"))
         self.assertIsNone(self.alarm(off))
+
+    def test_skip_stops_what_was_sent(self):
+        """发出过又撤回的：网关可能其实接了，跳过时也要叫停。"""
+        g = self.add()
+        self.tick()
+        self.online(g, False)
+        self.tick()
+        self.tick(otad.OFFLINE_S + 5)
+        self.assertEqual((self.row(g), self.cmd(g)), ("queued", None))
+        self.tick()
+        self.tick(otad.SKIP_S + 60)
+        self.tick()
+        self.assertEqual((self.row(g), self.cmd(g)["action"]), ("skipped", "abort"))
 
     def test_window(self):
         """缺省 10:00–16:00，北京时间。"""
