@@ -304,6 +304,38 @@ class BufferFormatTest(Dir):
         b.close()
         self.assertEqual(sorted(f for f in os.listdir(self.d) if f.endswith(("-wal", "-shm"))), [])
 
+    def test_waits_while_other_creates(self):
+        """另一个进程正在往刚建的库里写表：切 WAL 等它写完，不直接报 locked 退出。"""
+        other = sqlite3.connect(self.db, isolation_level=None, check_same_thread=False)
+        self.addCleanup(other.close)
+        other.execute("BEGIN IMMEDIATE")
+        late = sqlite3.connect(self.db)
+        self.addCleanup(late.close)
+        with self.assertRaises(sqlite3.OperationalError):
+            buffer._use_wal(late, wait_s=0.05)            # 一直等不到才报错
+        t = threading.Timer(0.3, other.execute, ("COMMIT",))
+        t.start()
+        self.addCleanup(t.join)
+        with self.assertLogs("buffer", "INFO"):
+            b = Buffer(self.db, "gw")
+        self.addCleanup(b.close)
+        self.assertEqual(b.db.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+
+    def test_other_writes_session_first(self):
+        """看到空库之后、写会话之前，另一个进程先写好并存了数据：用它的会话，序号不从头来。"""
+        real, other = buffer.uuid.uuid4, []
+
+        def first():
+            with mock.patch.object(buffer.uuid, "uuid4", real):
+                other.append(Buffer(self.db, "gw"))
+                other[0].add(SAMPLE, "c")
+            return real()
+        with mock.patch.object(buffer.uuid, "uuid4", first):
+            b = Buffer(self.db, "gw")
+        self.addCleanup(b.close)
+        self.addCleanup(other[0].close)
+        self.assertEqual((b.session, b.next_seq), (other[0].session, 2))
+
     def test_already_moved_by_other(self):
         """读到不认识的格式、拿到独占锁之前别人已经挪好并建了新库：不再挪。"""
         Buffer(self.db, "gw").close()

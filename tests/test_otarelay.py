@@ -221,9 +221,11 @@ class WiringTest(Base):
                 gc = SimpleNamespace(site=None, watch=None)
 
                 def loop(stop, *a):
-                    holds.append(gc.hold)
-                    started.wait(5 if enabled else 0.2)
-                    stop.set()
+                    try:
+                        holds.append(gc.hold)
+                        started.wait(5 if enabled else 0.2)
+                    finally:
+                        stop.set()
                 gc.loop = loop
                 cfg = gateway.deep_merge(gateway.DEFAULTS, {"gateway_id": "gw-lab-01", "site": "st-lab-01", "config_source": "cloud", "tenant": "t",
                                                             "buffer": {"path": str(self.d / "r.db")}, "local_broker": {"password_file": str(self.d / "none")}})

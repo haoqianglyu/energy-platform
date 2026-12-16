@@ -21,7 +21,7 @@ ART = {"sha256": SHA, "size": len(BODY)}
 
 
 class Server(ThreadingHTTPServer):
-    """plan：每个请求用掉一条 —— ok / norange / cut:N（只给 N 字节就断）/ stall:N（给 N 字节就卡住）/ 状态码 / 429:秒数 / badrange。"""
+    """plan：每个请求用掉一条 —— ok / norange / cut:N（只给 N 字节就断）/ stall:N（给 N 字节就卡住）/ 状态码 / 429:秒数 / badrange / badend。"""
     daemon_threads = True
 
     def __init__(self):
@@ -49,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
         data = s.body[first:]
         self.send_response(206 if rng and do != "norange" else 200)
         if rng and do != "norange":
-            self.send_header("Content-Range", f"bytes {first + (do == 'badrange')}-{len(s.body) - 1}/{len(s.body)}")
+            self.send_header("Content-Range", f"bytes {first + (do == 'badrange')}-{len(s.body) - 1 - (do == 'badend')}/{len(s.body)}")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data[:int(arg)] if do in ("cut", "stall") else data)
@@ -129,9 +129,10 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(self.get("norange").read_bytes(), BODY)
 
     def test_wrong_range_starts_over(self):
-        self.retry("cut:100000")
-        self.retry("badrange")
-        self.assertIsNone(self.part())
+        for wrong in ("badrange", "badend"):                # 起点、终点哪头对不上都不拼
+            self.retry("cut:100000")
+            self.retry(wrong)
+            self.assertIsNone(self.part(), wrong)
         self.assertEqual(self.get().read_bytes(), BODY)
 
     def test_complete_part_only_needs_check(self):
