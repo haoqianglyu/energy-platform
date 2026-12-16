@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 点表 AI 导入：少核对几类格（开关 `PROFILE_AI_IMPORT`）
+
+- `GET /api/admin/profile-imports/{import_id}` 等返回的 `pending` 变少：两遍一致、只是把握不大（flag 只有 `low_conf`）的量程、读写，以及有原文出处的数据类型、功能码，不再要求确认。格上的值和 `flag` 照旧返回。请求和响应的结构没变。
+
 ## 2026-12-15 · P2-09b-2：服务商复制公共型号（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
 
 - `POST /api/admin/models/{model_id}/copy`：把公共型号复制成自己的私有型号，型号和点表都是草稿；`model_no` 可改。关时 404 `feature_disabled`。

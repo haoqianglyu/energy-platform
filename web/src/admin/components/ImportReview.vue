@@ -164,7 +164,7 @@ const selCls = 'h-10 w-full min-w-0 rounded-md border border-input bg-transparen
                 <span v-if="f === 'key' && keyName(form.key)" class="text-muted-foreground">{{ keyName(form.key) }}</span>
                 <span v-if="clash[f] && edits.some(([x]) => x === f)" class="text-destructive [overflow-wrap:anywhere]" role="alert" :data-testid="`clash-${f}`">{{ clash[f] }}</span>
                 <template v-if="st !== 'skip' || f === 'rw' && !droppedByUser(r)">
-                  <span v-for="t in flagText(cellOf(r, f))" :key="t" class="text-[var(--ui-warning)] [overflow-wrap:anywhere]">{{ t }}</span>
+                  <span v-for="t in flagText(cellOf(r, f))" :key="t" :class="['[overflow-wrap:anywhere]', pend(i, f) ? 'text-[var(--ui-warning)]' : 'text-muted-foreground']">{{ t }}</span>
                   <button v-if="cellOf(r, f).flag?.includes('disagree')" type="button" class="flex min-h-10 w-fit items-center text-primary underline underline-offset-4 md:min-h-6" :disabled="!!busy" :data-testid="`alt-${f}`" @click="useAlt(f)">改用另一遍的</button>
                 </template>
                 <span v-for="x in issuesOf(r, f)" :key="x.code" class="[overflow-wrap:anywhere]" :class="{ error: 'text-destructive', warn: 'text-[var(--ui-warning)]' }[x.level] || 'text-muted-foreground'">{{ x.code === 'write_only' && droppedByUser(r) ? '你选了不导入这一行' : x.msg }}</span>
