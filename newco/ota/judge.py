@@ -18,11 +18,12 @@ MIN_TRIAL_S, MAX_TRIAL_S = 600, 2700
 START_S = 90                 # A2：切换后这么久还没有新进程的健康文件 → 重启一次，再等这么久 → 回滚
 STALE_S = 120                # A3：健康文件这么久不更新
 MAX_RESTARTS = 3             # A4：试运行里进程换过这么多次
-IDLE_S = 180                 # B1：这么久没发过请求（或 3 个最长轮询周期，取大）
+IDLE_S = 180                 # B1：一条总线这么久没发过请求（或 3 个最长轮询周期，取大）
 EXC_N = 3                    # B2
-OTHER_S = 180                # B3：一条总线这么久全是「打不开」一类的错
+OTHER_S = 180                # B3：一条总线这么久全是「打不开」一类的错；基线里就有过的，期限放宽到那一段的 4 倍
 GAP_TIMES, MIN_GAP_S = 4, 900    # B5：期限 = 基线里最长无数据间隔的 4 倍，15–45 分钟
-MIN_N, BASE_MIN = 200, 0.2       # B6：两边请求数都要够；基线本来就差的不比
+MIN_N, BASE_MIN = 200, 0.2       # B6：基线的请求数要够；本来就差的不比
+TRIAL_N = 15                     # B6：试运行的门槛低得多，因为设备连着失败采集程序会降到 30 秒一读，成功率越差请求越少
 REL, ABS = 0.5, 0.30             # B6：不到基线的一半，而且不到 30%
 REACH_S = 300                # C1：探测一直通、采集程序却这么久连不上
 CONTROL_OK = 0.7             # 对照：比例回到基线的这么多算恢复
@@ -93,13 +94,15 @@ class Meter:
         d["idle_s"] = 0 if delta["attempts"] else d["idle_s"] + dt
         for b, c in new["bus"].items():
             got = {k: max(0, v - base["bus"].get(b, {}).get(k, 0)) for k, v in c.items()}
-            t = d["bus"].setdefault(b, {**dict.fromkeys(BUS, 0), "other_s": 0})
+            t = d["bus"].setdefault(b, {**dict.fromkeys(BUS, 0), "other_s": 0, "other_max": 0, "idle_s": 0})
             for k, v in got.items():
                 t[k] += v
+            t["idle_s"] = 0 if got["ok"] or got["fail_retry"] or got["fail_other"] else t["idle_s"] + dt
             if got["ok"] or got["fail_retry"]:
                 t["other_s"] = 0
             elif got["fail_other"] or t["other_s"]:
                 t["other_s"] += dt
+                t["other_max"] = max(t["other_max"], t["other_s"])
         for x, (n, ok) in new["dev"].items():
             bn, bok = base["dev"].get(x, (0, 0))
             t = self._dev(x)
@@ -162,7 +165,7 @@ class Trial:
 
     def ratio_bad(self) -> bool:
         b, m = self.base, self.m
-        return (b["attempts"] >= MIN_N and m["attempts"] >= MIN_N and b.ratio >= BASE_MIN
+        return (b["attempts"] >= MIN_N and m["attempts"] >= TRIAL_N and b.ratio >= BASE_MIN
                 and m.ratio < REL * b.ratio and m.ratio < ABS)
 
     def step(self, h: dict | None, dt: float, boot: str, pub_n: int, probe_ok: bool | None) -> Verdict:
@@ -186,11 +189,12 @@ class Trial:
             return Verdict("restart")
         if m["restarts"] >= MAX_RESTARTS:
             return _trouble("A4", f"试运行里采集程序重启了 {m['restarts']} 次")
-        return self._data(h) or self._link(h, alive, pub_n, probe_ok)
+        return self._data(h) or self._link(h, min(alive, dt), pub_n, probe_ok)
 
     def _data(self, h: dict) -> Verdict | None:
         m, base = self.m, self.base
-        if base["attempts"] and m["idle_s"] >= max(IDLE_S, 3 * m["max_interval_s"]):
+        idle = max(IDLE_S, 3 * m["max_interval_s"])
+        if base["attempts"] and m["idle_s"] >= idle:
             return _trouble("B1", f"{round(m['idle_s'])} 秒没有发过读取请求")
         if m["bus_exc"] >= EXC_N and not base["bus_exc"]:
             return _trouble("B2", f"总线线程抛了 {m['bus_exc']} 次异常")
@@ -198,8 +202,10 @@ class Trial:
             was = base["bus"].get(b)
             if t["bad_config"] >= EXC_N and not (was and was["bad_config"]):
                 return _trouble("B2", f"总线 {b} 的驱动建不起来")
-            if was and was["ok"] and t["other_s"] >= OTHER_S:
-                return _trouble("B3", f"总线 {b} 连续 {round(t['other_s'])} 秒一律失败", OTHER_S, b)
+            if was and was["ok"] and t["idle_s"] >= idle:             # 别的总线照常，只有这一条的线程卡死了
+                return _trouble("B1", f"总线 {b} 已经 {round(t['idle_s'])} 秒没有发过读取请求")
+            if was and was["ok"] and t["other_s"] >= (limit := min(max(OTHER_S, GAP_TIMES * was["other_max"]), MAX_TRIAL_S)):
+                return _trouble("B3", f"总线 {b} 连续 {round(t['other_s'])} 秒一律失败", limit, b)
         if m["rejected"] and not base["rejected"]:
             return _trouble("B4", f"平台拒收了 {m['rejected']} 批数据")
         for x in self.missing():
@@ -213,17 +219,18 @@ class Trial:
         """基线里通过、试运行里一次没通的设备。新程序里没有这台也算：试运行期间配置不会变，少了就是新程序没认出来。"""
         return [x for x in self.base.good_devices() if not self.m["dev"].get(x, {}).get("ok")]
 
-    def _link(self, h: dict, alive: float, pub_n: int, probe_ok: bool | None) -> Verdict:
+    def _link(self, h: dict, seen: float, pub_n: int, probe_ok: bool | None) -> Verdict:
+        """seen：这一步看着采集进程活了多久。升级器停过一阵的话，停掉的那段没看着，不算连不上的时间。"""
         d, m = self.d, self.m
         mq, ota = _sec(h, "mqtt"), _sec(h, "ota")
         up = mq.get("connected") is True
         push_bad = self.push_up and _sec(h, "push").get("connected") is not True
-        d["off_s"] = 0 if up else d["off_s"] + alive
-        d["push_off_s"] = d["push_off_s"] + alive if push_bad else 0
+        d["off_s"] = 0 if up else d["off_s"] + seen
+        d["push_off_s"] = d["push_off_s"] + seen if push_bad else 0
         proved = _num(ota.get("pub_n")) >= pub_n and _num(ota.get("cmd_seq")) >= self.seq and _num(ota.get("cmd_mono")) >= h["started_mono"]
         self.proved = up and proved
         # 只数「探测是通的」那段时间：平台刚恢复时采集程序还在等下一次重连，不能拿平台挂着的那段算它的账
-        d["reach_s"] = d["reach_s"] + alive if probe_ok and not up else 0
+        d["reach_s"] = d["reach_s"] + seen if probe_ok and not up else 0
         if d["reach_s"] >= REACH_S:
             return _trouble("C1", f"平台是通的，采集程序 {round(d['reach_s'])} 秒连不上", REACH_S)
         if d["push_off_s"] >= MAX_TRIAL_S:

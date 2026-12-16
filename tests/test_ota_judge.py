@@ -225,7 +225,49 @@ class JudgeTest(unittest.TestCase):
         self.assertGreaterEqual(t, J.MAX_TRIAL_S)
         self.assertEqual(self.trial(Gateway(link=link), baseline(link))[0].action, "pass")       # 本来就这样
 
+    def test_b6_collapsed_with_backoff(self):
+        """设备连着失败，采集程序会降到 30 秒一读：成功率越差请求越少，不能因为请求少就放行。"""
+        devs = ("em-01", "em-02", "em-03")
+        for period, devs in ((30, devs), (30, devs[:1])):
+            g = Gateway(devs=devs, period=period, link=lambda d, t: "ok" if t % 300 == 0 else "retry")
+            self.rolled("B6", g, baseline(devs=devs, period=1), J.MAX_TRIAL_S + 10, control="B6")
+
+    def test_b1_one_of_two_buses_hangs(self):
+        class Two(Gateway):
+            hang = 9e9
+
+            def health(self):
+                h = super().health()
+                n = int(min(self.t, self.hang) - self.started)
+                h["poll"]["bus"]["bus-2"] = {"ok": n, "fail_retry": 0, "fail_other": 0, "bad_config": 0, "bus_exc": 0}
+                return h
+        base, g = Meter(), Two(OLD)
+        while base["s"] < J.BASELINE_S:
+            base.sample(g.run(), g.boot)
+        self.assertEqual(self.trial(Two(), base)[0].action, "pass")
+        g = Two()
+        g.hang = g.t + 120
+        v, _, _ = self.rolled("B1", g, base, 120 + J.IDLE_S + 10)
+        self.assertIn("bus-2", v.reason)
+
+    def test_b3_limit_follows_baseline(self):
+        """串口服务器本来就每 15 分钟断 200 秒：升级后一样，不回滚；彻底打不开还是要回滚。"""
+        def link(d, t):
+            return "other" if t % 900 < 200 else "ok"
+        base = baseline(link, s=1800)
+        self.assertEqual(self.trial(Gateway(link=link, t=900.0), base)[0].action, "pass")
+        v, _, _ = self.rolled("B3", Gateway(link=lambda d, t: "other"), base, 4 * 200 + 30, control="B3")
+        self.assertGreaterEqual(v.control["window"], 4 * 200)
+
     # ------------------------------------------------------------ C 连不上平台
+    def test_c1_does_not_count_time_updater_was_down(self):
+        g, base = Gateway(), baseline()
+        g.net = False
+        tr = Trial(base, True, NEW, 7)
+        for _ in range(30):
+            self.assertEqual(tr.step(g.run(), 10, g.boot, 5, False).action, "wait")
+        self.assertEqual(tr.step(g.run(360), 10, g.boot, 5, True).action, "wait")                # 升级器停了 6 分钟，回来第一次探测刚好通
+
     def test_c1_new_program_cannot_connect(self):
         g = Gateway()
         g.net = False
