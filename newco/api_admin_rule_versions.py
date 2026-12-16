@@ -177,9 +177,9 @@ def rule_publish(station_id: R.Sid, rid: R.Rid, body: RulePublishBody, request: 
         old = _version(c, rid, "id", r["published_id"]) if r["published_id"] else None
         seq = old and old[1]
         if r["status"] != body.seen_status:
-            raise ApiError(409, "规则刚被停用了，没有发布。请刷新，看过现在的情况再发布" if r["status"] == "disabled" else "规则的状态刚变了，没有发布。请刷新，看过现在的情况再发布", "state_changed")
+            raise ApiError(409, ("规则刚被停用了" if r["status"] == "disabled" else "规则的状态刚变了") + "，请刷新，看过现在的情况再发布", "state_changed")
         if seq != body.seen_seq:
-            raise ApiError(409, f"现行版本刚变成第 {seq} 版，没有发布。请刷新，看过现在的情况再发布", "state_changed")
+            raise ApiError(409, f"现行版本刚变成第 {seq} 版，请刷新，看过现在的情况再发布", "state_changed")
         _room(c, st, rid)
         issues, names = _check(c, st, r["draft"])
         vid, seq, what = _insert(c, request, st, rid, old and old[2], r["draft"], names, body.note, None)

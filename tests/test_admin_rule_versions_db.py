@@ -360,11 +360,15 @@ class VersionsApiTest(RulesApiBase):
         rev = self.edit(rid, 2, value=0.5)
 
         def refused(status, seq, say):
+            self.su.execute("INSERT INTO auto_rule_state (rule_id, subject, version_id, phase, cond_since, last_eval_at) SELECT id, 'zz-pt', published_id, 'pending', now() - interval '1 minute', now() "
+                            "FROM auto_rule WHERE id = %s", (rid,))   # 有攒到一半的计时，拒绝后要原样还在
             before = self.snapshot(rid)
+            self.assertEqual(len(before["auto_rule_state"]), 1)
             r = self.post(rid, "publish", {"draft_rev": rev, "seen_status": status, "seen_seq": seq}, 409)
             self.assertEqual(r["code"], "state_changed")
             self.assertIn(say, r["detail"])
             self.assertEqual(self.snapshot(rid), before)
+            self.su.execute("DELETE FROM auto_rule_state WHERE rule_id = %s", (rid,))
         self.post(rid, "disable", {"reason": "大修"}, 200)
         refused("enabled", 1, "刚被停用")
         self.post(rid, "enable", None, 200)
