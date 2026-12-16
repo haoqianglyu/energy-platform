@@ -5,16 +5,22 @@
   get   FILE KEY              打印顶层标量（文件或键不存在 → 空行；不是合法 YAML / 不是映射 / 值不是标量 → 退出 2）
   merge NEW BACKUP OUT        BACKUP 为底稿：身份（gateway_id / site）和 mqtt 用 NEW 的，去掉 config_source / tenant，其余全保留
   keep  NEW CUR OUT KEY...    NEW 为准，NEW 和 CUR 都有的 KEY 换成 CUR 的值；NEW 没有 ntp_servers 时保留 CUR 的
+  same  A B                   两份的值一样（写法、注释、ota 和 ntp_servers 这两段不算）→ 打印 1
   ntp   FILE                  打印 ntp_servers（一行一个；没有 → 空；格式不对 → 退出 2）
+  set   FILE KEY VALUE        改一个标量（KEY 可以是 a.b；VALUE 是 true / false 就写布尔），尽量只动那一行，注释留着
+  site-copy SITE ETC [replace]  把站点文件和它用相对路径引用的点表原样拷成 ETC/site.yaml、ETC/<点表>；已有且内容不同 → 退出 2（加 replace 就备份后换）
+  site-move CFG PREFIX ETC    CFG 的 site_config 在 PREFIX/app/ 里（老布局）→ 拷到 ETC 并改 CFG，打印新路径；本来就不在 → 什么都不做
   acl-split CUR LOCAL KNOWN   mosquitto 规则：CUR 里有、KNOWN 和 LOCAL 里都没有的规则补进 LOCAL（原地改写），打印补了几条
   acl-check FILE              mosquitto 规则有没有它看不懂的行（有 → 退出 2）
 
 OUT 先读回校验，再同目录临时文件 + rename 原子落盘（OUT 可以和 NEW 是同一个文件）。
 """
+import json
 import os
 import re
 import sys
 import tempfile
+import time
 
 import yaml
 
@@ -64,7 +70,7 @@ def merge(new: dict, base: dict) -> dict:
     return out
 
 
-SITE_KEEP = ("ntp_servers",)   # 现场配置：NEW（开通包）没写、CUR 有 → 保留 CUR 的（cloud 重装不丢本机对时服务器）
+SITE_KEEP = ("ntp_servers", "ota")   # 现场配置：NEW（开通包）没写、CUR 有 → 保留 CUR 的（cloud 重装不丢本机对时服务器）
 
 
 def keep(new: dict, cur: dict, keys) -> dict:
@@ -78,17 +84,30 @@ def keep(new: dict, cur: dict, keys) -> dict:
     return out
 
 
+def same(a: dict, b: dict) -> bool:
+    return all(a.get(k) == b.get(k) for k in {*a, *b} - {*SITE_KEEP})
+
+
 def write(path: str, data: dict) -> None:
     text = ("# 边缘网关配置（install.sh 按开通包合并生成；字段说明见程序包 deploy/gateway/config.example.yaml）\n"
             + yaml.safe_dump(data, allow_unicode=True, sort_keys=False, default_flow_style=False))
     if yaml.safe_load(text) != data:   # 写前读回：结果必须和合并出的映射完全一致
         raise CfgError(f"{path}: 生成结果读回不一致")
+    _replace(path, text.encode())
+
+
+def _replace(path: str, data: bytes) -> None:
+    """同目录临时文件 + 改名。原来有的沿用权限和属主，没有的跟着目录的组（服务要读得了）。"""
     d = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=d, prefix="." + os.path.basename(path) + ".")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
             f.flush()
+            if os.geteuid() == 0:
+                st = os.stat(path) if os.path.exists(path) else None
+                os.fchown(f.fileno(), st.st_uid if st else 0, st.st_gid if st else os.stat(d).st_gid)
+                os.fchmod(f.fileno(), st.st_mode & 0o777 if st else 0o640)
             os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
@@ -97,6 +116,80 @@ def write(path: str, data: dict) -> None:
         except OSError:
             pass
         raise
+
+
+def set_key(path: str, key: str, value: str) -> None:
+    old = load(path)
+    v = {"true": True, "false": False}.get(value, value)
+    top, _, sub = key.partition(".")
+    if sub:
+        was = old.get(top)
+        if was is not None and not isinstance(was, dict):
+            raise CfgError(f"{path}: {top} 不是映射")
+        want = {**old, top: {**(was or {}), sub: v}}
+    else:
+        want = {**old, top: v}
+    if want == old:
+        return
+    text, js = _read(path), json.dumps(v, ensure_ascii=False)
+    if not sub:
+        new = re.sub(rf"^{re.escape(top)} *:.*$", lambda m: f"{top}: {js}", text, flags=re.M)
+    elif top in old:
+        new = re.sub(rf"^({re.escape(top)} *:.*\n(?:(?: .*)?\n)*? +){re.escape(sub)} *:[^#\n]*", lambda m: f"{m[1]}{sub}: {js}  ", text, flags=re.M)
+    else:
+        new = text.rstrip("\n") + f"\n{top}:\n  {sub}: {js}\n"
+    try:
+        same = yaml.safe_load(new) == want
+    except yaml.YAMLError:
+        same = False
+    if same:
+        _replace(path, new.encode())
+    else:                       # 写法特别（带引号的键、写在一行里）：整份重写，注释会没
+        write(path, want)
+
+
+def site_copy(site: str, etc: str, replace: bool = False) -> None:
+    files = {"site.yaml": site}
+    pm = load(site).get("pointmap")
+    if not isinstance(pm, str) or not pm:
+        raise CfgError(f"{site} 没写 pointmap")
+    if not os.path.isabs(pm):
+        if os.path.normpath(pm) != pm or pm.startswith("..") or "/" in pm or pm in files:
+            raise CfgError(f"{site} 的 pointmap 要和它在同一个目录：{pm}")
+        files[pm] = os.path.join(os.path.dirname(site), pm)
+    todo = {}
+    for name, src in files.items():
+        to = os.path.join(etc, name)
+        try:
+            with open(src, "rb") as f:
+                data = f.read()
+            old = None
+            if os.path.exists(to):
+                with open(to, "rb") as f:
+                    old = f.read()
+        except OSError as e:
+            raise CfgError(f"{e.filename} 读不了：{e.strerror}")
+        if old == data:
+            continue
+        if old is not None and not replace:
+            raise CfgError(f"{to} 已经有了，内容和 {src} 不一样。看清楚该用哪个：把不要的那个改名后再重跑")
+        todo[to] = (old, data)
+    for to, (old, data) in reversed(todo.items()):       # 先点表后站点：断在中间再来一遍就行
+        if old is not None:
+            _replace(f"{to}.bak.{time.strftime('%Y%m%d%H%M%S')}", old)
+        _replace(to, data)
+
+
+def site_move(cfg: str, prefix: str, etc: str) -> str:
+    c = load(cfg, missing_ok=True)
+    site = c.get("site_config")
+    if c.get("config_source") == "cloud" or not isinstance(site, str) or not os.path.normpath(site).startswith(os.path.join(prefix, "app") + "/"):
+        return ""
+    site_copy(site, etc)
+    to = os.path.join(etc, "site.yaml")
+    _replace(f"{cfg}.bak.{time.strftime('%Y%m%d%H%M%S')}", _read(cfg).encode())
+    set_key(cfg, "site_config", to)
+    return to
 
 
 NTP_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$")
@@ -198,6 +291,14 @@ def main(argv) -> int:
             print(get(argv[1], argv[2]))
         elif len(argv) == 4 and argv[0] == "merge":
             write(argv[3], merge(load(argv[1]), load(argv[2])))
+        elif len(argv) == 4 and argv[0] == "set":
+            set_key(*argv[1:])
+        elif len(argv) in (3, 4) and argv[0] == "site-copy" and argv[3:] in ([], ["replace"]):
+            site_copy(argv[1], argv[2], bool(argv[3:]))
+        elif len(argv) == 4 and argv[0] == "site-move":
+            print(site_move(*argv[1:]))
+        elif len(argv) == 3 and argv[0] == "same":
+            print("1" if same(load(argv[1]), load(argv[2])) else "")
         elif len(argv) == 2 and argv[0] == "ntp":
             print("\n".join(ntp_servers(argv[1])))
         elif len(argv) == 4 and argv[0] == "acl-split":

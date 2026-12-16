@@ -1,19 +1,27 @@
 #!/bin/sh
-# 边缘网关一键安装（树莓派 5，Raspberry Pi OS Lite 64-bit，Bookworm / Trixie）。幂等：重复执行只补齐缺的、更新程序，
-# 不覆盖已有的配置和密码（要改配置加 --reconfigure）。
+# 边缘网关安装（树莓派 5 / 工控机，Debian 13 系）。幂等：重复执行只补齐缺的、换程序，不覆盖已有的配置和密码（要改配置加 --reconfigure）。
 #
-# 用法（在树莓派上，从程序包目录执行；开发机上用 deploy/gateway/push.sh 一步完成「拷程序 + 执行本脚本」）：
-#   sudo sh deploy/gateway/install.sh [选项]
+# 程序来自安装包（scripts/ota-build.py 打的，远程升级用的是同一种），现场不访问任何 Python 软件源。和本脚本放在一起的还要有：
+# guard.sh、gwinstall_cfg.py、ota-release-keys.json（从源码目录执行时自己会找）。开发机上用 push.sh 一步做完。
+#
+# 用法：sudo sh install.sh --package newco-gateway-<版本>-<架构>-py<Python>.tar.gz --manifest release-<版本>.json [选项]
+#     --package FILE         要装的包
+#     --manifest FILE        这个包签过名的发布清单，正式网关必须给
+#     --dev                  开发包，没有清单
+#     --ota on|off           开 / 关远程升级（config.yaml 的 ota.enabled）。不给就不动，新装是关的
+#     --force                有没走完的远程升级任务也装，那个任务作废
+#     --reset-ota-trust      发布公钥恢复成随本脚本带的，最低允许版本一起清
+#     --restore-legacy       只做一件事：退回到旧布局（从老版本升上来之后、--purge-legacy 之前能用）
+#     --purge-legacy         只做一件事：删掉升级前留下的旧程序和备份
 #     --gateway-id ID        缺省 gw-lab-01（= MQTT 账号）
 #     --site CODE            缺省 st-lab-01
-#     --site-config FILE     缺省 config/site-lab.yaml（相对程序目录）
+#     --site-config FILE     站点文件，和它引用的点表一起拷到 /etc/newco-gateway/。缺省用包里的实验台站点
 #     --driver sim|rtu       缺省 sim（本机跑实验台模拟器）；rtu = 读真串口
 #     --rtu-port DEV         缺省 /dev/rs485-a（udev 固定名，见 --map-rs485）
 #     --mqtt-host HOST       缺省 iot.cosyhome.com.cn
 #     --mqtt-port PORT       缺省 8883
 #     --ca-file FILE         MQTT 服务器 CA（缺省用系统 CA；测试用自签证书时才需要）
 #     --mqtt-password-stdin  从标准输入读 MQTT 密码（push.sh 用这个，密码不进命令行 / shell 历史）
-#     --pip-index URL        缺省 https://mirrors.aliyun.com/pypi/simple/
 #     --bundle ZIP|DIR       用管理平台下载的开通包（zip 或解压目录）：config.yaml / site.yaml / mqtt-password 直接装，
 #                            zip：解到临时目录（结束必清）；装成功后删掉 zip（含明文密码）。zip 不在 $HOME / /tmp / /var/tmp 下、
 #                            不是本人的普通文件，或加了 --keep-bundle 时保留并警告。传解压目录：不删，只提醒手动删
@@ -31,19 +39,21 @@
 #   local → cloud 时把本机 config.yaml 备份成 config.local.yaml.bak；cloud → local 时从它恢复除身份和 mqtt 外的全部配置项。
 #
 # 装了什么：
-#   /opt/newco-gateway/app       程序（newco/ + config/），每次执行覆盖
-#   /opt/newco-gateway/venv      Python 虚拟环境（requirements-gateway.txt 变了才重装）
-#   /etc/newco-gateway/          config.yaml、mqtt-password（云端账号）、local-mqtt-password、sim.env（640 root:newco-gw）
+#   /opt/newco-gateway/slots/{a,b}  两套程序，current 链接指着在用的那套；装到另一套，自检过了才换链接，停采只有一次重启
+#   /usr/local/lib/newco-gateway/guard  守卫：新程序反复起不来时换回另一套
+#   /var/lib/newco-ota/          远程升级的状态
+#   /etc/newco-gateway/          config.yaml、site.yaml、mqtt-password（云端账号）、local-mqtt-password、sim.env（640 root:newco-gw）
 #   /var/lib/newco-gateway/      buffer.db（断网补传缓存）、模拟器状态
-#   systemd：newco-gateway.service（开机自启、崩溃 5 s 后重启）、newco-sim-lab.service（driver=sim 时）
+#   systemd：newco-gateway.service（开机自启、崩溃 5 s 后重启）、newco-sim-lab.service（driver=sim 时）、
+#     newco-ota.service（有升级任务才跑）、newco-ota-guard.timer。现场要调参数写到 <单元名>.d/*.conf，本脚本不碰
 #   本机 mosquitto：只听 127.0.0.1:1883（模拟 / 真 UG65 的 LoRa 上行 → 网关），账号 gw-local、ug65-lab-01；
 #     现场自己加的规则在 /etc/mosquitto/newco-local.acl，自己加的账号和 conf.d 里别的文件，本脚本都不动
 #   journald 上限 200 MB / 30 天（日志轮转）；timesyncd 用阿里云 / 腾讯 NTP；时区 Asia/Shanghai
 set -eu
 
-GW_ID=gw-lab-01; SITE=st-lab-01; SITE_CONFIG=config/site-lab.yaml; DRIVER=sim; RTU_PORT=/dev/rs485-a
+GW_ID=gw-lab-01; SITE=st-lab-01; SITE_CONFIG=""; DRIVER=sim; RTU_PORT=/dev/rs485-a
 MQTT_HOST=iot.cosyhome.com.cn; MQTT_PORT=8883; CA_FILE=""; PW_STDIN=0; BUNDLE=""
-PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/; RECONFIGURE=0; MAP_ONLY=0; START=1
+PACKAGE=""; MANIFEST=""; DEV=0; OTA=""; FORCE=0; RESET_TRUST=0; LEGACY=""; RECONFIGURE=0; MAP_ONLY=0; START=1
 CONFIG_SOURCE=local; TENANT=""; PUBKEY=""; DRY=""; DRY_MOSQ=""; KEEP_BUNDLE=0; BUNDLE_ZIP=""; BUNDLE_TMP=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,7 +68,15 @@ while [ $# -gt 0 ]; do
     --mqtt-password-stdin) PW_STDIN=1 ;;
     --bundle) BUNDLE=$2; shift ;;
     --keep-bundle) KEEP_BUNDLE=1 ;;
-    --pip-index) PIP_INDEX=$2; shift ;;
+    --pip-index) echo "--pip-index 不再需要：依赖都在包里" >&2; shift ;;
+    --package) PACKAGE=$2; shift ;;
+    --manifest) MANIFEST=$2; shift ;;
+    --dev) DEV=1 ;;
+    --ota) OTA=$2; shift ;;
+    --force) FORCE=1 ;;
+    --reset-ota-trust) RESET_TRUST=1 ;;
+    --restore-legacy) LEGACY=restore ;;
+    --purge-legacy) LEGACY=purge ;;
     --reconfigure) RECONFIGURE=1 ;;
     --map-rs485) MAP_ONLY=1 ;;
     --no-start) START=0 ;;
@@ -67,7 +85,7 @@ while [ $# -gt 0 ]; do
     --platform-pubkey) PUBKEY=$2; shift ;;
     --dry-run-config) DRY=$2; shift ;;
     --dry-run-mosquitto) DRY_MOSQ=$2; shift ;;
-    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^# 装了什么/p' "$0"; exit 0 ;;
     *) echo "未知参数 $1（--help 看用法）" >&2; exit 2 ;;
   esac
   shift
@@ -75,11 +93,13 @@ done
 PREFIX=/opt/newco-gateway; ETC=/etc/newco-gateway; VAR=/var/lib/newco-gateway; SVC_USER=newco-gw
 if [ -n "$DRY" ]; then ETC=$DRY; fi
 # config.yaml 的读取 / 比较 / 合并都交给 newco/gwinstall_cfg.py（PyYAML 解析，引号 / 注释 / 键顺序都对），不用 sed / awk 拆 YAML
-CFGPY=$(cd "$(dirname "$0")/../.." && pwd)/newco/gwinstall_cfg.py
+HERE=$(cd "$(dirname "$0")" && pwd)
+kit() { if [ -f "$HERE/$1" ]; then echo "$HERE/$1"; else echo "$HERE/../../$2"; fi; }   # 随安装包一起发的文件，或源码目录里的
+CFGPY=$(kit gwinstall_cfg.py newco/gwinstall_cfg.py)
 PY=""
 pick_py() {   # 带 PyYAML 的 python：已装的 venv > 系统 python3；都没有就装 python3-yaml（装机前就要读开通包）
-  [ -f "$CFGPY" ] || { echo "没找到 $CFGPY：请从程序包目录执行" >&2; exit 1; }
-  for p in "$PREFIX/venv/bin/python" python3; do
+  [ -f "$CFGPY" ] || { echo "没找到 gwinstall_cfg.py：它要和本脚本放在一起" >&2; exit 1; }
+  for p in python3 "$PREFIX/venv/bin/python"; do
     if "$p" -I -c 'import yaml' >/dev/null 2>&1; then PY=$p; return 0; fi
   done
   if [ -z "$DRY" ] && [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
@@ -182,6 +202,7 @@ if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
 fi
 case "$DRIVER" in sim|rtu) ;; *) echo "--driver 只能是 sim 或 rtu" >&2; exit 2 ;; esac
 case "$CONFIG_SOURCE" in local|cloud) ;; *) echo "--config-source 只能是 local / cloud" >&2; exit 2 ;; esac
+case "$OTA" in ""|on|off) ;; *) echo "--ota 只能是 on 或 off" >&2; exit 2 ;; esac
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
@@ -251,7 +272,7 @@ cat > "$CFG.new" <<EOF
 # 改完：sudo systemctl restart newco-gateway
 gateway_id: $GW_ID
 site: $SITE
-site_config: $PREFIX/app/$SITE_CONFIG
+site_config: /etc/newco-gateway/site.yaml
 driver: $DRIVER                  # sim = 本机实验台模拟器；rtu = 真串口
 rtu:
   port: $RTU_PORT
@@ -285,6 +306,7 @@ time:
 EOF
 # cloud 才追加（local 生成的文件和以前逐字节相同，升级不触发「配置有变」）
 [ "$CONFIG_SOURCE" = cloud ] && printf 'config_source: cloud              # 收云端签名配置\ntenant: %s\n' "$TENANT" >> "$CFG.new"
+if [ -z "$BUNDLE" ] && [ "$RECONFIGURE" = 1 ] && [ -f "$CFG" ]; then cfgpy keep "$CFG.new" "$CFG" "$CFG.new"; fi   # 对时服务器、远程升级开关是现场配置
 if [ -n "$BUNDLE" ]; then   # 开通包：config.yaml 以包为准（保留 / --reconfigure 规则同下）
   # 底稿是现场采集配置时：除身份（gateway_id / site）和 mqtt 外全保留（按 YAML 映射合并）
   if [ -n "$LOCAL_BASE" ]; then cfgpy merge "$BUNDLE/config.yaml" "$LOCAL_BASE" "$CFG.new"
@@ -310,7 +332,7 @@ elif [ "$RECONFIGURE" = 1 ]; then
     cp "$CFG" "$CFG.bak.$(date +%Y%m%d%H%M%S)"; mv "$CFG.new" "$CFG"; say "已重写 ${CFG}（旧的已备份）"
   else rm -f "$CFG.new"; fi
 else
-  if ! cmp -s "$CFG" "$CFG.new" >/dev/null 2>&1; then
+  if [ "$(cfgpy same "$CFG" "$CFG.new")" != 1 ]; then
     warn "$CFG 已存在且与本次参数不同，保留原文件（要按参数重写加 --reconfigure）："
     diff "$CFG" "$CFG.new" | sed 's/^/    /' || true
   fi
@@ -333,8 +355,6 @@ case "$mid" in
   ""|uninitialized|00000000000000000000000000000000|*[!0-9a-f]*)
     warn "/etc/machine-id 为空或是镜像占位值（${mid:-空}）：请重新生成后重启：sudo rm -f /etc/machine-id && sudo systemd-machine-id-setup（见 deploy/gateway/IMAGE.md）" ;;
 esac
-
-SRC=$(cd "$(dirname "$0")/../.." && pwd)
 
 # ---------------------------------------------------------------- RS485 固定设备名
 map_rs485() {
@@ -360,15 +380,51 @@ map_rs485() {
 }
 if [ "$MAP_ONLY" = 1 ]; then map_rs485; exit 0; fi
 
+OTA_VAR=/var/lib/newco-ota; GUARD=/usr/local/lib/newco-gateway/guard; BACKUP=$OTA_VAR/legacy-backup; SYS=/etc/systemd/system; PYBIN=/usr/bin/python3
+is_legacy() { [ -d "$PREFIX/app" ] && [ ! -L "$PREFIX/app" ]; }     # 旧布局：程序直接放在 app/，依赖在 venv/
+# ---------------------------------------------------------------- 退回 / 清掉旧布局
+if [ "$LEGACY" = restore ]; then
+  { [ -d "$PREFIX/legacy-app" ] || is_legacy; } && [ -x "$PREFIX/venv/bin/python" ] && [ -f "$BACKUP/newco-gateway.service" ] || { echo "没有可退回的旧程序（没从旧布局升上来过，或已经清掉）" >&2; exit 1; }
+  say "退回旧布局的程序"
+  systemctl disable --now newco-ota-guard.timer >/dev/null 2>&1 || true
+  systemctl stop newco-ota >/dev/null 2>&1 || true
+  # 顺序：每一步断电，开机都有一套能跑的
+  if ! is_legacy; then rm -f "$PREFIX/app"; mv "$PREFIX/legacy-app" "$PREFIX/app"; fi
+  if ! cmp -s "$BACKUP/config.yaml" "$ETC/config.yaml"; then
+    cp -p "$ETC/config.yaml" "$ETC/config.yaml.bak.$(date +%Y%m%d%H%M%S)"; cp -p "$BACKUP/config.yaml" "$ETC/config.yaml"
+  fi
+  for f in newco-gateway.service newco-sim-lab.service; do if [ -f "$BACKUP/$f" ]; then cp -p "$BACKUP/$f" "$SYS/$f"; fi; done
+  if [ -f "$BACKUP/newco-gw" ]; then cp -p "$BACKUP/newco-gw" /usr/local/bin/newco-gw; fi
+  rm -f "$SYS/newco-ota.service" "$SYS/newco-ota-guard.service" "$SYS/newco-ota-guard.timer"
+  sync; systemctl daemon-reload
+  if systemctl is-enabled --quiet newco-sim-lab 2>/dev/null; then systemctl restart newco-sim-lab; fi
+  systemctl stop newco-gateway; rm -rf /run/newco-gateway       # 旧单元写不了它；留着的话旧程序会去写健康文件，报一次错
+  systemctl start newco-gateway; sleep 3
+  systemctl --no-pager -l status newco-gateway | head -12 || true
+  say "已退回。本机 mosquitto 的规则和账号没有动（内容和升级前等价）"; exit 0
+fi
+if [ "$LEGACY" = purge ]; then
+  if is_legacy || [ ! -f "$PREFIX/current/bin/gateway" ]; then echo "本机还在用旧布局，不能清" >&2; exit 1; fi
+  systemctl is-active --quiet newco-gateway || { echo "采集服务没在跑，先弄好再清" >&2; exit 1; }
+  rm -rf "$PREFIX/legacy-app" "$PREFIX/venv" "$BACKUP"; say "旧程序和备份已删"; exit 0
+fi
+
 # ---------------------------------------------------------------- 系统检查
 . /etc/os-release
 say "系统：${PRETTY_NAME}，$(uname -m)，内核 $(uname -r)"
-[ "$(uname -m)" = aarch64 ] || warn "不是 64 位系统（$(uname -m)），建议用 Raspberry Pi OS Lite 64-bit"
 case "${VERSION_CODENAME:-}" in bookworm|trixie|forky) ;; *) warn "未验证的系统版本 ${VERSION_CODENAME:-?}（按 Bookworm 处理）" ;; esac
-[ -f "$SRC/newco/gateway.py" ] || { echo "在 $SRC 下没找到 newco/gateway.py：请从程序包目录执行" >&2; exit 1; }
+[ -n "$PACKAGE" ] || { echo "要用 --package 给出安装包（--help 看用法）" >&2; exit 2; }
+[ -n "$MANIFEST" ] || [ "$DEV" = 1 ] || { echo "正式网关要用 --manifest 给出发布清单；开发包加 --dev" >&2; exit 2; }
+for f in "$PACKAGE" "$MANIFEST" "$(kit guard.sh deploy/gateway/guard.sh)" "$(kit ota-release-keys.json config/ota-release-keys.json)"; do
+  [ -z "$f" ] || [ -r "$f" ] || { echo "$f 读不了" >&2; exit 1; }
+done
+PKGD=$(mktemp -d); TIMER_ON=0; tmpd=""
+cleanup() { rm -rf "$PKGD" "$BUNDLE_TMP" "$tmpd"; if [ "$TIMER_ON" = 1 ]; then systemctl start newco-ota-guard.timer || true; fi; }
+trap cleanup EXIT; trap 'exit 130' INT TERM HUP
+tar --no-same-owner -xzf "$PACKAGE" -C "$PKGD" && [ -f "$PKGD/bin/ota" ] || { echo "$PACKAGE 不是网关安装包" >&2; exit 1; }
 
 # ---------------------------------------------------------------- apt
-PKGS="python3 python3-venv python3-pip python3-yaml sqlite3 mosquitto mosquitto-clients ca-certificates"
+PKGS="python3 python3-yaml sqlite3 mosquitto mosquitto-clients ca-certificates"
 missing=""
 for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
 if [ -n "$missing" ]; then
@@ -378,6 +434,15 @@ if [ -n "$missing" ]; then
 else
   say "系统包已齐"
 fi
+
+# 包对不对得上这台机器：在动任何东西之前看
+"$PYBIN" -I - "$PKGD/META/package.json" <<'PYEOF' || exit 1
+import json, platform, sys
+d = json.load(open(sys.argv[1]))
+have = (platform.machine(), "%d.%d" % sys.version_info[:2])
+if (d["arch"], d["python"]) != have:
+    sys.exit("这个包是给 %s + Python %s 的，本机是 %s + Python %s" % (d["arch"], d["python"], *have))
+PYEOF
 
 # ---------------------------------------------------------------- 时区 / 对时
 if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != Asia/Shanghai ]; then
@@ -433,33 +498,48 @@ install -d -m 755 "$PREFIX"
 install -d -m 750 -o root -g "$SVC_USER" "$ETC"
 install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$VAR"
 
-# ---------------------------------------------------------------- 程序
-say "安装程序到 $PREFIX/app"
-rm -rf "$PREFIX/app.new"
-mkdir -p "$PREFIX/app.new"
-cp -R "$SRC/newco" "$SRC/config" "$PREFIX/app.new/"
-cp "$SRC/requirements-gateway.txt" "$PREFIX/app.new/"
-find "$PREFIX/app.new" -name __pycache__ -type d -prune -exec rm -rf {} +
-OLD_HASH=$(cd "$PREFIX/app" 2>/dev/null && find newco config -type f | sort | xargs cat 2>/dev/null | sha256sum | cut -c1-12 || echo none)
-rm -rf "$PREFIX/app.old"; [ -d "$PREFIX/app" ] && mv "$PREFIX/app" "$PREFIX/app.old"
-mv "$PREFIX/app.new" "$PREFIX/app"
-NEW_HASH=$(cd "$PREFIX/app" && find newco config -type f | sort | xargs cat | sha256sum | cut -c1-12)
-[ "$OLD_HASH" = "$NEW_HASH" ] && CODE_CHANGED=0 || CODE_CHANGED=1
-say "程序版本 ${NEW_HASH}（$([ $CODE_CHANGED = 1 ] && echo 已更新 || echo 未变)）"
+install -d -m 755 "$PREFIX/slots" "$OTA_VAR" "$(dirname "$GUARD")"
+put() { if ! cmp -s "$1" "$2"; then install -m "$3" "$1" "$2.new"; sync "$2.new"; mv "$2.new" "$2"; fi; }   # 源 目标 权限：有变化才换，改名落位
+echo 1 > "$PKGD/base"; put "$PKGD/base" "$OTA_VAR/base" 644
+put "$(kit guard.sh deploy/gateway/guard.sh)" "$GUARD" 755
+put "$(kit ota-release-keys.json config/ota-release-keys.json)" "$ETC/ota-keys.json" 644
 
-REQ_HASH=$(sha256sum "$PREFIX/app/requirements-gateway.txt" | cut -c1-16)
-if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "$PREFIX/venv/.req-hash" 2>/dev/null)" != "$REQ_HASH" ]; then
-  say "建 Python 虚拟环境并安装依赖（${PIP_INDEX}）"
-  [ -x "$PREFIX/venv/bin/python" ] || python3 -m venv "$PREFIX/venv"
-  # PIP_CONFIG_FILE=/dev/null：不用 Raspberry Pi OS 自带的 piwheels 额外源（国内慢）
-  PIP_CONFIG_FILE=/dev/null "$PREFIX/venv/bin/pip" install -q --disable-pip-version-check -i "$PIP_INDEX" \
-    -r "$PREFIX/app/requirements-gateway.txt"
-  echo "$REQ_HASH" > "$PREFIX/venv/.req-hash"
-else
-  say "Python 依赖已是最新"
+# ---------------------------------------------------------------- 程序：装到没在用的那个槽位（旧程序照常跑）
+ota() { "$PYBIN" -I -B "$PKGD/bin/ota" "$@"; }
+if systemctl is-active --quiet newco-ota-guard.timer; then TIMER_ON=1; fi
+systemctl stop newco-ota-guard.timer newco-ota >/dev/null 2>&1 || true      # 装的这一会儿别让升级器插进来；退出时再开
+left=$(ota in-flight)
+if [ -n "$left" ]; then
+  [ "$FORCE" = 1 ] || { echo "有远程升级任务没走完（${left}）：等它结束再来，或加 --force 让它作废" >&2; exit 1; }
+  warn "没走完的远程升级任务作废（${left}）"; ota abandon
 fi
-"$PREFIX/venv/bin/python" -c "import paho.mqtt, pymodbus, yaml, serial" || { echo "依赖导入失败" >&2; exit 1; }
-"$PREFIX/venv/bin/python" -m compileall -q "$PREFIX/app/newco" >/dev/null   # 服务以只读文件系统运行，先编译好
+[ "$RESET_TRUST" = 0 ] || { ota reset-trust; say "远程升级的信任已恢复成初始公钥"; }
+if is_legacy; then
+  if ! grep -q "$PREFIX/current/" "$SYS/newco-gateway.service" 2>/dev/null; then      # 上次迁到一半再来的，备份已经有了，别拿新的盖掉
+    say "发现旧布局：备份到 $BACKUP（--restore-legacy 可以退回）"
+    rm -rf "$BACKUP.new"; install -d -m 700 "$BACKUP.new"
+    for f in "$SYS/newco-gateway.service" "$SYS/newco-sim-lab.service" /usr/local/bin/newco-gw "$ETC/config.yaml" "$MOSQ/newco.acl" "$MOSQ/newco.passwd"; do
+      if [ -f "$f" ]; then cp -p "$f" "$BACKUP.new/"; fi
+    done
+    rm -rf "$BACKUP"; mv "$BACKUP.new" "$BACKUP"
+  fi
+  [ ! -e "$PREFIX/legacy-app" ] || { echo "$PREFIX 里 app 和 legacy-app 都在，分不清哪个在用，没有动" >&2; exit 1; }
+fi
+[ -n "$PY" ] || pick_py
+moved=$(cfgpy site-move "$ETC/config.yaml" "$PREFIX" "$ETC") || exit 1
+if [ -n "$moved" ]; then say "站点文件移出程序目录 → ${moved}（内容不变）"; fi
+if [ -z "$BUNDLE" ] && [ "$CONFIG_SOURCE" = local ] && { [ ! -f "$ETC/config.yaml" ] || { [ "$RECONFIGURE" = 1 ] && [ -n "$SITE_CONFIG" ]; }; }; then
+  if [ "$RECONFIGURE" = 1 ]; then set -- replace; else set --; fi
+  cfgpy site-copy "${SITE_CONFIG:-$PKGD/app/config/site-lab.yaml}" "$ETC" "$@" || exit 1
+  say "站点文件 → $ETC/site.yaml"
+fi
+say "核对并安装 $(basename "$PACKAGE")"
+if [ -n "$MANIFEST" ]; then got=$(ota install --package "$PACKAGE" --manifest "$MANIFEST") || exit 1
+else got=$(ota install --package "$PACKAGE") || exit 1; fi
+SLOT=${got%% *}; VERSION=${got#* }
+CUR=$(readlink "$PREFIX/current" 2>/dev/null | sed 's#^slots/##' || true)
+if [ "$CUR" = "$SLOT" ] && [ "$(cat "$OTA_VAR/good" 2>/dev/null)" = "$SLOT" ]; then CODE_CHANGED=0; say "程序 $VERSION 已经在用（槽位 ${SLOT}）"
+else CODE_CHANGED=1; say "程序 $VERSION 装到槽位 ${SLOT}，还没切换"; fi
 
 # ---------------------------------------------------------------- 密码
 umask 027
@@ -527,21 +607,33 @@ install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$VAR/config"
 if [ "$CONFIG_SOURCE" = cloud ]; then
   [ -n "$TENANT" ] || [ -n "$BUNDLE" ] || { echo "--config-source cloud 需要 --tenant" >&2; exit 2; }
   [ -s "$ETC/platform-pubkey" ] || { echo "--config-source cloud 需要 --platform-pubkey（开通包没带 platform-pubkey 时要另外拷贝）" >&2; exit 2; }
-  "$PREFIX/venv/bin/python" -c "import cryptography" || { echo "--config-source cloud 需要 cryptography（验配置签名），依赖安装不完整" >&2; exit 1; }
 fi
 gen_config
+if [ -n "$OTA" ]; then cfgpy set "$CFG" ota.enabled "$([ "$OTA" = on ] && echo true || echo false)"; say "远程升级：$OTA"; fi
 setup_ntp
-PY=$PREFIX/venv/bin/python
 CUR_DRIVER=$(yget driver "$CFG")
 EFF_SITE_CONFIG=$(yget site_config "$CFG")   # 模拟器用生效配置里的站点（Codex 审 10）
 
-# ---------------------------------------------------------------- systemd
-unit_changed=0
-write_unit() {  # $1 = 名字，内容从标准输入
-  t=$(mktemp); cat > "$t"
-  if ! cmp -s "$t" "/etc/systemd/system/$1"; then install -m 644 "$t" "/etc/systemd/system/$1"; unit_changed=1; fi
+# ---------------------------------------------------------------- 切换：换链接、换单元文件，停采只有后面那一次重启
+runuser -u "$SVC_USER" -- "$PYBIN" -I -B "$PREFIX/slots/$SLOT/bin/gateway" --selftest "$CFG" || { echo "新程序用现在的配置自检不过，没有切换，原来的程序照常在跑" >&2; exit 1; }
+if [ "$CODE_CHANGED" = 1 ]; then ota switch "$SLOT" || exit 1; say "current → slots/$SLOT"; fi
+
+unit_changed=0; sums=$OTA_VAR/units.sha256; touch "$sums"
+write_unit() {  # $1 = 名字，内容从标准输入。单元文件归本脚本管，但手工改过的先备份再盖
+  t=$(mktemp); cat > "$t"; f=$SYS/$1
+  if ! cmp -s "$t" "$f"; then
+    if [ -f "$f" ] && ! is_legacy && ! grep -q "^$(sha256sum < "$f" | cut -c1-64) $1\$" "$sums"; then
+      cp -p "$f" "$f.bak.$(date +%Y%m%d%H%M%S)"; warn "$f 被手工改过，已备份再覆盖；要调参数请写到 $f.d/local.conf"
+    fi
+    install -m 644 "$t" "$f.new"; sync "$f.new"; mv "$f.new" "$f"; unit_changed=1
+  fi
+  { grep -v " $1\$" "$sums" || true; echo "$(sha256sum < "$t" | cut -c1-64) $1"; } > "$sums.new"; mv "$sums.new" "$sums"
   rm -f "$t"
 }
+HARDEN="NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes"
 write_unit newco-gateway.service <<EOF
 [Unit]
 Description=newco 边缘网关（采集 → 本地缓存 → MQTT/TLS 上云）
@@ -554,17 +646,17 @@ Type=simple
 User=$SVC_USER
 Group=$SVC_USER
 SupplementaryGroups=dialout
-WorkingDirectory=$PREFIX/app
-Environment=PYTHONUNBUFFERED=1
-ExecStart=$PREFIX/venv/bin/python -m newco.gateway $CFG
+WorkingDirectory=$VAR
+RuntimeDirectory=newco-gateway
+RuntimeDirectoryPreserve=yes
+# + = 以 root 执行、不受下面的沙箱限制；- = 守卫自己出错也不拦着采集程序启动
+ExecStartPre=-+$GUARD pre
+ExecStart=$PYBIN -I -u -B $PREFIX/current/bin/gateway $CFG
 Restart=always
 RestartSec=5
 TimeoutStopSec=20
 # 加固：只有缓存目录可写
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
+$HARDEN
 ReadWritePaths=$VAR
 MemoryMax=300M
 
@@ -583,42 +675,88 @@ StartLimitIntervalSec=0
 Type=simple
 User=$SVC_USER
 Group=$SVC_USER
-WorkingDirectory=$PREFIX/app
-Environment=PYTHONUNBUFFERED=1 SIM_BIND=127.0.0.1 MQTT_HOST=127.0.0.1 MQTT_PORT=1883 UG65_MQTT_USER=ug65-lab-01
+WorkingDirectory=$VAR
+Environment=SIM_BIND=127.0.0.1 MQTT_HOST=127.0.0.1 MQTT_PORT=1883 UG65_MQTT_USER=ug65-lab-01
 Environment=SIM_STATE_PATH=$VAR/sim-state.json SIM_FAULTS_PATH=$VAR/faults.json
 EnvironmentFile=$ETC/sim.env
-ExecStart=$PREFIX/venv/bin/python -m newco.sim_lab $EFF_SITE_CONFIG
+ExecStart=$PYBIN -I -u -B $PREFIX/current/bin/sim-lab $EFF_SITE_CONFIG
 Restart=always
 RestartSec=5
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
+$HARDEN
 ReadWritePaths=$VAR
 MemoryMax=200M
 
 [Install]
 WantedBy=multi-user.target
 EOF
-# 便捷命令：newco-gw status | check | logs | fault ...
-cat > /usr/local/bin/newco-gw <<EOF
+write_unit newco-ota.service <<EOF
+[Unit]
+Description=newco 网关升级器（有任务才由守卫启动，做完退出）
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=$PYBIN -I -u -B $PREFIX/current/bin/ota run
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+# 别和采集程序抢
+Nice=10
+CPUWeight=20
+IOWeight=20
+MemoryMax=200M
+$HARDEN
+ReadWritePaths=$PREFIX $OTA_VAR -/run/newco-gateway
+EOF
+write_unit newco-ota-guard.service <<EOF
+[Unit]
+Description=newco 网关守卫（每分钟）
+
+[Service]
+Type=oneshot
+ExecStart=$GUARD tick
+LogLevelMax=notice
+EOF
+write_unit newco-ota-guard.timer <<EOF
+[Unit]
+Description=newco 网关守卫定时器
+
+[Timer]
+OnBootSec=90
+OnActiveSec=60
+OnUnitActiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target
+EOF
+# 便捷命令：newco-gw status | check | logs | fault ... | ota ...
+cat > /usr/local/bin/newco-gw.new <<EOF
 #!/bin/sh
 # newco 边缘网关便捷命令（install.sh 生成）
-cd $PREFIX/app || exit 1
+if [ "\$(id -u)" = 0 ]; then AS="runuser -u $SVC_USER --"; ROOT=""; else AS="sudo -u $SVC_USER"; ROOT=sudo; fi
+BIN="$PYBIN -I -B $PREFIX/current/bin"
 case "\${1:-status}" in
-  status) sudo -u $SVC_USER $PREFIX/venv/bin/python -m newco.gateway status $CFG; systemctl --no-pager -o cat status newco-gateway | head -5 ;;
-  check)  sudo -u $SVC_USER $PREFIX/venv/bin/python -m newco.gateway check $CFG ;;
+  status) \$AS \$BIN/gateway status $CFG; systemctl --no-pager -o cat status newco-gateway | head -5 ;;
+  check)  \$AS \$BIN/gateway check $CFG ;;
   logs)   journalctl -u newco-gateway -u newco-sim-lab -f -n 50 ;;
-  fault)  shift; cd $PREFIX/app && sudo -u $SVC_USER env SIM_FAULTS_PATH=$VAR/faults.json $PREFIX/venv/bin/python -m newco.sim_lab fault "\$@" ;;
-  *) echo "用法：newco-gw status | check | logs | fault <k=v ...|clear|show>"; exit 2 ;;
+  fault)  shift; \$AS env SIM_FAULTS_PATH=$VAR/faults.json \$BIN/sim-lab fault "\$@" ;;
+  ota)    case "\${2:-status}" in
+            status) \$ROOT \$BIN/ota status ;;
+            log) \$ROOT journalctl -u newco-ota -u newco-ota-guard -t newco-guard -n 100 --no-pager ;;
+            *) echo "用法：newco-gw ota status | log"; exit 2 ;;
+          esac ;;
+  *) echo "用法：newco-gw status | check | logs | fault <k=v ...|clear|show> | ota status | ota log"; exit 2 ;;
 esac
 EOF
-chmod 755 /usr/local/bin/newco-gw
-[ "$unit_changed" = 1 ] && systemctl daemon-reload
+chmod 755 /usr/local/bin/newco-gw.new; mv /usr/local/bin/newco-gw.new /usr/local/bin/newco-gw
+sync
+[ "$unit_changed" = 0 ] || systemctl daemon-reload
 
 if [ "$CUR_DRIVER" = sim ]; then systemctl enable newco-sim-lab >/dev/null 2>&1
 else systemctl disable --now newco-sim-lab >/dev/null 2>&1 || true; fi
-systemctl enable newco-gateway >/dev/null 2>&1
+systemctl enable newco-gateway newco-ota-guard.timer >/dev/null 2>&1
 
 # 有 USB 转 485 且还没做固定名：顺手做
 if ls /dev/ttyUSB* >/dev/null 2>&1 && [ ! -f /etc/udev/rules.d/99-newco-rs485.rules ]; then map_rs485; fi
@@ -633,15 +771,20 @@ if [ "$START" = 1 ]; then
   if [ "$CUR_DRIVER" = sim ]; then
     if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || ! systemctl is-active --quiet newco-sim-lab; then systemctl restart newco-sim-lab; fi
   fi
-  if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || [ "$PW_STDIN" = 1 ] || [ -n "$BUNDLE" ] || [ "$RECONFIGURE" = 1 ] || ! systemctl is-active --quiet newco-gateway; then
+  if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || [ "$PW_STDIN" = 1 ] || [ -n "$BUNDLE" ] || [ "$RECONFIGURE" = 1 ] || [ -n "$OTA" ] || [ -n "$moved" ] || ! systemctl is-active --quiet newco-gateway; then
     systemctl restart newco-gateway
   fi
   sleep 3
+  # 旧程序已经停了才能动它的目录。兼容链接给旧开通包用：它们的 site.yaml 里点表写死在 /opt/newco-gateway/app/config/
+  if is_legacy; then mv "$PREFIX/app" "$PREFIX/legacy-app"; say "旧程序留在 $PREFIX/legacy-app；确认没问题后 --purge-legacy"; fi
+  [ -L "$PREFIX/app" ] || ln -s current/app "$PREFIX/app"
+  TIMER_ON=0; systemctl restart newco-ota-guard.timer
   systemctl --no-pager -l status newco-gateway | head -12 || true
   say "连通性自检："
   /usr/local/bin/newco-gw check || warn "MQTT 连不上：看上面的错误（密码？8883 端口？服务器还没部署 TLS？）"
 else
+  is_legacy || [ -L "$PREFIX/app" ] || ln -s current/app "$PREFIX/app"
   say "已安装，未启动（--no-start）"
 fi
-say "完成。常用：newco-gw status（缓存积压）· newco-gw logs · sudo systemctl restart newco-gateway"
+say "完成。常用：newco-gw status（缓存积压）· newco-gw logs · newco-gw ota status · sudo systemctl restart newco-gateway"
 finish_bundle
