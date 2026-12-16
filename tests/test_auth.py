@@ -46,6 +46,16 @@ class TestLimiter(unittest.TestCase):
         self.assertEqual(self.lim.retry_after(ip, user), 0)
 
 
+class TestRequestPath(unittest.TestCase):
+    def test_path_not_from_host_header(self):
+        """登录校验看的路径和路由用的是同一个，不受 Host 头的写法影响。"""
+        from fastapi.testclient import TestClient
+        from newco import api
+        cl = TestClient(api.app)
+        for host in ("testserver", "x/api/health?", "x/api/health#", "x/api/auth/login?a="):
+            self.assertEqual(cl.get("/api/admin/users", headers={"host": host}).status_code, 401, host)
+
+
 if __name__ == "__main__":
     unittest.main()
 
