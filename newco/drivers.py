@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import threading
+import time
 import urllib.request
 from collections import deque
 from datetime import datetime
@@ -87,6 +88,11 @@ class PushDriver:
 
     def __init__(self, bus: dict, devices: list[Device]):
         self.bus, self.devices = bus, devices
+        self.msgs = 0                        # 收到并认出设备的上行条数、最近一条的单调时刻（健康文件用）
+        self.last_msg: float | None = None
+
+    def connected(self) -> bool:
+        return False
 
     def open(self, on_readings: Callable[[list[Reading]], None]) -> None:
         raise NotImplementedError
@@ -382,6 +388,7 @@ class LoraUg65Driver(PushDriver):
         elif why.startswith("gap"):
             self.stats["lost"] += int(why.split()[1])
         self.stats["rx"] += 1
+        self.msgs, self.last_msg = self.msgs + 1, time.monotonic()
         try:
             readings, _ = uplink_readings(msg, dev)
         except (ValueError, TypeError) as e:
@@ -412,6 +419,9 @@ class LoraUg65Driver(PushDriver):
         cli.connect_async(b.get("host", "localhost"), int(b.get("port", 1883)), 30)
         cli.loop_start()
         self.cli = cli
+
+    def connected(self) -> bool:
+        return self.cli is not None and self.cli.is_connected()
 
     def close(self):
         if self.cli:

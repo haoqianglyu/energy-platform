@@ -22,8 +22,12 @@ import threading
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 log = logging.getLogger("buffer")
+
+# 库的格式版本（meta.format；没有这一行 = 1）。改格式分两个版本做：先发一个会读新格式的，下一个才开始写，保证升级了退得回来
+FORMAT, READS = 1, (1,)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -71,13 +75,53 @@ def parse_iso_ms(s: str) -> int:
     return int(round(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() * 1000))
 
 
+def format_of(db: sqlite3.Connection) -> int:
+    """库的格式版本；空库 / 没有 format 行 = 1，认不出来的值 = 0。"""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone():
+        return 1
+    r = db.execute("SELECT v FROM meta WHERE k = 'format'").fetchone()
+    return 1 if r is None else int(r[0]) if str(r[0]).isdecimal() else 0
+
+
+def set_aside_unknown(path: str, now_ms: int) -> int | None:
+    """库是本程序不认识的格式（有人绕过升级器手工换了旧程序）：整个挪到一边等人取，返回它的格式；认识的返回 None。
+    不启动失败：采集不能停。"""
+    if not os.path.exists(path):
+        return None
+    db = sqlite3.connect(path, isolation_level=None, timeout=30)
+    try:
+        fmt = format_of(db)
+    finally:
+        db.close()   # 最后一个连接关闭时把 WAL 并回主文件
+    if fmt in READS:
+        return None
+    to = f"{path}.fmt{fmt}.{now_ms}"
+    for ext in ("-wal", "-shm", ""):   # 主文件最后挪：断电时它还在原处，下次启动接着挪
+        if os.path.exists(path + ext):
+            os.replace(path + ext, to + ext)
+    log.error("缓存库 %s 是格式 %s，本程序只认 %s：已挪到 %s，新建空库继续采集；里面没发完的数据要人工处理", path, fmt, READS, to)
+    return fmt
+
+
 class Buffer:
+    @classmethod
+    def readonly(cls, path: str) -> Buffer:
+        """只读打开看状态（newco-gw status）：不建库、不改库，网关在跑时也能用。"""
+        b = cls.__new__(cls)
+        b.path, b.lock, b.now_ms = path, threading.RLock(), lambda: time.time_ns() // 1_000_000
+        b.db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, isolation_level=None, timeout=30)
+        meta = dict(b.db.execute("SELECT k, v FROM meta").fetchall())
+        b.gateway_id, b.session, b.format = meta["gateway_id"], meta["session_uuid"], format_of(b.db)
+        return b
+
     def __init__(self, path: str, gateway_id: str, max_age_s: float = 7 * 86400, max_bytes: int = 1 << 30,
                  min_free_bytes: int = 500 << 20, now_ms=None):
         self.path, self.gateway_id = path, gateway_id
         self.max_age_s, self.max_bytes, self.min_free_bytes = max_age_s, max_bytes, min_free_bytes
         self.now_ms = now_ms or (lambda: time.time_ns() // 1_000_000)
         self.lock = threading.RLock()
+        self.adds, self.last_add = 0, None   # 本进程写入的采样数、最近一次的单调时刻（健康文件用）
+        aside = set_aside_unknown(path, self.now_ms())
         new = not os.path.exists(path)
         if os.path.dirname(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -101,6 +145,11 @@ class Buffer:
         else:
             log.info("resume buffer %s session %s at seq %s", path, meta["session_uuid"], meta["next_seq"])
         self.session = meta["session_uuid"]
+        self.db.execute("INSERT OR IGNORE INTO meta VALUES ('format', ?)", (str(FORMAT),))
+        self.format = FORMAT
+        if aside is not None:
+            with self.tx():
+                self._gap(0, 0, 0, None, None, f"buffer_format_{aside}")
 
     # ------------------------------------------------------------ 基础
     def tx(self):
@@ -152,6 +201,7 @@ class Buffer:
                              sample.get("time_quality", "UNSYNCED"), cfg_version,
                              json.dumps(body, separators=(",", ":")), self.now_ms()))
             self.db.execute("UPDATE meta SET v = ? WHERE k = 'next_seq'", (str(seq + 1),))
+        self.adds, self.last_add = self.adds + 1, time.monotonic()
         return seq
 
     # ------------------------------------------------------------ 对时校正
@@ -364,6 +414,13 @@ class Buffer:
         return {"samples": s_n, "batches": b_n, "rows": s_n + b_rows, "unsynced": uns,
                 "oldest_age_s": None if oldest is None else round((self.now_ms() - oldest) / 1000),
                 "gaps": g_n, "gap_rows": g_rows}
+
+    def backlog(self) -> int:
+        """没发完的大约条数：下一个 seq − 最旧的 seq，只查索引。count() 要扫全表，积压几十万条时不能每几秒跑一次。"""
+        with self.lock:
+            old = [r[0] for t, k in (("sample", "seq"), ("batch", "seq_from"))
+                   if (r := self.db.execute(f"SELECT min({k}) FROM {t}").fetchone())[0] is not None]
+            return self.next_seq - min(old) if old else 0
 
     def recent_gaps(self, limit: int = 5) -> list[dict]:
         with self.lock:
