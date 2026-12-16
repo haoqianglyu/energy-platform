@@ -5,7 +5,7 @@
   age -d FILE.age | scripts/ota-release.py pub           看公钥，顺便确认口令和文件是好的
   age -d FILE.age | scripts/ota-release.py sign --dir 下载目录 --tag gateway-v0.4.1 --rollback-floor 0.4.0 --min-from 0.4.0
 
-sign 不相信 CI：标签要在 origin/main 上，再从本机 git 的同一个标签重打一遍，tar 的内容逐字节一样才签。私钥只从标准输入读，不接受文件名或环境变量。
+sign 不相信 CI：标签要在 origin/main 上，再从本机 git 的同一个标签重打一遍，tar 的内容、装机文件都逐字节一样才签。私钥只从标准输入读，不接受文件名或环境变量。
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ B = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(B)
 KEYS, TAG = "config/ota-release-keys.json", "gateway-v"
 MAX_TAR = 256 * 1024 * 1024
+KIT = ("deploy/gateway/install.sh", "deploy/gateway/guard.sh", "newco/gwinstall_cfg.py", KEYS)     # 草稿里和包一起挂的装机文件，同 ota-release.yml
 
 
 def public(key: Ed25519PrivateKey) -> str:
@@ -70,6 +71,16 @@ def keygen(out: Path, run=subprocess.run) -> str:
     if r.returncode or not out.is_file():
         raise SystemExit("age 没有加密成功，钥匙作废，重新来")
     return public(key)
+
+
+def check_kit(d: Path, c) -> None:
+    """装机文件和标签提交里的逐字节比：现场以 root 跑 install.sh，网关的初始公钥也从这里来，清单的签名管不到它们。"""
+    for p in KIT:
+        f = d / Path(p).name
+        if not f.is_file():
+            raise SystemExit(f"{d} 里没有 {f.name}")
+        if f.read_bytes() != c.read(p):
+            raise SystemExit(f"{f.name} 和标签提交里的不一样，不签。先查清楚为什么")
 
 
 def check_files(d: Path, mine: dict) -> list[dict]:
@@ -123,6 +134,7 @@ def sign(a, key: Ed25519PrivateKey, repo: Path = ROOT) -> Path:
     c = B.Commit(f"refs/tags/{a.tag}", repo)
     if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", c.sha, "refs/remotes/origin/main"], stderr=subprocess.DEVNULL).returncode:
         raise SystemExit(f"{a.tag} 指的提交 {c.sha[:12]} 不在 origin/main 上，没评审过的代码不签。刚合的话先 git fetch")
+    check_kit(a.dir, c)
     rel = B.describe(c)
     if a.tag != TAG + rel["version"]:
         raise SystemExit(f"标签是 {a.tag}，程序里的 VERSION 是 {rel['version']}")
@@ -143,6 +155,7 @@ def sign(a, key: Ed25519PrivateKey, repo: Path = ROOT) -> Path:
     print(f"信任的公钥（序号 {p['keys']['seq']}）：{'、'.join(kid(k) for k in p['keys']['release'])}；这次用 {kid(public(key))} 签")
     for x in p["artifacts"]:
         print(f"  {x['file']}  {x['size']} 字节  和本机重打的一致")
+    print(f"  {'、'.join(Path(p).name for p in KIT)}  和标签提交里的一致")
     print(f"签好了：{out}")
     return out
 

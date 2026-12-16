@@ -58,14 +58,21 @@ class SignTest(TB.FakeRepo):
         self.keys({"seq": 1, "release": [R.public(self.key), R.public(self.spare)]})
         self.ci = self.tmp / "ci"
         self.ci.mkdir()
+        self.kit()
         # 假轮子里有一个 aarch64 的，只打这一种
         p = mock.patch.object(R.B, "TARGETS", ("aarch64:3.13",))
         p.start()
         self.addCleanup(p.stop)
         self.art = R.B.build(R.B.Commit("HEAD", self.repo), "aarch64", "3.13", self.ci, self.cache)
 
+    def kit(self):
+        for p in R.KIT:
+            (self.ci / Path(p).name).write_bytes(self.c.read(p))
+
     def keys(self, k, tag="gateway-v0.4.1"):
-        (self.repo / "config").mkdir(exist_ok=True)
+        for p in R.KIT:
+            (self.repo / p).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / p).write_text(f"{p}\n")
         (self.repo / "config/ota-release-keys.json").write_text(json.dumps(k))
         self.commit()
         self.git("tag", "-f", tag)
@@ -104,6 +111,23 @@ class SignTest(TB.FakeRepo):
         f.unlink()
         self.refuse("里没有")
 
+    def test_kit_is_checked(self):
+        """装机文件被换掉一个、少一个都不签。"""
+        for p in R.KIT:
+            f = self.ci / Path(p).name
+            with self.subTest(f.name):
+                f.write_text("#!/bin/sh\necho changed\n")
+                self.refuse(f"{f.name} 和标签提交里的不一样")
+                f.unlink()
+                self.refuse(f"里没有 {f.name}")
+                self.kit()
+        self.sign()
+
+    def test_kit_matches_workflow(self):
+        """工作流往草稿里挂的装机文件，签名前都要核对。"""
+        line = next(x for x in (ROOT / ".github/workflows/ota-release.yml").read_text().splitlines() if x.strip().startswith("cp "))
+        self.assertEqual(tuple(line.split()[1:-1]), R.KIT)
+
     def test_tag_must_be_on_main(self):
         """有人把标签推到没合的提交上，连 CI 的检查也一起改掉：签名前在本机拦。"""
         (self.repo / "newco/buffer.py").write_text("FORMAT, READS = 1, (1,)\n")
@@ -122,6 +146,7 @@ class SignTest(TB.FakeRepo):
         self.git("tag", "gateway-v0.4.2")
         self.refuse("VERSION 是 0.4.1", tag="gateway-v0.4.2")
         self.keys({"seq": 0, "release": []})
+        self.kit()
         (self.ci / self.art["file"]).unlink()
         R.B.build(R.B.Commit("HEAD", self.repo), "aarch64", "3.13", self.ci, self.cache)
         self.refuse("还没有填正式的公钥")
