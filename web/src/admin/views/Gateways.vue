@@ -108,6 +108,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Sh
         </div>
         <div class="text-xs text-muted-foreground">{{ g.project.name }}</div>
         <div class="text-xs text-muted-foreground">最后上报 {{ g.last_seen_at ? `${ago(g.last_seen_at, now)}（${stamp(g.last_seen_at)}）` : g.status === 'pending' ? '从未' : '30 天内无' }}</div>
+        <div v-if="g.sw_version" class="text-xs tabular-nums text-muted-foreground">程序版本 {{ g.sw_version }}</div>
       </div>
       <div v-if="rows && !rows.length" class="p-8 text-center text-sm text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有网关。') }}</div>
     </div>
@@ -115,18 +116,19 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Sh
     <div class="hidden overflow-x-auto rounded-lg border md:block">
       <Table>
         <TableHeader>
-          <TableRow><TableHead class="min-w-52">网关</TableHead><TableHead class="min-w-44">项目</TableHead><TableHead>状态</TableHead><TableHead class="min-w-48"><SortHead :list="list" field="last_seen_at" label="最后上报" first="desc" /></TableHead><TableHead class="text-right">设备</TableHead></TableRow>
+          <TableRow><TableHead class="min-w-52">网关</TableHead><TableHead class="min-w-44">项目</TableHead><TableHead>状态</TableHead><TableHead class="min-w-48"><SortHead :list="list" field="last_seen_at" label="最后上报" first="desc" /></TableHead><TableHead class="whitespace-nowrap">程序版本</TableHead><TableHead class="text-right">设备</TableHead></TableRow>
         </TableHeader>
         <TableBody>
-          <template v-if="!rows"><TableRow v-for="i in 4" :key="i"><TableCell :colspan="5"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
+          <template v-if="!rows"><TableRow v-for="i in 4" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="g in rows" v-else :key="g.id" v-bind="rowAttrs(g)" class="cursor-pointer" :data-testid="`gw-row-${g.id}`">
             <TableCell><div class="font-medium">{{ g.name }}</div></TableCell>
             <TableCell><button type="button" class="text-left hover:underline" @click.stop="router.push(`/projects/${g.project.id}`)">{{ g.project.name }}</button><div class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></TableCell>
             <TableCell><span class="ac-badge" :data-ac="GW_TONE[g.status]">{{ GW_STATUS[g.status] }}</span></TableCell>
             <TableCell class="whitespace-nowrap"><template v-if="g.last_seen_at"><span>{{ ago(g.last_seen_at, now) }}</span><span class="ml-2 text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</span></template><span v-else class="text-muted-foreground">{{ g.status === 'pending' ? '从未上报' : '30 天内无上报' }}</span></TableCell>
+            <TableCell class="tabular-nums" :class="!g.sw_version && 'text-muted-foreground'" :data-testid="`gw-sw-${g.id}`">{{ g.sw_version || '—' }}</TableCell>
             <TableCell class="text-right"><button type="button" class="tabular-nums hover:underline" :aria-label="`查看 ${g.name} 下的设备`" @click.stop="router.push({ path: '/devices', query: { gateway_id: g.id } })">{{ g.devices }}</button></TableCell>
           </TableRow>
-          <TableRow v-if="rows && !rows.length"><TableCell :colspan="5" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有网关。') }}</TableCell></TableRow>
+          <TableRow v-if="rows && !rows.length"><TableCell :colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有网关。') }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>

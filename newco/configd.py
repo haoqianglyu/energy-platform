@@ -52,6 +52,7 @@ CAPS_REASON = "gateway_caps_missing: 网关 caps 已没有 config.v1（程序回
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 HW_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+SW_RE = re.compile(r"[0-9]{1,4}(\.[0-9]{1,4}){0,3}")   # 网关程序版本，用 fullmatch；同库约束（99zzh）
 # mosquitto connection_messages：「1700000000: New client connected from 1.2.3.4:49958 as gw-x-edge (p2, c1, k60, u'gw-x').」
 # client id 可含空格 / 括号（mosquitto 不限制）→ 不解析 client id，只从行尾最后一组括号里严格取 u'用户名'
 CONN_RE = re.compile(r"^(\d{9,11}): New client connected from (\S+):(\d+) as .* \([^()]*\bu'([A-Za-z0-9._-]{1,64})'\)\.?\s*$")
@@ -390,11 +391,12 @@ class Engine:
         seq = _seq(b.get("cfg_seq"))
         ver = b.get("cfg_version") if isinstance(b.get("cfg_version"), str) and VER_RE.match(b["cfg_version"]) else None
         hw = b.get("hw_serial") if isinstance(b.get("hw_serial"), str) and HW_RE.match(b["hw_serial"]) else None
-        if online:
-            self._q("INSERT INTO gateway_config_state (gateway_id, online, running_seq, running_cfg_version, hw_serial, seen_at) "
-                    "VALUES (%s, true, %s, %s, %s, %s) ON CONFLICT (gateway_id) DO UPDATE SET online = true, running_seq = EXCLUDED.running_seq, "
+        sw = b.get("version") if isinstance(b.get("version"), str) and SW_RE.fullmatch(b["version"]) else None
+        if online:   # sw_version 同 running_*：在线却没报 / 格式不对 → 清空，不留旧版本号；离线消息不带 version，保留最后一次的
+            self._q("INSERT INTO gateway_config_state (gateway_id, online, running_seq, running_cfg_version, hw_serial, sw_version, seen_at) "
+                    "VALUES (%s, true, %s, %s, %s, %s, %s) ON CONFLICT (gateway_id) DO UPDATE SET online = true, running_seq = EXCLUDED.running_seq, "
                     "running_cfg_version = EXCLUDED.running_cfg_version, hw_serial = coalesce(EXCLUDED.hw_serial, gateway_config_state.hw_serial), "
-                    "seen_at = EXCLUDED.seen_at", gw, seq, ver, hw, now)
+                    "sw_version = EXCLUDED.sw_version, seen_at = EXCLUDED.seen_at", gw, seq, ver, hw, sw, now)
             caps = b.get("caps")
             from psycopg.types.json import Jsonb
             if isinstance(caps, list) and len(caps) <= 32 and all(isinstance(x, str) and CAP_RE.match(x) for x in caps):

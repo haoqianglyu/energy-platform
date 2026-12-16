@@ -126,7 +126,7 @@ class SeedTest(unittest.TestCase):
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class MigrateTest(unittest.TestCase):
-    """真 migrate.sh 跑全部真迁移文件，单独建一个库：首次、重跑、改旧的一年、逐份反向、整条线反向、再正迁。"""
+    """真 migrate.sh 跑真迁移文件（从第一份日历起只留日历），单独建一个库：首次、重跑、改旧的一年、逐份反向、整条线反向、再正迁。"""
     DB = f"newco_caltest_{os.getpid()}"
 
     def setUp(self):
@@ -149,6 +149,9 @@ class MigrateTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         shutil.copytree(ROOT / "deploy/db", self.tmp / "deploy/db")
+        for f in (self.tmp / "deploy/db/init").glob("*.sql"):   # 从第一份日历起只留日历：别的新迁移不影响下面「重跑了哪些」的断言
+            if f.name > min(FILES.values()) and f.name not in FILES.values():
+                f.unlink()
         (self.tmp / "scripts").mkdir()
         shutil.copy(ROOT / "scripts/migrate.sh", self.tmp / "scripts")
         (self.tmp / ".env").write_text("COMPOSE_PROFILES=sim\n")   # 98-llm 跳过

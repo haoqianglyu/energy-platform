@@ -536,6 +536,33 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(j["pushes"][0]["id"], pid)
         self.assertNotIn("sig", r.text)
 
+    def test_sw_version(self):
+        """网关自报的程序版本入库、列表返回；离线保留最后一次；在线却没报 / 格式不对清空，不留旧版本号。"""
+        gid = self.gw()
+        sw = lambda: self.q("SELECT sw_version FROM gateway_config_state WHERE gateway_id = %s", gid)[0]   # noqa: E731
+
+        def listed():
+            self.client.cookies.clear()
+            r = self.client.get("/api/admin/gateways", params={"q": gid}, cookies={self.auth.COOKIE: self.tokens["platform-admin"]})
+            self.assertEqual(r.status_code, 200, r.text)
+            return [g["sw_version"] for g in r.json()["items"] if g["id"] == gid]
+
+        self.assertEqual(listed(), [None])          # 还没连上过：没有状态行
+        self.status(gid, version="0.2.1")
+        self.assertEqual((sw(), listed()), ("0.2.1", ["0.2.1"]))
+        self.status(gid, version="0.3.0")           # 升级后重新上线
+        self.assertEqual(sw(), "0.3.0")
+        self.status(gid, online=False)
+        self.assertEqual((sw(), listed()), ("0.3.0", ["0.3.0"]))
+        for bad in ("0.3.0\n", "v0.3", "", "1.2.3.4.5", 3, None, {"a": 1}, "0.3.0\u0000", "<b>1</b>"):
+            self.status(gid, version="0.3.0")
+            self.status(gid, version=bad)
+            self.assertIsNone(sw(), bad)
+            self.assertTrue(self.q("SELECT online FROM gateway_config_state WHERE gateway_id = %s", gid)[0])
+        self.status(gid, version="0.3.0")
+        self.status(gid)
+        self.assertIsNone(sw())
+
     def test_bad_messages_and_clear_retry(self):
         gid = self.gw()
         for raw in (b'{"status":"online","caps":["config.v1"],"cfg_seq":1099511627776,"cfg_version":"a\\u0000b","hw_serial":"x\\u0000"}', b"[" * 5000, b"\xff"):

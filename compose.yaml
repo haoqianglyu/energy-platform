@@ -97,6 +97,7 @@ services:
       - ./deploy/db/init/99zze-automation-eval.sql:/docker-entrypoint-initdb.d/99zze-automation-eval.sql:ro    # 规则判定线程写告警、读遥测的授权
       - ./deploy/db/init/99zzf-cn-calendar-2026.sql:/docker-entrypoint-initdb.d/99zzf-cn-calendar-2026.sql:ro    # 2026 年法定节假日和调休（国务院办公厅通知原文，一年一份）
       - ./deploy/db/init/99zzg-cn-calendar-2027.sql:/docker-entrypoint-initdb.d/99zzg-cn-calendar-2027.sql:ro    # 2027 年法定节假日和调休（国务院办公厅通知原文，一年一份）
+      - ./deploy/db/init/99zzh-gateway-sw-version.sql:/docker-entrypoint-initdb.d/99zzh-gateway-sw-version.sql:ro    # 网关程序版本（远程升级 P0）：gateway_config_state.sw_version
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

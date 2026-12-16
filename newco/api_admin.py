@@ -2152,10 +2152,12 @@ def gateways_list(request: Request, station_id: int | None = Query(None),
                 _or(listing.search_condition(("x.id", "x.name", "x.sname", "x.scode"), qv, args),
                     codes.code_condition("x.id", qv, args, "_qgw", prefix="gw"))]
         res = listing.fetch_page(
-            c, cols="x.id, x.name, x.sid, x.scode, x.sname, x.tname, x.st, x.t, (SELECT count(*) FROM device d WHERE d.gateway_id = x.id AND d.status <> 'retired')",
+            c, cols="x.id, x.name, x.sid, x.scode, x.sname, x.tname, x.st, x.t, (SELECT count(*) FROM device d WHERE d.gateway_id = x.id AND d.status <> 'retired'), "
+                    "(SELECT cs.sw_version FROM gateway_config_state cs WHERE cs.gateway_id = x.id)",
             from_sql=GATEWAY_FROM, conds=[*base, *filt], args=args, keys=GATEWAY_SORTS[sname], params=params,
             row=lambda r: {"id": r[0], "display_code": codes.display_code(r[0]), "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]},
-                           "tenant_name": r[5], "status": r[6], "last_seen_at": _iso(r[7]), "devices": r[8]})
+                           "tenant_name": r[5], "status": r[6], "last_seen_at": _iso(r[7]), "devices": r[8],
+                           "sw_version": r[9]})   # 网关自报的程序版本；没报过为 null
         n = dict(listing.facet_counts(c, from_sql=GATEWAY_FROM, base=base, filters={}, dims={"status": "x.st"},
                                       wanted=["status"], args=args)["status"])
     res.update(counts={k: n.get(k, 0) for k in ("online", "offline", "pending")}, stale_s=A.monitor.STALE_MIN_S,
