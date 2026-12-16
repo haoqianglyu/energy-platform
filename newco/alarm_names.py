@@ -1,5 +1,7 @@
 """告警规则 id → 中文名（api 告警列表、agent 日报告警回顾共用；不依赖 FastAPI / 连接池）；一次性事件的规则集合。"""
 
+import re
+
 RULE_NAME = {"band_wide": "压力带偏宽", "cycles_high": "加卸载频繁", "pressure_low": "出口压力低", "point_stale": "测点无数据",
              "gateway_offline": "网关离线", "lora_offline": "LoRa 离线", "sensor_open": "传感器断线 / 超量程", "plug_off": "插座断电",
              "unregistered_device": "未登记设备上报", "config_push_failed": "配置下发失败",
@@ -10,6 +12,29 @@ RULE_NAME = {"band_wide": "压力带偏宽", "cycles_high": "加卸载频繁", "
              "cw_supply_very_high": "冷却水进水严重过高", "chw_flow_low": "冷冻水流量过低", "dt_low": "冷冻水温差过小",
              "approach_high": "冷却塔逼近度偏高", "tower_imbalance": "冷却塔出水不均", "heat_balance": "热平衡超限",
              "equip_fault": "设备故障停机"}
+
+# 自动化规则（规则搭建做的）开的告警：rule = 'ur_<auto_rule.id>'，名字和说明在库里
+USER_RULE = re.compile(r"ur_([1-9][0-9]{0,18})")
+BUILTIN = frozenset(RULE_NAME.values())
+
+
+def user_rules(c, rules) -> dict[str, tuple[str, str]]:
+    """{'ur_<id>': (规则名, 现行版本的一句人话)}。没有 ur_ 告警就不查库；规则表不在（迁移回退过、告警还留着）也不报错。"""
+    ids = {int(m[1]) for r in rules if (m := USER_RULE.fullmatch(r))}
+    if not ids or c.execute("SELECT to_regclass('public.auto_rule')").fetchone()[0] is None:
+        return {}
+    rows = c.execute("SELECT r.id, r.name, coalesce(v.sentence, '') FROM auto_rule r LEFT JOIN auto_rule_version v ON v.id = r.published_id "
+                     "WHERE r.id = ANY(%s::numeric[])", ([*ids],)).fetchall()
+    return {f"ur_{i}": (name, say) for i, name, say in rows}
+
+
+def rule_name(rule: str, users: dict[str, tuple[str, str]] | None = None) -> str:
+    """规则编码 → 给人看的名字。自动化规则起了和内置规则一样的名字时加「（自定义）」，统计和日报按名字归类才不会混。"""
+    if m := USER_RULE.fullmatch(rule):
+        name = (users or {}).get(rule, ("",))[0]
+        return f"自定义规则 #{m[1]}" if not name else f"{name}（自定义）" if name in BUILTIN else name
+    return RULE_NAME.get(rule, rule)
+
 
 # 一次性事件的规则集合只有一份：newco/alarm_kinds.py（告警中心、日报 store.alarm_stats / insight 共用；产品决策 B1 也按它）
 from .alarm_kinds import EVENT_RULES  # noqa: E402,F401

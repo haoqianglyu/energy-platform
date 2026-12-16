@@ -444,6 +444,25 @@ class DailyAlarmTest(unittest.TestCase):
         self.assertEqual(st.args[1].isoformat(), "2026-11-14T00:00:00+08:00")
 
 
+    def test_user_rule_names(self):
+        """自动化规则（ur_）：日报写规则名。接口给了名字用名字；明细里没有的退到告警标题，再没有写编号，不写 ur_ 编码。"""
+        def row(rule, **kw):
+            return {"rule": rule, "severity": "warning", "count": 1, "total_duration_s": 60, "active": 0, "first": "2026-11-13T01:00:00+08:00", **kw}
+
+        class St:
+            def patrols_of_day(self, site, day):
+                return []
+
+            def alarm_stats(self, site, t0, t1):
+                return {"total": 3, "active": 0, "span_s": 86400.0, "gateway_offline_s": 0.0, "gateway_offline_n": 0,
+                        "by_rule": [row("ur_7", sample_title="压力低了"), row("ur_8", sample_title="夜里有机器在转"), row("ur_9")]}
+        al = {"total": 1, "items": [{"title": "压力低了", "rule": "夜里压力偏低", "rule_id": "ur_7", "severity": "警告", "start": "2026-11-13T01:00:00+08:00",
+                                     "end": "2026-11-13T01:01:00+08:00", "duration_s": 60, "active": False}]}
+        m = FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = InsightRunner(cfg(), registry({"get_alarms": al}), m, store=St(), now=lambda: NOW).daily_report("st-lab-01", date(2026, 11, 13))
+        self.assertEqual([x["rule"] for x in out.payload["alarm_review"]], ["夜里压力偏低", "夜里有机器在转", "自定义规则 #9"])
+
+
 class DailyAlarmCountTest(unittest.TestCase):
     """日报告警计数只给报告日期口径：不带 get_alarms 的全站 counts（未确认不限时段、today 是生成那天）。"""
     AL = {"total": 2, "counts": {"active": 0, "unacked": 14, "today": 0, "ended_unacked": 14},

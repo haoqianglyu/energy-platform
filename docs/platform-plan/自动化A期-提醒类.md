@@ -202,7 +202,7 @@ sentence(content, names) -> str
 | `subject` | 设备 code / 空 | `alarm_lifecycle_bi` 按 subject 填 `device_id`（`99zc:146-148`），设备级维护窗口自然生效 |
 | `module` | `automation` | 只写不读 |
 | 去重 | `alarm_open_uniq`（`40-diag-alarm.sql:57`） | 不动 |
-| 显示名 | `newco/alarm_names.py` 加 `rule_name(rule, lookup)`：内置查 `RULE_NAME`，`ur_<id>` 查 `auto_rule.name`（查不到显示「自定义规则 #id」） | 开工前核实项（R5）：`api.py:1678`、`api_admin_alarms.py` 的 `rule_name`、`newco/agent/store.py`（按原始规则码分组）、`newco/agent/insight.py:36`、`newco/agent/tools/data.py:221-226`（`by_rule` 按名字分组）逐个确认 `ur_<id>` 的表现；`ur_` 告警出现前全部改成调新函数 |
+| 显示名 | `newco/alarm_names.py`：`user_rules(c, 规则编码们)` 查 `ur_<id>` 的名字和现行版本的一句人话（没有 `ur_` 告警就不查库；规则表被回退掉也不报错），`rule_name(rule, users)` 取名字：内置查 `RULE_NAME`，`ur_<id>` 用规则名，查不到显示「自定义规则 #id」；规则名和内置规则同名时加「（自定义）」，按名字归类的统计才不会混 | R5a 已核实：看板告警列表 / 详情（`api._alarm_json`）和告警中心（`api_admin_alarms._items`）的 `rule_name`、`rule_text` 已接上，AI 工具 `get_alarms` 用的就是它们；日报 `store.alarm_stats` 按编码分组（`newco_agent` 读不到规则表，不加授权），`insight` 用 `get_alarms` 明细里的名字翻译，明细没带到的退到告警标题；看板总览只显示标题；通知（`notify_loop`）对规则告警一律不发，恢复通知时再接 |
 
 **R1 先行（两件事一个 PR）：** ①`open_alarms`（`diag_task.py:601-605`）排除 `rule LIKE 'ur\_%'`，规则线程只取 `ur_` 前缀，两边互不恢复对方的告警；②`apply_alarms` 里「开或重开」「恢复」两段 SQL（`:633-663`）原样搬到 `newco/alarm_write.py` 的 `open_or_reopen`、`clear`，`apply_alarms` 改调它们，规则线程也用这两个函数。
 
