@@ -17,7 +17,7 @@ CELL = {"key": ["ua", 0.5, []], "type": ["uint16", 0.95, []], "scale": [0.1, 0.9
 
 
 def blocks(n: int, sheet: str = "点表") -> list[dict]:
-    out = [{"sheet": sheet, "row": 1, "col": 1, "text": "名称"}, {"sheet": sheet, "row": 1, "col": 2, "text": "地址"}]
+    out = [{"sheet": sheet, "row": 1, "col": 1, "text": "名称"}, {"sheet": sheet, "row": 1, "col": 2, "text": "地址（单位 V）"}]
     for r in range(2, n + 2):
         out += [{"sheet": sheet, "row": r, "col": 1, "text": f"电压{r}"}, {"sheet": sheet, "row": r, "col": 2, "text": str(40000 + r)}]
     return out

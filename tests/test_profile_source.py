@@ -188,6 +188,18 @@ class MismatchTest(unittest.TestCase):
         rows = [row("40001", 0, n, at(n)) for n in ("运行", "故障", "停机")]
         self.assertEqual([r["cells"]["addr"].get("flag") for r in check(bl, rows) if "flag" not in r], [None, None, ["row_mismatch"]])   # 「停机」是 40002 的
 
+    def test_guessed_unit_and_order_are_flagged(self):
+        bl = pdf("0001 Voltage 10V", "0002 Speed of motor", "0003 Temp ℃", "0004 Flow m³ /h")
+
+        def flags(unit, order=None):
+            r = row("0001", 0)
+            r["cells"].update(unit={"v": unit, "conf": 0.9, "src": []}, order={"v": order, "conf": 0.9, "src": []})
+            PS._unsaid(bl, [[i] for i in range(len(bl))], [r])
+            return [f for f in ("unit", "order") if "not_in_text" in r["cells"][f].get("flag", [])]
+        self.assertEqual([flags(u) for u in ("V", "v", "°C", "m3/h", None)], [[]] * 5)
+        self.assertEqual([flags(u) for u in ("rpm", "A", "m")], [["unit"], ["unit"], []])   # 「A」不能拿 Voltage 里的字母当依据
+        self.assertEqual(flags("V", "ABCD"), ["order"])
+
     def test_float_address(self):
         self.assertTrue(PS.has_addr(40001.0, "40001"))
 

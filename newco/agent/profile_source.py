@@ -4,6 +4,7 @@
   连着一大段都像漏行、又多半不是测点的（下面接着的故障码表），只补一行说明有多少行。AI 出了这一行只是没写地址的，把地址填进去（addr_filled）。
   查不出的：整张表一行都没认出来、同样写法认出来不到 MIN_SEEN 行、地址不在行首 HEAD_WORDS 个词里、离认出来的地址超过 NEAR。
 - 错行：地址和它引用的原文对不上（addr_source）；表格里名称和地址不在同一行（row_mismatch）。
+- 猜的单位、字节序：整个范围的原文里都没有这个写法的标 not_in_text（「转速」没写单位，AI 会补 rpm，两遍补得一样、把握还不低）。
 - 倍率方向不一：同一列写的都是放大倍数，有的行取了倒数、有的照抄，两边都标 scale_mixed（评测里有多数行都抄错的，不能只标少的）。"""
 from __future__ import annotations
 
@@ -195,6 +196,22 @@ def _mixed(blocks: list[dict], rows: list[dict]) -> None:
                 _flag(cell, "scale_mixed")
 
 
+def _plain(s: str) -> str:
+    return re.sub(r"[°º˚]", "", s.translate(str.maketrans({"℃": "C", "℉": "F", "²": "2", "³": "3", "％": "%"}))).lower()
+
+
+def _unsaid(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> None:
+    text = _plain("\n".join(" ".join(blocks[i]["text"] for i in r) for r in lines))
+    said: dict = {}
+    for r in rows:
+        for f in ("unit", "order"):
+            if isinstance(v := _v(r, f), str) and (w := "".join(_plain(v).split())):
+                if w not in said:   # 前后不能连着字母：「V」不能拿 Voltage 当依据；中间隔着空格的也算
+                    said[w] = bool(re.search(r"(?<![a-z])" + r"\s*".join(map(re.escape, w)) + r"(?![a-z])", text))
+                if not said[w]:
+                    _flag(r["cells"][f], "not_in_text")
+
+
 def check(blocks: list[dict], lines: list[list[int]], rows: list[dict], fields: tuple) -> list[dict]:
     """标出对不上原文的格子（就地改），再把漏掉的行按原文顺序插进去，整行标 missed。名称先放这一行的原文，给人对照着改。"""
     at = {i: n for n, r in enumerate(lines) for i in r}
@@ -215,6 +232,7 @@ def check(blocks: list[dict], lines: list[list[int]], rows: list[dict], fields: 
             mine = {at[i] for i in a}
             if not mine & {_owner(blocks, lines, at[i], {blocks[j]["col"] for j in a}, mine) for i in n} and not any(_squash(name["v"]) in _squash(blocks[i]["text"]) for k in mine for i in lines[k]):
                 _flag(addr, "row_mismatch")
+    _unsaid(blocks, lines, rows)
     _mixed(blocks, rows)
     out, bare = list(rows), {}
     for r in rows:
