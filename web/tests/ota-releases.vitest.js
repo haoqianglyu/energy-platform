@@ -79,10 +79,20 @@ describe('上传版本', () => {
   })
 })
 
+test('上传卡住可以停，停了接着传', async () => {
+  let n = 0
+  api.uploadOtaArtifact = vi.fn((id, h, f, p, signal) => (++n === 1 ? new Promise((_, no) => signal.addEventListener('abort', () => no(new ApiError(0, '断了')))) : Promise.resolve({ uploaded: true })))
+  await open(ReleaseList); await click('ota-upload-open')
+  await choose(file('r.json', manifest()), file('a', PKG.aarch64), file('b', PKG.x86_64)); await click('ota-go'); await click('ota-stop')
+  expect($('ota-err').textContent).toContain('已经停了'); expect($('ota-stop')).toBeNull(); expect(n).toBe(1)
+  await click('ota-go'); expect(n).toBe(3)
+})
+
 test('下架：要写原因、输入版本号', async () => {
   await open(ReleaseList); await click('ota-yank-7')
   const type = async (sel, v) => { const e = document.querySelector(sel); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); await settle() }
   await type('#confirm-input', '0.4.2'); expect($('confirm-ok').disabled).toBe(true)
+  document.querySelector('#confirm-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await settle(); expect(api.yankOtaRelease).not.toHaveBeenCalled()
   await type('#ota-yank-reason', '有问题'); await click('confirm-ok')
   expect(api.yankOtaRelease).toHaveBeenCalledWith(7, { confirm: '0.4.2', reason: '有问题' })
 })

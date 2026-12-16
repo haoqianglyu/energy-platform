@@ -67,7 +67,7 @@ async function uploadProfileImport(params, file) {
 }
 
 // 上传网关程序包：请求体就是文件字节。用 XHR 是为了显示进度
-function uploadOtaArtifact(rid, sha256, file, onProgress) {
+function uploadOtaArtifact(rid, sha256, file, onProgress, signal) {
   const path = `/admin/ota/releases/${rid}/artifacts/${sha256}`
   if (useMock()) return req('PUT', path, {}).then((r) => { onProgress?.(100); return r })
   return new Promise((resolve, reject) => {
@@ -76,6 +76,7 @@ function uploadOtaArtifact(rid, sha256, file, onProgress) {
     x.setRequestHeader('Accept', 'application/json')
     x.setRequestHeader('Content-Type', 'application/octet-stream')
     x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.floor((e.loaded / e.total) * 100)) }
+    signal?.addEventListener('abort', () => x.abort(), { once: true })
     x.onerror = x.ontimeout = x.onabort = () => reject(new ApiError(0, '回复没收全'))
     x.onload = () => {
       let json = null

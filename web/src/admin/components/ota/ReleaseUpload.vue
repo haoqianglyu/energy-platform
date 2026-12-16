@@ -9,14 +9,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { api } from '../../api.js'
 import { TOUCH } from '../../models.js'
 import { sizeText } from '../../profileImport.js'
-import { archText, otaErr, readManifest, sha256Hex } from '../../ota.js'
+import { allPages, archText, otaErr, readManifest, sha256Hex } from '../../ota.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const props = defineProps({ release: { type: Object, default: null } })
 const emit = defineEmits(['changed'])
-const f = reactive({ text: '', info: null, arts: [], rid: null, busy: '', err: '', unknown: [] })
+const f = reactive({ text: '', info: null, arts: [], rid: null, busy: '', sending: false, err: '', unknown: [] })
 const input = ref(null)
-let gen = 0
+let gen = 0, stop = null
 watch(open, (o) => {
   gen++
   if (o) Object.assign(f, { text: '', info: null, rid: props.release?.id ?? null, busy: '', err: '', unknown: [], arts: (props.release?.artifacts || []).map((a) => ({ ...a, file: null, pct: 0 })) })
@@ -38,6 +38,8 @@ async function pick(ev) {
       if (!info) { f.err = `「${man[0].name}」不是签好的发布清单`; return }
       Object.assign(f, { text, info, arts: info.artifacts.map((a) => ({ ...a, file: null, pct: 0 })) })
     }
+    if (man.length > 1) f.err = '一次只能传一个版本，只用了第一份清单'
+    else if (man.length && (props.release || f.rid != null)) f.err = `正在补传 ${version.value} 的包，选的清单没有用上；要传别的版本，先关掉这个窗口`
     if (!f.arts.length) { f.err = '先选签好的发布清单（.json），可以和包一起选'; return }
     for (const x of pkgs) {
       const h = await sha256Hex(x), a = f.arts.find((y) => y.sha256 === h)
@@ -49,12 +51,13 @@ async function pick(ev) {
 
 /** 清单可能上次已经传上去了（没收到回复，或者关掉重来）：版本号和包都一样就接着传 */
 async function existing() {
-  const r = (await api.otaReleases({ page_size: 100 })).items.find((x) => x.version === f.info.version)
+  const r = (await allPages((p) => api.otaReleases(p))).find((x) => x.version === f.info.version)
   const mine = f.info.artifacts.map((a) => a.sha256).sort().join()
   return r && r.status !== 'yanked' && r.artifacts.map((a) => a.sha256).sort().join() === mine ? r : null
 }
 async function go() {
-  const my = gen
+  const my = gen, ctl = new AbortController()
+  stop = ctl; f.sending = true
   Object.assign(f, { busy: '正在上传…', err: '' })
   try {
     if (f.rid == null) {
@@ -66,13 +69,14 @@ async function go() {
       emit('changed')
     }
     for (const a of left.value.filter((x) => x.file)) {
-      await api.uploadOtaArtifact(f.rid, a.sha256, a.file, (p) => { a.pct = p })
+      if (ctl.signal.aborted) throw null
+      await api.uploadOtaArtifact(f.rid, a.sha256, a.file, (p) => { a.pct = p }, ctl.signal)
       if (my !== gen) return
       a.uploaded = true
     }
     emit('changed')
     if (!left.value.length) { toast.success(`${version.value} 传好了，可以建升级任务`); open.value = false }
-  } catch (e) { if (my === gen) { f.err = otaErr(e, '没收到服务器的回复，再点一次上传就会接着传'); emit('changed') } } finally { if (my === gen) f.busy = '' }
+  } catch (e) { if (my === gen) { f.err = ctl.signal.aborted ? '已经停了，再点一次上传就会接着传' : otaErr(e, '没收到服务器的回复，再点一次上传就会接着传'); emit('changed') } } finally { if (my === gen) Object.assign(f, { busy: '', sending: false }) }
 }
 const shut = (o) => { if (!o && f.busy) return; open.value = o }
 </script>
@@ -108,7 +112,8 @@ const shut = (o) => { if (!o && f.busy) return; open.value = o }
         <p v-if="f.err" class="break-words text-destructive" role="alert" data-testid="ota-err">{{ f.err }}</p>
       </div>
       <DialogFooter class="gap-2">
-        <Button variant="outline" class="max-md:h-10" :disabled="!!f.busy" @click="open = false">关闭</Button>
+        <Button v-if="f.sending" variant="outline" class="max-md:h-10" data-testid="ota-stop" @click="stop.abort()">停止上传</Button>
+        <Button v-else variant="outline" class="max-md:h-10" :disabled="!!f.busy" @click="open = false">关闭</Button>
         <Button class="max-md:h-10" :disabled="!ready || !!f.busy" data-testid="ota-go" @click="go">{{ f.busy || '上传' }}</Button>
       </DialogFooter>
     </DialogContent>

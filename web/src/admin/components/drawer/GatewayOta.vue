@@ -19,7 +19,11 @@ async function load() {
     if (my !== seq) return
     d.value = r; err.value = ''
     if (r.history.some((x) => T_LIVE.has(x.status))) timer = setTimeout(load, 10000)
-  } catch (e) { if (my === seq) err.value = otaErr(e, '没收到服务器的回复') }
+  } catch (e) {
+    if (my !== seq) return
+    err.value = otaErr(e, '没收到服务器的回复')
+    if (d.value) timer = setTimeout(load, 10000)      // 看着的时候断了一次，接着刷
+  }
 }
 watch(() => props.gatewayId, () => { d.value = null; err.value = ''; load() }, { immediate: true })
 onBeforeUnmount(() => { seq++; clearTimeout(timer) })

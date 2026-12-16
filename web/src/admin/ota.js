@@ -28,6 +28,12 @@ export function readManifest(text) {
       artifacts: p.artifacts.map((a) => ({ arch: a.arch, python: a.python, size: a.size, sha256: a.sha256, uploaded: false })) }
   } catch { return null }
 }
+/** 页码列表全部取回来，最多 max 页 */
+export async function allPages(fetch, max = 20) {
+  const out = []
+  for (let page = 1; page <= max; page++) { const r = await fetch({ page, page_size: 100 }); out.push(...r.items); if (!r.items.length || out.length >= r.total) break }
+  return out
+}
 export async function sha256Hex(file) {
   const d = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')

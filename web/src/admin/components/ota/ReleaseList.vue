@@ -59,7 +59,7 @@ async function doYank(confirm) {
     </div>
     <ListPager :list="list" />
     <ReleaseUpload v-model:open="up" :release="fill" @changed="list.reload()" />
-    <ConfirmDanger :open="!!yank" :title="`下架 ${yank?.version || ''}`" description="下架后不能恢复，版本号也不能再用。正在用它的升级任务会自动暂停，已经装了它的网关不受影响。" :expect="yank?.version || ''" expect-label="版本号"
+    <ConfirmDanger :open="!!yank" :title="`下架 ${yank?.version || ''}`" description="下架后不能恢复，版本号也不能再用。正在用它的升级任务会自动暂停，但已经发出去的会接着升完，要停得去取消任务。已经装了它的网关不受影响。" :expect="yank?.version || ''" expect-label="版本号"
       confirm-text="下架" :busy="busy" :error="err" :blocked="!reason.trim()" @update:open="(o) => { if (!o && !busy) yank = null }" @confirm="doYank">
       <label for="ota-yank-reason">下架原因</label>
       <textarea id="ota-yank-reason" v-model="reason" rows="2" maxlength="500" class="w-full rounded-md border bg-transparent px-3 py-2 text-base md:text-sm" />
