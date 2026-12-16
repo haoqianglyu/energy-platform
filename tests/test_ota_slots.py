@@ -4,13 +4,15 @@ import errno
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from newco import configd
 from newco.ota import package
-from newco.ota.package import Failed, check_files
+from newco.ota.package import Failed, check_files, package_info
 from newco.ota.slots import Slots
 from newco.ota.state import Layout, load_state, read_text
 from ota_fixtures import info, make_pkg, tree, with_list
@@ -255,6 +257,136 @@ class FlowTest(Base):
                     self.assertEqual(s.recover(), "control")
             self.assertEqual((self.lay.cur(), self.lay.trial.exists()), ("a", False))
         self.assertFalse(self.s().switch())                     # 不在该在的槽位状态上：不切
+
+    def second_task(self):
+        """b = 0.4.1 已确认，a = 0.4.0 是应急退路，正在下载 0.4.2。"""
+        s = self.s()
+        self.install(s)
+        s.switch()
+        s.commit()
+        self.pkg = make_pkg(self.lay.staging / "y.pkg", with_list(tree("0.4.2")))
+        self.art = {**self.art, "sha256": package._sha256(self.pkg)}
+        self.rel = {**self.rel, "version": "0.4.2", "artifacts": [self.art]}
+        self.lay.busy.touch()
+        s.save(phase="downloading", task={"seq": 8, "sha256": self.art["sha256"], "slot_from": "b", "slot_to": "a", "from": "0.4.1", "to": "0.4.2"})
+
+    def guard_emergency(self):
+        """和守卫的应急分支做同样的动作。"""
+        self.lay.fallback_ok.write_text("a\n连续 20 次\n")
+        os.replace(self.lay.fallback_ok, self.lay.emergency)
+        self.point("a")
+
+    def test_install_waits_for_guard(self):
+        """升级器等锁时守卫把 current 换到了它原来要装的槽位。"""
+        self.second_task()
+        seen = []
+        s = self.s(lambda step: seen.append((step, self.lay.complete(self.lay.cur()))))
+        with self.lay.lock():
+            t = threading.Thread(target=self.install, args=(s,))
+            t.start()
+            time.sleep(0.2)
+            self.guard_emergency()
+        t.join()
+        self.assertTrue(seen)
+        self.assertEqual([x for x in seen if not x[1]], [])
+
+    def test_emergency_while_task_runs(self):
+        """下载期间、装完等切换期间用了应急退路：都要报出来，也不能把旧版本当新版本确认。"""
+        for installed in (False, True):
+            self.fresh()
+            self.second_task()
+            self.guard_emergency()
+            s = self.s()
+            if installed:                            # 升级器一直在跑，没有经过 recover
+                self.install(s)
+                s.save(phase="baseline")
+                self.assertFalse(s.switch())
+            self.assertEqual(s.recover(), "idle")
+            last = s.st["last"]
+            self.assertEqual((last["result"], last["reason"], last["seq"], last["to"], self.lay.cur()), ("emergency_fallback", "连续 20 次", 8, "0.4.0", "a"))
+            self.assertEqual(package_info(self.lay.slot("a"))["version"], "0.4.0")
+            self.check()
+
+    def test_slot_holds_other_package(self):
+        """要切过去的槽位是完整的，但不是任务里的那个包：重新装，不切。"""
+        self.second_task()
+        s = self.s()
+        for phase in ("baseline", "switching"):
+            s.save(phase=phase)
+            self.assertEqual((s.switch(), s.recover()), (False, "install"))
+            self.assertEqual(self.lay.cur(), "b")
+
+    def test_emergency_before_commit_is_finished(self):
+        """确认收尾断在最后几步，新版本又崩到用掉应急退路：退路只许用一次，标记不能建回来。"""
+        s = self.s(lambda step: (_ for _ in ()).throw(Boom()) if step == "drop:trial.done" else None)
+        self.install(s)
+        s.switch()
+        with self.assertRaises(Boom):
+            s.commit()
+        self.assertTrue(self.lay.busy.exists())      # 还在，守卫会把升级器叫起来
+        self.guard_emergency()
+        s = self.s()
+        self.assertEqual((s.recover(), s.recover(), s.st["last"]["result"]), ("idle", "idle", "emergency_fallback"))
+        self.assertEqual((self.lay.fallback_ok.exists(), read_text(self.lay.good)), (False, "a"))
+        self.check()
+
+    def test_commit_after_guard_flipped(self):
+        """守卫换回了链接、还没改名就被杀：不能确认。"""
+        s = self.s()
+        self.install(s)
+        s.switch()
+        (self.lay.trial / "reason").write_text("守卫：连续崩溃")
+        self.point("a")
+        self.assertFalse(s.commit())
+        self.assertEqual((s.recover(), self.lay.cur(), s.st["task"]["reason"]), ("control", "a", "守卫：连续崩溃"))
+
+    def test_rollback_when_disk_stays_full(self):
+        s = self.s()
+        self.install(s)
+        s.switch()
+
+        def full(*a, **kw):
+            raise OSError(errno.ENOSPC, "满了")
+        with mock.patch("newco.ota.trust.write_atomic", full), mock.patch("newco.ota.state.write_atomic", full), \
+                mock.patch("newco.ota.slots.write_file", full), self.assertLogs("ota", "ERROR"):
+            self.assertTrue(s.rollback("B1"))
+        self.assertEqual((self.lay.cur(), self.lay.trial_rb.exists()), ("a", True))
+        s = self.s()
+        self.assertEqual(s.recover(), "control")
+        s.finish_rollback("n/a")
+        self.assertEqual(s.st["last"]["result"], "rolled_back")
+        self.assertIn("没记下", s.st["last"]["reason"])
+        self.check()
+
+    def test_rollback_without_old_slot(self):
+        """旧槽位不完整（正常不会）：换不回去就留着 trial/，不假装回滚了。"""
+        s = self.s()
+        self.install(s)
+        s.switch()
+        (self.lay.slot("a") / ".complete").unlink()
+        with self.assertLogs("ota", "ERROR"):
+            self.assertFalse(s.rollback("B1"))
+        self.assertEqual((s.recover(), self.lay.cur()), ("trial", "b"))
+
+    def test_io_error_ends_task(self):
+        with mock.patch("newco.ota.slots.build_slot", side_effect=OSError(errno.EIO, "坏块")), self.assertLogs("ota", "ERROR"):
+            self.fails_with("io_error", self.install, self.s())
+
+    def test_watermark_from_trial(self):
+        """状态丢了：从 trial 里的序号把水位补回来，同一条指令不再收。"""
+        for good in (True, False):
+            self.fresh()
+            s = self.s()
+            self.install(s)
+            s.switch()
+            self.lay.state.unlink()
+            s = self.s()
+            self.assertEqual((s.recover(), s.st["watermark"]), ("trial", 7))
+            s.commit() if good else s.rollback("B1")
+            self.lay.state.unlink()
+            s = self.s()
+            s.recover()
+            self.assertEqual(s.st["watermark"], 0 if good else 7)      # 确认已经全部收尾，盘上没有依据了
 
     def test_broken_current(self):
         s = self.s()
