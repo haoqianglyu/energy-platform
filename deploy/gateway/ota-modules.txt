@@ -1,4 +1,6 @@
 # 网关升级包里带哪些文件（scripts/ota-build.py 读；服务端代码不进包）。加了新 import 要同步加在这里，tests/test_ota_build.py 会查
+config/pointmap.yaml
+config/site-lab.yaml
 newco/__init__.py
 newco/buffer.py
 newco/cfgcheck.py
@@ -9,15 +11,12 @@ newco/gwconfig.py
 newco/gwhealth.py
 newco/gwinstall_cfg.py
 newco/modbus_ro.py
-newco/otarelay.py
-newco/pointmap.py
-newco/sim_lab.py
-newco/timesync.py
 newco/ota/__init__.py
 newco/ota/__main__.py
 newco/ota/download.py
 newco/ota/env.py
 newco/ota/judge.py
+newco/ota/local.py
 newco/ota/package.py
 newco/ota/probe.py
 newco/ota/selftest.py
@@ -27,5 +26,7 @@ newco/ota/trust.py
 newco/ota/updater.py
 newco/ota/verify.py
 newco/ota/watch.py
-config/pointmap.yaml
-config/site-lab.yaml
+newco/otarelay.py
+newco/pointmap.py
+newco/sim_lab.py
+newco/timesync.py

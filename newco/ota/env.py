@@ -47,9 +47,10 @@ def systemctl(*args: str) -> None:
 
 
 def slot_selftest(conf_path: str, user: str = "newco-gw"):
-    """在刚装好的槽位里用它自己的代码自检：依赖、现有配置、缓存库格式都认不认。"""
+    """在刚装好的槽位里用它自己的代码自检：依赖、现有配置、缓存库格式都认不认。全新装机时还没有配置，只查升级器自己。"""
     def run(slot: Path) -> str:
-        for cmd, who in (([str(slot / "bin/gateway"), "--selftest", conf_path], user), ([str(slot / "bin/ota"), "selftest"], None)):
+        cmds = [([str(slot / "bin/gateway"), "--selftest", conf_path], user)] if Path(conf_path).exists() else []
+        for cmd, who in (*cmds, ([str(slot / "bin/ota"), "selftest"], None)):
             try:
                 r = subprocess.run([sys.executable, "-I", "-B", *cmd], capture_output=True, text=True, timeout=SELFTEST_S, cwd="/",
                                    **({"user": who, "group": who, "extra_groups": []} if who else {}))

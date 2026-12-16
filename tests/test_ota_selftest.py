@@ -113,10 +113,17 @@ class EnvTest(unittest.TestCase):
     def test_slot_selftest(self):
         slot = self.d / "s"
         (slot / "bin").mkdir(parents=True)
-        (slot / "bin/gateway").write_text("import sys\nassert sys.argv[1:] == ['--selftest', '/c.yaml']\n")
+        conf = str(self.d / "c.yaml")
+        Path(conf).touch()
+        (slot / "bin/gateway").write_text(f"import sys\nassert sys.argv[1:] == ['--selftest', {conf!r}]\n")
         (slot / "bin/ota").write_text("import sys\nassert sys.argv[1:] == ['selftest']\n")
-        run = env.slot_selftest("/c.yaml", None)
+        run = env.slot_selftest(conf, None)
         self.assertEqual(run(slot), "")
+        Path(conf).unlink()
+        (slot / "bin/gateway").write_text("raise SystemExit('不该跑')\n")              # 全新装机：还没有配置，只查升级器
+        self.assertEqual(run(slot), "")
+        (slot / "bin/gateway").write_text("")
+        Path(conf).touch()
         (slot / "bin/ota").write_text("raise SystemExit('缺依赖')\n")
         self.assertEqual(run(slot), "ota 自检不过：缺依赖")
         (slot / "bin/gateway").write_text("import time\ntime.sleep(30)\n")
