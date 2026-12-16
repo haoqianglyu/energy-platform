@@ -14,9 +14,9 @@ import { CLOSE_BIG, SHEET } from '../../twin.js'
 const props = defineProps({ at: { type: Object, default: null }, onDone: { type: Function, required: true }, onFail: { type: Function, required: true } })
 const emit = defineEmits(['close'])
 const got = shallowRef(null), busy = ref(false), err = ref(''), shown = shallowRef(null)   // got = { r 规则, v 那一版 }；shown：关闭动画期间标题不变空
-async function read(at) {
+async function read(at, lead = '') {   // lead：刚才没退成的那句，这次没读到也要留着
   got.value = null
-  try { const [r, v] = await Promise.all([api.rule(at.sid, at.rid), api.ruleVersion(at.sid, at.rid, at.seq)]); if (at === props.at) got.value = { r, v } } catch (e) { if (at === props.at) err.value = `没有读到：${ruleErr(e, '读取')}` }
+  try { const [r, v] = await Promise.all([api.rule(at.sid, at.rid), api.ruleVersion(at.sid, at.rid, at.seq)]); if (at === props.at) got.value = { r, v } } catch (e) { if (at === props.at) err.value = `${lead}${lead ? '现在的情况也' : ''}没有读到：${ruleErr(e, '读取')}` }
 }
 watch(() => props.at, (at) => { if (at) { shown.value = at; err.value = ''; busy.value = false; read(at) } }, { immediate: true })
 const uniq = (level) => [...new Set((got.value?.v.issues || []).filter((i) => i.level === level).map((i) => i.msg))]
@@ -29,8 +29,9 @@ async function go() {
   busy.value = true; err.value = ''
   try { props.onDone(await api.rollbackRule(at.sid, at.rid, at.seq, { status: g.r.status, seq: g.v.current_seq }), at) } catch (e) {
     if (props.onFail(e, at)) return   // 已经换了别的规则
-    err.value = e?.code === 'state_changed' ? '没有退回：刚才有人改了这条规则。下面已经换成现在的情况，看过再决定。' : `没有退回：${ruleErr(e, '退回')}`
-    if (['state_changed', 'rule_invalid'].includes(e?.code)) await read(at)
+    const moved = e?.code === 'state_changed', lead = moved ? '没有退回：刚才有人改了这条规则。' : `没有退回：${ruleErr(e, '退回')}`
+    err.value = moved ? `${lead}下面已经换成现在的情况，看过再决定。` : lead
+    if (moved || e?.code === 'rule_invalid') await read(at, lead)
   } finally { if (at === props.at) busy.value = false }
 }
 </script>

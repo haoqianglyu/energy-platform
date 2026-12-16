@@ -59,6 +59,11 @@ describe('三页', () => {
     rule = R({ status: 'draft', seq: null, content: null, parts: null, draft: draft(C(0.5)) }); await open()
     expect([$('rule-views'), $('rule-versions'), !!$('rule-bar')]).toEqual([null, null, true])
   })
+  test('草稿没存上：在版本、触发记录页也看得到，能重试', async () => {
+    await open('/projects/9/automation/rules/7'); api.saveRuleDraft.mockRejectedValueOnce(new ApiError(403, 'HTTP 403')); await type('trigger.value', '0.55'); await click($('view-runs'))
+    expect($('rule-unsaved')).toBeNull(); await wait(800); expect($('rule-unsaved').textContent).toContain('草稿没存上'); await click($('view-versions')); expect($('rule-unsaved')).toBeTruthy()
+    await click($('rule-unsaved').querySelector('button')); expect($('rule-unsaved')).toBeNull(); expect(api.saveRuleDraft).toHaveBeenCalledTimes(2)
+  })
   test('「下面是草稿」只在设置页说', async () => {
     rule = R({ draft: draft(C(0.5), { changes: [['a', 'b', 'c']] }) }); await open(); expect($('rule-about').textContent).toBe('现在生效的是第 3 版。')
     await click($('view-edit')); expect($('rule-about').textContent).toContain('下面是草稿，改了 1 处')
@@ -121,6 +126,11 @@ describe('退回', () => {
     expect($('rule-about').textContent).toContain('停用中'); expect(toast.success).not.toHaveBeenCalled()
     await click($('rollback-ok')); expect(api.rollbackRule.mock.calls[1][3]).toEqual({ status: 'disabled', seq: 4 })
   })
+  test('没退成、紧接着又没读到：两句都说，不把「没有退回」盖掉', async () => {
+    await ask(); api.rollbackRule.mockRejectedValueOnce(raced()); api.ruleVersion.mockRejectedValueOnce(new ApiError(500, 'HTTP 500')); await click($('rollback-ok'))
+    expect($('rollback-err').textContent).toContain('没有退回：刚才有人改了这条规则。现在的情况也没有读到'); expect($('rollback-err').textContent).not.toContain('已经换成')
+    await click($('rollback-retry')); expect([$('rollback-err'), !!$('rollback-sentence')]).toEqual([null, true])
+  })
   test('别的报错：留在弹窗里说，能再点；读不到：能重试；提交中关不掉也不会提交两次', async () => {
     api.ruleVersion.mockRejectedValueOnce(new TypeError('x')); await ask(); expect($('rollback-err').textContent).toContain('没有读到'); expect($('rollback-ok')).toBeNull()
     await click($('rollback-retry')); expect([$('rollback-err'), !!$('rollback-sentence')]).toEqual([null, true])
@@ -144,14 +154,24 @@ describe('退回', () => {
 })
 
 describe('触发记录', () => {
-  const F = (text, value, ok) => ({ text, value, ok }), X = (id, kind, kw = {}) => ({ id, at: '2020-12-12T02:00:00Z', kind, seq: 3, subject: 'a', device: '一号压力', alarm_id: 1, detail: {}, facts: [F('压力低于 0.6 MPa', '0.58 MPa', true)], ended_at: null, open: false, ...kw })
+  const F = (text, value, ok, kw = {}) => ({ text, value, ok, any: null, alt: null, blocks: ok === false, ...kw }), X = (id, kind, kw = {}) => ({ id, at: '2020-12-12T02:00:00Z', kind, seq: 3, subject: 'a', device: '一号压力', alarm_id: 1, detail: {}, facts: [F('压力低于 0.6 MPa', '0.58 MPa', true)], ended_at: null, open: false, ...kw })
+  test('「或者」的几条先说满足一条就行；分组的说第几组', async () => {
+    const kw = (any, alt = null) => ({ any, alt, blocks: false })
+    runs = [X(2, 'fired', { facts: [F('压力', null, true), F('甲', null, true), F('乙', null, false, kw(2)), F('丙', null, true, kw(2)), F('丁', null, true, kw(3)), F('戊', null, false, kw(3))] }),
+      X(1, 'fired', { facts: [F('压力', null, true), F('甲', null, false, kw(1, 1)), F('乙', null, true, kw(1, 1)), F('丙', null, true, kw(1, 2))] })]
+    await open('/projects/9/automation/rules/7?view=runs'); const say = async (id) => { await click($(`run-look-${id}`)); return [...$(`run-facts-${id}`).children].map((x) => x.textContent) }
+    expect(await say(2)).toEqual(['压力：满足', '甲：满足', '下面几条，满足一条就行：乙：不满足', '丙：满足', '下面几条，满足一条就行：丁：满足', '戊：不满足'])
+    expect(await say(1)).toEqual(['压力：满足', '下面几组，满足一组就行：第 1 组 · 甲：不满足', '第 1 组 · 乙：满足', '第 2 组 · 丙：满足'])
+  })
   test('每一种怎么说', () => {
     const day = F('工作日 08:00 到 20:00', null, false)
     for (const [want, x] of [['压力低于 0.6 MPa，当时 0.58 MPa。', X(1, 'fired')], ['压力低于 0.6 MPa，当时 0.58 MPa。在维护窗口里，告警不提醒。', X(1, 'suppressed')], ['每天 20:00。', X(1, 'fired', { facts: [F('每天 20:00', null, true)] })],
       ['电表超过 10 分钟没有数据，当时已经 12 分钟没有数据。', X(1, 'fired', { facts: [F('电表超过 10 分钟没有数据', '已经 12 分钟没有数据', true)] })],
       ['「压力低于 0.62 MPa」不再成立，当时 0.63 MPa。', X(1, 'cleared', { facts: [F('压力低于 0.62 MPa', '0.63 MPa', false), day] })], ['别的条件不满足了：「工作日 08:00 到 20:00」。', X(1, 'cleared', { facts: [F('压力低于 0.62 MPa', '0.5 MPa', true), day] })],
+      ['别的条件不满足了：「工作日 08:00 到 20:00」。', X(1, 'cleared', { facts: [F('压力低于 0.62 MPa', '0.5 MPa', true), day, F('空压机正在运行', null, false, { any: 2, blocks: false })] })],
+      ['「电表超过 10 分钟没有数据」不再成立。', X(1, 'cleared', { facts: [F('电表超过 10 分钟没有数据', null, false)] })],
       ['这台设备移出了项目，或者规则不再管它，告警跟着结束。', X(1, 'cleared', { facts: [], detail: { reason: 'target_removed' } })],
-      ['没有可信的新数据，「压力低于 0.6 MPa」「空压机正在运行」判断不了。数据回来之前不会触发，也不会恢复。', X(1, 'skipped_unknown', { facts: [F('压力低于 0.6 MPa', null, null), day, F('空压机正在运行', null, null)] })],
+      ['没有可信的新数据，「压力低于 0.6 MPa」「空压机正在运行」判断不了。当时没有触发，也没有恢复。', X(1, 'skipped_unknown', { facts: [F('压力低于 0.6 MPa', null, null), day, F('空压机正在运行', null, null)] })],
       ['规则停用了，原因：大修。开着的告警一起结束。', X(1, 'disabled', { facts: [], detail: { reason: '大修' } })], ['规则停用了，原因：大修。', X(1, 'disabled', { facts: [], alarm_id: null, detail: { reason: '大修' } })]]) expect(runText(x)).toBe(want)
     const end = (t) => runEnd(X(1, 'fired', { ended_at: t }))?.text
     expect([end('2020-12-12T02:00:30Z'), end('2020-12-12T02:24:00Z'), end('2020-12-12T05:00:00Z'), end('2020-12-13T03:30:00Z'), end('2020-12-14T02:00:00Z'), end(null)])
@@ -163,6 +183,7 @@ describe('触发记录', () => {
     await open('/projects/9/automation/rules/7?view=runs')
     expect($('run-3').textContent).toContain('一号压力 · 按第 3 版判断'); expect($('run-end-3').textContent).toBe('还没恢复'); expect($('run-2').textContent).toContain('a（已移出）'); expect($('run-look-2')).toBeNull()
     await click($('run-look-3')); expect([...$('run-facts-3').children].map((x) => x.textContent)).toEqual(['压力低于 0.6 MPa：满足，0.58 MPa', '空压机正在运行：没有可信的新数据', '每天：不满足'])
+    expect($('run-1').textContent).toContain('第 3 版'); expect($('run-1').textContent).not.toContain('判断')
     await click($('runs-cleared')); expect(api.ruleRuns.mock.calls.at(-1)[2]).toMatchObject({ kind: 'cleared' }); expect([!!$('run-2'), $('run-3')]).toEqual([true, null])
     await click($('runs-skipped_unknown')); expect($('runs-none').textContent).toBe('没有这种记录')
     runs = []; await click($('runs-all')); expect($('runs-none').textContent).toBe('还没有记录')
@@ -177,6 +198,7 @@ test('模拟接口：退回多出一版、内容换过去、草稿不动；看�
     expect(call('GET', '/versions').json.items.map((v) => [v.seq, v.current])).toEqual([[2, true], [1, false]])
     expect(call('GET', '/versions/1').json).toMatchObject({ current_seq: 2, issues: [] }); expect(call('GET', '/versions/1').json.changes.length).toBeGreaterThan(0)
     for (const seen of [{ seen_status: 'enabled', seen_seq: 1 }, { seen_status: 'disabled', seen_seq: 2 }]) expect(call('POST', '/rollback', { seq: 1, ...seen }).json.code).toBe('state_changed')
+    expect(call('POST', '/rollback', { seq: 1 }).status).toBe(422); expect(call('GET', '/versions').json.items[0].sentence).toContain('出口压力低于')
     const r = call('POST', '/rollback', { seq: 1, seen_status: 'enabled', seen_seq: 2 }); expect([r.status, r.json.seq, r.json.rule.content.trigger.value, !!r.json.rule.draft.content]).toEqual([201, 3, 0.55, true])
     expect(call('GET', '/versions').json.items[0]).toMatchObject({ seq: 3, current: true, rollback_of_seq: 1 })
     expect(call('GET', '/runs?kind=fired').json.items.every((x) => x.kind === 'fired')).toBe(true)

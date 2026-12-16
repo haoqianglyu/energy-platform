@@ -14129,6 +14129,35 @@
       },
       "RuleFact": {
         "properties": {
+          "alt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "「或者」里的第几组：同一组的要一起满足；null = 每条自成一组",
+            "title": "Alt"
+          },
+          "any": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "在第几处「或者」里：同一个数的几条满足一条（一组）就行；null = 非满足不可",
+            "title": "Any"
+          },
+          "blocks": {
+            "description": "因为它不成立，整条规则当时不成立。「或者」里有别的满足了就不算它",
+            "title": "Blocks",
+            "type": "boolean"
+          },
           "ok": {
             "anyOf": [
               {
@@ -14162,7 +14191,10 @@
         "required": [
           "text",
           "value",
-          "ok"
+          "ok",
+          "any",
+          "alt",
+          "blocks"
         ],
         "title": "RuleFact",
         "type": "object"
@@ -15085,6 +15117,7 @@
             "ended_at": "2026-12-16T10:55:00+08:00",
             "facts": [
               {
+                "blocks": false,
                 "ok": true,
                 "text": "出口压力低于 0.6 MPa",
                 "value": "0.58 MPa"
@@ -15219,6 +15252,7 @@
                 "ended_at": "2026-12-16T10:55:00+08:00",
                 "facts": [
                   {
+                    "blocks": false,
                     "ok": true,
                     "text": "出口压力低于 0.6 MPa",
                     "value": "0.58 MPa"

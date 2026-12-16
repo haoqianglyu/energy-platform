@@ -86,13 +86,13 @@ export function diff(a, b) {
 }
 
 // ---------- 版本、触发记录（R7）----------
-const extras = (c) => { const t = c.trigger, p = t.key && point(t.targets[0], t.key), has = t.clear != null
-  return [['怎样算恢复', `${t.type === 'threshold' ? `${p?.name || t.key}${has ? '回到' : `不再${{ '<': '低于', '<=': '不高于', '>': '高于', '>=': '不低于' }[t.op]}`} ${has ? t.clear : t.value}${p?.unit ? ` ${p.unit}` : ''}${has ? (t.op[0] === '<' ? ' 以上' : ' 以下') : ''}${c.conditions?.items?.length ? '，或者别的条件不满足了' : ''}` : '上面说的情况没有了'}${c.hold?.clear_after_s === 0 ? '' : `，持续 ${dur(c.hold?.clear_after_s ?? 120)}`}`],
+const extras = (c) => { const t = c.trigger, p = t.key && point(t.targets[0], t.key), has = t.clear != null, avg = t.agg === 'avg' ? ` ${dur(t.window_s)}平均值` : ''
+  return [['怎样算恢复', `${t.type === 'threshold' ? `${p?.name || t.key}${avg}${has ? '回到' : { '<': '不再低于', '<=': '高于', '>': '不再高于', '>=': '低于' }[t.op]} ${has ? t.clear : t.value}${p?.unit ? ` ${p.unit}` : ''}${has ? (t.op[0] === '<' ? ' 以上' : ' 以下') : ''}${c.conditions?.items?.length ? '，或者别的条件不满足了' : ''}` : '上面说的情况没有了'}${c.hold?.clear_after_s === 0 ? '' : `，持续 ${dur(c.hold?.clear_after_s ?? 120)}`}`],
     ['告警标题', c.actions.find((a) => a.type === 'alarm').title || '用规则名']] }
 const said = (a, b) => (a ? diff(a, b).map(([k, p, q]) => `${k}：${p && q ? `${p} → ${q}` : p || q}`).join('；') || '内容没有变化' : '第一版')
 /** 发一版：摘要和上一版比 */
 function addVersion(r, content, kw = {}) { r.versions.unshift({ seq: r.versions.length + 1, content, summary: said(r.versions[0]?.content, content), note: '', rollback_of_seq: null, created_by: '张工', created_at: ago(0), ...kw }) }
-const F = (text, value, ok) => ({ text, value, ok })
+const F = (text, value, ok, kw = {}) => ({ text, value, ok, any: null, alt: null, blocks: ok === false, ...kw })
 function runs(r) {
   if (r.name === '出口压力偏低') { const day = F('工作日 08:00 到 20:00', null, true), T = { subject: 'ai8-01', device: '出口总管压力变送器' }
     return [{ ...T, kind: 'fired', at: ago(3), seq: 2, alarm_id: 1203, facts: [F('出口压力低于 0.6 MPa', '0.58 MPa', true), day], open: true },
@@ -152,7 +152,7 @@ export function rulesApi(method, p, q, body, me, visible) {
   if (!m[3] && method === 'GET') return ok(out(r))
   if (m[3]?.startsWith('versions') || m[3] === 'runs') {
     if (method !== 'GET') return err(405, 'Method Not Allowed')
-    const size = +(q.get('page_size') || 20), vout = ({ content: _c, ...v }) => ({ ...v, current: v.seq === r.seq })
+    const size = +(q.get('page_size') || 20), vout = ({ content: _c, ...v }) => ({ ...v, sentence: parts(_c)?.map(([x]) => x).join('') || '', current: v.seq === r.seq })
     if (m[3] === 'runs') { const hit = r.runs.filter((x) => !q.get('kind') || x.kind === q.get('kind')), from = +(q.get('cursor') || 0)
       return ok({ items: hit.slice(from, from + size), page_size: size, next_cursor: hit.length > from + size ? String(from + size) : null, total: hit.length, total_capped: false }) }
     if (!m[4]) { const page = +(q.get('page') || 1); return ok({ items: r.versions.slice((page - 1) * size, page * size).map(vout), page, page_size: size, total: r.versions.length }) }
@@ -161,6 +161,7 @@ export function rulesApi(method, p, q, body, me, visible) {
   }
   if (!edit) return err(403, 'forbidden', 'forbidden')
   const stale = (v) => (+v === r.rev && flag('newco.mock.rulesCase') !== 'conflict' ? null : err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict'))
+  const int = (v) => Number.isInteger(v) && v > 0 && v < 2 ** 31
   const moved = (what) => (body.seen_status !== r.status ? err(409, `${r.status === 'disabled' ? '规则刚被停用了' : '规则的状态刚变了'}，请刷新，看过现在的情况再${what}`, 'state_changed')
     : body.seen_seq !== (r.seq || null) ? err(409, `现行版本刚变成第 ${r.seq} 版，请刷新，看过现在的情况再${what}`, 'state_changed') : null)
   if (!m[3] && method === 'DELETE') {
@@ -173,7 +174,7 @@ export function rulesApi(method, p, q, body, me, visible) {
     r.name = body.name; return ok(out(r))
   }
   if (m[3] === 'publish') {
-    if (!['draft', 'enabled', 'disabled'].includes(body.seen_status) || !(body.seen_seq === null || (Number.isInteger(body.seen_seq) && body.seen_seq > 0 && body.seen_seq < 2 ** 31))) return err(422, 'seen_status, seen_seq', 'validation_failed')
+    if (!['draft', 'enabled', 'disabled'].includes(body.seen_status) || !(body.seen_seq === null || int(body.seen_seq))) return err(422, 'seen_status, seen_seq', 'validation_failed')
     if (stale(body.draft_rev)) return stale(body.draft_rev)
     if (!r.draft) return err(409, '没有改动可以发布', 'state_changed')
     if (moved('发布')) return moved('发布')
@@ -183,11 +184,13 @@ export function rulesApi(method, p, q, body, me, visible) {
     return ok({ seq: r.seq, summary: r.versions[0].summary, issues: [], rule: out(r) }, 201)
   }
   if (m[3] === 'rollback') {
+    if (!['enabled', 'disabled'].includes(body.seen_status) || !int(body.seen_seq) || !int(body.seq)) return err(422, 'seq, seen_status, seen_seq', 'validation_failed')
     if (flag('newco.mock.rulesCase') === 'raced' && r.status === 'enabled') Object.assign(r, { status: 'disabled', disabled_reason: '大修', disabled_by: '陈工', disabled_at: ago(0) })
     if (moved('退回')) return moved('退回')
     const v = r.versions.find((x) => x.seq === body.seq)
     if (!v) return err(404, '版本不存在', 'not_found')
     if (v.seq === r.seq) return err(409, `第 ${v.seq} 版就是现行版本`, 'state_changed')
+    if (check(v.content).some((i) => i.level === 'error')) return err(422, check(v.content), 'rule_invalid')
     r.content = v.content; r.seq++; addVersion(r, v.content, { note: `退回到第 ${v.seq} 版`, rollback_of_seq: v.seq }); refresh(r)
     return ok({ seq: r.seq, summary: r.versions[0].summary, issues: [], rule: out(r) }, 201)
   }

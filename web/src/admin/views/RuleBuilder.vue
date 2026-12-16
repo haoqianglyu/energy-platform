@@ -275,6 +275,10 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
       <div v-if="rule.seq" class="inline-flex h-9 w-fit max-w-full items-center rounded-md border p-0.5 max-md:h-12 max-md:w-full" role="group" aria-label="看什么" data-testid="rule-views">
         <button v-for="[k, t] in VIEWS" :key="k" type="button" :aria-pressed="view === k" :data-testid="`view-${k}`" class="h-full shrink-0 rounded-[5px] px-4 text-sm whitespace-nowrap max-md:flex-1 max-md:px-1" :class="view === k ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground'" @click="go(k)">{{ t }}</button>
       </div>
+      <div v-if="content && view !== 'edit' && ['error', 'conflict'].includes(state)" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert" data-testid="rule-unsaved">
+        <template v-if="state === 'error'"><span>草稿没存上：{{ ruleErr(saver.error, '保存') }}</span><Button size="sm" variant="outline" class="max-md:h-10" @click="save()">重试</Button></template>
+        <template v-else><span>草稿没存上：别人刚改过这份草稿。</span><Button size="sm" variant="outline" class="max-md:h-10" @click="cfOpen = true">看看怎么办</Button></template>
+      </div>
       <RuleVersions v-if="view === 'versions'" :key="`v${rule.id}-${rule.seq}`" :sid="+route.params.id" :rid="rule.id" :can-edit="rule.can_edit" :busy="backBusy" @back="rollback" />
       <RuleRuns v-else-if="view === 'runs'" :key="`r${rule.id}`" :sid="+route.params.id" :rid="rule.id" />
 

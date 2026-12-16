@@ -40,7 +40,7 @@ _F = R._F
 _V = {"seq": 3, "current": True, "summary": "连续多久：5 分钟 → 10 分钟", "sentence": "出口压力低于 0.6 MPa，连续 10 分钟，就产生一条严重级告警。",
       "note": "", "rollback_of_seq": None, "created_by": "张工", "created_at": "2026-12-16T10:00:00+08:00"}
 _RUN = {"id": 91, "at": "2026-12-16T10:42:00+08:00", "kind": "fired", "seq": 3, "subject": "ai8-01", "device": "出口总管压力变送器", "alarm_id": 1203,
-        "detail": {"value": 0.58, "limit": 0.6, "ok": True}, "facts": [{"text": "出口压力低于 0.6 MPa", "value": "0.58 MPa", "ok": True}],
+        "detail": {"value": 0.58, "limit": 0.6, "ok": True}, "facts": [{"text": "出口压力低于 0.6 MPa", "value": "0.58 MPa", "ok": True, "any": None, "alt": None, "blocks": False}],
         "ended_at": "2026-12-16T10:55:00+08:00", "open": False}
 
 
@@ -109,6 +109,9 @@ class RuleFact(BaseModel):
     text: str = _F("判的是什么，例如「出口压力低于 0.6 MPa」。告警开着时触发那条按恢复值判，话也照恢复值说")
     value: str | None = _F("当时的读数，带单位；没有读数的（时间、设备状态）或当时没有可信数据 → null")
     ok: bool | None = _F("成立 / 不成立；null = 当时没有可信的数据，判断不了")
+    any: int | None = _F("在第几处「或者」里：同一个数的几条满足一条（一组）就行；null = 非满足不可")
+    alt: int | None = _F("「或者」里的第几组：同一组的要一起满足；null = 每条自成一组")
+    blocks: bool = _F("因为它不成立，整条规则当时不成立。「或者」里有别的满足了就不算它")
 
 
 class RuleRun(BaseModel):
@@ -309,12 +312,14 @@ def rule_version(station_id: R.Sid, rid: R.Rid, seq: Seq, request: Request):
                 "changes": rule_core.changes(cur, content, names), "issues": rule_schema.check(content, rule_data.context(c, site, now))}
 
 
-# 触发的那条什么时候结束：看它后面同一台设备的下一条是不是恢复 / 停用；后面没有了就看告警本身（下一条又是触发 = 中间结束的那次没记，不知道）。
+# 触发的那条什么时候结束：看它后面同一台设备的下一条。是这条告警的恢复 / 停用 → 那时候；后面没有了、或说的是别的告警 → 看告警本身；
+# 又是同一条告警触发（合并窗口里重开）= 中间结束的那次没记，不知道。
+# 停用时没有开着的告警也会记一行，subject 是空串，和整站规则的一样：那一行没有结束任何告警，不看。
 # 只查这一页的，不放进列表的 FROM：那里还要拿去数总数
-ENDS_SQL = """SELECT x.id, CASE WHEN n.kind IN ('cleared', 'disabled') THEN n.at WHEN n.kind IS NULL THEN a.ended_at END, n.kind IS NULL AND a.id IS NOT NULL AND a.ended_at IS NULL
+ENDS_SQL = """SELECT x.id, CASE WHEN n.kind IS NULL OR n.alarm_id <> x.alarm_id THEN a.ended_at WHEN n.kind IN ('cleared', 'disabled') THEN n.at END, (n.kind IS NULL OR n.alarm_id <> x.alarm_id) AND a.id IS NOT NULL AND a.ended_at IS NULL
   FROM auto_rule_run x LEFT JOIN alarm a ON a.id = x.alarm_id AND a.station_id = x.station_id
-  LEFT JOIN LATERAL (SELECT y.kind, y.at FROM auto_rule_run y WHERE y.rule_id = x.rule_id AND y.subject = x.subject AND (y.at, y.id) > (x.at, x.id)
-    AND y.kind IN ('fired', 'suppressed', 'cleared', 'disabled') ORDER BY y.at, y.id LIMIT 1) n ON true
+  LEFT JOIN LATERAL (SELECT y.kind, y.at, y.alarm_id FROM auto_rule_run y WHERE y.rule_id = x.rule_id AND y.subject = x.subject AND (y.at, y.id) > (x.at, x.id)
+    AND (y.kind IN ('fired', 'suppressed', 'cleared') OR y.kind = 'disabled' AND (y.subject <> '' OR y.alarm_id = x.alarm_id)) ORDER BY y.at, y.id LIMIT 1) n ON true
   WHERE x.id = ANY(%s) AND x.kind IN ('fired', 'suppressed')"""
 
 

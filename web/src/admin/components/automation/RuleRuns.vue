@@ -7,7 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import ListPager from '@/components/list/ListPager.vue'
 import { useServerList } from '@/lib/useServerList.js'
 import { api } from '../../api.js'
-import { RUN, ruleErr, runEnd, runText, when } from '../../automation.js'
+import { RUN, ruleErr, runEnd, runFacts, runText, when } from '../../automation.js'
 
 const props = defineProps({ sid: { type: Number, required: true }, rid: { type: Number, required: true } })
 const list = useServerList({ mode: 'cursor', pageSize: 20, filters: { kind: '' }, poll: 60000, fetch: (q, o) => api.ruleRuns(props.sid, props.rid, q, o) })
@@ -30,10 +30,10 @@ const SAYS = { true: [Check, 'text-success-ink', '满足'], false: [X, 'text-mut
         <div class="flex items-center gap-2.5 md:flex-col md:items-start md:gap-1"><span class="ac-badge" :data-ac="RUN[x.kind][1]">{{ RUN[x.kind][0] }}</span><span class="text-[13px] text-muted-foreground tabular-nums">{{ when(x.at) }}</span></div>
         <div class="min-w-0">
           <p class="leading-6 break-words">{{ runText(x) }}</p>
-          <p class="mt-0.5 text-[13px] break-words text-muted-foreground">{{ [x.subject && (x.device || `${x.subject}（已移出）`), `按第 ${x.seq} 版判断`].filter(Boolean).join(' · ') }}</p>
+          <p class="mt-0.5 text-[13px] break-words text-muted-foreground">{{ [x.subject && (x.device || `${x.subject}（已移出）`), x.kind === 'disabled' ? `第 ${x.seq} 版` : `按第 ${x.seq} 版判断`].filter(Boolean).join(' · ') }}</p>
           <p v-if="runEnd(x)" class="mt-1 tabular-nums" :class="runEnd(x).warn && 'font-medium text-warning-ink'" :data-testid="`run-end-${x.id}`">{{ runEnd(x).text }}</p>
           <ul v-if="opened[x.id]" class="mt-2 flex flex-col gap-2 rounded-lg bg-muted/60 px-4 py-3" :data-testid="`run-facts-${x.id}`">
-            <li v-for="(f, i) in x.facts" :key="i" class="flex gap-2"><component :is="SAYS[f.ok][0]" class="mt-0.5 size-4 shrink-0" :class="SAYS[f.ok][1]" /><span class="min-w-0 break-words">{{ f.text }}<span class="text-muted-foreground">：{{ SAYS[f.ok][2] }}{{ f.value ? `，${f.value}` : '' }}</span></span></li>
+            <li v-for="(f, i) in runFacts(x.facts)" :key="i"><p v-if="f.lead" class="mb-2 text-[13px] text-muted-foreground">{{ f.lead }}</p><div class="flex gap-2" :class="f.any && 'pl-4'"><component :is="SAYS[f.ok][0]" class="mt-0.5 size-4 shrink-0" :class="SAYS[f.ok][1]" /><span class="min-w-0 break-words">{{ f.tag }}{{ f.text }}<span class="text-muted-foreground">：{{ SAYS[f.ok][2] }}{{ f.value ? `，${f.value}` : '' }}</span></span></div></li>
           </ul>
         </div>
         <Button v-if="x.facts.length > 1" size="sm" variant="ghost" class="text-muted-foreground max-md:h-11 max-md:-ml-3 max-md:justify-self-start" :aria-expanded="!!opened[x.id]" :data-testid="`run-look-${x.id}`" @click="opened[x.id] = !opened[x.id]"><ChevronDown :class="opened[x.id] && 'rotate-180'" />{{ opened[x.id] ? '收起' : '当时每个条件' }}</Button>

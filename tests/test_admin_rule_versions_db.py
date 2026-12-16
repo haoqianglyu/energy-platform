@@ -461,9 +461,79 @@ class VersionsApiTest(RulesApiBase):
         c = self.run_row(rid, "skipped_unknown", 7, subject="zz-gone", value=None, limit=0.62, ok=None)
         d = self.run_row(rid, "disabled", 6, reason="大修")
         got = self.runs(rid)
-        self.assertEqual([got[i]["facts"] for i in (a, b, c, d)], [
+        self.assertEqual([[{k: f[k] for k in ("text", "value", "ok")} for f in got[i]["facts"]] for i in (a, b, c, d)], [
             [{"text": "出口压力低于 0.6 MPa", "value": "0.58 MPa", "ok": True}], [{"text": "出口压力低于 0.5 MPa", "value": "0.51 MPa", "ok": False}],
             [{"text": "出口压力低于 0.62 MPa", "value": None, "ok": None}], []])
+
+    def test_runs_use_the_version_that_judged(self):
+        """条件改过：旧记录配判它的那一版的条件，不配现行的。"""
+        one, two = ({**self.content(), "conditions": {"op": "and", "items": [{"type": "period", "during": d}]}} for d in (["08:00", "20:00"], ["09:00", "18:00"]))
+        rid = self.create("zz 条件变过", one, "A")["id"]
+        self.post(rid, "publish", {"draft_rev": 1})
+        self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": 2, "content": two}, 200)
+        self.post(rid, "publish", {"draft_rev": 3})
+        a = self.run_row(rid, "fired", 9, value=0.58, limit=0.6, ok=True, conditions=[{"ok": True}])   # 按第 1 版判的
+        self.assertEqual([f["text"] for f in self.runs(rid)[a]["facts"]], ["出口压力低于 0.6 MPa", "每天 08:00 到 20:00"])
+
+    def test_suppressed_runs_end_too(self):
+        """维护窗口里触发的一样有结束时间、「还没恢复」。"""
+        rid = self.make()
+        a = self.run_row(rid, "suppressed", 30)
+        self.run_row(rid, "cleared", 20)
+        b = self.run_row(rid, "suppressed", 10, aid=self.alarm(rid))
+        got = self.runs(rid)
+        self.assertEqual((bool(got[a]["ended_at"]), got[a]["open"], got[b]["ended_at"], got[b]["open"]), (True, False, None, True))
+
+    def test_one_bad_run_does_not_take_the_page_down(self):
+        rid = self.make()
+        good = self.run_row(rid, "fired", 9, value=0.58, limit=0.6, ok=True)
+        bad = [self.run_row(rid, "fired", 8 - i, **d) for i, d in enumerate((
+            {"ok": True, "value": "坏"}, {"ok": "yes", "value": [1]}, {"ok": None, "limit": {}, "conditions": 5}, {"ok": False, "conditions": ["x", None]}, {"ok": 1, "value": 10**400}))]
+        got = self.runs(rid)
+        self.assertEqual((got[good]["facts"][0]["value"], [got[i]["facts"][0]["ok"] for i in bad]), ("0.58 MPa", [True, None, None, False, None]))
+
+    def test_disable_is_not_the_end_of_an_alarm_that_was_over(self):
+        """整站规则（subject 空串）：告警先被别的途径结束，后来才停用。停用那一行没有结束它，照告警自己的时间说；真由停用结束的还是停用那时。走真的停用函数。"""
+        for kind in ("fired", "suppressed"):
+            with self.subTest(kind=kind):
+                rid = self.make("zz " + kind)
+                aid = self.alarm(rid, "")
+                self.su.execute("UPDATE alarm SET ended_at = now() - interval '30 minutes' WHERE id = %s", (aid,))
+                a = self.run_row(rid, kind, 60, subject="", aid=aid)
+                self.post(rid, "disable", {"reason": "大修"}, 200)
+                self.assertEqual(self.q("SELECT subject, alarm_id FROM auto_rule_run WHERE rule_id = %s AND kind = 'disabled'", rid), ("", None))
+                ended, want = self.q("SELECT r.ended_at, a.ended_at FROM (SELECT %s::timestamptz AS ended_at) r, alarm a WHERE a.id = %s", self.runs(rid)[a]["ended_at"], aid)
+                self.assertEqual(ended.replace(microsecond=0), want.replace(microsecond=0))
+                self.post(rid, "enable", None, 200)
+                live = self.run_row(rid, kind, 5, subject="", aid=self.alarm(rid, ""))
+                self.assertTrue(self.runs(rid)[live]["open"])
+                self.post(rid, "disable", {"reason": "大修"}, 200)
+                got = self.runs(rid)
+                self.assertEqual((bool(got[live]["ended_at"]), got[live]["open"]), (True, False))
+                self.assertEqual(datetime.fromisoformat(got[a]["ended_at"]).replace(microsecond=0), want.replace(microsecond=0))
+                gone = self.make("zz 告警清理掉了 " + kind)
+                lost = self.run_row(gone, kind, 50, subject="")
+                self.post(gone, "disable", {"reason": "大修"}, 200)
+                self.assertEqual((self.runs(gone)[lost]["ended_at"], self.runs(gone)[lost]["open"]), (None, False))   # 分不清是不是停用结束的：不说
+
+    def test_end_belongs_to_the_same_alarm(self):
+        """后面那条说的是别的告警 → 看自己的告警；同一条告警又触发（合并重开）→ 不知道；同一时刻的几条按记下来的先后。"""
+        rid = self.make()
+        one, two = self.alarm(rid), self.alarm(rid, "zz-two")
+        self.su.execute("UPDATE alarm SET ended_at = now() - interval '35 minutes' WHERE id = %s", (one,))
+        a = self.run_row(rid, "fired", 60, aid=one)
+        b = self.run_row(rid, "fired", 50, aid=one)                  # 同一条重开
+        c = self.run_row(rid, "fired", 20, aid=two)                  # 另一条
+        early = self.run_row(rid, "cleared", 10, subject="zz-x")     # 同一时刻：恢复先记、又触发、又恢复
+        d = self.run_row(rid, "fired", 10, subject="zz-x")
+        self.run_row(rid, "cleared", 10, subject="zz-x")
+        e = self.run_row(rid, "fired", 10, subject="zz-y")
+        got = self.runs(rid)
+        self.assertIsNone(got[a]["ended_at"])
+        self.assertEqual(datetime.fromisoformat(got[b]["ended_at"]) < datetime.fromisoformat(got[c]["at"]), True)
+        self.assertEqual((got[c]["ended_at"], got[c]["open"]), (None, True))
+        self.assertEqual(got[d]["ended_at"], got[early]["at"])
+        self.assertIsNone(got[e]["ended_at"])
 
     def test_publish_must_say_what_was_seen(self):
         """没带看到的状态、版本不能发：老页面、漏传都挡住。"""
@@ -565,6 +635,30 @@ class VersionsConcurrentTest(ConcurrentBase):
                 self.assertEqual(got, [201, 200] if first == "publish" else [200, 409])
                 self.assertEqual(self.su.execute("SELECT status FROM auto_rule WHERE id = %s", (self.a,)).fetchone()[0], "disabled")
                 self.assertEqual(self.together([self.one(self.a, "enable")], station=True), [200])
+
+    def test_stale_rollback_changes_nothing(self):
+        """退回和停用 / 发布 / 另一个退回撞上，两边看到的是同一个样子：后拿到锁的退回 409、什么都不留；退回先成，后面的发布、退回也 409，停用照停。"""
+        rid = self.a
+        self.assertEqual(self.together([self.one(rid, "publish", {"draft_rev": 1})], station=True), [201])
+        look = lambda: self.su.execute("SELECT r.status, r.draft, r.draft_rev, v.seq, (SELECT count(*) FROM auto_rule_version x WHERE x.rule_id = r.id), "  # noqa: E731
+                                       "(SELECT array_agg(action ORDER BY id) FROM audit_log WHERE target_type = 'auto_rule' AND target_id = r.id::text) "
+                                       "FROM auto_rule r JOIN auto_rule_version v ON v.id = r.published_id WHERE r.id = %s", (rid,)).fetchone()
+        for other in ("disable", "publish", "rollback"):
+            for first in ("other", "rollback"):
+                with self.subTest(other=other, first=first):
+                    self.su.execute("UPDATE auto_rule SET draft = %s, status = 'enabled' WHERE id = %s", (self.good, rid))
+                    _, _, rev, seq, n, log = look()
+                    self.assertEqual(self.together([self.one(rid, "publish", {"draft_rev": rev})], station=True), [201])   # 第 1 版总不是现行的
+                    self.su.execute("UPDATE auto_rule SET draft = %s WHERE id = %s", (self.good, rid))
+                    _, draft, rev, seq, n, log = look()
+                    them = self.one(rid, other, {"disable": {"reason": "zz"}, "publish": {"draft_rev": rev}, "rollback": {"seq": 1}}[other])
+                    back = self.one(rid, "rollback", {"seq": 1})
+                    got = self.together([them, back] if first == "other" else [back, them], station=True, in_turn=True)
+                    won = other if first == "other" else "rollback"
+                    also = first == "rollback" and other == "disable"
+                    self.assertEqual(got, [200 if won == "disable" else 201, 200 if also else 409])
+                    self.assertEqual(look(), ("disabled" if "disable" in (won, also and other) else "enabled", None if won == "publish" else draft, rev + (won == "publish"),
+                                              seq + (won != "disable"), n + (won != "disable"), [*log, f"automation.rule_{won}", *(["automation.rule_disable"] if also else [])]))
 
     def test_against_saving_draft(self):
         """存草稿只锁规则行，发布 / 回滚 / 停用先拿站锁：一起来不死锁，谁的结果都不丢。"""

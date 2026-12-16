@@ -478,7 +478,9 @@ def extras(content: dict, names: Names) -> list[tuple[str, str]]:
         out.append(("设备", "、".join(names.devices.get(i, f"设备 {i}（已移出）") for i in targets)))
     if t["type"] == "threshold":
         v = t["value"] if t.get("clear") is None else t["clear"]
-        back = f"{key_name(t['key'])}{'回到' if t.get('clear') is not None else '不再' + OP_NAME[t['op']]} {num_text(v)}{_unit(t['key'])}"
+        gone = {"<": "不再低于", "<=": "高于", ">": "不再高于", ">=": "低于"}[t["op"]]   # 不说「不再不高于」
+        avg = f" {duration(t['window_s'])}平均值" if t.get("agg") == "avg" else ""
+        back = f"{key_name(t['key'])}{avg}{'回到' if t.get('clear') is not None else gone} {num_text(v)}{_unit(t['key'])}"
         back += (" 以上" if t["op"][0] == "<" else " 以下") if t.get("clear") is not None else ""
         back += "，或者别的条件不满足了" if (content.get("conditions") or {}).get("items") else ""
     else:
@@ -488,8 +490,39 @@ def extras(content: dict, names: Names) -> list[tuple[str, str]]:
     return out
 
 
+def _slots(c: dict) -> list[tuple[dict, int | None, int | None]]:
+    """条件按 evaluate 的顺序摊平：（哪一条, 「或者」第几处, 那一处里的第几组）。非满足不可的两个都是 None；「或者」的每一边都只有一条时不分组。"""
+    items, out = c.get("items") or [], []
+
+    def either(sides: list[list[dict]], n: int) -> None:
+        many = any(len(s) > 1 for s in sides)
+        out.extend((x, n if len(sides) > 1 else None, k if many and len(sides) > 1 else None) for k, s in enumerate(sides, 1) for x in s)
+    if c.get("op") == "or":
+        sides: list[list[dict]] = []
+        for x in items:
+            sides += [[y] for y in x["items"]] if x.get("op") == "or" and "items" in x else [x["items"] if "items" in x else [x]]
+        either(sides, 1)
+    else:
+        for n, x in enumerate(items, 1):
+            if "items" in x and x["op"] == "or":
+                either([[y] for y in x["items"]], n)
+            else:
+                out.extend((y, None, None) for y in (x["items"] if "items" in x else [x]))
+    return out
+
+
+def _num(x) -> float | int | None:
+    """运行记录里的数：不是数、大得离谱的当没有（表上只保证 detail 是个对象，一条坏的不能让整页打不开）。"""
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < 1e12 else None
+
+
+def _tri(x) -> bool | None:
+    return x if isinstance(x, bool) else None
+
+
 def facts(content: dict, subject: int | None, detail: dict, names: Names) -> list[dict]:
-    """运行记录 detail 里的真假和读数 → 看得懂的一条条：{text 判的是什么, value 当时的读数, ok 成立 / 不成立 / None 没有可信数据}。第一条是触发，后面是条件，顺序同 evaluate。
+    """运行记录 detail 里的真假和读数 → 看得懂的一条条：{text 判的是什么, value 当时的读数, ok 成立 / 不成立 / None 没有可信数据,
+    any / alt 「或者」第几处、那一处的第几组, blocks 因为它整条规则不成立}。第一条是触发，后面是条件，顺序同 evaluate。
     content 要是判的那一版；subject = 触发的那台设备，None = 已经移出（整站规则也是 None，用不到）。没有判定过程的记录（停用、移出）→ []。"""
     if "ok" not in detail:
         return []
@@ -497,17 +530,24 @@ def facts(content: dict, subject: int | None, detail: dict, names: Names) -> lis
     if "targets" in t:   # 只说这一台，不说「其中任意一台」
         t = {**t, "targets": [subject or 0]}
         names = Names({**names.devices, 0: "这台设备"}, names.solo)
-    v, limit, conds = detail.get("value"), detail.get("limit"), list(detail.get("conditions") or [])
+    v, limit, conds = _num(detail.get("value")), _num(detail.get("limit")), detail.get("conditions")
+    ok, conds = _tri(detail["ok"]), [r if isinstance(r, dict) else {} for r in conds] if isinstance(conds, list) else []
     if t["type"] == "threshold" and limit is not None and limit != t["value"]:   # 告警开着时按恢复值判，话也照恢复值说
         t = {**t, "value": limit, "op": t["op"][0]}
 
     def num(x, key: str) -> str | None:
-        return None if x is None else f"{num_text(round(x, 4))}{_unit(key)}"
-    value = num(v, t["key"]) if t["type"] == "threshold" else f"已经 {duration(int(v) // 60 * 60 or int(v))}没有数据" if t["type"] == "data_gap" and v is not None else None
-    out = [{"text": sentence({"trigger": t}, names, action=False), "value": value, "ok": detail["ok"]}]
-    items = [y for x in (content.get("conditions") or {}).get("items") or [] for y in (x["items"] if "items" in x else [x])]
-    for x, rec in zip(items, conds):
-        out.append({"text": _condition_text({"trigger": t}, x, names), "value": num(rec.get("value"), x["key"]) if x["type"] == "compare" else None, "ok": rec.get("ok")})
+        return None if _num(x) is None else f"{num_text(round(x, 4))}{_unit(key)}"
+    value = num(v, t["key"]) if t["type"] == "threshold" else f"已经 {duration(int(v) // 60 * 60 or int(v))}没有数据" if t["type"] == "data_gap" and v is not None and ok else None   # 数据回来了，「已经 0 秒没有数据」是废话
+    out = [{"text": sentence({"trigger": t}, names, action=False), "value": value, "ok": ok, "any": None, "alt": None, "blocks": ok is False}]
+    rows = [(x, n, k, rec, _tri(rec.get("ok"))) for (x, n, k), rec in zip(_slots(content.get("conditions") or {}), conds)]
+    sides: dict[int, dict[int, list]] = {}
+    for i, (_, n, k, _, r) in enumerate(rows):
+        if n is not None:
+            sides.setdefault(n, {}).setdefault(i if k is None else -k, []).append(r)
+    dead = {n for n, s in sides.items() if all(_all(side) is False for side in s.values())}   # 「或者」每一边都不成立，才怪得着里面的
+    for x, n, k, rec, r in rows:
+        out.append({"text": _condition_text({"trigger": t}, x, names), "value": num(rec.get("value"), x["key"]) if x["type"] == "compare" else None, "ok": r,
+                    "any": n, "alt": k, "blocks": r is False and (n is None or n in dead)})
     return out
 
 
