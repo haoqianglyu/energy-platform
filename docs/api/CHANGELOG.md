@@ -6,6 +6,14 @@
 ## 2026-12-16 · 点表 AI 导入：少核对几类格（开关 `PROFILE_AI_IMPORT`）
 
 - `GET /api/admin/profile-imports/{import_id}` 等返回的 `pending` 变少：两遍一致、只是把握不大（flag 只有 `low_conf`）的量程、读写，以及有原文出处的数据类型、功能码，不再要求确认。格上的值和 `flag` 照旧返回。请求和响应的结构没变。
+## 2026-12-16 · 自动化 A 期 R4a：提醒类规则（一）（开关 `AUTOMATION_RULES`，默认 0）
+
+开关关时整组 404，`GET /api/admin/me` 和之前一字不差；开时 `caps` 和 `features` 各多一个 `automation`，操作日志类别筛选多 `automation`（关时照旧 400）。新分组「自动化规则」8 个接口，都在 `/api/admin/projects/{station_id}/automation` 下：
+- `GET /rules`（分页、按状态筛，带各状态条数）、`GET /rules/{rid}`：所有管理角色各看各范围内的。客户侧只看得到发布过的规则，看不到草稿。
+- `GET /library`：搭建页下拉用的设备、能判断的状态和读数。只给平台管理员、服务商管理员。
+- `POST /rules`、`PATCH /rules/{rid}`（改名，立即生效）、`PUT /rules/{rid}/draft`、`DELETE /rules/{rid}/draft`（回到现行版本）、`DELETE /rules/{rid}`（只删得掉从没发布过的）：平台管理员、服务商管理员（限本服务商的项目）。
+- 草稿可以没填完，问题在 `issues` 里（`level`、`code`、`msg`、`path`）；带 `draft_rev`，不是最新 409 `draft_conflict`；超过 64 KB 413。
+- 发布、版本、回滚、停用 / 启用、运行记录随 R4b。
 
 ## 2026-12-15 · P2-09b-2：服务商复制公共型号（开关 `MODEL_REVIEW`，默认 0；另要 `AGENT_MODELS` 开）
 

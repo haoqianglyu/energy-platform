@@ -5066,6 +5066,45 @@
         "title": "Counts",
         "type": "object"
       },
+      "CreateBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "content": {
+              "schema": "newco.rule/1"
+            },
+            "name": "出口压力偏低"
+          }
+        ],
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "草稿内容；不给 = 空草稿",
+            "title": "Content"
+          },
+          "name": {
+            "description": "规则名，1–60 字",
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CreateBody",
+        "type": "object"
+      },
       "CredentialOut": {
         "properties": {
           "id": {
@@ -6023,56 +6062,120 @@
         "title": "DeviceRestoreOut",
         "type": "object"
       },
-      "DraftBody": {
-        "additionalProperties": false,
+      "Draft": {
         "examples": [
           {
+            "at": "2026-12-16T10:00:00+08:00",
+            "base_seq": 2,
+            "by": "张工",
             "content": {
-              "schema": "newco.twin.overlay/1",
-              "views": {
-                "2d": {
-                  "nodes": {
-                    "c1": [
-                      120,
-                      200
-                    ]
-                  }
-                }
-              }
+              "schema": "newco.rule/1"
             },
-            "draft_rev": 3,
-            "mode": "overlay"
+            "issues": [
+              {
+                "code": "missing",
+                "level": "error",
+                "msg": "选一种开始方式",
+                "path": "trigger.type"
+              }
+            ],
+            "rev": 4
           }
         ],
         "properties": {
-          "content": {
-            "additionalProperties": true,
-            "description": "草稿原文（≤ 512 KB）；可以带问题，发布时再校验",
-            "title": "Content",
-            "type": "object"
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最后保存时间",
+            "title": "At"
           },
-          "draft_rev": {
-            "description": "上次读到的 draft_rev（没有草稿时用状态接口给的）",
-            "minimum": 0.0,
-            "title": "Draft Rev",
+          "base_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "从第几版改出来的；从没发布过为 null",
+            "title": "Base Seq"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最后保存人",
+            "title": "By"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "草稿全文；没有草稿为 null",
+            "title": "Content"
+          },
+          "issues": {
+            "description": "问题清单；有 error 就不能发布",
+            "items": {
+              "$ref": "#/components/schemas/newco__api_admin_rules__Issue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "rev": {
+            "description": "存草稿时带上，不是最新 → 409",
+            "title": "Rev",
             "type": "integer"
           },
-          "mode": {
-            "description": "overlay = 改动层（schema 为 newco.twin.overlay/1）；full = 整份 schema 2 / 旧格式文档",
-            "enum": [
-              "overlay",
-              "full"
+          "sentence": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Mode",
-            "type": "string"
+            "description": "一句人话，分段：[文字, 样式]，样式 '' 普通 / b 重点 / critical、warning、info 级别色；没填完为 null",
+            "title": "Sentence"
           }
         },
         "required": [
-          "draft_rev",
-          "mode",
-          "content"
+          "rev",
+          "content",
+          "sentence",
+          "issues",
+          "by",
+          "at",
+          "base_seq"
         ],
-        "title": "DraftBody",
+        "title": "Draft",
         "type": "object"
       },
       "DraftCheck": {
@@ -8699,85 +8802,6 @@
         "title": "ImportRow",
         "type": "object"
       },
-      "Issue": {
-        "properties": {
-          "code": {
-            "description": "问题码（device_gone / point_gone / pipe_dropped / overlay_orphan / new_device / compile_site 的码等）",
-            "title": "Code",
-            "type": "string"
-          },
-          "device": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "设备编码（new_device 才有）",
-            "title": "Device"
-          },
-          "level": {
-            "description": "error = 不能发布；warn = 能画但不完整（提醒）；info = 系统已自动处理（提示）",
-            "enum": [
-              "error",
-              "warn",
-              "info"
-            ],
-            "title": "Level",
-            "type": "string"
-          },
-          "msg": {
-            "description": "给人看的说明（含位置）",
-            "title": "Msg",
-            "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "设备名称（new_device 才有）",
-            "title": "Name"
-          },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "文档里的位置，如 assets.add[0]",
-            "title": "Path"
-          },
-          "ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "相关的节点 / 管道 id（编译问题才有）",
-            "title": "Ref"
-          }
-        },
-        "required": [
-          "level",
-          "code",
-          "msg"
-        ],
-        "title": "Issue",
-        "type": "object"
-      },
       "IssueCounts": {
         "properties": {
           "error": {
@@ -8942,80 +8966,104 @@
         "title": "Item",
         "type": "object"
       },
-      "LibraryOut": {
-        "examples": [
-          {
-            "points": [
-              {
-                "age_s": 3.2,
-                "device": "meter-c1",
-                "device_name": "1 号机电表",
-                "key": "p_total",
-                "measures": "c1",
-                "name": "总有功功率",
-                "quality": "GOOD",
-                "ref": "meter-c1:p_total",
-                "status": "active",
-                "unit": "kW",
-                "value": 42.5
-              }
-            ],
-            "templates": [
-              {
-                "band": false,
-                "extra_points": false,
-                "label": "压缩空气总管",
-                "model": {
-                  "params": {
-                    "dn": 80
-                  },
-                  "type": "pipe"
-                },
-                "name": "header.air",
-                "points": [
-                  {
-                    "dp": 3,
-                    "key": "p",
-                    "label": "压力",
-                    "required": true,
-                    "unit": "MPa(G)"
-                  }
-                ],
-                "ports": [
-                  "a",
-                  "b",
-                  "b2",
-                  "b3",
-                  "b4"
-                ],
-                "type": "header"
-              }
-            ]
-          }
-        ],
+      "LibDevice": {
         "properties": {
+          "code": {
+            "description": "设备编码",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "设备 id（规则内容里用它）",
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "设备名称",
+            "title": "Name",
+            "type": "string"
+          },
           "points": {
-            "description": "本站在用设备的全部测点（按设备、key 排序）；不含别的站、已移出的设备",
+            "description": "能用来做规则的读数；可能为空（例如只靠电表判断运行的空压机）",
             "items": {
-              "$ref": "#/components/schemas/StationPoint"
+              "$ref": "#/components/schemas/LibPoint"
             },
             "title": "Points",
             "type": "array"
           },
-          "templates": {
-            "description": "图元模板清单（config/twin/templates.yaml，按文件顺序）",
+          "states": {
+            "description": "判断得出哪几种状态",
             "items": {
-              "$ref": "#/components/schemas/TplOut"
+              "enum": [
+                "running",
+                "stopped",
+                "fault",
+                "offline"
+              ],
+              "type": "string"
             },
-            "title": "Templates",
+            "title": "States",
             "type": "array"
           }
         },
         "required": [
-          "templates",
+          "id",
+          "code",
+          "name",
+          "states",
           "points"
         ],
-        "title": "LibraryOut",
+        "title": "LibDevice",
+        "type": "object"
+      },
+      "LibPoint": {
+        "properties": {
+          "interval_s": {
+            "description": "大约几秒上报一次",
+            "title": "Interval S",
+            "type": "number"
+          },
+          "key": {
+            "description": "读数的 key",
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "description": "中文名",
+            "title": "Name",
+            "type": "string"
+          },
+          "range": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "量程 [下限, 上限]；点表没写为 null",
+            "title": "Range"
+          },
+          "unit": {
+            "description": "单位",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "unit",
+          "range",
+          "interval_s"
+        ],
+        "title": "LibPoint",
         "type": "object"
       },
       "LicenseOut": {
@@ -10571,6 +10619,25 @@
         "title": "NoteBody",
         "type": "object"
       },
+      "Ok": {
+        "examples": [
+          {
+            "ok": true
+          }
+        ],
+        "properties": {
+          "ok": {
+            "description": "成功",
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "Ok",
+        "type": "object"
+      },
       "OvAlarmDay": {
         "properties": {
           "critical": {
@@ -11668,7 +11735,7 @@
           "issues": {
             "description": "问题清单（逐项）",
             "items": {
-              "$ref": "#/components/schemas/Issue"
+              "$ref": "#/components/schemas/newco__api_admin_twin__Issue"
             },
             "title": "Issues",
             "type": "array"
@@ -12750,7 +12817,7 @@
           "issues": {
             "description": "带着发布的提醒 / 提示（回滚、撤回为空）",
             "items": {
-              "$ref": "#/components/schemas/Issue"
+              "$ref": "#/components/schemas/newco__api_admin_twin__Issue"
             },
             "title": "Issues",
             "type": "array"
@@ -13423,6 +13490,29 @@
         "title": "RemoveBody",
         "type": "object"
       },
+      "RenameBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "出口压力偏低"
+          }
+        ],
+        "properties": {
+          "name": {
+            "description": "新名字；立即生效，不用重新发布",
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RenameBody",
+        "type": "object"
+      },
       "RenewBody": {
         "properties": {
           "confirm": {
@@ -13815,6 +13905,473 @@
           }
         },
         "title": "ReviewBody",
+        "type": "object"
+      },
+      "RuleOut": {
+        "examples": [
+          {
+            "can_edit": true,
+            "content": {
+              "schema": "newco.rule/1"
+            },
+            "draft": {
+              "at": "2026-12-16T10:00:00+08:00",
+              "base_seq": 2,
+              "by": "张工",
+              "content": {
+                "schema": "newco.rule/1"
+              },
+              "issues": [
+                {
+                  "code": "missing",
+                  "level": "error",
+                  "msg": "选一种开始方式",
+                  "path": "trigger.type"
+                }
+              ],
+              "rev": 4
+            },
+            "fired_7d": 2,
+            "has_draft": true,
+            "id": 7,
+            "last_fired_at": "2026-12-16T10:42:00+08:00",
+            "name": "出口压力偏低",
+            "open_alarms": 1,
+            "parts": [
+              [
+                "出口压力低于 0.6 MPa",
+                "b"
+              ]
+            ],
+            "sentence": "出口压力低于 0.6 MPa，连续 5 分钟",
+            "seq": 2,
+            "severity": "critical",
+            "status": "enabled"
+          }
+        ],
+        "properties": {
+          "can_edit": {
+            "description": "这个人能不能改这条规则",
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "现行版本的内容；从没发布过为 null",
+            "title": "Content"
+          },
+          "disabled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "什么时候停用的",
+            "title": "Disabled At"
+          },
+          "disabled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "谁停用的",
+            "title": "Disabled By"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "停用原因",
+            "title": "Disabled Reason"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Draft"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "草稿；只读角色为 null。可写角色总有（没有草稿时 content 为 null，rev 照给）"
+          },
+          "fired_7d": {
+            "description": "近 7 天触发次数",
+            "title": "Fired 7D",
+            "type": "integer"
+          },
+          "has_draft": {
+            "description": "有没有未发布的改动；只读角色恒为 false",
+            "title": "Has Draft",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "规则 id；它产生的告警 rule = ur_<id>",
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_fired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次触发",
+            "title": "Last Fired At"
+          },
+          "name": {
+            "description": "规则名，同一项目里唯一",
+            "title": "Name",
+            "type": "string"
+          },
+          "open_alarms": {
+            "description": "它现在开着几条告警（停用时会一起结束）",
+            "title": "Open Alarms",
+            "type": "integer"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "现行版本的一句人话，分段，格式同 draft.sentence",
+            "title": "Parts"
+          },
+          "sentence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "一句人话（不含「就产生一条…」）：口径同 severity；草稿没填完为 null",
+            "title": "Sentence"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "现行是第几版；从没发布过为 null",
+            "title": "Seq"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "critical",
+                  "warning",
+                  "info"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "告警级别：发布过取现行版本的，否则取草稿的；草稿还没选为 null",
+            "title": "Severity"
+          },
+          "status": {
+            "description": "draft = 从没发布过；enabled 启用中；disabled 已停用",
+            "enum": [
+              "draft",
+              "enabled",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "severity",
+          "sentence",
+          "seq",
+          "has_draft",
+          "fired_7d",
+          "last_fired_at",
+          "disabled_reason",
+          "disabled_by",
+          "disabled_at",
+          "content",
+          "parts",
+          "draft",
+          "open_alarms",
+          "can_edit"
+        ],
+        "title": "RuleOut",
+        "type": "object"
+      },
+      "RulePage": {
+        "examples": [
+          {
+            "can_edit": true,
+            "counts": {
+              "disabled": 1,
+              "draft": 1,
+              "enabled": 3
+            },
+            "items": [
+              {
+                "fired_7d": 2,
+                "has_draft": true,
+                "id": 7,
+                "last_fired_at": "2026-12-16T10:42:00+08:00",
+                "name": "出口压力偏低",
+                "sentence": "出口压力低于 0.6 MPa，连续 5 分钟",
+                "seq": 2,
+                "severity": "critical",
+                "status": "enabled"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
+        "properties": {
+          "can_edit": {
+            "description": "这个人能不能改本站规则",
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "每种状态各几条（不受状态筛选影响）",
+            "title": "Counts",
+            "type": "object"
+          },
+          "items": {
+            "description": "本页的行",
+            "items": {
+              "$ref": "#/components/schemas/RuleRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "当前页码，从 1 开始",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数（精确）",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "counts",
+          "can_edit"
+        ],
+        "title": "RulePage",
+        "type": "object"
+      },
+      "RuleRow": {
+        "examples": [
+          {
+            "fired_7d": 2,
+            "has_draft": true,
+            "id": 7,
+            "last_fired_at": "2026-12-16T10:42:00+08:00",
+            "name": "出口压力偏低",
+            "sentence": "出口压力低于 0.6 MPa，连续 5 分钟",
+            "seq": 2,
+            "severity": "critical",
+            "status": "enabled"
+          }
+        ],
+        "properties": {
+          "disabled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "什么时候停用的",
+            "title": "Disabled At"
+          },
+          "disabled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "谁停用的",
+            "title": "Disabled By"
+          },
+          "disabled_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "停用原因",
+            "title": "Disabled Reason"
+          },
+          "fired_7d": {
+            "description": "近 7 天触发次数",
+            "title": "Fired 7D",
+            "type": "integer"
+          },
+          "has_draft": {
+            "description": "有没有未发布的改动；只读角色恒为 false",
+            "title": "Has Draft",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "规则 id；它产生的告警 rule = ur_<id>",
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_fired_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次触发",
+            "title": "Last Fired At"
+          },
+          "name": {
+            "description": "规则名，同一项目里唯一",
+            "title": "Name",
+            "type": "string"
+          },
+          "sentence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "一句人话（不含「就产生一条…」）：口径同 severity；草稿没填完为 null",
+            "title": "Sentence"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "现行是第几版；从没发布过为 null",
+            "title": "Seq"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "critical",
+                  "warning",
+                  "info"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "告警级别：发布过取现行版本的，否则取草稿的；草稿还没选为 null",
+            "title": "Severity"
+          },
+          "status": {
+            "description": "draft = 从没发布过；enabled 启用中；disabled 已停用",
+            "enum": [
+              "draft",
+              "enabled",
+              "disabled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "severity",
+          "sentence",
+          "seq",
+          "has_draft",
+          "fired_7d",
+          "last_fired_at",
+          "disabled_reason",
+          "disabled_by",
+          "disabled_at"
+        ],
+        "title": "RuleRow",
         "type": "object"
       },
       "ScrapBody": {
@@ -16628,6 +17185,169 @@
         "title": "ConfirmBody",
         "type": "object"
       },
+      "newco__api_admin_rules__DraftBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "content": {
+              "schema": "newco.rule/1"
+            },
+            "draft_rev": 3
+          }
+        ],
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "description": "整份草稿（≤ 64 KB）",
+            "title": "Content",
+            "type": "object"
+          },
+          "draft_rev": {
+            "description": "上次读到的 rev",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Draft Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft_rev",
+          "content"
+        ],
+        "title": "DraftBody",
+        "type": "object"
+      },
+      "newco__api_admin_rules__Issue": {
+        "properties": {
+          "code": {
+            "description": "问题码",
+            "title": "Code",
+            "type": "string"
+          },
+          "level": {
+            "description": "error 拦发布；warn 只提醒",
+            "enum": [
+              "error",
+              "warn"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "msg": {
+            "description": "给人看的说明",
+            "title": "Msg",
+            "type": "string"
+          },
+          "path": {
+            "description": "问题在内容里的位置，如 trigger.value、conditions.items.0.device",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "code",
+          "msg",
+          "path"
+        ],
+        "title": "Issue",
+        "type": "object"
+      },
+      "newco__api_admin_rules__LibraryOut": {
+        "examples": [
+          {
+            "devices": [
+              {
+                "code": "ai8-01",
+                "id": 3,
+                "name": "出口总管压力变送器",
+                "points": [
+                  {
+                    "interval_s": 1,
+                    "key": "p_outlet",
+                    "name": "出口压力",
+                    "range": [
+                      0,
+                      1.6
+                    ],
+                    "unit": "MPa"
+                  }
+                ],
+                "states": [
+                  "offline"
+                ]
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "devices": {
+            "description": "本站在用、至少能做一种规则的设备",
+            "items": {
+              "$ref": "#/components/schemas/LibDevice"
+            },
+            "title": "Devices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "LibraryOut",
+        "type": "object"
+      },
+      "newco__api_admin_twin__DraftBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "content": {
+              "schema": "newco.twin.overlay/1",
+              "views": {
+                "2d": {
+                  "nodes": {
+                    "c1": [
+                      120,
+                      200
+                    ]
+                  }
+                }
+              }
+            },
+            "draft_rev": 3,
+            "mode": "overlay"
+          }
+        ],
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "description": "草稿原文（≤ 512 KB）；可以带问题，发布时再校验",
+            "title": "Content",
+            "type": "object"
+          },
+          "draft_rev": {
+            "description": "上次读到的 draft_rev（没有草稿时用状态接口给的）",
+            "minimum": 0.0,
+            "title": "Draft Rev",
+            "type": "integer"
+          },
+          "mode": {
+            "description": "overlay = 改动层（schema 为 newco.twin.overlay/1）；full = 整份 schema 2 / 旧格式文档",
+            "enum": [
+              "overlay",
+              "full"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_rev",
+          "mode",
+          "content"
+        ],
+        "title": "DraftBody",
+        "type": "object"
+      },
       "newco__api_admin_twin__ImportBody": {
         "additionalProperties": false,
         "examples": [
@@ -16710,7 +17430,7 @@
           "issues": {
             "description": "问题清单（只有提醒 / 提示；有错误时是 422）",
             "items": {
-              "$ref": "#/components/schemas/Issue"
+              "$ref": "#/components/schemas/newco__api_admin_twin__Issue"
             },
             "title": "Issues",
             "type": "array"
@@ -16738,6 +17458,161 @@
           "counts"
         ],
         "title": "ImportOut",
+        "type": "object"
+      },
+      "newco__api_admin_twin__Issue": {
+        "properties": {
+          "code": {
+            "description": "问题码（device_gone / point_gone / pipe_dropped / overlay_orphan / new_device / compile_site 的码等）",
+            "title": "Code",
+            "type": "string"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备编码（new_device 才有）",
+            "title": "Device"
+          },
+          "level": {
+            "description": "error = 不能发布；warn = 能画但不完整（提醒）；info = 系统已自动处理（提示）",
+            "enum": [
+              "error",
+              "warn",
+              "info"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "msg": {
+            "description": "给人看的说明（含位置）",
+            "title": "Msg",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备名称（new_device 才有）",
+            "title": "Name"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "文档里的位置，如 assets.add[0]",
+            "title": "Path"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "相关的节点 / 管道 id（编译问题才有）",
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "level",
+          "code",
+          "msg"
+        ],
+        "title": "Issue",
+        "type": "object"
+      },
+      "newco__api_admin_twin__LibraryOut": {
+        "examples": [
+          {
+            "points": [
+              {
+                "age_s": 3.2,
+                "device": "meter-c1",
+                "device_name": "1 号机电表",
+                "key": "p_total",
+                "measures": "c1",
+                "name": "总有功功率",
+                "quality": "GOOD",
+                "ref": "meter-c1:p_total",
+                "status": "active",
+                "unit": "kW",
+                "value": 42.5
+              }
+            ],
+            "templates": [
+              {
+                "band": false,
+                "extra_points": false,
+                "label": "压缩空气总管",
+                "model": {
+                  "params": {
+                    "dn": 80
+                  },
+                  "type": "pipe"
+                },
+                "name": "header.air",
+                "points": [
+                  {
+                    "dp": 3,
+                    "key": "p",
+                    "label": "压力",
+                    "required": true,
+                    "unit": "MPa(G)"
+                  }
+                ],
+                "ports": [
+                  "a",
+                  "b",
+                  "b2",
+                  "b3",
+                  "b4"
+                ],
+                "type": "header"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "points": {
+            "description": "本站在用设备的全部测点（按设备、key 排序）；不含别的站、已移出的设备",
+            "items": {
+              "$ref": "#/components/schemas/StationPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "templates": {
+            "description": "图元模板清单（config/twin/templates.yaml，按文件顺序）",
+            "items": {
+              "$ref": "#/components/schemas/TplOut"
+            },
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates",
+          "points"
+        ],
+        "title": "LibraryOut",
         "type": "object"
       },
       "newco__api_admin_twin__OkOut": {
@@ -16813,7 +17688,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系服务商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系服务商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 服务商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属服务商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 404 | `feature_disabled` | 功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG） | 显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口 |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 登记选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（登记单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权；每台设备 20 个手工别名） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目服务商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表 | 先移出（或改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `multi_total_confirm` | 本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表 | 向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `draft_conflict` | 孪生图草稿已被别人改过（draft_rev 和库里的不一致）；detail 是对象（message、draft_rev、by、at） | 先取最新草稿：用自己的覆盖就带新的 draft_rev 再存，用对方的就载入它 |\n| 409 | `nothing_to_convert` | 这个站没有手画的孪生图，或者已经能在编辑器里改 | 直接打开编辑器改；要换整张图就走导入 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 409 | `review_incomplete` | 点表 AI 导入还有标黄的格没确认，不能存草稿；响应顶层 pending 列出前 100 个 {row, field} | 逐格确认完再存 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `twin_invalid` | 孪生图内容校验不通过：格式不认识、引用了不属于本站的设备 / 测点、编译有 error；detail 是问题清单（level、code、path、msg） | 按清单修正后再导入 / 发布 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 服务商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；服务商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `brand_invalid` | 品牌设置校验不通过：名称 / 副标题 / 联系方式超长或格式不对，开通时没有品牌名称，图片不是 PNG、超过 256 KB 或尺寸不在范围内 | 按 detail 修正后重试 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 413 | `too_large` | 内容超过上限（孪生图 JSON 512 KB；点表上传预演请求体 256 KB；点表 AI 导入文件 8 MB） | 精简内容（如去掉不用的 3D 部件）后重试 |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 429 | `rate_limited` | 调用太频繁（点表上传预演：每个账号 60 秒内 30 次；AI 问答：每个账号 60 秒内 6 问） | 等 Retry-After 秒 |\n| 429 | `daily_quota_exceeded` | 当天的费用上限已到（AI 问答：每站每天估算 5 元；点表 AI 导入：全平台每天 10 元、50 次） | 等 Retry-After 秒（到站本地 / 北京时间次日 0 点） |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系服务商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系服务商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 服务商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属服务商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 404 | `feature_disabled` | 功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG） | 显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口 |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 登记选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（登记单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权；每台设备 20 个手工别名） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目服务商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表 | 先移出（或改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `multi_total_confirm` | 本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表 | 向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `draft_conflict` | 孪生图或规则的草稿已被别人改过（draft_rev 和库里的不一致）；detail 是对象（message、draft_rev、by、at） | 先取最新草稿：用自己的覆盖就带新的 draft_rev 再存，用对方的就载入它 |\n| 409 | `nothing_to_convert` | 这个站没有手画的孪生图，或者已经能在编辑器里改 | 直接打开编辑器改；要换整张图就走导入 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 409 | `review_incomplete` | 点表 AI 导入还有标黄的格没确认，不能存草稿；响应顶层 pending 列出前 100 个 {row, field} | 逐格确认完再存 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `twin_invalid` | 孪生图内容校验不通过：格式不认识、引用了不属于本站的设备 / 测点、编译有 error；detail 是问题清单（level、code、path、msg） | 按清单修正后再导入 / 发布 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 服务商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；服务商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `brand_invalid` | 品牌设置校验不通过：名称 / 副标题 / 联系方式超长或格式不对，开通时没有品牌名称，图片不是 PNG、超过 256 KB 或尺寸不在范围内 | 按 detail 修正后重试 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 413 | `too_large` | 内容超过上限（孪生图 JSON 512 KB；规则内容 64 KB；点表上传预演请求体 256 KB；点表 AI 导入文件 8 MB） | 精简内容（如去掉不用的 3D 部件）后重试 |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 429 | `rate_limited` | 调用太频繁（点表上传预演：每个账号 60 秒内 30 次；AI 问答：每个账号 60 秒内 6 问） | 等 Retry-After 秒 |\n| 429 | `daily_quota_exceeded` | 当天的费用上限已到（AI 问答：每站每天估算 5 元；点表 AI 导入：全平台每天 10 元、50 次） | 等 Retry-After 秒（到站本地 / 北京时间次日 0 点） |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -26587,6 +27462,679 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/projects/{station_id}/automation/library": {
+      "get": {
+        "description": "本站在用设备、能判断的状态、能用来做规则的读数（不含自定义点）。只给能改规则的人。",
+        "operationId": "rule_library",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/newco__api_admin_rules__LibraryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "搭建页下拉：设备和读数",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/automation/rules": {
+      "get": {
+        "description": "新建的在前。只读角色看不到从没发布过的规则。",
+        "operationId": "rules_list",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "只看某种状态",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "enabled",
+                    "disabled"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只看某种状态",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RulePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "本站规则列表",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "建成草稿，不生效。审计 automation.rule_create。",
+        "operationId": "rule_create",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "同一项目已有同名规则（already_exists）"
+          },
+          "413": {
+            "description": "内容超过 64 KB"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建规则",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/automation/rules/{rid}": {
+      "delete": {
+        "description": "真删，不能恢复，名字可以再用。发布过的规则删不掉：历史告警靠它的编号显示规则名。审计 automation.rule_delete（带删除时的一句人话）。",
+        "operationId": "rule_delete",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "规则 id",
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "description": "规则 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Rid",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "上次读到的 draft_rev",
+            "in": "query",
+            "name": "draft_rev",
+            "required": true,
+            "schema": {
+              "description": "上次读到的 draft_rev",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Draft Rev",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "draft_rev 不是最新（draft_conflict）；规则发布过，只能停用（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删除没发布过的规则",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "get": {
+        "description": "现行内容和草稿。409 后「载入对方的」也用它。只读角色看不到草稿。",
+        "operationId": "rule_get",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "规则 id",
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "description": "规则 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Rid",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "一条规则",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "名字不分版本，改了立即生效，历史告警也显示新名字。审计 automation.rule_rename。",
+        "operationId": "rule_rename",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "规则 id",
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "description": "规则 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Rid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "同一项目已有同名规则（already_exists）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "规则改名",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/automation/rules/{rid}/draft": {
+      "delete": {
+        "description": "回到现行版本。没有草稿时什么都不做。审计 automation.rule_draft_discard。",
+        "operationId": "rule_draft_discard",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "规则 id",
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "description": "规则 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Rid",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "上次读到的 draft_rev",
+            "in": "query",
+            "name": "draft_rev",
+            "required": true,
+            "schema": {
+              "description": "上次读到的 draft_rev",
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Draft Rev",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "draft_rev 不是最新（draft_conflict）；规则从没发布过，要用删除（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "丢弃规则草稿",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "put": {
+        "description": "整份替换（搭建页自动保存）。没填完、有错也存，问题在返回的清单里。现行版本不受影响。\n审计 automation.rule_draft_save：同一个人接着改，10 分钟内只记一条。",
+        "operationId": "rule_draft_save",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "规则 id",
+            "in": "path",
+            "name": "rid",
+            "required": true,
+            "schema": {
+              "description": "规则 id",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Rid",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/newco__api_admin_rules__DraftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Draft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有自动化能力（写：只给平台 / 服务商管理员；演示账号不能写）"
+          },
+          "404": {
+            "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
+          },
+          "409": {
+            "description": "draft_rev 不是最新（draft_conflict，detail 带对方和时间）"
+          },
+          "413": {
+            "description": "内容超过 64 KB"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "存规则草稿",
+        "tags": [
+          "自动化规则"
+        ],
+        "x-permission": {
+          "feature": "automation",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/projects/{station_id}/config-devices": {
       "get": {
         "description": "项目下的设备配置视图（含 YAML 管理的只读行和已移出的设备），页码分页，按网关 / 状态 / 关键字筛选。\n每行给资产编码（asset_code，列表用它代替 SN）；已移出的行另给 prev_asset：移出前那台硬件和它现在的去向（闲置 / 维修中 / 已报废 / 装到别处）。",
@@ -28250,7 +29798,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DraftBody"
+                "$ref": "#/components/schemas/newco__api_admin_twin__DraftBody"
               }
             }
           },
@@ -28514,7 +30062,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LibraryOut"
+                  "$ref": "#/components/schemas/newco__api_admin_twin__LibraryOut"
                 }
               }
             },
@@ -32558,6 +34106,10 @@
       "name": "告警管理"
     },
     {
+      "description": "项目里的提醒类规则：列表、草稿、一句人话和问题清单",
+      "name": "自动化规则"
+    },
+    {
       "description": "审计记录查询与导出",
       "name": "操作日志"
     },
@@ -32597,6 +34149,7 @@
         "型号库",
         "设备库",
         "告警管理",
+        "自动化规则",
         "操作日志",
         "平台设置"
       ]

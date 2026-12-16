@@ -83,6 +83,8 @@ ACTION_LABELS = {
     "brand.update": "修改品牌设置", "brand.enable": "开通贴牌", "brand.disable": "关闭贴牌",
     "brand.image_set": "上传品牌图片", "brand.image_delete": "删除品牌图片",
     "device_alias.create": "添加设备别名", "device_alias.delete": "删除设备别名",
+    "automation.rule_create": "新建规则", "automation.rule_rename": "规则改名", "automation.rule_draft_save": "保存规则草稿",
+    "automation.rule_draft_discard": "丢弃规则草稿", "automation.rule_delete": "删除规则草稿",
     "ai.chat_ask": "AI 问答提问", "notify.channel_auto_disable": "通知渠道自动停用",
 }
 
