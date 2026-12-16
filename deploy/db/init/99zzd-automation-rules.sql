@@ -101,8 +101,25 @@ END $$;
 REVOKE ALL ON FUNCTION auto_rule_lifecycle() FROM PUBLIC;
 CREATE OR REPLACE TRIGGER auto_rule_lifecycle BEFORE UPDATE ON auto_rule FOR EACH ROW EXECUTE FUNCTION auto_rule_lifecycle();
 
+-- 「有版本 = 发布过」：接口先插版本、再把规则指过去，中间那一刻是矛盾的，所以到事务末尾才查。
+-- 约束触发器没有 OR REPLACE，已有就不再建（改函数体即可，不能 DROP，原因见上）
+CREATE OR REPLACE FUNCTION auto_rule_version_used() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM auto_rule WHERE id = NEW.rule_id AND published_id IS NULL) THEN
+        RAISE EXCEPTION '规则 % 有了版本却还是草稿：插入版本和发布要在同一个事务里', NEW.rule_id USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION auto_rule_version_used() FROM PUBLIC;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'auto_rule_version_used' AND tgrelid = 'auto_rule_version'::regclass) THEN
+        CREATE CONSTRAINT TRIGGER auto_rule_version_used AFTER INSERT ON auto_rule_version
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION auto_rule_version_used();
+    END IF;
+END $$;
+
 -- ---------- 持续计时：一条规则 × 一个对象（设备 code；整站为空串）一行 ----------
--- 时间列全部由调用方用库的 now() 写。只在相位变化时写，另每 60 秒写一次 last_eval_at（R5b）。
+-- 时间列全部由调用方用库的 now() 写。相位或 unknown_since 变化时写，另每 60 秒写一次 last_eval_at（R5b）。
 CREATE TABLE IF NOT EXISTS auto_rule_state (
     rule_id       bigint NOT NULL REFERENCES auto_rule(id),
     subject       text   NOT NULL,

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "99zzd-automation-rules.sql"
 FWD, RB = ROOT / "deploy/db/init" / NAME, ROOT / "deploy/db/rollback" / NAME
 TABLES = ["auto_rule", "auto_rule_version", "auto_rule_state", "auto_rule_run", "auto_heartbeat", "auto_job", "cn_calendar", "auto_calendar_day"]
-FUNCS = ["auto_rule_disable", "auto_rule_version_guard", "auto_rule_lifecycle"]
+FUNCS = ["auto_rule_disable", "auto_rule_version_guard", "auto_rule_lifecycle", "auto_rule_version_used"]
 BACKUPS = ["auto_rule", "auto_rule_version", "auto_rule_run", "auto_job", "cn_calendar", "auto_calendar_day"]
 
 
@@ -85,7 +85,13 @@ class RulesDbTest(unittest.TestCase):
         rid = self.rule(name, **kw)
         vid = self.version(rid, sid=kw.get("sid"))
         self.assertEqual(self.api("UPDATE auto_rule SET status = 'enabled', published_id = %s, draft = NULL WHERE id = %s", vid, rid), 1)
+        self.commit_checks()
         return rid, vid
+
+    def commit_checks(self):
+        """事务末尾才查的约束现在就查（外层事务最后回滚，等不到提交）。"""
+        self.su.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        self.su.execute("SET CONSTRAINTS ALL DEFERRED")
 
     def alarm(self, rid, subject="zz-1"):
         return self.q("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at) "
@@ -224,6 +230,13 @@ class RulesDbTest(unittest.TestCase):
         with self.assertRaises(FK), self.su.transaction():   # 版本的站必须是规则的站
             self.version(rid, seq=2, sid=self.other)
         self.denied(None, "INSERT INTO auto_rule_run (rule_id, version_id, station_id, kind) VALUES (%s, %s, %s, 'fired')", rid, vid, self.other, err=FK)
+
+    def test_version_without_publish_rejected_at_commit(self):
+        rid = self.rule()
+        with self.assertRaises(self.E.CheckViolation), self.su.transaction():
+            self.version(rid)
+            self.commit_checks()
+        self.published("zz 正常发布")   # 先插版本、再指过去：能过
 
     def test_version_of_other_rule_rejected_everywhere(self):
         rid, _ = self.published()
