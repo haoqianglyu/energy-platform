@@ -16,6 +16,7 @@ import yaml
 from newco import api
 from newco import api_admin_rules as R
 from newco import rule_schema as S
+from newco.diag_task import lock_alarm_eval
 
 DSN = os.environ.get("TEST_DB_DSN")
 ROOT = Path(__file__).resolve().parents[1]
@@ -246,16 +247,24 @@ class RulesApiTest(RulesApiBase):
         self.req("A", "PUT", path, {"draft_rev": 2, "content": self.content(value=0.5)}, 200)
         self.assertEqual(self.q("SELECT draft -> 'trigger' ->> 'value', draft_rev FROM auto_rule WHERE id = %s", rid), ("0.5", 3))
         self.assertEqual(self.audits(), ["automation.rule_create", "automation.rule_draft_save"])   # 同一个人接着改只记一条
-        # 一直在改：按上次记审计的时间算，过了 10 分钟再记一条（审计只增不改，这里把窗口缩到 0 模拟）
-        with mock.patch.object(R, "AUDIT_DRAFT_EVERY", "0 seconds"):
-            self.req("A", "PUT", path, {"draft_rev": 3, "content": self.content()}, 200)
-        self.assertEqual(self.audits()[1:], ["automation.rule_draft_save"] * 2)
-        self.su.execute("UPDATE auto_rule SET draft_rev = 3 WHERE id = %s", (rid,))
         self.req("platform", "PUT", path, {"draft_rev": 3, "content": {}}, 200)                     # 没填完也能存
         self.assertEqual(self.audits()[-1], "automation.rule_draft_save")
         self.req("A", "PUT", path, {"draft_rev": 4, "content": {"a": "x" * 70000}}, 413)
         self.req("A", "PUT", path, {"draft_rev": 4, "content": {"a": "\u0000"}}, 422)
         self.assertEqual(self.q("SELECT draft_rev FROM auto_rule WHERE id = %s", rid)[0], 4)
+
+    def test_draft_audit_window(self):
+        """窗口按上次记审计的时间算，不按上次保存：一直在改的也每 10 分钟有一条。"""
+        for logged, want in (("11 minutes", 1), ("9 minutes", 0)):
+            with self.subTest(logged=logged):
+                rid = self.create("zz " + logged)["id"]
+                self.su.execute("UPDATE auto_rule SET draft = '{}', draft_by = %s, draft_at = now() - interval '1 minute' WHERE id = %s", (self.uid["A"], rid))
+                self.su.execute("INSERT INTO audit_log (at, actor_id, action, target_type, target_id, station_id) VALUES (now() - %s::interval, %s, 'automation.rule_draft_save', 'auto_rule', %s, %s)",
+                                (logged, self.uid["A"], str(rid), self.s1))
+                n = len(self.audits())
+                for rev in (1, 2):   # 记过一条以后，窗口内接着存不再记
+                    self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": rev, "content": self.content()}, 200)
+                self.assertEqual(len(self.audits()) - n, want)
 
     def test_any_json_is_4xx_not_500(self):
         """原始 HTTP 请求体：NUL、孤立代理字符、极大数、超深嵌套、超限；新建、存草稿、改名都不 500、不留半截数据。"""
@@ -343,8 +352,8 @@ class RulesApiTest(RulesApiBase):
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
-class ConcurrentTest(unittest.TestCase):
-    """真连接、真提交：先占住规则行，等请求都排上队再一起放开。"""
+class ConcurrentBase(unittest.TestCase):
+    """真连接、真提交：先占住规则行（或站锁 7202），等请求都排上队再一起放开。"""
     def setUp(self):
         import psycopg
 
@@ -356,26 +365,32 @@ class ConcurrentTest(unittest.TestCase):
         self.uid = uid = su.execute("INSERT INTO users (login, display_name, password_hash) VALUES (%s, 'zz', 'x') RETURNING id", ("zz-ru-" + uuid.uuid4().hex[:8],)).fetchone()[0]
         su.execute("INSERT INTO user_scopes (user_id, role) VALUES (%s, 'platform_admin')", (uid,))
         su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')", (auth.token_hash(self.tok), uid))
-        self.rid = rid = su.execute("INSERT INTO auto_rule (tenant_id, station_id, name, draft, draft_rev) VALUES (%s, %s, %s, '{}', 1) RETURNING id",
-                                    (tenant, self.sid, "zz " + uuid.uuid4().hex[:8])).fetchone()[0]
+        self.tenant, self.rids = tenant, []
+        self.rid = self.add_rule()
 
         def clean():
             with su.transaction():
                 su.execute("SET LOCAL session_replication_role = replica")   # 版本只增不改、和规则互相引用：清测试数据时绕过
-                for t, k in (("auto_rule_run", "rule_id"), ("auto_rule_version", "rule_id"), ("auto_rule", "id")):
-                    su.execute(f"DELETE FROM {t} WHERE {k} = %s", (rid,))
+                for t, k in (("auto_rule_state", "rule_id"), ("auto_rule_run", "rule_id"), ("auto_rule_version", "rule_id"), ("auto_rule", "id")):
+                    su.execute(f"DELETE FROM {t} WHERE {k} = ANY(%s)", (self.rids,))
             su.execute("DELETE FROM auth_session WHERE user_id = %s", (uid,))
             su.execute("DELETE FROM user_scopes WHERE user_id = %s", (uid,))
             su.execute("UPDATE users SET status = 'disabled' WHERE id = %s", (uid,))   # 审计只追加、引用着账号，删不掉
         self.addCleanup(clean)
+
+    def add_rule(self, draft="{}"):
+        rid = self.su.execute("INSERT INTO auto_rule (tenant_id, station_id, name, draft, draft_rev) VALUES (%s, %s, %s, %s, 1) RETURNING id",
+                              (self.tenant, self.sid, "zz " + uuid.uuid4().hex[:8], draft)).fetchone()[0]
+        self.rids.append(rid)
+        return rid
 
     def publish(self):
         with self.su.transaction():
             vid = self.su.execute("INSERT INTO auto_rule_version (rule_id, station_id, seq, content, sentence) VALUES (%s, %s, 1, '{}', 'zz') RETURNING id", (self.rid, self.sid)).fetchone()[0]
             self.su.execute("UPDATE auto_rule SET status = 'enabled', published_id = %s, draft_base_id = %s WHERE id = %s", (vid, vid, self.rid))
 
-    def together(self, calls):
-        """calls：（方法，路径，请求体）或 'disable'（停用函数）。返回各自的状态码（停用成功 = 200）。"""
+    def together(self, calls, station=False):
+        """calls：（方法，路径，请求体[，规则 id]）或 'disable'（停用函数）。station = 占站锁，不占规则行。返回各自的状态码（停用成功 = 200）。"""
         import psycopg
         from fastapi.testclient import TestClient
         from psycopg_pool import ConnectionPool
@@ -390,11 +405,14 @@ class ConcurrentTest(unittest.TestCase):
                 return 200
             cl = TestClient(api.app)
             cl.cookies.set(auth.COOKIE, self.tok)
-            return cl.request(call[0], f"/api/admin/projects/{self.sid}/automation/rules/{self.rid}{call[1]}", json=call[2]).status_code
+            return cl.request(call[0], f"/api/admin/projects/{self.sid}/automation/rules/{call[3] if len(call) > 3 else self.rid}{call[1]}", json=call[2]).status_code
         with ConnectionPool(DSN, min_size=n, max_size=n, kwargs={"autocommit": True, "application_name": app}, configure=lambda c: c.execute("SET ROLE newco_api") and None) as pool, \
                 mock.patch.object(api, "pool", pool), mock.patch.dict(os.environ, {"AUTOMATION_RULES": "1"}), ThreadPoolExecutor(n) as ex:
             with psycopg.connect(DSN) as hold:
-                hold.execute("SELECT 1 FROM auto_rule WHERE id = %s FOR UPDATE", (self.rid,))
+                if station:
+                    lock_alarm_eval(hold, self.sid)
+                else:
+                    hold.execute("SELECT 1 FROM auto_rule WHERE id = %s FOR UPDATE", (self.rid,))
                 jobs, end, waiting = [ex.submit(one, x) for x in calls], time.monotonic() + 20, 0
                 while waiting < n and time.monotonic() < end:
                     time.sleep(0.05)
@@ -405,6 +423,9 @@ class ConcurrentTest(unittest.TestCase):
     def row(self, cols):
         return self.su.execute(f"SELECT {cols} FROM auto_rule WHERE id = %s", (self.rid,)).fetchone()
 
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class ConcurrentTest(ConcurrentBase):
     def test_same_rev_only_one_save_wins(self):
         got = self.together([("PUT", "/draft", {"draft_rev": 1, "content": {"who": i}}) for i in range(4)])
         self.assertEqual(sorted(got), [200, 409, 409, 409])
