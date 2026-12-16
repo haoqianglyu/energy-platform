@@ -66,6 +66,27 @@ async function uploadProfileImport(params, file) {
   return json
 }
 
+// 上传网关程序包：请求体就是文件字节。用 XHR 是为了显示进度
+function uploadOtaArtifact(rid, sha256, file, onProgress) {
+  const path = `/admin/ota/releases/${rid}/artifacts/${sha256}`
+  if (useMock()) return req('PUT', path, {}).then((r) => { onProgress?.(100); return r })
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    x.open('PUT', BASE + path)
+    x.setRequestHeader('Accept', 'application/json')
+    x.setRequestHeader('Content-Type', 'application/octet-stream')
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.floor((e.loaded / e.total) * 100)) }
+    x.onerror = x.ontimeout = x.onabort = () => reject(new ApiError(0, '回复没收全'))
+    x.onload = () => {
+      let json = null
+      try { json = JSON.parse(x.responseText) } catch { /* 不是 JSON 按状态码报 */ }
+      if (x.status >= 200 && x.status < 300 && json?.uploaded) resolve(json)
+      else reject(new ApiError(x.status >= 300 ? x.status : 0, detailText(json, x.status), json?.code))
+    }
+    x.send(file)
+  })
+}
+
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '')).toString()
 export const api = {
   agents: (params = {}) => req('GET', `/admin/agents?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}；下拉用 view=brief
@@ -259,6 +280,12 @@ export const api = {
   saveAgentBrand: (id, b) => req('PATCH', `/admin/agents/${id}/brand`, b),
   putBrandImage: (id, kind, png_base64) => req('PUT', `/admin/agents/${id}/brand/images/${kind}`, { png_base64 }),
   deleteBrandImage: (id, kind) => req('DELETE', `/admin/agents/${id}/brand/images/${kind}`),
+  // 网关远程升级（开关 GATEWAY_OTA，关时 404；只给平台管理员）
+  otaReleases: (params = {}) => req('GET', `/admin/ota/releases?${qs(params)}`),
+  createOtaRelease: (b) => req('POST', '/admin/ota/releases', b),
+  uploadOtaArtifact,
+  yankOtaRelease: (id, b) => req('POST', `/admin/ota/releases/${id}/yank`, b),
+  gatewayOta: (id) => req('GET', `/admin/gateways/${id}/ota`),
   exportAudit,
 }
 

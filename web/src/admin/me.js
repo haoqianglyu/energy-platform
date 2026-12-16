@@ -40,6 +40,7 @@ export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 // ['newco.mockAiImport'] = '1' 模拟 PROFILE_AI_IMPORT 开（型号详情「AI 导入」和任务页，P2-30b；假数据在 mockImport.js）
 // ['newco.mockPointTypes'] = '1' 模拟 POINT_TYPES_EXT 开（点表上传认 uint32 / int32 和「位」列，P2-27b；假数据的上传预演 mockModels.js 也读它）
 // ['newco.mockAutomation'] = '1' 模拟 AUTOMATION_RULES 开（项目详情「自动化」页签；假数据在 mockRules.js，按角色模拟时也认）
+// ['newco.mockOta'] = '1' 模拟 GATEWAY_OTA 开（网关升级页、网关抽屉「程序升级」；假数据在 mockOta.js）
 const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
 /** 按角色模拟时补上自动化：平台 / 服务商管理员可写，其余只读（authz.py ADMIN_CAPS） */
 const withRules = (m) => (!mockFlag('newco.mockAutomation') ? m : { ...m, features: { ...m.features, automation: true },
@@ -48,7 +49,7 @@ const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理�
   features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow'), energy_config: mockFlag('newco.mockEnergy'), model_spec: mockFlag('newco.mockModelSpec'),
     ...(mockFlag('newco.mockPointTypes') ? { point_types_ext: true } : {}), ...(mockFlag('newco.mockAiChat') ? { ai_chat: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}),
     ...(mockFlag('newco.mockAgentModels') ? { agent_models: true } : {}), ...(mockFlag('newco.mockAiImport') ? { profile_ai_import: true } : {}), ...(mockFlag('newco.mockModelReview') ? { model_review: true } : {}),
-    ...(mockFlag('newco.mockAutomation') ? { automation: true } : {}), ...(mockFlag('newco.mockAddressEdit') ? { station_address_edit: true } : {}) },   // P2-27b：同后端，关时不出现这个键
+    ...(mockFlag('newco.mockOta') ? { gateway_ota: true } : {}), ...(mockFlag('newco.mockAutomation') ? { automation: true } : {}), ...(mockFlag('newco.mockAddressEdit') ? { station_address_edit: true } : {}) },   // P2-27b：同后端，关时不出现这个键
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
   // registry 不再对应菜单（P1-10 删了设备库菜单），硬件详情还要它，单独给；licenses 也不对应菜单，项目详情的许可卡片要它（P1-12 截图 / 手机端检查）
   caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['licenses', { access: 'rw', scope: 'platform' }], ['twin_layout', { access: 'rw', scope: 'platform' }], ...(mockFlag('newco.mockAutomation') ? [['automation', { access: 'rw', scope: 'platform' }]] : []), ['account', { access: 'rw', scope: 'self' }]])) })
