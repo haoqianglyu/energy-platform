@@ -141,7 +141,7 @@ export function rulesApi(method, p, q, body, me, visible) {
     r.name = body.name; return ok(out(r))
   }
   if (m[3] === 'publish') {
-    if (!['draft', 'enabled', 'disabled'].includes(body.seen_status) || !(body.seen_seq === null || (Number.isInteger(body.seen_seq) && body.seen_seq > 0))) return err(422, 'seen_status, seen_seq', 'validation_failed')
+    if (!['draft', 'enabled', 'disabled'].includes(body.seen_status) || !(body.seen_seq === null || (Number.isInteger(body.seen_seq) && body.seen_seq > 0 && body.seen_seq < 2 ** 31))) return err(422, 'seen_status, seen_seq', 'validation_failed')
     if (stale(body.draft_rev)) return stale(body.draft_rev)
     if (!r.draft) return err(409, '没有改动可以发布', 'state_changed')
     if (body.seen_status !== r.status) return err(409, `${r.status === 'disabled' ? '规则刚被停用了' : '规则的状态刚变了'}，请刷新，看过现在的情况再发布`, 'state_changed')
