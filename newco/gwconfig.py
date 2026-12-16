@@ -16,6 +16,7 @@ systemd 拉起）→ 回执。任何一步失败都保持旧配置并回执原�
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -642,6 +643,7 @@ def peek(cfg: dict, version: str):
 
 class Runtime:
     """网关进程里的云端配置：启动加载 current、配置线程（收包 / 观察窗 / 补发回执）。"""
+    hold = staticmethod(lambda: False)   # 为真时收到的配置包先留在队列里（正在试运行新版本程序），gateway 换成真的
 
     def __init__(self, cfg: dict, version: str, factory=None):
         c = cfg["cloud"]
@@ -677,10 +679,13 @@ class Runtime:
     def submit(self, payload: bytes) -> None:
         if not payload:
             return   # 保留消息被清空
-        try:
-            self.inbox.put_nowait(payload)
-        except queue.Full:
-            log.warning("配置包积压，丢弃")
+        while True:
+            try:
+                return self.inbox.put_nowait(payload)
+            except queue.Full:       # 丢最旧的：试运行新程序期间包都留着，每次重连旧的保留消息又来一遍，不能把后到的新包挤掉
+                log.warning("配置包积压，丢掉最旧的一份")
+                with contextlib.suppress(queue.Empty):
+                    self.inbox.get_nowait()
 
     def loop(self, stop, connected, publish_ack, restart) -> None:
         ap = self.ap
@@ -697,6 +702,9 @@ class Runtime:
                     restart()
                     return
                 if ap.state.get("pending_ack"):   # 未确认的回执（如重启前的 rolled_back）先发出去，新包留在队列里等
+                    stop.wait(1)
+                    continue
+                if self.hold():
                     stop.wait(1)
                     continue
                 try:

@@ -247,6 +247,17 @@ class BufferFormatTest(Dir):
             self.assertEqual(db.execute("SELECT count(*) FROM sample").fetchone()[0], 1 if tag == "fmt2" else 2)
             db.close()
 
+    def test_set_aside_refuses_when_lockless_holder(self):
+        """不拿锁的（0.3.0、sqlite3 命令行）开着、提交还在 WAL 里：不挪。"""
+        Buffer(self.db, "gw").close()
+        self.put(format="2")
+        other = sqlite3.connect(self.db)
+        self.addCleanup(other.close)
+        other.execute("INSERT INTO meta VALUES ('x', '1')")
+        other.commit()
+        with self.assertRaisesRegex(RuntimeError, "另一个进程"):
+            Buffer(self.db, "gw")
+
     def test_set_aside_waits_for_other_process(self):
         """别的进程还开着新格式的库、提交还在 WAL 里：不挪，数据一条不少；等它关了再挪。"""
         Buffer(self.db, "gw").close()

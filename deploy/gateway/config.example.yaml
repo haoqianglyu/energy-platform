@@ -54,3 +54,7 @@ uplink:
 time:
   mode: auto                          # auto（查内核 NTP 同步状态）/ assume_synced
   unsynced_hold_max_s: 900            # 连上云端 15 min 仍未对时 → 带 UNSYNCED 标记照发
+
+ota:                                  # 程序远程升级
+  enabled: false                      # true 才收升级指令；现场要停掉远程升级就改回 false 并重启采集服务
+  base_url: ""                        # 下载地址前缀（https）；空 = https://<mqtt.host>
