@@ -7,6 +7,14 @@
 
 - `GET /api/admin/profile-imports/{import_id}` 等返回的 `pending` 变少：两遍一致、只是把握不大（flag 只有 `low_conf`）的量程、读写，以及有原文出处的数据类型、功能码，不再要求确认。格上的值和 `flag` 照旧返回。请求和响应的结构没变。
 
+## 2026-12-16 · 自动化 A 期 R4b：提醒类规则（二）发布、版本、停用、运行记录（开关 `AUTOMATION_RULES`，默认 0）
+
+「自动化规则」分组多 7 个接口，都在 `/api/admin/projects/{station_id}/automation/rules/{rid}` 下，开关关时 404：
+- `POST /publish`（带 `draft_rev`）：有错 422 `rule_invalid`，`detail` 是问题清单；停用中的规则发布后一并启用。`POST /rollback`（`confirm` = 规则名）：旧内容按现在的设备重新校验，启用 / 停用不变，草稿不动。
+- `POST /disable`（原因必填）：开着的告警一起结束，返回结束了几条。`POST /enable`：从头计时。
+- `GET /versions`、`GET /versions/{seq}`、`GET /runs`（游标分页）：只读角色也能看；从没发布过的规则对只读角色 404。
+- 启用的规则到上限 409 `rule_limit`：每站 200 条，或 `AUTOMATION_QUOTA_PER_STATION`（0 = 不限）。
+
 ## 2026-12-16 · 自动化 A 期 R4a：提醒类规则（一）（开关 `AUTOMATION_RULES`，默认 0）
 
 开关关时整组 404，`GET /api/admin/me` 和之前一字不差；开时 `caps` 和 `features` 各多一个 `automation`，操作日志类别筛选多 `automation`（关时照旧 400）。新分组「自动化规则」8 个接口，都在 `/api/admin/projects/{station_id}/automation` 下：
@@ -312,6 +320,7 @@
   - **破坏性变更**：去掉字段 `issues`（schema 2 布局的编译提醒清单，原样带节点 id / 引用）。看板前端从没用过这个字段（3D 场景打印的是前端自己的提示）；逐项清单只在管理平台孪生图接口按编辑权限给。依据计划 §3.2、§4.3 和 #132 Opus 老问题 1，把关人在 PR-9a 任务里确认。
 - 布局文件里的悬空引用（指向图上没有的设备 / 管道：`part_of` / `select` / `status_of`、2D 坐标 / 标签 / 母管 / 走线、3D 走线 / 线缆 / 分镜、旧格式的 `signals`）读的时候逐项去掉，不再原样进看板布局。管理平台孪生图接口的问题清单多一个问题码 `ref_dangling`（提示级，只写位置和条数；只读角色也能看到）。
 - 新命令 `python -m newco.twin_import`（不是接口）：把孪生图文件导入数据库并发布，走管理平台导入 → 发布同一套权限、校验和审计。
+
 ## 2026-12-10 · P1-20：点表上传预演（自动生成轮询块）
 
 - 新接口 `POST /api/admin/models/profile-plan`（分组「型号库」）：只算不存、不记审计。权限同「导入点表草稿」（能力表 `models` 写：只有平台管理员；代理商管理员和客户侧 403，演示账号 403）。请求体 `{byte_order?, manual?, points: [{row?, fc?, addr, key, type, unit, scale?, interval_s?, range?, counter?, note?}]}`，测点行 1–1000 条，未知字段 422。
