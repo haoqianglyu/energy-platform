@@ -101,6 +101,7 @@ services:
       - ./deploy/db/init/99zzi-gateway-ota.sql:/docker-entrypoint-initdb.d/99zzi-gateway-ota.sql:ro    # 网关远程升级：发布版本 / 包 / 任务 / 每台进度 / 指令序号
       - ./deploy/db/init/99zzj-ota-alarm.sql:/docker-entrypoint-initdb.d/99zzj-ota-alarm.sql:ro    # 网关远程升级：确认后又反复崩溃换回旧版的也开告警
       - ./deploy/db/init/99zzk-ota-resume.sql:/docker-entrypoint-initdb.d/99zzk-ota-resume.sql:ro    # 网关远程升级：任务「继续」的时刻
+      - ./deploy/db/init/99zzl-ota-retry.sql:/docker-entrypoint-initdb.d/99zzl-ota-retry.sql:ro    # 网关远程升级：重试时撤掉上一次留在 broker 上的指令
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

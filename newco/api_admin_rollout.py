@@ -4,6 +4,9 @@ GET  /api/admin/ota/rollouts                任务列表
 POST /api/admin/ota/rollouts/preview        按范围算出哪些网关能升、分几批、哪些不能升和原因，不落库
 POST /api/admin/ota/rollouts                建任务（草稿，不发任何指令）
 GET  /api/admin/ota/rollouts/{id}           任务详情：每台网关的进度，能不能放行下一批、为什么
+POST …/{id}/start | advance | pause | resume | cancel              开始（放行第一批）、放行下一批、暂停、继续、取消
+POST …/{id}/targets/{gateway_id}/retry | reviewed                  重试一台、标记「数据变差已看过」
+GET  /api/admin/gateways/{id}/ota           一台网关的程序版本和最近 20 次升级
 
 这里只写库；签指令、发指令、收回执、自动暂停都在 configd（newco/otad.py）。
 """
@@ -15,12 +18,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi import Path as PathParam
+from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
 from . import api_admin_ota as O
 from . import listing
+from .api_admin_configpush import HEARTBEAT_S
 from .api_admin_ota import _F, NO_NUL
 from .apidoc import T
 from .audit import audit
@@ -33,10 +38,12 @@ LAB_STATION = "st-lab-01"                    # 没指定第一台时，先升实
 SOAK_S = {1: 24 * 3600}                      # 第一批之后看满一昼夜，其余批之后两小时
 SOAK_REST_S = 2 * 3600
 MAX_IDS = 500
+RETRYABLE = (*BAD, "inconclusive", "skipped")
 
 router = APIRouter(route_class=O._GatedRoute)
 
 RolloutId = Annotated[int, PathParam(ge=1, description="升级任务 id")]
+GwPath = Annotated[str, PathParam(min_length=1, max_length=64, pattern=NO_NUL, description="网关编号")]
 RStatus = Literal["draft", "running", "paused", "done", "cancelled"]
 Ids = Annotated[list[Annotated[int, Field(ge=1, le=2**62)]], Field(max_length=MAX_IDS)]
 Gw = Annotated[str, Field(min_length=1, max_length=64, pattern=NO_NUL)]
@@ -169,6 +176,61 @@ class RolloutDetail(RolloutOut):
     can_advance: bool = _F("现在能放行下一批")
     advance_blockers: list[str] = _F("为什么还不能放行，逐条")
     soak_until: str | None = _F("这一批的观察期到什么时候；还没全出结果、或没有下一批时为空")
+
+
+class RolloutConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": "0.4.1"}]})
+    confirm: str = _F("二次确认：输入版本号", max_length=20)
+
+
+class RolloutAdvance(RolloutConfirm):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": "0.4.1", "stage": 2}]})
+    stage: int = _F("要放行第几批，必须是当前批号加一（防止连点两次放出两批）", ge=2, le=4)
+
+
+class RolloutPause(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"reason": "现场在检修"}]})
+    reason: str = _F("为什么暂停", min_length=1, max_length=400, pattern=NO_NUL)
+
+
+class RolloutCancel(RolloutConfirm):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": "0.4.1", "reason": "换新版本"}]})
+    reason: str = _F("为什么取消", min_length=1, max_length=400, pattern=NO_NUL)
+
+
+class RetryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": "gw-lab-01"}]})
+    confirm: str = _F("二次确认：输入网关编号", max_length=64)
+
+
+class ReviewedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"note": "现场在换表，正常"}]})
+    note: str = _F("备注，记进操作日志", default="", max_length=400, pattern=NO_NUL)
+
+
+_EX_H = {"rollout_id": 5, "from_version": "0.4.0", "to_version": "0.4.1", "status": "confirmed", "reason": "", "finished_at": "2026-12-20T10:55:00+08:00"}
+
+
+class GatewayOtaHistory(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [_EX_H]})
+    rollout_id: int = _F("升级任务 id")
+    from_version: str | None = _F("升级前的版本")
+    to_version: str = _F("目标版本")
+    status: str = _F("同任务详情里每台的 status")
+    reason: str = _F("原因")
+    finished_at: str | None = _F("出结果的时间")
+
+
+class GatewayOtaOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"sw_version": "0.4.1", "arch": "aarch64", "python": "3.13", "caps_ok": True, "online": True,
+                                                               "ota": {"slot": "b", "prev": "0.4.0", "floor": "0.4.0"}, "history": [_EX_H]}]})
+    sw_version: str | None = _F("程序版本；没报过为空")
+    arch: str | None = _F("架构")
+    python: str | None = _F("Python 小版本")
+    caps_ok: bool = _F("网关开启了远程升级")
+    online: bool = _F("现在在线")
+    ota: dict = _F("网关自报：slot 在用哪个槽位、prev 另一个槽位里的版本、floor 最低允许版本；没报过为空对象")
+    history: list[GatewayOtaHistory] = _F("最近 20 次升级，新的在前；不含还没轮到的")
 
 
 # ---------- 挑网关 ----------
@@ -379,3 +441,201 @@ def ota_rollout(rollout_id: RolloutId, request: Request):
     """任务、每台网关的进度，以及现在能不能放行下一批。"""
     with A.pool.connection() as c:
         return _detail(c, rollout_id)
+
+
+# ---------- 推进 ----------
+_ACT_ERRS = ((400, "confirm 不对（confirm_required）"), (409, "任务状态对不上（state_changed）"))
+
+
+def _confirm(got: str, want: str, what: str) -> None:
+    if got != want:
+        raise ApiError(400, f"请输入{what}确认", "confirm_required")
+
+
+def _locked(c, rid: int) -> dict:
+    """锁住任务行。configd 改任务状态也先锁它；网关行这里不锁（configd 的次序是先网关、再任务里的那一行）。"""
+    r = c.execute("SELECT o.status, o.stage, o.stage_sizes, o.release_id, o.allow_downgrade, r.version FROM gateway_rollout o JOIN gateway_release r ON r.id = o.release_id "
+                  "WHERE o.id = %s FOR UPDATE OF o", (rid,)).fetchone()
+    if not r:
+        raise ApiError(404, "升级任务不存在", "not_found")
+    return dict(zip(("status", "stage", "sizes", "release_id", "allow_downgrade", "version"), r))
+
+
+def _must(o: dict, *status: str) -> None:
+    if o["status"] not in status:
+        now = {"draft": "还没开始", "running": "正在进行", "paused": "暂停着", "done": "已经做完", "cancelled": "已经取消"}[o["status"]]
+        raise ApiError(409, f"任务{now}，刷新后再看", "state_changed")
+
+
+def _alive(c) -> None:
+    r = c.execute("SELECT beat_at > now() - make_interval(secs => %s) FROM configd_heartbeat WHERE id = 1", (HEARTBEAT_S,)).fetchone()
+    if not (r and r[0]):
+        raise ApiError(503, "下发服务 configd 没在运行，指令不会发出", "configd_unavailable")
+
+
+def _queue(c, rid: int, o: dict, stage: int) -> list[str]:
+    """放行一批：逐台再查一遍（建任务到现在可能过了好几天），能升的排队，不能升的记 skipped。返回排上队的。"""
+    rel = _release(c, o["release_id"])
+    ids = [r[0] for r in c.execute("SELECT gateway_id FROM gateway_rollout_target WHERE rollout_id = %s AND stage = %s AND status = 'pending' ORDER BY ord",
+                                   (rid, stage)).fetchall()]
+    why = {g["id"]: why_not(g, rel, o["allow_downgrade"]) for g in _gateways(c, "g.id = ANY(%(gw)s::text[])", {"gw": ids})}
+    if stage == 1 and (w := next(filter(None, why.values()), None)):
+        raise ApiError(409, [f"第一台 {ids[0]} 现在不能升：{w[1]}。重新建一个任务"], "not_ready")
+    for gw in ids:
+        st, reason = ("skipped", f"放行时不能升：{why[gw][1]}"[:500]) if why[gw] else ("queued", "")
+        c.execute("UPDATE gateway_rollout_target SET status = %s, reason = %s, finished_at = CASE WHEN %s = 'skipped' THEN now() END, updated_at = now() "
+                  "WHERE rollout_id = %s AND gateway_id = %s", (st, reason, st, rid, gw))
+    return [gw for gw in ids if not why[gw]]
+
+
+@router.post(BASE + "/{rollout_id}/start", tags=[T.DEVICES], response_model=RolloutDetail, summary="开始网关升级",
+             responses=O._errs((400, "confirm 不对（confirm_required）"),
+                               (409, "不是草稿（state_changed）；已有在跑或暂停的任务（rollout_active）；版本下架了（release_not_ready）；第一台现在不能升（not_ready）"),
+                               (503, "configd 没在运行（configd_unavailable）")), openapi_extra=O._doc(True))
+def ota_rollout_start(rollout_id: RolloutId, body: RolloutConfirm, request: Request):
+    """放行第一批（一台）。指令由 configd 在任务的时段里发。审计 `ota.rollout_start`。"""
+    try:
+        with A.pool.connection() as c, c.transaction():
+            o = _locked(c, rollout_id)
+            _confirm(body.confirm, o["version"], "版本号")
+            _must(o, "draft")
+            _alive(c)
+            c.execute("UPDATE gateway_rollout SET status = 'running', stage = 1, started_at = now(), stage_started_at = now(), updated_at = now() WHERE id = %s", (rollout_id,))
+            gws = _queue(c, rollout_id, o, 1)
+            audit(c, request, "ota.rollout_start", "gateway_rollout", rollout_id, {"version": o["version"], "first": gws[0]}, platform_only=True)
+            return _detail(c, rollout_id)
+    except pg_errors.UniqueViolation:
+        raise ApiError(409, "已有在跑或暂停的升级任务，先等它走完或取消", "rollout_active") from None
+
+
+@router.post(BASE + "/{rollout_id}/advance", tags=[T.DEVICES], response_model=RolloutDetail, summary="放行下一批网关升级",
+             responses=O._errs((400, "confirm 不对（confirm_required）"),
+                               (409, "批号对不上（state_changed）；还不能放行，detail 是原因清单（not_ready）；版本下架了（release_not_ready）"),
+                               (503, "configd 没在运行（configd_unavailable）")), openapi_extra=O._doc(True))
+def ota_rollout_advance(rollout_id: RolloutId, body: RolloutAdvance, request: Request):
+    """这一批全出结果、失败不到门槛、没有要看的、观察期满了才放。现在已经不能升的记 skipped。审计 `ota.rollout_advance`。"""
+    try:
+        with A.pool.connection() as c, c.transaction():
+            o = _locked(c, rollout_id)
+            _confirm(body.confirm, o["version"], "版本号")
+            if body.stage != o["stage"] + 1:
+                raise ApiError(409, f"现在是第 {o['stage']} 批，刷新后再看", "state_changed")
+            if why := _detail(c, rollout_id)["advance_blockers"]:
+                raise ApiError(409, why, "not_ready")
+            _alive(c)
+            c.execute("UPDATE gateway_rollout SET stage = %s, stage_started_at = now(), stage_done_at = NULL, updated_at = now() WHERE id = %s", (body.stage, rollout_id))
+            gws = _queue(c, rollout_id, o, body.stage)
+            audit(c, request, "ota.rollout_advance", "gateway_rollout", rollout_id, {"version": o["version"], "stage": body.stage, "count": len(gws)}, platform_only=True)
+            return _detail(c, rollout_id)
+    except pg_errors.UniqueViolation:
+        raise ApiError(409, "有网关刚进了另一次升级，刷新后再看", "state_changed") from None
+
+
+@router.post(BASE + "/{rollout_id}/pause", tags=[T.DEVICES], response_model=RolloutDetail, summary="暂停网关升级",
+             responses=O._errs((409, "没在跑（state_changed）")), openapi_extra=O._doc(True))
+def ota_rollout_pause(rollout_id: RolloutId, body: RolloutPause, request: Request):
+    """没发的不再发，已经发出去的让它们走完。审计 `ota.rollout_pause`。"""
+    with A.pool.connection() as c, c.transaction():
+        o = _locked(c, rollout_id)
+        _must(o, "running")
+        c.execute("UPDATE gateway_rollout SET status = 'paused', pause_reason = %s, updated_at = now() WHERE id = %s", (f"管理员暂停：{body.reason}", rollout_id))
+        audit(c, request, "ota.rollout_pause", "gateway_rollout", rollout_id, {"version": o["version"], "reason": body.reason}, platform_only=True)
+        return _detail(c, rollout_id)
+
+
+@router.post(BASE + "/{rollout_id}/resume", tags=[T.DEVICES], response_model=RolloutDetail, summary="继续网关升级",
+             responses=O._errs((400, "confirm 不对（confirm_required）"), (409, "没暂停着（state_changed）；版本下架了（release_not_ready）"),
+                               (503, "configd 没在运行（configd_unavailable）")), openapi_extra=O._doc(True))
+def ota_rollout_resume(rollout_id: RolloutId, body: RolloutConfirm, request: Request):
+    """接着发。到现在为止的失败（包括暂停期间新出的）算管理员看过了，不会因为它们再自动暂停。审计 `ota.rollout_resume`。"""
+    with A.pool.connection() as c, c.transaction():
+        o = _locked(c, rollout_id)
+        _confirm(body.confirm, o["version"], "版本号")
+        _must(o, "paused")
+        _release(c, o["release_id"])
+        _alive(c)
+        was, failed = c.execute("SELECT pause_reason, (SELECT count(*) FROM gateway_rollout_target t WHERE t.rollout_id = o.id AND t.status = ANY(%s)) "
+                                "FROM gateway_rollout o WHERE o.id = %s", (list(BAD), rollout_id)).fetchone()
+        c.execute("UPDATE gateway_rollout SET status = 'running', pause_reason = '', resumed_at = now(), updated_at = now() WHERE id = %s", (rollout_id,))
+        audit(c, request, "ota.rollout_resume", "gateway_rollout", rollout_id, {"version": o["version"], "was": was, "failed": failed}, platform_only=True)
+        return _detail(c, rollout_id)
+
+
+@router.post(BASE + "/{rollout_id}/cancel", tags=[T.DEVICES], response_model=RolloutDetail, summary="取消网关升级", responses=O._errs(*_ACT_ERRS), openapi_extra=O._doc(True))
+def ota_rollout_cancel(rollout_id: RolloutId, body: RolloutCancel, request: Request):
+    """不能恢复。没发的不发，正在下载安装的由 configd 叫停，试运行中的让它自己走完。已经升好的不退回。审计 `ota.rollout_cancel`。"""
+    with A.pool.connection() as c, c.transaction():
+        o = _locked(c, rollout_id)
+        _confirm(body.confirm, o["version"], "版本号")
+        _must(o, "draft", "running", "paused")
+        c.execute("UPDATE gateway_rollout SET status = 'cancelled', finished_at = now(), updated_at = now() WHERE id = %s", (rollout_id,))
+        audit(c, request, "ota.rollout_cancel", "gateway_rollout", rollout_id, {"version": o["version"], "reason": body.reason}, platform_only=True)
+        return _detail(c, rollout_id)
+
+
+def _target(c, rid: int, gw: str) -> tuple:
+    """锁住任务里的这一台：(id, 批号, 状态, 要不要看, 网关所在项目)。"""
+    r = c.execute("SELECT t.id, t.stage, t.status, t.needs_review, g.station_id FROM gateway_rollout_target t JOIN gateway g ON g.id = t.gateway_id "
+                  "WHERE t.rollout_id = %s AND t.gateway_id = %s FOR UPDATE OF t", (rid, gw)).fetchone()
+    if not r:
+        raise ApiError(404, "任务里没有这台网关", "not_found")
+    return r
+
+
+def _target_out(c, rid: int, gw: str) -> dict:
+    return next(t for t in _targets(c, rid) if t["gateway_id"] == gw)
+
+
+@router.post(BASE + "/{rollout_id}/targets/{gateway_id}/retry", tags=[T.DEVICES], response_model=RolloutTargetOut, summary="重试一台网关的升级",
+             responses=O._errs((400, "confirm 不对（confirm_required）"),
+                               (409, "任务结束了、这台不在可重试的状态或现在不能升（state_changed）；有另一次升级没走完（ota_in_progress）；版本下架了（release_not_ready）"),
+                               (503, "configd 没在运行（configd_unavailable）")), openapi_extra=O._doc(True))
+def ota_target_retry(rollout_id: RolloutId, gateway_id: GwPath, body: RetryBody, request: Request):
+    """失败、退回、超时、跳过的可以重试：重新排队，由 configd 撤掉旧指令、签一条新的。任务暂停着也能点，继续以后才发。审计 `ota.target_retry`。"""
+    try:
+        with A.pool.connection() as c, c.transaction():
+            o = _locked(c, rollout_id)
+            _must(o, "running", "paused")
+            tid, stage, status, _, sid = _target(c, rollout_id, gateway_id)
+            _confirm(body.confirm, gateway_id, "网关编号")
+            if status not in RETRYABLE or stage > o["stage"]:
+                raise ApiError(409, "这台现在不能重试，刷新后再看", "state_changed")
+            rel = _release(c, o["release_id"])
+            _alive(c)
+            if why := why_not(_gateways(c, "g.id = %(gw)s", {"gw": gateway_id})[0], rel, o["allow_downgrade"]):
+                raise ApiError(409, f"这台现在不能升：{why[1]}", "ota_in_progress" if why[0] == "busy" else "state_changed")
+            c.execute("UPDATE gateway_rollout_target SET status = 'queued', reason = '', needs_review = false, finished_at = NULL, cmd_seq = NULL, message = NULL, "
+                      "token_hash = NULL, clear_pending = true, updated_at = now() WHERE id = %s", (tid,))
+            audit(c, request, "ota.target_retry", "gateway", gateway_id, {"rollout": rollout_id, "version": o["version"], "was": status}, station_id=sid)
+            return _target_out(c, rollout_id, gateway_id)
+    except pg_errors.UniqueViolation:
+        raise ApiError(409, "这台网关有另一次升级没走完", "ota_in_progress") from None
+
+
+@router.post(BASE + "/{rollout_id}/targets/{gateway_id}/reviewed", tags=[T.DEVICES], response_model=RolloutTargetOut, summary="标记升级后的数据已看过",
+             responses=O._errs((409, "这台没有要看的（state_changed）")), openapi_extra=O._doc(True))
+def ota_target_reviewed(rollout_id: RolloutId, gateway_id: GwPath, body: ReviewedBody, request: Request):
+    """升级成功但数据质量明显变差的，看过才能放下一批。审计 `ota.target_reviewed`。"""
+    with A.pool.connection() as c, c.transaction():
+        o = _locked(c, rollout_id)
+        tid, _, _, review, sid = _target(c, rollout_id, gateway_id)
+        if not review:
+            raise ApiError(409, "这台没有要看的，或别人已经看过", "state_changed")
+        c.execute("UPDATE gateway_rollout_target SET needs_review = false, reviewed_by = %s, reviewed_at = now(), updated_at = now() WHERE id = %s",
+                  (request.state.user["id"], tid))
+        audit(c, request, "ota.target_reviewed", "gateway", gateway_id, {"rollout": rollout_id, "version": o["version"], "note": body.note}, station_id=sid)
+        return _target_out(c, rollout_id, gateway_id)
+
+
+@router.get("/api/admin/gateways/{gateway_id}/ota", tags=[T.DEVICES], response_model=GatewayOtaOut, summary="一台网关的升级情况", responses=O._errs(), openapi_extra=O._doc())
+def gateway_ota(gateway_id: GwPath, request: Request):
+    """程序版本、架构、两个槽位的情况，和最近 20 次升级。"""
+    with A.pool.connection() as c:
+        r = c.execute("SELECT s.sw_version, s.sw_arch, s.sw_python, g.caps, coalesce(s.online, false), s.ota FROM gateway g "
+                      "LEFT JOIN gateway_config_state s ON s.gateway_id = g.id WHERE g.id = %s", (gateway_id,)).fetchone()
+        if not r:
+            raise ApiError(404, "网关不存在", "not_found")
+        rows = c.execute("SELECT rollout_id, from_version, to_version, status, reason, finished_at FROM gateway_rollout_target "
+                         "WHERE gateway_id = %s AND status <> 'pending' ORDER BY id DESC LIMIT 20", (gateway_id,)).fetchall()
+    return {"sw_version": r[0], "arch": r[1], "python": r[2], "caps_ok": bool(isinstance(r[3], dict) and r[3].get("ota.v1")), "online": r[4], "ota": r[5] or {},
+            "history": [dict(zip(("rollout_id", "from_version", "to_version", "status", "reason", "finished_at"), (*x[:5], _iso(x[5])))) for x in rows]}

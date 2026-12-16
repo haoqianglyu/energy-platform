@@ -10,5 +10,5 @@ DROP FUNCTION IF EXISTS raise_ota_alarm(bigint, text);
 DROP FUNCTION IF EXISTS clear_ota_alarm(text);
 DROP TABLE IF EXISTS gateway_ota_state, gateway_rollout_target, gateway_rollout, gateway_release_artifact, gateway_release;
 ALTER TABLE gateway_config_state DROP COLUMN IF EXISTS sw_arch, DROP COLUMN IF EXISTS sw_python, DROP COLUMN IF EXISTS ota;
-DELETE FROM schema_migrations WHERE filename IN ('99zzi-gateway-ota.sql', '99zzj-ota-alarm.sql', '99zzk-ota-resume.sql');
+DELETE FROM schema_migrations WHERE filename IN ('99zzi-gateway-ota.sql', '99zzj-ota-alarm.sql', '99zzk-ota-resume.sql', '99zzl-ota-retry.sql');
 COMMIT;

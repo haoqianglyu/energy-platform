@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 网关程序远程升级 P5b：升级任务的推进、重试，一台网关的升级情况（开关 `GATEWAY_OTA`，默认 0）
+
+只给平台管理员，开关关时 404。`/api/admin/ota/rollouts/{rollout_id}` 下：
+- `POST /start`、`/resume`（`confirm` 填版本号）、`/advance`（另带 `stage`，要等于当前批号加一）、`/pause`（`reason`）、`/cancel`（`confirm`、`reason`），都返回任务详情。
+- `POST /targets/{gateway_id}/retry`（`confirm` 填网关编号）、`/targets/{gateway_id}/reviewed`（可带 `note`），返回这一台。
+- `GET /api/admin/gateways/{gateway_id}/ota`：程序版本、架构、槽位，最近 20 次升级。
+- 新错误码 `not_ready`（409，`detail` 是原因清单）。
+
 ## 2026-12-16 · 网关程序远程升级 P5a：升级任务的预览、新建、查看（开关 `GATEWAY_OTA`，默认 0）
 
 只给平台管理员，开关关时 404：
