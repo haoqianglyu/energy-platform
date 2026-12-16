@@ -17,6 +17,7 @@ api 只写库（gateway.desired_config_id + gateway_config_push status = queued�
     网关只信 payload 原文字节，不需要重新规范化。
 
 私钥只从文件读（CONFIGD_SIGNING_KEY_FILE，容器里只读挂载），不走环境变量、不进日志和接口；日志只打公钥指纹。
+网关程序的远程升级也跑在这个进程里，见 newco/otad.py（开关 GATEWAY_OTA）。
 总开关 CONFIG_PUSH（缺省 0）：关时不取任务、不发布，只收 status、对账、写心跳（急停）。
 重启：只取 queued；sent / waiting 按 next_retry_at 继续，已 applied 的终态任务不会再发。
 
@@ -46,7 +47,7 @@ APPLIED_DATA_S = 600                 # 回执 applied 后多久内要见到新�
 RECEIVED_MAX_S = 1800                # 回执停在 received 的上限（暂定）
 PUBLISH_WAIT_S = 5                   # 等 PUBACK 的上限（锁内等待，影响同网关 api 写接口）
 MAX_RESUMES = 20                     # sent ⇄ waiting 抖动上限，超过判 timeout
-TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|status)$")
+TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|ota/ack|status)$")
 ACK_STATUSES = ("received", "applied", "rejected", "rolled_back")
 CAPS_REASON = "gateway_caps_missing: 网关 caps 已没有 config.v1（程序回退 / 切回 local），或配置来源已不是平台管理（db），不再发布"
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
@@ -69,7 +70,7 @@ def _seq(v):
 def _clean(s, n: int = 500) -> str:
     """网关自报文本：去控制字符（含 NUL）再截断。"""
     return "".join(ch for ch in s if ch.isprintable())[:n] if isinstance(s, str) else ""
-SUBSCRIPTIONS = [("v1/+/+/+/config/ack", 1), ("v1/+/+/+/status", 1)]
+SUBSCRIPTIONS = [("v1/+/+/+/config/ack", 1), ("v1/+/+/+/ota/ack", 1), ("v1/+/+/+/status", 1)]
 
 
 def ota_info(o) -> dict:
@@ -191,6 +192,7 @@ class Engine:
         self.c, self.publish, self.signer = c, publish, signer
         self.now = now or (lambda: dt.datetime.now(dt.timezone.utc))
         self.pushing = enabled if pushing is None else pushing
+        self.on_ota_ack = None              # 远程升级的回执交给谁（newco/otad.py）；没接就忽略
 
     # --- 工具 ---
     def _q(self, sql, *a):
@@ -395,7 +397,9 @@ class Engine:
         except (ValueError, RecursionError) as e:
             log.warning("configd: %s 的 %s 不是合法 JSON：%s", gw, kind, str(e)[:100])
             return
-        (self.on_ack if kind == "config/ack" else self.on_status)(gw, body)
+        fn = {"config/ack": self.on_ack, "ota/ack": self.on_ota_ack}.get(kind, self.on_status)
+        if fn:
+            fn(gw, body)
 
     def on_status(self, gw: str, b: dict):
         now = self.now()
@@ -598,18 +602,23 @@ def _run() -> int:
     import psycopg
     from psycopg.conninfo import make_conninfo
 
+    from .otad import OtaEngine
+    from .otad import enabled as ota_enabled
+
     path = os.environ.get("CONFIGD_SIGNING_KEY_FILE", "")
     if not path or not Path(path).is_file():
         log.error("configd: 没有签名私钥文件（CONFIGD_SIGNING_KEY_FILE），退出")
         return 2
     signer = Signer.from_file(path)
-    log.info("configd: 启动，公钥指纹 kid=%s，CONFIG_PUSH=%s", signer.kid, "1" if enabled() else "0")
+    log.info("configd: 启动，公钥指纹 kid=%s，CONFIG_PUSH=%s，GATEWAY_OTA=%s", signer.kid, "1" if enabled() else "0", "1" if ota_enabled() else "0")
     c = psycopg.connect(make_conninfo(host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
                                       user=os.environ.get("DB_USER", "newco_configd"), password=os.environ["DB_PASSWORD"],
                                       options="-c lock_timeout=5s -c statement_timeout=30s"), autocommit=True)
     inbox: queue.Queue = queue.Queue(maxsize=10000)
     link = _Link(inbox)
     eng = Engine(c, link.publish, signer)
+    ota = OtaEngine(c, link.publish, signer)
+    eng.on_ota_ack = ota.on_ack
     last_rec = 0.0
     conn_log, conn_pending = ConnLog(os.environ.get("MQTT_CONN_LOG", "/mosquitto-log/mosquitto.log")), []
     while True:
@@ -631,6 +640,7 @@ def _run() -> int:
             log.warning("configd: 收件箱溢出过，重建 MQTT 连接以触发重投")
             link.reset()
         _safe(c, eng.tick)
+        _safe(c, ota.tick)
         if time.monotonic() - last_rec >= 60:
             _safe(c, eng.reconcile)
             last_rec = time.monotonic()
