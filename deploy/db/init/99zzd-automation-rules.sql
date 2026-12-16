@@ -150,9 +150,18 @@ CREATE TABLE IF NOT EXISTS auto_rule_run (
     FOREIGN KEY (rule_id, station_id) REFERENCES auto_rule (id, station_id),
     FOREIGN KEY (rule_id, version_id) REFERENCES auto_rule_version (rule_id, id)
 );
-CREATE INDEX IF NOT EXISTS auto_rule_run_rule_idx ON auto_rule_run (rule_id, at DESC);
-CREATE INDEX IF NOT EXISTS auto_rule_run_at_idx ON auto_rule_run (at);   -- 180 天清理
-CREATE INDEX IF NOT EXISTS auto_rule_run_alarm_idx ON auto_rule_run (alarm_id) WHERE alarm_id IS NOT NULL;
+-- 先看有没有，再建：CREATE INDEX IF NOT EXISTS 在索引已有时也会锁表，重跑时和「先写运行记录、再写 alarm」的规则线程死锁（同上）
+DO $$ BEGIN
+    IF to_regclass('auto_rule_run_rule_idx') IS NULL THEN
+        CREATE INDEX auto_rule_run_rule_idx ON auto_rule_run (rule_id, at DESC);
+    END IF;
+    IF to_regclass('auto_rule_run_at_idx') IS NULL THEN
+        CREATE INDEX auto_rule_run_at_idx ON auto_rule_run (at);   -- 180 天清理
+    END IF;
+    IF to_regclass('auto_rule_run_alarm_idx') IS NULL THEN
+        CREATE INDEX auto_rule_run_alarm_idx ON auto_rule_run (alarm_id) WHERE alarm_id IS NOT NULL;
+    END IF;
+END $$;
 
 -- ---------- 线程心跳：每个线程一行，每轮写一次 ----------
 CREATE TABLE IF NOT EXISTS auto_heartbeat (
@@ -188,8 +197,14 @@ CREATE TABLE IF NOT EXISTS auto_job (
                                                       ELSE content IS NULL AND version_id IS NOT NULL END),
     CONSTRAINT auto_job_range_chk CHECK (t1 > t0 AND t1 <= t0 + interval '30 days')
 );
-CREATE INDEX IF NOT EXISTS auto_job_due_idx ON auto_job (status, created_at);
-CREATE INDEX IF NOT EXISTS auto_job_rule_idx ON auto_job (rule_id, created_at DESC);
+DO $$ BEGIN
+    IF to_regclass('auto_job_due_idx') IS NULL THEN
+        CREATE INDEX auto_job_due_idx ON auto_job (status, created_at);
+    END IF;
+    IF to_regclass('auto_job_rule_idx') IS NULL THEN
+        CREATE INDEX auto_job_rule_idx ON auto_job (rule_id, created_at DESC);
+    END IF;
+END $$;
 
 -- ---------- 日历 ----------
 -- 工作日 = 周一到周五 − holiday + workday，再按项目例外日覆盖（off 当休息日、on 当工作日）。

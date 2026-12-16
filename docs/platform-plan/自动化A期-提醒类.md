@@ -98,7 +98,7 @@
 
 **`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing`）、`cond_since`、`clear_since`、`unknown_since`（数据不可信的起点，相位保持原样、计时冻结）、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。只在相位变化时写，另每 60 秒写一次 `last_eval_at`。
 
-**`auto_rule_run`（运行记录）**：`id`、`rule_id`、`version_id`、`station_id`、`subject`、`at`、`kind`（`fired` / `cleared` / `skipped_unknown` / `suppressed` / `action_failed` / `disabled`）、`alarm_id`、`detail`（读数、每个条件真假、动作结果，≤ 8 KB）、`ledger`（「记一笔」）。索引 `(rule_id, at DESC)`、`(alarm_id)`。保留 180 天。
+**`auto_rule_run`（运行记录）**：`id`、`rule_id`、`version_id`、`station_id`、`subject`、`at`、`kind`（`fired` / `cleared` / `skipped_unknown` / `suppressed` / `action_failed` / `disabled`）、`alarm_id`、`detail`（读数、每个条件真假、动作结果，≤ 8 KB）、`ledger`（「记一笔」）。索引 `(rule_id, at DESC)`、`(at)`、`(alarm_id)`。保留 180 天。
 
 **`auto_heartbeat`**：每个线程一行（`thread`、`at`、`version`），规则线程每轮写一次，升级扫描和规则列表据此判断规则线程是否在跑（§6.4）。
 
@@ -455,7 +455,7 @@ sentence(content, names) -> str
 
 **R1 `open_alarms` 排除 `ur_` + 抽出 `alarm_write`。** 见 4.3；另在 `alarm_rules.seed_rows` 拒 `ur_` 前缀。SQL 原样搬家，PR 贴前后对照。关键测试：插一条 `ur_1` 未恢复告警，`run_alarms` 跑过 30 秒后仍未恢复；直接测 `open_or_reopen`（合并窗口重开、人工关闭后新建带 `prev_alarm_id`）和 `clear`；现有告警测试全部不改断言。回退：代码回退；**回退前必须先关 `AUTOMATION_RULES` 并执行 6.4 的一次性 SQL**，否则 `ur_` 告警会被现有线程 30 秒内恢复、且会按订阅发恢复通知。
 
-**R2 规则库表。** 3.1 除模板外全部（含 `cn_calendar`、`auto_calendar_day`、`auto_heartbeat`、`auto_job`）。关键测试：迁移两遍；版本改删被拒；别站版本挂不上；`newco_api` 不能写状态和运行记录；没发布过的规则能真删、名字能重用，有版本的删不掉；停用函数只恢复本规则的告警、和规则线程按站互斥。回退：反向 SQL（规则、版本、运行记录、例外日先备份成表，开着的 `ur_` 告警恢复）。
+**R2 规则库表。** 3.1 除模板外全部（含 `cn_calendar`、`auto_calendar_day`、`auto_heartbeat`、`auto_job`）。关键测试：迁移两遍；版本改删被拒；别站版本挂不上；`newco_api` 不能写状态和运行记录；没发布过的规则能真删、名字能重用，有版本的删不掉；停用函数只恢复本规则的告警、和规则线程按站互斥。回退：反向 SQL（规则、版本、运行记录、回放任务、法定节假日、例外日先备份成表，开着的 `ur_` 告警恢复）。
 
 **R3 判定核心 + 校验。** `rule_core.py`、`rule_schema.py`、`sentence()`；只有四种触发、四种条件。关键测试（表驱动）：持续够才 `fire`；滞回；`clear_after_s`；不新鲜 → 未知且计时冻结；跨零点；工作日 + 调休 + 项目例外；两层且 / 或、第三层被拒；`alarm` 触发类型、`count` 条件、`ai_note` 被拒（提示 A+）；逐步跑和批量跑结果相同；恢复值方向反了报错；一句人话的平均值和多台设备说法。回退：删文件。
 

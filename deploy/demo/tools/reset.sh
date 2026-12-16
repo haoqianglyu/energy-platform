@@ -106,7 +106,7 @@ DELETE FROM alarm_rule_override WHERE station_id = ANY(:'st'::bigint[]);
 -- 孪生图（PR-3 99zn 迁移，PR-4 接口上线后才会有行）：先删每站一行，再临时关版本表的只增不改触发器删版本。
 -- 表还没建（99zn 没部署）时跳过；psql 变量进不了 DO 块，用 set_config 传站 id
 SELECT set_config('reset.st', :'st', true);
-DO $$ BEGIN
+DO \$\$ BEGIN
   IF to_regclass('twin_layout_version') IS NOT NULL THEN
     DELETE FROM twin_layout WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
     ALTER TABLE twin_layout_version DISABLE TRIGGER twin_layout_version_guard;
@@ -127,7 +127,7 @@ DO $$ BEGIN
     ALTER TABLE auto_rule ENABLE TRIGGER auto_rule_lifecycle;
     DELETE FROM auto_rule WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
   END IF;
-END $$;
+END \$\$;
 DELETE FROM station WHERE id = ANY(:'st'::bigint[]);
 DELETE FROM org_unit WHERE id = ANY(:'ou'::bigint[]) OR tenant_id = ANY(:'rtn'::text[]);
 DELETE FROM tenant WHERE id = ANY(:'rtn'::text[]);

@@ -35,7 +35,8 @@ class FileTest(unittest.TestCase):
         from newco.diag_task import ALARM_STATION_LOCK
         fwd = FWD.read_text(encoding="utf-8")
         self.assertIn(f"pg_advisory_xact_lock({ALARM_STATION_LOCK}, p_station::int)", fwd)
-        self.assertNotIn("DROP TRIGGER", fwd)   # 会和规则线程死锁，见迁移里的注释
+        for bad in ("\nCREATE INDEX", "DROP TRIGGER"):
+            self.assertFalse(bad in fwd, bad)   # 会和规则线程死锁，见迁移里的注释
         self.assertIn("LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$\nDECLARE\n    v_version", fwd)
 
 
@@ -147,11 +148,16 @@ class RulesDbTest(unittest.TestCase):
         self.assertEqual(self.su.execute("SELECT id, ended_at IS NULL FROM alarm WHERE id = ANY(%s) ORDER BY id", ([mine, builtin],)).fetchall(),
                          [(mine, False), (builtin, True)])
         self.su.execute(strip_tx(FWD.read_text(encoding="utf-8")))   # 再正迁：新规则不顶着旧告警的编号
-        self.assertGreater(self.rule(), rid)
+        self.assertGreater(nid := self.rule(), rid)
+        self.su.execute(strip_tx(FWD.read_text(encoding="utf-8")))   # 编号已经超过 alarm 里的：重跑不往回拨
+        self.assertGreater(self.rule("zz 再一条"), nid)
 
     def test_demo_cleanup_removes_rules(self):
         """演示站重置和删站脚本：规则行、版本行互相引用，又有只增不改的触发器；漏清会让 DELETE FROM station 报外键错。"""
-        blocks = [(ROOT / "deploy/demo/tools" / f).read_text(encoding="utf-8").replace("\\$", "$") for f in ("reset.sh", "delete-b.sh")]
+        blocks = [(ROOT / "deploy/demo/tools" / f).read_text(encoding="utf-8") for f in ("reset.sh", "delete-b.sh")]
+        for b in blocks:   # 这段在不带引号的 <<SQL 里：$$ 不转义会被 shell 换成进程号
+            self.assertNotRegex(b, r"(?<!\\)\$\$")
+        blocks = [b.replace("\\$", "$") for b in blocks]
         blocks = [b[b.index("DO $$ BEGIN\n  IF to_regclass('twin_layout_version')"):b.index("END $$;\nDELETE FROM station") + 7] for b in blocks]
         self.assertEqual(blocks[0], blocks[1])
         rid, vid = self.published()
@@ -262,6 +268,8 @@ class RulesDbTest(unittest.TestCase):
         for sql in ("UPDATE auto_rule SET status = 'draft' WHERE id = %s", "UPDATE auto_rule SET status = 'disabled' WHERE id = %s",
                     "UPDATE auto_rule SET status = 'draft', published_id = NULL, draft = '{}' WHERE id = %s", "UPDATE auto_rule SET name = ' ' WHERE id = %s"):
             self.denied("newco_api", sql, rid, err=self.E.CheckViolation)
+        for by, at in ((None, "now()"), (self.admin, "NULL")):   # 停用要有人、有时间、有原因
+            self.denied(None, f"UPDATE auto_rule SET status = 'disabled', disabled_reason = 'x', disabled_by = %s, disabled_at = {at} WHERE id = %s", by, rid, err=self.E.CheckViolation)
         new = self.rule("zz 草稿")
         for sql in ("UPDATE auto_rule SET status = 'enabled' WHERE id = %s", "UPDATE auto_rule SET draft = NULL WHERE id = %s"):
             self.denied("newco_api", sql, new, err=self.E.CheckViolation)
