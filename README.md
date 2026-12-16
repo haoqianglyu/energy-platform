@@ -57,7 +57,7 @@ docker compose up -d --build                    # 起哪些模拟由 .env 的 CO
   `sim` = 1、2 号模拟站；`lab-sim` = 实验台模拟（simulator-lab / collector-lab）。**部署默认不重启正在跑的模拟器 / 模拟网关**
   （`--no-recreate`），模拟器代码改了才用 `RESTART_SIM=1 sh scripts/deploy.sh`。`site-lab.yaml` 切到 `data_source: field`
   而 `COMPOSE_PROFILES` 还含 `lab-sim` 时 deploy.sh 直接中止（防止模拟网关和真网关抢同一个 MQTT 身份）。
-- **自动化服务 `automation`（群通知，默认不起）**：照 `sim` 的做法，由服务器 `.env` 的 `COMPOSE_PROFILES` 决定。第一次打开：
+- **自动化服务 `automation`（群通知、提醒类规则，默认不起）**：照 `sim` 的做法，由服务器 `.env` 的 `COMPOSE_PROFILES` 决定。第一次打开：
   ① 核实内存够再加 200 MB（`free -m`，加上 `compose.yaml` 各容器 `mem_limit` 的合计）；② 给库账号设密码：`docker compose exec db psql -U postgres -d newco` 里 `\password newco_auto`，
   再 `ALTER ROLE newco_auto LOGIN`，同一个密码写进 `.env` 的 `AUTO_DB_PASSWORD`；③ `COMPOSE_PROFILES` 末尾加 `,automation`，
   `ALARM_NOTIFY` 保持 0（只把到点的通知任务标成 `skipped / disabled`，不外发；已有结果、告警也恢复满 90 天的旧发送记录每天清一批）；
@@ -69,6 +69,9 @@ docker compose up -d --build                    # 起哪些模拟由 .env 的 CO
   渠道连续 5 条投递最终失败会自动停用（只算对方有响应的失败；限频、连不上、本机侧失败不算），记操作日志并告诉兜底群；没有兜底群时只有 error 日志。
   部署脚本缺省的 `SERVICES` 不含它，缺省部署只补起、不换新代码；要随代码更新就写全：
   `SERVICES="mosquitto ingest api agent caddy automation" sh scripts/deploy.sh`（`SERVICES` 是整体替换，不是追加）。
+  **提醒类规则 `AUTOMATION_RULES`（默认 0）**：api 和 automation 读同一个开关。0 = 规则接口 404、判定线程不起；1 = 能搭规则，automation 每 10 秒判一轮，
+  成立就在平台里产生告警（不发群，和 `ALARM_NOTIFY` 无关）。打开前：迁移 `99zzd`、`99zze` 已跑；automation 已在跑（只开 api 那半边，规则发布了也没人判）。
+  看有没有在判：`SELECT at FROM auto_heartbeat WHERE thread = 'rules'` 应在一分钟以内（一条都没判成时不更新）；个别站、个别规则出错看日志里的「这一轮没判成」。关掉后已开的规则告警保持原样，不会自动恢复；要收掉就先在界面停用规则再关。
   停掉：`docker compose stop automation`，并从 `COMPOSE_PROFILES` 去掉。
 
 ## 怎么看

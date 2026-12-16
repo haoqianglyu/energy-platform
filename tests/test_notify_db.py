@@ -410,6 +410,7 @@ class NotifyDbTest(unittest.TestCase):
             if proc and proc.poll() is None:
                 proc.kill()
             self.psql(MIG)   # 无论如何把 99ze 的东西建回来
+            self.psql(MIG_ZZ)   # 表是重建的，99zz 给 newco_auto 的授权跟着没了：同部署，接着重跑
             self.clean()
         self.assertEqual(su.execute("SELECT severity, notify_recovery FROM alarm_level ORDER BY sort").fetchall(),
                          [("critical", True), ("warning", False), ("info", False)])

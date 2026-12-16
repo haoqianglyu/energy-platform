@@ -80,7 +80,7 @@ class Needs:
     averages: frozenset[tuple[int, str, int]]   # (设备, 读数, 窗口秒数)
     running: frozenset[int]                     # 要判断运行 / 停机的设备
     whole: frozenset[int]                       # 要这台设备全部读数的新鲜度
-    lookback_s: int                             # good_age_s 至少往回看多久；判断离线还要不少于该读数的 stale_s(iv)
+    lookback_s: int                             # good_age_s 至少往回看多久；另外凡是用到的读数都不能少于它的 stale_s(iv)，不然慢读数会被当成没有
 
 
 def needs(content: dict) -> Needs:
@@ -329,8 +329,13 @@ def duration(s: int) -> str:
     return f"{s} 秒"
 
 
+SIGNAL_NAME = {"run": "运行信号", "fault": "故障信号", "power_on": "通电状态"}   # 字典里写的是「运行 1 / 停 0」，接上「高于 0.5」不成话
+
+
 def key_name(key: str) -> str:
     """读数的中文名。说明文字里的括号（「电压（单相表）」）不念；去掉后和别的读数重名的保留（「出口压力（水泵）」）。"""
+    if key in SIGNAL_NAME:
+        return SIGNAL_NAME[key]
     labels = {k: v[1] for k, v in device_types.keys().items()}
 
     def short(s: str) -> str:

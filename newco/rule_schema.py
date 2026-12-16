@@ -21,7 +21,7 @@ OPS = ("<", "<=", ">", ">=")
 STATES = ("running", "stopped", "fault", "offline")
 SEVERITIES = ("critical", "warning", "info")
 DAYS = ("workday", "offday", "all")
-MAX_TARGETS, MAX_CONDITIONS, MAX_HOLD_S = 50, 10, 86400
+MAX_TARGETS, MAX_CONDITIONS, MAX_HOLD_S, MAX_WINDOW_S = 50, 10, 86400, 3600
 MAX_ISSUES = 50    # 问题清单最多这么多条：乱填的大草稿不能让校验和响应跟着变大
 AT_HOLD_S = 30     # 「几点」只成立那一分钟、约 10 秒判一轮，连续多久再长就攒不够了
 CLEAR_AFTER_S, FRESH_S = 120, 180   # 缺省值：恢复要持续多久、「数据新鲜」的界限
@@ -137,7 +137,7 @@ class _Shape:
         a = o.get("agg", "last")
         self.choice(a, f"{path}.agg", ("last", "avg"))
         if a == "avg":
-            self.secs(o.get("window_s"), f"{path}.window_s", 60, 3600)
+            self.secs(o.get("window_s"), f"{path}.window_s", 60, MAX_WINDOW_S)
         elif o.get("window_s") is not None:
             self.err(f"{path}.window_s", "按当前读数判断时不用填时间")
 
@@ -405,7 +405,8 @@ def check(content, ctx: Context) -> list[dict]:
         if slow >= 60 and for_s < 3 * slow:
             add("warn", "slow_point", f"这个读数约 {slow:g} 秒才上报一次，「连续多久」建议不少于 {3 * slow:g} 秒", "hold.for_s")
         if o.get("agg") == "avg" and o["window_s"] < 3 * slow:
-            add("warn", "slow_point", f"这个读数约 {slow:g} 秒才上报一次，取平均的时间建议不少于 {3 * slow:g} 秒", f"{path}.window_s")
+            tip = f"取平均的时间建议不少于 {3 * slow:g} 秒" if 3 * slow <= MAX_WINDOW_S else "取不出可靠的平均值，建议按当前读数判断"
+            add("warn", "slow_point", f"这个读数约 {slow:g} 秒才上报一次，{tip}", f"{path}.window_s")
 
     def state(devs, want, path) -> None:
         for _, d in devs:
