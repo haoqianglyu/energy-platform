@@ -39,3 +39,27 @@ export function ruleErr(e, what = '操作') {
   const d = e.info?.message || (typeof e.detail === 'string' ? e.detail : '')
   return d && !/^HTTP \d+$/.test(d) ? `${d.replace(/。$/, '')}。` : `${what}没有成功（HTTP ${e.status}），请重试。`
 }
+
+// ---------- 触发记录 ----------
+export const RUN = { fired: ['触发', 'destructive'], cleared: ['恢复', 'success'], skipped_unknown: ['判断不了', 'warning'], suppressed: ['维护中触发', 'none'], disabled: ['停用', 'none'], action_failed: ['动作没做成', 'warning'] }
+/** 一条记录 → 一两句话。facts 第一条是触发，后面是条件；ok 为 null = 当时没有可信的数据 */
+export function runText(x) {
+  const f = x.facts || [], [main] = f, now = main?.value ? `当时${/^已经/.test(main.value) ? '' : ' '}${main.value}` : ''
+  if (x.kind === 'disabled') return `规则停用了${x.detail?.reason ? `，原因：${x.detail.reason}` : ''}。${x.alarm_id ? '开着的告警一起结束。' : ''}`
+  if (x.detail?.reason === 'target_removed') return '这台设备移出了项目，或者规则不再管它，告警跟着结束。'
+  if (!main) return ''
+  if (x.kind === 'skipped_unknown') return `没有可信的新数据，${f.filter((i) => i.ok === null).map((i) => `「${i.text}」`).join('')}判断不了。数据回来之前不会触发，也不会恢复。`
+  if (x.kind === 'cleared') {
+    const off = f.slice(1).filter((i) => i.ok === false).map((i) => i.text)
+    return main.ok === false ? `「${main.text}」不再成立${now && `，${now}`}。` : `别的条件不满足了${off.length ? `：${off.map((i) => `「${i}」`).join('')}` : ''}。`
+  }
+  return `${[main.text, now].filter(Boolean).join('，')}。${x.kind === 'suppressed' ? '在维护窗口里，告警不提醒。' : ''}`
+}
+const span = (ms) => { const m = Math.floor(ms / 6e4), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 1 ? '不到 1 分钟' : d ? `${d} 天${h % 24 ? ` ${h % 24} 小时` : ''}` : h ? `${h} 小时${m % 60 ? ` ${m % 60} 分钟` : ''}` : `${m} 分钟` }
+/** 触发的那条：还没恢复 / 什么时候结束、一共多久；别的、不知道的 → null */
+export function runEnd(x) {
+  if (x.open) return { text: '还没恢复', warn: true }
+  if (!x.ended_at) return null
+  const a = when(x.at), b = when(x.ended_at), [day] = a.split(' ')
+  return { text: `${b.startsWith(`${day} `) ? b.slice(day.length + 1) : b} 结束，共 ${span(new Date(x.ended_at) - new Date(x.at))}` }
+}

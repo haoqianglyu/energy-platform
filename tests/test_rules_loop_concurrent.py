@@ -168,7 +168,7 @@ class RulesConcurrentTest(ConcurrentBase):
         self.version(self.content(0.4))
         self.tick()
         self.assertEqual(self.alarms(), [])
-        for first in self.both_orders(lambda: ("POST", self.rule_path("rollback"), {"seq": 1, "confirm": self.name})):
+        for first in self.both_orders(lambda: ("POST", self.rule_path("rollback"), {"seq": 1, **seen(lambda sql, *a: self.su.execute(sql, a).fetchone(), self.rid)})):
             self.tick()
             self.assertEqual((len([a for a in self.alarms() if a[1]]), self.state()[0]), (1, "active"), first)
             self.version(self.content(0.4))

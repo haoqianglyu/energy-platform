@@ -466,6 +466,51 @@ def _condition_text(content: dict, item: dict, names: Names) -> str:
     return text[1:-1] if text.startswith("（") and text.endswith("）") else text
 
 
+def _unit(key: str) -> str:
+    return f" {u}" if (u := device_types.keys().get(key, ("", ""))[0]) else ""
+
+
+def extras(content: dict, names: Names) -> list[tuple[str, str]]:
+    """一句人话里没说到的设置：（哪一项, 内容）。看旧版本时和那句话放在一起，这一版就说全了。"""
+    t, (_, clear_s) = content["trigger"], hold_s(content)
+    targets, out = t.get("targets") or [], []
+    if len(targets) > 3:   # 那句话里只说「等 5 台设备」
+        out.append(("设备", "、".join(names.devices.get(i, f"设备 {i}（已移出）") for i in targets)))
+    if t["type"] == "threshold":
+        v = t["value"] if t.get("clear") is None else t["clear"]
+        back = f"{key_name(t['key'])}{'回到' if t.get('clear') is not None else '不再' + OP_NAME[t['op']]} {num_text(v)}{_unit(t['key'])}"
+        back += (" 以上" if t["op"][0] == "<" else " 以下") if t.get("clear") is not None else ""
+        back += "，或者别的条件不满足了" if (content.get("conditions") or {}).get("items") else ""
+    else:
+        back = "上面说的情况没有了"
+    out.append(("怎样算恢复", back + (f"，持续 {duration(clear_s)}" if clear_s else "")))
+    out.append(("告警标题", next(a for a in content["actions"] if a["type"] == "alarm").get("title") or "用规则名"))
+    return out
+
+
+def facts(content: dict, subject: int | None, detail: dict, names: Names) -> list[dict]:
+    """运行记录 detail 里的真假和读数 → 看得懂的一条条：{text 判的是什么, value 当时的读数, ok 成立 / 不成立 / None 没有可信数据}。第一条是触发，后面是条件，顺序同 evaluate。
+    content 要是判的那一版；subject = 触发的那台设备，None = 已经移出（整站规则也是 None，用不到）。没有判定过程的记录（停用、移出）→ []。"""
+    if "ok" not in detail:
+        return []
+    t = content["trigger"]
+    if "targets" in t:   # 只说这一台，不说「其中任意一台」
+        t = {**t, "targets": [subject or 0]}
+        names = Names({**names.devices, 0: "这台设备"}, names.solo)
+    v, limit, conds = detail.get("value"), detail.get("limit"), list(detail.get("conditions") or [])
+    if t["type"] == "threshold" and limit is not None and limit != t["value"]:   # 告警开着时按恢复值判，话也照恢复值说
+        t = {**t, "value": limit, "op": t["op"][0]}
+
+    def num(x, key: str) -> str | None:
+        return None if x is None else f"{num_text(round(x, 4))}{_unit(key)}"
+    value = num(v, t["key"]) if t["type"] == "threshold" else f"已经 {duration(int(v) // 60 * 60 or int(v))}没有数据" if t["type"] == "data_gap" and v is not None else None
+    out = [{"text": sentence({"trigger": t}, names, action=False), "value": value, "ok": detail["ok"]}]
+    items = [y for x in (content.get("conditions") or {}).get("items") or [] for y in (x["items"] if "items" in x else [x])]
+    for x, rec in zip(items, conds):
+        out.append({"text": _condition_text({"trigger": t}, x, names), "value": num(rec.get("value"), x["key"]) if x["type"] == "compare" else None, "ok": rec.get("ok")})
+    return out
+
+
 def changes(old: dict, new: dict, names: Names) -> list[tuple[str, str, str]]:
     """两版差在哪：（哪一项, 原来, 现在）；没有原来 / 现在的那一边是空串。没有变化 → []。"""
     out: list[tuple[str, str, str]] = []

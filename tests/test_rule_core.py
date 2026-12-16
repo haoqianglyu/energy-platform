@@ -291,6 +291,41 @@ class SentenceTest(unittest.TestCase):
         self.assertEqual(self.say(low(targets=[1, 3]), [{"type": "compare", "device": "$target", "key": "p_tank", "op": ">=", "value": 1}]),
                          "出口总管压力变送器、储气罐压力变送器其中任意一台的出口压力低于 0.6 MPa，并且这台设备的储气罐压力不低于 1 MPa")
 
+    def test_extras(self):
+        """那句话没说到的：恢复、标题，设备太多时全部列出来。"""
+        for want, c in (
+            ([("怎样算恢复", "出口压力回到 0.62 MPa 以上，持续 2 分钟"), ("告警标题", "压力低")], rule(low(clear=0.62), actions=[{"type": "alarm", "severity": "info", "title": "压力低"}])),
+            ([("怎样算恢复", "出口压力回到 0.75 MPa 以下，或者别的条件不满足了"), ("告警标题", "用规则名")], rule(low(op=">", value=0.8, clear=0.75), [{"type": "period", "days": "workday"}], clear_after_s=0)),
+            ([("怎样算恢复", "出口压力不再低于 0.6 MPa，持续 1 分钟"), ("告警标题", "用规则名")], rule(clear_after_s=60)),
+            ([("设备", "1# 空压机、2# 空压机、3# 空压机、设备 99（已移出）"), ("怎样算恢复", "上面说的情况没有了，持续 2 分钟"), ("告警标题", "用规则名")], rule({"type": "state_change", "targets": [2, 7, 8, 99], "to": "fault"})),
+        ):
+            self.assertEqual(C.extras(c, self.NAMES), want)
+
+    def test_facts(self):
+        """判定过程逐条写成话：拿 evaluate 真判出来的 detail 去对，组里的条件也一条条对上。"""
+        on_run = {"type": "state", "device": 2, "is": "running"}
+        c = rule(low(clear=0.62), [{"type": "period", "during": ["08:00", "20:00"]}, {"op": "or", "items": [on_run, {"type": "compare", "device": 3, "key": "p_tank", "op": "<", "value": 0.65}]},
+                                   {"type": "fresh", "devices": ["$target"]}])
+
+        def said(c, subject, units, is_open=False, names=self.NAMES, who="same"):
+            _, d = C.evaluate(c, subject, C.Inputs(units, C.Calendar(TZ)), T0, is_open)
+            return [(f["text"], f["value"], f["ok"]) for f in C.facts(c, subject if who == "same" else who, d, names)]
+        units = {**unit(0.61), 2: C.Unit(running=True), 3: C.Unit({"p_tank": rd(0.8123456)})}
+        rest = [("每天 08:00 到 20:00", None, True), ("1# 空压机正在运行", None, True), ("储气罐压力低于 0.65 MPa", "0.8123 MPa", False), ("出口总管压力变送器 3 分钟内有数据", None, True)]
+        self.assertEqual(said(c, 1, units), [("出口压力低于 0.6 MPa", "0.61 MPa", False), *rest])
+        self.assertEqual(said(c, 1, units, True), [("出口压力低于 0.62 MPa", "0.61 MPa", True), *rest])   # 开着时按恢复值判
+        lost = said(c, 1, {1: C.Unit({"p_outlet": rd(0.5, age=999, good=999)})})
+        self.assertEqual([x[1:] for x in lost], [(None, None), (None, True), (None, None), (None, None), (None, None)])
+        many = rule({"type": "state_change", "targets": [2, 7], "to": "running"}, [{"type": "state", "device": "$target", "is": "running"}])
+        self.assertEqual([x[0] for x in said(many, 7, {7: C.Unit(running=True)})], ["2# 空压机正在运行"] * 2)   # 只说触发的那台
+        self.assertEqual([x[0] for x in said(many, 7, {}, who=None)], ["这台设备正在运行"] * 2)                # 已经移出，不知道是哪台
+        gap = rule({"type": "data_gap", "targets": [6], "gap_s": 600})
+        for age, want in ((730, "已经 12 分钟没有数据"), (59, "已经 59 秒没有数据"), (None, None)):
+            self.assertEqual([tuple(f.values()) for f in C.facts(gap, 6, {"value": age, "limit": 600, "ok": True}, self.NAMES)], [("1# 空压机电表超过 10 分钟没有数据", want, True)])
+        at = rule({"type": "schedule", "at": "10:00"})
+        self.assertEqual(said(at, None, {}), [("每天 10:00", None, True)])
+        self.assertEqual(C.facts(c, 1, {"reason": "target_removed"}, self.NAMES), [])
+
     def test_parts_styles(self):
         parts = C.sentence_parts(rule(for_s=60, sev="warning"), self.NAMES)
         self.assertEqual(parts, [("出口压力低于 0.6 MPa", "b"), ("，连续 ", ""), ("1 分钟", "b"), ("，就产生一条", ""), ("警告级告警", "warning"), ("。", "")])

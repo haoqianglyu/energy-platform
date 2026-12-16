@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 自动化 A 期 R7：版本详情、触发记录说得更全；回滚要带看到的状态和版本（开关 `AUTOMATION_RULES`，默认 0）
+
+都在 `/api/admin/projects/{station_id}/automation/rules/{rid}` 下：
+- `POST /rollback`：去掉 `confirm`，多两个必填 `seen_status`、`seen_seq`，和现在的不一样 409 `state_changed`，什么都不改（同发布）。开关没开过，没有别的调用方。
+- `GET /versions/{seq}` 多 `extras`（一句人话里没说到的设置）、`current_seq`、`changes`（从现行版本换成它会改什么）、`issues`（按现在的设备重新校验）。
+- `GET /runs` 每条多 `facts`（判的每一条写成话：`text`、`value` 当时读数、`ok`）、`ended_at`、`open`（触发的这一次什么时候结束、是不是还没结束）。
+
 ## 2026-12-16 · 自动化 A 期 R6d：发布规则要带看到的状态和版本（开关 `AUTOMATION_RULES`，默认 0）
 
 `POST /rules/{rid}/publish` 的请求多两个必填：`seen_status`、`seen_seq`（上次读到的 `status`、`seq`）。和现在的不一样 409 `state_changed`，什么都不改。停用、启用、回滚都不动 `draft_rev`，以前打开确认框后别人停用了规则，点发布会把它又启用。接口还没上线，没有别的调用方。
