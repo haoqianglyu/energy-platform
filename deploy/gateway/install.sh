@@ -653,7 +653,8 @@ CUR_DRIVER=$(yget driver "$CFG")
 EFF_SITE_CONFIG=$(yget site_config "$CFG")   # 模拟器用生效配置里的站点（Codex 审 10）
 
 # ---------------------------------------------------------------- 切换：换链接、换单元文件，停采只有后面那一次重启
-runuser -u "$SVC_USER" -- "$PYBIN" -I -B "$PREFIX/slots/$SLOT/bin/gateway" --selftest "$CFG" || { echo "新程序用现在的配置自检不过，没有切换，原来的程序照常在跑" >&2; exit 1; }
+runuser -u "$SVC_USER" -- "$PYBIN" -I -B "$PREFIX/slots/$SLOT/bin/gateway" --selftest "$CFG" || {
+  echo "新程序用现在的配置自检不过，没有切换，$(systemctl is-active --quiet newco-gateway && echo 原来的程序照常在跑 || echo "采集服务现在没在跑；原来的程序没动，要先恢复采集就执行 systemctl start newco-gateway")" >&2; exit 1; }
 if [ "$CODE_CHANGED" = 1 ]; then touch "$RESTART"; ota switch "$SLOT" || exit 1; fi
 UNDO=""; trap '' HUP PIPE               # 换过去了：ssh 断了也把剩下的做完
 if [ "$CODE_CHANGED" = 1 ]; then say "current → slots/$SLOT"; fi
