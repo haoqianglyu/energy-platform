@@ -134,6 +134,19 @@ class JudgeTest(unittest.TestCase):
         v, _, _ = self.trial(Gateway(), baseline(), hook)
         self.assertEqual(v.action, "pass")
 
+    def test_slow_start_after_reboot(self):
+        """试运行到一半断电，开机后采集程序迟迟没起来：和刚切换时一样先重启一次，不直接回滚。"""
+        def hook(g, t):
+            if t == 300:
+                g.boot, g.t = "b2", g.t
+                g.start()
+            g.gone = 300 <= t < up
+        up = 300 + J.STALE_S + 30
+        v, _, _ = self.trial(Gateway(), baseline(), hook)
+        self.assertEqual((v.action, self.restarts), ("pass", 1))
+        up = 9999
+        self.rolled("A2", Gateway(), baseline(), 300 + 2 * J.START_S, hook=hook)
+
     def test_a3_hangs(self):
         def hook(g, t):
             g.frozen = t >= 300

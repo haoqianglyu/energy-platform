@@ -2,7 +2,7 @@
 
 现场的 LoRa 链路本来就时好时坏，「数据少了」说明不了程序坏了，所以判据分两层：
   硬  程序有没有在干活：进程、请求数、异常类型。和信号好坏无关，一成立就回滚。
-  软  有没有拿到有效数据：只在证据很强时成立，窗口长；回滚后让旧版本跑同样久做对照，旧版本也不行就不算新版本的错。
+  软  有没有拿到有效数据：只在证据很强时成立，窗口长；回滚后让旧版本也跑一段做对照，旧版本也不行就不算新版本的错。
 连不上平台时，只有「本机另外探测是通的、采集程序却连不上」才回滚；平台自己挂了一律等，免得所有网关一起回滚。
 
 时长一律按「采集进程活着的时间」累计，存的都是相对量，升级器重启、机器重启后接着算。
@@ -169,13 +169,13 @@ class Trial:
         """每 10 秒一次。dt = 距上次多久；pub_n = 试运行里写的第一份状态快照的编号；probe_ok = 最近一次探测的结果（没探过 None）。"""
         d, m, base = self.d, self.m, self.base
         if d["boot"] != boot:                # 机器重启过：等新进程起来重新计时
-            d.update(boot=boot, down_s=0, off_s=0, reach_s=0)
+            d.update(boot=boot, down_s=0, off_s=0, reach_s=0, restarted=False)
         if h is not None and h.get("slot") != self.slot:
             h = None                         # 还是旧槽位的进程
         alive = m.sample(h, boot)
         d["down_s"] = 0 if alive else d["down_s"] + dt
         if not alive:
-            seen = m["last"] is not None
+            seen = m["last"] is not None and m["last"]["boot"] == boot       # 开机后还没见过它：按起不来算，先重启一次
             if d["down_s"] < (STALE_S if seen else START_S):
                 return Verdict("wait")
             if seen:
@@ -227,7 +227,7 @@ class Trial:
         if d["reach_s"] >= REACH_S:
             return _trouble("C1", f"平台是通的，采集程序 {round(d['reach_s'])} 秒连不上", REACH_S)
         if d["push_off_s"] >= MAX_TRIAL_S:
-            return _trouble("B7", "升级前连着的本机 broker 现在一直连不上", MIN_TRIAL_S)
+            return _trouble("B7", "升级前连着的本机 broker 现在一直连不上", MIN_TRIAL_S)      # 连本机不用等信号，对照 10 分钟够了
         if up and not proved and m["s"] >= MAX_TRIAL_S and _num(mq.get("connected_mono")) + MIN_TRIAL_S <= h["mono"] and probe_ok:
             return _trouble("C3", "采集程序连着平台，但转发不了升级指令或状态")
         if m["s"] < MIN_TRIAL_S:
