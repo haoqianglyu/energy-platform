@@ -382,6 +382,25 @@ class EngineTest(unittest.TestCase):
         self.tick(5)
         self.assertEqual((self.row(off), self.cmd(off)), ("queued", None))
 
+    def test_withdrawn_without_puback_then_accepted(self):
+        """撤回的空消息 broker 收下了、PUBACK 没回来，网关这时说在做了：指令照样放回去。"""
+        off, idle = self.add(), self.add()
+        self.tick()
+        msg, real = {g: self.broker.retained[self.topic(g)] for g in (off, idle)}, self.broker.publish
+        self.online(idle, False)
+        self.tick(5)
+        self.assertEqual(self.row(idle), "waiting")
+        self.on = False
+        self.ota.publish = lambda *a: real(*a) and False
+        self.tick(5)
+        self.ota.publish = real
+        self.assertEqual([(self.row(g), self.cmd(g)) for g in (off, idle)], [("sent", None), ("waiting", None)])
+        for g in (off, idle):
+            self.online(g)
+            self.ack(g, "accepted")
+        self.tick(5)
+        self.assertEqual({g: self.broker.retained.get(self.topic(g)) for g in (off, idle)}, msg)
+
     def test_cancelled_then_switch_off(self):
         g = self.add()
         self.tick()

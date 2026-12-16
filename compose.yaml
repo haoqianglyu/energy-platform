@@ -212,7 +212,7 @@ services:
       MQTT_USER: configd
       MQTT_PASSWORD: ${MQTT_CONFIGD_PASSWORD:-}
       CONFIG_PUSH: ${CONFIG_PUSH:-0}
-      GATEWAY_OTA: ${GATEWAY_OTA:-0}           # 1 = 按升级任务给网关发升级指令；0 = 不发（急停），已发出去的不受影响
+      GATEWAY_OTA: ${GATEWAY_OTA:-0}           # 1 = 按升级任务给网关发升级指令；0 = 不发，网关还没接的撤回（急停）；叫停照发，已经在装的不受影响
       CONFIGD_SIGNING_KEY_FILE: /run/secrets/configd-signing.key
     volumes:
       - ${CONFIGD_SIGNING_KEY_PATH:-./secrets/configd-signing.key}:/run/secrets/configd-signing.key:ro

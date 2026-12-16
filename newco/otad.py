@@ -356,8 +356,8 @@ class OtaEngine:
         if r["result"] == "rejected" and r["reason"] == "stale" and t["status"] in ("queued", "sent", "waiting"):
             return self._reissue(t, r.get("watermark", 0))
         now, (to, why) = self.now(), verdict(t["status"], r)
-        # 撤回过、或不知道发没发到的：把指令放回去（_put_back）
-        put = now if t["status"] == "queued" else t["next_retry_at"] if t["status"] in ("accepted", "trial") else None
+        # 撤回过、或撤的时候没收到 PUBACK（还停在 sent / waiting）：把指令放回去（_put_back）
+        put = now if t["status"] in ("queued", "waiting") or t["status"] == "sent" and not self.on() else t["next_retry_at"] if t["status"] in ("accepted", "trial") else None
         if to in OVER:
             return self._over(t, to, why)
         if to == "accepted" and t["status"] != "accepted":
