@@ -96,7 +96,7 @@
 
 **`auto_rule_version`（不可变）**：`id`、`rule_id`、`station_id`、`seq`、`content`（3.2）、`summary`（改动摘要）、`sentence`（一句人话）、`rollback_of`、`note`、`created_by`、`created_at`。触发器拒 UPDATE / DELETE（照抄 `twin_layout_version_guard`）。
 
-**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing`）、`cond_since`、`clear_since`、`unknown_since`（数据不可信的起点，相位保持原样、计时冻结）、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。只在相位变化时写，另每 60 秒写一次 `last_eval_at`。
+**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing`）、`cond_since`、`clear_since`、`unknown_since`（数据不可信的起点，相位保持原样、计时冻结）、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。相位或 `unknown_since` 变化时写，另每 60 秒写一次 `last_eval_at`。
 
 **`auto_rule_run`（运行记录）**：`id`、`rule_id`、`version_id`、`station_id`、`subject`、`at`、`kind`（`fired` / `cleared` / `skipped_unknown` / `suppressed` / `action_failed` / `disabled`）、`alarm_id`、`detail`（读数、每个条件真假、动作结果，≤ 8 KB）、`ledger`（「记一笔」）。索引 `(rule_id, at DESC)`、`(at)`、`(alarm_id)`。保留 180 天。
 
@@ -142,6 +142,8 @@
 **条件（且 / 或最多两层）**：`compare`（`device` 或 `$target`、`key`、`op`、`value`、`agg`、`window_s`）、`period`（同 `schedule.during`）、`state`（`device`、`is`）、`fresh`（`devices`、`within_s` 缺省 180；不新鲜 → 整条规则本轮未知）。
 
 **平均值（`agg = avg`）第一版搭建页不露出**（Fable 裁定：「连续多久」和「恢复值」已能挡波动，「5 分钟平均低于」和「低于连续 5 分钟」用户容易分不清）。后端和校验保留；内容里已带平均值的（模板或接口来的），搭建页保存时原样保留，一句人话和条件行只读显示「出口压力 5 分钟平均值低于 0.6 MPa」。
+
+「几点」那一分钟正好在重启或部署，当天就不触发，**不补判**（和断网补传一样，A 期只判当下）。
 
 `hold.for_s`（0–86400）= 触发和条件同时连续成立多久才执行动作；「几点」只成立那一分钟，约 10 秒判一轮，所以它的 `for_s` 最多 30；`hold.clear_after_s`（缺省 120）= 连续不成立多久算恢复；`threshold.clear` 是滞回。
 
@@ -463,7 +465,7 @@ sentence(content, names) -> str
 
 **R4 规则接口。** §3.3 全部接口 + 项目内规则列表 + 运行记录列表；`ADMIN_CAPS` 加 `automation`；配额钩子；`features.automation`。关键测试：草稿 409；发布校验（引用别站设备 422）；回滚重跑校验；停用在同一事务里恢复已开告警并写 `disabled` 运行记录；有版本的规则删除 409、没版本的删后名字能重用（含审计、越权）；越权矩阵；开关关 404。回退：开关关。
 
-**R5 评估线程 + 规则告警通知路由 + 显示名。** `newco/automation/rules_loop.py`（§4.1–4.4）；发送循环接上 6.2 的 `ur_` 分支（查 `notify` 动作、`channel_ids` ∪ 订阅、同一 `url_hash` 只发一次）**等通知线恢复再做，本期规则告警一律不发**；`alarm_names.rule_name()` 并替换 §4.3 列出的各处。开工前核实项：全仓库按 `rule` 枚举 / 翻译名称的地方（`grep RULE_NAME`、`rule_name`、`by_rule`），逐个列出 `ur_<id>` 在统计、`get_alarms`、告警列表、看板告警页的表现，贴进 PR。关键测试（库测试）：越限持续够时间开一条 `ur_` 告警，`module = automation`、`device_id` 已填；恢复；合并窗口重开；维护窗口 `suppressed`；网关离线不开不恢复；重启接计时、空档超 60 秒从头计；两个规则线程只有一个在判；与现有评估线程同时跑互不恢复；判定时刻来自库 `now()`（把容器时钟拨快 1 小时，结果不变）；无 `notify` 动作的规则告警不发群；告警中心、看板、`get_alarms` 都显示规则名；100 条规则一轮耗时贴 PR。回退：`AUTOMATION_RULES=0`（已开的 `ur_` 告警保持，见 6.4）。
+**R5 评估线程 + 规则告警通知路由 + 显示名。** `newco/automation/rules_loop.py`（§4.1–4.4）；发送循环接上 6.2 的 `ur_` 分支（查 `notify` 动作、`channel_ids` ∪ 订阅、同一 `url_hash` 只发一次）**等通知线恢复再做，本期规则告警一律不发**；`alarm_names.rule_name()` 并替换 §4.3 列出的各处。开工前核实项：全仓库按 `rule` 枚举 / 翻译名称的地方（`grep RULE_NAME`、`rule_name`、`by_rule`），逐个列出 `ur_<id>` 在统计、`get_alarms`、告警列表、看板告警页的表现，贴进 PR。关键测试（库测试）：越限持续够时间开一条 `ur_` 告警，`module = automation`、`device_id` 已填；恢复；合并窗口重开；维护窗口 `suppressed`；网关离线不开不恢复；重启接计时、空档超 60 秒从头计；计时状态真存库再读回来（待触发、恢复中、未知、换版本各一种），和一直留在内存里逐轮判的结果相同；取数往回看的时间不少于 `rule_core.needs().lookback_s`，判断离线时还不少于每个读数的 `stale_s(iv)`（慢测点超过 10 分钟）；两个规则线程只有一个在判；与现有评估线程同时跑互不恢复；判定时刻来自库 `now()`（把容器时钟拨快 1 小时，结果不变）；无 `notify` 动作的规则告警不发群；告警中心、看板、`get_alarms` 都显示规则名；100 条规则一轮耗时贴 PR。回退：`AUTOMATION_RULES=0`（已开的 `ur_` 告警保持，见 6.4）。
 
 **R6 「自动化」页签 + 搭建页。** `components/automation/AutomationTab.vue`、`views/RuleBuilder.vue`、`{TriggerBlock,ConditionGroup,ConditionCard,ActionList,SentenceBar,PublishDialog}.vue`；自动保存带 `draft_rev`。关键验收：选「提示」级显示「提示级不会即时通知，只在告警中心显示」；「发到哪」显示「待定」，发布对话框说明触发后先在平台里产生告警；带平均值的规则打开再存一次内容不变；设计图里的状态都要有：填错不能发布、停用确认（原因必填、说明会一起结束几条告警）、规则没在判断、没发布过的草稿和删除确认；规则线程心跳过期时页签顶部提示；截图 390 / 360。回退：开关关。
 
