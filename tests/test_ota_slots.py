@@ -272,7 +272,8 @@ class FlowTest(Base):
 
     def guard_emergency(self):
         """和守卫的应急分支做同样的动作。"""
-        self.lay.fallback_ok.write_text("a\n连续 20 次\n")
+        with open(self.lay.fallback_ok, "a") as f:
+            f.write("连续 20 次\n")
         os.replace(self.lay.fallback_ok, self.lay.emergency)
         self.point("a")
 
@@ -282,24 +283,32 @@ class FlowTest(Base):
         seen = []
         s = self.s(lambda step: seen.append((step, self.lay.complete(self.lay.cur()))))
         with self.lay.lock():
-            t = threading.Thread(target=self.install, args=(s,))
+            t = threading.Thread(target=self.fails_with, args=("busy", self.install, s))
             t.start()
             time.sleep(0.2)
             self.guard_emergency()
         t.join()
-        self.assertTrue(seen)
         self.assertEqual([x for x in seen if not x[1]], [])
+        self.assertEqual((self.lay.cur(), self.lay.complete("a")), ("a", True))
+
+    def test_install_while_emergency_pending(self):
+        """守卫记下了要换到 a、还没换就被杀（不是断电）：不能把没试运行过的新包装进 a。"""
+        self.second_task()
+        os.replace(self.lay.fallback_ok, self.lay.emergency)
+        self.fails_with("busy", self.install, self.s())
+        self.assertEqual((self.s().recover(), self.lay.cur(), package_info(self.lay.slot("a"))["version"]), ("restart", "a", "0.4.0"))
 
     def test_emergency_while_task_runs(self):
         """下载期间、装完等切换期间用了应急退路：都要报出来，也不能把旧版本当新版本确认。"""
         for installed in (False, True):
             self.fresh()
             self.second_task()
-            self.guard_emergency()
             s = self.s()
-            if installed:                            # 升级器一直在跑，没有经过 recover
-                self.install(s)
+            if installed:
+                (self.lay.slot("a") / ".complete").write_text(self.art["sha256"])
                 s.save(phase="baseline")
+            self.guard_emergency()
+            if installed:                            # 升级器一直在跑，没有经过 recover
                 self.assertFalse(s.switch())
             self.assertEqual(s.recover(), "idle")
             last = s.st["last"]
@@ -329,6 +338,27 @@ class FlowTest(Base):
         self.assertEqual((s.recover(), s.recover(), s.st["last"]["result"]), ("idle", "idle", "emergency_fallback"))
         self.assertEqual((self.lay.fallback_ok.exists(), read_text(self.lay.good)), (False, "a"))
         self.check()
+
+    def test_redo_commit_meets_emergency(self):
+        """重做确认收尾、等锁的时候守卫用掉了退路：标记不建回来，认可的槽位不改成坏的。"""
+        s = self.s()
+        self.install(s)
+        s.switch()
+        s.commit()
+        self.assertEqual(self.lay.fallback_ok.read_text(), "a\n")
+        self.guard_emergency()
+        s.finish_commit()
+        self.assertEqual((self.lay.fallback_ok.exists(), s.recover(), read_text(self.lay.good)), (False, "idle", "a"))
+
+    def test_old_rollback_reason_dropped(self):
+        s = self.s()
+        self.install(s)
+        s.switch()
+        (self.lay.trial / "reason").write_text("守卫：升级器没有动静")
+        self.assertEqual(self.s().recover(), "trial")
+        s = self.s()
+        s.rollback("B5")
+        self.assertEqual(read_text(self.lay.trial_rb / "reason"), "B5")
 
     def test_commit_after_guard_flipped(self):
         """守卫换回了链接、还没改名就被杀：不能确认。"""

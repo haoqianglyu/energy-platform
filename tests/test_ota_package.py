@@ -50,7 +50,7 @@ class PackageTest(unittest.TestCase):
 
     def test_our_marks_not_from_package(self):
         """包里自带完成标记：没核对完就会被当成装好了。"""
-        for f in (".complete", "./.complete", "META/release.json", ".complete/x"):
+        for f in (".complete", "./.complete", ".complete.tmp", "META/release.json", ".complete/x"):
             with self.subTest(f):
                 self.bad({f: b"x", **with_list(tree("0.4.1"))})
                 self.bad(with_list({f: b"x", **tree("0.4.1")}))

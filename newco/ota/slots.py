@@ -79,8 +79,8 @@ class Slots:
         try:
             with lay.lock():      # 挑槽位、收回标记、挪走要一气呵成：守卫随时可能用掉应急退路，把 current 换到另一个槽位
                 name = self.spare()
-                if lay.trial.exists() or not lay.complete(lay.cur()):
-                    raise Failed("busy", "正在试运行，或当前槽位不完整，不能安装")
+                if lay.trial.exists() or lay.emergency.exists() or not lay.complete(lay.cur()):
+                    raise Failed("busy", "正在试运行、守卫刚用了应急退路，或当前槽位不完整，不能安装")
                 to, new, old = lay.slot(name), lay.slots / f"{name}.new", lay.slots / f"{name}.del"
                 self._drop(lay.fallback_ok)     # 先收回「另一个槽位能当退路」的标记，再动它
                 self.fault("slot_away")
@@ -152,13 +152,13 @@ class Slots:
     def finish_commit(self) -> None:
         """确认点之后的收尾，全部可以重做。"""
         lay = self.lay
-        slot = lay.cur()
         with lay.lock():
-            self._save_trust(lay.slot(slot))
-            trust.write_atomic(lay.good, f"{slot}\n".encode(), fault=self.fault)
-            if lay.complete(self.spare()):
-                self.fault("touch:fallback-ok")
-                self._touch(lay.fallback_ok)
+            if not lay.emergency.exists():       # 重做收尾时守卫可能刚用掉退路：留给 recover 处理
+                slot, other = lay.cur(), self.spare()
+                self._save_trust(lay.slot(slot))
+                trust.write_atomic(lay.good, f"{slot}\n".encode(), fault=self.fault)
+                if lay.complete(other):          # 内容是退到哪个槽位：守卫用它时只要改名，磁盘满也做得成
+                    trust.write_atomic(lay.fallback_ok, f"{other}\n".encode(), fault=self.fault)
         self.finish("committed", fails={}, mark=lay.trial_done)
 
     def _save_trust(self, slot: Path) -> None:
@@ -253,7 +253,7 @@ class Slots:
           control    已回滚：接着做对照观察
         重复调用结果相同。"""
         lay = self.lay
-        for p in (lay.prefix / "current.tmp", lay.var / "trial.tmp", *lay.slots.glob("*.new"), *lay.slots.glob("*.del"), *lay.var.glob("*.json.tmp"), lay.var / "good.tmp"):
+        for p in (lay.prefix / "current.tmp", lay.var / "trial.tmp", *lay.slots.glob("*.new"), *lay.slots.glob("*.del"), *lay.var.glob("*.json.tmp"), lay.var / "good.tmp", lay.var / "fallback-ok.tmp"):
             remove_tree(p)
         self.st = load_state(lay.state) or new_state()
         if load_state(lay.state) is None:     # 丢了 / 坏了 / 别的版本的格式：先落一份空的，下面按磁盘事实补
@@ -277,6 +277,9 @@ class Slots:
             if cur == slot and slot != prev:
                 if phase != "trial":          # state.json 丢了或停在前后一步
                     self._adopt_trial(slot, prev)
+                with lay.lock():                  # 守卫写了原因、没来得及换链接就断电：接着试运行，旧原因不算数
+                    if lay.trial.exists() and lay.cur() == slot:
+                        remove_tree(lay.trial / "reason")
                 return "trial"
             # reason 在 = 守卫已经判了回滚，断在「链接换回去了、还没改名」：接着回滚，不能再切过去
             if phase == "switching" and cur == prev and task.get("slot_to") == slot and self._installed(task) and not (lay.trial / "reason").exists():
@@ -341,6 +344,7 @@ class Slots:
         lay = self.lay
         with lay.lock():
             trust.write_atomic(lay.good, f"{cur}\n".encode(), fault=self.fault)
+            remove_tree(lay.fallback_ok)
         why = read_text(lay.emergency).partition("\n")[2]        # 第一行是换到哪个槽位，后面是原因
         job = self.st["task"] or self.st["last"] or {}
         last = {"result": "emergency_fallback", "reason": why, "seq": job.get("seq", 0), "rollout": job.get("rollout"),
