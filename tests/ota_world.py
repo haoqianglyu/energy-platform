@@ -65,7 +65,7 @@ class World:
         self.conf = Conf(True, GW, "https://x", PLAT.public_b64)
         self.selftest = lambda slot: ""
         self.check_self = lambda task: ""
-        self.ota, self.kill_at, self.seen_n = False, None, 0
+        self.ota, self.kill_at, self.kill_n, self.seen_n = False, None, 1, 0
         self.gw = None
         self.start_gw()
         self.gw.started -= 3600
@@ -105,7 +105,7 @@ class World:
         self.raw(seal(c, PLAT), c["seq"])
 
     def raw(self, text, seq=None):
-        self.sent = seq
+        self.sent, self.retained = seq, text
         (self.runs / "ota-cmd.json").write_text(text)
 
     def sha(self):
@@ -164,6 +164,9 @@ class World:
 
     def fault(self, step):
         if step == self.kill_at:
+            self.kill_n -= 1
+            if self.kill_n:
+                return
             self.kill_at = None
             raise Killed(step)
 
@@ -186,9 +189,12 @@ class World:
             self.ota = False
             try:
                 self.once()
-            except Killed:
+            except Killed:                 # 断电：/run 清空；采集程序重新连上后，平台的保留消息又来一遍
                 self.ota = True
+                (self.runs / "ota-cmd.json").unlink(missing_ok=True)
                 self.sleep(30)
+                if self.conf.enabled:
+                    (self.runs / "ota-cmd.json").write_text(self.retained)
         return self.status()
 
 

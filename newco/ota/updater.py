@@ -35,7 +35,7 @@ SHOWN = {"switching": "baseline", "committing": "trial", "rolling_back": "trial"
 
 
 class Flow:
-    """probe() → 平台通不通；check_self(任务) → 空串 = 新升级器自检过了，None = 现在验不了（平台不通），否则是原因。"""
+    """probe() → 平台通不通；check_self(任务) → 空串 = 新升级器自检过了，别的 = 原因；平台不通、现在验不了的抛 Retry。"""
 
     def __init__(self, slots: Slots, conf: Conf, run_dir: Path, *, selftest, probe, check_self, sysctl=systemctl, opener=None, own_root: Path | None = None,
                  clock=time.monotonic, sleep=time.sleep, boot: str | None = None, free=dl.free_bytes, machine: tuple[str, str, str] | None = None):
@@ -128,19 +128,27 @@ class Flow:
             return None
         if cmd["action"] == "install" and phase not in ("idle", *BEFORE_SWITCH):
             return None                      # 文件留着，这次有了结果再看
+        install = cmd["action"] == "install"
+        if install and phase in BEFORE_SWITCH:
+            self.slots.finish("aborted", "来了更新的指令")
+            self.publish()
+        # 「收过这条」只先记在内存里，跟它引起的第一次改动一起落盘：分两次写的话，断在中间，重发来的这条会被当成做过的丢掉
         seen = dict(sorted({**st["seen"], str(seq): cmd["digest"]}.items(), key=lambda kv: int(kv[0]))[-8:])
-        self.slots.save(watermark=seq, seen=seen)
+        self.slots.st = {**self.slots.st, "watermark": seq, "seen": seen}
+        do = None
+        if install:
+            do = self.accept(cmd)
+        elif phase in BEFORE_SWITCH:
+            self.slots.finish("aborted", "平台取消")
+            self.publish()
+            do = "idle"
+        elif phase == "trial":
+            do = self.roll_back("平台取消")
+        else:
+            self.slots.save()
+            self.publish()
         remove_tree(self.cmd)
-        if phase in BEFORE_SWITCH:
-            self.slots.finish("aborted", "平台取消" if cmd["action"] == "abort" else "来了更新的指令")
-            self.publish()
-        if cmd["action"] == "install":
-            return self.accept(cmd)
-        if phase == "trial":
-            return self.roll_back("平台取消")
-        if phase == "idle":
-            self.publish()
-        return "idle" if phase in BEFORE_SWITCH else None
+        return do
 
     def accept(self, cmd: dict) -> str:
         base = {"seq": cmd["seq"], "rollout": cmd["rollout"]}

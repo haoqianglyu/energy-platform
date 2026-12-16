@@ -110,6 +110,19 @@ class UpdaterTest(WorldTest):
         w.at(300, lambda: w.send(seq=8))
         self.end(w, "committed", seq=8)
 
+    def test_power_loss_while_taking_commands(self):
+        """收到指令后的头几次存状态，每次都断一回电：指令不能丢。取消和换版本也一样。"""
+        for then, result, seq in ((None, "committed", 7), ({"seq": 8}, "committed", 8), ({"seq": 8, "action": "abort"}, "aborted", 7)):
+            for n in range(1, 7):
+                with self.subTest(then=then, n=n):
+                    w = self.world()
+                    w.send()
+                    if then:
+                        w.at(300, lambda w=w, then=then, n=n: (w.send(**then), vars(w).update(kill_at="before_rename:state.json", kill_n=n)))
+                    else:
+                        w.kill_at, w.kill_n = "before_rename:state.json", n
+                    self.end(w, result, seq=seq, watermark=seq if not then else 8)
+
     def test_disabled_midway(self):
         w = self.w
         w.send()
