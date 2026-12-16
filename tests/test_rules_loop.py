@@ -293,6 +293,52 @@ class LoopTest(RulesApiBase):
         self.tick()
         self.assertAlmostEqual(self.q("SELECT value FROM alarm WHERE rule = %s", f"ur_{rid}")[0], 0.55, 1)
 
+    def test_average_at_the_limit(self):
+        """读数停在触发值上不动：库里求平均带浮点尾数，不能因此算「低于」「高于」。"""
+        for v, w, op in ((0.6, 300, "<"), (0.7, 60, ">"), (7.1, 60, ">"), (0.8, 60, "<")):
+            with self.subTest(v=v):
+                self.su.execute("DELETE FROM telemetry WHERE point_id = %s", (self.pid,))
+                self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT now() - make_interval(secs => i), %s, %s, %s, 'GOOD', 'GOOD' FROM generate_series(0, %s) i",
+                                (self.t1, self.pid, v, w - 1))
+                rid = self.make(f"zz 平均 {v}", agg="avg", window_s=w, op=op, value=v)
+                self.tick()
+                self.assertEqual((self.alarms(rid), self.phase(rid)), ([], "idle"))
+
+    def test_new_version_updates_open_alarm(self):
+        """告警开着时发布新版本：级别、标题、说明跟上，当时的读数不动；不是每轮都写。"""
+        rid = self.make()
+        self.put(0.5)
+        self.tick()
+        new = {**self.content(value=0.55), "hold": {"for_s": 0}, "actions": [{"type": "alarm", "severity": "info", "title": "zz 新标题"}]}
+        self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": 2, "content": new}, 200)
+        self.req("A", "POST", f"/rules/{rid}/publish", {"draft_rev": 3}, 201)
+        self.later(10)
+        self.tick()
+        row = self.q("SELECT severity, title, value, ended_at IS NULL, descr FROM alarm WHERE rule = %s", f"ur_{rid}")
+        self.assertEqual(row[:4], ("info", "zz 新标题", 0.5, True))
+        self.assertIn("低于 0.55 MPa", row[4])
+        self.su.execute("UPDATE alarm SET title = 'zz 手改' WHERE rule = %s", (f"ur_{rid}",))
+        self.later(10)
+        self.tick()
+        self.assertEqual(self.q("SELECT title FROM alarm WHERE rule = %s", f"ur_{rid}")[0], "zz 手改")
+
+    def test_heartbeat_stops_when_nothing_is_judged(self):
+        """一条都没判成（例如授权没跑上）不写心跳；没有规则要判、或有一条判成了，照写。"""
+        def beat():
+            self.su.execute("DELETE FROM auto_heartbeat")
+            self.tick()
+            return self.q("SELECT count(*) FROM auto_heartbeat")[0]
+        self.assertEqual(beat(), 1)
+        rid = self.make()
+        with mock.patch.object(L, "load_inputs", side_effect=RuntimeError("zz")), self.assertLogs("automation.rules", "ERROR"):
+            self.assertEqual(beat(), 0)
+        with mock.patch.object(L, "eval_rule", side_effect=RuntimeError("zz")), self.assertLogs("automation.rules", "ERROR"):
+            self.assertEqual(beat(), 0)
+        self.make("zz 二")
+        real = L.eval_rule
+        with mock.patch.object(L, "eval_rule", lambda c, st, r, *a: real(c, st, r, *a) if r.id != rid else 1 / 0), self.assertLogs("automation.rules", "ERROR"):
+            self.assertEqual(beat(), 1)
+
     def test_schedule_whole_station(self):
         at = self.q("SELECT to_char(now() AT TIME ZONE timezone, 'HH24:MI') FROM station WHERE id = %s", self.s1)[0]
         rid = self.make(content={**self.content(), "trigger": {"type": "schedule", "at": at}, "hold": {"for_s": 0}})
@@ -321,6 +367,9 @@ class LoopTest(RulesApiBase):
         self.put(0.5, pid=p2)
         self.tick()
         self.assertEqual({a[1:] for a in self.alarms(rid)}, {("zz-pt", True), ("zz-p2", True)})
+        quiet = self.make("zz 没触发的", targets=[two], value=0.1)
+        self.tick()
+        self.assertEqual(self.phase(quiet, "zz-p2"), "idle")
         self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": 2, "content": {**self.content(), "hold": {"for_s": 0}}}, 200)   # 新版本不管二号了
         self.req("A", "POST", f"/rules/{rid}/publish", {"draft_rev": 3}, 201)
         self.later(10)
@@ -331,6 +380,10 @@ class LoopTest(RulesApiBase):
         self.later(10)
         self.tick()
         self.assertEqual((dict((a[1], a[2]) for a in self.alarms(rid)), self.phase(rid)), ({"zz-pt": False, "zz-p2": False}, None))
+        self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (two,))
+        self.later(10)
+        self.tick()
+        self.assertIsNone(self.phase(quiet, "zz-p2"))   # 没开着告警的，状态也清掉
 
     def test_alarm_table_wins(self):
         """告警在别处结束了：从头计时再开，不当它还开着；告警开着、状态丢了：接着管，不重复开。"""

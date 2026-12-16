@@ -171,14 +171,14 @@
 | 停用 / 启用 | `POST …/rules/{rid}/disable {reason}`、`/enable` | 停用：同一事务里恢复本规则开着的告警、写 `auto_rule_run(kind = disabled, alarm_id)`、清状态；**这类恢复不发恢复通知**（§6.4）；启用：从 `idle` 重新计时 |
 | 删除草稿 | `DELETE …/rules/{rid}` | 只限从没发布过的规则，真删；有任何版本 → 409（发布过的只能停用：历史告警靠编号显示规则名）。谁能改规则谁就能删，不限创建人；审计 `automation.rule_delete`，记规则名和一句人话 |
 
-发布后评估线程下一轮读到新 `published_id`：`pending` 计时清零重来，已开的告警按新版本继续判（同 `alarm_rules.reset_debounce` 口径）。
+发布后评估线程下一轮读到新 `published_id`：`pending` 计时清零重来，已开的告警按新版本继续判，级别、标题、说明改成新版本的（当时的读数不动）（同 `alarm_rules.reset_debounce` 口径）。
 
 ## 4. 执行
 
 ### 4.1 放在哪、多久一轮
 
 - `automation` 服务的 `rules` 线程（R5）。启动时在专用连接上拿会话级咨询锁 `LOCK_RULES = 0x6E6463_06`（`_04` 已被 PR #58 分支用过，`_05` 给发送循环），拿不到每 30 秒重试。
-- 每 10 秒一轮，按站循环，每站一个事务。这个事务的 `now()` 就是本站本轮的时刻：取数、判定、写库都用它，不用容器时钟。事务开头拿 `ALARM_STATION_LOCK`（同 `diag_task.py:753`）；`statement_timeout = 5s`；一站出错只记日志。每轮写 `auto_heartbeat`。
+- 每 10 秒一轮，按站循环，每站一个事务。这个事务的 `now()` 就是本站本轮的时刻：取数、判定、写库都用它，不用容器时钟。事务开头拿 `ALARM_STATION_LOCK`（同 `diag_task.py:753`）；`statement_timeout = 5s`；一站出错只记日志。每轮写 `auto_heartbeat`；有规则要判、却一条都没判成时不写，页面就会显示没有在判断。
 - 取数：每站合并全部启用规则要的测点去重后一起查。每条规则往回看的时间 = 10 分钟、`needs().lookback_s`、用到的每个读数的 `stale_s(iv)` 里最大的；回看时间相同的测点一条 SQL 查出最新一条和最近一条 GOOD。平均值按窗口各查一次，只用原始 `telemetry` 的 GOOD（`telemetry_1m` 不分质量码），窗口里有效数据不到一半就不给、按判不了。再查一次网关最近批次（超过 30 秒 = 离线；没挂网关的设备算在线）。运行 / 停机：自己有 `run` 用 `run`，没有就看量它的电表，功率不低于额定的 5%（`diag.yaml` 的 `state.stop_ratio`）算运行。
 - 以告警表为准：状态记着开着、告警已经在别处结束的，从头判；告警开着而没有状态的，接着管。新版本不再管的设备，开着的告警恢复、状态删掉。
 - 授权在 `99zze-automation-eval.sql`：`newco_auto` 读 `telemetry`、`ingest_batch`、点表，对 `alarm` 只给开、重开、恢复要写的列。

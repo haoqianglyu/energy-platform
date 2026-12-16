@@ -94,7 +94,7 @@ def load_inputs(c, sid: int, site: rule_data.Site, rules: list[Rule], cal: rule_
                                    "AND time > now() - make_interval(secs => %s) GROUP BY 1", (list(pids), w)).fetchall():
             d, k = at[pid]
             enough = n * site.devices[d].points[k].iv >= w / 2   # 窗口里有效数据不到一半：不给平均值，按判不了
-            avgs.setdefault((d, k), {})[w] = float(v) if enough and is_num(v) else None
+            avgs.setdefault((d, k), {})[w] = float(f"{v:.12g}") if enough and is_num(v) else None   # 一串 0.6 求平均会得 0.5999999999999966，去掉尾数再比大小
     offline = {r[0] for r in c.execute(
         "SELECT d.id FROM device d WHERE d.station_id = %s AND d.gateway_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ingest_batch b "
         "WHERE b.gateway_id = d.gateway_id AND b.ts_recv > now() - make_interval(secs => %s))", (sid, GATEWAY_S)).fetchall()}
@@ -186,6 +186,9 @@ def eval_rule(c, st_row: dict, r: Rule, site: rule_data.Site, names, inputs, now
         aid = opened.get((r.id, subj))
         st, events = rule_core.step(r.content, dev, reconcile(old or State(version_id=r.version_id), aid), inputs, now, r.version_id)
         detail: dict = {}
+        if aid is not None and (old is None or old.version_id != r.version_id) and not any(e.kind == "clear" for e in events):   # 换了版本，告警还开着：级别、标题、说明跟上新版
+            a = alarm_body(r, site, names, dev, {})
+            c.execute("UPDATE alarm SET severity = %s, title = %s, descr = %s, updated_at = now() WHERE id = %s", (a["severity"], a["title"], a["desc"], aid))
         for e in events:
             detail = e.detail
             if e.kind == "fire":
@@ -210,41 +213,47 @@ def eval_rule(c, st_row: dict, r: Rule, site: rule_data.Site, names, inputs, now
                        "at": st.last_eval_at, "d": Jsonb(detail), "a": aid, "has": bool(detail)})
 
 
-def eval_station(c, sid: int, merge_s: float, stop_ratio: float) -> int:
-    """判一个站，返回判了几条规则。自己开事务。"""
+def eval_station(c, sid: int, merge_s: float, stop_ratio: float) -> tuple[int, int]:
+    """判一个站，返回（判成几条，共几条）。自己开事务。"""
     with c.transaction():
         lock_alarm_eval(c, sid)   # 先拿锁再读：读到的规则和设备，到写完之前不会被停用、移出改掉
         tenant, tz, now = c.execute("SELECT tenant_id, timezone, now() FROM station WHERE id = %s", (sid,)).fetchone()
         rules = load_rules(c, sid)
         if not rules:
-            return 0
+            return 0, 0
         site = rule_data.load_site(c, sid)
         inputs = load_inputs(c, sid, site, rules, load_calendar(c, sid, ZoneInfo(tz)), stop_ratio)
         states, names = load_states(c, rules), site.names()
         opened = {(int(r[0][3:]), r[1]): r[2] for r in c.execute(
             "SELECT rule, subject, id FROM alarm WHERE station_id = %s AND ended_at IS NULL AND rule = ANY(%s)", (sid, [f"ur_{r.id}" for r in rules])).fetchall()}
+        done = 0
         for r in rules:
             try:
                 with c.transaction():
                     eval_rule(c, {"id": sid, "tenant": tenant}, r, site, names, inputs[r.id], now, states, opened, merge_s)
+                done += 1
             except Exception:  # noqa: BLE001  一条规则出错不影响别的
                 if c.closed:
                     raise
                 log.exception("rules: 规则 %s 这一轮没判成", r.id)
-        return len(rules)
+        return done, len(rules)
 
 
 def tick(c, merge_s: float, stop_ratio: float, stop=None) -> int:
-    n = 0
+    n, stuck = 0, False   # stuck：有规则没判成
     for (sid,) in c.execute("SELECT DISTINCT station_id FROM auto_rule WHERE status = 'enabled' ORDER BY 1").fetchall():
         if stop is not None and stop.is_set():
             return n
         try:
-            n += eval_station(c, sid, merge_s, stop_ratio)
+            done, total = eval_station(c, sid, merge_s, stop_ratio)
+            n, stuck = n + done, stuck or done < total
         except Exception:  # noqa: BLE001  一个站出错不影响别的站
             if c.closed:
                 raise
+            stuck = True
             log.exception("rules: 站 %s 这一轮没判成", sid)
+    if stuck and not n:   # 全都没判成（例如授权没跑上）：不写心跳，页面才会说「没有在判断」
+        return 0
     c.execute("INSERT INTO auto_heartbeat (thread, at) VALUES ('rules', now()) ON CONFLICT (thread) DO UPDATE SET at = excluded.at")
     return n
 

@@ -71,7 +71,7 @@ docker compose up -d --build                    # 起哪些模拟由 .env 的 CO
   `SERVICES="mosquitto ingest api agent caddy automation" sh scripts/deploy.sh`（`SERVICES` 是整体替换，不是追加）。
   **提醒类规则 `AUTOMATION_RULES`（默认 0）**：api 和 automation 读同一个开关。0 = 规则接口 404、判定线程不起；1 = 能搭规则，automation 每 10 秒判一轮，
   成立就在平台里产生告警（不发群，和 `ALARM_NOTIFY` 无关）。打开前：迁移 `99zzd`、`99zze` 已跑；automation 已在跑（只开 api 那半边，规则发布了也没人判）。
-  看有没有在判：`SELECT at FROM auto_heartbeat WHERE thread = 'rules'` 应在一分钟以内。关掉后已开的规则告警保持原样，不会自动恢复；要收掉就先在界面停用规则再关。
+  看有没有在判：`SELECT at FROM auto_heartbeat WHERE thread = 'rules'` 应在一分钟以内（一条都没判成时不更新）；个别站、个别规则出错看日志里的「这一轮没判成」。关掉后已开的规则告警保持原样，不会自动恢复；要收掉就先在界面停用规则再关。
   停掉：`docker compose stop automation`，并从 `COMPOSE_PROFILES` 去掉。
 
 ## 怎么看
