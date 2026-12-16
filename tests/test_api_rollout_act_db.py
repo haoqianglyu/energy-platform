@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_api_ota_db import KEY, NOT_PLATFORM  # noqa: E402
 from test_api_rollout_db import URL, RolloutBase  # noqa: E402
 
-from newco import otad  # noqa: E402
+from newco import api_admin_rollout, otad  # noqa: E402
 
 VER = {"confirm": "0.4.2"}
 
@@ -46,13 +46,13 @@ class ActionDbTest(RolloutBase):
     def audit(self, action):
         return self.q("SELECT detail, station_id, target_id FROM audit_log WHERE action = %s ORDER BY id DESC LIMIT 1", action)
 
-    def engine(self):
-        """真的 configd 引擎走一轮，返回每台网关保留消息里的东西。"""
+    def engine(self, up=True):
+        """真的 configd 引擎走一轮，返回发给每台网关的东西。up=False：broker 断着。"""
         import psycopg
         sent = {}
         with psycopg.connect(os.environ["TEST_DB_DSN"], autocommit=True) as c:
             c.execute("SET ROLE newco_configd")
-            otad.OtaEngine(c, lambda topic, msg, retain: sent.setdefault(topic.split("/")[3], []).append(msg) or True, KEY, on=lambda: True).tick()
+            otad.OtaEngine(c, lambda topic, msg, retain: sent.setdefault(topic.split("/")[3], []).extend([msg] * up) or up, KEY, on=lambda: True).tick()
         return sent
 
     def test_start(self):
@@ -148,7 +148,7 @@ class ActionDbTest(RolloutBase):
         self.ok("pause", {"reason": "x"})
         t = self.ok(path, {"confirm": first})
         self.assertEqual((t["status"], t["reason"], t["finished_at"]), ("queued", "", None))
-        self.assertEqual(self.engine(), {first: [""]})                          # 暂停着：只把旧指令撤掉
+        self.assertEqual(self.engine(), {})                                     # 暂停着不发
         self.ok("resume", VER)
         new = self.engine()[first]
         self.assertEqual(len(new), 1)
@@ -159,6 +159,70 @@ class ActionDbTest(RolloutBase):
         self.code(self.act(path, {"confirm": first}), 409, "state_changed")
         self.settle(first)
         self.code(self.act(path, {"confirm": first}), 409, "state_changed")     # 成功的不用重试
+
+    def test_retry_keeps_abort(self):
+        """叫停还没送到（网关离线）就点重试、再取消：叫停要一直在，不能让网关回来后自己切换。"""
+        self.make()
+        self.ok("start", VER)
+        first = self.order[0]
+        self.engine()
+        self.su.execute("UPDATE gateway_config_state SET online = false WHERE gateway_id = %s", (first,))
+        self.su.execute("UPDATE gateway_rollout_target SET status = 'accepted', accepted_at = now() - interval '27 hours' WHERE gateway_id = %s", (first,))
+        self.assertEqual(self.engine(up=False), {first: []})                    # 判了超时，叫停没发出去（broker 断着）
+        self.assertEqual(self.statuses()[0], "timeout")
+        self.ok(f"targets/{first}/retry", {"confirm": first})
+        self.assertIn("abort", self.engine()[first][-1])                        # 重试排着队，叫停照样补上
+        self.assertEqual(self.engine(), {})                                     # 之后不撤
+        self.ok("cancel", {**VER, "reason": "不升了"})
+        self.assertIn("abort", self.engine()[first][-1])
+        self.assertEqual(self.statuses()[0], "cancelled")
+
+    def test_retry_while_maybe_in_trial(self):
+        self.make()
+        self.ok("start", VER)
+        first = self.order[0]
+        self.settle(first, "timeout", hours=0, switched_at="2026-12-16T00:00:00Z")
+        path = f"targets/{first}/retry"
+        self.code(self.act(path, {"confirm": first}), 409, "state_changed")
+        self.su.execute("UPDATE gateway_rollout_target SET report = '{\"result\": \"rolled_back\"}' WHERE gateway_id = %s", (first,))
+        self.ok(path, {"confirm": first})
+
+    def test_already_there_when_its_turn(self):
+        self.make()
+        self.ok("start", VER)
+        self.su.execute("UPDATE gateway_config_state SET sw_version = '0.4.2' WHERE gateway_id = %s", (self.order[0],))      # 排队时有人去现场装了
+        self.assertEqual(self.engine(), {})
+        self.assertEqual(self.statuses()[0], "skipped")
+
+    def test_retry_earlier_stage_before_done(self):
+        """前面批次重试的没走完，任务不能收尾，不然那台永远卡在排队。"""
+        self.make()
+        self.ok("start", VER)
+        self.settle(self.order[0])
+        self.ok("advance", {**VER, "stage": 2})
+        self.settle(self.order[1], "skipped", hours=3)
+        self.ok("advance", {**VER, "stage": 3})
+        self.su.execute("UPDATE gateway_config_state SET online = false WHERE gateway_id = %s", (self.order[1],))
+        self.ok(f"targets/{self.order[1]}/retry", {"confirm": self.order[1]})
+        self.settle(self.order[2])
+        self.engine()
+        self.assertEqual((self.statuses(), self.q("SELECT status FROM gateway_rollout WHERE id = %s", self.ro)[0]), (["confirmed", "queued", "confirmed"], "running"))
+        self.settle(self.order[1], "skipped")
+        self.engine()
+        self.assertEqual(self.q("SELECT status FROM gateway_rollout WHERE id = %s", self.ro)[0], "done")
+
+    def test_no_deadlock_with_engine(self):
+        """接口锁任务再改目标，configd 改目标时外键要看一眼任务行：两边不能互相等。"""
+        import psycopg
+        self.make()
+        self.ok("start", VER)
+        self.settle(self.order[0], "failed", hours=0)
+        with psycopg.connect(os.environ["TEST_DB_DSN"], autocommit=True) as a, psycopg.connect(os.environ["TEST_DB_DSN"], autocommit=True) as b, a.transaction():
+            api_admin_rollout._locked(a, self.ro)
+            b.execute("SET lock_timeout = '2s'")
+            with b.transaction():
+                for n in (1, 2):                                                # 同一事务里第二次改同一行，才会重查外键
+                    b.execute("UPDATE gateway_rollout_target SET attempts = %s WHERE gateway_id = %s", (n, self.order[0]))
 
     def test_cancel(self):
         self.make()

@@ -29773,7 +29773,7 @@
     },
     "/api/admin/ota/rollouts/{rollout_id}/targets/{gateway_id}/retry": {
       "post": {
-        "description": "失败、退回、超时、跳过的可以重试：重新排队，由 configd 撤掉旧指令、签一条新的。任务暂停着也能点，继续以后才发。审计 `ota.target_retry`。",
+        "description": "失败、退回、超时、跳过的可以重试：重新排队，由 configd 签一条新指令顶掉旧的。任务暂停着也能点，继续以后才发。审计 `ota.target_retry`。",
         "operationId": "ota_target_retry",
         "parameters": [
           {

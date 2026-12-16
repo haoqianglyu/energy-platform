@@ -10,6 +10,7 @@ api 只写库（建任务、放行、取消、重试）；这里给每台网关�
   - 网关的回执就是升级器的状态快照：编号 n 只增，按 n 去重；序号对不上本行的不理。
   - 撤回 = 清掉保留消息；已经在做的用 abort 指令叫停。试运行中的一律不叫停，让网关自己判。
   - 网关在做的时候，安装指令要一直留在 broker 上：新版本重新收到它，才算证明自己会转发指令（网关那头的 C3 判据）。
+  - 重试由 api 把状态改回 queued、清掉 token_hash 和 cmd_seq（旧回执不再认）；message 留着，没送到的叫停照样送，到新指令签出来为止。
   - clear_pending = 保留消息可能在 broker 上、该撤。信封一落库就先置上，确定发到了才去掉，所以断在哪都不会留下没人管的指令。
 任务层面每轮看一次：出了事自动暂停（发出去的让它们走完）、记这一批什么时候全到终态、最后一批走完就收尾。放下一批只能由人点。
 开关 GATEWAY_OTA（缺省 0）：关时不发安装指令、不推进；网关还没接的撤回来，叫停照发，回执照记。
@@ -201,7 +202,7 @@ class OtaEngine:
     def tick(self) -> None:
         self._each(self._clear, "t.clear_pending")      # 撤和叫停，开关关着也做
         self._each(self._cancel, "o.status = 'cancelled' AND t.status IN ('pending', 'queued', 'sent', 'waiting', 'accepted')")
-        self._each(self._send_abort, "t.status = ANY(%s) AND t.next_retry_at <= %s", list(OVER), self.now())
+        self._each(self._send_abort, "(t.status = ANY(%s) OR t.status = 'queued' AND t.token_hash IS NULL) AND t.next_retry_at <= %s", list(OVER), self.now())
         self._each(self._put_back, "t.status IN ('accepted', 'trial') AND t.next_retry_at IS NOT NULL")
         if not self.on():
             self.resting = True
@@ -238,7 +239,8 @@ class OtaEngine:
             return self._pause(rid, why)
         if why := self._trouble(rid, stage, resumed):
             return self._pause(rid, why)
-        if not live and stage >= len(sizes):
+        if not live and stage >= len(sizes) and not self._q(       # 前面批次里重试的也要走完
+                "SELECT 1 FROM gateway_rollout_target WHERE rollout_id = %s AND status = ANY(%s) LIMIT 1", rid, list(LIVE)).fetchone():
             self._q("UPDATE gateway_rollout SET status = 'done', finished_at = %s, updated_at = %s WHERE id = %s", self.now(), self.now(), rid)
             log.info("ota: 升级任务 %s 做完了", rid)
 
@@ -303,7 +305,8 @@ class OtaEngine:
             self._abort(t, "cancelled", "任务取消")
 
     def _send_abort(self, t: dict) -> None:
-        if t["status"] not in OVER or t["next_retry_at"] is None:
+        # 重试了、新指令还没签的（queued、没有令牌）也接着叫停：网关可能装好了在断网等着。新指令一发就把叫停顶掉
+        if not (t["status"] in OVER or t["status"] == "queued" and t["token_hash"] is None) or t["next_retry_at"] is None or t["message"] is None:
             return
         if self._taken(t):
             self._set(t, next_retry_at=None)
@@ -348,8 +351,12 @@ class OtaEngine:
                 if why != t["reason"]:
                     self._set(t, reason=why)
                 return True
-            if t["message"] is None and not self._issue(t):
-                return True
+            if t["token_hash"] is None:      # 还没签过，或是重试（message 里可能是上一次的指令或叫停）
+                if t["sw_version"] == t["to_version"]:
+                    self._abort(t, "skipped", "网关已经是这个版本")
+                    return True
+                if not self._issue(t):
+                    return True
             self._set(t, clear_pending=True)
         with self.c.transaction():
             t = self._lock(gw, tid)

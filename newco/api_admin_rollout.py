@@ -453,9 +453,9 @@ def _confirm(got: str, want: str, what: str) -> None:
 
 
 def _locked(c, rid: int) -> dict:
-    """锁住任务行。configd 改任务状态也先锁它；网关行这里不锁（configd 的次序是先网关、再任务里的那一行）。"""
+    """锁住任务行。不用 FOR UPDATE：configd 改任务里的一行时会因为外键对任务行加 KEY SHARE，次序和这里相反，会死锁；NO KEY UPDATE 和它不冲突。"""
     r = c.execute("SELECT o.status, o.stage, o.stage_sizes, o.release_id, o.allow_downgrade, r.version FROM gateway_rollout o JOIN gateway_release r ON r.id = o.release_id "
-                  "WHERE o.id = %s FOR UPDATE OF o", (rid,)).fetchone()
+                  "WHERE o.id = %s FOR NO KEY UPDATE OF o", (rid,)).fetchone()
     if not r:
         raise ApiError(404, "升级任务不存在", "not_found")
     return dict(zip(("status", "stage", "sizes", "release_id", "allow_downgrade", "version"), r))
@@ -574,8 +574,8 @@ def ota_rollout_cancel(rollout_id: RolloutId, body: RolloutCancel, request: Requ
 
 
 def _target(c, rid: int, gw: str) -> tuple:
-    """锁住任务里的这一台：(id, 批号, 状态, 要不要看, 网关所在项目)。"""
-    r = c.execute("SELECT t.id, t.stage, t.status, t.needs_review, g.station_id FROM gateway_rollout_target t JOIN gateway g ON g.id = t.gateway_id "
+    """锁住任务里的这一台：(id, 批号, 状态, 要不要看, 网关所在项目, 是不是切换过却一直没报结果)。"""
+    r = c.execute("SELECT t.id, t.stage, t.status, t.needs_review, g.station_id, t.switched_at IS NOT NULL AND t.report->>'result' IS NULL FROM gateway_rollout_target t JOIN gateway g ON g.id = t.gateway_id "
                   "WHERE t.rollout_id = %s AND t.gateway_id = %s FOR UPDATE OF t", (rid, gw)).fetchone()
     if not r:
         raise ApiError(404, "任务里没有这台网关", "not_found")
@@ -591,21 +591,23 @@ def _target_out(c, rid: int, gw: str) -> dict:
                                (409, "任务结束了、这台不在可重试的状态或现在不能升（state_changed）；有另一次升级没走完（ota_in_progress）；版本下架了（release_not_ready）"),
                                (503, "configd 没在运行（configd_unavailable）")), openapi_extra=O._doc(True))
 def ota_target_retry(rollout_id: RolloutId, gateway_id: GwPath, body: RetryBody, request: Request):
-    """失败、退回、超时、跳过的可以重试：重新排队，由 configd 撤掉旧指令、签一条新的。任务暂停着也能点，继续以后才发。审计 `ota.target_retry`。"""
+    """失败、退回、超时、跳过的可以重试：重新排队，由 configd 签一条新指令顶掉旧的。任务暂停着也能点，继续以后才发。审计 `ota.target_retry`。"""
     try:
         with A.pool.connection() as c, c.transaction():
             o = _locked(c, rollout_id)
             _must(o, "running", "paused")
-            tid, stage, status, _, sid = _target(c, rollout_id, gateway_id)
+            tid, stage, status, _, sid, mute = _target(c, rollout_id, gateway_id)
             _confirm(body.confirm, gateway_id, "网关编号")
             if status not in RETRYABLE or stage > o["stage"]:
                 raise ApiError(409, "这台现在不能重试，刷新后再看", "state_changed")
+            if status == "timeout" and mute:         # 安装指令特意留在 broker 上，它重新收到才能确认；这时重发会把好版本判成失败
+                raise ApiError(409, "它切换过，可能还在试运行，等它上线报出结果再重试", "state_changed")
             rel = _release(c, o["release_id"])
             _alive(c)
             if why := why_not(_gateways(c, "g.id = %(gw)s", {"gw": gateway_id})[0], rel, o["allow_downgrade"]):
                 raise ApiError(409, f"这台现在不能升：{why[1]}", "ota_in_progress" if why[0] == "busy" else "state_changed")
-            c.execute("UPDATE gateway_rollout_target SET status = 'queued', reason = '', needs_review = false, finished_at = NULL, cmd_seq = NULL, message = NULL, "
-                      "token_hash = NULL, clear_pending = true, updated_at = now() WHERE id = %s", (tid,))
+            c.execute("UPDATE gateway_rollout_target SET status = 'queued', reason = '', needs_review = false, finished_at = NULL, cmd_seq = NULL, "
+                      "token_hash = NULL, updated_at = now() WHERE id = %s", (tid,))
             audit(c, request, "ota.target_retry", "gateway", gateway_id, {"rollout": rollout_id, "version": o["version"], "was": status}, station_id=sid)
             return _target_out(c, rollout_id, gateway_id)
     except pg_errors.UniqueViolation:
@@ -618,7 +620,7 @@ def ota_target_reviewed(rollout_id: RolloutId, gateway_id: GwPath, body: Reviewe
     """升级成功但数据质量明显变差的，看过才能放下一批。审计 `ota.target_reviewed`。"""
     with A.pool.connection() as c, c.transaction():
         o = _locked(c, rollout_id)
-        tid, _, _, review, sid = _target(c, rollout_id, gateway_id)
+        tid, _, _, review, sid, _ = _target(c, rollout_id, gateway_id)
         if not review:
             raise ApiError(409, "这台没有要看的，或别人已经看过", "state_changed")
         c.execute("UPDATE gateway_rollout_target SET needs_review = false, reviewed_by = %s, reviewed_at = now(), updated_at = now() WHERE id = %s",
