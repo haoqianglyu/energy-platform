@@ -262,9 +262,10 @@ const tagged = (me, o) => {
 }
 let ownSeeded = false
 export function seedOwn() {
-  if (ownSeeded || mockFlag('newco.mockNoOwnModels')) return   // mockNoOwnModels：看「我的型号」的空状态
+  if (ownSeeded) return
   ownSeeded = true
   const b = { id: ++db.seq.brand, code: 'a2-5c1e90b7', name: '锡能仪表', aliases: ['XINENG'], status: 'active', owner_agent_id: 2 }; db.brands.push(b)
+  if (mockFlag('newco.mockNoOwnModels')) return   // 看「我的型号」的空状态：品牌照留，审核的假数据要用
   db.models.push({ id: ++db.seq.model, category_code: 'power_meter', brand_id: b.id, model_no: 'XN-3300', name: '三相多功能电表', rated: {}, status: 'draft', verify: 'manual', twin_template: null, note: '', owner_agent_id: 2 })
 }
 
