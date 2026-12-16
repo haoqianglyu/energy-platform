@@ -188,6 +188,14 @@ class CheckSelfTest(unittest.TestCase):
         with mock.patch.object(selftest.dl, "free_bytes", return_value=0):
             self.assertIn("磁盘", self.check())
 
+    def test_lost_state(self):
+        """状态文件丢过，任务里只剩磁盘上认得出来的几样：清单用槽位里的，没有令牌就不试下载。"""
+        rel = self.task["release"]
+        self.task = {"sha256": self.task["sha256"]}
+        self.assertIn("Rejected", self.check())
+        (self.lay.slot("b") / "META/release.json").write_text(rel)
+        self.assertEqual(self.check(), "")
+
     def test_download(self):
         ok = self.reply
         self.reply = lambda a, b: (200, self.body, "")

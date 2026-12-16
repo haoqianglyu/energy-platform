@@ -23,6 +23,8 @@ class Updater(Flow):
         t = self.slots.st["task"]
         tr = Trial(Meter(data=t.get("base")), bool(t.get("push_up")), str(self.lay.slot(self.lay.cur()).resolve()), t["seq"], t.get("trial"))
         self.meter, self.waiting = tr.m, ""
+        if t.get("cancelled"):               # 上次收下了取消，没换回去就断了
+            return self.cancel(tr)
         pub_n = self.publish()
         ticks = self.lay.trial / "ticks"
         last = saved = self.clock()
@@ -93,6 +95,11 @@ class Updater(Flow):
         self.publish()
         return "idle"
 
+    def cancel(self, tr: Trial | None = None) -> str | None:
+        """平台叫停试运行。别的回滚原因断电后会重新判出来，这个不会，所以先记进任务里（和「收过这条」同一次落盘）。"""
+        self.try_task(cancelled=True)
+        return self.roll_back("平台取消", tr)
+
     def roll_back(self, reason: str, tr: Trial | None = None, control: dict | None = None) -> str | None:
         log.error("试运行不通过，换回旧版本：%s", reason)
         self.try_task(check=control, **({"stats": {**(self.slots.st["task"].get("stats") or {}), "trial": tr.m.stats()}} if tr else {}))
@@ -126,14 +133,16 @@ class Updater(Flow):
         return "idle"
 
     def right_slot(self, slot: str) -> None:
-        """链接换回去了、还没来得及重启就断了：采集程序还是坏槽位的那个，换掉它。健康文件可能是上个进程留下的，等到新的再下结论。"""
+        """换回链接之后、重启之前断过的话，跑着的还是坏槽位的那个，它可能卡死了不写健康文件。
+        所以只有见到这个槽位的新鲜健康文件才算数，别的一律重启一次。"""
         t0 = self.clock()
         while (now := self.clock()) - t0 < FRESH_S:
             h = read_health(self.health)
-            if h and now - h["mono"] < FRESH_S:
+            if h and 0 <= now - h["mono"] < FRESH_S:
                 if h.get("slot") == slot:
                     return
-                if h["mono"] > t0 + TICK_S:
-                    log.warning("采集程序还是从 %s 跑的，重启", h.get("slot"))
-                    return self.sysctl("restart", "newco-gateway")
+                if h["mono"] > t0 + TICK_S:      # 换回去之后新写的，不是上个进程留下的
+                    break
             self.sleep(TICK_S / 2)
+        log.warning("没见到采集程序从 %s 跑起来，重启", slot)
+        self.sysctl("restart", "newco-gateway")

@@ -23,7 +23,7 @@ def run() -> int:
             print("另一个升级器正在跑", file=sys.stderr)
             return 1
         slots = Slots(lay, INITIAL_KEYS)
-        Updater(slots, conf, Path(RUN_DIR), selftest=slot_selftest(CONFIG), probe=lambda: probe.reachable(conf.mqtt, conf.gateway),
+        Updater(slots, conf, Path(RUN_DIR), selftest=slot_selftest(CONFIG), probe=lambda: probe.reachable(conf.mqtt, conf.gateway), enabled=lambda: load_conf(CONFIG).enabled,
                 check_self=lambda t: selftest.check_self(slots, t, conf.base_url, download.opener(conf.ca_file))).run()
     return 0
 

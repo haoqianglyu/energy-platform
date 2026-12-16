@@ -7,6 +7,7 @@ check_self()   试运行通过之后、确认之前跑：把这次升级里由�
 from __future__ import annotations
 
 import http.client
+import logging
 import random
 import shutil
 from pathlib import Path
@@ -14,9 +15,10 @@ from pathlib import Path
 from . import download as dl
 from .package import Failed, _sha256, check_files, unpack
 from .slots import Slots
-from .state import remove_tree
+from .state import read_text, remove_tree
 from .verify import Rejected, verify_release
 
+log = logging.getLogger("ota")
 SAMPLE = 1024
 
 
@@ -40,9 +42,10 @@ def check_self(slots: Slots, task: dict, base_url: str, opener) -> str:
     if not base_url:
         return "本机配置读不了，不知道平台的地址"
     lay, sha = slots.lay, task["sha256"]
+    slot = lay.slot(lay.cur())
     pkg, trial = lay.staging / f"{sha}.pkg", lay.staging / "selftest"
     try:
-        rel = verify_release(task["release"], slots.trust().keys)
+        rel = verify_release(task.get("release") or read_text(slot / "META/release.json"), slots.trust().keys)     # 状态文件丢过的，任务里没有清单
         if sha not in [a["sha256"] for a in rel["artifacts"]]:
             return "发布清单里没有这个包"
         if _sha256(pkg) != sha:
@@ -52,13 +55,15 @@ def check_self(slots: Slots, task: dict, base_url: str, opener) -> str:
         remove_tree(trial)
         unpack(pkg, trial)
         check_files(trial)
-        slot = lay.slot(lay.cur())
         if (trial / "META/files.sha256").read_bytes() != (slot / "META/files.sha256").read_bytes():
             return "试解出来的和正在跑的不是同一份"
     except (Rejected, Failed, OSError) as e:
         return f"{type(e).__name__}：{e}"
     finally:
         shutil.rmtree(trial, ignore_errors=True)
+    if "token" not in task:
+        log.warning("状态文件丢过，没有下载令牌：跳过下载这一项，别的都过了")
+        return ""
     return check_download(pkg, task["art"]["size"], f"{base_url}{task['path']}{sha}", task["token"], opener)
 
 

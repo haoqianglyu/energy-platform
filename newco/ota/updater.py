@@ -165,7 +165,7 @@ class Flow:
             self.publish()
             do = "idle"
         elif phase == "trial":
-            do = self.roll_back("平台取消")
+            do = self.cancel()
         else:
             self.slots.save()
             self.publish()
@@ -343,7 +343,7 @@ class Flow:
     def control(self) -> str:
         raise NotImplementedError
 
-    def roll_back(self, reason: str) -> str | None:
+    def cancel(self) -> str | None:
         raise NotImplementedError
 
     def restarted(self) -> None:

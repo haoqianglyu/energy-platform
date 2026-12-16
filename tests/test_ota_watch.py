@@ -62,11 +62,33 @@ class WatchTest(WorldTest):
             self.end(w, "rolled_back", "没记下", running="0.4.0", updater="0.4.0")
         self.assertEqual((full, w.calls), ([2], ["newco-gateway", "newco-ota"] * 2))
 
+    def test_state_lost_in_trial(self):
+        """试运行中状态文件丢了又断电：按磁盘上的样子接着观察，照样能确认。"""
+        w = self.w
+        w.send()
+        w.at(1200, lambda: (w.lay.state.unlink(), vars(w).update(kill_at="before_rename:state.json")))
+        self.end(w, "committed", seq=7)
+
     def test_abort_in_trial(self):
         w = self.w
         w.send()
         w.at(1200, lambda: w.send(seq=8, action="abort"))
         self.end(w, "rolled_back", "平台取消", seq=7, control="n/a", running="0.4.0", updater="0.4.0")
+
+    def test_abort_in_trial_survives_kill(self):
+        """收下取消之后、链接换回去之前断电：起来接着退，不会又确认成新版本。"""
+        steps = []
+        w = self.world()
+        w.send()
+        w.at(1200, lambda: (w.send(seq=8, action="abort"), vars(w).update(fault=steps.append)))
+        self.end(w, "rolled_back", "平台取消")
+        for step in dict.fromkeys(steps):
+            with self.subTest(step):
+                w = self.world()
+                w.send()
+                w.at(1200, lambda w=w, step=step: (w.send(seq=8, action="abort"), vars(w).update(kill_at=step)))
+                self.end(w, "rolled_back", "平台取消", watermark=8)
+                self.assertIsNone(w.kill_at)
 
     def test_rollbacks(self):
         for code, new, control in (("B5", {"link": lambda d, t: "retry"}, "recovered"), ("B1", {"link": lambda d, t: "none"}, "n/a"), ("B2", {"exc": 5}, "n/a"),
@@ -134,21 +156,22 @@ class WatchTest(WorldTest):
     def test_power_loss_in_rollback(self):
         steps = []
 
-        def run(kill=None):
+        def run(kill=None, new=None, code="B2"):
             w = self.world()
-            w.new = {"exc": 5}
+            w.new = new or {"exc": 5}
             w.send()
             if kill:
                 w.kill_at = kill
             else:
                 w.fault = steps.append
-            self.end(w, "rolled_back", "B2", control="n/a")
+            self.end(w, "rolled_back", code, control="n/a")
             self.assertEqual(load_state(w.lay.state)["fails"], {w.sha(): 1})
             self.assertEqual(w.gw.slot, str(w.lay.slot("a").resolve()))        # 最后跑着的确实是旧版本
         run()
         for s in dict.fromkeys(steps[steps.index("before_rename:reason") - 2:]):
             with self.subTest(s):
                 run(s)
+                run(s, {"frozen": True}, "A")        # 卡死的：不写健康文件，也不退出
 
 
 
