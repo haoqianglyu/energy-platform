@@ -427,11 +427,34 @@ def sentence(content: dict, names: Names, action: bool = True) -> str:
     return "".join(p[0] for p in sentence_parts(content, names, action))
 
 
+def _same(x):
+    """去掉写不写都一样的部分，只用来比两版内容：空值、缺省值、只有一条的组、没有先后的清单。"""
+    if isinstance(x, list):
+        return [_same(v) for v in x]
+    if not isinstance(x, dict):
+        return x
+    out = {k: _same(v) for k, v in x.items() if v not in (None, [], "") and (k, v) != ("agg", "last")}
+    for k in ("targets", "keys", "days"):
+        if isinstance(out.get(k), list):
+            out[k] = sorted(out[k], key=str)
+    if out.get("days") in ("all", [1, 2, 3, 4, 5, 6, 7]):
+        del out["days"]
+    if out.get("days") not in ("workday", "offday") or out.get("calendar") is True:   # 节假日只管工作日 / 休息日；不写 = 看
+        out.pop("calendar", None)
+    if "items" in x:
+        out["items"] = [v["items"][0] if len(v.get("items", ())) == 1 else v for v in out.get("items", [])]
+        if len(out["items"]) < 2:   # 只有一条，「并且 / 或者」没区别
+            out.pop("op", None)
+    return out
+
+
 def summary(old: dict | None, new: dict, names: Names) -> str:
     """和上一版比改了什么，给版本列表看。"""
     if old is None:
         return "第一版"
     out: list[str] = []
+
+    old, new = _same(old), _same(new)
 
     def put(label: str, a: str, b: str) -> None:
         out.append(f"{label}：{a} → {b}")
@@ -447,8 +470,7 @@ def summary(old: dict | None, new: dict, names: Names) -> str:
         out.append("改了开始的设备或时间")   # 说法一样、内容不同：多台设备只念得出台数
     if old["trigger"].get("clear") != new["trigger"].get("clear"):
         put("恢复值", *("没填" if (v := c["trigger"].get("clear")) is None else f"{v:g}" for c in (old, new)))
-    if (old.get("conditions") or {}).get("items", []) != (new.get("conditions") or {}).get("items", []) or \
-            len((new.get("conditions") or {}).get("items", [])) > 1 and old["conditions"]["op"] != new["conditions"]["op"]:
+    if (old.get("conditions") or {"items": []}) != (new.get("conditions") or {"items": []}):
         a, b = (len(list(leaves(c))) for c in (old, new))
         out.append("改了条件" if a == b else f"条件：{a} 条 → {b} 条")
     for i, label in enumerate(("连续多久", "恢复要持续")):

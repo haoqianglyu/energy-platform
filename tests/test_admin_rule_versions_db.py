@@ -2,12 +2,14 @@
 import json
 import os
 import unittest
+import uuid
 from unittest import mock
 
 from newco import api  # noqa: F401 —— 先加载 api，再取路由模块（它们互相引用）
 from newco import api_admin_rule_versions as V
 from newco import rule_core as C
-from tests.test_admin_rules_db import DSN, READERS, WRITERS, RulesApiBase
+from newco import rule_schema as S
+from tests.test_admin_rules_db import DSN, READERS, WRITERS, ConcurrentBase, RulesApiBase
 from tests.test_rule_schema import low, rule
 
 NAMES = C.Names({1: "出口总管压力变送器", 2: "1# 空压机"}, frozenset({"p_outlet"}))
@@ -33,10 +35,50 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(C.summary(a, b, many), "改了开始的设备或时间")
         self.assertEqual((len(C.clip("x" * 2000, 1000)), C.clip("ab", 2)), (1000, "ab"))
 
+    def test_same_meaning_is_no_change(self):
+        """写不写都一样的内容不报改动；意思真变了的要报。"""
+        run, stop = ({"type": "state", "device": 2, "is": x} for x in ("running", "stopped"))
+        t = {"type": "schedule", "at": "08:00"}
+        day = {"type": "period", "during": ["08:00", "20:00"]}
+        sc = {"type": "state_change", "to": "running"}
+        gap = {"type": "data_gap", "targets": [1], "gap_s": 600}
+        cmp_ = {"type": "compare", "device": 1, "key": "p_outlet", "op": "<", "value": 0.6}
+        same = (
+            (rule(low()), rule({**low(), "agg": "last", "window_s": None, "clear": None})),
+            (rule(t), rule({**t, "days": "all", "calendar": False, "during": None})),
+            (rule({**t, "days": "workday"}), rule({**t, "days": "workday", "calendar": True})),
+            (rule({**t, "days": [2, 1]}), rule({**t, "days": [1, 2], "calendar": False})),
+            (rule(t), rule({**t, "days": [1, 2, 3, 4, 5, 6, 7]})),
+            (rule({**sc, "targets": [1, 2]}), rule({**sc, "targets": [2, 1]})),
+            (rule(gap), rule({**gap, "keys": None})),
+            (rule(conds=[cmp_, day]), rule(conds=[{**cmp_, "agg": "last"}, {**day, "days": "all"}])),
+            (rule(conds=[run]), rule(conds=[run], op="or")),
+            (rule(conds=[run, stop]), rule(conds=[run, {"op": "or", "items": [stop]}])),
+            ({**rule(), "conditions": None}, {**rule(), "conditions": {"op": "or", "items": []}}),
+            (rule(actions=[{"type": "alarm", "severity": "info"}]), rule(actions=[{"type": "alarm", "severity": "info", "title": None}])),
+            (rule(actions=[{"type": "alarm", "severity": "info"}, {"type": "notify"}]), rule(actions=[{"type": "alarm", "severity": "info"}, {"type": "notify", "channel_ids": []}])),
+            ({**rule(), "hold": {"for_s": 0}}, {**rule(), "hold": {"for_s": 0, "clear_after_s": 120}}),
+        )
+        for a, b in same:
+            with self.subTest(b=b):
+                self.assertEqual((C.summary(a, b, NAMES), C.summary(b, a, NAMES)), ("内容没有变化",) * 2)
+        for a, b in (
+            (rule(low()), rule({**low(), "agg": "avg", "window_s": 600})),
+            (rule({**t, "days": "workday"}), rule({**t, "days": "workday", "calendar": False})),
+            (rule(conds=[run, stop]), rule(conds=[stop, {"op": "or", "items": [run, cmp_]}])),
+            (rule(conds=[run, stop]), rule(conds=[run, stop], op="or")),
+            (rule(low()), rule(low(value=0))),
+        ):
+            with self.subTest(b=b):
+                self.assertNotEqual(C.summary(a, b, NAMES), "内容没有变化")
+
     def test_quota(self):
-        for raw, want in (("", 200), ("0", 200), ("x", 200), ("-3", 200), ("20", 20), ("900", 200)):
-            with mock.patch.dict(os.environ, {"AUTOMATION_QUOTA_PER_STATION": raw}):
+        for raw, want in (("0", 200), (" 20 ", 20), ("900", 200)):
+            with mock.patch.dict(os.environ, {"AUTOMATION_QUOTA_PER_STATION": raw}), self.assertNoLogs("automation"):
                 self.assertEqual(V.quota(), want, raw)
+        for raw in ("", "x", "-3", "2O"):   # 写错了要看得见
+            with mock.patch.dict(os.environ, {"AUTOMATION_QUOTA_PER_STATION": raw}), self.assertLogs("automation", "WARNING"):
+                self.assertEqual(V.quota(), 200, raw)
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -75,7 +117,7 @@ class VersionsApiTest(RulesApiBase):
             self.req("ai-chat", m, p, body, 403)
             self.req("A", m, p, body, 404, sid=self.s2)
             self.req("platform", m, p, body, 404, sid=self.s2)
-            if path != "/rollback":
+            if path != "/rollback":   # 回滚要两个版本：见 test_rollback_by_each_writer
                 for who in WRITERS:
                     self.assertIn(self.req(who, m, p, body).status_code, (200, 409), (who, path))
         with mock.patch.dict(os.environ, {"AUTOMATION_RULES": "0"}):
@@ -131,6 +173,62 @@ class VersionsApiTest(RulesApiBase):
         self.assertEqual(self.post(rid, "enable", want=422)["code"], "rule_invalid")
         self.assertEqual(self.q("SELECT count(*), max(seq) FROM auto_rule_version WHERE rule_id = %s", rid), (4, 4))
 
+    def test_rollback_by_each_writer(self):
+        rid = self.make()
+        self.post(rid, "publish", {"draft_rev": self.edit(rid, 2, value=0.5)})
+        body, n = {"seq": 1, "confirm": "zz 规则"}, 2
+        for who in (*READERS, "ai-chat"):
+            self.post(rid, "rollback", body, 403, who)
+        self.post(rid, "rollback", body, 404, "B")
+        self.assertEqual(self.q("SELECT count(*) FROM auto_rule_version WHERE rule_id = %s", rid)[0], n)
+        for who in WRITERS:
+            with self.subTest(who=who):
+                n += 1
+                self.assertEqual(self.post(rid, "rollback", body, 201, who)["seq"], n)
+                self.assertEqual(self.req(who, "GET", f"/rules/{rid}/versions", want=200).json()["items"][0]["created_by"], f"zz {who}")
+
+    def snapshot(self, rid):
+        """和这条规则有关的所有行，一字不差地比。"""
+        one = {t: self.su.execute(f"SELECT to_jsonb(t) FROM {t} t WHERE {k} = %s ORDER BY to_jsonb(t)::text", (v,)).fetchall() for t, k, v in (
+            ("auto_rule", "id", rid), ("auto_rule_version", "rule_id", rid), ("auto_rule_state", "rule_id", rid), ("auto_rule_run", "rule_id", rid), ("alarm", "rule", f"ur_{rid}"))}
+        return {**one, "audit": self.audits()}
+
+    def test_all_or_nothing(self):
+        """最后一步（写审计）失败：前面写的全部退回，包括停用函数里结束的告警和清掉的计时。"""
+        rid = self.make()
+        self.post(rid, "publish", {"draft_rev": self.edit(rid, 2, value=0.5)})
+        rev = self.edit(rid, 4, value=0.4)
+        self.alarm(rid)
+        self.su.execute("INSERT INTO auto_rule_state (rule_id, subject, version_id, phase, last_eval_at) SELECT id, 'zz-pt', published_id, 'active', now() FROM auto_rule WHERE id = %s", (rid,))
+
+        def fails(what, body=None):
+            was = self.snapshot(rid)
+            with self.subTest(what=what), mock.patch.object(V, "audit", side_effect=RuntimeError("zz")) as hit:
+                self.post(rid, what, body, 500)
+                self.assertEqual(hit.call_count, 1)   # 真的走到了最后一步
+                self.assertEqual(self.snapshot(rid), was)
+        fails("publish", {"draft_rev": rev})
+        fails("rollback", {"seq": 1, "confirm": "zz 规则"})
+        fails("disable", {"reason": "zz"})
+        self.post(rid, "disable", {"reason": "zz"}, 200)
+        fails("enable")
+
+    def test_refused_publish_changes_nothing(self):
+        rid = self.make()
+        rev = self.edit(rid, 2, key="zz_没有这个读数")
+        was = self.snapshot(rid)
+        self.assertEqual(self.post(rid, "publish", {"draft_rev": rev}, 422)["code"], "rule_invalid")
+        self.post(rid, "publish", {"draft_rev": rev - 1}, 409)
+        self.assertEqual(self.snapshot(rid), was)
+
+    def test_versions_paging(self):
+        rid = self.make()
+        for i in range(4):
+            self.post(rid, "publish", {"draft_rev": self.edit(rid, 2 + 2 * i, value=0.5 + i / 100)})
+        pages = [self.req("viewer", "GET", f"/rules/{rid}/versions?page_size=2&page={n}", want=200).json() for n in (1, 2, 3, 4)]
+        self.assertEqual([[v["seq"] for v in p["items"]] for p in pages], [[5, 4], [3, 2], [1], []])
+        self.assertEqual({p["total"] for p in pages}, {5})
+
     def test_disable_and_enable(self):
         rid, other = self.make(), self.make("zz 另一条")
         mine, theirs = self.alarm(rid), self.alarm(other)
@@ -177,8 +275,75 @@ class VersionsApiTest(RulesApiBase):
         two = self.req("viewer", "GET", f"/rules/{rid}/runs", params={"page_size": 2, "cursor": one["next_cursor"]}, want=200).json()
         self.assertEqual(([x["kind"] for x in one["items"] + two["items"]], two["next_cursor"], one["items"][0]["device"]), (["fired", "cleared", "fired"], None, None))
         self.assertEqual(len(self.req("viewer", "GET", f"/rules/{rid}/runs?kind=cleared", want=200).json()["items"]), 1)
+        self.su.execute("INSERT INTO auto_rule_run (rule_id, version_id, station_id, subject, kind, at) SELECT %s, %s, %s, 'gone', 'fired', now() - interval '1 day' FROM generate_series(1, 5)", (rid, vid, self.s1))
+        got, cur = [], None
+        for _ in range(9):   # 同一时刻的几条跨页：不重不漏，按 id 倒序
+            page = self.req("viewer", "GET", f"/rules/{rid}/runs", params={"page_size": 2, **({"cursor": cur} if cur else {})}, want=200).json()
+            got, cur = got + [x["id"] for x in page["items"]], page["next_cursor"]
+            if not cur:
+                break
+        self.assertEqual(got, [x[0] for x in self.su.execute("SELECT id FROM auto_rule_run WHERE rule_id = %s ORDER BY at DESC, id DESC", (rid,))])
+        self.assertEqual(len(got), 8)
         self.req("viewer", "GET", f"/rules/{rid}/runs?kind=x", want=422)
         self.req("viewer", "GET", f"/rules/{rid}/runs?cursor=zz", want=400)
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class VersionsConcurrentTest(ConcurrentBase):
+    """真连接、真提交。名额和锁的顺序：先站锁 7202，再规则行。"""
+    def setUp(self):
+        super().setUp()
+        dev = self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, %s, 'zz 压力变送器', 'sensor') RETURNING id",
+                              (self.tenant, self.sid, "zz-" + uuid.uuid4().hex[:8])).fetchone()[0]
+        self.addCleanup(self.su.execute, "DELETE FROM device WHERE id = %s", (dev,))
+        self.su.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, 'p_outlet', 'MPa')", (self.tenant, dev))
+        self.addCleanup(self.su.execute, "DELETE FROM point WHERE device_id = %s", (dev,))
+        self.good = json.dumps({"schema": S.SCHEMA, "trigger": {"type": "threshold", "targets": [dev], "key": "p_outlet", "op": "<", "value": 0.6}, "hold": {"for_s": 300},
+                                "actions": [{"type": "alarm", "severity": "info"}]})
+        self.a, self.b = self.add_rule(self.good), self.add_rule(self.good)
+        self.assertEqual(self.enabled(), 0)
+
+    def enabled(self):
+        return self.su.execute("SELECT count(*) FROM auto_rule WHERE station_id = %s AND status = 'enabled'", (self.sid,)).fetchone()[0]
+
+    def one(self, rid, what, body=None):
+        return ("POST", "/" + what, body, rid)
+
+    def test_last_place(self):
+        """只剩一个名额，两个一起抢：正好一个成。"""
+        with mock.patch.dict(os.environ, {"AUTOMATION_QUOTA_PER_STATION": "1"}):
+            got = self.together([self.one(self.a, "publish", {"draft_rev": 1}), self.one(self.b, "publish", {"draft_rev": 1})], station=True)
+            self.assertEqual((sorted(got), self.enabled()), ([201, 409], 1))
+            won, lost = (self.a, self.b) if got[0] == 201 else (self.b, self.a)
+            self.assertEqual(self.together([self.one(won, "disable", {"reason": "zz"})], station=True), [200])
+            got = self.together([self.one(won, "enable"), self.one(lost, "publish", {"draft_rev": 1})], station=True)
+            self.assertIn((got, self.enabled()), (([200, 409], 1), ([409, 201], 1)))
+
+    def test_each_write_waits_for_station_lock(self):
+        for what, body, want in (("publish", {"draft_rev": 1}, 201), ("disable", {"reason": "zz"}, 200), ("enable", None, 200)):
+            with self.subTest(what=what):
+                self.assertEqual(self.together([self.one(self.a, what, body)], station=True), [want])
+        self.su.execute("UPDATE auto_rule SET draft = %s WHERE id = %s", (self.good, self.a))
+        self.assertEqual(self.together([self.one(self.a, "publish", {"draft_rev": 2})], station=True), [201])
+        name = self.su.execute("SELECT name FROM auto_rule WHERE id = %s", (self.a,)).fetchone()[0]
+        self.assertEqual(self.together([self.one(self.a, "rollback", {"seq": 1, "confirm": name})], station=True), [201])
+
+    def test_against_saving_draft(self):
+        """存草稿只锁规则行，发布 / 回滚 / 停用先拿站锁：一起来不死锁，谁的结果都不丢。"""
+        self.rid = self.a
+        pub, save = self.together([self.one(self.a, "publish", {"draft_rev": 1}), ("PUT", "/draft", {"draft_rev": 1, "content": {"a": 1}})])
+        self.assertEqual(sorted((pub, save)), [201, 409] if pub == 201 else [200, 409])
+        if pub != 201:
+            self.su.execute("UPDATE auto_rule SET draft = %s WHERE id = %s", (self.good, self.a))
+            self.assertEqual(self.together([self.one(self.a, "publish", {"draft_rev": 2})]), [201])
+        self.su.execute("UPDATE auto_rule SET draft = %s WHERE id = %s", (self.good, self.a))
+        rev, name = self.row("draft_rev, name")
+        self.assertEqual(self.together([self.one(self.a, "publish", {"draft_rev": rev})]), [201])
+        back, save, off = self.together([self.one(self.a, "rollback", {"seq": 1, "confirm": name}), ("PUT", "/draft", {"draft_rev": rev + 1, "content": {"a": 2}}),
+                                         self.one(self.a, "disable", {"reason": "zz"})])
+        self.assertEqual((back, save, off, self.row("status, draft, draft_rev")), (201, 200, 200, ("disabled", {"a": 2}, rev + 2)))
+        on, save = self.together([self.one(self.a, "enable"), ("PUT", "/draft", {"draft_rev": rev + 2, "content": {"a": 3}})])
+        self.assertEqual((on, save, self.row("status, draft")), (200, 200, ("enabled", {"a": 3})))
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ GET  /api/admin/projects/{id}/automation/rules/{rid}/runs              运行记
 """
 from __future__ import annotations
 
+import logging
 import os
 from typing import Annotated, Any, Literal
 
@@ -27,6 +28,8 @@ from .apidoc import T
 from .audit import audit
 from .diag_task import lock_alarm_eval
 from .errors import ApiError
+
+log = logging.getLogger("automation")
 
 router = APIRouter(dependencies=[Depends(R._gate)])
 BASE = R.BASE + "/rules/{rid}"
@@ -114,7 +117,10 @@ class RuleRunPage(listing.CursorPage[RuleRun]):
 def quota() -> int:
     """每站能启用几条：AUTOMATION_QUOTA_PER_STATION（0 = 不限），再受技术上限管。"""
     raw = os.environ.get("AUTOMATION_QUOTA_PER_STATION", "0").strip()
-    n = int(raw) if raw.isascii() and raw.isdigit() else 0
+    if not (raw.isascii() and raw.isdigit()):
+        log.warning("AUTOMATION_QUOTA_PER_STATION=%r 不是非负整数，按技术上限 %s 条算", raw, MAX_ENABLED)
+        raw = "0"
+    n = int(raw)
     return min(n, MAX_ENABLED) if n else MAX_ENABLED
 
 
