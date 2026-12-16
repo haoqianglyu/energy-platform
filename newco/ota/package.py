@@ -15,13 +15,15 @@ import sys
 import tarfile
 from pathlib import Path, PurePosixPath
 
-from .state import fsync_dir, write_file
+from .state import write_file
+from .trust import write_atomic
 from .verify import loads
 
 log = logging.getLogger("ota")
 
 MAX_BYTES, MAX_FILES = 200 * 1024 * 1024, 20000
-NOT_IN_LIST = ("META/files.sha256", "META/release.json", ".complete")
+OURS = ("META/release.json", ".complete")       # 装完由我们写；包里自带的话，没核对完就会被当成装好了
+NOT_IN_LIST = ("META/files.sha256", *OURS)
 
 
 class Failed(Exception):
@@ -63,6 +65,8 @@ def unpack(pkg: Path, dest: Path) -> None:
         with gzip.open(pkg) as gz, tarfile.open(fileobj=_Capped(gz, MAX_BYTES), mode="r|") as tar:
             for m in tar:
                 rel = _member_path(m.name)
+                if str(rel) in OURS:
+                    raise Failed("bad_package", f"包里不许有 {rel}：装的时候才写")
                 if str(rel) in seen or len(seen) >= MAX_FILES:
                     raise Failed("bad_package", "包里有重名文件" if str(rel) in seen else "包里文件太多")
                 seen.add(str(rel))
@@ -145,8 +149,7 @@ def build_slot(pkg: Path, dest: Path, art: dict, rel: dict, envelope: str, fault
     write_file(dest / "META/release.json", envelope)
     sync()
     fault("complete")
-    write_file(dest / ".complete", art["sha256"] + "\n")
-    fsync_dir(dest)
+    write_atomic(dest / ".complete", (art["sha256"] + "\n").encode(), fault=fault)
 
 
 def dump_list(slot: Path) -> str:

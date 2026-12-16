@@ -46,6 +46,12 @@ class PackageTest(unittest.TestCase):
             with self.subTest(x.name, type=x.type):
                 self.bad(extra=[x])
 
+    def test_our_marks_not_from_package(self):
+        """包里自带完成标记：没核对完就会被当成装好了。"""
+        for f in (".complete", "./.complete", "META/release.json"):
+            with self.subTest(f):
+                self.bad({f: b"x", **with_list(tree("0.4.1"))})
+
     def test_limits(self):
         with mock.patch.object(package, "MAX_FILES", 3):
             self.bad()

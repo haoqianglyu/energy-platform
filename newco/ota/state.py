@@ -90,7 +90,7 @@ class Layout:
 
 
 def new_state() -> dict:
-    """fails = {包 sha256: 失败次数}；seen = {序号: 指令 digest}；last = 上一个任务的结果。"""
+    """fails = {包 sha256: 失败次数}；seen = {序号（JSON 的键，是字符串）: 指令 digest}，交给 seq_state 前转成整数；last = 上一个任务的结果。"""
     return {"format": FORMAT, "phase": "idle", "watermark": 0, "seen": {}, "fails": {}, "task": None, "last": None}
 
 
