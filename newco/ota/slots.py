@@ -205,7 +205,8 @@ class Slots:
         """记下结果、回到空闲、清暂存。已经是空闲（断电后重做）就不再改结果。"""
         if self.st["phase"] != "idle":
             t = self.st["task"] or {}
-            last = {"result": result, "reason": reason, "seq": t.get("seq", 0), "rollout": t.get("rollout"), "from": t.get("from"), "to": t.get("to"), **extra}
+            last = {"result": result, "reason": reason, "seq": t.get("seq", 0), "rollout": t.get("rollout"), "from": t.get("from"), "to": t.get("to"),
+                    **({"stats": t["stats"]} if t.get("stats") else {}), **extra}
             self.save(phase="idle", task=None, last=last, fails=self.st["fails"] if fails is None else fails)
         self._cleanup()
 
