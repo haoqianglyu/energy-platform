@@ -46,10 +46,11 @@ def systemctl(*args: str) -> None:
         log.error("systemctl %s：%s", " ".join(args), r.stderr.strip()[-300:])
 
 
-def slot_selftest(conf_path: str, user: str = "newco-gw"):
-    """在刚装好的槽位里用它自己的代码自检：依赖、现有配置、缓存库格式都认不认。"""
+def slot_selftest(conf_path: str | None, user: str = "newco-gw"):
+    """在刚装好的槽位里用它自己的代码自检：依赖、现有配置、缓存库格式都认不认。没给配置就只查升级器自己。"""
     def run(slot: Path) -> str:
-        for cmd, who in (([str(slot / "bin/gateway"), "--selftest", conf_path], user), ([str(slot / "bin/ota"), "selftest"], None)):
+        cmds = [([str(slot / "bin/gateway"), "--selftest", conf_path], user)] if conf_path else []
+        for cmd, who in (*cmds, ([str(slot / "bin/ota"), "selftest"], None)):
             try:
                 r = subprocess.run([sys.executable, "-I", "-B", *cmd], capture_output=True, text=True, timeout=SELFTEST_S, cwd="/",
                                    **({"user": who, "group": who, "extra_groups": []} if who else {}))

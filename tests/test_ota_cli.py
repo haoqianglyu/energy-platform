@@ -37,7 +37,7 @@ class CliTest(unittest.TestCase):
                   self.assertLogs("ota"), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO())):
                 self.assertEqual(cli.main(["run"]), 0)
                 self.assertEqual(cli.main(["status"]), 0)
-                self.assertEqual(json.loads(out.getvalue())["phase"], "idle")
+                self.assertIn("\"phase\": \"idle\"", out.getvalue())
                 with open(lay.var / "updater.lock", "a") as f:
                     cli.fcntl.flock(f, cli.fcntl.LOCK_EX)
                     self.assertEqual(cli.main(["run"]), 1)

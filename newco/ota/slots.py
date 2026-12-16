@@ -73,13 +73,14 @@ class Slots:
         fsync_dir(b.parent)
 
     # ------------------------------------------------------------ 安装
-    def install(self, pkg: Path, art: dict, rel: dict, envelope: str, selftest) -> str:
-        """把核对过 sha256 的包装到空闲槽位，返回槽位名。selftest(槽位目录) → 空串 = 过，否则是原因。做不成抛 Failed，当前槽位没被碰过。"""
+    def install(self, pkg: Path, art: dict, rel: dict, envelope: str, selftest, by_hand: bool = False) -> str:
+        """把核对过 sha256 的包装到空闲槽位，返回槽位名。selftest(槽位目录) → 空串 = 过，否则是原因。做不成抛 Failed，当前槽位没被碰过。
+        by_hand：现场手工装，当前槽位还没有或者坏了也能装。"""
         lay = self.lay
         try:
             with lay.lock():      # 挑槽位、收回标记、挪走要一气呵成：守卫随时可能用掉应急退路，把 current 换到另一个槽位
                 name = self.spare()
-                if lay.trial.exists() or lay.emergency.exists() or not lay.complete(lay.cur()):
+                if lay.trial.exists() or lay.emergency.exists() or not (by_hand or lay.complete(lay.cur())):
                     raise Failed("busy", "正在试运行、守卫刚用了应急退路，或当前槽位不完整，不能安装")
                 to, new, old = lay.slot(name), lay.slots / f"{name}.new", lay.slots / f"{name}.del"
                 self._drop(lay.fallback_ok)     # 先收回「另一个槽位能当退路」的标记，再动它
@@ -138,6 +139,37 @@ class Slots:
         self.save(phase="trial")
         return True
 
+    def switch_by_hand(self, name: str) -> None:
+        """现场手工装完：不试运行，直接认可（人就在跟前看着），守卫的短命启动保护照样有效。重复做结果相同。"""
+        lay = self.lay
+        with lay.lock():
+            if not lay.complete(name):           # 先看清楚再动标记：切不成时原来的应急退路还在
+                raise Failed("slot_incomplete", f"槽位 {name} 不完整，不能指过去")
+            self._drop(lay.fallback_ok)          # 里面写的可能正是要切过去的这个槽位
+            self._flip(name)
+            self._touch(lay.crashes)
+            self._touch(lay.since_switch)
+            self._accept()
+        self.save(fails={})
+
+    def leave_trial(self) -> str:
+        """试运行中途作废：还没确认过的不能留着当「当前」，换回上一个好的。返回换到了哪个槽位，空串 = 没换。"""
+        lay = self.lay
+        with lay.lock():
+            prev = read_text(lay.trial / "prev")
+            if lay.cur() != read_text(lay.trial / "slot") or prev == lay.cur() or not lay.complete(prev):
+                return ""
+            self._flip(prev)
+            self._touch(lay.crashes)
+            return prev
+
+    def adopt_release(self, env: str) -> None:
+        """当前槽位先按开发包装过，现在拿来了同一个包的发布清单（调用方验过）：补记上。"""
+        with self.lay.lock():
+            slot = self.lay.slot(self.lay.cur())
+            trust.write_atomic(slot / "META/release.json", env.encode(), fault=self.fault)
+            self._save_trust(slot)
+
     # ------------------------------------------------------------ 确认
     def commit(self) -> bool:
         """试运行通过。守卫抢先回滚了（trial/ 已经不在，或链接已经换回去）返回 False，调用方重新 recover。"""
@@ -154,12 +186,16 @@ class Slots:
         lay = self.lay
         with lay.lock():
             if not lay.emergency.exists():       # 重做收尾时守卫可能刚用掉退路：留给 recover 处理
-                slot, other = lay.cur(), self.spare()
-                self._save_trust(lay.slot(slot))
-                trust.write_atomic(lay.good, f"{slot}\n".encode(), fault=self.fault)
-                if lay.complete(other):          # 内容是退到哪个槽位：守卫用它时只要改名，磁盘满也做得成
-                    trust.write_atomic(lay.fallback_ok, f"{other}\n".encode(), fault=self.fault)
+                self._accept()
         self.finish("committed", fails={}, mark=lay.trial_done)
+
+    def _accept(self) -> None:
+        """当前槽位就是以后认可的：更新信任，记下它，另一个槽位留作应急退路。拿着锁调。"""
+        lay, slot, other = self.lay, self.lay.cur(), self.spare()
+        self._save_trust(lay.slot(slot))
+        trust.write_atomic(lay.good, f"{slot}\n".encode(), fault=self.fault)
+        if lay.complete(other):                  # 内容是退到哪个槽位：守卫用它时只要改名，磁盘满也做得成
+            trust.write_atomic(lay.fallback_ok, f"{other}\n".encode(), fault=self.fault)
 
     def _save_trust(self, slot: Path) -> None:
         """按装这个槽位时的发布清单更新信任。手工装的开发包没有清单：不动。"""
