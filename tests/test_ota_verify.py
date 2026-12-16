@@ -65,7 +65,7 @@ class CommandTest(Base):
         good = json.loads(seal(PLAT, command()))
         self.rejects("too_large", self.v, "x" * (16 * 1024 + 1))
         self.rejects("too_large", self.v, "汉" * 6000)          # 按字节算，不按字数
-        for bad in ("", "[]", "null", "{", b"\xff\xfe", "[" * 9000, json.dumps(without(good, "sig")), json.dumps({**good, "x": "1"}),
+        for bad in ("", "[]", "null", "{", b"\xff\xfe", "[" * 16000, json.dumps(without(good, "sig")), json.dumps({**good, "x": "1"}),
                     json.dumps({**good, "kid": 1}), json.dumps(good)[:-1] + ',"kid":"' + good["kid"] + '"}'):
             self.rejects("bad_envelope", self.v, bad)
         self.rejects("bad_kid", self.v, seal(OTHER, command()))
@@ -162,6 +162,7 @@ class ReleaseTest(Base):
     def test_downgrade(self):
         old = release(version="0.4.1", min_from="0.4.1")
         self.assertEqual(self.chk(old, version="0.5.0", floor="0.4.0")["file"], "newco-gateway-0.4.1-aarch64-py313.tar.gz")   # min_from 只管往上升
+        self.chk(old, version="0.5.0", floor="0.4.1")          # 正好等于最低允许版本：可以
         self.rejects("below_floor", lambda: self.chk(old, version="0.5.0", floor="0.4.2"))
 
 
