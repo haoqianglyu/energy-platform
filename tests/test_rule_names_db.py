@@ -196,8 +196,10 @@ class RuleNamesApiTest(RulesApiBase):
                 for who, method, path, body in calls:
                     api._cache.clear()
                     out.append([None, []])
-                    out[-1][0] = re.sub(r"\b1\d{12}\b", '"毫秒"', self.req(who, method, path, body, 200).text)   # 曲线的起止取自容器时钟，两遍差几毫秒
+                    text = re.sub(r"\b1\d{12}\b", '"毫秒"', self.req(who, method, path, body, 200).text)   # 曲线的起止取自容器时钟，两遍差几毫秒
+                    out[-1][0] = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+\+08:00", "T", text)                      # 响应里的「现在」：两遍可能跨秒
             return out
+        once()   # 先空跑一遍：进程里第一次请求会多查一次站点表（之后走缓存）
         now = once()
         with mock.patch.object(api, "user_rules", return_value={}), mock.patch.object(api_admin_alarms, "user_rules", return_value={}):
             before = once()   # 没有这一步时的样子
@@ -220,7 +222,7 @@ class RuleNamesApiTest(RulesApiBase):
         more = {1: {"points", "series", "window"}, 4: {"events", "events_truncated", "next", "prev", "windows"}}   # 详情另有的
         for k, ((_, method, path, _), (text, sqls), (old, n)) in enumerate(zip(calls, now, want)):
             with self.subTest(method=method, path=path):
-                d = json.loads(re.sub(r"zz-ru-A-[0-9a-f]{6}", "L", re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+\+08:00", "T", text)))
+                d = json.loads(re.sub(r"zz-ru-A-[0-9a-f]{6}", "L", text))
                 got = next(x for x in d.get("items", d.get("alarms", [d])) if x["id"] == i)
                 self.assertEqual(got.keys() - old.keys(), more.get(k, set()))
                 self.assertEqual({f: got[f] for f in old}, old)
