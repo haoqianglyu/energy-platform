@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 网关程序远程升级 P4：升级时不能下发配置
+
+`POST /api/admin/gateways/{gateway_id}/config-push`、`/config-rollback` 多一种 409：`ota_in_progress`，这台网关正在远程升级程序（指令发出后、有结果前）。没有开过远程升级的平台碰不到。
+
 ## 2026-12-16 · 网关程序远程升级 P2：发布版本和下载（开关 `GATEWAY_OTA`，默认 0）
 
 开关关时全部 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_ota: true`。

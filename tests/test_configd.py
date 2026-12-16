@@ -108,6 +108,7 @@ class SigningTest(unittest.TestCase):
         self.assertIn("99w-config-push.sql", compose)
         self.assertIn("99zzi-gateway-ota.sql", compose)
         self.assertIn("99zzj-ota-alarm.sql", compose)
+        self.assertIn("99zzk-ota-resume.sql", compose)
 
 
 class InboundAckTest(unittest.TestCase):
@@ -529,6 +530,23 @@ class ConfigdDbTest(unittest.TestCase):
         r = self.push(gid, who="agent_demo")
         self.assertEqual(r.status_code, 202, r.text)
         self.assertEqual(r.json()["initiator_role"], "agent")
+
+    def test_push_waits_for_ota(self):
+        """网关正在升级程序：下发和回滚都 409；升级完了、或者两天没动静的，不挡。"""
+        gid = self.gw()
+        self.status(gid)
+        tid = self.target(gid)
+        for st in ("sent", "waiting", "accepted", "trial"):
+            self.su.execute("UPDATE gateway_rollout_target SET status = %s, updated_at = now() WHERE id = %s", (st, tid))
+            r = self.push(gid)
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "ota_in_progress"), r.text)
+        r = self.req("platform-admin", f"/api/admin/gateways/{gid}/config-rollback", {"confirm": gid, "to_seq": 1})
+        self.assertEqual(r.json()["code"], "ota_in_progress")
+        self.su.execute("UPDATE gateway_rollout_target SET updated_at = now() - interval '49 hours' WHERE id = %s", (tid,))
+        self.assertEqual(self.push(gid).status_code, 202)
+        self.submit(gid)
+        self.su.execute("UPDATE gateway_rollout_target SET status = 'confirmed', updated_at = now() WHERE id = %s", (tid,))
+        self.assertEqual(self.push(gid).status_code, 202)
 
     def test_configd_down_503_and_flag_off_404(self):
         gid = self.gw()

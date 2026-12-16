@@ -152,6 +152,10 @@ def _preflight(c, sc, g, confirm: str):
         raise ApiError(409, f"网关 {g[0]} 不是启用状态（{g[3]}）", "state_changed")
     if not _caps_ok(g[4]):
         raise ApiError(409, "网关程序版本过低（caps 没有 config.v1），不能下发", "gateway_caps_missing")
+    # 升级和配置下发都会重启采集程序、都开观察窗，不能叠在一起。48 小时没动静的不算：升级开关关着时没人推进它，不能一直挡着下发
+    if c.execute("SELECT 1 FROM gateway_rollout_target WHERE gateway_id = %s AND status IN ('sent', 'waiting', 'accepted', 'trial') "
+                 "AND updated_at > now() - interval '48 hours' LIMIT 1", (g[0],)).fetchone():
+        raise ApiError(409, "这台网关正在升级程序，等它结束再下发", "ota_in_progress")
     if sc.kind == "agent" and not c.execute(
             "SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND status = 'applied' AND initiator_role = 'platform' LIMIT 1",
             (g[0],)).fetchone():
@@ -210,7 +214,7 @@ def config_push_state(gateway_id: Annotated[str, Path(description="网关编号"
 
 
 @router.post("/api/admin/gateways/{gateway_id}/config-push", status_code=202, tags=[T.DEVICES], response_model=PushOut, summary="下发配置",
-             responses=_errs((422, "配置包没通过网关结构校验（config_invalid，detail 是问题清单）"), (400, "confirm 不对"), (409, "YAML 管理 / 未启用 / 程序版本过低（gateway_caps_missing）/ 不是最新版本或序号过旧（config_seq_stale）/ 已下发"),
+             responses=_errs((422, "配置包没通过网关结构校验（config_invalid，detail 是问题清单）"), (400, "confirm 不对"), (409, "YAML 管理 / 未启用 / 程序版本过低（gateway_caps_missing）/ 不是最新版本或序号过旧（config_seq_stale）/ 已下发 / 正在升级程序（ota_in_progress）"),
                              (503, "configd 未运行（configd_unavailable）")), openapi_extra=_doc(True))
 def config_push(gateway_id: Annotated[str, Path(description="网关编号")], body: PushBody, request: Request):
     """下发该网关最新提交的配置版本：同一事务里改期望版本、把进行中的旧任务置 superseded、插一条 queued 任务，由 configd 签名发布。

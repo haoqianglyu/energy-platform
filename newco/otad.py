@@ -4,13 +4,14 @@ api 只写库（建任务、放行、取消、重试）；这里给每台网关�
 
     queued → sent ⇄ waiting → accepted → trial → confirmed      网关确认 + 版本号对 + 之后有数据入库
                                               └→ rolled_back / inconclusive（旧版本也不行，不算新版本的错）
-    任意一步 → failed / timeout / cancelled
+    任意一步 → failed / timeout / cancelled；轮到了却 24 小时都发不出去 → skipped
 
   - 指令信封先落库再发布，重发的是同一份字节；网关靠序号去重。每个转移都在「先锁 gateway 行、再锁本行」的事务里重读后再改。
   - 网关的回执就是升级器的状态快照：编号 n 只增，按 n 去重；序号对不上本行的不理。
   - 撤回 = 清掉保留消息；已经在做的用 abort 指令叫停。试运行中的一律不叫停，让网关自己判。
   - 网关在做的时候，安装指令要一直留在 broker 上：新版本重新收到它，才算证明自己会转发指令（网关那头的 C3 判据）。
   - clear_pending = 保留消息可能在 broker 上、该撤。信封一落库就先置上，确定发到了才去掉，所以断在哪都不会留下没人管的指令。
+任务层面每轮看一次：出了事自动暂停（发出去的让它们走完）、记这一批什么时候全到终态、最后一批走完就收尾。放下一批只能由人点。
 开关 GATEWAY_OTA（缺省 0）：关时不发安装指令、不推进；网关还没接的撤回来，叫停照发，回执照记。
 """
 from __future__ import annotations
@@ -39,6 +40,11 @@ TRIAL_MAX_S, SILENT_MAX_S = 2 * 3600, 24 * 3600
 DATA_S = 600                         # 确认后多久内要见到数据和对的版本号
 ABORT_KEEP_S, ABORT_SEEN_S = 24 * 3600, 3600     # abort 至少留这么久，而且要等网关回来连着待满一小时（它回了结果就马上撤）
 REVIEW_RATIO = 0.7
+SKIP_S = 24 * 3600                   # 轮到了却这么久都发不出去：跳过，不卡住这一批
+MAX_IN_FLIGHT = 10                   # 全平台同时在做（下载、安装、量基线）的台数
+CONFIG_QUIET_S = 900                 # 配置刚生效这么久之内不发：它的观察窗和升级的混在一起谁也判不准
+PAUSE_PCT = 5                        # 一批里失败到这个比例就暂停，至少一台
+BATCH_AT_ONCE = ("no_data_after_commit", "version_mismatch")       # 这两种失败一台就暂停
 
 
 def enabled() -> bool:
@@ -72,6 +78,21 @@ def parse_ack(b: dict) -> dict | None:
     return out
 
 
+def stage_sizes(n: int) -> list[int]:
+    """n 台分几批，每批的累计台数：1 台、一成、一半、全部；每批至少比上一批多一台。"""
+    out: list[int] = []
+    for want in (1, -(-n // 10), -(-n // 2), n):
+        k = min(n, max(want, out[-1] + 1 if out else 1))
+        if not out or k > out[-1]:
+            out.append(k)
+    return out
+
+
+def pause_at(n: int) -> int:
+    """一批 n 台，失败几台就暂停。"""
+    return max(1, -(-n * PAUSE_PCT // 100))
+
+
 def worse(stats: dict | None) -> bool:
     """成功率比升级前明显变差：照样算成功，但要人看一眼。"""
     s = stats or {}
@@ -103,6 +124,7 @@ class OtaEngine:
         self.c, self.publish, self.signer = c, publish, signer
         self.now = now or (lambda: dt.datetime.now(dt.timezone.utc))
         self.on = on or enabled
+        self.resting = True                 # 刚启动、或开关关着：这段时间没看着网关，排队多久不能算数
 
     # ------------------------------------------------------------ 工具
     def _q(self, sql, *a):
@@ -118,11 +140,11 @@ class OtaEngine:
         self._q("SELECT 1 FROM gateway WHERE id = %s FOR UPDATE", gw)
         with self.c.cursor(row_factory=dict_row) as cur:
             return cur.execute(
-                "SELECT t.*, o.status AS rollout_status, r.status AS release_status, g.status AS gw_status, g.caps, coalesce(s.online, false) AS online, "
+                "SELECT t.*, o.status AS rollout_status, o.resumed_at, (%s AT TIME ZONE 'Asia/Shanghai')::time >= o.window_start AND (%s AT TIME ZONE 'Asia/Shanghai')::time < o.window_end AS in_window, r.status AS release_status, g.status AS gw_status, g.caps, coalesce(s.online, false) AS online, "
                 "s.sw_version, s.seen_at, 'v1/' || g.tenant_id || '/' || st.code || '/' || g.id || '/ota' AS topic "
                 "FROM gateway_rollout_target t JOIN gateway_rollout o ON o.id = t.rollout_id JOIN gateway_release r ON r.id = o.release_id "
                 "JOIN gateway g ON g.id = t.gateway_id JOIN station st ON st.id = g.station_id LEFT JOIN gateway_config_state s ON s.gateway_id = g.id "
-                "WHERE t.id = %s FOR UPDATE OF t", (tid,)).fetchone()
+                "WHERE t.id = %s FOR UPDATE OF t", (self.now(), self.now(), tid)).fetchone()
 
     def _set(self, t: dict, **kw) -> None:
         from psycopg.types.json import Jsonb
@@ -182,11 +204,66 @@ class OtaEngine:
         self._each(self._send_abort, "t.status = ANY(%s) AND t.next_retry_at <= %s", list(OVER), self.now())
         self._each(self._put_back, "t.status IN ('accepted', 'trial') AND t.next_retry_at IS NOT NULL")
         if not self.on():
+            self.resting = True
             return self._each(self._withdraw, "t.status IN ('sent', 'waiting')")
+        if self.resting:
+            self._q("UPDATE gateway_rollout_target SET updated_at = %s WHERE status = 'queued'", self.now())
+            self.resting = False
         self._each(self._step, "t.status IN ('sent', 'waiting', 'accepted', 'trial')")
+        self._rollouts()
+        self._each(self._skip, "t.status = 'queued' AND o.status = 'running' AND t.updated_at <= %s", self.now() - dt.timedelta(seconds=SKIP_S))
         for tid, gw in self._rows("t.status = 'queued' AND o.status = 'running' AND r.status = 'ready'"):
             if self._alone(gw, lambda tid=tid, gw=gw: self._send(tid, gw)) is False:
                 return
+
+    # ------------------------------------------------------------ 整个任务
+    def _rollouts(self) -> None:
+        for (rid,) in self._q("SELECT id FROM gateway_rollout WHERE status IN ('running', 'paused')").fetchall():
+            with self.c.transaction():
+                self._rollout(rid)
+
+    def _rollout(self, rid: int) -> None:
+        status, stage, sizes, resumed, done_at, ready = self._q(
+            "SELECT o.status, o.stage, o.stage_sizes, o.resumed_at, o.stage_done_at, r.status = 'ready' FROM gateway_rollout o "
+            "JOIN gateway_release r ON r.id = o.release_id WHERE o.id = %s FOR UPDATE OF o", rid).fetchone()
+        if status not in ("running", "paused"):
+            return
+        live, last = self._q("SELECT count(*) FILTER (WHERE status = ANY(%s)), max(finished_at) FROM gateway_rollout_target WHERE rollout_id = %s AND stage = %s",
+                             list(LIVE), rid, stage).fetchone()
+        if stage and (want := None if live else last) != done_at:          # 重试过的、确认后又换回旧版的，观察期重新算
+            self._q("UPDATE gateway_rollout SET stage_done_at = %s, updated_at = %s WHERE id = %s", want, self.now(), rid)
+        if status != "running" or not stage:
+            return
+        if why := "" if ready else "版本已经下架":
+            return self._pause(rid, why)
+        if why := self._trouble(rid, stage, resumed):
+            return self._pause(rid, why)
+        if not live and stage >= len(sizes):
+            self._q("UPDATE gateway_rollout SET status = 'done', finished_at = %s, updated_at = %s WHERE id = %s", self.now(), self.now(), rid)
+            log.info("ota: 升级任务 %s 做完了", rid)
+
+    def _trouble(self, rid: int, stage: int, resumed) -> str:
+        """该不该暂停，空串 = 不该。管理员点过「继续」的，之前那些不再算新的由头，但台数照样累计。"""
+        n, bad = self._q("SELECT count(*), count(*) FILTER (WHERE status = ANY(%s)) FROM gateway_rollout_target WHERE rollout_id = %s AND stage = %s",
+                         list(BAD), rid, stage).fetchone()
+        for gw, tstage, status, reason, emergency in self._q(
+                "SELECT gateway_id, stage, status, reason, status = 'confirmed' FROM gateway_rollout_target WHERE rollout_id = %s AND finished_at > %s "
+                "AND (status = ANY(%s) OR (status = 'confirmed' AND report->>'result' = 'emergency_fallback')) ORDER BY finished_at",
+                rid, resumed or dt.datetime.min.replace(tzinfo=dt.timezone.utc), list(BAD)).fetchall():
+            if emergency or status == "timeout" or reason.startswith(BATCH_AT_ONCE) or (tstage == stage and bad >= pause_at(n)):
+                return f"{gw}：{reason}" + (f"（这一批 {n} 台里失败 {bad} 台）" if tstage == stage and bad > 1 else "")
+        return ""
+
+    def _pause(self, rid: int, why: str) -> None:
+        self._q("UPDATE gateway_rollout SET status = 'paused', pause_reason = %s, updated_at = %s WHERE id = %s", why[:500], self.now(), rid)
+        log.warning("ota: 升级任务 %s 自动暂停：%s", rid, why)
+
+    def _skip(self, t: dict) -> None:
+        """轮到了，24 小时都不在线（或停用、没开远程升级）。不看 seen_at：configd 每次重连、网关反复重连都会刷新它。"""
+        why = self.unfit(t)
+        since = max(t["updated_at"], t["resumed_at"] or t["updated_at"])
+        if t["status"] == "queued" and t["rollout_status"] == "running" and why and why == t["reason"] and self._age(since) > SKIP_S:
+            self._abort(t, "skipped", f"{why}超过 {SKIP_S // 3600} 小时，这次跳过")
 
     def _alone(self, gw: str, fn):
         """一台出错只记日志，不耽误别的。"""
@@ -242,17 +319,36 @@ class OtaEngine:
         """现在为什么不能给这台发；空串 = 能发。"""
         if t["rollout_status"] != "running" or t["release_status"] != "ready":
             return "任务没在跑，或版本下架了"
+        if why := self.unfit(t):
+            return why
+        if not t["in_window"]:
+            return "不在升级时段"
+        if self._q("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND (status IN ('queued', 'sent', 'waiting', 'received') "
+                   "OR (status = 'applied' AND finished_at > %s)) LIMIT 1", t["gateway_id"], self.now() - dt.timedelta(seconds=CONFIG_QUIET_S)).fetchone():
+            return "正在下发配置，或配置刚生效"
+        if self._q("SELECT count(*) FROM gateway_rollout_target WHERE status IN ('sent', 'waiting', 'accepted')").fetchone()[0] >= MAX_IN_FLIGHT:
+            return "同时在做的太多"
+        return ""
+
+    def unfit(self, t: dict) -> str:
+        """网关这头的原因。"""
         if t["gw_status"] != "active":
             return "网关停用了"
-        if not (isinstance(t["caps"], dict) and t["caps"].get("ota.v1")):
-            return "网关没有开启远程升级"
-        return "" if t["online"] else "网关不在线"
+        if not t["online"]:
+            return "网关不在线"
+        return "" if isinstance(t["caps"], dict) and t["caps"].get("ota.v1") else "网关没有开启远程升级"
 
     def _send(self, tid: int, gw: str) -> bool:
         """False = 发布没确认，这一轮别再发了。"""
         with self.c.transaction():           # 第一步：信封和「可能已发出」单独提交。发布后、改状态前崩溃，先撤，再发的是库里这同一份
             t = self._lock(gw, tid)
-            if t["status"] != "queued" or self.blocked(t) or (t["message"] is None and not self._issue(t)):
+            if t["status"] != "queued":
+                return True
+            if why := self.blocked(t):       # 写出在等什么。原因没变就不动 updated_at，_skip 靠它算这个样子多久了
+                if why != t["reason"]:
+                    self._set(t, reason=why)
+                return True
+            if t["message"] is None and not self._issue(t):
                 return True
             self._set(t, clear_pending=True)
         with self.c.transaction():
@@ -262,7 +358,7 @@ class OtaEngine:
             if not self.publish(t["topic"], t["message"], True):
                 return False
             now = self.now()
-            self._set(t, status="sent", attempts=1, sent_at=now, next_retry_at=now + dt.timedelta(seconds=WAITS_S[0]), clear_pending=False)
+            self._set(t, status="sent", attempts=1, sent_at=now, next_retry_at=now + dt.timedelta(seconds=WAITS_S[0]), clear_pending=False, reason="")
         log.info("ota: 指令发给 %s，序号 %s，目标 %s", gw, t["cmd_seq"], t["to_version"])
         return True
 
@@ -349,7 +445,7 @@ class OtaEngine:
             self._set(t, reason=f"{t['reason']}（网关后来报升级成功）"[:500])
             self._q("SELECT clear_ota_alarm(%s)", t["gateway_id"])
         if r["result"] == "emergency_fallback" and t["status"] == "confirmed":
-            self._set(t, reason=f"确认之后反复崩溃，网关已自动换回旧版本：{r['reason']}"[:500])
+            self._set(t, finished_at=self.now(), reason=f"确认之后反复崩溃，网关已自动换回旧版本：{r['reason']}"[:500])
             self._q("SELECT raise_ota_alarm(%s, %s)", t["id"], f"{t['to_version']} {t['reason']}"[:500])
 
     def _ack_live(self, t: dict, r: dict) -> None:
