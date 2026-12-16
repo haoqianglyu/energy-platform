@@ -470,9 +470,9 @@ class UpdaterTest(unittest.TestCase):
         pub.write_text("abc\n")
         text = f"gateway_id: g\nmqtt: {{host: h.example}}\ncloud: {{public_key_file: {pub}}}\n"
         p.write_text(text)
-        self.assertEqual(U.load_conf(str(p)), Conf(False, "g", "https://h.example", "abc"))
+        self.assertEqual(U.load_conf(str(p)), Conf(False, "g", "https://h.example", "abc", "", {"host": "h.example"}))
         p.write_text(text + "ota: {enabled: true, base_url: 'https://o.example/'}\n")
-        self.assertEqual(U.load_conf(str(p)), Conf(True, "g", "https://o.example", "abc"))
+        self.assertEqual(U.load_conf(str(p)), Conf(True, "g", "https://o.example", "abc", "", {"host": "h.example"}))
         for bad in (text + "ota: {enabled: 'yes'}", text + "ota: {enabled: true, base_url: 'http://o'}", "gateway_id: [", "{}", "ota: {enabled: true}"):
             p.write_text(bad)
             self.assertFalse(U.load_conf(str(p)).enabled, bad)

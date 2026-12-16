@@ -13,7 +13,7 @@ import platform
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import download as dl
@@ -43,6 +43,7 @@ class Conf:
     base_url: str
     platform_pub: str
     ca_file: str = ""
+    mqtt: dict = field(default_factory=dict, repr=False)     # 原样的 mqtt 段，探测用
 
 
 def load_conf(path: str) -> Conf:
@@ -55,7 +56,7 @@ def load_conf(path: str) -> Conf:
         url = (o.get("base_url") or f"https://{m['host']}").rstrip("/")
         if not url.startswith("https://"):
             raise ValueError("ota.base_url 必须是 https")
-        return Conf(o.get("enabled") is True, c["gateway_id"], url, read_text(pub), m.get("ca_file") or "")
+        return Conf(o.get("enabled") is True, c["gateway_id"], url, read_text(pub), m.get("ca_file") or "", m)
     except Exception as e:  # noqa: BLE001
         log.error("配置 %s 读不了，按没有开启远程升级处理：%s", path, e)
         return Conf(False, "", "", "")

@@ -1,0 +1,74 @@
+"""升级器自检。
+
+static()       刚装好、还没切换时跑：本槽位的升级器能不能 import、能不能验签。
+check_self()   试运行通过之后、确认之前跑：把这次升级里由旧升级器代劳的几样（验清单、解包、下载）用新代码各做一遍。
+               新升级器要是干不了这些，确认之后这台网关就再也升不了级了。
+"""
+from __future__ import annotations
+
+import random
+import shutil
+
+from . import download as dl
+from .package import Failed, _sha256, check_files, unpack
+from .slots import Slots
+from .state import remove_tree
+from .verify import Rejected, verify_release
+
+SAMPLE = 1024
+
+
+def static() -> str:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from . import judge, probe, updater  # noqa: F401  能 import 就行
+    k = Ed25519PrivateKey.generate()
+    sig = k.sign(b"newco")
+    k.public_key().verify(sig, b"newco")
+    try:
+        k.public_key().verify(sig, b"other")
+    except InvalidSignature:
+        return ""
+    return "验签对错误的内容也通过了"
+
+
+def check_self(slots: Slots, task: dict, base_url: str, opener) -> str | None:
+    """空串 = 都过；None = 平台不通，现在验不了下载；否则是哪里不对。"""
+    lay, sha = slots.lay, task["sha256"]
+    pkg, trial = lay.staging / f"{sha}.pkg", lay.staging / "selftest"
+    try:
+        rel = verify_release(task["release"], slots.trust().keys)
+        if sha not in [a["sha256"] for a in rel["artifacts"]]:
+            return "发布清单里没有这个包"
+        if _sha256(pkg) != sha:
+            return "包的哈希不对"
+        if dl.free_bytes(lay.staging) < dl.MIN_FREE:
+            return "磁盘剩余不足，没法试解包"
+        remove_tree(trial)
+        unpack(pkg, trial)
+        check_files(trial)
+        slot = lay.slot(lay.cur())
+        if (trial / "META/files.sha256").read_bytes() != (slot / "META/files.sha256").read_bytes():
+            return "试解出来的和正在跑的不是同一份"
+    except (Rejected, Failed, OSError) as e:
+        return f"{type(e).__name__}：{e}"
+    finally:
+        shutil.rmtree(trial, ignore_errors=True)
+    size = task["art"]["size"]
+    for first in (0, random.randrange(max(1, size - SAMPLE))):
+        n = min(SAMPLE, size - first)
+        try:
+            with dl.request(opener, f"{base_url}{task['path']}{sha}", task["token"], first, first + n - 1) as r:
+                if r.status != 206 or r.headers.get("Content-Range") != f"bytes {first}-{first + n - 1}/{size}":
+                    return "平台不支持断点续传，或区间不对"
+                got = r.read(n + 1)
+        except dl.Retry as e:
+            return f"下载接口不认本机的令牌：{e}" if e.denied else None
+        except OSError:
+            return None
+        with open(pkg, "rb") as f:
+            f.seek(first)
+            if got != f.read(n):
+                return "下载到的内容和包不一致"
+    return ""
