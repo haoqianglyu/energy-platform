@@ -14,8 +14,10 @@ topic write v1/+/+/+/ack
 user ug65-lab-01
 topic write lora/ug65-lab-01/uplink
 
-# 配置下发服务 configd（二期第 11 段）：只写各网关的期望配置、只读回执和 status（取在线 / 运行版本），不能读遥测
+# 配置下发服务 configd（二期第 11 段）：只写各网关的期望配置和程序升级指令、只读两种回执和 status（取在线 / 运行版本），不能读遥测
 user configd
 topic write v1/+/+/+/config
 topic read v1/+/+/+/config/ack
+topic write v1/+/+/+/ota
+topic read v1/+/+/+/ota/ack
 topic read v1/+/+/+/status

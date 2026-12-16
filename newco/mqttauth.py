@@ -79,6 +79,7 @@ def acl_lines(gw: dict) -> list[str]:
             raise ValueError(f"网关 {gw['id']} 的额外订阅主题不合规: {t!r}")
     return [f"user {gw['id']}", *(f"topic write {base}/{t}" for t in UPLINK), f"topic read {base}/ack",
             f"topic read {base}/config", f"topic write {base}/config/ack",   # 配置下发（第 11 段）：只读自己的期望配置、只写自己的回执
+            f"topic read {base}/ota", f"topic write {base}/ota/ack",         # 程序远程升级：只读自己的指令、只写自己的状态
             *(f"topic read {t}" for t in extra)]
 
 

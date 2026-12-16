@@ -596,8 +596,8 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
                     x["rssi"] = float(r_[0])
 
 
-# 别的进程开 / 关的规则（configd 的 config_push_failed，二期第 11 段）：诊断任务不评估它们，也不能按「条件不成立」把它们恢复掉
-EXTERNAL_RULES = ("config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup",)
+# 别的进程开 / 关的规则（configd 的 config_push_failed、ota_failed）：诊断任务不评估它们，也不能按「条件不成立」把它们恢复掉
+EXTERNAL_RULES = ("config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup", "ota_failed")
 
 
 def open_alarms(c, ctx: dict) -> dict[tuple[str, str], int]:

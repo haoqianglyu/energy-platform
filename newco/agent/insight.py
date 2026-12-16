@@ -510,8 +510,8 @@ def _clip_json(obj, n: int) -> str:
 ONGOING, UNKNOWN_OBJECT, SITE_OBJECT = "仍在持续", "未知", "全站"
 SITE_OBJECT_SHOWN = "全站（站级告警，没有具体设备）"   # 给模型看的写法：说清楚没有具体设备，不留空让它猜
 # 对象（alarm.subject）是网关编号的规则；其余规则的对象是设备位号（或 位号:测点），空串 = 全站。
-# 来源：newco/diag.py eval_alarms 的 gateway_offline，以及 configd / 库函数开的三条（newco/diag_task.py EXTERNAL_RULES）
-GATEWAY_RULES = frozenset({"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup"})
+# 来源：newco/diag.py eval_alarms 的 gateway_offline，以及 configd / 库函数开的几条（newco/diag_task.py EXTERNAL_RULES）
+GATEWAY_RULES = frozenset({"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup", "ota_failed"})
 GATEWAY_DOWN_NAME = "网关离线"        # 旧结果没有 rule_id 时按规则中文名认
 # 一次性事件：某一刻发生的事，不是会恢复的状态（网关来源 IP 变化：库里要等下次再换 IP 才把这条结束掉，
 # 所以「仍在持续」只是没有下一次变化，不是一直有问题）。进提示词时 end 写 EVENT，不给持续时长。
