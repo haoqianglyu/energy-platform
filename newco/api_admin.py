@@ -210,6 +210,8 @@ def admin_me(request: Request):
                                                                         **({"agent_models": True} if model_vis.agent_models() else {}),
                                                                         # 型号提交公共库和审核（P2-09b）：关时不出这个键，和合并前逐字相同
                                                                         **({"model_review": True} if model_review.enabled() else {}),
+                                                                        # 提醒类规则（自动化 A 期 R4）：关时不出这个键，和合并前逐字相同
+                                                                        **({"automation": True} if authz.automation_rules() else {}),
                                                                         # 改项目地址：只在开时出现，关时响应与改动前一字不差
                                                                         **({"station_address_edit": True} if address_edit_enabled() else {})}}
 
@@ -492,7 +494,7 @@ def _like(prefixes) -> list[str]:
 AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.", "station."),
                     "agent": ("agent.", "brand."), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
                     "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
-                    "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",)}
+                    "station_type": ("station_type.",), "maintenance": ("maintenance.",), "ai": ("ai.",), "automation": ("automation.",)}
 CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "maintenance", "license")
 
 
@@ -508,7 +510,8 @@ def audit_filters(conds: list, args: dict, customer: bool, *, category: str | No
     """类别 / 结果 / 操作人三个筛选（纯逻辑，单测直接测）：只往 conds 里追加 AND 条件，不会放宽范围。
     full_sql：按行判定「这一行是否按平台 / 服务商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
     if category:
-        if category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled()):   # ai（P2-12a）：开关关时同合并前，未知类别
+        if (category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled())   # ai（P2-12a）、automation（自动化 A 期 R4）：
+                or (category == "automation" and not authz.automation_rules())):                   # 开关关时同合并前，未知类别
             raise HTTPException(400, f"category: 未知类别 {category}")
         args["cat_like"] = _like(AUDIT_CATEGORIES[category])
         conds.append("l.action LIKE ANY(%(cat_like)s)")
