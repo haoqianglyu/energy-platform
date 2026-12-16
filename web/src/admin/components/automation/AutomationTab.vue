@@ -1,16 +1,18 @@
 <script setup>
 // 项目详情「自动化」页签（自动化 A 期 R6a，设计图 1、2、6、7）：本站规则列表、按状态看、停用 / 启用、「规则没有在判断」的提示。
 // 只读角色看得到发布过的规则，没有按钮。新建和修改（搭建页）在 R6b。停在第一页时每分钟自动刷新（心跳、触发次数）；翻到后面不刷，免得看着看着行挪了位（列表共用规矩，useServerList 第 8 条）。
-import { ref, computed } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import { toast } from 'vue-sonner'
-import { TriangleAlert, Workflow } from '@lucide/vue'
+import { Plus, TriangleAlert, Workflow } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import ListPager from '@/components/list/ListPager.vue'
+import { useRouter } from 'vue-router'
 import { useServerList } from '@/lib/useServerList.js'
 import { api } from '../../api.js'
 import { SEV, STATUS, when, rowNote, ruleErr } from '../../automation.js'
+import { TYPES, blank } from '../../rule-draft.js'
 import DisableRuleDialog from './DisableRuleDialog.vue'
 
 const props = defineProps({ project: { type: Object, required: true } })
@@ -25,6 +27,19 @@ const empty = computed(() => meta.value && !all.value)
 const stopped = computed(() => meta.value && !meta.value.judging && meta.value.counts.enabled > 0)   // 一条启用的都没有，停着也没影响
 
 const off = ref(null), busy = ref(null)
+// 新建：直接建一条草稿进搭建页，名字先叫「新规则」，在那边改；重名就往后编号
+const router = useRouter(), making = ref(false)
+let here = true; onUnmounted(() => { here = false })   // 建好时人已经去别处了：不拽过来，草稿留在列表里
+const open = (rid) => router.push(`/projects/${sid}/automation/rules/${rid}`)
+async function create(type) {
+  if (making.value) return
+  making.value = true
+  try {
+    for (let n = 1; ; n++) {
+      try { const { id } = await api.createRule(sid, n > 1 ? `新规则 ${n}` : '新规则', blank(type)); return here && open(id) } catch (e) { if (e?.code !== 'already_exists' || n >= 50) throw e }
+    }
+  } catch (e) { toast.error(`没有新建：${ruleErr(e, '新建')}`) } finally { making.value = false }
+}
 const reload = () => list.reload()
 function disabled(name, ended) { off.value = null; toast.success(ended ? `已停用「${name}」，${ended} 条告警一起结束了` : `已停用「${name}」`); reload() }
 function gone(msg) { off.value = null; toast.warning(msg); reload() }
@@ -49,6 +64,15 @@ async function enable(r) {
       <span class="ac-title-ico size-11! rounded-xl! [&_svg]:size-6!"><Workflow /></span>
       <h2 class="mt-4 text-lg font-semibold">还没有规则</h2>
       <p class="mt-1.5 max-w-md text-sm leading-6 text-muted-foreground">选好「出现什么情况」和「要做什么」，现场一出现这种情况，平台就自动产生告警，不用一直盯着看板。</p>
+      <template v-if="edit">
+        <Button class="mt-5 max-md:h-11 max-md:w-full" data-write data-testid="rule-new" :disabled="making" @click="create()"><Plus />新建规则</Button>
+        <div class="mt-9 w-full max-w-5xl border-t pt-5 text-left">
+          <div class="text-sm font-medium">先想好要看哪种情况，点一个开始</div>
+          <div class="mt-3 grid gap-3 md:grid-cols-4">
+            <button v-for="[k, ic, name, , eg] in TYPES" :key="k" type="button" data-write :data-testid="`start-${k}`" :disabled="making" class="flex gap-3 rounded-lg border p-4 text-left hover:bg-accent" @click="create(k)"><component :is="ic" class="mt-0.5 size-4.5 shrink-0 text-muted-foreground" /><span><span class="block text-sm font-medium">{{ name }}</span><span class="mt-1 block text-sm leading-6 text-muted-foreground">{{ eg }}</span></span></button>
+          </div>
+        </div>
+      </template>
     </section>
 
     <template v-else>
@@ -57,9 +81,12 @@ async function enable(r) {
         <div><div class="font-medium">{{ meta.judged_at ? `从${when(meta.judged_at)} 起，规则没有在判断` : '规则还没有开始判断' }}</div>
           <p class="mt-0.5 text-muted-foreground">这段时间就算现场出现情况，也不会产生告警；已经开着的规则告警也不会自己恢复。平台恢复后会自动接着判断。</p></div>
       </div>
-      <div>
-        <h2 class="text-base font-semibold">本站规则</h2>
-        <p class="mt-0.5 text-sm text-muted-foreground">现场出现你关心的情况时，自动产生告警。</p>
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 class="text-base font-semibold">本站规则</h2>
+          <p class="mt-0.5 text-sm text-muted-foreground">现场出现你关心的情况时，自动产生告警。</p>
+        </div>
+        <Button v-if="edit" class="max-md:h-11 max-md:w-full" data-write data-testid="rule-new" :disabled="making" @click="create()"><Plus />新建规则</Button>
       </div>
       <div class="inline-flex h-9 w-fit max-w-full items-center rounded-md border p-0.5 max-md:h-12 max-md:w-full" role="group" aria-label="按状态看">
         <button v-for="[k, t, n] in tabs" :key="k" type="button" :aria-pressed="list.filters.status === k" :data-testid="`rules-filter-${k || 'all'}`"
@@ -70,7 +97,7 @@ async function enable(r) {
 
       <div v-if="list.items.length" class="hidden overflow-x-auto rounded-lg border md:block">
         <Table data-testid="rules-table">
-          <TableHeader><TableRow><TableHead class="pl-4">规则</TableHead><TableHead>告警级别</TableHead><TableHead>状态</TableHead><TableHead>近 7 天触发</TableHead><TableHead v-if="edit" class="w-24"><span class="sr-only">操作</span></TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead class="pl-4">规则</TableHead><TableHead>告警级别</TableHead><TableHead>状态</TableHead><TableHead>近 7 天触发</TableHead><TableHead v-if="edit" class="w-40"><span class="sr-only">操作</span></TableHead></TableRow></TableHeader>
           <TableBody>
             <TableRow v-for="r in list.items" :key="r.id" :data-testid="`rule-row-${r.id}`">
               <TableCell class="py-3 pl-4 whitespace-normal"><div class="font-medium break-words">{{ r.name }}</div><div class="mt-0.5 text-sm text-muted-foreground">{{ r.sentence || '还没填完' }}</div></TableCell>
@@ -82,7 +109,8 @@ async function enable(r) {
                 <template v-else><div :class="r.fired_7d ? 'font-medium' : 'text-muted-foreground'">{{ r.fired_7d }} 次</div><div v-if="r.last_fired_at" class="mt-0.5 text-xs text-muted-foreground">最近 {{ when(r.last_fired_at) }}</div></template></TableCell>
               <TableCell v-if="edit" class="pr-3 text-right">
                 <Button v-if="r.status === 'enabled'" size="sm" variant="outline" data-write data-testid="rule-disable" @click="off = r">停用</Button>
-                <Button v-else-if="r.status === 'disabled'" size="sm" variant="outline" data-write data-testid="rule-enable" :disabled="busy === r.id" @click="enable(r)">启用</Button></TableCell>
+                <Button v-else-if="r.status === 'disabled'" size="sm" variant="outline" data-write data-testid="rule-enable" :disabled="busy === r.id" @click="enable(r)">启用</Button>
+                <Button size="sm" variant="outline" class="ml-1 w-18" data-write data-testid="rule-edit" @click="open(r.id)">{{ r.has_draft ? '继续改' : '修改' }}</Button></TableCell>
             </TableRow>
           </TableBody>
         </Table>
@@ -98,9 +126,10 @@ async function enable(r) {
               <span v-if="rowNote(r)" class="min-w-0 break-words" :class="rowNote(r).warn ? 'text-warning-ink' : 'text-muted-foreground'">{{ rowNote(r).text }}</span>
               <span v-if="rowNote(r)?.draft" class="text-warning-ink">有未发布的改动</span></div>
           </div>
-          <div v-if="edit && r.status !== 'draft'" class="flex gap-2 [&>*]:h-11 [&>*]:flex-1">
+          <div v-if="edit" class="flex gap-2 [&>*]:h-11 [&>*]:flex-1">
             <Button v-if="r.status === 'enabled'" variant="outline" data-write data-testid="rule-card-disable" @click="off = r">停用</Button>
-            <Button v-else variant="outline" data-write data-testid="rule-card-enable" :disabled="busy === r.id" @click="enable(r)">启用</Button></div>
+            <Button v-else-if="r.status === 'disabled'" variant="outline" data-write data-testid="rule-card-enable" :disabled="busy === r.id" @click="enable(r)">启用</Button>
+            <Button variant="outline" data-write data-testid="rule-card-edit" @click="open(r.id)">{{ r.has_draft ? '继续改' : '修改' }}</Button></div>
         </div>
       </div>
       <ListPager :list="list" embedded />

@@ -25,12 +25,16 @@ export function rowNote(r) {
   return r.has_draft ? { text: '有未发布的改动', warn: true } : null
 }
 
+/** 粘进来的制表符之类换成空格：接口不收控制字符 */
+export const oneLine = (s) => String(s ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim()
+
 /** 报错 → 一句话。409 不走 errText（那边按关键词翻译的是别的接口） */
 export function ruleErr(e, what = '操作') {
   if (!e?.status) return '请求没有发出去（网络不通或服务没响应），请重试。'
   if (e.status === 403) return '没有权限改这个项目的规则。'
   if (e.status === 404) return e.code === 'feature_disabled' ? '自动化功能没有开启。' : '这条规则不存在，或已不在你的可见范围。'
   if (e.code === 'rule_invalid') return `设备或读数变了，这条规则现在用不了：${[...new Set((e.items || []).filter((i) => i.level === 'error').map((i) => i.msg))].slice(0, 3).join('；')}。`
+  if (e.code === 'validation_failed') return '填的内容不合要求，改一下再试。'   // detail 是给开发看的英文
   const d = e.info?.message || (typeof e.detail === 'string' ? e.detail : '')
   return d && !/^HTTP \d+$/.test(d) ? `${d.replace(/。$/, '')}。` : `${what}没有成功（HTTP ${e.status}），请重试。`
 }

@@ -220,6 +220,10 @@ export const api = {
   // 自动化规则（自动化 A 期 R6；接口见 newco/api_admin_rules.py、api_admin_rule_versions.py）
   rules: (sid, params = {}, opts) => req('GET', `/admin/projects/${sid}/automation/rules?${qs(params)}`, undefined, opts?.signal),   // {items, page, page_size, total, counts, can_edit, judging, judged_at}
   rule: (sid, rid) => req('GET', `/admin/projects/${sid}/automation/rules/${rid}`),
+  ruleLibrary: (sid) => req('GET', `/admin/projects/${sid}/automation/library`),   // {devices: [{id, code, name, states, points: [{key, name, unit, range, interval_s}]}]}
+  createRule: (sid, name, content) => req('POST', `/admin/projects/${sid}/automation/rules`, { name, content }),
+  renameRule: (sid, rid, name) => req('PATCH', `/admin/projects/${sid}/automation/rules/${rid}`, { name }),
+  saveRuleDraft: (sid, rid, draft_rev, content) => req('PUT', `/admin/projects/${sid}/automation/rules/${rid}/draft`, { draft_rev, content }),   // {rev, content, sentence, issues, by, at, base_seq}；409 用 draftConflict(e)
   disableRule: (sid, rid, reason) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/disable`, { reason }),   // {ended, rule}
   enableRule: (sid, rid) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/enable`),
   // 孪生图页签（组态孪生图 PR-6；接口见 newco/api_admin_twin.py）。src = { source } 或 { seq }；写操作都带 draft_rev（409 draft_conflict）

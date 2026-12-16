@@ -54,6 +54,8 @@ export const router = createRouter({
       // 登记单：平台管理员 = 审核；服务商管理员 = 自己的登记（撤回）。客户侧（scope 不是 platform / agent）送回落地页
       { path: 'projects/applications', name: 'applications', component: Applications, meta: { title: '登记审核', cap: 'projects', app: true, nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'projects/:id(\\d+)', name: 'project', component: ProjectDetail, meta: { title: '项目详情', cap: 'projects', nav: NAV.find((n) => n.name === 'projects') } },
+      // 规则搭建页（自动化 A 期 R6b）：从项目详情「自动化」页签进；显隐认 caps.automation（开关关时没有这一项，守卫送回落地页）
+      { path: 'projects/:id(\\d+)/automation/rules/:rid(\\d+)', name: 'rule', component: () => import('./views/RuleBuilder.vue'), meta: { title: '规则', cap: 'automation', nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       { path: 'models/:id(\\d+)/imports/:iid(\\d+)', name: 'profile-import', component: ProfileImport, meta: { title: 'AI 导入点表', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       { path: 'model-reviews/:id(\\d+)', name: 'model-review', component: ModelReview, meta: { title: '审核型号', cap: 'models', gated: true, nav: NAV.find((n) => n.name === 'model-reviews') } },

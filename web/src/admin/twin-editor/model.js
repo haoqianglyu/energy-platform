@@ -15,6 +15,7 @@ import { SCHEMATIC_TYPES } from './library.js'
 import { mergeBindings, refOf, META_TYPES } from './bind.js'
 import { tplOf, templatePorts, hasPort, portSide, inlinePorts, routes2D, portOffset, box2D, rotOf } from '../../twin/ports.js'
 import { MEDIA, autoLook, canTurn } from '../../twin/state.js'
+import { same as sameOverlay } from '../same.js'
 
 const NODES = ['views', '2d', 'nodes']
 /** 两个坐标是不是同一处、同一个朝向（-90 和 270 一样；同 twin_store 的 _at） */
@@ -194,11 +195,7 @@ export function openOverlay(draft, published) {
   return { editable: true, from: 'empty', overlay: emptyOverlay(), draft_rev: rev }
 }
 
-/** 内容一样（键的顺序不算）：没改过就不发保存请求 */
-export function sameOverlay(a, b) {
-  const canon = (v) => (Array.isArray(v) ? v.map(canon) : isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])])) : v)
-  return JSON.stringify(canon(a)) === JSON.stringify(canon(b))
-}
+export { sameOverlay }
 export const overlayBytes = (ov) => new TextEncoder().encode(JSON.stringify(ov)).length
 
 /** 底图没给坐标、改动层也没摆过、却排在了「未摆放」行的设备（同 api_admin_twin._evaluate 的 new_device） */
