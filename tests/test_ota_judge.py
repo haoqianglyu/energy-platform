@@ -259,6 +259,16 @@ class JudgeTest(unittest.TestCase):
         v, _, _ = self.rolled("B3", Gateway(link=lambda d, t: "other"), base, 4 * 200 + 30, control="B3")
         self.assertGreaterEqual(v.control["window"], 4 * 200)
 
+    def test_b3_waits_while_bus_is_down(self):
+        base = baseline(lambda d, t: "other" if t % 900 < 200 else "ok", s=1800)
+        g = Gateway(link=lambda d, t: "ok" if t < 1300 else "other")      # 好了 5 分钟，之后一直打不开
+        v, t, _ = self.trial(g, base)
+        self.assertEqual((v.action, v.reason[:2]), ("rollback", "B3"), t)
+        g = Gateway(link=lambda d, t: "other" if 1300 <= t < 1700 else "ok")                 # 到期限之前恢复了
+        v, t, _ = self.trial(g, base)
+        self.assertEqual(v.action, "pass")
+        self.assertGreater(t, 690)
+
     # ------------------------------------------------------------ C 连不上平台
     def test_c1_does_not_count_time_updater_was_down(self):
         g, base = Gateway(), baseline()

@@ -215,6 +215,10 @@ class Trial:
             return _trouble("B6", f"成功率 {m.ratio:.0%}，升级前 {base.ratio:.0%}", MAX_TRIAL_S)
         return None
 
+    def bus_down(self) -> bool:
+        """升级前通的总线现在一直打不开，只是还没到 B3 跟着基线放宽的期限：先等，恢复了再确认，到期限由 B3 回滚。"""
+        return any(t["other_s"] >= OTHER_S and self.base["bus"].get(b, {}).get("ok") for b, t in self.m["bus"].items())
+
     def missing(self) -> list[str]:
         """基线里通过、试运行里一次没通的设备。新程序里没有这台也算：试运行期间配置不会变，少了就是新程序没认出来。"""
         return [x for x in self.base.good_devices() if not self.m["dev"].get(x, {}).get("ok")]
@@ -241,7 +245,7 @@ class Trial:
             return Verdict("wait")
         if not up:
             return Verdict("wait", waiting="network")
-        if self.missing() or self.ratio_bad():
+        if self.missing() or self.ratio_bad() or self.bus_down():
             return Verdict("wait", waiting="data")
         if push_bad:
             return Verdict("wait", waiting="push")
