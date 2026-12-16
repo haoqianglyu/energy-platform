@@ -213,8 +213,13 @@ DO \$\$ BEGIN
   END IF;
 END \$\$;
 DELETE FROM gateway_seen_ip WHERE gateway_id = ANY(:'gw'::text[]);
-DELETE FROM gateway_rollout_target WHERE gateway_id = ANY(:'gw'::text[]);
-DELETE FROM gateway_ota_state WHERE gateway_id = ANY(:'gw'::text[]);
+-- 网关远程升级（99zzi）：表存在才删
+DO \$\$ BEGIN
+  IF to_regclass('gateway_rollout_target') IS NOT NULL THEN
+    DELETE FROM gateway_rollout_target WHERE gateway_id = ANY(current_setting('reset.gw')::text[]);
+    DELETE FROM gateway_ota_state WHERE gateway_id = ANY(current_setting('reset.gw')::text[]);
+  END IF;
+END \$\$;
 DELETE FROM gateway_config_push WHERE gateway_id = ANY(:'gw'::text[]);
 DELETE FROM gateway_config_state WHERE gateway_id = ANY(:'gw'::text[]);
 DELETE FROM gateway_config WHERE gateway_id = ANY(:'gw'::text[]);

@@ -193,6 +193,8 @@ def why_not(g: dict, rel: dict, allow_downgrade: bool) -> tuple[str, str] | None
         return "below_floor", f"网关最低只能装 {floor}"
     if (g["buffer_writes"] or 1) not in rel["buffer_reads"]:        # 现在的版本平台上没有记录：只可能是手工装的首个版本，格式 1
         return "buffer_format", "读不了网关现在的缓存数据"
+    if rel["buffer_writes"] not in (g["buffer_reads"] or [1]):
+        return "buffer_format", f"{cur} 读不了它写的缓存，升上去就退不回来；先升到一个读得了的版本"
     need = g["config_min"] or ""
     if VERSION_RE.fullmatch(need) and vtuple(new) < vtuple(need):
         return "config_needs_newer", f"网关现在的配置要求程序不低于 {need}"
@@ -206,6 +208,7 @@ SELECT g.id, coalesce(nullif(g.name, ''), g.id) AS name, st.name AS station_name
        coalesce(s.online, false) AS online,
        EXISTS (SELECT 1 FROM gateway_rollout_target t WHERE t.gateway_id = g.id AND t.status = ANY(%(live)s)) AS busy,
        (SELECT r.buffer_writes FROM gateway_release r WHERE r.version = s.sw_version) AS buffer_writes,
+       (SELECT r.buffer_reads FROM gateway_release r WHERE r.version = s.sw_version) AS buffer_reads,
        CASE WHEN g.config_source = 'db' THEN (SELECT gc.content->>'min_gateway_version' FROM gateway_config gc WHERE gc.gateway_id = g.id AND gc.seq = s.running_seq) END AS config_min
 FROM gateway g JOIN station st ON st.id = g.station_id LEFT JOIN gateway_config_state s ON s.gateway_id = g.id """
 
@@ -217,12 +220,12 @@ def _gateways(c, where: str, args: dict) -> list[dict]:
 
 
 def _release(c, rid: int) -> dict:
-    r = c.execute("SELECT version, status, min_from, buffer_reads FROM gateway_release WHERE id = %s FOR SHARE", (rid,)).fetchone()
+    r = c.execute("SELECT version, status, min_from, buffer_reads, buffer_writes FROM gateway_release WHERE id = %s FOR SHARE", (rid,)).fetchone()
     if not r:
         raise ApiError(404, "版本不存在", "not_found")
     if r[1] != "ready":
         raise ApiError(409, f"版本 {r[0]} " + ("已经下架" if r[1] == "yanked" else "还有包没传完"), "release_not_ready")
-    return {"version": r[0], "min_from": r[2], "buffer_reads": r[3], "packages": set(
+    return {"version": r[0], "min_from": r[2], "buffer_reads": r[3], "buffer_writes": r[4], "packages": set(
         c.execute("SELECT arch, python FROM gateway_release_artifact WHERE release_id = %s", (rid,)).fetchall())}
 
 
@@ -259,7 +262,7 @@ _SQL = """
 SELECT o.id, o.release_id, r.version, o.status, o.stage, o.stage_sizes, o.pause_reason, o.note, to_char(o.window_start, 'HH24:MI'), to_char(o.window_end, 'HH24:MI'),
        o.allow_downgrade, u.display_name, o.created_at, o.started_at, o.finished_at,
        (SELECT coalesce(json_object_agg(x.status, x.n), '{}') FROM (SELECT t.status, count(*) AS n FROM gateway_rollout_target t WHERE t.rollout_id = o.id GROUP BY 1) x),
-       o.stage_done_at
+       o.stage_done_at, r.status
 FROM gateway_rollout o JOIN gateway_release r ON r.id = o.release_id LEFT JOIN users u ON u.id = o.created_by """
 _COLS = ("id", "release_id", "release_version", "status", "stage", "stage_sizes", "pause_reason", "note", "window_start", "window_end", "allow_downgrade",
          "created_by_name", "created_at", "started_at", "finished_at", "counts")
@@ -274,13 +277,15 @@ def _row(r) -> dict:
     return {**d, **{k: _iso(d[k]) for k in ("created_at", "started_at", "finished_at")}}
 
 
-def blockers(status: str, stage: int, sizes: list[int], done_at, targets: list[dict], now) -> tuple[list[str], dt.datetime | None]:
+def blockers(status: str, stage: int, sizes: list[int], done_at, targets: list[dict], now, release: str = "ready") -> tuple[list[str], dt.datetime | None]:
     """为什么还不能放行下一批（空 = 能放），和观察期到什么时候。"""
     out: list[str] = []
     if status != "running":
         out.append({"draft": "任务还没开始", "paused": "任务暂停着，先点继续"}.get(status, "任务已经结束"))
     if not stage or stage >= len(sizes):
         return out + (["没有下一批了"] if stage else []), None
+    if release != "ready":
+        out.append("版本已经下架")
     mine = [t for t in targets if t["stage"] == stage]
     if n := sum(t["status"] not in OVER for t in mine):
         out.append(f"这一批还有 {n} 台没出结果")
@@ -312,7 +317,7 @@ def _detail(c, rid: int) -> dict:
     if not r:
         raise ApiError(404, "升级任务不存在", "not_found")
     d, targets = _row(r), _targets(c, rid)
-    why, until = blockers(d["status"], d["stage"], d["stage_sizes"], r[-1], targets, dt.datetime.now(dt.timezone.utc))
+    why, until = blockers(d["status"], d["stage"], d["stage_sizes"], r[-2], targets, dt.datetime.now(dt.timezone.utc), r[-1])
     return {**d, "targets": targets, "can_advance": not why, "advance_blockers": why, "soak_until": _iso(until)}
 
 

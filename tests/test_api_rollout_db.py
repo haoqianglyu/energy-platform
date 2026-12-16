@@ -13,9 +13,9 @@ from test_api_ota_db import NOT_PLATFORM, OtaApiBase  # noqa: E402
 from newco import api_admin_rollout as R  # noqa: E402
 
 URL = R.BASE
-REL = {"version": "0.4.2", "min_from": "0.4.0", "buffer_reads": [1, 2], "packages": {("aarch64", "3.13")}}
+REL = {"version": "0.4.2", "min_from": "0.4.0", "buffer_reads": [1, 2], "buffer_writes": 1, "packages": {("aarch64", "3.13")}}
 GW = {"status": "active", "busy": False, "caps": {"ota.v1": True}, "sw_version": "0.4.1", "sw_arch": "aarch64", "sw_python": "3.13", "ota": {"floor": "0.4.0"},
-      "buffer_writes": 1, "config_min": None}
+      "buffer_writes": 1, "buffer_reads": [1], "config_min": None}
 NOW = dt.datetime(2026, 12, 20, 12, tzinfo=dt.timezone.utc)
 
 
@@ -31,15 +31,17 @@ class PureTest(unittest.TestCase):
             got = R.why_not({**GW, **kw}, REL, False)
             self.assertEqual(got and got[0], want, kw)
         self.assertIsNone(R.why_not({**GW, "sw_version": "0.10.0"}, REL, True))
+        two = {**REL, "buffer_writes": 2}                           # 新版本写格式 2：现在的版本也要读得了，不然退不回来
+        self.assertEqual([(R.why_not({**GW, "buffer_reads": r}, two, False) or ("",))[0] for r in ([1], None, [1, 2])], ["buffer_format", "buffer_format", ""])
 
-    def blockers(self, status="running", stage=1, sizes=(1, 3), done=NOW - dt.timedelta(hours=25), targets=(("confirmed", False),)):
+    def blockers(self, status="running", stage=1, sizes=(1, 3), done=NOW - dt.timedelta(hours=25), targets=(("confirmed", False),), release="ready"):
         ts = [{"stage": stage, "status": s, "needs_review": r} for s, r in targets]
-        return R.blockers(status, stage, list(sizes), done, ts, NOW)
+        return R.blockers(status, stage, list(sizes), done, ts, NOW, release)
 
     def test_blockers(self):
         self.assertEqual(self.blockers(), ([], NOW - dt.timedelta(hours=1)))
         for kw, want in (({"status": "draft", "stage": 0, "done": None, "targets": ()}, "还没开始"), ({"status": "paused"}, "暂停"), ({"status": "cancelled"}, "结束"),
-                         ({"stage": 2}, "没有下一批"), ({"targets": (("trial", False),), "done": None}, "1 台没出结果"), ({"targets": (("failed", False),)}, "没升成"),
+                         ({"stage": 2}, "没有下一批"), ({"release": "yanked"}, "下架"), ({"targets": (("trial", False),), "done": None}, "1 台没出结果"), ({"targets": (("failed", False),)}, "没升成"),
                          ({"targets": (("confirmed", True),)}, "数据变差"), ({"done": NOW - dt.timedelta(hours=23)}, "观察期到 12-20 21:00"), ({"done": None}, "刚出结果")):
             why = self.blockers(**kw)[0]
             self.assertEqual(len(why), 1, (kw, why))
