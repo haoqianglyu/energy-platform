@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-import hashlib
+import errno
 import http.client
 import os
 import re
@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .package import Failed
+from .package import Failed, _sha256
 from .state import fsync_dir, remove_tree
 
 CHUNK = 64 * 1024
@@ -70,10 +70,21 @@ def free_bytes(path: Path) -> int:
 def fetch(op, url: str, token: str, art: dict, staging: Path, rate_kbps: int, progress=lambda n: None, stop=lambda: False,
           free=free_bytes, clock=time.monotonic, sleep=time.sleep) -> Path:
     """下一次。成了返回 staging/<sha256>.pkg；没下完抛 Retry（.part 留着续传）。stop() 为真时尽快以 Retry 退出。"""
+    try:
+        return _fetch(op, url, token, art, staging, rate_kbps, progress, stop, free, clock, sleep)
+    except OSError as e:           # 网络的错都已经转成 Retry，剩下的是本机读写
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise Failed("disk_full", "下载时磁盘写满") from None
+        raise Failed("io_error", f"下载时读写磁盘出错：{e}") from None
+
+
+def _fetch(op, url, token, art, staging, rate_kbps, progress, stop, free, clock, sleep) -> Path:
     size, sha = art["size"], art["sha256"]
     part, pkg = staging / f"{sha}.part", staging / f"{sha}.pkg"
     if pkg.exists():
-        return pkg
+        if _sha256(pkg) == sha:
+            return pkg
+        remove_tree(pkg)            # 上次下好之后坏在盘上了
     staging.mkdir(mode=0o700, exist_ok=True)
     have = part.stat().st_size if part.exists() else 0
     if have > size:
@@ -81,11 +92,7 @@ def fetch(op, url: str, token: str, art: dict, staging: Path, rate_kbps: int, pr
         have = 0
     if have < size:
         _pull(op, url, token, size, part, have, rate_kbps, progress, stop, free, clock, sleep)
-    h = hashlib.sha256()
-    with open(part, "rb") as f:
-        while b := f.read(1 << 20):
-            h.update(b)
-    if h.hexdigest() != sha:
+    if _sha256(part) != sha:
         remove_tree(part)
         raise Failed("bad_package", "下完了但内容和清单对不上")
     os.replace(part, pkg)
@@ -97,7 +104,7 @@ def _pull(op, url, token, size, part, have, rate_kbps, progress, stop, free, clo
     with request(op, url, token, have) as r:
         if r.status == 206:
             m = RANGE_RE.fullmatch(r.headers.get("Content-Range", ""))
-            if not m or (int(m[1]), int(m[3])) != (have, size):
+            if not m or tuple(map(int, m.groups())) != (have, size - 1, size):
                 remove_tree(part)
                 raise Retry("平台给的区间不对，从头下")
         elif r.status == 200:
@@ -115,7 +122,7 @@ def _pull(op, url, token, size, part, have, rate_kbps, progress, stop, free, clo
                         if free(part.parent) < MIN_FREE:
                             raise Failed("disk_low", "磁盘剩余不足 700 MB，停止下载")
                     try:
-                        b = r.read(min(CHUNK, size - have))
+                        b = r.read1(min(CHUNK, size - have))       # 收到多少写多少：信号差时一次连接可能撑不到 64 KB
                     except (OSError, http.client.HTTPException) as e:
                         raise Retry(f"下到一半断了：{type(e).__name__}") from None
                     if not b:

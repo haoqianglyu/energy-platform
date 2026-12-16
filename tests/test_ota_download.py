@@ -1,4 +1,5 @@
 """网关升级器：下载。本机起一个小 HTTP 服务，按脚本出各种状况。"""
+import errno
 import hashlib
 import os
 import ssl
@@ -20,12 +21,12 @@ ART = {"sha256": SHA, "size": len(BODY)}
 
 
 class Server(ThreadingHTTPServer):
-    """plan：每个请求用掉一条 —— ok / norange / cut:N（只给 N 字节就断）/ 状态码 / 429:秒数 / badrange。"""
+    """plan：每个请求用掉一条 —— ok / norange / cut:N（只给 N 字节就断）/ stall:N（给 N 字节就卡住）/ 状态码 / 429:秒数 / badrange。"""
     daemon_threads = True
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Handler)
-        self.plan, self.body, self.seen = [], BODY, []
+        self.plan, self.body, self.seen, self.go = [], BODY, [], threading.Event()
         self.url = f"http://127.0.0.1:{self.server_port}/a/{SHA}"
 
 
@@ -51,7 +52,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {first + (do == 'badrange')}-{len(s.body) - 1}/{len(s.body)}")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data[:int(arg)] if do == "cut" else data)
+        self.wfile.write(data[:int(arg)] if do in ("cut", "stall") else data)
+        if do == "stall":
+            s.go.wait(10)
         self.close_connection = True
 
 
@@ -100,6 +103,26 @@ class DownloadTest(unittest.TestCase):
         self.retry("cut:50000")
         self.assertEqual(self.get().read_bytes(), BODY)
         self.assertEqual([s[0] for s in self.srv.seen], [None, "bytes=100000-", "bytes=150000-"])
+
+    def test_stalled_connection_keeps_what_arrived(self):
+        """信号差，每次连上只来一点就卡住：来了多少留多少，下次接着。"""
+        self.addCleanup(self.srv.go.set)
+        with mock.patch.object(D, "TIMEOUT_S", 0.3):
+            self.retry("stall:20000")
+            self.assertEqual(self.part(), 20000)
+            self.retry("stall:5000")
+        self.assertEqual(self.part(), 25000)
+
+    def test_damaged_package_downloaded_again(self):
+        p = self.get()
+        p.write_bytes(BODY[:-1] + b"?")
+        self.assertEqual(self.get().read_bytes(), BODY)
+        self.assertEqual(len(self.srv.seen), 2)
+
+    def test_disk_errors(self):
+        for no, reason in ((errno.ENOSPC, "disk_full"), (errno.EIO, "io_error")):
+            with mock.patch.object(D.os, "fsync", side_effect=OSError(no, "x")):
+                self.failed(reason)
 
     def test_server_without_range(self):
         self.retry("cut:100000")
