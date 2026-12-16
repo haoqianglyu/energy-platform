@@ -107,6 +107,7 @@ class SigningTest(unittest.TestCase):
         self.assertIn("profiles: [configd]", compose)
         self.assertIn("99w-config-push.sql", compose)
         self.assertIn("99zzi-gateway-ota.sql", compose)
+        self.assertIn("99zzj-ota-alarm.sql", compose)
 
 
 class InboundAckTest(unittest.TestCase):

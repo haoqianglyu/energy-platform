@@ -99,6 +99,7 @@ services:
       - ./deploy/db/init/99zzg-cn-calendar-2027.sql:/docker-entrypoint-initdb.d/99zzg-cn-calendar-2027.sql:ro    # 2027 年法定节假日和调休（国务院办公厅通知原文，一年一份）
       - ./deploy/db/init/99zzh-gateway-sw-version.sql:/docker-entrypoint-initdb.d/99zzh-gateway-sw-version.sql:ro    # 网关程序版本（远程升级 P0）：gateway_config_state.sw_version
       - ./deploy/db/init/99zzi-gateway-ota.sql:/docker-entrypoint-initdb.d/99zzi-gateway-ota.sql:ro    # 网关远程升级：发布版本 / 包 / 任务 / 每台进度 / 指令序号
+      - ./deploy/db/init/99zzj-ota-alarm.sql:/docker-entrypoint-initdb.d/99zzj-ota-alarm.sql:ro    # 网关远程升级：确认后又反复崩溃换回旧版的也开告警
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -211,6 +212,7 @@ services:
       MQTT_USER: configd
       MQTT_PASSWORD: ${MQTT_CONFIGD_PASSWORD:-}
       CONFIG_PUSH: ${CONFIG_PUSH:-0}
+      GATEWAY_OTA: ${GATEWAY_OTA:-0}           # 1 = 按升级任务给网关发升级指令；0 = 不发，网关还没接的撤回（急停）；叫停照发，已经在装的不受影响
       CONFIGD_SIGNING_KEY_FILE: /run/secrets/configd-signing.key
     volumes:
       - ${CONFIGD_SIGNING_KEY_PATH:-./secrets/configd-signing.key}:/run/secrets/configd-signing.key:ro
