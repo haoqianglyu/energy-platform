@@ -6,6 +6,7 @@
 ## 2026-12-16 · 点表 AI 导入：少核对几类格（开关 `PROFILE_AI_IMPORT`）
 
 - `GET /api/admin/profile-imports/{import_id}` 等返回的 `pending` 变少：两遍一致、只是把握不大（flag 只有 `low_conf`）的量程、读写，以及有原文出处的数据类型、功能码，不再要求确认。格上的值和 `flag` 照旧返回。请求和响应的结构没变。
+
 ## 2026-12-16 · 自动化 A 期 R6c：规则草稿带「改了什么」（开关 `AUTOMATION_RULES`，默认 0）
 
 规则草稿（`GET /rules/{rid}` 的 `draft`、`PUT /rules/{rid}/draft` 的返回）多一个 `changes`：和现行版本比，逐条 `[哪一项, 原来, 现在]`。版本的 `summary` 用同一份比较，条件那一项从「1 条 → 2 条」改成念出加了、去掉了哪一条。

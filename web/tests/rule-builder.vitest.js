@@ -417,6 +417,12 @@ describe('发布、丢弃、删除', () => {
     await open(); let h = hold('rule'); await click($('rule-publish')); expect($('rule-publish').disabled).toBe(true); await type(at('trigger.value'), '0.5'); await h.ok(R()); gone('publish-dialog'); expect(toast.warning).toHaveBeenCalled(); await wait(800); expect(sent().trigger.value).toBe(0.5)
     h = hold('rule'); await click($('rule-publish')); await next(); await h.ok(R()); gone('publish-dialog'); eight(); expect($('rule-publish').disabled).toBe(false)
   })
+  test('重新读得慢，其间又改了、还自动存完了：是自己改的，不说别人刚改过', async () => {
+    await open(); const h = hold('rule'); await click($('rule-publish')); await type(at('trigger.value'), '0.5'); await wait(800); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1); await h.ok(R()); gone('publish-dialog'); gone('rule-conflict'); expect(toast.warning).toHaveBeenCalled(); await click($('rule-publish')); expect($('publish-dialog').dataset.state).toBe('open')
+  })
+  test('没权限存、点了发布：说一声，不再自己接着试', async () => {
+    await open(); api.saveRuleDraft.mockRejectedValue(Object.assign(new Error('x'), { status: 403 })); await type(at('trigger.value'), '0.5'); await wait(800); await click($('rule-publish')); gone('publish-dialog'); const n = api.saveRuleDraft.mock.calls.length; await wait(60000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(n)
+  })
   test('点了发布、还在存又改了一下：这次不弹，改动接着自动存；选「不离开」也一样', async () => {
     await open(); const s = hold('saveRuleDraft'); await type(at('trigger.value'), '0.5'); await click($('rule-publish')); await type(at('trigger.value'), '0.4'); await s.ok({ ...draft(FULL), rev: 5 }); gone('publish-dialog'); expect(toast.error).toHaveBeenCalled()
     await wait(800); expect(sent().trigger.value).toBe(0.4); expect($('rule-state').textContent).toContain('草稿已保存')
@@ -427,6 +433,13 @@ describe('发布、丢弃、删除', () => {
     const end = async () => { eight(); await wait(60000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1); await type(at('trigger.value'), '0.3'); await wait(800); expect(api.saveRuleDraft.mock.calls[1].slice(0, 3)).toEqual([9, 8, 30]); w.unmount(); w = null; document.body.innerHTML = '' }
     let s = await start(); await s.ok({ ...draft(FULL), rev: 5 }); expect(api.discardRuleDraft.mock.calls).toEqual([[9, 7, 5]]); expect(toast.success.mock.calls.at(-1)[0]).toBe('「压力偏低」的草稿已丢弃'); await end()
     s = await start(); api.discardRuleDraft.mockRejectedValueOnce(clash()); await s.no(clash()); expect(toast.error.mock.calls.at(-1)[0]).toContain('「压力偏低」的草稿没有丢弃：别人刚改过'); await end()
+  })
+  test('上一条还在等（丢弃、发布都在等那次保存）时换规则，新规则已经改了一处：晚到的不打断它的自动保存，也不多存', async () => {
+    for (const both of [false, true]) {
+      rule = R(); rev = 4; api.saveRuleDraft.mockClear(); await open(); const s = hold('saveRuleDraft'); await type(at('trigger.value'), '0.5'); await wait(800); if (both) await click($('rule-publish')); await click($('rule-discard')); await click($('drop-ok')); await next()
+      await type(at('trigger.value'), '0.3'); await wait(400); await s.ok({ ...draft(FULL), rev: 5 }); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1)
+      await wait(400); expect(api.saveRuleDraft.mock.calls[1]?.slice(0, 3)).toEqual([9, 8, 30]); expect(sent().trigger.value).toBe(0.3); await wait(60000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(2); gone('publish-dialog'); w.unmount(); w = null; document.body.innerHTML = ''
+    }
   })
   test('删除草稿：别人刚发布了 → 说原因；删完回列表，不问「有改动没存」', async () => {
     rule = fresh(); await open(); api.deleteRule.mockRejectedValueOnce(new ApiError(409, '发布过的规则不能删除，不要了就停用', 'conflict')); await click($('rule-delete')); expect($('rule-drop').textContent).toContain('不能恢复')

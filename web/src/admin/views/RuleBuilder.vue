@@ -42,7 +42,8 @@ const newSaver = (at) => makeSaver(async (rev, body) => {
   return { draft_rev: d.rev, at: d.at }
 }, () => JSON.parse(JSON.stringify(content.value)))
 const saver = shallowRef(newSaver(cur))
-const autos = makeAutosave(() => (saver.value.status === 'conflict' ? 'conflict' : save()), 800)
+const newAutos = () => makeAutosave(() => (saver.value.status === 'conflict' ? 'conflict' : save()), 800)
+let autos = newAutos()   // 计时器和保存器一样，每打开一次换一个：上一条等完了再停，停的是它自己的
 const dirty = ref(false), cfBusy = ref(false)
 const pubOpen = ref(false), pubBusy = ref(false), pubAt = shallowRef(null), ask = ref(null)   // pubAt：发布弹窗是给哪一次打开的规则（cur）开的；ask：{ del（删除，从没发布过的）, busy, err }
 function take(d) { said.value = d.sentence; issues.value = d.issues; hasDraft.value = d.content !== null; changes.value = d.changes }
@@ -67,7 +68,7 @@ function show(r) {
 }
 async function load() {
   const at = cur = { sid: +route.params.id, rid: +route.params.rid }
-  autos.stop(); saver.value.again = false; saver.value = newSaver(at); cfBusy.value = false; error.value = null; content.value = rule.value = ren.value = ask.value = null; pubOpen.value = pubBusy.value = false; dirty.value = false
+  autos.stop(); autos = newAutos(); saver.value.again = false; saver.value = newSaver(at); cfBusy.value = false; error.value = null; content.value = rule.value = ren.value = ask.value = null; pubOpen.value = pubBusy.value = false; dirty.value = false
   try {
     const [r, p] = await Promise.all([api.rule(at.sid, at.rid), api.project(at.sid).catch(() => null)])
     const l = r.can_edit ? (await api.ruleLibrary(at.sid)).devices : []
@@ -82,8 +83,13 @@ const pending = computed(() => dirty.value || saver.value.busy)
 /** 离开前存完；存不上才问 */
 async function flush() {
   if (ask.value?.busy) return true   // 正在丢弃 / 删除：没有要留的
+  const at = cur, sv = saver.value
   autos.stop()
-  if (content.value && saver.value.status !== 'conflict') { await saver.value.settled(); if (saver.value.dirty()) await save(); await saver.value.settled(); autos.stop() }
+  if (content.value && sv.status !== 'conflict') {
+    await sv.settled(); if (at === cur && sv.dirty()) await save(); await sv.settled()
+    if (at !== cur) return true   // 等的时候已经换了规则：没有要留的，也别动新那条的
+    autos.stop()
+  }
   return !content.value || !saver.value.dirty()
 }
 /** 没走成、没发布成：flush 停掉的自动保存接着来（权限之类重试也没用的不来） */
@@ -157,10 +163,10 @@ async function publish() {
     if (!ok) { rearm(); return void (saver.value.status !== 'conflict' && toast.error('改动还没存上，先别发布')) }
     if (errors.value.length) return goTo(errors.value[0].path)
     if (noNews.value) return
-    const r = await api.rule(at.sid, at.rid), d = r.draft
+    const was = saver.value.rev, r = await api.rule(at.sid, at.rid), d = r.draft
     if (at !== cur) return
     if (!d) return void toast.error(ruleErr({ status: 403 }))
-    if (saver.value.dirty()) return void toast.warning('刚才又改了，存好后再点发布')
+    if (saver.value.dirty() || saver.value.busy || saver.value.rev !== was) return void toast.warning('刚才又改了，存好后再点发布')
     if (d.rev !== saver.value.rev) return void Object.assign(saver.value, { status: 'conflict', conflict: { draft_rev: d.rev, by: d.by, at: d.at } })
     rule.value = r; take(d)
     if (errors.value.length) goTo(errors.value[0].path); else if (!noNews.value) { pubAt.value = at; pubOpen.value = true }
@@ -179,9 +185,9 @@ function notPublished(e, at, name) {
   pubOpen.value = false; return true
 }
 async function drop() {
-  const a = ask.value, at = cur, sv = saver.value, name = rule.value.name, what = a.del ? '删除' : '丢弃'
+  const a = ask.value, at = cur, sv = saver.value, au = autos, name = rule.value.name, what = a.del ? '删除' : '丢弃'
   if (a.busy) return
-  Object.assign(a, { busy: true, err: '' }); autos.stop(); await sv.settled(); autos.stop()
+  Object.assign(a, { busy: true, err: '' }); au.stop(); await sv.settled(); au.stop()
   try {   // 等的时候人走了也照做：他已经点了确定。用的是这条规则自己的保存器，和新打开的无关
     const r = await (a.del ? api.deleteRule : api.discardRuleDraft)(at.sid, at.rid, sv.rev)
     if (at !== cur) return void toast.success(`「${name}」的草稿已${what}`)
