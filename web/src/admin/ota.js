@@ -38,3 +38,18 @@ export async function sha256Hex(file) {
   const d = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
+
+// ---------- 升级任务 ----------
+export const R_STATUS = { draft: '草稿', running: '进行中', paused: '已暂停', done: '已完成', cancelled: '已取消' }
+export const R_TONE = { draft: 'none', running: 'info', paused: 'warning', done: 'success', cancelled: 'none' }
+/** 累计台数 [1, 3, 15] → 每批 { n: 第几批, size: 这一批几台 } */
+export const stages = (sizes) => sizes.map((v, i) => ({ n: i + 1, size: v - (sizes[i - 1] || 0) }))
+export const totalOf = (r) => r.stage_sizes.at(-1) || 0
+/** 各状态的台数 → 一句话，没有的不提 */
+export function countText(c) {
+  const n = (...ks) => ks.reduce((s, k) => s + (c[k] || 0), 0)
+  return [[n('confirmed'), '台成功'], [n(...T_LIVE), '台在升'], [n('failed', 'rolled_back', 'timeout'), '台没升成'], [n('inconclusive'), '台退回（旧版本也不正常）'], [n('skipped'), '台跳过'], [n('cancelled'), '台取消'], [n('pending'), '台没轮到']]
+    .filter(([k]) => k).map(([k, t]) => `${k} ${t}`).join('，')
+}
+/** 时段：开始早于结束的 HH:MM */
+export const windowOk = (a, b) => /^([01]\d|2[0-3]):[0-5]\d$/.test(a) && /^([01]\d|2[0-3]):[0-5]\d$/.test(b) && a < b

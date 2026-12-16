@@ -7,6 +7,25 @@ const rel = (id, version, status, h, x = {}) => ({ id, version, status, git_sha:
   notes: '', created_at: ago(h), created_by_name: '平台管理员', ready_at: status === 'uploading' ? null : ago(h), yanked_at: null, yank_reason: '', ...x })
 export const otaDb = { releases: [rel(3, '0.4.2', 'uploading', 2, { artifacts: [art('aarch64', 'c'), art('x86_64', 'd', false)] }), rel(2, '0.4.1', 'ready', 30),
   rel(1, '0.4.0', 'yanked', 200, { yanked_at: ago(40), yank_reason: '有的现场总线断开后要很久才重连，用 0.4.1 代替' })] }
+// ---------- 升级任务 ----------
+const NAMES = ['实验台网关', '1 号空压站网关', '2 号空压站网关', '东区冷却水泵房网关（二期改造）', '西区配电室网关', '循环水站网关', '3 号厂房网关']
+const tgt = (i, stage, x = {}) => ({ gateway_id: i ? `gw-demo-${String(i).padStart(2, '0')}` : 'gw-lab-01', name: NAMES[i], station_name: i ? '演示项目' : '实验台', stage, status: 'pending', phase: 'idle', from_version: '0.4.0', to_version: '0.4.1',
+  reason: '', needs_review: false, online: true, report: {}, sent_at: null, switched_at: null, finished_at: null, ...x })
+const DONE = { status: 'confirmed', sent_at: ago(30), switched_at: ago(29), finished_at: ago(28) }
+const ro = (id, status, stage, sizes, h, targets, x = {}) => ({ id, release_id: 2, release_version: '0.4.1', status, stage, stage_sizes: sizes, pause_reason: '', note: '', window_start: '10:00', window_end: '16:00', allow_downgrade: false,
+  created_by_name: '平台管理员', created_at: ago(h), started_at: stage ? ago(h - 1) : null, finished_at: null, targets, ...x })
+otaDb.rollouts = [
+  ro(2, 'paused', 2, [1, 4, 7], 32, [tgt(0, 1, DONE), tgt(1, 2, { ...DONE, needs_review: true, reason: '数据质量变差：成功率从 99.8% 降到 96.1%' }), tgt(2, 2, { status: 'rolled_back', reason: '串口总线 rs485-a 试运行里一直读不到数，升级前是正常的', sent_at: ago(3), switched_at: ago(2), finished_at: ago(1) }),
+    tgt(3, 2, { status: 'trial', phase: 'trial', sent_at: ago(1), switched_at: ago(0.3) }), tgt(4, 3), tgt(5, 3, { online: false }), tgt(6, 3)], { pause_reason: '网关 gw-demo-02 已退回旧版本：串口总线 rs485-a 试运行里一直读不到数，升级前是正常的', note: '先在演示项目走一遍' }),
+  ro(1, 'done', 1, [1], 80, [tgt(0, 1, { ...DONE, to_version: '0.4.0', from_version: '0.4.0' })], { release_id: 1, release_version: '0.4.0', finished_at: ago(50) })]
+const brief = ({ targets, ...r }) => ({ ...r, counts: targets.reduce((c, t) => ({ ...c, [t.status]: (c[t.status] || 0) + 1 }), {}) })
+function plan(b) {      // 没有照搬后端那套规则，只给页面一份像样的预览：指定的排第一，五号、六号不能升
+  const ids = [0, 1, 2, 3, 4], first = ids.findIndex((i) => tgt(i, 1).gateway_id === b.first_gateway_id)
+  if (first > 0) ids.unshift(...ids.splice(first, 1))
+  const row = (t) => ({ gateway_id: t.gateway_id, name: t.name, station_name: t.station_name })
+  return { release_version: otaDb.releases.find((r) => r.id === b.release_id).version, stage_sizes: [1, 3, 5], targets: ids.map((i, k) => { const t = tgt(i, k < 1 ? 1 : k < 3 ? 2 : 3); return { ...row(t), from_version: '0.4.0', online: i !== 3, stage: t.stage, downgrade: false } }),
+    excluded: [{ ...row(tgt(5, 1)), reason_code: 'no_ota', reason: '网关没有开启远程升级，或程序太旧，要先到现场手工升一次' }, { ...row(tgt(6, 1)), reason_code: 'same_version', reason: '已经是 0.4.1' }] }
+}
 const page = (rows, q) => { const n = +(q.get('page_size') || 20), p = +(q.get('page') || 1); return ok({ items: rows.slice((p - 1) * n, p * n), page: p, page_size: n, total: rows.length }) }
 
 export function otaApi(method, p, q, body, me) {
@@ -23,6 +42,17 @@ export function otaApi(method, p, q, body, me) {
     const r = rel(otaDb.releases.length + 1, m.version, 'uploading', 0, { artifacts: m.artifacts.map(({ arch, python, size, sha256 }) => ({ arch, python, size, sha256, uploaded: false })) })
     otaDb.releases.unshift(r)
     return ok(r, 201)
+  }
+  if (p === '/admin/ota/rollouts' && method === 'GET') {
+    const idle = globalThis.localStorage?.getItem('newco.mockOtaIdle') === '1'      // 手机端检查用：没有在跑的任务，才能点「新建任务」
+    return page(otaDb.rollouts.filter((r) => !idle || !['running', 'paused'].includes(r.status)).map(brief), q)
+  }
+  if (p === '/admin/ota/rollouts/preview') return ok(plan(body))
+  if (p === '/admin/ota/rollouts') {
+    const d = plan(body), r = ro(otaDb.rollouts.length + 1, 'draft', 0, d.stage_sizes, 0, d.targets.map((t) => ({ ...tgt(0, t.stage), ...t, to_version: d.release_version })),
+      { release_id: body.release_id, release_version: d.release_version, note: body.note, window_start: body.window_start, window_end: body.window_end, allow_downgrade: body.allow_downgrade, created_at: new Date().toISOString() })
+    otaDb.rollouts.unshift(r)
+    return ok(brief(r), 201)
   }
   let m = p.match(/^\/admin\/ota\/releases\/(\d+)\/(yank|artifacts\/([0-9a-f]{64}))$/)
   const r = m && otaDb.releases.find((x) => x.id === +m[1])
