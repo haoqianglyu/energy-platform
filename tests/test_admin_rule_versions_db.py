@@ -7,6 +7,7 @@ from unittest import mock
 
 from newco import api  # noqa: F401 —— 先加载 api，再取路由模块（它们互相引用）
 from newco import api_admin_rule_versions as V
+from newco.api_admin import PLATFORM_ACTOR_LABEL
 from newco import rule_core as C
 from newco import rule_schema as S
 from tests.test_admin_rules_db import DSN, READERS, WRITERS, ConcurrentBase, RulesApiBase
@@ -28,6 +29,7 @@ class SummaryTest(unittest.TestCase):
         ):
             self.assertEqual(C.summary(base, new, NAMES), want)
         self.assertEqual(C.summary(None, base, NAMES), "第一版")
+        self.assertEqual(C.summary(rule(low(clear=1234567)), rule(low(clear=1234568)), NAMES), "恢复值：1234567 → 1234568")   # 大数不写成 1.23457e+06
         two = [run, {"type": "state", "device": 2, "is": "stopped"}]
         self.assertEqual(C.summary(rule(conds=two), rule(conds=two, op="or"), NAMES), "改了条件")
         many = C.Names({i: f"设备{i}" for i in range(1, 9)})
@@ -54,6 +56,9 @@ class SummaryTest(unittest.TestCase):
             (rule(conds=[cmp_, day]), rule(conds=[{**cmp_, "agg": "last"}, {**day, "days": "all"}])),
             (rule(conds=[run]), rule(conds=[run], op="or")),
             (rule(conds=[run, stop]), rule(conds=[run, {"op": "or", "items": [stop]}])),
+            (rule(conds=[run, stop]), rule(conds=[stop, run])),
+            (rule(conds=[run, stop], op="or"), rule(conds=[{"op": "or", "items": [stop, run]}])),
+            (rule(conds=[{"type": "fresh", "devices": [1, 2]}]), rule(conds=[{"type": "fresh", "devices": [2, 1], "within_s": 180}])),
             ({**rule(), "conditions": None}, {**rule(), "conditions": {"op": "or", "items": []}}),
             (rule(actions=[{"type": "alarm", "severity": "info"}]), rule(actions=[{"type": "alarm", "severity": "info", "title": None}])),
             (rule(actions=[{"type": "alarm", "severity": "info"}, {"type": "notify"}]), rule(actions=[{"type": "alarm", "severity": "info"}, {"type": "notify", "channel_ids": []}])),
@@ -67,6 +72,8 @@ class SummaryTest(unittest.TestCase):
             (rule({**t, "days": "workday"}), rule({**t, "days": "workday", "calendar": False})),
             (rule(conds=[run, stop]), rule(conds=[stop, {"op": "or", "items": [run, cmp_]}])),
             (rule(conds=[run, stop]), rule(conds=[run, stop], op="or")),
+            (rule(conds=[run, stop]), rule(conds=[{"op": "or", "items": [stop, run]}])),
+            (rule(conds=[{"type": "fresh", "devices": [1]}]), rule(conds=[{"type": "fresh", "devices": [1], "within_s": 60}])),
             (rule(low()), rule(low(value=0))),
         ):
             with self.subTest(b=b):
@@ -142,6 +149,47 @@ class VersionsApiTest(RulesApiBase):
         self.assertEqual((one["content"]["trigger"]["value"], "".join(p[0] for p in one["parts"])), (0.6, one["sentence"]))
         self.req("A", "GET", f"/rules/{rid}/versions/3", want=404)
         self.su.execute("SET CONSTRAINTS ALL IMMEDIATE")   # 「有版本却还是草稿」在提交时才查：走接口发布的能过
+
+    def test_readers_see_masked_names(self):
+        """客户侧看平台账号发布的版本：显示「刻度云平台运维」；运行记录的设备名只认本站的同编码设备。"""
+        rid = self.make()
+        self.post(rid, "publish", {"draft_rev": self.edit(rid, 2, value=0.5)}, who="platform")
+        for who, want in [*((w, PLATFORM_ACTOR_LABEL) for w in ("tenant", "manager", "operator", "viewer")), ("A", "zz platform"), ("platform", "zz platform")]:
+            with self.subTest(who=who):
+                self.assertEqual([v["created_by"] for v in self.req(who, "GET", f"/rules/{rid}/versions", want=200).json()["items"]], [want, "zz A"])
+                self.assertEqual(self.req(who, "GET", f"/rules/{rid}/versions/2", want=200).json()["created_by"], want)
+        self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, 'zz-pt', 'zz 别站的设备', 'sensor')", (self.t2, self.s2))
+        self.su.execute("INSERT INTO auto_rule_run (rule_id, version_id, station_id, subject, kind) SELECT id, published_id, station_id, 'zz-pt', 'fired' FROM auto_rule WHERE id = %s", (rid,))
+        self.assertEqual([x["device"] for x in self.req("viewer", "GET", f"/rules/{rid}/runs", want=200).json()["items"]], ["zz 压力变送器"])
+
+    def test_publish_returns_warnings(self):
+        self.su.execute("DELETE FROM cn_calendar")
+        c = {**self.content(), "conditions": {"op": "and", "items": [{"type": "period", "during": ["08:00", "20:00"], "days": "workday"}]}}
+        rid = self.create("zz 工作日", c)["id"]
+        self.assertIn(("warn", "no_calendar"), [(i["level"], i["code"]) for i in self.post(rid, "publish", {"draft_rev": 1})["issues"]])
+
+    def test_publish_very_long_sentence(self):
+        """50 台设备、长名字、9 条「数据新鲜」：一句人话超过 4000 字，截断后照常发布。"""
+        ids = [self.q("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, %s, %s, 'sensor') RETURNING id", self.t1, self.s1, f"zz-l{i}", f"{i:02d}" + "长" * 58)[0]
+               for i in range(50)]
+        for i in ids:
+            self.su.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, 'p_outlet', 'MPa')", (self.t1, i))
+        c = {**self.content(), "conditions": {"op": "and", "items": [{"type": "fresh", "devices": ids, "within_s": 200 + n} for n in range(9)]}}
+        rid = self.create("zz 很长", c)["id"]
+        self.post(rid, "publish", {"draft_rev": 1})
+        self.assertEqual(self.q("SELECT char_length(sentence), right(sentence, 1) FROM auto_rule_version WHERE rule_id = %s", rid), (4000, "…"))
+
+    def test_draft_base_after_rollback(self):
+        """草稿从第 2 版改出来，回滚出第 3 版以后接着存：来源仍是第 2 版；发布后来源清空。"""
+        rid = self.make()
+        self.post(rid, "publish", {"draft_rev": self.edit(rid, 2, value=0.5)})
+        rev = self.edit(rid, 4, value=0.4)
+        r = self.post(rid, "rollback", {"seq": 1, "confirm": "zz 规则"})
+        self.assertIn("0.5 MPa → ", r["summary"])
+        self.assertEqual(self.req("A", "GET", f"/rules/{rid}/versions", want=200).json()["items"][0]["note"], "回滚到第 1 版")
+        self.assertEqual(self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": rev, "content": self.content(value=0.45)}, 200).json()["base_seq"], 2)
+        self.post(rid, "publish", {"draft_rev": rev + 1})
+        self.assertEqual(self.q("SELECT draft_base_id, draft_by, draft_at FROM auto_rule WHERE id = %s", rid), (None, None, None))
 
     def test_publish_refuses_bad_content(self):
         rid = self.create("zz 空的")["id"]
@@ -246,6 +294,7 @@ class VersionsApiTest(RulesApiBase):
         self.assertEqual(self.post(rid, "disable", {"reason": "zz"}, 409)["code"], "state_changed")
         r = self.post(rid, "enable", want=200)
         self.assertEqual((r["status"], r["disabled_reason"], r["disabled_by"], r["disabled_at"]), ("enabled", None, None, None))
+        self.assertEqual(self.last_audit(), ("automation.rule_enable", {"name": "zz 规则"}))
         self.assertEqual(self.post(rid, "enable", want=409)["code"], "state_changed")
         self.assertEqual(self.post(self.create("zz 草稿")["id"], "disable", {"reason": "zz"}, 409)["code"], "state_changed")
 
@@ -265,6 +314,12 @@ class VersionsApiTest(RulesApiBase):
             self.post(a, "disable", {"reason": "zz"}, 200)
             self.post(third, "publish", {"draft_rev": 1})
             self.assertEqual(self.post(a, "enable", want=409)["code"], "rule_limit")
+            # 上限按项目算：这个项目满了，不挡别的项目
+            other = self.q("INSERT INTO auto_rule (tenant_id, station_id, name, draft) VALUES (%s, %s, 'zz 别的项目', '{}') RETURNING id", self.t2, self.s2)[0]
+            dev = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, 'zz-pt', 'zz', 'sensor') RETURNING id", self.t2, self.s2)[0]
+            self.su.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, 'p_outlet', 'MPa')", (self.t2, dev))
+            self.req("B", "PUT", f"/rules/{other}/draft", {"draft_rev": 0, "content": self.content(targets=[dev])}, 200, sid=self.s2)
+            self.req("B", "POST", f"/rules/{other}/publish", {"draft_rev": 1}, 201, sid=self.s2)
 
     def test_runs_paging(self):
         rid = self.make()

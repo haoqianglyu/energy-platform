@@ -433,8 +433,8 @@ def _same(x):
         return [_same(v) for v in x]
     if not isinstance(x, dict):
         return x
-    out = {k: _same(v) for k, v in x.items() if v not in (None, [], "") and (k, v) != ("agg", "last")}
-    for k in ("targets", "keys", "days"):
+    out = {k: _same(v) for k, v in x.items() if v not in (None, [], "") and (k, v) not in (("agg", "last"), ("within_s", FRESH_S))}
+    for k in ("targets", "devices", "keys", "days"):
         if isinstance(out.get(k), list):
             out[k] = sorted(out[k], key=str)
     if out.get("days") in ("all", [1, 2, 3, 4, 5, 6, 7]):
@@ -442,7 +442,9 @@ def _same(x):
     if out.get("days") not in ("workday", "offday") or out.get("calendar") is True:   # 节假日只管工作日 / 休息日；不写 = 看
         out.pop("calendar", None)
     if "items" in x:
-        out["items"] = [v["items"][0] if len(v.get("items", ())) == 1 else v for v in out.get("items", [])]
+        out["items"] = sorted((v["items"][0] if len(v.get("items", ())) == 1 else v for v in out.get("items", [])), key=repr)   # 条件没有先后
+        if len(out["items"]) == 1 and "items" in out["items"][0]:   # 全部条件包在一个组里 = 没有这个组
+            return out["items"][0]
         if len(out["items"]) < 2:   # 只有一条，「并且 / 或者」没区别
             out.pop("op", None)
     return out
@@ -469,7 +471,7 @@ def summary(old: dict | None, new: dict, names: Names) -> str:
     elif {k: v for k, v in old["trigger"].items() if k != "clear"} != {k: v for k, v in new["trigger"].items() if k != "clear"}:
         out.append("改了开始的设备或时间")   # 说法一样、内容不同：多台设备只念得出台数
     if old["trigger"].get("clear") != new["trigger"].get("clear"):
-        put("恢复值", *("没填" if (v := c["trigger"].get("clear")) is None else f"{v:g}" for c in (old, new)))
+        put("恢复值", *("没填" if (v := c["trigger"].get("clear")) is None else num_text(v) for c in (old, new)))
     if (old.get("conditions") or {"items": []}) != (new.get("conditions") or {"items": []}):
         a, b = (len(list(leaves(c))) for c in (old, new))
         out.append("改了条件" if a == b else f"条件：{a} 条 → {b} 条")
