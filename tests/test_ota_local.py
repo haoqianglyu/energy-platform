@@ -113,7 +113,9 @@ class LocalTest(unittest.TestCase):
         self.assertIn("bad_package", self.ota("install", "--package", self.tmp / "junk", rc=1))
         self.why = "不认现在的配置"
         self.assertIn("不认现在的配置", self.ota("install", "--package", self.pkg("0.4.5"), rc=1))
+        self.lay.fallback_ok.write_text("b\n")
         self.assertIn("slot_incomplete", self.ota("switch", "b", rc=1))
+        self.assertTrue(self.lay.fallback_ok.exists())                                # 没切成，什么标记都没动
         self.assertEqual((self.lay.cur(), self.lay.complete("a")), ("a", True))       # 一直没动过在用的
         with open(self.lay.var / "updater.lock", "a") as f:
             fcntl.flock(f, fcntl.LOCK_EX)
@@ -146,6 +148,38 @@ class LocalTest(unittest.TestCase):
         st = state.load_state(lay.state)
         self.assertEqual((self.ota("in-flight"), st["phase"], st["watermark"], st["last"]["reason"]), ("", "idle", 9, "manual_install"))
         self.ota("install", "--package", self.pkg("0.4.1"))
+
+    def test_abandon_trial_goes_back(self):
+        """试运行到一半作废：当前换回上一个好版本，接着装的包不行也还有它。"""
+        self.install("0.4.0")
+        self.ota("install", "--package", self.pkg("0.4.1"))
+        s = Slots(self.lay, self.keys)
+        s.save(phase="baseline", task={"seq": 9, "rollout": 3, "slot_from": "a", "slot_to": "b", "sha256": read_text(self.lay.slot("b") / ".complete")})
+        self.assertTrue(s.switch())
+        self.assertEqual((self.lay.cur(), self.ota("abandon"), self.lay.cur(), self.ota("in-flight")), ("b", "a", "a", ""))
+        self.why = "不行"
+        self.ota("install", "--package", self.pkg("0.4.2"), rc=1)
+        self.assertEqual((self.lay.cur(), self.lay.complete("a"), self.ota("abandon")), ("a", True, ""))
+
+    def test_manifest_after_dev_install(self):
+        p = self.pkg("0.4.0")
+        self.ota("install", "--package", p)
+        self.ota("switch", "a")
+        self.assertEqual(self.ota("install", "--package", p, "--manifest", self.manifest(p, "0.4.0")), "a 0.4.0")
+        self.assertNotIn("开发包", self.ota("status"))
+        self.assertEqual(json.loads(self.lay.trust.read_text())["floor"], "0.4.0")
+
+    def test_state_read_under_lock(self):
+        self.install("0.4.0")
+        real = fcntl.flock
+
+        def flock(f, how):
+            if f.name.endswith("updater.lock"):
+                Slots(self.lay, self.keys).save(watermark=77)         # 别人刚放锁之前写的
+            return real(f, how)
+        with mock.patch.object(cli.fcntl, "flock", flock):
+            self.ota("switch", "a")
+        self.assertEqual(state.load_state(self.lay.state)["watermark"], 77)
 
     def test_broken_current_can_be_replaced(self):
         self.install("0.4.0")

@@ -24,15 +24,18 @@ def in_flight(slots: Slots) -> list[str]:
     return [p.name for p in (lay.busy, lay.trial, lay.trial_done, lay.trial_rb, lay.emergency) if p.exists()]
 
 
-def abandon(slots: Slots) -> None:
-    """--force：人在现场重装，没走完的任务作废。指令水位留着，免得做过的指令再来一遍。"""
+def abandon(slots: Slots) -> str:
+    """--force：人在现场重装，没走完的任务作废。指令水位留着，免得做过的指令再来一遍。
+    正在试运行的先换回上一个好版本，返回换到的槽位（调用方要重启采集），没换返回空串。"""
     lay, st = slots.lay, slots.st
     jobs = [read_text(d / "job") for d in (lay.trial, lay.trial_done, lay.trial_rb)]
     slots.save(phase="idle", task=None, watermark=max([st["watermark"], *(int(j) for j in jobs if j.isdecimal())]),
                last={**(st["task"] or {"seq": 0}), "result": "failed", "reason": "manual_install"} if st["phase"] != "idle" else st["last"])
+    back = slots.leave_trial()
     with lay.lock():
         for p in (lay.trial, lay.trial_done, lay.trial_rb, lay.emergency, lay.busy):
             remove_tree(p)
+    return back
 
 
 def _describe(pkg: Path) -> dict:
@@ -78,6 +81,8 @@ def install(slots: Slots, pkg: Path, manifest: Path | None, selftest) -> tuple[s
         raise Failed("base_layout", f"包要基础布局 {rel['base_layout']}，本机是 {base or '没有'}：install.sh 和包的版本要配套")
     cur = lay.cur()
     if lay.complete(cur) and read_text(lay.slot(cur) / ".complete") == sha:
+        if env and read_text(lay.slot(cur) / "META/release.json") != env.strip():
+            slots.adopt_release(env)
         return cur, rel["version"]
     return slots.install(pkg, art, rel, env, selftest, by_hand=True), rel["version"]
 

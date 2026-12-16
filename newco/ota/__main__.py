@@ -7,7 +7,7 @@ bin/ota status                                       给人看现状
 bin/ota install --package 包 [--manifest 清单]       装到空闲槽位，不切换；打印「槽位 版本」
 bin/ota switch a|b                                   换到这个槽位并认可它，不试运行
 bin/ota in-flight                                    有没走完的升级任务就打印出来
-bin/ota abandon                                      没走完的任务作废
+bin/ota abandon                                      没走完的任务作废；正在试运行的先换回上一个版本，打印换到的槽位
 bin/ota reset-trust                                  信任恢复成初始公钥，最低允许版本和指令水位一起清
 """
 from __future__ import annotations
@@ -51,6 +51,7 @@ def by_hand(argv: list[str]) -> int:
     from . import local
     from .env import slot_selftest
     from .package import Failed
+    from .state import Layout
     from .verify import Rejected
     ap = argparse.ArgumentParser(prog="ota")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -61,19 +62,19 @@ def by_hand(argv: list[str]) -> int:
     for c in ("in-flight", "abandon", "reset-trust"):
         sub.add_parser(c)
     a = ap.parse_args(argv)
-    slots = _slots()
     if a.cmd == "in-flight":
-        print(" ".join(local.in_flight(slots)))
+        print(" ".join(local.in_flight(_slots())))
         return 0
-    with open(slots.lay.var / "updater.lock", "a") as f:
+    with open(Layout().var / "updater.lock", "a") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            slots = _slots()                 # 拿到锁再读状态：先读的话，存回去的可能是旧的
             if a.cmd == "install":
                 print(*local.install(slots, a.package, a.manifest, slot_selftest(CONFIG)))
             elif a.cmd == "switch":
                 slots.switch_by_hand(a.slot)
             elif a.cmd == "abandon":
-                local.abandon(slots)
+                print(local.abandon(slots))
             else:
                 local.reset_trust(slots)
         except BlockingIOError:

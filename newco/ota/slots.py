@@ -143,12 +143,32 @@ class Slots:
         """现场手工装完：不试运行，直接认可（人就在跟前看着），守卫的短命启动保护照样有效。重复做结果相同。"""
         lay = self.lay
         with lay.lock():
+            if not lay.complete(name):           # 先看清楚再动标记：切不成时原来的应急退路还在
+                raise Failed("slot_incomplete", f"槽位 {name} 不完整，不能指过去")
             self._drop(lay.fallback_ok)          # 里面写的可能正是要切过去的这个槽位
             self._flip(name)
             self._touch(lay.crashes)
             self._touch(lay.since_switch)
             self._accept()
         self.save(fails={})
+
+    def leave_trial(self) -> str:
+        """试运行中途作废：还没确认过的不能留着当「当前」，换回上一个好的。返回换到了哪个槽位，空串 = 没换。"""
+        lay = self.lay
+        with lay.lock():
+            prev = read_text(lay.trial / "prev")
+            if lay.cur() != read_text(lay.trial / "slot") or prev == lay.cur() or not lay.complete(prev):
+                return ""
+            self._flip(prev)
+            self._touch(lay.crashes)
+            return prev
+
+    def adopt_release(self, env: str) -> None:
+        """当前槽位先按开发包装过，现在拿来了同一个包的发布清单（调用方验过）：补记上。"""
+        with self.lay.lock():
+            slot = self.lay.slot(self.lay.cur())
+            trust.write_atomic(slot / "META/release.json", env.encode(), fault=self.fault)
+            self._save_trust(slot)
 
     # ------------------------------------------------------------ 确认
     def commit(self) -> bool:
