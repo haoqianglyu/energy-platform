@@ -203,7 +203,7 @@ def _plain(s: str) -> str:
 
 # 原文里这些字母不是单位：地址（000A、2000H）、读写、相别、版本号
 NOT_UNIT = re.compile(r"(?<![0-9a-z.])(?:0x[0-9a-f]+|0[0-9a-f]{3,}h?|[0-9a-f]{4,}h|r\s*/\s*w|phase\s*[abc]|[abc]\s*phase|[abc]\s*相|v\d+(?:\.\d+)+)(?![0-9a-z])", re.I)
-CONVERT = re.compile(r"represent|代表|表示|(?:[×*]|(?<![0-9a-z])x)\s*0?\.\d|(?:[×*/÷]|(?<![0-9a-z])x)\s*10+(?!\d)|(?<![\d.])0\.0*[15](?!\d)", re.I)   # 像是写了换算
+CONVERT = re.compile(r"represent|代表|表示|(?:resolution|accuracy|分辨率|精度)\D{0,8}\d*\.\d|(?:[×*]|(?<![0-9a-z])x)\s*0?\.\d|(?:[×*/÷]|(?<![0-9a-z])x)\s*10+(?!\d)|(?<![\d.])0\.0*[15](?!\d)", re.I)   # 像是写了换算
 
 
 def _cited(blocks: list[dict], row: dict) -> str:
@@ -218,13 +218,15 @@ def _unsaid(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> Non
         cited = _cited(blocks, r)
         if _v(r, "scale") is None and _v(r, "addr") is not None and CONVERT.search(cited):
             _flag(r["cells"]["scale"], "scale_unsaid")
-        for f, text in (("unit", _plain(NOT_UNIT.sub(" ", cited))), ("order", whole)):
+        addr = str(_v(r, "addr") or "").strip()   # 「100A」这种不带 0 开头的地址，末尾的字母也不是单位
+        words = re.sub(rf"(?<![0-9a-z.]){re.escape(addr)}(?![0-9a-z])", " ", cited, flags=re.I) if addr else cited
+        for f, text, gap in (("unit", _plain(NOT_UNIT.sub(" ", words)), r"\s*"), ("order", whole, r"[\s-]*")):
             if isinstance(v := _v(r, f), str) and v:
                 w = "".join(_plain(v).split()) or v
                 if len(w) > 1:   # 一个字母的分大小写：「a」是冠词
                     w, text = w.lower(), text.lower()
                 # 前后不能连着字母：「V」不能拿 Voltage 当依据；中间隔着空格的也算
-                if not re.search(r"(?<![A-Za-z])" + r"\s*".join(map(re.escape, w)) + r"(?![A-Za-z])", text if w != v or w.isascii() else cited):
+                if not re.search(r"(?<![A-Za-z])" + gap.join(map(re.escape, w)) + r"(?![A-Za-z])", text if w != v or w.isascii() else cited):
                     _flag(r["cells"][f], "not_in_text")
 
 

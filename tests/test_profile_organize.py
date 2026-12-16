@@ -193,6 +193,8 @@ class OrganizeTest(unittest.TestCase):
         self.assertEqual([PO.Index([{"page": 1, "line": 1, "text": t}], [0]).hits for t in ("2000H Ua Signed 1 R", "(1～9999) Signed 1 R/W", "2000H 数据为 signed 的倍率 0.1", "40001 起的寄存器均为 signed")], [[], [], [0], [0]])
         for other in ("old models use CD AB", "其他型号低字在前"):   # 换个写法也算另一种
             self.assertEqual(PO.Index(bl + [{"page": 9, "line": 9, "text": other}], [*keep, n + 4]).order, set(), other)
+        same = [{"page": 1, "line": 1, "text": "x"}, {"page": 1, "line": 2, "text": "Float: CDAB (low word first)"}]
+        self.assertEqual(PO.Index(same, [0, 1]).order, {1})   # 同一行里的解释不算另一种
         word = [{"table": 1, "row": r, "col": 1, "text": "x"} for r in range(3)] + [{"para": i, "text": "y"} for i in range(1, 20)] + [{"para": 20, "text": "浮点数按 CDAB 存放"}]
         self.assertEqual(PO.notes(word, [0, 1, 2], PO.Index(word, list(range(23)))), [22])
 
