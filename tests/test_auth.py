@@ -54,6 +54,8 @@ class TestRequestPath(unittest.TestCase):
         cl = TestClient(api.app)
         for host in ("testserver", "x/api/health?", "x/api/health#", "x/api/auth/login?a="):
             self.assertEqual(cl.get("/api/admin/users", headers={"host": host}).status_code, 401, host)
+        r = cl.post("/api/alarms/1/ack", json={}, headers={"host": "x/health?", "origin": "https://evil.example.com"})
+        self.assertEqual(r.status_code, 403)          # 来源校验也是
 
 
 if __name__ == "__main__":
