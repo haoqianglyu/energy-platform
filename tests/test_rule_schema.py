@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 
-from newco import rule_schema as S
+from newco import device_types, rule_schema as S
 
 
 def rule(trigger=None, conds=None, op="and", for_s=0, clear_after_s=None, sev="critical", **kw):
@@ -93,6 +93,7 @@ class CheckTest(unittest.TestCase):
             (rule(low(agg="avg", window_s=59)), "trigger.window_s"), (rule(low(agg="avg", window_s=3601)), "trigger.window_s"),
             (rule({"type": "data_gap", "targets": [6], "gap_s": 7 * 86400 + 1}), "trigger.gap_s"),
             (rule({"type": "data_gap", "targets": [6], "gap_s": 600, "keys": [f"k{i}" for i in range(21)]}), "trigger.keys"),
+            (rule(conds=[{"op": "and", "items": [period] * 6}] * 2), "conditions"),   # 每组没超、合起来超了
             (rule(conds=[{"type": "fresh", "devices": [1], "within_s": 29}]), "conditions.items.0.within_s"),
             (rule(conds=[{"type": "fresh", "devices": [1], "within_s": 86401}]), "conditions.items.0.within_s"),
             (rule(conds=[{**period, "calendar": 1}]), "conditions.items.0.calendar"), (rule({"type": "schedule", "at": "1０:00"}), "trigger.at"),
@@ -108,6 +109,13 @@ class CheckTest(unittest.TestCase):
                 got = S.check(content, CTX)
                 self.assertIn(path, [i["path"] for i in got if i["level"] == "error"])
                 json.dumps(got, ensure_ascii=False)
+
+    def test_at_most_20_keys(self):
+        keys = sorted(device_types.keys())
+        ctx = S.Context({1: S.Device("x", "x", {k: S.Point() for k in keys})})
+        for n, want in ((20, []), (21, [("bad_value", "trigger.keys")])):
+            got = S.check(rule({"type": "data_gap", "targets": [1], "gap_s": 600, "keys": keys[:n]}), ctx)
+            self.assertEqual([(i["code"], i["path"]) for i in got], want)
 
     def test_exactly_at_limits(self):
         many = S.Context({i: CTX.devices[1] for i in range(1, 51)})
@@ -125,7 +133,7 @@ class CheckTest(unittest.TestCase):
                         (rule(conds=[run, {"op": "and", "items": [run, fresh]}], op="or"), "conditions.items.1.items.1.type"),
                         (rule(conds=[{"op": "or", "items": [fresh, run]}]), "conditions.items.0.items.0.type")):
             self.assertEqual(self.codes(c), [("bad_value", path)])
-        for c in (rule(conds=[run, fresh]), rule(conds=[{"op": "and", "items": [run, fresh]}]), rule(conds=[fresh], op="or")):   # 只有一条时「或者」等于「并且」
+        for c in (rule(conds=[run, fresh]), rule(conds=[{"op": "and", "items": [run, fresh]}]), rule(conds=[fresh], op="or"), rule(conds=[{"op": "or", "items": [fresh]}])):   # 只有一条时「或者」等于「并且」
             self.ok(c)
 
     def test_num_text(self):
@@ -214,6 +222,14 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(warn(rule({**chw, "agg": "avg", "window_s": 60}, for_s=180)), [("slow_point", "trigger.window_s")])
         slow = S.Context({1: S.Device("x", "x", {"p_outlet": S.Point("", "", 600)})})
         self.assertEqual([i["code"] for i in S.check(rule(conds=[{"type": "fresh", "devices": [1]}], for_s=1800), slow)], ["slow_point"])
+        for iv, want in ((60, []), (61, ["slow_point"])):   # 3 个周期正好等于缺省的 180 秒：不提醒
+            ctx = S.Context({1: S.Device("x", "x", {"p_outlet": S.Point("", "", iv)})})
+            self.assertEqual([i["code"] for i in S.check(rule(conds=[{"type": "fresh", "devices": [1]}], for_s=1800), ctx)], want)
+        for iv, want in ((1200, "不少于 3600 秒"), (1201, "按当前读数判断")):   # 建议的值不能超过这一栏填得下的
+            ctx = S.Context({1: S.Device("x", "x", {"p_outlet": S.Point("", "", iv)})})
+            self.assertIn(want, S.check(rule(low(agg="avg", window_s=600), for_s=7200), ctx)[0]["msg"])
+        two = S.Context({1: S.Device("a", "a", {"p_total": S.Point("", "", 60)}), 2: S.Device("b", "b", {"p_total": S.Point("", "", 300)})})
+        self.assertEqual([i["code"] for i in S.check(rule({"type": "data_gap", "targets": [1, 2], "gap_s": 600}), two)], ["gap_too_short"])   # 看最慢的那台
         self.assertEqual(warn(rule(low(value=0))), [("never_fires", "trigger.value")])
         self.assertEqual(warn(rule(low(op=">", value=1.6))), [("never_fires", "trigger.value")])
         self.ok(rule(low(op="<=", value=0)))
@@ -229,6 +245,9 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(warn(rule(conds=[{"op": "or", "items": [short, {"type": "state", "device": 2, "is": "running"}]}], for_s=1800)), [])
         for days, want in (([6], [("never_fires", "hold.for_s")]), ([1, 3], [("never_fires", "hold.for_s")]), ([1, 7], []), (list(range(1, 8)), [])):
             self.assertEqual(warn(rule(conds=[{"type": "period", "days": days}], for_s=86400)), want, days)   # 相邻两天连着算
+        self.assertEqual(warn(rule({"type": "schedule", "at": "20:00"}, [{"type": "period", "during": ["08:00", "10:00"]}, {"type": "state", "device": 2, "is": "running"}], op="or")), [])
+        self.assertEqual(warn(rule({"type": "data_gap", "targets": [6, 1], "gap_s": 600}, [{"type": "fresh", "devices": [6]}])), [])      # 另一台还会触发
+        self.assertEqual(warn(rule({"type": "data_gap", "targets": [6], "gap_s": 600}, [{**fresh, "within_s": 601}])), [])               # 断了 600 到 601 秒之间会触发
         ctx = S.Context(CTX.devices, frozenset({2026}), (2026, 2027))
         wd = {"type": "period", "days": "workday"}
         self.assertEqual([(i["level"], i["code"]) for i in S.check(rule(conds=[wd]), ctx)], [("warn", "no_calendar")])

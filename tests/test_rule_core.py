@@ -185,6 +185,7 @@ class EvaluateTest(unittest.TestCase):
         self.assertIsNone(self.ev(rule(conds=[fresh]), {**ok, 10: C.Unit({"a": rd(1, age=1)}, online=False)}))   # 网关断了，最后一条再新也不算
         later = {"type": "fresh", "devices": [1]}
         self.assertIsNone(self.ev(rule(conds=[fresh, later]), {**ok, 10: C.Unit({"a": rd(1, age=31)})}))         # 前一条不新鲜，后一条新鲜
+        self.assertIsNone(self.ev(rule(conds=[fresh, later]), {**ok, 1: unit(0.7)[1], 10: C.Unit({"a": rd(1, age=31)})}))   # 触发不成立也一样：不能在数据不可信时恢复
 
     def test_period(self):
         cal = C.Calendar(TZ, {date(2026, 12, 18): "holiday", date(2026, 12, 19): "workday"}, {date(2026, 12, 17): "off", date(2026, 12, 19): "off"})
@@ -263,6 +264,10 @@ class SentenceTest(unittest.TestCase):
         ):
             with self.subTest(want=want):
                 self.assertEqual(self.say(*args, **kw), want)
+
+    def test_signal_names_read_well(self):
+        for key, want in (("run", "运行信号高于 0.5"), ("fault", "故障信号高于 0.5"), ("power_on", "通电状态高于 0.5")):
+            self.assertIn(want, C.sentence(rule(low(key=key, op=">", value=0.5)), C.Names({1: "冷机"})))
 
     def test_names_numbers_and_days_are_exact(self):
         names = C.Names({1: "表"}, frozenset({"p_outlet", "p_discharge"}))

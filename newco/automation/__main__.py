@@ -10,9 +10,10 @@ import os
 import signal
 import sys
 import threading
+import time
 
 from .. import notify_wire
-from . import notify_loop
+from . import notify_loop, rules_loop
 
 log = logging.getLogger("automation")
 # 收到停止信号后最多等线程这么久：要盖过正在发的那一条（发完记上结果，重启后不重发）；compose 的 stop_grace_period 要比它大。
@@ -58,15 +59,21 @@ def main() -> int:
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
     on = notify_loop.enabled(os.environ)
-    log.info("automation: 启动，ALARM_NOTIFY=%s", "1" if on else "0")
+    rules = os.environ.get("AUTOMATION_RULES", "0") == "1"
+    log.info("automation: 启动，ALARM_NOTIFY=%s，AUTOMATION_RULES=%s", "1" if on else "0", "1" if rules else "0")
     sk = notify_wire.load_secret_key() if on else None
-    t = threading.Thread(target=notify_loop.run, args=(stop, _connect, on, sk, os.environ.get("ADMIN_DOMAIN", "")), name="notify", daemon=True)
-    t.start()
+    threads = [threading.Thread(target=notify_loop.run, args=(stop, _connect, on, sk, os.environ.get("ADMIN_DOMAIN", "")), name="notify", daemon=True)]
+    if rules:   # 关着时连线程都不起
+        threads.append(threading.Thread(target=rules_loop.run, args=(stop, _connect), name="rules", daemon=True))
+    for t in threads:
+        t.start()
     while not stop.wait(1):
-        if not t.is_alive():   # 线程意外退出：整个进程退出，由 docker 重启，不留一个不干活的空壳
-            log.error("automation: notify 线程意外退出")
+        if dead := [t.name for t in threads if not t.is_alive()]:   # 线程意外退出：整个进程退出，由 docker 重启，不留一个不干活的空壳
+            log.error("automation: %s 线程意外退出", "、".join(dead))
             return 1
-    t.join(JOIN_S)
+    end = time.monotonic() + JOIN_S
+    for t in threads:
+        t.join(max(0.0, end - time.monotonic()))
     log.info("automation: 已停止")
     return 0
 

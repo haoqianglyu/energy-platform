@@ -96,7 +96,7 @@
 
 **`auto_rule_version`（不可变）**：`id`、`rule_id`、`station_id`、`seq`、`content`（3.2）、`summary`（改动摘要）、`sentence`（一句人话）、`rollback_of`、`note`、`created_by`、`created_at`。触发器拒 UPDATE / DELETE（照抄 `twin_layout_version_guard`）。
 
-**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing`）、`cond_since`、`clear_since`、`unknown_since`（数据不可信的起点，相位保持原样、计时冻结）、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。相位或 `unknown_since` 变化时写，另每 60 秒写一次 `last_eval_at`。
+**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing`）、`cond_since`、`clear_since`、`unknown_since`（数据不可信的起点，相位保持原样、计时冻结）、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。正在攒时间（`pending` / `clearing`）的每轮写；别的有变化才写，没变化每 60 秒写一次 `last_eval_at`。规则线程在内存里不留计时，每轮从库里读。
 
 **`auto_rule_run`（运行记录）**：`id`、`rule_id`、`version_id`、`station_id`、`subject`、`at`、`kind`（`fired` / `cleared` / `skipped_unknown` / `suppressed` / `action_failed` / `disabled`）、`alarm_id`、`detail`（读数、每个条件真假、动作结果，≤ 8 KB）、`ledger`（「记一笔」）。索引 `(rule_id, at DESC)`、`(at)`、`(alarm_id)`。保留 180 天。
 
@@ -108,7 +108,7 @@
 
 **`auto_template` / `auto_template_version`（R10）**：A 期只有平台模板（`owner_kind` 列 CHECK 只放 `platform`，A+ 再放 `agent`）；版本不可变，`content` = 规则内容 + `slots`（要选的设备）+ `params`（名称、类型、默认、上下限、步长、单位）。
 
-授权：`newco_api` 对规则、版本 SELECT / INSERT，规则按列 UPDATE（同 99zn）；对规则另有 DELETE，但只删得掉从没发布过的：版本行用普通外键（不级联）指着规则，有任何版本就删不掉。项目例外日可增删改，`cn_calendar` 只读（平台用种子维护）。对 `auto_rule_run`、`auto_rule_state`、`auto_heartbeat` 只 SELECT——停用规则要动这些表，只能经 SECURITY DEFINER 函数 `auto_rule_disable(站, 规则, 操作人, 原因)`（停用信息三列不给 UPDATE，绕不过去；转启用时触发器自动清掉）；对 `auto_job` SELECT / INSERT、UPDATE 只给 `status`。`newco_auto` 对状态、运行记录、心跳、任务读写，对规则 / 版本 / 模板 / 日历只读；写 `alarm`、读 `telemetry` 等的授权随 R5。
+授权：`newco_api` 对规则、版本 SELECT / INSERT，规则按列 UPDATE（同 99zn）；对规则另有 DELETE，但只删得掉从没发布过的：版本行用普通外键（不级联）指着规则，有任何版本就删不掉。项目例外日可增删改，`cn_calendar` 只读（平台用种子维护）。对 `auto_rule_run`、`auto_rule_state`、`auto_heartbeat` 只 SELECT——停用规则要动这些表，只能经 SECURITY DEFINER 函数 `auto_rule_disable(站, 规则, 操作人, 原因)`（停用信息三列不给 UPDATE，绕不过去；转启用时触发器自动清掉）；对 `auto_job` SELECT / INSERT、UPDATE 只给 `status`。`newco_auto` 对状态、运行记录、心跳、任务读写，对规则 / 版本 / 模板 / 日历只读；写 `alarm`、读 `telemetry` 等的授权随 R5（`99zze`）。
 
 ### 3.2 规则内容（`newco.rule/1`）
 
@@ -178,8 +178,10 @@
 ### 4.1 放在哪、多久一轮
 
 - `automation` 服务的 `rules` 线程（R5）。启动时在专用连接上拿会话级咨询锁 `LOCK_RULES = 0x6E6463_06`（`_04` 已被 PR #58 分支用过，`_05` 给发送循环），拿不到每 30 秒重试。
-- 每 10 秒一轮；每轮开头 `SELECT now()` 一次作为本轮时刻，传给判定核心，不用容器时钟。按站循环，每站一个事务，开头拿 `ALARM_STATION_LOCK`（同 `diag_task.py:753`）；`statement_timeout = 5s`；一站出错只记日志。每轮写 `auto_heartbeat`。
-- 取数：每站合并全部启用规则要的测点，一次查最新值（近 10 分钟 `DISTINCT ON`），一次查窗口统计（≤ 300 s 用原始 `telemetry`，更长用 `telemetry_1m`），一次查网关最近批次（同 `alarm_snapshot`，`diag_task.py:477`）。
+- 每 10 秒一轮，按站循环，每站一个事务。这个事务的 `now()` 就是本站本轮的时刻：取数、判定、写库都用它，不用容器时钟。事务开头拿 `ALARM_STATION_LOCK`（同 `diag_task.py:753`）；`statement_timeout = 5s`；一站出错只记日志。每轮写 `auto_heartbeat`。
+- 取数：每站合并全部启用规则要的测点去重后一起查。每条规则往回看的时间 = 10 分钟、`needs().lookback_s`、用到的每个读数的 `stale_s(iv)` 里最大的；回看时间相同的测点一条 SQL 查出最新一条和最近一条 GOOD。平均值按窗口各查一次，只用原始 `telemetry` 的 GOOD（`telemetry_1m` 不分质量码），窗口里有效数据不到一半就不给、按判不了。再查一次网关最近批次（超过 30 秒 = 离线；没挂网关的设备算在线）。运行 / 停机：自己有 `run` 用 `run`，没有就看量它的电表，功率不低于额定的 5%（`diag.yaml` 的 `state.stop_ratio`）算运行。
+- 以告警表为准：状态记着开着、告警已经在别处结束的，从头判；告警开着而没有状态的，接着管。新版本不再管的设备，开着的告警恢复、状态删掉。
+- 授权在 `99zze-automation-eval.sql`：`newco_auto` 读 `telemetry`、`ingest_batch`、点表，对 `alarm` 只给开、重开、恢复要写的列。
 - 每站技术上限 200 条启用规则（防误用，不是配额）。
 
 ### 4.2 判定核心（`newco/rule_core.py`，纯函数）
@@ -465,7 +467,7 @@ sentence(content, names) -> str
 
 **R4 规则接口。** §3.3 全部接口 + 项目内规则列表 + 运行记录列表；`ADMIN_CAPS` 加 `automation`；配额钩子；`features.automation`。关键测试：草稿 409；发布校验（引用别站设备 422）；回滚重跑校验；停用在同一事务里恢复已开告警并写 `disabled` 运行记录；有版本的规则删除 409、没版本的删后名字能重用（含审计、越权）；越权矩阵；开关关 404。回退：开关关。
 
-**R5 评估线程 + 规则告警通知路由 + 显示名。** `newco/automation/rules_loop.py`（§4.1–4.4）；发送循环接上 6.2 的 `ur_` 分支（查 `notify` 动作、`channel_ids` ∪ 订阅、同一 `url_hash` 只发一次）**等通知线恢复再做，本期规则告警一律不发**；`alarm_names.rule_name()` 并替换 §4.3 列出的各处。开工前核实项：全仓库按 `rule` 枚举 / 翻译名称的地方（`grep RULE_NAME`、`rule_name`、`by_rule`），逐个列出 `ur_<id>` 在统计、`get_alarms`、告警列表、看板告警页的表现，贴进 PR。关键测试（库测试）：越限持续够时间开一条 `ur_` 告警，`module = automation`、`device_id` 已填；恢复；合并窗口重开；维护窗口 `suppressed`；网关离线不开不恢复；重启接计时、空档超 60 秒从头计；计时状态真存库再读回来（待触发、恢复中、未知、换版本各一种），和一直留在内存里逐轮判的结果相同；取数往回看的时间不少于 `rule_core.needs().lookback_s`，判断离线时还不少于每个读数的 `stale_s(iv)`（慢测点超过 10 分钟）；两个规则线程只有一个在判；与现有评估线程同时跑互不恢复；判定时刻来自库 `now()`（把容器时钟拨快 1 小时，结果不变）；无 `notify` 动作的规则告警不发群；告警中心、看板、`get_alarms` 都显示规则名；100 条规则一轮耗时贴 PR。回退：`AUTOMATION_RULES=0`（已开的 `ur_` 告警保持，见 6.4）。
+**R5 评估线程 + 规则告警通知路由 + 显示名。** `newco/automation/rules_loop.py`（§4.1–4.4）；发送循环接上 6.2 的 `ur_` 分支（查 `notify` 动作、`channel_ids` ∪ 订阅、同一 `url_hash` 只发一次）**等通知线恢复再做，本期规则告警一律不发**；`alarm_names.rule_name()` 并替换 §4.3 列出的各处。开工前核实项：全仓库按 `rule` 枚举 / 翻译名称的地方（`grep RULE_NAME`、`rule_name`、`by_rule`），逐个列出 `ur_<id>` 在统计、`get_alarms`、告警列表、看板告警页的表现，贴进 PR。关键测试（库测试）：越限持续够时间开一条 `ur_` 告警，`module = automation`、`device_id` 已填；恢复；合并窗口重开；维护窗口 `suppressed`；网关离线不开不恢复；重启接计时、空档超 60 秒从头计；计时状态真存库再读回来（待触发、恢复中、未知、换版本各一种），和一直留在内存里逐轮判的结果相同；取数往回看的时间不少于 `rule_core.needs().lookback_s`，也不少于用到的每个读数的 `stale_s(iv)`（慢测点超过 10 分钟）；两个规则线程只有一个在判；与现有评估线程同时跑互不恢复；判定时刻来自库 `now()`（把容器时钟拨快 1 小时，结果不变）；无 `notify` 动作的规则告警不发群；告警中心、看板、`get_alarms` 都显示规则名；100 条规则一轮耗时贴 PR。回退：`AUTOMATION_RULES=0`（已开的 `ur_` 告警保持，见 6.4）。
 
 **R6 「自动化」页签 + 搭建页。** `components/automation/AutomationTab.vue`、`views/RuleBuilder.vue`、`{TriggerBlock,ConditionGroup,ConditionCard,ActionList,SentenceBar,PublishDialog}.vue`；自动保存带 `draft_rev`。关键验收：选「提示」级显示「提示级不会即时通知，只在告警中心显示」；「发到哪」显示「待定」，发布对话框说明触发后先在平台里产生告警；带平均值的规则打开再存一次内容不变；设计图里的状态都要有：填错不能发布、停用确认（原因必填、说明会一起结束几条告警）、规则没在判断、没发布过的草稿和删除确认；规则线程心跳过期时页签顶部提示；截图 390 / 360。回退：开关关。
 
