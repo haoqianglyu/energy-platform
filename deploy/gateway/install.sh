@@ -26,6 +26,7 @@
 #     --tenant CODE          cloud 模式必填（身份锚点）
 #     --platform-pubkey FILE 平台配置签名公钥，装到 /etc/newco-gateway/platform-pubkey
 #     --dry-run-config DIR   只给测试用：把 DIR 当 /etc/newco-gateway，只跑开通包门槛 + 生成 config.yaml / site.yaml，不要 root
+#     --dry-run-mosquitto DIR 只给测试用：把 DIR 当 /etc/mosquitto，只生成本机 mosquitto 的规则和账号文件，不要 root
 #   开通包规则：同编号重装才沿用现场的 site.yaml / 采集配置；换编号一律用包里的。
 #   local → cloud 时把本机 config.yaml 备份成 config.local.yaml.bak；cloud → local 时从它恢复除身份和 mqtt 外的全部配置项。
 #
@@ -35,14 +36,15 @@
 #   /etc/newco-gateway/          config.yaml、mqtt-password（云端账号）、local-mqtt-password、sim.env（640 root:newco-gw）
 #   /var/lib/newco-gateway/      buffer.db（断网补传缓存）、模拟器状态
 #   systemd：newco-gateway.service（开机自启、崩溃 5 s 后重启）、newco-sim-lab.service（driver=sim 时）
-#   本机 mosquitto：只听 127.0.0.1:1883（模拟 / 真 UG65 的 LoRa 上行 → 网关），账号 gw-local、ug65-lab-01
+#   本机 mosquitto：只听 127.0.0.1:1883（模拟 / 真 UG65 的 LoRa 上行 → 网关），账号 gw-local、ug65-lab-01；
+#     现场自己加的规则在 /etc/mosquitto/newco-local.acl，自己加的账号和 conf.d 里别的文件，本脚本都不动
 #   journald 上限 200 MB / 30 天（日志轮转）；timesyncd 用阿里云 / 腾讯 NTP；时区 Asia/Shanghai
 set -eu
 
 GW_ID=gw-lab-01; SITE=st-lab-01; SITE_CONFIG=config/site-lab.yaml; DRIVER=sim; RTU_PORT=/dev/rs485-a
 MQTT_HOST=iot.cosyhome.com.cn; MQTT_PORT=8883; CA_FILE=""; PW_STDIN=0; BUNDLE=""
 PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/; RECONFIGURE=0; MAP_ONLY=0; START=1
-CONFIG_SOURCE=local; TENANT=""; PUBKEY=""; DRY=""; KEEP_BUNDLE=0; BUNDLE_ZIP=""; BUNDLE_TMP=""
+CONFIG_SOURCE=local; TENANT=""; PUBKEY=""; DRY=""; DRY_MOSQ=""; KEEP_BUNDLE=0; BUNDLE_ZIP=""; BUNDLE_TMP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --gateway-id) GW_ID=$2; shift ;;
@@ -64,7 +66,8 @@ while [ $# -gt 0 ]; do
     --tenant) TENANT=$2; shift ;;
     --platform-pubkey) PUBKEY=$2; shift ;;
     --dry-run-config) DRY=$2; shift ;;
-    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+    --dry-run-mosquitto) DRY_MOSQ=$2; shift ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     *) echo "未知参数 $1（--help 看用法）" >&2; exit 2 ;;
   esac
   shift
@@ -182,6 +185,46 @@ case "$CONFIG_SOURCE" in local|cloud) ;; *) echo "--config-source 只能是 loca
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
+# 本机 mosquitto 的规则和账号：只管 gw-local、ug65-lab-01 两个账号和它们的规则，现场另加的（接真 UG65 等）原样留着。
+#   newco-local.acl  现场规则，本脚本只往里补、不删不改
+#   newco.acl        生成的 = 现场规则 + 本脚本的规则（mosquitto 的 acl_file 只能是一个文件；同一个 user 写几段是累加的）
+# 现场直接改过 newco.acl（和上次生成的不一样，或来自不分开存的老版本）：先把多出来的规则收进 newco-local.acl 再生成。
+# 现场规则放前面：它开头可以有不属于任何 user 的匿名规则，放后面会被算到 ug65-lab-01 头上。
+mosq_own() { if [ -z "$DRY_MOSQ" ]; then chown "$1" "$2"; fi; }
+put600() { install -m 600 "$1" "$2.new"; mosq_own "$3" "$2.new"; mv "$2.new" "$2"; }   # 源 目标 属主：同目录改名，断电不留半个文件
+mosq_files() {   # 要 $MOSQ $STATE $LOCAL_PW $UG65_PW $tmpd；有变化置 mchanged=1
+  acl=$MOSQ/newco.acl; lacl=$MOSQ/newco-local.acl; pwf=$MOSQ/newco.passwd; stamp=$(date +%Y%m%d%H%M%S)
+  cat > "$tmpd/base.acl" <<EOF
+user gw-local
+topic read lora/+/uplink
+user ug65-lab-01
+topic write lora/ug65-lab-01/uplink
+EOF
+  if [ -f "$lacl" ]; then cp "$lacl" "$tmpd/local.acl"; else echo "# 现场自己加的 mosquitto 规则，install.sh 不删不改；改完重跑 install.sh 生效" > "$tmpd/local.acl"; fi
+  if [ -f "$acl" ] && { [ ! -f "$lacl" ] || [ "$(sha256sum < "$acl" | cut -c1-16)" != "$(cat "$STATE/.local-acl-hash" 2>/dev/null)" ]; }; then
+    n=$(cfgpy acl-split "$acl" "$tmpd/base.acl" "$tmpd/local.acl") || { echo "$acl 处理失败，没有改动" >&2; exit 1; }
+    if ! cmp -s "$acl" "$tmpd/base.acl"; then cp -p "$acl" "$acl.bak.$stamp"; fi
+    if [ "$n" != 0 ]; then warn "$acl 里有 $n 条现场加的规则，已收进 ${lacl}（原文件备份为 $acl.bak.${stamp}）"; fi
+  fi
+  if ! cmp -s "$tmpd/local.acl" "$lacl"; then put600 "$tmpd/local.acl" "$lacl" root:root; fi
+  { echo "# install.sh 生成。现场规则写在 newco-local.acl（要删规则也在那里删）"; echo; cat "$tmpd/local.acl"; echo; cat "$tmpd/base.acl"; } > "$tmpd/newco.acl"
+  if ! cmp -s "$tmpd/newco.acl" "$acl"; then put600 "$tmpd/newco.acl" "$acl" mosquitto:mosquitto; mchanged=1; fi
+  sha256sum < "$acl" | cut -c1-16 > "$STATE/.local-acl-hash"
+
+  # 密码文件每次生成的哈希加盐不同，不能直接比文件：按「账号 + 明文」的摘要判断要不要换
+  pwh=$(printf 'gw-local:%s ug65-lab-01:%s' "$LOCAL_PW" "$UG65_PW" | sha256sum | cut -c1-16)
+  if [ ! -f "$pwf" ] || [ "$(cat "$STATE/.local-pw-hash" 2>/dev/null)" != "$pwh" ] || ! grep -q '^gw-local:' "$pwf" || ! grep -q '^ug65-lab-01:' "$pwf"; then
+    : > "$tmpd/newco.passwd"; chmod 600 "$tmpd/newco.passwd"
+    if [ -f "$pwf" ]; then
+      cat "$pwf" > "$tmpd/newco.passwd"
+      if [ -n "$(tail -c 1 "$pwf")" ]; then echo >> "$tmpd/newco.passwd"; fi   # 末行没换行：不补会和新账号连成一行
+    elif [ -f "$STATE/.local-pw-hash" ]; then warn "$pwf 不见了，重新生成；现场另加过的账号（如真 UG65 的）要重新添加：sudo mosquitto_passwd $pwf 账号名"; fi
+    mosquitto_passwd -b "$tmpd/newco.passwd" gw-local "$LOCAL_PW" 2> "$tmpd/err" && mosquitto_passwd -b "$tmpd/newco.passwd" ug65-lab-01 "$UG65_PW" 2> "$tmpd/err" \
+      || { echo "更新 $pwf 失败，没有改动：$(cat "$tmpd/err")" >&2; exit 1; }
+    put600 "$tmpd/newco.passwd" "$pwf" mosquitto:mosquitto; mchanged=1
+    echo "$pwh" > "$STATE/.local-pw-hash"
+  fi
+}
 gen_config() {   # 生成并落盘 $ETC/config.yaml（+ 开通包的 site.yaml）；--dry-run-config 只跑这一步
 CFG=$ETC/config.yaml
 cat > "$CFG.new" <<EOF
@@ -256,6 +299,10 @@ else
 fi
 if [ -z "$DRY" ]; then chown root:"$SVC_USER" "$CFG"; chmod 640 "$CFG"; fi
 }
+if [ -n "$DRY_MOSQ" ]; then
+  pick_py; MOSQ=$DRY_MOSQ; STATE=$DRY_MOSQ/state; mkdir -p "$STATE"; tmpd=$(mktemp -d); trap 'rm -rf "$tmpd"' EXIT
+  LOCAL_PW=${TEST_LOCAL_PW:-a}; UG65_PW=${TEST_UG65_PW:-b}; mchanged=0; mosq_files; echo "mchanged=$mchanged"; exit 0
+fi
 if [ -n "$DRY" ]; then gen_config; finish_bundle; exit 0; fi
 [ "$(id -u)" = 0 ] || { echo "要用 root 执行：sudo sh $0 ..." >&2; exit 1; }
 
@@ -432,24 +479,8 @@ allow_anonymous false
 password_file /etc/mosquitto/newco.passwd
 acl_file /etc/mosquitto/newco.acl
 EOF
-cat > "$tmpd/newco.acl" <<EOF
-user gw-local
-topic read lora/+/uplink
-user ug65-lab-01
-topic write lora/ug65-lab-01/uplink
-EOF
-mosquitto_passwd -c -b "$tmpd/newco.passwd" gw-local "$LOCAL_PW" 2>/dev/null
-mosquitto_passwd -b "$tmpd/newco.passwd" ug65-lab-01 "$UG65_PW" 2>/dev/null
-mchanged=0
-# 密码文件每次生成的哈希加盐不同，不能直接比文件：按「账号 + 明文」的摘要判断要不要换
-PWH=$(printf 'gw-local:%s ug65-lab-01:%s' "$LOCAL_PW" "$UG65_PW" | sha256sum | cut -c1-16)
-if [ ! -f /etc/mosquitto/newco.passwd ] || [ "$(cat "$PREFIX/.local-pw-hash" 2>/dev/null)" != "$PWH" ]; then
-  install -m 600 -o mosquitto -g mosquitto "$tmpd/newco.passwd" /etc/mosquitto/newco.passwd; mchanged=1
-  echo "$PWH" > "$PREFIX/.local-pw-hash"
-fi
-if ! cmp -s "$tmpd/newco.acl" /etc/mosquitto/newco.acl; then
-  install -m 600 -o mosquitto -g mosquitto "$tmpd/newco.acl" /etc/mosquitto/newco.acl; mchanged=1
-fi
+[ -n "$PY" ] || pick_py
+mchanged=0; MOSQ=/etc/mosquitto; STATE=$PREFIX; mosq_files
 if ! cmp -s "$tmpd/newco.conf" /etc/mosquitto/conf.d/newco.conf; then install -m 644 "$tmpd/newco.conf" /etc/mosquitto/conf.d/newco.conf; mchanged=1; fi
 rm -rf "$tmpd"
 systemctl enable mosquitto >/dev/null 2>&1

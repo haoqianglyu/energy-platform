@@ -6,6 +6,7 @@
   merge NEW BACKUP OUT        BACKUP 为底稿：身份（gateway_id / site）和 mqtt 用 NEW 的，去掉 config_source / tenant，其余全保留
   keep  NEW CUR OUT KEY...    NEW 为准，NEW 和 CUR 都有的 KEY 换成 CUR 的值；NEW 没有 ntp_servers 时保留 CUR 的
   ntp   FILE                  打印 ntp_servers（一行一个；没有 → 空；格式不对 → 退出 2）
+  acl-split CUR BASE LOCAL    mosquitto 规则：CUR 里有、BASE 和 LOCAL 里都没有的规则补进 LOCAL（原地改写），打印补了几条
 
 OUT 先读回校验，再同目录临时文件 + rename 原子落盘（OUT 可以和 NEW 是同一个文件）。
 """
@@ -110,6 +111,63 @@ def ntp_servers(path: str) -> list[str]:
     return list(v)
 
 
+ACL_USER_RE = re.compile(r"user\s+(.+)")
+ACL_RULE_RE = re.compile(r"(topic|pattern)\s+(?:(readwrite|read|write|deny)\s+)?(.+)")
+
+
+def acl_rules(text: str) -> list[tuple[str | None, tuple, str, list[str]]]:
+    """mosquitto acl_file → [(账号，规则，原行，紧挨在上面的注释)]。没写在任何 user 下面的账号为 None（匿名）；
+    pattern 对所有账号生效、和写在哪一段无关，也记 None。看不懂的行 mosquitto 自己也不认（起不来），不收，打到 stderr。"""
+    out, user, notes = [], None, []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            notes = []
+        elif line.startswith("#"):
+            notes.append(line)
+        elif m := ACL_USER_RE.fullmatch(line):
+            user, notes = m[1], []
+        elif m := ACL_RULE_RE.fullmatch(line):
+            out.append((None if m[1] == "pattern" else user, (m[1], m[2] or "readwrite", m[3]), line, notes))
+            notes = []
+        else:
+            print(f"mosquitto 规则里看不懂的一行，没有保留：{line}", file=sys.stderr)
+            notes = []
+    return out
+
+
+def acl_split(cur: str, base: str, local: str) -> tuple[str, int]:
+    """CUR 比 BASE + LOCAL 多出来的规则补进 LOCAL。匿名规则和 pattern 放最前（后面任何 user 段都不能罩住它），其余按账号分段追加。"""
+    have = {(u, r) for t in (base, local) for u, r, _, _ in acl_rules(t)}
+    extra: dict[str | None, list[str]] = {}
+    n = 0
+    for u, r, line, notes in acl_rules(cur):
+        if (u, r) in have:
+            continue
+        have.add((u, r))
+        extra.setdefault(u, []).extend([*notes, line])
+        n += 1
+    if not n:
+        return local, 0
+    head = "".join(x + "\n" for x in extra.pop(None, []))
+    tail = "".join(f"\nuser {u}\n" + "".join(x + "\n" for x in lines) for u, lines in extra.items())
+    return head + local + ("" if not local or local.endswith("\n") else "\n") + tail, n
+
+
+def acl_split_files(cur: str, base: str, local: str) -> int:
+    def read(p):
+        with open(p, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read()
+    try:
+        text, n = acl_split(read(cur), read(base), read(local))
+        if n:
+            with open(local, "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(text)
+    except OSError as e:
+        raise CfgError(f"mosquitto 规则文件读写失败：{e}")
+    return n
+
+
 def main(argv) -> int:
     try:
         if len(argv) == 3 and argv[0] == "get":
@@ -118,6 +176,8 @@ def main(argv) -> int:
             write(argv[3], merge(load(argv[1]), load(argv[2])))
         elif len(argv) == 2 and argv[0] == "ntp":
             print("\n".join(ntp_servers(argv[1])))
+        elif len(argv) == 4 and argv[0] == "acl-split":
+            print(acl_split_files(*argv[1:]))
         elif len(argv) >= 4 and argv[0] == "keep":
             write(argv[3], keep(load(argv[1]), load(argv[2], missing_ok=True), argv[4:]))
         else:
