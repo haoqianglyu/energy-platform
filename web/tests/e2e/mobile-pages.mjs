@@ -339,6 +339,7 @@ export const PAGES = [
     ready: '[data-testid=publish-dialog]', strict: ['[data-testid=publish-dialog]'], fullWidth: ['[data-testid=publish-dialog]'] },
   { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·丢弃草稿确认', storage: AUTO, steps: [{ click: '[data-testid=rule-discard]' }], viewports: W360.filter((v) => v.width < 768),
     ready: '[data-testid=rule-drop]', strict: ['[data-testid=rule-drop]'], fullWidth: ['[data-testid=rule-drop]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·没存上', storage: { ...AUTO, 'newco.mock.rulesCase': 'down' }, steps: [{ fill: '[data-path="trigger.value"]', value: '0.5' }], viewports: W360, ready: '[data-testid=rule-state] button', strict: ['[data-testid=rule-builder]'] },
   { app: 'admin', path: '/projects/21/automation/rules/103', name: '管理 自动化·搭建页·删除草稿确认', storage: AUTO, steps: [{ click: '[data-testid=rule-delete]' }], viewports: W360.filter((v) => v.width < 768),
     ready: '[data-testid=rule-drop]', strict: ['[data-testid=rule-drop]'], fullWidth: ['[data-testid=rule-drop]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·自动化·空状态', storage: AUTO, steps: AUTO_TAB, ready: '[data-testid=rules-empty]' },

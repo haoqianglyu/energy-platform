@@ -44,7 +44,7 @@ const newSaver = (at) => makeSaver(async (rev, body) => {
 const saver = shallowRef(newSaver(cur))
 const autos = makeAutosave(() => (saver.value.status === 'conflict' ? 'conflict' : save()), 800)
 const dirty = ref(false), cfBusy = ref(false)
-const pubOpen = ref(false), pubAt = shallowRef(null), ask = ref(null)   // pubAt：发布弹窗是给哪一次打开的规则（cur）开的；ask：{ del（删除，从没发布过的）, busy, err }
+const pubOpen = ref(false), pubBusy = ref(false), pubAt = shallowRef(null), ask = ref(null)   // pubAt：发布弹窗是给哪一次打开的规则（cur）开的；ask：{ del（删除，从没发布过的）, busy, err }
 function take(d) { said.value = d.sentence; issues.value = d.issues; hasDraft.value = d.content !== null; changes.value = d.changes }
 async function save(overwrite) {
   if (ask.value?.busy) return 'same'   // 正在丢弃 / 删除：没存的不要了，别又写回去
@@ -67,7 +67,7 @@ function show(r) {
 }
 async function load() {
   const at = cur = { sid: +route.params.id, rid: +route.params.rid }
-  autos.stop(); saver.value.again = false; saver.value = newSaver(at); cfBusy.value = false; error.value = null; content.value = rule.value = ren.value = ask.value = null; pubOpen.value = false; dirty.value = false
+  autos.stop(); saver.value.again = false; saver.value = newSaver(at); cfBusy.value = false; error.value = null; content.value = rule.value = ren.value = ask.value = null; pubOpen.value = pubBusy.value = false; dirty.value = false
   try {
     const [r, p] = await Promise.all([api.rule(at.sid, at.rid), api.project(at.sid).catch(() => null)])
     const l = r.can_edit ? (await api.ruleLibrary(at.sid)).devices : []
@@ -86,7 +86,9 @@ async function flush() {
   if (content.value && saver.value.status !== 'conflict') { await saver.value.settled(); if (saver.value.dirty()) await save(); await saver.value.settled(); autos.stop() }
   return !content.value || !saver.value.dirty()
 }
-const leave = async () => (await flush()) || window.confirm('有改动没存上，离开就丢了。确定离开？')
+/** 没走成、没发布成：flush 停掉的自动保存接着来（权限之类重试也没用的不来） */
+const rearm = () => { const { status, error: e } = saver.value; if (content.value && saver.value.dirty() && status !== 'conflict' && (status !== 'error' || retryable(e))) autos.touch() }
+const leave = async () => { const at = cur, ok = (await flush()) || window.confirm('有改动没存上，离开就丢了。确定离开？'); if (!ok && at === cur) rearm(); return ok }
 onBeforeRouteLeave(leave); onBeforeRouteUpdate(async (to, from) => (to.params.id === from.params.id && to.params.rid === from.params.rid) || leave())
 watch(() => [route.params.id, route.params.rid], ([a, b], [c, d]) => { if (route.name === 'rule' && (a !== c || b !== d)) load() })
 const unload = (e) => { if (pending.value) { autos.now(); e.preventDefault() } }
@@ -143,12 +145,26 @@ async function rename() {
 }
 // ---------- 发布、丢弃 / 删除草稿 ----------
 const noNews = computed(() => !!rule.value?.seq && (!hasDraft.value || changes.value?.length === 0) && !dirty.value)   // 和现行版本一样，没有要发布的
-const canPublish = computed(() => !errors.value.length && !noNews.value && state.value !== 'conflict')
+const canPublish = computed(() => !errors.value.length && !noNews.value && state.value !== 'conflict' && !pubBusy.value)
+/** 先存完，再重新读一遍这条规则才弹：打开页面以后别人可能停用了它、发布了别的版本，这两样都不改 draft_rev，接口不会拦 */
 async function publish() {
-  const at = cur, ok = await flush()
-  if (at !== cur) return
-  if (!ok) return void (saver.value.status !== 'conflict' && toast.error('改动还没存上，先别发布'))
-  if (errors.value.length) goTo(errors.value[0].path); else if (!noNews.value) { pubAt.value = at; pubOpen.value = true }
+  const at = cur
+  if (pubBusy.value) return
+  pubBusy.value = true
+  try {
+    const ok = await flush()
+    if (at !== cur) return
+    if (!ok) { rearm(); return void (saver.value.status !== 'conflict' && toast.error('改动还没存上，先别发布')) }
+    if (errors.value.length) return goTo(errors.value[0].path)
+    if (noNews.value) return
+    const r = await api.rule(at.sid, at.rid), d = r.draft
+    if (at !== cur) return
+    if (!d) return void toast.error(ruleErr({ status: 403 }))
+    if (saver.value.dirty()) return void toast.warning('刚才又改了，存好后再点发布')
+    if (d.rev !== saver.value.rev) return void Object.assign(saver.value, { status: 'conflict', conflict: { draft_rev: d.rev, by: d.by, at: d.at } })
+    rule.value = r; take(d)
+    if (errors.value.length) goTo(errors.value[0].path); else if (!noNews.value) { pubAt.value = at; pubOpen.value = true }
+  } catch (e) { if (at === cur) toast.error(`没有打开发布：${ruleErr(e, '读取')}`) } finally { if (at === cur) pubBusy.value = false }
 }
 const conflicted = (e) => { const c = draftConflict(e); if (c) Object.assign(saver.value, { status: 'conflict', conflict: c }); return !!c }
 // 结果晚到、页面已经换成别的规则：只提示那一条怎么样了，不动现在这一页
@@ -163,17 +179,17 @@ function notPublished(e, at, name) {
   pubOpen.value = false; return true
 }
 async function drop() {
-  const a = ask.value, at = cur, name = rule.value.name, what = a.del ? '删除' : '丢弃'
+  const a = ask.value, at = cur, sv = saver.value, name = rule.value.name, what = a.del ? '删除' : '丢弃'
   if (a.busy) return
-  Object.assign(a, { busy: true, err: '' }); autos.stop(); await saver.value.settled(); autos.stop()
-  if (at !== cur) return
-  try {
-    if (a.del) { await api.deleteRule(at.sid, at.rid, saver.value.rev); if (at !== cur) return; content.value = null; toast.success('草稿已删除'); router.push(`/projects/${at.sid}?tab=automation`) } else {
-      const r = await api.discardRuleDraft(at.sid, at.rid, saver.value.rev); if (at !== cur) return; show(r); toast.success(`已回到第 ${r.seq} 版`) }
+  Object.assign(a, { busy: true, err: '' }); autos.stop(); await sv.settled(); autos.stop()
+  try {   // 等的时候人走了也照做：他已经点了确定。用的是这条规则自己的保存器，和新打开的无关
+    const r = await (a.del ? api.deleteRule : api.discardRuleDraft)(at.sid, at.rid, sv.rev)
+    if (at !== cur) return void toast.success(`「${name}」的草稿已${what}`)
+    if (a.del) { content.value = null; toast.success('草稿已删除'); router.push(`/projects/${at.sid}?tab=automation`) } else { show(r); toast.success(`已回到第 ${r.seq} 版`) }
     ask.value = null
   } catch (e) {
     if (at !== cur) return void toast.error(`「${name}」的草稿没有${what}：${draftConflict(e) ? '别人刚改过。' : ruleErr(e, what)}`)
-    if (conflicted(e)) ask.value = null; else { Object.assign(a, { busy: false, err: ruleErr(e, what) }); if (saver.value.dirty()) autos.touch() }   // 没丢成：没存的改动还在，接着存
+    if (conflicted(e)) ask.value = null; else { Object.assign(a, { busy: false, err: ruleErr(e, what) }); rearm() }   // 没丢成：没存的改动还在，接着存
   }
 }
 const Step = (p) => h('span', { class: 'flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg bg-primary px-2 font-serif text-base font-semibold text-primary-foreground' }, p.t)
@@ -183,7 +199,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
 </script>
 
 <template>
-  <div class="flex flex-col gap-5 max-md:pb-20" data-testid="rule-builder">
+  <div class="flex flex-col gap-5" :class="content && state === 'error' ? 'max-md:pb-36' : 'max-md:pb-20'" data-testid="rule-builder">
     <router-link :to="`/projects/${route.params.id}?tab=automation`" class="flex w-fit items-center gap-1 text-sm text-muted-foreground max-md:min-h-10"><ArrowLeft class="size-4" />自动化</router-link>
 
     <div v-if="error" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="rule-error"><span>加载失败：{{ ruleErr(error, '加载') }}</span><Button size="sm" variant="outline" @click="load">重试</Button></div>
@@ -200,8 +216,8 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
           </div>
           <p class="mt-1 text-sm text-muted-foreground" data-testid="rule-about">{{ !rule.seq ? '这条规则还没发布过，发布后才开始判断。' : rule.status === 'disabled' ? `停用中，不判断。停用前是第 ${rule.seq} 版。` : `现在生效的是第 ${rule.seq} 版。${!rule.can_edit ? '' : hasDraft ? `下面是草稿${changes?.length ? `，改了 ${changes.length} 处` : ''}，发布后才生效。` : '改动先存成草稿，发布后才生效。'}` }}</p>
         </div>
-        <div v-if="content" class="flex items-center gap-2 text-sm max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-t max-md:bg-background max-md:px-4 max-md:py-2 max-md:[&>button]:h-11 max-md:[&>button]:px-3">
-          <div class="mr-auto min-w-0 md:mr-2" role="status" data-testid="rule-state">
+        <div v-if="content" class="flex items-center gap-2 text-sm max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-t max-md:bg-background max-md:px-4 max-md:py-2 max-md:[&>button]:h-11 max-md:[&>button]:px-3" :class="state === 'error' && 'max-md:flex-wrap max-md:justify-end'" data-testid="rule-bar">
+          <div class="mr-auto min-w-0 md:mr-2" :class="state === 'error' && 'max-md:basis-full'" role="status" data-testid="rule-state">
           <span v-if="state === 'saved'" class="flex items-center gap-1 text-muted-foreground"><Check class="size-4 text-success-ink" />草稿已保存 {{ savedAt }}</span>
           <span v-else-if="state === 'error'" class="flex items-center gap-2 text-destructive"><span>没存上：{{ ruleErr(saver.error, '保存') }}</span><Button size="sm" variant="outline" class="max-md:h-10" @click="save()">重试</Button></span>
           <button v-else-if="state === 'conflict'" type="button" class="font-medium text-warning-ink underline underline-offset-4 max-md:min-h-10" @click="cfOpen = true">别人刚改过这份草稿</button>

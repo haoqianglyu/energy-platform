@@ -1,6 +1,6 @@
 // 自动化 A 期 R6：提醒类规则的模拟（/api/admin/projects/{id}/automation/*）。形状照 newco/api_admin_rules.py、api_admin_rule_versions.py，后端才是最终裁决；状态存在内存里。
 // 开关：localStorage['newco.mockAutomation'] = '1'（me.js 同一个键）。种子：21（惠山一号）和 31（演示空压站，只读角色用）有 5 条；其余站没有。
-// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）；'conflict'：存草稿总说别人刚改过。
+// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）；'conflict'：存草稿总说别人刚改过；'down'：存草稿总是 500。
 const flag = (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }
 const err = (status, detail, code) => ({ status, json: { detail, code } })
 const ok = (json, status = 200) => ({ status, json })
@@ -39,11 +39,13 @@ function check(c) {
 function parts(c, action = true) {
   if (!c || check(c).some((i) => i.code === 'missing' || i.code === 'bad_value')) return null
   const t = c.trigger, OP = { '<': '低于', '<=': '不高于', '>': '高于', '>=': '不低于' }, ST = { running: '正在运行', stopped: '停着', fault: '有故障', offline: '离线' }
-  const who = (ids) => ids.map((i) => dev(i)?.name || `设备 ${i}（已移出）`).join('、') + (ids.length > 1 ? '其中任意一台' : '')
-  const lv = (o, ids) => { const p = point(ids[0], o.key); return `${p?.name || o.key}${OP[o.op]} ${o.value}${p?.unit ? ` ${p.unit}` : ''}` }
-  const per = (o) => `${{ workday: '工作日', offday: '休息日' }[o.days] || (Array.isArray(o.days) ? `每周${o.days.map((d) => '一二三四五六日'[d - 1]).join('、')}` : '每天')} ${o.at || (o.during ? o.during.join(' 到 ') : '')}`.trim()
-  const one = (x) => (x.items ? `（${x.items.map(one).join(x.op === 'or' ? '，或者' : '，并且')}）` : x.type === 'compare' ? lv(x, [x.device]) : x.type === 'state' ? who([x.device]) + ST[x.is] : x.type === 'period' ? per(x) : '数据新鲜')
-  const main = t.type === 'threshold' ? lv(t, t.targets) : t.type === 'state_change' ? who(t.targets) + ST[t.to] : t.type === 'data_gap' ? `${who(t.targets)}超过 ${dur(t.gap_s)}没有数据` : per(t)
+  const ts = t.targets || [], nm = (i) => dev(i)?.name || `设备 ${i}（已移出）`
+  const who = (ids) => (ids.length > 3 ? `${nm(ids[0])}等 ${ids.length} 台设备` : ids.map(nm).join('、')) + (ids.length > 1 ? '其中任意一台' : '')
+  const ref = (d) => (d !== '$target' ? nm(d) : ts.length === 1 ? nm(ts[0]) : '这台设备'), real = (d) => (d === '$target' ? ts : [d])   // $target = 触发的那台设备
+  const lv = (o, ids) => { const p = point(ids[0], o.key); return `${p?.name || o.key}${o.agg === 'avg' ? ` ${dur(o.window_s)}平均值` : ''}${OP[o.op]} ${o.value}${p?.unit ? ` ${p.unit}` : ''}` }
+  const per = (o) => `${(o.calendar === false ? { workday: '周一到周五', offday: '周六、周日' } : { workday: '工作日', offday: '休息日' })[o.days] || (Array.isArray(o.days) ? `每${o.days.map((d) => `周${'一二三四五六日'[d - 1]}`).join('、')}` : '每天')} ${o.at || (o.during ? `${o.during[0]} 到${o.during[1] < o.during[0] ? '次日' : ''} ${o.during[1]}` : '')}`.trim()
+  const one = (x) => (x.items ? `（${x.items.map(one).join(x.op === 'or' ? '，或者' : '，并且')}）` : x.type === 'compare' ? lv(x, real(x.device)) : x.type === 'state' ? ref(x.device) + ST[x.is] : x.type === 'period' ? per(x) : `${[...new Set(x.devices.map(ref))].join('、')} ${dur(x.within_s || 180)}内有数据`)
+  const main = t.type === 'threshold' ? lv(t, t.targets) : t.type === 'state_change' ? who(t.targets) + ST[t.to] : t.type === 'data_gap' ? `${who(t.targets)}${t.keys?.length ? `的${t.keys.map((k) => point(t.targets[0], k)?.name || k).join('、')}${t.keys.length > 1 ? '其中任意一个' : ''}` : ''}超过 ${dur(t.gap_s)}没有数据` : per(t)
   const out = [[main, 'b']], xs = c.conditions?.items || [], f = c.hold?.for_s, sev = c.actions.find((a) => a.type === 'alarm').severity
   if (xs.length) out.push(['，并且', ''], [c.conditions.op === 'or' && xs.length > 1 ? `（${xs.map(one).join('，或者')}）` : xs.map(one).join('，并且'), 'b'])
   if (f) out.push(['，连续 ', ''], [dur(f), 'b'])
@@ -152,6 +154,7 @@ export function rulesApi(method, p, q, body, me, visible) {
   }
   if (m[3] === 'draft') {
     if (method !== 'PUT') return err(405, 'Method Not Allowed')
+    if (flag('newco.mock.rulesCase') === 'down') return err(500, 'HTTP 500')
     if (stale(body.draft_rev)) return stale(body.draft_rev)
     Object.assign(r, { draft: body.content, rev: r.rev + 1, at: ago(0), has_draft: true }); refresh(r); return ok(draftOut(r))
   }
