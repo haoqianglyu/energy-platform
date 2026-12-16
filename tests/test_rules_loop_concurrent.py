@@ -224,6 +224,7 @@ class RulesConcurrentTest(ConcurrentBase):
             for j in jobs:
                 j.result(60)
             self.assertEqual(self.alarms(), [(mine, True, False)])
+            self.assertEqual(self.su.execute("SELECT repeat_count FROM alarm WHERE id = %s", (mine,)).fetchone()[0], 0)   # 误恢复过的话，规则线程下一轮会重开同一条，这里就不是 0
             self.assertTrue(self.su.execute("SELECT ended_at IS NOT NULL FROM alarm WHERE id = %s", (builtin,)).fetchone()[0])
             self.su.execute("UPDATE alarm SET ended_at = NULL WHERE id = %s", (builtin,))
             self.put(0.9)
