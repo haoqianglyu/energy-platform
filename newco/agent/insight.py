@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import date as date_cls, datetime, timedelta
 from typing import Callable
 
-from ..alarm_names import EVENT_RULES, RULE_NAME
+from ..alarm_names import EVENT_RULES, RULE_NAME, rule_name
 from ..site_names import display_name, replace_codes
 from .saving_rule import negligible_text, saving_negligible
 from .llm import ChatModel, ModelError
@@ -190,6 +190,8 @@ GENERIC_KEYS = {"count", "total_duration_s", "duration_s", "age_s", "min", "max"
 
 def _owner(path: str) -> str:
     """路径里最近的「对象名」：by_rule.网关离线.count → 网关离线；gateways[gw-lab-01].age_s → gw-lab-01；diag.today.kwh → 今日。"""
+    if path.startswith("by_rule."):   # 自动化规则的名字是用户起的，可以带点和方括号（「出口压力低于 0.6 MPa」）：不能拆
+        return path[len("by_rule."):].rpartition(".")[0]
     parts = re.split(r"\.(?![^\[]*\])", path)[:-1]
     for seg in reversed(parts):
         if "[" in seg:
@@ -1401,8 +1403,10 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
     sev_cn = {"critical": "严重", "warning": "警告", "info": "提示"}
     if a_stats is not None:
         # 数据库聚合：条数 / 时长都按当天区间裁剪，不受明细条数上限影响
-        # 规则中文名：先查 RULE_NAME；没登记的（新规则）退到这条规则的告警标题，都没有才写规则 id
-        cn = lambda x: RULE_NAME.get(x["rule"]) or x.get("sample_title") or x["rule"]  # noqa: E731
+        # 规则中文名：先查 RULE_NAME；自动化规则（ur_）用接口给的规则名（newco_agent 读不到规则表）；没登记的退到这条规则的告警标题
+        named = {a["rule_id"]: a["rule"] for a in (al.result.get("items") or [] if al and al.ok else [])
+                 if a.get("rule") and str(a.get("rule_id") or "").startswith("ur_")}
+        cn = lambda x: RULE_NAME.get(x["rule"]) or named.get(x["rule"]) or x.get("sample_title") or rule_name(x["rule"])  # noqa: E731
         review = [{"rule": cn(x), "rule_id": x["rule"], "title": cn(x),
                    "count": x["count"], "severity": sev_cn.get(x["severity"], x["severity"]),
                    "total_duration_s": x["total_duration_s"], "first": x["first"], "active": x["active"]}
@@ -1430,7 +1434,7 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
             g["total_duration_s"] += a.get("duration_s") or 0     # daily_report 已按区间裁剪（_clip_alarm_result）
         active = sum(1 for a in items if a.get("active") and not is_event(a))   # 一次性事件不算「进行中」（B1）
         total = al.result.get("total")
-        gw_items = [a for a in items if a.get("rule") in ("网关离线", "gateway_offline")]
+        gw_items = [a for a in items if (a.get("rule_id") or a.get("rule")) in ("gateway_offline", GATEWAY_DOWN_NAME)]
         off, n_off = sum(a.get("duration_s") or 0 for a in gw_items), len(gw_items)
         span = max(1.0, (t1 - t0).total_seconds()) if t0 and t1 else 86400.0
         src = "get_alarms"

@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from . import alarm_lifecycle as L
 from . import api as A
 from . import authz, listing
+from .alarm_names import user_rules
 from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
 from .apidoc import T, perm
 from .audit import audit
@@ -310,8 +311,14 @@ def _lost(c, rows) -> frozenset[int]:
     return frozenset(out)
 
 
-def _items(rows, P: authz.Principal, lost: frozenset[int]) -> list[dict]:
-    """查询行 → 列表行。规则说明要读规则快照（db 模式会借连接），调用方在归还连接之后再调；lost = _lost(c, rows)（归还连接之前算）。"""
+def _users(c, rows) -> dict:
+    """自动化规则的名字和说明。"""
+    return user_rules(c, ((r[1], r[2]) for r in rows))
+
+
+def _items(rows, P: authz.Principal, lost: frozenset[int], users: dict) -> list[dict]:
+    """查询行 → 列表行。规则说明要读规则快照（db 模式会借连接），调用方在归还连接之后再调；lost = _lost(c, rows)、
+    users = _users(c, rows) 在归还连接之前算。"""
     if not rows:
         return []
     raw = A._alarm_rules()
@@ -323,7 +330,7 @@ def _items(rows, P: authz.Principal, lost: frozenset[int]) -> list[dict]:
     out = []
     for r in rows:
         cust = _customer(sc_r, r[16])
-        d = A._alarm_json(r[:14], BJ, names, rules_by, roles)
+        d = A._alarm_json(r[:14], BJ, names, rules_by, roles, users)
         if cust and r[32]:
             d["acked_by"] = PLATFORM_ACTOR_LABEL
         d.update(station_code=r[14], agent_id=None if cust else r[16],
@@ -459,8 +466,8 @@ def admin_alarms(request: Request,
             conds.append("a.started_at < %(until)s")
         page = listing.fetch_cursor(c, cols=ALARM_COLS, from_sql=ALARM_FROM, conds=conds, args=args, sort=sname,
                                     keys=A.ALARM_SORTS[sname], params=lp)
-        lost = _lost(c, page["items"])
-    page["items"] = _items(page["items"], P, lost)
+        lost, users = _lost(c, page["items"]), _users(c, page["items"])
+    page["items"] = _items(page["items"], P, lost, users)
     return page
 
 
@@ -516,8 +523,8 @@ def admin_alarm_detail(alarm_id: Annotated[int, Path(description="告警 id")], 
         nxt = c.execute("SELECT id, started_at, ended_at, close_reason FROM alarm WHERE prev_alarm_id = %s ORDER BY id DESC LIMIT 1",
                         (alarm_id,)).fetchone()
         sc_mw = P.admin_scope("maintenance", write=True)
-        lost = _lost(c, [r])
-    item = _items([r], P, lost)[0]
+        lost, users = _lost(c, [r]), _users(c, [r])
+    item = _items([r], P, lost, users)[0]
     cust = _customer(sc, r[16])
     return {**item, "events": [_event_json(e, cust, ev_users) for e in reversed(ev[:EVENTS_MAX])], "events_truncated": len(ev) > EVENTS_MAX,
             "windows": [_win_json(w, sc_mw, P.admin_scope("maintenance")) for w in wins],
@@ -561,9 +568,9 @@ def admin_alarm_assign(alarm_id: Annotated[int, Path(description="告警 id")], 
         L.assign(c, alarm_id, a[0], to, a[3], request.state.user)
         audit(c, request, "alarm.assign", "alarm", alarm_id, {"from": a[3], "to": to}, station_id=a[0])
         r = _alarm_row(c, alarm_id)
-        lost = _lost(c, [r])
+        lost, users = _lost(c, [r]), _users(c, [r])
     _drop_diag_cache()
-    return _items([r], P, lost)[0]
+    return _items([r], P, lost, users)[0]
 
 
 def _assignable(c, sc: authz.AdminScope, station_id: int, agent_id: int | None) -> dict[int, tuple[str, str, frozenset[str]]]:
@@ -635,9 +642,9 @@ def admin_alarm_close(alarm_id: Annotated[int, Path(description="告警 id")], b
         L.close(c, alarm_id, body.reason, note, request.state.user)
         audit(c, request, "alarm.close", "alarm", alarm_id, {"reason": body.reason}, station_id=a[0])
         r = _alarm_row(c, alarm_id)
-        lost = _lost(c, [r])
+        lost, users = _lost(c, [r]), _users(c, [r])
     _drop_diag_cache()
-    return _items([r], P, lost)[0]
+    return _items([r], P, lost, users)[0]
 
 
 # ---------- 维护窗口 ----------

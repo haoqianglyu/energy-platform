@@ -54,7 +54,7 @@ from .apidoc import T, operation_id
 from . import errors
 from .errors import ApiError
 from . import listing
-from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
+from .alarm_names import rule_name, user_rules  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
 import psycopg
 from psycopg import errors as pg_errors
@@ -932,6 +932,7 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
             "  count(*) FILTER (WHERE severity = 'critical' AND (ended_at IS NULL OR started_at >= %(t)s)) "
             "FROM alarm WHERE station_id = %(s)s AND (started_at >= %(t)s OR ended_at IS NULL OR acked_at IS NULL)",
             {"s": station_id, "t": today}).fetchone()
+        users = user_rules(c, ((station_id, r[7]) for r in rows))
     tz = today.tzinfo
     return {"diag": row[0] if row else None,
             "counts": {"unacked": cnt[0], "today": cnt[1], "active": cnt[2], "active_unacked": cnt[3], "critical": cnt[4]},
@@ -940,7 +941,7 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
         "ended_at": r[2].astimezone(tz).isoformat(timespec="seconds") if r[2] else None, "active": r[2] is None,
         "severity": r[3], "title": r[4], "desc": r[5] + ("" if r[2] is None or is_event(r[7]) else f"（已恢复，持续 {_dur(r[2] - r[1])}）"),   # 一次性事件没有恢复（99zi）
         "acked": r[6] is not None, "acked_at": r[6].astimezone(tz).isoformat(timespec="seconds") if r[6] else None,
-        "rule": r[7], "subject": r[8]} for r in rows]}
+        "rule": r[7], "rule_name": rule_name(r[7], users.get((station_id, r[7]), (None,))[0]), "subject": r[8]} for r in rows]}
 
 
 @app.post("/api/alarms/{alarm_id}/ack", tags=[T.ALARMS])
@@ -1672,16 +1673,18 @@ def _alarm_stations(request: Request, station_id: str | None) -> list[dict]:
     return [current_station(request, station_id=station_id, station=None)]
 
 
-def _alarm_json(r, tz, names: dict, rules_by_station: dict, roles_by_station: dict) -> dict:
+def _alarm_json(r, tz, names: dict, rules_by_station: dict, roles_by_station: dict, users: dict) -> dict:
+    """users = user_rules(...)：自动化规则的名字和说明。"""
+    user = users.get((r[1], r[2]))
     (aid, sid, rule, subj, sev, title, descr, value, thr, started, ended, acked_at, acked_by, updated) = r
     now = datetime.now(timezone.utc)
-    return {"id": str(aid), "station_id": sid, "station_name": names.get(sid), "rule": rule, "rule_name": RULE_NAME.get(rule, rule),
+    return {"id": str(aid), "station_id": sid, "station_name": names.get(sid), "rule": rule, "rule_name": rule_name(rule, user and user[0]),
             "subject": subj, "severity": sev, "title": title, "desc": descr, "value": value, "threshold": thr,
             "started_at": started.astimezone(tz).isoformat(timespec="seconds"),
             "ended_at": ended.astimezone(tz).isoformat(timespec="seconds") if ended else None, "active": ended is None,
             "duration_s": round(((ended or now) - started).total_seconds()),
             "acked": acked_at is not None, "acked_at": acked_at.astimezone(tz).isoformat(timespec="seconds") if acked_at else None,
-            "acked_by": acked_by, "rule_text": _rule_text(rule, (rules_by_station.get(sid) or {}).get(rule)),
+            "acked_by": acked_by, "rule_text": user[1] if user else _rule_text(rule, (rules_by_station.get(sid) or {}).get(rule)),
             "can_ack": bool(roles_by_station.get(sid, set()) & ACK_ROLES)}
 
 
@@ -1785,6 +1788,7 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
             f"  count(*) FILTER (WHERE {pending_sql('')} AND severity = 'info') "
             "FROM alarm WHERE station_id = ANY(%(ids)s) AND (ended_at IS NULL OR acked_at IS NULL OR started_at >= %(today)s)",
             {"ids": ids, "today": today}).fetchone()
+        users = user_rules(c, ((r[1], r[2]) for r in page["items"]))
     raw = _alarm_rules()
     rules_by = {s["id"]: rules_for(raw, s["code"]) for s in sts}
     names = {s["id"]: s["name"] for s in sts}
@@ -1793,7 +1797,7 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
             "counts": {"active": cnt[0], "unacked": cnt[1], "today": cnt[2],
                        "active_by_severity": {"critical": cnt[3], "warning": cnt[4], "info": cnt[5]}, "ended_unacked": cnt[6],
                        "pending": cnt[7], "pending_by_severity": {"critical": cnt[8], "warning": cnt[9], "info": cnt[10]}},
-            "items": [_alarm_json(r, tz, names, rules_by, roles) for r in page["items"]]}
+            "items": [_alarm_json(r, tz, names, rules_by, roles, users) for r in page["items"]]}
 
 
 @app.get("/api/alarms/{alarm_id}", tags=[T.ALARMS])
@@ -1837,7 +1841,8 @@ def alarm_detail(alarm_id: int, request: Request):
         t1 = min(now, max(r[9] + timedelta(minutes=30), (r[10] or now) + timedelta(minutes=10)))
         bucket = monitor.pick_bucket((t1 - t0).total_seconds())
         series = history_series(c, st, refs, t0, t1, bucket) if refs else []
-    item = _alarm_json(r, tz, {st["id"]: st["name"]}, {st["id"]: rules}, {st["id"]: roles})
+        users = user_rules(c, [(r[1], r[2])])
+    item = _alarm_json(r, tz, {st["id"]: st["name"]}, {st["id"]: rules}, {st["id"]: roles}, users)
     return {**item, "window": {"start_ms": int(t0.timestamp() * 1000), "end_ms": int(t1.timestamp() * 1000),
                                "bucket_s": bucket, "bucket_label": monitor.bucket_label(bucket)},
             "series": series, "points": refs}

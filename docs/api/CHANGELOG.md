@@ -7,6 +7,10 @@
 
 - `GET /api/admin/profile-imports/{import_id}` 等返回的 `pending` 变少：两遍一致、只是把握不大（flag 只有 `low_conf`）的量程、读写，以及有原文出处的数据类型、功能码，不再要求确认。格上的值和 `flag` 照旧返回。请求和响应的结构没变。
 
+## 2026-12-16 · 自动化 A 期 R5a：自动化规则的告警显示规则名
+
+`GET /api/overview` 的 `alarms` 每条多一个 `rule_name`（规则的中文名，同 `GET /api/alarms`），没有自动化规则时也有。别的告警接口字段不变：自动化规则开的告警（`rule` = `ur_<id>`），`rule_name` 是规则名，`rule_text` 是现行版本的一句人话。
+
 ## 2026-12-16 · 自动化 A 期 R4b：提醒类规则（二）发布、版本、停用、运行记录（开关 `AUTOMATION_RULES`，默认 0）
 
 「自动化规则」分组多 7 个接口，都在 `/api/admin/projects/{station_id}/automation/rules/{rid}` 下，开关关时 404：
