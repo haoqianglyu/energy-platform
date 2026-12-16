@@ -104,7 +104,7 @@ def load_state(path: Path) -> dict | None:
         return None
     st = {**new_state(), **d}
     ok = (isinstance(st["watermark"], int) and all(isinstance(st[k], dict) for k in ("seen", "fails"))
-          and (st["phase"] == "idle" or isinstance(st["task"], dict)))
+          and all(st[k] is None or isinstance(st[k], dict) for k in ("task", "last")) and (st["phase"] == "idle" or st["task"] is not None))
     return st if ok else None
 
 

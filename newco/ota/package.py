@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import json
@@ -13,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 from .state import write_file
@@ -24,6 +26,8 @@ log = logging.getLogger("ota")
 MAX_BYTES, MAX_FILES = 200 * 1024 * 1024, 20000
 OURS = ("META/release.json", ".complete")       # 装完由我们写；包里自带的话，没核对完就会被当成装好了
 NOT_IN_LIST = ("META/files.sha256", *OURS)
+# 这些系统错误是包的内容引起的，不是机器的问题（gzip 的 BadGzipFile 是没有错误号的 OSError）
+BAD_ERRNO = (None, errno.EEXIST, errno.ENOTDIR, errno.EISDIR, errno.ENAMETOOLONG, errno.EINVAL, errno.EILSEQ)
 
 
 class Failed(Exception):
@@ -61,29 +65,26 @@ def unpack(pkg: Path, dest: Path) -> None:
     属主是运行者（root），权限只留 0644 / 0755，不用包里写的时间。"""
     dest.mkdir(mode=0o755)
     seen: set[str] = set()
-    try:
-        with gzip.open(pkg) as gz, tarfile.open(fileobj=_Capped(gz, MAX_BYTES), mode="r|") as tar:
-            for m in tar:
-                rel = _member_path(m.name)
-                if str(rel) in OURS:
-                    raise Failed("bad_package", f"包里不许有 {rel}：装的时候才写")
-                if str(rel) in seen or len(seen) >= MAX_FILES:
-                    raise Failed("bad_package", "包里有重名文件" if str(rel) in seen else "包里文件太多")
-                seen.add(str(rel))
-                to = dest / rel
-                if m.isdir():
-                    to.mkdir(mode=0o755, parents=True, exist_ok=True)
-                elif m.isreg():
-                    to.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-                    src = tar.extractfile(m)
-                    with open(to, "xb") as f:
-                        while b := src.read(1 << 20):
-                            f.write(b)
-                        os.fchmod(f.fileno(), 0o755 if m.mode & stat.S_IXUSR else 0o644)
-                else:
-                    raise Failed("bad_package", f"包里有不允许的类型：{m.name[:80]!r}")
-    except (tarfile.TarError, EOFError, gzip.BadGzipFile, FileExistsError, NotADirectoryError, IsADirectoryError, UnicodeError) as e:
-        raise Failed("bad_package", f"包解不开：{type(e).__name__}") from None
+    with gzip.open(pkg) as gz, tarfile.open(fileobj=_Capped(gz, MAX_BYTES), mode="r|") as tar:
+        for m in tar:
+            rel = _member_path(m.name)
+            if any(str(p) in OURS for p in (rel, *rel.parents)):
+                raise Failed("bad_package", f"包里不许有 {rel}：装的时候才写")
+            if str(rel) in seen or len(seen) >= MAX_FILES:
+                raise Failed("bad_package", "包里有重名文件" if str(rel) in seen else "包里文件太多")
+            seen.add(str(rel))
+            to = dest / rel
+            if m.isdir():
+                to.mkdir(mode=0o755, parents=True, exist_ok=True)
+            elif m.isreg() and not m.issparse():     # 稀疏文件补出来的零不占包的大小，绕得过上限
+                to.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                src = tar.extractfile(m)
+                with open(to, "xb") as f:
+                    while b := src.read(1 << 20):
+                        f.write(b)
+                    os.fchmod(f.fileno(), 0o755 if m.mode & stat.S_IXUSR else 0o644)
+            else:
+                raise Failed("bad_package", f"包里有不允许的类型：{m.name[:80]!r}")
 
 
 def _sha256(path: Path) -> str:
@@ -121,10 +122,14 @@ def package_info(slot: Path) -> dict:
 
 def compile_pyc(slot: Path) -> None:
     """槽位以后是只读的，pyc 在这里编好。失败只影响启动快慢。"""
-    r = subprocess.run([sys.executable, "-I", "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", str(slot / "app"), str(slot / "deps")],
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode:
-        log.warning("编译 pyc 没全成功（不影响运行）：%s", r.stdout[-300:])
+    try:
+        r = subprocess.run([sys.executable, "-I", "-m", "compileall", "-q", "--invalidation-mode", "unchecked-hash", str(slot / "app"), str(slot / "deps")],
+                           capture_output=True, text=True, timeout=300)
+        why = r.stdout[-300:] if r.returncode else ""
+    except (OSError, subprocess.SubprocessError) as e:
+        why = str(e)
+    if why:
+        log.warning("编译 pyc 没全成功（不影响运行）：%s", why)
 
 
 def check_package(slot: Path, art: dict, rel: dict) -> None:
@@ -142,9 +147,16 @@ def check_package(slot: Path, art: dict, rel: dict) -> None:
 
 def build_slot(pkg: Path, dest: Path, art: dict, rel: dict, envelope: str, fault=lambda step: None, sync=os.sync) -> None:
     """art / rel / envelope：验过签的清单里对应的那个包、清单内容、清单信封原文。.complete 最后写：有它才算装完。"""
-    unpack(pkg, dest)
-    sync()
-    check_package(dest, art, rel)
+    try:
+        unpack(pkg, dest)
+        sync()
+        check_package(dest, art, rel)
+    except (tarfile.TarError, zlib.error, EOFError, ValueError) as e:      # ValueError 含编码错误
+        raise Failed("bad_package", f"包解不开：{type(e).__name__}") from None
+    except OSError as e:
+        if e.errno in BAD_ERRNO:
+            raise Failed("bad_package", f"包解不开：{type(e).__name__}") from None
+        raise
     compile_pyc(dest)
     write_file(dest / "META/release.json", envelope)
     sync()

@@ -1,6 +1,8 @@
 """网关升级器：解包、逐个文件核对、写完成标记；状态文件的读写。"""
+import errno
 import json
 import os
+import subprocess
 import tarfile
 import tempfile
 import threading
@@ -48,9 +50,42 @@ class PackageTest(unittest.TestCase):
 
     def test_our_marks_not_from_package(self):
         """包里自带完成标记：没核对完就会被当成装好了。"""
-        for f in (".complete", "./.complete", "META/release.json"):
+        for f in (".complete", "./.complete", "META/release.json", ".complete/x"):
             with self.subTest(f):
                 self.bad({f: b"x", **with_list(tree("0.4.1"))})
+                self.bad(with_list({f: b"x", **tree("0.4.1")}))
+        d = tarfile.TarInfo(".complete")
+        d.type = tarfile.DIRTYPE
+        self.bad(extra=[d])
+
+    def test_broken_package_is_failed(self):
+        """包坏在哪个字节都要算 bad_package：漏出别的异常，升级器会反复重装。"""
+        good = with_list({**tree("0.4.1"), "deps/big.py": b"".join(b"x%d = %d\n" % (i, i * i) for i in range(3000))})
+        raw = make_pkg(self.tmp / "ok.pkg", good).read_bytes()
+        with mock.patch.object(package, "compile_pyc"):
+            for i in range(0, len(raw), 7):
+                (self.tmp / "x.pkg").write_bytes(raw[:i] + bytes([raw[i] ^ 0x55]) + raw[i + 1:])
+                self.dest = self.tmp / f"x{i}"
+                try:
+                    self.build(self.tmp / "x.pkg")
+                except Failed as e:
+                    self.assertEqual(e.reason, "bad_package")
+        self.bad({**good, "META/files.sha256": b"\xff\xfe"})
+        self.bad(extra=[tarfile.TarInfo("app/" + "a" * 300)])
+
+    def test_sparse_refused(self):
+        t = tarfile.TarInfo("app/s")
+        t.type = tarfile.GNUTYPE_SPARSE
+        self.bad(extra=[t])
+
+    def test_machine_errors_are_not_bad_package(self):
+        with mock.patch.object(package, "check_package", side_effect=OSError(errno.ENOSPC, "满了")), self.assertRaises(OSError):
+            self.build(make_pkg(self.tmp / "ok.pkg", with_list(tree("0.4.1"))))
+
+    def test_compile_trouble_is_ignored(self):
+        for e in (subprocess.TimeoutExpired("x", 300), OSError(errno.ENOMEM, "x")):
+            with mock.patch.object(subprocess, "run", side_effect=e), self.assertLogs("ota", "WARNING"):
+                package.compile_pyc(self.tmp)
 
     def test_limits(self):
         with mock.patch.object(package, "MAX_FILES", 3):
@@ -92,7 +127,7 @@ class StateTest(unittest.TestCase):
         st = {**state.new_state(), "phase": "trial", "watermark": 7, "task": {"seq": 7, "reason": "中文"}}
         state.save_state(p, st)
         self.assertEqual(state.load_state(p), st)
-        for bad in (b"", b"{", b"\xff", b"[]", *(json.dumps({**st, **x}).encode() for x in ({"format": 2}, {"phase": "x"}, {"watermark": "7"}, {"fails": []}, {"task": None}))):
+        for bad in (b"", b"{", b"\xff", b"[]", *(json.dumps({**st, **x}).encode() for x in ({"format": 2}, {"phase": "x"}, {"watermark": "7"}, {"fails": []}, {"task": None}, {"last": "x"}, {"phase": "idle", "task": []}))):
             p.write_bytes(bad)
             self.assertIsNone(state.load_state(p), bad)
 
