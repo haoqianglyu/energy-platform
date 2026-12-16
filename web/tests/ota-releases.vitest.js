@@ -6,6 +6,7 @@ import { nextTick } from 'vue'
 
 const api = vi.hoisted(() => ({})), NAMES = ['otaReleases', 'createOtaRelease', 'uploadOtaArtifact', 'yankOtaRelease', 'gatewayOta']
 vi.mock('../src/admin/api.js', async (orig) => { const m = await orig(); return { ...m, api: { ...m.api, ...Object.fromEntries(NAMES.map((k) => [k, (...a) => api[k](...a)])) } } })
+vi.mock('vue-router', () => ({ RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } }))
 import { ApiError } from '../src/admin/api.js'
 import { me } from '../src/admin/me.js'
 import { readManifest } from '../src/admin/ota.js'
