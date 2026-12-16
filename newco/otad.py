@@ -9,7 +9,9 @@ api 只写库（建任务、放行、取消、重试）；这里给每台网关�
   - 指令信封先落库再发布，重发的是同一份字节；网关靠序号去重。每个转移都在「先锁 gateway 行、再锁本行」的事务里重读后再改。
   - 网关的回执就是升级器的状态快照：编号 n 只增，按 n 去重；序号对不上本行的不理。
   - 撤回 = 清掉保留消息；已经在做的用 abort 指令叫停。试运行中的一律不叫停，让网关自己判。
-开关 GATEWAY_OTA（缺省 0）：关时不发指令、不推进，回执照记，保留消息照清。
+  - 网关在做的时候，安装指令要一直留在 broker 上：新版本重新收到它，才算证明自己会转发指令（网关那头的 C3 判据）。
+  - clear_pending = 保留消息可能在 broker 上、该撤。信封一落库就先置上，确定发到了才去掉，所以断在哪都不会留下没人管的指令。
+开关 GATEWAY_OTA（缺省 0）：关时不发安装指令、不推进；网关还没接的撤回来，叫停照发，回执照记。
 """
 from __future__ import annotations
 
@@ -35,7 +37,7 @@ MAX_RESUMES = 20
 ACCEPTED_MAX_S = 26 * 3600           # 网关自己下载满 24 小时会报失败，平台多等一会儿，拿它的原因
 TRIAL_MAX_S, SILENT_MAX_S = 2 * 3600, 24 * 3600
 DATA_S = 600                         # 确认后多久内要见到数据和对的版本号
-ABORT_KEEP_S = 24 * 3600             # abort 留在 broker 上多久，等离线的网关回来拿
+ABORT_KEEP_S, ABORT_SEEN_S = 24 * 3600, 3600     # abort 至少留这么久，而且要等网关回来连着待满一小时（它回了结果就马上撤）
 REVIEW_RATIO = 0.7
 
 
@@ -58,7 +60,7 @@ def parse_ack(b: dict) -> dict | None:
         return None
     out = {"n": b["n"], "seq": b.get("seq"), "phase": phase, "result": result, "reason": _text(b.get("reason"), 300), "detail": _text(b.get("detail"), 300)}
     out |= {k: b[k] for k in ("from", "to", "running", "prev", "floor", "updater") if isinstance(b.get(k), str) and VERSION_RE.fullmatch(b[k])}
-    out |= {k: b[k] for k in ("watermark", "elapsed_s") if _int(b.get(k), 0)}
+    out |= {k: b[k] for k in ("rollout", "watermark", "elapsed_s") if _int(b.get(k), 0)}
     out |= {k: _text(b[k], 32) for k in ("slot", "waiting", "control") if isinstance(b.get(k), str)}
     p, st = b.get("progress"), b.get("stats")
     if isinstance(p, dict) and _int(p.get("bytes")) and _int(p.get("size")):
@@ -140,7 +142,7 @@ class OtaEngine:
 
     def _taken(self, t: dict) -> bool:
         """同一台网关的另一次升级已经把保留消息换成了它自己的：别去动。"""
-        return self._q("SELECT 1 FROM gateway_rollout_target WHERE gateway_id = %s AND id <> %s AND status IN ('sent', 'waiting')",
+        return self._q("SELECT 1 FROM gateway_rollout_target WHERE gateway_id = %s AND id <> %s AND status IN ('sent', 'waiting', 'accepted', 'trial')",
                        t["gateway_id"], t["id"]).fetchone() is not None
 
     # ------------------------------------------------------------ 签指令
@@ -161,7 +163,7 @@ class OtaEngine:
             self._over(t, "failed", "升级指令太大，网关不收")
             return False
         self._set(t, cmd_seq=seq, message=msg, token_hash=hashlib.sha256(token.encode()).hexdigest(), attempts=0, next_retry_at=None, resumes=0,
-                  clear_pending=False, last_n=0, phase="", reason="", report=None, needs_review=False, from_version=t["sw_version"], sent_at=None,
+                  clear_pending=True, last_n=0, phase="", reason="", report=None, needs_review=False, from_version=t["sw_version"], sent_at=None,
                   accepted_at=None, switched_at=None, committed_at=None, finished_at=None)
         return True
 
@@ -175,32 +177,49 @@ class OtaEngine:
 
     # ------------------------------------------------------------ 每轮
     def tick(self) -> None:
-        self._each(self._clear, "t.clear_pending")      # 开关关着也清
-        if not self.on():
-            return
+        self._each(self._clear, "t.clear_pending")      # 撤和叫停，开关关着也做
         self._each(self._cancel, "o.status = 'cancelled' AND t.status IN ('pending', 'queued', 'sent', 'waiting', 'accepted')")
         self._each(self._send_abort, "t.status = ANY(%s) AND t.next_retry_at <= %s", list(OVER), self.now())
+        self._each(self._put_back, "t.status IN ('accepted', 'trial') AND t.next_retry_at IS NOT NULL")
+        if not self.on():
+            return self._each(self._withdraw, "t.status IN ('sent', 'waiting')")
         self._each(self._step, "t.status IN ('sent', 'waiting', 'accepted', 'trial')")
         for tid, gw in self._rows("t.status = 'queued' AND o.status = 'running' AND r.status = 'ready'"):
-            if not self._send(tid, gw):
+            if self._alone(gw, lambda tid=tid, gw=gw: self._send(tid, gw)) is False:
                 return
 
-    def _each(self, fn, where: str, *a) -> None:
-        """逐台做，各自一个事务。一台出错只记日志，不耽误别的。"""
+    def _alone(self, gw: str, fn):
+        """一台出错只记日志，不耽误别的。"""
         import psycopg
+        try:
+            return fn()
+        except psycopg.Error as e:
+            if self.c.closed or self.c.broken:
+                raise
+            log.error("ota: %s 这一步没做成：%s", gw, f"{type(e).__name__}: {e}"[:300])
+
+    def _each(self, fn, where: str, *a) -> None:
+        """逐台做，各自一个事务。"""
+        def one(tid, gw):
+            with self.c.transaction():
+                fn(self._lock(gw, tid))
         for tid, gw in self._rows(where, *a):
-            try:
-                with self.c.transaction():
-                    fn(self._lock(gw, tid))
-            except psycopg.Error as e:
-                if self.c.closed or self.c.broken:
-                    raise
-                log.error("ota: %s 这一步没做成：%s", gw, f"{type(e).__name__}: {e}"[:300])
+            self._alone(gw, lambda tid=tid, gw=gw: one(tid, gw))
 
     def _clear(self, t: dict) -> None:
         """清保留消息，收到 PUBACK 才撤标记，没清掉下一轮再来。"""
         if t["clear_pending"] and (self._taken(t) or self.publish(t["topic"], "", True)):
-            self._set(t, clear_pending=False)
+            self._set(t, clear_pending=False, **({"message": None} if t["status"] in OVER else {}))
+
+    def _withdraw(self, t: dict) -> None:
+        """网关还没接的撤回来。信封留着：它其实收到了的话，回执还认得；再发也还是这一份。"""
+        if t["status"] in ("sent", "waiting") and self.publish(t["topic"], "", True):
+            self._set(t, status="queued", next_retry_at=None)
+
+    def _put_back(self, t: dict) -> None:
+        """撤回之后才知道网关已经在做：把它的指令放回 broker。"""
+        if t["status"] in ("accepted", "trial") and t["next_retry_at"] and self.publish(t["topic"], t["message"], True):
+            self._set(t, next_retry_at=None, clear_pending=False)
 
     def _cancel(self, t: dict) -> None:
         if t["status"] in ("pending", "queued", "sent", "waiting", "accepted"):      # 试运行中的不叫停
@@ -211,8 +230,11 @@ class OtaEngine:
             return
         if self._taken(t):
             self._set(t, next_retry_at=None)
-        elif t["attempts"]:
-            self._set(t, next_retry_at=None, clear_pending=True)
+        elif t["attempts"]:                  # 网关可能装好了在断网等着，没收到叫停就会自己接着切
+            if t["online"] and self._age(t["seen_at"]) >= ABORT_SEEN_S:
+                self._set(t, next_retry_at=None, clear_pending=True)
+            else:
+                self._set(t, next_retry_at=self.now() + dt.timedelta(seconds=ABORT_SEEN_S))
         elif self.publish(t["topic"], t["message"], True):
             self._set(t, attempts=1, next_retry_at=self.now() + dt.timedelta(seconds=ABORT_KEEP_S))
 
@@ -228,10 +250,11 @@ class OtaEngine:
 
     def _send(self, tid: int, gw: str) -> bool:
         """False = 发布没确认，这一轮别再发了。"""
-        with self.c.transaction():           # 第一步：信封单独提交。发布后、改状态前崩溃，重启重发的是库里这同一份
+        with self.c.transaction():           # 第一步：信封和「可能已发出」单独提交。发布后、改状态前崩溃，先撤，再发的是库里这同一份
             t = self._lock(gw, tid)
             if t["status"] != "queued" or self.blocked(t) or (t["message"] is None and not self._issue(t)):
                 return True
+            self._set(t, clear_pending=True)
         with self.c.transaction():
             t = self._lock(gw, tid)
             if t["status"] != "queued" or t["message"] is None or self.blocked(t):
@@ -270,8 +293,8 @@ class OtaEngine:
             if t["resumes"] >= MAX_RESUMES:
                 return self._abort(t, "timeout", f"网关反复上下线 {t['resumes']} 次，一直没有回音")
             self._set(t, status="sent", resumes=t["resumes"] + 1, next_retry_at=now + dt.timedelta(seconds=WAITS_S[0]))
-        elif t["next_retry_at"] <= now and self.publish(t["topic"], "", True):
-            self._set(t, status="queued", next_retry_at=None)      # 信封留着：它其实收到了的话，回执还认得；再发也还是这一份
+        elif t["next_retry_at"] <= now:
+            self._withdraw(t)
 
     def _accepted(self, t: dict) -> None:
         if self._age(t["accepted_at"]) > ACCEPTED_MAX_S:
@@ -281,11 +304,13 @@ class OtaEngine:
         since = t["switched_at"] or t["sent_at"]
         if t["committed_at"]:
             return self._confirm(t, since)
-        if self._age(since) > SILENT_MAX_S or (t["online"] and t["phase"] != "control" and self._age(since) > TRIAL_MAX_S):
+        here = max(since, t["seen_at"] or since)        # 断网时网关按规矩等着：两小时从它最近一次上线算起
+        if self._age(since) > SILENT_MAX_S or (t["online"] and t["phase"] != "control" and self._age(here) > TRIAL_MAX_S):
             if t["phase"] == "control":
                 self._over(t, "rolled_back", t["reason"])
-            else:                            # 不叫停：可能是平台自己的问题让网关在等，由人判断
+            else:                            # 不叫停：可能是平台自己的问题让网关在等，由人判断。指令也先留着，它还在试运行就用得上
                 self._over(t, "timeout", "试运行一直没有结果")
+                self._set(t, clear_pending=False)
 
     def _confirm(self, t: dict, since) -> None:
         def data(a, b) -> bool:
@@ -312,14 +337,17 @@ class OtaEngine:
                 return
             row = self._q("SELECT id FROM gateway_rollout_target WHERE gateway_id = %s AND cmd_seq = %s ORDER BY id DESC LIMIT 1", gw, r["seq"]).fetchone()
             t = self._lock(gw, row[0]) if row else None
-            if t is None or r["n"] <= t["last_n"]:
+            if t is None or r["n"] <= t["last_n"] or r.get("rollout") not in (None, t["rollout_id"]):      # 库恢复过、序号退回去时，旧任务的回执会撞号
                 return
             self._set(t, last_n=r["n"], report=r, phase="control" if r.get("control") == "pending" else r["phase"])
             (self._ack_over if t["status"] in OVER else self._ack_live)(t, r)
 
     def _ack_over(self, t: dict, r: dict) -> None:
-        if r["result"] and t["next_retry_at"]:                  # 网关那头已经结束，abort 不用再留着
+        if r["result"] and t["message"] is not None:            # 网关那头已经结束，保留消息不用再留着
             self._set(t, next_retry_at=None, clear_pending=True)
+        if r["result"] == "committed" and t["status"] == "timeout" and r.get("running") == t["to_version"]:
+            self._set(t, reason=f"{t['reason']}（网关后来报升级成功）"[:500])
+            self._q("SELECT clear_ota_alarm(%s)", t["gateway_id"])
         if r["result"] == "emergency_fallback" and t["status"] == "confirmed":
             self._set(t, reason=f"确认之后反复崩溃，网关已自动换回旧版本：{r['reason']}"[:500])
             self._q("SELECT raise_ota_alarm(%s, %s)", t["id"], f"{t['to_version']} {t['reason']}"[:500])
@@ -328,13 +356,15 @@ class OtaEngine:
         if r["result"] == "rejected" and r["reason"] == "stale" and t["status"] in ("queued", "sent", "waiting"):
             return self._reissue(t, r.get("watermark", 0))
         now, (to, why) = self.now(), verdict(t["status"], r)
+        # 撤回过、或不知道发没发到的：把指令放回去（_put_back）
+        put = now if t["status"] == "queued" else t["next_retry_at"] if t["status"] in ("accepted", "trial") else None
         if to in OVER:
             return self._over(t, to, why)
         if to == "accepted" and t["status"] != "accepted":
-            self._set(t, status=to, accepted_at=now, next_retry_at=None, reason="")
+            self._set(t, status=to, accepted_at=now, next_retry_at=put, clear_pending=False, reason="")
         elif to == "trial":
-            self._set(t, status=to, accepted_at=t["accepted_at"] or now, switched_at=t["switched_at"] or now, next_retry_at=None, reason=why[:500],
-                      committed_at=(t["committed_at"] or now) if r["result"] == "committed" else None)
+            self._set(t, status=to, accepted_at=t["accepted_at"] or now, switched_at=t["switched_at"] or now, next_retry_at=put,
+                      clear_pending=False, reason=why[:500], committed_at=(t["committed_at"] or now) if r["result"] == "committed" else None)
 
     def _reissue(self, t: dict, watermark: int) -> None:
         """网关见过更大的序号（平台的库从备份恢复过）：把序号提上去，重新签一条。"""

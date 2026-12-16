@@ -257,9 +257,10 @@ class EngineTest(unittest.TestCase):
         self.tick(otad.TRIAL_MAX_S + 10)
         self.assertEqual((self.row(g), self.row(off)), ("timeout", "trial"))
         self.tick()
-        self.assertIsNone(self.cmd(g))                                           # 只清保留消息，不叫停
-        self.ack(g, "idle", "committed")                                         # 晚到的结果只记录
-        self.assertEqual((self.row(g), self.row(g, "report")["result"]), ("timeout", "committed"))
+        self.assertEqual(self.cmd(g)["action"], "install")                      # 不叫停；它还在试运行，指令先留着
+        self.ack(g, "idle", "rolled_back", reason="B1")                          # 晚到的结果只记录，这时才清
+        self.tick()
+        self.assertEqual((self.row(g), self.row(g, "report")["result"], self.cmd(g)), ("timeout", "rolled_back", None))
         self.tick(otad.SILENT_MAX_S)
         self.assertEqual(self.row(off), "timeout")
 
@@ -339,6 +340,151 @@ class EngineTest(unittest.TestCase):
         self.ack(acc, "idle", "aborted", reason="平台取消")
         self.tick()
         self.assertEqual((self.cmd(acc), self.row(acc)), (None, "cancelled"))
+
+    # ---------- broker 上留着什么 ----------
+    def cancel_all(self):
+        self.su.execute("UPDATE gateway_rollout SET status = 'cancelled' WHERE id = %s", (self.ro,))
+
+    def test_unknown_publish_then_paused(self):
+        """发出去了但没等到 PUBACK，接着任务暂停、网关离线：当作可能已发出，撤掉。"""
+        g, real = self.add(), self.broker.publish
+        self.ota.publish = lambda *a: real(*a) and False
+        self.tick()
+        self.ota.publish = real
+        self.assertEqual((self.row(g), self.cmd(g)["action"]), ("queued", "install"))
+        self.su.execute("UPDATE gateway_rollout SET status = 'paused' WHERE id = %s", (self.ro,))
+        self.online(g, False)
+        self.tick(5)
+        self.assertIsNone(self.cmd(g))
+
+    def test_crash_between_publish_and_commit(self):
+        g = self.add()
+        with mock.patch.object(self.ota, "publish", lambda *a: self.broker.publish(*a) and 1 / 0), self.assertRaises(ZeroDivisionError):
+            self.tick()
+        self.assertEqual((self.row(g, "status", "clear_pending"), self.cmd(g)["action"]), (("queued", True), "install"))
+        self.on = False
+        self.tick()
+        self.assertIsNone(self.cmd(g))
+
+    def test_switch_off_withdraws(self):
+        """急停：网关还没接的撤回来，开关再打开也要它在线才重新发。"""
+        off, on = self.add(), self.add()
+        self.tick()
+        msg = self.broker.retained[self.topic(on)]
+        self.online(off, False)
+        self.on = False
+        self.tick(5)
+        self.assertEqual([(self.row(x), self.cmd(x)) for x in (off, on)], [("queued", None)] * 2)
+        self.ack(on, "accepted")                                # 撤之前它已经拿走了：指令放回去，让它走完
+        self.tick(5)
+        self.assertEqual((self.row(on), self.broker.retained[self.topic(on)]), ("accepted", msg))
+        self.on = True
+        self.tick(5)
+        self.assertEqual((self.row(off), self.cmd(off)), ("queued", None))
+
+    def test_cancelled_then_switch_off(self):
+        g = self.add()
+        self.tick()
+        self.cancel_all()
+        self.broker.ack = False                                 # 叫停时 broker 正好断着，接着开关关了
+        self.tick()
+        self.broker.ack, self.on = True, False
+        self.tick(5)
+        self.assertEqual((self.row(g), self.cmd(g)["action"]), ("cancelled", "abort"))
+
+    def test_abort_waits_for_offline_gateway(self):
+        """装好了在断网等着的网关，回来之前叫停一直在。"""
+        g = self.add()
+        self.tick()
+        self.ack(g, "baseline")
+        self.online(g, False)
+        self.cancel_all()
+        self.tick()
+        for _ in range(72):
+            self.tick(3600)
+        self.assertEqual((self.row(g), self.cmd(g)["action"]), ("cancelled", "abort"))
+        self.online(g)
+        self.tick(1800)
+        self.assertEqual(self.cmd(g)["action"], "abort")
+        self.tick(3600)
+        self.tick(3600)
+        self.tick()
+        self.assertIsNone(self.cmd(g))
+
+    def test_accepted_after_withdrawn(self):
+        g = self.add()
+        self.tick()
+        self.online(g, False)
+        self.tick(5)
+        self.tick(otad.OFFLINE_S)
+        self.assertIsNone(self.cmd(g))
+        self.online(g)
+        self.ack(g, "accepted")
+        self.ack(g, "trial")
+        self.tick(5)
+        self.assertEqual((self.row(g), self.cmd(g)["action"]), ("trial", "install"))
+        n = self.broker.count(self.topic(g))
+        self.tick(600)
+        self.assertEqual(self.broker.count(self.topic(g)), n)
+
+    def test_old_abort_does_not_clear_new_command(self):
+        g = self.add()
+        self.tick()
+        self.cancel_all()
+        self.tick()
+        self.tick(otad.ABORT_KEEP_S - 600)
+        ro2 = self.q("INSERT INTO gateway_rollout (release_id, stage_sizes, status, stage) VALUES (%s, '{1}', 'running', 1) RETURNING id", self.rel)[0]
+        self.addCleanup(self.su.execute, "DELETE FROM gateway_rollout WHERE id = %s", (ro2,))
+        self.addCleanup(self.su.execute, "DELETE FROM gateway_rollout_target WHERE rollout_id = %s", (ro2,))
+        self.q("INSERT INTO gateway_rollout_target (rollout_id, gateway_id, stage, ord, to_version, status) VALUES (%s, %s, 1, 1, %s, 'queued') RETURNING id",
+               ro2, g, self.ver)
+        self.tick()
+        c = self.cmd(g)
+        self.assertEqual((c["action"], c["rollout"]), ("install", ro2))
+        self.ack(g, "accepted", seq=c["seq"])
+        for _ in range(5):
+            self.tick(3600)
+        self.assertEqual(self.cmd(g)["action"], "install")
+
+    # ---------- 试运行里断网、晚到的结果、恢复过的库 ----------
+    def test_offline_during_trial(self):
+        g = self.add()
+        self.to_trial(g)
+        self.online(g, False)
+        self.tick(3 * 3600)
+        self.online(g, version=self.ver)
+        self.tick(5)
+        self.assertEqual(self.row(g), "trial")
+        self.ack(g, "idle", "committed")
+        self.data(g, 1)
+        self.tick(5)
+        self.assertEqual((self.row(g), self.alarm(g)), ("confirmed", None))
+
+    def test_late_success_clears_alarm(self):
+        g = self.add()
+        self.to_trial(g)
+        self.online(g, False)
+        self.tick(otad.SILENT_MAX_S + 10)
+        self.assertEqual((self.row(g), bool(self.alarm(g)), self.cmd(g)["action"]), ("timeout", True, "install"))      # 它可能还在试运行，指令先留着
+        self.ack(g, "idle", "committed", running=self.ver)
+        self.tick(5)
+        self.assertEqual((self.row(g), self.alarm(g), self.cmd(g)), ("timeout", None, None))
+        self.assertIn("后来报升级成功", self.row(g, "reason"))
+
+    def test_ack_of_another_rollout(self):
+        g = self.add()
+        self.tick()
+        self.ack(g, "idle", "committed", rollout=self.ro + 1)
+        self.assertEqual(self.row(g, "status", "last_n"), ("sent", 0))
+        self.ack(g, "accepted", rollout=self.ro)
+        self.assertEqual(self.row(g), "accepted")
+
+    def test_one_failing_send_does_not_block_others(self):
+        a, b = self.add(), self.add()
+        self.su.execute("INSERT INTO gateway_ota_state (gateway_id, cmd_seq) VALUES (%s, %s)", (a, 2 ** 31 - 1))
+        with self.assertLogs("newco.otad", "ERROR"):
+            self.tick()
+        self.assertEqual((self.row(a), self.row(b)), ("queued", "sent"))
 
     def test_stale_sequence(self):
         """库从备份恢复，序号退回去了：按网关报的水位接着编。"""
