@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 网关列表带程序版本
+
+`GET /api/admin/gateways` 每台多 `sw_version`（网关上线时自报的程序版本，如 `0.3.0`；没报过为 null）。没有开关，其余不变。
+
 ## 2026-12-16 · 自动化 A 期 R7：版本详情、触发记录说得更全；回滚要带看到的状态和版本（开关 `AUTOMATION_RULES`，默认 0）
 
 都在 `/api/admin/projects/{station_id}/automation/rules/{rid}` 下：

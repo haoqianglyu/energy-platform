@@ -84,6 +84,18 @@ describe('网关状态', () => {
     expect(w.find('[data-testid="gw-seg-online"]').text()).toContain('25')
     expect(w.findAll('[data-testid^="gw-row-"]').length).toBe(5)
   })
+  test('程序版本：有就显示，没报过显示 —；手机卡片没报过不出这一行；抽屉里两种都写明', async () => {
+    api.gateways = vi.fn(async (p) => ({ ...pageOf([{ ...GW[0], sw_version: '0.3.0' }, { ...GW[1], sw_version: null }], p), counts: { online: 0, offline: 2, pending: 0 }, stale_s: 15 }))
+    const { w, router } = await setup('/gateways')
+    expect(w.find('[data-testid="gw-sw-gw-0"]').text()).toBe('0.3.0')
+    expect(w.find('[data-testid="gw-sw-gw-1"]').text()).toBe('—')
+    expect(w.find('[data-testid="gw-card-gw-0"]').text()).toContain('程序版本 0.3.0')
+    expect(w.find('[data-testid="gw-card-gw-1"]').text()).not.toContain('程序版本')
+    await router.replace('/gateways?open=gw-0'); await settle()
+    expect(document.querySelector('[data-testid="drawer-sw-version"]').textContent).toBe('0.3.0')
+    await router.replace('/gateways?open=gw-1'); await settle()
+    expect(document.querySelector('[data-testid="drawer-sw-version"]').textContent).toBe('网关还没报过')
+  })
 })
 
 describe('设备台账', () => {

@@ -30,6 +30,8 @@ const rev = ref(0)   // 账号 / 启停变了 → 下发块重新取详情（Cod
         <dt class="text-muted-foreground">数据</dt><dd data-testid="drawer-data">{{ GW_DATA_ROW[g.status] }}</dd>
         <dt class="text-muted-foreground">最近上报</dt>
         <dd><template v-if="g.last_seen_at">{{ ago(g.last_seen_at, now) }}<div class="text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</div></template><span v-else class="text-muted-foreground">{{ g.status === 'pending' ? '从未上报' : '30 天内无上报' }}</span></dd>
+        <dt class="text-muted-foreground">程序版本</dt>
+        <dd class="tabular-nums" data-testid="drawer-sw-version"><template v-if="g.sw_version">{{ g.sw_version }}</template><span v-else class="text-muted-foreground">网关还没报过</span></dd>
         <dt class="text-muted-foreground">设备</dt><dd class="tabular-nums">{{ g.devices }} 台</dd>
       </dl>
       <div v-if="can('devices')" class="flex flex-wrap gap-2">

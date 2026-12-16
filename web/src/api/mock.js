@@ -1061,7 +1061,7 @@ function ledgerRows() {
       const id = `gw-${s.code}-${String(g).padStart(2, '0')}`
       const lag = s.status === 'pending' ? null : s.status === 'offline' ? (s.id === 22 ? 3.2 * 3600e3 : 2 * 86400e3 + 5 * 3600e3) : (s.id === 21 && g === 2 ? 47 * 60e3 : 4e3 + (s.id % 7) * 1e3)
       gws.push({ id, display_code: id.startsWith('kd-') ? id.toUpperCase() : id, name: n > 1 ? `${s.name} ${g} 号网关` : `${s.name}网关`, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0],
-        status: s.status === 'pending' ? 'pending' : lag < 15e3 ? 'online' : 'offline', last_seen_at: iso(lag), devices: 0, _lag: lag })
+        status: s.status === 'pending' ? 'pending' : lag < 15e3 ? 'online' : 'offline', last_seen_at: iso(lag), devices: 0, sw_version: lag != null && lag < 86400e3 ? '0.3.0' : null, _lag: lag })   // sw_version：停了两天多的那台是还不报版本的老程序
     }
     const list = s.station_type === 'chiller'
       ? [['ch1', '1# 冷水机组', 'other', '约克 YK-850', 14], ['ch2', '2# 冷水机组', 'other', '约克 YK-850', 14], ['m-ch', '冷站总电表', 'meter', '安科瑞 DTSD1352', 9], ['t-chw', '冷冻水温度', 'sensor', 'PT100 变送器', 2]]
@@ -1094,7 +1094,7 @@ function registerGw(body, me) {
     id = a.asset_code.toLowerCase(); a.status = 'installed'; a.project = { id: s.id, code: s.code, name: s.name }
   } else do { id = 'kd-gw-' + Array.from({ length: 6 }, () => GW_ALPHA[Math.floor(Math.random() * 32)]).join('') } while (regGws.some((g) => g.id === id))
   if (regGws.some((g) => g.id === id) || ledgerRows().gws.some((g) => g.id === id)) return { status: 409, json: { detail: `网关编号 ${id} 已被占用`, code: 'already_exists' } }
-  const g = { id, display_code: id.startsWith('kd-') ? id.toUpperCase() : id, name: body.name.trim(), project: { id: s.id }, status: 'pending', last_seen_at: null, devices: 0,
+  const g = { id, display_code: id.startsWith('kd-') ? id.toUpperCase() : id, name: body.name.trim(), project: { id: s.id }, status: 'pending', last_seen_at: null, devices: 0, sw_version: null,
     config_source: body.config_source || 'yaml', lifecycle: 'registered', lifecycle_name: '已登记未开通' }
   regGws.push(g)
   return { status: 201, json: { ...g, project: { id: s.id, code: s.code, name: s.name } } }
