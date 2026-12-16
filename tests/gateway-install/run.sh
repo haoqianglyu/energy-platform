@@ -79,10 +79,14 @@ systemctl is-active --quiet newco-ota-guard.timer || die "守卫定时器没开"
 
 step "换站点和新包一起来，磁盘上先是上次断电留下的旧 config + 新 site；再换回去"
 cp -p $E/site.yaml /tmp/lab-site.yaml; cp -p $E/pointmap.yaml /tmp/; site gw-b st-b /tmp/s2
-cat /tmp/s2/site.yaml > $E/site.yaml
-inst v1 --reconfigure --gateway-id gw-b --site st-b --site-config /tmp/s2/site.yaml
+cat /tmp/s2/site.yaml > $E/site.yaml; before=$(pid); B=/var/lib/newco-gateway
+aside() { systemctl stop newco-gateway; mkdir "$B/$1"; mv $B/buffer.db* "$B/$1/"; }       # 旧编号的缓存库改名留着
+inst v1 --reconfigure --gateway-id gw-b --site st-b --site-config /tmp/s2/site.yaml && die "缓存库是别的编号的也切了"
+eq "$(cur)" slots/b "当前槽位"; eq "$(pid)" "$before" "采集进程"; samples
+aside lab; inst v1 --reconfigure --gateway-id gw-b --site st-b --site-config /tmp/s2/site.yaml
 eq "$(cur)" slots/a "当前槽位"; grep -q '^gateway_id: "*gw-b' $E/config.yaml || die "编号没换"; samples
 mkdir /tmp/lab; mv /tmp/lab-site.yaml /tmp/lab/site.yaml; mv /tmp/pointmap.yaml /tmp/lab/
+aside b; mv $B/lab/* $B/
 inst v2 --reconfigure --site-config /tmp/lab/site.yaml; eq "$(cur)" slots/b "当前槽位"; samples
 
 step "有清单的正式包：签名对才装；内容被换过的，里面的代码一行都不跑"

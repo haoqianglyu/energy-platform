@@ -266,6 +266,11 @@ class SelftestTest(Base):
             self.selftest()
         self.assertEqual(buffer.READS, (1,))
 
+    def test_refuses_buffer_of_another_gateway(self):
+        Buffer(str(self.d / "b.db"), "gw-old").close()          # 换了网关编号，缓存库还是原来的：启动时不认，要在切换前说
+        with self.assertRaisesRegex(SystemExit, "gw-old.*gw-lab-01.*改名"):
+            self.selftest()
+
     def test_cloud_config(self):
         cloud = {"config_source": "cloud", "tenant": "t", "site": "s", "cloud": {"dir": str(self.d / "cfg"), "public_key_file": str(self.d / "pub")}}
         self.assertEqual(self.selftest(**cloud), 0)             # 还没下发过配置
