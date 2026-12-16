@@ -267,6 +267,39 @@ class BufferFormatTest(Dir):
         self.addCleanup(db.close)
         self.assertEqual(db.execute("SELECT count(*) FROM sample").fetchone()[0], 1)
 
+    def test_writer_cannot_open_while_moving(self):
+        """检查完、改名之前有进程来开库：它等挪完才开，开的是新库，不会写进正在挪的那个。"""
+        Buffer(self.db, "gw").close()
+        self.put(format="2")
+        replace, opened, rows = os.replace, threading.Event(), []
+
+        def writer():
+            with mock.patch.object(buffer, "READS", (1, 2)):
+                b = Buffer(self.db, "gw")
+            opened.set()
+            b.add(SAMPLE, "c")
+            rows.append(b.count()["rows"])
+            b.close()
+        t = threading.Thread(target=writer)
+
+        def slow(src, dst):
+            t.start()
+            self.assertFalse(opened.wait(0.3))
+            replace(src, dst)
+        with mock.patch.object(buffer.os, "replace", side_effect=slow), self.assertLogs("buffer", "ERROR"):
+            b = Buffer(self.db, "gw")
+        t.join(10)
+        self.assertEqual((rows, b.count()["rows"]), ([1], 1))            # 两边开的是同一个新库
+        b.close()
+        self.assertEqual(sorted(f for f in os.listdir(self.d) if f.endswith(("-wal", "-shm"))), [])
+
+    def test_already_moved_by_other(self):
+        """读到不认识的格式、拿到独占锁之前别人已经挪好并建了新库：不再挪。"""
+        Buffer(self.db, "gw").close()
+        with mock.patch.object(buffer, "_read_format", side_effect=[2, 1]), open(self.db + ".lock", "a") as held:
+            self.assertIsNone(buffer.set_aside_unknown(self.db, 1, held))
+        self.assertTrue(os.path.exists(self.db))
+
     def test_format_row_written(self):
         Buffer(self.db, "gw").close()
         db = sqlite3.connect(self.db)

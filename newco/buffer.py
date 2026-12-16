@@ -13,6 +13,7 @@ session_uuid 在缓存库新建时生成；缓存库删掉重建 = 新会话（�
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
 import os
@@ -83,22 +84,34 @@ def format_of(db: sqlite3.Connection) -> int:
     return 1 if r is None else int(r[0]) if str(r[0]).isdecimal() else 0
 
 
-def set_aside_unknown(path: str, now_ms: int) -> int | None:
-    """库是本程序不认识的格式（有人绕过升级器手工换了旧程序）：整个挪到一边等人取，返回它的格式；认识的返回 None。
-    不启动失败：采集不能停。只有另一个进程还开着它时才报错退出，等 systemd 再拉起来。"""
-    if not os.path.exists(path):
-        return None
+def _read_format(path: str) -> int:
     db = sqlite3.connect(path, isolation_level=None, timeout=30)
     try:
-        fmt = format_of(db)
+        return format_of(db)
     finally:
         db.close()   # 最后一个连接关闭时把 WAL 并回主文件并删掉
-    if fmt in READS:
+
+
+def set_aside_unknown(path: str, now_ms: int, held) -> int | None:
+    """库是本程序不认识的格式（有人绕过升级器手工换了旧程序）：整个挪到一边等人取，返回它的格式；认识的返回 None。
+    不启动失败：采集不能停。只有另一个进程还开着它时才报错退出，等 systemd 再拉起来。
+    held：path.lock，每个打开库的进程都拿着共享锁。挪的时候换成独占的：别的进程开着就换不成，挪的中间也没人开得了
+    （主库和 WAL 是两个文件，挪的时候有人在写就会拆开）。"""
+    if not os.path.exists(path) or _read_format(path) in READS:
         return None
-    if os.path.exists(path + "-wal"):   # 没删掉 = 别的进程还开着：这时挪会把已提交的数据和主库拆开
-        raise RuntimeError(f"缓存库 {path} 是格式 {fmt}，要挪走，但另一个进程还开着它")
-    to = f"{path}.fmt{fmt}.{now_ms}"
-    os.replace(path, to)                # 只剩一个文件，一次改名：断电要么没挪，要么挪完了
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RuntimeError(f"缓存库 {path} 的格式不认识，要挪走，但另一个进程还开着它") from None
+    try:
+        if not os.path.exists(path) or (fmt := _read_format(path)) in READS:   # 等锁的时候别人已经挪过了
+            return None
+        if os.path.exists(path + "-wal"):      # 有不拿锁的（sqlite3 命令行）开着
+            raise RuntimeError(f"缓存库 {path} 是格式 {fmt}，要挪走，但另一个进程还开着它，或磁盘写不进去")
+        to = f"{path}.fmt{fmt}.{now_ms}"
+        os.replace(path, to)                   # 只剩一个文件，一次改名：断电要么没挪，要么挪完了
+    finally:
+        fcntl.flock(held, fcntl.LOCK_SH)
     log.error("缓存库 %s 是格式 %s，本程序只认 %s：已挪到 %s，新建空库继续采集；里面没发完的数据要人工处理", path, fmt, READS, to)
     return fmt
 
@@ -108,6 +121,7 @@ class Buffer:
     def readonly(cls, path: str) -> Buffer:
         """只读打开看状态（newco-gw status）：不建库、不改库，网关在跑时也能用。"""
         b = cls.__new__(cls)
+        b.held = None                           # 只读的不挡别人挪：正在读的看到的仍是挪走的那一份
         b.path, b.lock, b.now_ms = path, threading.RLock(), lambda: time.time_ns() // 1_000_000
         b.db = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, isolation_level=None, timeout=30)
         meta = dict(b.db.execute("SELECT k, v FROM meta").fetchall())
@@ -121,10 +135,12 @@ class Buffer:
         self.now_ms = now_ms or (lambda: time.time_ns() // 1_000_000)
         self.lock = threading.RLock()
         self.adds, self.last_add = 0, None   # 本进程写入的采样数、最近一次的单调时刻（健康文件用）
-        aside = set_aside_unknown(path, self.now_ms())
-        new = not os.path.exists(path)
         if os.path.dirname(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.held = open(path + ".lock", "a")   # 开着库就一直拿着共享锁（彼此不冲突），只为不让别的进程在这期间把库挪走
+        fcntl.flock(self.held, fcntl.LOCK_SH)
+        aside = set_aside_unknown(path, self.now_ms(), self.held)
+        new = not os.path.exists(path)
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False, timeout=30)
         if new:
             self.db.execute("PRAGMA auto_vacuum=INCREMENTAL")   # 只能在建表前设
@@ -184,6 +200,8 @@ class Buffer:
     def close(self) -> None:
         with self.lock:
             self.db.close()
+            if self.held:
+                self.held.close()
 
     @property
     def next_seq(self) -> int:
