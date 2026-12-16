@@ -217,7 +217,7 @@ class Index:
                    and _area(blocks[self.rows[m + 1][0]]) == _area(blocks[self.rows[n][0]]) and "col" not in blocks[self.rows[m + 1][0]]):
                 m += 1
             self.tail[n] = m
-        kinds = {re.sub(r"[ -]", "", m).upper() for t in text for m in ORDER.findall(t)} | {"文字" for t in text if LOW_FIRST.search(t) and not ORDER.search(t)}
+        kinds = {re.sub(r"[ -]", "", m).upper() for t in text for m in ORDER.findall(t)} | {"文字" for t in text if LOW_FIRST.search(t)}
         self.order = {n for n in self.hits if len(kinds) == 1 and any(ORDER.search(text[k]) for k in range(n, self.tail[n] + 1))}
 
 
