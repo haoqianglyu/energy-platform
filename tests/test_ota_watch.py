@@ -1,8 +1,10 @@
 """网关升级器主流程的后半：试运行、确认、回滚、对照。"""
+import errno
 import os
 import unittest
 from unittest import mock
 
+from newco.ota import trust
 from newco.ota.state import load_state
 from newco.ota.watch import Updater
 from ota_world import WorldTest
@@ -43,6 +45,22 @@ class WatchTest(WorldTest):
         w.go()                                                                      # 再被拉起来一次：什么都不做，结果还在
         self.assertEqual((w.status()["result"], w.status()["seq"]), ("committed", 7))
 
+
+    def test_rollback_with_disk_full(self):
+        """新版本把磁盘写满：什么文件都写不进去，也要判得出来、换得回去。"""
+        w = self.w
+        w.new = {"link": lambda d, t: "none"}
+        w.send()
+        real, full = trust.write_atomic, []
+
+        def write(path, data, **kw):
+            if full and len(w.calls) < 4:
+                raise OSError(errno.ENOSPC, "满了")
+            return real(path, data, **kw)
+        w.at(960, lambda: full.append(len(w.calls)))
+        with mock.patch("newco.ota.trust.write_atomic", write), mock.patch("newco.ota.state.write_atomic", write), mock.patch("newco.ota.updater.write_atomic", write):
+            self.end(w, "rolled_back", "没记下", running="0.4.0", updater="0.4.0")
+        self.assertEqual((full, w.calls), ([2], ["newco-gateway", "newco-ota"] * 2))
 
     def test_abort_in_trial(self):
         w = self.w

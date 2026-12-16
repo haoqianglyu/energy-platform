@@ -52,7 +52,7 @@ class Updater(Flow):
                 self.sysctl("restart", "newco-gateway")
             if now - saved >= SAVE_S:
                 saved = now
-                self.task(trial=tr.dump())
+                self.try_task(trial=tr.dump())
                 with self.lay.lock():        # 告诉守卫：升级器还在转
                     if ticks.exists():
                         os.truncate(ticks, 0)
@@ -60,6 +60,13 @@ class Updater(Flow):
             if now - self.t_report >= REPORT_S:
                 self.publish()
             self.sleep(TICK_S)
+
+    def try_task(self, **kw) -> None:
+        """磁盘写满时少存一次进度，不耽误判定和回滚：新版本自己把磁盘写满，正是要回滚的时候。"""
+        try:
+            self.task(**kw)
+        except OSError as e:
+            log.error("试运行的进度没存上：%s", e)
 
     def confirm(self, tr: Trial) -> str:
         self.task(stats={**(self.slots.st["task"].get("stats") or {}), "trial": tr.m.stats()})
@@ -71,8 +78,10 @@ class Updater(Flow):
 
     def roll_back(self, reason: str, tr: Trial | None = None, control: dict | None = None) -> str | None:
         log.error("试运行不通过，换回旧版本：%s", reason)
-        self.task(check=control, **({"stats": {**(self.slots.st["task"].get("stats") or {}), "trial": tr.m.stats()}} if tr else {}))
+        self.try_task(check=control, **({"stats": {**(self.slots.st["task"].get("stats") or {}), "trial": tr.m.stats()}} if tr else {}))
         if not self.slots.rollback(reason):
+            if self.lay.trial.exists():      # 旧槽位不完整，换不回去（正常不会）：别空转
+                self.sleep(60)
             return self.look_again()
         return self.restarted()
 
