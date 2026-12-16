@@ -5,6 +5,8 @@ import json
 import os
 import queue
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -73,6 +75,11 @@ class CountsTest(unittest.TestCase):
         collector.stop_drivers([w], [])
         self.assertEqual((w.counts["attempts"], w.counts["bus_exc"], w.counts["ok"]), (2, 1, 1))
 
+    def test_ticks(self):
+        core, end = SimpleNamespace(ticks=0, stats={}), time.monotonic() + 5
+        collector.poll_loop(core, [], queue.Queue(), queue.Queue(), [], 0.05, lambda: core.ticks >= 3 or time.monotonic() > end)
+        self.assertEqual(core.ticks, 3)
+
     def test_push(self):
         self.assertEqual(gwhealth.push_section([]), {"devices": 0, "connected": None, "msgs": 0, "last_mono": None})
         d = LoraUg65Driver({}, [dev("l1")])
@@ -83,6 +90,8 @@ class CountsTest(unittest.TestCase):
             d.handle(b'{"devEUI": "EUIl1", "fCnt": 1}')     # 重复的不算
         s = gwhealth.push_section([d])
         self.assertEqual(s["msgs"], 1)
+        d.cli = mock.Mock(**{"is_connected.return_value": True})
+        self.assertIs(gwhealth.push_section([d])["connected"], True)
         self.assertLessEqual(s["last_mono"], time.monotonic())
 
 
@@ -122,9 +131,26 @@ class HealthFileTest(Dir):
         self.assertEqual((h["config_source"], h["cfg_version"], h["collecting"], h["cfg_busy"], h["time_synced"]), ("local", site.cfg_version, True, False, True))
         self.assertEqual((h["mqtt"]["connected"], h["mqtt"]["connects"], h["mqtt"]["acked"], h["mqtt"]["rejected"]), (True, 1, 1, 1))
         self.assertEqual((h["buffer"]["rows"], h["buffer"]["adds"]), (1, 3))
+        self.assertTrue(h["started_mono"] - 60 < h["buffer"]["last_add_mono"] <= h["mono"])
+        self.assertTrue(gateway.health_snapshot(core, up, buf, [], [], 1.0, SimpleNamespace(busy=True), True)["cfg_busy"])
         self.assertLessEqual(h["started_mono"], h["mono"])
         self.assertEqual(sorted(h["poll"]["dev"]), ["a"])
         self.assertFalse((self.d / "health.json.tmp").exists())
+
+    def test_gateway_process_writes_health(self):
+        """真起一次网关（串口、云端、本机 broker 都不通）：健康文件写出来了。"""
+        c = self.d / "c.yaml"
+        c.write_text(json.dumps({"gateway_id": "gw-lab-01", "site_config": "config/site-lab.yaml", "driver": "rtu", "rtu": {"port": "/dev/nope"},
+                                 "mqtt": {"host": "127.0.0.1", "port": 1, "tls": False}, "local_broker": {"host": "127.0.0.1", "port": 1},
+                                 "buffer": {"path": self.db}}))
+        p = subprocess.Popen([sys.executable, "-m", "newco.gateway", str(c)], env={**os.environ, "NEWCO_RUN_DIR": str(self.d)},
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.wait, 15)
+        self.addCleanup(p.terminate)
+        f, end = self.d / "health.json", time.monotonic() + 30
+        while not f.exists() and p.poll() is None and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(json.loads(f.read_text())["pid"], p.pid)
 
     def test_no_dir_no_write(self):
         hf = gwhealth.HealthFile(lambda: self.fail("目录不存在时不该取数"), self.d / "none")
@@ -220,6 +246,32 @@ class BufferFormatTest(Dir):
             db = sqlite3.connect(self.d / aside[0])             # 旧的原样留着
             self.assertEqual(db.execute("SELECT count(*) FROM sample").fetchone()[0], 1 if tag == "fmt2" else 2)
             db.close()
+
+    def test_set_aside_waits_for_other_process(self):
+        """别的进程还开着新格式的库、提交还在 WAL 里：不挪，数据一条不少；等它关了再挪。"""
+        Buffer(self.db, "gw").close()
+        self.put(format="2")
+        with mock.patch.object(buffer, "READS", (1, 2)):
+            other = Buffer(self.db, "gw")
+        other.add(SAMPLE, "c")
+        before = sorted(os.listdir(self.d))
+        with self.assertRaisesRegex(RuntimeError, "另一个进程"):
+            Buffer(self.db, "gw")
+        self.assertEqual(sorted(os.listdir(self.d)), before)
+        other.close()
+        with self.assertLogs("buffer", "ERROR"):
+            Buffer(self.db, "gw").close()
+        aside = [f for f in os.listdir(self.d) if ".fmt2." in f]
+        self.assertEqual(len(aside), 1)
+        db = sqlite3.connect(self.d / aside[0])
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT count(*) FROM sample").fetchone()[0], 1)
+
+    def test_format_row_written(self):
+        Buffer(self.db, "gw").close()
+        db = sqlite3.connect(self.db)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT v FROM meta WHERE k = 'format'").fetchone(), ("1",))
 
     def test_readable_newer_format_kept(self):
         Buffer(self.db, "gw").close()

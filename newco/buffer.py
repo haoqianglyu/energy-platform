@@ -85,20 +85,20 @@ def format_of(db: sqlite3.Connection) -> int:
 
 def set_aside_unknown(path: str, now_ms: int) -> int | None:
     """库是本程序不认识的格式（有人绕过升级器手工换了旧程序）：整个挪到一边等人取，返回它的格式；认识的返回 None。
-    不启动失败：采集不能停。"""
+    不启动失败：采集不能停。只有另一个进程还开着它时才报错退出，等 systemd 再拉起来。"""
     if not os.path.exists(path):
         return None
     db = sqlite3.connect(path, isolation_level=None, timeout=30)
     try:
         fmt = format_of(db)
     finally:
-        db.close()   # 最后一个连接关闭时把 WAL 并回主文件
+        db.close()   # 最后一个连接关闭时把 WAL 并回主文件并删掉
     if fmt in READS:
         return None
+    if os.path.exists(path + "-wal"):   # 没删掉 = 别的进程还开着：这时挪会把已提交的数据和主库拆开
+        raise RuntimeError(f"缓存库 {path} 是格式 {fmt}，要挪走，但另一个进程还开着它")
     to = f"{path}.fmt{fmt}.{now_ms}"
-    for ext in ("-wal", "-shm", ""):   # 主文件最后挪：断电时它还在原处，下次启动接着挪
-        if os.path.exists(path + ext):
-            os.replace(path + ext, to + ext)
+    os.replace(path, to)                # 只剩一个文件，一次改名：断电要么没挪，要么挪完了
     log.error("缓存库 %s 是格式 %s，本程序只认 %s：已挪到 %s，新建空库继续采集；里面没发完的数据要人工处理", path, fmt, READS, to)
     return fmt
 
