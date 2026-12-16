@@ -1,6 +1,6 @@
 // 自动化 A 期 R6：提醒类规则的模拟（/api/admin/projects/{id}/automation/*）。形状照 newco/api_admin_rules.py、api_admin_rule_versions.py，后端才是最终裁决；状态存在内存里。
 // 开关：localStorage['newco.mockAutomation'] = '1'（me.js 同一个键）。种子：21（惠山一号）和 31（演示空压站，只读角色用）有 5 条；其余站没有。
-// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）；'conflict'：存草稿总说别人刚改过；'down'：存草稿总是 500。
+// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）；'conflict'：存草稿总说别人刚改过；'down'：存草稿总是 500；'raced'：退回时总说规则刚被停用。
 const flag = (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }
 const err = (status, detail, code) => ({ status, json: { detail, code } })
 const ok = (json, status = 200) => ({ status, json })
@@ -85,6 +85,24 @@ export function diff(a, b) {
   return out
 }
 
+// ---------- 版本、触发记录（R7）----------
+const extras = (c) => { const t = c.trigger, p = t.key && point(t.targets[0], t.key), has = t.clear != null, avg = t.agg === 'avg' ? ` ${dur(t.window_s)}平均值` : ''
+  return [['怎样算恢复', `${t.type === 'threshold' ? `${p?.name || t.key}${avg}${has ? '回到' : { '<': '不再低于', '<=': '高于', '>': '不再高于', '>=': '低于' }[t.op]} ${has ? t.clear : t.value}${p?.unit ? ` ${p.unit}` : ''}${has ? (t.op[0] === '<' ? ' 以上' : ' 以下') : ''}${c.conditions?.items?.length ? '，或者别的条件不满足了' : ''}` : '上面说的情况没有了'}${c.hold?.clear_after_s === 0 ? '' : `，持续 ${dur(c.hold?.clear_after_s ?? 120)}`}`],
+    ['告警标题', c.actions.find((a) => a.type === 'alarm').title || '用规则名']] }
+const said = (a, b) => (a ? diff(a, b).map(([k, p, q]) => `${k}：${p && q ? `${p} → ${q}` : p || q}`).join('；') || '内容没有变化' : '第一版')
+/** 发一版：摘要和上一版比 */
+function addVersion(r, content, kw = {}) { r.versions.unshift({ seq: r.versions.length + 1, content, summary: said(r.versions[0]?.content, content), note: '', rollback_of_seq: null, created_by: '张工', created_at: ago(0), ...kw }) }
+const F = (text, value, ok, kw = {}) => ({ text, value, ok, any: null, alt: null, blocks: ok === false, ...kw })
+function runs(r) {
+  if (r.name === '出口压力偏低') { const day = F('工作日 08:00 到 20:00', null, true), T = { subject: 'ai8-01', device: '出口总管压力变送器' }
+    return [{ ...T, kind: 'fired', at: ago(3), seq: 2, alarm_id: 1203, facts: [F('出口压力低于 0.6 MPa', '0.58 MPa', true), day], open: true },
+      { ...T, kind: 'skipped_unknown', at: ago(20), seq: 2, facts: [F('出口压力低于 0.6 MPa', null, null), day] },
+      { ...T, kind: 'cleared', at: ago(50.6), seq: 1, alarm_id: 1188, facts: [F('出口压力低于 0.62 MPa', '0.634 MPa', false), day] },
+      { ...T, kind: 'fired', at: ago(51), seq: 1, alarm_id: 1188, facts: [F('出口压力低于 0.6 MPa', '0.561 MPa', true), day], ended_at: ago(50.6) },
+      { ...T, kind: 'suppressed', at: ago(98), seq: 1, alarm_id: 1150, facts: [F('出口压力低于 0.6 MPa', '0.32 MPa', true), day], ended_at: ago(95) }] }
+  return Array.from({ length: r.fired_7d }, (_, i) => ({ kind: 'fired', at: ago(22 + 24 * i), seq: r.seq, subject: '', device: null, alarm_id: 1100 - i, facts: [F('工作日 20:00 到次日 07:00', null, true), F('1# 空压机正在运行', null, true)], open: !i && r.open_alarms > 0, ended_at: !i && r.open_alarms > 0 ? null : ago(18 + 24 * i) }))
+}
+
 function seed(sid) {
   if (db.has(sid)) return db.get(sid)
   const r = (name, status, severity, sentence, kw = {}) => ({ id: nextId++, rev: 1, at: ago(2), content: null, draft: null, name, status, severity, sentence, seq: status === 'draft' ? null : 1, has_draft: status === 'draft',
@@ -98,19 +116,22 @@ function seed(sid) {
     r('周末开机提醒', 'disabled', 'info', '周六、周日，1# 空压机正在运行', { content: C({ type: 'schedule', days: [6, 7], during: ['00:00', '23:59'] }, { conditions: { op: 'and', items: [{ type: 'state', device: 3, is: 'running' }] }, actions: [{ type: 'alarm', severity: 'info' }] }),
       fired_7d: 1, last_fired_at: ago(80), disabled_reason: '周末要加班', disabled_by: '陈工', disabled_at: ago(72) }),
   ] : []
+  rows.forEach((r) => { r.versions = []; r.runs = runs(r).map((x, i) => ({ id: 900 - i, detail: {}, alarm_id: null, ended_at: null, open: false, ...x })); if (!r.seq) return
+    if (r.seq === 2) addVersion(r, { ...LOW, trigger: { ...LOW.trigger, value: 0.55, clear: 0.58 }, hold: { for_s: 60, clear_after_s: 120 } }, { created_by: '陈工', created_at: ago(200), note: '先试一周' })
+    addVersion(r, r.content, { created_at: ago(54), note: r.seq === 2 ? '客户说 0.55 太晚了' : '' }) })
   db.set(sid, rows); return rows
 }
 
 export function rulesApi(method, p, q, body, me, visible) {
   const lib = p.match(/^\/admin\/projects\/(\d+)\/automation\/library$/)
-  const m = lib || p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable|draft|publish))?)?$/)
+  const m = lib || p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable|draft|publish|rollback|runs|versions(?:\/(\d+))?))?)?$/)
   if (!m) return null
   if (!flag('newco.mockAutomation')) return err(404, '功能未开启', 'feature_disabled')
   const sid = +m[1], edit = me?.caps?.automation?.access === 'rw'
   if (!visible(sid)) return err(404, '项目不存在', 'not_found')
   if (lib) return edit ? ok({ devices: DEVS }) : err(403, 'forbidden', 'forbidden')
   const rows = seed(sid), draftOut = (r) => ({ rev: r.rev, content: r.draft, sentence: parts(r.draft), issues: r.draft ? check(r.draft) : [], by: r.draft ? '张工' : null, at: r.draft ? r.at : null, base_seq: r.seq, changes: diff(r.content, r.draft) })
-  const out = (r) => ({ ...r, has_draft: edit && r.has_draft, parts: parts(r.content), draft: edit ? draftOut(r) : null, can_edit: edit })
+  const out = ({ versions: _v, runs: _n, ...r }) => ({ ...r, has_draft: edit && r.has_draft, parts: parts(r.content), draft: edit ? draftOut(r) : null, can_edit: edit })
   const refresh = (r) => { const c = r.content || r.draft; r.sentence = parts(c, false)?.map(([x]) => x).join('') || null; r.severity = r.sentence && c.actions.find((a) => a.type === 'alarm').severity }
   const taken = (name, r) => rows.some((x) => x !== r && x.name === name)
   const seen = rows.filter((r) => edit || r.status !== 'draft').map((r) => ({ ...r, has_draft: edit && r.has_draft }))
@@ -118,19 +139,31 @@ export function rulesApi(method, p, q, body, me, visible) {
     if (method === 'POST') {
       if (!edit) return err(403, 'forbidden', 'forbidden')
       if (taken(body.name)) return err(409, '本项目已经有同名的规则', 'already_exists')
-      const r = { id: nextId++, rev: 1, at: ago(0), content: null, draft: body.content || { schema: 'newco.rule/1' }, name: body.name, status: 'draft', seq: null, has_draft: true, fired_7d: 0, last_fired_at: null, disabled_reason: null, disabled_by: null, disabled_at: null, open_alarms: 0 }
+      const r = { id: nextId++, rev: 1, at: ago(0), content: null, draft: body.content || { schema: 'newco.rule/1' }, name: body.name, status: 'draft', seq: null, versions: [], runs: [], has_draft: true, fired_7d: 0, last_fired_at: null, disabled_reason: null, disabled_by: null, disabled_at: null, open_alarms: 0 }
       refresh(r); rows.unshift(r); return ok(out(r), 201)
     }
     if (method !== 'GET') return err(405, 'Method Not Allowed')
     const st = q.get('status'), hit = seen.filter((r) => !st || r.status === st), size = +(q.get('page_size') || 20), page = +(q.get('page') || 1), stopped = flag('newco.mock.rulesCase') === 'stopped'
-    return ok({ items: hit.slice((page - 1) * size, page * size).map(({ open_alarms: _o, content: _c, draft: _d, rev: _r, at: _a, ...r }) => r), page, page_size: size, total: hit.length, can_edit: edit,
+    return ok({ items: hit.slice((page - 1) * size, page * size).map(({ versions: _v, runs: _n, open_alarms: _o, content: _c, draft: _d, rev: _r, at: _a, ...r }) => r), page, page_size: size, total: hit.length, can_edit: edit,
       counts: Object.fromEntries(['draft', 'enabled', 'disabled'].map((k) => [k, seen.filter((r) => r.status === k).length])), judging: !stopped, judged_at: stopped ? ago(1) : ago(0) })
   }
   const r = rows.find((x) => x.id === +m[2])
   if (!r || (!edit && r.status === 'draft')) return err(404, '规则不存在', 'not_found')
   if (!m[3] && method === 'GET') return ok(out(r))
+  if (m[3]?.startsWith('versions') || m[3] === 'runs') {
+    if (method !== 'GET') return err(405, 'Method Not Allowed')
+    const size = +(q.get('page_size') || 20), vout = ({ content: _c, ...v }) => ({ ...v, sentence: parts(_c)?.map(([x]) => x).join('') || '', current: v.seq === r.seq })
+    if (m[3] === 'runs') { const hit = r.runs.filter((x) => !q.get('kind') || x.kind === q.get('kind')), from = +(q.get('cursor') || 0)
+      return ok({ items: hit.slice(from, from + size), page_size: size, next_cursor: hit.length > from + size ? String(from + size) : null, total: hit.length, total_capped: false }) }
+    if (!m[4]) { const page = +(q.get('page') || 1); return ok({ items: r.versions.slice((page - 1) * size, page * size).map(vout), page, page_size: size, total: r.versions.length }) }
+    const v = r.versions.find((x) => x.seq === +m[4])
+    return v ? ok({ ...vout(v), content: v.content, parts: parts(v.content), extras: extras(v.content), current_seq: r.seq, changes: diff(r.content, v.content), issues: check(v.content) }) : err(404, '版本不存在', 'not_found')
+  }
   if (!edit) return err(403, 'forbidden', 'forbidden')
   const stale = (v) => (+v === r.rev && flag('newco.mock.rulesCase') !== 'conflict' ? null : err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict'))
+  const int = (v) => Number.isInteger(v) && v > 0 && v < 2 ** 31
+  const moved = (what) => (body.seen_status !== r.status ? err(409, `${r.status === 'disabled' ? '规则刚被停用了' : '规则的状态刚变了'}，请刷新，看过现在的情况再${what}`, 'state_changed')
+    : body.seen_seq !== (r.seq || null) ? err(409, `现行版本刚变成第 ${r.seq} 版，请刷新，看过现在的情况再${what}`, 'state_changed') : null)
   if (!m[3] && method === 'DELETE') {
     if (r.seq) return err(409, '发布过的规则不能删，不用了就停用', 'conflict')
     return stale(q.get('draft_rev')) || (rows.splice(rows.indexOf(r), 1), ok({ ok: true }))
@@ -141,14 +174,25 @@ export function rulesApi(method, p, q, body, me, visible) {
     r.name = body.name; return ok(out(r))
   }
   if (m[3] === 'publish') {
-    if (!['draft', 'enabled', 'disabled'].includes(body.seen_status) || !(body.seen_seq === null || (Number.isInteger(body.seen_seq) && body.seen_seq > 0 && body.seen_seq < 2 ** 31))) return err(422, 'seen_status, seen_seq', 'validation_failed')
+    if (!['draft', 'enabled', 'disabled'].includes(body.seen_status) || !(body.seen_seq === null || int(body.seen_seq))) return err(422, 'seen_status, seen_seq', 'validation_failed')
     if (stale(body.draft_rev)) return stale(body.draft_rev)
     if (!r.draft) return err(409, '没有改动可以发布', 'state_changed')
-    if (body.seen_status !== r.status) return err(409, `${r.status === 'disabled' ? '规则刚被停用了' : '规则的状态刚变了'}，请刷新，看过现在的情况再发布`, 'state_changed')
-    if (body.seen_seq !== (r.seq || null)) return err(409, `现行版本刚变成第 ${r.seq} 版，请刷新，看过现在的情况再发布`, 'state_changed')
+    if (moved('发布')) return moved('发布')
     if (check(r.draft).length) return err(422, check(r.draft), 'rule_invalid')
     Object.assign(r, { content: r.draft, draft: null, has_draft: false, rev: r.rev + 1, seq: (r.seq || 0) + 1, status: 'enabled', disabled_reason: null, disabled_by: null, disabled_at: null }); refresh(r)
-    return ok({ seq: r.seq, summary: '', issues: [], rule: out(r) }, 201)
+    addVersion(r, r.content, { note: body.note || '' })
+    return ok({ seq: r.seq, summary: r.versions[0].summary, issues: [], rule: out(r) }, 201)
+  }
+  if (m[3] === 'rollback') {
+    if (!['enabled', 'disabled'].includes(body.seen_status) || !int(body.seen_seq) || !int(body.seq)) return err(422, 'seq, seen_status, seen_seq', 'validation_failed')
+    if (flag('newco.mock.rulesCase') === 'raced' && r.status === 'enabled') Object.assign(r, { status: 'disabled', disabled_reason: '大修', disabled_by: '陈工', disabled_at: ago(0) })
+    if (moved('退回')) return moved('退回')
+    const v = r.versions.find((x) => x.seq === body.seq)
+    if (!v) return err(404, '版本不存在', 'not_found')
+    if (v.seq === r.seq) return err(409, `第 ${v.seq} 版就是现行版本`, 'state_changed')
+    if (check(v.content).some((i) => i.level === 'error')) return err(422, check(v.content), 'rule_invalid')
+    r.content = v.content; r.seq++; addVersion(r, v.content, { note: `退回到第 ${v.seq} 版`, rollback_of_seq: v.seq }); refresh(r)
+    return ok({ seq: r.seq, summary: r.versions[0].summary, issues: [], rule: out(r) }, 201)
   }
   if (m[3] === 'draft' && method === 'DELETE') {
     if (!r.seq) return err(409, '规则从没发布过', 'conflict')

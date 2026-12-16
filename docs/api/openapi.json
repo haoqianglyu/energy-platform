@@ -14127,6 +14127,78 @@
         "title": "RuleDraftBody",
         "type": "object"
       },
+      "RuleFact": {
+        "properties": {
+          "alt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "「或者」里的第几组：同一组的要一起满足；null = 每条自成一组",
+            "title": "Alt"
+          },
+          "any": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "在第几处「或者」里：同一个数的几条满足一条（一组）就行；null = 非满足不可",
+            "title": "Any"
+          },
+          "blocks": {
+            "description": "因为它不成立，整条规则当时不成立。「或者」里有别的满足了就不算它",
+            "title": "Blocks",
+            "type": "boolean"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "成立 / 不成立；null = 当时没有可信的数据，判断不了",
+            "title": "Ok"
+          },
+          "text": {
+            "description": "判的是什么，例如「出口压力低于 0.6 MPa」。告警开着时触发那条按恢复值判，话也照恢复值说",
+            "title": "Text",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当时的读数，带单位；没有读数的（时间、设备状态）或当时没有可信数据 → null",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "text",
+          "value",
+          "ok",
+          "any",
+          "alt",
+          "blocks"
+        ],
+        "title": "RuleFact",
+        "type": "object"
+      },
       "RuleIssue": {
         "properties": {
           "code": {
@@ -14841,15 +14913,26 @@
         "additionalProperties": false,
         "examples": [
           {
-            "confirm": "出口压力偏低",
+            "seen_seq": 3,
+            "seen_status": "enabled",
             "seq": 2
           }
         ],
         "properties": {
-          "confirm": {
-            "description": "照抄规则名",
-            "maxLength": 200,
-            "title": "Confirm",
+          "seen_seq": {
+            "description": "上次读到的现行版本，含义同发布",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Seen Seq",
+            "type": "integer"
+          },
+          "seen_status": {
+            "description": "上次读到的 status，含义同发布",
+            "enum": [
+              "enabled",
+              "disabled"
+            ],
+            "title": "Seen Status",
             "type": "string"
           },
           "seq": {
@@ -14862,7 +14945,8 @@
         },
         "required": [
           "seq",
-          "confirm"
+          "seen_status",
+          "seen_seq"
         ],
         "title": "RuleRollbackBody",
         "type": "object"
@@ -15030,8 +15114,18 @@
               "value": 0.58
             },
             "device": "出口总管压力变送器",
+            "ended_at": "2026-12-16T10:55:00+08:00",
+            "facts": [
+              {
+                "blocks": false,
+                "ok": true,
+                "text": "出口压力低于 0.6 MPa",
+                "value": "0.58 MPa"
+              }
+            ],
             "id": 91,
             "kind": "fired",
+            "open": false,
             "seq": 3,
             "subject": "ai8-01"
           }
@@ -15056,7 +15150,7 @@
           },
           "detail": {
             "additionalProperties": true,
-            "description": "当时的读数、每个条件成不成立、停用原因等",
+            "description": "当时的读数、每个条件成不成立、停用原因等（原始记录）",
             "title": "Detail",
             "type": "object"
           },
@@ -15071,6 +15165,26 @@
             ],
             "description": "设备现在的名称；已移出或整站规则为 null",
             "title": "Device"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "触发的这一次什么时候结束（恢复或停用）；不是触发、还没结束、不知道 → null",
+            "title": "Ended At"
+          },
+          "facts": {
+            "description": "同一份判定过程，写成看得懂的话：第一条是触发，后面是各个条件。停用、设备移出没有",
+            "items": {
+              "$ref": "#/components/schemas/RuleFact"
+            },
+            "title": "Facts",
+            "type": "array"
           },
           "id": {
             "description": "记录 id",
@@ -15089,6 +15203,11 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "open": {
+            "description": "触发的这一次还没结束",
+            "title": "Open",
+            "type": "boolean"
           },
           "seq": {
             "description": "按第几版判的",
@@ -15109,7 +15228,10 @@
           "subject",
           "device",
           "alarm_id",
-          "detail"
+          "detail",
+          "facts",
+          "ended_at",
+          "open"
         ],
         "title": "RuleRun",
         "type": "object"
@@ -15127,8 +15249,18 @@
                   "value": 0.58
                 },
                 "device": "出口总管压力变送器",
+                "ended_at": "2026-12-16T10:55:00+08:00",
+                "facts": [
+                  {
+                    "blocks": false,
+                    "ok": true,
+                    "text": "出口压力低于 0.6 MPa",
+                    "value": "0.58 MPa"
+                  }
+                ],
                 "id": 91,
                 "kind": "fired",
+                "open": false,
                 "seq": 3,
                 "subject": "ai8-01"
               }
@@ -15279,12 +15411,21 @@
       "RuleVersionOut": {
         "examples": [
           {
+            "changes": [],
             "content": {
               "schema": "newco.rule/1"
             },
             "created_at": "2026-12-16T10:00:00+08:00",
             "created_by": "张工",
             "current": true,
+            "current_seq": 3,
+            "extras": [
+              [
+                "怎样算恢复",
+                "出口压力回到 0.62 MPa 以上，持续 2 分钟"
+              ]
+            ],
+            "issues": [],
             "note": "",
             "parts": [
               [
@@ -15298,6 +15439,19 @@
           }
         ],
         "properties": {
+          "changes": {
+            "description": "从现行版本换成这一版，会改什么：[哪一项, 现在, 换成]。就是现行版本，或内容一样 → 空",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
           "content": {
             "additionalProperties": true,
             "description": "这一版的内容",
@@ -15325,6 +15479,32 @@
             "description": "是不是现行版本",
             "title": "Current",
             "type": "boolean"
+          },
+          "current_seq": {
+            "description": "现行是第几版。回滚时当 seen_seq 带回来",
+            "title": "Current Seq",
+            "type": "integer"
+          },
+          "extras": {
+            "description": "一句人话里没说到的设置：[哪一项, 内容]",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "title": "Extras",
+            "type": "array"
+          },
+          "issues": {
+            "description": "按现在的设备重新校验这一版；有 error 就回滚不了",
+            "items": {
+              "$ref": "#/components/schemas/RuleIssue"
+            },
+            "title": "Issues",
+            "type": "array"
           },
           "note": {
             "description": "发布时填的备注",
@@ -15389,7 +15569,11 @@
           "created_by",
           "created_at",
           "content",
-          "parts"
+          "parts",
+          "extras",
+          "current_seq",
+          "changes",
+          "issues"
         ],
         "title": "RuleVersionOut",
         "type": "object"
@@ -29140,7 +29324,7 @@
     },
     "/api/admin/projects/{station_id}/automation/rules/{rid}/rollback": {
       "post": {
-        "description": "用第 seq 版的内容发一个新版本，先按现在的设备重新校验。启用 / 停用不变，草稿不动。审计 automation.rule_rollback。",
+        "description": "用第 seq 版的内容发一个新版本，先按现在的设备重新校验。启用 / 停用不变，草稿不动。看到的状态和现行版本要对得上，同发布。审计 automation.rule_rollback。",
         "operationId": "rule_rollback",
         "parameters": [
           {
@@ -29191,9 +29375,6 @@
             },
             "description": "Successful Response"
           },
-          "400": {
-            "description": "confirm 不是规则名（confirm_required）"
-          },
           "401": {
             "$ref": "#/components/responses/NotAuthenticated"
           },
@@ -29204,7 +29385,7 @@
             "description": "功能未开启（AUTOMATION_RULES），或项目 / 规则不存在、不在管辖范围"
           },
           "409": {
-            "description": "就是现行版本（state_changed）"
+            "description": "就是现行版本；规则刚被停用、启用、换了版本；或从没发布过（state_changed）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -29229,7 +29410,7 @@
     },
     "/api/admin/projects/{station_id}/automation/rules/{rid}/runs": {
       "get": {
-        "description": "新的在前，保留 180 天。",
+        "description": "新的在前，保留 180 天。触发的那条带上什么时候结束。",
         "operationId": "rule_runs",
         "parameters": [
           {
@@ -29504,7 +29685,7 @@
     },
     "/api/admin/projects/{station_id}/automation/rules/{rid}/versions/{seq}": {
       "get": {
-        "description": "内容和一句人话，看旧版本、回滚前核对用。",
+        "description": "内容和一句人话，看旧版本、回滚前核对用：换成这一版会改什么、现在还能不能用。",
         "operationId": "rule_version",
         "parameters": [
           {

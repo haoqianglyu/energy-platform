@@ -228,6 +228,10 @@ export const api = {
   deleteRule: (sid, rid, draft_rev) => req('DELETE', `/admin/projects/${sid}/automation/rules/${rid}?${qs({ draft_rev })}`),   // 只删得掉从没发布过的
   publishRule: (sid, rid, draft_rev, seen, note) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/publish`, { draft_rev, seen_status: seen.status, seen_seq: seen.seq, note }),   // seen = 用户看到的那条规则，状态或版本变了 → 409 state_changed。 {seq, summary, issues, rule}；422 rule_invalid 的问题在 e.items
   disableRule: (sid, rid, reason) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/disable`, { reason }),   // {ended, rule}
+  ruleVersions: (sid, rid, params = {}, opts) => req('GET', `/admin/projects/${sid}/automation/rules/${rid}/versions?${qs(params)}`, undefined, opts?.signal),
+  ruleVersion: (sid, rid, seq) => req('GET', `/admin/projects/${sid}/automation/rules/${rid}/versions/${seq}`),   // 多带 parts、extras、current_seq、changes（换成它会改什么）、issues
+  rollbackRule: (sid, rid, seq, seen) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/rollback`, { seq, seen_status: seen.status, seen_seq: seen.seq }),   // seen 同发布：对不上 409 state_changed
+  ruleRuns: (sid, rid, params = {}, opts) => req('GET', `/admin/projects/${sid}/automation/rules/${rid}/runs?${qs(params)}`, undefined, opts?.signal),
   enableRule: (sid, rid) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/enable`),
   // 孪生图页签（组态孪生图 PR-6；接口见 newco/api_admin_twin.py）。src = { source } 或 { seq }；写操作都带 draft_rev（409 draft_conflict）
   twin: (sid) => req('GET', `/admin/projects/${sid}/twin`),

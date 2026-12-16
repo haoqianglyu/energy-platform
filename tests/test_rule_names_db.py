@@ -100,7 +100,7 @@ class RuleNamesApiTest(RulesApiBase):
         self.req("A", "POST", at + "/publish", {"draft_rev": 3}, 201)
         (_, say), = self.everywhere(rule)
         self.assertIn("低于 0.5 MPa", say)
-        self.req("A", "POST", at + "/rollback", {"seq": 1, "confirm": "zz 夜里压力偏低"}, 201)
+        self.req("A", "POST", at + "/rollback", {"seq": 1}, 201)
         self.assertEqual(self.everywhere(rule), {("zz 夜里压力偏低", self.say)})
 
     def test_never_shows_other_stations_or_drafts(self):

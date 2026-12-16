@@ -167,7 +167,7 @@
 | 存草稿 / 丢草稿 | `PUT / DELETE …/rules/{rid}/draft` | 丢草稿只用于发布过的规则；带 `draft_rev`，不一致 409（同 `api_admin_twin.py:473`） |
 | 发布 | `POST …/rules/{rid}/publish` | 带 `draft_rev` 和看到的状态、版本（`seen_status`、`seen_seq`），不一致 409：停用、回滚不动 `draft_rev`，免得把别人刚停用的又启用；全量校验 → 新版本（`seq` = max+1）→ `published_id` → 清草稿 → `enabled`；返回摘要和提醒；审计 `automation.rule_publish` |
 | 版本列表 | `GET …/rules/{rid}/versions` | 页码分页 |
-| 回滚 | `POST …/rules/{rid}/rollback {seq, confirm}` | `confirm` = 规则名；用旧内容发新版本，`rollback_of`；旧内容先重跑校验 |
+| 回滚 | `POST …/rules/{rid}/rollback {seq, seen_status, seen_seq}` | 看到的状态、版本对不上 409，同发布（退错了可以再退，不要求照抄规则名）；用旧内容发新版本，`rollback_of`；旧内容先重跑校验；启用 / 停用和草稿不变 |
 | 停用 / 启用 | `POST …/rules/{rid}/disable {reason}`、`/enable` | 停用：同一事务里恢复本规则开着的告警、写 `auto_rule_run(kind = disabled, alarm_id)`、清状态；**这类恢复不发恢复通知**（§6.4）；启用：从 `idle` 重新计时 |
 | 删除草稿 | `DELETE …/rules/{rid}` | 只限从没发布过的规则，真删；有任何版本 → 409（发布过的只能停用：历史告警靠编号显示规则名）。谁能改规则谁就能删，不限创建人；审计 `automation.rule_delete`，记规则名和一句人话 |
 
@@ -387,7 +387,7 @@ sentence(content, names) -> str
 | 告警详情通知栏 | 现有 `/alarms/:id` | 发到哪些群、状态、「通知未送达」；`ur_` 告警显示规则名和链接 | N5 |
 | 项目「自动化」页签 | `/projects/:id?tab=automation` | 「本站规则」列表（新建、启停、近 7 天次数）；心跳过期提示 | R6 |
 | 搭建页 | `/projects/:id/automation/rules/:rid` | 「当 / 并且 / 就」三段、一句人话、自动保存、发布对话框；「发到哪」显示「待定」；选「提示」级时提示「提示级不会即时通知，只在告警中心显示」 | R6 |
-| 版本、运行记录 | 搭建页的抽屉 / 页签 | 版本列表、回滚；运行记录（读数、条件真假、动作结果、关联告警） | R7 |
+| 版本、触发记录 | 规则页头下面的「设置 / 版本 / 触发记录」（地址栏 `?view=`），只读角色也能看；列表点规则名、触发次数进来 | 版本列表，点开看这一版的话、恢复和标题、换成它会改什么；退回确认（改什么、现在还能不能用）；触发记录（什么时候触发、当时读数、什么时候结束、缺什么数据判断不了、每个条件成不成立） | R7 |
 | 回放面板 | 搭建页右侧（手机在底部抽屉） | 次数、时长、电量、逐次清单 | R8 |
 | 从模板新建、生产日历、内置规则只读列表 | 「自动化」页签内 | 模板选择对话框；本项目例外日；内置规则表 | R10 |
 
@@ -473,7 +473,7 @@ sentence(content, names) -> str
 
 **N6a / N6b 防刷屏。** 6.3、6.4 标 N6 的各行；**N6b 合入时**才把 `FULL_SPAM_GUARD` 改成 True（与 §0、§9 一致：整套防刷屏合完才放开）。N6b 合入前 N3 对 `recovered` / `escalate` 任务一律标 `skipped/before_n6`（见 N3 段）。关键测试（每条规格一条，时钟取库 `now()`，测试里用可注入的「库时间」）：60 秒第 3 条起合并；第 16 条排队、超额合成「另有 N 条」；静默时段重要级攒到 07:00；08:00 一般级汇总（含「`ur_` 无通知动作不进汇总」「模拟站不进」）；排队 30 分钟转汇总；严重未确认 30 分钟 / 2 小时各一次、确认后不提醒；**规则线程心跳过期时 `ur_` 严重告警不升级**；恢复 5 分钟内重开不发、没发过的不发；**停用规则导致的恢复不发恢复通知**。回退同 N3。
 
-**R7 版本 / 回滚 / 运行记录页。** `VersionsDrawer.vue`、`RunTable.vue`。截图：回滚确认、运行记录展开。回退：开关关。
+**R7 版本 / 回滚 / 运行记录页。** `RuleVersions.vue`、`RuleRollbackDialog.vue`、`RuleRuns.vue`。接口补：版本详情带 `extras`、`current_seq`、`changes`、`issues`；回滚核对看到的状态和版本；运行记录带 `facts`（每个条件写成话、当时读数、成不成立）、`ended_at`、`open`。截图：版本、退回确认、触发记录。回退：开关关。
 
 **R8 回放。** §7 的接口和 `jobs` 线程；`ReplayPanel.vue`。关键测试：回放结果与逐步喂 `step` 一致；90 秒返回部分；429；取消；回放不写 `alarm`、`notify_delivery`。回退：`AUTOMATION_REPLAY=0`。
 

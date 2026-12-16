@@ -40,7 +40,8 @@ _F = R._F
 _V = {"seq": 3, "current": True, "summary": "连续多久：5 分钟 → 10 分钟", "sentence": "出口压力低于 0.6 MPa，连续 10 分钟，就产生一条严重级告警。",
       "note": "", "rollback_of_seq": None, "created_by": "张工", "created_at": "2026-12-16T10:00:00+08:00"}
 _RUN = {"id": 91, "at": "2026-12-16T10:42:00+08:00", "kind": "fired", "seq": 3, "subject": "ai8-01", "device": "出口总管压力变送器", "alarm_id": 1203,
-        "detail": {"value": 0.58, "limit": 0.6, "ok": True}}
+        "detail": {"value": 0.58, "limit": 0.6, "ok": True}, "facts": [{"text": "出口压力低于 0.6 MPa", "value": "0.58 MPa", "ok": True, "any": None, "alt": None, "blocks": False}],
+        "ended_at": "2026-12-16T10:55:00+08:00", "open": False}
 
 
 class RuleVersion(BaseModel):
@@ -60,9 +61,14 @@ class RuleVersionPage(listing.Page[RuleVersion]):
 
 
 class RuleVersionOut(RuleVersion):
-    model_config = ConfigDict(json_schema_extra={"examples": [{**_V, "content": {"schema": rule_schema.SCHEMA}, "parts": [["出口压力低于 0.6 MPa", "b"]]}]})
+    model_config = ConfigDict(json_schema_extra={"examples": [{**_V, "content": {"schema": rule_schema.SCHEMA}, "parts": [["出口压力低于 0.6 MPa", "b"]],
+        "extras": [["怎样算恢复", "出口压力回到 0.62 MPa 以上，持续 2 分钟"]], "current_seq": 3, "changes": [], "issues": []}]})
     content: dict[str, Any] = _F("这一版的内容")
     parts: list[R.Pair] | None = _F("一句人话，分段，设备名是现在的")
+    extras: list[R.Pair] = _F("一句人话里没说到的设置：[哪一项, 内容]")
+    current_seq: int = _F("现行是第几版。回滚时当 seen_seq 带回来")
+    changes: list[R.Change] = _F("从现行版本换成这一版，会改什么：[哪一项, 现在, 换成]。就是现行版本，或内容一样 → 空")
+    issues: list[R.RuleIssue] = _F("按现在的设备重新校验这一版；有 error 就回滚不了")
 
 
 class RulePublishBody(BaseModel):
@@ -82,9 +88,10 @@ class RulePublishOut(BaseModel):
 
 
 class RuleRollbackBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"seq": 2, "confirm": "出口压力偏低"}]})
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"seq": 2, "seen_status": "enabled", "seen_seq": 3}]})
     seq: int = _F("用第几版的内容", ge=1, le=2**31 - 1)
-    confirm: str = _F("照抄规则名", max_length=200)
+    seen_status: Literal["enabled", "disabled"] = _F("上次读到的 status，含义同发布")
+    seen_seq: int = _F("上次读到的现行版本，含义同发布", ge=1, le=2**31 - 1)
 
 
 class RuleDisableBody(BaseModel):
@@ -98,6 +105,15 @@ class RuleDisableOut(BaseModel):
     rule: R.RuleOut = _F("停用后的规则")
 
 
+class RuleFact(BaseModel):
+    text: str = _F("判的是什么，例如「出口压力低于 0.6 MPa」。告警开着时触发那条按恢复值判，话也照恢复值说")
+    value: str | None = _F("当时的读数，带单位；没有读数的（时间、设备状态）或当时没有可信数据 → null")
+    ok: bool | None = _F("成立 / 不成立；null = 当时没有可信的数据，判断不了")
+    any: int | None = _F("在第几处「或者」里：同一个数的几条满足一条（一组）就行；null = 非满足不可")
+    alt: int | None = _F("「或者」里的第几组：同一组的要一起满足；null = 每条自成一组")
+    blocks: bool = _F("因为它不成立，整条规则当时不成立。「或者」里有别的满足了就不算它")
+
+
 class RuleRun(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_RUN]})
     id: int = _F("记录 id")
@@ -108,7 +124,10 @@ class RuleRun(BaseModel):
     subject: str = _F("触发的设备编码；整站规则为空串")
     device: str | None = _F("设备现在的名称；已移出或整站规则为 null")
     alarm_id: int | None = _F("对应的告警")
-    detail: dict[str, Any] = _F("当时的读数、每个条件成不成立、停用原因等")
+    detail: dict[str, Any] = _F("当时的读数、每个条件成不成立、停用原因等（原始记录）")
+    facts: list[RuleFact] = _F("同一份判定过程，写成看得懂的话：第一条是触发，后面是各个条件。停用、设备移出没有")
+    ended_at: str | None = _F("触发的这一次什么时候结束（恢复或停用）；不是触发、还没结束、不知道 → null")
+    open: bool = _F("触发的这一次还没结束")
 
 
 class RuleRunPage(listing.CursorPage[RuleRun]):
@@ -152,6 +171,14 @@ def _version(c, rid: int, where: str, v) -> tuple | None:
     return c.execute(f"SELECT id, seq, content FROM auto_rule_version WHERE rule_id = %s AND {where} = %s", (rid, v)).fetchone()
 
 
+def _seen(r: dict, seq: int | None, body, what: str) -> None:
+    """规则的状态和现行版本要和用户看到的一样，不一样就拒绝：停用、启用、换版本都不动 draft_rev。"""
+    if r["status"] != body.seen_status:
+        raise ApiError(409, ("规则刚被停用了" if r["status"] == "disabled" else "规则的状态刚变了") + f"，请刷新，看过现在的情况再{what}", "state_changed")
+    if seq != body.seen_seq:
+        raise ApiError(409, f"现行版本刚变成第 {seq} 版，请刷新，看过现在的情况再{what}", "state_changed")
+
+
 def _insert(c, request, st: dict, rid: int, old: dict | None, content: dict, names, note: str, rollback_of: int | None) -> tuple[int, int, str]:
     """写一个新版本 → (版本 id, 第几版, 摘要)。规则行已锁住，seq 不会撞。"""
     what = rule_core.summary(old, content, names)
@@ -176,10 +203,7 @@ def rule_publish(station_id: R.Sid, rid: R.Rid, body: RulePublishBody, request: 
             raise ApiError(409, "没有改动可以发布", "state_changed")
         old = _version(c, rid, "id", r["published_id"]) if r["published_id"] else None
         seq = old and old[1]
-        if r["status"] != body.seen_status:
-            raise ApiError(409, ("规则刚被停用了" if r["status"] == "disabled" else "规则的状态刚变了") + "，请刷新，看过现在的情况再发布", "state_changed")
-        if seq != body.seen_seq:
-            raise ApiError(409, f"现行版本刚变成第 {seq} 版，请刷新，看过现在的情况再发布", "state_changed")
+        _seen(r, seq, body, "发布")
         _room(c, st, rid)
         issues, names = _check(c, st, r["draft"])
         vid, seq, what = _insert(c, request, st, rid, old and old[2], r["draft"], names, body.note, None)
@@ -191,23 +215,22 @@ def rule_publish(station_id: R.Sid, rid: R.Rid, body: RulePublishBody, request: 
 
 
 @router.post(BASE + "/rollback", status_code=201, tags=[T.AUTOMATION], response_model=RulePublishOut, summary="回滚规则",
-             responses=R._errs(_400="confirm 不是规则名（confirm_required）", _409="就是现行版本（state_changed）",
+             responses=R._errs(_409="就是现行版本；规则刚被停用、启用、换了版本；或从没发布过（state_changed）",
                                _422="旧内容现在有错，例如设备已移出（rule_invalid，detail 是问题清单）"), openapi_extra=R._doc(True))
 def rule_rollback(station_id: R.Sid, rid: R.Rid, body: RuleRollbackBody, request: Request):
-    """用第 seq 版的内容发一个新版本，先按现在的设备重新校验。启用 / 停用不变，草稿不动。审计 automation.rule_rollback。"""
+    """用第 seq 版的内容发一个新版本，先按现在的设备重新校验。启用 / 停用不变，草稿不动。看到的状态和现行版本要对得上，同发布。审计 automation.rule_rollback。"""
     with A.pool.connection() as c, c.transaction():
         st, sc = R.station(c, request, True)
         r = _lock(c, st, rid)
-        if body.confirm.strip() != r["name"]:
-            raise ApiError(400, "confirm 要照抄规则名", "confirm_required")
+        old = _version(c, rid, "id", r["published_id"]) if r["published_id"] else None
+        _seen(r, old and old[1], body, "退回")
         src = _version(c, rid, "seq", body.seq)
         if src is None:
             raise ApiError(404, "版本不存在", "not_found")
         if src[0] == r["published_id"]:
             raise ApiError(409, f"第 {body.seq} 版就是现行版本", "state_changed")
         issues, names = _check(c, st, src[2])
-        old = _version(c, rid, "id", r["published_id"])
-        vid, seq, what = _insert(c, request, st, rid, old[2], src[2], names, f"回滚到第 {body.seq} 版", src[0])
+        vid, seq, what = _insert(c, request, st, rid, old[2], src[2], names, f"退回到第 {body.seq} 版", src[0])
         c.execute("UPDATE auto_rule SET published_id = %s WHERE id = %s", (vid, rid))
         audit(c, request, "automation.rule_rollback", "auto_rule", rid,
               {"name": r["name"], "seq": seq, "rollback_of_seq": body.seq, "from_seq": old[1], "summary": what}, station_id=st["id"])
@@ -277,26 +300,49 @@ def rule_versions(station_id: R.Sid, rid: R.Rid, request: Request, params: listi
 
 @router.get(BASE + "/versions/{seq}", tags=[T.AUTOMATION], response_model=RuleVersionOut, summary="规则的一个版本", responses=R._errs(), openapi_extra=R._doc())
 def rule_version(station_id: R.Sid, rid: R.Rid, seq: Seq, request: Request):
-    """内容和一句人话，看旧版本、回滚前核对用。"""
+    """内容和一句人话，看旧版本、回滚前核对用：换成这一版会改什么、现在还能不能用。"""
     with A.pool.connection() as c:
         st, args = _open(c, request, rid)
-        row = c.execute(f"SELECT {V_SQL}, v.content FROM {V_FROM} WHERE v.rule_id = %(rid)s AND v.seq = %(seq)s", {**args, "seq": seq}).fetchone()
+        row = c.execute(f"SELECT {V_SQL}, v.content, p.seq, p.content FROM {V_FROM} JOIN auto_rule_version p ON p.id = r.published_id AND p.rule_id = r.id WHERE v.rule_id = %(rid)s AND v.seq = %(seq)s", {**args, "seq": seq}).fetchone()
         if row is None:
             raise ApiError(404, "版本不存在", "not_found")
-        return {**_vout(row[:-1]), "content": row[-1], "parts": R.say(row[-1], rule_data.load_site(c, st["id"]).names())}
+        site, (*v, content, cur_seq, cur) = rule_data.load_site(c, st["id"]), row
+        names, now = site.names(), c.execute("SELECT now() AT TIME ZONE %s", (st["tz"],)).fetchone()[0]
+        return {**_vout(v), "content": content, "parts": R.say(content, names), "extras": rule_core.extras(content, names), "current_seq": cur_seq,
+                "changes": rule_core.changes(cur, content, names), "issues": rule_schema.check(content, rule_data.context(c, site, now))}
+
+
+# 触发的那条什么时候结束：看它后面同一台设备的下一条。是这条告警的恢复 / 停用 → 那时候；后面没有了、或说的是别的告警 → 看告警本身；
+# 又是同一条告警触发（合并窗口里重开）= 中间结束的那次没记，不知道。
+# 停用时没有开着的告警也会记一行，subject 是空串，和整站规则的一样：那一行没有结束任何告警，不看。
+# 告警清理掉以后编号变空：用 IS DISTINCT FROM 比，空的也比得出真假。
+# 只查这一页的，不放进列表的 FROM：那里还要拿去数总数
+ENDS_SQL = """SELECT x.id, CASE WHEN n.kind IS NULL OR n.alarm_id IS DISTINCT FROM x.alarm_id THEN a.ended_at WHEN n.kind IN ('cleared', 'disabled') THEN n.at END, (n.kind IS NULL OR n.alarm_id IS DISTINCT FROM x.alarm_id) AND a.id IS NOT NULL AND a.ended_at IS NULL
+  FROM auto_rule_run x LEFT JOIN alarm a ON a.id = x.alarm_id AND a.station_id = x.station_id
+  LEFT JOIN LATERAL (SELECT y.kind, y.at, y.alarm_id FROM auto_rule_run y WHERE y.rule_id = x.rule_id AND y.subject = x.subject AND (y.at, y.id) > (x.at, x.id)
+    AND (y.kind IN ('fired', 'suppressed', 'cleared') OR y.kind = 'disabled' AND (y.subject <> '' OR y.alarm_id = x.alarm_id)) ORDER BY y.at, y.id LIMIT 1) n ON true
+  WHERE x.id = ANY(%s) AND x.kind IN ('fired', 'suppressed')"""
 
 
 @router.get(BASE + "/runs", tags=[T.AUTOMATION], response_model=RuleRunPage, summary="规则的运行记录", responses=R._errs(_400="游标不对（invalid_cursor）"), openapi_extra=R._doc())
 def rule_runs(station_id: R.Sid, rid: R.Rid, request: Request,
               kind: Literal["fired", "cleared", "skipped_unknown", "suppressed", "action_failed", "disabled"] | None = Query(None, description="只看某一种"),
               params: listing.CursorParams = Depends(listing.cursor_params)):
-    """新的在前，保留 180 天。"""
-    def row(x: tuple) -> dict:
-        return {"id": x[0], "at": R.iso(x[1]), "kind": x[2], "seq": x[3], "subject": x[4], "device": x[5], "alarm_id": x[6], "detail": x[7]}
+    """新的在前，保留 180 天。触发的那条带上什么时候结束。"""
     with A.pool.connection() as c:
-        _, args = _open(c, request, rid)
-        return listing.fetch_cursor(
-            c, cols="x.id, x.at, x.kind, v.seq, x.subject, d.name, x.alarm_id, x.detail",
+        st, args = _open(c, request, rid)
+        site = rule_data.load_site(c, st["id"])
+        names, ids = site.names(), {d.code: i for i, d in site.devices.items()}
+
+        def row(x: tuple) -> dict:
+            return {"id": x[0], "at": R.iso(x[1]), "kind": x[2], "seq": x[3], "subject": x[4], "device": x[5], "alarm_id": x[6], "detail": x[7],
+                    "facts": rule_core.facts(x[8], ids.get(x[4]), x[7], names), "ended_at": None, "open": False}
+        page = listing.fetch_cursor(
+            c, cols="x.id, x.at, x.kind, v.seq, x.subject, d.name, x.alarm_id, x.detail, v.content",
             from_sql="auto_rule_run x JOIN auto_rule_version v ON v.id = x.version_id AND v.rule_id = x.rule_id LEFT JOIN device d ON d.station_id = x.station_id AND d.code = x.subject",
             conds=["x.rule_id = %(rid)s", "x.station_id = %(sid)s", "x.kind = %(kind)s" if kind else None], args={**args, "kind": kind},
             sort="-at", keys=(listing.SortKey("x.at", True, "time"), listing.SortKey("x.id", True)), params=params, row=row)
+        ends = {i: (R.iso(at), is_open) for i, at, is_open in c.execute(ENDS_SQL, ([x["id"] for x in page["items"]],)).fetchall()}
+        for x in page["items"]:
+            x["ended_at"], x["open"] = ends.get(x["id"], (None, False))
+        return page

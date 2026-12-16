@@ -1,6 +1,7 @@
 <script setup>
-// 规则搭建页（自动化 A 期 R6b、R6c；设计图 3、4、5、8、9）：「当 / 并且 / 就」三段，改了自动存草稿。只有能改规则的人能编辑，别人打开只看一句人话。
+// 规则搭建页（自动化 A 期 R6b、R6c、R7；设计图 3、4、5、8、9）：「当 / 并且 / 就」三段，改了自动存草稿。只有能改规则的人能编辑，别人打开只看一句人话。
 // - 一句人话、问题清单用服务端存完回的，前端不另算一套；存着的这一小会儿显示「更新中」。
+// - 发布过的规则多两页：版本、触发记录（地址栏 ?view=）。只是把设置那一页藏起来，草稿照样接着存。
 // - 保存器和节奏同孪生图编辑器（saver.js / autosave.js），停手 0.8 秒存；别人也改了（409）让人选用谁的；离开页面前先存完。
 import { computed, h, onBeforeUnmount, onMounted, onUnmounted, provide, ref, shallowRef, toRaw, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
@@ -21,6 +22,9 @@ import TimeField from '../components/automation/TimeField.vue'
 import RuleLeaf from '../components/automation/RuleLeaf.vue'
 import RuleChanges from '../components/automation/RuleChanges.vue'
 import RulePublishDialog from '../components/automation/RulePublishDialog.vue'
+import RuleRollbackDialog from '../components/automation/RuleRollbackDialog.vue'
+import RuleRuns from '../components/automation/RuleRuns.vue'
+import RuleVersions from '../components/automation/RuleVersions.vue'
 import { api, draftConflict } from '../api.js'
 import { INK, SEV, STATUS, oneLine, ruleErr, when } from '../automation.js'
 import { crumb } from '../crumb.js'
@@ -45,6 +49,7 @@ const saver = shallowRef(newSaver(cur))
 const newAutos = () => makeAutosave(() => (saver.value.status === 'conflict' ? 'conflict' : save()), 800)
 let autos = newAutos()   // 计时器和保存器一样，每打开一次换一个：上一条等完了再停，停的是它自己的
 const dirty = ref(false), cfBusy = ref(false)
+const back = shallowRef(null), backBusy = ref(false)   // back：{ sid, rid, seq, cur } 正要退回哪一版，cur = 哪一次打开的规则
 const pubOpen = ref(false), pubBusy = ref(false), pubAt = shallowRef(null), ask = ref(null)   // pubAt：发布弹窗是给哪一次打开的规则（cur）开的；ask：{ del（删除，从没发布过的）, busy, err }
 function take(d) { said.value = d.sentence; issues.value = d.issues; hasDraft.value = d.content !== null; changes.value = d.changes }
 async function save(overwrite) {
@@ -68,7 +73,7 @@ function show(r) {
 }
 async function load() {
   const at = cur = { sid: +route.params.id, rid: +route.params.rid }
-  autos.stop(); autos = newAutos(); saver.value.again = false; saver.value = newSaver(at); cfBusy.value = false; error.value = null; content.value = rule.value = ren.value = ask.value = null; pubOpen.value = pubBusy.value = false; dirty.value = false
+  autos.stop(); autos = newAutos(); saver.value.again = false; saver.value = newSaver(at); cfBusy.value = false; error.value = null; content.value = rule.value = ren.value = ask.value = null; pubOpen.value = pubBusy.value = backBusy.value = false; back.value = null; dirty.value = false
   try {
     const [r, p] = await Promise.all([api.rule(at.sid, at.rid), api.project(at.sid).catch(() => null)])
     const l = r.can_edit ? (await api.ruleLibrary(at.sid)).devices : []
@@ -203,6 +208,33 @@ async function drop() {
     if (conflicted(e)) ask.value = null; else { Object.assign(a, { busy: false, err: ruleErr(e, what) }); rearm() }   // 没丢成：没存的改动还在，接着存
   }
 }
+// ---------- 版本、触发记录、退回 ----------
+const view = computed(() => (rule.value?.seq && ['versions', 'runs'].includes(route.query.view) ? route.query.view : 'edit'))
+const VIEWS = computed(() => [['edit', rule.value.can_edit ? '设置' : '内容'], ['versions', '版本'], ['runs', '触发记录']])
+const go = (k) => router.replace({ query: { ...route.query, view: k === 'edit' ? undefined : k } })
+/** 先把没存的草稿存完（退回后整页换成服务端的样子，没存的会丢），再弹确认 */
+async function rollback(seq) {
+  const at = cur
+  if (backBusy.value) return
+  backBusy.value = true
+  try {
+    const ok = await flush()
+    if (at !== cur) return
+    if (ok) back.value = { ...at, seq, cur: at }
+    else { rearm(); if (saver.value.status === 'conflict') cfOpen.value = true; else toast.error('草稿还没存上，先别退回') }
+  } finally { if (at === cur) backBusy.value = false }
+}
+function wentBack(r, at) {
+  const say = `第 ${at.seq} 版的内容，现在是第 ${r.seq} 版`
+  if (at.cur !== cur) return void toast.success(`「${r.rule.name}」已退回到${say}`)
+  back.value = null; show(r.rule); toast.success(`已退回到${say}`)
+}
+/** 返回 true = 页面已经换成别的规则，这边提示过了。别人刚改过：弹窗自己重新读，后面这一页也换成现在的（草稿都存过了，没有要丢的） */
+function notBack(e, at) {
+  if (at.cur !== cur) { toast.error(`没有退回到第 ${at.seq} 版：${ruleErr(e, '退回')}`); return true }
+  if (e?.code === 'state_changed') api.rule(at.sid, at.rid).then((r) => { if (at.cur === cur && !pending.value && saver.value.status !== 'conflict') show(r) }, () => {})
+  return false
+}
 const Step = (p) => h('span', { class: 'flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg bg-primary px-2 font-serif text-base font-semibold text-primary-foreground' }, p.t)
 Step.props = ['t']
 const SEVBG = { critical: 'bg-destructive/12 font-medium text-destructive', warning: 'bg-warning/15 font-medium text-warning-ink', info: 'bg-secondary font-medium text-foreground' }
@@ -210,7 +242,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
 </script>
 
 <template>
-  <div class="flex flex-col gap-5" :class="content && state === 'error' ? 'max-md:pb-36' : 'max-md:pb-20'" data-testid="rule-builder">
+  <div class="flex flex-col gap-5" :class="view !== 'edit' ? '' : content && state === 'error' ? 'max-md:pb-36' : 'max-md:pb-20'" data-testid="rule-builder">
     <router-link :to="`/projects/${route.params.id}?tab=automation`" class="flex w-fit items-center gap-1 text-sm text-muted-foreground max-md:min-h-10"><ArrowLeft class="size-4" />自动化</router-link>
 
     <div v-if="error" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="rule-error"><span>加载失败：{{ ruleErr(error, '加载') }}</span><Button size="sm" variant="outline" @click="load">重试</Button></div>
@@ -225,9 +257,9 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
             <span class="ac-badge" :data-ac="STATUS[rule.status][1]">{{ STATUS[rule.status][0] }}</span>
             <span v-if="rule.seq && hasDraft" class="ac-badge" data-ac="warning" data-testid="rule-has-draft">有未发布的改动</span>
           </div>
-          <p class="mt-1 text-sm text-muted-foreground" data-testid="rule-about">{{ !rule.seq ? '这条规则还没发布过，发布后才开始判断。' : rule.status === 'disabled' ? `停用中，不判断。停用前是第 ${rule.seq} 版。` : `现在生效的是第 ${rule.seq} 版。${!rule.can_edit ? '' : hasDraft ? `下面是草稿${changes?.length ? `，改了 ${changes.length} 处` : ''}，发布后才生效。` : '改动先存成草稿，发布后才生效。'}` }}</p>
+          <p class="mt-1 text-sm text-muted-foreground" data-testid="rule-about">{{ !rule.seq ? '这条规则还没发布过，发布后才开始判断。' : rule.status === 'disabled' ? `停用中，不判断。停用前是第 ${rule.seq} 版。` : `现在生效的是第 ${rule.seq} 版。${!rule.can_edit || view !== 'edit' ? '' : hasDraft ? `下面是草稿${changes?.length ? `，改了 ${changes.length} 处` : ''}，发布后才生效。` : '改动先存成草稿，发布后才生效。'}` }}</p>
         </div>
-        <div v-if="content" class="flex items-center gap-2 text-sm max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-t max-md:bg-background max-md:px-4 max-md:py-2 max-md:[&>button]:h-11 max-md:[&>button]:px-3" :class="state === 'error' && 'max-md:flex-wrap max-md:justify-end'" data-testid="rule-bar">
+        <div v-if="content && view === 'edit'" class="flex items-center gap-2 text-sm max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-20 max-md:border-t max-md:bg-background max-md:px-4 max-md:py-2 max-md:[&>button]:h-11 max-md:[&>button]:px-3" :class="state === 'error' && 'max-md:flex-wrap max-md:justify-end'" data-testid="rule-bar">
           <div class="mr-auto min-w-0 md:mr-2" :class="state === 'error' && 'max-md:basis-full'" role="status" data-testid="rule-state">
           <span v-if="state === 'saved'" class="flex items-center gap-1 text-muted-foreground"><Check class="size-4 text-success-ink" />草稿已保存 {{ savedAt }}</span>
           <span v-else-if="state === 'error'" class="flex items-center gap-2 text-destructive"><span>没存上：{{ ruleErr(saver.error, '保存') }}</span><Button size="sm" variant="outline" class="max-md:h-10" @click="save()">重试</Button></span>
@@ -240,14 +272,24 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
         </div>
       </div>
 
-      <section class="flex gap-3 rounded-xl border bg-card px-4 py-4 md:px-5">
+      <div v-if="rule.seq" class="inline-flex h-9 w-fit max-w-full items-center rounded-md border p-0.5 max-md:h-12 max-md:w-full" role="group" aria-label="看什么" data-testid="rule-views">
+        <button v-for="[k, t] in VIEWS" :key="k" type="button" :aria-pressed="view === k" :data-testid="`view-${k}`" class="h-full shrink-0 rounded-[5px] px-4 text-sm whitespace-nowrap max-md:flex-1 max-md:px-1" :class="view === k ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground'" @click="go(k)">{{ t }}</button>
+      </div>
+      <div v-if="content && view !== 'edit' && ['error', 'conflict'].includes(state)" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert" data-testid="rule-unsaved">
+        <template v-if="state === 'error'"><span>草稿没存上：{{ ruleErr(saver.error, '保存') }}</span><Button size="sm" variant="outline" class="max-md:h-10" @click="save()">重试</Button></template>
+        <template v-else><span>草稿没存上：别人刚改过这份草稿。</span><Button size="sm" variant="outline" class="max-md:h-10" @click="cfOpen = true">看看怎么办</Button></template>
+      </div>
+      <RuleVersions v-if="view === 'versions'" :key="`v${rule.id}-${rule.seq}`" :sid="+route.params.id" :rid="rule.id" :can-edit="rule.can_edit" :busy="backBusy" @back="rollback" />
+      <RuleRuns v-else-if="view === 'runs'" :key="`r${rule.id}`" :sid="+route.params.id" :rid="rule.id" />
+
+      <section v-show="view === 'edit'" class="flex gap-3 rounded-xl border bg-card px-4 py-4 md:px-5">
         <Quote class="mt-1 size-5 shrink-0 text-muted-foreground" />
         <div class="min-w-0"><div class="text-[13px] text-muted-foreground">这条规则的意思{{ content ? (pending ? '（更新中…）' : '（跟着下面的设置自动变）') : '' }}</div>
           <p v-if="content ? said : rule.parts" class="mt-1 text-base leading-7 break-words md:text-lg md:leading-8" :class="pending && 'opacity-60'" data-testid="rule-sentence"><span v-for="([x, s], i) in content ? said : rule.parts" :key="i" :class="INK[s]">{{ x }}</span></p>
           <p v-else class="mt-1 text-base leading-7 text-muted-foreground" data-testid="rule-sentence-none">填完下面的设置，这里会用一句话说清楚。</p></div>
       </section>
 
-      <div v-if="content" class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div v-if="content" v-show="view === 'edit'" class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <div class="flex min-w-0 flex-col gap-4">
           <section class="rounded-xl border bg-card">
             <div :class="HEAD"><Step t="当" /><h2 class="text-base font-semibold">出现什么情况</h2></div>
@@ -343,6 +385,7 @@ const FIELD = 'flex min-w-0 flex-col gap-1.5 text-sm', HEAD = 'flex flex-wrap it
     </template>
 
     <RulePublishDialog v-model:open="pubOpen" :rule="rule" :at="pubAt" :rev="saver.rev" :said="said" :changes="changes" :warns="warns.map(line)" :on-done="published" :on-fail="notPublished" />
+    <RuleRollbackDialog :at="back" :on-done="wentBack" :on-fail="notBack" @close="back = null" />
     <Dialog :open="!!ask" @update:open="(v) => { if (!v && !ask?.busy) ask = null }">
       <DialogContent v-if="ask" :class="['sm:max-w-md', SHEET, CLOSE_BIG]" data-testid="rule-drop">
         <DialogHeader><DialogTitle>{{ ask.del ? `删除草稿「${rule.name}」？` : '丢弃草稿？' }}</DialogTitle><DialogDescription>{{ ask.del ? '这条规则还没发布过，删了就没有了，不能恢复。' : `回到第 ${rule.seq} 版，还没发布的改动都不要了，不能恢复。现在生效的不受影响。` }}</DialogDescription></DialogHeader>

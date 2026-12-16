@@ -107,7 +107,7 @@ class RulesApiBase(unittest.TestCase):
         cl.cookies.set(self.auth.COOKIE, self.tok[who])
         if body is not None:
             kw["json"] = body
-            if path.endswith("/publish") and "draft_rev" in body and "seen_status" not in body:   # 没写看到的状态：就当看到的是最新的
+            if path.endswith(("/publish", "/rollback")) and body.keys() & {"draft_rev", "seq"} and "seen_status" not in body:   # 没写看到的状态：就当看到的是最新的
                 kw["json"] = {**seen(self.q, path.split("/")[-2]), **body}
         r = cl.request(method, path if path.startswith("/api") else f"/api/admin/projects/{sid or self.s1}/automation{path}", **kw)
         if want:

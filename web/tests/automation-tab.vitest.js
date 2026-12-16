@@ -35,7 +35,8 @@ const page = (q = {}) => { const hit = rows.filter((r) => !q.status || r.status 
   return { items: hit, page: 1, page_size: 20, total: hit.length, can_edit: true, judging: true, judged_at: '2026-12-16T02:00:00Z',
     counts: Object.fromEntries(['draft', 'enabled', 'disabled'].map((k) => [k, rows.filter((r) => r.status === k).length])), ...extra } }
 const mounted = []
-const tab = async () => { const w = mount(AutomationTab, { props: { project: { id: 9 } }, attachTo: document.body }); mounted.push(w); await settle(); return w }
+const tab = async () => { const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
+  const w = mount(AutomationTab, { props: { project: { id: 9 } }, global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w }
 async function route(path, comp, pattern) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: pattern, component: comp }, { path: '/:p(.*)*', component: { render: () => null } }] })
   router.push(path); await router.isReady()

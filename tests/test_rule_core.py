@@ -291,6 +291,80 @@ class SentenceTest(unittest.TestCase):
         self.assertEqual(self.say(low(targets=[1, 3]), [{"type": "compare", "device": "$target", "key": "p_tank", "op": ">=", "value": 1}]),
                          "出口总管压力变送器、储气罐压力变送器其中任意一台的出口压力低于 0.6 MPa，并且这台设备的储气罐压力不低于 1 MPa")
 
+    def test_extras(self):
+        """那句话没说到的：恢复、标题，设备太多时全部列出来。"""
+        for want, c in (
+            ([("怎样算恢复", "出口压力回到 0.62 MPa 以上，持续 2 分钟"), ("告警标题", "压力低")], rule(low(clear=0.62), actions=[{"type": "alarm", "severity": "info", "title": "压力低"}])),
+            ([("怎样算恢复", "出口压力回到 0.75 MPa 以下，或者别的条件不满足了"), ("告警标题", "用规则名")], rule(low(op=">", value=0.8, clear=0.75), [{"type": "period", "days": "workday"}], clear_after_s=0)),
+            ([("怎样算恢复", "出口压力不再低于 0.6 MPa，持续 1 分钟"), ("告警标题", "用规则名")], rule(clear_after_s=60)),
+            ([("怎样算恢复", "出口压力高于 0.6 MPa，持续 2 分钟"), ("告警标题", "用规则名")], rule(low(op="<="))),
+            ([("怎样算恢复", "出口压力 5 分钟平均值低于 0.6 MPa，持续 2 分钟"), ("告警标题", "用规则名")], rule(low(op=">=", agg="avg", window_s=300))),
+            ([("怎样算恢复", "出口压力 5 分钟平均值回到 0.62 MPa 以上，持续 2 分钟"), ("告警标题", "用规则名")], rule(low(clear=0.62, agg="avg", window_s=300))),
+            ([("设备", "1# 空压机、2# 空压机、3# 空压机、设备 99（已移出）"), ("怎样算恢复", "上面说的情况没有了，持续 2 分钟"), ("告警标题", "用规则名")], rule({"type": "state_change", "targets": [2, 7, 8, 99], "to": "fault"})),
+        ):
+            self.assertEqual(C.extras(c, self.NAMES), want)
+
+    def test_facts(self):
+        """判定过程逐条写成话：拿 evaluate 真判出来的 detail 去对，组里的条件也一条条对上。"""
+        on_run = {"type": "state", "device": 2, "is": "running"}
+        c = rule(low(clear=0.62), [{"type": "period", "during": ["08:00", "20:00"]}, {"op": "or", "items": [on_run, {"type": "compare", "device": 3, "key": "p_tank", "op": "<", "value": 0.65}]},
+                                   {"type": "fresh", "devices": ["$target"]}])
+
+        def said(c, subject, units, is_open=False, names=self.NAMES, who="same"):
+            _, d = C.evaluate(c, subject, C.Inputs(units, C.Calendar(TZ)), T0, is_open)
+            return [(f["text"], f["value"], f["ok"]) for f in C.facts(c, subject if who == "same" else who, d, names)]
+        units = {**unit(0.61), 2: C.Unit(running=True), 3: C.Unit({"p_tank": rd(0.8123456)})}
+        rest = [("每天 08:00 到 20:00", None, True), ("1# 空压机正在运行", None, True), ("储气罐压力低于 0.65 MPa", "0.8123 MPa", False), ("出口总管压力变送器 3 分钟内有数据", None, True)]
+        self.assertEqual(said(c, 1, units), [("出口压力低于 0.6 MPa", "0.61 MPa", False), *rest])
+        self.assertEqual(said(c, 1, units, True), [("出口压力低于 0.62 MPa", "0.61 MPa", True), *rest])   # 开着时按恢复值判
+        lost = said(c, 1, {1: C.Unit({"p_outlet": rd(0.5, age=999, good=999)})})
+        self.assertEqual([x[1:] for x in lost], [(None, None), (None, True), (None, None), (None, None), (None, None)])
+        many = rule({"type": "state_change", "targets": [2, 7], "to": "running"}, [{"type": "state", "device": "$target", "is": "running"}])
+        self.assertEqual([x[0] for x in said(many, 7, {7: C.Unit(running=True)})], ["2# 空压机正在运行"] * 2)   # 只说触发的那台
+        self.assertEqual([x[0] for x in said(many, 7, {}, who=None)], ["这台设备正在运行"] * 2)                # 已经移出，不知道是哪台
+        gap = rule({"type": "data_gap", "targets": [6], "gap_s": 600})
+        for age, ok, want in ((730, True, "已经 12 分钟没有数据"), (59, True, "已经 59 秒没有数据"), (None, None, None), (0, False, None)):   # 数据回来了就不说「已经 0 秒」
+            self.assertEqual([tuple(f.values())[:3] for f in C.facts(gap, 6, {"value": age, "limit": 600, "ok": ok}, self.NAMES)], [("1# 空压机电表超过 10 分钟没有数据", want, ok)])
+        at = rule({"type": "schedule", "at": "10:00"})
+        self.assertEqual(said(at, None, {}), [("每天 10:00", None, True)])
+        self.assertEqual(C.facts(c, 1, {"reason": "target_removed"}, self.NAMES), [])
+
+    def test_facts_say_who_is_to_blame(self):
+        """「或者」里的几条标出在哪一处、第几组；只有真让整条规则不成立的才算原因。"""
+        p, q = {"type": "period", "during": ["08:00", "20:00"]}, {"type": "period", "during": ["09:00", "18:00"]}
+        s, k = {"type": "state", "device": 2, "is": "running"}, {"type": "compare", "device": 3, "key": "p_tank", "op": "<", "value": 0.65}
+        T, F, N, G = True, False, None, lambda op, *xs: {"op": op, "items": list(xs)}
+        for conds, op, oks, want in (
+            ([p, G("or", s, k)], "and", (F, F, T), [(N, N, T), (2, N, F), (2, N, F)]),        # 时段过了；空压机停着不是原因，储气罐那条还成立
+            ([p, G("or", s, k)], "and", (T, F, F), [(N, N, F), (2, N, T), (2, N, T)]),
+            ([p, G("or", s, k)], "and", (T, F, N), [(N, N, F), (2, N, F), (2, N, F)]),
+            ([G("or", p, q), G("or", s, k)], "and", (F, F, F, T), [(1, N, T), (1, N, T), (2, N, F), (2, N, F)]),
+            ([G("and", p, s), G("or", k)], "and", (T, F, F), [(N, N, F), (N, N, T), (N, N, T)]),
+            ([p, s], "or", (F, F), [(1, N, T)] * 2), ([p, s], "or", (F, T), [(1, N, F)] * 2),
+            ([G("and", p, s), k], "or", (T, F, F), [(1, 1, F), (1, 1, T), (1, 2, T)]), ([G("and", p, s), k], "or", (T, F, T), [(1, 1, F), (1, 1, F), (1, 2, F)]),
+            ([G("or", p, s), k], "or", (F, F, F), [(1, N, T)] * 3), ([G("and", p, s)], "or", (F, T), [(N, N, T), (N, N, F)]),
+        ):
+            with self.subTest(op=op, oks=oks):
+                got = C.facts(rule(conds=conds, op=op), 1, {"ok": True, "value": 0.5, "limit": 0.6, "conditions": [{"ok": x} for x in oks]}, self.NAMES)
+                self.assertEqual([(f["any"], f["alt"], f["blocks"]) for f in got[1:]], want)
+                self.assertEqual(got[0]["blocks"], False)
+        self.assertEqual(C.facts(rule(), 1, {"ok": False, "value": 0.7, "limit": 0.6}, self.NAMES)[0]["blocks"], True)
+
+    def test_facts_survive_bad_records(self):
+        """运行记录里的东西不对（手改过、以后改了格式）：读不出的当没有，不抛错。"""
+        gap, low_ = rule({"type": "data_gap", "targets": [6], "gap_s": 600}), rule(conds=[{"type": "compare", "device": 3, "key": "p_tank", "op": "<", "value": 0.65}])
+        bad = ("坏", True, [1], {"a": 1}, 10**400, float("inf"), float("nan"), None)
+        for c, subj in ((gap, 6), (low_, 1)):
+            clean = C.facts(c, subj, {"ok": True}, self.NAMES)
+            for x in bad:
+                with self.subTest(x=str(x)[:9]):
+                    self.assertEqual(C.facts(c, subj, {"ok": True, "value": x, "limit": x}, self.NAMES), clean)
+                    self.assertEqual(C.facts(c, subj, {"ok": x if x is not True else "x"}, self.NAMES)[0]["ok"], None)
+                    one = C.facts(low_, 1, {"ok": True, "conditions": [x]}, self.NAMES)
+                    self.assertEqual([(f["value"], f["ok"]) for f in one[1:]], [(None, None)])
+                    self.assertEqual(C.facts(low_, 1, {"ok": True, "conditions": x}, self.NAMES)[0]["ok"], True)
+                    self.assertEqual(C.facts(low_, 1, {"ok": True, "conditions": [{"value": x, "ok": "x"}]}, self.NAMES)[1]["value"], None)
+
     def test_parts_styles(self):
         parts = C.sentence_parts(rule(for_s=60, sev="warning"), self.NAMES)
         self.assertEqual(parts, [("出口压力低于 0.6 MPa", "b"), ("，连续 ", ""), ("1 分钟", "b"), ("，就产生一条", ""), ("警告级告警", "warning"), ("。", "")])

@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import ListPager from '@/components/list/ListPager.vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { useServerList } from '@/lib/useServerList.js'
 import { api } from '../../api.js'
 import { SEV, STATUS, when, rowNote, ruleErr } from '../../automation.js'
@@ -30,7 +30,8 @@ const off = ref(null), busy = ref(null)
 // 新建：直接建一条草稿进搭建页，名字先叫「新规则」，在那边改；重名就往后编号
 const router = useRouter(), making = ref(false)
 let here = true; onUnmounted(() => { here = false })   // 建好时人已经去别处了：不拽过来，草稿留在列表里
-const open = (rid) => router.push(`/projects/${sid}/automation/rules/${rid}`)
+const to = (rid, view) => `/projects/${sid}/automation/rules/${rid}${view ? `?view=${view}` : ''}`, open = (rid) => router.push(to(rid))
+const LINK = 'underline-offset-4 hover:underline'
 async function create(type) {
   if (making.value) return
   making.value = true
@@ -100,13 +101,13 @@ async function enable(r) {
           <TableHeader><TableRow><TableHead class="pl-4">规则</TableHead><TableHead>告警级别</TableHead><TableHead>状态</TableHead><TableHead>近 7 天触发</TableHead><TableHead v-if="edit" class="w-40"><span class="sr-only">操作</span></TableHead></TableRow></TableHeader>
           <TableBody>
             <TableRow v-for="r in list.items" :key="r.id" :data-testid="`rule-row-${r.id}`">
-              <TableCell class="py-3 pl-4 whitespace-normal"><div class="font-medium break-words">{{ r.name }}</div><div class="mt-0.5 text-sm text-muted-foreground">{{ r.sentence || '还没填完' }}</div></TableCell>
+              <TableCell class="py-3 pl-4 whitespace-normal"><RouterLink :to="to(r.id)" class="font-medium break-words" :class="LINK" :data-testid="`rule-open-${r.id}`">{{ r.name }}</RouterLink><div class="mt-0.5 text-sm text-muted-foreground">{{ r.sentence || '还没填完' }}</div></TableCell>
               <TableCell><span v-if="r.severity" class="ac-badge" :data-ac="SEV[r.severity][1]">{{ SEV[r.severity][0] }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
               <TableCell class="max-w-64 whitespace-normal"><span class="ac-badge" :data-ac="STATUS[r.status][1]">{{ STATUS[r.status][0] }}</span>
                 <div v-if="rowNote(r)" class="mt-1 text-xs break-words" :class="rowNote(r).warn ? 'text-warning-ink' : 'text-muted-foreground'">{{ rowNote(r).text }}</div>
                 <div v-if="rowNote(r)?.draft" class="mt-0.5 text-xs text-warning-ink">有未发布的改动</div></TableCell>
               <TableCell class="tabular-nums"><span v-if="r.status === 'draft'" class="text-muted-foreground">—</span>
-                <template v-else><div :class="r.fired_7d ? 'font-medium' : 'text-muted-foreground'">{{ r.fired_7d }} 次</div><div v-if="r.last_fired_at" class="mt-0.5 text-xs text-muted-foreground">最近 {{ when(r.last_fired_at) }}</div></template></TableCell>
+                <template v-else><RouterLink :to="to(r.id, 'runs')" :class="[LINK, r.fired_7d ? 'font-medium' : 'text-muted-foreground']" :aria-label="`近 7 天触发 ${r.fired_7d} 次，看触发记录`" :data-testid="`rule-runs-${r.id}`">{{ r.fired_7d }} 次</RouterLink><div v-if="r.last_fired_at" class="mt-0.5 text-xs text-muted-foreground">最近 {{ when(r.last_fired_at) }}</div></template></TableCell>
               <TableCell v-if="edit" class="pr-3 text-right">
                 <Button v-if="r.status === 'enabled'" size="sm" variant="outline" data-write data-testid="rule-disable" @click="off = r">停用</Button>
                 <Button v-else-if="r.status === 'disabled'" size="sm" variant="outline" data-write data-testid="rule-enable" :disabled="busy === r.id" @click="enable(r)">启用</Button>
@@ -119,17 +120,18 @@ async function enable(r) {
       <div v-if="list.items.length" class="flex flex-col divide-y rounded-lg border md:hidden">
         <div v-for="r in list.items" :key="r.id" class="flex flex-col gap-3 p-4" :data-testid="`rule-card-${r.id}`">
           <div class="min-w-0">
-            <div class="flex items-start gap-2"><span class="min-w-0 text-base font-medium break-words">{{ r.name }}</span><span v-if="r.severity" class="ac-badge shrink-0" :data-ac="SEV[r.severity][1]">{{ SEV[r.severity][0] }}</span></div>
+            <div class="flex items-start gap-2"><RouterLink :to="to(r.id)" class="-my-2 min-w-0 py-2 text-base font-medium break-words">{{ r.name }}</RouterLink><span v-if="r.severity" class="ac-badge shrink-0" :data-ac="SEV[r.severity][1]">{{ SEV[r.severity][0] }}</span></div>
             <div class="mt-1 text-sm leading-6 text-muted-foreground">{{ r.sentence || '还没填完' }}</div>
             <div class="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]"><span class="ac-badge" :data-ac="STATUS[r.status][1]">{{ STATUS[r.status][0] }}</span>
               <span v-if="r.status !== 'draft'" class="text-muted-foreground tabular-nums">近 7 天 {{ r.fired_7d }} 次</span>
               <span v-if="rowNote(r)" class="min-w-0 break-words" :class="rowNote(r).warn ? 'text-warning-ink' : 'text-muted-foreground'">{{ rowNote(r).text }}</span>
               <span v-if="rowNote(r)?.draft" class="text-warning-ink">有未发布的改动</span></div>
           </div>
-          <div v-if="edit" class="flex gap-2 [&>*]:h-11 [&>*]:flex-1">
-            <Button v-if="r.status === 'enabled'" variant="outline" data-write data-testid="rule-card-disable" @click="off = r">停用</Button>
-            <Button v-else-if="r.status === 'disabled'" variant="outline" data-write data-testid="rule-card-enable" :disabled="busy === r.id" @click="enable(r)">启用</Button>
-            <Button variant="outline" data-write data-testid="rule-card-edit" @click="open(r.id)">{{ r.has_draft ? '继续改' : '修改' }}</Button></div>
+          <div v-if="edit || r.status !== 'draft'" class="flex gap-2 [&>*]:h-11 [&>*]:flex-1">
+            <Button v-if="r.status !== 'draft'" variant="outline" as-child><RouterLink :to="to(r.id, 'runs')" data-testid="rule-card-runs">记录</RouterLink></Button>
+            <Button v-if="edit && r.status === 'enabled'" variant="outline" data-write data-testid="rule-card-disable" @click="off = r">停用</Button>
+            <Button v-else-if="edit && r.status === 'disabled'" variant="outline" data-write data-testid="rule-card-enable" :disabled="busy === r.id" @click="enable(r)">启用</Button>
+            <Button v-if="edit" variant="outline" data-write data-testid="rule-card-edit" @click="open(r.id)">{{ r.has_draft ? '继续改' : '修改' }}</Button></div>
         </div>
       </div>
       <ListPager :list="list" embedded />

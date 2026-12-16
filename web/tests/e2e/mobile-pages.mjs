@@ -342,6 +342,14 @@ export const PAGES = [
   { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·没存上', storage: { ...AUTO, 'newco.mock.rulesCase': 'down' }, steps: [{ fill: '[data-path="trigger.value"]', value: '0.5' }], viewports: W360, ready: '[data-testid=rule-state] button', strict: ['[data-testid=rule-builder]'] },
   { app: 'admin', path: '/projects/21/automation/rules/103', name: '管理 自动化·搭建页·删除草稿确认', storage: AUTO, steps: [{ click: '[data-testid=rule-delete]' }], viewports: W360.filter((v) => v.width < 768),
     ready: '[data-testid=rule-drop]', strict: ['[data-testid=rule-drop]'], fullWidth: ['[data-testid=rule-drop]'] },
+  // R7：版本（点开看内容）、退回确认、刚被别人停用、触发记录（点开看每个条件）、只读
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·版本', storage: AUTO, steps: [{ click: '[data-testid=view-versions]' }, { click: '[data-testid=version-look-1]' }], viewports: W360, ready: '[data-testid=version-body-1] [data-testid=change]', strict: ['[data-testid=rule-builder]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·版本·退回确认', storage: AUTO, steps: [{ click: '[data-testid=view-versions]' }, { click: '[data-testid=version-back-1]' }], viewports: W360.filter((v) => v.width < 768),
+    ready: '[data-testid=rollback-sentence]', strict: ['[data-testid=rollback-dialog]'], fullWidth: ['[data-testid=rollback-dialog]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·版本·退回时刚被停用', storage: { ...AUTO, 'newco.mock.rulesCase': 'raced' }, steps: [{ click: '[data-testid=view-versions]' }, { click: '[data-testid=version-back-1]' }, { click: '[data-testid=rollback-ok]:not([disabled])' }], viewports: W360.filter((v) => v.width < 768),
+    ready: '[data-testid=rollback-err]', strict: ['[data-testid=rollback-dialog]'], fullWidth: ['[data-testid=rollback-dialog]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·触发记录', storage: AUTO, steps: [{ click: '[data-testid=view-runs]' }, { click: '[data-testid=run-look-899]' }], viewports: W360, ready: '[data-testid=run-facts-899]', strict: ['[data-testid=rule-builder]'] },
+  { app: 'admin', path: '/projects/31/automation/rules/100', name: '管理 自动化·版本·只读（租户管理员）', storage: { ...AUTO, 'newco.adminMockRole': 'tenant_admin' }, steps: [{ click: '[data-testid=view-versions]' }], ready: '[data-testid=version-1]', strict: ['[data-testid=rule-builder]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·自动化·空状态', storage: AUTO, steps: AUTO_TAB, ready: '[data-testid=rules-empty]' },
   { app: 'admin', path: '/projects/31', name: '管理 项目详情·自动化·只读（租户管理员）', storage: { ...AUTO, 'newco.adminMockRole': 'tenant_admin' }, steps: AUTO_TAB, ready: '[data-testid^=rule-card-], [data-testid=rules-table]' },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
