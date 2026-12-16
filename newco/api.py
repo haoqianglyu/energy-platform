@@ -128,17 +128,17 @@ _PATH_STATION_RE = re.compile(r"/api/(?:sites|stations)/([^/]+)/")   # 站在路
 
 def _log_reader_request(request: Request, user: dict) -> None:
     q = request.query_params
-    m = _PATH_STATION_RE.match(request.url.path)
+    m = _PATH_STATION_RE.match(request.scope["path"])
     station = (q.get("station_id") or q.get("station") or (m.group(1) if m else ""))[:64]
     task = request.headers.get("x-chat-task") or ""
     task = task if _TASK_ID_RE.fullmatch(task) else None
     if task is None or request.method not in ("GET", "HEAD"):   # 先看方法：写请求不计入「任务外读取」的口径
         reader_log.warning("%s login=%r method=%s path=%r station=%r task=%s",
-                           ("退出" if request.url.path == "/api/auth/logout" else "写请求（已拒绝）") if request.method not in ("GET", "HEAD") else "任务外读取", user["login"], request.method,
-                           request.url.path[:200], station, task)
+                           ("退出" if request.scope["path"] == "/api/auth/logout" else "写请求（已拒绝）") if request.method not in ("GET", "HEAD") else "任务外读取", user["login"], request.method,
+                           request.scope["path"][:200], station, task)
     else:
         reader_log.info("login=%r method=%s path=%r station=%r task=%s", user["login"], request.method,
-                        request.url.path[:200], station, task)
+                        request.scope["path"][:200], station, task)
 
 
 # 写请求来源校验（计划 §1.2 G17）：管理域和看板域同属一个注册域，SameSite=Lax 挡不住子域之间的请求。
@@ -150,7 +150,7 @@ ALLOWED_ORIGINS = auth.allowed_origins(os.environ)
 # 注册顺序：后注册的先执行。来源校验在登录校验之外层，未登录的伪造写请求也先被它拦下。
 @app.middleware("http")
 async def require_login(request: Request, call_next):
-    path = request.url.path
+    path = request.scope["path"]          # 和路由用同一个路径；request.url 是用 Host 头拼出来的，不拿来做判断
     if path.startswith("/api/") and path not in PUBLIC_PATHS and not path.startswith(OTA_DOWNLOAD):
         user = await run_in_threadpool(_session_user, request.cookies.get(auth.COOKIE))
         if user is None:
@@ -168,7 +168,7 @@ async def require_login(request: Request, call_next):
 
 @app.middleware("http")
 async def check_write_origin(request: Request, call_next):
-    bad = auth.write_request_problem(request.method, request.url.path, request.headers, ALLOWED_ORIGINS)
+    bad = auth.write_request_problem(request.method, request.scope["path"], request.headers, ALLOWED_ORIGINS)
     if bad:
         return errors.response(bad[0], bad[1], "origin_not_allowed" if bad[0] == 403 else "unsupported_media_type")
     return await call_next(request)

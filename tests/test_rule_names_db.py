@@ -200,12 +200,15 @@ class RuleNamesApiTest(RulesApiBase):
                     out[-1][0] = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+\+08:00", "T", text)                      # 响应里的「现在」：两遍可能跨秒
             return out
         once()   # 先空跑一遍：进程里第一次请求会多查一次站点表（之后走缓存）
+        ttl = mock.patch.object(api, "_FLAGS_TTL", float("inf"))     # 那份缓存只管 30 秒，别让它在两遍中间过期
+        ttl.start()
+        self.addCleanup(ttl.stop)
         now = once()
         with mock.patch.object(api, "user_rules", return_value={}), mock.patch.object(api_admin_alarms, "user_rules", return_value={}):
             before = once()   # 没有这一步时的样子
         for (_, method, path, _), a, b in zip(calls, now, before):
             with self.subTest(method=method, path=path):
-                self.assertEqual(a, b)
+                self.assertEqual(*([re.sub(r'"duration_s":\d+', '"duration_s":0', x[0]), x[1]] for x in (a, b)))     # 没恢复的算到现在，两遍可能跨秒
                 self.assertTrue(a[1])
                 self.assertEqual([x for x in a[1] if "auto_rule" in x], [])
         # 上面两遍跑的都是现在的代码；下面和加规则名之前（R4b）的样子比：响应逐字段、查几条 SQL。
