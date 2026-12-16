@@ -149,7 +149,7 @@ class OtaEngine:
 
     def _set(self, t: dict, **kw) -> None:
         from psycopg.types.json import Jsonb
-        kw["updated_at"] = self.now()
+        kw.setdefault("updated_at", self.now())
         vals = [Jsonb(v) if isinstance(v, dict) else v for v in kw.values()]
         self._q(f"UPDATE gateway_rollout_target SET {', '.join(f'{k} = %s' for k in kw)} WHERE id = %s", *vals, t["id"])
         t.update(kw)
@@ -308,15 +308,16 @@ class OtaEngine:
         # 重试了、新指令还没签的（queued、没有令牌）也接着叫停：网关可能装好了在断网等着。新指令一发就把叫停顶掉
         if not (t["status"] in OVER or t["status"] == "queued" and t["token_hash"] is None) or t["next_retry_at"] is None or t["message"] is None:
             return
+        keep = {"updated_at": t["updated_at"]}      # 叫停的来回不算动静：_skip 靠 updated_at 算排了多久，这里刷新它就永远等不满
         if self._taken(t):
-            self._set(t, next_retry_at=None)
+            self._set(t, **keep, next_retry_at=None)
         elif t["attempts"]:                  # 网关可能装好了在断网等着，没收到叫停就会自己接着切
             if t["online"] and self._age(t["seen_at"]) >= ABORT_SEEN_S:
-                self._set(t, next_retry_at=None, clear_pending=True)
+                self._set(t, **keep, next_retry_at=None, clear_pending=True)
             else:
-                self._set(t, next_retry_at=self.now() + dt.timedelta(seconds=ABORT_SEEN_S))
+                self._set(t, **keep, next_retry_at=self.now() + dt.timedelta(seconds=ABORT_SEEN_S))
         elif self.publish(t["topic"], t["message"], True):
-            self._set(t, attempts=1, next_retry_at=self.now() + dt.timedelta(seconds=ABORT_KEEP_S))
+            self._set(t, **keep, attempts=1, next_retry_at=self.now() + dt.timedelta(seconds=ABORT_KEEP_S))
 
     def blocked(self, t: dict) -> str:
         """现在为什么不能给这台发；空串 = 能发。"""

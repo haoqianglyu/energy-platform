@@ -1,4 +1,5 @@
 """网关远程升级 P5：开始、放行、暂停、继续、取消、重试、已看，单台网关的升级情况。库用例要 TEST_DB_DSN，没设时跳过。"""
+import datetime as dt
 import os
 import sys
 from pathlib import Path
@@ -176,6 +177,30 @@ class ActionDbTest(RolloutBase):
         self.ok("cancel", {**VER, "reason": "不升了"})
         self.assertIn("abort", self.engine()[first][-1])
         self.assertEqual(self.statuses()[0], "cancelled")
+
+    def test_retry_offline_still_skipped(self):
+        """带着叫停重试的，网关一直不上线：叫停每小时查一次，不能耽误 24 小时跳过，不然任务收不了尾。"""
+        import psycopg
+        self.make(1)
+        self.ok("start", VER)
+        gw, now = self.order[0], [dt.datetime.now(dt.timezone.utc)]
+        with psycopg.connect(os.environ["TEST_DB_DSN"], autocommit=True) as c:
+            c.execute("SET ROLE newco_configd")
+            e = otad.OtaEngine(c, lambda *a: True, KEY, now=lambda: now[0], on=lambda: True)     # 一个引擎走到底：新建的会重置排队时间
+            e.tick()
+            self.su.execute("UPDATE gateway_config_state SET online = false WHERE gateway_id = %s", (gw,))
+            self.su.execute("UPDATE gateway_rollout_target SET status = 'accepted', accepted_at = now() - interval '27 hours', next_retry_at = NULL "
+                            "WHERE gateway_id = %s", (gw,))
+            e.tick()
+            e.tick()
+            self.assertEqual(self.statuses(), ["timeout"])
+            self.ok(f"targets/{gw}/retry", {"confirm": gw})
+            self.ok("resume", VER)
+            for _ in range(4 * 24 * 3):                 # 三天，15 分钟一轮
+                now[0] += dt.timedelta(minutes=15)
+                e.tick()
+        self.assertEqual(self.statuses(), ["skipped"])
+        self.assertEqual(self.q("SELECT status FROM gateway_rollout WHERE id = %s", self.ro)[0], "done")
 
     def test_retry_while_maybe_in_trial(self):
         self.make()
