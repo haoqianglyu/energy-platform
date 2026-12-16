@@ -334,6 +334,14 @@ export const PAGES = [
   { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·选设备', storage: AUTO, steps: [{ click: 'button[data-path="trigger.targets"]' }], viewports: W360, ready: '[data-slot=popover-content]', strict: ['[data-slot=popover-content]'] },
   { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·改名', storage: AUTO, steps: [{ click: '[data-testid=rule-rename]' }], viewports: W360.filter((v) => v.width < 768), ready: '[data-testid=rename-dialog]', strict: ['[data-testid=rename-dialog]'], fullWidth: ['[data-testid=rename-dialog]'] },
   { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·别人也改了', storage: { ...AUTO, 'newco.mock.rulesCase': 'conflict' }, steps: [{ fill: '[data-path="trigger.value"]', value: '0.5' }], viewports: W360.filter((v) => v.width < 768), ready: '[data-testid=conflict-mine]', strict: ['[data-testid=rule-conflict]'], fullWidth: ['[data-testid=rule-conflict]'] },
+  // R6c：发布确认、删除草稿确认（手机上是底部面板；模拟里 103 = 没发布过的草稿）
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·发布确认', storage: AUTO, steps: [{ click: '[data-testid=rule-publish]' }], viewports: W360.filter((v) => v.width < 768),
+    ready: '[data-testid=publish-dialog]', strict: ['[data-testid=publish-dialog]'], fullWidth: ['[data-testid=publish-dialog]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·丢弃草稿确认', storage: AUTO, steps: [{ click: '[data-testid=rule-discard]' }], viewports: W360.filter((v) => v.width < 768),
+    ready: '[data-testid=rule-drop]', strict: ['[data-testid=rule-drop]'], fullWidth: ['[data-testid=rule-drop]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·没存上', storage: { ...AUTO, 'newco.mock.rulesCase': 'down' }, steps: [{ fill: '[data-path="trigger.value"]', value: '0.5' }], viewports: W360, ready: '[data-testid=rule-state] button', strict: ['[data-testid=rule-builder]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/103', name: '管理 自动化·搭建页·删除草稿确认', storage: AUTO, steps: [{ click: '[data-testid=rule-delete]' }], viewports: W360.filter((v) => v.width < 768),
+    ready: '[data-testid=rule-drop]', strict: ['[data-testid=rule-drop]'], fullWidth: ['[data-testid=rule-drop]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·自动化·空状态', storage: AUTO, steps: AUTO_TAB, ready: '[data-testid=rules-empty]' },
   { app: 'admin', path: '/projects/31', name: '管理 项目详情·自动化·只读（租户管理员）', storage: { ...AUTO, 'newco.adminMockRole': 'tenant_admin' }, steps: AUTO_TAB, ready: '[data-testid^=rule-card-], [data-testid=rules-table]' },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，

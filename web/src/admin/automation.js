@@ -5,6 +5,7 @@ import { bjDay, hhmm } from '@/format.js'
 export const canSeeAutomation = (me) => me?.features?.automation === true && (me?.caps?.automation?.access || 'none') !== 'none'
 
 export const SEV = { critical: ['严重', 'destructive'], warning: ['警告', 'warning'], info: ['提示', 'info'] }   // [名字, 徽标颜色]
+export const INK = { b: 'font-semibold', critical: 'font-semibold text-destructive', warning: 'font-semibold text-warning-ink', info: 'font-semibold' }   // 一句人话里各段的样式
 export const STATUS = { enabled: ['启用中', 'success'], draft: ['草稿', 'warning'], disabled: ['已停用', 'none'] }
 
 /** 北京时间：今天 10:42 / 昨天 20:30 / 12-12 08:05 / 往年带年份 */

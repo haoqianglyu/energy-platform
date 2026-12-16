@@ -54,6 +54,7 @@ Sid = Annotated[int, Path(description="项目（站）id", ge=1, le=BIG)]
 Rid = Annotated[int, Path(description="规则 id", ge=1, le=BIG)]
 Rev = Annotated[int, Query(ge=0, le=2**31 - 1, description="上次读到的 draft_rev")]
 Pair = Annotated[list[str], Len(2, 2)]   # [文字, 样式]
+Change = Annotated[list[str], Len(3, 3)]   # [哪一项, 原来, 现在]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
@@ -72,7 +73,7 @@ def _errs(**extra: str) -> dict:
 
 # ---------- 模型 ----------
 _DRAFT_EX = {"rev": 4, "content": {"schema": rule_schema.SCHEMA}, "sentence": None, "issues": [{"level": "error", "code": "missing", "msg": "选一种开始方式", "path": "trigger.type"}],
-             "by": "张工", "at": "2026-12-16T10:00:00+08:00", "base_seq": 2}
+             "by": "张工", "at": "2026-12-16T10:00:00+08:00", "base_seq": 2, "changes": [["连续多久", "3 分钟", "5 分钟"]]}
 _RULE_EX = {"id": 7, "name": "出口压力偏低", "status": "enabled", "severity": "critical", "sentence": "出口压力低于 0.6 MPa，连续 5 分钟", "seq": 2,
             "has_draft": True, "fired_7d": 2, "last_fired_at": "2026-12-16T10:42:00+08:00", "disabled_reason": None, "disabled_by": None, "disabled_at": None}
 
@@ -118,6 +119,7 @@ class RuleDraft(BaseModel):
     by: str | None = _F("最后保存人")
     at: str | None = _F("最后保存时间")
     base_seq: int | None = _F("从第几版改出来的；从没发布过为 null")
+    changes: list[Change] | None = _F("和现行版本比改了什么：[哪一项, 原来, 现在]，没有的一边是空串；[] = 没有变化；从没发布过、没有草稿、没填完为 null")
 
 
 class RuleOut(RuleRow):
@@ -241,7 +243,8 @@ def rule_out(c, st: dict, rid: int, sc: authz.AdminScope, edit: bool) -> dict:
     names, draft = site.names(), None
     if edit:
         now = c.execute("SELECT now() AT TIME ZONE %s", (st["tz"],)).fetchone()[0]
-        draft = {"rev": r["draft_rev"], "content": r["draft"], "sentence": say(r["draft"], names), "by": r["draft_by"], "at": iso(r["draft_at"]), "base_seq": r["base_seq"],
+        said = say(r["draft"], names)
+        draft = {"changes": rule_core.changes(r["content"], r["draft"], names) if said and r["content"] else None, "rev": r["draft_rev"], "content": r["draft"], "sentence": said, "by": r["draft_by"], "at": iso(r["draft_at"]), "base_seq": r["base_seq"],
                  "issues": rule_schema.check(r["draft"], rule_data.context(c, site, now)) if r["draft"] is not None else []}
     n = c.execute("SELECT count(*) FROM alarm WHERE station_id = %s AND rule = %s AND ended_at IS NULL", (st["id"], f"ur_{rid}")).fetchone()[0]
     return {**_row_out(r, names, edit), "content": r["content"], "parts": say(r["content"], names), "draft": draft, "open_alarms": n, "can_edit": edit}

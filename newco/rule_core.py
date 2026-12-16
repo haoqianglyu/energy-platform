@@ -447,7 +447,8 @@ def _same(x):
     if out.get("days") not in ("workday", "offday") or out.get("calendar") is True:   # 节假日只管工作日 / 休息日；不写 = 看
         out.pop("calendar", None)
     if "items" in x:
-        out["items"] = sorted((v["items"][0] if len(v.get("items", ())) == 1 else v for v in out.get("items", [])), key=repr)   # 条件没有先后
+        flat = (v["items"] if "items" in v and (len(v["items"]) == 1 or v.get("op") == x.get("op")) else [v] for v in out.get("items", []))   # 「且」里套「且」、「或」里套「或」= 没有这个组
+        out["items"] = sorted((v for vs in flat for v in vs), key=repr)   # 条件没有先后
         if len(out["items"]) == 1 and "items" in out["items"][0]:   # 全部条件包在一个组里 = 没有这个组
             return out["items"][0]
         if len(out["items"]) < 2:   # 只有一条，「并且 / 或者」没区别
@@ -455,43 +456,59 @@ def _same(x):
     return out
 
 
+def _condition_text(content: dict, item: dict, names: Names) -> str:
+    """单独念一条（一组）条件：放进只有它一条的规则里念，再去掉开始那一段。"""
+    if item.get("type") == "period":   # 时间段会念到最前面去，直接当成「到点或时段」念
+        return sentence({"trigger": {**item, "type": "schedule"}}, names, action=False)
+    base = {"trigger": content["trigger"]}
+    head, full = (sentence(x, names, action=False) for x in (base, {**base, "conditions": {"op": "and", "items": [item]}}))
+    text = full[len(head):].removeprefix("，并且")
+    return text[1:-1] if text.startswith("（") and text.endswith("）") else text
+
+
+def changes(old: dict, new: dict, names: Names) -> list[tuple[str, str, str]]:
+    """两版差在哪：（哪一项, 原来, 现在）；没有原来 / 现在的那一边是空串。没有变化 → []。"""
+    out: list[tuple[str, str, str]] = []
+    old, new = _same(old), _same(new)
+
+    def put(label: str, a: str, b: str) -> None:
+        if a != b:
+            out.append((label, a, b))
+
+    def text(c: dict) -> str:
+        return sentence({"trigger": c["trigger"], "actions": c["actions"]}, names, action=False)
+
+    def alarm(c: dict) -> dict:
+        return next(a for a in c["actions"] if a["type"] == "alarm")
+
+    def rest(c: dict) -> list:
+        return [x for x in c["actions"] if x["type"] != "alarm"]
+    put("开始", text(old), text(new))
+    if not out and {k: v for k, v in old["trigger"].items() if k != "clear"} != {k: v for k, v in new["trigger"].items() if k != "clear"}:
+        out.append(("开始", "", "改了设备或时间"))   # 说法一样、内容不同：多台设备只念得出台数
+    put("恢复值", *("没填" if (v := c["trigger"].get("clear")) is None else num_text(v) for c in (old, new)))
+    was, added = ([*((c.get("conditions") or {}).get("items") or [])] for c in (old, new))
+    for x in was:
+        if x in added:
+            added.remove(x)   # 一条抵一条：同样的条件写了两遍也数得清
+        else:
+            out.append(("去掉条件", _condition_text(old, x, names), ""))
+    out += [("新增条件", "", _condition_text(new, x, names)) for x in added]
+    put("几个条件", *("满足一条就行" if (c.get("conditions") or {}).get("op") == "or" else "全部满足" for c in (old, new)))   # 只有一条时 _same 已去掉 op
+    for i, label in enumerate(("连续多久", "恢复要持续")):
+        put(label, duration(hold_s(old)[i]), duration(hold_s(new)[i]))
+    put("级别", SEVERITY_NAME[alarm(old)["severity"]], SEVERITY_NAME[alarm(new)["severity"]])
+    put("告警标题", alarm(old).get("title") or "自动", alarm(new).get("title") or "自动")
+    if rest(old) != rest(new):
+        out.append(("通知", "", "有改动"))
+    return out
+
+
 def summary(old: dict | None, new: dict, names: Names) -> str:
     """和上一版比改了什么，给版本列表看。"""
     if old is None:
         return "第一版"
-    out: list[str] = []
-
-    old, new = _same(old), _same(new)
-
-    def put(label: str, a: str, b: str) -> None:
-        out.append(f"{label}：{a} → {b}")
-
-    def text(c: dict, **kw) -> str:
-        return sentence({"trigger": c["trigger"], "actions": c["actions"], **kw}, names, action=False)
-
-    def alarm(c: dict) -> dict:
-        return next(a for a in c["actions"] if a["type"] == "alarm")
-    if text(old) != text(new):
-        put("开始", text(old), text(new))
-    elif {k: v for k, v in old["trigger"].items() if k != "clear"} != {k: v for k, v in new["trigger"].items() if k != "clear"}:
-        out.append("改了开始的设备或时间")   # 说法一样、内容不同：多台设备只念得出台数
-    if old["trigger"].get("clear") != new["trigger"].get("clear"):
-        put("恢复值", *("没填" if (v := c["trigger"].get("clear")) is None else num_text(v) for c in (old, new)))
-    if (old.get("conditions") or {"items": []}) != (new.get("conditions") or {"items": []}):
-        a, b = (len(list(leaves(c))) for c in (old, new))
-        out.append("改了条件" if a == b else f"条件：{a} 条 → {b} 条")
-    for i, label in enumerate(("连续多久", "恢复要持续")):
-        a, b = hold_s(old)[i], hold_s(new)[i]
-        if a != b:
-            put(label, duration(a), duration(b))
-    a, b = alarm(old), alarm(new)
-    if a["severity"] != b["severity"]:
-        put("级别", SEVERITY_NAME[a["severity"]], SEVERITY_NAME[b["severity"]])
-    if a.get("title") != b.get("title"):
-        put("告警标题", a.get("title") or "自动", b.get("title") or "自动")
-    if [x for x in old["actions"] if x["type"] != "alarm"] != [x for x in new["actions"] if x["type"] != "alarm"]:
-        out.append("改了通知")
-    return clip("；".join(out) or "内容没有变化", 1000)
+    return clip("；".join(f"{label}：{f'{a} → {b}' if a and b else a or b}" for label, a, b in changes(old, new, names)) or "内容没有变化", 1000)
 
 
 def clip(s: str, n: int) -> str:

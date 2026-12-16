@@ -1,6 +1,6 @@
 // 自动化 A 期 R6：提醒类规则的模拟（/api/admin/projects/{id}/automation/*）。形状照 newco/api_admin_rules.py、api_admin_rule_versions.py，后端才是最终裁决；状态存在内存里。
 // 开关：localStorage['newco.mockAutomation'] = '1'（me.js 同一个键）。种子：21（惠山一号）和 31（演示空压站，只读角色用）有 5 条；其余站没有。
-// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）；'conflict'：存草稿总说别人刚改过。
+// localStorage['newco.mock.rulesCase'] = 'stopped'：判定线程停了（设计图 7）；'conflict'：存草稿总说别人刚改过；'down'：存草稿总是 500。
 const flag = (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }
 const err = (status, detail, code) => ({ status, json: { detail, code } })
 const ok = (json, status = 200) => ({ status, json })
@@ -39,15 +39,50 @@ function check(c) {
 function parts(c, action = true) {
   if (!c || check(c).some((i) => i.code === 'missing' || i.code === 'bad_value')) return null
   const t = c.trigger, OP = { '<': '低于', '<=': '不高于', '>': '高于', '>=': '不低于' }, ST = { running: '正在运行', stopped: '停着', fault: '有故障', offline: '离线' }
-  const who = (ids) => ids.map((i) => dev(i)?.name || `设备 ${i}（已移出）`).join('、') + (ids.length > 1 ? '其中任意一台' : '')
-  const lv = (o, ids) => { const p = point(ids[0], o.key); return `${p?.name || o.key}${OP[o.op]} ${o.value}${p?.unit ? ` ${p.unit}` : ''}` }
-  const per = (o) => `${{ workday: '工作日', offday: '休息日' }[o.days] || (Array.isArray(o.days) ? `每周${o.days.map((d) => '一二三四五六日'[d - 1]).join('、')}` : '每天')} ${o.at || (o.during ? o.during.join(' 到 ') : '')}`.trim()
-  const one = (x) => (x.items ? `（${x.items.map(one).join(x.op === 'or' ? '，或者' : '，并且')}）` : x.type === 'compare' ? lv(x, [x.device]) : x.type === 'state' ? who([x.device]) + ST[x.is] : x.type === 'period' ? per(x) : '数据新鲜')
-  const main = t.type === 'threshold' ? lv(t, t.targets) : t.type === 'state_change' ? who(t.targets) + ST[t.to] : t.type === 'data_gap' ? `${who(t.targets)}超过 ${dur(t.gap_s)}没有数据` : per(t)
+  const ts = t.targets || [], nm = (i) => dev(i)?.name || `设备 ${i}（已移出）`
+  const who = (ids) => (ids.length > 3 ? `${nm(ids[0])}等 ${ids.length} 台设备` : ids.map(nm).join('、')) + (ids.length > 1 ? '其中任意一台' : '')
+  const ref = (d) => (d !== '$target' ? nm(d) : ts.length === 1 ? nm(ts[0]) : '这台设备'), real = (d) => (d === '$target' ? ts : [d])   // $target = 触发的那台设备
+  const lv = (o, ids) => { const p = point(ids[0], o.key); return `${p?.name || o.key}${o.agg === 'avg' ? ` ${dur(o.window_s)}平均值` : ''}${OP[o.op]} ${o.value}${p?.unit ? ` ${p.unit}` : ''}` }
+  const per = (o) => `${(o.calendar === false ? { workday: '周一到周五', offday: '周六、周日' } : { workday: '工作日', offday: '休息日' })[o.days] || (Array.isArray(o.days) ? `每${o.days.map((d) => `周${'一二三四五六日'[d - 1]}`).join('、')}` : '每天')} ${o.at || (o.during ? `${o.during[0]} 到${o.during[1] < o.during[0] ? '次日' : ''} ${o.during[1]}` : '')}`.trim()
+  const one = (x) => (x.items ? `（${x.items.map(one).join(x.op === 'or' ? '，或者' : '，并且')}）` : x.type === 'compare' ? lv(x, real(x.device)) : x.type === 'state' ? ref(x.device) + ST[x.is] : x.type === 'period' ? per(x) : `${[...new Set(x.devices.map(ref))].join('、')} ${dur(x.within_s || 180)}内有数据`)
+  const main = t.type === 'threshold' ? lv(t, t.targets) : t.type === 'state_change' ? who(t.targets) + ST[t.to] : t.type === 'data_gap' ? `${who(t.targets)}${t.keys?.length ? `的${t.keys.map((k) => point(t.targets[0], k)?.name || k).join('、')}${t.keys.length > 1 ? '其中任意一个' : ''}` : ''}超过 ${dur(t.gap_s)}没有数据` : per(t)
   const out = [[main, 'b']], xs = c.conditions?.items || [], f = c.hold?.for_s, sev = c.actions.find((a) => a.type === 'alarm').severity
   if (xs.length) out.push(['，并且', ''], [c.conditions.op === 'or' && xs.length > 1 ? `（${xs.map(one).join('，或者')}）` : xs.map(one).join('，并且'), 'b'])
   if (f) out.push(['，连续 ', ''], [dur(f), 'b'])
   return action ? [...out, ['，就产生一条', ''], [`${{ critical: '严重', warning: '警告', info: '提示' }[sev]}级告警`, sev], ['。', '']] : out
+}
+
+/** 去掉写不写都一样的部分（同 rule_core._same），只用来比两版 */
+function tidy(x) {
+  if (Array.isArray(x)) return x.map(tidy)
+  if (!x || typeof x !== 'object') return x
+  const o = Object.fromEntries(Object.entries(x).filter(([k, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length) && !(k === 'agg' && v === 'last') && !(k === 'within_s' && v === 180)).map(([k, v]) => [k, tidy(v)]).sort(([p], [q]) => (p < q ? -1 : 1)))
+  for (const k of ['targets', 'devices', 'keys', 'days']) if (Array.isArray(o[k])) o[k] = o[k].sort()
+  if (o.days === 'all' || o.days?.length === 7 && Array.isArray(o.days)) delete o.days
+  if (!['workday', 'offday'].includes(o.days) || o.calendar === true) delete o.calendar
+  if (x.items) {
+    o.items = (o.items || []).flatMap((v) => (v.items && (v.items.length === 1 || v.op === x.op) ? v.items : [v])).sort((p, q) => (JSON.stringify(p) < JSON.stringify(q) ? -1 : 1))
+    if (o.items.length === 1 && o.items[0].items) return o.items[0]
+    if (o.items.length < 2) delete o.op
+  }
+  return o
+}
+/** 两版差在哪，项目和说法同 rule_core.changes（tests/fixtures/rule_changes_cases.json 两边都拿来对） */
+export function diff(a, b) {
+  if (!a || !b || !parts(a) || !parts(b)) return null
+  a = tidy(a); b = tidy(b)
+  const out = [], J = JSON.stringify, put = (k, p, q) => p !== q && out.push([k, p, q]), val = (v) => (v == null ? '没填' : String(v)), al = (c) => c.actions.find((i) => i.type === 'alarm')
+  const start = (c) => parts({ ...c, conditions: undefined }, false)[0][0], bare = ({ clear: _c, ...t }) => J(t), rest = (c) => J(c.actions.filter((i) => i.type !== 'alarm'))
+  const say = (x) => { const s = parts({ ...a, conditions: { op: 'and', items: [x] } }, false)[2][0]; return s[0] === '（' && s.at(-1) === '）' ? s.slice(1, -1) : s }
+  put('开始', start(a), start(b)); if (!out.length && bare(a.trigger) !== bare(b.trigger)) out.push(['开始', '', '改了设备或时间'])
+  put('恢复值', val(a.trigger.clear), val(b.trigger.clear))
+  const added = [...(b.conditions?.items || [])]
+  for (const x of a.conditions?.items || []) { const i = added.findIndex((y) => J(y) === J(x)); if (i < 0) out.push(['去掉条件', say(x), '']); else added.splice(i, 1) }
+  added.forEach((x) => out.push(['新增条件', '', say(x)]))
+  const op = (c) => (c.conditions?.op === 'or' ? '满足一条就行' : '全部满足'), SEVN = { critical: '严重', warning: '警告', info: '提示' }
+  put('几个条件', op(a), op(b)); put('连续多久', dur(a.hold?.for_s || 0), dur(b.hold?.for_s || 0)); put('恢复要持续', dur(a.hold?.clear_after_s ?? 120), dur(b.hold?.clear_after_s ?? 120))
+  put('级别', SEVN[al(a).severity], SEVN[al(b).severity]); put('告警标题', al(a).title || '自动', al(b).title || '自动'); if (rest(a) !== rest(b)) out.push(['通知', '', '有改动'])
+  return out
 }
 
 function seed(sid) {
@@ -68,13 +103,13 @@ function seed(sid) {
 
 export function rulesApi(method, p, q, body, me, visible) {
   const lib = p.match(/^\/admin\/projects\/(\d+)\/automation\/library$/)
-  const m = lib || p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable|draft))?)?$/)
+  const m = lib || p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable|draft|publish))?)?$/)
   if (!m) return null
   if (!flag('newco.mockAutomation')) return err(404, '功能未开启', 'feature_disabled')
   const sid = +m[1], edit = me?.caps?.automation?.access === 'rw'
   if (!visible(sid)) return err(404, '项目不存在', 'not_found')
   if (lib) return edit ? ok({ devices: DEVS }) : err(403, 'forbidden', 'forbidden')
-  const rows = seed(sid), draftOut = (r) => ({ rev: r.rev, content: r.draft, sentence: parts(r.draft), issues: r.draft ? check(r.draft) : [], by: r.draft ? '张工' : null, at: r.draft ? r.at : null, base_seq: r.seq })
+  const rows = seed(sid), draftOut = (r) => ({ rev: r.rev, content: r.draft, sentence: parts(r.draft), issues: r.draft ? check(r.draft) : [], by: r.draft ? '张工' : null, at: r.draft ? r.at : null, base_seq: r.seq, changes: diff(r.content, r.draft) })
   const out = (r) => ({ ...r, has_draft: edit && r.has_draft, parts: parts(r.content), draft: edit ? draftOut(r) : null, can_edit: edit })
   const refresh = (r) => { const c = r.content || r.draft; r.sentence = parts(c, false)?.map(([x]) => x).join('') || null; r.severity = r.sentence && c.actions.find((a) => a.type === 'alarm').severity }
   const taken = (name, r) => rows.some((x) => x !== r && x.name === name)
@@ -95,14 +130,32 @@ export function rulesApi(method, p, q, body, me, visible) {
   if (!r || (!edit && r.status === 'draft')) return err(404, '规则不存在', 'not_found')
   if (!m[3] && method === 'GET') return ok(out(r))
   if (!edit) return err(403, 'forbidden', 'forbidden')
+  const stale = (v) => (+v === r.rev && flag('newco.mock.rulesCase') !== 'conflict' ? null : err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict'))
+  if (!m[3] && method === 'DELETE') {
+    if (r.seq) return err(409, '发布过的规则不能删，不用了就停用', 'conflict')
+    return stale(q.get('draft_rev')) || (rows.splice(rows.indexOf(r), 1), ok({ ok: true }))
+  }
   if (!m[3]) {
     if (method !== 'PATCH') return err(405, 'Method Not Allowed')
     if (taken(body.name, r)) return err(409, '本项目已经有同名的规则', 'already_exists')
     r.name = body.name; return ok(out(r))
   }
+  if (m[3] === 'publish') {
+    if (stale(body.draft_rev)) return stale(body.draft_rev)
+    if (!r.draft) return err(409, '没有改动可以发布', 'state_changed')
+    if (check(r.draft).length) return err(422, check(r.draft), 'rule_invalid')
+    Object.assign(r, { content: r.draft, draft: null, has_draft: false, rev: r.rev + 1, seq: (r.seq || 0) + 1, status: 'enabled', disabled_reason: null, disabled_by: null, disabled_at: null }); refresh(r)
+    return ok({ seq: r.seq, summary: '', issues: [], rule: out(r) }, 201)
+  }
+  if (m[3] === 'draft' && method === 'DELETE') {
+    if (!r.seq) return err(409, '规则从没发布过', 'conflict')
+    if (stale(q.get('draft_rev'))) return stale(q.get('draft_rev'))
+    Object.assign(r, { draft: null, has_draft: false, rev: r.rev + 1 }); return ok(out(r))
+  }
   if (m[3] === 'draft') {
     if (method !== 'PUT') return err(405, 'Method Not Allowed')
-    if (body.draft_rev !== r.rev || flag('newco.mock.rulesCase') === 'conflict') return err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict')
+    if (flag('newco.mock.rulesCase') === 'down') return err(500, 'HTTP 500')
+    if (stale(body.draft_rev)) return stale(body.draft_rev)
     Object.assign(r, { draft: body.content, rev: r.rev + 1, at: ago(0), has_draft: true }); refresh(r); return ok(draftOut(r))
   }
   if (m[3] === 'disable') {
