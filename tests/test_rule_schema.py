@@ -136,6 +136,11 @@ class CheckTest(unittest.TestCase):
             got = S.check(c, CTX)
             self.assertTrue(0 < len(got) <= S.MAX_ISSUES, len(got))
             self.assertLess(len(json.dumps(got)), 20000)
+        class Days(list):   # 超长列表先按长度拒，不逐项看
+            def __iter__(self):
+                raise AssertionError("逐项遍历了")
+        for c in (rule({"type": "schedule", "at": "20:00", "days": Days([1] * 8)}), rule(conds=[{"type": "period", "days": Days([1] * 8)}])):
+            self.assertEqual([i["path"].rsplit(".", 1)[-1] for i in S.check(c, CTX)], ["days"])
         none = S.Context({i: S.Device(str(i), str(i)) for i in range(1, 51)}, years=(2027,))   # 引用这一步也有上限，截断时错误优先
         got = S.check(rule({"type": "schedule", "at": "20:00", "days": "workday"}, [{"type": "fresh", "devices": list(range(1, 51))}] * 10), none)
         self.assertEqual((len(got), {i["level"] for i in got}), (S.MAX_ISSUES, {"error"}))

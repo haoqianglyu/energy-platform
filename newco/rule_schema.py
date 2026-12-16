@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from itertools import islice
 
@@ -65,7 +66,7 @@ def has_error(issues: list[dict]) -> bool:
 
 
 def is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) <= 1e308   # 顺带挡掉 NaN、无穷和转不成浮点的大整数
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) <= sys.float_info.max   # NaN、无穷、转不成浮点的大整数都不过
 
 
 def is_int(v) -> bool:
@@ -137,7 +138,7 @@ class _Shape:
         """哪些天（days、calendar）+ 一天里的哪一段（during，可跨零点；不写 = 全天）。"""
         d = o.get("days", "all")
         if isinstance(d, list):
-            if not d or not all(is_int(x) and 1 <= x <= 7 for x in d) or len(set(d)) != len(d):
+            if not 1 <= len(d) <= 7 or not all(is_int(x) and 1 <= x <= 7 for x in d) or len(set(d)) != len(d):
                 self.err(f"{path}.days", "星期只能是 1 到 7，不能重复")
         elif d not in DAYS:
             self.err(f"{path}.days", "选哪些天")
