@@ -126,6 +126,16 @@ class RulesApiBase(unittest.TestCase):
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class RulesApiTest(RulesApiBase):
+    def test_list_says_whether_rules_are_judged(self):
+        """判定线程的心跳：没有过、刚刚有、过了一分钟。看得到列表的人都看得到。"""
+        self.su.execute("DELETE FROM auto_heartbeat")
+        for age, want in ((None, False), (50, True), (61, False)):
+            if age is not None:
+                self.su.execute("INSERT INTO auto_heartbeat (thread, at) VALUES ('rules', now() - make_interval(secs => %s)) ON CONFLICT (thread) DO UPDATE SET at = excluded.at", (age,))
+            for who in ("A", "viewer"):
+                got = self.req(who, "GET", "/rules", want=200).json()
+                self.assertEqual((got["judging"], got["judged_at"] is not None), (want, age is not None), (who, age))
+
     # ---------- 权限 ----------
     def test_permission_matrix(self):
         rid = self.create()["id"]

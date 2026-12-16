@@ -8,6 +8,7 @@ import { devcfgApi, devcfgAsset, devcfgDevices } from './mockDevcfg.js'
 import { energyApi } from './mockEnergy.js'
 import { brandApi, mockBrand as brandBoard } from './mockBrand.js'
 import { twinApi } from './mockTwin.js'
+import { rulesApi } from './mockRules.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
 import { freeze2D } from '../twin/state.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
@@ -547,6 +548,8 @@ export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = twinApi(method, p, q, body, me, { stationOf: (id) => projDb.stations.find((s) => s.id === id), layout: mockTwinLayout, live: mockTwinLive }); if (r) return r }   // 孪生图页签（PR-6）
+  { const ss = me?.scopes || [], plat = ss.some((s) => s.kind === 'platform'), ags = new Set(ss.map((s) => s.agent?.id).filter(Boolean))   // 自动化规则（R6）；客户侧的站和孪生图页签一样只用 31
+    const r = rulesApi(method, p, q, body, me, (sid) => { const st = projDb.stations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent_id) || (me?.customer_side && sid === 31)) }); if (r) return r }
   { const r = importApi(method, p, q, body, me); if (r) return r }   // 点表 AI 导入（P2-30b）
   { const r = reviewApi(method, p, q, body, me); if (r) return r }   // 型号提交公共库、复制为我的型号（P2-10）
   { const r = modelsApi(method, p, q, body, me); if (r) return r }

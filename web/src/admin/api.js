@@ -217,6 +217,11 @@ export const api = {
   maintenanceWindows: (params = {}, opts) => req('GET', `/admin/maintenance-windows?${qs(params)}`, undefined, opts?.signal),   // {items, page, page_size, total}
   createWindow: (b) => req('POST', '/admin/maintenance-windows', b),
   endWindow: (id) => req('POST', `/admin/maintenance-windows/${encodeURIComponent(id)}/end`),
+  // 自动化规则（自动化 A 期 R6；接口见 newco/api_admin_rules.py、api_admin_rule_versions.py）
+  rules: (sid, params = {}, opts) => req('GET', `/admin/projects/${sid}/automation/rules?${qs(params)}`, undefined, opts?.signal),   // {items, page, page_size, total, counts, can_edit, judging, judged_at}
+  rule: (sid, rid) => req('GET', `/admin/projects/${sid}/automation/rules/${rid}`),
+  disableRule: (sid, rid, reason) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/disable`, { reason }),   // {ended, rule}
+  enableRule: (sid, rid) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/enable`),
   // 孪生图页签（组态孪生图 PR-6；接口见 newco/api_admin_twin.py）。src = { source } 或 { seq }；写操作都带 draft_rev（409 draft_conflict）
   twin: (sid) => req('GET', `/admin/projects/${sid}/twin`),
   twinPreview: (sid, src) => req('GET', `/admin/projects/${sid}/twin/preview?${qs(src)}`),

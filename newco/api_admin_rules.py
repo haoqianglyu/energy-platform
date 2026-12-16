@@ -40,6 +40,7 @@ BIG = 2**63 - 1
 NUL = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")   # 真的 \\0（字面写的「\\\\u0000」前面多一个反斜杠，不算）
 BASE = "/api/admin/projects/{station_id}/automation"
 MAX_DEPTH = 32   # 合法的规则不到 10 层
+BEAT_STALE = "60 seconds"   # 判定线程约 10 秒一次心跳（设计 §6.4）
 AUDIT_DRAFT_EVERY = "10 minutes"   # 自动保存很密：同一个人接着改，10 分钟记一条审计
 
 
@@ -93,9 +94,12 @@ class RuleRow(BaseModel):
 
 
 class RulePage(listing.Page[RuleRow]):
-    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [_RULE_EX], "page": 1, "page_size": 20, "total": 1, "counts": {"draft": 1, "enabled": 3, "disabled": 1}, "can_edit": True}]})
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [_RULE_EX], "page": 1, "page_size": 20, "total": 1, "counts": {"draft": 1, "enabled": 3, "disabled": 1},
+                                                              "can_edit": True, "judging": True, "judged_at": "2026-12-16T10:45:03+08:00"}]})
     counts: dict[str, int] = _F("每种状态各几条（不受状态筛选影响）")
     can_edit: bool = _F("这个人能不能改本站规则")
+    judging: bool = _F("平台现在有没有在判规则：判定线程一分钟内有心跳。false 时启用中的规则也不会产生告警")
+    judged_at: str | None = _F("判定线程最近一次心跳；从来没判过为 null")
 
 
 class RuleIssue(BaseModel):
@@ -300,7 +304,8 @@ def rules_list(station_id: Sid, request: Request,
         out = listing.fetch_page(c, cols=COLS, from_sql=FROM, conds=[*base, "r.status = %(status)s" if status else None], args=args,
                                  keys=(listing.SortKey("r.id", True),), params=params, row=lambda r: _row_out(dict(zip(cols, r)), names, edit))
         n = dict(c.execute(f"SELECT r.status, count(*) FROM auto_rule r WHERE {' AND '.join(base)} GROUP BY 1", args).fetchall())
-        return {**out, "counts": {k: n.get(k, 0) for k in ("draft", "enabled", "disabled")}, "can_edit": edit}
+        beat = c.execute("SELECT at, at > now() - %s::interval FROM auto_heartbeat WHERE thread = 'rules'", (BEAT_STALE,)).fetchone() or (None, False)
+        return {**out, "counts": {k: n.get(k, 0) for k in ("draft", "enabled", "disabled")}, "can_edit": edit, "judging": beat[1], "judged_at": iso(beat[0])}
 
 
 @router.get(BASE + "/rules/{rid}", tags=[T.AUTOMATION], response_model=RuleOut, summary="一条规则", responses=_errs(), openapi_extra=_doc())

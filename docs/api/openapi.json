@@ -14551,6 +14551,8 @@
                 "status": "enabled"
               }
             ],
+            "judged_at": "2026-12-16T10:45:03+08:00",
+            "judging": true,
             "page": 1,
             "page_size": 20,
             "total": 1
@@ -14578,6 +14580,23 @@
             "title": "Items",
             "type": "array"
           },
+          "judged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "判定线程最近一次心跳；从来没判过为 null",
+            "title": "Judged At"
+          },
+          "judging": {
+            "description": "平台现在有没有在判规则：判定线程一分钟内有心跳。false 时启用中的规则也不会产生告警",
+            "title": "Judging",
+            "type": "boolean"
+          },
           "page": {
             "description": "当前页码，从 1 开始",
             "title": "Page",
@@ -14600,7 +14619,9 @@
           "page_size",
           "total",
           "counts",
-          "can_edit"
+          "can_edit",
+          "judging",
+          "judged_at"
         ],
         "title": "RulePage",
         "type": "object"
