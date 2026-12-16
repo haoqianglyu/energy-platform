@@ -1,14 +1,28 @@
 """自动化 A 期 R5a：自动化规则（rule = 'ur_<id>'）的告警处处显示规则名，不显示编码。夹具同 R4a；要库的用例没设 TEST_DB_DSN 时跳过。"""
+import itertools
+import json
+import re
 import unittest
 from unittest import mock
 
 from newco import alarm_names as N
-from newco import api  # noqa: F401 —— 先加载 api，再取别的路由模块（它们互相引用）
+from newco import api  # 先加载 api，再取别的路由模块（它们互相引用）
+from newco import api_admin_alarms
 from newco.agent.tools import data
 from tests.test_admin_rules_db import DSN, RulesApiBase
 
 
 class RuleNameTest(unittest.TestCase):
+    def test_tool_labels_unique_in_any_order(self):
+        """带了编号的名字还可能撞上别的规则名：不管先后，一条规则一个叫法。"""
+        names = {"ur_3": "网关离线（自定义） #2", "ur_1": "网关离线", "ur_2": "网关离线（自定义）", "gateway_offline": None, "ur_4": "网关离线（自定义） #2 #2"}
+        for order in itertools.permutations(names):
+            fake = mock.Mock()
+            fake.get.return_value = {"items": [{"rule": r, "rule_name": N.rule_name(r, names[r]), "duration_s": 60} for r in order]}
+            out = next(t for t in data.build(fake) if t.name == "get_alarms").fn(site="st", hours=1)
+            self.assertEqual([v["count"] for v in out["by_rule"].values()], [1] * 5, order)
+            self.assertEqual([x["rule"] for x in out["items"]], list(out["by_rule"]), order)
+
     def test_name(self):
         for rule, user, want in (("pressure_low", None, "出口压力低"), ("zz_没登记", None, "zz_没登记"), ("ur_7", "夜里压力偏低", "夜里压力偏低"), ("ur_9", None, "自定义规则 #9"),
                                  ("ur_8", "网关离线", "网关离线（自定义）"), ("ur_8", "gateway_offline", "gateway_offline（自定义）"),   # 不和内置规则混成一类
@@ -75,6 +89,7 @@ class RuleNamesApiTest(RulesApiBase):
         """迁移回退、规则表没了而告警还在：各处照常出，显示编号。"""
         self.su.execute("ALTER TABLE auto_rule RENAME TO zz_auto_rule")
         self.assertEqual(self.everywhere(f"ur_{self.rid}"), {(f"自定义规则 #{self.rid}", "")})
+        self.assertEqual(self.writes(f"ur_{self.rid}"), {(f"自定义规则 #{self.rid}", "")})
 
     def test_follows_published_version(self):
         """老告警写现行版本的话：存着的草稿不露出来，发布、回滚后跟着变。"""
@@ -100,22 +115,79 @@ class RuleNamesApiTest(RulesApiBase):
             self.ids[rule] = str(self.q("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at) VALUES (%s, %s, %s, '', 'info', 'zz', now(), now()) RETURNING id",
                                         self.t1, self.s1, rule)[0])
             self.assertEqual(self.everywhere(rule), {(f"自定义规则 #{rid}", "")})
-        p = f"/api/admin/alarms/{self.ids[f'ur_{other}']}/assign"
-        self.assertEqual(self.req("A", "POST", p, {"assignee_id": self.uid["A"]}, 200).json()["rule_name"], f"自定义规则 #{other}")
+            self.assertEqual(self.writes(rule), {(f"自定义规则 #{rid}", "")})
+
+    def writes(self, rule):
+        """指派、关闭返回的（规则名, 说明）。"""
+        p = f"/api/admin/alarms/{self.ids[rule]}"
+        return {(x["rule_name"], x["rule_text"]) for x in (self.req("A", "POST", p + "/assign", {"assignee_id": self.uid["A"]}, 200).json(),
+                                                           self.req("A", "POST", p + "/close", {"reason": "fixed"}, 200).json())}
+
+    def test_only_who_sees_the_station(self):
+        """看得到这个站的都看到规则名和说明；看不到的（别的服务商、没有这个站的 AI 巡检账号），哪个入口都不露。"""
+        rule = f"ur_{self.rid}"
+        i, want = self.ids[rule], ("zz 夜里压力偏低", self.say)
+        board = [f"/api/alarms?station_id={self.s1}&status=all&page_size=100", f"/api/alarms/{i}", f"/api/overview?station_id={self.s1}"]
+        center = ["/api/admin/alarms?page_size=100", f"/api/admin/alarms/{i}"]
+
+        def look(who, path):
+            api._cache.clear()
+            r = self.req(who, "GET", path)
+            if r.status_code != 200:
+                self.assertIn(r.status_code, (403, 404), (who, path))
+                return r, None
+            d = r.json()
+            return r, next((x for x in d.get("items", d.get("alarms", [d])) if x["id"] == i), None)
+        for who in ("platform", "A", "tenant", "manager", "operator", "viewer", "ai-agent"):
+            for path in board + (center if who in ("platform", "A", "tenant", "manager") else []):
+                with self.subTest(who=who, path=path):
+                    _, x = look(who, path)
+                    self.assertIsNotNone(x)
+                    self.assertEqual((x["rule_name"], x.get("rule_text", self.say)), want)
+        self.su.execute("DELETE FROM user_scopes WHERE user_id = %s AND station_id = %s", (self.uid["ai-agent"], self.s1))
+        for who in ("B", "ai-agent"):
+            for path in board + center:
+                with self.subTest(who=who, path=path):
+                    r, x = look(who, path)
+                    self.assertIsNone(x)
+                    self.assertNotIn(want[0], r.text)
+                    self.assertNotIn(self.say, r.text)
+        for act, body in (("assign", {"assignee_id": None}), ("close", {"reason": "fixed"})):
+            r = self.req("B", "POST", f"/api/admin/alarms/{i}/{act}", body)
+            self.assertIn(r.status_code, (403, 404))
+            self.assertNotIn(want[0], r.text)
 
     def test_no_extra_query_without_user_rules(self):
         """没有 ur_ 告警：各个入口都不碰规则表。"""
         self.su.execute("DELETE FROM alarm_event WHERE alarm_id IN (SELECT id FROM alarm WHERE rule LIKE 'ur\\_%')")
         self.su.execute("DELETE FROM alarm WHERE rule LIKE 'ur\\_%'")
-        seen, orig = [], type(self.su).execute
+        orig, i = type(self.su).execute, self.ids["pressure_low"]
+        calls = [("viewer", "GET", f"/api/alarms?station_id={self.s1}&status=all&page_size=100", None), ("viewer", "GET", f"/api/alarms/{i}", None),
+                 ("viewer", "GET", f"/api/overview?station_id={self.s1}", None), ("A", "GET", "/api/admin/alarms?page_size=100", None), ("A", "GET", f"/api/admin/alarms/{i}", None),
+                 ("A", "POST", f"/api/admin/alarms/{i}/assign", {"assignee_id": self.uid["A"]}), ("A", "POST", f"/api/admin/alarms/{i}/close", {"reason": "fixed"})]
 
-        def spy(c, sql, *a, **kw):
-            seen.append(str(sql))
-            return orig(c, sql, *a, **kw)
-        with mock.patch.object(type(self.su), "execute", spy):
-            self.assertEqual(self.everywhere("pressure_low"), {("出口压力低", self.names([self.req("viewer", "GET", f"/api/alarms/{self.ids['pressure_low']}").json()])["pressure_low"][1])})
-        self.assertTrue(seen)
-        self.assertEqual([x for x in seen if "auto_rule" in x], [])
+        def once():
+            """每个入口的（响应, 查了哪些 SQL），做完退回。"""
+            out = []
+
+            def spy(c, sql, *a, **kw):
+                out[-1][1].append(str(sql))
+                return orig(c, sql, *a, **kw)
+            with self.su.transaction(force_rollback=True), mock.patch.object(type(self.su), "execute", spy):
+                for who, method, path, body in calls:
+                    api._cache.clear()
+                    out.append([None, []])
+                    out[-1][0] = re.sub(r"\b1\d{12}\b", '"毫秒"', self.req(who, method, path, body, 200).text)   # 曲线的起止取自容器时钟，两遍差几毫秒
+            return out
+        now = once()
+        with mock.patch.object(api, "user_rules", return_value={}), mock.patch.object(api_admin_alarms, "user_rules", return_value={}):
+            before = once()   # 没有这一步时的样子
+        for (_, method, path, _), a, b in zip(calls, now, before):
+            with self.subTest(method=method, path=path):
+                self.assertEqual(a, b)
+                self.assertTrue(a[1])
+                self.assertEqual([x for x in a[1] if "auto_rule" in x], [])
+        self.assertEqual(json.loads(now[1][0])["rule_name"], "出口压力低")
 
     def test_agent_tool(self):
         """AI 查告警：明细和按规则的统计都是规则名。"""

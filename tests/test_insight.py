@@ -355,6 +355,15 @@ class PatrolTest(unittest.TestCase):
         self.assertEqual(m.calls, [])
 
 
+class RuleNameLabelTest(unittest.TestCase):
+    def test_whole_rule_name_in_label(self):
+        """规则名是用户起的，可以带小数点和方括号：证据名称里念全。"""
+        for name in ("网关离线", "出口压力低于 0.6 MPa", "压力[高]", "a.count", "今日.[1h] 偏低."):
+            r = {"items": [], "by_rule": {name: {"count": 1, "total_duration_s": 60}}}
+            got = {f.label for f in facts_for(Call(tool="get_alarms", args={}, label="告警", ok=True, result=r), 1)}
+            self.assertEqual(got, {f"{name} 条数", f"{name} 累计时长"})
+
+
 class AlarmCountLabelTest(unittest.TestCase):
     """get_alarms 的 counts 里按级别的计数：证据名称是中文，进行中和待处理分得开，不出英文键名。"""
 

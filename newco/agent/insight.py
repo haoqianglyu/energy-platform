@@ -190,6 +190,8 @@ GENERIC_KEYS = {"count", "total_duration_s", "duration_s", "age_s", "min", "max"
 
 def _owner(path: str) -> str:
     """路径里最近的「对象名」：by_rule.网关离线.count → 网关离线；gateways[gw-lab-01].age_s → gw-lab-01；diag.today.kwh → 今日。"""
+    if path.startswith("by_rule."):   # 自动化规则的名字是用户起的，可以带点和方括号（「出口压力低于 0.6 MPa」）：不能拆
+        return path[len("by_rule."):].rpartition(".")[0]
     parts = re.split(r"\.(?![^\[]*\])", path)[:-1]
     for seg in reversed(parts):
         if "[" in seg:

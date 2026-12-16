@@ -218,10 +218,12 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
         sev = {"critical": "严重", "warning": "警告", "info": "提示"}
         items, by_rule, labels = [], {}, {}
         for a in d.get("items", []):
-            # 统计、日报都按名字归类：两条规则显示成同一个名字时，后一条带上编号
+            # 统计、日报都按名字归类：两条规则显示成同一个名字时，后一条带上编号；带了编号还撞上别的规则名，就再带一次
             code, name = a.get("rule"), a.get("rule_name")
             if code not in labels:
-                labels[code] = f"{name} #{str(code).removeprefix('ur_')}" if name in labels.values() else name
+                while name in labels.values():
+                    name = f"{name} #{str(code).removeprefix('ur_')}"
+                labels[code] = name
             items.append({"title": a.get("title"), "rule": labels[code], "rule_id": a.get("rule"), "severity": sev.get(a.get("severity"), a.get("severity")),
                           "site": a.get("station_name"), "subject": a.get("subject"),
                           "start": a.get("started_at"), "end": a.get("ended_at"),
