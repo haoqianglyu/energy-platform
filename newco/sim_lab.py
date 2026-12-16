@@ -461,8 +461,12 @@ def fault_cli(args: list[str]) -> None:
     print(json.dumps(d))
 
 
-if __name__ == "__main__":
+def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "fault":
         fault_cli(sys.argv[2:])
     else:
         asyncio.run(main_async(sys.argv[1] if len(sys.argv) > 1 else "config/site-lab.yaml"))
+
+
+if __name__ == "__main__":
+    main()
