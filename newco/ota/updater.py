@@ -35,13 +35,15 @@ SHOWN = {"switching": "baseline", "committing": "trial", "rolling_back": "trial"
 
 
 class Flow:
-    """probe() → 平台通不通；check_self(任务) → 空串 = 新升级器自检过了，别的 = 原因；平台不通、现在验不了的抛 Retry。"""
+    """probe() → 平台通不通；check_self(任务) → 空串 = 新升级器自检过了，别的 = 原因；平台不通、现在验不了的抛 Retry。
+    enabled() → 现场的开关现在开没开，每次现读：关掉它要马上管用，不能等升级器重启。"""
 
-    def __init__(self, slots: Slots, conf: Conf, run_dir: Path, *, selftest, probe, check_self, sysctl=systemctl, opener=None, own_root: Path | None = None,
+    def __init__(self, slots: Slots, conf: Conf, run_dir: Path, *, selftest, probe, check_self, enabled=None, sysctl=systemctl, opener=None, own_root: Path | None = None,
                  clock=time.monotonic, sleep=time.sleep, boot: str | None = None, free=dl.free_bytes, machine: tuple[str, str, str] | None = None):
         self.slots, self.lay, self.conf = slots, slots.lay, conf
         self.cmd, self.health = run_dir / "ota-cmd.json", run_dir / "health.json"
         self.selftest, self.probe, self.check_self, self.sysctl = selftest, probe, check_self, sysctl
+        self.enabled = enabled or (lambda: conf.enabled)
         self.opener = opener or (lambda: dl.opener(conf.ca_file))
         self.own = package_info(own_root or Path(__file__).resolve().parents[3]).get("version")
         self.clock, self.sleep, self.free = clock, sleep, free
@@ -50,7 +52,7 @@ class Flow:
         self.status_file = self.lay.var / "status.json"
         self.meter: Meter | None = None
         self.waiting, self.bytes = "", 0
-        self.t_tick = self.t_save = self.t_report = clock()
+        self.t_tick = self.t_save = self.t_report = self.t_conf = clock()
 
     # ------------------------------------------------------------ 状态快照
     def publish(self, **kw) -> int:
@@ -95,8 +97,28 @@ class Flow:
         self.slots.save(task={**self.slots.st["task"], **kw})
 
     # ------------------------------------------------------------ 指令
+    def off(self) -> bool:
+        """现场把开关关了：切换之前都算数，切换之后照样判完。"""
+        self.t_conf = self.clock()
+        if self.slots.st["phase"] not in (*BEFORE_SWITCH, "switching") or self.enabled():
+            return False
+        self.slots.finish("aborted", "本机关掉了远程升级")
+        self.publish()
+        return True
+
+    def interrupted(self) -> bool:
+        """下载和干等的时候问：有没有事要停下来看一眼。开关 10 秒看一次。"""
+        if self.cmd.exists():
+            return True
+        if self.clock() - self.t_conf < TICK_S:
+            return False
+        self.t_conf = self.clock()
+        return not self.enabled()
+
     def command(self) -> str | None:
         """有新指令就处理，返回接下来做什么；None = 没有要改变的。试运行和对照期间新的安装指令先留着。"""
+        if self.off():
+            return "idle"
         try:
             with open(self.cmd, "rb") as f:
                 raw = f.read(MAX_CMD + 1)
@@ -105,7 +127,7 @@ class Flow:
         st = self.slots.st
         phase = st["phase"]
         try:
-            if not self.conf.enabled:
+            if not self.enabled():
                 raise Rejected("disabled", "本机没有开启远程升级")
             cmd = verify_command(raw, self.conf.platform_pub, self.conf.gateway)
         except Rejected as e:
@@ -173,7 +195,7 @@ class Flow:
             return "idle"
         log.info("接受升级指令 %s：%s → %s", cmd["seq"], base["from"], base["to"])
         write_atomic(self.lay.busy, b"")
-        self.meter, self.waiting, self.bytes = None, "", 0
+        self.meter, self.waiting, self.bytes, self.t_tick = None, "", 0, self.clock()
         self.slots.save(phase="accepted", task={**base, "sha256": art["sha256"], "slot_from": cur, "slot_to": self.slots.spare(), "art": art,
                                                 "release": cmd["release"], "path": cmd["artifact_path"], "token": cmd["token"], "rate_kbps": cmd["rate_kbps"], "spent_s": 0})
         self.publish()
@@ -202,7 +224,7 @@ class Flow:
     def nap(self, s: float) -> None:
         """等 s 秒，期间照常量；来了指令提前回来。"""
         end = self.clock() + s
-        while (left := end - self.clock()) > 0 and not self.cmd.exists():
+        while (left := end - self.clock()) > 0 and not self.interrupted():
             self.sleep(min(left, TICK_S))
             self.tick()
 
@@ -231,7 +253,7 @@ class Flow:
             before = self.bytes
             try:
                 dl.fetch(op, f"{self.conf.base_url}{t['path']}{t['sha256']}", t["token"], t["art"], self.lay.staging, t["rate_kbps"],
-                         progress, self.cmd.exists, self.free, self.clock, self.sleep)
+                         progress, self.interrupted, self.free, self.clock, self.sleep)
                 return "install"
             except dl.Retry as e:
                 if self.bytes > before:
@@ -335,9 +357,8 @@ class Flow:
         lost = load_state(self.lay.state) is None
         do = self.slots.recover()
         st = self.slots.st
-        if st["phase"] in BEFORE_SWITCH:
-            if not self.conf.enabled:        # 现场把远程升级关了
-                self.slots.finish("aborted", "本机关掉了远程升级")
+        if do in ("download", "install", "baseline"):
+            if self.off():
                 do = "idle"
             elif "base" in st["task"]:
                 self.meter = Meter(data=st["task"]["base"])

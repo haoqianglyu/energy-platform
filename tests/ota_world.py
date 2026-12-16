@@ -179,7 +179,7 @@ class World:
     def once(self):
         """起一次升级器，跑到它退出。"""
         u = self.updater(Slots(self.lay, self.keys, self.fault, sync=lambda: None), self.conf, self.runs, selftest=lambda s: self.selftest(s), probe=lambda: self.net,
-                    check_self=lambda t: self.check_self(t), sysctl=self.systemctl, opener=lambda: mock.Mock(open=self.open), own_root=self.lay.slot(self.lay.cur()),
+                    check_self=lambda t: self.check_self(t), enabled=lambda: self.conf.enabled, sysctl=self.systemctl, opener=lambda: mock.Mock(open=self.open), own_root=self.lay.slot(self.lay.cur()),
                     clock=lambda: self.t, sleep=self.sleep, boot="b1", free=lambda p: self.free, machine=("aarch64", "3.13", "2.41"))
         u.run()
 

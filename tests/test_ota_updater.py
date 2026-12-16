@@ -7,7 +7,7 @@ from newco.ota import download
 from newco.ota.env import Conf
 from newco.ota.slots import Slots
 from newco.ota.state import load_state
-from ota_world import GW, KEY, PLAT, WorldTest, seal
+from ota_world import GW, KEY, PLAT, Quick, WorldTest, seal
 
 
 class UpdaterTest(WorldTest):
@@ -130,6 +130,35 @@ class UpdaterTest(WorldTest):
         w.at(1, lambda: setattr(w, "conf", Conf(False, GW, "", "")))
         self.end(w, "aborted", "关掉")
 
+    def test_disabled_while_running(self):
+        """升级器一直在跑，现场关掉开关：下载中、干等中、量旧版本中都马上停，采集不重启。"""
+        def slow(w):
+            w.http = lambda req: 503
+        for prep in (lambda w: None, slow, lambda w: w.gw.__dict__.update(net=False)):
+            w = self.world()
+            prep(w)
+            w.send()
+            w.at(300, lambda w=w: setattr(w, "conf", Conf(False, GW, "https://x", PLAT.public_b64)))
+            t0 = w.t
+            self.end(w, "aborted", "关掉")
+            self.assertLessEqual(w.t - t0, 320)
+            self.assertEqual(w.calls, [])
+
+    def test_disabled_after_failed_switch(self):
+        """断在「要切换了、还没建 trial/」，起来时开关已经关了：不切。"""
+        w = self.w
+        w.send()
+        fault = w.fault
+
+        def off(step):
+            if step == "rename:trial" and w.conf.enabled:
+                w.conf = Conf(False, GW, "https://x", PLAT.public_b64)
+                w.kill_at = step
+            fault(step)
+        w.fault = off
+        self.end(w, "aborted", "关掉")
+        self.assertEqual(w.calls, [])
+
     # ------------------------------------------------------------ 切换的前提
     def test_waits_before_switch(self):
         for code, off, on in (("offline", {"net": False}, {"net": True}), ("gateway", {"frozen": True}, {"frozen": False})):
@@ -171,6 +200,23 @@ class UpdaterTest(WorldTest):
         self.end(w, "failed", "disk_low")
 
     # ------------------------------------------------------------ 其他
+    def test_second_task_starts_its_own_clock(self):
+        """同一个进程接着做下一个任务：前面花的时间不算进它的 24 小时。"""
+        w = self.w
+        w.send()
+        w.limit = w.t + 60 * 3600
+        real = Quick.download
+
+        def long_first(me):
+            if me.slots.st["task"]["seq"] == 7:
+                w.sleep(25 * 3600)
+                left = [503, w.body]           # 第一次下载碰上平台忙，等一会儿再来
+                w.http = lambda req: left.pop(0) if len(left) > 1 else left[0]
+                w.send(seq=8)
+            return real(me)
+        with mock.patch.object(Quick, "download", long_first):
+            self.end(w, "committed", seq=8)
+
     def test_lost_status_file_keeps_growing(self):
         w = self.w
         w.send()
