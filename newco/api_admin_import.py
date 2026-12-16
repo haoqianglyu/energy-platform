@@ -237,7 +237,10 @@ def import_detail(import_id: ImportId, request: Request):
         r = c.execute(f"SELECT {', '.join(DETAIL_COLS)} FROM profile_import WHERE id = %s", (import_id,)).fetchone()
         if not r:
             raise ApiError(404, "导入任务不存在", "not_found")
-        return dict(zip(DETAIL_COLS, r))
+        d = dict(zip(DETAIL_COLS, r))
+        for x in (d["result"] or {}).get("calls") or [] if isinstance(d["result"], dict) else []:
+            x.pop("out", None)   # 模型原话只留在库里排查用
+        return d
 
 
 @router.post(BASE + "/{import_id}/cancel", tags=[T.MODELS], response_model=ProfileImportOut, summary="点表 AI 导入：取消任务",

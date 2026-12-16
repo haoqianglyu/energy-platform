@@ -24,6 +24,8 @@ export function editValue(f, text, old) {
 
 const FLAG = { low_conf: 'AI 把握不大', one_pass: '整理了两遍，只有一遍有这一行', ambiguous: '有相似的行，AI 分不清对应关系', no_source: 'AI 没指出依据的原文', from_note: '倍率来自表格外面的一段话，请核对说的是不是这张表',
   missed: 'AI 没整理出这一行，这里照抄的是原文', addr_filled: 'AI 没写地址，这里照原文补的，请核对', addr_source: '地址和 AI 指的那行原文对不上，请核对', row_mismatch: '地址和名称取自原文的不同行，请核对有没有错行',
+  not_in_text: '原文里找不到这个写法，可能是 AI 猜的，请核对',
+  scale_unsaid: '原文像是写了换算，AI 没填倍率（空着按 1 算），请核对',
   scale_mixed: '同一列的放大倍数，有的行取了倒数、有的照抄，请核对（原文写放大 10 倍的应填 0.1）' }
 /** AI 漏掉、照原文补的占位行，人还没改过地址也没排除 */
 export const isMissed = (row) => !!cellOf(row, 'addr').flag?.includes('missed')

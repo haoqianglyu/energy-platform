@@ -182,6 +182,12 @@ class ProfileImportDbTest(unittest.TestCase):
         self.assertEqual(a[3]["sha256"], out["sha256"])
         self.assertNotIn("key,addr", json.dumps(a[3]))
 
+    def test_detail_leaves_out_the_raw_reply(self):
+        pid, res = self.row("need_review"), {"rows": [], "calls": [{"chunk": 1, "pass": 1, "out": "模型原话"}]}
+        self.su.execute("UPDATE profile_import SET result = %s WHERE id = %s", (json.dumps(res), pid))
+        self.assertEqual(self.req("platform-admin", "GET", f"{URL}/{pid}").json()["result"], {"rows": [], "calls": [{"chunk": 1, "pass": 1}]})
+        self.assertEqual(self.q("SELECT result FROM profile_import WHERE id = %s", pid)[0], res)   # 库里留着
+
     def test_only_platform_admin(self):
         pid = self.up().json()["id"]
         for who in (*NOT_PLATFORM, TA):

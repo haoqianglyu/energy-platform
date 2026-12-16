@@ -188,6 +188,33 @@ class MismatchTest(unittest.TestCase):
         rows = [row("40001", 0, n, at(n)) for n in ("运行", "故障", "停机")]
         self.assertEqual([r["cells"]["addr"].get("flag") for r in check(bl, rows) if "flag" not in r], [None, None, ["row_mismatch"]])   # 「停机」是 40002 的
 
+    def flags(self, text, whole=(), addr="0001", **v):
+        bl = pdf(text, *whole)
+        r = row(addr, 0)
+        r["cells"].update({f: {"v": x, "conf": 0.9, "src": []} for f, x in v.items()})
+        PS._unsaid(bl, [[i] for i in range(len(bl))], [r])
+        return {f: c["flag"][0] for f, c in r["cells"].items() if c.get("flag")}
+
+    def test_guessed_unit_and_order_are_flagged(self):
+        for text, unit in (("0001 Voltage 10V", "V"), ("Temp ℃", "°C"), ("Flow m³ /h", "m3/h"), ("Power (KW)", "kW"), ("Angle 30°", "°"), ("流量 吨", "吨"), ("I(×0.001A)", "A")):
+            self.assertEqual(self.flags(text, unit=unit, scale=1), {}, text)
+        for text, unit in (("Speed of motor", "rpm"), ("Voltage", "V"), ("0x000A Speed", "A"), ("2000H Speed", "h"), ("Power R/W", "W"), ("Phase A current", "A"), ("A 相电流", "A"),
+                           ("is a value", "A"), ("ver V1.2", "V"), ("Angle", "°")):
+            self.assertEqual(self.flags(text, ["另一行 100 rpm V A W h °"], unit=unit, scale=1), {"unit": "not_in_text"}, text)   # 别的行写了不算
+        self.assertEqual(self.flags("100A Speed", addr="100A", unit="A", scale=1), {"unit": "not_in_text"})
+        self.assertEqual(self.flags("100A Current 10A", addr="100A", unit="A", scale=1), {})
+        self.assertEqual(self.flags("x", ["floats are AB-CD"], scale=1, order="ABCD"), {})
+        self.assertEqual(self.flags("x", scale=1, order="ABCD"), {"order": "not_in_text"})
+        self.assertEqual(self.flags("x", ["floats are ABCD"], scale=1, order="ABCD"), {})
+
+    def test_conversion_without_scale_is_flagged(self):
+        """正泰「电压变比」：两遍都没写倍率，按 1 存会差 10 倍。"""
+        for t in ("(1～9999 represents voltage ratio 0.1～999.9) Signed 1 R/W", "1 代表 0.1V", "Unit V(×0.1V)", "读数 / 10", "resolution 0.2 V", "分辨率：0.5"):
+            self.assertEqual(self.flags(t), {"scale": "scale_unsaid"}, t)
+            self.assertEqual(self.flags(t, scale=0.1), {}, t)
+        for t in ("codE(1～9999) Signed 1 R/W", "0x10 状态", "40010 温度 20.5"):
+            self.assertEqual(self.flags(t), {}, t)
+
     def test_float_address(self):
         self.assertTrue(PS.has_addr(40001.0, "40001"))
 

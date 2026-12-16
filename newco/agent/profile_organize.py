@@ -6,9 +6,9 @@
 就停下、提示圈页码；开工前先全估一遍。累计和判断按原精度，上报 / 入库向上进位到 5 位小数。费用未知的调用（超时 / 出错 / 没回 usage）按调用前的最坏估算记，免得 28a 预占释放少算。
 每次调用后 on_call 记下累计用量（也借此发现任务已被取消）。
 result（给 P2-30a / 前端）：{"version": 1, "model", "passes": 2, "chunks", "rows": [{"cells": {字段: 格}, "flag"?: ["one_pass" | "ambiguous" | "no_source" | "missed"]}],
-"calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true}]}。格 = {"v": 值（字符串 / 数字 / null）,
-"conf": 0–1（两遍取小）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | "from_note" | "addr_source" | "row_mismatch" | "scale_mixed" | 行的 flag]}。
-missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch、addr_filled、scale_mixed 由 profile_source 对照原文标出。
+"calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true, "out"?: 模型原话}]}（原话只留在库里排查用，接口不返回）。格 = {"v": 值（字符串 / 数字 / null）,
+"conf": 0–1（两遍取小）, "confs"?: [第一遍, 第二遍]（两遍不同才有）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | "from_note" | "addr_source" | "row_mismatch" | "scale_mixed" | "not_in_text" | "scale_unsaid" | 行的 flag]}。
+missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch、addr_filled、scale_mixed、not_in_text、scale_unsaid 由 profile_source 对照原文标出。
 """
 from __future__ import annotations
 
@@ -65,8 +65,9 @@ name 原文名称；addr 地址（照抄原文，如 "0x0010"、"40001"、"12"�
 float32 / bit / string 等）；order 字节序（原文没写给 null，不要猜）；scale 倍率：实际值 = 寄存器读数 × 倍率，给数字。原文写精度、分辨率「0.1V」给 0.1；\
 原文写的是放大倍数（×10、x10、Factor 10、Scalefactor 10、实际值*10、0–100% × 10）要取倒数给 0.1，×1 给 1；unit 单位；\
 rw 读写（"r" / "w" / "rw"）；range 量程或取值范围（照原文）。
-每格写成 [值, 把握, 出处]：值是字符串、数字或 null；把握是 0 到 1 的小数（照抄原文给 0.9 以上，推断的给低）；出处是这格依据的文字编号\
-列表（只用本片的编号，没有依据给 []）。原文没有的字段整个省略，不要写 null。表下面的注、表头上面的说明里写的倍率、单位、数据类型、功能码，\
+每一格都写成 [值, 把握, 出处] 三项的列表，每一行、每个字段都一样，不能只写值：\
+对的写法 "addr": ["0x0010", 0.95, [12]]，错的写法 "addr": "0x0010"。值是字符串、数字或 null；把握是 0 到 1 的小数（照抄原文给 0.9 以上，推断的给低）；出处是这格依据的文字编号\
+列表（只用本片的编号，没有依据给 []）。原文没有的字段整个省略，不要写 null。表下面的注、表头上面的说明里写的倍率、单位、数据类型、功能码、字节序，\
 适用的行都要填上。本片里的每个寄存器都要输出一行，\
 不管有没有标准点名、是不是设定值、状态、报警、只写，也不管是不是型号编号、长度、倍率寄存器（如 A_SF、sunssf）。说明、目录、页眉等不是寄存器的内容不要输出。\
 「表头参考」只用来认列名；「注释参考」是片外的说明，适用于本片的行就要用上，也可以引用它的编号；「前后文」是紧挨着本片的几行，\
@@ -182,8 +183,19 @@ NOTE = re.compile(r"^\W*(?:注|备注|说明|notes?\b|remarks?\b)|倍率|系数|
                   r"功能码\D{0,6}(?:0x)?0?[34](?!\d)|0?[34]\s*号功能码|func(?:tion)?(?:\s*code)?\b\D{0,8}(?:0x)?0?[34](?!\d)|scal(?:e|ing)\b|(?<!power )factor|signed|byte order|word order|addressing|[=＝].*(?:[×*÷]|/\s*\d)", re.I)
 
 
+ORDER = re.compile(r"(?<![a-z])(?:ab[ -]?cd|cd[ -]?ab|ba[ -]?dc|dc[ -]?ba)(?![a-z])", re.I)
+LOW_FIRST = re.compile(r"低字节?在前|low(?:er)?[- ](?:word|byte)[- ]first|little[- ]endian|(?:word|byte)[- ]?swap", re.I)   # 用文字写的另一种字节序
+SIGN = re.compile(r"(?:un)?signed", re.I)
+POINT_LINE = re.compile(r".*\s(?:r|w|ro|rw|wo|r/w)\W*", re.I | re.S)   # 以读写列结尾的是测点行
+ADDR_LINE = re.compile(r"\W*(?:0x[0-9a-f]+|[0-9a-f]{3,}h|\d{5,6})(?![0-9a-z])", re.I)
+NOTE_HEAD = re.compile(r"\W*(?:注|备注|说明|notes?\b|remarks?\b)", re.I)
+NOTE_CONT = 3             # PDF、Word 的一条注释最多往下接这么多行
+
+
 class Index:
-    """圈的范围里的块按行归拢（Excel、Word 表格同一行的几格算一行，按原文顺序），注释行先找好：每片都要查，大表不能每次从头扫。"""
+    """圈的范围里的块按行归拢（Excel、Word 表格同一行的几格算一行，按原文顺序），注释行先找好：每片都要查，大表不能每次从头扫。
+    tail：注释从哪行起、带到哪行止（一条注折成几行的，要紧的话常在后面的行里）。order：整个范围里只写了一种字节序时，写它的那几条注释
+    （同一区域里离多远都带，Word 正文里写的表格也带；Excel 别的工作表里的不带，可能是另一种设备。写了几种的分不清管哪张表，照旧只看附近）。"""
 
     def __init__(self, blocks: list[dict], keep: list[int]):
         rows: dict = {}
@@ -191,17 +203,33 @@ class Index:
             rows.setdefault(_row_key(blocks[i]), []).append(i)
         self.rows = list(rows.values())
         self.at = {i: n for n, r in enumerate(self.rows) for i in r}
-        self.hits = [n for n, r in enumerate(self.rows) if any(NOTE.search(blocks[i]["text"]) for i in r)]
+        text = [" ".join(blocks[i]["text"] for i in r) for r in self.rows]
+
+        def note(n):   # 「2000H … Signed 1 R/W」是测点行，不是说有无符号的注释；别的词照旧算
+            weak = POINT_LINE.fullmatch(text[n])
+            return any(NOTE.search(SIGN.sub("", t) if weak else t) or ORDER.search(t) and not weak for t in (blocks[i]["text"] for i in self.rows[n]))
+        self.hits = [n for n in range(len(self.rows)) if note(n)]
+        self.tail = {}
+        for n in self.hits:
+            m = n
+            while (NOTE_HEAD.match(text[n]) and "col" not in blocks[self.rows[n][0]] and m - n < NOTE_CONT and m + 1 < len(self.rows)
+                   and not re.search(r"[.。;；]\W*$", text[m]) and not NOTE_HEAD.match(text[m + 1]) and not POINT_LINE.fullmatch(text[m + 1]) and not ADDR_LINE.match(text[m + 1])
+                   and _area(blocks[self.rows[m + 1][0]]) == _area(blocks[self.rows[n][0]]) and "col" not in blocks[self.rows[m + 1][0]]):
+                m += 1
+            self.tail[n] = m
+        kinds = {re.sub(r"[ -]", "", m).upper() for t in text for m in ORDER.findall(t)} | {"文字" for t in text if LOW_FIRST.search(t)}
+        self.order = {n for n in self.hits if len(kinds) == 1 and any(ORDER.search(text[k]) for k in range(n, self.tail[n] + 1))}
 
 
 def notes(blocks: list[dict], part: list[int], ix: Index) -> list[int]:
-    """片外（圈的范围内）离本片最近的注释行，够 NOTE_CHARS 为止，按原文顺序返回。一张表切成几片时，每片都要看得到表下面的注。
-    在同一区域里找；Word 的表格另外看表格上下 NEAR_LINES 段正文（功能码、倍率常写在表外面），不越过相邻的表。距离按行算，整行一起带。"""
+    """片外（圈的范围内）离本片最近的注释，够 NOTE_CHARS 为止，按原文顺序返回。一张表切成几片时，每片都要看得到表下面的注。
+    在同一区域里找；Word 的表格另外看表格上下 NEAR_LINES 段正文（功能码、倍率常写在表外面），不越过相邻的表。距离按行算，整行、整条一起带。"""
     rows, areas = ix.rows, {_area(blocks[i]) for i in part}
     lo, hi = ix.at[part[0]], ix.at[part[-1]]
     ok = {n for n in ix.hits if not lo <= n <= hi and _area(blocks[rows[n][0]]) in areas}
     near = set()   # 表外正文：离表近就算，不管离本片多远（大表的前几片也要看到表后面的话）
     if "table" in blocks[part[0]]:
+        ok |= {n for n in ix.order if "para" in blocks[rows[n][0]]}
         span = [n for n, r in enumerate(rows) if _area(blocks[r[0]]) in areas]
         for step, n in ((-1, span[0] - 1), (1, span[-1] + 1)):
             for _ in range(NEAR_LINES):
@@ -209,13 +237,18 @@ def notes(blocks: list[dict], part: list[int], ix: Index) -> list[int]:
                     break
                 near |= {n} & set(ix.hits)
                 n += step
-    out, size = [], 0
-    for d, n in sorted((0 if n in near else min(abs(n - lo), abs(n - hi)), n) for n in ok | near):
-        k = sum(len(_line(i, blocks[i])) for i in rows[n])
-        if d <= NOTE_LINES and size + k <= NOTE_CHARS:   # 太长的一条跳过，后面短的照带
-            out += rows[n]
-            size += k
-    return sorted(out)
+    out, size = {}, 0
+    for d, n in sorted((-1 if n in ix.order else 0 if n in near else min(abs(n - lo), abs(n - hi)), n) for n in ok | near):
+        if d > NOTE_LINES:
+            break
+        for end in dict.fromkeys((ix.tail[n], n)):   # 整条放不下就只带头一行；再放不下跳过，后面短的照带
+            new = [m for m in range(n, end + 1) if m not in out and not lo <= m <= hi]
+            k = sum(len(_line(i, blocks[i])) for m in new for i in rows[m])
+            if size + k <= NOTE_CHARS:
+                out |= dict.fromkeys(new)
+                size += k
+                break
+    return sorted(i for m in out for i in rows[m])
 
 
 def edges(blocks: list[dict], part: list[int], ix: Index) -> tuple[list[int], list[int]]:
@@ -313,6 +346,7 @@ def _loose(row: dict):
 
 
 def _cell(blocks, a, b=None, extra=()) -> dict:
+    confs = {"confs": [a[1], b[1]]} if b is not None and a[1] != b[1] else {}
     if b is not None and a[0] is None and b[0] is not None:   # 只有一遍写了：展示有值的那个，照样标不一致
         a, b = b, a
     v, conf, src = a
@@ -320,7 +354,7 @@ def _cell(blocks, a, b=None, extra=()) -> dict:
 
     def where(ids):
         return [{"b": i, **{k: x for k, x in blocks[i].items() if k != "text"}} for i in ids or []]
-    cell = {"v": v, "conf": conf if b is None else min(conf, b[1]), "src": where(src or (b[2] if same else []))}
+    cell = {"v": v, "conf": conf if b is None else min(conf, b[1]), **confs, "src": where(src or (b[2] if same else []))}
     flag = []
     if b is not None and not same:   # 出处只跟着自己那一遍的值走，第二遍的出处另放 alt_src
         cell["alt"] = b[0]
@@ -429,7 +463,8 @@ def organize(extracted: dict, scope: str | None, model, ic, cap_cny: float, on_c
                 c = worst if est else _raw_cny(u, ic)   # 不舍入：累计和判断都按原精度，免得向下舍入后放过超额调用
                 usage.update(u)
                 spent += c
-                calls.append({"chunk": no, "pass": p, **u, "cost_cny": _up(c), **({"est": True} if est else {})})
+                calls.append({"chunk": no, "pass": p, **u, "cost_cny": _up(c), **({"est": True} if est else {}),
+                              **({"out": r.content.replace("\x00", "").encode("utf-8", "replace").decode()} if r and r.content else {})})
             if not on_call(sum(usage.values()), _up(spent)):
                 raise Stop(CANCELLED)
             if r.finish_reason == "length":
