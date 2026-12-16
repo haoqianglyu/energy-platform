@@ -434,7 +434,15 @@ undo_etc() {   # 没装成：配置放回原来的样子，跑着的旧程序以
   for f in "$ETC"/*.yaml; do if [ -f "$f" ] && [ ! -e "$UNDO/${f##*/}" ]; then rm -f "$f"; fi; done      # 这次新建的，留着会挡住下一次安装
   sync
 }
-cleanup() { if [ -n "$UNDO" ]; then undo_etc; fi; rm -rf "$PKGD" "$BUNDLE_TMP" "$tmpd"; if [ "$TIMER_ON" = 1 ]; then systemctl start newco-ota-guard.timer || true; fi; }
+SLOT=""; CUR=""
+cleanup() {
+  trap '' INT TERM HUP PIPE               # ssh 断了也要收拾完：不然第一句打印就又被信号打断
+  if [ -n "$UNDO" ]; then
+    undo_etc
+    if [ "$SLOT" != "$CUR" ]; then rm -f "$PREFIX/slots/$SLOT/.complete"; fi      # 没用现场配置自检过，守卫不能挑它
+  fi
+  rm -rf "$PKGD" "$BUNDLE_TMP" "$tmpd"; if [ "$TIMER_ON" = 1 ]; then systemctl start newco-ota-guard.timer || true; fi
+}
 trap cleanup EXIT; trap 'exit 130' INT TERM HUP PIPE
 
 # ---------------------------------------------------------------- apt
@@ -551,7 +559,7 @@ if is_legacy; then
   fi
   [ ! -e "$PREFIX/legacy-app" ] || { echo "$PREFIX 里 app 和 legacy-app 都在，分不清哪个在用，没有动" >&2; exit 1; }
 fi
-say "核对并安装 $(basename "$PACKAGE")"       # 自检用的是现在的配置；新配置在切换前再验一遍
+say "核对并安装 $(basename "$PACKAGE")"       # 这里只自检升级器；采集程序在切换前用将要生效的配置自检，现在的配置坏了也能来修
 if [ -n "$MANIFEST" ]; then got=$(ota install --package "$PACKAGE" --manifest "$MANIFEST") || exit 1
 else got=$(ota install --package "$PACKAGE") || exit 1; fi
 SLOT=${got%% *}; VERSION=${got#* }
@@ -810,7 +818,7 @@ if [ "$START" = 1 ]; then
   rm -f "$RESTART"; sleep 3
   # 旧程序已经停了才能动它的目录。兼容链接给旧开通包用：它们的 site.yaml 里点表写死在 /opt/newco-gateway/app/config/
   if is_legacy; then   # 链接先备好，两次改名紧挨着；真断在中间，守卫启动前会补上
-    rm -f "$PREFIX/app.new"; ln -s current/app "$PREFIX/app.new"; mv "$PREFIX/app" "$PREFIX/legacy-app"; mv -T "$PREFIX/app.new" "$PREFIX/app"; sync
+    rm -rf "$PREFIX/app.new"; ln -s current/app "$PREFIX/app.new"; mv "$PREFIX/app" "$PREFIX/legacy-app"; mv -T "$PREFIX/app.new" "$PREFIX/app"; sync
     say "旧程序留在 $PREFIX/legacy-app；确认没问题后 --purge-legacy"
   fi
   [ -L "$PREFIX/app" ] || ln -s current/app "$PREFIX/app"

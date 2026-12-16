@@ -70,8 +70,16 @@ inst v1 --reconfigure --site-config /tmp/s1/site.yaml --ota off && die "编号�
 eq "$(etc)" "$was" "配置"; eq "$(cur)" slots/b "当前槽位"; eq "$(pid)" "$before" "采集进程"
 systemctl restart newco-gateway; sleep 3; samples
 
-step "换站点和新包一起来；再换回去"
+step "改配置改到一半 ssh 断了：配置、守卫定时器、临时目录都收拾干净"
+tmps() { find /tmp -maxdepth 1 -name 'tmp.*' | wc -l; }
+was=$(etc); n=$(tmps)
+{ inst v1 --reconfigure --site-config /tmp/s1/site.yaml 2>&1 || true; } | sed '/站点文件 →/q' > /dev/null
+eq "$(etc)" "$was" "配置"; eq "$(tmps)" "$n" "临时目录数"; eq "$(cur)" slots/b "当前槽位"; [ ! -e $P/slots/a/.complete ] || die "没自检过的槽位还标着完整"
+systemctl is-active --quiet newco-ota-guard.timer || die "守卫定时器没开"; systemctl restart newco-gateway; sleep 3; samples
+
+step "换站点和新包一起来，磁盘上先是上次断电留下的旧 config + 新 site；再换回去"
 cp -p $E/site.yaml /tmp/lab-site.yaml; cp -p $E/pointmap.yaml /tmp/; site gw-b st-b /tmp/s2
+cat /tmp/s2/site.yaml > $E/site.yaml
 inst v1 --reconfigure --gateway-id gw-b --site st-b --site-config /tmp/s2/site.yaml
 eq "$(cur)" slots/a "当前槽位"; grep -q '^gateway_id: "*gw-b' $E/config.yaml || die "编号没换"; samples
 mkdir /tmp/lab; mv /tmp/lab-site.yaml /tmp/lab/site.yaml; mv /tmp/pointmap.yaml /tmp/lab/
