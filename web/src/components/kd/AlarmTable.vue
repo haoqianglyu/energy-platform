@@ -48,7 +48,7 @@ const filtered = computed(() => {
   if (props.server) return props.alarms
   const k = q.value.trim().toLowerCase()
   return props.alarms.filter((a) => (!sevSel.value.size || sevSel.value.has(a.severity)) && (!stSel.value.size || stSel.value.has(statusOf(a)))
-    && (!k || [a.title, a.desc, a.subject, a.rule].some((x) => String(x || '').toLowerCase().includes(k))))
+    && (!k || [a.title, a.desc, a.subject, a.rule, a.rule_name].some((x) => String(x || '').toLowerCase().includes(k))))
 })
 // 筛选按钮定义（sel 是 ref：放在脚本里，模板取 f.sel 时不会被自动解包）
 const FILTERS = [
@@ -88,6 +88,8 @@ const srvHead = (label, id) => () => {
 const CB = 'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input align-middle shadow-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-30 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground aria-[checked=mixed]:border-primary aria-[checked=mixed]:bg-primary aria-[checked=mixed]:text-primary-foreground dark:bg-input/[0.13]'
 const checkbox = (state, label, disabled, onToggle) => h('button', { type: 'button', role: 'checkbox', class: CB, 'aria-label': label, 'aria-checked': state === 'mixed' ? 'mixed' : String(!!state), disabled, onClick: stop(onToggle) },
   state === 'mixed' ? h(Minus, { class: 'size-3' }) : state ? h(Check, { class: 'size-3' }) : null)
+// 自动化规则（ur_<编号>）写规则名，不把编码给人看；内置规则照旧写编码
+const ruleText = (a) => (String(a.rule).startsWith('ur_') ? a.rule_name || '自定义规则' : a.rule)
 const pageSel = () => table.getRowModel().rows.filter((r) => r.getCanSelect())
 const columns = [
   { id: 'sel', enableSorting: false,
@@ -98,7 +100,7 @@ const columns = [
     return h('span', { class: 'tabular-nums' }, [t.slice(5, 16), props.clickable && a.ended_at && !isEventAlarm(a) ? h('span', { class: 'block text-xs text-muted-foreground max-[600px]:ml-1 max-[600px]:inline' }, `– ${cst(Date.parse(a.ended_at)).slice(cst(Date.parse(a.ended_at)).slice(0, 10) === t.slice(0, 10) ? 11 : 5, 16)}`) : null]) } },
   { id: 'sev', header: props.server ? srvHead('级别', 'sev') : sortHead('级别'), enableSorting: !props.server, sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
   { id: 'title', header: '告警', enableSorting: false, accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
-  { id: 'dev', header: '设备 / 测点', enableSorting: false, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', devName(row.original)), row.original.rule ? h('div', { class: 'font-mono text-[11.5px] text-muted-foreground' }, row.original.rule) : null]) },
+  { id: 'dev', header: '设备 / 测点', enableSorting: false, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', devName(row.original)), row.original.rule ? h('div', { class: 'font-mono text-[11.5px] text-muted-foreground' }, ruleText(row.original)) : null]) },
   ...(props.showStation ? [{ id: 'site', header: '站点', enableSorting: false, cell: ({ row }) => h('span', { class: 'text-muted-foreground' }, row.original.station_name || '—') }] : []),
   { id: 'dur', header: props.server ? () => h('span', { class: 'float-right' }, '持续') : sortHead('持续', true), enableSorting: !props.server, sortFn: 'basic', sortDescFirst: true, accessorFn: durMs, cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, dur(row.original)) },
   { id: 'status', header: '状态', enableSorting: false, cell: ({ row }) => {

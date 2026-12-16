@@ -313,7 +313,7 @@ def _lost(c, rows) -> frozenset[int]:
 
 def _users(c, rows) -> dict:
     """自动化规则的名字和说明。"""
-    return user_rules(c, (r[2] for r in rows))
+    return user_rules(c, ((r[1], r[2]) for r in rows))
 
 
 def _items(rows, P: authz.Principal, lost: frozenset[int], users: dict) -> list[dict]:

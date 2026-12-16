@@ -15,24 +15,25 @@ RULE_NAME = {"band_wide": "压力带偏宽", "cycles_high": "加卸载频繁", "
 
 # 自动化规则（规则搭建做的）开的告警：rule = 'ur_<auto_rule.id>'，名字和说明在库里
 USER_RULE = re.compile(r"ur_([1-9][0-9]{0,18})")
-BUILTIN = frozenset(RULE_NAME.values())
+BUILTIN = frozenset(RULE_NAME) | frozenset(RULE_NAME.values())
 
 
-def user_rules(c, rules) -> dict[str, tuple[str, str]]:
-    """{'ur_<id>': (规则名, 现行版本的一句人话)}。没有 ur_ 告警就不查库；规则表不在（迁移回退过、告警还留着）也不报错。"""
-    ids = {int(m[1]) for r in rules if (m := USER_RULE.fullmatch(r))}
-    if not ids or c.execute("SELECT to_regclass('public.auto_rule')").fetchone()[0] is None:
+def user_rules(c, alarms) -> dict[tuple[int, str], tuple[str, str]]:
+    """alarms：一批（站 id, 规则编码）。返回 {（站 id, 'ur_<id>'）: (规则名, 现行版本的一句人话)}，只认本站发布过的规则。
+    没有 ur_ 告警就不查库；规则表不在（迁移回退过、告警还留着）也不报错。"""
+    want = {(sid, int(m[1])) for sid, r in alarms if (m := USER_RULE.fullmatch(r))}
+    if not want or c.execute("SELECT to_regclass('public.auto_rule')").fetchone()[0] is None:
         return {}
-    rows = c.execute("SELECT r.id, r.name, coalesce(v.sentence, '') FROM auto_rule r LEFT JOIN auto_rule_version v ON v.id = r.published_id "
-                     "WHERE r.id = ANY(%s::numeric[])", ([*ids],)).fetchall()
-    return {f"ur_{i}": (name, say) for i, name, say in rows}
+    rows = c.execute("SELECT r.station_id, r.id, r.name, v.sentence FROM auto_rule r JOIN auto_rule_version v ON v.id = r.published_id "
+                     "JOIN unnest(%s::bigint[], %s::numeric[]) w(sid, rid) ON w.sid = r.station_id AND w.rid = r.id",
+                     ([s for s, _ in want], [r for _, r in want])).fetchall()
+    return {(sid, f"ur_{i}"): (name, say) for sid, i, name, say in rows}
 
 
-def rule_name(rule: str, users: dict[str, tuple[str, str]] | None = None) -> str:
-    """规则编码 → 给人看的名字。自动化规则起了和内置规则一样的名字时加「（自定义）」，统计和日报按名字归类才不会混。"""
+def rule_name(rule: str, user_name: str | None = None) -> str:
+    """规则编码 → 给人看的名字。user_name = 自动化规则的名字；和内置规则的名字、编码一样时加「（自定义）」，别让人当成平台自带的。"""
     if m := USER_RULE.fullmatch(rule):
-        name = (users or {}).get(rule, ("",))[0]
-        return f"自定义规则 #{m[1]}" if not name else f"{name}（自定义）" if name in BUILTIN else name
+        return f"自定义规则 #{m[1]}" if not user_name else f"{user_name}（自定义）" if user_name in BUILTIN else user_name
     return RULE_NAME.get(rule, rule)
 
 

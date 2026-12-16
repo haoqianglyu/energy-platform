@@ -216,14 +216,18 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
             params["severity"] = ",".join(severity)
         d = api.get("/api/alarms", params)
         sev = {"critical": "严重", "warning": "警告", "info": "提示"}
-        items, by_rule = [], {}
+        items, by_rule, labels = [], {}, {}
         for a in d.get("items", []):
-            items.append({"title": a.get("title"), "rule": a.get("rule_name"), "rule_id": a.get("rule"), "severity": sev.get(a.get("severity"), a.get("severity")),
+            # 统计、日报都按名字归类：两条规则显示成同一个名字时，后一条带上编号
+            code, name = a.get("rule"), a.get("rule_name")
+            if code not in labels:
+                labels[code] = f"{name} #{str(code).removeprefix('ur_')}" if name in labels.values() else name
+            items.append({"title": a.get("title"), "rule": labels[code], "rule_id": a.get("rule"), "severity": sev.get(a.get("severity"), a.get("severity")),
                           "site": a.get("station_name"), "subject": a.get("subject"),
                           "start": a.get("started_at"), "end": a.get("ended_at"),
                           "active": a.get("active"), "duration_s": a.get("duration_s"), "desc": a.get("desc"),
                           "trigger_rule": a.get("rule_text"), "acked": a.get("acked")})
-            b = by_rule.setdefault(a.get("rule_name"), {"count": 0, "total_duration_s": 0})
+            b = by_rule.setdefault(labels[code], {"count": 0, "total_duration_s": 0})
             b["count"] += 1
             b["total_duration_s"] += a.get("duration_s") or 0
         return {"site": site, "since": tu.fmt(t0), **({"until": tu.fmt(t1)} if start is not None else {}),

@@ -45,6 +45,18 @@ beforeEach(() => {
 afterEach(() => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; counts.value = null })
 
 describe('看板', () => {
+  test('列表 AlarmTable：自动化规则写规则名、不写 ur_ 编码，能按规则名搜；内置规则照旧写编码', async () => {
+    const at = { started_at: T(9), ended_at: null, time: T(9), active: true, duration_s: 60 }
+    const rows = [base(7, { ...at, rule: 'ur_7', rule_name: '夜里压力偏低' }), base(8, { ...at, rule: 'ur_8', rule_name: undefined }), base(9, { ...at, rule: 'pressure_low', rule_name: '出口压力低' })]
+    const w = mount(AlarmTable, { props: { alarms: rows, pageSize: 20, filters: false, clickable: true, defaultSort: [] }, attachTo: document.body })
+    mounted.push(w); await settle()
+    const t = words(document.querySelector('tbody'))
+    expect(t).toContain('夜里压力偏低')
+    expect(t).toContain('自定义规则')
+    expect(t).toContain('pressure_low')
+    expect(t).not.toMatch(/ur_/)
+  })
+
   test('列表 AlarmTable：事件写「未确认」、持续「—」、不带结束时间；同一时刻恢复的状态告警照旧', async () => {
     const w = mount(AlarmTable, { props: { alarms: ROWS, pageSize: 20, filters: false, clickable: true, defaultSort: [] }, attachTo: document.body })
     mounted.push(w); await settle()
