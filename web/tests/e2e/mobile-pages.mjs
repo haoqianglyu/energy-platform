@@ -132,6 +132,7 @@ export const PAGES = [
   { app: 'admin', path: '/models', name: '管理 型号库' },
   // P2-07：服务商的型号库（模拟 AGENT_MODELS 开），整页不横滑；新建型号里现场建品牌
   { app: 'admin', path: '/models', query: '?vis=mine', name: '管理 型号库·服务商·我的型号', storage: OWN, ready: '[data-testid^=model-row-]', strict: ['[data-testid=models-vis]', '[data-testid=models-page] table'], viewports: W360 },
+  { app: 'admin', path: '/models', query: '?vis=mine', name: '管理 型号库·服务商·我的型号空', storage: { ...OWN, 'newco.mockNoOwnModels': '1' }, ready: 'td:has-text("还没有自己的型号")', strict: ['[data-testid=models-page] .overflow-x-auto.border'], viewports: W360 },
   { app: 'admin', path: '/models', query: '?tab=brands', name: '管理 型号库·服务商·品牌', storage: OWN, ready: '[data-testid^=brand-owner-]', strict: ['[data-testid=models-page] table'], viewports: W360 },
   { app: 'admin', path: '/models', name: '管理 型号库·服务商·新建型号里建品牌', storage: OWN, steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-brand-new]' }], ready: '[data-testid=brand-dialog]',
     strict: ['[data-testid=model-dialog]', '[data-testid=brand-dialog]'], viewports: W360 },
