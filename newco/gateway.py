@@ -525,7 +525,7 @@ def cmd_selftest(cfg: dict) -> int:
         try:
             if b.format not in READS:
                 raise SystemExit(f"这个版本读不了格式 {b.format} 的缓存库")
-            b.count()
+            b.backlog()                # 两张表都读一下；不用 count()，它扫全表，库大盘慢时会超过升级器给的 60 秒
         finally:
             b.close()
     print(f"{VERSION} 自检通过")

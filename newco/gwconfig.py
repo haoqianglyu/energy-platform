@@ -16,6 +16,7 @@ systemd 拉起）→ 回执。任何一步失败都保持旧配置并回执原�
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -678,10 +679,13 @@ class Runtime:
     def submit(self, payload: bytes) -> None:
         if not payload:
             return   # 保留消息被清空
-        try:
-            self.inbox.put_nowait(payload)
-        except queue.Full:
-            log.warning("配置包积压，丢弃")
+        while True:
+            try:
+                return self.inbox.put_nowait(payload)
+            except queue.Full:       # 丢最旧的：试运行新程序期间包都留着，每次重连旧的保留消息又来一遍，不能把后到的新包挤掉
+                log.warning("配置包积压，丢掉最旧的一份")
+                with contextlib.suppress(queue.Empty):
+                    self.inbox.get_nowait()
 
     def loop(self, stop, connected, publish_ack, restart) -> None:
         ap = self.ap

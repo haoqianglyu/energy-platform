@@ -197,6 +197,42 @@ class HoldTest(unittest.TestCase):
         self.assertEqual(seen, [(b"pkg", 0)])                   # 放行之后才处理，包没丢
 
 
+    def test_newest_package_survives_overflow(self):
+        rt = gwconfig.Runtime.__new__(gwconfig.Runtime)
+        rt.inbox = queue.Queue(4)
+        with self.assertLogs("gwconfig", "WARNING"):
+            for m in (b"5", b"5", b"5", b"5", b"6"):
+                rt.submit(m)
+        self.assertEqual([rt.inbox.get_nowait() for _ in range(4)], [b"5", b"5", b"5", b"6"])
+
+
+class WiringTest(Base):
+    def test_in_trial(self):
+        r = self.relay()
+        self.assertFalse(r.in_trial())
+        self.lay.trial.mkdir()
+        self.assertTrue(r.in_trial())
+
+    def test_run_connects_relay_and_hold(self):
+        for enabled in (True, False):
+            with self.subTest(enabled):
+                started, holds = threading.Event(), []
+                ota = SimpleNamespace(enabled=enabled, loop=lambda stop: started.set(), in_trial=object())
+                gc = SimpleNamespace(site=None, watch=None)
+
+                def loop(stop, *a):
+                    holds.append(gc.hold)
+                    started.wait(5 if enabled else 0.2)
+                    stop.set()
+                gc.loop = loop
+                cfg = gateway.deep_merge(gateway.DEFAULTS, {"gateway_id": "gw-lab-01", "site": "st-lab-01", "config_source": "cloud", "tenant": "t",
+                                                            "buffer": {"path": str(self.d / "r.db")}, "local_broker": {"password_file": str(self.d / "none")}})
+                with (mock.patch.object(gateway.gwconfig, "Runtime", lambda *a: gc), mock.patch.object(gateway, "Uplink", lambda *a, **k: mock.Mock(ota=ota)),
+                      mock.patch.object(gateway.gwhealth, "HealthFile"), mock.patch.object(gateway.signal, "signal"), self.assertLogs()):
+                    gateway.run(cfg)
+                self.assertEqual((started.is_set(), holds), (enabled, [ota.in_trial]))
+
+
 class SelftestTest(Base):
     def cfg(self, **kw):
         c = {"gateway_id": "gw-lab-01", "site_config": "config/site-lab.yaml", "driver": "rtu", "buffer": {"path": str(self.d / "b.db")}, **kw}
