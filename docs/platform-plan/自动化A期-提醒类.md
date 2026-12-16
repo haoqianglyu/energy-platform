@@ -104,7 +104,7 @@
 
 **`auto_job`（回放任务）**：`id`、`kind`（A 期只有 `replay`，CHECK 留口给 A+ 的 `backfill`）、`rule_id`、`station_id`、`source`（`draft` 带内容快照 / `version_id`）、`t0`、`t1`、`status`、`progress`、`result`（≤ 256 KB）、`error`、`requested_by`、时间列、`lease_until`。
 
-**`cn_calendar`（平台维护）**：`day`、`kind`（`holiday` / `workday` 调休上班）、`note`。**`auto_calendar_day`（项目例外）**：`station_id`、`day`、`kind`（`off` / `on`）、`note`。工作日 = 周一到周五 − `holiday` + `workday`，再按项目例外覆盖。
+**`cn_calendar`（平台维护）**：`day`、`kind`（`holiday` / `workday` 调休上班）、`note`。一年一份种子 `99zzf-cn-calendar-2026.sql`、`99zzg-cn-calendar-2027.sql`，照国务院办公厅的放假通知原文写，链接在文件头，可重复执行；明年的通知（一般 11 月发）出来再加一份，不推算。**`auto_calendar_day`（项目例外）**：`station_id`、`day`、`kind`（`off` / `on`）、`note`。工作日 = 周一到周五 − `holiday` + `workday`，再按项目例外覆盖。
 
 **`auto_template` / `auto_template_version`（R10）**：A 期只有平台模板（`owner_kind` 列 CHECK 只放 `platform`，A+ 再放 `agent`）；版本不可变，`content` = 规则内容 + `slots`（要选的设备）+ `params`（名称、类型、默认、上下限、步长、单位）。
 
@@ -479,7 +479,7 @@ sentence(content, names) -> str
 
 **R9 指派、记一笔。** 关键测试：指派人失去权限 → `action_failed`、告警照开；记一笔三种电表情况；维护窗口内照做。回退：开关关（动作随规则线程停）。
 
-**R10 模板、例外日、内置只读。** `99zzx-automation-templates.sql`（占位）（平台模板表 + 授权）；模板接口（列表、详情、平台发布、实例化）；种子 `deploy/db/seed/automation-templates.sql`（在 `init/` 之外，开开关时手工执行，同 P2-03a），首批 7 个：非生产时段设备未停、出口压力过低、待机过久、数据中断提醒、冷冻水供水温度偏高、夜间严重告警指派、加卸载频繁（自定义版）；2027 年法定节假日；例外日接口与界面；内置规则只读表（§5）。关键测试：参数超范围实例化 422；模板版本不可变；内置列表与 `rules_for` 结果一致、无任何写接口。回退：反向 SQL；种子行随表删除。
+**R10 模板、例外日、内置只读。** `99zzx-automation-templates.sql`（占位）（平台模板表 + 授权）；模板接口（列表、详情、平台发布、实例化）；种子 `deploy/db/seed/automation-templates.sql`（在 `init/` 之外，开开关时手工执行，同 P2-03a），首批 7 个：非生产时段设备未停、出口压力过低、待机过久、数据中断提醒、冷冻水供水温度偏高、夜间严重告警指派、加卸载频繁（自定义版）；（2026、2027 年法定节假日已随 R7 提前导入）例外日接口与界面；内置规则只读表（§5）。关键测试：参数超范围实例化 422；模板版本不可变；内置列表与 `rules_for` 结果一致、无任何写接口。回退：反向 SQL；种子行随表删除。
 
 **T1（尾包）关口 H 前置必修 + 切库。** ①库模式停用场景规则 = 不判（`diag_task.py:770-771`）；②外部规则补成 platform 行；③`merge_window_s`、`eval_interval_s` 仍读 YAML，写进清单；④`alarm_rules.check` 加设备级覆盖为 0 的断言。然后按关口 H 原流程切 `ALARM_RULES_SOURCE=db`（前后各比 24 小时告警条数）。切库时点部署时强哥点头。
 

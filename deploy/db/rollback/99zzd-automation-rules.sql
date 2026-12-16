@@ -23,5 +23,6 @@ DROP FUNCTION IF EXISTS auto_rule_disable(bigint, bigint, bigint, text);
 ALTER TABLE auto_rule DROP CONSTRAINT auto_rule_published_fk, DROP CONSTRAINT auto_rule_draft_base_fk;   -- 和版本表互相引用，先拆开
 DROP TABLE auto_job, auto_rule_run, auto_rule_state, auto_rule_version, auto_rule, auto_heartbeat, cn_calendar, auto_calendar_day;
 DROP FUNCTION IF EXISTS auto_rule_version_guard(), auto_rule_lifecycle(), auto_rule_version_used();
+DELETE FROM schema_migrations WHERE filename LIKE '%-cn-calendar-____.sql';   -- 各年的节假日种子：表没了，台账行留着的话以后重新合入会被当成跑过，日历一直是空的
 DELETE FROM schema_migrations WHERE filename = '99zzd-automation-rules.sql';
 COMMIT;

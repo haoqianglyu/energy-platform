@@ -95,6 +95,8 @@ services:
       - ./deploy/db/init/99zzc-model-submission.sql:/docker-entrypoint-initdb.d/99zzc-model-submission.sql:ro    # 型号提交公共库的审核单（P2-09a，开关 MODEL_REVIEW）
       - ./deploy/db/init/99zzd-automation-rules.sql:/docker-entrypoint-initdb.d/99zzd-automation-rules.sql:ro    # 提醒类规则的库表（自动化 A 期 R2，开关 AUTOMATION_RULES）
       - ./deploy/db/init/99zze-automation-eval.sql:/docker-entrypoint-initdb.d/99zze-automation-eval.sql:ro    # 规则判定线程写告警、读遥测的授权
+      - ./deploy/db/init/99zzf-cn-calendar-2026.sql:/docker-entrypoint-initdb.d/99zzf-cn-calendar-2026.sql:ro    # 2026 年法定节假日和调休（国务院办公厅通知原文，一年一份）
+      - ./deploy/db/init/99zzg-cn-calendar-2027.sql:/docker-entrypoint-initdb.d/99zzg-cn-calendar-2027.sql:ro    # 2027 年法定节假日和调休（国务院办公厅通知原文，一年一份）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
