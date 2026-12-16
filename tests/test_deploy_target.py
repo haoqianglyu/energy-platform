@@ -159,11 +159,14 @@ class GatewayPushServerTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="push-stub-"))
         self.log = self.dir / "calls.log"
+        self.pkg = self.dir / "newco-gateway-0.4.0-aarch64-py313.tar.gz"
+        self.pkg.write_bytes(b"pkg")
         for tool in ("ssh", "rsync"):
             p = self.dir / tool
             # 取密码那一次（命令里带 sed … .env）回一个假密码；其他调用把收到的 stdin 记下来
             p.write_text(f"""#!/bin/sh
 echo "{tool} $*" >> "{self.log}"
+[ {tool} != rsync ] || echo $(ls "$3") >> "{self.log}"
 case "$*" in *"/opt/newco/.env"*) echo fake-pw ;; *--mqtt-password-stdin*) echo "stdin=$(cat)" >> "{self.log}" ;; esac
 exit 0
 """)
@@ -173,8 +176,8 @@ exit 0
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def push(self, *args, **env):
-        e = {k: v for k, v in os.environ.items() if k not in ("SERVER", "GW_ID", "NO_PASSWORD")}
-        e.update({**env, "PATH": f"{self.dir}{os.pathsep}{os.environ.get('PATH', '')}"})
+        e = {k: v for k, v in os.environ.items() if k not in ("SERVER", "GW_ID", "NO_PASSWORD", "PACKAGE", "MANIFEST")}
+        e.update({"PACKAGE": str(self.pkg), **env, "PATH": f"{self.dir}{os.pathsep}{os.environ.get('PATH', '')}"})
         r = subprocess.run(["sh", str(PUSH), *args], cwd=ROOT, env=e, capture_output=True, text=True, timeout=30)
         return r, self.log.read_text() if self.log.exists() else ""
 
@@ -193,6 +196,17 @@ exit 0
         pw = [ln for ln in log.splitlines() if "/opt/newco/.env" in ln]
         self.assertTrue(pw[0].startswith("ssh other-host "), pw[0])
         self.assertIn("MQTT_GW_SIM_03_PASSWORD", pw[0])
+
+    def test_kit_and_options(self):
+        r, log = self.push("pi-x", "--driver", "rtu", NO_PASSWORD="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"guard.sh gwinstall_cfg.py install.sh {self.pkg.name} ota-release-keys.json", log)
+        self.assertIn(f"sudo sh install.sh --gateway-id gw-lab-01 --dev --package {self.pkg.name} --driver rtu", log)
+        self.assertNotIn(".env", log)
+        (self.dir / "r.json").write_text("{}")
+        _, log = self.push("pi-x", NO_PASSWORD="1", MANIFEST=str(self.dir / "r.json"))
+        self.assertIn(f"--manifest release.json --package {self.pkg.name}", log)
+        self.assertNotIn("--dev", log.splitlines()[-1])
 
 
 if __name__ == "__main__":

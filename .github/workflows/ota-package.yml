@@ -2,7 +2,6 @@ name: OTA package
 
 # 网关升级包：两种架构各在自己的机器上打一遍，放进 Debian 13（和现场一样）里跑两个自检。没有任何密钥，不签名、不发布。
 on:
-  push: {branches: [feat/ota-g9-tmp]}
   pull_request:
     paths:
       - newco/**

@@ -230,10 +230,13 @@ docker compose exec simulator-lab python -m newco.sim_lab fault clear           
   同一网关只认一个正在发实时数据的会话（混跑保护，另一会话不写不回 ACK，旧会话静默 30 s 后接管）。网关未登记 / 挂错站不回 ACK（网关继续缓存）。
 - **服务器 MQTT 8883**：`deploy/mosquitto/entrypoint.sh` 从 caddydata 卷（只读）拷 `SITE_DOMAIN` 的 Let's Encrypt 证书，生成 `conf.d/tls.conf`（TLS ≥ 1.2，最多 200 连接）；
   每小时比一次源证书，Caddy 续期（到期前约 30 天）后让 broker 退出由 docker 重启换证书（网关断线几秒，缓存补传）。账号 / ACL 两个 listener 共用（每网关一个账号，只能写自己的主题、读自己的 ack）。
-- **树莓派安装**：开发机 `sh deploy/gateway/push.sh newco-gw01`（rsync 程序 + 从杭州 .env 取密码经管道传入 + `install.sh`，幂等）。
-  装好后：`newco-gw status`（积压 / gap / 对时）、`newco-gw check`（试连云端）、`newco-gw logs`、`newco-gw fault plug_off=1`（模拟器故障注入）。
-  文件：`/opt/newco-gateway/{app,venv}`、`/etc/newco-gateway/config.yaml`（样例 `deploy/gateway/config.example.yaml`）、`/var/lib/newco-gateway/buffer.db`；
+- **树莓派安装**：开发机 `sh deploy/gateway/push.sh newco-gw01`（从 HEAD 打开发包 + 拷过去 + 从生产 .env 取密码经管道传入 + `install.sh`，幂等）。
+  正式网关用发布页下载的包和清单：`install.sh --package … --manifest …`。第一次从旧布局（`app/` + `venv/`）升上来会原地换成新布局，
+  不丢配置和缓存；不对劲用 `install.sh --restore-legacy` 退回，稳定后 `--purge-legacy` 清掉旧的。
+  装好后：`newco-gw status`（积压 / gap / 对时）、`newco-gw ota status`（槽位和远程升级）、`newco-gw check`（试连云端）、`newco-gw logs`、`newco-gw fault plug_off=1`（模拟器故障注入）。
+  文件：`/opt/newco-gateway/slots/{a,b}`（两套程序，`current` 指着在用的那套）、`/etc/newco-gateway/config.yaml`（样例 `deploy/gateway/config.example.yaml`）、`/var/lib/newco-gateway/buffer.db`；
   服务 `newco-gateway`、`newco-sim-lab`（driver=sim）、本机 `mosquitto`（只听 127.0.0.1）；journald 200 MB / 30 天。
+  `gap` 里出现 `buffer_format_N`：有人绕过升级手工换过旧程序，没发完的数据被挪到 `buffer.db.fmtN.*`，尽快取走。
 - 刷机清单、切换 / 回滚、下午测试计划：`../lab/树莓派上手清单.md`。
 - 测试：`tests/test_gateway.py`（缓存 / 封批 / 重发 / 容量 / 对时 / 发送调度 / 混跑保护）、`tests/test_ingest_db.py`（需 TEST_DB_DSN）。
 
