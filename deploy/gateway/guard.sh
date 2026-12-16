@@ -20,7 +20,6 @@ flock -w "${NEWCO_LOCK_WAIT:-20}" 9 || exit 0
 cur()   { readlink "$P/current" 2>/dev/null | sed 's#^slots/##'; }
 ok()    { case "$1" in a|b) [ -f "$P/slots/$1/.complete" ] && [ -f "$P/slots/$1/bin/gateway" ] ;; *) return 1 ;; esac; }
 size()  { if [ -f "$1" ]; then wc -c < "$1" | tr -d ' '; else echo 0; fi; }
-other() { if [ "$1" = a ]; then echo b; else echo a; fi; }
 flip()  { rm -f "$P/current.guard"; ln -s "slots/$1" "$P/current.guard" && mv -T "$P/current.guard" "$P/current" && sync; }
 say()   { logger -t newco-guard "$1"; }
 
@@ -41,18 +40,18 @@ pre() {
     *) if [ $((now - last)) -lt $SHORT_RUN_S ]; then printf x >> "$S/crashes"; else printf '' > "$S/crashes"; fi ;;
   esac
   echo "$now" > "$R/last-start"
-  n=$(size "$S/crashes"); c=$(cur); e=
+  n=$(size "$S/crashes"); c=$(cur); e=$(sed -n 1p "$S/fallback-ok" 2>/dev/null)
   if [ -d "$S/trial" ]; then
     if [ "$c" = "$(cat "$S/trial/slot" 2>/dev/null)" ] && [ "$n" -ge $MAX_CRASH_TRIAL ]; then
       rollback_trial "守卫：新版本连续 $n 次启动后 ${SHORT_RUN_S} 秒内退出"
     fi
-  elif [ "$n" -ge $MAX_CRASH_COMMITTED ] && [ -f "$S/fallback-ok" ] && ok "$(other "$c")"; then
-    e=$(other "$c")                    # 磁盘满时下面的内容可能写不进去，这一次照样换
-    # 一次改名同时做两件事：收回标记（只许用一次，不在两个槽位之间来回跳）、记下要换到哪。断在后面哪一步，下次启动接着换
-    printf '%s\n%s\n' "$e" "守卫：已确认的版本连续 $n 次短命启动，改用另一个槽位" > "$S/fallback-ok"; sync
+  elif [ "$n" -ge $MAX_CRASH_COMMITTED ] && [ "$e" != "$c" ] && ok "$e"; then
+    # 标记的第一行是退到哪个槽位，升级器确认新版本时写好的。一次改名同时做两件事：收回标记（只许用一次，不在两个槽位之间来回跳）、
+    # 记下要换到哪。不用写新内容，磁盘满也做得成（原因写不进去就算了）；断在后面哪一步，下次启动接着换
+    printf '%s\n' "守卫：已确认的版本连续 $n 次短命启动，改用另一个槽位" >> "$S/fallback-ok"; sync
     mv -T "$S/fallback-ok" "$S/emergency"; printf '' > "$S/crashes"; sync
   fi
-  [ -n "$e" ] || e=$(sed -n 1p "$S/emergency" 2>/dev/null)
+  e=$(sed -n 1p "$S/emergency" 2>/dev/null)
   if [ ! -d "$S/trial" ] && [ "$e" != "$c" ] && ok "$e" && flip "$e"; then say "已确认的版本反复崩溃，应急换到槽位 ${e}"; fi
   ok "$(cur)" && return 0
   for s in "$(cat "$S/good" 2>/dev/null)" a b; do      # current 不可用（正常不会发生）：找一个完整的槽位

@@ -147,7 +147,7 @@ class GuardTest(unittest.TestCase):
             s = Slots(self.lay, keys, sync=lambda: None)
             if what == "emergency":
                 self.point("b")
-                self.lay.fallback_ok.touch()
+                self.lay.fallback_ok.write_text("a\n")
                 self.lay.crashes.write_text("x" * 20)
             else:
                 self.point("a")
@@ -155,26 +155,32 @@ class GuardTest(unittest.TestCase):
                 s.switch()
                 s.save(phase="switching")                        # 升级器停在「链接换了、状态没写」
                 self.lay.crashes.write_text("xxx")
-        for what, want in (("trial", ("control", "idle")), ("emergency", ("idle", "idle"))):
+                (self.lay.trial / "ticks").write_text("x" * 10)
+        for what, cmd, want in (("trial", "pre", "control"), ("trial", "tick", "control"), ("emergency", "pre", "idle")):
             for upgrader_first in (False, True):
                 for i in range(1, 30):
                     prepare(what)
                     (self.d / "n").write_text(str(i))
                     env = {**self.env, "PATH": f"{kill}{os.pathsep}{self.env['PATH']}"}
-                    r = subprocess.run(["sh", str(GUARD), "pre"], env=env, capture_output=True, text=True, timeout=30)
+                    r = subprocess.run(["sh", str(GUARD), cmd], env=env, capture_output=True, text=True, timeout=30)
                     if r.returncode == 0:
                         break
-                    with self.subTest(what, i=i, upgrader_first=upgrader_first):
+                    with self.subTest(what, cmd=cmd, i=i, upgrader_first=upgrader_first):
                         self.assertTrue(self.lay.complete(self.lay.cur()))
                         shutil.rmtree(self.d / "ota-run", ignore_errors=True)    # 重新开机
                         s = Slots(self.lay, keys, sync=lambda: None)
-                        if not upgrader_first or (self.lay.cur() == "b" and not self.lay.emergency.exists()):
+                        if cmd == "tick" and upgrader_first and self.lay.cur() == "b":
+                            self.assertEqual((s.recover(), self.lay.complete("b")), ("trial", True))    # 升级器活过来了，接着试运行也对
+                            continue
+                        if cmd == "tick" and not upgrader_first:
+                            self.guard("tick")
+                        elif not upgrader_first or (self.lay.cur() == "b" and not self.lay.emergency.exists()):
                             self.starts(1)                       # 开机那次不算短命；还没换的接着数
                             self.starts(1)
                         got = s.recover()
                         if got == "restart":
                             got = s.recover()
-                        self.assertEqual((self.lay.cur(), got), ("a", want[0]))
+                        self.assertEqual((self.lay.cur(), got), ("a", want))
                 else:
                     self.fail("没跑完")
                 self.assertGreater(i, 4)
@@ -188,7 +194,7 @@ class GuardTest(unittest.TestCase):
 
     def test_emergency_once(self):
         self.point("b")
-        self.lay.fallback_ok.touch()
+        self.lay.fallback_ok.write_text("a\n")
         self.starts(20)
         self.assertEqual(self.lay.cur(), "b")
         self.starts(1)
@@ -223,9 +229,9 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(pre(), 0)
 
     def test_emergency_when_mark_cannot_be_written(self):
-        """磁盘满：退路标记里写不进目标槽位，这一次照样换过去，只换一次。"""
+        """磁盘满：原因写不进去，照样换过去，只换一次。"""
         self.point("b")
-        self.lay.fallback_ok.touch()
+        self.lay.fallback_ok.write_text("a\n")
         self.lay.fallback_ok.chmod(0o444)
         self.starts(20)
         self.t += 7
@@ -233,7 +239,7 @@ class GuardTest(unittest.TestCase):
         if os.geteuid() == 0:
             self.skipTest("root 不受文件权限限制")
         self.assertEqual(subprocess.run(["sh", str(GUARD), "pre"], env=self.env, capture_output=True, timeout=30).returncode, 0)
-        self.assertEqual((self.lay.cur(), self.lay.emergency.read_text()), ("a", ""))
+        self.assertEqual((self.lay.cur(), self.lay.emergency.read_text()), ("a", "a\n"))
         self.starts(25)
         self.assertEqual(self.lay.cur(), "a")
         s = Slots(self.lay, self.d / "keys", sync=lambda: None)
@@ -243,7 +249,7 @@ class GuardTest(unittest.TestCase):
         self.point("b")
         self.starts(25)
         self.assertEqual(self.lay.cur(), "b")
-        self.lay.fallback_ok.touch()
+        self.lay.fallback_ok.write_text("a\n")
         (self.lay.slot("a") / "bin/gateway").unlink()
         self.starts(2)
         self.assertEqual((self.lay.cur(), self.lay.fallback_ok.exists()), ("b", True))
