@@ -74,7 +74,25 @@ class SigningTest(unittest.TestCase):
         self.assertNotIn("topic write v1/t1/s1/gw-a/config", lines)   # 网关不能写自己的期望配置
         static = (ROOT / "deploy/mosquitto/acl.static").read_text(encoding="utf-8").split("user configd\n", 1)[1].split("\n\n")[0]
         self.assertEqual(static.strip().splitlines(), ["topic write v1/+/+/+/config", "topic read v1/+/+/+/config/ack",
+                                                       "topic write v1/+/+/+/ota", "topic read v1/+/+/+/ota/ack",
                                                        "topic read v1/+/+/+/status"])   # 不能读遥测
+
+    def test_ota_acl_topics(self):
+        lines = mqttauth.acl_lines({"id": "gw-a", "tenant_id": "t1", "station_code": "s1"})
+        self.assertIn("topic read v1/t1/s1/gw-a/ota", lines)
+        self.assertIn("topic write v1/t1/s1/gw-a/ota/ack", lines)
+        self.assertNotIn("topic write v1/t1/s1/gw-a/ota", lines)      # 网关不能给自己下升级指令
+
+    def test_ota_info(self):
+        ok = {"slot": "a", "arch": "aarch64", "python": "3.11", "base": 1, "prev": "0.4.0", "floor": "0.4.0"}
+        self.assertEqual(configd.ota_info({**ok, "extra": "x", "url": {"a": 1}}), ok)
+        for o in (None, "a", 3, [], ["slot"], {}):
+            self.assertEqual(configd.ota_info(o), {}, o)
+        for k, bad in (("slot", "c"), ("slot", "ab"), ("arch", "armv7l"), ("arch", "aarch64\n"), ("python", "3"), ("python", "3.123"),
+                       ("prev", "0.4"), ("prev", "00.4.0"), ("floor", "0.4.0\n"), ("floor", None), ("slot", ["a"]),
+                       ("base", 0), ("base", True), ("base", "1"), ("base", 10 ** 9)):
+            got = configd.ota_info({**ok, k: bad})
+            self.assertEqual(got, {x: v for x, v in ok.items() if x != k}, (k, bad))
 
     def test_flags_default_off(self):
         env = os.environ.pop("CONFIG_PUSH", None)
@@ -88,6 +106,7 @@ class SigningTest(unittest.TestCase):
         compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
         self.assertIn("profiles: [configd]", compose)
         self.assertIn("99w-config-push.sql", compose)
+        self.assertIn("99zzi-gateway-ota.sql", compose)
 
 
 class InboundAckTest(unittest.TestCase):
@@ -563,6 +582,76 @@ class ConfigdDbTest(unittest.TestCase):
         self.status(gid)
         self.assertIsNone(sw())
 
+    def test_ota_info_saved(self):
+        """网关自报的架构 / Python / 升级信息入库；在线却没报就清空，离线保留。"""
+        gid = self.gw()
+        row = lambda: self.q("SELECT sw_arch, sw_python, ota FROM gateway_config_state WHERE gateway_id = %s", gid)   # noqa: E731
+        o = {"slot": "b", "arch": "x86_64", "python": "3.12", "base": 1, "prev": "0.4.0", "floor": "0.4.0"}
+        self.status(gid, version="0.4.1", ota=o)
+        self.assertEqual(row(), ("x86_64", "3.12", o))
+        self.status(gid, online=False)
+        self.assertEqual(row(), ("x86_64", "3.12", o))
+        self.status(gid, version="0.4.1", ota={"arch": "mips", "python": "3.12", "junk": "y" * 5000})
+        self.assertEqual(row(), (None, "3.12", {"python": "3.12"}))
+        self.status(gid, version="0.3.0")           # 换回不支持升级的旧程序
+        self.assertEqual(row(), (None, None, None))
+
+    def target(self, gid, status="pending"):
+        """建一个版本 + 任务 + 这台网关的目标，返回目标 id。"""
+        v = f"9.{uuid.uuid4().int % 9999}.{uuid.uuid4().int % 9999}"
+        rel = self.q("INSERT INTO gateway_release (version, manifest, kid, git_sha, rollback_floor, min_from, base_layout, buffer_writes, buffer_reads, keys_seq) "
+                     "VALUES (%s, %s, %s, %s, '0.4.0', '0.4.0', 1, 1, '{1}', 1) RETURNING id", v, "x" * 100, "0" * 16, "0" * 40)[0]
+        ro = self.q("INSERT INTO gateway_rollout (release_id, stage_sizes) VALUES (%s, '{1}') RETURNING id", rel)[0]
+        tid = self.q("INSERT INTO gateway_rollout_target (rollout_id, gateway_id, stage, ord, to_version, status, message) "
+                     "VALUES (%s, %s, 1, 1, %s, %s, 'secret') RETURNING id", ro, gid, v, status)[0]
+
+        def clean():
+            for sql in ("DELETE FROM gateway_rollout_target WHERE rollout_id = %s", "DELETE FROM gateway_rollout WHERE id = %s"):
+                self.su.execute(sql, (ro,))
+            self.su.execute("DELETE FROM gateway_release WHERE id = %s", (rel,))
+            self.su.execute("DELETE FROM alarm WHERE rule = 'ota_failed' AND subject = %s", (gid,))
+        self.addCleanup(clean)
+        return tid
+
+    def test_ota_tables_rights_and_alarm(self):
+        import psycopg
+        gid = self.gw()
+        tid = self.target(gid)
+        n = lambda: self.q("SELECT count(*), count(ended_at) FROM alarm WHERE rule = 'ota_failed' AND subject = %s", gid)   # noqa: E731
+        with self.assertRaises(psycopg.errors.CheckViolation):                   # 没失败的目标开不了告警
+            self.cd.execute("SELECT raise_ota_alarm(%s, 'x')", (tid,))
+        self.cd.execute("UPDATE gateway_rollout_target SET status = 'rolled_back', reason = 'B1' WHERE id = %s", (tid,))
+        for _ in range(2):
+            self.cd.execute("SELECT raise_ota_alarm(%s, '试运行没过，已退回 0.4.0')", (tid,))
+        self.assertEqual(n(), (1, 0))                                            # 重复调用只有一条
+        self.cd.execute("SELECT clear_ota_alarm(%s)", (gid,))
+        self.assertEqual(n(), (1, 1))
+        self.cd.execute("INSERT INTO gateway_ota_state (gateway_id, cmd_seq) VALUES (%s, 1)", (gid,))
+        self.addCleanup(self.su.execute, "DELETE FROM gateway_ota_state WHERE gateway_id = %s", (gid,))
+        denied = psycopg.errors.InsufficientPrivilege
+        with self.pool.connection() as c:
+            self.assertEqual(c.execute("SELECT status FROM gateway_rollout_target WHERE id = %s", (tid,)).fetchone(), ("rolled_back",))
+            for sql in ("SELECT message FROM gateway_rollout_target", "SELECT * FROM gateway_rollout_target",     # 指令信封里有下载令牌
+                        "UPDATE gateway_release SET manifest = 'x'", "UPDATE gateway_ota_state SET cmd_seq = 0",
+                        "SELECT raise_ota_alarm(1, 'x')", "DELETE FROM gateway_release"):
+                with self.assertRaises(denied, msg=sql):
+                    c.execute(sql)
+        for sql in ("INSERT INTO gateway_rollout (release_id, stage_sizes) VALUES (1, '{1}')", "UPDATE gateway_rollout SET stage = 4",
+                    "UPDATE gateway_release SET status = 'ready'", "SELECT * FROM alarm"):     # 放行和发版本只有 api（人）能做
+            with self.assertRaises(denied, msg=sql):
+                self.cd.execute(sql)
+
+    def test_ota_one_active(self):
+        import psycopg
+        gid = self.gw()
+        a, b = self.target(gid, "queued"), self.target(gid)
+        with self.assertRaises(psycopg.errors.UniqueViolation):                  # 一台网关最多一个没走完的升级
+            self.su.execute("UPDATE gateway_rollout_target SET status = 'queued' WHERE id = %s", (b,))
+        run = "UPDATE gateway_rollout SET status = %s WHERE id = (SELECT rollout_id FROM gateway_rollout_target WHERE id = %s)"
+        self.su.execute(run, ("paused", a))
+        with self.assertRaises(psycopg.errors.UniqueViolation):                  # 全平台最多一个在跑或暂停的任务
+            self.su.execute(run, ("running", b))
+
     def test_bad_messages_and_clear_retry(self):
         gid = self.gw()
         for raw in (b'{"status":"online","caps":["config.v1"],"cfg_seq":1099511627776,"cfg_version":"a\\u0000b","hw_serial":"x\\u0000"}', b"[" * 5000, b"\xff"):
@@ -637,6 +726,7 @@ class ConfigdDbTest(unittest.TestCase):
     def test_diag_does_not_close_external_alarm(self):
         from newco import diag_task
         self.assertIn("config_push_failed", diag_task.EXTERNAL_RULES)
+        self.assertIn("ota_failed", diag_task.EXTERNAL_RULES)
         logging.getLogger("newco.configd").debug("noop")
 
 

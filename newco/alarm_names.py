@@ -4,7 +4,7 @@ import re
 
 RULE_NAME = {"band_wide": "压力带偏宽", "cycles_high": "加卸载频繁", "pressure_low": "出口压力低", "point_stale": "测点无数据",
              "gateway_offline": "网关离线", "lora_offline": "LoRa 离线", "sensor_open": "传感器断线 / 超量程", "plug_off": "插座断电",
-             "unregistered_device": "未登记设备上报", "config_push_failed": "配置下发失败",
+             "unregistered_device": "未登记设备上报", "config_push_failed": "配置下发失败", "ota_failed": "网关升级失败",
              # 库函数开的网关告警（deploy/db/init/99y-gateway-first-seen.sql，名称同告警标题）
              "gateway_new_ip": "网关来源 IP 变化", "gateway_hw_serial_dup": "网关硬件序列号重复",
              # 冷站模块（config/scenes/st-chiller-01.yaml）

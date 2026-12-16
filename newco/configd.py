@@ -52,6 +52,8 @@ CAPS_REASON = "gateway_caps_missing: 网关 caps 已没有 config.v1（程序回
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 HW_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_VER3 = re.compile(r"(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,3})){2}")
+OTA_FIELDS = {"slot": re.compile("[ab]"), "arch": re.compile("aarch64|x86_64"), "python": re.compile(r"3\.[0-9]{1,2}"), "prev": _VER3, "floor": _VER3}   # 同库约束（99zzi）
 SW_RE = re.compile(r"[0-9]{1,4}(\.[0-9]{1,4}){0,3}")   # 网关程序版本，用 fullmatch；同库约束（99zzh）
 # mosquitto connection_messages：「1700000000: New client connected from 1.2.3.4:49958 as gw-x-edge (p2, c1, k60, u'gw-x').」
 # client id 可含空格 / 括号（mosquitto 不限制）→ 不解析 client id，只从行尾最后一组括号里严格取 u'用户名'
@@ -68,6 +70,16 @@ def _clean(s, n: int = 500) -> str:
     """网关自报文本：去控制字符（含 NUL）再截断。"""
     return "".join(ch for ch in s if ch.isprintable())[:n] if isinstance(s, str) else ""
 SUBSCRIPTIONS = [("v1/+/+/+/config/ack", 1), ("v1/+/+/+/status", 1)]
+
+
+def ota_info(o) -> dict:
+    """网关 status 里的 ota 段（newco/otarelay.py）：只留认识的键，格式不对的键丢掉。不是对象 / 旧程序没报 → 空。"""
+    if not isinstance(o, dict):
+        return {}
+    out = {k: o[k] for k, rx in OTA_FIELDS.items() if isinstance(o.get(k), str) and rx.fullmatch(o[k])}
+    if isinstance(o.get("base"), int) and not isinstance(o["base"], bool) and 1 <= o["base"] <= 999:
+        out["base"] = o["base"]
+    return out
 
 
 def enabled() -> bool:
@@ -399,6 +411,9 @@ class Engine:
                     "sw_version = EXCLUDED.sw_version, seen_at = EXCLUDED.seen_at", gw, seq, ver, hw, sw, now)
             caps = b.get("caps")
             from psycopg.types.json import Jsonb
+            o = ota_info(b.get("ota"))
+            self._q("UPDATE gateway_config_state SET sw_arch = %s, sw_python = %s, ota = %s WHERE gateway_id = %s", o.get("arch"), o.get("python"),
+                    Jsonb(o) if o else None, gw)
             if isinstance(caps, list) and len(caps) <= 32 and all(isinstance(x, str) and CAP_RE.match(x) for x in caps):
                 self._q("UPDATE gateway SET caps = %s WHERE id = %s", Jsonb({x: True for x in caps}), gw)
             else:   # 在线却不报 caps（local 模式 / 旧程序）：清掉旧能力，cloud → local 后不再允许下发（第 12 段审查）

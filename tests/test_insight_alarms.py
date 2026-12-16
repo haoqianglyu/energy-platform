@@ -180,7 +180,7 @@ class AlarmObjectTest(unittest.TestCase):
             ("网关 gw-gone-9", "网关/gw-gone-9/配置下发失败", "gw-gone-9"),   # 总览里已经没有的网关，按规则仍认得出是网关；不是网关离线，键带规则名
             ("gw-a-01", "gw-a-01", None), ("网关 gw-b-01", "网关/gw-b-01", "gw-b-01")])
         self.assertEqual(len(set(alarm_ids(src))), 5)
-        self.assertEqual(GATEWAY_RULES, {"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup"})
+        self.assertEqual(GATEWAY_RULES, {"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup", "ota_failed"})
         from newco.diag_task import EXTERNAL_RULES   # 别的进程开的三条规则对象都是网关；这里新增了要回来看 GATEWAY_RULES
         self.assertEqual(set(EXTERNAL_RULES) | {"gateway_offline"}, set(GATEWAY_RULES))
         m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
