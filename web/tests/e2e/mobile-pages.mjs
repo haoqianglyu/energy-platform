@@ -327,6 +327,9 @@ export const PAGES = [
     ready: '[data-testid=rules-stopped]', strict: ['[data-testid=automation-tab]'] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·自动化·停用确认', storage: AUTO, steps: [...AUTO_TAB, { click: 'div[data-testid^=rule-card-]:nth-child(2) button' }], viewports: W360.filter((v) => v.width < 768),
     ready: '[data-testid=rule-disable-alarms]', strict: ['[data-testid=rule-disable-dialog]'], fullWidth: ['[data-testid=rule-disable-dialog]'] },
+  // 搭建页（R6b）：模拟里 100 = 发布过、有草稿（时间段 + 一组条件）；改错一处
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页', storage: AUTO, viewports: W360, ready: '[data-testid=rule-sentence]', strict: ['[data-testid=rule-builder]'] },
+  { app: 'admin', path: '/projects/21/automation/rules/100', name: '管理 自动化·搭建页·填错了', storage: AUTO, steps: [{ fill: '[data-path="trigger.value"]', value: '9' }], viewports: W360, ready: '[data-testid=field-msg]', strict: ['[data-testid=rule-builder]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·自动化·空状态', storage: AUTO, steps: AUTO_TAB, ready: '[data-testid=rules-empty]' },
   { app: 'admin', path: '/projects/31', name: '管理 项目详情·自动化·只读（租户管理员）', storage: { ...AUTO, 'newco.adminMockRole': 'tenant_admin' }, steps: AUTO_TAB, ready: '[data-testid^=rule-card-], [data-testid=rules-table]' },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，

@@ -17,14 +17,14 @@ export function retryAfterMs(e, now = Date.now()) {
 
 /** save() → 'ok' | 'same' | 'queued' | 'error' | 'conflict'。重试不挂在这里的计时器上，由每次 save() 的结果调 failed() / ok()：
  *  手动保存失败、排在在途那次后面的保存失败，也一样进重试 */
-export function makeAutosave(save) {
+export function makeAutosave(save, delay = DELAY) {
   let t = 0, n = 0
   const stop = () => { clearTimeout(t); t = 0 }
   const arm = (ms) => { stop(); t = setTimeout(fire, ms) }
   async function fire() { stop(); return save() }
   return {
-    /** 有新改动：从头计 30 秒（重试中也重来：新改动跟着下一次一起存），重试次数清零 */
-    touch() { n = 0; arm(DELAY) },
+    /** 有新改动：从头计 30 秒（delay；重试中也重来：新改动跟着下一次一起存），重试次数清零 */
+    touch() { n = 0; arm(delay) },
     /** 马上存（切走标签页时） */
     now: fire,
     /** 这次没存上：还有重试次数就排一次（2、5、15 秒；服务端说了要等多久（wait）就至少等那么久），用完就停，等人点「重试」或者再改 */

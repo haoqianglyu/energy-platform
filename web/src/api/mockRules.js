@@ -8,46 +8,111 @@ const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString()
 const db = new Map()
 let nextId = 100
 
+const DEVS = [
+  { id: 1, code: 'ai8-01', name: '出口总管压力变送器', states: ['offline'], points: [{ key: 'p_outlet', name: '出口压力', unit: 'MPa', range: [0, 1.6], interval_s: 1 }] },
+  { id: 2, code: 'ai8-02', name: '储气罐压力变送器', states: ['offline'], points: [{ key: 'p_tank', name: '储气罐压力', unit: 'MPa', range: [0, 1.6], interval_s: 1 }] },
+  { id: 3, code: 'comp-01', name: '1# 空压机', states: ['running', 'stopped', 'fault', 'offline'], points: [{ key: 'run', name: '运行信号', unit: '', range: null, interval_s: 10 }, { key: 'fault', name: '故障信号', unit: '', range: null, interval_s: 10 }] },
+  { id: 4, code: 'meter-c1', name: '1# 空压机电表', states: ['offline'], points: [{ key: 'p_total', name: '总有功功率', unit: 'kW', range: null, interval_s: 5 }] },
+]
+const C = (trigger, kw = {}) => ({ schema: 'newco.rule/1', trigger, hold: { for_s: 0, clear_after_s: 120 }, actions: [{ type: 'alarm', severity: 'warning' }], ...kw })
+const LOW = C({ type: 'threshold', targets: [1], key: 'p_outlet', op: '<', value: 0.6, clear: 0.62 }, { hold: { for_s: 180, clear_after_s: 120 }, actions: [{ type: 'alarm', severity: 'critical', title: '出口压力偏低' }],
+  conditions: { op: 'and', items: [{ type: 'period', days: 'workday', during: ['08:00', '20:00'] }] } })
+const LOW2 = { ...LOW, hold: { for_s: 300, clear_after_s: 120 }, conditions: { op: 'and', items: [...LOW.conditions.items, { op: 'or', items: [{ type: 'state', device: 3, is: 'running' }, { type: 'compare', device: 2, key: 'p_tank', op: '<', value: 0.65 }] }] } }
+
+// 一句人话和问题清单的简版：够看界面，完整口径在 newco/rule_core.py、rule_schema.py
+const dev = (i) => DEVS.find((d) => d.id === i), num = (v) => typeof v === 'number'
+const dur = (s) => (s && s % 3600 === 0 ? `${s / 3600} 小时` : s && s % 60 === 0 ? `${s / 60} 分钟` : `${s} 秒`)
+const point = (id, key) => dev(id)?.points.find((p) => p.key === key)
+function check(c) {
+  const out = [], e = (path, msg, code = 'missing') => out.push({ level: 'error', code, msg, path }), t = c?.trigger || {}
+  const val = (o, p, id) => { if (o.value == null) e(`${p}.value`, '还没填'); else if (!num(o.value)) e(`${p}.value`, '要填数字', 'bad_value')
+    else { const g = point(id, o.key)?.range; if (g && (o.value < g[0] || o.value > g[1])) e(`${p}.value`, `超出这个读数的量程（${g[0]} 到 ${g[1]}）`, 'out_of_range') } }
+  if (!t.type) e('trigger.type', '选一种开始方式')
+  if (t.type && t.type !== 'schedule' && !t.targets?.length) e('trigger.targets', '要选设备')
+  if (t.type === 'threshold') { if (!t.key) e('trigger.key', '要选读数'); val(t, 'trigger', t.targets?.[0])
+    if (num(t.clear) && num(t.value) && (t.op[0] === '<' ? t.clear <= t.value : t.clear >= t.value)) e('trigger.clear', `要比 ${t.value} ${t.op[0] === '<' ? '高' : '低'}，不然分不清是不是恢复了`, 'bad_clear') }
+  const leaf = (x, p) => { if (x.type === 'compare') { if (!x.device) e(`${p}.device`, '还没填'); if (!x.key) e(`${p}.key`, '还没填'); val(x, p, x.device) } else if (x.type === 'state' && !x.device) e(`${p}.device`, '还没填') }
+  ;(c?.conditions?.items || []).forEach((x, i) => (x.items ? x.items.forEach((y, j) => leaf(y, `conditions.items.${i}.items.${j}`)) : leaf(x, `conditions.items.${i}`)))
+  if (!c?.actions?.find((a) => a.type === 'alarm')?.severity) e('actions.0.severity', '还没填')
+  return out
+}
+function parts(c, action = true) {
+  if (!c || check(c).some((i) => i.code === 'missing' || i.code === 'bad_value')) return null
+  const t = c.trigger, OP = { '<': '低于', '<=': '不高于', '>': '高于', '>=': '不低于' }, ST = { running: '正在运行', stopped: '停着', fault: '有故障', offline: '离线' }
+  const who = (ids) => ids.map((i) => dev(i)?.name || `设备 ${i}（已移出）`).join('、') + (ids.length > 1 ? '其中任意一台' : '')
+  const lv = (o, ids) => { const p = point(ids[0], o.key); return `${p?.name || o.key}${OP[o.op]} ${o.value}${p?.unit ? ` ${p.unit}` : ''}` }
+  const per = (o) => `${{ workday: '工作日', offday: '休息日' }[o.days] || (Array.isArray(o.days) ? `每周${o.days.map((d) => '一二三四五六日'[d - 1]).join('、')}` : '每天')} ${o.at || (o.during ? o.during.join(' 到 ') : '')}`.trim()
+  const one = (x) => (x.items ? `（${x.items.map(one).join(x.op === 'or' ? '，或者' : '，并且')}）` : x.type === 'compare' ? lv(x, [x.device]) : x.type === 'state' ? who([x.device]) + ST[x.is] : x.type === 'period' ? per(x) : '数据新鲜')
+  const main = t.type === 'threshold' ? lv(t, t.targets) : t.type === 'state_change' ? who(t.targets) + ST[t.to] : t.type === 'data_gap' ? `${who(t.targets)}超过 ${dur(t.gap_s)}没有数据` : per(t)
+  const out = [[main, 'b']], xs = c.conditions?.items || [], f = c.hold?.for_s, sev = c.actions.find((a) => a.type === 'alarm').severity
+  if (xs.length) out.push(['，并且', ''], [c.conditions.op === 'or' && xs.length > 1 ? `（${xs.map(one).join('，或者')}）` : xs.map(one).join('，并且'), 'b'])
+  if (f) out.push(['，连续 ', ''], [dur(f), 'b'])
+  return action ? [...out, ['，就产生一条', ''], [`${{ critical: '严重', warning: '警告', info: '提示' }[sev]}级告警`, sev], ['。', '']] : out
+}
+
 function seed(sid) {
   if (db.has(sid)) return db.get(sid)
-  const r = (name, status, severity, sentence, kw = {}) => ({ id: nextId++, name, status, severity, sentence, seq: status === 'draft' ? null : 1, has_draft: status === 'draft',
+  const r = (name, status, severity, sentence, kw = {}) => ({ id: nextId++, rev: 1, at: ago(2), content: null, draft: null, name, status, severity, sentence, seq: status === 'draft' ? null : 1, has_draft: status === 'draft',
     fired_7d: 0, last_fired_at: null, disabled_reason: null, disabled_by: null, disabled_at: null, open_alarms: 0, ...kw })
   const rows = [21, 31].includes(sid) ? [
-    r('出口压力偏低', 'enabled', 'critical', '工作日 08:00 到 20:00，出口压力低于 0.6 MPa，连续 3 分钟', { seq: 2, has_draft: true, fired_7d: 2, last_fired_at: ago(3) }),
-    r('夜间空压机没停', 'enabled', 'warning', '工作日 20:00 到次日 07:00，1# 空压机正在运行，连续 30 分钟', { fired_7d: 3, last_fired_at: ago(22), open_alarms: 1 }),
-    r('电表数据中断', 'enabled', 'warning', '1# 空压机电表超过 10 分钟没有数据'),
-    r('储气罐压力偏高', 'draft', 'warning', '储气罐压力高于 0.8 MPa，连续 1 分钟'),
-    r('周末开机提醒', 'disabled', 'info', '周六、周日，1# 空压机正在运行', { fired_7d: 1, last_fired_at: ago(80), disabled_reason: '周末要加班', disabled_by: '陈工', disabled_at: ago(72) }),
+    r('出口压力偏低', 'enabled', 'critical', '工作日 08:00 到 20:00，出口压力低于 0.6 MPa，连续 3 分钟', { seq: 2, has_draft: true, fired_7d: 2, last_fired_at: ago(3), content: LOW, draft: LOW2 }),
+    r('夜间空压机没停', 'enabled', 'warning', '工作日 20:00 到次日 07:00，1# 空压机正在运行，连续 30 分钟', { fired_7d: 3, last_fired_at: ago(22), open_alarms: 1,
+      content: C({ type: 'schedule', days: 'workday', during: ['20:00', '07:00'] }, { hold: { for_s: 1800, clear_after_s: 120 }, conditions: { op: 'and', items: [{ type: 'state', device: 3, is: 'running' }] } }) }),
+    r('电表数据中断', 'enabled', 'warning', '1# 空压机电表超过 10 分钟没有数据', { content: C({ type: 'data_gap', targets: [4], gap_s: 600 }) }),
+    r('储气罐压力偏高', 'draft', 'warning', '储气罐压力高于 0.8 MPa，连续 1 分钟', { draft: C({ type: 'threshold', targets: [2], key: 'p_tank', op: '>', value: 0.8, clear: 0.75 }, { hold: { for_s: 60, clear_after_s: 120 } }) }),
+    r('周末开机提醒', 'disabled', 'info', '周六、周日，1# 空压机正在运行', { content: C({ type: 'schedule', days: [6, 7], during: ['00:00', '23:59'] }, { conditions: { op: 'and', items: [{ type: 'state', device: 3, is: 'running' }] }, actions: [{ type: 'alarm', severity: 'info' }] }),
+      fired_7d: 1, last_fired_at: ago(80), disabled_reason: '周末要加班', disabled_by: '陈工', disabled_at: ago(72) }),
   ] : []
   db.set(sid, rows); return rows
 }
 
 export function rulesApi(method, p, q, body, me, visible) {
-  const m = p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable))?)?$/)
+  const lib = p.match(/^\/admin\/projects\/(\d+)\/automation\/library$/)
+  const m = lib || p.match(/^\/admin\/projects\/(\d+)\/automation\/rules(?:\/(\d+)(?:\/(disable|enable|draft))?)?$/)
   if (!m) return null
   if (!flag('newco.mockAutomation')) return err(404, '功能未开启', 'feature_disabled')
   const sid = +m[1], edit = me?.caps?.automation?.access === 'rw'
   if (!visible(sid)) return err(404, '项目不存在', 'not_found')
-  const rows = seed(sid), seen = rows.filter((r) => edit || r.status !== 'draft').map((r) => ({ ...r, has_draft: edit && r.has_draft }))
+  if (lib) return edit ? ok({ devices: DEVS }) : err(403, 'forbidden', 'forbidden')
+  const rows = seed(sid), draftOut = (r) => ({ rev: r.rev, content: r.draft, sentence: parts(r.draft), issues: r.draft ? check(r.draft) : [], by: r.draft ? '张工' : null, at: r.draft ? r.at : null, base_seq: r.seq })
+  const out = (r) => ({ ...r, has_draft: edit && r.has_draft, parts: parts(r.content), draft: edit ? draftOut(r) : null, can_edit: edit })
+  const refresh = (r) => { const c = r.content || r.draft; r.sentence = parts(c, false)?.map(([x]) => x).join('') || null; r.severity = r.sentence && c.actions.find((a) => a.type === 'alarm').severity }
+  const taken = (name, r) => rows.some((x) => x !== r && x.name === name)
+  const seen = rows.filter((r) => edit || r.status !== 'draft').map((r) => ({ ...r, has_draft: edit && r.has_draft }))
   if (!m[2]) {
+    if (method === 'POST') {
+      if (!edit) return err(403, 'forbidden', 'forbidden')
+      if (taken(body.name)) return err(409, '本项目已经有同名的规则', 'already_exists')
+      const r = { id: nextId++, rev: 1, at: ago(0), content: null, draft: body.content || { schema: 'newco.rule/1' }, name: body.name, status: 'draft', seq: null, has_draft: true, fired_7d: 0, last_fired_at: null, disabled_reason: null, disabled_by: null, disabled_at: null, open_alarms: 0 }
+      refresh(r); rows.unshift(r); return ok(out(r), 201)
+    }
     if (method !== 'GET') return err(405, 'Method Not Allowed')
     const st = q.get('status'), hit = seen.filter((r) => !st || r.status === st), size = +(q.get('page_size') || 20), page = +(q.get('page') || 1), stopped = flag('newco.mock.rulesCase') === 'stopped'
-    return ok({ items: hit.slice((page - 1) * size, page * size).map(({ open_alarms: _, ...r }) => r), page, page_size: size, total: hit.length, can_edit: edit,
+    return ok({ items: hit.slice((page - 1) * size, page * size).map(({ open_alarms: _o, content: _c, draft: _d, rev: _r, at: _a, ...r }) => r), page, page_size: size, total: hit.length, can_edit: edit,
       counts: Object.fromEntries(['draft', 'enabled', 'disabled'].map((k) => [k, seen.filter((r) => r.status === k).length])), judging: !stopped, judged_at: stopped ? ago(1) : ago(0) })
   }
   const r = rows.find((x) => x.id === +m[2])
   if (!r || (!edit && r.status === 'draft')) return err(404, '规则不存在', 'not_found')
-  const out = () => ({ ...r, content: null, parts: null, draft: null, can_edit: edit })
-  if (!m[3]) return method === 'GET' ? ok(out()) : err(405, 'Method Not Allowed')
+  if (!m[3] && method === 'GET') return ok(out(r))
   if (!edit) return err(403, 'forbidden', 'forbidden')
+  if (!m[3]) {
+    if (method !== 'PATCH') return err(405, 'Method Not Allowed')
+    if (taken(body.name, r)) return err(409, '本项目已经有同名的规则', 'already_exists')
+    r.name = body.name; return ok(out(r))
+  }
+  if (m[3] === 'draft') {
+    if (method !== 'PUT') return err(405, 'Method Not Allowed')
+    if (body.draft_rev !== r.rev) return err(409, { message: '草稿已被别人改过', draft_rev: r.rev, by: '陈工', at: r.at }, 'draft_conflict')
+    Object.assign(r, { draft: body.content, rev: r.rev + 1, at: ago(0), has_draft: true }); refresh(r); return ok(draftOut(r))
+  }
   if (m[3] === 'disable') {
     if (r.status !== 'enabled') return err(409, '这条规则没有在启用', 'state_changed')
     if (!body?.reason?.trim()) return err(422, 'reason: 必填')
     const ended = r.open_alarms
     Object.assign(r, { status: 'disabled', open_alarms: 0, disabled_reason: body.reason.trim(), disabled_by: me.display_name || me.username, disabled_at: ago(0) })
-    return ok({ ended, rule: out() })
+    return ok({ ended, rule: out(r) })
   }
   if (r.status !== 'disabled') return err(409, '这条规则不是停用状态', 'state_changed')
   Object.assign(r, { status: 'enabled', disabled_reason: null, disabled_by: null, disabled_at: null })
-  return ok(out())
+  return ok(out(r))
 }

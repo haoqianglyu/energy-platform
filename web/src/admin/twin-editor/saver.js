@@ -4,7 +4,7 @@
 // - 409 draft_conflict：本地改动不动，记下对方信息（status = 'conflict'），由界面弹冲突窗；「用我的覆盖」带 409 里给的 draft_rev 再存。
 // put(draft_rev, content) → { draft_rev, at }；current() → 当前改动层；sent()：真的发出请求那一刻调一下（E3b 记下发出时的改动序号）。
 import { shallowReactive } from 'vue'
-import { sameOverlay } from './model.js'
+import { same as sameOverlay } from '../same.js'   // 不从 model.js 拿：规则搭建页也用这个保存器，别把孪生图的代码带进去
 import { draftConflict } from '../api.js'
 
 export function makeSaver(put, current, sent = () => {}) {
