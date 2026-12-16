@@ -75,6 +75,7 @@ gateway_credential|SELECT id, gateway_id, issued_by, issued_at, revoked_at, revo
 gateway_token|SELECT token_id, gateway_id, tenant_id, station_id, created_at, revoked_at, last_used_at, last_ip, note FROM gateway_token WHERE gateway_id IN $G OR station_id IN $S
 gateway_bus|SELECT * FROM gateway_bus WHERE gateway_id IN $G
 gateway_config|SELECT * FROM gateway_config WHERE gateway_id IN $G
+gateway_rollout_target|SELECT id, rollout_id, gateway_id, stage, status, from_version, to_version, reason, finished_at FROM gateway_rollout_target WHERE gateway_id IN $G
 gateway_config_push|SELECT * FROM gateway_config_push WHERE gateway_id IN $G
 gateway_config_state|SELECT * FROM gateway_config_state WHERE gateway_id IN $G
 gateway_seen_ip|SELECT * FROM gateway_seen_ip WHERE gateway_id IN $G
@@ -212,6 +213,8 @@ DO \$\$ BEGIN
   END IF;
 END \$\$;
 DELETE FROM gateway_seen_ip WHERE gateway_id = ANY(:'gw'::text[]);
+DELETE FROM gateway_rollout_target WHERE gateway_id = ANY(:'gw'::text[]);
+DELETE FROM gateway_ota_state WHERE gateway_id = ANY(:'gw'::text[]);
 DELETE FROM gateway_config_push WHERE gateway_id = ANY(:'gw'::text[]);
 DELETE FROM gateway_config_state WHERE gateway_id = ANY(:'gw'::text[]);
 DELETE FROM gateway_config WHERE gateway_id = ANY(:'gw'::text[]);

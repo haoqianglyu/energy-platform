@@ -60,7 +60,8 @@ class PureTest(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
-class OtaApiDbTest(unittest.TestCase):
+class OtaApiBase(unittest.TestCase):
+    """临时库、登录会话、发布清单。test_api_rollout_db.py 也用。"""
     @classmethod
     def setUpClass(cls):
         import psycopg
@@ -134,6 +135,8 @@ class OtaApiDbTest(unittest.TestCase):
     def code(self, r, status, code):
         self.assertEqual((r.status_code, r.json()["code"]), (status, code), r.text)
 
+
+class OtaApiDbTest(OtaApiBase):
     def test_upload_to_ready_then_yank(self):
         r = self.create()
         self.assertEqual(r.status_code, 201, r.text)
