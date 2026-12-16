@@ -14,7 +14,7 @@ import { R_STATUS, R_TONE, T_STATUS, T_TONE, countText, otaErr, phaseText, ratio
 
 const route = useRoute(), router = useRouter()
 const d = ref(null), err = ref(''), act = ref(null)
-let seq = 0, timer = null
+let seq = 0, opens = 0, timer = null
 const live = (r) => r.status === 'running' || r.status === 'paused'
 const again = () => { clearTimeout(timer); if (d.value && live(d.value)) timer = setTimeout(() => (document.hidden ? again() : load()), 10000) }
 async function load() {
@@ -30,7 +30,8 @@ const next = computed(() => (d.value.stage && d.value.stage < d.value.stage_size
 const facts = computed(() => [['发指令的时段', `每天 ${d.value.window_start} 到 ${d.value.window_end}（北京时间）`], ['建立', `${d.value.created_by_name || '—'}，${subTime(d.value.created_at)}`],
   ['开始', subTime(d.value.started_at)], ['结束', subTime(d.value.finished_at)], ['允许降级', d.value.allow_downgrade && '是'], ['备注', d.value.note]].filter(([, v]) => v && v !== '—'))
 async function open(kind, target = null) {
-  if (kind === 'resume') { const id = route.params.id; await load(); if (err.value || d.value?.status !== 'paused' || id !== route.params.id) return }   // 继续 = 到现在为止的失败都算看过，先取最新的再列
+  const my = ++opens         // 取的时候又点了别的（或又点了一次继续）：这一次作废，不能换掉后来打开的确认框
+  if (kind === 'resume') { const id = route.params.id; await load(); if (my !== opens || err.value || d.value?.status !== 'paused' || id !== route.params.id) return }   // 继续 = 到现在为止的失败都算看过，先取最新的再列
   act.value = { kind, target, stage: next.value }
 }
 const btn = 'max-md:h-10 max-sm:flex-1'
