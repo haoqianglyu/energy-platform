@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -35,9 +36,9 @@ from pathlib import Path
 import paho.mqtt.client as mqtt
 import yaml
 
-from .buffer import Buffer
+from .buffer import READS, Buffer
 from .collector import (QUEUE_MAX, Core, boot_id, build_drivers, poll_loop, start_workers, stop_drivers)
-from . import gwconfig, gwhealth
+from . import gwconfig, gwhealth, otarelay
 from .pointmap import Site, load_site
 from .timesync import TimeSync
 
@@ -58,6 +59,7 @@ DEFAULTS = {
                "max_inflight": 10, "health_s": 30},
     "time": {"mode": "auto", "unsynced_hold_max_s": 900},
     "bus_overrides": {},
+    "ota": {"enabled": False, "base_url": ""},   # 远程升级：true 才订阅升级指令；base_url 空 = https://<mqtt.host>（升级器用）
 }
 
 
@@ -206,15 +208,22 @@ class Uplink:
         self.stats = {"sent_live": 0, "sent_backfill": 0, "resent": 0, "acked": 0, "rejected": 0, "conflict": 0,
                       "corrected": 0}
         self.stop_ev = threading.Event()
+        self.ota = otarelay.Relay(cfg, self._publish_wait, self.connected)
         self.cli = client or self._make_client()
         self.thread = threading.Thread(target=self.run, name="uplink", daemon=True)
 
     def status_extra(self) -> dict:
-        """cloud 模式：status / 遗嘱 / health 带 cfg_seq、caps、hw_serial（第 11 段约定）；local 模式不加（暂定，按 Fable）。"""
-        return self.gc.status_extra() if self.gc else {}
+        """cloud 模式：status / 遗嘱 / health 带 cfg_seq、caps、hw_serial（第 11 段约定）；local 模式不加（暂定，按 Fable）。
+        开了远程升级的两种模式都在 caps 里多报 ota.v1。"""
+        ex = self.gc.status_extra() if self.gc else {}
+        return {**ex, "caps": [*ex.get("caps", []), otarelay.CAP]} if self.ota.enabled else ex
 
     def publish_ack(self, ack: dict) -> bool:
-        info = self.cli.publish(f"{self.prefix}/config/ack", json.dumps(ack, ensure_ascii=False, separators=(",", ":")), qos=1)
+        return self._publish_wait("config/ack", json.dumps(ack, ensure_ascii=False, separators=(",", ":")))
+
+    def _publish_wait(self, tail: str, payload) -> bool:
+        """发到 {prefix}/{tail}，等到 broker 确认才算数。不能在 MQTT 线程里调。"""
+        info = self.cli.publish(f"{self.prefix}/{tail}", payload, qos=1)
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             return False
         try:
@@ -248,9 +257,13 @@ class Uplink:
         c.subscribe(f"{self.prefix}/ack", qos=1)
         if self.gc:
             c.subscribe(f"{self.prefix}/config", qos=1)
+        if self.ota.enabled:
+            c.subscribe(f"{self.prefix}/ota", qos=1)
+            self.ota.again = True
         c.publish(f"{self.prefix}/status", json.dumps({
             "status": "online", "session": self.buf.session, "data_source": self.site.data_source,
-            "host": socket.gethostname(), "version": VERSION, "cfg_version": self.site.cfg_version, **self.status_extra()}), qos=1, retain=True)
+            "host": socket.gethostname(), "version": VERSION, "cfg_version": self.site.cfg_version, **self.status_extra(),
+            **({"ota": self.ota.status_section()} if self.ota.enabled else {})}), qos=1, retain=True)
         self.connected_since = time.monotonic()
         self.connects += 1
         self.connected.set()
@@ -264,6 +277,9 @@ class Uplink:
     def _on_message(self, c, userdata, m):
         if self.gc and m.topic == f"{self.prefix}/config":   # 只对配置主题豁免「丢弃 retain」（配置本来就是保留消息）
             self.gc.submit(m.payload)
+            return
+        if self.ota.enabled and m.topic == f"{self.prefix}/ota":   # 升级指令也是保留消息
+            self.ota.on_command(m.payload)
             return
         try:
             msg = json.loads(m.payload)
@@ -423,7 +439,7 @@ def health_snapshot(core, up: Uplink, buf: Buffer, workers: list, pushers: list,
             "poll": gwhealth.poll_section(workers, core.ticks, interval), "push": gwhealth.push_section(pushers),
             "buffer": {"rows": buf.backlog(), "adds": buf.adds, "last_add_mono": buf.last_add},
             "mqtt": {"connected": up.connected.is_set(), "connects": up.connects, "connected_mono": since,
-                     "acked": s["acked"] - bad, "rejected": bad, "last_ack_mono": up.last_ack}}
+                     "acked": s["acked"] - bad, "rejected": bad, "last_ack_mono": up.last_ack}, "ota": up.ota.health()}
 
 
 def run(cfg: dict) -> None:
@@ -450,7 +466,10 @@ def run(cfg: dict) -> None:
     hf = gwhealth.HealthFile(lambda: health_snapshot(core, up, buf, workers, pushers, interval, gc, collecting))
     hf.start()
     stop = threading.Event()
+    if up.ota.enabled:
+        threading.Thread(target=up.ota.loop, args=(stop,), name="ota-relay", daemon=True).start()
     if gc:
+        gc.hold = up.ota.in_trial
         gc.bus_lock = lambda ep, timeout=None: borrow_endpoint(workers, site, ep, timeout)
         threading.Thread(target=gc.loop, args=(stop, up.connected, up.publish_ack, stop.set), name="gwconfig",
                          daemon=True).start()
@@ -486,6 +505,31 @@ def cmd_status(cfg: dict) -> None:
            "time_synced": TimeSync(cfg["time"]["mode"]).synced(), "buffer": buf.count(),
            "size_mb": round(buf.size_bytes() / (1 << 20), 1), "buffer_format": buf.format, "gaps_recent": buf.recent_gaps(5)}
     print(json.dumps(out, ensure_ascii=False, indent=1))
+
+
+def cmd_selftest(cfg: dict) -> int:
+    """升级器把新版本装好、还没切换时，用新版本的代码跑：依赖齐不齐、现有配置认不认、缓存库读不读得了。只读，不碰串口和网络。"""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from . import drivers  # noqa: F401
+    k = Ed25519PrivateKey.generate()
+    k.public_key().verify(k.sign(b"x"), b"x")
+    for lib in ("pymodbus.client", "serial"):
+        importlib.import_module(lib)
+    if cfg["config_source"] == "local":
+        build_site(cfg)
+    elif os.path.lexists(Path(cfg["cloud"]["dir"]) / "current") and gwconfig.peek(cfg, VERSION) is None:
+        raise SystemExit("这个版本不认当前的云端配置")
+    path = cfg["buffer"]["path"]
+    if Path(path).exists():
+        b = Buffer.readonly(path)
+        try:
+            if b.format not in READS:
+                raise SystemExit(f"这个版本读不了格式 {b.format} 的缓存库")
+            b.count()
+        finally:
+            b.close()
+    print(f"{VERSION} 自检通过")
+    return 0
 
 
 def cmd_check(cfg: dict) -> int:
@@ -525,7 +569,7 @@ def cmd_check(cfg: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    cmd = argv.pop(0) if argv and argv[0] in ("run", "status", "check") else "run"
+    cmd = argv.pop(0) if argv and argv[0] in ("run", "status", "check", "--selftest") else "run"
     cfg = load_config(argv[0] if argv else "/etc/newco-gateway/config.yaml")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     logging.getLogger("pymodbus").setLevel(logging.CRITICAL)
@@ -534,6 +578,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if cmd == "check":
         return cmd_check(cfg)
+    if cmd == "--selftest":
+        return cmd_selftest(cfg)
     run(cfg)
     return 0
 

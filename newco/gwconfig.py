@@ -642,6 +642,7 @@ def peek(cfg: dict, version: str):
 
 class Runtime:
     """网关进程里的云端配置：启动加载 current、配置线程（收包 / 观察窗 / 补发回执）。"""
+    hold = staticmethod(lambda: False)   # 为真时收到的配置包先留在队列里（正在试运行新版本程序），gateway 换成真的
 
     def __init__(self, cfg: dict, version: str, factory=None):
         c = cfg["cloud"]
@@ -697,6 +698,9 @@ class Runtime:
                     restart()
                     return
                 if ap.state.get("pending_ack"):   # 未确认的回执（如重启前的 rolled_back）先发出去，新包留在队列里等
+                    stop.wait(1)
+                    continue
+                if self.hold():
                     stop.wait(1)
                     continue
                 try:
