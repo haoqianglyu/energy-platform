@@ -4,6 +4,7 @@
 > 来源：《8 件事裁定》（同目录 `自动化-8件事裁定.md`，第 4 条通知是硬规格）、《自动化与控制方案》（给强哥 / 陆总的 16 页方案 PDF，不在仓库：第 1–9 页、第 15–16 页）、energy-docs 仓库《设备与告警管理计划》§5、§7.3、§10。
 > 口径同 `phase2-model-ai.md`：只合并不部署；每个新功能一个开关、默认关，关着时接口、页面、告警行为与现在逐条相同；凡写「现有 / 已有」的都在 `origin/main` 里看过，附文件和行号；没看到的写「未核实」。
 > 界面文字一律用「服务商」「登记」（#195 已改名）。
+> 2026-12-16 更新：告警通知怎么发、发给谁待强哥开会定，**N4–N6 暂停**；规则线（R2–R6）先做，通知只留位置——动作里「发到哪」显示「待定」，规则触发后只在平台里产生告警（`ALARM_NOTIFY` 保持 0）。R2–R6 不依赖 N4、N5：规则告警的通知在 N3 里本来就一律 `skipped/rule_no_notify`，接上通知路由那部分等通知线恢复再做。搭建页的设计图和两条取舍（没发布过的草稿可删、平均值第一版不露出）已由 Fable 裁定，写进 §3、§8、§10、§11。
 > 叫法对照：本文「站点经理」= 角色 `site_manager`（界面现叫「管理员」）；裁定里的级别「严重 / 重要 / 一般」= `critical` / `warning` / `info`，**界面一律沿用现有的「严重 / 警告 / 提示」**，本文写界面文案处也按现有叫法。
 
 ## 0. 结论先行
@@ -89,15 +90,15 @@
 
 ## 3. 规则模型
 
-### 3.1 表（R2 `99zz-automation-rules.sql`；R10 `99zza-automation-templates.sql`）
+### 3.1 表（R2 `99zzd-automation-rules.sql`；R10 `99zzx-automation-templates.sql`（占位））
 
-**`auto_rule`（每条规则一行，对应 `twin_layout`）**：`id`（告警 `rule` 写 `ur_<id>`，不随版本变）；`tenant_id` + `station_id`（复合外键到 `station`）；`name`（1–60 字，同站唯一）；`kind`（`CHECK (kind = 'reminder')`）；`template_version_id`（可空）；`status`（`draft` / `enabled` / `disabled`）；`published_id`（复合外键 `(id, published_id)` → 版本 `(rule_id, id)`）；`draft`（≤ 64 KB）、`draft_rev`、`draft_base_id`、`draft_by`、`draft_at`；`disabled_reason`、`disabled_by`、`disabled_at`；`created_by`、`created_at`。
+**`auto_rule`（每条规则一行，对应 `twin_layout`）**：`id`（告警 `rule` 写 `ur_<id>`，不随版本变）；`tenant_id` + `station_id`（复合外键到 `station`）；`name`（1–60 字，同站唯一）；`kind`（`CHECK (kind = 'reminder')`）；`status`（`draft` / `enabled` / `disabled`）；`published_id`（复合外键 `(id, published_id)` → 版本 `(rule_id, id)`）；`draft`（≤ 64 KB）、`draft_rev`、`draft_base_id`、`draft_by`、`draft_at`；`disabled_reason`、`disabled_by`、`disabled_at`；`created_by`、`created_at`。`template_version_id` 随 R10 的模板表一起加。`status = 'draft'` 当且仅当从没发布过。
 
 **`auto_rule_version`（不可变）**：`id`、`rule_id`、`station_id`、`seq`、`content`（3.2）、`summary`（改动摘要）、`sentence`（一句人话）、`rollback_of`、`note`、`created_by`、`created_at`。触发器拒 UPDATE / DELETE（照抄 `twin_layout_version_guard`）。
 
-**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing` / `unknown`）、`cond_since`、`clear_since`、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。只在相位变化时写，另每 60 秒写一次 `last_eval_at`。
+**`auto_rule_state`（持续计时）**：主键 `(rule_id, subject)`；`version_id`、`phase`（`idle` / `pending` / `active` / `clearing`）、`cond_since`、`clear_since`、`unknown_since`（数据不可信的起点，相位保持原样、计时冻结）、`last_eval_at`、`last_values`（≤ 4 KB）、`alarm_id`。时间列全部由库的 `now()` 写。只在相位变化时写，另每 60 秒写一次 `last_eval_at`。
 
-**`auto_rule_run`（运行记录）**：`id`、`rule_id`、`version_id`、`station_id`、`subject`、`at`、`kind`（`fired` / `cleared` / `skipped_unknown` / `suppressed` / `action_failed` / `disabled`）、`alarm_id`、`detail`（读数、每个条件真假、动作结果，≤ 8 KB）、`ledger`（「记一笔」）。索引 `(rule_id, at DESC)`、`(alarm_id)`。保留 180 天。
+**`auto_rule_run`（运行记录）**：`id`、`rule_id`、`version_id`、`station_id`、`subject`、`at`、`kind`（`fired` / `cleared` / `skipped_unknown` / `suppressed` / `action_failed` / `disabled`）、`alarm_id`、`detail`（读数、每个条件真假、动作结果，≤ 8 KB）、`ledger`（「记一笔」）。索引 `(rule_id, at DESC)`、`(at)`、`(alarm_id)`。保留 180 天。
 
 **`auto_heartbeat`**：每个线程一行（`thread`、`at`、`version`），规则线程每轮写一次，升级扫描和规则列表据此判断规则线程是否在跑（§6.4）。
 
@@ -107,7 +108,7 @@
 
 **`auto_template` / `auto_template_version`（R10）**：A 期只有平台模板（`owner_kind` 列 CHECK 只放 `platform`，A+ 再放 `agent`）；版本不可变，`content` = 规则内容 + `slots`（要选的设备）+ `params`（名称、类型、默认、上下限、步长、单位）。
 
-授权：`newco_api` 对规则、版本、模板、日历 SELECT / INSERT、按列 UPDATE（同 99zn）；对 `auto_rule_run`、`auto_rule_state`、`auto_heartbeat` 只 SELECT；对 `auto_job` SELECT / INSERT、UPDATE 只给 `status`。`newco_auto` 对状态、运行记录、心跳、任务读写，对规则 / 版本 / 模板 / 日历只读。
+授权：`newco_api` 对规则、版本 SELECT / INSERT，规则按列 UPDATE（同 99zn）；对规则另有 DELETE，但只删得掉从没发布过的：版本行用普通外键（不级联）指着规则，有任何版本就删不掉。项目例外日可增删改，`cn_calendar` 只读（平台用种子维护）。对 `auto_rule_run`、`auto_rule_state`、`auto_heartbeat` 只 SELECT——停用规则要动这些表，只能经 SECURITY DEFINER 函数 `auto_rule_disable(站, 规则, 操作人, 原因)`（停用信息三列不给 UPDATE，绕不过去；转启用时触发器自动清掉）；对 `auto_job` SELECT / INSERT、UPDATE 只给 `status`。`newco_auto` 对状态、运行记录、心跳、任务读写，对规则 / 版本 / 模板 / 日历只读；写 `alarm`、读 `telemetry` 等的授权随 R5。
 
 ### 3.2 规则内容（`newco.rule/1`）
 
@@ -138,31 +139,33 @@
 
 **条件（且 / 或最多两层）**：`compare`（`device` 或 `$target`、`key`、`op`、`value`、`agg`、`window_s`）、`period`（同 `schedule.during`）、`state`（`device`、`is`）、`fresh`（`devices`、`within_s` 缺省 180；不新鲜 → 整条规则本轮未知）。
 
+**平均值（`agg = avg`）第一版搭建页不露出**（Fable 裁定：「连续多久」和「恢复值」已能挡波动，「5 分钟平均低于」和「低于连续 5 分钟」用户容易分不清）。后端和校验保留；内容里已带平均值的（模板或接口来的），搭建页保存时原样保留，一句人话和条件行只读显示「出口压力 5 分钟平均值低于 0.6 MPa」。
+
 `hold.for_s`（0–86400）= 触发和条件同时连续成立多久才执行动作；`hold.clear_after_s`（缺省 120）= 连续不成立多久算恢复；`threshold.clear` 是滞回。
 
 **动作**
 
 | type | 字段 | 限制 |
 |---|---|---|
-| `alarm` | `severity`、`title`（缺省 = 规则名） | 每条规则最多一个。**选「提示」级时，搭建页明示「提示级不即时进群，只进每天 08:00 汇总」**（99ze 触发器对提示级不入队） |
-| `notify` | `channel_ids`（可空 = 只按订阅） | 渠道必须能用于本站；**没有 `notify` 动作的规则，它的告警不进群，即时和 08:00 汇总都不发** |
+| `alarm` | `severity`、`title`（缺省 = 规则名） | 每条规则最多一个。**选「提示」级时，搭建页明示「提示级不会即时通知，只在告警中心显示」**，08:00 汇总等通知渠道定了再写（99ze 触发器对提示级不入队） |
+| `notify` | `channel_ids`（可空 = 只按订阅） | **通知方式定之前搭建页显示「待定」，`channel_ids` 非空一律拒。** 渠道必须能用于本站；**没有 `notify` 动作的规则，它的告警不进群，即时和 08:00 汇总都不发** |
 | `assign` | `user_id` | 发布时和触发时都按指派候选人口径校验（`api_admin_alarms.py:578`）；不在了 → `action_failed`，告警照开（R9） |
 | `log` | `meters`、`what`（`duration` / `energy`） | 恢复时算；电量 `energy_imp_kwh` 差值优先，没有就 `p_total` 分钟积分，都没有只记时长（R9） |
 | `ai_note` | — | 占位，校验一律拒「A+ 再开」 |
 
-**校验（`newco/rule_schema.py`）**：引用的设备 / 测点都在本项目且在用；`key` 在标准字典且设备有这个测点；数值在量程内；时间参数上下限；两层以内、条件 ≤ 10 项、目标设备 ≤ 50；采集周期 ≥ 60 s 的测点（DTU）`for_s` 小于 3 个周期给提醒；已启用规则数 ≤ 配额（`AUTOMATION_QUOTA_PER_STATION`，0 = 不限）。问题清单照抄孪生图 `_issue(level, code, msg, path)`（`api_admin_twin.py:371`），`error` 拦发布。
+**校验（`newco/rule_schema.py`）**：引用的设备 / 测点都在本项目且在用；`key` 在标准字典且设备有这个测点；数值在量程内；恢复值方向（「低于」的恢复值必须高于触发值，「高于」的必须低于触发值，否则报错；不要滞回就留空）；时间参数上下限；两层以内、条件 ≤ 10 项、目标设备 ≤ 50；采集周期 ≥ 60 s 的测点（DTU）`for_s` 小于 3 个周期给提醒；已启用规则数 ≤ 配额（`AUTOMATION_QUOTA_PER_STATION`，0 = 不限）。问题清单照抄孪生图 `_issue(level, code, msg, path)`（`api_admin_twin.py:371`），`error` 拦发布。
 
 ### 3.3 草稿 → 发布 → 版本 → 回滚（照搬孪生图）
 
 | 动作 | 接口（R4） | 做法 |
 |---|---|---|
 | 新建 | `POST /api/admin/projects/{sid}/automation/rules` | 建 `auto_rule`（`draft`），可带 `template_version_id` + 参数 |
-| 存草稿 / 丢草稿 | `PUT / DELETE …/rules/{rid}/draft` | 带 `draft_rev`，不一致 409（同 `api_admin_twin.py:473`） |
+| 存草稿 / 丢草稿 | `PUT / DELETE …/rules/{rid}/draft` | 丢草稿只用于发布过的规则；带 `draft_rev`，不一致 409（同 `api_admin_twin.py:473`） |
 | 发布 | `POST …/rules/{rid}/publish` | 全量校验 → 新版本（`seq` = max+1）→ `published_id` → 清草稿 → `enabled`；返回摘要和提醒；审计 `automation.rule_publish` |
 | 版本列表 | `GET …/rules/{rid}/versions` | 页码分页 |
 | 回滚 | `POST …/rules/{rid}/rollback {seq, confirm}` | `confirm` = 规则名；用旧内容发新版本，`rollback_of`；旧内容先重跑校验 |
 | 停用 / 启用 | `POST …/rules/{rid}/disable {reason}`、`/enable` | 停用：同一事务里恢复本规则开着的告警、写 `auto_rule_run(kind = disabled, alarm_id)`、清状态；**这类恢复不发恢复通知**（§6.4）；启用：从 `idle` 重新计时 |
-| 删除 | 不做 | |
+| 删除草稿 | `DELETE …/rules/{rid}` | 只限从没发布过的规则，真删；有任何版本 → 409（发布过的只能停用：历史告警靠编号显示规则名）。谁能改规则谁就能删，不限创建人；审计 `automation.rule_delete`，记规则名和一句人话 |
 
 发布后评估线程下一轮读到新 `published_id`：`pending` 计时清零重来，已开的告警按新版本继续判（同 `alarm_rules.reset_debounce` 口径）。
 
@@ -182,6 +185,8 @@ needs(content) -> Needs
 step(content, state, inputs, now) -> (state', events)     # events ∈ fire / clear / unknown / still
 sentence(content, names) -> str
 ```
+
+`sentence` 要说清平均值（「5 分钟平均值低于」）；多台设备时说「其中任意一台」。
 
 不碰库、不取时钟（`now` 由调用方从库取）；三态：引用测点不可信 → 未知，不开、不恢复、计时冻结（同 `scene.eval_alarms` 三态，`diag_task.py:771-773`）；滞回同 `diag.eval_alarms`（`diag.py:458-476`）。重启时 `last_eval_at` 早于本轮 `now()` 60 秒以上的实例，空档按未知：`pending` 从头计，`active` 保持、恢复计时从现在重算（同 `diag_task.py:759` 口径）。
 
@@ -326,6 +331,7 @@ sentence(content, names) -> str
 
 - 接口：`POST /api/admin/projects/{sid}/automation/rules/{rid}/replay {source, days: 1–30}` → 插 `auto_job` → 轮询 `GET …/replay/{job_id}`、`DELETE` 取消。
 - 执行：`automation` 的 `jobs` 线程（`LOCK_JOBS = 0x6E6463_07`），一次一个任务；`telemetry_1m` 按 1 分钟步长喂 `rule_core.step`（与线上同一份代码）；`for_s` < 60 的提示「回放按分钟算」；数据不可信的分钟按未知，单列「有 N 段数据断了没判」。
+- 没发布过的草稿被删时，它的回放任务随外键一起删；`jobs` 线程写结果时行已不在要当正常情况处理。
 - 限制：≤ 30 天、≤ 50 个测点；单条查询 10 秒、按天分批；整任务 90 秒，超了返回已算部分；同一用户同时 1 个、同一项目每小时 10 个；结果保留 7 天。
 - 输出：次数、累计时长、估算电量（有 `log` 动作时）、逐次清单前 200 条。
 
@@ -335,14 +341,14 @@ sentence(content, names) -> str
 
 | 功能项 | 平台管理员 | 服务商管理员 | 租户管理员 | 站点经理 | 运维员 | 巡查员 |
 |---|---|---|---|---|---|---|
-| `automation` 规则（建、改、发布、回滚、停用、回放；内置规则只读列表） | rw 全部 | rw 本服务商项目 | ro | ro | ro | ro |
+| `automation` 规则（建、改、删没发布过的草稿、发布、回滚、停用、回放；内置规则只读列表） | rw 全部 | rw 本服务商项目 | ro | ro | ro | ro |
 | `automation_templates` 模板 | rw | ro（只用来新建） | — | — | — | — |
 | `notify_channels` 渠道与订阅 | rw（平台渠道 + 看全部） | rw（服务商渠道 + 名下站） | rw（本租户各站的站点渠道） | rw（本站渠道） | ro（名称、末 4 位、状态） | — |
 
 - 客户侧「在范围内调阈值」随 T2 的 `automation_tune` 一起做，A 期主线客户侧对规则只读。
 - 演示账号 rw 降 ro（`authz.py:174-182`）；`ai-agent`（viewer）规则只读、看不到渠道；`ai-chat`（`platform_reader`）全部 403。
 - 服务商只限本服务商项目（按 `station.agent_id`）；看不到的项目一律 404（同 `api_admin_twin._station`，`:269`）。
-- 全部写操作审计：`automation.rule_*`、`automation.calendar_*`、`automation.template_*`、`notify.channel_*`、`notify.subscription_*`；`ACTION_LABELS` 补中文名；客户可见的加进 `CUSTOMER_AUDIT_PREFIXES`（`api_admin.py:469`）。
+- 全部写操作审计：`automation.rule_*`、`automation.calendar_*`、`automation.template_*`、`notify.channel_*`、`notify.subscription_*`；`ACTION_LABELS` 补中文名（`automation.rule_delete` =「删除规则草稿」）；客户可见的加进 `CUSTOMER_AUDIT_PREFIXES`（`api_admin.py:469`）。
 - 越权用例：每个新接口 × 6 角色 + 演示账号 + `ai-agent` + `ai-chat`；服务商甲 × 乙；站点经理 × 别的站。
 
 ### 8.2 菜单
@@ -373,8 +379,8 @@ sentence(content, names) -> str
 |---|---|---|---|
 | 通知渠道 | `/notify/channels` | 列表（名称、类型、归属、末 4 位、状态、最近发送、失败次数）；抽屉：类型、地址、加签密钥、@ 手机号、「发送测试」→「启用」；重复机器人提示；一键作废；订阅区；发送记录页签 | N5 |
 | 告警详情通知栏 | 现有 `/alarms/:id` | 发到哪些群、状态、「通知未送达」；`ur_` 告警显示规则名和链接 | N5 |
-| 项目「自动化」页签 | `/projects/:id?tab=automation` | 我的规则列表（新建、启停、近 7 天次数）；心跳过期提示 | R6 |
-| 搭建页 | `/projects/:id/automation/rules/:rid` | 「当 / 并且 / 就」三段、一句人话、自动保存、发布对话框；选「提示」级时提示「只进 08:00 汇总」 | R6 |
+| 项目「自动化」页签 | `/projects/:id?tab=automation` | 「本站规则」列表（新建、启停、近 7 天次数）；心跳过期提示 | R6 |
+| 搭建页 | `/projects/:id/automation/rules/:rid` | 「当 / 并且 / 就」三段、一句人话、自动保存、发布对话框；「发到哪」显示「待定」；选「提示」级时提示「提示级不会即时通知，只在告警中心显示」 | R6 |
 | 版本、运行记录 | 搭建页的抽屉 / 页签 | 版本列表、回滚；运行记录（读数、条件真假、动作结果、关联告警） | R7 |
 | 回放面板 | 搭建页右侧（手机在底部抽屉） | 次数、时长、电量、逐次清单 | R8 |
 | 从模板新建、生产日历、内置规则只读列表 | 「自动化」页签内 | 模板选择对话框；本项目例外日；内置规则表 | R10 |
@@ -397,17 +403,17 @@ sentence(content, names) -> str
 | 4 | N4 | 渠道 / 订阅接口 + 发送测试 + 能力表 | A-05 | 高（api_admin*、authz、audit） | 580 | N1、N2 | — | `NOTIFY_CHANNELS` |
 | 5 | N5 | 渠道页面 + 告警详情通知栏 | A-06 + A-07 | 高（api_admin_alarms 加字段） | 600 | N3、N4 | — | `NOTIFY_CHANNELS` |
 | 6 | R1 | `open_alarms` 排除 `ur_` + 抽出 `alarm_write` | A-08① + A-10 | 高（diag_task、alarm_rules） | 320 | 无 | — | — |
-| 7 | R2 | 规则库表（含日历，不含模板） | A-09 | 高（迁移） | 420 | N1 | `99zz-automation-rules.sql` | — |
+| 7 | R2 | 规则库表（含日历，不含模板） | A-09 | 高（迁移） | 420 | N1 | `99zzd-automation-rules.sql` | — |
 | 8 | R3 | 判定核心 + 校验（四种触发） | A-11 | 高（告警判定） | 550 | 无 | — | — |
 | 9 | R4 | 规则接口：草稿、发布、版本、回滚、停用 | A-12 | 高（api_admin*、authz） | 600 | R2、R3 | — | `AUTOMATION_RULES` |
 | 10 | R5 | 评估线程 + 规则告警通知路由 + 显示名 | A-13 + A-14 通知部分 | 高（告警写入） | 600 | N3、R1、R4 | — | `AUTOMATION_RULES` |
-| 11 | R6 | 项目「自动化」页签 + 搭建页（存草稿、发布） | A-18 + A-19 精简 | 中 | 600 | R4、R5、N5 | — | `AUTOMATION_RULES` |
+| 11 | R6 | 项目「自动化」页签 + 搭建页（存草稿、发布） | A-18 + A-19 精简 | 中 | 600 | R4、R5 | — | `AUTOMATION_RULES` |
 | 12 | N6a | 防刷屏（一）：合并、超额合并、排队转汇总、静默、汇总 | A-04 | 高（通知行为） | 450 | N3、R5 | — | `ALARM_NOTIFY` |
 | 13 | N6b | 防刷屏（二）：升级提醒、恢复通知 | A-04 | 高（通知行为） | 380 | N6a | — | `ALARM_NOTIFY` |
 | 14 | R7 | 版本 / 回滚 / 运行记录页 | A-20 部分 | 中 | 400 | R6 | — | `AUTOMATION_RULES` |
 | 15 | R8 | 回放后端 + 面板 | A-15 去补判 + A-20 部分 | 高（api_admin*、长查询） | 580 | R5、R7 | — | `AUTOMATION_REPLAY` |
 | 16 | R9 | 动作：指派、记一笔 | A-14 其余 | 高（告警处置写入） | 350 | R5 | — | `AUTOMATION_RULES` |
-| 17 | R10 | 平台模板种子、从模板新建、项目例外日、内置规则只读列表 | A-16 + A-21 精简 | 高（迁移、api_admin*） | 580 | R6 | `99zza-automation-templates.sql` | `AUTOMATION_RULES` |
+| 17 | R10 | 平台模板种子、从模板新建、项目例外日、内置规则只读列表 | A-16 + A-21 精简 | 高（迁移、api_admin*） | 580 | R6 | `99zzx-automation-templates.sql`（占位） | `AUTOMATION_RULES` |
 | 尾 | T1 | 关口 H 前置必修 + 切库 | A-08②–④ | 高（diag_task、alarm_rules） | 300 | R1 | — | `ALARM_RULES_SOURCE` |
 | 尾 | T2 | 内置规则调阈值 | A-17 | 高（api_admin*、authz） | 500 | T1、R10 | — | `BUILTIN_RULE_TUNE` |
 
@@ -418,12 +424,12 @@ sentence(content, names) -> str
       N2 ┘   N4（要 N1、N2）→ N5（要 N3）
 规则  R1 ┐
       R2 ┼→ R4 → R5 → R6 → R7 → R8
-      R3 ┘          └→ R9      R6 → R10     N5 → R6（界面串行）
-节点  N1–N5 =「配一个群 → 现有告警进群」     N1–N5 + R1–R6 = 最小可演示集
+      R3 ┘          └→ R9      R6 → R10
+节点  N1–N5 =「配一个群 → 现有告警进群」     N1–N5 + R1–R6 = 最小可演示集（通知暂停期间：R1–R6 = 平台里看得到规则告警）
 尾包  R1 → T1（切库，强哥点头）→ T2
 ```
 
-两个人手：一人 N1–N5，一人 R1、R3（不依赖通知线；R2 依赖 N1——N1 建 `newco_auto` 角色，R2 要给它授权；R4 依赖 R2），之后合流。依赖以总表为准：R6 依赖 R4、R5（页签要显示规则线程心跳）和 N5（界面串行）。改同一块界面的串行：N5 → R6 → R7 → R8 → R10。
+两个人手：一人 N1–N5，一人 R1、R3（不依赖通知线；R2 依赖 N1——N1 建 `newco_auto` 角色，R2 要给它授权；R4 依赖 R2），之后合流。依赖以总表为准：R6 依赖 R4、R5（页签要显示规则线程心跳）。改同一块界面的串行：R6 → R7 → R8 → R10。R4–R6 各拆两个 PR：R4a 列表 / 新建 / 草稿 / 删草稿 / 权限，R4b 发布 / 版本 / 回滚 / 启停 / 运行记录；R5a 显示名，R5b 评估线程；R6a 页签和列表，R6b 搭建页。
 
 ### 11.1 每个 PR 都要满足的
 
@@ -449,15 +455,15 @@ sentence(content, names) -> str
 
 **R1 `open_alarms` 排除 `ur_` + 抽出 `alarm_write`。** 见 4.3；另在 `alarm_rules.seed_rows` 拒 `ur_` 前缀。SQL 原样搬家，PR 贴前后对照。关键测试：插一条 `ur_1` 未恢复告警，`run_alarms` 跑过 30 秒后仍未恢复；直接测 `open_or_reopen`（合并窗口重开、人工关闭后新建带 `prev_alarm_id`）和 `clear`；现有告警测试全部不改断言。回退：代码回退；**回退前必须先关 `AUTOMATION_RULES` 并执行 6.4 的一次性 SQL**，否则 `ur_` 告警会被现有线程 30 秒内恢复、且会按订阅发恢复通知。
 
-**R2 规则库表。** 3.1 除模板外全部（含 `cn_calendar`、`auto_calendar_day`、`auto_heartbeat`、`auto_job`）。关键测试：迁移两遍；版本改删被拒；别站版本挂不上；`newco_api` 不能写状态和运行记录。回退：先 `pg_dump` 运行记录，再反向 SQL。
+**R2 规则库表。** 3.1 除模板外全部（含 `cn_calendar`、`auto_calendar_day`、`auto_heartbeat`、`auto_job`）。关键测试：迁移两遍；版本改删被拒；别站版本挂不上；`newco_api` 不能写状态和运行记录；没发布过的规则能真删、名字能重用，有版本的删不掉；停用函数只恢复本规则的告警、和规则线程按站互斥。回退：反向 SQL（规则、版本、运行记录、回放任务、法定节假日、例外日先备份成表，开着的 `ur_` 告警恢复）。
 
-**R3 判定核心 + 校验。** `rule_core.py`、`rule_schema.py`、`sentence()`；只有四种触发、四种条件。关键测试（表驱动）：持续够才 `fire`；滞回；`clear_after_s`；不新鲜 → 未知且计时冻结；跨零点；工作日 + 调休 + 项目例外；两层且 / 或、第三层被拒；`alarm` 触发类型、`count` 条件、`ai_note` 被拒（提示 A+）；逐步跑和批量跑结果相同。回退：删文件。
+**R3 判定核心 + 校验。** `rule_core.py`、`rule_schema.py`、`sentence()`；只有四种触发、四种条件。关键测试（表驱动）：持续够才 `fire`；滞回；`clear_after_s`；不新鲜 → 未知且计时冻结；跨零点；工作日 + 调休 + 项目例外；两层且 / 或、第三层被拒；`alarm` 触发类型、`count` 条件、`ai_note` 被拒（提示 A+）；逐步跑和批量跑结果相同；恢复值方向反了报错；一句人话的平均值和多台设备说法。回退：删文件。
 
-**R4 规则接口。** §3.3 全部接口 + 项目内规则列表 + 运行记录列表；`ADMIN_CAPS` 加 `automation`；配额钩子；`features.automation`。关键测试：草稿 409；发布校验（引用别站设备 422）；回滚重跑校验；停用在同一事务里恢复已开告警并写 `disabled` 运行记录；越权矩阵；开关关 404。回退：开关关。
+**R4 规则接口。** §3.3 全部接口 + 项目内规则列表 + 运行记录列表；`ADMIN_CAPS` 加 `automation`；配额钩子；`features.automation`。关键测试：草稿 409；发布校验（引用别站设备 422）；回滚重跑校验；停用在同一事务里恢复已开告警并写 `disabled` 运行记录；有版本的规则删除 409、没版本的删后名字能重用（含审计、越权）；越权矩阵；开关关 404。回退：开关关。
 
-**R5 评估线程 + 规则告警通知路由 + 显示名。** `newco/automation/rules_loop.py`（§4.1–4.4）；发送循环接上 6.2 的 `ur_` 分支（查 `notify` 动作、`channel_ids` ∪ 订阅、同一 `url_hash` 只发一次）；`alarm_names.rule_name()` 并替换 §4.3 列出的各处。开工前核实项：全仓库按 `rule` 枚举 / 翻译名称的地方（`grep RULE_NAME`、`rule_name`、`by_rule`），逐个列出 `ur_<id>` 在统计、`get_alarms`、告警列表、看板告警页的表现，贴进 PR。关键测试（库测试）：越限持续够时间开一条 `ur_` 告警，`module = automation`、`device_id` 已填；恢复；合并窗口重开；维护窗口 `suppressed`；网关离线不开不恢复；重启接计时、空档超 60 秒从头计；两个规则线程只有一个在判；与现有评估线程同时跑互不恢复；判定时刻来自库 `now()`（把容器时钟拨快 1 小时，结果不变）；无 `notify` 动作的规则告警不发群；告警中心、看板、`get_alarms` 都显示规则名；100 条规则一轮耗时贴 PR。回退：`AUTOMATION_RULES=0`（已开的 `ur_` 告警保持，见 6.4）。
+**R5 评估线程 + 规则告警通知路由 + 显示名。** `newco/automation/rules_loop.py`（§4.1–4.4）；发送循环接上 6.2 的 `ur_` 分支（查 `notify` 动作、`channel_ids` ∪ 订阅、同一 `url_hash` 只发一次）**等通知线恢复再做，本期规则告警一律不发**；`alarm_names.rule_name()` 并替换 §4.3 列出的各处。开工前核实项：全仓库按 `rule` 枚举 / 翻译名称的地方（`grep RULE_NAME`、`rule_name`、`by_rule`），逐个列出 `ur_<id>` 在统计、`get_alarms`、告警列表、看板告警页的表现，贴进 PR。关键测试（库测试）：越限持续够时间开一条 `ur_` 告警，`module = automation`、`device_id` 已填；恢复；合并窗口重开；维护窗口 `suppressed`；网关离线不开不恢复；重启接计时、空档超 60 秒从头计；两个规则线程只有一个在判；与现有评估线程同时跑互不恢复；判定时刻来自库 `now()`（把容器时钟拨快 1 小时，结果不变）；无 `notify` 动作的规则告警不发群；告警中心、看板、`get_alarms` 都显示规则名；100 条规则一轮耗时贴 PR。回退：`AUTOMATION_RULES=0`（已开的 `ur_` 告警保持，见 6.4）。
 
-**R6 「自动化」页签 + 搭建页。** `components/automation/AutomationTab.vue`、`views/RuleBuilder.vue`、`{TriggerBlock,ConditionGroup,ConditionCard,ActionList,SentenceBar,PublishDialog}.vue`；自动保存带 `draft_rev`。关键验收：选「提示」级显示「只进 08:00 汇总」；未加「通知」动作时发布对话框提醒「这条规则的告警不会发到群」；规则线程心跳过期时页签顶部提示；截图 390 / 360。回退：开关关。
+**R6 「自动化」页签 + 搭建页。** `components/automation/AutomationTab.vue`、`views/RuleBuilder.vue`、`{TriggerBlock,ConditionGroup,ConditionCard,ActionList,SentenceBar,PublishDialog}.vue`；自动保存带 `draft_rev`。关键验收：选「提示」级显示「提示级不会即时通知，只在告警中心显示」；「发到哪」显示「待定」，发布对话框说明触发后先在平台里产生告警；带平均值的规则打开再存一次内容不变；设计图里的状态都要有：填错不能发布、停用确认（原因必填、说明会一起结束几条告警）、规则没在判断、没发布过的草稿和删除确认；规则线程心跳过期时页签顶部提示；截图 390 / 360。回退：开关关。
 
 **N6a / N6b 防刷屏。** 6.3、6.4 标 N6 的各行；**N6b 合入时**才把 `FULL_SPAM_GUARD` 改成 True（与 §0、§9 一致：整套防刷屏合完才放开）。N6b 合入前 N3 对 `recovered` / `escalate` 任务一律标 `skipped/before_n6`（见 N3 段）。关键测试（每条规格一条，时钟取库 `now()`，测试里用可注入的「库时间」）：60 秒第 3 条起合并；第 16 条排队、超额合成「另有 N 条」；静默时段重要级攒到 07:00；08:00 一般级汇总（含「`ur_` 无通知动作不进汇总」「模拟站不进」）；排队 30 分钟转汇总；严重未确认 30 分钟 / 2 小时各一次、确认后不提醒；**规则线程心跳过期时 `ur_` 严重告警不升级**；恢复 5 分钟内重开不发、没发过的不发；**停用规则导致的恢复不发恢复通知**。回退同 N3。
 
@@ -467,7 +473,7 @@ sentence(content, names) -> str
 
 **R9 指派、记一笔。** 关键测试：指派人失去权限 → `action_failed`、告警照开；记一笔三种电表情况；维护窗口内照做。回退：开关关（动作随规则线程停）。
 
-**R10 模板、例外日、内置只读。** `99zza-automation-templates.sql`（平台模板表 + 授权）；模板接口（列表、详情、平台发布、实例化）；种子 `deploy/db/seed/automation-templates.sql`（在 `init/` 之外，开开关时手工执行，同 P2-03a），首批 7 个：非生产时段设备未停、出口压力过低、待机过久、数据中断提醒、冷冻水供水温度偏高、夜间严重告警指派、加卸载频繁（自定义版）；2027 年法定节假日；例外日接口与界面；内置规则只读表（§5）。关键测试：参数超范围实例化 422；模板版本不可变；内置列表与 `rules_for` 结果一致、无任何写接口。回退：反向 SQL；种子行随表删除。
+**R10 模板、例外日、内置只读。** `99zzx-automation-templates.sql`（占位）（平台模板表 + 授权）；模板接口（列表、详情、平台发布、实例化）；种子 `deploy/db/seed/automation-templates.sql`（在 `init/` 之外，开开关时手工执行，同 P2-03a），首批 7 个：非生产时段设备未停、出口压力过低、待机过久、数据中断提醒、冷冻水供水温度偏高、夜间严重告警指派、加卸载频繁（自定义版）；2027 年法定节假日；例外日接口与界面；内置规则只读表（§5）。关键测试：参数超范围实例化 422；模板版本不可变；内置列表与 `rules_for` 结果一致、无任何写接口。回退：反向 SQL；种子行随表删除。
 
 **T1（尾包）关口 H 前置必修 + 切库。** ①库模式停用场景规则 = 不判（`diag_task.py:770-771`）；②外部规则补成 platform 行；③`merge_window_s`、`eval_interval_s` 仍读 YAML，写进清单；④`alarm_rules.check` 加设备级覆盖为 0 的断言。然后按关口 H 原流程切 `ALARM_RULES_SOURCE=db`（前后各比 24 小时告警条数）。切库时点部署时强哥点头。
 

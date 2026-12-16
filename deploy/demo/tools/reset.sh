@@ -106,14 +106,28 @@ DELETE FROM alarm_rule_override WHERE station_id = ANY(:'st'::bigint[]);
 -- 孪生图（PR-3 99zn 迁移，PR-4 接口上线后才会有行）：先删每站一行，再临时关版本表的只增不改触发器删版本。
 -- 表还没建（99zn 没部署）时跳过；psql 变量进不了 DO 块，用 set_config 传站 id
 SELECT set_config('reset.st', :'st', true);
-DO $$ BEGIN
+DO \$\$ BEGIN
   IF to_regclass('twin_layout_version') IS NOT NULL THEN
     DELETE FROM twin_layout WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
     ALTER TABLE twin_layout_version DISABLE TRIGGER twin_layout_version_guard;
     DELETE FROM twin_layout_version WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
     ALTER TABLE twin_layout_version ENABLE TRIGGER twin_layout_version_guard;
   END IF;
-END $$;
+  -- 规则（自动化 A 期 99zzd）：先删引用版本的几张表，规则行和版本行互相引用，删版本前先把规则退成没发布过（关着触发器）
+  IF to_regclass('auto_rule') IS NOT NULL THEN
+    DELETE FROM auto_job WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    DELETE FROM auto_rule_run WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    DELETE FROM auto_rule_state WHERE rule_id IN (SELECT id FROM auto_rule WHERE station_id = ANY(current_setting('reset.st')::bigint[]));
+    ALTER TABLE auto_rule DISABLE TRIGGER auto_rule_lifecycle;
+    ALTER TABLE auto_rule_version DISABLE TRIGGER auto_rule_version_guard;
+    UPDATE auto_rule SET status = 'draft', published_id = NULL, draft = '{}', draft_base_id = NULL, disabled_reason = NULL, disabled_by = NULL, disabled_at = NULL
+      WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    DELETE FROM auto_rule_version WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+    ALTER TABLE auto_rule_version ENABLE TRIGGER auto_rule_version_guard;
+    ALTER TABLE auto_rule ENABLE TRIGGER auto_rule_lifecycle;
+    DELETE FROM auto_rule WHERE station_id = ANY(current_setting('reset.st')::bigint[]);
+  END IF;
+END \$\$;
 DELETE FROM station WHERE id = ANY(:'st'::bigint[]);
 DELETE FROM org_unit WHERE id = ANY(:'ou'::bigint[]) OR tenant_id = ANY(:'rtn'::text[]);
 DELETE FROM tenant WHERE id = ANY(:'rtn'::text[]);

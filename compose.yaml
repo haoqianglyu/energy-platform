@@ -93,6 +93,7 @@ services:
       - ./deploy/db/init/99zza-station-address.sql:/docker-entrypoint-initdb.d/99zza-station-address.sql:ro    # 改项目地址：api 写 station.address / city_code（开关 ADMIN_STATION_ADDRESS_EDIT）
       - ./deploy/db/init/99zzb-model-spec-owner.sql:/docker-entrypoint-initdb.d/99zzb-model-spec-owner.sql:ro    # 规格唯一性带归属（P2-06b）：model_spec 加 owner_agent_id（触发器从型号抄）
       - ./deploy/db/init/99zzc-model-submission.sql:/docker-entrypoint-initdb.d/99zzc-model-submission.sql:ro    # 型号提交公共库的审核单（P2-09a，开关 MODEL_REVIEW）
+      - ./deploy/db/init/99zzd-automation-rules.sql:/docker-entrypoint-initdb.d/99zzd-automation-rules.sql:ro    # 提醒类规则的库表（自动化 A 期 R2，开关 AUTOMATION_RULES）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
