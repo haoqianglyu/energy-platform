@@ -30,6 +30,8 @@ import DeviceConfigTab from '../components/DeviceConfigTab.vue'
 import { canSeeDevcfg } from '../devcfg.js'
 import EnergyTab from '../components/EnergyTab.vue'
 import { canSeeEnergy } from '../energy.js'
+import AutomationTab from '../components/automation/AutomationTab.vue'
+import { canSeeAutomation } from '../automation.js'
 const TwinTab = defineAsyncComponent(() => import('../components/TwinTab.vue'))   // 孪生图组件（2D 图元）单独分包，打开页签才加载
 import { canSeeTwin } from '../twin.js'
 import { refreshPending } from '../pending.js'
@@ -42,11 +44,12 @@ import { STATUS, dot } from '../projects.js'
 const route = useRoute(), router = useRouter()
 const devcfg = computed(() => canSeeDevcfg(me.value))   // 客户侧看不到设备配置（接口 403）
 const energy = computed(() => canSeeEnergy(me.value))   // 用电分类（P1-14）：ENERGY_CONFIG 开、平台 / 服务商侧
+const rules = computed(() => canSeeAutomation(me.value))   // 自动化（自动化 A 期 R6）：AUTOMATION_RULES 开才有；客户侧只读
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 // 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签。
 // 只认当前账号看得见的页签（别人分享的 ?tab=devcfg 到客户侧账号这里回落基本信息，也不去拉看不见的数据）
 const twin = computed(() => !!me.value && canSeeTwin()), twinCount = ref(null)   // 孪生图（组态孪生图 PR-6）：caps.twin_layout 不是 none；角标 = 打开页签后的错误 + 提醒条数（有错误红、只有提醒琥珀）
-const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(twin.value ? ['twin'] : []), ...(energy.value ? ['energy'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
+const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(twin.value ? ['twin'] : []), ...(rules.value ? ['automation'] : []), ...(energy.value ? ['energy'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
   ...(platform.value && can('projects', 'rw') ? ['settings'] : [])])
 const qTab = () => (TABS.value.includes(route.query.tab) ? route.query.tab : 'info')
 const DEVCFG_KEYS = ['gw', 'dst', 'q', 'page']   // 设备配置页签自己的地址栏参数，切走页签时一起清掉
@@ -127,6 +130,7 @@ const info = computed(() => {
           <TabsTrigger value="info" data-testid="tab-info">基本信息</TabsTrigger>
           <TabsTrigger v-if="devcfg" value="devcfg" data-testid="tab-devcfg">设备配置</TabsTrigger>
           <TabsTrigger v-if="twin" value="twin" data-testid="tab-twin">孪生图<span v-if="twinCount?.error || twinCount?.warn" class="ml-1 rounded-full px-1.5 text-[11px]" :class="twinCount.error ? 'bg-destructive/15 text-destructive' : 'bg-warning/20 text-warning-ink'" data-testid="tab-twin-count">{{ twinCount.error + twinCount.warn }}</span></TabsTrigger>
+          <TabsTrigger v-if="rules" value="automation" data-testid="tab-automation">自动化</TabsTrigger>
           <TabsTrigger v-if="energy" value="energy" data-testid="tab-energy">用电分类</TabsTrigger>
           <TabsTrigger v-if="can('users')" value="users" data-testid="tab-users">账号</TabsTrigger>
           <TabsTrigger v-if="can('audit')" value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
@@ -169,6 +173,8 @@ const info = computed(() => {
         <TabsContent v-if="devcfg" value="devcfg" class="mt-4"><DeviceConfigTab v-if="tab === 'devcfg'" :project="p" /></TabsContent>
 
         <TabsContent v-if="twin" value="twin" class="mt-4"><TwinTab v-if="tab === 'twin'" :project="p" :devcfg="devcfg" @count="(n) => (twinCount = n)" @goto="(t) => (tab = t)" /></TabsContent>
+
+        <TabsContent v-if="rules" value="automation" class="mt-4"><AutomationTab v-if="tab === 'automation'" :key="p.id" :project="p" /></TabsContent>
 
         <TabsContent v-if="energy" value="energy" class="mt-4"><EnergyTab v-if="tab === 'energy'" :project="p" /></TabsContent>
 

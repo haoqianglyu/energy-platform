@@ -42,6 +42,7 @@ const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=
 const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = { 'newco.mock.productEnforce': '1' }
 // 用电分类（P1-14）：模拟 ENERGY_CONFIG 开（me.js devMe 读 newco.mockEnergy）
 const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-energy]' }]
+const AUTO = { 'newco.mockAutomation': '1' }, AUTO_TAB = [{ click: '[data-testid=tab-automation]' }]
 // 点表上传（P1-20）：型号详情 1 号 → 新建草稿 → 来源选「上传文件」
 const UPLOAD = [{ click: '[data-testid=draft-new]' }, { click: '[data-testid=draft-from-upload]' }]
 // 点表上传认新类型（P2-27b）：模拟 POINT_TYPES_EXT 开（me.js devMe 和 mockModels.js 的预演读 newco.mockPointTypes），标准视口之外再量 360
@@ -321,6 +322,13 @@ export const PAGES = [
   { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·取消确认', storage: AI, viewports: W360, ready: '[data-testid=import-cancel-ok]', strict: ['[data-testid=import-cancel-dialog]'], steps: [{ click: '[data-testid=import-cancel]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }], ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
     steps: [...DEVCFG, { click: '[data-testid=add-device]' }] },
+  // 自动化页签（自动化 A 期 R6a）：模拟 AUTOMATION_RULES 开；列表、没在判断、停用确认（手机上是底部面板）、空状态（62 没有规则）、只读（租户管理员，31）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·自动化·没在判断', storage: { ...AUTO, 'newco.mock.rulesCase': 'stopped' }, steps: AUTO_TAB, viewports: W360,
+    ready: '[data-testid=rules-stopped]', strict: ['[data-testid=automation-tab]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·自动化·停用确认', storage: AUTO, steps: [...AUTO_TAB, { click: 'div[data-testid^=rule-card-]:nth-child(2) button' }], viewports: W360.filter((v) => v.width < 768),
+    ready: '[data-testid=rule-disable-alarms]', strict: ['[data-testid=rule-disable-dialog]'], fullWidth: ['[data-testid=rule-disable-dialog]'] },
+  { app: 'admin', path: '/projects/62', name: '管理 项目详情·自动化·空状态', storage: AUTO, steps: AUTO_TAB, ready: '[data-testid=rules-empty]' },
+  { app: 'admin', path: '/projects/31', name: '管理 项目详情·自动化·只读（租户管理员）', storage: { ...AUTO, 'newco.adminMockRole': 'tenant_admin' }, steps: AUTO_TAB, ready: '[data-testid^=rule-card-], [data-testid=rules-table]' },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
   // 会被路由守卫送回首页；它是一张居中的小卡片，没有表格。等假数据支持无授权角色后再加。
 ]

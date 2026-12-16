@@ -11,8 +11,8 @@ export async function ensureMe(u) {
   if (me.value && me.value.username === u.username) return me.value
   // 本地开发 + 模拟数据：localStorage['newco.adminMockRole'] = 'viewer' 等 → 用 tests/admin-me-fixtures.mjs 的样例（截图各角色用）
   const mockRole = import.meta.env.DEV && u.mock && localStorage.getItem('newco.adminMockRole')
-  if (mockRole) { const { fixtureMe } = await import('../../tests/admin-me-fixtures.mjs'); return (me.value = { ...fixtureMe(mockRole), username: u.username, ...(mockFlag('newco.mockModelSpec') || mockFlag('newco.mockCategoryForms') || mockFlag('newco.mockAgentModels') ? { features: {
-    ...(mockFlag('newco.mockModelReview') ? { model_review: true } : {}),    ...(mockFlag('newco.mockAgentModels') ? { agent_models: true } : {}), ...(mockFlag('newco.mockModelSpec') ? { model_spec: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}) } } : {}) }) }
+  if (mockRole) { const { fixtureMe } = await import('../../tests/admin-me-fixtures.mjs'); return (me.value = withRules({ ...fixtureMe(mockRole), username: u.username, ...(mockFlag('newco.mockModelSpec') || mockFlag('newco.mockCategoryForms') || mockFlag('newco.mockAgentModels') ? { features: {
+    ...(mockFlag('newco.mockModelReview') ? { model_review: true } : {}),    ...(mockFlag('newco.mockAgentModels') ? { agent_models: true } : {}), ...(mockFlag('newco.mockModelSpec') ? { model_spec: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}) } } : {}) })) }
   try {
     const res = await fetch(BASE + '/admin/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     if (res.ok && (res.headers.get('content-type') || '').includes('json')) me.value = await res.json()
@@ -39,12 +39,16 @@ export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 // ['newco.mockAddressEdit'] = '1' 模拟 ADMIN_STATION_ADDRESS_EDIT 开（项目详情「修改地址」）
 // ['newco.mockAiImport'] = '1' 模拟 PROFILE_AI_IMPORT 开（型号详情「AI 导入」和任务页，P2-30b；假数据在 mockImport.js）
 // ['newco.mockPointTypes'] = '1' 模拟 POINT_TYPES_EXT 开（点表上传认 uint32 / int32 和「位」列，P2-27b；假数据的上传预演 mockModels.js 也读它）
+// ['newco.mockAutomation'] = '1' 模拟 AUTOMATION_RULES 开（项目详情「自动化」页签；假数据在 mockRules.js，按角色模拟时也认）
 const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
+/** 按角色模拟时补上自动化：平台 / 服务商管理员可写，其余只读（authz.py ADMIN_CAPS） */
+const withRules = (m) => (!mockFlag('newco.mockAutomation') ? m : { ...m, features: { ...m.features, automation: true },
+  caps: { ...m.caps, automation: { access: ['platform_admin', 'agent_admin'].includes(m.role) ? 'rw' : 'ro', scope: m.caps.projects.scope } } })
 const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理员（模拟）', customer_side: false,
   features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow'), energy_config: mockFlag('newco.mockEnergy'), model_spec: mockFlag('newco.mockModelSpec'),
     ...(mockFlag('newco.mockPointTypes') ? { point_types_ext: true } : {}), ...(mockFlag('newco.mockAiChat') ? { ai_chat: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}),
     ...(mockFlag('newco.mockAgentModels') ? { agent_models: true } : {}), ...(mockFlag('newco.mockAiImport') ? { profile_ai_import: true } : {}), ...(mockFlag('newco.mockModelReview') ? { model_review: true } : {}),
-    ...(mockFlag('newco.mockAddressEdit') ? { station_address_edit: true } : {}) },   // P2-27b：同后端，关时不出现这个键
+    ...(mockFlag('newco.mockAutomation') ? { automation: true } : {}), ...(mockFlag('newco.mockAddressEdit') ? { station_address_edit: true } : {}) },   // P2-27b：同后端，关时不出现这个键
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
   // registry 不再对应菜单（P1-10 删了设备库菜单），硬件详情还要它，单独给；licenses 也不对应菜单，项目详情的许可卡片要它（P1-12 截图 / 手机端检查）
-  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['licenses', { access: 'rw', scope: 'platform' }], ['twin_layout', { access: 'rw', scope: 'platform' }], ['account', { access: 'rw', scope: 'self' }]])) })
+  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['licenses', { access: 'rw', scope: 'platform' }], ['twin_layout', { access: 'rw', scope: 'platform' }], ...(mockFlag('newco.mockAutomation') ? [['automation', { access: 'rw', scope: 'platform' }]] : []), ['account', { access: 'rw', scope: 'self' }]])) })
