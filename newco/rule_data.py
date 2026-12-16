@@ -52,6 +52,7 @@ def load_site(c, station_id: int) -> Site:
         if key in keys:
             d[4][key] = Point(key_name(key), unit or keys[key][0], float(iv or 1), _range(rng))
             pids[did, key] = pid
+    # 比 diag_task.machines_running 严：它没填额定功率时按 37 kW 估，用来算负荷够用；拿来报警，小机器会被一直当成停机，所以这里必须填
     by_meter = {i: (meters[i], float(r["rated_kw"])) for i, (_, _, _, r, ps) in raw.items()
                 if "run" not in ps and i in meters and is_num(r.get("rated_kw")) and r["rated_kw"] > 0}
     return Site({i: Device(code, name, ps, "run" in ps or i in by_meter) for i, (code, name, _, _, ps) in raw.items()},

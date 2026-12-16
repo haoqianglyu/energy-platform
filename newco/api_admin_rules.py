@@ -245,9 +245,9 @@ def rule_out(c, st: dict, rid: int, sc: authz.AdminScope, edit: bool) -> dict:
 def lock(c, st: dict, rid: int, draft_rev: int | None = None) -> dict:
     """锁住这条规则；带了 draft_rev 就核对。FOR NO KEY UPDATE：不挡评估线程写运行记录时的外键检查。"""
     r = c.cursor(row_factory=dict_row).execute(
-        "SELECT r.id, r.name, r.status, r.published_id, r.draft, r.draft_rev, r.draft_by, r.draft_at, r.draft_at > now() - %s::interval AS draft_recent, "
+        "SELECT r.id, r.name, r.status, r.published_id, r.draft, r.draft_rev, r.draft_by, r.draft_at, "
         "coalesce(u.display_name, u.login) AS draft_by_name FROM auto_rule r LEFT JOIN users u ON u.id = r.draft_by "
-        "WHERE r.id = %s AND r.station_id = %s FOR NO KEY UPDATE OF r", (AUDIT_DRAFT_EVERY, rid, st["id"])).fetchone()
+        "WHERE r.id = %s AND r.station_id = %s FOR NO KEY UPDATE OF r", (rid, st["id"])).fetchone()
     if r is None:
         raise ApiError(404, "规则不存在", "not_found")
     if draft_rev is not None and r["draft_rev"] != draft_rev:
@@ -372,7 +372,10 @@ def rule_draft_save(station_id: Sid, rid: Rid, body: DraftBody, request: Request
                           "draft_base_id = CASE WHEN draft IS NULL THEN published_id ELSE draft_base_id END WHERE id = %s", (content, uid, rid))
         except pg_errors.CheckViolation:
             raise ApiError(413, f"规则内容超过 {MAX_BYTES // 1024} KB", "too_large") from None
-        if r["draft"] is None or r["draft_by"] != uid or not r["draft_recent"]:
+        # 按上次记审计的时间算，不按上次保存：一直在改的也每 10 分钟有一条
+        logged = c.execute("SELECT EXISTS (SELECT 1 FROM audit_log WHERE target_type = 'auto_rule' AND target_id = %s AND action = 'automation.rule_draft_save' "
+                           "AND actor_id = %s AND at > now() - %s::interval)", (str(rid), uid, AUDIT_DRAFT_EVERY)).fetchone()[0]
+        if r["draft"] is None or r["draft_by"] != uid or not logged:
             audit(c, request, "automation.rule_draft_save", "auto_rule", rid, {"name": r["name"]}, station_id=st["id"])
         return rule_out(c, st, rid, sc, True)["draft"]
 

@@ -1,10 +1,13 @@
 """自动化 A 期 R4a：规则接口（newco/api_admin_rules.py，开关 AUTOMATION_RULES，默认关）。
 越权矩阵按（方法，路径）× 6 角色 + 演示账号 + ai-agent + ai-chat + 别的服务商；草稿并发、删除、同名、审计、只读角色看不到草稿。
-接口以 newco_api 的库权限跑。要 TEST_DB_DSN；都在 force_rollback 的事务里。"""
+接口以 newco_api 的库权限跑。要 TEST_DB_DSN；除并发用例外都在 force_rollback 的事务里。"""
 import json
 import os
+import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -35,8 +38,8 @@ class StaticTest(unittest.TestCase):
         R._jsonb({"a": "\\u0000 是字面的反斜杠"})
 
 
-@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
-class RulesApiTest(unittest.TestCase):
+class RulesApiBase(unittest.TestCase):
+    """建两个服务商、两个站、各种角色和一台有读数的设备；R4b 的用例也用。"""
     @classmethod
     def setUpClass(cls):
         import psycopg
@@ -114,6 +117,9 @@ class RulesApiTest(unittest.TestCase):
     def audits(self):
         return [r[0] for r in self.su.execute("SELECT action FROM audit_log WHERE id > %s AND action LIKE 'automation.%%' ORDER BY id", (self.audit0,))]
 
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class RulesApiTest(RulesApiBase):
     # ---------- 权限 ----------
     def test_permission_matrix(self):
         rid = self.create()["id"]
@@ -142,12 +148,16 @@ class RulesApiTest(unittest.TestCase):
 
     def test_switch_off(self):
         with mock.patch.dict(os.environ, {"AUTOMATION_RULES": "0"}):
-            for m, p in (("GET", "/rules"), ("POST", "/rules"), ("GET", "/library")):
-                self.assertEqual(self.req("platform", m, p, {"name": "zz"} if m == "POST" else None, 404).json()["code"], "feature_disabled")
-            me = self.req("platform", "GET", "/api/admin/me", want=200).json()
-            self.assertNotIn("automation", me["caps"])
-            self.assertNotIn("automation", me["features"])
+            for r in R.router.routes:
+                for m in r.methods:
+                    p = r.path.replace("{station_id}", str(self.s1)).replace("{rid}", "1")
+                    self.assertEqual(self.req("platform", m, p, {"name": "zz"} if m == "POST" else None, 404).json()["code"], "feature_disabled", (m, p))
+            off = {who: self.req(who, "GET", "/api/admin/me", want=200).json() for who in (*WRITERS, *READERS)}
             self.req("platform", "GET", "/api/admin/audit?category=automation", want=400)
+        for who, was in off.items():   # 开着时只多这两个键，别的一字不差
+            me = self.req(who, "GET", "/api/admin/me", want=200).json()
+            self.assertEqual((me["caps"].pop("automation")["access"], me["features"].pop("automation")), ("rw" if who in WRITERS else "ro", True))
+            self.assertEqual(me, was)
         me = self.req("viewer", "GET", "/api/admin/me", want=200).json()
         self.assertEqual((me["features"]["automation"], me["caps"]["automation"]["access"]), (True, "ro"))
         self.create()
@@ -168,6 +178,32 @@ class RulesApiTest(unittest.TestCase):
             self.assertNotIn(mark, page.text + one.text)
             self.req(who, "GET", f"/rules/{only}", want=404)
             self.assertEqual(self.req(who, "GET", "/rules?status=draft", want=200).json()["total"], 0)
+
+    def test_no_account_mixes_writer_and_customer_roles(self):
+        """「在甲站能写、在乙站只能读」的混合账号库里建不出来（user_scopes_owner_chk）：两个方向都试。哪天放开了，这里会红，要补混合范围的用例。"""
+        from psycopg import errors
+        for who, role, cols in (("A", "viewer", {"tenant_id": self.t2, "station_id": self.s2}), ("viewer", "agent_admin", {"agent_id": self.A}), ("tenant", "platform_admin", {})):
+            row = {"user_id": self.uid[who], "role": role, **cols}
+            with self.subTest(who=who, role=role), self.assertRaises(errors.CheckViolation), self.su.transaction():
+                self.su.execute(f"INSERT INTO user_scopes ({', '.join(row)}) VALUES ({', '.join(['%s'] * len(row))})", tuple(row.values()))
+
+    def test_audit_does_not_leak_drafts(self):
+        """操作日志的列表、条数、导出：客户侧和别的服务商看不到规则的任何记录。"""
+        mark = "zz-audit-draft"
+        rid = self.create(mark)["id"]
+        self.req("A", "PUT", f"/rules/{rid}/draft", {"draft_rev": 1, "content": self.content()}, 200)
+        since = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for who in (*READERS, "B"):
+            for path in ("/api/admin/audit?category=automation&with_total=1", "/api/admin/audit?with_total=1", f"/api/admin/audit/export?category=automation&since={since}"):
+                r = self.req(who, "GET", path)
+                self.assertIn(r.status_code, (200, 403), (who, path, r.text))
+                self.assertNotIn(mark, r.text, (who, path))
+                self.assertNotIn("automation.", r.text, (who, path))
+                if r.status_code == 200 and "category" in path and "total" in path:
+                    self.assertEqual(r.json()["total"], 0, who)
+        for who in WRITERS:
+            self.assertIn(mark, self.req(who, "GET", "/api/admin/audit?category=automation", want=200).text)
+            self.assertIn(mark, self.req(who, "GET", f"/api/admin/audit/export?category=automation&since={since}", want=200).text)
 
     def test_customer_sees_platform_label(self):
         rid = self.create()["id"]
@@ -210,11 +246,35 @@ class RulesApiTest(unittest.TestCase):
         self.req("A", "PUT", path, {"draft_rev": 2, "content": self.content(value=0.5)}, 200)
         self.assertEqual(self.q("SELECT draft -> 'trigger' ->> 'value', draft_rev FROM auto_rule WHERE id = %s", rid), ("0.5", 3))
         self.assertEqual(self.audits(), ["automation.rule_create", "automation.rule_draft_save"])   # 同一个人接着改只记一条
+        # 一直在改：按上次记审计的时间算，过了 10 分钟再记一条（审计只增不改，这里把窗口缩到 0 模拟）
+        with mock.patch.object(R, "AUDIT_DRAFT_EVERY", "0 seconds"):
+            self.req("A", "PUT", path, {"draft_rev": 3, "content": self.content()}, 200)
+        self.assertEqual(self.audits()[1:], ["automation.rule_draft_save"] * 2)
+        self.su.execute("UPDATE auto_rule SET draft_rev = 3 WHERE id = %s", (rid,))
         self.req("platform", "PUT", path, {"draft_rev": 3, "content": {}}, 200)                     # 没填完也能存
         self.assertEqual(self.audits()[-1], "automation.rule_draft_save")
         self.req("A", "PUT", path, {"draft_rev": 4, "content": {"a": "x" * 70000}}, 413)
         self.req("A", "PUT", path, {"draft_rev": 4, "content": {"a": "\u0000"}}, 422)
         self.assertEqual(self.q("SELECT draft_rev FROM auto_rule WHERE id = %s", rid)[0], 4)
+
+    def test_any_json_is_4xx_not_500(self):
+        """原始 HTTP 请求体：NUL、孤立代理字符、极大数、超深嵌套、超限；新建、存草稿、改名都不 500、不留半截数据。"""
+        rid = self.create()["id"]
+        deep = '{"a":' * 5000 + "1" + "}" * 5000
+        deep_list = '{"a":' + "[" * 100000 + "]" * 100000 + "}"
+        head = {"content-type": "application/json"}
+        for raw in ('{"a":"\\u0000"}', '{"a":"\\ud800"}', '{"\\ud800":1}', '{"a":NaN}', '{"a":1e999}', deep, deep_list, '{"a":"' + "x" * 70000 + '"}', '{"a":1' + "0" * 5000 + "}"):
+            for m, p, body in (("POST", "/rules", '{"name":"zz 新","content":%s}' % raw), ("PUT", f"/rules/{rid}/draft", '{"draft_rev":1,"content":%s}' % raw)):
+                with self.subTest(raw[:40], m=m):
+                    self.assertIn(self.req("A", m, p, content=body, headers=head).status_code, (400, 413, 422))
+        for name in ('"\\ud800"', '"a\\u0000"', "1", "null", "{}"):
+            for m, p in (("POST", "/rules"), ("PATCH", f"/rules/{rid}")):
+                with self.subTest(name, m=m):
+                    self.assertIn(self.req("A", m, p, content='{"name":%s}' % name, headers=head).status_code, (400, 422))
+        self.assertEqual(self.q("SELECT count(*), max(draft_rev), max(name) FROM auto_rule WHERE station_id = %s", self.s1), (1, 1, "zz 规则"))
+        for ok in ({"a": 10**400}, {"a": [[[]]] * 100}, {"trigger": {"type": "threshold", "value": -10**400}}):   # 存得下的怪内容：存，问题清单照回
+            rev = self.q("SELECT draft_rev FROM auto_rule WHERE id = %s", rid)[0]
+            self.assertTrue(self.req("A", "PUT", f"/rules/{rid}/draft", content=json.dumps({"draft_rev": rev, "content": ok}), headers=head, want=200).json()["issues"])
 
     def test_discard_goes_back_to_published(self):
         rid = self.create()["id"]
@@ -280,6 +340,87 @@ class RulesApiTest(unittest.TestCase):
         self.assertEqual((lib()[comp]["states"], lib()[comp]["points"]), (["running", "stopped"], []))
         r = self.create("zz 超量程", self.content(value=2))
         self.assertEqual([(i["code"], i["path"]) for i in r["draft"]["issues"]], [("out_of_range", "trigger.value")])
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class ConcurrentTest(unittest.TestCase):
+    """真连接、真提交：先占住规则行，等请求都排上队再一起放开。"""
+    def setUp(self):
+        import psycopg
+
+        from newco import auth
+        self.su = su = psycopg.connect(DSN, autocommit=True)
+        self.addCleanup(su.close)
+        self.tok = auth.new_token()
+        self.sid, tenant = su.execute("SELECT id, tenant_id FROM station WHERE code = 'st-demo-01'").fetchone()
+        self.uid = uid = su.execute("INSERT INTO users (login, display_name, password_hash) VALUES (%s, 'zz', 'x') RETURNING id", ("zz-ru-" + uuid.uuid4().hex[:8],)).fetchone()[0]
+        su.execute("INSERT INTO user_scopes (user_id, role) VALUES (%s, 'platform_admin')", (uid,))
+        su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')", (auth.token_hash(self.tok), uid))
+        self.rid = rid = su.execute("INSERT INTO auto_rule (tenant_id, station_id, name, draft, draft_rev) VALUES (%s, %s, %s, '{}', 1) RETURNING id",
+                                    (tenant, self.sid, "zz " + uuid.uuid4().hex[:8])).fetchone()[0]
+
+        def clean():
+            with su.transaction():
+                su.execute("SET LOCAL session_replication_role = replica")   # 版本只增不改、和规则互相引用：清测试数据时绕过
+                for t, k in (("auto_rule_run", "rule_id"), ("auto_rule_version", "rule_id"), ("auto_rule", "id")):
+                    su.execute(f"DELETE FROM {t} WHERE {k} = %s", (rid,))
+            su.execute("DELETE FROM auth_session WHERE user_id = %s", (uid,))
+            su.execute("DELETE FROM user_scopes WHERE user_id = %s", (uid,))
+            su.execute("UPDATE users SET status = 'disabled' WHERE id = %s", (uid,))   # 审计只追加、引用着账号，删不掉
+        self.addCleanup(clean)
+
+    def publish(self):
+        with self.su.transaction():
+            vid = self.su.execute("INSERT INTO auto_rule_version (rule_id, station_id, seq, content, sentence) VALUES (%s, %s, 1, '{}', 'zz') RETURNING id", (self.rid, self.sid)).fetchone()[0]
+            self.su.execute("UPDATE auto_rule SET status = 'enabled', published_id = %s, draft_base_id = %s WHERE id = %s", (vid, vid, self.rid))
+
+    def together(self, calls):
+        """calls：（方法，路径，请求体）或 'disable'（停用函数）。返回各自的状态码（停用成功 = 200）。"""
+        import psycopg
+        from fastapi.testclient import TestClient
+        from psycopg_pool import ConnectionPool
+
+        from newco import auth
+        n, app = len(calls), "zz-ru-" + uuid.uuid4().hex[:8]
+
+        def one(call):
+            if call == "disable":
+                with pool.connection() as c:
+                    c.execute("SELECT auto_rule_disable(%s, %s, %s, 'zz')", (self.sid, self.rid, self.uid))
+                return 200
+            cl = TestClient(api.app)
+            cl.cookies.set(auth.COOKIE, self.tok)
+            return cl.request(call[0], f"/api/admin/projects/{self.sid}/automation/rules/{self.rid}{call[1]}", json=call[2]).status_code
+        with ConnectionPool(DSN, min_size=n, max_size=n, kwargs={"autocommit": True, "application_name": app}, configure=lambda c: c.execute("SET ROLE newco_api") and None) as pool, \
+                mock.patch.object(api, "pool", pool), mock.patch.dict(os.environ, {"AUTOMATION_RULES": "1"}), ThreadPoolExecutor(n) as ex:
+            with psycopg.connect(DSN) as hold:
+                hold.execute("SELECT 1 FROM auto_rule WHERE id = %s FOR UPDATE", (self.rid,))
+                jobs, end, waiting = [ex.submit(one, x) for x in calls], time.monotonic() + 20, 0
+                while waiting < n and time.monotonic() < end:
+                    time.sleep(0.05)
+                    waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = %s AND wait_event_type = 'Lock'", (app,)).fetchone()[0]
+            self.assertEqual(waiting, n, "请求没有全部排队等锁，并发没造出来")
+            return [j.result(timeout=20) for j in jobs]   # 死锁会在这里变成 500 或抛错
+
+    def row(self, cols):
+        return self.su.execute(f"SELECT {cols} FROM auto_rule WHERE id = %s", (self.rid,)).fetchone()
+
+    def test_same_rev_only_one_save_wins(self):
+        got = self.together([("PUT", "/draft", {"draft_rev": 1, "content": {"who": i}}) for i in range(4)])
+        self.assertEqual(sorted(got), [200, 409, 409, 409])
+        self.assertEqual(self.row("draft, draft_rev"), ({"who": got.index(200)}, 2))
+        self.assertEqual(self.su.execute("SELECT count(*) FROM audit_log WHERE target_type = 'auto_rule' AND target_id = %s", (str(self.rid),)).fetchone()[0], 1)
+
+    def test_save_against_delete(self):
+        save, gone = self.together([("PUT", "/draft", {"draft_rev": 1, "content": {"a": 1}}), ("DELETE", "?draft_rev=1", None)])
+        self.assertIn((save, gone, self.row("draft_rev")), ((200, 409, (2,)), (404, 200, None)))
+
+    def test_save_and_discard_against_disable(self):
+        """停用先拿站锁 7202 再锁规则行，存 / 丢草稿只锁规则行：不死锁，各自的结果都在。"""
+        self.publish()
+        save, drop, off = self.together([("PUT", "/draft", {"draft_rev": 1, "content": {"a": 1}}), ("DELETE", "/draft?draft_rev=1", None), "disable"])
+        self.assertEqual((sorted((save, drop)), off), ([200, 409], 200))
+        self.assertEqual(self.row("status, draft_rev, draft, draft_base_id IS NULL"), ("disabled", 2, {"a": 1} if save == 200 else None, save != 200))
 
 
 if __name__ == "__main__":
