@@ -71,6 +71,13 @@ describe('核对', () => {
     expect(hot()).toEqual(['表头', '1 电流', '1 电流 0.001'])
     $('cell-addr').dispatchEvent(new Event('focusin', { bubbles: true })); await settle(); expect(hot()).toEqual(['1 电流'])
   })
+  test('不用核对的格：值和「把握不大」照样看得到（灰字，没有核对按钮）；要核对的是提醒色', async () => {
+    const r = { ...row('电流', 2, { type: c('uint16', 2, { flag: ['low_conf'] }), unit: c('A', 2, { flag: ['low_conf'] }) }), issues: [], point: {} }
+    api.importReview = vi.fn(async () => REV({ rows: [r], pending: [P('unit', 's', 0)] })); await open(); await click('review-open-0')
+    const tip = (f) => [...$(`cell-${f}`).querySelectorAll('span')].find((e) => e.textContent === 'AI 把握不大').className
+    expect($('cell-type').querySelector('select').value).toBe('uint16'); expect(tip('type')).toContain('text-muted-foreground'); expect($('ok-type')).toBe(null)
+    expect(tip('unit')).toContain('--ui-warning'); expect($('ok-unit')).not.toBe(null)
+  })
   test('核对一格带着看到的签名；一行几处可以一起核对', async () => {
     await open(); await click('review-open-1'); await click('ok-scale'); expect(api.reviewImport).toHaveBeenLastCalledWith(31, [P('scale')])
     expect($('review-row-1').dataset.state).toBe('ok'); api.importReview = vi.fn(async () => REV())

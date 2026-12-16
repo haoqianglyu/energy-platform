@@ -46,6 +46,25 @@ class ReviewStatePureTest(unittest.TestCase):
         self.assertEqual({x["code"] for x in review_state({"rows": ROWS[:1]}, None, "power_meter")["errors"]}, {"required_missing"})   # 整表 error
         self.assertIn((None, "addr"), self.pend([ROWS[0], edit(ROWS, 3, "addr", "0x12")[3]], {}))   # 整表 warn → row 为空
 
+    def test_low_conf_only_needs_no_confirm(self):
+        """两遍一致、只是把握不大：量程 / 读写 / 类型 / 有出处的功能码不用确认；别的标记、别的格照旧。标记本身还在，页面照样看得到。"""
+        src = [{"b": 0, "page": 1}]
+
+        def pend(f, c):
+            s = review_state({"rows": [{"cells": {**ROWS[0]["cells"], f: c}}]}, None, None)
+            self.assertEqual(s["rows"][0]["cells"][f], c)   # 值和标记原样给页面
+            return (0, f) in [(p["row"], p["field"]) for p in s["pending"]]
+        vals = {"range": "0~100", "rw": "r", "type": "float32", "fc": "03"}
+        for f, v in vals.items():
+            self.assertFalse(pend(f, {**cell(v, "low_conf"), "src": src}), f)
+            for other in (["disagree"], ["disagree", "low_conf"], ["one_pass", "low_conf"], ["low_conf", "ambiguous"], ["low_conf", "no_source"], ["low_conf", "row_mismatch"]):
+                self.assertTrue(pend(f, {**cell(v, *other), "src": src, "alt": None}), (f, other))
+        self.assertTrue(pend("fc", cell("03", "low_conf")))   # 没出处的功能码是推断的
+        for f, v in (("addr", "0"), ("key", "u_a"), ("name", "A相电压"), ("scale", "1"), ("unit", "V"), ("order", "ABCD")):
+            self.assertTrue(pend(f, {**cell(v, "low_conf"), "src": src}), f)
+        rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf"), "scale": cell(1)}}, edit(ROWS, 3, "addr", "2")[3]]
+        self.assertIn((0, "type"), self.pend(rows, {}))   # 程序检查的 warn（type_spacing）照样要确认
+
     def test_stale_confirm_reflags(self):
         """评审 r1 / r2：确认存签名（flag + warn + 输入），之后签名变了就重新标黄。"""
         rows = [edit(ROWS, 0, "addr", "1")[0], edit(ROWS, 3, "addr", "5")[3]]   # 最小地址是 1：整表 addr_one_based
@@ -56,7 +75,7 @@ class ReviewStatePureTest(unittest.TestCase):
         rows = [ROWS[0], edit(ROWS, 3, "addr", "4")[3]]   # Codex：原来没有警告（旧确认记录），改地址后出现 addr_one_based
         self.assertNotIn("*:addr", review_state({"rows": rows}, None, None)["sigs"])   # 不黄的格不让确认
         self.assertIn((None, "addr"), self.pend(edit(rows, 0, "addr", "1"), {"*:addr": {"sig": "旧"}}))
-        rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "low_conf"), "scale": cell(1)}}, edit(ROWS, 3, "addr", "4")[3]]   # B：同一格先因 flag 黄、确认
+        rows = [{"cells": {**ROWS[0]["cells"], "type": cell("uint16", "disagree"), "scale": cell(1)}}, edit(ROWS, 3, "addr", "4")[3]]   # B：同一格先因 flag 黄、确认
         self.assertEqual(self.pend(rows, done := ok(rows, {}, "0:type")), [])
         self.assertIn((0, "type"), self.pend(rows := edit(rows, 1, "addr", "2"), done))   # 又冒出 type_spacing
         r3 = [{"cells": {"addr": cell(a), "type": cell("uint16"), "fc": cell(f)}} for a, f in (("0", "03"), ("2", "03"), ("2", "04"))]

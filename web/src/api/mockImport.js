@@ -11,7 +11,7 @@ const ROW = (b, name, key, addr, type, unit, scale, more = {}) => ({ cells: { ke
   scale: C(scale, b), unit: C(unit, b), rw: C('r', 0), range: C(null, null, 0), ...more } })
 const result = () => ({ version: 1, model: 'mock', passes: 2, chunks: 1, calls: [], rows: [
   ROW(2, 'A 相电压', 'u_a', '0x0000', 'uint16', 'V', 0.1), ROW(3, 'A 相电流', 'i_a', '0x0001', 'uint16', 'A', 0.01, { scale: C(0.01, 3, 0.5, { alt: 0.001, flag: ['disagree', 'low_conf'] }) }),
-  ROW(4, '有功功率', 'p_total', '0x0002', 'int32', 'W', 1), ROW(5, '功率因数', 'pf_total', '0x0004', 'uint16', null, 0.001), ROW(6, '频率', 'freq', '0x0005', 'uint16', 'Hz', 0.01),
+  ROW(4, '有功功率', 'p_total', '0x0002', 'int32', 'W', 1), ROW(5, '功率因数', 'pf_total', '0x0004', 'uint16', null, 0.001), ROW(6, '频率', 'freq', '0x0005', 'uint16', 'Hz', 0.01, { type: C('uint16', 6, 0.4, { flag: ['low_conf'] }) }),
   ROW(7, '正向有功电能', 'energy_imp_kwh', '0x0006', 'uint32', 'kWh', 0.01), { ...ROW(8, null, null, null, null, null, null, { addr: C('0x0010', 8, 0, { flag: ['missed'] }), name: C('通讯地址 UINT16 读写', 8, 0, { flag: ['missed'] }), fc: C(null, null, 0), rw: C(null, null, 0) }), flag: ['missed'] }] })
 const T0 = Date.now()
 const J = (id, filename, status, ago, more = {}) => ({ id, model_id: 2, variant_id: modelVariants(2)[0].id, filename, mime: 'application/pdf', size: 482113, sha256: '0'.repeat(64), scope: null, status,
@@ -47,7 +47,7 @@ function reviewOf(x) {
   })
   rows.forEach((r, i) => {
     if (r.issues.some((y) => y.level === 'skip')) return
-    for (const f of FS) { const ws = r.issues.filter((y) => y.field === f && y.level === 'warn').map((y) => y.msg), fl = r.cells[f]?.flag
+    for (const f of FS) { const ws = r.issues.filter((y) => y.field === f && y.level === 'warn').map((y) => y.msg), c = r.cells[f], fl = c?.flag && !(String(c.flag) === 'low_conf' && (['range', 'rw', 'type'].includes(f) || f === 'fc' && c.src?.length)) ? c.flag : null   // 同后端 _no_confirm
       if (ws.length || fl) { const sig = String([...JSON.stringify([ws, fl, FS.map((g) => val(r, g))])].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7)); if (done[`${i}:${f}`]?.sig !== sig) pending.push({ row: i, field: f, sig }) } }
     errors.push(...r.issues.filter((y) => y.level === 'error'))
   })
