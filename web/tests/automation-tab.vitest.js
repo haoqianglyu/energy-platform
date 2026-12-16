@@ -120,6 +120,48 @@ describe('列表', () => {
     api.rules.mockRejectedValueOnce(new TypeError('Failed to fetch')); await click($('rules-filter-enabled'))
     expect($('rules-stale').textContent).toContain('刷新失败'); expect($('rule-row-1')).toBeTruthy()
   })
+  test.each(['platform_admin', 'agent_admin', 'tenant_admin', 'site_manager', 'operator', 'viewer'])('%s：有没有按钮只认接口的 can_edit，不看角色', async (role) => {
+    for (const can_edit of [true, false]) {
+      as(role); extra = { can_edit }; await tab()
+      expect([$$('rule-disable').length, $$('rule-enable').length, !!$('rules-filter-draft')]).toEqual(can_edit ? [2, 1, true] : [0, 0, false]); expect($('rule-row-1')).toBeTruthy()
+      mounted.pop().unmount(); document.body.innerHTML = ''
+    }
+  })
+  test('超过一页能翻；换状态回第一页', async () => {
+    rows = Array.from({ length: 45 }, (_, i) => R(i + 1, i < 25 ? 'enabled' : 'disabled'))
+    api.rules.mockImplementation(async (sid, q) => { const p = page(q); return { ...p, page: q.page, items: p.items.slice((q.page - 1) * 20, q.page * 20) } })
+    await tab(); expect([!!$('rule-row-20'), $('rule-row-21')]).toEqual([true, null])
+    await click([...document.body.querySelectorAll('button')].find((b) => /下一页/.test(b.textContent + b.getAttribute('aria-label') + b.title)))
+    expect(api.rules.mock.calls.at(-1)[1]).toMatchObject({ page: 2 }); expect([$('rule-row-20'), !!$('rule-row-21')]).toEqual([null, true])
+    await click($('rules-filter-enabled')); expect(api.rules.mock.calls.at(-1)[1]).toMatchObject({ status: 'enabled', page: 1 }); expect($('rule-row-1')).toBeTruthy()
+  })
+  test('每分钟刷新一次；切走页签就不刷了，在路上的请求也取消', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      await tab(); expect(api.rules).toHaveBeenCalledTimes(1); extra = { judging: false }
+      vi.advanceTimersByTime(59999); await settle(); expect(api.rules).toHaveBeenCalledTimes(1); vi.advanceTimersByTime(1); await settle()
+      expect(api.rules).toHaveBeenCalledTimes(2); expect($('rules-stopped').textContent).toContain('已经开着的规则告警也不会自己恢复')
+      let done; api.rules.mockImplementationOnce(() => new Promise((r) => { done = r })); vi.advanceTimersByTime(60000); const { signal } = api.rules.mock.calls.at(-1)[2]
+      expect(signal.aborted).toBe(false); mounted.pop().unmount(); expect(signal.aborted).toBe(true); done(page()); await settle(); vi.advanceTimersByTime(180000); expect(api.rules).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+  })
+  test('先发的后到：只认最后一次，条数和「没在判断」也不被旧的盖掉', async () => {
+    await tab(); let late; api.rules.mockImplementationOnce(() => new Promise((r) => { late = r }))
+    await click($('rules-filter-disabled')); await click($('rules-filter-enabled')); late({ ...page({ status: 'disabled' }), judging: false, counts: { draft: 0, enabled: 9, disabled: 9 } }); await settle()
+    expect([!!$('rule-row-1'), $('rule-row-4'), $('rules-stopped'), $('rules-filter-all').textContent.trim()]).toEqual([true, null, null, '全部 4'])
+  })
+  test('空的时候刷新失败：也要说，不能只写「还没有规则」', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try { rows = []; await tab(); expect($('rules-stale')).toBeNull(); api.rules.mockRejectedValueOnce(new TypeError('x')); vi.advanceTimersByTime(60000); await settle(); expect($('rules-empty')).toBeTruthy(); expect($('rules-stale').textContent).toContain('网络') } finally { vi.useRealTimers() }
+  })
+  test('换项目：取新项目的，旧项目晚到的不显示', async () => {
+    let late; api.project = async (id) => ({ ...P9, id: Number(id), name: `项目 ${id}` })
+    api.rules.mockImplementation((sid) => (sid === 9 ? new Promise((r) => { late = r }) : Promise.resolve({ ...page(), items: [R(77, 'enabled')] })))
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id', component: ProjectDetail }] }); router.push('/projects/9?tab=automation'); await router.isReady()
+    mounted.push(mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })); await settle()
+    await router.push('/projects/10?tab=automation'); await settle(); expect(api.rules.mock.calls.at(-1)[0]).toBe(10); expect($('rule-row-77')).toBeTruthy()
+    late(page()); await settle(); expect([$('rule-row-1'), !!$('rule-row-77')]).toEqual([null, true])
+  })
 })
 
 describe('停用', () => {
@@ -136,13 +178,34 @@ describe('停用', () => {
   })
   test('没有开着的告警：不提；没取到：照样能停，话说笼统', async () => {
     api.rule.mockResolvedValueOnce({ open_alarms: 0 }); await openIt(); expect($('rule-disable-alarms')).toBeNull()
-    mounted.pop().unmount(); document.body.innerHTML = ''; api.rule.mockRejectedValueOnce(new Error('x')); await openIt(); expect($('rule-disable-alarms').textContent).toContain('它正在触发的告警会一起结束')
+    mounted.pop().unmount(); document.body.innerHTML = ''; api.rule.mockRejectedValueOnce(new Error('x')); await openIt(); expect($('rule-disable-alarms').textContent).toContain('如果有正在触发的告警，会一起结束')
   })
   test('别人先停了：关掉弹窗、刷新；别的错留在弹窗里', async () => {
     await openIt(); await type('rule-disable-reason', 'x'); api.disableRule.mockRejectedValueOnce(new ApiError(503, 'HTTP 503')); await click($('rule-disable-save'))
     expect($('rule-disable-error').textContent).toContain('停用没有成功'); expect($('rule-disable-reason').value).toBe('x')
     api.disableRule.mockRejectedValueOnce(new ApiError(409, '这条规则没有在启用', 'state_changed')); await click($('rule-disable-save'))
     expect(toast.warning).toHaveBeenCalled(); const d = $('rule-disable-dialog'); expect(!d || d.getAttribute('data-state') === 'closed').toBe(true)
+  })
+})
+
+const ERRS = [[new ApiError(403, 'x'), '没有权限'], [new ApiError(404, 'x', 'feature_disabled'), '没有开启'], [new ApiError(422, 'x', 'rule_invalid', [{ level: 'error', msg: '设备已移出' }]), '设备已移出'], [new TypeError('x'), '网络']]
+describe('停用、启用的其他报错', () => {
+  test.each(ERRS)('停用：%s → 留在弹窗里说，填的原因还在，能再按', async (e, say) => {
+    await tab(); await click($$('rule-disable')[0]); await type('rule-disable-reason', '大修'); api.disableRule.mockRejectedValueOnce(e); await click($('rule-disable-save'))
+    expect($('rule-disable-error').textContent).toContain(say); expect([$('rule-disable-reason').value, $('rule-disable-save').disabled]).toEqual(['大修', false]); expect(toast.warning).not.toHaveBeenCalled()
+  })
+  test('停用：规则已经没了 → 关掉、照实说、刷新', async () => {
+    await tab(); await click($$('rule-disable')[0]); await type('rule-disable-reason', 'x'); const n = api.rules.mock.calls.length; api.disableRule.mockRejectedValueOnce(new ApiError(404, 'x', 'not_found')); await click($('rule-disable-save'))
+    expect(toast.warning.mock.calls[0][0]).toContain('不存在'); expect(api.rules.mock.calls.length).toBe(n + 1)
+  })
+  test('停用：还没取到有几条告警时，先说笼统的，也能提交；取到 0 条就收起', async () => {
+    let got; api.rule.mockImplementationOnce(() => new Promise((r) => { got = r })); await tab(); await click($$('rule-disable')[0]); expect($('rule-disable-alarms').textContent).toContain('如果有')
+    got({ open_alarms: 0 }); await settle(); expect($('rule-disable-alarms')).toBeNull(); mounted.pop().unmount(); document.body.innerHTML = ''
+    api.rule.mockImplementationOnce(() => new Promise(() => {})); await tab(); await click($$('rule-disable')[0]); await type('rule-disable-reason', 'x'); await click($('rule-disable-save')); expect(api.disableRule).toHaveBeenCalledWith(9, 1, 'x')
+  })
+  test.each([...ERRS, [new ApiError(404, 'x', 'not_found'), '不存在']])('启用：%s → 提示并刷新', async (e, say) => {
+    await tab(); const n = api.rules.mock.calls.length; api.enableRule.mockRejectedValueOnce(e); await click($('rule-enable'))
+    expect(toast.error.mock.calls[0][0]).toContain(say); expect(api.rules.mock.calls.length).toBe(n + 1); expect($('rule-enable').disabled).toBe(false)
   })
 })
 

@@ -1,6 +1,6 @@
 <script setup>
 // 项目详情「自动化」页签（自动化 A 期 R6a，设计图 1、2、6、7）：本站规则列表、按状态看、停用 / 启用、「规则没有在判断」的提示。
-// 只读角色看得到发布过的规则，没有按钮。新建和修改（搭建页）在 R6b。每分钟自动刷新一次（心跳、触发次数）。
+// 只读角色看得到发布过的规则，没有按钮。新建和修改（搭建页）在 R6b。停在第一页时每分钟自动刷新（心跳、触发次数）；翻到后面不刷，免得看着看着行挪了位（列表共用规矩，useServerList 第 8 条）。
 import { ref, computed } from 'vue'
 import { toast } from 'vue-sonner'
 import { TriangleAlert, Workflow } from '@lucide/vue'
@@ -39,6 +39,7 @@ async function enable(r) {
 
 <template>
   <div class="flex flex-col gap-4" data-testid="automation-tab">
+    <p v-if="meta && list.error" role="status" class="text-sm text-destructive" data-testid="rules-stale">刷新失败，下面可能是旧的：{{ ruleErr(list.error, '刷新') }}</p>
     <div v-if="!meta && list.error" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="rules-error">
       <span>加载失败：{{ ruleErr(list.error, '加载') }}</span><Button size="sm" variant="outline" @click="reload">重试</Button>
     </div>
@@ -54,7 +55,7 @@ async function enable(r) {
       <div v-if="stopped" role="status" class="flex gap-3 rounded-lg border border-warning/50 bg-warning/10 px-4 py-3 text-sm" data-testid="rules-stopped">
         <TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning-ink" />
         <div><div class="font-medium">{{ meta.judged_at ? `从${when(meta.judged_at)} 起，规则没有在判断` : '规则还没有开始判断' }}</div>
-          <p class="mt-0.5 text-muted-foreground">这段时间就算现场出现情况，也不会产生告警。平台恢复后会自动接着判断。</p></div>
+          <p class="mt-0.5 text-muted-foreground">这段时间就算现场出现情况，也不会产生告警；已经开着的规则告警也不会自己恢复。平台恢复后会自动接着判断。</p></div>
       </div>
       <div>
         <h2 class="text-base font-semibold">本站规则</h2>
@@ -65,7 +66,6 @@ async function enable(r) {
           class="h-full shrink-0 rounded-[5px] px-2.5 text-sm whitespace-nowrap max-md:flex-1 max-md:px-1" :class="list.filters.status === k ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground'"
           @click="list.filters.status = k">{{ t }} <span class="tabular-nums">{{ n }}</span></button>
       </div>
-      <p v-if="list.error" role="status" class="text-sm text-destructive" data-testid="rules-stale">刷新失败，下面可能是旧的：{{ ruleErr(list.error, '刷新') }}</p>
       <p v-if="!list.items.length" class="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground" data-testid="rules-none">{{ list.loading ? '加载中…' : '没有这种状态的规则' }}</p>
 
       <div v-if="list.items.length" class="hidden overflow-x-auto rounded-lg border md:block">
