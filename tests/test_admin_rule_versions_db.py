@@ -535,6 +535,26 @@ class VersionsApiTest(RulesApiBase):
         self.assertEqual(got[d]["ended_at"], got[early]["at"])
         self.assertIsNone(got[e]["ended_at"])
 
+    def test_next_run_lost_its_alarm(self):
+        """后面那条的告警清理掉了（编号变空）：整页照常；触发的那条照自己的告警说，不拿那条的时间当结束。"""
+        for kind in ("fired", "suppressed"):
+            with self.subTest(kind=kind):
+                rid = self.make("zz " + kind)
+                live, done = self.alarm(rid), self.alarm(rid, "zz-done")
+                self.su.execute("UPDATE alarm SET ended_at = now() - interval '40 minutes' WHERE id = %s", (done,))
+                a = self.run_row(rid, kind, 60, aid=live)
+                b = self.run_row(rid, kind, 60, subject="zz-done", aid=done)
+                for s in ("zz-pt", "zz-done"):
+                    gone = self.alarm(rid, "zz-gone-" + s)
+                    self.run_row(rid, "cleared", 20, subject=s, aid=gone)
+                    self.su.execute("DELETE FROM alarm WHERE id = %s", (gone,))
+                lost = self.run_row(rid, kind, 60, subject="zz-lost")                          # 自己的告警清理掉了，后面是别的告警的恢复：不知道
+                self.run_row(rid, "cleared", 20, subject="zz-lost", aid=done)
+                got = self.runs(rid)
+                self.assertEqual([(got[i]["ended_at"], got[i]["open"]) for i in (a, lost)], [(None, True), (None, False)])
+                took = datetime.fromisoformat(got[b]["ended_at"]) - datetime.fromisoformat(got[b]["at"])
+                self.assertEqual((round(took.total_seconds() / 60), got[b]["open"]), (20, False))
+
     def test_publish_must_say_what_was_seen(self):
         """没带看到的状态、版本不能发：老页面、漏传都挡住。"""
         rid = self.create("zz 规则", self.content(), "A")["id"]

@@ -315,8 +315,9 @@ def rule_version(station_id: R.Sid, rid: R.Rid, seq: Seq, request: Request):
 # 触发的那条什么时候结束：看它后面同一台设备的下一条。是这条告警的恢复 / 停用 → 那时候；后面没有了、或说的是别的告警 → 看告警本身；
 # 又是同一条告警触发（合并窗口里重开）= 中间结束的那次没记，不知道。
 # 停用时没有开着的告警也会记一行，subject 是空串，和整站规则的一样：那一行没有结束任何告警，不看。
+# 告警清理掉以后编号变空：用 IS DISTINCT FROM 比，空的也比得出真假。
 # 只查这一页的，不放进列表的 FROM：那里还要拿去数总数
-ENDS_SQL = """SELECT x.id, CASE WHEN n.kind IS NULL OR n.alarm_id <> x.alarm_id THEN a.ended_at WHEN n.kind IN ('cleared', 'disabled') THEN n.at END, (n.kind IS NULL OR n.alarm_id <> x.alarm_id) AND a.id IS NOT NULL AND a.ended_at IS NULL
+ENDS_SQL = """SELECT x.id, CASE WHEN n.kind IS NULL OR n.alarm_id IS DISTINCT FROM x.alarm_id THEN a.ended_at WHEN n.kind IN ('cleared', 'disabled') THEN n.at END, (n.kind IS NULL OR n.alarm_id IS DISTINCT FROM x.alarm_id) AND a.id IS NOT NULL AND a.ended_at IS NULL
   FROM auto_rule_run x LEFT JOIN alarm a ON a.id = x.alarm_id AND a.station_id = x.station_id
   LEFT JOIN LATERAL (SELECT y.kind, y.at, y.alarm_id FROM auto_rule_run y WHERE y.rule_id = x.rule_id AND y.subject = x.subject AND (y.at, y.id) > (x.at, x.id)
     AND (y.kind IN ('fired', 'suppressed', 'cleared') OR y.kind = 'disabled' AND (y.subject <> '' OR y.alarm_id = x.alarm_id)) ORDER BY y.at, y.id LIMIT 1) n ON true

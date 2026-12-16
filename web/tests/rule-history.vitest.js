@@ -64,6 +64,12 @@ describe('三页', () => {
     expect($('rule-unsaved')).toBeNull(); await wait(800); expect($('rule-unsaved').textContent).toContain('草稿没存上'); await click($('view-versions')); expect($('rule-unsaved')).toBeTruthy()
     await click($('rule-unsaved').querySelector('button')); expect($('rule-unsaved')).toBeNull(); expect(api.saveRuleDraft).toHaveBeenCalledTimes(2)
   })
+  test('草稿被别人改过：在触发记录页也说，点开能选用谁的', async () => {
+    await open('/projects/9/automation/rules/7'); await type('trigger.value', '0.55'); await click($('view-runs'))
+    const e = new ApiError(409, 'x', 'draft_conflict', undefined, undefined, { draft_rev: 9, by: '陈工', at: null })
+    api.saveRuleDraft.mockRejectedValueOnce(e); await wait(800); expect($('rule-unsaved').textContent).toContain('别人刚改过这份草稿')
+    await click($('rule-unsaved').querySelector('button')); expect(document.body.querySelector('[role=dialog]').textContent).toContain('陈工')
+  })
   test('「下面是草稿」只在设置页说', async () => {
     rule = R({ draft: draft(C(0.5), { changes: [['a', 'b', 'c']] }) }); await open(); expect($('rule-about').textContent).toBe('现在生效的是第 3 版。')
     await click($('view-edit')); expect($('rule-about').textContent).toContain('下面是草稿，改了 1 处')
@@ -199,6 +205,13 @@ test('模拟接口：退回多出一版、内容换过去、草稿不动；看�
     expect(call('GET', '/versions/1').json).toMatchObject({ current_seq: 2, issues: [] }); expect(call('GET', '/versions/1').json.changes.length).toBeGreaterThan(0)
     for (const seen of [{ seen_status: 'enabled', seen_seq: 1 }, { seen_status: 'disabled', seen_seq: 2 }]) expect(call('POST', '/rollback', { seq: 1, ...seen }).json.code).toBe('state_changed')
     expect(call('POST', '/rollback', { seq: 1 }).status).toBe(422); expect(call('GET', '/versions').json.items[0].sentence).toContain('出口压力低于')
+    const p = mockAdmin('GET', '/admin/projects/21/automation/library', null, me).json.devices[0].points[0], { range } = p, look = () => JSON.stringify([call('GET', '/versions').json, call('GET', '').json]), was = look()
+    try {
+      p.range = [0, 0.5]   // 发布以后量程改小了：第 1 版的 0.55 现在用不了
+      const no = call('POST', '/rollback', { seq: 1, seen_status: 'enabled', seen_seq: 2 })
+      expect([no.status, no.json.code, no.json.detail[0]]).toEqual([422, 'rule_invalid', expect.objectContaining({ level: 'error', code: 'out_of_range', path: 'trigger.value' })])
+    } finally { p.range = range }
+    expect(look()).toBe(was)
     const r = call('POST', '/rollback', { seq: 1, seen_status: 'enabled', seen_seq: 2 }); expect([r.status, r.json.seq, r.json.rule.content.trigger.value, !!r.json.rule.draft.content]).toEqual([201, 3, 0.55, true])
     expect(call('GET', '/versions').json.items[0]).toMatchObject({ seq: 3, current: true, rollback_of_seq: 1 })
     expect(call('GET', '/runs?kind=fired').json.items.every((x) => x.kind === 'fired')).toBe(true)
