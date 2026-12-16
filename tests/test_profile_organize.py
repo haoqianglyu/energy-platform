@@ -397,7 +397,7 @@ class OrganizeTest(unittest.TestCase):
             self.assertNotEqual(PO._row_key(bl[a[-1]]), PO._row_key(bl[b[0]]))
         m = FakeModel(rows_for)
         self.assertEqual(len(run(m, bl=bl).result["rows"]), 405)   # 表头参考里的行不重复出
-        self.assertRegex(m.prompts[4][1]["content"], r'- \[\d+\]列1 "名称" \[\d+\]列2 "地址"')   # 从表中间开始的片带本表自己的表头
+        self.assertRegex(m.prompts[4][1]["content"], r'- \[\d+\]列1 "名称" \[\d+\]列2 "地址（单位 V）"')   # 从表中间开始的片带本表自己的表头
         self.assertNotIn('"甲 R1C1"', m.prompts[4][1]["content"])
 
 
