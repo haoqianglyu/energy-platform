@@ -88,7 +88,9 @@ class LockTest(unittest.TestCase):
             B.glibc_of(["x-manylinux2014_x86_64.whl"])
 
 
-class BuildTest(unittest.TestCase):
+class FakeRepo(unittest.TestCase):
+    """一个小仓库加两个假轮子，test_ota_release 也用。"""
+
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -120,6 +122,8 @@ class BuildTest(unittest.TestCase):
         (self.tmp / out).mkdir(exist_ok=True)
         return B.build(self.c, "aarch64", "3.13", self.tmp / out, self.cache)
 
+
+class BuildTest(FakeRepo):
     def test_package(self):
         a = self.build()
         (self.repo / "newco/gateway.py").write_text("没提交的改动不进包")

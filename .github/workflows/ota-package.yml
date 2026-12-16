@@ -2,6 +2,7 @@ name: OTA package
 
 # 网关升级包：两种架构各在自己的机器上打一遍，放进 Debian 13（和现场一样）里跑两个自检。没有任何密钥，不签名、不发布。
 on:
+  workflow_call:          # 打标签发布时 ota-release.yml 先跑一遍这里
   pull_request:
     paths:
       - newco/**
@@ -10,6 +11,7 @@ on:
       - deploy/gateway/**
       - requirements-gateway.*
       - scripts/ota-build.py
+      - .github/workflows/ota-release.yml
       - tests/gateway-install/**
       - .github/workflows/ota-package.yml
 

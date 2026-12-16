@@ -1,0 +1,49 @@
+name: OTA release
+
+# 推 gateway-v0.4.1 这样的标签时：跑一遍升级包的全部检查，打两种架构的包，建一个 Release **草稿**，挂上包、装机文件和没签名的清单。
+# 这里没有任何密钥，也不碰服务器。签名在负责人自己的电脑上做（docs/ota-release.md），草稿里的东西签之前都要在本机重打核对。
+on:
+  push:
+    tags: ["gateway-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ota-package.yml
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - name: Tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::标签不在 main 上"; exit 1; }
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Build
+        run: |
+          python -I scripts/ota-build.py --out out --commit "$GITHUB_SHA" --version "${GITHUB_REF_NAME#gateway-v}"
+          mv out/artifacts.json out/unsigned-artifacts.json
+          cp deploy/gateway/install.sh deploy/gateway/guard.sh newco/gwinstall_cfg.py config/ota-release-keys.json out/
+          (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with: {name: gateway-release, path: out, if-no-files-found: error, retention-days: 7}
+
+  draft:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write          # 只有这一步能写，而且不检出、不运行仓库里的代码
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: gateway-release, path: out}
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag
+          --title "网关程序 ${GITHUB_REF_NAME#gateway-v}" --notes "提交 $GITHUB_SHA。清单还没签名，不能直接装。"
