@@ -29,7 +29,10 @@ const groups = computed(() => stages(d.value.stage_sizes).map((s) => ({ ...s, it
 const next = computed(() => (d.value.stage && d.value.stage < d.value.stage_sizes.length ? d.value.stage + 1 : 0))
 const facts = computed(() => [['发指令的时段', `每天 ${d.value.window_start} 到 ${d.value.window_end}（北京时间）`], ['建立', `${d.value.created_by_name || '—'}，${subTime(d.value.created_at)}`],
   ['开始', subTime(d.value.started_at)], ['结束', subTime(d.value.finished_at)], ['允许降级', d.value.allow_downgrade && '是'], ['备注', d.value.note]].filter(([, v]) => v && v !== '—'))
-const open = (kind, target = null) => { act.value = { kind, target, stage: next.value } }
+async function open(kind, target = null) {
+  if (kind === 'resume') { const id = route.params.id; await load(); if (err.value || d.value?.status !== 'paused' || id !== route.params.id) return }   // 继续 = 到现在为止的失败都算看过，先取最新的再列
+  act.value = { kind, target, stage: next.value }
+}
 const btn = 'max-md:h-10 max-sm:flex-1'
 </script>
 

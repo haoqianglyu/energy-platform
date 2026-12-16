@@ -122,6 +122,12 @@ describe('任务详情', () => {
     await click('confirm-cancel'); await click('ota-d-cancel'); await fill('#confirm-input', '0.4.1'); expect($('confirm-ok').disabled).toBe(true)
     await fill('#ota-a-reason', '换版本'); await click('confirm-ok'); expect(api.rolloutAct).toHaveBeenLastCalledWith(5, 'cancel', { confirm: '0.4.1', reason: '换版本' })
   })
+  test('继续前先取最新的失败；取不到就不让继续', async () => {
+    await show({ status: 'paused', targets: [g('a', 1, 'trial')] })
+    api.rollout = vi.fn(async () => det({ status: 'paused', targets: [g('a', 1, 'failed', { reason: '刚出的' })] })); await click('ota-d-resume'); expect($('ota-a-bad').textContent).toContain('刚出的')
+    await click('confirm-cancel'); api.rollout = vi.fn(async () => { throw new ApiError(0, '断了') }); await click('ota-d-resume')
+    expect($('confirm-danger')?.dataset.state).not.toBe('open'); expect($('ota-d-err')).not.toBeNull()
+  })
   test('重试输网关编号，被拦下的原因照实显示；看过了记备注', async () => {
     api.retryRolloutTarget = vi.fn(async () => { throw new ApiError(409, '这台现在不能升：网关不是启用状态', 'state_changed') }); api.reviewRolloutTarget = vi.fn(async () => ({}))
     await show({ targets: [g('a', 1, 'failed'), g('b', 1, 'confirmed', { needs_review: true }), g('c', 2, 'skipped')] })
