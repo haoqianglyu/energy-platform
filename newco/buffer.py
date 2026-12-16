@@ -161,18 +161,16 @@ class Buffer:
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript(SCHEMA)
         meta = dict(self.db.execute("SELECT k, v FROM meta").fetchall())
-        if meta.get("gateway_id") not in (None, gateway_id):
+        if fresh := "session_uuid" not in meta:
+            rows = (("gateway_id", gateway_id), ("session_uuid", str(uuid.uuid4())), ("next_seq", "1"), ("created", iso_ms(self.now_ms())))
+            with self.tx():              # OR IGNORE：另一个进程同时在建的话，谁先写进去听谁的，两边用同一个会话
+                for kv in rows:
+                    self.db.execute("INSERT OR IGNORE INTO meta VALUES (?, ?)", kv)
+            meta = dict(self.db.execute("SELECT k, v FROM meta").fetchall())
+        if meta["gateway_id"] != gateway_id:
             raise RuntimeError(f"buffer {path} belongs to gateway {meta['gateway_id']}, not {gateway_id}; "
                                f"move it away to start a new session")
-        if "session_uuid" not in meta:
-            with self.tx():
-                for k, v in (("gateway_id", gateway_id), ("session_uuid", str(uuid.uuid4())), ("next_seq", "1"),
-                             ("created", iso_ms(self.now_ms()))):
-                    self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (k, v))
-            meta = dict(self.db.execute("SELECT k, v FROM meta").fetchall())
-            log.info("new buffer %s session %s", path, meta["session_uuid"])
-        else:
-            log.info("resume buffer %s session %s at seq %s", path, meta["session_uuid"], meta["next_seq"])
+        log.info("%s buffer %s session %s at seq %s", "new" if fresh else "resume", path, meta["session_uuid"], meta["next_seq"])
         self.session = meta["session_uuid"]
         self.db.execute("INSERT OR IGNORE INTO meta VALUES ('format', ?)", (str(FORMAT),))
         self.format = FORMAT
