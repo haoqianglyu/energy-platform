@@ -6,6 +6,8 @@
   merge NEW BACKUP OUT        BACKUP 为底稿：身份（gateway_id / site）和 mqtt 用 NEW 的，去掉 config_source / tenant，其余全保留
   keep  NEW CUR OUT KEY...    NEW 为准，NEW 和 CUR 都有的 KEY 换成 CUR 的值；NEW 没有 ntp_servers 时保留 CUR 的
   ntp   FILE                  打印 ntp_servers（一行一个；没有 → 空；格式不对 → 退出 2）
+  acl-split CUR LOCAL KNOWN   mosquitto 规则：CUR 里有、KNOWN 和 LOCAL 里都没有的规则补进 LOCAL（原地改写），打印补了几条
+  acl-check FILE              mosquitto 规则有没有它看不懂的行（有 → 退出 2）
 
 OUT 先读回校验，再同目录临时文件 + rename 原子落盘（OUT 可以和 NEW 是同一个文件）。
 """
@@ -110,6 +112,86 @@ def ntp_servers(path: str) -> list[str]:
     return list(v)
 
 
+ACL_USER_RE = re.compile(r"user +(.+)")
+ACL_RULE_RE = re.compile(r"(topic|pattern) +(?:(readwrite|read|write|deny) +(.+)|([^ ]+))")
+
+
+def _topic_ok(t: str) -> bool:
+    """mosquitto 认的主题过滤器：+ 独占一级，# 独占一级且在最后。"""
+    lv = t.split("/")
+    return all(x == "+" or "+" not in x for x in lv) and all(x == "#" and i == len(lv) - 1 for i, x in enumerate(lv) if "#" in x)
+
+
+def acl_rules(text: str) -> tuple[list[tuple[str | None, tuple, str, list[str]]], list[str]]:
+    """mosquitto acl_file → ([(账号，规则，原行，紧挨在上面的注释)]，[看不懂的行])。没写在任何 user 下面的账号为 None（匿名）；
+    pattern 对所有账号生效、和写在哪一段无关，也记 None。口径同 mosquitto：有一行看不懂，它整个文件都不认、起不来。
+    看不懂的不是 topic / pattern（多半是 user 写错了）→ 到下一个 user 为止的 topic 不知道是谁的，也不收，免得算到上一个账号头上。"""
+    out, bad, user, lost, notes = [], [], None, False, []
+    for no, raw in enumerate(text.split("\n"), 1):
+        line = raw.rstrip(" \t\r\v\f")        # 它只认 \n 换行、第一列的 #，行首只跳过空格（不跳 Tab、全角空格）
+        if not line or line.startswith("#"):
+            notes = [*notes, line] if line else []
+            continue
+        line = line.lstrip(" ")
+        mine, notes = notes, []
+        if m := ACL_USER_RE.fullmatch(line):
+            user, lost = m[1], False
+            continue
+        m = ACL_RULE_RE.fullmatch(line)
+        topic = m and (m[3] or m[4])
+        if m and _topic_ok(topic) and not (lost and m[1] == "topic"):
+            out.append((None if m[1] == "pattern" else user, (m[1], m[2] or "readwrite", topic), line, mine))
+            continue
+        bad.append(f"第 {no} 行 {line}")
+        lost = lost or not line.startswith(("topic ", "pattern "))
+    return out, bad
+
+
+def acl_split(cur: str, known: list[str], local: str) -> tuple[str, int]:
+    """CUR 里有、KNOWN 和 LOCAL 里都没有的规则补进 LOCAL。匿名规则和 pattern 放最前（后面任何 user 段都不能罩住它），其余按账号分段追加。"""
+    have = {(u, r) for t in (*known, local) for u, r, _, _ in acl_rules(t)[0]}
+    rules, bad = acl_rules(cur)
+    for x in bad:
+        print(f"mosquitto 规则里看不懂，没有保留：{x}", file=sys.stderr)
+    extra: dict[str | None, list[str]] = {}
+    n = 0
+    for u, r, line, notes in rules:
+        if (u, r) in have:
+            continue
+        have.add((u, r))
+        extra.setdefault(u, []).extend([*notes, line])
+        n += 1
+    if not n:
+        return local, 0
+    head = "".join(x + "\n" for x in extra.pop(None, []))
+    tail = "".join(f"\nuser {u}\n" + "".join(x + "\n" for x in lines) for u, lines in extra.items())
+    return head + local + ("" if not local or local.endswith("\n") else "\n") + tail, n
+
+
+def _read(p: str) -> str:
+    try:
+        with open(p, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read()
+    except OSError as e:
+        raise CfgError(f"{p} 读不了：{e}")
+
+
+def acl_split_files(cur: str, known: list[str], local: str) -> int:
+    text, n = acl_split(_read(cur), [_read(p) for p in known], _read(local))
+    if n:
+        try:
+            with open(local, "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(text)
+        except OSError as e:
+            raise CfgError(f"{local} 写不了：{e}")
+    return n
+
+
+def acl_check(path: str) -> None:
+    if bad := acl_rules(_read(path))[1]:
+        raise CfgError(f"{path} 里有 mosquitto 看不懂的行（装上去本机 mosquitto 会起不来）：" + "；".join(bad[:5]))
+
+
 def main(argv) -> int:
     try:
         if len(argv) == 3 and argv[0] == "get":
@@ -118,13 +200,17 @@ def main(argv) -> int:
             write(argv[3], merge(load(argv[1]), load(argv[2])))
         elif len(argv) == 2 and argv[0] == "ntp":
             print("\n".join(ntp_servers(argv[1])))
+        elif len(argv) == 4 and argv[0] == "acl-split":
+            print(acl_split_files(argv[1], [argv[3]], argv[2]))
+        elif len(argv) == 2 and argv[0] == "acl-check":
+            acl_check(argv[1])
         elif len(argv) >= 4 and argv[0] == "keep":
             write(argv[3], keep(load(argv[1]), load(argv[2], missing_ok=True), argv[4:]))
         else:
             print(__doc__, file=sys.stderr)
             return 2
     except CfgError as e:
-        print(f"config.yaml 处理失败：{e}", file=sys.stderr)
+        print(f"{'mosquitto 规则' if argv[0].startswith('acl') else 'config.yaml'} 处理失败：{e}", file=sys.stderr)
         return 2
     return 0
 
