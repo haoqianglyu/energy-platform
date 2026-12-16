@@ -1,0 +1,58 @@
+name: OTA package
+
+# 网关升级包：两种架构各在自己的机器上打一遍，放进 Debian 13（和现场一样）里跑两个自检。没有任何密钥，不签名、不发布。
+on:
+  pull_request:
+    paths:
+      - newco/**
+      - config/pointmap.yaml
+      - config/site-lab.yaml
+      - deploy/gateway/**
+      - requirements-gateway.*
+      - scripts/ota-build.py
+      - .github/workflows/ota-package.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ota-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: ota-package (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-24.04}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -I scripts/ota-build.py --wheels "$RUNNER_TEMP/wheels" --out "$RUNNER_TEMP/one"
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.14"}
+      - name: Same commit, another Python, same tar
+        run: |
+          python -I scripts/ota-build.py --wheels "$RUNNER_TEMP/wheels" --out "$RUNNER_TEMP/two"
+          for d in one two; do jq -c '.artifacts[] | [.file, .tar_sha256]' "$RUNNER_TEMP/$d/artifacts.json" > "$RUNNER_TEMP/$d.txt"; done
+          cat "$RUNNER_TEMP/one.txt"
+          cmp "$RUNNER_TEMP/one.txt" "$RUNNER_TEMP/two.txt"
+      - name: Self-tests on Debian 13
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/one:/pkg:ro" -v "$PWD/deploy/gateway/config.example.yaml:/config.yaml:ro" -e ARCH debian:13-slim sh -euc '
+            apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends python3 >/dev/null
+            mkdir -p /opt/newco-gateway/slots/a && cd /opt/newco-gateway
+            tar -xzf /pkg/newco-gateway-*-"$ARCH"-py313.tar.gz -C slots/a
+            ln -s slots/a current && ln -s current/app app
+            (cd slots/a && sha256sum -c --quiet META/files.sha256)
+            python3 -I -B current/bin/ota selftest
+            python3 -I -B current/bin/gateway --selftest /config.yaml
+            SIM_FAULTS_PATH=/tmp/faults.json python3 -I -B current/bin/sim-lab fault'

@@ -1,0 +1,11 @@
+"""升级器入口。realpath 解开 current 链接：链接以后换到另一个槽位，这个进程仍然只从启动时的槽位取代码。"""
+import os
+import sys
+
+root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path[:0] = [os.path.join(root, "app"), os.path.join(root, "deps")]
+os.environ["NEWCO_SLOT_ROOT"] = root
+
+from newco.ota.__main__ import main  # noqa: E402
+
+sys.exit(main())
