@@ -123,6 +123,18 @@ class UpdaterTest(WorldTest):
                         w.kill_at, w.kill_n = "before_rename:state.json", n
                     self.end(w, result, seq=seq, watermark=seq if not then else 8)
 
+    def test_command_arriving_while_taking_another(self):
+        """正在收一条的时候又来一条：后来的那条不能跟着删掉。"""
+        w, accept = self.w, Quick.accept
+
+        def slow(me, cmd):
+            do = accept(me, cmd)
+            w.send(seq=8, action="abort")
+            return do
+        w.send()
+        with mock.patch.object(Quick, "accept", slow):
+            self.end(w, "aborted", "平台取消", seq=7, watermark=8)
+
     def test_disabled_midway(self):
         w = self.w
         w.send()

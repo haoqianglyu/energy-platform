@@ -115,6 +115,16 @@ class Flow:
         self.t_conf = self.clock()
         return not self.enabled()
 
+    def handled(self, raw: bytes) -> None:
+        """这条看完了，删掉。期间采集程序可能又写来一条，那条留着。"""
+        try:
+            with open(self.cmd, "rb") as f:
+                if f.read(MAX_CMD + 1) != raw:
+                    return
+        except OSError:
+            return
+        remove_tree(self.cmd)
+
     def command(self) -> str | None:
         """有新指令就处理，返回接下来做什么；None = 没有要改变的。试运行和对照期间新的安装指令先留着。"""
         if self.off():
@@ -132,19 +142,19 @@ class Flow:
             cmd = verify_command(raw, self.conf.platform_pub, self.conf.gateway)
         except Rejected as e:
             log.warning("升级指令不收：%s %s", e.reason, e)
-            remove_tree(self.cmd)
+            self.handled(raw)
             if phase == "idle":
                 self.publish(seq=None, rollout=None, result="rejected", reason=e.reason, detail=str(e))
             return None
         seq = cmd["seq"]
         try:
             if seq_state(seq, cmd["digest"], st["watermark"], {int(k): v for k, v in st["seen"].items()}) == "same":
-                remove_tree(self.cmd)
+                self.handled(raw)
                 if phase == "idle":
                     self.publish()
                 return None
         except Rejected as e:
-            remove_tree(self.cmd)
+            self.handled(raw)
             if phase == "idle":
                 self.publish(seq=seq, rollout=cmd["rollout"], result="rejected", reason=e.reason, detail=str(e))
             return None
@@ -165,11 +175,11 @@ class Flow:
             self.publish()
             do = "idle"
         elif phase == "trial":
-            do = self.roll_back("平台取消")
+            do = self.cancel()
         else:
             self.slots.save()
             self.publish()
-        remove_tree(self.cmd)
+        self.handled(raw)
         return do
 
     def accept(self, cmd: dict) -> str:
@@ -343,7 +353,7 @@ class Flow:
     def control(self) -> str:
         raise NotImplementedError
 
-    def roll_back(self, reason: str) -> str | None:
+    def cancel(self) -> str | None:
         raise NotImplementedError
 
     def restarted(self) -> None:
