@@ -139,7 +139,7 @@ class RuleNamesApiTest(RulesApiBase):
             d = r.json()
             return r, next((x for x in d.get("items", d.get("alarms", [d])) if x["id"] == i), None)
         for who in ("platform", "A", "tenant", "manager", "operator", "viewer", "ai-agent"):
-            for path in board + (center if who in ("platform", "A", "tenant", "manager") else []):
+            for path in board + center:
                 with self.subTest(who=who, path=path):
                     _, x = look(who, path)
                     self.assertIsNotNone(x)
@@ -152,10 +152,29 @@ class RuleNamesApiTest(RulesApiBase):
                     self.assertIsNone(x)
                     self.assertNotIn(want[0], r.text)
                     self.assertNotIn(self.say, r.text)
-        for act, body in (("assign", {"assignee_id": None}), ("close", {"reason": "fixed"})):
-            r = self.req("B", "POST", f"/api/admin/alarms/{i}/{act}", body)
-            self.assertIn(r.status_code, (403, 404))
-            self.assertNotIn(want[0], r.text)
+
+    def test_who_can_handle(self):
+        """指派、关闭：有本站处置权的照常，返回里是规则名和说明；只读的、看不到这个站的被拒，拒绝的话里不带规则信息。"""
+        i = self.ids[f"ur_{self.rid}"]
+        calls = [(f"/api/admin/alarms/{i}/assign", {"assignee_id": None}), (f"/api/admin/alarms/{i}/close", {"reason": "fixed"})]
+
+        def refused(who, codes):
+            for path, body in calls:
+                with self.subTest(who=who, path=path):
+                    r = self.req(who, "POST", path, body)
+                    self.assertIn(r.status_code, codes)
+                    self.assertNotIn("zz 夜里压力偏低", r.text)
+                    self.assertNotIn(self.say, r.text)
+        for who in ("platform", "A", "tenant", "manager", "operator"):
+            for path, body in calls:
+                with self.subTest(who=who, path=path), self.su.transaction(force_rollback=True):
+                    x = self.req(who, "POST", path, body, 200).json()
+                    self.assertEqual((x["rule_name"], x["rule_text"]), ("zz 夜里压力偏低", self.say))
+        for who in ("viewer", "ai-agent"):
+            refused(who, (403,))
+        self.su.execute("DELETE FROM user_scopes WHERE user_id = %s AND station_id = %s", (self.uid["ai-agent"], self.s1))
+        for who in ("B", "ai-agent"):
+            refused(who, (403, 404))
 
     def test_no_extra_query_without_user_rules(self):
         """没有 ur_ 告警：各个入口都不碰规则表。"""
@@ -187,7 +206,25 @@ class RuleNamesApiTest(RulesApiBase):
                 self.assertEqual(a, b)
                 self.assertTrue(a[1])
                 self.assertEqual([x for x in a[1] if "auto_rule" in x], [])
-        self.assertEqual(json.loads(now[1][0])["rule_name"], "出口压力低")
+        # 上面两遍跑的都是现在的代码；下面和加规则名之前（R4b）的样子比：响应逐字段、查几条 SQL。
+        # 以后有意改了告警接口的字段或查询，把这里一起改；总览查的东西多、和告警无关，只数提到告警表的。
+        row = {"id": i, "rule": "pressure_low", "subject": "zz-pt", "severity": "critical", "title": "zz 标题", "desc": "", "value": None, "threshold": None, "active": False, "acked": False,
+               "acked_at": None, "acked_by": None, "duration_s": 120, "started_at": "T", "ended_at": "T", "station_id": self.s1, "station_name": "1 号空压站", "can_ack": False,
+               "rule_name": "出口压力低", "rule_text": "触发：近 10 s 均值 < 0.5 MPa，持续 10 s；恢复：≥ 0.51 MPa 并持续 30 s"}
+        admin = row | {"agent_id": self.A, "station_code": "st-demo-01", "device_id": self.dev, "source": "platform", "can_ack": True, "can_write": True, "assignee": None, "assignee_lost": False,
+                       "closed": False, "closed_at": None, "closed_by": None, "close_reason": None, "close_note": None, "in_maintenance": False, "suppressed": False, "prev_alarm_id": None, "repeat_count": 0}
+        me = {"id": self.uid["A"], "display_name": "zz A", "login": "L"}
+        assigned = admin | {"assignee": me}
+        overview = {k: row[k] for k in ("id", "rule", "subject", "severity", "title", "active", "acked", "acked_at", "ended_at")} | {"desc": "（已恢复，持续 2 min）", "time": "T", "rule_name": "出口压力低"}
+        want = [(row, 12), (row, 11), (overview, 2), (admin, 7), (admin, 10), (assigned, 15), (assigned | {"closed": True, "closed_at": "T", "closed_by": me, "close_reason": "fixed"}, 10)]
+        more = {1: {"points", "series", "window"}, 4: {"events", "events_truncated", "next", "prev", "windows"}}   # 详情另有的
+        for k, ((_, method, path, _), (text, sqls), (old, n)) in enumerate(zip(calls, now, want)):
+            with self.subTest(method=method, path=path):
+                d = json.loads(re.sub(r"zz-ru-A-[0-9a-f]{6}", "L", re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+\+08:00", "T", text)))
+                got = next(x for x in d.get("items", d.get("alarms", [d])) if x["id"] == i)
+                self.assertEqual(got.keys() - old.keys(), more.get(k, set()))
+                self.assertEqual({f: got[f] for f in old}, old)
+                self.assertEqual(len([x for x in sqls if k != 2 or re.search(r"\balarm\b", x)]), n)
 
     def test_agent_tool(self):
         """AI 查告警：明细和按规则的统计都是规则名。"""
