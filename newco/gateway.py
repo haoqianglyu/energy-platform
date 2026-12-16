@@ -43,7 +43,7 @@ from .pointmap import Site, load_site
 from .timesync import TimeSync
 
 log = logging.getLogger("gateway")
-VERSION = "0.3.0"   # 0.3.0：点表 uint32 / int32、16 位按位取值（bit）；0.2.1：Modbus 总线 retries + 每拍时间预算，串口超时不关口
+VERSION = "0.4.0"   # 0.4.0：双槽位安装、能远程升级（缺省关）；0.3.0：点表 uint32 / int32、16 位按位取值（bit）；0.2.1：Modbus 总线 retries + 每拍时间预算，串口超时不关口
 
 DEFAULTS = {
     "config_source": "local",   # local = 读 site_config（和以前逐条相同）；cloud = 收云端签名配置（二期第 12 段）
