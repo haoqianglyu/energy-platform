@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-16 · 网关程序远程升级 P5a：升级任务的预览、新建、查看（开关 `GATEWAY_OTA`，默认 0）
+
+只给平台管理员，开关关时 404：
+- `POST /api/admin/ota/rollouts/preview`：按范围（全部 / 服务商 / 项目 / 网关，取并集）算出哪些能升、先后和分批，哪些不能升和原因；不落库。
+- `POST /api/admin/ota/rollouts`：同样的规则建一个草稿任务，开始以前不发指令。
+- `GET /api/admin/ota/rollouts`（分页）、`GET /api/admin/ota/rollouts/{rollout_id}`（每台网关的进度，`can_advance`、`advance_blockers`、`soak_until`）。
+- 新错误码：`release_not_ready`、`rollout_active`（409），`scope_empty`、`first_gateway_invalid`（422）。
+
 ## 2026-12-16 · 网关程序远程升级 P4：升级时不能下发配置
 
 `POST /api/admin/gateways/{gateway_id}/config-push`、`/config-rollback` 多一种 409：`ota_in_progress`，这台网关正在远程升级程序（指令发出后、有结果前）。没有开过远程升级的平台碰不到。

@@ -76,6 +76,7 @@ ACTION_LABELS = {
     "model.submit": "提交型号到公共库", "model.submit_withdraw": "撤回型号提交", "model.approve": "通过型号提交", "model.reject": "驳回型号提交",
     "model.import_upload": "上传点表 AI 导入文件", "model.import_cancel": "取消点表 AI 导入",
     "ota.release_upload": "上传网关程序版本", "ota.artifact_upload": "上传网关程序包", "ota.release_yank": "下架网关程序版本",
+    "ota.rollout_create": "新建网关升级任务",
     "energy_meter.update": "修改用电配置", "energy_area.create": "新建区域", "energy_area.update": "修改区域", "energy_area.delete": "删除区域",
     "energy_subitem.create": "新建用电细分", "energy_subitem.update": "修改用电细分", "energy_subitem.delete": "删除用电细分",
     "energy_category.update": "修改用电大类",

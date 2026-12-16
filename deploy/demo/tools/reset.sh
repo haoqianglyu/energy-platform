@@ -93,6 +93,14 @@ DELETE FROM device_asset_event WHERE asset_id = ANY(:'asset'::bigint[]);
 DELETE FROM device_asset WHERE id = ANY(:'asset'::bigint[]);
 DELETE FROM point WHERE id = ANY(:'pt'::bigint[]);
 DELETE FROM device WHERE id = ANY(:'dev'::bigint[]);
+SELECT set_config('reset.gw', :'gw', true) \\gset
+-- 网关远程升级（99zzi）：表存在才删
+DO \$\$ BEGIN
+  IF to_regclass('gateway_rollout_target') IS NOT NULL THEN
+    DELETE FROM gateway_rollout_target WHERE gateway_id = ANY(current_setting('reset.gw')::text[]);
+    DELETE FROM gateway_ota_state WHERE gateway_id = ANY(current_setting('reset.gw')::text[]);
+  END IF;
+END \$\$;
 DELETE FROM gateway_config_push WHERE gateway_id = ANY(:'gw'::text[]);
 DELETE FROM gateway_config_state WHERE gateway_id = ANY(:'gw'::text[]);
 DELETE FROM gateway_config WHERE gateway_id = ANY(:'gw'::text[]);
