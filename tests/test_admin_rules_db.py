@@ -29,6 +29,10 @@ class StaticTest(unittest.TestCase):
         env = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))["services"]["api"]["environment"]
         self.assertEqual(env["AUTOMATION_RULES"], "${AUTOMATION_RULES:-0}")
 
+    def test_openapi_names_do_not_clash(self):
+        """模型不能和别的模块重名：重名时两边在接口文档里都会改成带模块前缀的长名，照名字引用的前端测试和调用方就断了。"""
+        self.assertEqual([k for k in api.app.openapi()["components"]["schemas"] if k.startswith("newco__api_admin_rule")], [])
+
     def test_jsonb_limits(self):
         for bad in ({"a": "x\u0000"}, {"a": "\ud800"}, {"a": float("nan")}):
             with self.subTest(ascii(bad)), self.assertRaises(R.ApiError) as cm:

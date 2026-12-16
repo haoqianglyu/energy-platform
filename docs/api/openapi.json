@@ -5066,45 +5066,6 @@
         "title": "Counts",
         "type": "object"
       },
-      "CreateBody": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "content": {
-              "schema": "newco.rule/1"
-            },
-            "name": "出口压力偏低"
-          }
-        ],
-        "properties": {
-          "content": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "草稿内容；不给 = 空草稿",
-            "title": "Content"
-          },
-          "name": {
-            "description": "规则名，1–60 字",
-            "maxLength": 60,
-            "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "CreateBody",
-        "type": "object"
-      },
       "CredentialOut": {
         "properties": {
           "id": {
@@ -6062,120 +6023,56 @@
         "title": "DeviceRestoreOut",
         "type": "object"
       },
-      "Draft": {
+      "DraftBody": {
+        "additionalProperties": false,
         "examples": [
           {
-            "at": "2026-12-16T10:00:00+08:00",
-            "base_seq": 2,
-            "by": "张工",
             "content": {
-              "schema": "newco.rule/1"
-            },
-            "issues": [
-              {
-                "code": "missing",
-                "level": "error",
-                "msg": "选一种开始方式",
-                "path": "trigger.type"
+              "schema": "newco.twin.overlay/1",
+              "views": {
+                "2d": {
+                  "nodes": {
+                    "c1": [
+                      120,
+                      200
+                    ]
+                  }
+                }
               }
-            ],
-            "rev": 4
+            },
+            "draft_rev": 3,
+            "mode": "overlay"
           }
         ],
         "properties": {
-          "at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "最后保存时间",
-            "title": "At"
-          },
-          "base_seq": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "从第几版改出来的；从没发布过为 null",
-            "title": "Base Seq"
-          },
-          "by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "最后保存人",
-            "title": "By"
-          },
           "content": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "草稿全文；没有草稿为 null",
-            "title": "Content"
+            "additionalProperties": true,
+            "description": "草稿原文（≤ 512 KB）；可以带问题，发布时再校验",
+            "title": "Content",
+            "type": "object"
           },
-          "issues": {
-            "description": "问题清单；有 error 就不能发布",
-            "items": {
-              "$ref": "#/components/schemas/newco__api_admin_rules__Issue"
-            },
-            "title": "Issues",
-            "type": "array"
-          },
-          "rev": {
-            "description": "存草稿时带上，不是最新 → 409",
-            "title": "Rev",
+          "draft_rev": {
+            "description": "上次读到的 draft_rev（没有草稿时用状态接口给的）",
+            "minimum": 0.0,
+            "title": "Draft Rev",
             "type": "integer"
           },
-          "sentence": {
-            "anyOf": [
-              {
-                "items": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "maxItems": 2,
-                  "minItems": 2,
-                  "type": "array"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
+          "mode": {
+            "description": "overlay = 改动层（schema 为 newco.twin.overlay/1）；full = 整份 schema 2 / 旧格式文档",
+            "enum": [
+              "overlay",
+              "full"
             ],
-            "description": "一句人话，分段：[文字, 样式]，样式 '' 普通 / b 重点 / critical、warning、info 级别色；没填完为 null",
-            "title": "Sentence"
+            "title": "Mode",
+            "type": "string"
           }
         },
         "required": [
-          "rev",
-          "content",
-          "sentence",
-          "issues",
-          "by",
-          "at",
-          "base_seq"
+          "draft_rev",
+          "mode",
+          "content"
         ],
-        "title": "Draft",
+        "title": "DraftBody",
         "type": "object"
       },
       "DraftCheck": {
@@ -8802,6 +8699,85 @@
         "title": "ImportRow",
         "type": "object"
       },
+      "Issue": {
+        "properties": {
+          "code": {
+            "description": "问题码（device_gone / point_gone / pipe_dropped / overlay_orphan / new_device / compile_site 的码等）",
+            "title": "Code",
+            "type": "string"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备编码（new_device 才有）",
+            "title": "Device"
+          },
+          "level": {
+            "description": "error = 不能发布；warn = 能画但不完整（提醒）；info = 系统已自动处理（提示）",
+            "enum": [
+              "error",
+              "warn",
+              "info"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "msg": {
+            "description": "给人看的说明（含位置）",
+            "title": "Msg",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备名称（new_device 才有）",
+            "title": "Name"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "文档里的位置，如 assets.add[0]",
+            "title": "Path"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "相关的节点 / 管道 id（编译问题才有）",
+            "title": "Ref"
+          }
+        },
+        "required": [
+          "level",
+          "code",
+          "msg"
+        ],
+        "title": "Issue",
+        "type": "object"
+      },
       "IssueCounts": {
         "properties": {
           "error": {
@@ -8966,104 +8942,80 @@
         "title": "Item",
         "type": "object"
       },
-      "LibDevice": {
+      "LibraryOut": {
+        "examples": [
+          {
+            "points": [
+              {
+                "age_s": 3.2,
+                "device": "meter-c1",
+                "device_name": "1 号机电表",
+                "key": "p_total",
+                "measures": "c1",
+                "name": "总有功功率",
+                "quality": "GOOD",
+                "ref": "meter-c1:p_total",
+                "status": "active",
+                "unit": "kW",
+                "value": 42.5
+              }
+            ],
+            "templates": [
+              {
+                "band": false,
+                "extra_points": false,
+                "label": "压缩空气总管",
+                "model": {
+                  "params": {
+                    "dn": 80
+                  },
+                  "type": "pipe"
+                },
+                "name": "header.air",
+                "points": [
+                  {
+                    "dp": 3,
+                    "key": "p",
+                    "label": "压力",
+                    "required": true,
+                    "unit": "MPa(G)"
+                  }
+                ],
+                "ports": [
+                  "a",
+                  "b",
+                  "b2",
+                  "b3",
+                  "b4"
+                ],
+                "type": "header"
+              }
+            ]
+          }
+        ],
         "properties": {
-          "code": {
-            "description": "设备编码",
-            "title": "Code",
-            "type": "string"
-          },
-          "id": {
-            "description": "设备 id（规则内容里用它）",
-            "title": "Id",
-            "type": "integer"
-          },
-          "name": {
-            "description": "设备名称",
-            "title": "Name",
-            "type": "string"
-          },
           "points": {
-            "description": "能用来做规则的读数；可能为空（例如只靠电表判断运行的空压机）",
+            "description": "本站在用设备的全部测点（按设备、key 排序）；不含别的站、已移出的设备",
             "items": {
-              "$ref": "#/components/schemas/LibPoint"
+              "$ref": "#/components/schemas/StationPoint"
             },
             "title": "Points",
             "type": "array"
           },
-          "states": {
-            "description": "判断得出哪几种状态",
+          "templates": {
+            "description": "图元模板清单（config/twin/templates.yaml，按文件顺序）",
             "items": {
-              "enum": [
-                "running",
-                "stopped",
-                "fault",
-                "offline"
-              ],
-              "type": "string"
+              "$ref": "#/components/schemas/TplOut"
             },
-            "title": "States",
+            "title": "Templates",
             "type": "array"
           }
         },
         "required": [
-          "id",
-          "code",
-          "name",
-          "states",
+          "templates",
           "points"
         ],
-        "title": "LibDevice",
-        "type": "object"
-      },
-      "LibPoint": {
-        "properties": {
-          "interval_s": {
-            "description": "大约几秒上报一次",
-            "title": "Interval S",
-            "type": "number"
-          },
-          "key": {
-            "description": "读数的 key",
-            "title": "Key",
-            "type": "string"
-          },
-          "name": {
-            "description": "中文名",
-            "title": "Name",
-            "type": "string"
-          },
-          "range": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "number"
-                },
-                "maxItems": 2,
-                "minItems": 2,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "量程 [下限, 上限]；点表没写为 null",
-            "title": "Range"
-          },
-          "unit": {
-            "description": "单位",
-            "title": "Unit",
-            "type": "string"
-          }
-        },
-        "required": [
-          "key",
-          "name",
-          "unit",
-          "range",
-          "interval_s"
-        ],
-        "title": "LibPoint",
+        "title": "LibraryOut",
         "type": "object"
       },
       "LicenseOut": {
@@ -10619,25 +10571,6 @@
         "title": "NoteBody",
         "type": "object"
       },
-      "Ok": {
-        "examples": [
-          {
-            "ok": true
-          }
-        ],
-        "properties": {
-          "ok": {
-            "description": "成功",
-            "title": "Ok",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "title": "Ok",
-        "type": "object"
-      },
       "OvAlarmDay": {
         "properties": {
           "critical": {
@@ -11735,7 +11668,7 @@
           "issues": {
             "description": "问题清单（逐项）",
             "items": {
-              "$ref": "#/components/schemas/newco__api_admin_twin__Issue"
+              "$ref": "#/components/schemas/Issue"
             },
             "title": "Issues",
             "type": "array"
@@ -12817,7 +12750,7 @@
           "issues": {
             "description": "带着发布的提醒 / 提示（回滚、撤回为空）",
             "items": {
-              "$ref": "#/components/schemas/newco__api_admin_twin__Issue"
+              "$ref": "#/components/schemas/Issue"
             },
             "title": "Issues",
             "type": "array"
@@ -13490,29 +13423,6 @@
         "title": "RemoveBody",
         "type": "object"
       },
-      "RenameBody": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "name": "出口压力偏低"
-          }
-        ],
-        "properties": {
-          "name": {
-            "description": "新名字；立即生效，不用重新发布",
-            "maxLength": 60,
-            "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "RenameBody",
-        "type": "object"
-      },
       "RenewBody": {
         "properties": {
           "confirm": {
@@ -13907,6 +13817,391 @@
         "title": "ReviewBody",
         "type": "object"
       },
+      "RuleCreateBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "content": {
+              "schema": "newco.rule/1"
+            },
+            "name": "出口压力偏低"
+          }
+        ],
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "草稿内容；不给 = 空草稿",
+            "title": "Content"
+          },
+          "name": {
+            "description": "规则名，1–60 字",
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RuleCreateBody",
+        "type": "object"
+      },
+      "RuleDraft": {
+        "examples": [
+          {
+            "at": "2026-12-16T10:00:00+08:00",
+            "base_seq": 2,
+            "by": "张工",
+            "content": {
+              "schema": "newco.rule/1"
+            },
+            "issues": [
+              {
+                "code": "missing",
+                "level": "error",
+                "msg": "选一种开始方式",
+                "path": "trigger.type"
+              }
+            ],
+            "rev": 4
+          }
+        ],
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最后保存时间",
+            "title": "At"
+          },
+          "base_seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "从第几版改出来的；从没发布过为 null",
+            "title": "Base Seq"
+          },
+          "by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最后保存人",
+            "title": "By"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "草稿全文；没有草稿为 null",
+            "title": "Content"
+          },
+          "issues": {
+            "description": "问题清单；有 error 就不能发布",
+            "items": {
+              "$ref": "#/components/schemas/RuleIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "rev": {
+            "description": "存草稿时带上，不是最新 → 409",
+            "title": "Rev",
+            "type": "integer"
+          },
+          "sentence": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "一句人话，分段：[文字, 样式]，样式 '' 普通 / b 重点 / critical、warning、info 级别色；没填完为 null",
+            "title": "Sentence"
+          }
+        },
+        "required": [
+          "rev",
+          "content",
+          "sentence",
+          "issues",
+          "by",
+          "at",
+          "base_seq"
+        ],
+        "title": "RuleDraft",
+        "type": "object"
+      },
+      "RuleDraftBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "content": {
+              "schema": "newco.rule/1"
+            },
+            "draft_rev": 3
+          }
+        ],
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "description": "整份草稿（≤ 64 KB）",
+            "title": "Content",
+            "type": "object"
+          },
+          "draft_rev": {
+            "description": "上次读到的 rev",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Draft Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "draft_rev",
+          "content"
+        ],
+        "title": "RuleDraftBody",
+        "type": "object"
+      },
+      "RuleIssue": {
+        "properties": {
+          "code": {
+            "description": "问题码",
+            "title": "Code",
+            "type": "string"
+          },
+          "level": {
+            "description": "error 拦发布；warn 只提醒",
+            "enum": [
+              "error",
+              "warn"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "msg": {
+            "description": "给人看的说明",
+            "title": "Msg",
+            "type": "string"
+          },
+          "path": {
+            "description": "问题在内容里的位置，如 trigger.value、conditions.items.0.device",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "code",
+          "msg",
+          "path"
+        ],
+        "title": "RuleIssue",
+        "type": "object"
+      },
+      "RuleLibDevice": {
+        "properties": {
+          "code": {
+            "description": "设备编码",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "设备 id（规则内容里用它）",
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "设备名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "points": {
+            "description": "能用来做规则的读数；可能为空（例如只靠电表判断运行的空压机）",
+            "items": {
+              "$ref": "#/components/schemas/RuleLibPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "states": {
+            "description": "判断得出哪几种状态",
+            "items": {
+              "enum": [
+                "running",
+                "stopped",
+                "fault",
+                "offline"
+              ],
+              "type": "string"
+            },
+            "title": "States",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "states",
+          "points"
+        ],
+        "title": "RuleLibDevice",
+        "type": "object"
+      },
+      "RuleLibPoint": {
+        "properties": {
+          "interval_s": {
+            "description": "大约几秒上报一次",
+            "title": "Interval S",
+            "type": "number"
+          },
+          "key": {
+            "description": "读数的 key",
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "description": "中文名",
+            "title": "Name",
+            "type": "string"
+          },
+          "range": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "量程 [下限, 上限]；点表没写为 null",
+            "title": "Range"
+          },
+          "unit": {
+            "description": "单位",
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "unit",
+          "range",
+          "interval_s"
+        ],
+        "title": "RuleLibPoint",
+        "type": "object"
+      },
+      "RuleLibraryOut": {
+        "examples": [
+          {
+            "devices": [
+              {
+                "code": "ai8-01",
+                "id": 3,
+                "name": "出口总管压力变送器",
+                "points": [
+                  {
+                    "interval_s": 1,
+                    "key": "p_outlet",
+                    "name": "出口压力",
+                    "range": [
+                      0,
+                      1.6
+                    ],
+                    "unit": "MPa"
+                  }
+                ],
+                "states": [
+                  "offline"
+                ]
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "devices": {
+            "description": "本站在用、至少能做一种规则的设备",
+            "items": {
+              "$ref": "#/components/schemas/RuleLibDevice"
+            },
+            "title": "Devices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "RuleLibraryOut",
+        "type": "object"
+      },
+      "RuleOk": {
+        "examples": [
+          {
+            "ok": true
+          }
+        ],
+        "properties": {
+          "ok": {
+            "description": "成功",
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "RuleOk",
+        "type": "object"
+      },
       "RuleOut": {
         "examples": [
           {
@@ -14007,7 +14302,7 @@
           "draft": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Draft"
+                "$ref": "#/components/schemas/RuleDraft"
               },
               {
                 "type": "null"
@@ -14220,6 +14515,29 @@
           "can_edit"
         ],
         "title": "RulePage",
+        "type": "object"
+      },
+      "RuleRenameBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "出口压力偏低"
+          }
+        ],
+        "properties": {
+          "name": {
+            "description": "新名字；立即生效，不用重新发布",
+            "maxLength": 60,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RuleRenameBody",
         "type": "object"
       },
       "RuleRow": {
@@ -17185,169 +17503,6 @@
         "title": "ConfirmBody",
         "type": "object"
       },
-      "newco__api_admin_rules__DraftBody": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "content": {
-              "schema": "newco.rule/1"
-            },
-            "draft_rev": 3
-          }
-        ],
-        "properties": {
-          "content": {
-            "additionalProperties": true,
-            "description": "整份草稿（≤ 64 KB）",
-            "title": "Content",
-            "type": "object"
-          },
-          "draft_rev": {
-            "description": "上次读到的 rev",
-            "maximum": 2147483647.0,
-            "minimum": 0.0,
-            "title": "Draft Rev",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "draft_rev",
-          "content"
-        ],
-        "title": "DraftBody",
-        "type": "object"
-      },
-      "newco__api_admin_rules__Issue": {
-        "properties": {
-          "code": {
-            "description": "问题码",
-            "title": "Code",
-            "type": "string"
-          },
-          "level": {
-            "description": "error 拦发布；warn 只提醒",
-            "enum": [
-              "error",
-              "warn"
-            ],
-            "title": "Level",
-            "type": "string"
-          },
-          "msg": {
-            "description": "给人看的说明",
-            "title": "Msg",
-            "type": "string"
-          },
-          "path": {
-            "description": "问题在内容里的位置，如 trigger.value、conditions.items.0.device",
-            "title": "Path",
-            "type": "string"
-          }
-        },
-        "required": [
-          "level",
-          "code",
-          "msg",
-          "path"
-        ],
-        "title": "Issue",
-        "type": "object"
-      },
-      "newco__api_admin_rules__LibraryOut": {
-        "examples": [
-          {
-            "devices": [
-              {
-                "code": "ai8-01",
-                "id": 3,
-                "name": "出口总管压力变送器",
-                "points": [
-                  {
-                    "interval_s": 1,
-                    "key": "p_outlet",
-                    "name": "出口压力",
-                    "range": [
-                      0,
-                      1.6
-                    ],
-                    "unit": "MPa"
-                  }
-                ],
-                "states": [
-                  "offline"
-                ]
-              }
-            ]
-          }
-        ],
-        "properties": {
-          "devices": {
-            "description": "本站在用、至少能做一种规则的设备",
-            "items": {
-              "$ref": "#/components/schemas/LibDevice"
-            },
-            "title": "Devices",
-            "type": "array"
-          }
-        },
-        "required": [
-          "devices"
-        ],
-        "title": "LibraryOut",
-        "type": "object"
-      },
-      "newco__api_admin_twin__DraftBody": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "content": {
-              "schema": "newco.twin.overlay/1",
-              "views": {
-                "2d": {
-                  "nodes": {
-                    "c1": [
-                      120,
-                      200
-                    ]
-                  }
-                }
-              }
-            },
-            "draft_rev": 3,
-            "mode": "overlay"
-          }
-        ],
-        "properties": {
-          "content": {
-            "additionalProperties": true,
-            "description": "草稿原文（≤ 512 KB）；可以带问题，发布时再校验",
-            "title": "Content",
-            "type": "object"
-          },
-          "draft_rev": {
-            "description": "上次读到的 draft_rev（没有草稿时用状态接口给的）",
-            "minimum": 0.0,
-            "title": "Draft Rev",
-            "type": "integer"
-          },
-          "mode": {
-            "description": "overlay = 改动层（schema 为 newco.twin.overlay/1）；full = 整份 schema 2 / 旧格式文档",
-            "enum": [
-              "overlay",
-              "full"
-            ],
-            "title": "Mode",
-            "type": "string"
-          }
-        },
-        "required": [
-          "draft_rev",
-          "mode",
-          "content"
-        ],
-        "title": "DraftBody",
-        "type": "object"
-      },
       "newco__api_admin_twin__ImportBody": {
         "additionalProperties": false,
         "examples": [
@@ -17430,7 +17585,7 @@
           "issues": {
             "description": "问题清单（只有提醒 / 提示；有错误时是 422）",
             "items": {
-              "$ref": "#/components/schemas/newco__api_admin_twin__Issue"
+              "$ref": "#/components/schemas/Issue"
             },
             "title": "Issues",
             "type": "array"
@@ -17458,161 +17613,6 @@
           "counts"
         ],
         "title": "ImportOut",
-        "type": "object"
-      },
-      "newco__api_admin_twin__Issue": {
-        "properties": {
-          "code": {
-            "description": "问题码（device_gone / point_gone / pipe_dropped / overlay_orphan / new_device / compile_site 的码等）",
-            "title": "Code",
-            "type": "string"
-          },
-          "device": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "设备编码（new_device 才有）",
-            "title": "Device"
-          },
-          "level": {
-            "description": "error = 不能发布；warn = 能画但不完整（提醒）；info = 系统已自动处理（提示）",
-            "enum": [
-              "error",
-              "warn",
-              "info"
-            ],
-            "title": "Level",
-            "type": "string"
-          },
-          "msg": {
-            "description": "给人看的说明（含位置）",
-            "title": "Msg",
-            "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "设备名称（new_device 才有）",
-            "title": "Name"
-          },
-          "path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "文档里的位置，如 assets.add[0]",
-            "title": "Path"
-          },
-          "ref": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "相关的节点 / 管道 id（编译问题才有）",
-            "title": "Ref"
-          }
-        },
-        "required": [
-          "level",
-          "code",
-          "msg"
-        ],
-        "title": "Issue",
-        "type": "object"
-      },
-      "newco__api_admin_twin__LibraryOut": {
-        "examples": [
-          {
-            "points": [
-              {
-                "age_s": 3.2,
-                "device": "meter-c1",
-                "device_name": "1 号机电表",
-                "key": "p_total",
-                "measures": "c1",
-                "name": "总有功功率",
-                "quality": "GOOD",
-                "ref": "meter-c1:p_total",
-                "status": "active",
-                "unit": "kW",
-                "value": 42.5
-              }
-            ],
-            "templates": [
-              {
-                "band": false,
-                "extra_points": false,
-                "label": "压缩空气总管",
-                "model": {
-                  "params": {
-                    "dn": 80
-                  },
-                  "type": "pipe"
-                },
-                "name": "header.air",
-                "points": [
-                  {
-                    "dp": 3,
-                    "key": "p",
-                    "label": "压力",
-                    "required": true,
-                    "unit": "MPa(G)"
-                  }
-                ],
-                "ports": [
-                  "a",
-                  "b",
-                  "b2",
-                  "b3",
-                  "b4"
-                ],
-                "type": "header"
-              }
-            ]
-          }
-        ],
-        "properties": {
-          "points": {
-            "description": "本站在用设备的全部测点（按设备、key 排序）；不含别的站、已移出的设备",
-            "items": {
-              "$ref": "#/components/schemas/StationPoint"
-            },
-            "title": "Points",
-            "type": "array"
-          },
-          "templates": {
-            "description": "图元模板清单（config/twin/templates.yaml，按文件顺序）",
-            "items": {
-              "$ref": "#/components/schemas/TplOut"
-            },
-            "title": "Templates",
-            "type": "array"
-          }
-        },
-        "required": [
-          "templates",
-          "points"
-        ],
-        "title": "LibraryOut",
         "type": "object"
       },
       "newco__api_admin_twin__OkOut": {
@@ -27486,7 +27486,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/newco__api_admin_rules__LibraryOut"
+                  "$ref": "#/components/schemas/RuleLibraryOut"
                 }
               }
             },
@@ -27658,7 +27658,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateBody"
+                "$ref": "#/components/schemas/RuleCreateBody"
               }
             }
           },
@@ -27761,7 +27761,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Ok"
+                  "$ref": "#/components/schemas/RuleOk"
                 }
               }
             },
@@ -27909,7 +27909,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RenameBody"
+                "$ref": "#/components/schemas/RuleRenameBody"
               }
             }
           },
@@ -28082,7 +28082,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/newco__api_admin_rules__DraftBody"
+                "$ref": "#/components/schemas/RuleDraftBody"
               }
             }
           },
@@ -28093,7 +28093,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Draft"
+                  "$ref": "#/components/schemas/RuleDraft"
                 }
               }
             },
@@ -29798,7 +29798,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/newco__api_admin_twin__DraftBody"
+                "$ref": "#/components/schemas/DraftBody"
               }
             }
           },
@@ -30062,7 +30062,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/newco__api_admin_twin__LibraryOut"
+                  "$ref": "#/components/schemas/LibraryOut"
                 }
               }
             },

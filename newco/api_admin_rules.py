@@ -98,19 +98,19 @@ class RulePage(listing.Page[RuleRow]):
     can_edit: bool = _F("这个人能不能改本站规则")
 
 
-class Issue(BaseModel):
+class RuleIssue(BaseModel):
     level: Literal["error", "warn"] = _F("error 拦发布；warn 只提醒")
     code: str = _F("问题码")
     msg: str = _F("给人看的说明")
     path: str = _F("问题在内容里的位置，如 trigger.value、conditions.items.0.device")
 
 
-class Draft(BaseModel):
+class RuleDraft(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_DRAFT_EX]})
     rev: int = _F("存草稿时带上，不是最新 → 409")
     content: dict[str, Any] | None = _F("草稿全文；没有草稿为 null")
     sentence: list[Pair] | None = _F("一句人话，分段：[文字, 样式]，样式 '' 普通 / b 重点 / critical、warning、info 级别色；没填完为 null")
-    issues: list[Issue] = _F("问题清单；有 error 就不能发布")
+    issues: list[RuleIssue] = _F("问题清单；有 error 就不能发布")
     by: str | None = _F("最后保存人")
     at: str | None = _F("最后保存时间")
     base_seq: int | None = _F("从第几版改出来的；从没发布过为 null")
@@ -121,34 +121,34 @@ class RuleOut(RuleRow):
                                                                "draft": _DRAFT_EX, "open_alarms": 1, "can_edit": True}]})
     content: dict[str, Any] | None = _F("现行版本的内容；从没发布过为 null")
     parts: list[Pair] | None = _F("现行版本的一句人话，分段，格式同 draft.sentence")
-    draft: Draft | None = _F("草稿；只读角色为 null。可写角色总有（没有草稿时 content 为 null，rev 照给）")
+    draft: RuleDraft | None = _F("草稿；只读角色为 null。可写角色总有（没有草稿时 content 为 null，rev 照给）")
     open_alarms: int = _F("它现在开着几条告警（停用时会一起结束）")
     can_edit: bool = _F("这个人能不能改这条规则")
 
 
-class CreateBody(BaseModel):
+class RuleCreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "出口压力偏低", "content": {"schema": rule_schema.SCHEMA}}]})
     name: Name = _F("规则名，1–60 字")
     content: dict[str, Any] | None = _F("草稿内容；不给 = 空草稿", default=None)
 
 
-class RenameBody(BaseModel):
+class RuleRenameBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "出口压力偏低"}]})
     name: Name = _F("新名字；立即生效，不用重新发布")
 
 
-class DraftBody(BaseModel):
+class RuleDraftBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"draft_rev": 3, "content": {"schema": rule_schema.SCHEMA}}]})
     draft_rev: int = _F("上次读到的 rev", ge=0, le=2**31 - 1)
     content: dict[str, Any] = _F("整份草稿（≤ 64 KB）")
 
 
-class Ok(BaseModel):
+class RuleOk(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"ok": True}]})
     ok: bool = _F("成功")
 
 
-class LibPoint(BaseModel):
+class RuleLibPoint(BaseModel):
     key: str = _F("读数的 key")
     name: str = _F("中文名")
     unit: str = _F("单位")
@@ -156,18 +156,18 @@ class LibPoint(BaseModel):
     interval_s: float = _F("大约几秒上报一次")
 
 
-class LibDevice(BaseModel):
+class RuleLibDevice(BaseModel):
     id: int = _F("设备 id（规则内容里用它）")
     code: str = _F("设备编码")
     name: str = _F("设备名称")
     states: list[Literal["running", "stopped", "fault", "offline"]] = _F("判断得出哪几种状态")
-    points: list[LibPoint] = _F("能用来做规则的读数；可能为空（例如只靠电表判断运行的空压机）")
+    points: list[RuleLibPoint] = _F("能用来做规则的读数；可能为空（例如只靠电表判断运行的空压机）")
 
 
-class LibraryOut(BaseModel):
+class RuleLibraryOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"devices": [{"id": 3, "code": "ai8-01", "name": "出口总管压力变送器", "states": ["offline"], "points": [
         {"key": "p_outlet", "name": "出口压力", "unit": "MPa", "range": [0, 1.6], "interval_s": 1}]}]}]})
-    devices: list[LibDevice] = _F("本站在用、至少能做一种规则的设备")
+    devices: list[RuleLibDevice] = _F("本站在用、至少能做一种规则的设备")
 
 
 # ---------- 共用 ----------
@@ -311,7 +311,7 @@ def rule_get(station_id: Sid, rid: Rid, request: Request):
         return rule_out(c, st, rid, sc, can_edit(c, request, st))
 
 
-@router.get(BASE + "/library", tags=[T.AUTOMATION], response_model=LibraryOut, summary="搭建页下拉：设备和读数", responses=_errs(), openapi_extra=_doc(True))
+@router.get(BASE + "/library", tags=[T.AUTOMATION], response_model=RuleLibraryOut, summary="搭建页下拉：设备和读数", responses=_errs(), openapi_extra=_doc(True))
 def rule_library(station_id: Sid, request: Request):
     """本站在用设备、能判断的状态、能用来做规则的读数（不含自定义点）。只给能改规则的人。"""
     with A.pool.connection() as c:
@@ -329,7 +329,7 @@ def rule_library(station_id: Sid, request: Request):
 # ---------- 写 ----------
 @router.post(BASE + "/rules", tags=[T.AUTOMATION], response_model=RuleOut, status_code=201, summary="新建规则",
              responses=_errs(_409="同一项目已有同名规则（already_exists）", _413="内容超过 64 KB"), openapi_extra=_doc(True))
-def rule_create(station_id: Sid, body: CreateBody, request: Request):
+def rule_create(station_id: Sid, body: RuleCreateBody, request: Request):
     """建成草稿，不生效。审计 automation.rule_create。"""
     content = _jsonb(body.content if body.content is not None else {"schema": rule_schema.SCHEMA})
     with A.pool.connection() as c, c.transaction():
@@ -349,7 +349,7 @@ def rule_create(station_id: Sid, body: CreateBody, request: Request):
 
 @router.patch(BASE + "/rules/{rid}", tags=[T.AUTOMATION], response_model=RuleOut, summary="规则改名",
               responses=_errs(_409="同一项目已有同名规则（already_exists）"), openapi_extra=_doc(True))
-def rule_rename(station_id: Sid, rid: Rid, body: RenameBody, request: Request):
+def rule_rename(station_id: Sid, rid: Rid, body: RuleRenameBody, request: Request):
     """名字不分版本，改了立即生效，历史告警也显示新名字。审计 automation.rule_rename。"""
     with A.pool.connection() as c, c.transaction():
         st, sc = station(c, request, True)
@@ -364,9 +364,9 @@ def rule_rename(station_id: Sid, rid: Rid, body: RenameBody, request: Request):
         return rule_out(c, st, rid, sc, True)
 
 
-@router.put(BASE + "/rules/{rid}/draft", tags=[T.AUTOMATION], response_model=Draft, summary="存规则草稿",
+@router.put(BASE + "/rules/{rid}/draft", tags=[T.AUTOMATION], response_model=RuleDraft, summary="存规则草稿",
             responses=_errs(_409="draft_rev 不是最新（draft_conflict，detail 带对方和时间）", _413="内容超过 64 KB"), openapi_extra=_doc(True))
-def rule_draft_save(station_id: Sid, rid: Rid, body: DraftBody, request: Request):
+def rule_draft_save(station_id: Sid, rid: Rid, body: RuleDraftBody, request: Request):
     """整份替换（搭建页自动保存）。没填完、有错也存，问题在返回的清单里。现行版本不受影响。
     审计 automation.rule_draft_save：同一个人接着改，10 分钟内只记一条。"""
     content = _jsonb(body.content)
@@ -402,7 +402,7 @@ def rule_draft_discard(station_id: Sid, rid: Rid, request: Request, draft_rev: R
         return rule_out(c, st, rid, sc, True)
 
 
-@router.delete(BASE + "/rules/{rid}", tags=[T.AUTOMATION], response_model=Ok, summary="删除没发布过的规则",
+@router.delete(BASE + "/rules/{rid}", tags=[T.AUTOMATION], response_model=RuleOk, summary="删除没发布过的规则",
                responses=_errs(_409="draft_rev 不是最新（draft_conflict）；规则发布过，只能停用（conflict）"), openapi_extra=_doc(True))
 def rule_delete(station_id: Sid, rid: Rid, request: Request, draft_rev: Rev):
     """真删，不能恢复，名字可以再用。发布过的规则删不掉：历史告警靠它的编号显示规则名。审计 automation.rule_delete（带删除时的一句人话）。"""
