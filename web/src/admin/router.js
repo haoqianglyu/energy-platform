@@ -33,6 +33,7 @@ const AlarmDetail = () => import('./views/AlarmDetail.vue')
 const Maintenance = () => import('./views/Maintenance.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
 const BrandPage = () => import('./views/BrandPage.vue')
+const Rollout = () => import('./views/Rollout.vue')
 const Ota = () => import('./views/Ota.vue')   // 网关远程升级
 const TwinEditor = () => import('./views/TwinEditorGate.vue')   // 孪生图编辑器：门口先看宽度和权限，编辑器本体再按需分包（编辑器设计 §5）
 
@@ -60,6 +61,7 @@ export const router = createRouter({
       { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       { path: 'models/:id(\\d+)/imports/:iid(\\d+)', name: 'profile-import', component: ProfileImport, meta: { title: 'AI 导入点表', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       { path: 'model-reviews/:id(\\d+)', name: 'model-review', component: ModelReview, meta: { title: '审核型号', cap: 'models', gated: true, nav: NAV.find((n) => n.name === 'model-reviews') } },
+      { path: 'gateway-ota/:id(\\d+)', name: 'gateway-rollout', component: Rollout, meta: { title: '升级任务', cap: 'gateways', gated: true, nav: NAV.find((n) => n.name === 'gateway-ota') } },
       // 我的账号：从用户菜单进入，不在侧栏
       // 硬件详情（原设备库的设备详情，P1-10 改名）：不进菜单，从项目设备列表、设备台账点资产编码进；侧栏高亮挂在设备台账上。旧链接 /registry/:id 转过来
       { path: 'hardware/:id(\\d+)', name: 'asset', component: AssetDetail, meta: { title: '硬件详情', cap: 'registry', nav: NAV.find((n) => n.name === 'devices') } },

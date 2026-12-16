@@ -1,6 +1,7 @@
 <script setup>
 // 网关抽屉「程序升级」：支不支持远程升级、两个槽位的版本、最近几次升级。只看不操作。开关关、不是平台管理员时整块不出。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { api } from '../../api.js'
 import { me } from '../../me.js'
@@ -43,7 +44,7 @@ const shown = computed(() => (all.value ? d.value.history : d.value.history.slic
       </dl>
       <ul v-if="d.history.length" class="flex flex-col divide-y rounded-md border" data-testid="drawer-ota-history">
         <li v-for="x in shown" :key="x.rollout_id" class="flex flex-col gap-0.5 px-3 py-2">
-          <span class="flex items-center justify-between gap-3"><span class="tabular-nums">{{ x.from_version || '—' }} → {{ x.to_version }}</span><span class="ac-badge shrink-0" :data-ac="T_TONE[x.status]">{{ T_STATUS[x.status] || x.status }}</span></span>
+          <span class="flex items-center justify-between gap-3"><RouterLink :to="`/gateway-ota/${x.rollout_id}`" class="inline-flex min-h-10 items-center tabular-nums underline underline-offset-4">{{ x.from_version || '—' }} → {{ x.to_version }}</RouterLink><span class="ac-badge shrink-0" :data-ac="T_TONE[x.status]">{{ T_STATUS[x.status] || x.status }}</span></span>
           <span v-if="x.finished_at || x.reason" class="text-xs break-words text-muted-foreground">{{ [subTime(x.finished_at), x.reason].filter(Boolean).join('，') }}</span>
         </li>
       </ul>

@@ -15,7 +15,7 @@ const DONE = { status: 'confirmed', sent_at: ago(30), switched_at: ago(29), fini
 const ro = (id, status, stage, sizes, h, targets, x = {}) => ({ id, release_id: 2, release_version: '0.4.1', status, stage, stage_sizes: sizes, pause_reason: '', note: '', window_start: '10:00', window_end: '16:00', allow_downgrade: false,
   created_by_name: '平台管理员', created_at: ago(h), started_at: stage ? ago(h - 1) : null, finished_at: null, targets, ...x })
 otaDb.rollouts = [
-  ro(2, 'paused', 2, [1, 4, 7], 32, [tgt(0, 1, DONE), tgt(1, 2, { ...DONE, needs_review: true, reason: '数据质量变差：成功率从 99.8% 降到 96.1%' }), tgt(2, 2, { status: 'rolled_back', reason: '串口总线 rs485-a 试运行里一直读不到数，升级前是正常的', sent_at: ago(3), switched_at: ago(2), finished_at: ago(1) }),
+  ro(2, 'paused', 2, [1, 4, 7], 32, [tgt(0, 1, DONE), tgt(1, 2, { ...DONE, needs_review: true, report: { result: 'committed', stats: { baseline: { ratio: 0.998 }, trial: { ratio: 0.961 } } } }), tgt(2, 2, { status: 'rolled_back', reason: '串口总线 rs485-a 试运行里一直读不到数，升级前是正常的', sent_at: ago(3), switched_at: ago(2), finished_at: ago(1) }),
     tgt(3, 2, { status: 'trial', phase: 'trial', sent_at: ago(1), switched_at: ago(0.3) }), tgt(4, 3), tgt(5, 3, { online: false }), tgt(6, 3)], { pause_reason: '网关 gw-demo-02 已退回旧版本：串口总线 rs485-a 试运行里一直读不到数，升级前是正常的', note: '先在演示项目走一遍' }),
   ro(1, 'done', 1, [1], 80, [tgt(0, 1, { ...DONE, to_version: '0.4.0', from_version: '0.4.0' })], { release_id: 1, release_version: '0.4.0', finished_at: ago(50) })]
 const brief = ({ targets, ...r }) => ({ ...r, counts: targets.reduce((c, t) => ({ ...c, [t.status]: (c[t.status] || 0) + 1 }), {}) })
@@ -25,6 +25,28 @@ function plan(b) {      // 没有照搬后端那套规则，只给页面一份�
   const row = (t) => ({ gateway_id: t.gateway_id, name: t.name, station_name: t.station_name })
   return { release_version: otaDb.releases.find((r) => r.id === b.release_id).version, stage_sizes: [1, 3, 5], targets: ids.map((i, k) => { const t = tgt(i, k < 1 ? 1 : k < 3 ? 2 : 3); return { ...row(t), from_version: '0.4.0', online: i !== 3, stage: t.stage, downgrade: false } }),
     excluded: [{ ...row(tgt(5, 1)), reason_code: 'no_ota', reason: '网关没有开启远程升级，或程序太旧，要先到现场手工升一次' }, { ...row(tgt(6, 1)), reason_code: 'same_version', reason: '已经是 0.4.1' }] }
+}
+const detail = (r) => {
+  const mine = r.targets.filter((t) => t.stage === r.stage), n = mine.filter((t) => ['queued', 'sent', 'waiting', 'accepted', 'trial'].includes(t.status)).length, why = []
+  if (r.status === 'running' && r.stage < r.stage_sizes.length) {
+    if (n) why.push(`这一批还有 ${n} 台没出结果`)
+    if (mine.some((t) => t.status === 'rolled_back')) why.push('这一批有 1 台没升成，先重试或处理')
+    if (r.targets.some((t) => t.needs_review)) why.push('有 1 台升完数据变差，要先看过')
+  }
+  return { ...brief(r), targets: r.targets, can_advance: r.status === 'running' && r.stage < r.stage_sizes.length && !why.length, advance_blockers: why, soak_until: null }
+}
+/** 详情和各个动作：只改状态，不模拟网关往前走 */
+function act(r, [, , k, gw, sub], body) {
+  if (!r) return err(404, '升级任务不存在', 'not_found')
+  if (!k) return ok(detail(r))
+  const t = gw && r.targets.find((x) => x.gateway_id === gw)
+  if (sub === 'reviewed') return ok(Object.assign(t, { needs_review: false }))
+  if (sub === 'retry') return body.confirm === gw ? ok(Object.assign(t, { status: 'queued', reason: '', finished_at: null })) : err(400, '请输入网关编号确认', 'confirm_required')
+  if (k !== 'pause' && body.confirm !== r.release_version) return err(400, '请输入版本号确认', 'confirm_required')
+  if (k === 'start' || k === 'advance') { r.stage++; r.started_at ||= new Date().toISOString(); for (const x of r.targets) if (x.stage === r.stage) x.status = 'queued' }
+  Object.assign(r, { status: { pause: 'paused', cancel: 'cancelled' }[k] || 'running', pause_reason: k === 'pause' ? `管理员暂停：${body.reason}` : '' })
+  if (k === 'cancel') { r.finished_at = new Date().toISOString(); for (const x of r.targets) if (['pending', 'queued'].includes(x.status)) x.status = 'cancelled' }
+  return ok(detail(r))
 }
 const page = (rows, q) => { const n = +(q.get('page_size') || 20), p = +(q.get('page') || 1); return ok({ items: rows.slice((p - 1) * n, p * n), page: p, page_size: n, total: rows.length }) }
 
@@ -54,6 +76,8 @@ export function otaApi(method, p, q, body, me) {
     otaDb.rollouts.unshift(r)
     return ok(brief(r), 201)
   }
+  const o = p.match(/^\/admin\/ota\/rollouts\/(\d+)(?:\/(\w+)(?:\/([^/]+)\/(\w+))?)?$/)
+  if (o) return act(otaDb.rollouts.find((r) => r.id === +o[1]), o, body)
   let m = p.match(/^\/admin\/ota\/releases\/(\d+)\/(yank|artifacts\/([0-9a-f]{64}))$/)
   const r = m && otaDb.releases.find((x) => x.id === +m[1])
   if (!r) return err(404, '版本不存在', 'not_found')

@@ -289,6 +289,10 @@ export const api = {
   rollouts: (params = {}) => req('GET', `/admin/ota/rollouts?${qs(params)}`),
   previewRollout: (b) => req('POST', '/admin/ota/rollouts/preview', b),
   createRollout: (b) => req('POST', '/admin/ota/rollouts', b),
+  rollout: (id) => req('GET', `/admin/ota/rollouts/${id}`),
+  rolloutAct: (id, act, b) => req('POST', `/admin/ota/rollouts/${id}/${act}`, b),   // act = start / advance / pause / resume / cancel
+  retryRolloutTarget: (id, gw, b) => req('POST', `/admin/ota/rollouts/${id}/targets/${gw}/retry`, b),
+  reviewRolloutTarget: (id, gw, b) => req('POST', `/admin/ota/rollouts/${id}/targets/${gw}/reviewed`, b),
   gatewayOta: (id) => req('GET', `/admin/gateways/${id}/ota`),
   exportAudit,
 }
