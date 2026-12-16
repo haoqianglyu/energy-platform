@@ -525,6 +525,9 @@ def cmd_selftest(cfg: dict) -> int:
         try:
             if b.format not in READS:
                 raise SystemExit(f"这个版本读不了格式 {b.format} 的缓存库")
+            if b.gateway_id != cfg["gateway_id"]:   # 启动时也会查（Buffer），不在这里说，就要等切换完才发现起不来
+                raise SystemExit(f"缓存库 {path} 是网关 {b.gateway_id} 的，配置里是 {cfg['gateway_id']}。里面可能有还没上传的数据："
+                                 f"先停采集（systemctl stop newco-gateway），把 {path} 连同 -wal、-shm 改名留好，再重来")
             b.backlog()                # 两张表都读一下；不用 count()，它扫全表，库大盘慢时会超过升级器给的 60 秒
         finally:
             b.close()

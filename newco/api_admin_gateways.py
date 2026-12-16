@@ -400,13 +400,13 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
     """开通包：config.yaml（gateway.py 可直接读）、site.yaml（站点骨架）、mqtt-password、README.txt，
     服务端配了平台公钥时另带 platform-pubkey（只有公钥）。不落盘，只在这一次响应里。
     config_source = db（平台管理）→ config.yaml 写 cloud 模式，不带 driver / site_config（云端模式不允许本机覆盖）；yaml → local。
-    `sudo sh deploy/gateway/install.sh --bundle <解压目录>` 装到 /etc/newco-gateway/（Codex 审 PR #33：原包缺 site_config 起不来）。"""
+    `sudo sh install.sh --package <程序包> --manifest <发布清单> --bundle <解压目录>` 装到 /etc/newco-gateway/（Codex 审 PR #33：原包缺 site_config 起不来）。"""
     host, port, tls = mqtt
     cloud = gw["config_source"] == "db"
     q = lambda v: json.dumps(v, ensure_ascii=False)   # noqa: E731  JSON 字符串是合法的 YAML 标量
     cfg = "\n".join([
         f"# 刻度云网关开通包 · {gw['id']} · {issued_at.isoformat()}",
-        "# 安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>（config.yaml / site.yaml / mqtt-password 装到 /etc/newco-gateway/）",
+        "# 安装：sudo sh install.sh --package <程序包> --manifest <发布清单> --bundle <本包解压目录>（config.yaml / site.yaml / mqtt-password 装到 /etc/newco-gateway/）",
         f"gateway_id: {q(gw['id'])}", f"site: {q(gw['project']['code'])}", f"tenant: {q(tenant)}",
         *(["config_source: cloud   # 平台管理（db）：只收平台签名下发的配置，用 /etc/newco-gateway/platform-pubkey 验签"] if cloud else [
             f"site_config: {SITE_PATH}   # 站点配置（总线 / 设备）；本包带空骨架，现场按实物补",
@@ -421,7 +421,7 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
         f"gateway: {{ id: {q(gw['id'])}, tenant: {q(tenant)}, site: {q(gw['project']['code'])}, poll_interval_s: 1 }}", "",
         "buses: []", "devices: []", ""])
     readme = (f"网关 {gw['id']}（{gw['name']}）开通包\n\n"
-              "安装：sudo sh deploy/gateway/install.sh --bundle <本包 zip 或解压目录>（给 zip 时装成功后自动删掉 zip；要保留加 --keep-bundle）\n"
+              "安装：sudo sh install.sh --package <程序包> --manifest <发布清单> --bundle <本包 zip 或解压目录>（给 zip 时装成功后自动删掉 zip；要保留加 --keep-bundle）\n"
               "已装过、要换模式（本机 ⇄ 平台管理）：再加 --reconfigure（只换 config.yaml / 密码 / 公钥，现场 site.yaml 保留），装完网关自动重启\n\n"
               f"- config.yaml：网关配置（gateway_id / 云端 MQTT{'；平台管理 cloud 模式' if cloud else ' / site_config；本机 local 模式'}），装到 /etc/newco-gateway/config.yaml\n"
               "- site.yaml：站点配置骨架（无总线 / 设备），装到 /etc/newco-gateway/site.yaml\n"

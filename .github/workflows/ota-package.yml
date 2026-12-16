@@ -10,6 +10,7 @@ on:
       - deploy/gateway/**
       - requirements-gateway.*
       - scripts/ota-build.py
+      - tests/gateway-install/**
       - .github/workflows/ota-package.yml
 
 permissions:
@@ -23,7 +24,7 @@ jobs:
   package:
     name: ota-package (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -56,3 +57,26 @@ jobs:
             python3 -I -B current/bin/ota selftest
             python3 -I -B current/bin/gateway --selftest /config.yaml
             SIM_FAULTS_PATH=/tmp/faults.json python3 -I -B current/bin/sim-lab fault'
+      - name: install.sh on a systemd container (fresh, migrate, restore, upgrade, crash loop)
+        env:
+          OLD: 9bd04d73d30e4def1293bd73ad9c5d1e7920058c      # 旧布局 install.sh 的最后一版附近，用来造一台要迁移的网关
+        run: |
+          git fetch -q --depth 1 origin "$OLD" && mkdir "$RUNNER_TEMP/old" && git archive "$OLD" | tar -x -C "$RUNNER_TEMP/old"
+          mkdir "$RUNNER_TEMP/kit" && cp deploy/gateway/install.sh deploy/gateway/guard.sh newco/gwinstall_cfg.py config/ota-release-keys.json "$RUNNER_TEMP/kit/"
+          git config user.name ci && git config user.email ci@example.invalid
+          pack() {
+            git commit -qam "$1" && python -I scripts/ota-build.py --wheels "$RUNNER_TEMP/wheels" --out "$RUNNER_TEMP/pkg/$1"
+          }
+          sed -i 's/^VERSION = "[^"]*"/VERSION = "90.0.1"/' newco/gateway.py && pack v1
+          sed -i 's/^VERSION = "[^"]*"/VERSION = "90.0.2"/' newco/gateway.py && pack v2
+          sed -i 's/^VERSION = "[^"]*"/VERSION = "90.0.3"/; s/^def run(cfg: dict) -> None:$/&\n    raise RuntimeError("故意的")/' newco/gateway.py && pack bad
+          docker build -q -t gw tests/gateway-install
+          docker run -d --name gw --privileged --cgroupns=private --tmpfs /run --tmpfs /tmp:exec -v "$RUNNER_TEMP/old:/old:ro" -v "$RUNNER_TEMP/kit:/kit:ro" \
+            -v "$RUNNER_TEMP/pkg:/pkg:ro" -v "$PWD/tests/gateway-install:/t:ro" gw
+          for _ in $(seq 60); do
+            st=$(docker exec gw systemctl is-system-running 2>/dev/null || true)
+            case "$st" in running|degraded) break ;; esac
+            sleep 1
+          done
+          echo "systemd: $st"
+          docker exec gw bash /t/run.sh

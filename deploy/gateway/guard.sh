@@ -60,6 +60,10 @@ pre() {
   say "没有一个完整的槽位"
 }
 
+link_app() {   # 旧开通包的 site.yaml 把点表写死在 $P/app/config/：install.sh 换这个链接时断电，开机补上
+  if [ ! -e "$P/app" ] && [ ! -L "$P/app" ] && [ -d "$P/current/app" ]; then ln -s current/app "$P/app" && say "补上兼容链接 app"; fi
+}
+
 tick() {
   if [ "$(size "$S/since-switch")" -lt 1440 ]; then printf x >> "$S/since-switch"; fi
   if [ -d "$S/trial" ]; then
@@ -74,7 +78,7 @@ tick() {
 }
 
 case "${1:-}" in
-  pre) pre ;;
+  pre) pre; link_app ;;
   tick) tick ;;
   *) echo "用法：guard pre|tick" >&2; exit 2 ;;
 esac

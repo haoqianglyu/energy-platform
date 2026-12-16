@@ -57,6 +57,19 @@ class GuardTest(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         return self.calls.read_text().splitlines()
 
+    def test_compat_link_is_restored(self):
+        """install.sh 挪开旧程序、还没建兼容链接就断电：启动前补上。已经有的（目录或链接）不碰。"""
+        app = self.lay.prefix / "app"
+        self.guard("pre")
+        self.assertFalse(app.is_symlink())                     # 槽位里没有 app/，没什么可指的
+        (self.lay.slot("a") / "app").mkdir()
+        self.guard("pre")
+        self.assertEqual(os.readlink(app), "current/app")
+        app.unlink()
+        app.mkdir()
+        self.guard("pre")
+        self.assertFalse(app.is_symlink())
+
     def starts(self, n, ran=7):
         """采集服务连着启动 n 次，每次只跑 ran 秒。"""
         out = []
