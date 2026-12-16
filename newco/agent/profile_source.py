@@ -4,7 +4,8 @@
   连着一大段都像漏行、又多半不是测点的（下面接着的故障码表），只补一行说明有多少行。AI 出了这一行只是没写地址的，把地址填进去（addr_filled）。
   查不出的：整张表一行都没认出来、同样写法认出来不到 MIN_SEEN 行、地址不在行首 HEAD_WORDS 个词里、离认出来的地址超过 NEAR。
 - 错行：地址和它引用的原文对不上（addr_source）；表格里名称和地址不在同一行（row_mismatch）。
-- 猜的单位、字节序：整个范围的原文里都没有这个写法的标 not_in_text（「转速」没写单位，AI 会补 rpm，两遍补得一样、把握还不低）。
+- 猜的单位、字节序：这一行引用的原文（字节序看整个范围）里没有这个写法的标 not_in_text（「转速」没写单位，AI 会补 rpm，两遍补得一样、把握还不低）。
+- 漏写的倍率：倍率空着（按 1 算），引用的原文却像写了换算（「1～9999 代表 0.1～999.9」），标 scale_unsaid。
 - 倍率方向不一：同一列写的都是放大倍数，有的行取了倒数、有的照抄，两边都标 scale_mixed（评测里有多数行都抄错的，不能只标少的）。"""
 from __future__ import annotations
 
@@ -197,18 +198,33 @@ def _mixed(blocks: list[dict], rows: list[dict]) -> None:
 
 
 def _plain(s: str) -> str:
-    return re.sub(r"[°º˚]", "", s.translate(str.maketrans({"℃": "C", "℉": "F", "²": "2", "³": "3", "％": "%"}))).lower()
+    return re.sub(r"[°º˚]", "", s.translate(str.maketrans({"℃": "C", "℉": "F", "²": "2", "³": "3", "％": "%"})))
+
+
+# 原文里这些字母不是单位：地址（000A、2000H）、读写、相别、版本号
+NOT_UNIT = re.compile(r"(?<![0-9a-z.])(?:0x[0-9a-f]+|0[0-9a-f]{3,}h?|[0-9a-f]{4,}h|r\s*/\s*w|phase\s*[abc]|[abc]\s*phase|[abc]\s*相|v\d+(?:\.\d+)+)(?![0-9a-z])", re.I)
+CONVERT = re.compile(r"represent|代表|表示|(?:[×*]|(?<![0-9a-z])x)\s*0?\.\d|(?:[×*/÷]|(?<![0-9a-z])x)\s*10+(?!\d)|(?<![\d.])0\.0*[15](?!\d)", re.I)   # 像是写了换算
+
+
+def _cited(blocks: list[dict], row: dict) -> str:
+    """这一行各格引用过的原文（块不重复）。"""
+    return "\n".join(blocks[i]["text"] for i in sorted({s["b"] for c in row["cells"].values() for s in [*c["src"], *c.get("alt_src", [])]}))
 
 
 def _unsaid(blocks: list[dict], lines: list[list[int]], rows: list[dict]) -> None:
-    text = _plain("\n".join(" ".join(blocks[i]["text"] for i in r) for r in lines))
-    said: dict = {}
+    """猜的单位、字节序；原文像写了换算、倍率却空着的。单位只看这一行引用的原文；字节序常写在别处，看整个范围。"""
+    whole = _plain("\n".join(" ".join(blocks[i]["text"] for i in r) for r in lines)).lower()
     for r in rows:
-        for f in ("unit", "order"):
-            if isinstance(v := _v(r, f), str) and (w := "".join(_plain(v).split())):
-                if w not in said:   # 前后不能连着字母：「V」不能拿 Voltage 当依据；中间隔着空格的也算
-                    said[w] = bool(re.search(r"(?<![a-z])" + r"\s*".join(map(re.escape, w)) + r"(?![a-z])", text))
-                if not said[w]:
+        cited = _cited(blocks, r)
+        if _v(r, "scale") is None and _v(r, "addr") is not None and CONVERT.search(cited):
+            _flag(r["cells"]["scale"], "scale_unsaid")
+        for f, text in (("unit", _plain(NOT_UNIT.sub(" ", cited))), ("order", whole)):
+            if isinstance(v := _v(r, f), str) and v:
+                w = "".join(_plain(v).split()) or v
+                if len(w) > 1:   # 一个字母的分大小写：「a」是冠词
+                    w, text = w.lower(), text.lower()
+                # 前后不能连着字母：「V」不能拿 Voltage 当依据；中间隔着空格的也算
+                if not re.search(r"(?<![A-Za-z])" + r"\s*".join(map(re.escape, w)) + r"(?![A-Za-z])", text if w != v or w.isascii() else cited):
                     _flag(r["cells"][f], "not_in_text")
 
 

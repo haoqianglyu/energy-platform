@@ -7,8 +7,8 @@
 每次调用后 on_call 记下累计用量（也借此发现任务已被取消）。
 result（给 P2-30a / 前端）：{"version": 1, "model", "passes": 2, "chunks", "rows": [{"cells": {字段: 格}, "flag"?: ["one_pass" | "ambiguous" | "no_source" | "missed"]}],
 "calls": [{"chunk", "pass", "prompt_tokens", "completion_tokens", "cost_cny", "est"?: true, "out"?: 模型原话}]}（原话只留在库里排查用，接口不返回）。格 = {"v": 值（字符串 / 数字 / null）,
-"conf": 0–1（两遍取小）, "confs"?: [第一遍, 第二遍]（两遍不同才有）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | "from_note" | "addr_source" | "row_mismatch" | "scale_mixed" | "not_in_text" | 行的 flag]}。
-missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch、addr_filled、scale_mixed、not_in_text 由 profile_source 对照原文标出。
+"conf": 0–1（两遍取小）, "confs"?: [第一遍, 第二遍]（两遍不同才有）, "src": [{"b": extracted.blocks 下标, ...位置}], "alt"?: 第二遍的值, "alt_src"?: 第二遍的出处, "flag"?: ["disagree" | "low_conf" | "from_note" | "addr_source" | "row_mismatch" | "scale_mixed" | "not_in_text" | "scale_unsaid" | 行的 flag]}。
+missed（AI 漏掉、照原文补的占位行）、addr_source、row_mismatch、addr_filled、scale_mixed、not_in_text、scale_unsaid 由 profile_source 对照原文标出。
 """
 from __future__ import annotations
 
@@ -183,9 +183,11 @@ NOTE = re.compile(r"^\W*(?:注|备注|说明|notes?\b|remarks?\b)|倍率|系数|
                   r"功能码\D{0,6}(?:0x)?0?[34](?!\d)|0?[34]\s*号功能码|func(?:tion)?(?:\s*code)?\b\D{0,8}(?:0x)?0?[34](?!\d)|scal(?:e|ing)\b|(?<!power )factor|signed|byte order|word order|addressing|[=＝].*(?:[×*÷]|/\s*\d)", re.I)
 
 
-ORDER = re.compile(r"(?<![a-z])(?:abcd|cdab|badc|dcba)(?![a-z])", re.I)
+ORDER = re.compile(r"(?<![a-z])(?:ab[ -]?cd|cd[ -]?ab|ba[ -]?dc|dc[ -]?ba)(?![a-z])", re.I)
+LOW_FIRST = re.compile(r"低字节?在前|low(?:er)?[- ](?:word|byte)[- ]first|little[- ]endian|(?:word|byte)[- ]?swap", re.I)   # 用文字写的另一种字节序
 SIGN = re.compile(r"(?:un)?signed", re.I)
-POINT_LINE = re.compile(r"\W*(?:0x[0-9a-f]+|[0-9a-f]{3,}h|\d{5,6})\b.*|.*\s(?:r|w|ro|rw|wo|r/w)\W*", re.I | re.S)   # 以地址开头，或以读写结尾
+POINT_LINE = re.compile(r".*\s(?:r|w|ro|rw|wo|r/w)\W*", re.I | re.S)   # 以读写列结尾的是测点行
+ADDR_LINE = re.compile(r"\W*(?:0x[0-9a-f]+|[0-9a-f]{3,}h|\d{5,6})(?![0-9a-z])", re.I)
 NOTE_HEAD = re.compile(r"\W*(?:注|备注|说明|notes?\b|remarks?\b)", re.I)
 NOTE_CONT = 3             # PDF、Word 的一条注释最多往下接这么多行
 
@@ -193,7 +195,7 @@ NOTE_CONT = 3             # PDF、Word 的一条注释最多往下接这么多�
 class Index:
     """圈的范围里的块按行归拢（Excel、Word 表格同一行的几格算一行，按原文顺序），注释行先找好：每片都要查，大表不能每次从头扫。
     tail：注释从哪行起、带到哪行止（一条注折成几行的，要紧的话常在后面的行里）。order：整个范围里只写了一种字节序时，写它的那几条注释
-    （管整份说明书，离多远都带；写了几种的分不清管哪张表，照旧只看附近）。"""
+    （同一区域里离多远都带，Word 正文里写的表格也带；Excel 别的工作表里的不带，可能是另一种设备。写了几种的分不清管哪张表，照旧只看附近）。"""
 
     def __init__(self, blocks: list[dict], keep: list[int]):
         rows: dict = {}
@@ -211,11 +213,11 @@ class Index:
         for n in self.hits:
             m = n
             while (NOTE_HEAD.match(text[n]) and "col" not in blocks[self.rows[n][0]] and m - n < NOTE_CONT and m + 1 < len(self.rows)
-                   and not re.search(r"[.。;；]\W*$", text[m]) and not NOTE_HEAD.match(text[m + 1]) and not POINT_LINE.fullmatch(text[m + 1])
+                   and not re.search(r"[.。;；]\W*$", text[m]) and not NOTE_HEAD.match(text[m + 1]) and not POINT_LINE.fullmatch(text[m + 1]) and not ADDR_LINE.match(text[m + 1])
                    and _area(blocks[self.rows[m + 1][0]]) == _area(blocks[self.rows[n][0]]) and "col" not in blocks[self.rows[m + 1][0]]):
                 m += 1
             self.tail[n] = m
-        kinds = {m.upper() for t in text for m in ORDER.findall(t)}
+        kinds = {re.sub(r"[ -]", "", m).upper() for t in text for m in ORDER.findall(t)} | {"文字" for t in text if LOW_FIRST.search(t)}
         self.order = {n for n in self.hits if len(kinds) == 1 and any(ORDER.search(text[k]) for k in range(n, self.tail[n] + 1))}
 
 
@@ -236,7 +238,7 @@ def notes(blocks: list[dict], part: list[int], ix: Index) -> list[int]:
                 near |= {n} & set(ix.hits)
                 n += step
     out, size = {}, 0
-    for d, n in sorted((0 if n in near or n in ix.order else min(abs(n - lo), abs(n - hi)), n) for n in ok | near):
+    for d, n in sorted((-1 if n in ix.order else 0 if n in near else min(abs(n - lo), abs(n - hi)), n) for n in ok | near):
         if d > NOTE_LINES:
             break
         for end in dict.fromkeys((ix.tail[n], n)):   # 整条放不下就只带头一行；再放不下跳过，后面短的照带
