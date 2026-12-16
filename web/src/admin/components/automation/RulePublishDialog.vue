@@ -1,5 +1,5 @@
 <script setup>
-// 发布确认（设计图 4）。发布的就是打开时看到的那一份（带 draft_rev，别人又改过 → 409）。
+// 发布确认（设计图 4）。发布的就是打开时看到的那一份（带 draft_rev，别人又改过 → 409；带看到的状态和版本，刚被停用、回滚 → 409）。
 // at = { sid, rid }：给哪一次打开的规则开的。请求挂着时页面可能换成了别的规则，结果连 at 一起交回去，由搭建页认。
 // 结果用回调 prop（同 DisableRuleDialog）：请求挂着时弹窗可能已经关掉，emit 会丢。onFail 返回 true = 搭建页接手了。
 import { computed, ref, watch } from 'vue'
@@ -22,7 +22,7 @@ async function go() {
   if (busy.value || long.value) return
   const at = props.at, { name } = props.rule, mine = () => at === props.at
   busy.value = true; err.value = ''
-  try { props.onDone(await api.publishRule(at.sid, at.rid, props.rev, oneLine(note.value)), at) } catch (e) { if (!props.onFail(e, at, name)) err.value = ruleErr(e, '发布') } finally { if (mine()) busy.value = false }
+  try { props.onDone(await api.publishRule(at.sid, at.rid, props.rev, props.rule, oneLine(note.value)), at) } catch (e) { if (!props.onFail(e, at, name)) err.value = ruleErr(e, '发布') } finally { if (mine()) busy.value = false }
 }
 </script>
 <template>

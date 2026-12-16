@@ -178,10 +178,15 @@ function published(r, at) {
   if (at !== cur) return void toast.success(`「${r.rule.name}」已发布第 ${r.seq} 版`)
   pubOpen.value = false; show(r.rule); toast.success(`已发布第 ${r.seq} 版，从现在开始按它判断`)
 }
+/** 打开弹窗后规则被停用、回滚了：换成现在的样子。没读到不要紧，再点发布时还会重新读 */
+async function reread(at) {
+  const r = await api.rule(at.sid, at.rid).catch(() => null)
+  if (at === cur && r?.draft && r.draft.rev === saver.value.rev && !saver.value.dirty()) { rule.value = r; take(r.draft) }
+}
 /** 返回 true = 这边处理了，弹窗关掉 */
 function notPublished(e, at, name) {
   if (at !== cur) { toast.error(`「${name}」没有发布：${draftConflict(e) ? '别人刚改过草稿。' : ruleErr(e, '发布')}`); return true }
-  if (e?.code === 'rule_invalid') { issues.value = e.items || []; toast.error('设备或读数刚变了，有地方要改，没有发布') } else if (!conflicted(e)) return false
+  if (e?.code === 'state_changed') { toast.error(ruleErr(e, '发布')); reread(at) } else if (e?.code === 'rule_invalid') { issues.value = e.items || []; toast.error('设备或读数刚变了，有地方要改，没有发布') } else if (!conflicted(e)) return false
   pubOpen.value = false; return true
 }
 async function drop() {

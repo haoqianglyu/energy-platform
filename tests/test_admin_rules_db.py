@@ -44,6 +44,12 @@ class StaticTest(unittest.TestCase):
         R._jsonb({"a": "\\u0000 是字面的反斜杠"})
 
 
+def seen(q, rid) -> dict:
+    """发布要带的「上次读到的状态和版本」，取库里现在的。q（sql，参数……）→ 一行。"""
+    r = q("SELECT r.status, v.seq FROM auto_rule r LEFT JOIN auto_rule_version v ON v.id = r.published_id WHERE r.id = %s", rid) or ("draft", None)
+    return {"seen_status": r[0], "seen_seq": r[1]}
+
+
 class RulesApiBase(unittest.TestCase):
     """建两个服务商、两个站、各种角色和一台有读数的设备；R4b 的用例也用。"""
     @classmethod
@@ -101,6 +107,8 @@ class RulesApiBase(unittest.TestCase):
         cl.cookies.set(self.auth.COOKIE, self.tok[who])
         if body is not None:
             kw["json"] = body
+            if path.endswith("/publish") and "draft_rev" in body and "seen_status" not in body:   # 没写看到的状态：就当看到的是最新的
+                kw["json"] = {**seen(self.q, path.split("/")[-2]), **body}
         r = cl.request(method, path if path.startswith("/api") else f"/api/admin/projects/{sid or self.s1}/automation{path}", **kw)
         if want:
             self.assertEqual(r.status_code, want, f"{who} {method} {path}: {r.text}")
@@ -470,8 +478,8 @@ class ConcurrentBase(unittest.TestCase):
             vid = self.su.execute("INSERT INTO auto_rule_version (rule_id, station_id, seq, content, sentence) VALUES (%s, %s, 1, '{}', 'zz') RETURNING id", (self.rid, self.sid)).fetchone()[0]
             self.su.execute("UPDATE auto_rule SET status = 'enabled', published_id = %s, draft_base_id = %s WHERE id = %s", (vid, vid, self.rid))
 
-    def together(self, calls, station=False):
-        """calls：（方法，路径，请求体[，规则 id]）或 'disable'（停用函数）。station = 占站锁，不占规则行。返回各自的状态码（停用成功 = 200）。"""
+    def together(self, calls, station=False, in_turn=False):
+        """calls：（方法，路径，请求体[，规则 id]）或 'disable'（停用函数）。station = 占站锁，不占规则行。in_turn = 一个排上队了再发下一个，按 calls 的先后拿锁。返回各自的状态码（停用成功 = 200）。"""
         import psycopg
         from fastapi.testclient import TestClient
         from psycopg_pool import ConnectionPool
@@ -494,10 +502,12 @@ class ConcurrentBase(unittest.TestCase):
                     lock_alarm_eval(hold, self.sid)
                 else:
                     hold.execute("SELECT 1 FROM auto_rule WHERE id = %s FOR UPDATE", (self.rid,))
-                jobs, end, waiting = [ex.submit(one, x) for x in calls], time.monotonic() + 20, 0
-                while waiting < n and time.monotonic() < end:
-                    time.sleep(0.05)
-                    waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = %s AND wait_event_type = 'Lock'", (app,)).fetchone()[0]
+                jobs, end, waiting = [], time.monotonic() + 20, 0
+                for k, x in enumerate(calls, 1):
+                    jobs.append(ex.submit(one, x))
+                    while waiting < k and (in_turn or k == n) and time.monotonic() < end:
+                        time.sleep(0.05)
+                        waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = %s AND wait_event_type = 'Lock'", (app,)).fetchone()[0]
             self.assertEqual(waiting, n, "请求没有全部排队等锁，并发没造出来")
             return [j.result(timeout=20) for j in jobs]   # 死锁会在这里变成 500 或抛错
 

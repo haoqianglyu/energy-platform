@@ -143,6 +143,8 @@ export function rulesApi(method, p, q, body, me, visible) {
   if (m[3] === 'publish') {
     if (stale(body.draft_rev)) return stale(body.draft_rev)
     if (!r.draft) return err(409, '没有改动可以发布', 'state_changed')
+    if (body.seen_status !== r.status) return err(409, `${r.status === 'disabled' ? '规则刚被停用了' : '规则的状态刚变了'}，没有发布。请刷新，看过现在的情况再发布`, 'state_changed')
+    if (body.seen_seq !== (r.seq || null)) return err(409, `现行版本刚变成第 ${r.seq} 版，没有发布。请刷新，看过现在的情况再发布`, 'state_changed')
     if (check(r.draft).length) return err(422, check(r.draft), 'rule_invalid')
     Object.assign(r, { content: r.draft, draft: null, has_draft: false, rev: r.rev + 1, seq: (r.seq || 0) + 1, status: 'enabled', disabled_reason: null, disabled_by: null, disabled_at: null }); refresh(r)
     return ok({ seq: r.seq, summary: '', issues: [], rule: out(r) }, 201)

@@ -226,7 +226,7 @@ export const api = {
   saveRuleDraft: (sid, rid, draft_rev, content) => req('PUT', `/admin/projects/${sid}/automation/rules/${rid}/draft`, { draft_rev, content }),   // {rev, content, sentence, issues, by, at, base_seq}；409 用 draftConflict(e)
   discardRuleDraft: (sid, rid, draft_rev) => req('DELETE', `/admin/projects/${sid}/automation/rules/${rid}/draft?${qs({ draft_rev })}`),   // → 规则（回到现行版本）
   deleteRule: (sid, rid, draft_rev) => req('DELETE', `/admin/projects/${sid}/automation/rules/${rid}?${qs({ draft_rev })}`),   // 只删得掉从没发布过的
-  publishRule: (sid, rid, draft_rev, note) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/publish`, { draft_rev, note }),   // {seq, summary, issues, rule}；422 rule_invalid 的问题在 e.items
+  publishRule: (sid, rid, draft_rev, seen, note) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/publish`, { draft_rev, seen_status: seen.status, seen_seq: seen.seq, note }),   // seen = 用户看到的那条规则，状态或版本变了 → 409 state_changed。 {seq, summary, issues, rule}；422 rule_invalid 的问题在 e.items
   disableRule: (sid, rid, reason) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/disable`, { reason }),   // {ended, rule}
   enableRule: (sid, rid) => req('POST', `/admin/projects/${sid}/automation/rules/${rid}/enable`),
   // 孪生图页签（组态孪生图 PR-6；接口见 newco/api_admin_twin.py）。src = { source } 或 { seq }；写操作都带 draft_rev（409 draft_conflict）

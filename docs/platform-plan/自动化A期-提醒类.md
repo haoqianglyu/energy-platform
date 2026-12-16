@@ -165,7 +165,7 @@
 |---|---|---|
 | 新建 | `POST /api/admin/projects/{sid}/automation/rules` | 建 `auto_rule`（`draft`），可带 `template_version_id` + 参数 |
 | 存草稿 / 丢草稿 | `PUT / DELETE …/rules/{rid}/draft` | 丢草稿只用于发布过的规则；带 `draft_rev`，不一致 409（同 `api_admin_twin.py:473`） |
-| 发布 | `POST …/rules/{rid}/publish` | 全量校验 → 新版本（`seq` = max+1）→ `published_id` → 清草稿 → `enabled`；返回摘要和提醒；审计 `automation.rule_publish` |
+| 发布 | `POST …/rules/{rid}/publish` | 带 `draft_rev` 和看到的状态、版本（`seen_status`、`seen_seq`），不一致 409：停用、回滚不动 `draft_rev`，免得把别人刚停用的又启用；全量校验 → 新版本（`seq` = max+1）→ `published_id` → 清草稿 → `enabled`；返回摘要和提醒；审计 `automation.rule_publish` |
 | 版本列表 | `GET …/rules/{rid}/versions` | 页码分页 |
 | 回滚 | `POST …/rules/{rid}/rollback {seq, confirm}` | `confirm` = 规则名；用旧内容发新版本，`rollback_of`；旧内容先重跑校验 |
 | 停用 / 启用 | `POST …/rules/{rid}/disable {reason}`、`/enable` | 停用：同一事务里恢复本规则开着的告警、写 `auto_rule_run(kind = disabled, alarm_id)`、清状态；**这类恢复不发恢复通知**（§6.4）；启用：从 `idle` 重新计时 |
