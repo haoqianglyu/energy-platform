@@ -79,7 +79,10 @@ class Flow:
             s["progress"] = {"bytes": self.bytes, "size": t["art"]["size"]}
         if phase == "trial" and self.meter:
             s["elapsed_s"] = round(self.meter["s"])
-        write_atomic(self.status_file, json.dumps({**s, **kw}, ensure_ascii=False).encode())
+        try:
+            write_atomic(self.status_file, json.dumps({**s, **kw}, ensure_ascii=False).encode())
+        except OSError as e:                 # 磁盘满也不能挡住后面的事，尤其是回滚后的重启
+            log.error("状态没写成：%s", e)
         self.t_report = self.clock()
         return old + 1
 
