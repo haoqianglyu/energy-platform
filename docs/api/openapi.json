@@ -10089,7 +10089,7 @@
                 "type": "null"
               }
             ],
-            "description": "规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；非默认规格的额定参数抄到设备的 rated，规格指定了点表用法时按它取点表。不填 = 默认规格，和以前一样",
+            "description": "规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；额定参数抄到设备的 rated，规格指定了点表用法时按它取点表。不填 = 默认规格",
             "title": "Spec Id"
           }
         },
@@ -17888,7 +17888,7 @@
           },
           "rated": {
             "additionalProperties": true,
-            "description": "额定参数（配入时抄到设备的 rated；默认规格不抄）",
+            "description": "额定参数（配入时抄到设备的 rated）",
             "title": "Rated",
             "type": "object"
           },

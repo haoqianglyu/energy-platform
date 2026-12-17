@@ -44,6 +44,23 @@ describe('更换硬件', () => {
     expect(api.replaceConfigDevice).toHaveBeenCalledWith(9, { model: { model_id: 2, spec_id: 22, ownership: 'platform' }, old_to: 'repair' })
     expect(w.emitted('done')[0][0].result.spec_id).toBe(21)
   })
+  test('用闲置硬件：不替人预选设备原来的规格，选了才能提交', async () => {
+    const w = await open(DeviceReplaceDialog, { device: DEV, project: PROJECT })
+    const sel = w.findAllComponents({ name: 'SelectRoot' }).find((x) => x.props('modelValue') === 'new')
+    sel.vm.$emit('update:modelValue', '70'); await settle()
+    expect($('spec-hint').textContent).toContain('铭牌')
+    expect($('replace-missing').textContent).toContain('规格')
+    expect($('replace-ok').disabled).toBe(true)
+    w.findAllComponents({ name: 'SelectRoot' }).find((x) => x.props('modelValue') === '').vm.$emit('update:modelValue', 'asset'); await settle()
+    $('replace-ok').click(); await settle()
+    expect(api.replaceConfigDevice).toHaveBeenCalledWith(9, { asset_id: 70, old_to: 'repair' })   // 按台账记录的：不带 spec_id
+  })
+  test('新规格没填的参数列出来', async () => {
+    const w = await open(DeviceReplaceDialog, { device: { ...DEV, rated: { rated_kw: 37, drive: 'vsd', ct_ratio: 40 } }, project: PROJECT })
+    expect($('spec-lost')).toBeNull()
+    w.findAllComponents({ name: 'SelectRoot' }).find((x) => x.props('modelValue') === '22').vm.$emit('update:modelValue', '21'); await settle()
+    expect($('spec-lost').textContent).toContain('新规格没填额定功率、驱动方式，')
+  })
   test('规格没加载出来不能提交；型号停用了要重选', async () => {
     api.specs = async () => { throw new ApiError(503, '服务忙') }
     await open(DeviceReplaceDialog, { device: DEV, project: PROJECT })

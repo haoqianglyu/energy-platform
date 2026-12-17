@@ -8,23 +8,24 @@ from __future__ import annotations
 
 from . import category_forms
 
-ROLE = "role"
+SITE_KEYS = frozenset({"role", *category_forms.FORM_RATED_KEYS})   # 和开关 CATEGORY_FORMS 现在开没开无关：以前填的也不能丢
 
 
-def _site_keys() -> set[str]:
-    return {ROLE, *(category_forms.FORM_RATED_KEYS if category_forms.enabled() else ())}
+def bad_numbers(spec: dict | None) -> list[str]:
+    """规格里填了、但诊断没法当数算的额定参数键（写到设备上整站的实时页和诊断都会报错，写之前拦下）。"""
+    return [k for k in ("rated_kw", "fad_m3min", "tank_l") if k in (spec or {})
+            and (isinstance(spec[k], bool) or not isinstance(spec[k], (int, float)))]
 
 
 def replaced(rated: dict | None, spec: dict | None) -> dict:
     """换上另一个规格的硬件后的设备额定值：规格的 + 现场的。"""
-    return {**(spec or {}), **{k: v for k, v in (rated or {}).items() if k in _site_keys()}}
+    return {**(spec or {}), **{k: v for k, v in (rated or {}).items() if k in SITE_KEYS}}
 
 
 def synced(rated: dict | None, seen: dict | None, spec: dict | None) -> dict:
     """同步后的设备额定值：规格里删掉的键去掉，规格现有的键覆盖；规格从没管过的键、现场的键留着。"""
-    site = _site_keys()
-    keep = {k: v for k, v in (rated or {}).items() if k in site or k not in (seen or {})}
-    return {**keep, **{k: v for k, v in (spec or {}).items() if k not in site or k not in keep}}
+    keep = {k: v for k, v in (rated or {}).items() if k in SITE_KEYS or k not in (seen or {})}
+    return {**keep, **{k: v for k, v in (spec or {}).items() if k not in SITE_KEYS or k not in keep}}
 
 
 def pending(rated: dict | None, seen: dict | None, spec: dict | None) -> list[dict]:

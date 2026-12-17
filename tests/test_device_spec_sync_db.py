@@ -11,7 +11,8 @@ class DeviceSpecPureTest(unittest.TestCase):
         from newco import device_spec as S
         rated = {"rated_kw": 37, "fad_m3min": 6.2, "role": "备用", "ct_ratio": 40, "tank_l": 300}
         seen = {"rated_kw": 37, "fad_m3min": 6.2}
-        with mock.patch.dict(os.environ, {"CATEGORY_FORMS": "1"}):
+        for forms in ("1", "0"):   # 现场参数留不留和表单开关无关
+          with self.subTest(forms=forms), mock.patch.dict(os.environ, {"CATEGORY_FORMS": forms}):
             # 换硬件：旧硬件的参数不留，现场的留
             self.assertEqual(S.replaced(rated, {"rated_kw": 45, "ct_ratio": 100}), {"rated_kw": 45, "ct_ratio": 40, "role": "备用"})
             # 同步：规格删掉的去掉，规格没管过的留着，变比以现场的为准
@@ -130,6 +131,19 @@ class DeviceSpecDbTest(_Db, unittest.TestCase):
         self.post(r, "remove", {"confirm": r["code"]})
         self.su.execute("UPDATE device_asset SET status = 'repair' WHERE id = %s", (r["asset_id"],))
         self.post(r, "restore", {"asset_id": self.f["spare1"], "spec_id": x}, 409)
+
+    def test_old_device_without_spec_and_bad_numbers(self):
+        """没记规格的老设备同规格换硬件：补上规格，额定值不动，以后提示得出更新。额定功率不是数字的规格写不到设备上。"""
+        d = self.add()
+        self.su.execute("UPDATE device SET spec_id = NULL WHERE id = %s", (d["id"],))
+        self.su.execute("UPDATE device SET rated = '{\"rated_kw\": 10}' WHERE id = %s", (d["id"],))
+        r = self.post(d, "replace", {"asset_id": self.f["spare1"]})
+        self.assertEqual((r["rated"], r["spec_name"]), ({"rated_kw": 10}, "ZZB-P1"))
+        self.su.execute("UPDATE model_spec SET rated = '{\"rated_kw\": null}' WHERE suffix = '' AND model_id = %s", (self.f["m1"],))
+        up = self.cl.get(self.url).json()["items"][0]["spec_update"]
+        self.assertEqual(up["rated"], {"rated_kw": None})
+        self.assertIn("rated_kw", self.post(d, "sync-spec", {"rated": up["rated"]}, 422)["detail"])
+        self.assertEqual(self.cl.post(self.url, json={"code": "zz-s9", "name": "x", "model": {"model_id": self.f["m1"]}}).status_code, 422)
 
     def test_switch_off(self):
         d = self.add()

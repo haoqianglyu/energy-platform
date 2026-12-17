@@ -23,7 +23,7 @@ const props = defineProps({ device: { type: Object, default: null }, project: { 
 const emit = defineEmits(['close', 'done', 'stale'])
 
 const ASSET_N = 50
-const spec = ref('')   // 换上的那台是哪个规格（开关 MODEL_SPEC）：默认按设备原来的
+const spec = ref('')   // 换上的那台是哪个规格（开关 MODEL_SPEC）：不预选，按铭牌选
 const needSpec = computed(() => specOn(me.value) && pick.value && !!asset.value)
 const bus = ref(''), conn = ref({}), reason = ref(''), busy = ref(false), err = ref(''), addrBad = ref(false), gone = ref(false)
 const pick = ref(false), asset = ref(''), assets = ref([]), assetsTotal = ref(0), assetQ = ref(''), assetErr = ref(''), assetsLoaded = ref(false)
@@ -81,7 +81,7 @@ async function submit() {
   if (!ready.value) return
   const d = props.device, my = seq
   const body = { ...(hasGw.value ? { bus: bus.value } : {}), ...(hasGw.value && fields.value.length && connChanged.value ? { conn: newConn.value } : {}),
-    ...(pick.value && asset.value ? { asset_id: +asset.value, ...(needSpec.value ? { spec_id: +spec.value } : {}) } : {}), ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) }
+    ...(pick.value && asset.value ? { asset_id: +asset.value, ...(needSpec.value && spec.value !== 'asset' ? { spec_id: +spec.value } : {}) } : {}), ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) }
   busy.value = true; err.value = ''; addrBad.value = false
   try {
     // 移回的是总表、本项目已有在用总表时，后端 409 multi_total_confirm：弹确认框列出现有总表，确认后带 confirm_multi_total 重发
@@ -135,7 +135,7 @@ const field = 'flex flex-col gap-1.5'
           <p v-else-if="assetsLoaded && !assets.length" class="text-xs text-muted-foreground" data-testid="restore-asset-empty">本项目服务商名下没有已分配的同型号硬件，请联系平台处理。</p>
           <p v-else class="text-xs text-muted-foreground">客户自有设备不用选硬件：不选，直接点「移回」。</p>
         </div>
-        <SpecPick v-if="needSpec" v-model="spec" class="sm:col-span-2" :model-id="cur?.model_id ?? null" :current="cur?.spec_id ?? null" />
+        <SpecPick v-if="needSpec" v-model="spec" class="sm:col-span-2" :key="asset" :model-id="cur?.model_id ?? null" idle />
         <div class="sm:col-span-2" :class="field"><label :class="label" for="restore-reason">原因<span class="ml-1 text-xs text-muted-foreground">选填，记进操作日志和硬件履历</span></label>
           <Input id="restore-reason" v-model="reason" maxlength="200" placeholder="如：误移出" class="max-md:h-10" data-testid="restore-reason" /></div>
       </div>

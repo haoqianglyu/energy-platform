@@ -181,6 +181,11 @@ def _assign_spec(c, model_id: int, spec_id: int | None, asset_id: int | None, ke
                      "(SELECT id FROM model_spec WHERE model_id = %s AND suffix = '')) FOR SHARE", (model_id, asset_id, model_id)).fetchone()
 
 
+def _spec_usable(spec_rated: dict | None):
+    if bad := device_spec.bad_numbers(spec_rated):
+        raise ApiError(422, f"型号参数 {'、'.join(bad)} 不是数字，先到型号库改好", "config_invalid")
+
+
 def _spec_gate(*given):
     """开关 MODEL_SPEC 关着却带了规格相关的字段 → 422。"""
     if any(x is not None for x in given) and not api_admin_models.spec_enabled():
@@ -200,8 +205,10 @@ def _use_spec(c, device_id: int, asset_id: int, old_id: int | None, spec: tuple)
     同规格换一台硬件额定值不动。返回给审计的改前 / 改后。"""
     c.execute("UPDATE device_asset SET spec_id = %s WHERE id = %s AND spec_id IS DISTINCT FROM %s", (spec[0], asset_id, spec[0]))
     rated = c.execute("SELECT rated FROM device WHERE id = %s", (device_id,)).fetchone()[0]
-    if old_id == spec[0]:
+    if old_id == spec[0]:   # 老设备没记规格的补上（触发器一起记下参数，以后才提示得出更新），额定值不动
+        c.execute("UPDATE device SET spec_id = %s WHERE id = %s AND spec_id IS NULL", (spec[0], device_id))
         return None
+    _spec_usable(spec[2])
     new = device_spec.replaced(rated, spec[2])
     c.execute("UPDATE device SET spec_id = %s, rated = %s, spec_rated = %s WHERE id = %s", (spec[0], Jsonb(new), Jsonb(spec[2]), device_id))
     return {"spec_id": spec[0], "old_spec_id": old_id, "rated_before": rated, "rated_after": new}
@@ -396,8 +403,8 @@ class ModelAsset(BaseModel):
     model_id: int = _F("型号 id（已启用）")
     ownership: Literal["platform", "customer"] = _F("硬件归属：platform 平台供货（缺省）/ customer 客户自有（移出即报废）", default="platform")
     sn: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = _F("铭牌序列号（选填；不填用资产编码）", default=None)
-    spec_id: int | None = _F("规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；非默认规格的额定参数抄到设备的 rated，"
-                             "规格指定了点表用法时按它取点表。不填 = 默认规格，和以前一样", default=None)
+    spec_id: int | None = _F("规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；额定参数抄到设备的 rated，"
+                             "规格指定了点表用法时按它取点表。不填 = 默认规格", default=None)
 
 
 class FormFields(BaseModel):
@@ -749,6 +756,8 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, body.conn, None)
                 # 开关关时 SQL 和以前一字不差（spec_id 由 99zr 的触发器取默认规格，rated 留 {}）。开时写 spec_id、抄规格的 rated，
                 # 默认规格也抄：不抄的话诊断会按缺省的 37 kW 算
+                if spec:
+                    _spec_usable(spec[2])
                 sx = (", spec_id, rated", ", %s, %s", (spec[0], Jsonb(spec[2]))) if spec else ("", "", ())
                 fv = category_forms.assign_values(c, fk, body.form.model_dump() if body.form else {}, mrated, station_id,
                                                   body.gateway_id) if forms else {}
@@ -1314,6 +1323,7 @@ def config_device_sync_spec(device_id: Annotated[int, Path(description="项目�
                     raise ApiError(409, "这台设备的参数已经和型号一致，不用同步", "state_changed")
                 if r[2] != body.rated:
                     raise ApiError(409, "型号参数刚刚又改过，请刷新后重新核对", "state_changed")
+                _spec_usable(r[2])
                 new = device_spec.synced(*r[:3])
                 c.execute("UPDATE device SET rated = %s, spec_rated = %s WHERE id = %s", (Jsonb(new), Jsonb(r[2]), device_id))
                 audit(c, request, "device_config.sync_spec", "device", device_id,
