@@ -206,11 +206,30 @@ class ActionDbTest(RolloutBase):
         self.make()
         self.ok("start", VER)
         first = self.order[0]
+        self.su.execute("UPDATE gateway_config_state SET online = false WHERE gateway_id = %s", (first,))
         self.settle(first, "timeout", hours=0, switched_at="2026-12-16T00:00:00Z")
         path = f"targets/{first}/retry"
         self.code(self.act(path, {"confirm": first}), 409, "state_changed")
         self.su.execute("UPDATE gateway_rollout_target SET report = '{\"result\": \"rolled_back\"}' WHERE gateway_id = %s", (first,))
         self.ok(path, {"confirm": first})
+
+    def test_retry_wait_ends_when_back_on_another_version(self):
+        """切换过没报结果的：上线报出别的版本 = 现场重装过，不用再等；不在线、或还在跑新版本，接着等。"""
+        self.make()
+        self.ok("start", VER)
+        first = self.order[0]
+        path, was = f"targets/{first}/retry", self.q("SELECT sw_version FROM gateway_config_state WHERE gateway_id = %s", first)[0]
+        self.settle(first, "timeout", hours=0, switched_at="2026-12-16T00:00:00Z")
+
+        def wait(online, ver):
+            self.su.execute("UPDATE gateway_config_state SET online = %s, sw_version = %s WHERE gateway_id = %s", (online, ver, first))
+            return self.req("platform-admin", "GET", f"{URL}/{self.ro}").json()["targets"][0]["retry_wait"]
+        for online, ver in ((False, was), (True, "0.4.2"), (True, None)):
+            self.assertIs(wait(online, ver), True, (online, ver))
+            self.code(self.act(path, {"confirm": first}), 409, "state_changed")
+        self.assertIs(wait(True, was), False)
+        self.assertIs(self.ok(path, {"confirm": first})["retry_wait"], False)
+        self.assertIn("install", self.engine()[first][-1])
 
     def test_already_there_when_its_turn(self):
         self.make()

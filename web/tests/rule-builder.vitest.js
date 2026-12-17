@@ -35,7 +35,8 @@ const FULL = { schema: 'newco.rule/1', trigger: { type: 'threshold', targets: [1
     { op: 'or', items: [{ type: 'compare', device: 1, key: 'temp', op: '>', value: 40, agg: 'avg', window_s: 120 }, { type: 'state', device: 3, is: 'running' }] }, { type: 'fresh', devices: ['$target'], within_s: 60 }] },
   hold: { for_s: 180, clear_after_s: 120 }, actions: [{ type: 'notify' }, { type: 'alarm', severity: 'critical', title: '压力低' }] }
 let rule, issues, rev, router, w
-const draft = (content, kw = {}) => ({ rev, content, sentence: content && [['草稿的话', 'b'], ['，严重', 'critical']], issues, by: '张工', at: '2026-12-16T02:00:00Z', base_seq: 1, changes: content && [['连续多久', '3 分钟', '5 分钟'], ['新增条件', '', '1# 空压机正在运行'], ['去掉条件', '离线', '']], ...kw })
+const AT = `${new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)}T02:00:00Z`   // 北京时间今天 10:00：页面隔天会写「昨天」，写死日期过一天就不过了
+const draft = (content, kw = {}) => ({ rev, content, sentence: content && [['草稿的话', 'b'], ['，严重', 'critical']], issues, by: '张工', at: AT, base_seq: 1, changes: content && [['连续多久', '3 分钟', '5 分钟'], ['新增条件', '', '1# 空压机正在运行'], ['去掉条件', '离线', '']], ...kw })
 const R = (kw = {}) => ({ id: 7, name: '压力偏低', status: 'enabled', severity: 'critical', sentence: 's', seq: 2, has_draft: true, fired_7d: 0, last_fired_at: null, disabled_reason: null, disabled_by: null, disabled_at: null,
   content: FULL, parts: [['现行的话', '']], draft: draft(FULL), open_alarms: 0, can_edit: true, ...kw })
 async function open(path = '/projects/9/automation/rules/7') {
@@ -243,7 +244,7 @@ describe('存不上、别人也在改、离开', () => {
     await type(at('trigger.value'), '0.5'); await wait(800); await type(at('trigger.value'), '0.4'); await wait(800); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1)
     go(); await settle(); await wait(800); expect(api.saveRuleDraft).toHaveBeenCalledTimes(2); expect([api.saveRuleDraft.mock.calls[1][2], sent().trigger.value]).toEqual([5, 0.4])
   })
-  const clash = () => Object.assign(new ApiError(409, 'x', 'draft_conflict', undefined, undefined, { draft_rev: 9, by: '陈工', at: '2026-12-16T02:00:00Z' }))
+  const clash = () => Object.assign(new ApiError(409, 'x', 'draft_conflict', undefined, undefined, { draft_rev: 9, by: '陈工', at: AT }))
   test('冲突：停下自动保存，让人选；用我的 = 带对方的 rev 覆盖', async () => {
     await open(); api.saveRuleDraft.mockRejectedValueOnce(clash()); await type(at('trigger.value'), '0.5'); await wait(800)
     expect($('rule-conflict').textContent).toContain('陈工'); await type(at('trigger.value'), '0.45'); await wait(5000); expect(api.saveRuleDraft).toHaveBeenCalledTimes(1)

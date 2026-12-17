@@ -89,7 +89,7 @@ describe('新建任务', () => {
 })
 
 describe('任务详情', () => {
-  const g = (gateway_id, stage, status, x = {}) => ({ ...t(gateway_id, stage), status, phase: 'idle', to_version: '0.4.1', reason: '', needs_review: false, report: {}, sent_at: null, switched_at: null, finished_at: null, ...x })
+  const g = (gateway_id, stage, status, x = {}) => ({ ...t(gateway_id, stage), status, phase: 'idle', to_version: '0.4.1', reason: '', needs_review: false, retry_wait: false, report: {}, sent_at: null, switched_at: null, finished_at: null, ...x })
   const det = (x) => ({ ...ro({ status: 'running', stage: 1, window_start: '10:00', window_end: '16:00', allow_downgrade: false, started_at: null }), can_advance: false, advance_blockers: [], soak_until: null, targets: [g('a', 1, 'confirmed'), g('b', 2, 'pending'), g('c', 2, 'pending')], ...x })
   const fill = async (sel, v) => { const e = document.querySelector(sel); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); await settle() }
   const show = async (x) => { api.rollout = vi.fn(async () => det(x)); api.rolloutAct = vi.fn(async () => det()); await open(Rollout) }
@@ -97,7 +97,7 @@ describe('任务详情', () => {
   test('小函数：能不能重试、进度、前后对比', () => {
     const r = { status: 'running', stage: 2 }, st = (s, x) => retryState(r, g('a', 1, s, x))
     expect([st('failed'), st('skipped'), st('confirmed'), st('cancelled'), st('trial')]).toEqual(['ok', 'ok', '', '', ''])
-    expect([st('timeout'), st('timeout', { switched_at: 'x' }), st('timeout', { switched_at: 'x', report: { result: 'rolled_back' } }), st('failed', { stage: 3 })]).toEqual(['ok', 'wait', 'ok', ''])
+    expect([st('timeout'), st('timeout', { retry_wait: true }), st('failed', { stage: 3 })]).toEqual(['ok', 'wait', ''])
     expect(retryState({ status: 'done', stage: 2 }, g('a', 1, 'failed'))).toBe('')
     expect(phaseText(g('a', 1, 'accepted', { phase: 'downloading', report: { progress: { bytes: 50, size: 200 } } }))).toBe('下载中 25%')
     expect(ratioText(g('a', 1, 'confirmed', { report: { stats: { baseline: { ratio: 0.998 }, trial: { ratio: 0.961 } } } }))).toBe('读数成功率：升级前 99.8%，升级后 96.1%')
@@ -140,6 +140,16 @@ describe('任务详情', () => {
     await show({ can_advance: true }); api.rollout = vi.fn(async () => { throw new ApiError(0, '断了') })
     await click('ota-d-pause'); await fill('#ota-a-note', 'x'); await click('ota-note-ok')
     expect($('ota-d-err').textContent).toContain('上一次的数据'); expect($('ota-d-gw-a')).not.toBeNull()
+  })
+  test('取消以后接着刷新，每台都有结果了才停', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      api.rollout = vi.fn(async () => det({ status: 'cancelled', targets: [g('a', 1, 'trial'), g('b', 2, 'pending')] }))
+      w = mount(Rollout, { attachTo: document.body }); await vi.advanceTimersByTimeAsync(100)
+      api.rollout = vi.fn(async () => det({ status: 'cancelled', targets: [g('a', 1, 'confirmed'), g('b', 2, 'cancelled')] }))
+      await vi.advanceTimersByTimeAsync(10000); expect(api.rollout).toHaveBeenCalledTimes(1); expect($('ota-d-gw-b').textContent).toContain('已取消')
+      await vi.advanceTimersByTimeAsync(60000); expect(api.rollout).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
   })
   test('点了继续还没取回来就点取消：确认框不能换成继续', async () => {
     await show({ status: 'paused' })
