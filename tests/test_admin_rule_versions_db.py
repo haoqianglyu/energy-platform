@@ -693,7 +693,8 @@ class VersionsConcurrentTest(ConcurrentBase):
         self.assertEqual(self.together([self.one(self.a, "publish", {"draft_rev": rev})]), [201])
         back, save, off = self.together([self.one(self.a, "rollback", {"seq": 1}), ("PUT", "/draft", {"draft_rev": rev + 1, "content": {"a": 2}}),
                                          self.one(self.a, "disable", {"reason": "zz"})])
-        self.assertEqual((back, save, off, self.row("status, draft, draft_rev")), (201, 200, 200, ("disabled", {"a": 2}, rev + 2)))
+        self.assertIn(back, (201, 409))         # 停用抢在前面，回滚就回 409
+        self.assertEqual((save, off, self.row("status, draft, draft_rev")), (200, 200, ("disabled", {"a": 2}, rev + 2)))
         on, save = self.together([self.one(self.a, "enable"), ("PUT", "/draft", {"draft_rev": rev + 2, "content": {"a": 3}})])
         self.assertEqual((on, save, self.row("status, draft")), (200, 200, ("enabled", {"a": 3})))
 

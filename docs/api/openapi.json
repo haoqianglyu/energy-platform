@@ -14709,6 +14709,7 @@
                 "phase": "idle",
                 "reason": "",
                 "report": {},
+                "retry_wait": false,
                 "sent_at": "2026-12-20T10:05:10+08:00",
                 "stage": 1,
                 "station_name": "实验台",
@@ -15382,6 +15383,7 @@
             "phase": "idle",
             "reason": "",
             "report": {},
+            "retry_wait": false,
             "sent_at": "2026-12-20T10:05:10+08:00",
             "stage": 1,
             "station_name": "实验台",
@@ -15458,6 +15460,11 @@
             "description": "网关最后一份回执：下载进度、基线和试运行的成功率等",
             "title": "Report"
           },
+          "retry_wait": {
+            "description": "切换过、还没报结果，可能还在试运行：先不能重试",
+            "title": "Retry Wait",
+            "type": "boolean"
+          },
           "sent_at": {
             "anyOf": [
               {
@@ -15514,6 +15521,7 @@
           "to_version",
           "reason",
           "needs_review",
+          "retry_wait",
           "online",
           "report",
           "sent_at",

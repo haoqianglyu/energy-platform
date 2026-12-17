@@ -10,7 +10,7 @@ export const otaDb = { releases: [rel(3, '0.4.2', 'uploading', 2, { artifacts: [
 // ---------- 升级任务 ----------
 const NAMES = ['实验台网关', '1 号空压站网关', '2 号空压站网关', '东区冷却水泵房网关（二期改造）', '西区配电室网关', '循环水站网关', '3 号厂房网关']
 const tgt = (i, stage, x = {}) => ({ gateway_id: i ? `gw-demo-${String(i).padStart(2, '0')}` : 'gw-lab-01', name: NAMES[i], station_name: i ? '演示项目' : '实验台', stage, status: 'pending', phase: 'idle', from_version: '0.4.0', to_version: '0.4.1',
-  reason: '', needs_review: false, online: true, report: {}, sent_at: null, switched_at: null, finished_at: null, ...x })
+  reason: '', needs_review: false, retry_wait: false, online: true, report: {}, sent_at: null, switched_at: null, finished_at: null, ...x })
 const DONE = { status: 'confirmed', sent_at: ago(30), switched_at: ago(29), finished_at: ago(28) }
 const ro = (id, status, stage, sizes, h, targets, x = {}) => ({ id, release_id: 2, release_version: '0.4.1', status, stage, stage_sizes: sizes, pause_reason: '', note: '', window_start: '10:00', window_end: '16:00', allow_downgrade: false,
   created_by_name: '平台管理员', created_at: ago(h), started_at: stage ? ago(h - 1) : null, finished_at: null, targets, ...x })
