@@ -14,12 +14,17 @@ import { api } from '../api.js'
 import { GW_STATUS } from '../ledger.js'
 import { DRIVER, devText, addrText, connFields, connErrors, buildConn, restoreError, latestOnly, STALE, DIALOG_TOUCH } from '../devcfg.js'
 import { withMultiTotal, multiAsk } from '../energy.js'
+import { me } from '../me.js'
+import { specOn } from '../models.js'
+import SpecPick from './SpecPick.vue'
 
 const props = defineProps({ device: { type: Object, default: null }, project: { type: Object, required: true },
   gateway: { type: Object, default: null }, buses: { type: Array, default: () => [] } })
 const emit = defineEmits(['close', 'done', 'stale'])
 
 const ASSET_N = 50
+const spec = ref('')   // 换上的那台是哪个规格（开关 MODEL_SPEC）：默认按设备原来的
+const needSpec = computed(() => specOn(me.value) && pick.value && !!asset.value)
 const bus = ref(''), conn = ref({}), reason = ref(''), busy = ref(false), err = ref(''), addrBad = ref(false), gone = ref(false)
 const pick = ref(false), asset = ref(''), assets = ref([]), assetsTotal = ref(0), assetQ = ref(''), assetErr = ref(''), assetsLoaded = ref(false)
 // cur = 对话框里显示的那台设备：关的时候（props.device 变回 null）不清，退场动画那一下表单不会变空；下次打开再整个重置
@@ -67,6 +72,7 @@ const missing = computed(() => {
   const m = []
   if (hasGw.value && !bus.value) m.push('总线')
   for (const f of fields.value) if (cErrs.value[f.key]) m.push(cErrs.value[f.key])
+  if (needSpec.value && !spec.value) m.push('规格')
   return m
 })
 const ready = computed(() => !!props.device && !missing.value.length && !busy.value && !gone.value)
@@ -75,7 +81,7 @@ async function submit() {
   if (!ready.value) return
   const d = props.device, my = seq
   const body = { ...(hasGw.value ? { bus: bus.value } : {}), ...(hasGw.value && fields.value.length && connChanged.value ? { conn: newConn.value } : {}),
-    ...(pick.value && asset.value ? { asset_id: +asset.value } : {}), ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) }
+    ...(pick.value && asset.value ? { asset_id: +asset.value, ...(needSpec.value ? { spec_id: +spec.value } : {}) } : {}), ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) }
   busy.value = true; err.value = ''; addrBad.value = false
   try {
     // 移回的是总表、本项目已有在用总表时，后端 409 multi_total_confirm：弹确认框列出现有总表，确认后带 confirm_multi_total 重发
@@ -109,6 +115,7 @@ const field = 'flex flex-col gap-1.5'
         <template v-if="oldAddr"><dt class="text-muted-foreground">原地址</dt><dd class="break-all font-mono text-xs leading-5">{{ oldAddr }}</dd></template>
       </dl>
 
+      <p v-if="cur?.spec_name" class="text-sm" data-testid="restore-spec"><span class="text-muted-foreground">规格</span> <span class="break-all font-mono text-xs">{{ cur.spec_name }}</span><span class="text-xs text-muted-foreground">　装回原硬件、自动新建台账都按它，额定值不变</span></p>
       <div class="grid gap-3 sm:grid-cols-2">
         <template v-if="hasGw">
           <div :class="field"><span :class="label">总线<span class="ml-1 text-xs text-muted-foreground">移出时已清空，要重新选</span></span>
@@ -128,6 +135,7 @@ const field = 'flex flex-col gap-1.5'
           <p v-else-if="assetsLoaded && !assets.length" class="text-xs text-muted-foreground" data-testid="restore-asset-empty">本项目服务商名下没有已分配的同型号硬件，请联系平台处理。</p>
           <p v-else class="text-xs text-muted-foreground">客户自有设备不用选硬件：不选，直接点「移回」。</p>
         </div>
+        <SpecPick v-if="needSpec" v-model="spec" class="sm:col-span-2" :model-id="cur?.model_id ?? null" :current="cur?.spec_id ?? null" />
         <div class="sm:col-span-2" :class="field"><label :class="label" for="restore-reason">原因<span class="ml-1 text-xs text-muted-foreground">选填，记进操作日志和硬件履历</span></label>
           <Input id="restore-reason" v-model="reason" maxlength="200" placeholder="如：误移出" class="max-md:h-10" data-testid="restore-reason" /></div>
       </div>

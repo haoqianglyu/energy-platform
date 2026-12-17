@@ -58,7 +58,7 @@ class RestorePureTest(unittest.TestCase):
         self.assertEqual(rs["tags"], rm["tags"])
         self.assertIn("config_pending", spec["components"]["schemas"]["DeviceRestoreOut"]["properties"])
         body = spec["components"]["schemas"]["RestoreBody"]
-        self.assertEqual((sorted(body["properties"]), body.get("additionalProperties")), (["asset_id", "bus", "confirm_multi_total", "conn", "reason"], False))
+        self.assertEqual((sorted(body["properties"]), body.get("additionalProperties")), (["asset_id", "bus", "confirm_multi_total", "conn", "reason", "spec_id"], False))
 
     def test_deadlock_becomes_retryable_409(self):
         """数据库判了死锁（配入和移回 / 原位更换拿台账、网关两把锁的先后相反）：被回滚的那个请求报 409 conflict「请重试」，不是 500。

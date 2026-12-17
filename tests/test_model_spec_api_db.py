@@ -132,8 +132,8 @@ def off_scenario(t: _Db, with_default_spec: bool = False) -> list:
         # 限定本用例自己的站：q 也搜铭牌序列号（去横杠后包含），共用测试库里别的用例提交的台账 sn 是 zz-<随机 hex>，
         # 开头是 b 时（约 1/16）会混进来（CI 偶发 total 3）。基线里两台设备都在这个站，加 station_id 不改变比较内容
         call("GET", "/api/admin/devices", "device", params={"q": "zz-b", "station_id": str(f["sid"]), "page_size": 100})
-    for d in (d1, d2):
-        out.append(("ROW", "device", 0, t.q("SELECT to_jsonb(d) FROM device d WHERE id = %s", d["id"])[0], "device"))
+    for d in (d1, d2):   # spec_rated 是 99zzl 加的列，不在基线里
+        out.append(("ROW", "device", 0, t.q("SELECT to_jsonb(d) - 'spec_rated' FROM device d WHERE id = %s", d["id"])[0], "device"))
     for a in (d1["asset_id"], f["spare1"], f["spare2"]):
         out.append(("ROW", "device_asset", 0, t.q("SELECT to_jsonb(a) FROM device_asset a WHERE id = %s", a)[0], "asset"))
     return out
@@ -211,11 +211,20 @@ class OffBaselineDbTest(_Db, unittest.TestCase):
 
     def test_on_default_spec_assign_matches_baseline(self):
         """验收：系列只有默认规格时，开关开、配入显式选默认规格，配入响应、配置列表、台账、设备列表和写出的设备 / 台账行都和基线逐字段相同
-        （型号详情开关开时多 specs，不在比较之列；型号列表不变）。"""
+        （型号详情开关开时多 specs，不在比较之列；型号列表不变）。例外：开关开时默认规格的额定参数也抄到设备上，配置接口多带规格几项。"""
         with mock.patch.dict(os.environ, {"PROJECT_DEVICE_CONFIG": "1", "MODEL_SPEC": "1"}), self.su.transaction(force_rollback=True):
             raw = off_scenario(self, with_default_spec=True)
         details = [c[3] for c in raw if c[:2] == ("GET", "/api/admin/models/<id>")]
         self.assertEqual([[x["suffix"] for x in d.pop("specs")] for d in details], [[""], [""]])   # 开关开时详情只多 specs
+        for m, path, _, body, *_ in raw:
+            for x in ([body, *body.get("items", [])] if isinstance(body, dict) else []):
+                if "config-devices" in path:
+                    if x.pop("spec_id", None) is not None:
+                        self.assertEqual((x.pop("rated"), x.pop("spec_update")), ({"rated_kw": 11}, None))
+                        self.assertTrue(x.pop("spec_name").startswith("ZZB-P"))
+                elif (m, path) == ("ROW", "device"):
+                    self.assertEqual(x["rated"], {"rated_kw": 11})
+                    x["rated"] = {}
         got = normalized(raw)
         base = json.loads(BASELINE.read_text(encoding="utf-8"))
         self.assertEqual([c[:3] for c in got], [c[:3] for c in base])
@@ -414,12 +423,12 @@ class SpecApiDbTest(_Db, unittest.TestCase):
         self.assertEqual(q("SELECT spec_id, rated FROM device WHERE id = %s", h2), (h["id"], {"rated_kw": 15}))
         self.assertEqual(q("SELECT detail->>'spec_id' FROM audit_log WHERE action = 'device_config.assign' AND target_id = %s",
                            str(h2))[0], str(h["id"]))                              # 审计记实际用的规格（来自台账）
-        # 原位更换换型号：从规格抄来的 rated 清回 {}，规格跟到新型号的默认规格
+        # 原位更换换型号：规格跟到新型号的默认规格，rated 换成它的
         dx = q("SELECT id FROM device WHERE code = 'zz-x' AND station_id = %s", f["sid"])[0]
         r = cl.post(f"/api/admin/config-devices/{dx}/replace", json={"asset_id": f["spare2"], "reason": "zz"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(q("SELECT rated, spec_id = (SELECT id FROM model_spec WHERE model_id = %s AND suffix = '') FROM device WHERE id = %s",
-                           f["m2"], dx), ({}, True))
+                           f["m2"], dx), ({"rated_kw": 11}, True))
         other = q("INSERT INTO device_model (category_code, brand_id, model_no, status) VALUES ('pump', %s, 'ZZB-O', 'active') "
                   "RETURNING id", f["brand"])[0]
         from newco import registry

@@ -2,7 +2,7 @@
 // /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
 import { energyTotalsOf, multiTotal409, areaIdsOf } from './mockEnergy.js'
-import { modelRows, profileRows, modelInfo, categoryRows, specRow, formKindOf } from './mockModels.js'
+import { modelRows, profileRows, modelInfo, categoryRows, specRow, modelSpecs, formKindOf } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 import { checkAlias } from '../admin/alias.js'
 
@@ -76,7 +76,7 @@ function seed(sid, gwsOf) {
       db.devs.push({ id: ++db.did, station_id: sid, code: `${m.category_code.split('_')[0]}-${String(k + 1).padStart(2, '0')}`, name: `${k + 1} 号${m.name}`, kind: kindOf(m.category_code),
         status: out ? 'retired' : 'active', managed_by: yaml ? 'yaml' : 'db', asset_id: out ? null : hw.asset_id, asset_code: out ? null : hw.asset_code, sn: out ? null : hw.sn, hw: k === 6 ? null : { ...hw, ...(k === 5 ? { gone: '维修中' } : {}) },
         model_id: m.id, gateway_id: g.id, bus: out ? null : k === 2 ? 'tcp-1' : 'rs485-a',
-        conn: k === 3 ? {} : { unit_id: k + 1 }, params: {}, overrides: k === 1 ? { params: { ct_ratio: 40 } } : {}, profile_id: pub(m.id)[0].id, created_at: `2026-11-1${k}T09:00:00+08:00` })
+        conn: k === 3 ? {} : { unit_id: k + 1 }, params: {}, overrides: k === 1 ? { params: { ct_ratio: 40 } } : {}, profile_id: pub(m.id)[0].id, ...(k === 1 ? { stale: true } : {}), created_at: `2026-11-1${k}T09:00:00+08:00` })
     })
     const { content, ver } = pack(g)
     g.configs.push({ id: ++db.cid, seq: 1, cfg_version: ver, created_at: '2026-11-14T10:00:00+08:00', note: '首版（导入）', rollback_of: null, created_by: yaml ? 'import-site' : '平台管理员', content })
@@ -118,8 +118,27 @@ const PREV = { allocated: ['idle', '闲置'], in_stock: ['idle', '闲置'], repa
 // 种子设备和一步登记的台账不在设备库里，才按快照推
 const prevStatus = (hw, lib = []) => lib.find((x) => x.id === hw.asset_id)?.status
   || (hw.gone === '维修中' ? 'repair' : hw.ownership === 'customer' ? 'scrapped' : hw.status || 'allocated')
-const devOut = ({ station_id, created_at, hw, ...d }, lib = []) => {
+// 规格（开关 MODEL_SPEC）：额定值照 newco/device_spec.py。现场的键（变比这些）不随型号变。第一次读时按型号的默认规格补上；
+// 每个项目的 2 号设备（k = 1）播成「参数有更新」，演示同步
+let specsOn = false
+const SITE = ['role', 'wiring', 'ct_ratio', 'access']
+const pickKeys = (o, f) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => f(k)))
+function specOf(d) {
+  const all = modelSpecs(d.model_id), s = specRow(d.spec_id) || (d.stale && all[1]) || all[0]; if (!s) return null
+  if (d.spec_id == null) { const r = { ...clone(s.rated), ...(d.stale && s === all[1] ? { i_max_a: 5 } : {}) }; Object.assign(d, { spec_id: s.id, rated: r, spec_rated: clone(r) }) }
+  return s
+}
+function specUpdate(d, s) {
+  if (d.status !== 'active' || d.managed_by === 'yaml' || JSON.stringify(d.spec_rated) === JSON.stringify(s.rated)) return null
+  const keep = pickKeys(d.rated, (k) => SITE.includes(k) || !(k in (d.spec_rated || {}))), next = { ...keep, ...pickKeys(s.rated, (k) => !(SITE.includes(k) && k in keep)) }
+  const changes = [...new Set([...Object.keys(d.rated), ...Object.keys(next)])].sort().filter((k) => d.rated[k] !== next[k]).map((key) => ({ key, old: d.rated[key] ?? null, new: next[key] ?? null }))
+  return changes.length ? { rated: clone(s.rated), changes, next } : null
+}
+function setSpec(d, s) { if (s.id !== d.spec_id) Object.assign(d, { spec_id: s.id, rated: { ...clone(s.rated), ...pickKeys(d.rated, (k) => SITE.includes(k)) }, spec_rated: clone(s.rated) }) }
+const devOut = (row, lib = []) => {
+  const s = specsOn ? specOf(row) : null, { station_id, created_at, hw, spec_rated, stale, spec_id, rated, ...d } = row
   const out = clone(d)
+  if (s) { const u = specUpdate(row, s); Object.assign(out, { spec_id: row.spec_id, spec_name: s.model_no, rated: clone(row.rated), spec_update: u && { rated: u.rated, changes: u.changes } }) }
   if (d.status === 'retired' && hw) { const st = prevStatus(hw, lib); out.prev_asset = { id: hw.asset_id, asset_code: hw.asset_code, status: st, state: PREV[st]?.[0] || st, state_name: PREV[st]?.[1] || st } } else out.prev_asset = null
   return out
 }
@@ -156,6 +175,7 @@ function checkCfg(g, busCode, conn, ov, params, profileId) {
 
 /** stations：可见的项目 id 集合（同 projectsApi 的可见范围）；gwsOf(sid)：项目的网关（同 /admin/gateways） */
 export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, agents = [] }) {
+  specsOn = me?.features?.model_spec === true
   let m
   if ((m = p.match(/^\/admin\/projects\/(\d+)\/devices\/(\d+)\/aliases(?:\/(\d+))?$/))) return aliasApi(method, +m[1], +m[2], m[3] && +m[3], body, me, visible, gwsOf)
   const isCfg = /^\/admin\/(gateways\/[^/]+\/(device-config|buses|configs)|projects\/\d+\/config-devices|config-devices\/)/.test(p)
@@ -250,9 +270,10 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       model_id: mid, gateway_id: body.gateway_id || null, bus: body.bus || null,
       conn: body.conn || {}, params: body.params || {}, overrides: body.overrides || {}, profile_id: prof?.id ?? null, created_at: new Date().toISOString() }
     if (a) { a.status = 'installed'; a.project = { id: sid }; a.device_id = d.id }
+    if (specsOn) { specOf(d); const s = specRow(body.model?.spec_id); if (s) setSpec(d, s) }
     db.devs.push(d); return ok(devOut(d, assetRows(agents)), 201)
   }
-  if ((m = p.match(/^\/admin\/config-devices\/(\d+)(\/remove|\/restore)?$/))) {
+  if ((m = p.match(/^\/admin\/config-devices\/(\d+)(\/remove|\/restore|\/replace|\/sync-spec)?$/))) {
     const d = db.devs.find((x) => x.id === +m[1] && visible().includes(x.station_id)); if (!d) return err(404, '项目设备不存在', 'not_found')
     if (d.managed_by === 'yaml') return err(409, `设备 ${d.code} 由 YAML 管理，只读`, 'yaml_managed')
     if (m[2] === '/restore') {
@@ -312,12 +333,34 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       const real = lib.find((x) => x.id === bind.asset_id && x.status === 'allocated')
       if (real) { real.status = 'installed'; real.project = { id: d.station_id }; real.device_id = d.id }
       Object.assign(d, { status: 'active', bus: body?.bus || null, conn, asset_id: bind.asset_id, asset_code: bind.asset_code, sn: bind.sn, hw: lib.some((x) => x.id === bind.asset_id) ? null : bind })
+      if (specsOn && body?.asset_id != null && specRow(body.spec_id)) { specOf(d); setSpec(d, specRow(body.spec_id)) }
       if (!g) return ok({ ...devOut(d, assetRows(agents)), config_pending: null, draft: null, latest: null })
       const { errors, ver } = pack(g), lt = g.configs.at(-1)
       return ok({ ...devOut(d, assetRows(agents)), config_pending: !lt || lt.cfg_version !== ver, draft: { ok: !errors.length, errors, cfg_version: ver },
         latest: lt ? { id: lt.id, seq: lt.seq, cfg_version: lt.cfg_version, created_at: lt.created_at } : null })
     }
     if (d.status === 'retired') return err(409, '设备已移出项目', 'state_changed')
+    if (m[2] === '/sync-spec') {
+      if (!specsOn) return err(404, '规格功能未开启（MODEL_SPEC）', 'feature_disabled')
+      const s = specOf(d), u = s && specUpdate(d, s)
+      if (!u) return err(409, '这台设备的参数已经和型号一致，不用同步', 'state_changed')
+      if (JSON.stringify(u.rated) !== JSON.stringify(body?.rated)) return err(409, '型号参数刚刚又改过，请刷新后重新核对', 'state_changed')
+      Object.assign(d, { rated: u.next, spec_rated: clone(s.rated) }); return ok(devOut(d, assetRows(agents)))
+    }
+    if (m[2] === '/replace') {
+      if (!specsOn) return err(422, '规格功能未开启（MODEL_SPEC），不能指定 spec_id', 'validation_failed')
+      const lib = assetRows(agents), a = body?.asset_id != null ? lib.find((x) => x.id === body.asset_id && x.status === 'allocated') : null
+      if (body?.asset_id != null && !a) return err(409, '新设备必须是「已分配」给本项目服务商的', 'asset_unavailable')
+      if (body?.old_to === 'scrapped' && !body.reason) return err(400, '报废要填原因', 'confirm_required')
+      const mid = a ? a.model.id : body?.model?.model_id, s = specRow(a ? body.spec_id : body?.model?.spec_id) || modelSpecs(mid)[0]
+      if (!s || s.model_id !== mid) return err(422, '规格不属于该型号或已停用', 'config_invalid')
+      specOf(d); const old = lib.find((x) => x.id === d.asset_id); if (old) Object.assign(old, { status: body.old_to || 'repair', project: null, device_id: null })
+      const nid = 9000 + ++db.did, code = `AS-P${nid}`
+      if (mid !== d.model_id) d.profile_id = pub(mid)[0]?.id ?? null
+      if (a) Object.assign(a, { status: 'installed', project: { id: d.station_id }, device_id: d.id })
+      Object.assign(d, { model_id: mid, asset_id: a?.id ?? nid, asset_code: a?.asset_code ?? code, sn: a?.sn ?? code, hw: a ? null : { asset_id: nid, asset_code: code, sn: code, ownership: body.model.ownership || 'platform' } })
+      setSpec(d, s); return ok(devOut(d, lib))
+    }
     if (m[2]) {
       // 移出：平台硬件回到「已分配」，客户自有的报废（要填原因）；设备行上的总线和台账都清掉
       if (body?.confirm !== d.code) return err(400, 'confirm 要填这台设备的位号', 'confirm_required')

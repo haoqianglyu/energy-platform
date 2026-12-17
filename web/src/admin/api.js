@@ -193,6 +193,9 @@ export const api = {
   removeConfigDevice: (id, confirm, reason = '') => req('POST', `/admin/config-devices/${id}/remove`, { confirm, reason }),
   // 移回项目：b = { bus?, conn?, asset_id?, reason? }；返回设备对象 + config_pending（true = 还要提交版本并下发）
   restoreConfigDevice: (id, b = {}) => req('POST', `/admin/config-devices/${id}/restore`, b),
+  // 更换硬件：b = { model: {model_id, spec_id?, ownership} | asset_id, spec_id?, old_to, reason? }；同步型号参数：rated = 页面上看到的 spec_update.rated（开关 MODEL_SPEC）
+  replaceConfigDevice: (id, b) => req('POST', `/admin/config-devices/${id}/replace`, b),
+  syncDeviceSpec: (id, rated) => req('POST', `/admin/config-devices/${id}/sync-spec`, { rated }),
   // 设备别名（P2-11a 接口，P2-11c 前端；AI_CHAT 关时 404）：{device_id, items:[{id, alias, source: manual|learned, created_at}]}
   deviceAliases: (sid, did) => req('GET', `/admin/projects/${sid}/devices/${did}/aliases`),
   addDeviceAlias: (sid, did, alias) => req('POST', `/admin/projects/${sid}/devices/${did}/aliases`, { alias }),   // 409 already_exists / limit_reached，422 validation_failed

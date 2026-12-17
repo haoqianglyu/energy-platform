@@ -109,6 +109,7 @@ class SigningTest(unittest.TestCase):
         self.assertIn("99zzi-gateway-ota.sql", compose)
         self.assertIn("99zzj-ota-alarm.sql", compose)
         self.assertIn("99zzk-ota-resume.sql", compose)
+        self.assertIn("99zzl-device-spec-rated.sql", compose)
 
 
 class InboundAckTest(unittest.TestCase):

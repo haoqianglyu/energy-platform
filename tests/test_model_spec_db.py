@@ -22,7 +22,8 @@ ROLLBACK = ROOT / "deploy" / "db" / "rollback" / "99zr-model-spec.sql"
 TABLES = ("device", "device_asset", "device_model", "model_variant", "model_spec")
 NEW_CONSTRAINTS = {"device_spec_fk", "device_spec_model_chk", "device_asset_spec_fk"}
 OWNER = "99zzb-model-spec-owner.sql"   # 规格带归属（P2-06b）依赖 model_spec：反向先撤它，正迁时像 migrate.sh 那样跟着重跑
-NEW_TRIGGERS = {"device_spec_follow", "device_asset_spec_follow", "device_model_owner_sync"}
+RATED = "99zzl-device-spec-rated.sql"   # 给 device 加 spec_rated，触发器挂在 spec_id 上：要先撤
+NEW_TRIGGERS = {"device_spec_follow", "device_asset_spec_follow", "device_model_owner_sync", "device_spec_rated"}
 
 
 @contextlib.contextmanager
@@ -66,12 +67,12 @@ def snapshot(conn) -> dict:
 def without_99zr(snap: dict) -> dict:
     """迁移后的快照去掉 99zr 加的东西 = 迁移前应有的样子。"""
     return {
-        "columns": [r for r in snap["columns"] if r[0] != "model_spec" and r[1] != "spec_id"],
+        "columns": [r for r in snap["columns"] if r[0] != "model_spec" and r[1] not in ("spec_id", "spec_rated")],
         "constraints": [r for r in snap["constraints"] if r[0] != "model_spec" and r[1] not in NEW_CONSTRAINTS],
         "indexes": [r for r in snap["indexes"] if r[0] != "model_spec" and r[1] != "device_model_id_brand_key"],
         "triggers": [r for r in snap["triggers"] if r[0] != "model_spec" and r[1] not in NEW_TRIGGERS],
         "table_privs": [r for r in snap["table_privs"] if r[0] != "model_spec"],
-        "column_privs": [r for r in snap["column_privs"] if r[0] != "model_spec" and r[1] != "spec_id"
+        "column_privs": [r for r in snap["column_privs"] if r[0] != "model_spec" and r[1] not in ("spec_id", "spec_rated")
                          and r[:4] != ("device", "rated", "newco_api", "UPDATE")],
         "objects": [("", "", "")],
     }
@@ -117,14 +118,14 @@ class ModelSpecDbTest(unittest.TestCase):
         return self.su.execute(sql, a).fetchall()
 
     def forward(self):
-        for f in (MIGRATION, MIGRATION.with_name(OWNER)):
+        for f in (MIGRATION, MIGRATION.with_name(OWNER), MIGRATION.with_name(RATED)):
             self.su.execute(_strip_tx(f.read_text(encoding="utf-8")))
 
     def rollback(self):
         self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "
                         "applied_at timestamptz NOT NULL DEFAULT now(), run_count integer NOT NULL DEFAULT 1)")
         self.su.execute("INSERT INTO schema_migrations (filename, sha256) VALUES ('99zr-model-spec.sql', 'x') ON CONFLICT DO NOTHING")
-        for f in (ROLLBACK.with_name(OWNER), ROLLBACK):
+        for f in (ROLLBACK.with_name(RATED), ROLLBACK.with_name(OWNER), ROLLBACK):
             self.su.execute(_strip_tx(f.read_text(encoding="utf-8")))
 
     def station(self):

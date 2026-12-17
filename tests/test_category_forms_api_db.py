@@ -369,9 +369,9 @@ class CategoryFormsApiDbTest(unittest.TestCase):
                     self.assertEqual(row(d2), (sp if spec_on else dflt[m1], {**spec_rated, **form_rated}))
                     a = audit(d2)
                     self.assertEqual((a.get("spec_id"), a.get("form")), (sp if spec_on else None, {"rated": form_rated} if forms_on else None))
-                    # 原位更换成另一型号的备件：规格跟到新型号默认规格；规格抄来的键清掉，表单写的现场装法留下（表单关时整个清）
+                    # 原位更换成另一型号的备件：规格跟到新型号默认规格；规格抄来的键清掉，表单写的现场装法留下（表单关时整个清）；规格开时换成新规格的
                     self.ok(self.req("platform-admin", "POST", f"/api/admin/config-devices/{d2}/replace", json={"asset_id": spare, "reason": "zz"}))
-                    self.assertEqual(row(d2), (dflt[m2], form_rated))
+                    self.assertEqual(row(d2), (dflt[m2], {**({"phase": "3P", "ext_ct": True} if spec_on else {}), **form_rated}))
 
     # ---------- 测点计量对象 ----------
     def test_point_measures(self):
