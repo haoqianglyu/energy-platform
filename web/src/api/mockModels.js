@@ -457,6 +457,7 @@ export const modelInfo = (id) => { const m = db.models.find((x) => x.id === id);
 export const profileRows = () => db.profiles
 /** 配入时校验 spec_id 用（mockDevcfg.js） */
 export const specRow = (id) => db.specs.find((x) => x.id === id) || null
+export const modelSpecs = (id) => { const m = db.models.find((x) => x.id === id); return m ? specsOf(m, true) : [] }
 export const modelVariants = (id) => db.variants.filter((v) => v.model_id === id)
 // AI 导入存草稿（mockImport.js）：带「AI 整理，未实测」标记
 export function addAiDraft(model_id, variant_id, content, note) {

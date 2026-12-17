@@ -10,7 +10,7 @@
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X, Tags } from '@lucide/vue'
+import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X, Tags, Replace, RefreshCw } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -26,6 +26,8 @@ import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
+import DeviceReplaceDialog from './DeviceReplaceDialog.vue'
+import DeviceSpecSyncDialog from './DeviceSpecSyncDialog.vue'
 import HardwareCode from './HardwareCode.vue'
 import DeviceAliasDialog from './DeviceAliasDialog.vue'
 import { canSeeAlias, canEditAlias } from '../alias.js'
@@ -33,6 +35,7 @@ import EnergyFields from './EnergyFields.vue'
 import { canSeeEnergy, useEnergyRefs, formOf, meterBody, energyErr, kwError, withMultiTotal } from '../energy.js'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
+import { specOn } from '../models.js'
 import { LEAD_DEVCFG_NOTE } from '../stage.js'
 import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
 
@@ -78,7 +81,7 @@ const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的�
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
 watch(gid, async (g) => { if (gidFromUrl) gidFromUrl = false; else { wantPage = 1; if (devs.page === 1) patchQuery(router, { page: '' }) }   // 已在第 1 页（要恢复的页还没翻过去）时 page 不会变、page 的 watcher 不写，地址栏里留着的 ?page= 在这里清；不在第 1 页的由 page 的 watcher 清
   cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++; eBusy.value = false
-  removing.value = null; restoring.value = null; notice.value = null; aliasing.value = null
+  removing.value = null; restoring.value = null; notice.value = null; aliasing.value = null; replacing.value = null; syncing.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const gwOf = (g) => (g && g !== gws.value?.[0]?.id ? g : '')
 watch(gid, (g) => patchQuery(router, { gw: gwOf(g) }))
@@ -128,6 +131,17 @@ async function onRestored({ device: d, result: r }) {
   await refresh(); if (d.gateway_id !== gid.value) return
   notice.value = { title: `${devText(d)} 已移回项目${r.asset_code ? `，台账 ${r.asset_code}` : ''}`, submit: o.submit, errors: o.errors, lines: r.config_pending ? [...o.lines.slice(0, 1), PUSH_HINT, ...o.lines.slice(1)] : o.lines }
 }
+// 更换硬件、同步型号参数（开关 MODEL_SPEC）。换了点表才要提交版本；额定值只在平台上用，同步不用提交
+const sOn = computed(() => specOn(me.value)), replacing = ref(null), syncing = ref(null)
+async function onReplaced({ device: d, result: r }) {
+  if (replacing.value === d) replacing.value = null
+  toast.success(`${devText(d)} 已更换硬件`)
+  if (d.gateway_id !== gid.value) return
+  await refresh(); if (d.gateway_id !== gid.value) return
+  const need = r.profile_id !== d.profile_id
+  notice.value = { title: `${devText(d)} 已更换硬件，规格 ${r.spec_name || '—'}${r.asset_code ? `，台账 ${r.asset_code}` : ''}`, submit: need, errors: [], lines: need ? ['点表换了，还要「提交版本」并下发，网关才会按新点表采。', PUSH_HINT] : ['点表没变，不用提交版本。'] }
+}
+function onSynced(d) { if (syncing.value === d) syncing.value = null; toast.success(`${devText(d)} 的额定值已同步`); devs.reload() }
 function openSubmit() { submitGw.value = gid.value; submitting.value = true }
 const day = (t) => bjMinute(t)   // 配置版本时间：北京时间（接口是 UTC）
 
@@ -286,11 +300,14 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
               <dt class="text-muted-foreground">位号</dt><dd class="break-all font-mono">{{ d.code }}</dd>
               <dt class="text-muted-foreground">资产编码</dt><dd class="min-w-0"><HardwareCode :device="d" /></dd>
               <dt class="text-muted-foreground">总线 · 地址</dt><dd class="break-all font-mono">{{ conn(d) }}</dd>
+              <template v-if="sOn && d.spec_name"><dt class="text-muted-foreground">规格</dt><dd class="break-all font-mono">{{ d.spec_name }}</dd></template>
               <template v-if="ovCount(d.overrides)"><dt class="text-muted-foreground">覆盖</dt><dd class="tabular-nums">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</dd></template>
             </dl>
-            <div v-if="canAct(d) || aliasOn" class="mt-1.5 flex gap-2">
+            <Button v-if="d.spec_update" variant="outline" class="mt-1 h-10 w-full" data-testid="card-sync" @click="syncing = d"><RefreshCw />型号参数有更新，去核对</Button>
+            <div v-if="canAct(d) || aliasOn" class="mt-1.5 flex flex-wrap gap-2">
               <template v-if="canAct(d) && d.status === 'active'">
                 <Button variant="outline" class="h-10 flex-1" :disabled="eBusy" data-testid="card-edit" @click="openEdit(d)"><Settings2 />配置</Button>
+                <Button v-if="sOn" variant="outline" class="h-10 flex-1" data-testid="card-replace" @click="replacing = d"><Replace />更换</Button>
                 <Button variant="outline" class="h-10 flex-1 text-destructive hover:text-destructive" data-testid="card-remove" @click="removing = d"><CircleMinus />移出</Button>
               </template>
               <Button v-else-if="canAct(d)" variant="outline" class="h-10 flex-1" data-testid="card-restore" @click="restoring = d"><Undo2 />移回</Button>
@@ -305,13 +322,15 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
             <TableBody>
               <TableRow v-for="d in devs.items" :key="d.id" :data-code="d.code">
                 <TableCell class="font-mono">{{ d.code }}</TableCell>
-                <TableCell class="max-w-48 truncate">{{ d.name }}</TableCell>
+                <TableCell class="max-w-48"><div class="truncate">{{ d.name }}</div><div v-if="sOn && d.spec_name" class="truncate font-mono text-xs text-muted-foreground" :title="d.spec_name" data-testid="dev-spec">{{ d.spec_name }}</div>
+                  <Button v-if="d.spec_update" size="sm" variant="outline" class="mt-1 h-6 px-2 text-xs" data-testid="sync-device" @click="syncing = d">型号参数有更新</Button></TableCell>
                 <TableCell class="max-w-56 text-xs"><HardwareCode :device="d" /></TableCell>
                 <TableCell class="whitespace-nowrap font-mono text-xs">{{ conn(d) }}</TableCell>
                 <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
                 <TableCell><div v-if="canAct(d) || aliasOn" class="flex justify-end gap-1">
                   <template v-if="canAct(d) && d.status === 'active'">
                     <Button size="sm" variant="ghost" :disabled="eBusy" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button>
+                    <Button v-if="sOn" size="sm" variant="ghost" data-testid="replace-device" @click="replacing = d"><Replace />更换</Button>
                     <Button size="sm" variant="ghost" class="text-destructive hover:text-destructive" data-testid="remove-device" @click="removing = d"><CircleMinus />移出</Button>
                   </template>
                   <Button v-else-if="canAct(d)" size="sm" variant="ghost" data-testid="restore-device" @click="restoring = d"><Undo2 />移回</Button>
@@ -354,6 +373,8 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
     <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${devText(d)} 已配入草稿`); refresh() }"
       @batch-saved="(n) => { toast.success(`${n} 台温控器已配入草稿`); refresh() }" />
     <DeviceRemoveDialog :device="removing" @close="removing = null" @done="onRemoved" @stale="devs.reload()" />
+    <DeviceReplaceDialog v-if="sOn" :device="replacing" :project="project" @close="replacing = null" @done="onReplaced" @stale="refresh()" />
+    <DeviceSpecSyncDialog v-if="sOn" :device="syncing" :editable="!!editable" @close="syncing = null" @done="onSynced" @stale="devs.reload()" />
     <DeviceAliasDialog v-if="aliasOn" :device="aliasing" :project-id="project.id" :editable="aliasEdit" @close="aliasing = null" />
     <DeviceRestoreDialog :device="restoring" :project="project" :gateway="curGw" :buses="cfg?.buses || []" @close="restoring = null" @done="onRestored" @stale="refresh()" />
 

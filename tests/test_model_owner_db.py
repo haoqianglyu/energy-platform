@@ -330,6 +330,11 @@ class ModelOwnerFlagOffBaselineDbTest(unittest.TestCase):
         for w in want:   # 有意的变化（评审第 1 轮）：服务商按 id 请求不存在 / 看不见（草稿）的型号 404 → 403，同 missing_status
             if w[0] == "agent_demo" and w[2].startswith("/api/admin/models/<n>") and w[3] == 404:
                 w[3:] = [403, {"detail": "没有权限使用这个型号", "code": "out_of_scope"}]
+        for g in got:    # MODEL_SPEC 开时配置接口多带的几项不在基线里
+            if "config-devices" in g[2] and isinstance(g[4], dict):
+                for x in [g[4], *g[4].get("items", [])]:
+                    for k in ("spec_id", "spec_name", "rated", "spec_update"):
+                        x.pop(k, None)
         self.assertEqual(len(got), len(want))
         for w, g in zip(want, got):
             with self.subTest(call=w[:3]):

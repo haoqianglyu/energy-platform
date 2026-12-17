@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-17 · 已装设备的额定值跟着型号规格走（开关 `MODEL_SPEC`，默认 0；关时接口和以前一样）
+
+- `POST /api/admin/config-devices/{device_id}/replace`：`asset_id` 改成选填，另可给 `model`（型号 + 规格，自动建台账），二选一；带 `asset_id` 时可用 `spec_id` 指明规格。换上的规格和原来不同，设备额定值换成新规格的。
+- `POST …/restore`：带 `asset_id` 时可给 `spec_id`，额定值同样跟着换；自动新建的台账沿用设备的规格。
+- 新接口 `POST /api/admin/config-devices/{device_id}/sync-spec`：把型号规格改过的额定参数同步到一台设备。
+- 项目设备的响应开关开时多 `spec_id`、`spec_name`、`rated`、`spec_update`（型号参数有更新时的逐项差别）。
+- 配入没指定规格时，默认规格的额定参数也写到设备上（开关开时）。
+
 ## 2026-12-16 · 网关程序远程升级 P5b：升级任务的推进、重试，一台网关的升级情况（开关 `GATEWAY_OTA`，默认 0）
 
 只给平台管理员，开关关时 404。`/api/admin/ota/rollouts/{rollout_id}` 下：

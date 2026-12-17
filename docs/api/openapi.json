@@ -5645,6 +5645,19 @@
             "description": "钉住的点表版本 id",
             "title": "Profile Id"
           },
+          "rated": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备现在的额定值（诊断、实时页按它算）",
+            "title": "Rated"
+          },
           "sn": {
             "anyOf": [
               {
@@ -5656,6 +5669,41 @@
             ],
             "description": "铭牌序列号（选填；没填的是资产编码）",
             "title": "Sn"
+          },
+          "spec_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号规格 id（开关 MODEL_SPEC 开时才有，下同）",
+            "title": "Spec Id"
+          },
+          "spec_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格的完整型号（默认规格 = 型号号）",
+            "title": "Spec Name"
+          },
+          "spec_update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号参数有更新：规格的额定参数在这台设备上次写入之后改过；不自动改设备，点同步才改。没有更新、已移出、YAML 管理的为 null"
           },
           "status": {
             "description": "active / retired",
@@ -6076,6 +6124,19 @@
             "description": "钉住的点表版本 id",
             "title": "Profile Id"
           },
+          "rated": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备现在的额定值（诊断、实时页按它算）",
+            "title": "Rated"
+          },
           "sn": {
             "anyOf": [
               {
@@ -6087,6 +6148,41 @@
             ],
             "description": "铭牌序列号（选填；没填的是资产编码）",
             "title": "Sn"
+          },
+          "spec_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号规格 id（开关 MODEL_SPEC 开时才有，下同）",
+            "title": "Spec Id"
+          },
+          "spec_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格的完整型号（默认规格 = 型号号）",
+            "title": "Spec Name"
+          },
+          "spec_update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号参数有更新：规格的额定参数在这台设备上次写入之后改过；不自动改设备，点同步才改。没有更新、已移出、YAML 管理的为 null"
           },
           "status": {
             "description": "active / retired",
@@ -9993,7 +10089,7 @@
                 "type": "null"
               }
             ],
-            "description": "规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；非默认规格的额定参数抄到设备的 rated，规格指定了点表用法时按它取点表。不填 = 默认规格，和以前一样",
+            "description": "规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；额定参数抄到设备的 rated，规格指定了点表用法时按它取点表。不填 = 默认规格",
             "title": "Spec Id"
           }
         },
@@ -14015,9 +14111,27 @@
         ],
         "properties": {
           "asset_id": {
-            "description": "换上的设备（已分配给本项目服务商、同类别）",
-            "title": "Asset Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "换上的设备（已分配给本项目服务商、同类别）；和 model 二选一",
+            "title": "Asset Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelAsset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "直接选型号和规格，自动建台账（同配入；开关 MODEL_SPEC 关时传了 422）；和 asset_id 二选一"
           },
           "old_to": {
             "default": "repair",
@@ -14035,11 +14149,20 @@
             "maxLength": 200,
             "title": "Reason",
             "type": "string"
+          },
+          "spec_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "带 asset_id 时换上的是哪个规格（选填，开关 MODEL_SPEC 关时传了 422）；不填 = 台账上记的。按型号换时填在 model 里",
+            "title": "Spec Id"
           }
         },
-        "required": [
-          "asset_id"
-        ],
         "title": "ReplaceBody",
         "type": "object"
       },
@@ -14274,6 +14397,18 @@
             "maxLength": 200,
             "title": "Reason",
             "type": "string"
+          },
+          "spec_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "带 asset_id 换硬件时，换上的是哪个规格（选填，开关 MODEL_SPEC 关时传了 422）；不填 = 台账上记的",
+            "title": "Spec Id"
           }
         },
         "title": "RestoreBody",
@@ -17623,6 +17758,53 @@
         "title": "SpecBody",
         "type": "object"
       },
+      "SpecChange": {
+        "examples": [
+          {
+            "key": "rated_kw",
+            "new": 45,
+            "old": 37
+          }
+        ],
+        "properties": {
+          "key": {
+            "description": "额定参数的键",
+            "title": "Key",
+            "type": "string"
+          },
+          "new": {
+            "description": "同步后的值（去掉为 null）",
+            "title": "New",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array",
+              "object",
+              "null"
+            ]
+          },
+          "old": {
+            "description": "设备现在的值（没有为 null）",
+            "title": "Old",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "array",
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "old",
+          "new"
+        ],
+        "title": "SpecChange",
+        "type": "object"
+      },
       "SpecField": {
         "additionalProperties": false,
         "properties": {
@@ -17714,7 +17896,7 @@
           },
           "rated": {
             "additionalProperties": true,
-            "description": "额定参数（配入时抄到设备的 rated；默认规格不抄）",
+            "description": "额定参数（配入时抄到设备的 rated）",
             "title": "Rated",
             "type": "object"
           },
@@ -17855,6 +18037,44 @@
           }
         },
         "title": "SpecPatch",
+        "type": "object"
+      },
+      "SpecUpdate": {
+        "examples": [
+          {
+            "changes": [
+              {
+                "key": "rated_kw",
+                "new": 45,
+                "old": 37
+              }
+            ],
+            "rated": {
+              "rated_kw": 45
+            }
+          }
+        ],
+        "properties": {
+          "changes": {
+            "description": "同步会改设备的哪几项",
+            "items": {
+              "$ref": "#/components/schemas/SpecChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "rated": {
+            "additionalProperties": true,
+            "description": "规格现在的额定参数；同步时原样带回来，期间又被改过就 409",
+            "title": "Rated",
+            "type": "object"
+          }
+        },
+        "required": [
+          "rated",
+          "changes"
+        ],
+        "title": "SpecUpdate",
         "type": "object"
       },
       "SpecsOut": {
@@ -18957,6 +19177,29 @@
           }
         },
         "title": "SubmitBody",
+        "type": "object"
+      },
+      "SyncSpecBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "rated": {
+              "rated_kw": 45
+            }
+          }
+        ],
+        "properties": {
+          "rated": {
+            "additionalProperties": true,
+            "description": "页面上看到的规格参数（设备的 spec_update.rated）",
+            "title": "Rated",
+            "type": "object"
+          }
+        },
+        "required": [
+          "rated"
+        ],
+        "title": "SyncSpecBody",
         "type": "object"
       },
       "TotalFigure": {
@@ -24135,7 +24378,7 @@
     },
     "/api/admin/config-devices/{device_id}/replace": {
       "post": {
-        "description": "§3.4：device 行不变（曲线连续），换 asset_id；同类别（同 kind）才算更换，跨类别走移出 + 配入（Fable Q6）。\n型号变了 → 重钉新型号最新已发布点表，新点表里没有的测点覆盖清掉；要重新提交版本。两条设备库履历 + 审计 device_config.replace。",
+        "description": "§3.4：device 行不变（曲线连续），换 asset_id；同类别（同 kind）才算更换，跨类别走移出 + 配入（Fable Q6）。\n换上的硬件：asset_id = 设备库里闲置的；model = 直接选型号和规格，自动建台账（开关 MODEL_SPEC）。\n型号变了、或新规格用的是另一种点表用法 → 重钉新的最新已发布点表，新点表里没有的测点覆盖清掉；要重新提交版本。\n规格变了 → 设备额定值换成新规格的（诊断、实时页随之按新值算），接线方式、变比等现场参数留着；规格没变，额定值不动。两条设备库履历 + 审计 device_config.replace。",
         "operationId": "config_device_replace",
         "parameters": [
           {
@@ -24259,6 +24502,77 @@
           }
         },
         "summary": "移回项目",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/config-devices/{device_id}/sync-spec": {
+      "post": {
+        "description": "型号规格的额定参数改过以后，把它写到这台已装设备上（开关 MODEL_SPEC，关时 404）。规格改了不会自动动设备，只在设备上提示 spec_update，\n人看过差别再点。现场的参数（接线方式、变比、接入方式、主机 / 备用）留着。立即生效，不用提交版本；历史数据不重算。审计 device_config.sync_spec。",
+        "operationId": "config_device_sync_spec",
+        "parameters": [
+          {
+            "description": "项目设备 id",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "description": "项目设备 id",
+              "title": "Device Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncSpecBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCfgOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "已移出、YAML 管理；没有要同步的，或规格又被改过（state_changed，刷新后再看）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "同步型号参数",
         "tags": [
           "设备与网关"
         ],

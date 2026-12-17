@@ -324,7 +324,7 @@ class SpecOut(BaseModel):
     model_id: int = _F("系列（型号）id")
     suffix: str = _F("规格后缀；空 = 默认规格")
     model_no: str = _F("完整型号（同品牌唯一，也不和别的系列的型号号重复）")
-    rated: dict = _F("额定参数（配入时抄到设备的 rated；默认规格不抄）")
+    rated: dict = _F("额定参数（配入时抄到设备的 rated）")
     variant_id: int | None = _F("默认点表用法；空 = 取系列最新发布的点表")
     status: str = _F("active 启用 / retired 停用（停用后不能再配入）")
     sort: int = _F("排序")

@@ -103,6 +103,12 @@ export const SPEC_STATUS = { active: '启用', retired: '停用' }
 export const SPEC_MAX_BATCH = 200
 /** 额定参数 → 一行字：rated_kw 37 · fad_m3min 6.2（空 = ''） */
 export const ratedText = (r) => Object.entries(r && typeof r === 'object' ? r : {}).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')
+/** 额定参数 → [{ key, name, text }]：中文名和单位取类别的 spec_schema（没配的用键名） */
+export const ratedVal = (v, unit = '') => (v == null ? '—' : `${typeof v === 'object' ? JSON.stringify(v) : v}${unit ? ` ${unit}` : ''}`)
+const RATED_NAMES = { phase: '相数', ext_ct: '外接互感器', ct_ratio: '互感器变比', wiring: '接线方式', access: '接入方式', range: '量程', role: '主机 / 备用', drive: '驱动方式' }   // 不在 spec_schema 里的常用键
+export const SITE_RATED = ['role', 'wiring', 'ct_ratio', 'access']   // 现场的，不随型号变（同 newco/device_spec.py SITE_KEYS）
+export const ratedName = (k, schema) => { const f = (schema || []).find((x) => x.key === k); return { name: f?.name || RATED_NAMES[k] || k, unit: f?.unit || '' } }
+export const ratedRows = (r, schema) => Object.entries(r && typeof r === 'object' ? r : {}).map(([key, v]) => { const n = ratedName(key, schema); return { key, name: n.name, text: ratedVal(v, n.unit) } })
 /** 额定参数编辑框：每行「键 = 值」 */
 const ratedLine = (k, v) => `${k} = ${typeof v === 'object' ? JSON.stringify(v) : v}`
 export const ratedLines = (r) => Object.entries(r && typeof r === 'object' ? r : {}).map(([k, v]) => ratedLine(k, v)).join('\n')

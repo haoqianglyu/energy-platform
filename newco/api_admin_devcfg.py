@@ -10,6 +10,7 @@ PATCH  /api/admin/config-devices/{id}                   改名称 / 总线 / 地
 POST   /api/admin/config-devices/{id}/remove            移出项目（行保留、status = retired；被本站场景配置引用的 → 409）
 POST   /api/admin/config-devices/{id}/restore           移回项目（只对已移出的；重新指定总线、接回设备库台账，原硬件不能用时按型号新建；只改草稿）
 POST   /api/admin/config-devices/{id}/replace           原位更换（行不变、曲线连续）
+POST   /api/admin/config-devices/{id}/sync-spec         把型号规格改过的额定参数同步到这台设备（开关 MODEL_SPEC，关时 404）
 PATCH  /api/admin/config-devices/{id}/points/{key}      改测点的计量对象（量的是本项目哪台设备；开关 CATEGORY_FORMS，关时 404）
 GET    /api/admin/gateways/{id}/configs                 配置版本（页码分页）
 GET    /api/admin/gateways/{id}/configs/{seq}           版本详情（配置包全文，前端做两版差异）
@@ -32,7 +33,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import api as A
-from . import api_admin_models, authz, category_forms, diag_task, listing, model_vis, registry, siteconf, stage
+from . import api_admin_models, authz, category_forms, device_spec, diag_task, listing, model_vis, registry, siteconf, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -162,25 +163,59 @@ def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None, 
                      " ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id, *va)).fetchone()
 
 
-def _assign_spec(c, model_id: int, spec_id: int | None, asset_id: int | None) -> tuple | None:
-    """配入用的规格 (id, suffix, rated, variant_id, status)，P2-01b；None = 和以前一样（不写 spec_id / rated，触发器取默认规格）。
-    显式 spec_id：须属于该型号且启用。用 asset_id 装回闲置硬件：开关开时台账上是非默认规格就沿用（停用了也沿用，硬件就是这个规格），
-    开关关时一律不看规格。先锁型号行（FOR KEY SHARE）再锁规格（FOR SHARE，挡住并发停用），和改型号品牌（型号行 → 级联规格）同序，不死锁。"""
-    if spec_id is None and (asset_id is None or not api_admin_models.spec_enabled()):
+def _assign_spec(c, model_id: int, spec_id: int | None, asset_id: int | None, keep: int | None = None) -> tuple | None:
+    """设备要用的规格 (id, suffix, rated, variant_id, status)，P2-01b；None = 和以前一样（不写 spec_id / rated，触发器取默认规格）。
+    开关关时一律 None。显式 spec_id：须属于该型号且启用（keep = 设备现在的规格，停用了也能接着用）。没给：用 asset_id 那台硬件台账上的规格
+    （停用了也沿用，硬件就是这个规格），台账没记或按型号新建 = 默认规格。
+    先锁型号行（FOR KEY SHARE）再锁规格（FOR SHARE，挡住并发停用），和改型号品牌（型号行 → 级联规格）同序，不死锁。"""
+    if not api_admin_models.spec_enabled():
         return None
     c.execute("SELECT 1 FROM device_model WHERE id = %s FOR KEY SHARE", (model_id,))
+    cols = "SELECT s.id, s.suffix, s.rated, s.variant_id, s.status FROM model_spec s "
     if spec_id is not None:
-        spec = c.execute("SELECT id, suffix, rated, variant_id, status FROM model_spec WHERE id = %s AND model_id = %s FOR SHARE",
-                         (spec_id, model_id)).fetchone()
-        if not spec or spec[4] != "active":
+        spec = c.execute(cols + "WHERE s.id = %s AND s.model_id = %s FOR SHARE", (spec_id, model_id)).fetchone()
+        if not spec or (spec[4] != "active" and spec_id != keep):
             raise ApiError(422, "规格不属于该型号或已停用", "config_invalid")
         return spec
-    return c.execute("SELECT s.id, s.suffix, s.rated, s.variant_id, s.status FROM device_asset a JOIN model_spec s ON s.id = a.spec_id "
-                     "WHERE a.id = %s AND s.suffix <> '' FOR SHARE OF s", (asset_id,)).fetchone()
+    return c.execute(cols + "WHERE s.model_id = %s AND s.id = coalesce((SELECT spec_id FROM device_asset WHERE id = %s), "
+                     "(SELECT id FROM model_spec WHERE model_id = %s AND suffix = '')) FOR SHARE", (model_id, asset_id, model_id)).fetchone()
+
+
+def _spec_usable(spec_rated: dict | None):
+    if bad := device_spec.bad_numbers(spec_rated):
+        raise ApiError(422, f"型号参数 {'、'.join(bad)} 不是数字，先到型号库改好", "config_invalid")
+
+
+def _spec_gate(*given):
+    """开关 MODEL_SPEC 关着却带了规格相关的字段 → 422。"""
+    if any(x is not None for x in given) and not api_admin_models.spec_enabled():
+        raise ApiError(422, "规格功能未开启（MODEL_SPEC），不能指定 spec_id", "validation_failed")
+
+
+def _cur_spec(c, device_id: int) -> tuple:
+    """设备现在的规格 (id, 用法 id)；老设备没记规格的按型号的默认规格算；都没有、或开关关着是 (None, None)。"""
+    if not api_admin_models.spec_enabled():
+        return None, None
+    return c.execute("SELECT s.id, s.variant_id FROM device d JOIN model_spec s ON s.id = coalesce(d.spec_id, "
+                     "(SELECT id FROM model_spec WHERE model_id = d.model_id AND suffix = '')) WHERE d.id = %s", (device_id,)).fetchone() or (None, None)
+
+
+def _use_spec(c, device_id: int, asset_id: int, old_id: int | None, spec: tuple) -> dict | None:
+    """设备和它的台账记成规格 spec；和原来的规格 old_id（换型号之前取的：换型号时触发器已经先把 spec_id 换了）不同才重写额定值，
+    同规格换一台硬件额定值不动。返回给审计的改前 / 改后。"""
+    c.execute("UPDATE device_asset SET spec_id = %s WHERE id = %s AND spec_id IS DISTINCT FROM %s", (spec[0], asset_id, spec[0]))
+    rated = c.execute("SELECT rated FROM device WHERE id = %s", (device_id,)).fetchone()[0]
+    if old_id == spec[0]:   # 老设备没记规格的补上（触发器一起记下参数，以后才提示得出更新），额定值不动
+        c.execute("UPDATE device SET spec_id = %s WHERE id = %s AND spec_id IS NULL", (spec[0], device_id))
+        return None
+    _spec_usable(spec[2])
+    new = device_spec.replaced(rated, spec[2])
+    c.execute("UPDATE device SET spec_id = %s, rated = %s, spec_rated = %s WHERE id = %s", (spec[0], Jsonb(new), Jsonb(spec[2]), device_id))
+    return {"spec_id": spec[0], "old_spec_id": old_id, "rated_before": rated, "rated_after": new}
 
 
 def _drop_spec_rated(c, device_id: int):
-    """原位更换换了型号：设备 rated 是从非默认规格抄来的（P2-01b 配入时），清掉，不把旧规格的额定参数留给新型号的设备。
+    """原位更换换了型号、开关 MODEL_SPEC 关着（开着时见 _use_spec）：设备 rated 是从非默认规格抄来的（P2-01b 配入时），清掉，不把旧规格的额定参数留给新型号的设备。
     规格由 99zr 的触发器换到新型号的默认规格。开关 CATEGORY_FORMS 开时保留表单写的键（接线方式 / 变比 / 接入方式是现场装法，
     不随硬件型号变；同名键配入时本就以表单为准）；关时和 P2-03b 之前一样整个清成 {}。"""
     if not category_forms.enabled():
@@ -310,6 +345,22 @@ class PrevAsset(BaseModel):
     state_name: str = _F("去向中文名")
 
 
+ANY_JSON = {"type": ["string", "number", "boolean", "array", "object", "null"]}   # 额定参数的值没有固定类型
+
+
+class SpecChange(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"key": "rated_kw", "old": 37, "new": 45}]})
+    key: str = _F("额定参数的键")
+    old: Any = _F("设备现在的值（没有为 null）", json_schema_extra=ANY_JSON)
+    new: Any = _F("同步后的值（去掉为 null）", json_schema_extra=ANY_JSON)
+
+
+class SpecUpdate(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"rated": {"rated_kw": 45}, "changes": [{"key": "rated_kw", "old": 37, "new": 45}]}]})
+    rated: dict[str, Any] = _F("规格现在的额定参数；同步时原样带回来，期间又被改过就 409")
+    changes: list[SpecChange] = _F("同步会改设备的哪几项")
+
+
 class DeviceCfgOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"id": 101, "code": "meter-c2", "name": "2 号机电表", "kind": "meter", "status": "active", "managed_by": "db", "asset_id": 57, "asset_code": "AS-000057", "sn": "EM-2025-0412", "model_id": 12, "gateway_id": "gw-7k3m9q", "bus": "rs485-a", "conn": {"unit_id": 4}, "params": {}, "overrides": {}, "profile_id": 31}]})
     id: int = _F("项目设备 id（device.id）")
@@ -330,6 +381,11 @@ class DeviceCfgOut(BaseModel):
     profile_id: int | None = _F("钉住的点表版本 id")
     prev_asset: PrevAsset | None = _F("已移出的行：移出前那台硬件（最近一次移出 / 报废履历里的台账）和它现在的状态；在用的行、找不到履历的为 null",
                                       default=None)
+    spec_id: int | None = _F("型号规格 id（开关 MODEL_SPEC 开时才有，下同）", default=None)
+    spec_name: str | None = _F("规格的完整型号（默认规格 = 型号号）", default=None)
+    rated: dict[str, Any] | None = _F("设备现在的额定值（诊断、实时页按它算）", default=None)
+    spec_update: SpecUpdate | None = _F("型号参数有更新：规格的额定参数在这台设备上次写入之后改过；不自动改设备，点同步才改。没有更新、已移出、YAML 管理的为 null",
+                                        default=None)
 
 
 class DeviceCfgPage(listing.Page[DeviceCfgOut]):
@@ -347,8 +403,8 @@ class ModelAsset(BaseModel):
     model_id: int = _F("型号 id（已启用）")
     ownership: Literal["platform", "customer"] = _F("硬件归属：platform 平台供货（缺省）/ customer 客户自有（移出即报废）", default="platform")
     sn: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = _F("铭牌序列号（选填；不填用资产编码）", default=None)
-    spec_id: int | None = _F("规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；非默认规格的额定参数抄到设备的 rated，"
-                             "规格指定了点表用法时按它取点表。不填 = 默认规格，和以前一样", default=None)
+    spec_id: int | None = _F("规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；额定参数抄到设备的 rated，"
+                             "规格指定了点表用法时按它取点表。不填 = 默认规格", default=None)
 
 
 class FormFields(BaseModel):
@@ -412,14 +468,22 @@ class RestoreBody(BaseModel):
     asset_id: int | None = _F("选填，一般不用：原硬件已不可用时不填 = 按型号自动新建台账记录；填了 = 换一台已分配给本项目服务商的同型号硬件。"
                               "原硬件还能用时带了就 409（带原台账 id 也一样）；客户自有设备不能填（自动新建台账记录）", default=None)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = _F("原因（选填，记进操作日志和设备库履历）", default="")
+    spec_id: int | None = _F("带 asset_id 换硬件时，换上的是哪个规格（选填，开关 MODEL_SPEC 关时传了 422）；不填 = 台账上记的", default=None)
     confirm_multi_total: bool = _F("移回的是总表、本项目已有在用的总表时要带 true（多路进线确认）；不带 → 409 multi_total_confirm", default=False)
 
 
 class ReplaceBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"asset_id": 58, "old_to": "repair", "reason": "通讯故障"}]})
-    asset_id: int = _F("换上的设备（已分配给本项目服务商、同类别）")
+    asset_id: int | None = _F("换上的设备（已分配给本项目服务商、同类别）；和 model 二选一", default=None)
+    model: ModelAsset | None = _F("直接选型号和规格，自动建台账（同配入；开关 MODEL_SPEC 关时传了 422）；和 asset_id 二选一", default=None)
+    spec_id: int | None = _F("带 asset_id 时换上的是哪个规格（选填，开关 MODEL_SPEC 关时传了 422）；不填 = 台账上记的。按型号换时填在 model 里", default=None)
     old_to: Literal["repair", "scrapped"] = _F("换下的设备去向：repair 维修中（默认）/ scrapped 报废", default="repair")
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = _F("原因（报废必填）", default="")
+
+
+class SyncSpecBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"rated": {"rated_kw": 45}}]})
+    rated: dict[str, Any] = _F("页面上看到的规格参数（设备的 spec_update.rated）")
 
 
 class SubmitBody(BaseModel):
@@ -577,9 +641,20 @@ PREV_STATES = {"in_stock": ("idle", "闲置"), "allocated": ("idle", "闲置"), 
                "installed": ("installed", "已装到别的设备上")}
 
 
+def _dev_sql() -> tuple[str, str]:
+    """(列, FROM)；开关 MODEL_SPEC 开时多带规格和额定值。"""
+    if not api_admin_models.spec_enabled():
+        return DEV_COLS, DEV_FROM
+    return DEV_COLS + ", d.spec_id, ds.model_no, d.rated, d.spec_rated, ds.rated", DEV_FROM + " LEFT JOIN model_spec ds ON ds.id = d.spec_id"
+
+
 def _dev_row(r, sc: authz.AdminScope | None = None) -> dict:
     out = dict(zip(DEV_KEYS, r))
-    pid, pcode, pstatus, pagent = r[len(DEV_KEYS):]
+    pid, pcode, pstatus, pagent, *sp = r[len(DEV_KEYS):]
+    if sp:   # 开关关时不带这几个键，响应和以前一样（接口用 response_model_exclude_unset）
+        spec_id, spec_name, rated, seen, spec_rated = sp
+        ch = device_spec.pending(rated, seen, spec_rated) if out["status"] == "active" and out["managed_by"] == "db" else []
+        out.update(spec_id=spec_id, spec_name=spec_name, rated=rated, spec_update={"rated": spec_rated, "changes": ch} if ch else None)
     if pid is None:
         out["prev_asset"] = None
     elif sc is not None and sc.kind != "platform" and pagent not in sc.agent_ids:
@@ -592,10 +667,11 @@ def _dev_row(r, sc: authz.AdminScope | None = None) -> dict:
 
 
 def _dev_out(c, did: int, sc: authz.AdminScope | None = None) -> dict:
-    return _dev_row(c.execute(f"SELECT {DEV_COLS} FROM {DEV_FROM} WHERE d.id = %s", (did,)).fetchone(), sc)
+    cols, frm = _dev_sql()
+    return _dev_row(c.execute(f"SELECT {cols} FROM {frm} WHERE d.id = %s", (did,)).fetchone(), sc)
 
 
-@router.get("/api/admin/projects/{station_id}/config-devices", tags=[T.DEVICES], response_model=DeviceCfgPage,
+@router.get("/api/admin/projects/{station_id}/config-devices", tags=[T.DEVICES], response_model=DeviceCfgPage, response_model_exclude_unset=True,
             summary="项目设备（配置视图）", responses=_errs((400, "筛选或排序不对")), openapi_extra=_doc())
 def config_devices(station_id: Annotated[int, Path(description="项目（站）id")], request: Request,
                    gateway_id: str | None = Query(None, max_length=40, description="网关编号"),
@@ -612,11 +688,12 @@ def config_devices(station_id: Annotated[int, Path(description="项目（站）i
         conds = ["d.station_id = %(sid)s", "d.gateway_id = %(gid)s" if gateway_id else None, "d.status = %(st)s" if status else None,
                  listing.search_condition(("d.code", "d.name"), listing.parse_q(q), args)]
         sname = listing.parse_sort(sort, DEV_SORTS, "code")
-        return listing.fetch_page(c, cols=DEV_COLS, from_sql=DEV_FROM, conds=conds, args=args, keys=DEV_SORTS[sname], params=params,
+        cols, frm = _dev_sql()
+        return listing.fetch_page(c, cols=cols, from_sql=frm, conds=conds, args=args, keys=DEV_SORTS[sname], params=params,
                                   row=lambda r: _dev_row(r, sc))
 
 
-@router.post("/api/admin/projects/{station_id}/config-devices", status_code=201, tags=[T.DEVICES], response_model=DeviceCfgOut,
+@router.post("/api/admin/projects/{station_id}/config-devices", status_code=201, tags=[T.DEVICES], response_model=DeviceCfgOut, response_model_exclude_unset=True,
              summary="配入设备", responses=_errs((409, "设备不是已分配给本项目服务商、已装到别处、网关由 YAML 管理、位号重复"),
                                                   (422, "覆盖有白名单外的项、地址缺失或冲突、点表版本不对")), openapi_extra=_doc(True))
 def config_device_assign(station_id: Annotated[int, Path(description="项目（站）id")], body: AssignBody, request: Request):
@@ -633,8 +710,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
-        if spec_id is not None and not api_admin_models.spec_enabled():
-            raise ApiError(422, "规格功能未开启（MODEL_SPEC），不能指定 spec_id", "validation_failed")
+        _spec_gate(spec_id)
 
         def go():
             with c.transaction():
@@ -678,9 +754,11 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     raise ApiError(422, "选总线要先选网关", "config_invalid")
                 _check_cfg(bus[1] if bus else None, body.conn, body.overrides, prof[1] if prof else None, body.params)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, body.conn, None)
-                # 不给规格时 SQL 和以前一字不差（spec_id 由 99zr 的触发器取默认规格）。给了规格：写 spec_id，rated 只抄非默认规格的
-                # （默认规格 = 以前的行为，设备 rated 留 {}）
-                sx = (", spec_id, rated", ", %s, %s", (spec[0], Jsonb(spec[2] if spec[1] else {}))) if spec else ("", "", ())
+                # 开关关时 SQL 和以前一字不差（spec_id 由 99zr 的触发器取默认规格，rated 留 {}）。开时写 spec_id、抄规格的 rated，
+                # 默认规格也抄：不抄的话诊断会按缺省的 37 kW 算
+                if spec:
+                    _spec_usable(spec[2])
+                sx = (", spec_id, rated", ", %s, %s", (spec[0], Jsonb(spec[2]))) if spec else ("", "", ())
                 fv = category_forms.assign_values(c, fk, body.form.model_dump() if body.form else {}, mrated, station_id,
                                                   body.gateway_id) if forms else {}
                 did = c.execute(
@@ -720,7 +798,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
         return _dev_out(c, did, sc)
 
 
-@router.patch("/api/admin/config-devices/{device_id}", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="改项目设备配置",
+@router.patch("/api/admin/config-devices/{device_id}", tags=[T.DEVICES], response_model=DeviceCfgOut, response_model_exclude_unset=True, summary="改项目设备配置",
               responses=_errs((409, "YAML 管理的设备 / 网关，或已移出"), (422, "覆盖白名单外、地址缺失或冲突、点表版本不对")), openapi_extra=_doc(True))
 def config_device_patch(device_id: Annotated[int, Path(description="项目设备 id")], body: DevicePatch, request: Request):
     """只改草稿（device 行）；要生效得「提交版本」再下发。审计 device_config.update。"""
@@ -855,7 +933,7 @@ def _scene_refs(c, station_id: int, dev_code: str) -> list[str]:
     return out
 
 
-@router.post("/api/admin/config-devices/{device_id}/remove", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="移出项目",
+@router.post("/api/admin/config-devices/{device_id}/remove", tags=[T.DEVICES], response_model=DeviceCfgOut, response_model_exclude_unset=True, summary="移出项目",
              responses=_errs((400, "confirm 不对，或客户设备没填原因"), (409, "YAML 管理，或设备 / 它的测点被本站场景配置引用")),
              openapi_extra=_doc(True))
 def config_device_remove(device_id: Annotated[int, Path(description="项目设备 id")], body: RemoveBody, request: Request):
@@ -988,6 +1066,9 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
         aid = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, created_by) "
                         "VALUES (%s, 'PENDING-' || gen_random_uuid(), 'platform', %s, 'installed', %s, %s, %s, %s) RETURNING id",
                         (d["model_id"], own, agent, sid, did, P.user["id"])).fetchone()[0]
+        if api_admin_models.spec_enabled():   # 沿用设备的规格：插入时触发器记的是默认规格
+            c.execute("UPDATE device_asset SET spec_id = d.spec_id FROM device d WHERE device_asset.id = %s AND d.id = %s AND d.spec_id IS NOT NULL",
+                      (aid, did))
         c.execute("UPDATE device_asset SET sn = asset_code WHERE id = %s", (aid,))
         _asset_event(c, P, aid, "register", None, "installed", sid, did, agent, {**detail, **extra, "restored_from": orig_id})
         return aid
@@ -1027,7 +1108,7 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
     return o[0], "original", orig_id, None
 
 
-@router.post("/api/admin/config-devices/{device_id}/restore", tags=[T.DEVICES], response_model=DeviceRestoreOut, summary="移回项目",
+@router.post("/api/admin/config-devices/{device_id}/restore", tags=[T.DEVICES], response_model=DeviceRestoreOut, response_model_exclude_unset=True, summary="移回项目",
              responses=_errs((409, "设备本来就在用、YAML 管理、带的 asset_id 不能用 / 找不到移出前的硬件记录 / 原硬件被收回入库或装到别处 / 设备没有型号或型号已停用（retired，asset_unavailable）、"
                                    "被测设备已有在用电表（meter_conflict）、移回总表时本站已有在用总表又没带 confirm_multi_total（multi_total_confirm）、"
                                    "换上的硬件在台账里还绑着别的设备（already_exists，只可能是手工改过库）、"
@@ -1048,6 +1129,9 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
+        _spec_gate(body.spec_id)
+        if body.spec_id is not None and body.asset_id is None:
+            raise ApiError(422, "没有换硬件（asset_id），不能指定规格", "validation_failed")
 
         def go():
             with c.transaction():
@@ -1087,15 +1171,22 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 aid, source, orig, mark = _restore_asset(c, sc, P, d, agent, body.asset_id, body.reason)
                 c.execute("UPDATE device SET status = 'active', bus_id = %s, conn = %s, asset_id = %s WHERE id = %s",
                           (bus[0] if bus else None, Jsonb(conn), aid, device_id))
+                # 换上的硬件是别的规格：额定值跟着换。规格指定了另一种点表用法的要重钉点表，移回不做（同「不同型号」）
+                cur_spec = _cur_spec(c, device_id)
+                spec = _assign_spec(c, d["model_id"], body.spec_id, aid, cur_spec[0]) if d["model_id"] else None
+                if spec and spec[3] != cur_spec[1]:
+                    raise ApiError(409, "换上的规格用的点表用法和原来不同：移回不重钉点表，换一台同规格的硬件，或移回后走「原位更换」", "asset_unavailable")
+                respec = _use_spec(c, device_id, aid, cur_spec[0], spec) if spec else None
                 # 点表里的测点补齐、预期周期重算（同配入）。正常情况下是空操作：移出期间设备不能改、钉的点表版本内容不可变；
                 # 只有测点行被手工删过时会补回来（test_pinned_profile_version 钉了这一点）。
                 _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
                 audit(c, request, "device_config.restore", "device", device_id,
                       {"code": d["code"], "bus": body.bus, "conn": conn, "asset_id": aid, "asset_source": source,
                        "restored_from": orig, "reason": body.reason, **({"multi_total": others} if others else {}),
-                       **({"platform_only": mark} if mark else {})}, station_id=d["station_id"])
+                       **({"platform_only": mark} if mark else {}), **({"spec": respec} if respec else {})}, station_id=d["station_id"])
                 return d["gateway_id"], _dev_out(c, device_id, sc)      # 响应里的设备对象在事务里读：读不出来就整个回滚
         gid, out = _guard(go)
+        out.update(config_pending=None, draft=None, latest=None)
         if gid:
             # 事务已经提交。这里再出错不能让请求报失败：设备其实已经移回了，用户重试只会得到 409「已在项目里」，
             # 还拿不到「要不要提交版本」的提示。所以记日志，按「还要提交版本并下发」返回（draft / latest 为 null）。
@@ -1110,13 +1201,20 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
         return out
 
 
-@router.post("/api/admin/config-devices/{device_id}/replace", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="原位更换",
+@router.post("/api/admin/config-devices/{device_id}/replace", tags=[T.DEVICES], response_model=DeviceCfgOut, response_model_exclude_unset=True, summary="原位更换",
              responses=_errs((409, "新设备不可用、不同类别、YAML 管理"), (422, "新型号点表不兼容（覆盖 / 地址）")), openapi_extra=_doc(True))
 def config_device_replace(device_id: Annotated[int, Path(description="项目设备 id")], body: ReplaceBody, request: Request):
     """§3.4：device 行不变（曲线连续），换 asset_id；同类别（同 kind）才算更换，跨类别走移出 + 配入（Fable Q6）。
-    型号变了 → 重钉新型号最新已发布点表，新点表里没有的测点覆盖清掉；要重新提交版本。两条设备库履历 + 审计 device_config.replace。"""
+    换上的硬件：asset_id = 设备库里闲置的；model = 直接选型号和规格，自动建台账（开关 MODEL_SPEC）。
+    型号变了、或新规格用的是另一种点表用法 → 重钉新的最新已发布点表，新点表里没有的测点覆盖清掉；要重新提交版本。
+    规格变了 → 设备额定值换成新规格的（诊断、实时页随之按新值算），接线方式、变比等现场参数留着；规格没变，额定值不动。两条设备库履历 + 审计 device_config.replace。"""
     if body.old_to == "scrapped" and not body.reason:
         raise ApiError(400, "报废要填原因", "confirm_required")
+    if (body.asset_id is None) == (body.model is None):
+        raise ApiError(422, "asset_id、model 必须二选一", "validation_failed")
+    _spec_gate(body.model, body.spec_id)
+    if body.model and body.spec_id is not None:
+        raise ApiError(422, "按型号更换时规格填在 model.spec_id 里", "validation_failed")
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
@@ -1128,12 +1226,20 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                 if d["gateway_id"]:
                     _writable_gw(_gateway(c, sc, d["gateway_id"], lock=True))
                 old = c.execute("SELECT id, ownership FROM device_asset WHERE id = %s FOR UPDATE", (d["asset_id"],)).fetchone() if d["asset_id"] else None
-                a = c.execute("SELECT a.id, a.model_id, a.status, a.agent_id, c.legacy_kind, m.category_code FROM device_asset a JOIN device_model m ON m.id = a.model_id "
-                              "JOIN device_category c ON c.code = m.category_code WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
-                if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
-                    raise ApiError(404, "设备库里没有这台设备", "not_found")
-                if a[2] != "allocated" or a[3] != d["agent_id"]:
-                    raise ApiError(409, "新设备必须是「已分配」给本项目服务商的", "asset_unavailable")
+                if body.model:
+                    model_vis.require_model(c, sc, body.model.model_id)   # 同配入：看不见的型号 403
+                    a = c.execute("SELECT NULL, m.id, 'new', %s::bigint, c.legacy_kind, m.category_code FROM device_model m "
+                                  "JOIN device_category c ON c.code = m.category_code WHERE m.id = %s AND m.status = 'active'",
+                                  (d["agent_id"], body.model.model_id)).fetchone()
+                    if not a:
+                        raise ApiError(422, "型号不存在或未启用", "config_invalid")
+                else:
+                    a = c.execute("SELECT a.id, a.model_id, a.status, a.agent_id, c.legacy_kind, m.category_code FROM device_asset a JOIN device_model m ON m.id = a.model_id "
+                                  "JOIN device_category c ON c.code = m.category_code WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
+                    if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
+                        raise ApiError(404, "设备库里没有这台设备", "not_found")
+                    if a[2] != "allocated" or a[3] != d["agent_id"]:
+                        raise ApiError(409, "新设备必须是「已分配」给本项目服务商的", "asset_unavailable")
                 model_vis.require_owner(c, d["agent_id"], [a[1]])   # 私有型号只能换进归属服务商的站（P2-06a）
                 # 比实际类别（型号的 category_code），不比 legacy_kind：不同类别可能同落 other（关口 F Codex #5）
                 cur = c.execute("SELECT category_code FROM device_model WHERE id = %s", (d["model_id"],)).fetchone() if d["model_id"] else None
@@ -1141,8 +1247,13 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     raise ApiError(409, "不同类别不算更换：先移出再配入", "asset_unavailable")
                 dropped: list[str] = []
                 prof_id = d["profile_id"]
-                if a[1] != d["model_id"]:
-                    prof = _profile(c, a[1], None)
+                cur_spec = _cur_spec(c, device_id)
+                spec = _assign_spec(c, a[1], body.model.spec_id if body.model else body.spec_id, a[0], cur_spec[0])
+                vid = spec[3] if spec else None
+                if a[1] != d["model_id"] or (spec and vid != cur_spec[1]):
+                    prof = _profile(c, a[1], None, variant_id=vid)
+                    if prof is None and vid is not None:   # 同配入：别静默换成没有测点的设备
+                        raise ApiError(422, "所选规格的点表用法还没有已发布的点表", "config_invalid")
                     if d["bus_id"] is not None and prof is None:
                         raise ApiError(422, "新型号没有已发布的点表，不能接在网关上", "config_invalid")
                     if d["bus_id"] is not None:
@@ -1154,7 +1265,8 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     dropped = sorted(set(ov.get("points") or {}) - set(pts))
                     if "points" in ov:
                         ov["points"] = pts
-                    _drop_spec_rated(c, device_id)
+                    if spec is None:
+                        _drop_spec_rated(c, device_id)
                     c.execute("UPDATE device SET model_id = %s, model = (SELECT model_no FROM device_model WHERE id = %s), profile_id = %s, overrides = %s "
                               "WHERE id = %s", (a[1], a[1], prof_id, Jsonb(ov), device_id))   # 型号文字跟着换（台账优先显示它）
                     _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
@@ -1164,15 +1276,58 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     if body.old_to == "scrapped":
                         c.execute("UPDATE device_asset SET status = 'scrapped' WHERE id = %s", (old[0],))
                         to = "scrapped"
+                if body.model:
+                    sn = body.model.sn or None
+                    aid = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, created_by, spec_id) "
+                                    "VALUES (%s, coalesce(%s, 'PENDING-' || gen_random_uuid()), %s, %s, 'installed', %s, %s, %s, %s, %s) RETURNING id",
+                                    (a[1], sn, "vendor" if sn else "platform", body.model.ownership, d["agent_id"], d["station_id"], device_id,
+                                     P.user["id"], spec[0] if spec else None)).fetchone()[0]
+                    if not sn:
+                        c.execute("UPDATE device_asset SET sn = asset_code WHERE id = %s", (aid,))
+                else:
+                    aid = a[0]
+                    c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, device_id = %s WHERE id = %s",
+                              (d["station_id"], device_id, aid))
+                if old:
                     _asset_event(c, P, old[0], "replace", "installed", to, d["station_id"], device_id, d["agent_id"],
-                                 {"device_code": d["code"], "replaced_by": a[0], "reason": body.reason})
-                c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, device_id = %s WHERE id = %s",
-                          (d["station_id"], device_id, a[0]))
-                _asset_event(c, P, a[0], "replace", "allocated", "installed", d["station_id"], device_id, d["agent_id"],
+                                 {"device_code": d["code"], "replaced_by": aid, "reason": body.reason})
+                _asset_event(c, P, aid, "replace" if a[0] else "register", "allocated" if a[0] else None, "installed", d["station_id"], device_id, d["agent_id"],
                              {"device_code": d["code"], "replaces": old[0] if old else None, "dropped_overrides": dropped})
-                c.execute("UPDATE device SET asset_id = %s WHERE id = %s", (a[0], device_id))
+                c.execute("UPDATE device SET asset_id = %s WHERE id = %s", (aid, device_id))
+                respec = _use_spec(c, device_id, aid, cur_spec[0], spec) if spec else None
                 audit(c, request, "device_config.replace", "device", device_id,
-                      {"old_asset_id": old[0] if old else None, "new_asset_id": a[0], "old_to": body.old_to, "dropped_overrides": dropped})
+                      {"old_asset_id": old[0] if old else None, "new_asset_id": aid, "old_to": body.old_to, "dropped_overrides": dropped,
+                       **({"spec": respec} if respec else {})})
+        _guard(go)
+        return _dev_out(c, device_id, sc)
+
+
+@router.post("/api/admin/config-devices/{device_id}/sync-spec", tags=[T.DEVICES], response_model=DeviceCfgOut, response_model_exclude_unset=True,
+             summary="同步型号参数", responses=_errs((409, "已移出、YAML 管理；没有要同步的，或规格又被改过（state_changed，刷新后再看）")),
+             openapi_extra=_doc(True))
+def config_device_sync_spec(device_id: Annotated[int, Path(description="项目设备 id")], body: SyncSpecBody, request: Request):
+    """型号规格的额定参数改过以后，把它写到这台已装设备上（开关 MODEL_SPEC，关时 404）。规格改了不会自动动设备，只在设备上提示 spec_update，
+    人看过差别再点。现场的参数（接线方式、变比、接入方式、主机 / 备用）留着。立即生效，不用提交版本；历史数据不重算。审计 device_config.sync_spec。"""
+    if not api_admin_models.spec_enabled():
+        raise ApiError(404, "规格功能未开启（MODEL_SPEC）", "feature_disabled")
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+
+        def go():
+            with c.transaction():
+                d = _device(c, sc, device_id)
+                stage.check(c, d["station_id"])
+                r = c.execute("SELECT d.rated, d.spec_rated, s.rated, s.id FROM device d JOIN model_spec s ON s.id = d.spec_id WHERE d.id = %s FOR SHARE OF s",
+                              (device_id,)).fetchone()
+                if not r or not device_spec.pending(*r[:3]):
+                    raise ApiError(409, "这台设备的参数已经和型号一致，不用同步", "state_changed")
+                if r[2] != body.rated:
+                    raise ApiError(409, "型号参数刚刚又改过，请刷新后重新核对", "state_changed")
+                _spec_usable(r[2])
+                new = device_spec.synced(*r[:3])
+                c.execute("UPDATE device SET rated = %s, spec_rated = %s WHERE id = %s", (Jsonb(new), Jsonb(r[2]), device_id))
+                audit(c, request, "device_config.sync_spec", "device", device_id,
+                      {"code": d["code"], "spec_id": r[3], "rated_before": r[0], "rated_after": new}, station_id=d["station_id"])
         _guard(go)
         return _dev_out(c, device_id, sc)
 
