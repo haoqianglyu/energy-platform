@@ -68,7 +68,7 @@ const field = 'flex min-w-0 flex-col gap-1.5'
         <div :class="field"><span class="text-sm">换成哪个型号</span>
           <Select v-model="model" :disabled="!models.length"><SelectTrigger class="w-full max-md:h-10!" aria-label="型号" data-testid="replace-model"><SelectValue :placeholder="loading ? '加载中…' : '选型号'" /></SelectTrigger>
             <SelectContent><SelectItem v-for="m in models" :key="m.id" :value="String(m.id)" class="max-md:min-h-10">{{ m.brand_name }} {{ m.model_no }}</SelectItem></SelectContent></Select></div>
-        <SpecPick v-model="spec" :model-id="+model || null" :current="hw === 'new' ? cur?.spec_id ?? null : null" :schema="schema" :idle="hw !== 'new'" :now="cur?.rated" />
+        <SpecPick :key="hw" v-model="spec" :model-id="+model || null" :current="cur?.spec_id ?? null" :schema="schema" :idle="hw !== 'new'" :now="cur?.rated" />
         <div :class="field"><span class="text-sm">用哪台硬件</span>
           <Select v-model="hw"><SelectTrigger class="w-full max-md:h-10!" aria-label="硬件" data-testid="replace-hw"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="new" class="max-md:min-h-10">新硬件（自动建台账）</SelectItem><SelectItem v-for="a in assets" :key="a.id" :value="String(a.id)" class="max-md:min-h-10">闲置 · <span class="font-mono">{{ a.asset_code }}</span></SelectItem></SelectContent></Select></div>

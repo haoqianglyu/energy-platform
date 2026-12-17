@@ -23,6 +23,8 @@ class DeviceSpecPureTest(unittest.TestCase):
             self.assertEqual(S.pending({}, {"rated_kw": 37}, {"rated_kw": 37}), [])     # 老设备的额定值本来就是空的：规格没改过就不提示
             self.assertEqual(S.pending({"rated_kw": 45}, seen, {"rated_kw": 45}), [])   # 设备已经是新值
             self.assertEqual(S.pending(rated, None, new), [])
+            # 现场的键：设备上没有、规格填了 → 取规格的，照样列出来给人看
+            self.assertEqual(S.pending({}, {}, {"ct_ratio": 100}), [{"key": "ct_ratio", "old": None, "new": 100}])
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")

@@ -40,6 +40,7 @@ const lost = computed(() => (chosen.value && props.now && chosen.value.id !== pr
     </template>
     <p v-if="err" class="flex flex-wrap items-center gap-2 text-xs text-destructive" data-testid="spec-error">规格没加载出来：{{ err }}<Button size="sm" variant="outline" class="max-md:h-10" @click="load">重试</Button></p>
     <p v-if="chosen" class="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="spec-rated">{{ ratedRows(chosen.rated, schema).map((r) => `${r.name} ${r.text}`).join(' · ') || '这个规格没填额定参数，换上后诊断会按缺省值算' }}</p>
+    <p v-if="spec === 'asset'" class="text-xs text-[var(--ui-warning)]" data-testid="spec-ledger">台账上的规格和设备现在的不同时，额定值整份换成它的，它没填的会清掉。换完请在列表里核对规格。</p>
     <p v-if="lost.length" class="text-xs text-[var(--ui-warning)] [overflow-wrap:anywhere]" data-testid="spec-lost">新规格没填{{ lost.map((k) => ratedName(k, schema).name).join('、') }}，换上后设备上原来的值会清掉。要用的话先到型号库补上。</p>
   </div>
 </template>

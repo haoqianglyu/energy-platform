@@ -26,7 +26,7 @@ beforeEach(() => {
   anim = Element.prototype.animate; Element.prototype.animate = undefined   // 入场动画会一直改行内样式，happy-dom 里关掉
   Object.assign(api, {
     model: async () => ({ model: { id: 2, category_code: 'compressor' } }), modelCategories: async () => [{ code: 'compressor', spec_schema: SCHEMA }],
-    models: async () => ({ items: [{ id: 2, brand_name: '阿特拉斯', model_no: 'GA' }, { id: 4, brand_name: '阿特拉斯', model_no: 'GB' }] }), assets: async () => ({ items: [{ id: 70, asset_code: 'KD-1' }] }),
+    models: async () => ({ items: [{ id: 2, brand_name: '阿特拉斯', model_no: 'GA' }, { id: 4, brand_name: '阿特拉斯', model_no: 'GB' }] }), assets: async () => ({ items: [{ id: 70, asset_code: 'KD-1' }, { id: 71, asset_code: 'KD-2' }] }),
     specs: vi.fn(async () => [{ id: 21, model_no: 'GA', is_default: true, status: 'active', rated: {} }, { id: 22, model_no: 'GA-37', status: 'active', rated: { rated_kw: 37 } }, { id: 23, model_no: 'GA-old', status: 'retired', rated: {} }]),
     replaceConfigDevice: vi.fn(async () => ({ ...DEV, spec_id: 21 })), syncDeviceSpec: vi.fn(async () => ({})),
   })
@@ -52,8 +52,12 @@ describe('更换硬件', () => {
     expect($('replace-missing').textContent).toContain('规格')
     expect($('replace-ok').disabled).toBe(true)
     w.findAllComponents({ name: 'SelectRoot' }).find((x) => x.props('modelValue') === '').vm.$emit('update:modelValue', 'asset'); await settle()
+    expect($('spec-ledger').textContent).toContain('没填的会清掉')
     $('replace-ok').click(); await settle()
     expect(api.replaceConfigDevice).toHaveBeenCalledWith(9, { asset_id: 70, old_to: 'repair' })   // 按台账记录的：不带 spec_id
+    // 又换选另一台闲置的：刚才选的规格不沿用
+    w.findAllComponents({ name: 'SelectRoot' }).find((x) => x.props('modelValue') === '70').vm.$emit('update:modelValue', '71'); await settle()
+    expect($('replace-missing').textContent).toContain('规格')
   })
   test('新规格没填的参数列出来', async () => {
     const w = await open(DeviceReplaceDialog, { device: { ...DEV, rated: { rated_kw: 37, drive: 'vsd', ct_ratio: 40 } }, project: PROJECT })
