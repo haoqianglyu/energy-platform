@@ -699,6 +699,36 @@ class EngineTest(unittest.TestCase):
         self.tick(5)
         self.assertEqual((self.row(g), self.alarm(g)), ("skipped", None))
 
+    def test_skip_keeps_alarm_while_old_trial_runs(self):
+        """报的是目标版本，可上一次接受了还没报结果：可能正在试运行，之后会退回旧版本，告警要留着。重试的、另建任务的都一样。"""
+        for again in ("retry", "new"):
+            with self.subTest(again):
+                g = self.add()
+                self.tick()
+                self.ack(g, "baseline")
+                old = self.seq(g)
+                self.online(g, False)
+                self.tick(otad.ACCEPTED_MAX_S + 10)
+                self.assertTrue(self.alarm(g))
+                if again == "retry":         # 和重试接口改的列相同
+                    self.su.execute("UPDATE gateway_rollout_target SET status = 'queued', reason = '', finished_at = NULL, cmd_seq = NULL, token_hash = NULL, "
+                                    "updated_at = now() WHERE gateway_id = %s", (g,))
+                else:
+                    ro = self.q("INSERT INTO gateway_rollout (release_id, stage_sizes, status, stage, window_start, window_end) VALUES (%s, '{1}', 'draft', 1, '00:00', '24:00') "
+                                "RETURNING id", self.rel)[0]
+                    self.addCleanup(self.su.execute, "DELETE FROM gateway_rollout WHERE id = %s", (ro,))
+                    self.addCleanup(self.su.execute, "DELETE FROM gateway_rollout_target WHERE rollout_id = %s", (ro,))
+                    self.q("INSERT INTO gateway_rollout_target (rollout_id, gateway_id, stage, ord, to_version, status) VALUES (%s, %s, 1, 1, %s, 'queued') RETURNING id", ro, g, self.ver)
+                    self.su.execute("UPDATE gateway_rollout SET status = 'cancelled' WHERE id = %s", (self.ro,))
+                self.su.execute("UPDATE gateway_rollout SET status = 'running', resumed_at = %s WHERE id = %s", (self.t, self.ro if again == "retry" else ro))
+                self.online(g, version=self.ver)
+                self.tick(5)
+                self.assertEqual(self.q("SELECT status FROM gateway_rollout_target WHERE gateway_id = %s ORDER BY id DESC LIMIT 1", g)[0], "skipped")
+                self.online(g, version="0.4.0")
+                self.ack(g, "idle", "rolled_back", seq=old)
+                self.tick(5)
+                self.assertTrue(self.alarm(g))
+
     def test_ack_of_another_rollout(self):
         g = self.add()
         self.tick()

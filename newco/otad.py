@@ -355,7 +355,9 @@ class OtaEngine:
             if t["token_hash"] is None:      # 还没签过，或是重试（message 里可能是上一次的指令或叫停）
                 if t["sw_version"] == t["to_version"]:
                     self._abort(t, "skipped", "网关已经是这个版本")
-                    self._q("SELECT clear_ota_alarm(%s)", gw)        # 上一次没升成时开的
+                    # 上一次没升成时开的告警也关掉。有哪次接受了、一直没报结果的不关：现在跑的可能就是它的试运行，还会退回去
+                    self._q("SELECT clear_ota_alarm(%s) WHERE NOT EXISTS (SELECT 1 FROM gateway_rollout_target WHERE gateway_id = %s "
+                            "AND accepted_at IS NOT NULL AND report->>'result' IS NULL)", gw, gw)
                     return True
                 if not self._issue(t):
                     return True
