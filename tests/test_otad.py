@@ -674,6 +674,31 @@ class EngineTest(unittest.TestCase):
         self.assertEqual((self.row(g), self.alarm(g), self.cmd(g)), ("timeout", None, None))
         self.assertIn("后来报升级成功", self.row(g, "reason"))
 
+    def test_trial_ack_after_timeout(self):
+        """先判了超时，之后才收到「在试运行」：记下切换时间（重试要等它的结果），状态不变。"""
+        g = self.add()
+        self.tick()
+        self.ack(g, "installing")
+        self.online(g, False)
+        self.tick(otad.ACCEPTED_MAX_S + 10)
+        self.assertEqual((self.row(g), self.row(g, "switched_at")), ("timeout", None))
+        self.online(g)
+        self.ack(g, "trial")
+        self.assertEqual(self.row(g), "timeout")
+        self.assertIsNotNone(self.row(g, "switched_at"))
+
+    def test_already_there_clears_alarm(self):
+        """重试排着队，上线时已经是目标版本：记跳过，上一次开的告警也关掉。"""
+        g = self.add()
+        self.tick()
+        self.ack(g, "idle", "failed")
+        self.assertTrue(self.alarm(g))
+        self.su.execute("UPDATE gateway_rollout_target SET status = 'queued', cmd_seq = NULL, token_hash = NULL, finished_at = NULL WHERE gateway_id = %s", (g,))
+        self.su.execute("UPDATE gateway_rollout SET status = 'running', resumed_at = now() + interval '1 day'")
+        self.su.execute("UPDATE gateway_config_state SET sw_version = %s WHERE gateway_id = %s", (self.ver, g))
+        self.tick(5)
+        self.assertEqual((self.row(g), self.alarm(g)), ("skipped", None))
+
     def test_ack_of_another_rollout(self):
         g = self.add()
         self.tick()

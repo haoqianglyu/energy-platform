@@ -51,13 +51,15 @@ export function countText(c) {
   return [[n('confirmed'), '台成功'], [n(...T_LIVE), '台在升'], [n('failed', 'rolled_back', 'timeout'), '台没升成'], [n('inconclusive'), '台退回（旧版本也不正常）'], [n('skipped'), '台跳过'], [n('cancelled'), '台取消'], [n('pending'), '台没轮到']]
     .filter(([k]) => k).map(([k, t]) => `${k} ${t}`).join('，')
 }
+/** 还没出结果的 */
+export const T_OPEN = new Set(['pending', ...T_LIVE])
 /** 没升成的，和后端 BAD 一致 */
 export const T_BAD = new Set(['failed', 'rolled_back', 'timeout'])
 const T_RETRY = new Set(['failed', 'rolled_back', 'timeout', 'inconclusive', 'skipped'])
-/** 这台能不能重试：'' 不能 / 'ok' 能 / 'wait' 切换过、还没报结果（后端同一套判断，这里只决定出不出按钮） */
+/** 这台能不能重试：'' 不能 / 'ok' 能 / 'wait' 切换过、还没报结果（后端算好的 retry_wait） */
 export function retryState(r, t) {
   if (!['running', 'paused'].includes(r.status) || !T_RETRY.has(t.status) || t.stage > r.stage) return ''
-  return t.status === 'timeout' && t.switched_at && !t.report?.result ? 'wait' : 'ok'
+  return t.retry_wait ? 'wait' : 'ok'
 }
 /** 正在做到哪一步（网关自报的） */
 export function phaseText(t) {

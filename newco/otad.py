@@ -355,6 +355,7 @@ class OtaEngine:
             if t["token_hash"] is None:      # 还没签过，或是重试（message 里可能是上一次的指令或叫停）
                 if t["sw_version"] == t["to_version"]:
                     self._abort(t, "skipped", "网关已经是这个版本")
+                    self._q("SELECT clear_ota_alarm(%s)", gw)        # 上一次没升成时开的
                     return True
                 if not self._issue(t):
                     return True
@@ -447,6 +448,8 @@ class OtaEngine:
             (self._ack_over if t["status"] in OVER else self._ack_live)(t, r)
 
     def _ack_over(self, t: dict, r: dict) -> None:
+        if r["phase"] == "trial" and r["result"] is None and t["status"] in BAD and t["switched_at"] is None:
+            self._set(t, switched_at=self.now())                # 判完才知道它已经切换了：记下来，重试要等它报结果
         if r["result"] and t["message"] is not None:            # 网关那头已经结束，保留消息不用再留着
             self._set(t, next_retry_at=None, clear_pending=True)
         if r["result"] == "committed" and t["status"] == "timeout" and r.get("running") == t["to_version"]:

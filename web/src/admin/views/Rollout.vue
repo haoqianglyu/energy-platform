@@ -1,6 +1,6 @@
 <script setup>
 // 一个升级任务（开关 GATEWAY_OTA，只给平台管理员）：各批进度、每台网关的状态和原因，开始、放行、暂停、继续、取消、重试、已看。
-// 没结束的任务 10 秒刷新一次；能不能放下一批由后端判，这里只把原因照样列出来。
+// 没结束的任务 10 秒刷新一次，取消了的刷到每台都有结果；能不能放下一批由后端判，这里只把原因照样列出来。
 import TitleIcon from '../components/TitleIcon.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -10,12 +10,12 @@ import { Skeleton } from '@/components/ui/skeleton'
 import RolloutAct from '../components/ota/RolloutAct.vue'
 import { api } from '../api.js'
 import { subTime } from '../modelReview.js'
-import { R_STATUS, R_TONE, T_STATUS, T_TONE, countText, otaErr, phaseText, ratioText, retryState, stages, totalOf } from '../ota.js'
+import { R_STATUS, R_TONE, T_OPEN, T_STATUS, T_TONE, countText, otaErr, phaseText, ratioText, retryState, stages, totalOf } from '../ota.js'
 
 const route = useRoute(), router = useRouter()
 const d = ref(null), err = ref(''), act = ref(null)
 let seq = 0, opens = 0, timer = null
-const live = (r) => r.status === 'running' || r.status === 'paused'
+const live = (r) => r.status === 'running' || r.status === 'paused' || (r.status === 'cancelled' && r.targets.some((t) => T_OPEN.has(t.status)))
 const again = () => { clearTimeout(timer); if (d.value && live(d.value)) timer = setTimeout(() => (document.hidden ? again() : load()), 10000) }
 async function load() {
   const my = ++seq

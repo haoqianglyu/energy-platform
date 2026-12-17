@@ -144,8 +144,13 @@ class RolloutsOut(BaseModel):
     total: int = _F("总数")
 
 
+# 判了没升成，可它切换过、一直没报结果：可能还在试运行，安装指令留在 broker 上等它确认，这时重发会把好版本判成失败。
+# 它上线报出别的版本就不等了：已经不在跑新版本（现场重装过、换了机器），那次的结果不会再来
+_WAITING = ("(t.status IN ('timeout', 'failed') AND t.switched_at IS NOT NULL AND t.report->>'result' IS NULL "
+            "AND NOT coalesce(s.online AND s.sw_version <> t.to_version, false))")
+
 _EX_T = {"gateway_id": "gw-lab-01", "name": "实验台网关", "station_name": "实验台", "stage": 1, "status": "confirmed", "phase": "idle", "from_version": "0.4.0",
-         "to_version": "0.4.1", "reason": "", "needs_review": False, "online": True, "report": {}, "sent_at": "2026-12-20T10:05:10+08:00",
+         "to_version": "0.4.1", "reason": "", "needs_review": False, "retry_wait": False, "online": True, "report": {}, "sent_at": "2026-12-20T10:05:10+08:00",
          "switched_at": "2026-12-20T10:20:00+08:00", "finished_at": "2026-12-20T10:55:00+08:00"}
 
 
@@ -162,6 +167,7 @@ class RolloutTargetOut(BaseModel):
     to_version: str = _F("目标版本")
     reason: str = _F("原因")
     needs_review: bool = _F("升成功了，但数据质量明显变差，要人看过才能放下一批")
+    retry_wait: bool = _F("切换过、还没报结果，可能还在试运行：先不能重试")
     online: bool = _F("现在在线")
     report: dict | None = _F("网关最后一份回执：下载进度、基线和试运行的成功率等")
     sent_at: str | None = _F("指令发出时间")
@@ -368,7 +374,7 @@ def _targets(c, rid: int) -> list[dict]:
     with c.cursor(row_factory=dict_row) as cur:
         rows = cur.execute(
             "SELECT t.gateway_id, coalesce(nullif(g.name, ''), g.id) AS name, st.name AS station_name, t.stage, t.status, t.phase, t.from_version, t.to_version, "
-            "t.reason, t.needs_review, coalesce(s.online, false) AS online, t.report, t.sent_at, t.switched_at, t.finished_at "
+            f"t.reason, t.needs_review, {_WAITING} AS retry_wait, coalesce(s.online, false) AS online, t.report, t.sent_at, t.switched_at, t.finished_at "
             "FROM gateway_rollout_target t JOIN gateway g ON g.id = t.gateway_id JOIN station st ON st.id = g.station_id "
             "LEFT JOIN gateway_config_state s ON s.gateway_id = g.id WHERE t.rollout_id = %s ORDER BY t.stage, t.ord", (rid,)).fetchall()
     return [{**r, **{k: _iso(r[k]) for k in ("sent_at", "switched_at", "finished_at")}} for r in rows]
@@ -574,9 +580,9 @@ def ota_rollout_cancel(rollout_id: RolloutId, body: RolloutCancel, request: Requ
 
 
 def _target(c, rid: int, gw: str) -> tuple:
-    """锁住任务里的这一台：(id, 批号, 状态, 要不要看, 网关所在项目, 是不是切换过却一直没报结果)。"""
-    r = c.execute("SELECT t.id, t.stage, t.status, t.needs_review, g.station_id, t.switched_at IS NOT NULL AND t.report->>'result' IS NULL FROM gateway_rollout_target t JOIN gateway g ON g.id = t.gateway_id "
-                  "WHERE t.rollout_id = %s AND t.gateway_id = %s FOR UPDATE OF t", (rid, gw)).fetchone()
+    """锁住任务里的这一台：(id, 批号, 状态, 要不要看, 网关所在项目, 是不是还要等它报结果)。"""
+    r = c.execute(f"SELECT t.id, t.stage, t.status, t.needs_review, g.station_id, {_WAITING} FROM gateway_rollout_target t JOIN gateway g ON g.id = t.gateway_id "
+                  "LEFT JOIN gateway_config_state s ON s.gateway_id = g.id WHERE t.rollout_id = %s AND t.gateway_id = %s FOR UPDATE OF t", (rid, gw)).fetchone()
     if not r:
         raise ApiError(404, "任务里没有这台网关", "not_found")
     return r
@@ -596,11 +602,11 @@ def ota_target_retry(rollout_id: RolloutId, gateway_id: GwPath, body: RetryBody,
         with A.pool.connection() as c, c.transaction():
             o = _locked(c, rollout_id)
             _must(o, "running", "paused")
-            tid, stage, status, _, sid, mute = _target(c, rollout_id, gateway_id)
+            tid, stage, status, _, sid, wait = _target(c, rollout_id, gateway_id)
             _confirm(body.confirm, gateway_id, "网关编号")
             if status not in RETRYABLE or stage > o["stage"]:
                 raise ApiError(409, "这台现在不能重试，刷新后再看", "state_changed")
-            if status == "timeout" and mute:         # 安装指令特意留在 broker 上，它重新收到才能确认；这时重发会把好版本判成失败
+            if wait:
                 raise ApiError(409, "它切换过，可能还在试运行，等它上线报出结果再重试", "state_changed")
             rel = _release(c, o["release_id"])
             _alive(c)
