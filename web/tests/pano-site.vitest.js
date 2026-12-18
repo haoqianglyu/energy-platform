@@ -5,8 +5,8 @@ import { installCanvas } from './pano-canvas.js'
 installCanvas()
 const THREE = await import('three')
 const { buildSite } = await import('../src/pano/site.js')
-const { lampPoints, parkingRows } = await import('../src/pano/ground.js')
-const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT } = await import('../src/pano/layout/yanmar.js')
+const { lampPoints, parkingSlots } = await import('../src/pano/ground.js')
+const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT, inPoly, edgeX } = await import('../src/pano/layout/yanmar.js')
 const main = BUILDINGS.find((b) => b.kind === 'plant')
 
 test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭顶单独淡出），10 条采光带都在', () => {
@@ -48,18 +48,19 @@ test('厂区设施都挂进了场景：建筑、屋面、标识、堆场、邻�
   // 围墙四角 + 沿街第一段栏杆的端点；每个门的雨棚两角；篮球场围网两角和两个篮圈；红色 V 标 4 块；每棵树都有树干
   const yp3 = []; s.root.getObjectByName('yard').traverse((o) => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) yp3.push([p.getX(i), p.getY(i), p.getZ(i)]) } })
   const has3 = (x, y, z, t = 0.1) => yp3.some(([a, b, c]) => Math.abs(a - x) < t && Math.abs(b - y) < t && Math.abs(c - z) < t)
-  const [bx0, bx1, bz0, bz1] = SITE.bounds
-  for (const [x, z] of [[bx0, bz0], [bx1, bz0], [bx0, bz1], [bx1, bz1]]) expect(has(yp, x, z), `围墙角 ${x},${z}`).toBe(true)
+  const bz1 = SITE.bounds[3]
+  for (const [x, z] of SITE.poly) expect(has(yp, x, z), `围墙角 ${x},${z}`).toBe(true)
   const firstCut = Math.min(...GATES.map((g) => g.x - g.w / 2))
   expect(has3(firstCut, 2.3, bz1), '沿街栏杆（顶边）').toBe(true)
-  for (const g of GATES) expect(has(yp, g.x - g.w / 2 - 1, bz1 - 8.5) && has(yp, g.x + g.w / 2 + 1, bz1 - 4.5), `门 ${g.id}`).toBe(true)
+  for (const g of GATES) expect(has3(g.x + g.w / 2, 1.45, bz1 - 0.15) && has3(g.x - g.w / 2 + 0.5, 1, bz1 - 1.5, 0.3), `门 ${g.id}：伸缩门、道闸`).toBe(true)
   const [k0, k1, kz0, kz1] = COURT.rect, kcx = (k0 + k1) / 2, kcz = (kz0 + kz1) / 2
   expect(has3(k0, 3.5, kz0) && has3(k1, 3.5, kz1), '篮球场围网（顶边）').toBe(true)
   for (const x of [kcx - 13.45, kcx + 13.45]) expect(has3(x - 0.25, 3.05, kcz, 0.05) || has3(x + 0.25, 3.05, kcz, 0.05), `篮圈 x=${x}`).toBe(true)
   let vLogos = 0; signs.traverse((o) => { if (o.isMesh && o.material.emissive?.getHex() === 0xff2020) vLogos++ })
   expect(vLogos, '红色 V 标').toBe(4)
   expect(s.root.getObjectByName('trunks').count, '树干').toBe(s.root.getObjectByName('trees').count)
-  const slots = parkingRows().reduce((a, r) => a + r.n, 0)
+  const slots = parkingSlots().length
+  expect(slots).toBeGreaterThan(200)
   expect(s.root.getObjectByName('cars').count).toBeGreaterThan(slots * 0.5)
   s.dispose()
 })
@@ -163,13 +164,13 @@ test('高架：路面贴车道线、灯光池按灯距平铺；隔离墩、每�
 })
 
 test('「高架」机位：在按钮栏里，镜头在高架外侧（和厂区隔着高架），看向停车场', async () => {
-  const { ELEVATED, PARKING } = await import('../src/pano/layout/yanmar.js')
+  const { ELEVATED } = await import('../src/pano/layout/yanmar.js')
   const { SHOTS, SHOT_ORDER } = await import('../src/pano/shots.js')
   expect(SHOT_ORDER).toContain('elevated')
   const { a, b } = ELEVATED, side = ([x, , z]) => Math.sign((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]))
   const sh = SHOTS.elevated
   expect(side(sh.pos)).not.toBe(side([0, 0, 0]))
-  const [px0, px1, pz0, pz1] = PARKING.rect
+  const [px0, px1, pz0, pz1] = [PARKING.poly[0][0], PARKING.poly[1][0], PARKING.poly[0][1], PARKING.poly[2][1]]
   expect(sh.target[0]).toBeGreaterThan(px0 - 10); expect(sh.target[0]).toBeLessThan(px1 + 10)
   expect(sh.target[2]).toBeGreaterThan(pz0 - 10); expect(sh.target[2]).toBeLessThan(pz1 + 10)
 })
@@ -270,7 +271,7 @@ test('树冠不穿进建筑；培训中心大字、厂名牌、两个门口从�
   const word = signBox('train-sign'), plate = signBox('plate')
   const gates = GATES.map((g) => new THREE.Box3(new THREE.Vector3(g.x - g.w / 2, 0.5, 100), new THREE.Vector3(g.x + g.w / 2, 4, 100)))
   // [名字, 目标框, 镜头位置, 查不查灯杆]
-  const views = [['大字', word, [SHOTS.court.pos, ...street(word)], true], ['厂名牌', plate, [SHOTS.gate.pos, ...street(plate)], true], ...gates.map((b, i) => [`${GATES[i].id} 门`, b, [...(i ? [] : [SHOTS.gate.pos]), ...street(b)], false])]
+  const views = [['大字', word, [SHOTS.court.pos, SHOTS.court.tall.pos, ...street(word)], true], ['厂名牌', plate, [SHOTS.gate.pos, ...street(plate)], true], ...gates.map((b, i) => [`${GATES[i].id} 门`, b, [...(i ? [] : [SHOTS.gate.pos]), ...street(b)], false])]
   expect(GATES[0].id).toBe('main')
   for (const [name, box, cams, poles] of views) for (const c of cams) for (let i = 0; i <= 16; i++) for (const y of [box.min.y, box.max.y]) {
     const to = new THREE.Vector3(box.min.x + (box.max.x - box.min.x) * i / 16, y, box.max.z), from = new THREE.Vector3(...c)
@@ -280,6 +281,86 @@ test('树冠不穿进建筑；培训中心大字、厂名牌、两个门口从�
     }
     for (const p of trees) { const [d, h] = at(p); expect(d < TREE.r * p.s && h < (TREE.h + 0.5) * p.s, `树 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡${name}`).toBe(false) }
     if (poles) for (const p of lampPoints()) { const [d, h] = at(p); expect(d < 0.3 && h < p.h, `灯杆 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡${name}`).toBe(false) }
+  }
+  s.dispose()
+})
+
+/** 一个车位 / 一台车的四个角 */
+const cornersOf = ({ x, z, r }, w, l) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [x + i * l / 2 * Math.cos(r) + j * w / 2 * Math.sin(r), z - i * l / 2 * Math.sin(r) + j * w / 2 * Math.cos(r)])
+/** 两个凸四边形有没有重叠（分离轴） */
+const cross = (p, q) => ![p, q].some((poly) => poly.some(([ax, az], i) => {
+  const [bx, bz] = poly[(i + 1) % 4], nx = bz - az, nz = ax - bx, l = Math.hypot(nx, nz), d = (s) => s.map(([x, z]) => (x * nx + z * nz) / l), a = d(p), b = d(q)
+  return Math.max(...a) <= Math.min(...b) + 0.02 || Math.max(...b) <= Math.min(...a) + 0.02
+}))
+
+test('停车场：车位都在斜边以内，不压绿岛、路灯、树，互不重叠；横排左端跟着斜边收', async () => {
+  const { treePoints } = await import('../src/pano/site.js')
+  const slots = parkingSlots().map((p) => ({ ...p, c: cornersOf(p, p.w, p.l) })), [a, b, c, d] = PARKING.island, isl = [[a, c], [b, c], [b, d], [a, d]]
+  slots.forEach((s, i) => {
+    const at = `车位 ${s.x.toFixed(1)},${s.z.toFixed(1)}`
+    for (const [x, z] of s.c) expect(inPoly(PARKING.poly, x, z), `${at} 出了停车场`).toBe(true)
+    expect(cross(s.c, isl), `${at} 压绿岛`).toBe(false)
+    for (const t of slots.slice(i + 1)) if (Math.hypot(t.x - s.x, t.z - s.z) < 8) expect(cross(s.c, t.c), `${at} 和 ${t.x.toFixed(1)},${t.z.toFixed(1)} 重叠`).toBe(false)
+    const car = cornersOf(s, 1.9, 4.6)
+    for (const p of [...lampPoints(), ...treePoints()]) { const e = 0.2; expect(cross(car, [[p.x - e, p.z - e], [p.x + e, p.z - e], [p.x + e, p.z + e], [p.x - e, p.z + e]]), `${at} 的车碰到 ${p.x.toFixed(1)},${p.z.toFixed(1)}`).toBe(false) }
+  })
+  const [q0, q1, q2, q3] = PARKING.carport
+  expect(slots.filter((p) => p.x > q0 && p.x < q1 && p.z > q2 && p.z < q3).length, '光伏车棚下面的车位').toBeGreaterThan(40)
+  const first = (z) => Math.min(...slots.filter((s) => s.r === Math.PI / 2 && Math.abs(s.z - z) < 0.1).map((s) => s.x))
+  expect(first(21)).toBeLessThan(first(-55) - 10)
+  // 真摆进场景的车也都在里面
+  const s = buildSite({ hi: false }), im = s.root.getObjectByName('cars'), m = new THREE.Matrix4(), v = new THREE.Vector3()
+  for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); for (const x of [-2.2, 2.2]) for (const z of [-0.9, 0.9]) { v.set(x, 0, z).applyMatrix4(m); expect(inPoly(PARKING.poly, v.x, v.z), `车 ${v.x.toFixed(1)},${v.z.toFixed(1)}`).toBe(true) } }
+  s.dispose()
+})
+
+test('树、灯不骑在围墙上，也不在高架桥面底下；左边绿化带跟着围墙斜', async () => {
+  const { treePoints } = await import('../src/pano/site.js')
+  const { ELEVATED: { a, b, width } } = await import('../src/pano/layout/yanmar.js')
+  const { TREE } = await import('../src/pano/trees.js')
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]), off = (p) => Math.abs((p.x - a[0]) * (b[1] - a[1]) - (p.z - a[1]) * (b[0] - a[0])) / len
+  for (const p of [...treePoints(), ...lampPoints()]) {
+    const at = `${p.x.toFixed(1)},${p.z.toFixed(1)}`
+    if (p.z > -100 && p.z < 100) expect(Math.abs(p.x - edgeX(p.z)), `${at} 骑在左边围墙上`).toBeGreaterThan(1)
+    expect(off(p), `${at} 在高架底下`).toBeGreaterThan(width / 2 + (p.s ? TREE.r * p.s * 0.5 : 0))
+  }
+  for (let z = -95; z < 95; z += 10) expect(treePoints().filter((p) => p.x < edgeX(p.z) && Math.abs(p.z - z) < 8).length, `z=${z} 围墙外没有绿化带`).toBeGreaterThan(1)
+})
+
+test('车流：每对车灯都有一台车身，车身在两对灯中间', () => {
+  const s = buildSite({ hi: false }), t = s.root.getObjectByName('traffic'), im = t.getObjectByName('traffic-cars'), pts = []; s.traffic.update(1.5)
+  t.traverse((o) => { if (o.isPoints) pts.push(o.geometry.attributes.position) })
+  expect(im.count * 2).toBe(pts[0].count)
+  const m = new THREE.Matrix4(), v = new THREE.Vector3()
+  for (let i = 0; i < im.count; i++) {
+    im.getMatrixAt(i, m); v.setFromMatrixPosition(m)
+    const mid = [0, 2].map((k) => pts.reduce((a, p) => a + p.array[i * 6 + k] + p.array[i * 6 + 3 + k], 0) / 4)
+    expect(Math.hypot(v.x - mid[0], v.z - mid[1]), `第 ${i} 台`).toBeLessThan(0.05)
+    // 车头朝白灯
+    const head = new THREE.Vector3(2.2, 0, 0).applyMatrix4(m), w = pts[0].array; expect(Math.hypot(head.x - (w[i * 6] + w[i * 6 + 3]) / 2, head.z - (w[i * 6 + 2] + w[i * 6 + 5]) / 2)).toBeLessThan(0.05)
+  }
+  s.dispose()
+})
+
+test('主厂房正面的红色 V 标后面没有窗带穿过去', () => {
+  const s = buildSite({ hi: false }), [, , , z1] = main.rect; s.root.updateMatrixWorld(true)
+  const v = s.root.getObjectByName('signs').children.find((o) => Math.abs(o.position.z - z1 - 0.08) < 0.01 && o.position.x < 0), box = new THREE.Box3().setFromObject(v); let n = 0
+  s.root.getObjectByName('buildings').traverse((o) => {
+    if (!o.isMesh || !o.material.emissiveMap) return
+    const p = o.geometry.attributes.position
+    for (let i = 0; i < p.count; i += 3) { // 逐个三角形比包围盒
+      const t = new THREE.Box3().setFromPoints([0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(p, i + k))); if (Math.abs(t.max.z - z1) > 0.2 || Math.abs(t.min.z - z1) > 0.2) continue
+      n++; expect(t.min.x < box.max.x && t.max.x > box.min.x && t.min.y < box.max.y && t.max.y > box.min.y, '窗带压在 V 标后面').toBe(false)
+    }
+  })
+  expect(n).toBeGreaterThan(10); s.dispose()
+})
+
+test('左边围墙每一段都在斜线上', () => {
+  const s = buildSite({ hi: false }), yard = s.root.getObjectByName('yard'); s.root.updateMatrixWorld(true)
+  for (const z of [-90, -45, 0, 45, 90]) {
+    const hit = new THREE.Raycaster(new THREE.Vector3(edgeX(z) - 3, 1.2, z), new THREE.Vector3(1, 0, 0), 0, 6).intersectObject(yard, true)[0]
+    expect(hit, `z=${z} 没有围墙`).toBeTruthy(); expect(Math.abs(hit.point.x - edgeX(z)), `z=${z}`).toBeLessThan(0.3)
   }
   s.dispose()
 })

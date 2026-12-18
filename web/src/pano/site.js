@@ -4,8 +4,8 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { corrugated, pvRoof, plainRoof, windowBand, glow, wallWash, textTexture, vLogo, canvas, tex, rng } from './textures.js'
 import { crownGeometry, trunkGeometry, leafMaterial } from './trees.js'
-import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS } from './layout/yanmar.js'
-import { buildGround, lampPoints, parkingRows } from './ground.js'
+import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS, edgeX } from './layout/yanmar.js'
+import { buildGround, lampPoints, parkingSlots } from './ground.js'
 import { machineRows } from './machines.js'
 import { buildCity } from './city.js'
 
@@ -65,7 +65,7 @@ function makeMats() {
     nWall: new THREE.MeshStandardMaterial({ ...corrugated('#6d757c'), roughness: 0.7, metalness: 0.2 }),
     nRoof: new THREE.MeshStandardMaterial({ ...plainRoof('#6a717b'), roughness: 0.7, metalness: 0.25 }),
     nRoofBlue: new THREE.MeshStandardMaterial({ ...plainRoof('#5a6c84'), roughness: 0.55, metalness: 0.3 }),
-    inner: new THREE.MeshStandardMaterial({ color: 0xc9ced1, roughness: 0.8, metalness: 0.1 }),
+    inner: new THREE.MeshStandardMaterial({ color: 0x8f989e, roughness: 0.8, metalness: 0.1 }),
     wallBlue: new THREE.MeshStandardMaterial({ ...wallB, roughness: 0.45, metalness: 0.4 }),
     pv: new THREE.MeshStandardMaterial({ ...pv, metalness: 0.3 }),
     roof: new THREE.MeshStandardMaterial({ ...roof, roughness: 0.7, metalness: 0.3 }),
@@ -120,12 +120,12 @@ function buildBuildings(M, roofs) {
       B.add(M.inner, ...walls([x0 + 0.35, x1 - 0.35, z0 + 0.35, z1 - 0.35], h, h + 1.1).map(flipQuad))
       for (const r of [[x0 - 0.3, x1 + 0.3, z0 - 0.3, z0 + 0.35], [x0 - 0.3, x1 + 0.3, z1 - 0.35, z1 + 0.3], [x0 - 0.3, x0 + 0.35, z0, z1], [x1 - 0.35, x1 + 0.3, z0, z1]]) B.add(M.trimLight, flat(r, h + 1.1, 4)) // 墙顶压顶（揭顶时是「剖切边」）
       B.add(M.trim, ...walls([x0 - 0.05, x1 + 0.05, z0 - 0.05, z1 + 0.05], 0, 0.6, 4, 4)) // 勒脚
-      // 两道窗带（长边），东北端山墙一道
+      // 两道窗带（长边）；正面上排第一段空着，墙上是红色 V 标
       for (const [za, zb, dir] of [[z1, z1, 1], [z0, z0, -1]]) {
         for (let x = x0 + 4, i = 0; x + 20 < x1; x += 24, i++) {
           const xa = dir > 0 ? x : x + 20, xb = dir > 0 ? x + 20 : x
           B.add(winMat(i + (dir > 0 ? 0 : 50), 0.85), bandFix(band(xa, za, xb, zb, 3.2, 4.6), 3.2, 4.6))
-          B.add(winMat(i + 100, 0.7), bandFix(band(xa, za, xb, zb, 8.6, 10.2), 8.6, 10.2))
+          if (i || dir < 0) B.add(winMat(i + 100, 0.7), bandFix(band(xa, za, xb, zb, 8.6, 10.2), 8.6, 10.2))
         }
       }
       // 正面卷帘门（黄色），隔一个开着透出车间灯光；门上雨棚
@@ -218,9 +218,9 @@ function buildSigns(M) {
   const tm = new THREE.MeshStandardMaterial({ map: t.tex, transparent: true, emissive: 0xff1a1a, emissiveMap: t.tex, emissiveIntensity: 2.2 })
   const word = add(tm, 16, 16 / t.aspect, (tr.rect[0] + tr.rect[1]) / 2 - 1, tr.h - 2.6, tr.rect[3] + 0.08, 0); word.name = 'train-sign'
   add(lm, 4, 4 / lg.aspect, tr.rect[1] - 3.5, tr.h - 2.6, tr.rect[3] + 0.08, 0)
-  // 大门旁厂名牌（红底白字）
-  const nm = textTexture(SITE.name, { color: '#ffffff', bg: '#a8121a', px: 64, weight: 700, font: '"PingFang SC","Microsoft YaHei",sans-serif', pad: 24 })
-  const nmm = new THREE.MeshStandardMaterial({ map: nm.tex, emissive: 0xffffff, emissiveMap: nm.tex, emissiveIntensity: 0.6 })
+  // 大门旁厂名牌（白底红字，贴在砖墙上）
+  const nm = textTexture(SITE.name, { color: '#b0141c', bg: '#eef0f0', px: 64, weight: 700, font: '"PingFang SC","Microsoft YaHei",sans-serif', pad: 24 })
+  const nmm = new THREE.MeshStandardMaterial({ map: nm.tex, emissive: 0xffffff, emissiveMap: nm.tex, emissiveIntensity: 0.35 })
   const gx = GATES[0].x + GATES[0].w / 2 + 6
   add(nmm, 9, 9 / nm.aspect, gx, 1.7, 100.45, 0).name = 'plate'
   return g
@@ -241,17 +241,20 @@ function buildYardBits(M) {
     x = c
   }
   // 其他三边：灰色实体围墙
-  B.add(M.concrete, box(bx1 - bx0, 2.4, 0.3, (bx0 + bx1) / 2, 1.2, bz0), box(0.3, 2.4, bz1 - bz0, bx0, 1.2, 0), box(0.3, 2.4, bz1 - bz0, bx1, 1.2, 0))
+  B.add(M.concrete, box(bx1 - edgeX(bz0), 2.4, 0.3, (edgeX(bz0) + bx1) / 2, 1.2, bz0), box(0.3, 2.4, bz1 - bz0, bx1, 1.2, 0))
+  const tx = edgeX(bz0), ldx = bx0 - tx, ldz = bz1 - bz0 // 左边那道跟着高架斜
+  B.add(M.concrete, box(0.3, 2.4, Math.hypot(ldx, ldz), (bx0 + tx) / 2, 1.2, 0, Math.atan2(ldx, ldz)))
   // 门：伸缩门（半开）+ 道闸
   for (const gt of GATES) {
-    const l = gt.w * 0.35
-    B.add(M.steel || M.pole, box(l, 1.5, 0.35, gt.x - gt.w / 2 + l / 2, 0.85, bz1 - 0.3))
-    for (let i = 0; i < l * 2; i++) B.add(M.pole, box(0.05, 1.4, 0.05, gt.x - gt.w / 2 + i * 0.5, 0.85, bz1 - 0.3))
-    B.add(M.door, box(0.35, 1.0, 0.35, gt.x + gt.w / 2 - 1.5, 0.5, bz1 - 3))
-    B.add(M.hoop, box(gt.w * 0.45, 0.08, 0.08, gt.x + gt.w / 2 - 1.5 - gt.w * 0.225, 1.0, bz1 - 3))
-    B.add(M.trimLight, box(gt.w + 2, 0.4, 4, gt.x, 5.2, bz1 - 6.5)) // 门口雨棚
-    B.add(M.pole, box(0.3, 5, 0.3, gt.x - gt.w / 2 - 0.5, 2.5, bz1 - 6.5), box(0.3, 5, 0.3, gt.x + gt.w / 2 + 0.5, 2.5, bz1 - 6.5))
+    // 伸缩门收在右边（栅条，能看穿），道闸在左边
+    const l = gt.w * 0.38, x1 = gt.x + gt.w / 2, n = Math.round(l / 0.42)
+    for (let i = 0; i <= n; i++) { const px = x1 - (i / n) * l; B.add(M.hoop, box(0.06, 1.35, 0.06, px, 0.78, bz1 - 0.15), box(0.06, 1.35, 0.06, px, 0.78, bz1 - 0.5)); if (i < n) B.add(M.pole, box(0.05, 0.05, 0.5, px - 0.2, 1.2, bz1 - 0.32), box(0.4, 0.04, 0.04, px - 0.2, 0.5, bz1 - 0.15), box(0.4, 0.04, 0.04, px - 0.2, 1.1, bz1 - 0.15)) }
+    B.add(M.trim, box(0.5, 1.6, 0.6, x1 - l - 0.25, 0.8, bz1 - 0.32))
+    const x0 = gt.x - gt.w / 2
+    B.add(M.door, box(0.35, 1.0, 0.35, x0 + 0.5, 0.5, bz1 - 1.5))
+    B.add(M.hoop, box(gt.w * 0.5, 0.1, 0.08, x0 + 0.5 + gt.w * 0.25, 1.0, bz1 - 1.5))
   }
+  B.add(M.brick, box(11.5, 2.5, 0.5, GATES[0].x + GATES[0].w / 2 + 5.75, 1.25, bz1)) // 厂名牌后面的实心砖墙
   // 篮球场：围网、篮架
   const [cx0, cx1, cz0, cz1] = COURT.rect, ccx = (cx0 + cx1) / 2, ccz = (cz0 + cz1) / 2
   B.add(M.fence, ...walls([cx0, cx1, cz0, cz1], 0, 3.5, 2, 1.75))
@@ -288,11 +291,15 @@ export function treeGaps() {
 /** 行道树、厂内树的位置（[x, z]，s = 大小）。沿街两排大树，树冠基本相接；围墙内一排小一号 */
 export function treePoints() {
   const pts = [], r = rng(31), gaps = treeGaps(), open = (x) => !gaps.some(([a, b]) => x > a && x < b)
-  for (let x = -255; x <= 255; x += 8.5) { const p = { x: x + r() * 2, z: 103 + r() }; if (open(p.x)) pts.push(p); pts.push({ x: x + 4 + r() * 2, z: 140 + r() }) }
-  for (let x = -235; x <= 236; x += 9) { const p = { x: x + r() * 2, z: 98.6 + r() * 0.6, s: 0.48 }; if (open(p.x) && (x < COURT.rect[0] - 4 || x > COURT.rect[1] + 2)) pts.push(p) }
+  for (let x = -281; x <= 255; x += 8.5) { const p = { x: x + r() * 2, z: 103 + r() }; if (open(p.x)) pts.push(p); pts.push({ x: x + 4 + r() * 2, z: 140 + r() }) }
+  for (let x = -262; x <= 236; x += 9) { const p = { x: x + r() * 2, z: 98.6 + r() * 0.6, s: 0.48 }; if (open(p.x) && (x < COURT.rect[0] - 4 || x > COURT.rect[1] + 2)) pts.push(p) }
   for (let z = -82; z < 60; z += 10) pts.push({ x: -171 + r(), z, s: 0.55 }) // 停车场边
-  for (let x = -240; x < -170; x += 8) pts.push({ x, z: 61 + r() * 3, s: 0.6 })
-  for (let z = -95; z < 100; z += 9) { pts.push({ x: -250 + r() * 3, z, s: 0.8 }); pts.push({ x: 246 + r(), z, s: 0.8 }) }
+  for (let x = -238; x < -170; x += 8) pts.push({ x, z: 66.5 + r() * 2, s: 0.5 }) // 综合楼后面
+  const [ix0, ix1, iz0, iz1] = PARKING.island
+  for (let x = ix0 + 5; x < ix1 - 2; x += 8) for (let z = iz0 + 5; z < iz1 - 2; z += 8) pts.push({ x: x + r() * 2, z: z + r() * 2, s: 0.5 + r() * 0.25 }) // 停车场上端的绿岛
+  for (let z = 68; z < 95; z += 8) pts.push({ x: edgeX(z) + 8 + r() * 3, z, s: 0.65 }) // 综合楼左边
+  for (let z = -95; z < 100; z += 9) pts.push({ x: 246 + r(), z, s: 0.8 })
+  for (let z = -98; z < 98; z += 8) { pts.push({ x: edgeX(z) - 4.5 - r(), z, s: 0.85 }); pts.push({ x: edgeX(z + 4) - 11 - r(), z: z + 4, s: 0.95 }) } // 左边围墙外、高架下：两排跟着斜的绿化带
   const street = lampPoints().filter((l) => l.street)
   const clear = pts.filter((p) => !street.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < 2.5)) // 灯杆不插在树干边上
   return clear.map((p) => ({ ...p, r: r() * 6.28, s: (p.s || 1) * (0.85 + r() * 0.3) }))
@@ -390,20 +397,25 @@ function traffic() {
     const m = new THREE.PointsMaterial({ map: glow(color, 1).map, color: 0xffffff, size, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true })
     const p = new THREE.Points(g, m); p.frustumCulled = false; return p
   }
-  const white = mk(posW, '255,244,220', 3.2), red = mk(posR, '255,40,30', 2.4)
+  const white = mk(posW, '255,244,220', 2.2), red = mk(posR, '255,40,30', 1.7)
+  // 车身：深色小盒子跟着灯走，近看不只是光点
+  const bodyG = mergeGeometries([new THREE.BoxGeometry(4.3, 0.7, 1.8).translate(0, -0.2, 0), new THREE.BoxGeometry(2.3, 0.55, 1.55).translate(-0.25, 0.4, 0)].map(clean))
+  const body = new THREE.InstancedMesh(bodyG, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.4 }), N), bm = new THREE.Matrix4(); body.name = 'traffic-cars'; body.frustumCulled = false
+  cars.forEach((c, i) => body.setColorAt(i, new THREE.Color([0x8e9296, 0x22262b, 0x5a6067, 0xb9bcbe, 0x5c1c1c, 0x27364d][Math.floor(r() * 6)])))
   const update = (dt) => {
     cars.forEach((c, i) => {
       const L = c.L
       c.t = (c.t + c.v * dt * L.dir + L.len) % L.len
       const x = L.o[0] + L.u[0] * c.t, y = L.o[1], z = L.o[2] + L.u[2] * c.t
       const fx = L.u[0] * L.dir, fz = L.u[2] * L.dir, sx = -fz * 0.75, sz = fx * 0.75
+      body.setMatrixAt(i, bm.makeRotationY(Math.atan2(-fz, fx)).setPosition(x, y, z))
       posW.set([x + fx * 2.2 + sx, y, z + fz * 2.2 + sz, x + fx * 2.2 - sx, y, z + fz * 2.2 - sz], i * 6)
       posR.set([x - fx * 2.2 + sx, y + 0.1, z - fz * 2.2 + sz, x - fx * 2.2 - sx, y + 0.1, z - fz * 2.2 - sz], i * 6)
     })
-    white.geometry.attributes.position.needsUpdate = true; red.geometry.attributes.position.needsUpdate = true
+    body.instanceMatrix.needsUpdate = true; white.geometry.attributes.position.needsUpdate = true; red.geometry.attributes.position.needsUpdate = true
   }
   update(0)
-  const g = new THREE.Group(); g.add(white, red)
+  const g = new THREE.Group(); g.add(body, white, red)
   return { group: g, update, lanes }
 }
 
@@ -466,7 +478,7 @@ export function buildSite({ hi = true } = {}) {
   // 篮球场灯光晕（冷白）
   const [cx0, cx1, cz0, cz1] = COURT.rect
   const cp = new Float32Array([cx0, 9, cz0, cx1, 9, cz0, cx0, 9, cz1, cx1, 9, cz1]), cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.BufferAttribute(cp, 3))
-  root.add(new THREE.Points(cg, new THREE.PointsMaterial({ map: glow('230,240,255', 1).map, size: 8, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })))
+  root.add(new THREE.Points(cg, new THREE.PointsMaterial({ map: glow('230,240,255', 1).map, size: 4.5, opacity: 0.8, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })))
   for (const [x, z] of [[cx0, cz0], [cx1, cz0], [cx0, cz1], [cx1, cz1]]) { const f = new THREE.Mesh(floodG, M.lampCool); f.position.set(x, 9, z); f.lookAt((cx0 + cx1) / 2, 0, (cz0 + cz1) / 2); root.add(f) }
   // 墙面投光（主厂房正面、培训中心）
   const wash = wallWash(), washM = new THREE.MeshBasicMaterial({ map: wash.map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 })
@@ -477,8 +489,7 @@ export function buildSite({ hi = true } = {}) {
 
   // 停车场的车（夜里中班还在，停了大半）
   const cg2 = carGeo(), cr = rng(12), cars = []
-  const carRows = [...parkingRows(), ...[PARKING.carport[2] + 7, PARKING.carport[3] - 7].map((z) => ({ x: (PARKING.carport[0] + PARKING.carport[1]) / 2, z, n: Math.floor((PARKING.carport[1] - PARKING.carport[0] - 4) / 2.6) }))]
-  for (const row of carRows) for (let i = 0; i < row.n; i++) if (cr() < 0.72) cars.push({ x: row.x - row.n * 1.3 + 1.3 + i * 2.6, z: row.z + (cr() - 0.5) * 0.3, r: Math.PI / 2 + (cr() < 0.5 ? Math.PI : 0) + (cr() - 0.5) * 0.06 })
+  for (const p of parkingSlots()) if (cr() < 0.74) cars.push({ x: p.x, z: p.z + (cr() - 0.5) * 0.3, r: p.r + (cr() < 0.5 ? Math.PI : 0) + (cr() - 0.5) * 0.06 })
   const carCols = [0xe8e8e8, 0xd9dadb, 0x1a1b1d, 0x6d7276, 0x9aa0a6, 0x2b3d5a, 0x7a1b1b, 0xb0b4b8]
   const carM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.5 })
   const carIm = instanced(cg2.body, carM, cars, { colors: () => carCols[Math.floor(cr() * carCols.length)] }); carIm.name = 'cars'; root.add(carIm)
