@@ -79,6 +79,8 @@ for (const hi of [true, false]) test(`hi=${hi}：主角${hi ? '高' : '低'}模�
   const gone = new Set(); for (const m of used) { m.geometry.addEventListener('dispose', () => gone.add(m.geometry)); m.material.addEventListener('dispose', () => gone.add(m.material)) }
   drop()
   for (const m of used) { expect(gone.has(m.geometry)).toBe(true); expect(gone.has(m.material)).toBe(true) }
+})
+
 test('建模脚本和 GLB 对得上：材质名一样，脚本里的面数预算和这里一样', () => {
   const py = readFileSync('scripts/pano/tractor.py', 'utf8')
   const names = JSON.parse(py.match(/^MAT_NAMES = (\[.*\])$/m)[1].replace(/'/g, '"'))
