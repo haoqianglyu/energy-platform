@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from .. import agent_chat as AC
 from ..device_types import KEYS as _KEYS
 from ..energy import E_KEY
+from . import scope
 from .taskq import QueueSpec, Task, TaskQueue
 from .tools import timeutil as tu
 from .tools.base import Registry, Tool, ToolError
@@ -692,8 +693,8 @@ STATION_SQL = ("SELECT s.code, s.name, s.timezone, ARRAY(SELECT x FROM (SELECT o
 class Answerer:
     """问答线程的处理函数（一个线程一个实例）：ai-chat 客户端和模型客户端整个线程共用，第一次用到时才建（关着开关时什么都不建）。"""
 
-    def __init__(self, cfg, api=None, model=None, on_raw_answer=None):
-        self.cfg, self._api, self._model = cfg, api, model
+    def __init__(self, cfg, api=None, model=None, on_raw_answer=None, small=None):
+        self.cfg, self._api, self._model, self._small = cfg, api, model, small
         self.on_raw_answer = on_raw_answer   # 只供评测 / 测试：(任务 id, 模型原话)；原话不进库、不进日志
 
     def api(self):
@@ -707,6 +708,27 @@ class Answerer:
             from .llm import OpenAICompatModel
             self._model = OpenAICompatModel(replace(self.cfg.model, max_retries=0))   # 重试会突破 240 秒总时长
         return self._model
+
+    def small(self):
+        """判范围用的小模型（AI_CHAT_SCOPE）：和主模型同一个接口、同一把密钥。"""
+        if self._small is None:
+            from .llm import OpenAICompatModel
+            sc = self.cfg.chat_scope
+            self._small = OpenAICompatModel(replace(self.cfg.model, model=sc.model, max_tokens=sc.max_tokens, timeout_s=sc.timeout_s,
+                                                    temperature=0, max_retries=0))
+        return self._small
+
+    def judge(self, q: TaskQueue, task: Task, on_usage) -> tuple[scope.Verdict, str | None]:
+        """这一问和平台有没有关系 + 同一会话的上一问。点选重问带着上一轮的原话，只在原话有可疑词时重判一次。"""
+        row, sc = task.row, self.cfg.chat_scope
+        question, prev = row["question"], None
+        if row.get("session_id"):
+            r = q.fetchone(scope.PREV_SQL, {"sid": int(row["station_id"]), "uid": row.get("user_id"), "sess": row["session_id"],
+                                            "id": task.id, "win": sc.followup_window_min, "q": question})
+            prev = r[0] if r else None
+        if row.get("picked_device_id") is not None and not scope.suspicious(question):
+            return scope.Verdict("in", scope.in_cat(scope.norm(question)), "pick"), prev
+        return scope.classify(question, prev, sc, self.small, on_usage, task.left_s()), prev
 
     def __call__(self, q: TaskQueue, task: Task) -> None:
         from .insight import cost_cny
@@ -753,8 +775,28 @@ class Answerer:
         step(AC.step_text("understand"))
         if turn.halt:
             return
+        asked = question = task.row["question"]   # asked = 交给主模型的那部分原话（夹带时只有相关的一段）
+        verdict, notes, audit = None, "", []
+        if AC.scope_enabled():
+            def small_usage(u):
+                use["tokens"] += int(u.get("total_tokens") or 0)
+                use["cost"] += cost_cny(u, self.cfg.chat_scope)
+                q.add_usage(task.id, use["tokens"], use["cost"])
+            verdict, prev = self.judge(q, task, small_usage)
+            audit = [verdict.entry()]
+            fixed = {"out": ("refused", AC.SCOPE_TEXT), "hello": ("done", AC.HELLO_TEXT)}.get(verdict.v)
+            if fixed:
+                q.finish(task.id, fixed[0], answer=fixed[1], sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
+                return
+            if verdict.v == "mixed":
+                if verdict.keep:
+                    asked = question = verdict.keep
+                else:
+                    notes += scope.MIXED_NOTE.format(AC.MIXED_TAIL)
+            if prev and len(scope.norm(asked)) <= scope.NOTE_MAX_CHARS:
+                notes += scope.PREV_NOTE.format(scrub_sites(prev, (name, code), others or [])[:80])
+            question += notes
         lock = SiteLock(self.api(), sid, code, task.id)
-        question = task.row["question"]
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
                                                                     "id": task.id})
         if picked and isinstance(picked[0], dict) and picked[0].get("code"):
@@ -769,7 +811,7 @@ class Answerer:
                          + json.dumps({k: got[k] for k in ("device", "measured_by") if k in got}, ensure_ascii=False) + "）")
         reg = chat_registry(lock, turn, self.cfg)
         agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s()),
-                      lambda: chat_prompt(code, name, self.cfg.sites), halt=lambda: turn.halt is not None)
+                      lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None), halt=lambda: turn.halt is not None)
         post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.devices),  # noqa: E731
                                      (name, code), others or [])
         try:   # keep_history：续问时接着同一个对话
@@ -778,14 +820,14 @@ class Answerer:
             if (res.stop == "final" and not turn.halt and left >= 2 and task.left_s() >= RETRY_MIN_S
                     and (pts := turn.retry_points(post(res.answer)))):   # 只续问一次（eval-real-5）
                 agent.cfg = replace(agent.cfg, total_timeout_s=task.left_s(), max_turns=left)
-                res = agent.ask(RETRY_NOTE.format(scrub_sites(task.row["question"], (name, code), others or [])[:80], "、".join(pts)), on_event=on_event, keep_history=True)
+                res = agent.ask(RETRY_NOTE.format(scrub_sites(asked, (name, code), others or [])[:80], "、".join(pts)), on_event=on_event, keep_history=True)
                 if res.stop == "no_tool":   # 续问后仍不查（循环自己会再催一次）：照防编数给固定句
                     res = replace(res, answer=AC.NO_DATA_TEXT, stop="final")
         finally:
             agent.pool.shutdown(wait=False)
         order = list(SOURCE_LABELS.values())   # 工具是并发跑的：来源按固定顺序排，结果稳定
         turn.sources.sort(key=lambda x: order.index(x["label"]) if x["label"] in order else len(order))
-        usage = {"tools": turn.tools, "tokens": use["tokens"], "cost_cny_est": round(use["cost"], 5)}
+        usage = {"tools": audit + turn.tools, "tokens": use["tokens"], "cost_cny_est": round(use["cost"], 5)}
         if turn.halt == "gone":
             q.add_usage(task.id, use["tokens"], use["cost"])
         elif turn.halt == "cap" and res.stop == "halt":   # 超上限那一轮已是最终回答的，照常给
@@ -809,6 +851,8 @@ class Answerer:
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏
             if other_site(task.row["question"], name, others or []) and not answer.lstrip().startswith(lead):
                 answer = lead + answer   # 问别站 / 所有站：开头明说只能查本站（不写别站的名称和编码）
+            if verdict and verdict.v == "mixed" and AC.MIXED_TAIL not in answer:
+                answer = f"{answer.rstrip()}\n\n{AC.MIXED_TAIL}。"
             q.finish(task.id, "done", answer=answer, sources=turn.sources, **usage)
 
 

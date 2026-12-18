@@ -39,6 +39,11 @@ PICK_TEXT = "找到几台可能的设备，请点选你问的是哪一台"
 NOT_FOUND_TEXT = "本站没有找到你说的设备，请换个说法（例如设备名称或位号）再问"
 NO_DATA_TEXT = "这次没有查到可用的数据，不给数字结论；请换个说法或稍后再问"
 REFUSED_TEXT = f"本站今天的 AI 问答费用已到上限（{DAILY_CAP_CNY:g} 元），明天再问"
+# 范围闸（AI_CHAT_SCOPE，newco/agent/scope.py）
+SCOPE_TEXT = "我只能回答本站设备、用能、告警和平台使用相关的问题"
+MIXED_TAIL = "其余内容和本站无关，这里不回答"
+HELLO_TEXT = ("你好，我可以回答本站设备、用能、告警、报告和平台使用相关的问题，"
+              "例如「1 号空压机昨天用了多少电」「现在有哪些告警」。")
 
 # failed 的原因码 → 给人看的固定说明（库里不存原始错误文本）
 FAIL_TEXTS = {
@@ -51,6 +56,11 @@ FAIL_TEXTS = {
 def enabled() -> bool:
     """AI 问询总开关 AI_CHAT（同 newco/devalias.enabled；agent 容器不必加载 api 的模块）。"""
     return os.environ.get("AI_CHAT", "0") == "1"
+
+
+def scope_enabled() -> bool:
+    """只答平台相关问题的开关 AI_CHAT_SCOPE（默认关；关着时问答和以前一样）。"""
+    return os.environ.get("AI_CHAT_SCOPE", "0") == "1"
 
 
 def step_text(key: str, device: str | None = None) -> str:

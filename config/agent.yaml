@@ -47,6 +47,16 @@ insight:
   price_output_cny_per_m: 2.0      # 输出 元/百万 token
   daily_cap_cny: 10                # 每站每日软上限（元）：当日已花费 ≥ 上限 → 跳过并记 skipped
 
+# AI 问询的范围闸（开关 AI_CHAT_SCOPE；newco/agent/scope.py）：规则判不了的问题先用小模型判一次和平台有没有关系
+chat_scope:
+  model: qwen-flash
+  max_tokens: 80
+  timeout_s: 8                     # 超时就放行
+  price_input_cny_per_m: 0.15      # 元 / 百万 token（估算，以账单为准）；记进同一行 agent_chat，算在每站每天 5 元里
+  price_output_cny_per_m: 1.5
+  followup_window_min: 30          # 同一会话里这么久以内的上一问算追问
+  followup_max_chars: 15           # 有上一问时，这么短的问题直接放行
+
 # 点表 AI 导入的费用上限（P2-28a，开关 PROFILE_AI_IMPORT；强哥 12/11 拍板）。api 建任务时查每天的，agent 整理时守单次的（P2-29a）。
 # 现阶段只有平台自己用：每天按全平台合计（任务 agent_id 为空的行），不按人、不按型号；以后开放给服务商时按每个服务商各算一份。
 profile_import:

@@ -229,6 +229,43 @@ class AgentChatDbTest(unittest.TestCase):
         self.queues.append(qq)
         return qq
 
+    def test_scope_previous_question(self):
+        """范围闸取上一问（AI_CHAT_SCOPE）：agent 账号能跑这条 SQL、能把归类写回；只认同人、同站、同会话、30 分钟内、
+        判为范围内且已答的最近一问，不拿同一句话（点选重问）当上一问。"""
+        from psycopg.types.json import Jsonb
+
+        from newco.agent import scope
+        def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True):
+            cid = self.row(st, user, "running", age_s, question=question)
+            self.su.execute("UPDATE agent_chat SET session_id = %s WHERE id = %s", (sess, cid))
+            if status == "running":
+                return cid
+            tools = [scope.Verdict(v, "site", "rule").entry()] if entry else [{"name": "get_alarms", "args": {}, "ok": True}]
+            self.assertTrue(q.finish(cid, status, answer="x", tools=tools, sources=[], tokens=0, cost_cny_est=0))
+            self.assertEqual(self.q("SELECT tools FROM agent_chat WHERE id = %s", cid)[0], tools)
+            return cid
+        q = self.queue()
+        prev = lambda question="那昨天呢": (q.fetchone(scope.PREV_SQL, {  # noqa: E731
+            "sid": self.a["id"], "uid": self.uid["platform-admin"], "sess": "s-1", "id": now, "win": 30, "q": question}) or (None,))[0]
+        put("太久以前", age_s=1801)
+        put("没有归类", entry=False)
+        put("别站", st=self.b)
+        put("别人", user=self.pa2)
+        put("别的会话", sess="s-2")
+        put("被拦的", v="out", status="refused")
+        put("失败的", status="failed")
+        put("还没答完", status="running")
+        now = self.row(status="running")
+        self.assertIsNone(prev())
+        put_before = lambda *a, **k: self.su.execute("UPDATE agent_chat SET id = %s WHERE id = %s", (now - next(gap), put(*a, **k)))  # noqa: E731
+        gap = iter((1000, 999, 998))
+        put_before("范围内")
+        self.assertEqual(prev(), "范围内")
+        put_before("夹带的", v="mixed")
+        self.assertEqual(prev(), "夹带的")
+        put_before("要点选", status="need_pick")
+        self.assertEqual((prev(), prev("要点选")), ("要点选", "夹带的"))
+
     # ---------- 权限 ----------
     def test_only_platform_admin(self):
         """服务商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，且不建行；取结果同样 403；未登录 401；平台管理员 202。"""

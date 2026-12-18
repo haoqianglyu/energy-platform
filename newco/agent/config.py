@@ -72,12 +72,25 @@ class InsightCfg:
 
 
 @dataclass
+class ScopeCfg:
+    """AI 问询的范围闸（newco/agent/scope.py，开关 AI_CHAT_SCOPE）：判类用的小模型；base_url 和密钥沿用 model 段。"""
+    model: str = "qwen-flash"
+    max_tokens: int = 80
+    timeout_s: float = 8
+    price_input_cny_per_m: float = 0.15
+    price_output_cny_per_m: float = 1.5
+    followup_window_min: int = 30     # 同一会话里多久以内的上一问算追问
+    followup_max_chars: int = 15      # 有上一问时，这么短的问题直接放行
+
+
+@dataclass
 class AgentCfg:
     model: ModelCfg
     platform: PlatformCfg
     loop: LoopCfg
     sites: dict
     insight: InsightCfg = field(default_factory=InsightCfg)
+    chat_scope: ScopeCfg = field(default_factory=ScopeCfg)
 
 
 def _build(cls, raw: dict | None):
@@ -106,4 +119,5 @@ def load(path: str | os.PathLike | None = None) -> AgentCfg:
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     return AgentCfg(model=_build(ModelCfg, raw.get("model")), platform=_build(PlatformCfg, raw.get("platform")),
                     loop=_build(LoopCfg, raw.get("loop")), sites=raw.get("sites") or {},
-                    insight=overlay_sites(_build(InsightCfg, raw.get("insight"))))
+                    insight=overlay_sites(_build(InsightCfg, raw.get("insight"))),
+                    chat_scope=_build(ScopeCfg, raw.get("chat_scope")))
