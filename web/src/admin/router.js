@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { ensureUser, logout, setUnauthorizedHandler } from '../auth.js'
-import { hadSession, shouldDropOnClose, clearMark } from './session.js'
+import { ensureUser, setUnauthorizedHandler } from '../auth.js'
+import { hadSession } from './session.js'
 import { NAV, can, canSee, homePath } from './nav.js'
 import { ensureMe, clearMe } from './me.js'
 import { api } from './api.js'
@@ -79,8 +79,7 @@ export const router = createRouter({
 // 守卫只认 GET /api/admin/me（me.js）：没登录 → 登录页；一个可见菜单都没有 → /forbidden；
 // 访问没有能力（access = none）的页面 → 送回落地页（第一个可见菜单）
 router.beforeEach(async (to) => {
-  let u = await ensureUser()
-  if (u && !u.mock && shouldDropOnClose()) { await logout(); clearMark(); u = null }   // 上次没勾「保持登录」
+  const u = await ensureUser()
   const m = await ensureMe(u)
   syncBrand(u)
   if (to.name === 'login') return u ? homePath(m) : true

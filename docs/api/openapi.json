@@ -9713,6 +9713,11 @@
             "title": "Password",
             "type": "string"
           },
+          "remember": {
+            "default": false,
+            "title": "Remember",
+            "type": "boolean"
+          },
           "username": {
             "maxLength": 100,
             "minLength": 1,

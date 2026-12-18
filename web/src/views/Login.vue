@@ -6,7 +6,8 @@
 // - 3D：表单可用后空闲时（requestIdleCallback）才动态 import（three 单独分包）；只在桌面宽度（≥900 × >500）、WebGL 可用、
 //   且网络不是 saveData / 2g 时加载；8 s 内没出首帧就放弃，保留海报。先显示 public/ 里的静态海报，首帧后淡入；
 //   路由离开 dispose，页面隐藏停渲染；加载失败 / WebGL 丢失退回海报 + 按海报锚点放标签。手机不加载 3D 和海报。
-// - 登录逻辑沿用 auth.js 的 login()；「记住我」只在本机记住用户名；错误 / 限流提示文字来自 login()。
+// - 登录逻辑沿用 auth.js 的 login()；「记住我」= 这台设备 30 天免登录（不勾 12 小时），并在本机记住用户名（不存密码）；
+//   默认跟上次的选择走。错误 / 限流提示文字来自 login()。
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { login } from '../auth.js'
@@ -25,7 +26,8 @@ const readRemembered = () => { try { return localStorage.getItem(REMEMBER_KEY) |
 const remembered = readRemembered()
 const username = ref(remembered)
 const password = ref('')
-const remember = ref(true)
+const KEEP_KEY = 'newco.login.keep'   // 上次勾没勾；以前的「记住我」只记用户名，所以不拿「有没有存用户名」来推断，第一次默认不勾
+const remember = ref((() => { try { return localStorage.getItem(KEEP_KEY) === '1' } catch { return false } })())
 const showPass = ref(false)
 const error = ref('')
 const expired = computed(() => route.query.expired === '1') // 会话失效被踢回（main.js 401 处理）
@@ -39,7 +41,10 @@ function target() { // 只接受站内路径，防止 ?redirect= 被用来跳到
   return r.startsWith('/') && !r.startsWith('//') && !r.startsWith('/login') ? r : '/'
 }
 function saveRemember(name) {
-  try { remember.value ? localStorage.setItem(REMEMBER_KEY, name) : localStorage.removeItem(REMEMBER_KEY) } catch { /* 隐私模式 */ }
+  try {
+    remember.value ? localStorage.setItem(REMEMBER_KEY, name) : localStorage.removeItem(REMEMBER_KEY)
+    localStorage.setItem(KEEP_KEY, remember.value ? '1' : '0')
+  } catch { /* 隐私模式 */ }
 }
 async function submit() {
   if (busy.value) return
@@ -53,7 +58,7 @@ async function submit() {
     return
   }
   busy.value = true
-  const err = await login(u, password.value)
+  const err = await login(u, password.value, remember.value)
   busy.value = false
   if (err) {
     error.value = err
@@ -378,7 +383,7 @@ onBeforeUnmount(() => {
                     <path v-if="!showPass" d="M4 4l16 16" />
                   </svg></button></div></div>
             <div class="lp3-opts"><label class="lp3-check">
-              <input v-model="remember" type="checkbox" class="lp3-cb" />记住我</label></div>
+              <input v-model="remember" type="checkbox" class="lp3-cb" />记住我<span class="opacity-75">（30 天内免登录）</span></label></div>
             <button class="lp3-btn" type="submit" :disabled="busy">
               <svg v-if="busy" viewBox="0 0 24 24" width="16" height="16" class="animate-spin motion-reduce:animate-none" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56" /></svg>{{ busy ? '登录中…' : '登录' }}</button>
           </form>

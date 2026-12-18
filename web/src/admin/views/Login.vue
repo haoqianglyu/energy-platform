@@ -13,11 +13,11 @@ import { DASHBOARD_URL } from '../links.js'
 import { login } from '../../auth.js'
 import { theme } from '../../theme.js'
 import ThemeSeg from '../../components/ThemeSeg.vue'
-import { markLogin, clearMark } from '../session.js'
+import { markLogin, clearMark, keepPref } from '../session.js'
 import IcpLink from '@/components/icp/IcpLink.vue'
 
 const route = useRoute(), router = useRouter()
-const username = ref(''), password = ref(''), keep = ref(false)
+const username = ref(''), password = ref(''), keep = ref(keepPref())
 const err = ref(''), busy = ref(false), showPw = ref(false)
 const expired = ref(!!route.query.expired)
 const pwInput = ref(null), userInput = ref(null)
@@ -37,7 +37,7 @@ async function submit() {
   if (busy.value) return
   if (!username.value.trim() || !password.value) { err.value = '请输入用户名和密码。'; return }
   busy.value = true; err.value = ''
-  const e = await login(username.value.trim(), password.value)
+  const e = await login(username.value.trim(), password.value, keep.value)
   busy.value = false
   if (e) {
     err.value = e === '用户名或密码错误' ? '用户名或密码不正确，请检查后重试。' : e
@@ -110,7 +110,7 @@ async function submit() {
           </div>
 
           <label class="mt-3.5 inline-flex cursor-pointer items-center gap-2 text-[13.5px]">
-            <input v-model="keep" type="checkbox" class="al-check m-0 size-4"> 在此设备上保持登录
+            <input v-model="keep" type="checkbox" class="al-check m-0 size-4"> 在此设备上保持登录<span class="text-muted-foreground">（30 天内免登录）</span>
           </label>
 
           <Button type="submit" class="al-submit mt-[22px] h-11 w-full rounded-lg text-[15px] font-semibold" :aria-busy="busy">

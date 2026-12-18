@@ -262,6 +262,46 @@ class AdminDbTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/auth/login", json={"username": "zz-t5-off-u", "password": PW}).status_code, 200)
         self.req("platform-admin", "DELETE", f"/api/admin/agents/{a['id']}/stations/{st3}")
 
+    # ---------- 保持登录：勾了 30 天、不勾 12 小时；改密码 / 停用立刻失效 ----------
+    def test_remember_login(self):
+        a = self.new_agent("zz-t5-keep")
+        self.req("platform-admin", "POST", f"/api/admin/agents/{a['id']}/users",
+                 json={"login": "zz-t5-keep-u", "display_name": "x", "password": PW})
+
+        def login(remember=None):
+            self.client.cookies.clear()
+            body = {"username": "zz-t5-keep-u", "password": PW, **({} if remember is None else {"remember": remember})}
+            r = self.client.post("/api/auth/login", json=body)
+            self.assertEqual(r.status_code, 200, r.text)
+            tok = r.cookies.get(self.auth.COOKIE)
+            secs = self.su.execute("SELECT extract(epoch FROM expires_at - now()) FROM auth_session WHERE token_hash = %s",
+                                   (self.auth.token_hash(tok),)).fetchone()[0]
+            return tok, float(secs), r.headers["set-cookie"]
+        for remember, want in ((None, 12 * 3600), (False, 12 * 3600), (True, 30 * 86400)):
+            with self.subTest(remember=remember):
+                tok, secs, cookie = login(remember)
+                self.assertAlmostEqual(secs, want, delta=60)
+                self.assertIn(f"Max-Age={want}", cookie)
+                self.assertNotIn(PW, cookie)
+                self.assertEqual(self.last_audit("auth.login")[10], {"remember": bool(remember)})
+        keep, _, _ = login(True)
+        other, _, _ = login(True)
+        # 改密码：这台设备留着，别的保持登录的会话立刻失效
+        r = self.req(None, "POST", "/api/auth/password", tok=other,
+                     json={"old_password": PW, "new_password": PW + "-new"})
+        self.assertEqual((r.status_code, r.json()["sessions_revoked"]), (200, 4), r.text)   # 循环里 3 个 + keep
+        # 改密码这台换了新令牌、到期时间不变（还是 30 天）；旧令牌和别的会话都作废
+        new = r.cookies.get(self.auth.COOKIE)
+        self.assertTrue(new and new != other)
+        self.assertAlmostEqual(int(r.headers["set-cookie"].split("Max-Age=")[1].split(";")[0]), 30 * 86400, delta=60)
+        for tok, code in ((keep, 401), (other, 401), (new, 200)):
+            self.assertEqual(self.req(None, "GET", "/api/auth/me", tok=tok).status_code, code)
+        # 停用账号：剩下的 30 天会话也立刻失效
+        uid = self.su.execute("SELECT id FROM users WHERE login = 'zz-t5-keep-u'").fetchone()[0]
+        r = self.req("platform-admin", "POST", f"/api/admin/users/{uid}/disable", json={"confirm": "zz-t5-keep-u"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.req(None, "GET", "/api/auth/me", tok=new).status_code, 401)
+
     # ---------- 操作日志：范围 / 筛选 / 分页 ----------
     def test_audit_list_scope(self):
         a = self.new_agent("zz-t5-log")
@@ -514,8 +554,11 @@ class AccountsDbTest(AdminDbTest):
         self.assertEqual(bad.status_code, 400)
         ok = self.req("x", "POST", "/api/auth/password", tok=t1, json={"old_password": PW, "new_password": "pw-new-123456"})
         self.assertEqual(ok.status_code, 200, ok.text)
-        self.assertEqual(self.req("x", "GET", "/api/auth/me", tok=t1).status_code, 200)
-        self.assertEqual(self.req("x", "GET", "/api/auth/me", tok=t2).status_code, 401)   # 其他会话清掉
+        t3 = ok.cookies.get(self.auth.COOKIE)   # 这台换了新令牌，旧令牌和其他会话都清掉
+        self.assertEqual(self.req("x", "GET", "/api/auth/me", tok=t3).status_code, 200)
+        self.assertEqual(self.req("x", "GET", "/api/auth/me", tok=t1).status_code, 401)
+        self.assertEqual(self.req("x", "GET", "/api/auth/me", tok=t2).status_code, 401)
+        t1 = t3
         a = self.last_audit("auth.password", actor_id=self.uid("zz-t5-pw"), result="ok")
         self.assertEqual(a[9], "t-demo")
         mine = self.req("x", "GET", "/api/admin/audit?mine=1", tok=t1).json()["items"]

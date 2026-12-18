@@ -2,7 +2,8 @@
 
 - 密码：argon2id（argon2-cffi 默认参数）。初始管理员由 scripts/seed-admin.sh 写入（`python -m newco.auth hash` 从 stdin 读明文、输出哈希）。
 - 会话：登录成功发 32 字节随机 token，放在 HttpOnly + Secure + SameSite=Lax 的 cookie 里；库里（auth_session）只存 SHA-256。
-  有效期 SESSION_HOURS（默认 12 h），退出登录删行。
+  有效期 SESSION_HOURS（默认 12 h）；登录时勾了「记住我 / 在此设备上保持登录」则 REMEMBER_DAYS（默认 30 天）。
+  退出登录删行；改密码删掉其他会话，停用账号删掉全部会话（会话校验也要求账号 active）。
 - 限流：同一 IP 或同一用户名 5 分钟内失败 10 次 → 之后的登录请求（包括密码正确的）返回 429，直到窗口内失败数回落。
   计数在 api 进程内存里（api 只有一个副本；重启清零）。登录成功清掉该用户名的计数（IP 计数保留）。
 """
@@ -22,6 +23,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 COOKIE = "newco_session"
 SESSION_HOURS = float(os.environ.get("SESSION_HOURS", "12"))
+REMEMBER_DAYS = float(os.environ.get("REMEMBER_DAYS", "30"))
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") != "0"   # 本地 http 调试可设 0
 FAIL_WINDOW_S = 300
 FAIL_MAX = 10
@@ -43,6 +45,11 @@ def verify_password(stored: str | None, pw: str) -> bool:
 
 def token_hash(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
+
+
+def session_seconds(remember: bool) -> int:
+    """会话（和 cookie）有效秒数：勾了保持登录 REMEMBER_DAYS 天，否则 SESSION_HOURS 小时。"""
+    return int(REMEMBER_DAYS * 86400 if remember else SESSION_HOURS * 3600)
 
 
 def new_token() -> str:
