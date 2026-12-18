@@ -63,9 +63,9 @@ const list = useServerList({
   sort: null, timeSort: { desc: '-started_at', asc: 'started_at' }, anchorDir: 'desc',
   fetch: async (p) => {
     if (stationId.value == null) return { items: [], next_cursor: null }
-    const sid = stationId.value, my = ++cgen
+    const sid = stationId.value, sc = p.scope, my = ++cgen
     const r = await getAlarms(apiParams(p))
-    if (sid !== stationId.value) return r      // 换站期间旧站的在途响应：不写计数、不自动选中（列表本身由 useServerList 的 seq 丢弃）
+    if (sid !== stationId.value || sc !== list.filters.scope) return r      // 换站、换范围期间旧的在途响应：不写计数、不自动选中（列表本身由 useServerList 的 seq 丢弃）
     setCounts(my, r)
     if (!selId.value && r.items.length && wide.value) { autoId = r.items[0].id; selId.value = autoId }   // 自动选中只做默认展示，不写 ?id=
     return r
@@ -89,9 +89,9 @@ async function loadDetail() {
 }
 // 不在最新页（翻页 / 跳日期 / 正序）时列表不动，只刷新计数；有新告警时提示回到最新（规范 §6 第 2 项、§9 第 7 条）
 async function topStarted() {
-  const sid = stationId.value, my = ++cgen
+  const sid = stationId.value, sc = list.filters.scope, my = ++cgen
   const r = await getAlarms({ ...apiParams({ ...list.filters, severity: list.filters.severity.join(',') }), sort: '-started_at', page_size: 1 })
-  if (sid === stationId.value) setCounts(my, r)   // 换站后才回来的不写
+  if (sid === stationId.value && sc === list.filters.scope) setCounts(my, r)   // 换站、换范围后才回来的不写
   return r.items[0]?.started_at ?? ''
 }
 async function pollCounts() {

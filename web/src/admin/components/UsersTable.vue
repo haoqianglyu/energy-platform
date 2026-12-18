@@ -2,6 +2,7 @@
 // 账号表格（照设计稿 admin-detail-accounts）：成员、角色、可见项目、最近登录、状态、「更多」。
 // 用户与权限页和服务商详情的「账号」页签共用。行内只有「更多」菜单，危险项进确认框（由父组件处理 emit('act')）。
 import { bjDay } from '@/format.js'
+import { agoText, serverNow } from '@/lib/fresh.js'
 import { computed } from 'vue'
 import { MoreHorizontal } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -15,8 +16,8 @@ const props = defineProps({ users: Array, stations: Array, empty: { type: String
 const emit = defineEmits(['act'])
 const ago = (t) => {
   if (!t) return '从未登录'
-  const m = Math.round((Date.now() - new Date(t)) / 60000)
-  return m < 60 ? `${Math.max(1, m)} 分钟前` : m < 1440 ? `${Math.round(m / 60)} 小时前` : m < 43200 ? `${Math.round(m / 1440)} 天前` : bjDay(t)
+  const s = (serverNow() - new Date(t)) / 1000
+  return s < 30 * 86400 ? agoText(s) : bjDay(t)
 }
 // 角色徽标分档：管理类实心、运维员描边、巡查员弱化（虚线 + 次要文字）
 const ROLE_RANK = { platform_admin: 0, agent_admin: 1, tenant_admin: 2, site_manager: 3, operator: 4, viewer: 5 }
