@@ -79,8 +79,9 @@ export function plantRoof(M0) {
     const B = new Batch(), M = Object.fromEntries(['pv', 'roof', 'skylight', 'trimLight'].map((k) => [k, M0[k].clone()]))
     for (const [a, c] of halls(P).filter(([x]) => x >= zn.x[0] && x < zn.x[1])) {
       const m = (a + c) / 2, w = mo.width / 2, up = h + (m - a) * P.slope
-      if (c === x1) { B.add(M.roof, slope(a, c, h + 0.5, h, z0, z1, 8)); continue } // 最右一跨：单坡，没有气楼，不铺光伏
-      B.add(M.pv, slope(a, m, h, up, z0, z1), slope(m, c, up, h, z0, z1))
+      const last = c === x1 // 最右一跨：没有气楼，不铺光伏
+      B.add(last ? M.roof : M.pv, slope(a, m, h, up, z0, z1, last ? 8 : 20), slope(m, c, up, h, z0, z1, last ? 8 : 20))
+      if (last) continue
       // 屋脊气楼：两侧下面一条百叶、上面一条透光板，双坡小屋面挑出 0.4 m
       const y0 = h + (m - w - a) * P.slope, y1 = y0 + mo.rise - 0.2, yt = y0 + mo.rise, g0 = y0 + 0.5, g1 = y1 - 0.25
       for (const [p, q] of [[y0, g0], [g1, y1]]) B.add(M.trimLight, wallQuad(m - w, za, m - w, zb, p, q), wallQuad(m + w, zb, m + w, za, p, q))

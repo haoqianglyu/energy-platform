@@ -30,6 +30,10 @@ test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭�
   const pts = []; for (const g of s.mainRoof.zones.values()) g.traverse((o) => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) pts.push([p.getX(i), p.getY(i)]) } })
   const ys = pts.map((q) => q[1]); expect(Math.min(...ys)).toBeGreaterThanOrEqual(main.h); expect(Math.max(...ys)).toBeLessThan(main.h + 3)
   for (const [a, c] of hs) { const m = (a + c) / 2; expect(Math.max(...pts.filter(([x]) => Math.abs(x - m) < 0.01).map((q) => q[1])), `跨 ${a} 气楼顶`).toBeGreaterThan(main.h + (c - a) / 2 * main.slope + 0.8) }
+  // 11 跨都是双坡：往下打射线，屋脊两侧等距处一样高、都比檐口高，越靠屋脊越高（避开气楼，量前后两头）
+  const ray = new THREE.Raycaster(), top = (x) => { ray.set(new THREE.Vector3(x, 60, axisZ(main, 0) + 2), new THREE.Vector3(0, -1, 0)); return ray.intersectObject(s.mainRoof.group, true)[0].point.y }
+  s.mainRoof.group.updateMatrixWorld(true); expect(halls(main).length).toBe(11)
+  for (const [a, c] of halls(main)) { const m = (a + c) / 2, y = [2, 6, 10].map((d) => [top(a + d), top(c - d)]); for (const [l, r] of y) expect(l, `跨 ${a} 左右对称`).toBeCloseTo(r, 3); expect(y[0][0] < y[1][0] && y[1][0] < y[2][0] && y[2][0] < top(m - 0.05), `跨 ${a} 双坡`).toBe(true) }
   expect(s.mainRoof.group.children.length).toBe(main.zones.length)
   s.dispose()
 })
