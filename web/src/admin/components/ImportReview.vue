@@ -132,7 +132,7 @@ const inputCls = 'h-10 min-w-0 text-base md:h-9 md:text-sm'
     <ul v-if="s.issues.length" class="flex flex-col gap-2" data-testid="table-issues">
       <li v-for="(x, k) in s.issues" :key="k" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm" :class="x.level === 'error' ? 'border-destructive/40 bg-destructive/5' : 'bg-[var(--ui-warning)]/10'">
         <span class="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">整张表的{{ FIELD_NAME[x.field] || '' }}：{{ x.msg }}<template v-if="x.code === 'order_mixed'">。改成同一种才能存草稿。</template></span>
-        <Button v-if="tablePending(x.field)" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" :data-testid="`table-ok-${x.field}`" @click="confirmCells([tablePending(x.field)], 'top')"><Check />核对过了</Button>
+        <Button v-if="x.level === 'warn' && tablePending(x.field)" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" :data-testid="`table-ok-${x.field}`" @click="confirmCells([tablePending(x.field)], 'top')"><Check />核对过了</Button>
       </li>
     </ul>
     <ImportCards v-if="card" :key="card.gsig" :card="card" :rows="s.rows" :src="src" :busy="!!busy" :dirty="dirty" @pick="pickOrder" />
