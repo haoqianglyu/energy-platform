@@ -98,3 +98,20 @@ test('store.features.pano 跟着当前项目的站码走', () => {
   stationId.value = 1; expect(features.value.pano).toBe(false)
   stations.value = null; expect(features.value.pano).toBe(false)
 })
+
+test('机位条是横滑的：换机位后滚到当前那个按钮，居中', async () => {
+  const w = await open(); await settle()
+  const bar = w.find('.shots').element, got = []; bar.scrollTo = (o) => got.push(o)
+  const btn = w.findAll('.shots button').find((b) => b.text() === '高架')
+  Object.defineProperty(bar, 'clientWidth', { value: 360 }); Object.defineProperty(btn.element, 'offsetLeft', { value: 600 }); Object.defineProperty(btn.element, 'offsetWidth', { value: 60 })
+  await btn.trigger('click'); await settle()
+  expect(got.at(-1)?.left).toBe(450)
+  w.unmount()
+})
+
+test('?shot= 直接打开靠后的机位：机位条一出来就滚过去', async () => {
+  const got = [], old = Element.prototype.scrollTo; Element.prototype.scrollTo = function (o) { if (this.classList.contains('shots')) got.push(this.querySelector('.on').textContent) }
+  const w = await open('/pano?shot=elevated'); await settle()
+  expect(got).toContain('高架')
+  w.unmount(); Element.prototype.scrollTo = old
+})

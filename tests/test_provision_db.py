@@ -68,14 +68,24 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
             self.assertEqual(self.req(ADMIN, "GET", URL).status_code, 404)
             self.assertEqual(self.revoke(gid).status_code, 404)
             self.assertEqual(self.req(ADMIN, "POST", f"/api/admin/gateways/{gid}/credentials/revoke", json={}).status_code, 404)   # 不先回 422
-            off = self.req(ADMIN, "GET", "/api/admin/me").json()
+            off = self.req(ADMIN, "GET", "/api/admin/me").text
         with mock.patch.dict(os.environ):
             del os.environ["GATEWAY_PROVISION"]   # 没配 = 关
-            self.assertEqual(self.req(ADMIN, "GET", "/api/admin/me").json(), off)
+            self.assertEqual(self.req(ADMIN, "GET", "/api/admin/me").text, off)
         on = self.req(ADMIN, "GET", "/api/admin/me").json()
-        self.assertNotIn("gateway_provision", off["features"])
+        # 合并前（main 5ad1aba6）同一账号的完整响应，写死在这里；比的是正文，键的顺序也算
+        ro = {"overview", "audit", "twin_models"}
+        caps = ["overview", "agents", "projects", "users", "devices", "gateways", "audit", "licenses", "models", "registry", "twin_models", "twin_layout",
+                "alarms", "maintenance", "settings", "brand", "account"]
+        base = {
+            "username": ADMIN, "display_name": "平台管理员", "tenant_id": None, "roles": ["platform_admin"],
+            "scopes": [{"role": "platform_admin", "role_name": "平台管理员", "kind": "platform", "tenant_id": None, "org_unit": None, "station": None, "label": "全部（整个平台）"}],
+            "role": "platform_admin", "role_name": "平台管理员", "customer_side": False,
+            "caps": {k: {"access": "ro" if k in ro else "rw", "scope": "self" if k == "account" else "platform"} for k in caps},
+            "features": {"project_device_config": False, "energy_config": False, "ai_chat": False, "model_spec": False, "project_stage_flow": False}}
+        self.assertEqual(off, json.dumps(base, ensure_ascii=False, separators=(",", ":")))
         self.assertIs(on["features"].pop("gateway_provision"), True)
-        self.assertEqual(on, off)                 # 除了这一个键，别的都不动
+        self.assertEqual(on, base)                # 除了这一个键，别的都不动
 
     def test_platform_only(self):
         gid = self.register()["id"]
@@ -92,7 +102,7 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
             self.issue(g)
         now = dt.datetime.now(dt.timezone.utc)
         self.seen(used, 90)
-        self.seen(waiting, 3)                                  # 同上：旧网关在重载前重连了一次
+        self.seen(waiting, 3)                                  # 见下面 batch(waiting)：旧网关在重载前重连了一次
         self.batch(data, now + dt.timedelta(seconds=90))       # 没有连接日志，只有数据
         self.batch(waiting, now + dt.timedelta(seconds=30))    # 重载那一分钟里旧连接送来的，不算
         self.assertEqual(self.revoke(gone).status_code, 200)
@@ -157,6 +167,7 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         r = self.revoke(gid)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual((r.json()["lifecycle"], r.json()["broker_sync"]["ok"]), ("pending", True))
+        self.assertIs(self.req(ADMIN, "GET", URL).json()["broker_ok"], True)
         self.assertIsNotNone(self.q("SELECT revoked_at FROM gateway_credential WHERE gateway_id = %s", gid))
         with self.pool.connection() as c:
             self.assertNotIn(gid, [g["id"] for g in mqttauth.load(c)])
@@ -224,6 +235,32 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         self.assertEqual((r.status_code, once), (200, [1]), r.text)
         self.assertEqual(self.q("SELECT count(*) FROM gateway_credential WHERE gateway_id = %s AND revoked_at IS NULL", gid), 0)
 
+    def test_reset_started_before_another_reset_finished(self):
+        """两次重置撞在一起：先开始的那次后拿到锁，它签发的才是最新一条，清单、作废都要认它。"""
+        gid = self.register()["id"]
+        self.issue(gid)
+        real, once = G._platform, []
+
+        def slow(c, request):
+            sc = real(c, request)
+            if not once:
+                once.append(1)
+                t = threading.Thread(target=self.issue, args=(gid,))
+                t.start()
+                t.join(10)
+            return sc
+        with mock.patch.object(G, "_platform", slow):
+            self.issue(gid)                       # 内部断言 200
+        rows = self.q2(gid)
+        self.assertEqual(rows, sorted(rows, key=lambda r: r[1]))        # 后插入的签发时间不会更早
+        self.assertEqual([r[2] is None for r in rows], [False, False, True])
+        self.assertEqual(self.revoke(gid).status_code, 200)
+        self.assertEqual(self.row(gid)["state"], "revoked")
+        self.assertEqual(dt.datetime.fromisoformat(self.row(gid)["issued_at"]), rows[-1][1])
+
+    def q2(self, gid):
+        return self.su.execute("SELECT id, issued_at, revoked_at FROM gateway_credential WHERE gateway_id = %s ORDER BY id", (gid,)).fetchall()
+
     def test_revoke_allowed_for_lead_project(self):
         """跟进阶段的项目不能生成，但要能收回。"""
         gid = self.register()["id"]
@@ -260,6 +297,7 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
                 mock.patch.object(mqttauth, "_schedule_retry"):
             r = self.revoke(gid)
         self.assertEqual((r.status_code, r.json()["broker_sync"]["ok"]), (200, False))
+        self.assertIs(self.req(ADMIN, "GET", URL).json()["broker_ok"], False)   # 换个人来看清单也知道还没同步上
 
 
 class LabelTest(unittest.TestCase):

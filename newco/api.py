@@ -420,6 +420,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
       和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）
     - energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）
     - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
+    - mismatch = true：看板出「对不上的数」卡片（DATA_MISMATCH=1 时才带这个字段）
     - ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带
       （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口
     """
@@ -489,7 +490,13 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
             "tree": tree, "stations": flat, "license_enforced": license.enforce(),
             "product_enforced": product_mod.enforce(), "product_pages": dict(product_mod.PAGE_PRODUCT),
-            "energy_config": _energy_config(), **({"ai_chat": True} if P.is_platform_admin and agent_chat.enabled() else {})}
+            "energy_config": _energy_config(), **({"ai_chat": True} if P.is_platform_admin and agent_chat.enabled() else {}),
+            **({"mismatch": True} if _mismatch_on() else {})}
+
+
+def _mismatch_on() -> bool:
+    from . import api_mismatch   # 同下：延迟导入
+    return api_mismatch.enabled()
 
 
 def _energy_config() -> bool:
@@ -2089,6 +2096,7 @@ from . import api_admin_alarms  # noqa: E402
 from . import api_admin_energy  # noqa: E402
 from . import api_admin_energy_write  # noqa: E402
 from . import api_energy  # noqa: E402
+from . import api_mismatch  # noqa: E402
 from . import api_admin_twin  # noqa: E402
 from . import api_brand  # noqa: E402
 from . import api_admin_alias  # noqa: E402
@@ -2116,6 +2124,7 @@ app.include_router(api_admin_alarms.router)
 app.include_router(api_admin_energy.router)
 app.include_router(api_admin_energy_write.router)
 app.include_router(api_energy.router)
+app.include_router(api_mismatch.router)
 app.include_router(api_admin_twin.router)
 app.include_router(api_brand.router)
 app.include_router(api_admin_alias.router)
