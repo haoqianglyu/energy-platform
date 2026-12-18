@@ -236,12 +236,12 @@ class AgentChatDbTest(unittest.TestCase):
 
         from newco.agent import scope
 
-        def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True):
+        def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True, by="rule"):
             cid = self.row(st, user, "running", age_s, question=question)
             self.su.execute("UPDATE agent_chat SET session_id = %s WHERE id = %s", (sess, cid))
             if status == "running":
                 return cid
-            tools = [scope.Verdict(v, "site", "rule").entry()] if entry else [{"name": "get_alarms", "args": {}, "ok": True}]
+            tools = [scope.Verdict(v, "site", by).entry()] if entry else [{"name": "get_alarms", "args": {}, "ok": True}]
             self.assertTrue(q.finish(cid, status, answer="x", tools=tools, sources=[], tokens=0, cost_cny_est=0))
             self.assertEqual(self.q("SELECT tools FROM agent_chat WHERE id = %s", cid)[0], tools)
             return cid
@@ -263,14 +263,14 @@ class AgentChatDbTest(unittest.TestCase):
         put_before("范围内")
         self.assertEqual(prev(), ["范围内"])
         put_before("夹带的", v="mixed")
-        self.assertEqual(prev(), ["范围内", "夹带的"])
-        put_before("要点选", status="need_pick")
-        self.assertEqual((prev(), prev("要点选")), (["范围内", "夹带的", "要点选"], ["范围内", "夹带的"]))
-        put_before("第四问")
-        self.assertEqual(prev(), ["夹带的", "要点选", "第四问"])                  # 最多 3 句，早的在前
+        self.assertEqual(prev(), ["夹带的"])
+        put_before("要点选", status="need_pick", by="followup")
+        self.assertEqual((prev(), prev("要点选")), (["夹带的", "要点选"], ["夹带的"]))
+        put_before("第四问", by="followup")
+        self.assertEqual(prev(), ["夹带的", "要点选", "第四问"])                  # 往前找到最近一个不是追问的，早的在前
         # 点选重问：最近一次要点选的那一问；点的设备在不在它的候选里
         pick = lambda did: q.fetchone(scope.PICK_SQL, {"sid": self.a["id"], "uid": self.uid["platform-admin"], "did": did, "id": now})  # noqa: E731
-        self.assertEqual(pick(self.dev_a), ("要点选", scope.Verdict("in", "site", "rule").entry(), False))
+        self.assertEqual(pick(self.dev_a), ("要点选", scope.Verdict("in", "site", "followup").entry(), False))
         self.su.execute("UPDATE agent_chat SET candidates = %s WHERE question = '要点选'", (Jsonb([{"device_id": self.dev_a, "code": "ac-1"}]),))
         self.assertEqual([pick(d)[2] for d in (self.dev_a, self.dev_b)], [True, False])
 

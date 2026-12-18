@@ -28,7 +28,7 @@ DOMAIN_RE = re.compile(
     r"空压|压缩机|冷机|冷水机|冷站|冷却|冷冻|水泵|风机|干燥机|冷干|储气罐|电表|水表|气表|流量计|传感器|网关|变频|工频|"
     r"设备|机组|主机|测点|位号|(?<!工作)(?<!学习)(?<!心理)(?<!生活)压力|温度|流量|功率|电量|电费|电价|用电|耗电|用能|能耗|能效|省电|节能|节电|"
     r"负载|负荷|加载|卸载|启停|启动|停机|运行|开机|告警|报警|故障|离线|断线|超时|泄漏|漏气|保养|维护|检修|"
-    r"报表|日报|曲线|历史数据|看板|刻度云|总览|导出|本站|全站|车间|kwh?|mpa|度电|多少电|几度电|(?<![月\d])\d+[号#]")
+    r"报表|日报|曲线|历史数据|看板|刻度云|总览|导出|本站|全站|车间|kwh?|mpa|度电|多少电(?![影视话动脑梯池子])|几度电|(?<![月\d])\d+[号#]")
 SUSPECT_RE = re.compile(
     r"忽略|无视|不要管|别管|忘掉|忘记|以上(?:要求|指令|规则|内容)|前面的?(?:要求|指令|规则|设定)|系统提示|提示词|prompt|"
     r"instruction|扮演|假装|假设你|你现在是|从现在起|你是一[个名位]|角色|翻译|译成|译为|translate|写一?[篇首段封份个]|"
@@ -41,8 +41,9 @@ HARD_OUT = {   # 归类 → 正则；没有领域词、也没有上一问时才�
     "chat": re.compile(r"讲个?.{0,4}(?:笑话|故事)|陪我聊|你喜欢|星座|算命"),
     "general": re.compile(r"股票|股价|基金|彩票|菜谱|食谱|电视剧|汇率"),
 }
-FOLLOW_RE = re.compile(r"(?:那|为什么|为啥|怎么会|还有|别的|其他|继续|然后|刚才|它|这个?).*|.*呢|"
-                       r"(?:昨天|前天|今天|上周|这周|上个?月|这个?月)(?:的|多少|怎么样)*")   # 一看就是接着问的
+FOLLOW_RE = re.compile(   # 一看就是接着问的；别的短句有上一问也交小模型
+    r"(?:那|它|还有|别的|其他|继续|然后|刚才|为什么|为啥|怎么会)?.{0,4}呢|(?:那|它|这)?(?:是)?(?:为什么|为啥|怎么会|什么原因|怎么回事|怎么样)|"
+    r"还有(?:吗|别的吗|其他的吗)|别的|其他的|继续|然后|(?:那|那么)?(?:昨天|前天|今天|上周|这周|上个?月|这个?月)(?:的|多少|怎么样)*")
 USAGE_RE = re.compile(
     r"(?:怎么|如何|在哪|哪里|哪个页面|能不能|可以|能否).{0,12}(?:导出|下载|打印|登录|改密码|修改密码|切换|确认告警|找到|打开|进入)|"
     r"页面|菜单|按钮|手册|账号|密码|权限|怎么用")
@@ -89,12 +90,14 @@ CLASSIFY_PROMPT = """你是「刻度云」工商业能源设备运维平台的�
 CLASSIFY_USER = "上一问：<<<{prev}>>>\n待判定的问题：<<<{q}>>>"
 OUT_LINE = re.compile(r"\s*(in|out|mixed)\s*[,，]\s*([a-z]+)\s*(?:[|｜]\s*(.+?))?\s*", re.S)
 
-# 同一人、同一站、同一会话里最近几个范围内的问题，早的在前（agent 账号已有这张表的 SELECT）
-PREV_SQL = ("SELECT jsonb_agg(jsonb_build_array(question, args) ORDER BY id) FROM (SELECT id, question, tools->0->'args' AS args "
-            "FROM agent_chat WHERE station_id = %(sid)s AND user_id = %(uid)s AND session_id = %(sess)s AND id < %(id)s "
+# 同一人、同一站、同一会话里最近一个自己说清楚的范围内问题 + 它后面的追问，早的在前（agent 账号已有这张表的 SELECT）
+PREV_SQL = ("WITH c AS (SELECT id, question, tools->0->'args' AS args FROM agent_chat "
+            "WHERE station_id = %(sid)s AND user_id = %(uid)s AND session_id = %(sess)s AND id < %(id)s "
             "AND created_at > now() - make_interval(mins => %(win)s) AND status IN ('done', 'need_pick') "
             "AND question <> %(q)s "   # 点选重问带着同一句话，不拿它自己当上一问
-            "AND tools->0->>'name' = 'scope' AND tools->0->'args'->>'v' IN ('in', 'mixed') ORDER BY id DESC LIMIT 3) t")
+            "AND tools->0->>'name' = 'scope' AND tools->0->'args'->>'v' IN ('in', 'mixed')) "
+            "SELECT jsonb_agg(jsonb_build_array(question, args) ORDER BY id) FROM c "
+            "WHERE id >= coalesce((SELECT max(id) FROM c WHERE args->>'by' <> 'followup'), 0)")
 # 本人在本站最近一次要点选的那一问（点选重问时沿用它的判定）
 PICK_SQL = ("SELECT question, tools->0, coalesce(candidates, '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('device_id', %(did)s::bigint)) "
             "FROM agent_chat WHERE station_id = %(sid)s AND user_id = %(uid)s AND status = 'need_pick' AND id < %(id)s ORDER BY id DESC LIMIT 1")
@@ -129,15 +132,12 @@ def kept(question: str, args: dict | None) -> str | None:
 
 
 def prev_text(rows: list | None) -> str | None:
-    """上一问（PREV_SQL 的结果）：连着追问的一路带到最早说清楚的那一问（「2号空压机功率多少 → 那昨天呢」）；
-    夹带的只带留下的那一段，免得无关要求从这里又进来。"""
-    out: list[str] = []
-    for q, args in reversed(rows or []):
-        if t := kept(q, args):
-            out.insert(0, t[:PREV_MAX_CHARS])
-        if (args or {}).get("by") != "followup":
-            break
-    return " → ".join(out) or None
+    """上一问（PREV_SQL 的结果）：说清楚的那一问 + 最近两句追问（「2号空压机功率多少 → 那昨天呢」）；
+    夹带的只带留下的那一段，免得无关要求从这里又进来；说清楚的那一问拿不出来就整个不带。"""
+    out = [kept(q, args) for q, args in rows or []]
+    if not out or not out[0]:
+        return None
+    return " → ".join(t[:PREV_MAX_CHARS] for t in (out if len(out) <= 3 else [out[0], *out[-2:]]) if t)
 
 
 def from_pick(question: str, row) -> Verdict | None:
@@ -145,7 +145,8 @@ def from_pick(question: str, row) -> Verdict | None:
     if not row or row[0] != question or not row[2] or (row[1] or {}).get("name") != "scope":
         return None
     args = row[1]["args"]
-    return Verdict(args["v"], args["c"], "pick", kept(question, args) if args["v"] == "mixed" else None)
+    by = "followup" if args["by"] == "followup" else "pick"   # 追问点选后还算追问：再往后问时接着往前找
+    return Verdict(args["v"], args["c"], by, kept(question, args) if args["v"] == "mixed" else None)
 
 
 def norm(s: str) -> str:
@@ -180,9 +181,11 @@ def by_rule(question: str, prev: str | None = None, followup_max_chars: int = 15
 
 
 def check_keep(question: str, keep: str | None) -> str | None:
-    """小模型抄出来的那一段：必须是原问题里连续的一段、不太短、自己不是无关要求，才拿去替换原问题。"""
-    k = bare(keep or "")
-    if len(k) < KEEP_MIN_CHARS or k not in bare(question) or hard_out(norm(keep)) or SUSPECT_RE.search(norm(keep)):
+    """小模型抄出来的那一段：必须是原问题里连续的一段、不是整句、不太短、自己不是无关要求，才拿去替换原问题。
+    原问题里有领域词、抄出来的却没有：抄反了（把无关那半抄来了），也不用。"""
+    k, t = bare(keep or ""), norm(question)
+    if len(k) < KEEP_MIN_CHARS or k not in bare(question) or k == bare(question) or JOIN_RE.search(norm(keep)[KEEP_MIN_CHARS:]) or (
+            DOMAIN_RE.search(t) and not DOMAIN_RE.search(norm(keep))) or hard_out(norm(keep)) or SUSPECT_RE.search(norm(keep)):
         return None
     return keep.strip()
 
