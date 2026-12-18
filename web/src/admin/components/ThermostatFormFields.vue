@@ -4,6 +4,7 @@
 // 区域接口在用电分类开关（ENERGY_CONFIG）后面：关着时选不了房间，说清楚、不让配。
 import { computed } from 'vue'
 import { Input } from '@/components/ui/input'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import TickBox from './TickBox.vue'
 import { areaTree } from '../energy.js'
 import { BATCH_MAX } from '../categoryForms.js'
@@ -11,7 +12,6 @@ import { BATCH_MAX } from '../categoryForms.js'
 const form = defineModel('form', { type: Object, required: true })
 const batch = defineModel('batch', { type: Object, required: true })   // { on, floor, from, to }
 const props = defineProps({ refs: { type: Object, required: true }, showArea: Boolean, rows: { type: Array, default: () => [] }, run: { type: Array, default: null }, hasUnit: Boolean, disabled: Boolean })
-const SEL = 'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs disabled:cursor-not-allowed disabled:opacity-50 max-md:h-10 max-md:text-base dark:bg-input/30'
 const label = 'mb-1.5 block text-xs text-muted-foreground'
 const areas = computed(() => areaTree(props.refs.areas))
 const ST = { wait: '等待', run: '配入中…', ok: '已配入', fail: '失败', stop: '没配（已停止）' }
@@ -24,12 +24,10 @@ const TONE = { ok: 'text-emerald-700 dark:text-emerald-400', fail: 'text-destruc
     <template v-else>
       <TickBox class="text-sm sm:col-span-2" :checked="batch.on" :disabled="disabled" data-testid="tf-batch" @change="batch.on = $event.target.checked">一次加一层楼<span class="text-xs text-muted-foreground">最多 {{ BATCH_MAX }} 台</span></TickBox>
       <div v-if="!batch.on" class="sm:col-span-2"><label :class="label" for="add-room">房间</label>
-        <select id="add-room" v-model="form.area_id" :class="SEL" data-testid="tf-room">
-          <option value="" disabled>选房间（区域）</option><option v-for="a in areas" :key="a.id" :value="String(a.id)">{{ a.path }}</option></select></div>
+        <ChoiceSelect id="add-room" v-model="form.area_id" placeholder="选房间（区域）" data-testid="tf-room" :options="areas.map((a) => [String(a.id), a.path])" /></div>
       <template v-else>
         <div class="sm:col-span-2"><label :class="label" for="add-floor">楼层</label>
-          <select id="add-floor" v-model="batch.floor" :class="SEL" data-testid="tf-floor">
-            <option value="" disabled>选楼层（房间是它的下级区域）</option><option v-for="a in areas" :key="a.id" :value="String(a.id)">{{ a.path }}</option></select></div>
+          <ChoiceSelect id="add-floor" v-model="batch.floor" placeholder="选楼层（房间是它的下级区域）" data-testid="tf-floor" :options="areas.map((a) => [String(a.id), a.path])" /></div>
         <div><label :class="label" for="add-from">起始房号</label><Input id="add-from" v-model="batch.from" inputmode="numeric" placeholder="如 301" class="tabular-nums max-md:h-10 max-md:text-base" data-testid="tf-from" /></div>
         <div><label :class="label" for="add-to">结束房号</label><Input id="add-to" v-model="batch.to" inputmode="numeric" placeholder="如 320" class="tabular-nums max-md:h-10 max-md:text-base" data-testid="tf-to" /></div>
         <p class="text-xs text-muted-foreground sm:col-span-2 [overflow-wrap:anywhere]" data-testid="tf-rule">上面的位号当前缀、名称当后缀：301 房 → 位号「前缀-301」、名称「301 名称」；房间 = 楼层下名称就是房号的区域{{ hasUnit ? '；从站地址从上面填的起逐间加 1' : '' }}。</p>

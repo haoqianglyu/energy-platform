@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import EnergyFields from './EnergyFields.vue'
 import TickBox from './TickBox.vue'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import { api } from '../api.js'
 import { me } from '../me.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
@@ -95,7 +96,6 @@ async function doDel() {
 }
 // 换项目：上一个项目的对话框一起关掉
 watch(() => props.project.id, () => { eSeq++; edit.value = null; batch.value = false; ad.open = false; del.area = null; eBusy.value = bBusy.value = ad.busy = del.busy = false })
-const SEL = 'h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm max-md:h-10 max-md:text-base dark:bg-input/30'
 </script>
 
 <template>
@@ -132,7 +132,7 @@ const SEL = 'h-9 w-full rounded-md border border-input bg-transparent px-2 text-
             <template v-if="!m.is_total"><dt class="text-muted-foreground">大类 · 细分</dt><dd>{{ m.category_name || '未归类' }}<span v-if="m.category_status === 'disabled'" class="ml-1 text-destructive" data-testid="cat-off">已停用</span>{{ m.subitem_name ? ` · ${m.subitem_name}` : '' }}</dd></template>
             <dt class="text-muted-foreground">区域</dt><dd class="[overflow-wrap:anywhere]">{{ areaPath.get(m.area_id) || '—' }}</dd>
             <dt class="text-muted-foreground">计量对象</dt><dd class="[overflow-wrap:anywhere]">{{ measText(m) }}</dd>
-            <dt class="text-muted-foreground">max_kw</dt><dd class="tabular-nums">{{ m.max_kw ?? '—' }}</dd>
+            <dt class="text-muted-foreground">最大功率</dt><dd class="tabular-nums">{{ m.max_kw == null ? "—" : `${m.max_kw} kW` }}</dd>
           </dl>
           <Button v-if="editable" variant="outline" class="mt-1.5 h-10" :disabled="eBusy" data-testid="card-energy-edit" @click="openEdit(m)"><Pencil />编辑</Button>
         </div>
@@ -143,7 +143,7 @@ const SEL = 'h-9 w-full rounded-md border border-input bg-transparent px-2 text-
           <TableHeader><TableRow>
             <TableHead v-if="editable" class="w-px"><TickBox :checked="allPicked" aria-label="全选" data-testid="pick-all" @change="toggleAll" /></TableHead>
             <TableHead>位号 / 名称</TableHead><TableHead>总表</TableHead><TableHead>大类</TableHead><TableHead>细分</TableHead><TableHead>区域</TableHead><TableHead>计量对象</TableHead>
-            <TableHead class="text-right">max_kw</TableHead><TableHead>状态</TableHead><TableHead v-if="editable" class="w-px" /></TableRow></TableHeader>
+            <TableHead class="text-right">最大功率（kW）</TableHead><TableHead>状态</TableHead><TableHead v-if="editable" class="w-px" /></TableRow></TableHeader>
           <TableBody>
             <TableRow v-for="m in meters" :key="m.device_id" :data-code="m.code">
               <TableCell v-if="editable"><TickBox :checked="pick.includes(m.device_id)" :aria-label="`选 ${m.code}`" data-testid="row-pick" @change="toggle(m.device_id)" /></TableCell>
@@ -209,8 +209,8 @@ const SEL = 'h-9 w-full rounded-md border border-input bg-transparent px-2 text-
         <DialogHeader><DialogTitle>{{ ad.id ? '改区域' : '新建区域' }}</DialogTitle><DialogDescription>上级不能选它自己和它的下级。</DialogDescription></DialogHeader>
         <div class="grid gap-3">
           <Input v-model="ad.name" maxlength="40" placeholder="名称，如 一车间" class="max-md:h-10 max-md:text-base" aria-label="区域名称" data-testid="area-name" />
-          <select v-model="ad.kind" :class="SEL" aria-label="区域类型"><option v-for="(t, k) in AREA_KIND" :key="k" :value="k">{{ t }}</option></select>
-          <select v-model="ad.parent" :class="SEL" aria-label="上级区域" data-testid="area-parent"><option value="">顶层（没有上级）</option><option v-for="a in parentOpts" :key="a.id" :value="String(a.id)">{{ a.path }}</option></select>
+          <ChoiceSelect v-model="ad.kind" aria-label="区域类型" data-testid="area-kind" :options="Object.entries(AREA_KIND)" />
+          <ChoiceSelect v-model="ad.parent" aria-label="上级区域" data-testid="area-parent" :options="[['', '顶层（没有上级）'], ...parentOpts.map((a) => [String(a.id), a.path])]" />
         </div>
         <p v-if="ad.err" class="text-sm text-destructive" role="alert">{{ ad.err }}</p>
         <DialogFooter><Button variant="ghost" class="max-md:h-10" @click="ad.open = false">取消</Button><Button class="max-md:h-10" :disabled="!ad.name.trim() || ad.busy" data-testid="area-save" @click="saveArea">保存</Button></DialogFooter>

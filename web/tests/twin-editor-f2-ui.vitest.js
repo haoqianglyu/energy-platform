@@ -214,9 +214,11 @@ describe('键盘连管道 ⇧P（§6）', () => {
     await press('P', { shiftKey: true })
     const from = $('twin-pk-from'), to = $('twin-pk-to')
     expect(document.activeElement).toBe(from)
-    expect([...from.options].map((o) => o.textContent)).toEqual(['总管 · 出口'])   // b–b4 共用一个出口点：一项，接到第一个空着的 b2
-    expect([...to.options].map((o) => o.textContent)).toEqual(['湿罐 · 进口', '干罐 · 进口', '喷涂车间 · 进口'])
-    to.value = `${SHOP.id}:a`; to.dispatchEvent(new Event('change')); await settle()
+    const labels = (el) => [...el.querySelectorAll('[role=option]')].map((o) => o.textContent)
+    expect(labels(from)).toEqual(['总管 · 出口'])   // b–b4 共用一个出口点：一项，接到第一个空着的 b2
+    expect(labels(to)).toEqual(['湿罐 · 进口', '干罐 · 进口', '喷涂车间 · 进口'])
+    to.querySelector(`[data-value="${SHOP.id}:a"]`).click(); await settle()
+    expect(to.querySelector('[aria-selected=true]').textContent).toBe('喷涂车间 · 进口')
     from.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await settle(); expect(document.activeElement).toBe(to)
     to.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await settle()
     ask('继续').click(); await settle()

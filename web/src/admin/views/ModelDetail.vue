@@ -8,6 +8,7 @@ import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Ban, Pencil, Lock, FileUp } from '@lucide/vue'
 import Combobox from '@/components/form/Combobox.vue'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import PointmapUpload from '../components/PointmapUpload.vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -337,9 +338,7 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
               <button type="button" role="radio" :aria-checked="pd.from === 'blank'" :class="segBtn(pd.from === 'blank')" data-testid="draft-from-blank" @click="pd.from = 'blank'">从空白开始</button>
               <button type="button" role="radio" :aria-checked="pd.from === 'upload'" :class="segBtn(pd.from === 'upload')" data-testid="draft-from-upload" @click="pd.from = 'upload'"><FileUp class="mr-1 inline size-3.5" />上传文件</button>
             </div>
-            <select v-if="pd.from === 'copy'" v-model="pd.src" class="h-9 rounded-md border border-input bg-transparent px-2 text-sm max-md:h-10 max-md:text-base dark:bg-input/[0.13]" aria-label="复制哪个版本" data-testid="draft-src">
-              <option v-for="p in versions" :key="p.id" :value="p.id">v{{ p.version }}（{{ profileStatus(p) }}）</option>
-            </select>
+            <ChoiceSelect v-if="pd.from === 'copy'" v-model="pd.src" class="w-auto max-md:w-full" aria-label="复制哪个版本" data-testid="draft-src" :options="versions.map((p) => [p.id, `v${p.version}（${profileStatus(p)}）`])" />
           </div>
           <PointmapUpload v-if="pd.from === 'upload'" v-model:content="pd.up" v-model:loaded="pd.upLoaded" />
           <textarea v-else v-model="pd.text" spellcheck="false" rows="16" aria-label="点表 JSON" data-testid="draft-json"

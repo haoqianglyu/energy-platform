@@ -18,6 +18,7 @@ import { mockTwinLayout, mockTwinLive } from '../src/api/mock.js'
 import { withTopology, twinApi } from '../src/api/mockTwin.js'
 import TwinIssues from '../src/admin/components/TwinIssues.vue'
 import '../src/admin/views/TwinEditor.vue'
+import { setChoice, valOf } from './choice-helper.js'
 
 const LIB0 = twinApi('GET', '/admin/projects/31/twin/library', new URLSearchParams(), null, { caps: { twin_layout: { access: 'rw', scope: 'platform' } } },
   { stationOf: (id) => ({ id, code: 's', agent_id: 1 }), layout: mockTwinLayout, live: mockTwinLive }).json
@@ -137,21 +138,21 @@ async function open(q, issues = [], o = {}) {
   router.push(`/projects/21/twin${q}`); await router.isReady()
   mounted.push(mount({ render: () => h(RouterView) }, { attachTo: document.body, global: { plugins: [router] } })); await settle()
 }
-const choose = async (v) => { const e = $('twin-template'); e.value = v; e.dispatchEvent(new Event('change')); await settle() }
+const choose = async (v) => { setChoice($('twin-template'), v); await settle() }
 const put = async (k, v) => { const e = $(`twin-band-${k}`); e.value = v; e.dispatchEvent(new Event('input')); await settle(); return e }
 const saved = async () => { $('twin-save').click(); await settle(); return api.twinSaveDraft.mock.calls.at(-1)[2] }
 
 describe('右栏：模板、压力带、去解决', () => {
   test('会丢东西先问：取消什么都不变，确认才换，撤销回来', async () => {
     await open('?select=v1'); await choose('filter.line')
-    const ask = $('twin-editor-ask'); expect(ask.textContent).toMatch(/去掉 \d+ 根管道、解除 1 条绑定（压力）/); expect($('twin-template').value).toBe('tank.vertical')
+    const ask = $('twin-editor-ask'); expect(ask.textContent).toMatch(/去掉 \d+ 根管道、解除 1 条绑定（压力）/); expect(valOf($('twin-template'))).toBe('tank.vertical')
     ;[...ask.querySelectorAll('button')].find((b) => b.textContent === '取消').click(); await settle(); expect($('twin-undo').disabled).toBe(true)
     await choose('filter.line'); $('twin-ask-换').click(); await settle()
-    expect($('twin-template').value).toBe('filter.line'); expect($('twin-band')).toBeNull(); expect((await saved()).assets.patch.v1).toEqual({ template: 'filter.line', ports: null })
-    $('twin-undo').click(); await settle(); expect($('twin-template').value).toBe('tank.vertical')
+    expect(valOf($('twin-template'))).toBe('filter.line'); expect($('twin-band')).toBeNull(); expect((await saved()).assets.patch.v1).toEqual({ template: 'filter.line', ports: null })
+    $('twin-undo').click(); await settle(); expect(valOf($('twin-template'))).toBe('tank.vertical')
   })
   test('不丢东西直接换；清单没读到时没有模板下拉和压力带', async () => {
-    await open('?select=f1'); await choose('dryer.refrigerated'); expect($('twin-editor-ask')).toBeNull(); expect($('twin-template').value).toBe('dryer.refrigerated')
+    await open('?select=f1'); await choose('dryer.refrigerated'); expect($('twin-editor-ask')).toBeNull(); expect(valOf($('twin-template'))).toBe('dryer.refrigerated')
     mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
     await open('?select=v1', [], { twinLibrary: async () => { throw new Error('404') } }); expect($('twin-template')).toBeNull(); expect($('twin-band')).toBeNull()
   })
@@ -200,7 +201,7 @@ describe('右栏：模板、压力带、去解决', () => {
   test('压力带不对的罐换成别的图元：这条问题就没了', async () => {
     await open('?select=v2', [{ level: 'error', code: 'bad_band', ref: 'v2', msg: 'x', path: 'assets.patch.v2.band' }], { twinPreview: async () => ({ layout: { ...AUTO(), devices: AUTO().devices.map((d) => (d.id === 'v2' ? { ...d, band: { low_mpa: 0.5 } } : d)) }, issues: [{ level: 'error', code: 'bad_band', ref: 'v2', msg: 'x', path: 'assets.patch.v2.band' }] }) })
     expect($('twin-issue-live').textContent).toContain('1 个错误'); await choose('filter.line'); $('twin-ask-换')?.click(); await settle()
-    expect($('twin-template').value).toBe('filter.line'); expect($('twin-issue-live').textContent).toContain('0 个错误')
+    expect(valOf($('twin-template'))).toBe('filter.line'); expect($('twin-issue-live').textContent).toContain('0 个错误')
   })
   test('页签、弹窗的清单：能编辑有入口，只读没有', async () => {
     const rows = [{ level: 'warn', code: 'open_port', dev: 'v1', msg: 'x', title: '罐' }, { level: 'warn', code: 'overlay_orphan', dev: null, path: 'topology.pipes[0]', msg: 'x', title: 'y' }]

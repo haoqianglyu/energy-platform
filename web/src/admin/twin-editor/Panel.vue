@@ -16,6 +16,7 @@ import AlignBar from './AlignBar.vue'
 import BindList from './BindList.vue'
 import BandEdit from './BandEdit.vue'
 import { tplOf } from '@/twin/ports.js'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import { templateChoices } from './library.js'
 import { gaps } from './align.js'
 import { kbd } from './keys.js'
@@ -81,7 +82,9 @@ const inner = computed(() => !!dev.value && [props.layout, props.auto].some((l) 
 const tpl = computed(() => tplOf(dev.value)), choices = computed(() => (props.templates && dev.value ? templateChoices(props.templates, dev.value, tpl.value, inner.value) : []))
 const hasBand = computed(() => props.templates?.find((t) => t.name === tpl.value)?.band)
 // 选了先不换：要确认的话可能取消，下拉先退回现在这个，真换了再跟着图变
-function pickTpl(e) { const v = e.target.value; e.target.value = tpl.value; if (v !== tpl.value) emit('template', props.selected, v) }
+function pickTpl(v) { if (v !== tpl.value) emit('template', props.selected, v) }   // 下拉跟着 tpl 走，没真换就不动
+const tplOptions = computed(() => [...(choices.value.some((g) => g.items.some((t) => t.name === tpl.value)) ? [] : [[tpl.value, dev.value?.type_label || tpl.value]]),
+  ...choices.value.map((g) => ({ group: g.label, items: g.items.map((t) => [t.name, t.label]) }))])
 const led = computed(() => props.auto?.devices?.find((d) => d.id === props.selected) || {})
 const pos = computed(() => props.layout?.view2d?.nodes?.[props.selected] || null)
 const vals = computed(() => (props.live?.devices?.[props.selected]?.values || []).filter((v) => v.label || v.name))
@@ -286,9 +289,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <label class="grid grid-cols-[44px_1fr] items-center gap-2"><span>位号</span>
             <input v-model="f.tag" :class="[IN, 'font-mono']" placeholder="不显示" data-testid="twin-tag" @input="typing('tag')" @keydown.enter="enter" @keydown.esc="cancel('tag', $event)" @blur="editing === 'tag' && done('tag')" /></label>
           <label v-if="choices.length" class="mt-2 grid grid-cols-[44px_1fr] items-center gap-2"><span>模板</span>
-            <span class="relative"><select :class="[IN, 'appearance-none pr-8']" :value="tpl" title="这台在图上用哪种图元画" data-testid="twin-template" @change="pickTpl">
-              <option v-if="!choices.some((g) => g.items.some((t) => t.name === tpl))" :value="tpl">{{ dev.type_label || tpl }}</option>
-              <optgroup v-for="g in choices" :key="g.label" :label="g.label"><option v-for="t in g.items" :key="t.name" :value="t.name">{{ t.label }}</option></optgroup></select><ChevronDown class="pointer-events-none absolute right-2.5 top-2 size-4 text-muted-foreground" /></span></label>
+            <ChoiceSelect class="h-8! text-[13px]!" :model-value="tpl" :options="tplOptions" title="这台在图上用哪种图元画" data-testid="twin-template" @update:model-value="pickTpl" /></label>
           <p v-if="inner && templates" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-template-host">这是一体机，机内的设备跟着它，不能换模板。</p>
           <p v-if="isEl" class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">示意图元是图上画的、设备台账里没有的东西，名字随便起。位号选填。</p>
           <p v-else class="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="twin-name-note">只改图上的显示。设备台账里仍叫「{{ led.name }}」。

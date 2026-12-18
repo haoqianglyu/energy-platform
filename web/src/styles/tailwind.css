@@ -446,3 +446,10 @@ body { overflow-x: clip; }
 tr:focus-visible > .kd-sticky-end { box-shadow: inset 0 2px 0 var(--series-1), inset 0 -2px 0 var(--series-1), inset -2px 0 0 var(--series-1); }
 tr:hover > .kd-sticky-end { --kd-row-tint: color-mix(in oklab, var(--color-muted) 50%, transparent); }
 tr[data-state="selected"] > .kd-sticky-end, tr[aria-current="true"] > .kd-sticky-end { --kd-row-tint: color-mix(in oklab, var(--color-muted) 70%, transparent); }
+
+/* 全站数字框不要浏览器自带的上下小箭头（强哥 12/17）：点不准、手机上没用，还挤掉右边的字。键盘 ↑ ↓ 照样能加减。 */
+@layer base {
+  input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+}
