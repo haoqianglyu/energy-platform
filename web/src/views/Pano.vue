@@ -346,8 +346,8 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .compact .hero { right: 0; padding: 12px 14px 34px; background: linear-gradient(rgba(8, 10, 14, 0.72), rgba(8, 10, 14, 0.55) 70%, rgba(8, 10, 14, 0)); }
 .compact .line.dim { color: #c3c9ce; }
 @keyframes edge-in { from { opacity: 0; } }
-/* 画面很矮（不到 560 高的窗口）：把手下面紧挨着更新时间，收起时更新时间往左让开 */
-@media (max-height: 560px) { .pano:not(.open):not(.compact) .bottom { padding-right: 46px; } }
+/* 画面很矮（不到 570 高的窗口）：把手下面紧挨着更新时间，收起时更新时间往左让开 */
+@media (max-height: 570px) { .pano:not(.open):not(.compact) .bottom { padding-right: 46px; } }
 /* 右下角有「问 AI」按钮时（只有开了的账号），收起后更新时间抬到它上面 */
 :global(body.has-ai-fab .pano.embed:not(.open):not(.compact) .upd) { margin-bottom: 66px; }
 @container pano (max-width: 1499px) { :global(body.has-ai-fab .pano.embed:not(.open):not(.compact) .upd) { margin-bottom: 20px; } }
