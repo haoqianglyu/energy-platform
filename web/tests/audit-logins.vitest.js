@@ -6,13 +6,14 @@ import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const calls = vi.hoisted(() => [])
-const rows = vi.hoisted(() => ({ list: null }))
+const rows = vi.hoisted(() => ({ list: null, projects: null }))
+const asked = vi.hoisted(() => [])
 vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig(), { mockAdmin } = await import('../src/api/mock.js')
   return { ...m, api: new Proxy({}, { get: (_, k) => async (p) => {
     if (k === 'audit') { calls.push(p); if (rows.list) return { items: rows.list, total: rows.list.length, next_cursor: null, page_size: 20 }
       const { me } = await import('../src/admin/me.js'); return mockAdmin('GET', `/admin/audit?${m.qs ? m.qs(p) : new URLSearchParams(Object.entries(p).filter(([, v]) => v != null))}`, undefined, me.value).json }
-    if (k === 'projects') return { items: [P], total: 1, page: 1, page_size: 20, facets: {} }
+    if (k === 'projects') { asked.push(p); const items = rows.projects || [P]; return { items, total: items.length, page: 1, page_size: 20, facets: {} } }
     return k === 'stations' ? [] : { items: [], total: 0 } } }) }
 })
 import { me } from '../src/admin/me.js'
@@ -32,7 +33,7 @@ async function open(path, comp, role = 'platform_admin') {
   mounted.push(mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })); await settle()
   return router
 }
-beforeEach(() => { calls.length = 0; rows.list = null; vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-15T12:00:00+08:00') }) })
+beforeEach(() => { calls.length = asked.length = 0; rows.list = rows.projects = null; vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-15T12:00:00+08:00') }) })
 afterEach(() => { mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; vi.useRealTimers() })
 
 describe('操作日志', () => {
@@ -57,6 +58,7 @@ describe('操作日志', () => {
   test('搜系统账号又没勾：提醒登录成功的没列', async () => {
     await open('/logs?actor=ai-agent', Logs); expect($('logs-system-hint').textContent).toContain('勾上才看得到'); $('logs-system').click(); await settle(); expect($('logs-system-hint')).toBeNull()
     mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; await open('/logs?actor=zhang', Logs); expect($('logs-system-hint')).toBeNull()
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; await open('/logs?actor=ai', Logs); expect($('logs-system-hint')).toBeNull()
   })
   test('从地址栏进来带着勾；不是平台的没有这个勾，参数也不带', async () => {
     await open('/logs?system=1', Logs); expect(calls.at(-1).system).toBe(1); expect($('logs-system').getAttribute('data-state')).toBe('checked')
@@ -73,4 +75,21 @@ test('项目列表手机版：客户、阶段、跟进天数、运行状态、�
   expect([...$('projects-sort-m').querySelectorAll('button')].map((x) => x.textContent.trim())).toEqual(['年费许可', '创建时间'])
   const tds = [...$('project-row-st-1').children]; expect(tds.filter((t) => !t.className.includes('max-sm:hidden'))).toHaveLength(2)
   const ths = [...document.body.querySelectorAll('thead th')]; expect(ths).toHaveLength(tds.length); expect(ths.filter((t) => !t.className.includes('max-sm:hidden'))).toHaveLength(2)
+})
+test('项目格里的超期、仅某产品只在该写时写，和电脑上的列一致', async () => {
+  rows.projects = [P, { ...P, id: 2, code: 'st-2', lead_overdue: false, lead_days: 3, license: { ...P.license, products: ['ops', 'ai'] } }, { ...P, id: 3, code: 'st-3', stage: 'live', lead_days: null, lead_overdue: false, license: { ...P.license, products: [] } }]
+  await open('/projects', Projects)
+  const has = (code) => { const sub = $(`project-sub-${code}`), desk = [...$(`project-row-${code}`).children].slice(1).map((t) => t.textContent).join(' ')
+    return [sub.textContent, desk].map((t) => [/超期/.test(t), /已跟进/.test(t), /仅/.test(t)]) }
+  expect(has('st-1')).toEqual([[true, true, true], [true, true, true]])
+  expect(has('st-2')).toEqual([[false, true, false], [false, true, false]])
+  expect(has('st-3')).toEqual([[false, false, false], [false, false, false]])
+})
+test('手机上的两个排序按钮真的排序；客户侧没有创建时间', async () => {
+  await open('/projects', Projects)
+  const m = (f) => $('projects-sort-m').querySelector(`[data-testid="sort-${f}"]`)
+  m('license_end').click(); await settle(); expect(asked.at(-1).sort).toBe('license_end')
+  m('created_at').click(); await settle(); expect(asked.at(-1).sort).toBe('-created_at')
+  mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+  await open('/projects', Projects, 'viewer'); expect(m('license_end')).not.toBeNull(); expect(m('created_at')).toBeNull()
 })
