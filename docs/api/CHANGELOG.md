@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-18 · 开通包清单和作废（开关 `GATEWAY_PROVISION`，默认 0）
+
+只给平台管理员，开关关时 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_provision: true`。
+- `GET /api/admin/gateway-provisions`（分页）：一台网关一行，账号状态 `waiting` / `none` / `in_use` / `revoked` / `disabled` / `static`、生成时间和生成人、首次上线、最近数据；`counts` 是各状态台数。不含密码和哈希。
+- `POST /api/admin/gateways/{gateway_id}/credentials/revoke`（`confirm_id` 填网关编号）：只作废、不重发，网关随即掉线；没有有效账号、静态账号或 `MQTT_DB_AUTH=0` 时 409。
+- 操作日志里网关登记、停用、启用、切换配置来源、生成 / 重置 / 作废开通包有了中文名。
+
 ## 2026-12-18 · 规格小尾巴：驱动方式选项、存时拦非数字、台账带规格、传感器 LoRa 接入放开
 
 - 类别 `spec_schema` 每项的 `type` 多一种 `choice`，配 `options: [{value, label}]`（1–20 个，value 不重复；别的类型不收 options）。空压机的种子多一项「驱动方式」`drive`（fixed 定频 / vsd 变频 / start_stop 启停式）。

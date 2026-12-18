@@ -189,7 +189,7 @@ def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
 @router.get("/api/admin/me", tags=[T.ADMIN_ME])
 def admin_me(request: Request):
     with A.pool.connection() as c:
-        from . import api_admin_devcfg, api_admin_energy, api_admin_models, api_admin_ota, category_forms, devalias, model_review, model_vis, profile_import, profile_lint, registry   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
+        from . import api_admin_devcfg, api_admin_energy, api_admin_models, api_admin_ota, api_admin_provision, category_forms, devalias, model_review, model_vis, profile_import, profile_lint, registry   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
         return {**authz.principal(c, request).admin_me(), "features": {"project_device_config": api_admin_devcfg.enabled(),
                                                                         "energy_config": api_admin_energy.enabled(),
                                                                         "ai_chat": devalias.enabled(),   # 设备别名（P2-11a）
@@ -212,6 +212,8 @@ def admin_me(request: Request):
                                                                         **({"model_review": True} if model_review.enabled() else {}),
                                                                         # 网关程序远程升级：关时不出这个键
                                                                         **({"gateway_ota": True} if api_admin_ota.enabled() else {}),
+                                                                        # 开通包管理：关时不出这个键
+                                                                        **({"gateway_provision": True} if api_admin_provision.enabled() else {}),
                                                                         # 提醒类规则（自动化 A 期 R4）：关时不出这个键，和合并前逐字相同
                                                                         **({"automation": True} if authz.automation_rules() else {}),
                                                                         # 改项目地址：只在开时出现，关时响应与改动前一字不差

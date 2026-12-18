@@ -13071,6 +13071,223 @@
         "title": "ProfileOut",
         "type": "object"
       },
+      "ProvisionPage": {
+        "examples": [
+          {
+            "counts": {
+              "disabled": 0,
+              "in_use": 0,
+              "none": 0,
+              "revoked": 0,
+              "static": 0,
+              "waiting": 1
+            },
+            "items": [
+              {
+                "config_source": "db",
+                "display_code": "KD-GW-8M2Q4T",
+                "id": "kd-gw-8m2q4t",
+                "issued_at": "2026-12-18T09:30:00+08:00",
+                "issued_by": "platform-admin",
+                "name": "1 号站房网关",
+                "project": {
+                  "code": "st-demo-02",
+                  "id": 3,
+                  "name": "2 号站"
+                },
+                "state": "waiting",
+                "state_name": "已生成未上线",
+                "tenant_name": "示例客户"
+              }
+            ],
+            "mqtt_db_auth": true,
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "各状态台数；受项目和搜索影响，不受状态筛选影响",
+            "title": "Counts",
+            "type": "object"
+          },
+          "items": {
+            "description": "本页",
+            "items": {
+              "$ref": "#/components/schemas/ProvisionRow"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "mqtt_db_auth": {
+            "description": "服务端是否开启库生成账号（MQTT_DB_AUTH）；false 时不能生成、也不能作废",
+            "title": "Mqtt Db Auth",
+            "type": "boolean"
+          },
+          "page": {
+            "description": "页码",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "总数",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total",
+          "counts",
+          "mqtt_db_auth"
+        ],
+        "title": "ProvisionPage",
+        "type": "object"
+      },
+      "ProvisionRow": {
+        "properties": {
+          "config_source": {
+            "description": "采集配置来源：db 平台管理 / yaml 本机",
+            "title": "Config Source",
+            "type": "string"
+          },
+          "display_code": {
+            "description": "显示用编号",
+            "title": "Display Code",
+            "type": "string"
+          },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "首次连上平台的时间（连接日志，从开始记录时算）",
+            "title": "First Seen At"
+          },
+          "id": {
+            "description": "网关编号（= MQTT 账号名）",
+            "title": "Id",
+            "type": "string"
+          },
+          "issued_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前（或最近一次作废的）账号的生成时间；空 = 没生成过",
+            "title": "Issued At"
+          },
+          "issued_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "生成人登录名",
+            "title": "Issued By"
+          },
+          "last_data_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "30 天内最近一次收到数据的时间",
+            "title": "Last Data At"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/Ref",
+            "description": "所在项目"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "作废时间；空 = 没作废",
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "作废人登录名",
+            "title": "Revoked By"
+          },
+          "state": {
+            "description": "账号状态：waiting 已生成未上线 / none 未生成 / in_use 使用中 / revoked 已作废 / disabled 网关已停用 / static 静态账号",
+            "title": "State",
+            "type": "string"
+          },
+          "state_name": {
+            "description": "账号状态中文名",
+            "title": "State Name",
+            "type": "string"
+          },
+          "tenant_name": {
+            "description": "客户名称",
+            "title": "Tenant Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_code",
+          "name",
+          "project",
+          "tenant_name",
+          "config_source",
+          "state",
+          "state_name",
+          "issued_at",
+          "issued_by",
+          "revoked_at",
+          "revoked_by",
+          "first_seen_at",
+          "last_data_at"
+        ],
+        "title": "ProvisionRow",
+        "type": "object"
+      },
       "PublishBody": {
         "additionalProperties": false,
         "examples": [
@@ -25080,6 +25297,156 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/gateway-provisions": {
+      "get": {
+        "description": "全部网关的 MQTT 账号状态，只给平台管理员。不含密码，也不含密码哈希。",
+        "operationId": "provisions",
+        "parameters": [
+          {
+            "description": "账号状态，逗号分隔多值：waiting / none / in_use / revoked / disabled / static",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "账号状态，逗号分隔多值：waiting / none / in_use / revoked / disabled / static",
+              "title": "State"
+            }
+          },
+          {
+            "description": "项目（站）id",
+            "in": "query",
+            "name": "station_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "项目（站）id",
+              "title": "Station Id"
+            }
+          },
+          {
+            "description": "搜网关编号、名称、项目名、站码（编号写法同网关列表）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜网关编号、名称、项目名、站码（编号写法同网关列表）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "default（已生成未上线在前，再按生成时间倒序）/ issued_at / -issued_at",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default（已生成未上线在前，再按生成时间倒序）/ issued_at / -issued_at",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvisionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "sort / state 不合法"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「网关」能力；登记、生成 / 重置账号、停用、启用只给平台管理员"
+          },
+          "404": {
+            "description": "开关 GATEWAY_PROVISION 没开"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "开通包清单",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "gateways",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/gateways": {
       "get": {
         "description": "网关状态，页码分页。counts 只受可见范围和 station_id 影响，不受 status / q 影响（侧栏角标、项目抽屉读它）。",
@@ -26152,6 +26519,81 @@
           }
         },
         "summary": "生成 / 重置 MQTT 账号（下载开通包）",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "gateways",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/gateways/{gateway_id}/credentials/revoke": {
+      "post": {
+        "description": "吊销当前凭据，网关回到 pending（已停用的保持停用），随即从 passwd / acl 里摘掉：网关掉线、数据中断。恢复要重新生成开通包并到现场重装。\n跟进阶段的项目也能作废（要能收回）。审计 `gateway.credential.revoke`，不含密码。broker_sync.ok = false 表示这次没同步到 broker，后台每分钟重试。",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "description": "网关编号（= MQTT 账号名）",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号（= MQTT 账号名）",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/newco__api_admin_gateways__ConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "confirm_id 和网关编号不一致"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「网关」能力；登记、生成 / 重置账号、停用、启用只给平台管理员"
+          },
+          "404": {
+            "description": "网关不存在，或开关 GATEWAY_PROVISION 没开"
+          },
+          "409": {
+            "description": "没有有效账号、老网关用 .env 静态账号，或 MQTT_DB_AUTH 未开启"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "作废 MQTT 账号（不重发）",
         "tags": [
           "设备与网关"
         ],

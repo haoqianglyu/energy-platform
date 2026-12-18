@@ -2101,6 +2101,7 @@ from . import api_admin_review  # noqa: E402
 from . import api_admin_ota  # noqa: E402
 from . import api_admin_rollout  # noqa: E402
 from . import api_gateway_ota  # noqa: E402
+from . import api_admin_provision  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -2127,3 +2128,4 @@ app.include_router(api_admin_model_copy.router)
 app.include_router(api_admin_ota.router)
 app.include_router(api_admin_rollout.router)
 app.include_router(api_gateway_ota.router)
+app.include_router(api_admin_provision.router)
