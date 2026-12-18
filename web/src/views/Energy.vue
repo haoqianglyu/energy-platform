@@ -79,6 +79,8 @@ async function loadTrend() {
 const reload = () => { loadBreakdown(); loadTrend() }
 // 这页不自动刷新：标数据是什么时候算的，点一下重取（上面的数和下面的柱子分开算，按早的那个标）
 const anyErr = computed(() => !!(bdErr.value || trErr.value))   // 取失败时数和时间都清了，角标留着当重试入口
+const retrying = ref(false)   // 失败后点了重取、还没回来：按钮留着转圈，不要一点就消失
+watch(() => [anyErr.value, bdLoading.value || trLoading.value], ([e, busy]) => { if (e) retrying.value = true; else if (!busy) retrying.value = false })
 const dataAt = computed(() => [bd.value, tr.value].map((x) => x?.computed_at).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0])
 
 function pickRange(k) {
@@ -118,7 +120,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 <template>
   <main class="ui-scope flex min-w-0 flex-col gap-4 px-6 pb-8 pt-5 text-sm text-foreground max-[600px]:gap-3 max-[600px]:px-3 max-[600px]:pt-3" data-testid="energy-page">
     <PageHeader :crumbs="crumbs" current="用能分析" title="用能分析" :desc="rangeText">
-      <Fresh v-if="on && (dataAt || anyErr)" label="更新于" empty="重新加载" :at="dataAt" tier="loaded" refreshable :busy="bdLoading || trLoading" @refresh="reload" />
+      <Fresh v-if="on && (dataAt || anyErr || retrying)" label="更新于" empty="重新加载" :at="dataAt" tier="loaded" refreshable :busy="bdLoading || trLoading" @refresh="reload" />
       <div class="inline-flex max-w-full flex-wrap items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="时间范围">
         <button v-for="[k, l] in RANGES" :key="k" type="button" :data-testid="`er-${k}`" :aria-pressed="rk === k" :class="cn(SEG, rk === k ? SEG_ON : 'hover:text-foreground')" @click="pickRange(k)">{{ l }}</button>
       </div>

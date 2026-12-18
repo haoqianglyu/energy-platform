@@ -10,6 +10,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 })
 import GatewayPush from '../src/admin/components/drawer/GatewayPush.vue'
 import GatewayCreds from '../src/admin/components/drawer/GatewayCreds.vue'
+import GatewayCredDialogs from '../src/admin/components/GatewayCredDialogs.vue'
 import RegisterGatewayDialog from '../src/admin/components/RegisterGatewayDialog.vue'
 import { ApiError } from '../src/admin/api.js'
 import { me, canPlatformWrite } from '../src/admin/me.js'
@@ -208,6 +209,37 @@ describe('GatewayCreds', () => {
     expect(calls).toEqual([['gw-sim-03', 'gw-sim-03']])
     expect(body().querySelector('[data-testid="gw-cred-done"]').textContent).toContain('只出现这一次')
     w.unmount()
+  })
+})
+
+describe('GatewayCreds 抽屉里的确认框（和开通包页共用一份）', () => {
+  const q = (id) => body().querySelector(`[data-testid="${id}"]`)
+  const type = async (v) => { const i = body().querySelector('#confirm-input'); i.value = v; i.dispatchEvent(new Event('input')); await flushPromises() }
+  const ok = async () => { await type('gw-sim-03'); q('confirm-ok').click(); await flushPromises() }
+  async function open(o = {}) {
+    api.gateway = vi.fn(async () => GW(o)); URL.createObjectURL = () => 'blob:x'; URL.revokeObjectURL = () => {}
+    for (const k of ['gatewayCredentials', 'revokeGatewayCredentials', 'disableGateway', 'enableGateway']) api[k] = vi.fn(async () => (k === 'gatewayCredentials' ? { blob: new Blob(['x']), filename: 'p.zip', action: 'reset', brokerSync: 'ok' } : {}))
+    const w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' }, attachTo: body() }); await flushPromises(); return w
+  }
+  test.each([['重置', 'gw-cred-btn', {}, 'gatewayCredentials', '旧密码会被吊销'], ['停用', 'gw-disable-btn', {}, 'disableGateway', '停用网关'], ['启用', 'gw-enable-btn', { lifecycle: 'disabled' }, 'enableGateway', '启用网关']])(
+    '%s：走自己的接口，别的不动；成功后框关掉、重读、通知抽屉', async (_, btn, o, fn, text) => {
+      const w = await open(o); await w.find(`[data-testid="${btn}"]`).trigger('click'); await flushPromises()
+      expect(q('confirm-danger').textContent).toContain(text); await type('gw-sim-0'); expect(q('confirm-ok').disabled).toBe(true); await ok()
+      for (const k of ['gatewayCredentials', 'revokeGatewayCredentials', 'disableGateway', 'enableGateway']) expect(api[k].mock.calls, k).toEqual(k === fn ? [['gw-sim-03', 'gw-sim-03']] : [])
+      expect(api.gateway).toHaveBeenCalledTimes(2); expect(w.emitted('changed')).toHaveLength(1); expect(w.findComponent(GatewayCredDialogs).props('kind')).toBe(''); w.unmount()
+    })
+  test('失败：原因留在框里、不重读；关掉换个动作再开，旧原因不在了', async () => {
+    const w = await open(); api.disableGateway = vi.fn(async () => { throw new ApiError(409, '网关状态变了', 'state_changed') })
+    await w.find('[data-testid="gw-disable-btn"]').trigger('click'); await flushPromises(); await ok()
+    expect(q('confirm-danger').textContent).toContain('网关状态变了'); expect(api.gateway).toHaveBeenCalledTimes(1); expect(w.emitted('changed')).toBeUndefined()
+    const d = w.findComponent(GatewayCredDialogs); d.vm.$emit('update:kind', ''); await flushPromises(); expect(d.props('kind')).toBe('')
+    await w.find('[data-testid="gw-cred-btn"]').trigger('click'); await flushPromises()
+    expect(q('confirm-danger').textContent).toContain('重置账号'); expect(q('confirm-danger').textContent).not.toContain('网关状态变了'); w.unmount()
+  })
+  test('重置成功但没写到 broker：下载提醒里说清楚', async () => {
+    const w = await open(); api.gatewayCredentials = vi.fn(async () => ({ blob: new Blob(['x']), filename: 'p.zip', action: 'reset', brokerSync: 'failed' }))
+    await w.find('[data-testid="gw-cred-btn"]').trigger('click'); await flushPromises(); await ok()
+    expect(q('gw-cred-done').textContent).toContain('还没写到 broker'); w.unmount()
   })
 })
 

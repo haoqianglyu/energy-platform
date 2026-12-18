@@ -225,6 +225,8 @@ export const api = {
   // 网关登记 / 凭据 / 下发（二期第 13 段前端；接口见 api_admin_gateways.py、api_admin_configpush.py）
   gateway: (gid) => req('GET', `/admin/gateways/${gid}`),
   registerGateway: (b) => req('POST', '/admin/gateways', b),
+  gatewayProvisions: (params = {}) => req('GET', `/admin/gateway-provisions?${qs(params)}`),   // 开通包清单（开关 GATEWAY_PROVISION）：页码分页，另有 counts（各状态台数）、mqtt_db_auth
+  revokeGatewayCredentials: (gid, confirm_id) => req('POST', `/admin/gateways/${gid}/credentials/revoke`, { confirm_id }),
   disableGateway: (gid, confirm_id) => req('POST', `/admin/gateways/${gid}/disable`, { confirm_id }),
   enableGateway: (gid, confirm_id) => req('POST', `/admin/gateways/${gid}/enable`, { confirm_id }),
   configPush: (gid) => req('GET', `/admin/gateways/${gid}/config-push`),

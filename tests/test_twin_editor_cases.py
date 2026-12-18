@@ -197,6 +197,24 @@ class EditorCasesTest(unittest.TestCase):
         for c, e in zip(data["cases"], expect):
             self.assertEqual(c["expect"], e, c["name"])
 
+    def test_starter_results_have_no_error(self):
+        """按冷站模板生成的改动层（web/tests/twin-starter.vitest.js 写的：标准站 + 各种台数）：保存、发布走的 apply、compile_site 都没有 error，没有一根管、一个图元被去掉。"""
+        std = next(c for c in json.loads(CASES.read_text(encoding="utf-8"))["cases"] if c["name"].startswith("计划 16 "))
+        kind = {"meter": "flow_meter", "tower": "cooling_tower"}
+        sites = [("标准站", auto_base(std["station"]), std["overlay"])]
+        for s in json.loads((FIX / "twin_starter_sites.json").read_text(encoding="utf-8")):
+            sites.append((s["name"], twin_auto.generate("st-x", [{"code": d["id"], "name": d["name"], "device_type": kind.get(d["type"], d["type"])} for d in s["devices"]],
+                                                          [f"{d['id']}:flow_m3h" for d in s["devices"] if d["type"] == "meter"]), s["overlay"]))
+        self.assertGreaterEqual(len(sites), 8)
+        for name, base, ov in sites:
+            with self.subTest(name):
+                doc, issues = twin_store.apply(base, ov)
+                out = twin_site.compile_site(doc)
+                self.assertEqual([i for i in issues + out["issues"] if i["level"] == "error" or i["code"] == "overlay_orphan"], [])
+                self.assertEqual([p["id"] for p in out["topology"]["pipes"]], [p["id"] for p in ov["topology"]["pipes"]])
+                self.assertLessEqual({a["id"] for a in ov["assets"]["add"]}, {d["id"] for d in out["devices"]})
+                self.assertEqual(set(ov["views"]["2d"]["nodes"]), set(out["view2d"]["nodes"]))   # 每台都有位置，没有掉到「未摆放」
+
     def test_cases_cover_the_merge_rules(self):
         """样例本身要盖到：没坐标、全部固化、只固定一台掉行、重叠右移、隐藏去连线、改名清位号、标题、坏段、schema 不认识。"""
         data = json.loads(CASES.read_text(encoding="utf-8"))

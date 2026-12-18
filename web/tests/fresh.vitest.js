@@ -98,7 +98,10 @@ describe('角标', () => {
     await badge().trigger('click')
     expect(app.emitted('refresh')).toHaveLength(1)
     await app.setProps({ busy: true })
-    expect(badge().attributes('disabled')).toBeDefined()
+    expect(badge().attributes('aria-disabled')).toBe('true')
+    expect(badge().element.disabled).toBe(false)   // 真禁用会丢焦点（jsdom 不模拟，只能查属性）
+    await badge().trigger('click')
+    expect(app.emitted('refresh')).toHaveLength(1)
   })
   it('页面隐藏停钟，回来立刻补上；卸载后不再走', async () => {
     const clear = vi.spyOn(globalThis, 'clearInterval')

@@ -317,9 +317,16 @@ describe('用能分析页', () => {
     ctl.bd = ctl.tr = async () => { throw new Error('断网') }
     await T(w, 'er-7d').trigger('click'); await settle()
     expect(T(w, 'fresh').text()).toBe('重新加载')
+    ctl.bd = ctl.tr = () => new Promise(() => {}); T(w, 'fresh').element.focus(); await T(w, 'fresh').trigger('click'); await settle()   // 请求还没回来：按钮还在，焦点不丢
+    expect(T(w, 'fresh').exists()).toBe(true); expect(document.activeElement).toBe(T(w, 'fresh').element); expect(T(w, 'fresh').element.disabled).toBe(false)   // 禁用的按钮在真浏览器里会丢焦点，jsdom 不会
+    ctl.bd = ctl.tr = async () => { throw new Error('断网') }; await T(w, 'er-today').trigger('click'); await settle()
     ctl.bd = async (q) => ({ ...mockEnergyBreakdown(q, { on: true, kase: '' }), computed_at: new Date().toISOString() }); ctl.tr = async (q) => mockEnergyTrend(q, { on: true, kase: '' })
     await T(w, 'fresh').trigger('click'); await settle()
     expect(T(w, 'fresh').text()).toMatch(/^更新于 /); ctl.bd = bd; ctl.tr = tr
+  })
+
+  test('首次加载、两个接口都没回来：角标不提前冒出来', async () => {
+    ctl.bd = ctl.tr = () => new Promise(() => {}); const w = await mountEnergy(); expect(T(w, 'fresh').exists()).toBe(false)
   })
 
   test('energy_config 关：整页一句说明、不发请求；开了以后自动加载', async () => {
