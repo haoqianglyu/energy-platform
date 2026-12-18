@@ -54,6 +54,10 @@ describe('操作日志', () => {
     $('logs-reset').click(); await settle()
     expect(calls.at(-1).system == null).toBe(true); expect(router.currentRoute.value.query.system).toBeUndefined()
   })
+  test('搜系统账号又没勾：提醒登录成功的没列', async () => {
+    await open('/logs?actor=ai-agent', Logs); expect($('logs-system-hint').textContent).toContain('勾上才看得到'); $('logs-system').click(); await settle(); expect($('logs-system-hint')).toBeNull()
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; await open('/logs?actor=zhang', Logs); expect($('logs-system-hint')).toBeNull()
+  })
   test('从地址栏进来带着勾；不是平台的没有这个勾，参数也不带', async () => {
     await open('/logs?system=1', Logs); expect(calls.at(-1).system).toBe(1); expect($('logs-system').getAttribute('data-state')).toBe('checked')
     mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
@@ -65,6 +69,8 @@ test('项目列表手机版：客户、阶段、跟进天数、运行状态、�
   await open('/projects', Projects)
   const sub = $('project-sub-st-1'); expect(sub.className).toContain('sm:hidden')
   for (const t of ['客户甲', '跟进', '已跟进 120 天', '超期', '运行', '正常', $('lic-cell-products').textContent]) expect(sub.textContent).toContain(t)
+  expect([...sub.querySelectorAll('[data-slot=badge], .ac-badge')].map((x) => x.textContent.trim())).toEqual(['跟进', '运行', '正常'])
+  expect([...$('projects-sort-m').querySelectorAll('button')].map((x) => x.textContent.trim())).toEqual(['年费许可', '创建时间'])
   const tds = [...$('project-row-st-1').children]; expect(tds.filter((t) => !t.className.includes('max-sm:hidden'))).toHaveLength(2)
   const ths = [...document.body.querySelectorAll('thead th')]; expect(ths).toHaveLength(tds.length); expect(ths.filter((t) => !t.className.includes('max-sm:hidden'))).toHaveLength(2)
 })

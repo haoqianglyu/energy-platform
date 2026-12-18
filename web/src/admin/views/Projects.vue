@@ -126,7 +126,7 @@ const onSaved = () => list.reload()
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead class="sm:min-w-52"><SortHead :list="list" field="name" label="项目" /></TableHead><TableHead class="min-w-40 max-sm:hidden">客户</TableHead>
+            <TableHead class="sm:min-w-52"><span class="flex flex-wrap items-center gap-x-4"><SortHead :list="list" field="name" label="项目" /><!-- 手机上别的列收起了，按它们排序放到这里 --><span class="flex items-center gap-x-4 sm:hidden" data-testid="projects-sort-m"><SortHead :list="list" field="license_end" label="年费许可" /><SortHead v-if="platform || agentSide" :list="list" field="created_at" label="创建时间" first="desc" /></span></span></TableHead><TableHead class="min-w-40 max-sm:hidden">客户</TableHead>
             <TableHead v-if="!agentSide" class="max-sm:hidden">服务商</TableHead><TableHead class="max-sm:hidden">站房类型</TableHead><TableHead class="max-sm:hidden">阶段</TableHead><TableHead class="max-sm:hidden">运行状态</TableHead><TableHead class="max-sm:hidden"><SortHead :list="list" field="license_end" label="年费许可" /></TableHead>
             <TableHead v-if="platform || agentSide" class="max-sm:hidden"><SortHead :list="list" field="created_at" label="创建时间" first="desc" /></TableHead><TableHead class="w-10" />
           </TableRow>
@@ -134,7 +134,7 @@ const onSaved = () => list.reload()
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 5" :key="i"><TableCell :colspan="cols"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="p in rows" v-else :key="p.id" v-bind="rowAttrs(p)" class="cursor-pointer" :data-testid="`project-row-${p.code}`">
-            <TableCell class="max-sm:whitespace-normal"><div class="font-medium">{{ p.name }}</div>
+            <TableCell class="max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]"><div class="font-medium">{{ p.name }}</div>
               <!-- 手机只有「项目 + 操作」两列：客户、阶段、运行状态、年费许可并到这一格，不用横着滑 -->
               <div class="mt-1 flex flex-col gap-1.5 sm:hidden" :data-testid="`project-sub-${p.code}`">
                 <span class="text-xs text-muted-foreground">{{ p.tenant.name }}</span>

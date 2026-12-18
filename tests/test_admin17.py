@@ -7,6 +7,7 @@ import io
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from fastapi import HTTPException
 
@@ -261,11 +262,15 @@ class Admin17DbTest(base.AdminDbTest):
         self.su.execute("INSERT INTO audit_log (actor_login, actor_role, action, target_type, target_id, station_id, detail, result) "
                         "VALUES ('zz-real-admin', 'platform_admin', 'auth.login_failed', 'user', '987656', %s, '{\"login\": \"zz-real-admin\"}', 'failed')", (sid,))
         since = (datetime.now(BJ) - timedelta(hours=1)).isoformat()
-        for who in ("viewer", "lab"):
-            for url in ("/api/admin/audit", "/api/admin/audit/export"):
-                r = self.req(who, "GET", url, params={"since": since, "system": 1, **({"page_size": 200} if url.endswith("audit") else {})})
-                self.assertEqual(r.status_code, 200)
-                self.assertNotIn("zz-real-admin", r.text, (who, url))
+        for shown, prefixes in ((False, api_admin.CUSTOMER_AUDIT_PREFIXES), (True, ("auth.",))):   # 第二遍假装以后把登录类放给客户看：名字照样脱敏
+            with mock.patch.object(api_admin, "CUSTOMER_AUDIT_PREFIXES", prefixes):
+                for url in ("/api/admin/audit", "/api/admin/audit/export"):
+                    r = self.req("viewer", "GET", url, params={"since": since, "target_id": "987656", "system": 1})
+                    self.assertEqual(r.status_code, 200)
+                    self.assertNotIn("zz-real-admin", r.text, (shown, url))
+                    self.assertEqual("刻度云平台运维" in r.text, shown, url)
+            if shown:
+                self.assertEqual(list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))[1][6], "刻度云平台运维")
         row = {"action": "auth.login_failed", "actor_role": "platform_admin", "actor_login": "zz-real-admin", "actor_id": 1, "detail": {"login": "zz-real-admin", "reason": "x"}}
         self.assertEqual(api_admin.customer_view(row), {"action": "auth.login_failed", "actor_role": "platform_admin", "actor_login": "刻度云平台运维", "actor_id": None, "detail": {"reason": "x"}})
 
