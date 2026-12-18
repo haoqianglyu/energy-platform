@@ -76,7 +76,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
   const shopLight = new THREE.DirectionalLight(0xfff4e6, 0)
   scene.add(shopLight, shopLight.target)
 
-  const site = buildSite({ hi })
+  const site = buildSite({ hi, env })
   scene.add(site.root)
   const interior = buildInterior()
   scene.add(interior.group)
@@ -92,6 +92,10 @@ function buildStage(canvas, tier, pixelRatio, track) {
   import('./assets.js').then((a) => a.upgradeTractors({ hero, rows: site.root.getObjectByName('yard-tractor'), hi }))
     .then((d) => { if (alive) dropGlb = d; else d() })
     .catch((e) => console.warn('[pano] Blender 拖拉机没加载上，用程序版：', e?.message || e))
+
+  // 路上和停车场的车同样：先是程序版，GLB 到了换几何体（换上的由 site.dispose 一起放掉）
+  import('./cars.js').then((c) => c.upgradeCars(site.fleets, { hi, alive: () => alive }))
+    .catch((e) => console.warn('[pano] Blender 车没加载上，用程序版：', e?.message || e))
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 4000)
   const controls = new OrbitControls(camera, canvas)
@@ -238,6 +242,8 @@ function buildStage(canvas, tier, pixelRatio, track) {
   return {
     renderer, scene, camera, controls,
     setShot, fly, resize, setOpen,
+    /** 截图自查用：镜头直接放到任意位置（不动揭顶） */
+    view(pos, target, fov = 40) { flight = null; curShot = null; lookAt(pos, target); setFov(fov) },
     /** 录屏用：停掉实时推进，之后每次 advance(dt) 画一帧 */
     manual(on = true) { manual = on },
     advance(dt) { frame(dt) },

@@ -86,7 +86,7 @@ async function start() {
     let n = 0
     const rec = route.query.rec === '1' || import.meta.env.DEV
     st.onFrame(() => { if (++n === 30 && rec) window.__pano.ready = true; if (n % 20 === 0) fps.value = Math.round(st.fps()) })
-    if (rec) window.__pano = { ready: false, setShot: (id, o) => { shot.value = id; st.setShot(id, o) }, fly: () => new Promise((res) => st.fly(res)), fps: () => st.fps(), info: () => st.info(), manual: (on) => st.manual?.(on), advance: (dt) => st.advance?.(dt) }
+    if (rec) window.__pano = { ready: false, setShot: (id, o) => { shot.value = id; st.setShot(id, o) }, view: (p, t, f) => st.view?.(p, t, f), fly: () => new Promise((res) => st.fly(res)), fps: () => st.fps(), info: () => st.info(), manual: (on) => st.manual?.(on), advance: (dt) => st.advance?.(dt) }
     if (route.query.fly === '1') setTimeout(() => st.fly(), 600)
   } catch (e) {
     console.error('[pano]', e); err.value = '这台设备打不开 3D 画面（' + (e?.message || e) + '）'
