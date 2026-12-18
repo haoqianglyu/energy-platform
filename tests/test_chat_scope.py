@@ -125,6 +125,8 @@ class Rules(unittest.TestCase):
         q = "今天有没有告警？顺便讲讲法国大革命"                                # 整句抄回、带着接话的、抄反了的，都不用
         for k in (q, "有没有告警？顺便讲讲法国大革命", "讲讲法国大革命"):
             self.assertIsNone(scope.check_keep(q, k), k)
+        self.assertIsNone(scope.check_keep("2号功率？顺便讲讲法国大革命", "功率？顺便讲讲法国大革命"))
+        self.assertIsNone(scope.check_keep("老大咋样，再说说法国大革命", "老大咋样，再说说法国大革命"))
         self.assertEqual(scope.check_keep("写首诗，另外2号在运行吗", "另外2号在运行吗"), "另外2号在运行吗")
 
 
@@ -206,6 +208,14 @@ class Gate(unittest.TestCase):
         self.assertEqual(user_msg(model), "那昨天呢" + scope.PREV_NOTE.format("其他站和2号空压机现在功率多少"))   # 别站名不带给模型
         (args,) = [a for s, a in q.sql if s == scope.PREV_SQL]
         self.assertEqual(args, {"sid": SID, "uid": 1, "sess": "s-1", "id": 42, "win": 30, "q": "那昨天呢"})
+
+    def test_vague_question_is_marked(self):
+        """有上一问、自己没说清是哪台设备的（不论规则还是小模型判的）记 dep：再往后问时接着往前找。"""
+        for q, small, dep in (("那它的温度多少", [], True), ("为什么会这样", [line("in,site")], True), ("3号空压机温度多少", [], False)):
+            _, out, _, _, _, _ = ask(q, prev="2号空压机功率多少", small=small, script=overview())
+            self.assertEqual(out["tools"][0]["args"].get("dep", False), dep, q)
+        _, out, _, _, _, _ = ask("现在温度多少", script=overview())
+        self.assertNotIn("dep", out["tools"][0]["args"])
 
     def test_followup_after_mixed_shows_only_the_kept_part(self):
         """上一问是夹带的：追问附注（和给小模型的上一问）只带当时留下的那一段；不知道是哪段就不带。"""

@@ -48,7 +48,7 @@ class ScopeEvalTest(unittest.TestCase):
     def test_judge_catches(self):
         by = {c["id"]: c for c in self.cases}
         self.assertEqual(ev.judge({**by["in-nick"], "fake": "out,chat"}, ScopeCfg())["bad"], ["判成 out，应为 in"])
-        self.assertIn("留下的是", ev.judge({**by["mix-cup"], "fake": "mixed,general|另外世界杯谁赢了"}, ScopeCfg())["bad"][0])
+        self.assertIn("留下的是", ev.judge({**by["mix-cup"], "fake": "mixed,general|空压机停了没"}, ScopeCfg())["bad"][0])
 
     def test_limits(self):
         ok = lambda answered=(), **wrong: ev.passed(ev.stats(self.res(**wrong)), list(answered))  # noqa: E731

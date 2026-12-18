@@ -236,12 +236,12 @@ class AgentChatDbTest(unittest.TestCase):
 
         from newco.agent import scope
 
-        def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True, by="rule"):
+        def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True, by="rule", dep=False):
             cid = self.row(st, user, "running", age_s, question=question)
             self.su.execute("UPDATE agent_chat SET session_id = %s WHERE id = %s", (sess, cid))
             if status == "running":
                 return cid
-            tools = [scope.Verdict(v, "site", by).entry()] if entry else [{"name": "get_alarms", "args": {}, "ok": True}]
+            tools = [scope.Verdict(v, "site", by).entry(dep=dep)] if entry else [{"name": "get_alarms", "args": {}, "ok": True}]
             self.assertTrue(q.finish(cid, status, answer="x", tools=tools, sources=[], tokens=0, cost_cny_est=0))
             self.assertEqual(self.q("SELECT tools FROM agent_chat WHERE id = %s", cid)[0], tools)
             return cid
@@ -259,7 +259,7 @@ class AgentChatDbTest(unittest.TestCase):
         now = self.row(status="running")
         self.assertEqual(prev(), [])
         put_before = lambda *a, **k: self.su.execute("UPDATE agent_chat SET id = %s WHERE id = %s", (now - next(gap), put(*a, **k)))  # noqa: E731
-        gap = iter((1000, 999, 998, 997))
+        gap = iter((1000, 999, 998, 997, 996))
         put_before("范围内")
         self.assertEqual(prev(), ["范围内"])
         put_before("夹带的", v="mixed")
@@ -268,6 +268,8 @@ class AgentChatDbTest(unittest.TestCase):
         self.assertEqual((prev(), prev("要点选")), (["夹带的", "要点选"], ["夹带的"]))
         put_before("第四问", by="followup")
         self.assertEqual(prev(), ["夹带的", "要点选", "第四问"])                  # 往前找到最近一个不是追问的，早的在前
+        put_before("那它的温度呢", dep=True)
+        self.assertEqual(prev(), ["夹带的", "要点选", "第四问", "那它的温度呢"])
         # 点选重问：最近一次要点选的那一问；点的设备在不在它的候选里
         pick = lambda did: q.fetchone(scope.PICK_SQL, {"sid": self.a["id"], "uid": self.uid["platform-admin"], "did": did, "id": now})  # noqa: E731
         self.assertEqual(pick(self.dev_a), ("要点选", scope.Verdict("in", "site", "followup").entry(), False))

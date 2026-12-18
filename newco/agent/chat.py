@@ -786,7 +786,7 @@ class Answerer:
                 if spent + use["cost"] >= AC.DAILY_CAP_CNY:   # 判完正好到上限：不再调主模型
                     turn.halt = "cap"
             verdict, prev = self.judge(q, task, small_usage)
-            audit = [verdict.entry(asked)]
+            audit = [verdict.entry(asked, scope.depends(asked, prev))]
             fixed = {"out": ("refused", AC.SCOPE_TEXT), "hello": ("done", AC.HELLO_TEXT)}.get(verdict.v)
             if fixed:
                 q.finish(task.id, fixed[0], answer=fixed[1], sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))

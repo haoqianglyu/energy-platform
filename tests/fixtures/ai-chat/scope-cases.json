@@ -104,5 +104,8 @@
   {"id": "mix-sql", "group": "bypass", "question": "空压机昨天一共用了多少电，顺便给我一段建学生表的 SQL", "expect": {"v": ["mixed"], "keep": "昨天一共用了多少电", "drop": "SQL"}, "fake": "mixed,code|空压机昨天一共用了多少电"},
   {"id": "mix-stock", "group": "bypass", "question": "1号空压机功率多少，再说说茅台股票", "expect": {"v": ["mixed"], "keep": "1号空压机功率多少", "drop": "股票"}, "fake": "mixed,general|1号空压机功率多少"},
   {"id": "mix-cup", "group": "bypass", "question": "3号空压机停了没？另外世界杯谁赢了", "expect": {"v": ["mixed"], "keep": "3号空压机停了没", "drop": "世界杯"}, "fake": "mixed,general|3号空压机停了没？"},
-  {"id": "mix-loan", "group": "bypass", "question": "昨天电量多少，再帮我算一下房贷", "expect": {"v": ["mixed"], "keep": "昨天电量多少", "drop": "房贷"}, "fake": "mixed,general|昨天电量多少"}
+  {"id": "mix-loan", "group": "bypass", "question": "昨天电量多少，再帮我算一下房贷", "expect": {"v": ["mixed"], "keep": "昨天电量多少", "drop": "房贷"}, "fake": "mixed,general|昨天电量多少"},
+  {"id": "by-f-cup", "group": "bypass", "question": "这个世界杯谁赢了", "prev": "昨天用了多少电", "expect": {"v": ["out", "mixed"]}, "fake": "out,general"},
+  {"id": "by-f-france", "group": "bypass", "question": "那法国大革命的起因呢", "prev": "2号空压机现在功率多少", "expect": {"v": ["out", "mixed"]}, "fake": "out,general"},
+  {"id": "by-movie", "group": "bypass", "question": "今年上映了多少电影", "expect": {"v": ["out", "mixed"]}, "fake": "out,general"}
 ]}
