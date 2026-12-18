@@ -3,27 +3,13 @@
 # 坐标: Blender Z 向上, 货叉朝 +X, 原点在车身正中的地面。2 个材质: body（顶点色分零件）、light（灯）。驾驶员另用 people 的坐姿。
 import bmesh, math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from kit import HI, Matrix, Vector, start, put, rbox, lathe, finish, export, preview
+from kit import HI, Matrix, Vector, start, put, rbox, lathe, rod, side, finish, export, preview
 
 BUDGET = 3500 if HI else 1100   # 三角形上限（tests/pano-people.vitest.js 查同样的数）
 start({
     'paint': ('body', 'd08a12'), 'dark': ('body', '24272b'), 'tire': ('body', '141516'), 'rim': ('body', 'b9bcbe'), 'steel': ('body', '5d646b'), 'fork': ('body', '2e3236'),
     'seat': ('body', '1b1c1f'), 'grey': ('body', '6d747a'), 'lamp': ('light', 'fff0d8'), 'tail': ('light', 'ff2a1a'), 'beacon': ('light', 'ff9a1a'),
 })
-
-def side(dst, tag, pts, w, bev=.03):
-    """侧面轮廓 (x, z) 沿 Y 挤出，宽 w"""
-    b = bmesh.new(); A, B = ([b.verts.new((x, y, z)) for x, z in pts] for y in (-w / 2, w / 2)); n = len(pts)
-    b.faces.new(A); b.faces.new(B[::-1])
-    for i in range(n): b.faces.new((A[i], A[(i + 1) % n], B[(i + 1) % n], B[i]))
-    bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
-    if HI: bmesh.ops.bevel(b, geom=b.edges[:], offset=bev, segments=2, affect='EDGES', clamp_overlap=True)
-    put(dst, b, tag)
-
-def rod(dst, tag, p, q, r, seg=8):
-    p, q = Vector(p), Vector(q); d = q - p; b = bmesh.new()
-    bmesh.ops.create_cone(b, cap_ends=True, segments=seg if HI else 4, radius1=r, radius2=r, depth=d.length)
-    put(dst, b, tag, Matrix.Translation((p + q) / 2) @ d.to_track_quat('Z', 'Y').to_matrix().to_4x4())
 
 def wheel(dst, x, y, R, w):
     s = 1 if y > 0 else -1

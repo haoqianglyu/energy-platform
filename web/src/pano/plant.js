@@ -6,9 +6,9 @@ import { BUILDINGS, THROUGH, halls, axisZ, openHall, frontDoors } from './layout
 const P = BUILDINGS.find((b) => b.kind === 'plant'), DOOR = { w: 6, h: 5 }, WIN = { w: 6, low: [1.4, 3], high: [7.2, 8.6] }
 
 /** 留门洞的墙：沿 a→b（[x, z]），法线朝前进方向的左侧；holes = [{ s: 离 a 多远, w, h }]，按 s 从小到大 */
-export function holed(a, b, y1, holes = []) {
+export function holed(a, b, y1, holes = [], sv = 4) {
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]), at = (s) => [a[0] + (b[0] - a[0]) * s / L, a[1] + (b[1] - a[1]) * s / L], out = []
-  const add = (s0, s1, y0) => { if (s1 > s0 + 0.01 && y1 > y0 + 0.01) out.push(wallQuad(...at(s0), ...at(s1), y0, y1, 4, 4, s0)) }
+  const add = (s0, s1, y0) => { if (s1 > s0 + 0.01 && y1 > y0 + 0.01) out.push(wallQuad(...at(s0), ...at(s1), y0, y1, 4, sv, s0)) }
   let s = 0
   for (const h of holes) { add(s, h.s, 0); add(h.s, h.s + h.w, h.h); s = h.s + h.w }
   add(s, L, 0)
@@ -21,7 +21,7 @@ export function plantWalls(B, M, winMat) {
   // 外墙：外皮、内皮、勒脚；通道那跨前后开大洞
   const L = x1 - x0, cut = { s: THROUGH.rect[0] + 0.5 - x0, w: THROUGH.rect[1] - THROUGH.rect[0] - 1, h: THROUGH.h }, back = { ...cut, s: L - cut.s - cut.w }
   B.add(M.wall, ...holed([x0, z1], [x1, z1], h, [cut]), ...holed([x1, z0], [x0, z0], h, [back]), wallQuad(x0, z0, x0, z1, 0, h), wallQuad(x1, z1, x1, z0, 0, h))
-  B.add(M.inner, ...holed([x1, z1 - T], [x0, z1 - T], h, [back]), ...holed([x0, z0 + T], [x1, z0 + T], h, [cut]), wallQuad(x0 + T, z1, x0 + T, z0, 0, h), wallQuad(x1 - T, z0, x1 - T, z1, 0, h))
+  B.add(M.inner, ...holed([x1, z1 - T], [x0, z1 - T], h, [back], h), ...holed([x0, z0 + T], [x1, z0 + T], h, [cut], h), wallQuad(x0 + T, z1, x0 + T, z0, 0, h, 4, h), wallQuad(x1 - T, z0, x1 - T, z1, 0, h, 4, h))
   B.add(M.concrete, ...holed([x0, z1 + 0.05], [x1, z1 + 0.05], 0.8, [cut]), ...holed([x1, z0 - 0.05], [x0, z0 - 0.05], 0.8, [back]), wallQuad(x0 - 0.05, z0, x0 - 0.05, z1, 0, 0.8), wallQuad(x1 + 0.05, z1, x1 + 0.05, z0, 0, 0.8))
   // 女儿墙一圈 + 压顶
   B.add(M.trim, ...walls([x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3], h, top))
@@ -45,7 +45,7 @@ export function plantWalls(B, M, winMat) {
   for (const { x, out } of P.inner) {
     const hole = P.doors.map((d) => ({ s: (d + 0.5) * bay - DOOR.w / 2, ...DOOR })), rev = hole.map((q) => ({ ...q, s: z1 - z0 - q.s - q.w })).reverse()
     // 朝 -x 的面沿 z0→z1 走，朝 +x 的面沿 z1→z0 走
-    B.add(out < 0 ? M.wall : M.inner, ...holed([x - 0.12, z0], [x - 0.12, z1], h, hole)); B.add(out > 0 ? M.wall : M.inner, ...holed([x + 0.12, z1], [x + 0.12, z0], h, rev))
+    B.add(out < 0 ? M.wall : M.inner, ...holed([x - 0.12, z0], [x - 0.12, z1], h, hole, out < 0 ? 4 : h)); B.add(out > 0 ? M.wall : M.inner, ...holed([x + 0.12, z1], [x + 0.12, z0], h, rev, out > 0 ? 4 : h))
     for (let i = 0; i < P.bays; i++) {
       const za = z0 + i * bay + (bay - WIN.w) / 2, zb = za + WIN.w, X = x + out * 0.12, win = (y0, y1, k) => B.add(winMat(i + k, 0.8), out < 0 ? band(X, za, X, zb, y0, y1) : band(X, zb, X, za, y0, y1))
       win(...WIN.high, 100)

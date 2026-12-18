@@ -2,6 +2,7 @@
 # 标签 = (材质, 顶点色)。同一材质里的不同零件靠顶点色区分，网页上少几次绘制。
 import bpy, bmesh, math, sys, os
 from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
 
 ARGV = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 LOD = ARGV[ARGV.index('--lod') + 1] if '--lod' in ARGV else 'hi'
@@ -52,6 +53,21 @@ def lathe(dst, tag, prof, cx, cy, cz, side, seg):
     b.faces.new([r[-1] for r in R])
     put(dst, b, tag)
 
+def rod(dst, tag, p, q, r, seg=8, r2=None):
+    """两点之间的圆杆"""
+    p, q = Vector(p), Vector(q); d = q - p; b = bmesh.new()
+    bmesh.ops.create_cone(b, cap_ends=True, segments=seg if HI else max(4, seg // 2), radius1=r, radius2=r if r2 is None else r2, depth=d.length)
+    put(dst, b, tag, Matrix.Translation((p + q) / 2) @ d.to_track_quat('Z', 'Y').to_matrix().to_4x4())
+
+def side(dst, tag, pts, w, bev=.03, y=0):
+    """侧面轮廓 (x, z) 沿 Y 挤出，宽 w，中心在 y"""
+    b = bmesh.new(); A, B = ([b.verts.new((x, y + k, z)) for x, z in pts] for k in (-w / 2, w / 2)); n = len(pts)
+    b.faces.new(A); b.faces.new(B[::-1])
+    for i in range(n): b.faces.new((A[i], A[(i + 1) % n], B[(i + 1) % n], B[i]))
+    bmesh.ops.recalc_face_normals(b, faces=b.faces[:])
+    if HI and bev: bmesh.ops.bevel(b, geom=b.edges[:], offset=bev, segments=2, affect='EDGES', clamp_overlap=True)
+    put(dst, b, tag)
+
 def bool_cut(bm, cutters):
     """车身减掉轮拱（切出来的面是黑色内衬）"""
     def obj(b, n):
@@ -63,18 +79,36 @@ def bool_cut(bm, cutters):
     out = bmesh.new(); out.from_mesh(oa.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh())
     bpy.data.objects.remove(oa); bpy.data.objects.remove(ob)
     return out
-def finish(name, bm, budget, sharp=34):
-    """合并重点、三角化、写顶点色；超面数预算就失败"""
+def shade(bm, floor=True, rays=24, reach=1.6):
+    """每个面角的环境光遮蔽 0–1（半球上均匀撒射线；floor = 地面 z=0 也挡光）。返回 [[角…]…]，顺序同 bm.faces"""
+    tree = BVHTree.FromBMesh(bm); out = []
+    dirs = [(math.sqrt(1 - u * u) * math.cos(a), math.sqrt(1 - u * u) * math.sin(a), u) for u, a in (((i + .5) / rays, i * 2.39996) for i in range(rays))]
+    for f in bm.faces:
+        q = f.normal.to_track_quat('Z', 'Y'); c = f.calc_center_median(); row = []
+        for v in f.verts:
+            o = v.co.lerp(c, .06) + f.normal * .004; n = 0
+            for d in dirs:
+                w = q @ Vector(d); t = -o.z / w.z if floor and w.z < -1e-4 else 9e9
+                hit = tree.ray_cast(o, w, reach)[3]
+                n += 1 - min(1, min(hit if hit is not None else 9e9, t) / reach)
+            row.append(1 - n / rays)
+        out.append(row)
+    return out
+def finish(name, bm, budget, sharp=34, ao=None):
+    """合并重点、三角化、写顶点色（ao = shade() 的参数，给了就把遮蔽乘进颜色）；超面数预算就失败"""
     bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=0.0004)
     bmesh.ops.dissolve_degenerate(bm, dist=0.0005, edges=bm.edges[:])
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bm.faces.ensure_lookup_table(); bm.normal_update(); sh = shade(bm, **ao) if ao is not None else None
     names = list(MATS); tags = [TL[f.material_index] for f in bm.faces]
     for f, t in zip(bm.faces, tags): f.material_index = names.index(TAGS[t][0])
     me = bpy.data.meshes.new(name); bm.to_mesh(me); bm.free()
     for m in names: me.materials.append(MATS[m])
     col = me.color_attributes.new('Color', 'FLOAT_COLOR', 'CORNER')
     for p, t in zip(me.polygons, tags):
-        for li in p.loop_indices: col.data[li].color = (*lin(TAGS[t][1]), 1)
+        for j, li in enumerate(p.loop_indices):
+            k = .25 + .75 * sh[p.index][j] if sh else 1
+            col.data[li].color = (*(c * k for c in lin(TAGS[t][1])), 1)
     me.color_attributes.active_color = col
     me.set_sharp_from_angle(angle=math.radians(sharp))
     o = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(o)
@@ -98,5 +132,5 @@ def preview(name, views, look, lens=42):
     L = bpy.data.lights.new('s', 'SUN'); L.energy = 3; lo = bpy.data.objects.new('s', L); lo.rotation_euler = (.6, .3, .5); sc.collection.objects.link(lo)
     cd = bpy.data.cameras.new('c'); cd.lens = lens; cam = bpy.data.objects.new('c', cd); sc.collection.objects.link(cam); sc.camera = cam
     for nm, loc in views.items():
-        cam.location = loc; cam.rotation_euler = (Vector(look) - Vector(loc)).to_track_quat('-Z', 'Y').to_euler()
+        cam.location = loc[:3]; look = loc[3:] or look; cam.rotation_euler = (Vector(look) - Vector(loc[:3])).to_track_quat('-Z', 'Y').to_euler()
         sc.render.filepath = os.path.join(OUT, f'preview-{name}{SUF}-{nm}.png'); bpy.ops.render.render(write_still=True)

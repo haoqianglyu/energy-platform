@@ -26,3 +26,13 @@
 
 用法同上。`people.py` 出一份人形网格，姿势（干活、举手、蹲、看平板、走路四帧、坐）做成形变目标，网页按权重混合（`src/pano/people.js` 的 `poseWeights`）。
 加姿势：在 `POSES` 里写骨头转角，再在 `poseWeights` 里用上。上衣和安全帽由网页按人染色。面朝 +X、货叉朝 +X，原点在地面。
+
+## 车间设备和烘焙光（shop.py、light.py、plan.mjs）
+
+`shop.py` 一个 GLB 一种设备一个节点（机器人分四节，尺寸要和 `src/pano/shops/robot.js` 的 `ARM` 对上），顶点色里已经烘了环境光遮蔽。
+摆在哪只看布局数据 `src/pano/layout/shops-demo.js`（示意布局）；挪了东西要重烘那几段地坪的光，每段几秒：
+
+```sh
+node plan.mjs weld > /tmp/plan.json   # 展开成每件设备的位置，和网页用的是同一份计算
+/Applications/Blender.app/Contents/MacOS/Blender -b -P light.py -- /tmp/plan.json ../../public/pano/shop.glb ../../public/pano weld-robot   # 不写工段 = 全部
+```

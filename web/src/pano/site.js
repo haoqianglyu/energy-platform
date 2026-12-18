@@ -1,7 +1,7 @@
 // 厂区生成器：读 layout/yanmar.js，生成建筑、围墙、门卫、树、路灯、停车场、篮球场、高架、邻厂、成品堆场。
 // 同材质的静态几何体合并成一块（绘制次数少）；成排重复的东西（车、树、灯、整机）用实例绘制。
 import * as THREE from 'three'
-import { corrugated, pvRoof, plainRoof, windowBand, glow, wallWash, textTexture, vLogo, canvas, tex, rng } from './textures.js'
+import { corrugated, pvRoof, innerWall, plainRoof, windowBand, glow, wallWash, textTexture, vLogo, canvas, tex, rng } from './textures.js'
 import { crownGeometry, trunkGeometry, leafMaterial } from './trees.js'
 import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS, THROUGH, halls, openHall, edgeX } from './layout/yanmar.js'
 import { buildGround, lampPoints } from './ground.js'
@@ -25,7 +25,7 @@ function makeMats() {
     nWall: new THREE.MeshStandardMaterial({ ...corrugated('#6d757c'), roughness: 0.7, metalness: 0.2 }),
     nRoof: new THREE.MeshStandardMaterial({ ...plainRoof('#6a717b'), roughness: 0.7, metalness: 0.25 }),
     nRoofBlue: new THREE.MeshStandardMaterial({ ...plainRoof('#5a6c84'), roughness: 0.55, metalness: 0.3 }),
-    inner: new THREE.MeshStandardMaterial({ color: 0x8f989e, roughness: 0.8, metalness: 0.1 }),
+    inner: new THREE.MeshStandardMaterial({ map: innerWall(), roughness: 0.8, metalness: 0.1 }),
     wallBlue: new THREE.MeshStandardMaterial({ ...wallB, roughness: 0.45, metalness: 0.4 }),
     pv: new THREE.MeshStandardMaterial({ ...pv, metalness: 0.3 }),
     roof: new THREE.MeshStandardMaterial({ ...roof, roughness: 0.7, metalness: 0.3 }),

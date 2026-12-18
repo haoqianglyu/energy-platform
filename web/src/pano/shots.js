@@ -5,7 +5,7 @@ export const SHOTS = {
   overview: { name: '园区', pos: [-235, 150, 255], target: [25, 0, -5], fov: 38, drift: 0.01 },
   top: { name: '俯视', pos: [0, 520, 60], target: [0, 0, 0], fov: 40, tall: { pos: [-95, 560, 0], target: [-45, 0, 0] } },
   gate: { name: '大门', pos: [-80, 22, 150], target: [-121, 6, 90], fov: 42 },
-  weld: { name: '焊接', pos: [-34, 36, 80], target: [-60, 0, 4], fov: 42, open: ['weld'], drift: 0.01 },
+  weld: { name: '焊接', pos: [-63, 17, 60], target: [-71, 0, 14], fov: 40, open: ['weld'], drift: 0.01 },
   asm: { name: '总装', pos: [66, 24, 56], target: [42, 0, 0], fov: 44, open: ['asm'], drift: 0.012 },
   paint: { name: '涂装', pos: [-52, 60, 112], target: [-24, 0, -4], fov: 40, open: ['paint'], tall: { pos: [-34, 92, 118], target: [-24, 0, 0] } },
   yard: { name: '成品场', pos: [224.5, 2.3, 71.5], target: [207, 1.7, 58.5], fov: 36, drift: 0.015 },

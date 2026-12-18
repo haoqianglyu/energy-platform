@@ -78,7 +78,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
 
   const site = buildSite({ hi, env })
   scene.add(site.root)
-  const interior = buildInterior()
+  const interior = buildInterior({ hi })
   scene.add(interior.group)
   // 近景主角：堆场最前排正中那台拖拉机前面再放一台（略转角度，像刚开出来）
   const hero = heroMachine('tractor'); hero.position.set(213, 0, 63.5); hero.rotation.y = -Math.PI / 2 + 0.75; scene.add(hero)
@@ -98,6 +98,9 @@ function buildStage(canvas, tier, pixelRatio, track) {
     .catch((e) => console.warn('[pano] Blender 车没加载上，用程序版：', e?.message || e))
   import('./people.js').then((c) => c.upgradeCrews([...interior.crews, ...bayCrews], { hi, alive: () => alive }))
     .catch((e) => console.warn('[pano] Blender 工人叉车没加载上，用程序版：', e?.message || e))
+
+  import('./shops/shop.js').then((c) => c.upgradeShops([...interior.zones.values()].filter((g) => g.userData.kit), { hi, alive: () => alive }))
+    .catch((e) => console.warn('[pano] 车间设备模型没加载上，用方盒代替：', e?.message || e))
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 4000)
   const controls = new OrbitControls(camera, canvas)
@@ -133,9 +136,9 @@ function buildStage(canvas, tier, pixelRatio, track) {
       inner.visible = s.open > 0.001
       any = Math.max(any, s.open)
     }
-    shopLight.intensity = any * 0.45
-    moon.intensity = 0.95 + any * 0.6
-    hemi.intensity = 0.55 - any * 0.22  // 揭顶时压环境光，让车间有明暗
+    shopLight.intensity = any * 0.3
+    moon.intensity = 0.95 - any * 0.2   // 外面压暗，车间成为最亮的地方
+    hemi.intensity = 0.55 - any * 0.2  // 揭顶时压环境光，让车间有明暗
   }
 
   // ---------- 镜头 ----------
@@ -282,7 +285,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     dispose() {
       cancelAnimationFrame(raf); controls.dispose(); alive = false; dropGlb?.()
       site.dispose(); disposeMachines(); disposeTextures()
-      interior.group.traverse((o) => o.geometry?.dispose())
+      interior.dispose()
       rt.dispose(); composer.dispose?.(); env.dispose(); renderer.dispose(); renderer.forceContextLoss()   // 不还上下文的话来回进出会攒到浏览器上限
     },
   }

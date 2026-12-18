@@ -104,8 +104,9 @@ test('站位：人和人、人和柱子不重叠；每台叉车都有司机跟�
   const it = buildInterior()
   for (const [id, zone] of it.zones) {
     zone.visible = true
-    const crews = crewsOf(zone), ppl = crews.filter((c) => c.userData.kind === 'people'), fk = crews.filter((c) => c.userData.kind === 'forklift')
-    const cols = []; zone.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || o.material.name === 'x') return; const p = o.geometry.attributes.position; if (o.parent === zone && p.count) for (let i = 0; i < p.count; i++) if (p.getY(i) > 12) cols.push([p.getX(i), p.getZ(i)]) })
+    const crews = crewsOf(zone).filter((c) => c.userData.list), ppl = crews.filter((c) => c.userData.kind === 'people'), fk = crews.filter((c) => c.userData.kind === 'forklift')
+    const cols = []; zone.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || o.material.name === 'x') return; const p = o.geometry.attributes.position; if (o.parent === zone && p.count) for (let i = 0; i < p.count; i++) if (p.getY(i) > 9.9) cols.push([p.getX(i), p.getZ(i)]) })
+    if (id === 'asm') expect(cols.length, '没找到柱子，等于没查').toBeGreaterThan(8)   // 按数据建的车间，柱子在 pano-shop 里查
     for (let t = 0; t < 120; t += 0.9) {
       it.update(t)
       for (const c of crews) c.userData.list.forEach((p, i) => { if (!p.path) return; const v = mat(c.children[0], i), R = c.userData.kind === 'forklift' ? 0.62 : 0.3; for (const [x, z] of cols) apart(Math.hypot(v.x - x, v.z - z), R, () => `${id} ${c.name} 碰柱子 ${x},${z}`) })
@@ -125,7 +126,7 @@ test('站位：人和人、人和柱子不重叠；每台叉车都有司机跟�
 
 test('人不站进机器、料架和柱子里：站着的位置、走动的整条路线，躯干范围内没有别的东西', () => {
   for (const [id, zone] of buildInterior().zones) {
-    const cells = new Map(), key = (x, z) => x * 10007 + z, crews = crewsOf(zone), all = [], at = new THREE.Vector3(); let n = 0
+    const cells = new Map(), key = (x, z) => x * 10007 + z, crews = crewsOf(zone).filter((c) => c.userData.list), all = [], at = new THREE.Vector3(); let n = 0
     const put = (x, y, z, who) => { const b = new THREE.Box3(new THREE.Vector3(x - 0.12, y + 1, z - 0.12), new THREE.Vector3(x + 0.12, y + 1.4, z + 0.12)), c = { b, who, ray: new THREE.Ray(new THREE.Vector3(x, y + 1.21, z), new THREE.Vector3(1, 0, 0)), near: 4, inside: '' }; n++; all.push(c); for (let i = 0; i < 4; i++) { const k = key(Math.floor(x) + i, Math.floor(z)); cells.set(k, [...(cells.get(k) || []), c]) } }
     for (const c of crews) if (c.userData.kind === 'people') c.userData.list.forEach((p, i) => { const who = `${id} ${p.pose}#${i}`; if (p.path) for (let d = 0; d < 400; d += 0.4) { const q = along(p.path, d); put(q.x, 0, q.z, who) } else if (p.pose !== 'sit') put(p.x, p.y || 0, p.z, who) })
     if (['asm', 'weld'].includes(id)) expect(n).toBeGreaterThan(1000)

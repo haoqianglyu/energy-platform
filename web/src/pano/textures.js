@@ -177,6 +177,14 @@ export function wallWash() {
   })
 }
 
+/** 车间内墙：压型板竖纹，下面被车间灯照亮、往上暗下去（一张贴图正好一面墙高） */
+export function innerWall() {
+  return once('inner', () => ({ map: tex(canvas(128, 256, (g) => {
+    const gr = g.createLinearGradient(0, 0, 0, 256); gr.addColorStop(0, '#4c5359'); gr.addColorStop(0.45, '#79828a'); gr.addColorStop(0.85, '#aab2b6'); gr.addColorStop(1, '#80888c')
+    g.fillStyle = gr; g.fillRect(0, 0, 128, 256); g.fillStyle = 'rgba(0,0,0,0.12)'; for (let x = 0; x < 128; x += 8) g.fillRect(x, 0, 2, 256)
+  })) })).map
+}
+
 /** 夜空：上深蓝、地平线带一点城市光污染的暖灰 */
 export function nightSky() {
   return once('sky', () => {

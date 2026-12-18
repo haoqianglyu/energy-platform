@@ -3,7 +3,7 @@
 // 先用程序版（胶囊人、方盒叉车）顶着，GLB 到了整组换掉；加载失败就一直用程序版。
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { rng } from './textures.js'
+import { rng, glow } from './textures.js'
 
 /** 走路一个循环（左右各一步）走多远，米：和模型的步幅对上，脚才不打滑 */
 export const STRIDE = 1.45
@@ -91,10 +91,22 @@ function crew(kind, list) {
     for (const im of parts) im.instanceMatrix = parts[0].instanceMatrix
     const c = new THREE.Color()
     for (const [k, dflt] of [['helmet', 0xe9e9e4], ['coat', COAT.line]]) { const im = parts.find((x) => x.name === `people-${k}`); if (im) list.forEach((p, i) => im.setColorAt(i, c.set(p[k] ?? dflt))) }
-    fill(0, true)
+    fill(0, true); if (g.userData.lift) lift(g, g.userData.lift)
   }
   swap(basic[kind]())
-  g.userData = { kind, list, swap, tick: (t) => fill(t, false) }
+  Object.assign(g.userData, { kind, list, swap, tick: (t) => fill(t, false) })
+  return g
+}
+/** 揭顶的车间里用：整组提亮，脚下 / 车下加一圈软影（位置和人共用一份矩阵）。之后换上的模型也算 */
+export function lift(g, k) {
+  g.userData.lift = k; const old = g.getObjectByName('ground')
+  if (old) { g.remove(old); old.geometry.dispose(); old.material.dispose() }
+  const [a] = g.children
+  for (const o of g.children) o.material.color?.setScalar(k)
+  const R = { people: [0.95, 0.95], forklift: [3.4, 2] }[g.userData.kind]
+  if (!R || g.userData.list.every((p) => p.pose === 'sit')) return g
+  const s = new THREE.InstancedMesh(new THREE.PlaneGeometry(...R).rotateX(-Math.PI / 2).translate(0, 0.03, 0), new THREE.MeshBasicMaterial({ map: glow('0,0,0', 1).map, transparent: true, opacity: 0.45, depthWrite: false }), a.count)
+  s.instanceMatrix = a.instanceMatrix; s.name = 'ground'; s.frustumCulled = false; g.add(s)
   return g
 }
 export const workers = (list) => crew('people', list)
