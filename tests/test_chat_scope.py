@@ -211,7 +211,9 @@ class Gate(unittest.TestCase):
 
     def test_vague_question_is_marked(self):
         """有上一问、自己没说清是哪台设备的（不论规则还是小模型判的）记 dep：再往后问时接着往前找。"""
-        for q, small, dep in (("那它的温度多少", [], True), ("为什么会这样", [line("in,site")], True), ("3号空压机温度多少", [], False)):
+        for q, small, dep in (("那它的温度多少", [], True), ("为什么会这样", [line("in,site")], True), ("3号空压机温度多少", [], False),
+                              ("那台空压机温度多少", [], True), ("干燥机露点多少", [], False), ("全站今天用了多少电", [], False), ("今天有没有告警", [], False),
+                              ("二号温度多少", [], False), ("停机时间多长", [], True)):
             _, out, _, _, _, _ = ask(q, prev="2号空压机功率多少", small=small, script=overview())
             self.assertEqual(out["tools"][0]["args"].get("dep", False), dep, q)
         _, out, _, _, _, _ = ask("现在温度多少", script=overview())
