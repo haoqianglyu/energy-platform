@@ -1,0 +1,441 @@
+// 厂区生成器：读 layout/yanmar.js，生成建筑、围墙、门卫、树、路灯、停车场、篮球场、高架、邻厂、成品堆场。
+// 同材质的静态几何体合并成一块（绘制次数少）；成排重复的东西（车、树、灯、整机）用实例绘制。
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { corrugated, pvRoof, plainRoof, windowBand, glow, wallWash, textTexture, vLogo, canvas, tex, rng } from './textures.js'
+import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS } from './layout/yanmar.js'
+import { buildGround, lampPoints, parkingRows } from './ground.js'
+import { machineRows } from './machines.js'
+import { buildCity } from './city.js'
+
+// ---------- 几何工具：贴图坐标按米（同一张平铺贴图在所有楼上尺度一致） ----------
+/** 竖直矩形面：从 (x0,z0) 到 (x1,z1)，高 y0..y1，法线朝 out 一侧。u = 沿墙米数 / su，v = 高度 / sv */
+function wallQuad(x0, z0, x1, z1, y0, y1, su = 4, sv = 4, u0 = 0) {
+  const len = Math.hypot(x1 - x0, z1 - z0)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute([x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0], 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([u0 / su, y0 / sv, (u0 + len) / su, y0 / sv, (u0 + len) / su, y1 / sv, u0 / su, y1 / sv], 2))
+  g.setIndex([0, 1, 2, 0, 2, 3]); g.computeVertexNormals()
+  return g.toNonIndexed()
+}
+/** 盒子四面墙（逆时针一圈，法线朝外） */
+function walls([x0, x1, z0, z1], y0, y1, su, sv) {
+  return [wallQuad(x0, z1, x1, z1, y0, y1, su, sv), wallQuad(x1, z1, x1, z0, y0, y1, su, sv), wallQuad(x1, z0, x0, z0, y0, y1, su, sv), wallQuad(x0, z0, x0, z1, y0, y1, su, sv)]
+}
+/** 翻转面朝向（外墙的内侧面） */
+function flipQuad(g) { const p = g.attributes.position; for (let i = 0; i < p.count; i += 3) { for (const k of [0, 1, 2]) { const a = p.getComponent(i + 1, k); p.setComponent(i + 1, k, p.getComponent(i + 2, k)); p.setComponent(i + 2, k, a) } } g.computeVertexNormals(); return g }
+/** 水平矩形（朝上），uv 按米 / s */
+function flat([x0, x1, z0, z1], y, s = 20) {
+  const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2)
+  const p = g.attributes.position, uv = g.attributes.uv
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / s, -p.getZ(i) / s)
+  return g.toNonIndexed()
+}
+function box(w, h, d, x, y, z, ry = 0) { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); g.translate(x, y, z); return g.toNonIndexed() }
+const clean = (g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g.index ? g.toNonIndexed() : g }
+
+/** 按材质收集几何体，最后合并 */
+class Batch {
+  constructor() { this.m = new Map() }
+  add(mat, ...geos) { if (!this.m.has(mat)) this.m.set(mat, []); this.m.get(mat).push(...geos.map(clean)); return this }
+  build(name, { cast = true, receive = true } = {}) {
+    const grp = new THREE.Group(); grp.name = name
+    for (const [mat, arr] of this.m) {
+      if (!arr.length) continue
+      const mesh = new THREE.Mesh(mergeGeometries(arr, false), mat)
+      mesh.castShadow = cast && !mat.transparent; mesh.receiveShadow = receive
+      grp.add(mesh)
+    }
+    return grp
+  }
+}
+
+// ---------- 材质 ----------
+function makeMats() {
+  const wallC = corrugated('#c4c9cd'), wallD = corrugated('#8c949b'), wallB = corrugated('#7b8896'), pv = pvRoof(), roof = plainRoof('#9aa0a5'), roofD = plainRoof('#4d545a'), roofB = plainRoof('#7d8fa8')
+  const brick = tex(canvas(256, 256, (g) => {
+    const r = rng(4); g.fillStyle = '#5a2a22'; g.fillRect(0, 0, 256, 256)
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 9; x++) { const t = 0.8 + r() * 0.35; g.fillStyle = `rgb(${128 * t},${52 * t},${40 * t})`; g.fillRect(x * 30 + (y % 2) * 15 - 15, y * 8 + 1, 28, 6) }
+  }))
+  const fence = tex(canvas(128, 128, (g) => { g.clearRect(0, 0, 128, 128); g.fillStyle = '#1c1f22'; for (let x = 0; x < 128; x += 8) g.fillRect(x, 0, 2, 128); g.fillRect(0, 6, 128, 4); g.fillRect(0, 112, 128, 4) }))
+  const M = {
+    wall: new THREE.MeshStandardMaterial({ ...wallC, roughness: 0.62, metalness: 0.25, normalScale: new THREE.Vector2(0.5, 0.5) }),
+    wallDark: new THREE.MeshStandardMaterial({ ...wallD, roughness: 0.6, metalness: 0.3 }),
+    nWall: new THREE.MeshStandardMaterial({ ...corrugated('#6d757c'), roughness: 0.7, metalness: 0.2 }),
+    nRoof: new THREE.MeshStandardMaterial({ ...plainRoof('#6a717b'), roughness: 0.7, metalness: 0.25 }),
+    nRoofBlue: new THREE.MeshStandardMaterial({ ...plainRoof('#5a6c84'), roughness: 0.55, metalness: 0.3 }),
+    inner: new THREE.MeshStandardMaterial({ color: 0xc9ced1, roughness: 0.8, metalness: 0.1 }),
+    wallBlue: new THREE.MeshStandardMaterial({ ...wallB, roughness: 0.45, metalness: 0.4 }),
+    pv: new THREE.MeshStandardMaterial({ ...pv, metalness: 0.3 }),
+    roof: new THREE.MeshStandardMaterial({ ...roof, roughness: 0.7, metalness: 0.3 }),
+    roofDark: new THREE.MeshStandardMaterial({ ...roofD, roughness: 0.75, metalness: 0.2 }),
+    roofBlue: new THREE.MeshStandardMaterial({ ...roofB, roughness: 0.5, metalness: 0.3 }),
+    trim: new THREE.MeshStandardMaterial({ color: 0x5f666c, roughness: 0.6, metalness: 0.4 }),
+    trimLight: new THREE.MeshStandardMaterial({ color: 0xb4b9bc, roughness: 0.55, metalness: 0.2 }),
+    door: new THREE.MeshStandardMaterial({ color: 0xe2b21c, roughness: 0.5, metalness: 0.2 }),
+    doorOpen: new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0xffd9a0, emissiveIntensity: 0.75 }),
+    skylight: new THREE.MeshStandardMaterial({ color: 0x9aa3ad, emissive: 0xffd9a8, emissiveIntensity: 0.22, roughness: 0.3, metalness: 0.1 }),
+    brick: new THREE.MeshStandardMaterial({ map: brick, roughness: 0.85 }),
+    fence: new THREE.MeshStandardMaterial({ map: fence, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.5 }),
+    concrete: new THREE.MeshStandardMaterial({ color: 0x8c8e8b, roughness: 0.9 }),
+    deck: new THREE.MeshStandardMaterial({ color: 0x5b5e60, roughness: 0.85 }),
+    pole: new THREE.MeshStandardMaterial({ color: 0x5a6066, roughness: 0.5, metalness: 0.6 }),
+    lamp: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffd9a8, emissiveIntensity: 3 }),
+    lampCool: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe6efff, emissiveIntensity: 0.8 }),
+    equip: new THREE.MeshStandardMaterial({ color: 0xa9afb3, roughness: 0.5, metalness: 0.5 }),
+    hoop: new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.4 }),
+    orange: new THREE.MeshStandardMaterial({ color: 0xd8471c, roughness: 0.5 }),
+    signRed: new THREE.MeshStandardMaterial({ color: 0xc8161e, emissive: 0xff1a22, emissiveIntensity: 1.6, roughness: 0.4 }),
+  }
+  return M
+}
+
+/** 窗带材质（每种亮窗比例一种） */
+const winMats = new Map()
+function winMat(seed, lit, warm = true) {
+  const k = `${seed}_${lit}_${warm}`
+  if (!winMats.has(k)) { const t = windowBand(seed, lit, warm); winMats.set(k, new THREE.MeshStandardMaterial({ map: t.map, emissiveMap: t.emissiveMap, emissive: 0xffffff, emissiveIntensity: 1.25, roughness: 0.15, metalness: 0.6 })) }
+  return winMats.get(k)
+}
+/** 一段窗带：沿墙 (x0,z0)→(x1,z1)，离墙 off，高 y0..y1，一张贴图 12 m */
+function band(x0, z0, x1, z1, y0, y1, off = 0.06) {
+  const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), nx = -dz / l, nz = dx / l // 朝外（和 walls() 的绕向一致）
+  const g = wallQuad(x0 + nx * off, z0 + nz * off, x1 + nx * off, z1 + nz * off, y0, y1, 12, 1)
+  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) > y0 + 0.001 ? 1 : 0) // v 0..1
+  return g
+}
+// 注：wallQuad 的 uv.y = y / sv；上面把 v 归一化到 0..1，所以要按原 y 判断：
+function bandFix(g, y0, y1) { const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setY(i, (p.getY(i) - y0) / (y1 - y0)); return g }
+
+// ---------- 建筑 ----------
+function buildBuildings(M, roofs) {
+  const B = new Batch()
+  for (const b of BUILDINGS) {
+    const [x0, x1, z0, z1] = b.rect, h = b.h
+    if (b.kind === 'plant') {
+      B.add(M.wall, ...walls(b.rect, 0, h))
+      B.add(M.inner, ...walls([x0 + 0.35, x1 - 0.35, z0 + 0.35, z1 - 0.35], 0, h).map(flipQuad)) // 内墙面（揭顶时看得到）
+      B.add(M.trim, ...walls([x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3], h, h + 1.1, 4, 4)) // 女儿墙
+      B.add(M.inner, ...walls([x0 + 0.35, x1 - 0.35, z0 + 0.35, z1 - 0.35], h, h + 1.1).map(flipQuad))
+      for (const r of [[x0 - 0.3, x1 + 0.3, z0 - 0.3, z0 + 0.35], [x0 - 0.3, x1 + 0.3, z1 - 0.35, z1 + 0.3], [x0 - 0.3, x0 + 0.35, z0, z1], [x1 - 0.35, x1 + 0.3, z0, z1]]) B.add(M.trimLight, flat(r, h + 1.1, 4)) // 墙顶压顶（揭顶时是「剖切边」）
+      B.add(M.trim, ...walls([x0 - 0.05, x1 + 0.05, z0 - 0.05, z1 + 0.05], 0, 0.6, 4, 4)) // 勒脚
+      // 两道窗带（长边），东北端山墙一道
+      for (const [za, zb, dir] of [[z1, z1, 1], [z0, z0, -1]]) {
+        for (let x = x0 + 4, i = 0; x < x1 - 8; x += 24, i++) {
+          const xa = dir > 0 ? x : x + 20, xb = dir > 0 ? x + 20 : x
+          B.add(winMat(i + (dir > 0 ? 0 : 50), 0.85), bandFix(band(xa, za, xb, zb, 3.2, 4.6), 3.2, 4.6))
+          B.add(winMat(i + 100, 0.7), bandFix(band(xa, za, xb, zb, 8.6, 10.2), 8.6, 10.2))
+        }
+      }
+      // 正面卷帘门（黄色），隔一个开着透出车间灯光；门上雨棚
+      let n = 0
+      for (let x = x0 + 30; x < x1 - 10; x += 46, n++) {
+        B.add(n % 2 ? M.door : M.doorOpen, box(6, 6, 0.2, x, 3, z1 + 0.1))
+        B.add(M.trim, box(7.2, 0.25, 0.3, x, 6.2, z1 + 0.2), box(0.3, 6.2, 0.35, x - 3.3, 3.1, z1 + 0.18), box(0.3, 6.2, 0.35, x + 3.3, 3.1, z1 + 0.18))
+        B.add(M.trimLight, box(8, 0.2, 2.2, x, 6.8, z1 + 1.1))
+      }
+      for (let z = z0 + 18; z < z1 - 8; z += 40) B.add(M.door, box(0.2, 6, 6, x1 + 0.1, 3, z))
+    } else if (b.kind === 'office') {
+      B.add(M.wallBlue, ...walls(b.rect, 0, h, 3, 3))
+      B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], h, h + 0.8, 4, 4))
+      B.add(M.roofDark, flat(b.rect, h + 0.05, 8))
+      // 竖向窗：长边一排（冷白）
+      for (let x = x0 + 2; x < x1 - 1; x += 3.2) for (let fl = 0; fl < 4; fl++) {
+        const y = 1.2 + fl * 4
+        B.add(winMat(Math.floor(x * 7 + fl), 0.55, false), bandFix(band(x, z0, x - 1.6, z0, y, y + 2.4), y, y + 2.4))
+      }
+      for (let z = z0 + 2; z < z1 - 8; z += 3.2) for (let fl = 0; fl < 4; fl++) { const y = 1.2 + fl * 4; B.add(winMat(Math.floor(z * 5 + fl) + 300, 0.5, false), bandFix(band(x0, z, x0, z + 1.6, y, y + 2.4), y, y + 2.4)) }
+      B.add(winMat(77, 0.9), bandFix(band(x1 - 26, z1, x1 - 6, z1, 0.4, 3.4), 0.4, 3.4)) // 一层大厅
+    } else if (b.kind === 'brick') {
+      B.add(M.brick, ...walls(b.rect, 0, h, 3, 3))
+      B.add(M.trimLight, ...walls([x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3], h, h + 0.5, 4, 4))
+      B.add(M.roofDark, flat([x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3], h + 0.5, 8))
+      B.add(winMat(5, 1), bandFix(band(x0 + 1, z1, x1 - 1, z1, 1.0, 2.4), 1.0, 2.4))
+      B.add(winMat(6, 1), bandFix(band(x1, z1 - 1, x1, z0 + 1, 1.0, 2.4), 1.0, 2.4))
+    } else {
+      const wm = b.roof === 'dark' ? M.wallDark : M.wall
+      B.add(wm, ...walls(b.rect, 0, h))
+      B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], h, h + 0.6, 4, 4))
+      const wy = Math.min(h * 0.45, 3.2)
+      if (x1 - x0 > z1 - z0) for (let x = x0 + 3, i = 0; x < x1 - 6; x += 14, i++) { B.add(winMat(i * 13 + b.h * 10, b.roof === 'dark' ? 0.6 : 0.4), bandFix(band(x, z1, x + 10, z1, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 7 + 400, 0.3), bandFix(band(x + 10, z0, x, z0, wy, wy + 1.3), wy, wy + 1.3)) }
+      else for (let z = z0 + 3, i = 0; z < z1 - 6; z += 14, i++) { B.add(winMat(i * 11 + b.h * 10, 0.45), bandFix(band(x1, z + 10, x1, z, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 5 + 450, 0.3), bandFix(band(x0, z, x0, z + 10, wy, wy + 1.3), wy, wy + 1.3)); if (i % 3 === 1) B.add(M.door, box(0.2, 4.5, 5, x1 + 0.1, 2.25, z + 5)) }
+      for (let z = z0 + 10; z < z1 - 6; z += 30) B.add(M.door, box(0.2, 4.5, 5, x0 - 0.1, 2.25, z))
+      const rm = b.roof === 'pv' ? M.pv : b.roof === 'dark' ? M.roofDark : M.roof
+      ;(roofs.static ||= []).push([rm, flat(b.rect, h + 0.08, b.roof === 'pv' ? 20 : 8)])
+      if (b.roof === 'equip') {
+        for (let i = 0; i < 4; i++) { B.add(M.equip, box(5, 2.6, 5, x0 + 5 + i * 6, h + 1.4, z0 + 9)); B.add(M.trim, new THREE.CylinderGeometry(1.9, 1.9, 0.5, 20).translate(x0 + 5 + i * 6, h + 2.9, z0 + 9)) }
+        B.add(M.equip, box(18, 1.4, 3, (x0 + x1) / 2, h + 0.8, z1 - 12), box(1.2, 1.2, 50, x0 + 3, h + 0.7, (z0 + z1) / 2))
+      }
+    }
+  }
+  return B
+}
+
+/** 主厂房屋面：按车间分区拆开，揭顶时按区淡出。返回 { group, zones: Map(id → Group) } */
+function buildMainRoof(M) { // eslint-disable-line no-param-reassign
+  const b = BUILDINGS.find((x) => x.kind === 'plant'), [x0, x1, z0, z1] = b.rect, h = b.h + 0.1, sk = b.skylights
+  const group = new THREE.Group(); group.name = 'mainRoof'
+  const zones = new Map()
+  for (const zn of b.zones) {
+    const Bz = new Batch(), [a, c] = zn.x
+    // 每区一套材质副本：揭顶时单独淡出（贴图共用）
+    const C = {}, cl = (m) => (C[m.uuid] ||= m.clone())
+    const M0 = M
+    M = { pv: cl(M0.pv), roof: cl(M0.roof), skylight: cl(M0.skylight), trimLight: cl(M0.trimLight), equip: cl(M0.equip) }
+    const noPv = b.pvSkip.some(([p, q]) => a >= p && c <= q)
+    Bz.add(noPv ? M.roof : M.pv, flat([a, c, z0, z1], h, noPv ? 8 : 20))
+    for (let i = 0; i < sk.count; i++) {
+      const x = sk.first + i * sk.step
+      if (x < a || x > c) continue
+      const w = sk.width, za = z0 + sk.inset, zb = z1 - sk.inset
+      Bz.add(M.skylight, flat([x - w / 2, x + w / 2, za, zb], h + 0.7, 4))
+      Bz.add(M.trimLight, wallQuad(x - w / 2 - 0.4, za, x - w / 2 - 0.4, zb, h, h + 0.7, 4, 4).applyMatrix4(new THREE.Matrix4()), wallQuad(x + w / 2 + 0.4, zb, x + w / 2 + 0.4, za, h, h + 0.7))
+    }
+    // 屋面风机（一排小圆罩）
+    for (let x = a + 6; x < c - 4; x += 11.5) for (const z of [z0 + 2.2, z1 - 2.2]) Bz.add(M.equip, new THREE.CylinderGeometry(0.45, 0.6, 0.8, 10).translate(x, h + 0.4, z))
+    const g = Bz.build('roof-' + zn.id, { cast: true })
+    g.userData.zone = zn.id; g.userData.mats = Object.values(M)
+    M = M0
+    zones.set(zn.id, g); group.add(g)
+  }
+  return { group, zones }
+}
+
+// ---------- 标识 ----------
+function buildSigns(M) {
+  const g = new THREE.Group(); g.name = 'signs'
+  const lg = vLogo(), lm = new THREE.MeshStandardMaterial({ map: lg.map, transparent: true, emissive: 0xff2020, emissiveMap: lg.map, emissiveIntensity: 0.9, roughness: 0.4 })
+  const add = (mat, w, h, x, y, z, ry) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.y = ry; g.add(m); return m }
+  const main = BUILDINGS.find((b) => b.kind === 'plant')
+  add(lm, 9, 9 / lg.aspect, main.rect[0] + 16, main.h - 2.2, main.rect[3] + 0.08, 0) // 主厂房正面东北角
+  add(lm, 7, 7 / lg.aspect, main.rect[0] - 0.08, main.h - 2.5, 55, -Math.PI / 2)
+  const strip = BUILDINGS.find((b) => b.id === 'strip')
+  add(lm, 6, 6 / lg.aspect, (strip.rect[0] + strip.rect[1]) / 2, strip.h - 2, strip.rect[3] + 0.08, 0)
+  const tr = BUILDINGS.find((b) => b.id === 'train')
+  const t = textTexture(tr.sign, { color: '#ff2a2a', px: 120, weight: 900, italic: true })
+  const tm = new THREE.MeshStandardMaterial({ map: t.tex, transparent: true, emissive: 0xff1a1a, emissiveMap: t.tex, emissiveIntensity: 2.2 })
+  add(tm, 16, 16 / t.aspect, (tr.rect[0] + tr.rect[1]) / 2 - 1, tr.h - 2.6, tr.rect[3] + 0.08, 0)
+  add(lm, 4, 4 / lg.aspect, tr.rect[1] - 3.5, tr.h - 2.6, tr.rect[3] + 0.08, 0)
+  // 大门旁厂名牌（红底白字）
+  const nm = textTexture(SITE.name, { color: '#ffffff', bg: '#a8121a', px: 64, weight: 700, font: '"PingFang SC","Microsoft YaHei",sans-serif', pad: 24 })
+  const nmm = new THREE.MeshStandardMaterial({ map: nm.tex, emissive: 0xffffff, emissiveMap: nm.tex, emissiveIntensity: 0.6 })
+  const gx = GATES[0].x + GATES[0].w / 2 + 6
+  add(nmm, 9, 9 / nm.aspect, gx, 1.7, 100.45, 0)
+  return g
+}
+
+// ---------- 围墙、门、篮球场、停车场、车棚 ----------
+function buildYardBits(M) {
+  const B = new Batch(), [bx0, bx1, bz0, bz1] = SITE.bounds
+  // 沿街：红砖矮墙 + 铁艺栏杆 + 砖柱，门洞处断开
+  const cuts = GATES.map((g) => [g.x - g.w / 2, g.x + g.w / 2]).sort((a, b) => a[0] - b[0])
+  let x = bx0
+  for (const [a, c] of [...cuts, [bx1, bx1]]) {
+    if (a > x) {
+      B.add(M.brick, box(a - x, 0.7, 0.4, (x + a) / 2, 0.35, bz1))
+      B.add(M.fence, wallQuad(x, bz1, a, bz1, 0.7, 2.3, 2, 1.6))
+      for (let p = x; p <= a; p += 6) B.add(M.brick, box(0.5, 2.5, 0.5, p, 1.25, bz1))
+    }
+    x = c
+  }
+  // 其他三边：灰色实体围墙
+  B.add(M.concrete, box(bx1 - bx0, 2.4, 0.3, (bx0 + bx1) / 2, 1.2, bz0), box(0.3, 2.4, bz1 - bz0, bx0, 1.2, 0), box(0.3, 2.4, bz1 - bz0, bx1, 1.2, 0))
+  // 门：伸缩门（半开）+ 道闸
+  for (const gt of GATES) {
+    const l = gt.w * 0.35
+    B.add(M.steel || M.pole, box(l, 1.5, 0.35, gt.x - gt.w / 2 + l / 2, 0.85, bz1 - 0.3))
+    for (let i = 0; i < l * 2; i++) B.add(M.pole, box(0.05, 1.4, 0.05, gt.x - gt.w / 2 + i * 0.5, 0.85, bz1 - 0.3))
+    B.add(M.door, box(0.35, 1.0, 0.35, gt.x + gt.w / 2 - 1.5, 0.5, bz1 - 3))
+    B.add(M.hoop, box(gt.w * 0.45, 0.08, 0.08, gt.x + gt.w / 2 - 1.5 - gt.w * 0.225, 1.0, bz1 - 3))
+    B.add(M.trimLight, box(gt.w + 2, 0.4, 4, gt.x, 5.2, bz1 - 6.5)) // 门口雨棚
+    B.add(M.pole, box(0.3, 5, 0.3, gt.x - gt.w / 2 - 0.5, 2.5, bz1 - 6.5), box(0.3, 5, 0.3, gt.x + gt.w / 2 + 0.5, 2.5, bz1 - 6.5))
+  }
+  // 篮球场：围网、篮架
+  const [cx0, cx1, cz0, cz1] = COURT.rect, ccx = (cx0 + cx1) / 2, ccz = (cz0 + cz1) / 2
+  B.add(M.fence, ...walls([cx0, cx1, cz0, cz1], 0, 3.5, 2, 1.75))
+  for (const s of [-1, 1]) {
+    const x = ccx + s * 15
+    B.add(M.pole, box(0.25, 3.3, 0.25, x, 1.65, ccz), box(1.4, 0.15, 0.15, x - s * 0.7, 3.1, ccz))
+    B.add(M.hoop, box(0.08, 1.05, 1.8, x - s * 1.25, 3.4, ccz))
+    B.add(M.orange, new THREE.TorusGeometry(0.23, 0.02, 6, 16).rotateX(Math.PI / 2).translate(x - s * 1.55, 3.05, ccz))
+  }
+  for (const [x, z] of [[cx0, cz0], [cx1, cz0], [cx0, cz1], [cx1, cz1]]) B.add(M.pole, box(0.25, 9, 0.25, x, 4.5, z))
+  // 光伏车棚：立柱 + 斜顶
+  const [qx0, qx1, qz0, qz1] = PARKING.carport
+  for (let px = qx0 + 3; px < qx1; px += 8) for (const pz of [qz0 + 6, qz1 - 6]) B.add(M.pole, box(0.3, 3.6, 0.3, px, 1.8, pz))
+  const roofG = flat([qx0, qx1, qz0, qz1], 0, 20)
+  roofG.rotateX(0); roofG.translate(0, 3.9, 0)
+  return { B, carportRoof: roofG }
+}
+
+// ---------- 实例：树、路灯、车 ----------
+function instanced(geo, mat, list, { cast = true, colors } = {}) {
+  const im = new THREE.InstancedMesh(geo, mat, list.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0)
+  list.forEach((p, i) => {
+    im.setMatrixAt(i, m.compose(new THREE.Vector3(p.x, p.y || 0, p.z), q.setFromAxisAngle(up, p.r || 0), new THREE.Vector3(p.s || 1, p.sy || p.s || 1, p.s || 1)))
+    if (colors) im.setColorAt(i, new THREE.Color(colors(i, p)))
+  })
+  im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere()
+  return im
+}
+function treeGeos() {
+  const crown = mergeGeometries([new THREE.IcosahedronGeometry(2.4, 1).translate(0, 5.2, 0), new THREE.IcosahedronGeometry(1.9, 1).translate(1.2, 4.4, 0.6), new THREE.IcosahedronGeometry(1.8, 1).translate(-1.1, 4.6, -0.5), new THREE.IcosahedronGeometry(1.6, 1).translate(0.2, 6.6, 0.3)].map(clean))
+  const p = crown.attributes.position, r = rng(2)
+  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (0.9 + r() * 0.2), p.getY(i) * (0.92 + r() * 0.16), p.getZ(i) * (0.9 + r() * 0.2))
+  crown.computeVertexNormals()
+  const trunk = new THREE.CylinderGeometry(0.16, 0.25, 4.2, 6).translate(0, 2.1, 0)
+  return { crown, trunk }
+}
+function treePoints() {
+  const pts = [], r = rng(31)
+  for (let x = -255; x <= 255; x += 8.5) { pts.push({ x: x + r() * 2, z: 103 + r() }); pts.push({ x: x + 4 + r() * 2, z: 140 + r() }) }
+  for (let x = -235; x <= 236; x += 9) if (!GATES.some((g) => Math.abs(g.x - x) < g.w / 2 + 3)) pts.push({ x: x + r() * 2, z: 98 + r() * 1.2, s: 0.7 })
+  for (let z = -95; z < 60; z += 10) pts.push({ x: -158 + r(), z, s: 0.75 }) // 厂内樱花树（冬天是暗绿冠，春天换花色）
+  for (let x = -240; x < -170; x += 8) pts.push({ x, z: 61 + r() * 3, s: 0.8 })
+  for (let z = -95; z < 100; z += 9) { pts.push({ x: -250 + r() * 3, z, s: 0.9 }); pts.push({ x: 248 + r() * 3, z, s: 0.9 }) }
+  return pts.map((p) => ({ ...p, r: r() * 6.28, s: (p.s || 1) * (0.85 + r() * 0.3) }))
+}
+function carGeo() {
+  const body = new THREE.BoxGeometry(4.4, 0.75, 1.8).translate(0, 0.62, 0)
+  const cab = new THREE.BoxGeometry(2.3, 0.6, 1.6).translate(-0.2, 1.28, 0)
+  const p = cab.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > 1.4) p.setX(i, p.getX(i) * 0.78 - 0.1)
+  const wheels = [-1.4, 1.4].flatMap((x) => [-0.8, 0.8].map((z) => new THREE.CylinderGeometry(0.33, 0.33, 0.22, 10).rotateX(Math.PI / 2).translate(x, 0.33, z)))
+  return { body: mergeGeometries([body, cab].map(clean)), wheels: mergeGeometries(wheels.map(clean)), glass: new THREE.BoxGeometry(2.0, 0.42, 1.64).translate(-0.25, 1.28, 0) }
+}
+
+// ---------- 高架和车流 ----------
+function buildElevated(M) {
+  const B = new Batch(), { a, b, width, h } = ELEVATED
+  const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ang = Math.atan2(dx, dz)
+  const cx = (a[0] + b[0]) / 2, cz = (a[1] + b[1]) / 2
+  B.add(M.deck, box(width, 1.4, len, cx, h, cz, ang))
+  B.add(M.concrete, box(0.5, 1.1, len, cx + Math.cos(ang) * width / 2, h + 1.2, cz - Math.sin(ang) * width / 2, ang), box(0.5, 1.1, len, cx - Math.cos(ang) * width / 2, h + 1.2, cz + Math.sin(ang) * width / 2, ang))
+  for (let t = 0; t <= 1; t += 1 / 22) { const x = a[0] + dx * t, z = a[1] + dz * t; B.add(M.concrete, box(2.2, h, 2.2, x, h / 2, z, ang), box(width * 0.7, 1.4, 2.4, x, h - 1, z, ang)) }
+  // 路面下方的地面道路
+  return { B, ang, len, cx, cz }
+}
+
+/** 车流灯：高架和沿街两条路上来回跑的车灯点（白色车头灯 + 红色尾灯），每帧更新 */
+function traffic() {
+  const r = rng(77), lanes = []
+  const { a, b, h } = ELEVATED, dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, nx = uz, nz = -ux
+  for (const [off, dir] of [[-8, 1], [-4.5, 1], [4.5, -1], [8, -1]]) lanes.push({ o: [a[0] + nx * off, h + 1.0, a[1] + nz * off], u: [ux, 0, uz], len, dir, n: 14, v: 22 + r() * 6 })
+  const st = SITE.street
+  for (const [z, dir] of [[st.z0 + 4, 1], [st.z0 + 11, 1], [st.z1 - 11, -1], [st.z1 - 4, -1]]) lanes.push({ o: [-420, 0.7, z], u: [1, 0, 0], len: 840, dir, n: 5, v: 12 + r() * 4 })
+  const cars = []
+  for (const L of lanes) for (let i = 0; i < L.n; i++) cars.push({ L, t: r() * L.len, v: L.v * (0.85 + r() * 0.3) })
+  const N = cars.length, posW = new Float32Array(N * 2 * 3), posR = new Float32Array(N * 2 * 3)
+  const mk = (arr, color, size) => {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(arr, 3))
+    const m = new THREE.PointsMaterial({ map: glow(color, 1).map, color: 0xffffff, size, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true })
+    const p = new THREE.Points(g, m); p.frustumCulled = false; return p
+  }
+  const white = mk(posW, '255,244,220', 3.2), red = mk(posR, '255,40,30', 2.4)
+  const update = (dt) => {
+    cars.forEach((c, i) => {
+      const L = c.L
+      c.t = (c.t + c.v * dt * L.dir + L.len) % L.len
+      const x = L.o[0] + L.u[0] * c.t, y = L.o[1], z = L.o[2] + L.u[2] * c.t
+      const fx = L.u[0] * L.dir, fz = L.u[2] * L.dir, sx = -fz * 0.75, sz = fx * 0.75
+      posW.set([x + fx * 2.2 + sx, y, z + fz * 2.2 + sz, x + fx * 2.2 - sx, y, z + fz * 2.2 - sz], i * 6)
+      posR.set([x - fx * 2.2 + sx, y + 0.1, z - fz * 2.2 + sz, x - fx * 2.2 - sx, y + 0.1, z - fz * 2.2 - sz], i * 6)
+    })
+    white.geometry.attributes.position.needsUpdate = true; red.geometry.attributes.position.needsUpdate = true
+  }
+  update(0)
+  const g = new THREE.Group(); g.add(white, red)
+  return { group: g, update }
+}
+
+// ---------- 邻厂、远处城市灯 ----------
+function buildNeighbors(M) {
+  const B = new Batch(), r = rng(55)
+  for (const n of NEIGHBORS) {
+    const [x0, x1, z0, z1] = n.rect
+    B.add(M.nWall, ...walls(n.rect, 0, n.h))
+    B.add(n.roof === 'pv' ? M.pv : n.roof === 'blue' ? M.nRoofBlue : n.roof === 'dark' ? M.roofDark : M.nRoof, flat(n.rect, n.h, n.roof === 'pv' ? 20 : 8))
+    B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], n.h, n.h + 0.5))
+    if (r() < 0.8) B.add(winMat(Math.floor(r() * 50) + 500, 0.4), bandFix(band(x0 + 3, z1, Math.min(x1 - 3, x0 + 3 + 12 * Math.floor((x1 - x0 - 6) / 12)), z1, n.h * 0.4, n.h * 0.4 + 1.2), n.h * 0.4, n.h * 0.4 + 1.2))
+  }
+  return B
+}
+// ---------- 总装配 ----------
+export function buildSite({ hi = true } = {}) {
+  const root = new THREE.Group(); root.name = 'site'
+  const M = makeMats(), roofs = {}
+  const disposables = []
+  const ground = buildGround({ hi }); root.add(ground.group); disposables.push(ground.dispose)
+
+  const B = buildBuildings(M, roofs)
+  for (const [m, g] of roofs.static || []) B.add(m, g)
+  root.add(B.build('buildings'))
+  const mainRoof = buildMainRoof(M); root.add(mainRoof.group)
+  root.add(buildSigns(M))
+
+  const yb = buildYardBits(M); yb.B.add(M.pv, yb.carportRoof); root.add(yb.B.build('yard'))
+  root.add(buildNeighbors(M).build('neighbors', { cast: false }))
+  const el = buildElevated(M); root.add(el.B.build('elevated'))
+  const tr = traffic(); root.add(tr.group)
+  const city = buildCity(); root.add(city.group); disposables.push(city.dispose)
+
+  // 树
+  const tg = treeGeos(), tp = treePoints()
+  const crownM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), trunkM = new THREE.MeshStandardMaterial({ color: 0x3a2e25, roughness: 1 })
+  const tr2 = rng(3)
+  root.add(instanced(tg.crown, crownM, tp, { colors: () => new THREE.Color().setHSL(0.36 + tr2() * 0.05, 0.18 + tr2() * 0.08, 0.1 + tr2() * 0.04) }), instanced(tg.trunk, trunkM, tp))
+
+  // 路灯：灯杆 + 灯头 + 光晕点
+  const lamps = lampPoints()
+  const poleG = new THREE.CylinderGeometry(0.09, 0.14, 1, 8).translate(0, 0.5, 0), headG = new THREE.BoxGeometry(0.9, 0.14, 0.36).translate(0.45, 0, 0)
+  const floodG = new THREE.BoxGeometry(1.2, 0.5, 0.25)
+  const poles = lamps.map((p) => ({ x: p.x, z: p.z, sy: p.h, s: 1 }))
+  const poleIm = new THREE.InstancedMesh(poleG, M.pole, lamps.length), m4 = new THREE.Matrix4()
+  lamps.forEach((p, i) => poleIm.setMatrixAt(i, m4.makeScale(1, p.h, 1).setPosition(p.x, 0, p.z)))
+  poleIm.castShadow = true; root.add(poleIm)
+  const heads = lamps.filter((p) => !p.flood), floods = lamps.filter((p) => p.flood)
+  root.add(instanced(headG, M.lamp, heads.map((p) => ({ x: p.x, y: p.h, z: p.z, r: p.street ? (p.z > 120 ? Math.PI / 2 : -Math.PI / 2) : 0 })), { cast: false }))
+  for (const p of floods) for (let k = 0; k < 2; k++) { const f = new THREE.Mesh(floodG, M.lampCool); f.position.set(p.x + Math.cos(k * 1.57) * 0.7, p.h, p.z + Math.sin(k * 1.57) * 0.7); f.rotation.y = -k * 1.57; f.rotation.z = 0.5; root.add(f) }
+  const hp = new Float32Array(lamps.length * 3)
+  lamps.forEach((p, i) => hp.set([p.x, p.flood ? -50 : p.h - 0.15, p.z], i * 3)) // 高杆灯不画大光晕（近景会爆白）
+  const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.BufferAttribute(hp, 3))
+  const halos = new THREE.Points(hg, new THREE.PointsMaterial({ map: glow('255,210,150', 1).map, size: 4, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }))
+  halos.name = 'halos'; root.add(halos)
+  // 篮球场灯光晕（冷白）
+  const [cx0, cx1, cz0, cz1] = COURT.rect
+  const cp = new Float32Array([cx0, 9, cz0, cx1, 9, cz0, cx0, 9, cz1, cx1, 9, cz1]), cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.BufferAttribute(cp, 3))
+  root.add(new THREE.Points(cg, new THREE.PointsMaterial({ map: glow('230,240,255', 1).map, size: 8, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })))
+  for (const [x, z] of [[cx0, cz0], [cx1, cz0], [cx0, cz1], [cx1, cz1]]) { const f = new THREE.Mesh(floodG, M.lampCool); f.position.set(x, 9, z); f.lookAt((cx0 + cx1) / 2, 0, (cz0 + cz1) / 2); root.add(f) }
+  // 墙面投光（主厂房正面、培训中心）
+  const wash = wallWash(), washM = new THREE.MeshBasicMaterial({ map: wash.map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 })
+  const main = BUILDINGS.find((b) => b.kind === 'plant')
+  for (let x = main.rect[0] + 7; x < main.rect[1]; x += 23) { const w = new THREE.Mesh(new THREE.PlaneGeometry(9, 11), washM); w.position.set(x + 11.5, 5.5, main.rect[3] + 0.15); root.add(w) }
+  const tc = BUILDINGS.find((b) => b.id === 'train')
+  for (const x of [tc.rect[0] + 6, tc.rect[1] - 6]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(10, 16), washM); w.position.set(x, 8, tc.rect[3] + 0.15); root.add(w) }
+
+  // 停车场的车（夜里中班还在，停了大半）
+  const cg2 = carGeo(), cr = rng(12), cars = []
+  const carRows = [...parkingRows(), ...[PARKING.carport[2] + 7, PARKING.carport[3] - 7].map((z) => ({ x: (PARKING.carport[0] + PARKING.carport[1]) / 2, z, n: Math.floor((PARKING.carport[1] - PARKING.carport[0] - 4) / 2.6) }))]
+  for (const row of carRows) for (let i = 0; i < row.n; i++) if (cr() < 0.72) cars.push({ x: row.x - row.n * 1.3 + 1.3 + i * 2.6, z: row.z + (cr() - 0.5) * 0.3, r: Math.PI / 2 + (cr() < 0.5 ? Math.PI : 0) + (cr() - 0.5) * 0.06 })
+  const carCols = [0xe8e8e8, 0xd9dadb, 0x1a1b1d, 0x6d7276, 0x9aa0a6, 0x2b3d5a, 0x7a1b1b, 0xb0b4b8]
+  const carM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.5 })
+  root.add(instanced(cg2.body, carM, cars, { colors: () => carCols[Math.floor(cr() * carCols.length)] }))
+  root.add(instanced(cg2.wheels, new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 }), cars, { cast: false }))
+  root.add(instanced(cg2.glass, new THREE.MeshStandardMaterial({ color: 0x15191d, roughness: 0.1, metalness: 0.8 }), cars, { cast: false }))
+
+  // 成品堆场：成排整机
+  const byKind = {}
+  const yr = rng(61)
+  for (const row of YARD.rows) for (let i = 0; i < row.n; i++) { if (yr() < 0.06) continue; (byKind[row.kind] ||= []).push({ x: row.x0 + i * row.gap + (yr() - 0.5) * 0.15, z: row.z + (yr() - 0.5) * 0.3, rot: -Math.PI / 2 + (yr() - 0.5) * 0.06 }) } // 停得不完全齐，偶尔空一个位
+  for (const [kind, list] of Object.entries(byKind)) { const g = machineRows(kind, list); g.name = 'yard-' + kind; root.add(g) }
+
+  return {
+    root, mainRoof, traffic: tr,
+    dispose() {
+      disposables.forEach((f) => f())
+      root.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry?.dispose() } })
+      for (const m of Object.values(M)) { m.map?.dispose(); m.dispose() }
+      for (const m of winMats.values()) m.dispose()
+      winMats.clear()
+    },
+  }
+}
