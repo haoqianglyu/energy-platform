@@ -34,16 +34,17 @@ const P = { id: 21, code: 'st-21', name: '一号空压站', tenant: { id: 1, nam
 const pos = freeze2D(mockTwinLayout())
 // 4# 是新录的：布局里有它，草稿（固化过的整张图）里没有 → 落在「未摆放」
 const withC4 = () => { const l = mockTwinLayout(); l.devices.splice(3, 0, { ...l.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04' }); l.links.push(['c4', 'v1']); return l }
+const withChiller = () => { const l = mockTwinLayout(); l.devices.push({ id: 'ch1', type: 'chiller', template: 'chiller.screw', name: '1# 冷机', points: {} }); return l }
 const FROZEN = { schema: OVERLAY_SCHEMA, views: { '2d': { nodes: pos } } }
 const TPL = [{ name: 'tank.vertical', label: '立式储气罐', type: 'tank' }, { name: 'filter.line', label: '管道过滤器', type: 'filter' }, { name: 'zone.workshop', label: '用气车间（示意）', type: 'workshop' }]
-async function open({ draft = null, narrow = false, library = { templates: TPL, points: [] }, c4 = false } = {}) {
+async function open({ draft = null, narrow = false, library = { templates: TPL, points: [] }, c4 = false, cold = false } = {}) {
   window.matchMedia = (q) => ({ matches: narrow && (q.includes('1099.98') || q.includes('1279.98')), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   me.value = fixtureMe('platform_admin')
   Object.assign(api, {
     project: async () => P, twin: async () => ({ station_id: 21, source: 'db', published: { id: 7, seq: 7, mode: 'overlay' }, draft_rev: 3, draft: null, can_edit: true, issues: {}, devices: {} }),
     twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }),
     twinDraft: async () => (draft ? { draft_rev: 5, mode: 'overlay', content: draft } : { draft_rev: 5, mode: null, content: null }),
-    twinPreview: vi.fn(async () => ({ layout: c4 ? withC4() : mockTwinLayout(), issues: [] })),
+    twinPreview: vi.fn(async () => ({ layout: cold ? withChiller() : c4 ? withC4() : mockTwinLayout(), issues: [] })),
     twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })),
     twinLibrary: vi.fn(async () => { if (!library) throw new Error('老后端'); return library }),
   })
@@ -75,9 +76,9 @@ describe('左栏设备库（§4.1，视觉稿 f2）', () => {
     expect([...$('twin-lib-tiles').querySelectorAll('[data-template]')].map((x) => x.textContent.trim())).toEqual(['储气罐', '过滤器', '车间'])
     expect($('twin-library').className).toContain('w-[252px]'); expect($('twin-panel').className).toContain('w-[316px]')
   })
-  test('模板清单读不到：格子按内置的 6 个出，编辑器照常', async () => {
-    await open({ library: null })
-    expect($('twin-lib-tiles').querySelectorAll('[data-template]').length).toBe(6)
+  test('模板清单读不到：格子按内置的出（冷站 8 个，空压站不含分集水器和末端），编辑器照常', async () => {
+    await open({ library: null, cold: true })
+    expect($('twin-lib-tiles').querySelectorAll('[data-template]').length).toBe(8)
   })
   test('/ 跳到搜索框；搜位号只剩那一台；搜不到写「没有找到」+ 设备配置 ↗', async () => {
     await open()
@@ -122,6 +123,19 @@ describe('示意图元：加、删、再来一个（§4.3、§4.6）', () => {
     const o = await save()
     expect(o.assets.add).toEqual([{ id, template: 'tank.vertical', name: '储气罐' }]); expect(o.views['2d'].nodes[id]).toEqual(xy(cv, id))
     expect(Object.keys(o.views['2d'].nodes)).toEqual(expect.arrayContaining(Object.keys(pos)))   // 第一次放先固化整张图
+  })
+  test('冷站：分集水器、末端从格子放上图，存出去带模板；重新打开还在，类型没变', async () => {
+    const { cv } = await open({ library: null, cold: true })
+    await keyTile('header.water'); await keyTile('zone.ahu')
+    const o = await save(), ids = newIds(cv)
+    expect(o.assets.add.map((a) => [a.template, a.name])).toEqual([['header.water', '分集水器'], ['zone.ahu', '空调末端']])
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+    const again = await open({ library: null, cold: true, draft: o })
+    expect(newIds(again.cv).sort()).toEqual([...ids].sort()); expect(ids.map((id) => again.cv.props('layout').devices.find((d) => d.id === id).type).sort()).toEqual(['water_header', 'zone'])
+  })
+  test('空压站的左栏不出分集水器、末端：放上去整张图会换成冷站画法', async () => {
+    await open({ library: null }); const t = [...$('twin-lib-tiles').querySelectorAll('[data-template]')].map((b) => b.dataset.template)
+    expect(t).toContain('tank.vertical'); expect(t).not.toContain('header.water'); expect(t).not.toContain('zone.ahu')
   })
   test('改名改的是 assets.add 那一项；Del 真删除（存出去没有它），⌘Z 回来；本站设备 Del 还是隐藏', async () => {
     const { cv } = await open()

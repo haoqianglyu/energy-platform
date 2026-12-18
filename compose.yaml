@@ -177,6 +177,7 @@ services:
       PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}   # 1 = 发布点表时另拦规范 error 级（缺类别必填测点）；0 = 发布判定同合并前
       CUSTOM_POINTS: ${CUSTOM_POINTS:-0}   # x_ 自定义点可发布（newco/registry.py，P2-32）：0 = x_ 点照旧报「不在标准 key 字典」
       PROFILE_AI_IMPORT: ${PROFILE_AI_IMPORT:-0}   # 点表 AI 导入（newco/api_admin_import.py，P2-28a）：0 = 上传 / 任务列表 / 详情 / 取消接口整组 404，/api/admin/me 不带 profile_ai_import
+      PROFILE_IMPORT_CARDS: ${PROFILE_IMPORT_CARDS:-0}   # 点表 AI 导入核对时少点几下（newco/import_cards.py）：1 = 整表字节序一次确认、自定义点提示合成一条、量程两遍不一致不用确认；0 = 逐格确认，同合并前
       POINT_TYPES_EXT: ${POINT_TYPES_EXT:-0}   # 点表 uint32 / int32 和按位取值 bit（newco/registry.py，P2-27a）：0 = 发布校验和上传预演报「暂不支持」、拼配置包时也拦、前端不给 ext 模板；打开前用到新类型的网关先手工升级。configd 不用；collector 按本地 YAML 解 bit 读的是它自己进程的同名变量
       ADMIN_STATION_ADDRESS_EDIT: ${ADMIN_STATION_ADDRESS_EDIT:-0}   # 管理平台改项目地址 + 所在市（newco/api_admin.py project_address）：0 = 接口 404、/api/admin/me 不带 station_address_edit、项目详情不出「修改地址」；打开前先跑迁移 99zza（api 写 station.address / city_code 的权限）
       AUTOMATION_RULES: ${AUTOMATION_RULES:-0}   # 提醒类规则的接口（newco/api_admin_rules.py，自动化 A 期 R4）：0 = 整组 404、/api/admin/me 不带 automation；打开前先跑迁移 99zzd

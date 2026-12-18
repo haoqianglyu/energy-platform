@@ -10,7 +10,7 @@
   "gateway.sbc": {"type": "gateway", "ports": []},
   "generic.card": {"type": "sensor", "ports": []},
   "header.air": {"type": "header", "ports": ["a", "b", "b2", "b3", "b4"]},
-  "header.water": {"type": "water_header", "ports": ["in1", "in2", "out1", "out2", "bp"]},
+  "header.water": {"type": "water_header", "ports": ["in1", "in2", "in3", "in4", "out1", "out2", "out3", "out4", "bp"]},
   "lora_gw.indoor": {"type": "lora_gw", "ports": []},
   "lora_node.rs485": {"type": "module", "ports": []},
   "manifold.block": {"type": "header", "ports": ["in", "out1", "out2", "out3", "out4"]},

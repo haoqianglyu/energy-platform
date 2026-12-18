@@ -189,6 +189,16 @@ def parse_range(v) -> tuple[float, float] | None:
     return (float(m[1]), float(m[2])) if m else None
 
 
+def range_off(text, key: str, scale: float) -> tuple[float, float] | None:
+    """量程乘倍率后离这类测点的常见值太远 → (低, 高)，否则 None（没写、认不出、没有常见值的也是 None）。"""
+    rng, nom = parse_range(text), NOMINAL.get(key)
+    if rng and nom:
+        lo, hi = sorted((rng[0] * scale, rng[1] * scale))
+        if not lo <= nom <= hi or hi > nom * 1000:
+            return lo, hi
+    return None
+
+
 def _custom_key(name, addr, i: int, used: set) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", str(name or "").lower()).strip("_")
     base = slug if len(slug) >= 2 else (re.sub(r"[^a-z0-9]", "_", f"r{addr}") if addr is not None else f"row{i + 1}")   # r-1 → r_1
@@ -304,11 +314,8 @@ def check_row(i: int, row: dict, mode: str | None, ks: dict, used: set) -> tuple
     point.update(scale=scale, unit=(unit or "")[:32])
 
     # 数值范围
-    rng, nom = parse_range(_v(row, "range")), NOMINAL.get(point["key"])
-    if rng and nom:
-        lo, hi = sorted((rng[0] * scale, rng[1] * scale))
-        if not lo <= nom <= hi or hi > nom * 1000:
-            out.append(issue("range_off", "warn", i, "scale", f"量程乘倍率后是 {lo:g}–{hi:g} {unit}，这类测点通常在 {nom:g} 附近，倍率可能不对"))
+    if off := range_off(_v(row, "range"), point["key"], scale):
+        out.append(issue("range_off", "warn", i, "scale", f"量程乘倍率后是 {off[0]:g}–{off[1]:g} {unit}，这类测点通常在 {NOMINAL[point['key']]:g} 附近，倍率可能不对"))
 
     # 字节序：原文没写的不猜
     order_raw = _v(row, "order")

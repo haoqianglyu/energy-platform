@@ -26,9 +26,21 @@
 - `GET /api/admin/assets`、`GET /api/admin/assets/{id}` 和改台账状态的几个接口：开关 `MODEL_SPEC` 开时多 `spec: {id, model_no} | null`；`GET /api/admin/devices` 每行多 `spec`（规格完整型号或 null）。开关关时和以前一样。
 - 配入传感器 `form.access`：`lora_direct`（要网关和总线）、`lora_node`（不接网关）不再 422「待接入线」。
 
+## 2026-12-18 · 点表 AI 导入：核对时少点几下（开关 `PROFILE_IMPORT_CARDS`，默认 0）
+
+- `GET` / `POST /api/admin/profile-imports/{import_id}/review` 响应多 `cards`（开关关时恒为 `[]`，其余字段和以前一样）。开时最多一张：整表字节序。
+- `POST …/review` 请求体多可选 `card: {id: "order", gsig, v}`，和 `cells` 二选一；`gsig` 对不上 → 409，开关关时带 `card` → 422。
+- 开关开时另有两处变化：「自定义点开关没开」从每行一条合成整表一条（`row: null, field: "key"`）；量程两遍不一致不再要求确认（两遍对倍率的判断不同、或像是把倍率写进了量程格的除外）。
+- 卡里 `by_hand`：`read` 的值全是人逐格改出来的，不是 AI 读到的。
+
 ## 2026-12-18 · 登录可选「保持登录」
 
 - `POST /api/auth/login` 多一个选填 `remember`（默认 false）：true 时会话和 cookie 有效 `REMEMBER_DAYS` 天（默认 30），false 时照旧 `SESSION_HOURS` 小时（默认 12）。改密码、停用账号照旧立刻清会话。
+
+## 2026-12-18 · 操作日志默认不列系统账号的登录
+
+- `GET /api/admin/audit`、`GET /api/admin/audit/export`：多一个选填 `system`（默认 false）。false 时不列系统账号（`ai-agent` 巡检、`ai-chat` 问答）**登录成功**的记录；登录失败照常列，`mine=1` 不受影响。要和以前一样全列，传 `system=1`。
+- 导出 CSV 里 `auth.*` 行的「对象」写登录名，不再是账号 id（列表接口的 `target_id` 没变）。
 
 ## 2026-12-17 · 已装设备的额定值跟着型号规格走（开关 `MODEL_SPEC`，默认 0；关时接口和以前一样）
 

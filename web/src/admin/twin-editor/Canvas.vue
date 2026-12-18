@@ -335,6 +335,9 @@ const pd = shallowRef(null)
 function portDown(a, e) {
   if (props.preview || e.button !== 0 || space.value) return
   e.preventDefault(); e.stopPropagation()
+  // 口挨得近时点击圈会互相盖住（分集水器 18 px 一个）：同一台上按离指针最近的口算
+  const g = at(e), far = (q) => Math.hypot(q.x - g[0], q.y - g[1])
+  for (const q of shownAnchors.value) if (q.dev === a.dev && far(q) < far(a)) a = q
   if (!a.free.length) return
   pd.value = { a, port: a.free[0], cur: at(e), snap: null, ok: false }
   listen(true)

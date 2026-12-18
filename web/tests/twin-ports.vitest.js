@@ -41,6 +41,12 @@ describe('接口位置表（§4.6、§4.8：模板加了接口而表里没有 �
     expect(anchorsOf({ id: 'ch', template: 'chiller.screw', type: 'chiller' }, [0, 0], { w: 196, h: 106 }).map((a) => [a.x, a.y, a.label]))
       .toEqual([[-98, 24, '冷冻水进'], [98, 24, '冷冻水出'], [-98, -24, '冷却水进'], [98, -24, '冷却水出']])
   })
+  test('分集水器 4 进 4 出加旁通：每个口各占一处、都在占位以内，隔得开；原来两进两出的位置没动', () => {
+    const h = { id: 'sh', template: 'header.water', type: 'water_header' }, b = box2D(h, false), as = anchorsOf(h, [0, 0], b)
+    expect(as.map((a) => a.ports)).toEqual([['in1'], ['in2'], ['in3'], ['in4'], ['out1'], ['out2'], ['out3'], ['out4'], ['bp']])
+    for (const s of ['in', 'out']) { const ys = as.filter((a) => a.side === s).map((a) => a.y).sort((x, y) => x - y); for (const y of ys) expect(Math.abs(y)).toBeLessThan(b.h / 2); ys.slice(1).forEach((y, i) => expect(y - ys[i]).toBeGreaterThanOrEqual(18)) }
+    expect(['in1', 'in2', 'out1', 'out2', 'bp'].map((p) => portOffset(h, p, b)[1])).toEqual([-20, 20, -20, 20, 0])
+  })
   test('一进一出：过滤器、冷干机、球阀是；储气罐、总管、车间不是', () => {
     expect(inlinePorts({ template: 'filter.line' })).toEqual({ in: 'in', out: 'out' })
     expect(inlinePorts({ template: 'valve.vent' })).toEqual({ in: 'a', out: 'b' })

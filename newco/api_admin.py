@@ -510,8 +510,9 @@ AUDIT_FAIL_RESULTS = ("failed", "denied")   # 「失败」= 库里的 failed + d
 
 
 def audit_filters(conds: list, args: dict, customer: bool, *, category: str | None, result: str | None, actor: str | None,
-                  full_sql: str | None = None) -> None:
+                  full_sql: str | None = None, system: bool = True) -> None:
     """类别 / 结果 / 操作人三个筛选（纯逻辑，单测直接测）：只往 conds 里追加 AND 条件，不会放宽范围。
+    system=False：不要系统账号（audit.SYSTEM_LOGINS）登录成功的行，每小时都有、会把别的记录冲掉；它们登录失败照常列。
     full_sql：按行判定「这一行是否按平台 / 服务商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
     if category:
         if (category not in AUDIT_CATEGORIES or (category == "ai" and not agent_chat.enabled())   # ai（P2-12a）、automation（自动化 A 期 R4）：
@@ -534,6 +535,9 @@ def audit_filters(conds: list, args: dict, customer: bool, *, category: str | No
             conds.append("l.actor_role <> 'platform_admin'")
         elif full_sql and full_sql != "TRUE":   # 混合角色：按客户侧展示的那些行同样不许按平台操作人登录名命中
             conds.append(f"({full_sql} OR l.actor_role <> 'platform_admin')")
+    if not system:
+        args["system_logins"] = list(audit_labels.SYSTEM_LOGINS)
+        conds.append("NOT (l.action = 'auth.login' AND l.result = 'ok' AND l.actor_login = ANY(%(system_logins)s))")
 
 
 def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
@@ -583,14 +587,15 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 
 def _audit_where(P: authz.Principal, *, mine: bool, agent_id, target_type, target_id, station_id, action,
-                 since, until, category, result, actor) -> tuple[str, dict, bool, str]:
+                 since, until, category, result, actor, system: bool = False) -> tuple[str, dict, bool, str]:
     """列表和导出共用的 WHERE（范围 + 全部筛选）→ (where, args, 纯客户侧, 按行完整展示 SQL)。"""
     conds, args, strip = audit_scope(P, mine)
     full = audit_full_view(P, mine)
     since, until = _aware(since), _aware(until)
     if since and until and until <= since:
         raise ApiError(400, "until 必须晚于 since", code="invalid_time_range")
-    audit_filters(conds, args, strip, category=category, result=result, actor=actor, full_sql=full)
+    audit_filters(conds, args, strip, category=category, result=result, actor=actor, full_sql=full,
+                  system=system or mine)   # 我的账号：只看本人，不去掉
     if agent_id is not None:
         if strip:
             raise HTTPException(400, "agent_id filter not available")
@@ -615,6 +620,8 @@ def customer_view(it: dict) -> dict:
         it.pop(k, None)
     if it.get("actor_role") == "platform_admin":
         it["actor_login"], it["actor_id"] = PLATFORM_ACTOR_LABEL, None
+        if (it.get("action") or "").startswith("auth."):   # 登录失败的详情里带登录名
+            (it.get("detail") or {}).pop("login", None)
     return it
 
 
@@ -638,6 +645,7 @@ def audit_list(request: Request,
                category: str | None = Query(None, max_length=20, description="类别（AUDIT_CATEGORIES）"),
                result: str | None = Query(None, max_length=10, description="ok / fail"),
                actor: str | None = Query(None, max_length=40, description="操作人登录名（包含，不分大小写）"),
+               system: bool = Query(False, description="1 = 连系统账号（巡检、问答）登录成功的记录也列；默认不列"),
                sort: str | None = Query(None, description="-at（默认，时间倒序）/ at（时间正序）"),
                cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，取上一次响应的 next_cursor 原样传回"),
                anchor: str | None = Query(None, max_length=40, description="跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥"),
@@ -655,7 +663,7 @@ def audit_list(request: Request,
         P = authz.principal(c, request)
         where, args, strip, full = _audit_where(P, mine=mine, agent_id=agent_id, target_type=target_type, target_id=target_id,
                                                 station_id=station_id, action=action, since=since, until=until,
-                                                category=category, result=result, actor=actor)
+                                                category=category, result=result, actor=actor, system=system)
         cond = where[len("WHERE "):] if where else None
         cols = f"{AUDIT_COLS}, {full}"
         legacy = not cursor and not anchor and not with_total
@@ -701,7 +709,8 @@ def audit_export(request: Request,
                  target_type: str | None = Query(None, max_length=40), target_id: str | None = Query(None, max_length=80),
                  action: str | None = Query(None, max_length=60),
                  category: str | None = Query(None, max_length=20), result: str | None = Query(None, max_length=10),
-                 actor: str | None = Query(None, max_length=40)):
+                 actor: str | None = Query(None, max_length=40),
+                 system: bool = Query(False, description="同列表的 system")):
     """操作日志导出 CSV（第 17 段）：范围、筛选、字段裁剪和列表完全一样；最多 5000 行，超出 400 不截断；每次导出记 audit.export。"""
     since, until = _aware(since), _aware(until)
     end = until or datetime.now(license.TZ)
@@ -713,7 +722,7 @@ def audit_export(request: Request,
         P = authz.principal(c, request)
         where, args, strip, full = _audit_where(P, mine=False, agent_id=agent_id, target_type=target_type, target_id=target_id,
                                                 station_id=station_id, action=action, since=since, until=until,
-                                                category=category, result=result, actor=actor)
+                                                category=category, result=result, actor=actor, system=system)
         # 一次取 上限+1 行：行数和内容出自同一条查询，不会因计数与取数之间有新写入而超限（Codex 第 17 段）
         rows = c.execute(f"SELECT l.at, l.actor_id, l.actor_login, l.actor_role, l.action, l.target_type, l.target_id, "
                          f"s.name, l.result, l.ip, l.detail, {full} FROM audit_log l LEFT JOIN station s ON s.id = l.station_id "
@@ -724,7 +733,7 @@ def audit_export(request: Request,
         audit(c, request, "audit.export", "audit", None,
               {"filters": {k: v for k, v in {"since": since, "until": until, "agent_id": agent_id, "station_id": station_id,
                                               "target_type": target_type, "target_id": target_id, "action": action,
-                                              "category": category, "result": result, "actor": actor}.items() if v is not None},
+                                              "category": category, "result": result, "actor": actor, "system": system or None}.items() if v is not None},
                "rows": len(rows)}, principal=P)
     head = ["时间", "操作人", "角色", "操作", "动作码", "对象类型", "对象", "项目", "结果", *([] if strip else ["IP"]), "详情"]
     buf = io.StringIO()
@@ -737,6 +746,10 @@ def audit_export(request: Request,
             ip = None
             if role == "platform_admin":
                 login = PLATFORM_ACTOR_LABEL
+                if act.startswith("auth."):
+                    (detail or {}).pop("login", None)
+        if act.startswith("auth."):   # 登录类的对象是账号 id，没人认得：写登录名（脱敏的上面已去掉真名）
+            tid = (detail or {}).get("login") or login or tid
         line = [at.astimezone(license.TZ).strftime("%Y-%m-%d %H:%M:%S"), login, audit_labels.ROLE_LABELS.get(role, role),
                 audit_labels.action_name(act), act, tt, tid, sname, "成功" if res == "ok" else "失败",
                 *([] if strip else [ip]), detail or {}]

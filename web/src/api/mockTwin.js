@@ -84,6 +84,7 @@ const LIB_PTS = { 'compressor.screw': [{ key: 'p_kw', label: '有功功率', uni
 const LIB_TPL = [['compressor.screw', '螺杆空压机', 'compressor', ['out']], ['tank.vertical', '立式储气罐', 'tank', ['in1', 'in2', 'in3', 'out']],
   ['dryer.refrigerated', '冷冻式干燥机', 'dryer', ['in', 'out']], ['filter.line', '管道过滤器', 'filter', ['in', 'out']], ['header.air', '压缩空气总管', 'header', ['a', 'b', 'b2', 'b3', 'b4']],
   ['manifold.block', '分气块', 'header', ['in', 'out1', 'out2', 'out3', 'out4']], ['zone.workshop', '用气车间（示意）', 'workshop', ['a']], ['valve.vent', '放气球阀', 'vent', ['a', 'b']],
+  ['header.water', '分 / 集水器（母管）', 'water_header', ['in1', 'in2', 'in3', 'in4', 'out1', 'out2', 'out3', 'out4', 'bp']], ['zone.ahu', '空调末端 / 用冷区域（示意）', 'zone', ['in', 'out']],
   ['cabinet.control', '联控柜 / 电控柜', 'controller', []], ['shelf.pegboard', '洞洞板货架', 'part', []]]
   .map(([name, label, type, ports]) => ({ name, label, type, ports, points: LIB_PTS[name] || [], extra_points: false, band: type === 'tank' }))
 // 本站测点（F4b 绑点位下拉）：模拟空压站的电表、采集模块、车间流量计、冷干机。值照看板模拟

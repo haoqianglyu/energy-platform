@@ -52,6 +52,9 @@ def audit(c, request, action: str, target_type: str = "", target_id=None, detail
     return row[0]
 
 
+# 系统自己用的账号（巡检、问答）：登录成功每小时都有，操作日志默认不列（带 system=1 才列）；登录失败照常列
+SYSTEM_LOGINS = ("ai-agent", "ai-chat")
+
 # 动作中文名（第 17 段：操作日志页和 CSV 导出共用；前端不再自带一份）。没收录的动作原样显示动作码。
 ACTION_LABELS = {
     "agent.create": "新建服务商", "agent.update": "修改服务商档案", "agent.disable": "停用服务商", "agent.enable": "启用服务商",

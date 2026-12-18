@@ -223,3 +223,32 @@ test('写坏的区域框：3D 场景不抛错，好的框仍在（#224 Opus 第 
   const z = scene([null, { rect: 5 }, 5, good, { ...good, label: { toString: 0, valueOf: 0 } }]); expect(z.length).toBe(one + 1); expect(z.every((x) => typeof x.label === 'string')).toBe(true)
   expect(() => scene(5)).not.toThrow()
 })
+
+test('分集水器没写接管：接了哪几个口就出哪几根（多了筒体加长，法兰不叠），每根管都画得出来；写了的照写的', () => {
+  const P = (n) => ({ id: `p${n}`, kind: 'pipe', medium: 'chw_s', dn: 200, pa: [`a${n}`, 'out'], pb: ['sh', `in${n}`], a: [`a${n}`, 'out'], b: ['sh', `in${n}`] })
+  const L = (k, params) => ({ devices: [{ id: 'sh', type: 'water_header', name: '分水器', model3d: { type: 'waterHeader', params: { length: 3000, diameter: 600, legHeight: 700, dn: 200, ...params } } },
+    ...Array.from({ length: k }, (_, i) => ({ id: `a${i + 1}`, type: 'zone', name: `末端 ${i + 1}`, model3d: { type: 'airHandler', params: {} } }))],
+  topology: { pipes: [...Array.from({ length: k }, (_, i) => P(i + 1)), { ...P(1), id: 'o', pa: ['sh', 'out4'], pb: ['a1', 'in'], a: ['sh', 'out4'], b: ['a1', 'in'] }] },
+  scene: { place: { sh: { pos: [0, 0] }, ...Object.fromEntries(Array.from({ length: k }, (_, i) => [`a${i + 1}`, { pos: [i * 5000 - 8000, 6000] }])) } } })
+  const mk = (l) => buildScene(l, createLibrary({ theme: 'light' }), {}), sh = (p) => p.devices.get('sh').model
+  const four = mk(L(4)); expect(Object.keys(sh(four).ports)).toEqual(['in1', 'in2', 'in3', 'in4', 'out4']); expect(four.issues).toEqual([])
+  expect(new Set(paths(four).map((x) => x.id)).size).toBe(5)
+  const xs = Object.values(sh(four).ports).map((p) => p.pos.x).sort((a, b) => a - b); xs.slice(1).forEach((x, i) => expect(x - xs[i]).toBeGreaterThan(0.34))   // DN200 法兰外径 340
+  expect(Object.keys(sh(mk(L(1))).ports)).toEqual(['in1', 'out4'])
+  // 9 个口全接：筒体不加长的话间距只有 267 mm，法兰会叠
+  const gap = (m) => { const x = Object.values(m.ports).map((p) => p.pos.x).sort((a, b) => a - b); return Math.min(...x.slice(1).map((v, i) => v - x[i])) }
+  const full = L(4), W = ['in1', 'in2', 'in3', 'in4', 'out1', 'out2', 'out3', 'out4', 'bp']; full.topology.pipes = W.map((p, i) => ({ ...P(1), id: `w${i}`, pa: [`a${(i % 4) + 1}`, 'out'], pb: ['sh', p] }))
+  const nine = sh(mk(full)); expect(Object.keys(nine.ports)).toEqual(W); expect(gap(nine)).toBeGreaterThan(0.34)
+  const none = L(1); none.topology.pipes = []; expect(Object.keys(sh(mk(none)).ports)).toEqual([])   // 一根没接：不画没有的接管
+  // 写死了接管的：照写的、筒体不变；后来又接了没写的口，加在后面
+  const fix = { nozzles: ['bp', 'in1', 'out4'] }, kept = sh(mk(L(1, fix))); expect(Object.keys(kept.ports)).toEqual(['bp', 'in1', 'out4']); expect(gap(kept)).toBeCloseTo((3 - 0.6) / 3, 3)
+  expect(Object.keys(sh(mk(L(2, fix))).ports)).toEqual(['bp', 'in1', 'out4', 'in2'])
+})
+
+test('现有的图只有 st-chiller-01 有分集水器，接管和筒体长度照文件写的，一点不变', () => {
+  for (const [name, f] of Object.entries(SITES)) {
+    const L = f(), hs = (L.devices || []).filter((d) => d.type === 'water_header'); if (name !== 'st-chiller-01') { expect(hs, name).toEqual([]); continue }
+    const P = buildScene(L, createLibrary({ theme: 'light' }), { nodes2d: nodes2dOf(L, layout2D) }); expect(hs).toHaveLength(5)
+    for (const d of hs) { const m = P.devices.get(d.id).model, p = d.model3d.params, ref = createLibrary({ theme: 'light' }).create('waterHeader', p); expect(Object.entries(m.ports).map(([k, v]) => [k, v.pos.toArray()]), d.id).toEqual(Object.entries(ref.ports).map(([k, v]) => [k, v.pos.toArray()])) }
+  }
+})
