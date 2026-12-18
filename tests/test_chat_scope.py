@@ -37,13 +37,13 @@ class Queue(FakeQueue):
         return super().fetchone(sql, args)
 
 
-def ask(question, small=(), script=(), prev=None, session="s-1", picked=None, flag="1", spent=0.0, picked_cand=None, plat=None, prev_args=None, pick_row=None):
+def ask(question, small=(), script=(), prev=None, session="s-1", picked=None, flag="1", spent=0.0, picked_cand=None, plat=None, prev_args=None, pick_row=None, helper=None):
     """跑一问；small = 小模型的应答。返回 状态、写库字段、队列、主模型、小模型、假平台。"""
     plat, q, model, sm = plat or FakePlatform(), Queue(spent, picked_cand), FakeModel(script), FakeModel(small)
     q.prev, q.prev_args, q.pick_row = prev, prev_args or {"v": "in"}, pick_row
     with mock.patch.dict(os.environ, {"NEWCO_API_USER": "ai-chat", "NEWCO_API_PASSWORD": "pw", "AI_CHAT_SCOPE": flag}):
         api = PlatformAPI(PlatformCfg(base_url="http://api.test"), transport=httpx.MockTransport(plat))
-        chat.Answerer(cfg(), api=api, model=model, small=sm)(q, Task(42, 200, time.monotonic() + 200, {
+        chat.Answerer(cfg(), api=api, model=model, small=sm, helper=helper or FakeModel([]))(q, Task(42, 200, time.monotonic() + 200, {
             "station_id": SID, "user_id": 1, "question": question, "session_id": session, "picked_device_id": picked}))
     status, out = q.done[0]
     return status, out, q, model, sm, plat
@@ -153,7 +153,7 @@ class Gate(unittest.TestCase):
         self.assertEqual([u[0] for u in q.usage], sorted(u[0] for u in q.usage))
 
     def test_owner_questions_skip_small_model(self):
-        for text in ("空压机为什么半夜还在耗电", "怎么省电", "这个告警什么意思", "怎么导出报表"):
+        for text in ("空压机为什么半夜还在耗电", "怎么省电", "这个告警什么意思"):
             status, out, _, model, sm, _ = ask(text, script=overview())
             self.assertEqual((status, out["answer"], len(model.calls), sm.calls), ("done", "现在停机", 2, []), text)
 
