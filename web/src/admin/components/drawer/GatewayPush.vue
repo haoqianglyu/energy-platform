@@ -3,6 +3,7 @@
 // 接口 GET/POST /api/admin/gateways/{id}/config-push、config-rollback。CONFIG_PUSH 关时整组 404 → 只显示「未开启」；客户侧 403 → 整块不出。
 // 有进行中的任务时每 5 秒刷新一次，进入终态就停。
 import { ref, computed, watch, onUnmounted } from 'vue'
+import SuggestInput from '@/components/form/SuggestInput.vue'
 import { Send, Undo2 } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import ConfirmDanger from '../ConfirmDanger.vue'
@@ -101,8 +102,7 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
       <div v-if="canW" class="flex flex-wrap items-center gap-2" data-testid="gw-push-actions">
         <Button size="sm" :disabled="!!blocked || !!live || !!pushWhy" :title="pushWhy" data-testid="gw-push-btn" @click="open('push')"><Send />下发最新版本</Button>
         <template v-if="st.running_seq != null || rollbackSeqs.length">
-          <input v-model.number="toSeq" type="number" min="1" list="gw-rb-seqs" placeholder="回滚到 #" class="h-8 w-24 rounded-md border bg-background px-2 text-sm tabular-nums" aria-label="回滚到的版本序号（必须曾经生效过）" data-testid="gw-rollback-seq" />
-          <datalist id="gw-rb-seqs"><option v-for="n in rollbackSeqs" :key="n" :value="n" /></datalist>
+          <SuggestInput v-model.number="toSeq" type="number" min="1" :options="rollbackSeqs" placeholder="回滚到 #" class="h-8 w-24 px-2 tabular-nums max-md:h-10 max-md:text-base" aria-label="回滚到的版本序号（必须曾经生效过）" data-testid="gw-rollback-seq" />
           <Button size="sm" variant="outline" :disabled="!!blocked || !!live || !Number.isInteger(toSeq) || toSeq < 1" data-testid="gw-rollback-btn" @click="open('rollback')"><Undo2 />回滚</Button>
         </template>
         <span v-if="live" class="text-xs text-muted-foreground">有任务进行中，完成后才能再下发</span><span v-else-if="pushWhy" class="text-xs text-muted-foreground" data-testid="gw-push-why">{{ pushWhy }}</span>

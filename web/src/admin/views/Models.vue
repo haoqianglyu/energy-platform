@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import Combobox from '@/components/form/Combobox.vue'
+import SuggestInput from '@/components/form/SuggestInput.vue'
 import FacetFilter from '../components/FacetFilter.vue'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
 import { api, errText } from '../api.js'
@@ -450,7 +451,7 @@ const field = 'flex flex-col gap-1.5'
         <div class="grid gap-4 sm:grid-cols-2">
           <div :class="field"><label :class="label" for="cd-name">名称</label><Input id="cd-name" v-model="cd.f.name" maxlength="40" placeholder="如 冷却塔" /></div>
           <div :class="field"><label :class="label" for="cd-code">编码</label><Input id="cd-code" v-model="cd.f.code" maxlength="40" placeholder="如 cooling_tower" class="font-mono" :disabled="cd.locked" /></div>
-          <div :class="field"><label :class="label" for="cd-group">分组</label><Input id="cd-group" v-model="cd.f.group_name" maxlength="20" list="cd-groups" placeholder="冷站 / 空压站 / 电气…" /><datalist id="cd-groups"><option v-for="g in groups" :key="g" :value="g" /></datalist></div>
+          <div :class="field"><label :class="label" for="cd-group">分组</label><SuggestInput id="cd-group" v-model="cd.f.group_name" maxlength="20" :options="groups" placeholder="冷站 / 空压站 / 电气…" /></div>
           <div :class="field"><label :class="label" for="cd-sort">排序</label><Input id="cd-sort" v-model="cd.f.sort" type="number" min="0" class="tabular-nums" /></div>
           <div :class="field" class="sm:col-span-2"><span :class="label">角色</span>
             <div class="inline-flex w-fit flex-wrap rounded-lg bg-muted p-1" role="radiogroup" :aria-disabled="cd.locked"><button v-for="(t, v) in ROLE" :key="v" type="button" role="radio" :aria-checked="cd.f.role === v" :disabled="cd.locked" :class="[segBtn(cd.f.role === v), cd.locked && 'cursor-not-allowed opacity-60']" @click="cd.f.role = v">{{ t }}</button></div>

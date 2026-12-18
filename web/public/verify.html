@@ -29,14 +29,17 @@
   th:first-child, td:first-child { text-align:left; }
   th { color:var(--muted); font-weight:500; }
   .bad { color:#e34948; }
-  select { font:inherit; }
+  .seg { display:inline-flex; border:1px solid var(--grid); border-radius:6px; overflow:hidden; vertical-align:middle; }
+  .seg button { font:inherit; border:0; background:var(--surface); color:var(--ink2); padding:4px 10px; min-height:32px; cursor:pointer; }
+  .seg button + button { border-left:1px solid var(--grid); }
+  .seg button[aria-pressed="true"] { background:var(--ink); color:var(--plane); }
 </style>
 </head>
 <body>
 <h1>空压站模拟 · 实时曲线</h1>
 <div class="sub">模拟器 → collector → MQTT → ingest → TimescaleDB → api。仅用于验证链路，不是正式看板。</div>
 <div class="bar">
-  <label>时间窗 <select id="win"><option value="5">5 分钟</option><option value="10" selected>10 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select></label>
+  <span>时间窗 <span class="seg" id="win" role="group" aria-label="时间窗" data-value="10"><button type="button" data-m="5" aria-pressed="false">5 分钟</button><button type="button" data-m="10" aria-pressed="true">10 分钟</button><button type="button" data-m="30" aria-pressed="false">30 分钟</button><button type="button" data-m="60" aria-pressed="false">60 分钟</button></span></span>
   <span id="status">加载中…</span>
 </div>
 
@@ -75,13 +78,17 @@ power.setOption(baseOption(POWER, "kW", 0, v => Math.ceil(v.max / 10) * 10));
 press.setOption(baseOption(PRESS, "MPa", 0.4, 0.9));
 addEventListener("resize", () => { power.resize(); press.resize(); });
 
+let reqSeq = 0, applied = 0, gen = 0;   // 换时间窗、2 秒定时刷新可能重叠：比已画的旧、或发出后换过时间窗（gen 变了）的响应不画
 async function refresh() {
-  const minutes = document.getElementById("win").value;
+  const my = ++reqSeq, g = gen;
+  const minutes = document.getElementById("win").dataset.value;
   const keys = [...POWER, ...PRESS].map(d => d[0]).join(",");
   try {
     const [s, l] = await Promise.all([
       fetch(`/api/series?points=${keys}&minutes=${minutes}`).then(r => r.json()),
       fetch(`/api/latest`).then(r => r.json())]);
+    if (my < applied || g !== gen) return;
+    applied = my;
     // 质量非 GOOD 的点不画（显示为断线）
     const toData = k => (s.series[k]?.data || []).map(([t, v, q]) => [t, q === "GOOD" ? v : null]);
     power.setOption({ series: POWER.map(([k]) => ({ data: toData(k) })) });
@@ -93,10 +100,17 @@ async function refresh() {
     const last = l.length ? new Date(Math.max(...l.map(r => Date.parse(r.time)))) : null;
     document.getElementById("status").textContent = last ? `最新数据 ${last.toLocaleTimeString()}，每 2 秒刷新` : "暂无数据";
   } catch (e) {
+    if (my < applied || g !== gen) return;
     document.getElementById("status").textContent = "请求失败：" + e;
   }
 }
 refresh();
+document.getElementById("win").addEventListener("click", (e) => {   // 时间窗：自己的分段按钮，不用原生下拉
+  const b = e.target.closest("button[data-m]"); if (!b) return;
+  e.currentTarget.dataset.value = b.dataset.m; gen++;
+  for (const x of e.currentTarget.querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+  refresh();
+});
 setInterval(refresh, 2000);
 </script>
 </body>
