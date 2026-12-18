@@ -367,7 +367,7 @@ describe('问题清单 / 纯函数', () => {
     expect(await show({ status: 'active', gateway: { age_s: 3 } })).toEqual(['bg-success', 'ok', '3 秒前'])
     expect(await show({ status: 'active', gateway: { age_s: 125 } })).toEqual([null, 'dead', '2 分钟前 · 没更新'])
     expect(await show({ status: 'active', gateway: { age_s: null } })).toEqual([null, 'dead', '超过 1 小时没更新'])
-    expect(await show({ status: 'pending', gateway: { age_s: null } })).toEqual(['bg-muted-foreground', 'ok', '网关还没报过数据'])
+    expect(await show({ status: 'pending', gateway: { age_s: null } })).toEqual(['bg-muted-foreground', 'ok', '最近 1 小时没有数据'])
   })
   test('实时数据 403（没开通 / 看不到）不再每 5 秒重试；取得到时每 5 秒刷新', async () => {
     as('viewer'); twinApi(STATUS({ can_edit: false }))

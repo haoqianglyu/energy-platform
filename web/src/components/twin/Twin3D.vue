@@ -936,8 +936,10 @@ function refit(animate = true) {
   S.homeDist = f.pos.distanceTo(f.target)
   if (props.cruise && S.shot >= 0 && S.shotList[S.shot]) return S.shotList[S.shot].run()
   // 点着某个视角时画框变了（转屏、拉窗口）：照这个视角重新取景，不跳回总览
+  if (curView.value && !shownViews.value.some((v) => v.id === curView.value)) curView.value = 'home'   // 窄画框没有俯视、正面：回总览，不留一个没有按钮的视角
   const run = curView.value && curView.value !== 'home' && S.viewRun?.get(curView.value)
   if (run) { run(); if (!animate && S.fly) { const g = S.fly; S.fly = null; jump(g) } return }
+  if (!animate) S.fly = null   // 点了「总览」还在飞时画框变了：旧的目标作废
   animate ? startFly(f) : jump(f)
 }
 function dispose() {
