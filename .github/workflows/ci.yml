@@ -204,7 +204,7 @@ jobs:
     runs-on: ubuntu-latest
     # 检查本身按 MOBILE_CONCURRENCY 并发开页后，本机全量从约 15 分钟降到约 4 分钟（一页一页跑时 CI 要 15–17 分钟，#110 临时放宽到 30）；
     # 20 分钟 = 装依赖和 Chromium 的几分钟 + 检查本身 + 清单继续变长的余量。真超时先查是不是并发被设成了 1 或页面卡住
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: web

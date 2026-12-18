@@ -1,6 +1,6 @@
 // 全景悬浮件排版检查：内嵌（/pano）和全屏演示（/pano/show），在常见电脑 / 平板 / 手机宽度下逐个量：
 // ① 悬浮件里的字没有断行（每段文字只占一行）；② 悬浮件两两不重叠；③ 不伸出全景画面、内容没被裁掉；④ 该有的件都在（不能靠藏起来过关）。
-// 手机宽度另外打开统计抽屉再量一遍。mobile-overflow 只量手机视口的横向溢出，中间宽度的断字和重叠量不到，所以单独一份。
+// 窄屏另外打开统计抽屉再量一遍；全屏演示再换一个很长的项目名量一遍（⑤ 要用省略号收住，不挤别的件）。mobile-overflow 只量手机视口的横向溢出，中间宽度的断字和重叠量不到，所以单独一份。
 //   cd web && node tests/e2e/pano-layout.e2e.mjs      # 自己起 dev server（CI 跟在 test:mobile 后面跑）
 //   BASE=http://localhost:5173 SHOTS=/tmp/x ...       # 用现成的 dev server；每个组合存一张截图
 //   GPU=1 ...                                          # 本机有显卡时：3D 照常画，截图里有画面（默认停画，只量排版）
@@ -13,7 +13,7 @@ import { chromium } from 'playwright'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SHOTS = process.env.SHOTS || '', FAILED = join(HERE, 'shots-failed')
-const DESKTOP = [[1920, 1080], [1728, 1000], [1536, 730], [1440, 800], [1366, 660], [1280, 640], [1024, 768], [768, 1024]]
+const DESKTOP = [[1920, 1080], [1728, 1000], [1536, 730], [1440, 800], [1366, 660], [1280, 640], [1024, 768], [768, 1024], [1440, 800]]   // 最后再拉宽回来：收进抽屉的统计面板要自己回到右边
 const PHONE = [[390, 844]]
 const MODES = [['embed', '/pano'], ['show', '/pano/show']]
 
@@ -31,12 +31,12 @@ async function devServer() {
 }
 
 /** 在页面里量，返回问题列表（空 = 通过） */
-export const measure = ({ phone, compact, drawer }) => {
+export const measure = ({ phone, compact, drawer, long }) => {
   const root = document.querySelector('.pano'), R = root.getBoundingClientRect(), out = []
   const seen = (el) => el && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && el.getBoundingClientRect().width > 0
   const names = { 品牌: '.pn-brand', 页签: '.views', 右上按钮: '.right', 大数字: '.hero .big', 大数字标题: '.hero .cap', 大数字说明: '.hero .line:not(.dim)', 大数字说明2: '.hero .line.dim', 标签: '.chips', 统计面板: '.side', 图例: '.lg', 机位条: '.shots', 更新时间: '.upd' }
-  const must = compact ? ['品牌', '右上按钮', '大数字', '机位条'] : ['品牌', '右上按钮', '大数字', '图例', '机位条', '更新时间']
-  if (drawer) must.push('统计面板')
+  const must = ['品牌', '右上按钮', '大数字', '大数字标题', '大数字说明', '大数字说明2', '机位条', ...(compact ? [] : ['页签', '标签', '统计面板', '图例', '更新时间'])]
+  if (compact && drawer) must.push('统计面板')
   if (![...root.querySelectorAll('.sim')].some(seen)) out.push('没有「模拟数据」标注')
   const box = {}
   for (const [n, sel] of Object.entries(names)) {
@@ -63,13 +63,17 @@ export const measure = ({ phone, compact, drawer }) => {
     if (drawer && [ks[i], ks[j]].includes('统计面板')) continue   // 抽屉本来就盖在画面下半部分上
     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${ks[i]} 和 ${ks[j]} 重叠`)
   }
+  if (long) {   // 项目名换成很长的：要真的放不下，并且用省略号收住
+    const el = root.querySelector('.pn-brand .name')
+    if (el.scrollWidth <= el.clientWidth || getComputedStyle(el).textOverflow !== 'ellipsis' || getComputedStyle(el).overflowX === 'visible') out.push('长项目名没有用省略号收住')
+  }
   return out
 }
 
 const { base, stop } = await devServer()
-const browser = await chromium.launch({ args: process.env.GPU ? ['--use-angle=metal', '--enable-gpu'] : [] })
-let bad = 0, n = 0
+let bad = 0, n = 0, browser
 try {
+  browser = await chromium.launch({ args: process.env.GPU ? ['--use-angle=metal', '--enable-gpu'] : [] })
   // 四个组（电脑 / 手机 × 内嵌 / 全屏）互不相干，各开一页同时量
   const groups = [[DESKTOP, false], [PHONE, true]].flatMap(([sizes, phone]) => MODES.map(([mode, path]) => ({ sizes, phone, mode, path })))
   await Promise.all(groups.map(async ({ sizes, phone, mode, path }) => {
@@ -87,24 +91,30 @@ try {
     await page.goto(`${base}${path}?q=low`)
     await page.waitForSelector('.pano[data-ready]', { timeout: 120000 })
     await page.waitForTimeout(1300)   // 看板页头是异步出来的，内嵌高度每秒重量一次
-    const check = async (w, h, drawer) => {
+    const check = async (w, h, drawer, long = false, mark = '') => {
       await page.waitForTimeout(300)   // 等换版式、画布跟着改大小
-      const probs = await page.evaluate(measure, { phone, compact: w < 1000, drawer }), tag = `${mode}-${w}${drawer ? '-drawer' : ''}`
+      const probs = await page.evaluate(measure, { phone, compact: w < 1000, drawer, long }), tag = `${mode}-${w}${drawer ? '-drawer' : ''}${long ? '-long' : ''}${mark}`
       n++
       if (probs.length) bad++
       console.log(`${probs.length ? 'FAIL' : 'ok  '} ${tag}${probs.length ? '\n     ' + probs.join('\n     ') : ''}`)
       const dir = SHOTS || (probs.length ? FAILED : '')
       if (dir) { await mkdir(dir, { recursive: true }); await page.screenshot({ path: join(dir, `pano-${tag}.png`) }) }
     }
-    for (const [w, h] of sizes) {
+    for (const [i, [w, h]] of sizes.entries()) {
       await page.setViewportSize({ width: w, height: h })
-      await check(w, h, false)
+      await check(w, h, false, false, i && w > sizes[i - 1][0] ? '-back' : '')
       const toggle = page.getByRole('button', { name: '统计', exact: true })
       if (w < 1000 && !(await toggle.count())) { bad++; n++; console.log(`FAIL ${mode}-${w} 没有「统计」按钮`) }
       if (await toggle.count()) { await toggle.click(); await check(w, h, true); await toggle.click() }
+      if (mode === 'show') {   // 全屏演示左上角是项目名：换成很长的再量一遍，量完换回来
+        const name = page.locator('.pn-brand .name'), old = await name.textContent()
+        await name.evaluate((el) => { el.textContent = '某某农业机械制造（中国）有限公司第二生产基地一期二期联合厂房能源管理项目'.repeat(4) })
+        await check(w, h, false, true)
+        await name.evaluate((el, t) => { el.textContent = t }, old)
+      }
     }
     await ctx.close()
   }))
-} finally { await browser.close(); stop() }
+} finally { await browser?.close(); stop() }
 console.log(bad ? `全景排版：${n} 个组合里 ${bad} 个有问题` : `全景排版：${n} 个组合全部通过`)
 process.exit(bad ? 1 : 0)
