@@ -7,7 +7,7 @@
 // 搜不到：「没有找到『xx』。新设备要先在设备配置里录入」+ 设备配置 ↗（§4.7）。
 // 拖动本身交给画布（grab → Canvas.startLib），这里只抛事件、不碰改动层。文字、区域框随 F3 出。
 import { ref, computed, watch } from 'vue'
-import { Search, Check, Plus, EyeOff, ExternalLink, Cylinder, Funnel, RectangleHorizontal, Split, Factory, ArrowRightLeft, Box, Fan, Snowflake, Gauge, Server, Type, SquareDashed } from '@lucide/vue'
+import { Search, Check, Plus, EyeOff, ExternalLink, Cylinder, Funnel, RectangleHorizontal, Split, Factory, ArrowRightLeft, Box, Fan, Snowflake, Gauge, Server, Type, SquareDashed, Waypoints, AirVent } from '@lucide/vue'
 import { libraryView } from './library.js'
 
 const props = defineProps({ tool: { type: String, default: 'select' }, auto: Object, layout: Object, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
@@ -22,7 +22,7 @@ const stations = computed(() => {
 })
 const vw = computed(() => libraryView({ stations: stations.value, unplaced: props.unplaced, hidden: props.hidden, tiles: props.tiles, q: q.value }))
 const ICON = { compressor: Fan, tank: Cylinder, filter: Funnel, dryer: Snowflake, header: RectangleHorizontal, workshop: Factory, vent: ArrowRightLeft, sensor: Gauge, meter: Gauge, controller: Server, panel: Server }
-const TILE_ICON = { 'tank.vertical': Cylinder, 'filter.line': Funnel, 'header.air': RectangleHorizontal, 'manifold.block': Split, 'zone.workshop': Factory, 'valve.vent': ArrowRightLeft }
+const TILE_ICON = { 'tank.vertical': Cylinder, 'filter.line': Funnel, 'header.air': RectangleHorizontal, 'manifold.block': Split, 'zone.workshop': Factory, 'valve.vent': ArrowRightLeft, 'header.water': Waypoints, 'zone.ahu': AirVent }
 // F3b：文字、区域框不拖，点一下就是换到那个工具
 const markTiles = computed(() => [{ k: 'note', label: '文字', key: 'T', icon: Type }, { k: 'area', label: '区域框', key: 'R', icon: SquareDashed }].filter((t) => t.label.includes(q.value.trim())))
 const picked = (id) => id === props.selected || props.group.includes(id)

@@ -59,6 +59,7 @@ export function roundedPath(pts, r = 0.025) {
   return path
 }
 
+const WATER_PORTS = ['in1', 'in2', 'in3', 'in4', 'out1', 'out2', 'out3', 'out4', 'bp']
 export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
   if (lod === 'auto') lod = layout.devices.length > 60   // 小场景（实验台几十件）不换代理盒，小件在全景里也认得出
   const sc = layout.scene || {}
@@ -78,6 +79,10 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     if (d.model3d.type === 'airTank') {   // 管路接的是 in1…inN（自动图几台空压机各一个进口）→ 罐建出这么多个进口
       const n = Math.max(0, ...(layout.topology?.pipes || []).flatMap((p) => [p.pa, p.pb]).filter((e) => e[0] === d.id && /^in\d+$/.test(e[1])).map((e) => +e[1].slice(2)))
       if (n) params = { ...params, inlets: n }
+    }
+    if (d.model3d.type === 'waterHeader') {   // 接了哪几个口就出哪几根管，一个没接就没有；写死的接管照写的，后来又接了别的口就加在后面。多了把筒体加长，法兰不挤在一起
+      const on = new Set((layout.topology?.pipes || []).flatMap((p) => [p.pa, p.pb]).filter((e) => e[0] === d.id).map((e) => e[1])), own = Array.isArray(params.nozzles) ? params.nozzles : [], more = WATER_PORTS.filter((p) => on.has(p) && !own.includes(p))
+      if (more.length || !params.nozzles) params = { ...params, nozzles: [...own, ...more], length: Math.max(params.length || 3000, 600 + (own.length + more.length) * 500) }
     }
     try { model = lib.create(d.model3d.type, params) } catch (e) {
       issues.push(`${d.id}：模型 ${d.model3d.type} 创建失败（${e.message}）`)
