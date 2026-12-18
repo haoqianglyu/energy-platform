@@ -14,6 +14,8 @@ import { stationId, stations } from '../src/store.js'
 import { user } from '../src/auth.js'
 import { adminUrl } from '../src/admin/links.js'
 import Alarms from '../src/views/Alarms.vue'
+import DatePicker from '@/components/form/DatePicker.vue'
+const pickDate = (w, id) => w.findAllComponents(DatePicker).find((c) => c.vm.$attrs['data-testid'] === id)   // 自研日期选择（不再是原生 type=date）
 
 const ROWS = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, title: `告警 ${i + 1}`, severity: 'warning', started_at: new Date(Date.UTC(2026, 10, 15, 12) - i * 3600e3).toISOString(), active: false, acked: false, can_ack: true, duration_s: 600, station_name: '一号站', ended_at: new Date(Date.UTC(2026, 10, 15, 13) - i * 3600e3).toISOString() }))
 function fakeAlarms(p) {
@@ -76,9 +78,7 @@ describe('告警页 · 地址栏与请求', () => {
 
   test('A：跳到日期 → 请求带 anchor、地址栏写 anchor + sort', async () => {
     const { w, q } = await setup('/alarms?status=history')
-    const el = w.get('[data-testid="pager-date"]')
-    el.element.value = '2026-11-14'
-    await el.trigger('change')
+    pickDate(w, 'pager-date').vm.$emit('update:modelValue', '2026-11-14')
     await settle()
     expect(calls().at(-1)).toMatchObject({ anchor: '2026-11-14', sort: '-started_at' })
     expect(q()).toMatchObject({ anchor: '2026-11-14', sort: '-started_at', status: 'history' })

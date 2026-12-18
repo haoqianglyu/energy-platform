@@ -18,10 +18,13 @@ const FILES = [...walk(SRC), ...walk(join(WEB, 'public')), join(WEB, 'index.html
 const TAGS = /<(select|option|optgroup|datalist|SELECT|OPTION|OPTGROUP|DATALIST)[\s>/]|(createElement|\bh)\(\s*['"](select|option|optgroup|datalist)['"]/
 // 整个文件上查（属性可能换行写在标签后几行）
 const LIST_ATTR = /<input\b(?:[^>"']|"[^"]*"|'[^']*')*?\s(?::|v-bind:)?list\s*=/gi   // 引号里的 > 不算标签结束
-const NATIVE = { test: (l) => TAGS.test(l) }
+// 会弹系统日期 / 时间选择器的输入框（强哥 12/18「可以」：日期时间也换成自己的）。文件选择框（type=file）不算
+// 只认属性写法（type="date"、:type="'time'"）；ECharts 的 xAxis: { type: 'time' } 不是输入框
+const DATE_TYPE = /\btype\s*=\s*["']{0,2}(date|time|datetime-local|month|week)\b/i
+const NATIVE = { test: (l) => TAGS.test(l) || DATE_TYPE.test(l) }
 const lineOf = (s, i) => s.slice(0, i).split('\n').length
 
-test('两个前端里没有原生 select / option / optgroup / datalist', () => {
+test('两个前端里没有原生 select / option / optgroup / datalist、日期时间输入框', () => {
   assert.ok(FILES.some((f) => f.endsWith('verify.html')) && FILES.some((f) => f.includes('/admin/')) && FILES.some((f) => f.includes('/views/')))
   const bad = []
   for (const f of FILES) {
@@ -29,7 +32,7 @@ test('两个前端里没有原生 select / option / optgroup / datalist', () => 
     s.split('\n').forEach((l, i) => { if (NATIVE.test(l)) bad.push(`${relative(WEB, f)}:${i + 1}`) })
     for (const m of s.matchAll(LIST_ATTR)) bad.push(`${relative(WEB, f)}:${lineOf(s, m.index)}`)
   }
-  assert.deepEqual(bad, [], `换成 ChoiceSelect / SuggestInput：\n${bad.join('\n')}`)
+  assert.deepEqual(bad, [], `换成 ChoiceSelect / SuggestInput / DatePicker / TimeField：\n${bad.join('\n')}`)
 })
 
 test('数字框不显示浏览器的上下小箭头', () => {

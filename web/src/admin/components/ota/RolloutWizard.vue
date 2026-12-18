@@ -4,6 +4,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ChevronDown, X } from '@lucide/vue'
 import { toast } from 'vue-sonner'
+import TimeField from '@/components/form/TimeField.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -97,7 +98,7 @@ const rowCls = 'flex min-h-10 cursor-pointer items-center gap-3 px-3 py-2'
           </div>
           <div class="flex flex-col gap-1.5">
             <span id="ota-w-win">每天几点到几点发升级指令（北京时间）</span>
-            <div class="flex items-center gap-2" role="group" aria-labelledby="ota-w-win"><Input v-model="f.from" type="time" class="min-w-0 flex-1 sm:w-36 sm:flex-none" aria-label="从几点" data-testid="ota-w-from" />到<Input v-model="f.to" type="time" class="min-w-0 flex-1 sm:w-36 sm:flex-none" aria-label="到几点" data-testid="ota-w-to" /></div>
+            <div class="flex items-center gap-2" role="group" aria-labelledby="ota-w-win"><div class="min-w-0 flex-1 sm:w-36 sm:flex-none"><TimeField v-model="f.from" class="max-md:h-10 max-md:text-base" aria-label="从几点" data-testid="ota-w-from" /></div>到<div class="min-w-0 flex-1 sm:w-36 sm:flex-none"><TimeField v-model="f.to" class="max-md:h-10 max-md:text-base" aria-label="到几点" data-testid="ota-w-to" /></div></div>
             <p v-if="winBad" class="text-destructive" role="alert">结束要晚于开始</p>
             <p v-else class="text-xs text-muted-foreground">已经在升的不受时段限制，会接着做完。</p>
           </div>
