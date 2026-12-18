@@ -197,7 +197,7 @@ def login(body: LoginBody, request: Request):
     with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash, "
                       "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = users.id) FROM users "
-                      "WHERE login = %s AND status = 'active' FOR NO KEY UPDATE", (uname,)).fetchone()   # 后面要 UPDATE 这一行，所以不用 FOR SHARE：两处同时登录都拿着 SHARE 再升级会死锁。与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
+                      "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
         fwd = "x-forwarded-for" in request.headers
         reader = (r[0], r[3]) if r is not None and r[5] else None
         if fwd and reader is None:
@@ -242,10 +242,12 @@ def login(body: LoginBody, request: Request):
         c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) "
                   "VALUES (%s, %s, now() + make_interval(secs => %s), %s)",
                   (auth.token_hash(token), user["id"], ttl, ip))
-        c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
         audit_mod.audit(c, request, "auth.login", "user", user["id"], {"remember": body.remember}, actor=user, principal=P,
                         tenant_id=user["tenant_id"])
         me = P.me()
+    # 登录时间单独一个事务写：上面拿着账号行的 FOR SHARE，在里面改这一行要升级锁，同一账号两处同时登录会互相等成死锁（其中一处 500）
+    with pool.connection() as c:
+        c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
     resp = JSONResponse(me)
     resp.set_cookie(auth.COOKIE, token, max_age=ttl, path="/",
                     httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
