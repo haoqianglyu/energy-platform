@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
   .dsp .tsc-info .tsc-ic > div:first-child > span:last-child,.dsp .tsc-info .tsc-ic > div:nth-child(2),.dsp .tsc-info .tsc-ic > div:nth-child(n+5),
   .dsp .tsc-info .tsc-ic > div:nth-child(n+3) > span:first-child{display:none}
   .dsp .tsc-info .tsc-ic > div:nth-child(n+3){gap:3px;min-width:0}
-  .dsp .tsc-info .tsc-ic > div.text-destructive-ink{display:block;overflow:hidden;text-overflow:ellipsis}
+  .dsp .tsc-info .tsc-ic > div.tsc-alarm{display:block;overflow:hidden;text-overflow:ellipsis}
   .dsp-legend.twl{flex-direction:row;flex-wrap:nowrap;gap:16px;padding:6px 12px;white-space:nowrap;overflow:hidden}
   .dsp-legend .twl-row:not(.twl-states),.dsp-legend .twl-note{display:none}
 }

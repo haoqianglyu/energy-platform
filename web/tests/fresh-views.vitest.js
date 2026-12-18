@@ -55,7 +55,8 @@ describe('总览', () => {
     expect(badges()[0]).toEqual(['20 秒前', 'late'])
     vi.advanceTimersByTime(50e3); await nextTick()
     expect(badges()[0]).toEqual(['1 分钟前 · 没更新', 'dead'])
-    expect(app.find('.bg-success').exists() && app.text().includes('实时 · 5 s')).toBe(false)   // 前面的绿点和「实时」跟着变
+    expect(app.text()).not.toContain('实时 · 5 s')   // 前面的「实时」和绿点跟着变
+    expect(app.find('[data-testid="fresh"]').element.parentElement.querySelector('.bg-success')).toBe(null)
   })
   it('接口没给时间（1 小时内没有）：红；等待接入的站不出角标', async () => {
     ov({ gateway: { online: false, last_seen: null }, diag: null })
@@ -79,6 +80,8 @@ describe('总览', () => {
     ov({ gateway: { online: true, last_seen: iso(1) }, diag: null, machines: [], scene: { kpis: [], process: [], trends: [], findings: [], findings_at: iso(700) } })
     await at('/', Overview)
     expect(badges()).toContainEqual(['11 分钟前 · 没更新', 'dead'])
+    overview.value = { ...overview.value, scene: { ...overview.value.scene, findings_at: iso(120) } }; await nextTick()
+    expect(badges()).toContainEqual(['2 分钟前', 'ok'])
   })
   it('诊断 4 分钟没重算：黄', async () => {
     const ss = { machine: 'ac-01', starts: 30, starts_per_h: 30, run_pct: 40, run_s: 1440, avg_fill_s: 20, fills: 5, fad_fill_lpm: 50, peak_kw: 1, base_kw: 0.01, leak: null }
@@ -150,6 +153,16 @@ describe('告警页计数', () => {
     await new Promise((r) => setTimeout(r, 30)); await settle()
     expect(app.text()).toContain('进行中 7')
   })
+  it('同一个站先发的请求后回来：不盖掉新的计数', async () => {
+    api.alarms = top(null, 5)
+    await at('/alarms?anchor=2026-12-10', Alarms)
+    const poll = app.vm.$.setupState.pollCounts
+    let late; api.alarms = new Promise((r) => { late = r }); const old = poll()
+    api.alarms = top(null, 7); await poll(); await settle()
+    expect(app.text()).toContain('进行中 7')
+    late(top(null, 99)); await old; await settle()
+    expect(app.text()).toContain('进行中 7')
+  })
   it('带着日期打开（不在最新页）：计数照样刷新，来了新告警给提示', async () => {
     api.alarms = top(iso(3600))
     await at('/alarms?anchor=2026-12-10', Alarms)
@@ -159,6 +172,8 @@ describe('告警页计数', () => {
     expect(app.find('[data-testid="alarm-newer"]').exists()).toBe(false)
     api.alarms = top(iso(0)); await poll(); await nextTick()
     expect(app.find('[data-testid="alarm-newer"]').exists()).toBe(true)
+    vi.setSystemTime(T + 400e3); await poll(); await nextTick()      // 有提示以后计数照样刷新，角标不会一直变红
+    expect(badges()[0]).toEqual(['0 秒前', 'ok'])
   })
 })
 

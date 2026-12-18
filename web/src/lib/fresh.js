@@ -31,7 +31,7 @@ export function freshState(s, tier) {
 
 // ---------- 服务器时间 ----------
 let skew = 0   // 服务器 − 本机（毫秒）
-let best = null   // 现在这个差是哪次响应算的：{ rtt, at }
+let best = null   // 现在这个差是哪次响应算的：{ rtt, at, d }
 const MIN_SKEW = 2000   // Date 头只到秒，再加上网络来回：差不到 2 s 当作没差
 const MAX_RTT = 2000    // 来回太久的响应算不准，不用
 const KEEP_MS = 600e3   // 来回越短越准：10 分钟内只让同样快或更快的响应来改，慢接口不会把准的改偏
@@ -39,10 +39,11 @@ const KEEP_MS = 600e3   // 来回越短越准：10 分钟内只让同样快或�
 export function noteServerDate(headers, sentAt, gotAt = Date.now()) {
   const t = Date.parse(headers?.get?.('date') || '')
   if (!Number.isFinite(t) || headers.get('age') || gotAt - sentAt > MAX_RTT || gotAt < sentAt) return
-  const rtt = gotAt - sentAt
-  if (best && rtt > best.rtt && Math.abs(gotAt - best.at) < KEEP_MS) return
-  best = { rtt, at: gotAt }
-  const d = t + 500 - (sentAt + gotAt) / 2
+  const rtt = gotAt - sentAt, d = t + 500 - (sentAt + gotAt) / 2
+  // 差得比来回能解释的还多：本机时钟刚被校正过，马上改用新的
+  const jumped = best && Math.abs(d - best.d) > (rtt + best.rtt) / 2 + MIN_SKEW
+  if (best && !jumped && rtt > best.rtt && Math.abs(gotAt - best.at) < KEEP_MS) return
+  best = { rtt, at: gotAt, d }
   skew = Math.abs(d) < MIN_SKEW ? 0 : d
 }
 /** 按服务器时钟的现在（毫秒） */

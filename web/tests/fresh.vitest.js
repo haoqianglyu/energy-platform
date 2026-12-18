@@ -41,6 +41,12 @@ describe('服务器时钟', () => {
     expect(Math.abs(serverNow() - (T + 120e3))).toBeLessThan(1000)
     expect(ago(T + 117e3)).toMatch(/^[34] 秒前$/)
   })
+  it('页面开着时本机时钟被校正：下一次响应就跟上，不用等 10 分钟', () => {
+    noteServerDate(hdr(T + 300e3), T - 20, T)                       // 本机慢 5 分钟
+    vi.setSystemTime(T + 330e3)                                     // 30 秒后系统校时
+    noteServerDate(hdr(T + 330e3), T + 330e3 - 40, T + 330e3)
+    expect(serverNow()).toBe(T + 330e3)
+  })
   it('没有 Date 头、走了缓存、来回太久：不改；差不到 2 秒当没差', () => {
     noteServerDate(new Headers(), T, T); expect(serverNow()).toBe(T)          // 从没有过 Date 头 → 没差
     noteServerDate(hdr(T - 600e3, { age: '600' }), T, T); expect(serverNow()).toBe(T)
@@ -50,9 +56,9 @@ describe('服务器时钟', () => {
   it('慢响应不改掉快响应算出来的差；过了 10 分钟才认', () => {
     noteServerDate(hdr(T + 120e3), T - 50, T)
     const good = serverNow()
-    noteServerDate(hdr(T + 125e3), T - 1900, T); expect(serverNow()).toBe(good)
+    noteServerDate(hdr(T + 122e3), T - 1900, T); expect(serverNow()).toBe(good)
     vi.setSystemTime(T + 600e3)
-    noteServerDate(hdr(T + 600e3), T + 599e3, T + 600e3); expect(serverNow()).toBe(T + 600e3)
+    noteServerDate(hdr(T + 721e3), T + 599e3, T + 600e3); expect(serverNow() - (T + 600e3)).toBe(122e3)
   })
   it.each([['看板', async () => (await import('../src/api/client.js')).getStations()], ['管理平台', async () => (await import('../src/admin/api.js')).api.stations()]])('%s接口的响应会校时', async (_n, call) => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"stations":[]}', { headers: { 'content-type': 'application/json', date: new Date(T + 300e3).toUTCString() } })))
