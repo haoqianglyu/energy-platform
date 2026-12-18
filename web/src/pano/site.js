@@ -189,7 +189,7 @@ function buildMainRoof(M) { // eslint-disable-line no-param-reassign
       if (x < a || x > c) continue
       const w = sk.width, za = z0 + sk.inset, zb = z1 - sk.inset
       Bz.add(M.skylight, flat([x - w / 2, x + w / 2, za, zb], h + 0.7, 4))
-      Bz.add(M.trimLight, wallQuad(x - w / 2 - 0.4, za, x - w / 2 - 0.4, zb, h, h + 0.7, 4, 4).applyMatrix4(new THREE.Matrix4()), wallQuad(x + w / 2 + 0.4, zb, x + w / 2 + 0.4, za, h, h + 0.7))
+      Bz.add(M.trimLight, wallQuad(x - w / 2 - 0.4, za, x - w / 2 - 0.4, zb, h, h + 0.7, 4, 4), wallQuad(x + w / 2 + 0.4, zb, x + w / 2 + 0.4, za, h, h + 0.7))
     }
     // 屋面风机（一排小圆罩）
     for (let x = a + 6; x < c - 4; x += 11.5) for (const z of [z0 + 2.2, z1 - 2.2]) Bz.add(M.equip, new THREE.CylinderGeometry(0.45, 0.6, 0.8, 10).translate(x, h + 0.4, z))
@@ -432,8 +432,10 @@ export function buildSite({ hi = true } = {}) {
     root, mainRoof, traffic: tr,
     dispose() {
       disposables.forEach((f) => f())
-      root.traverse((o) => { if (o.isMesh || o.isPoints) { o.geometry?.dispose() } })
-      for (const m of Object.values(M)) { m.map?.dispose(); m.dispose() }
+      // 场景里用到的全部材质和贴图（含屋面各区的材质副本、标识、车辆、灯光精灵）都放掉；缓存里的贴图再放一次无害
+      const mats = new Set(Object.values(M))
+      root.traverse((o) => { if (o.isMesh || o.isPoints || o.isSprite) { o.geometry?.dispose(); for (const m of [o.material].flat()) if (m) mats.add(m) } })
+      for (const m of mats) { for (const k of ['map', 'emissiveMap', 'normalMap', 'bumpMap', 'alphaMap']) m[k]?.dispose(); m.dispose() }
       for (const m of winMats.values()) m.dispose()
       winMats.clear()
     },
