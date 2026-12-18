@@ -242,10 +242,16 @@ def login(body: LoginBody, request: Request):
         c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) "
                   "VALUES (%s, %s, now() + make_interval(secs => %s), %s)",
                   (auth.token_hash(token), user["id"], ttl, ip))
-        c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
         audit_mod.audit(c, request, "auth.login", "user", user["id"], {"remember": body.remember}, actor=user, principal=P,
                         tenant_id=user["tenant_id"])
         me = P.me()
+    # 登录时间单独一个事务写：上面拿着账号行的 FOR SHARE，在里面改这一行要升级锁，同一账号两处同时登录会互相等成死锁（其中一处 500）
+    # 到这里会话已经发出去了，写不进只记日志，不能让登录报错
+    try:
+        with pool.connection() as c:
+            c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
+    except psycopg.Error as e:
+        logging.getLogger("api").warning("登录时间没写进去 user=%s：%s", user["id"], type(e).__name__)
     resp = JSONResponse(me)
     resp.set_cookie(auth.COOKIE, token, max_age=ttl, path="/",
                     httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")

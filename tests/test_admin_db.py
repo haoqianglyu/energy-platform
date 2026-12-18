@@ -5,6 +5,7 @@
 没设 TEST_DB_DSN 时跳过（scripts/test-db.sh 在服务器上建临时库跑）。审计表只追加，测试写进去的审计行留在临时库里（库跑完即删）。
 """
 import os
+import time
 import unittest
 from unittest import mock
 from datetime import datetime, timedelta, timezone
@@ -261,6 +262,85 @@ class AdminDbTest(unittest.TestCase):
         self.client.cookies.clear()
         self.assertEqual(self.client.post("/api/auth/login", json={"username": "zz-t5-off-u", "password": PW}).status_code, 200)
         self.req("platform-admin", "DELETE", f"/api/admin/agents/{a['id']}/stations/{st3}")
+
+    def test_login_same_account_at_once(self):
+        """同一账号两处同时登录：都成功、都有会话、记上登录时间。以前拿着 FOR SHARE 又改同一行，两边互相等，库判死锁，其中一处 500。"""
+        import threading
+        a = self.new_agent("zz-t5-twice")
+        self.req("platform-admin", "POST", f"/api/admin/agents/{a['id']}/users", json={"login": "zz-t5-twice-u", "display_name": "x", "password": PW})
+        both, check, codes = threading.Barrier(2), self.auth.verify_password, []
+
+        def verify(*args):   # 两边都锁着账号行以后才往下走；10 秒等不齐就抛错，用例失败
+            both.wait(10)
+            return check(*args)
+
+        def go():
+            from fastapi.testclient import TestClient
+            codes.append(TestClient(self.api.app, raise_server_exceptions=False).post("/api/auth/login", json={"username": "zz-t5-twice-u", "password": PW}).status_code)
+        with mock.patch.object(self.auth, "verify_password", verify):
+            ts = [threading.Thread(target=go) for _ in range(2)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        self.assertEqual(codes, [200, 200])
+        self.assertEqual(self.su.execute("SELECT count(s.*), u.last_login_at > now() - interval '1 minute' FROM users u JOIN auth_session s ON s.user_id = u.id "
+                                         "WHERE u.login = 'zz-t5-twice-u' GROUP BY u.id").fetchone(), (2, True))
+
+    def test_login_when_last_login_not_written(self):
+        """登录时间写不进去：会话已经发了，登录照样成功、带 cookie。"""
+        a = self.new_agent("zz-t5-nolast")
+        self.req("platform-admin", "POST", f"/api/admin/agents/{a['id']}/users", json={"login": "zz-t5-nolast-u", "display_name": "x", "password": PW})
+        self.su.execute("CREATE FUNCTION zz_no_last() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$")
+        self.su.execute("CREATE TRIGGER zz_no_last BEFORE UPDATE OF last_login_at ON users FOR EACH ROW EXECUTE FUNCTION zz_no_last()")
+        try:
+            self.client.cookies.clear()
+            with self.assertLogs("api", "WARNING"):
+                r = self.client.post("/api/auth/login", json={"username": "zz-t5-nolast-u", "password": PW})
+        finally:
+            self.su.execute("DROP FUNCTION zz_no_last() CASCADE")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.cookies.get(self.auth.COOKIE))
+
+    def test_login_vs_reset_and_disable(self):
+        """登录已读到账号行、还没发会话时来了重置密码 / 停用：后者要排队，清掉这次登录刚发的会话。"""
+        import threading
+        a, real = self.new_agent("zz-t5-race"), self.auth.verify_password
+        for act, extra in (("reset-password", {"password": "new-" + PW}), ("disable", {})):
+            with self.subTest(act):
+                login = f"zz-t5-race-{act}"
+                self.req("platform-admin", "POST", f"/api/admin/agents/{a['id']}/users", json={"login": login, "display_name": "x", "password": PW})
+                uid = self.su.execute("SELECT id FROM users WHERE login = %s", (login,)).fetchone()[0]
+                read, go, out = threading.Event(), threading.Event(), {}
+
+                def verify(*args):
+                    read.set()
+                    go.wait(10)
+                    return real(*args)
+
+                def sign_in():
+                    from fastapi.testclient import TestClient
+                    out["login"] = TestClient(self.api.app).post("/api/auth/login", json={"username": login, "password": PW}).status_code
+
+                def admin():
+                    out["admin"] = self.req("platform-admin", "POST", f"/api/admin/users/{uid}/{act}", json={"confirm": login, **extra}).status_code
+                with mock.patch.object(self.auth, "verify_password", verify):
+                    t1, t2 = threading.Thread(target=sign_in), threading.Thread(target=admin)
+                    t1.start()
+                    self.assertTrue(read.wait(10))
+                    t2.start()
+                    # 看到管理请求真的在等数据库锁，才放登录往下走
+                    waiting, end = False, time.monotonic() + 5
+                    while not waiting and t2.is_alive() and time.monotonic() < end:
+                        waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                                  "AND wait_event_type = 'Lock'").fetchone()[0] > 0
+                        time.sleep(0.02)
+                    go.set()
+                    t1.join(10)
+                    t2.join(10)
+                self.assertTrue(waiting)
+                self.assertEqual(out, {"login": 200, "admin": 200})
+                self.assertEqual(self.su.execute("SELECT count(*) FROM auth_session WHERE user_id = %s", (uid,)).fetchone()[0], 0)
 
     # ---------- 保持登录：勾了 30 天、不勾 12 小时；改密码 / 停用立刻失效 ----------
     def test_remember_login(self):
