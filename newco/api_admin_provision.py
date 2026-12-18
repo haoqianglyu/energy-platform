@@ -78,13 +78,14 @@ class ProvisionPage(BaseModel):
         "id": "kd-gw-8m2q4t", "display_code": "KD-GW-8M2Q4T", "name": "1 号站房网关", "project": {"id": 3, "code": "st-demo-02", "name": "2 号站"},
         "tenant_name": "示例客户", "config_source": "db", "state": "waiting", "state_name": "已生成未上线", "issued_at": "2026-12-18T09:30:00+08:00",
         "issued_by": "platform-admin", "revoked_at": None, "revoked_by": None, "first_seen_at": None, "last_data_at": None}],
-        "page": 1, "page_size": 20, "total": 1, "counts": {"waiting": 1, "none": 0, "in_use": 0, "revoked": 0, "disabled": 0, "static": 0}, "mqtt_db_auth": True}]})
+        "page": 1, "page_size": 20, "total": 1, "counts": {"waiting": 1, "none": 0, "in_use": 0, "revoked": 0, "disabled": 0, "static": 0}, "mqtt_db_auth": True, "broker_ok": True}]})
     items: list[ProvisionRow] = _F("本页")
     page: int = _F("页码")
     page_size: int = _F("每页条数")
     total: int = _F("总数")
     counts: dict[str, int] = _F("各状态台数；受项目和搜索影响，不受状态筛选影响")
     mqtt_db_auth: bool = _F("服务端是否开启库生成账号（MQTT_DB_AUTH）；false 时不能生成、也不能作废")
+    broker_ok: bool | None = _F("最近一次账号改动有没有同步到 broker（本 api 进程）；false = 还没同步上，刚作废的网关暂时还能连，后台每分钟重试；null = 启动后还没同步过")
 
 
 @router.get("/api/admin/gateway-provisions", tags=[T.DEVICES], response_model=ProvisionPage, dependencies=[Depends(_on)],
@@ -109,7 +110,7 @@ def provisions(request: Request,
                            "tenant_name": r[5], "config_source": r[6], "state": r[7], "state_name": STATES[r[7]], "issued_at": _iso(r[8]), "issued_by": r[9],
                            "revoked_at": _iso(r[10]), "revoked_by": r[11], "first_seen_at": _iso(r[12]), "last_data_at": _iso(r[13])})
         n = listing.facet_counts(c, from_sql=FROM, base=base, filters={}, dims={"st": "x.st"}, wanted=["st"], args=args)["st"]
-    return {**res, "counts": {k: n.get(k, 0) for k in STATES}, "mqtt_db_auth": mqttauth.enabled()}
+    return {**res, "counts": {k: n.get(k, 0) for k in STATES}, "mqtt_db_auth": mqttauth.enabled(), "broker_ok": mqttauth.sync_status()["ok"]}
 
 
 @router.post("/api/admin/gateways/{gateway_id}/credentials/revoke", tags=[T.DEVICES], response_model=G.GatewayOut, response_model_exclude_unset=True,

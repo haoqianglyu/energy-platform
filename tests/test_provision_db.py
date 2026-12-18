@@ -166,6 +166,7 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         r = self.revoke(gid)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual((r.json()["lifecycle"], r.json()["broker_sync"]["ok"]), ("pending", True))
+        self.assertIs(self.req(ADMIN, "GET", URL).json()["broker_ok"], True)
         self.assertIsNotNone(self.q("SELECT revoked_at FROM gateway_credential WHERE gateway_id = %s", gid))
         with self.pool.connection() as c:
             self.assertNotIn(gid, [g["id"] for g in mqttauth.load(c)])
@@ -295,6 +296,7 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
                 mock.patch.object(mqttauth, "_schedule_retry"):
             r = self.revoke(gid)
         self.assertEqual((r.status_code, r.json()["broker_sync"]["ok"]), (200, False))
+        self.assertIs(self.req(ADMIN, "GET", URL).json()["broker_ok"], False)   # 换个人来看清单也知道还没同步上
 
 
 class LabelTest(unittest.TestCase):

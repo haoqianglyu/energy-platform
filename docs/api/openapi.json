@@ -13074,6 +13074,7 @@
       "ProvisionPage": {
         "examples": [
           {
+            "broker_ok": true,
             "counts": {
               "disabled": 0,
               "in_use": 0,
@@ -13107,6 +13108,18 @@
           }
         ],
         "properties": {
+          "broker_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次账号改动有没有同步到 broker（本 api 进程）；false = 还没同步上，刚作废的网关暂时还能连，后台每分钟重试；null = 启动后还没同步过",
+            "title": "Broker Ok"
+          },
           "counts": {
             "additionalProperties": {
               "type": "integer"
@@ -13150,7 +13163,8 @@
           "page_size",
           "total",
           "counts",
-          "mqtt_db_auth"
+          "mqtt_db_auth",
+          "broker_ok"
         ],
         "title": "ProvisionPage",
         "type": "object"

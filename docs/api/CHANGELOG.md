@@ -6,7 +6,7 @@
 ## 2026-12-18 · 开通包清单和作废（开关 `GATEWAY_PROVISION`，默认 0）
 
 只给平台管理员，开关关时 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_provision: true`。
-- `GET /api/admin/gateway-provisions`（分页）：一台网关一行，账号状态 `waiting` / `none` / `in_use` / `revoked` / `disabled` / `static`、生成时间和生成人、首次上线、最近数据；`counts` 是各状态台数。不含密码和哈希。
+- `GET /api/admin/gateway-provisions`（分页）：一台网关一行，账号状态 `waiting` / `none` / `in_use` / `revoked` / `disabled` / `static`、生成时间和生成人、首次上线、最近数据；`counts` 是各状态台数，`broker_ok` 是账号改动有没有同步到 broker。不含密码和哈希。
 - `POST /api/admin/gateways/{gateway_id}/credentials/revoke`（`confirm_id` 填网关编号）：只作废、不重发，网关随即掉线；没有有效账号、静态账号或 `MQTT_DB_AUTH=0` 时 409。
 - 操作日志里网关登记、停用、启用、切换配置来源、生成 / 重置 / 作废开通包有了中文名。
 
