@@ -287,6 +287,21 @@ class AdminDbTest(unittest.TestCase):
         self.assertEqual(self.su.execute("SELECT count(s.*), u.last_login_at > now() - interval '1 minute' FROM users u JOIN auth_session s ON s.user_id = u.id "
                                          "WHERE u.login = 'zz-t5-twice-u' GROUP BY u.id").fetchone(), (2, True))
 
+    def test_login_when_last_login_not_written(self):
+        """登录时间写不进去：会话已经发了，登录照样成功、带 cookie。"""
+        a = self.new_agent("zz-t5-nolast")
+        self.req("platform-admin", "POST", f"/api/admin/agents/{a['id']}/users", json={"login": "zz-t5-nolast-u", "display_name": "x", "password": PW})
+        self.su.execute("CREATE FUNCTION zz_no_last() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$")
+        self.su.execute("CREATE TRIGGER zz_no_last BEFORE UPDATE OF last_login_at ON users FOR EACH ROW EXECUTE FUNCTION zz_no_last()")
+        try:
+            self.client.cookies.clear()
+            with self.assertLogs("api", "WARNING"):
+                r = self.client.post("/api/auth/login", json={"username": "zz-t5-nolast-u", "password": PW})
+        finally:
+            self.su.execute("DROP FUNCTION zz_no_last() CASCADE")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.cookies.get(self.auth.COOKIE))
+
     def test_login_vs_reset_and_disable(self):
         """登录已读到账号行、还没发会话时来了重置密码 / 停用：后者要排队，清掉这次登录刚发的会话。"""
         import threading
@@ -314,8 +329,12 @@ class AdminDbTest(unittest.TestCase):
                     t1.start()
                     self.assertTrue(read.wait(10))
                     t2.start()
-                    t2.join(1)
-                    waiting = t2.is_alive()
+                    # 看到管理请求真的在等数据库锁，才放登录往下走
+                    waiting, end = False, time.monotonic() + 5
+                    while not waiting and t2.is_alive() and time.monotonic() < end:
+                        waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                                  "AND wait_event_type = 'Lock'").fetchone()[0] > 0
+                        time.sleep(0.02)
                     go.set()
                     t1.join(10)
                     t2.join(10)
