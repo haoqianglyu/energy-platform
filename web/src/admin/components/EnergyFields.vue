@@ -60,7 +60,7 @@ const opener = (k) => { nErr.value = ''; if (k === 'sub') newSub.value = newSub.
 
 <template>
   <!-- 两步保存进行中整块只读（disabled），提交用的是点保存那一刻的值（Codex r1 建议 1） -->
-  <fieldset :disabled="disabled" class="grid min-w-0 gap-3 sm:grid-cols-2" data-testid="energy-fields">
+  <fieldset :disabled="disabled" class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2" data-testid="energy-fields">
     <TickBox v-if="!batch" class="text-sm sm:col-span-2" :checked="!!form.is_total" :disabled="disabled" data-testid="ef-total" @change="setTotal($event.target.checked)">
       总表（项目总进线）<span class="text-xs text-muted-foreground">{{ total ? '总表不分大类和细分' : '' }}</span></TickBox>
     <div><span :class="label">大类</span>
@@ -90,7 +90,7 @@ const opener = (k) => { nErr.value = ''; if (k === 'sub') newSub.value = newSub.
         <Input v-model="form.max_kw" type="number" inputmode="decimal" min="0" step="any" placeholder="选填，识别读数跳变用" class="tabular-nums max-md:h-10 max-md:text-base" :disabled="disabled" :aria-invalid="!!kwErr" aria-label="最大功率" data-testid="ef-kw" />
         <span v-if="kwErr" class="mt-1 block text-xs text-destructive" data-testid="ef-kw-err">{{ kwErr }}</span></div>
     </template>
-    <div v-if="newArea" class="grid gap-2 rounded-md border border-dashed p-2 sm:col-span-2 sm:grid-cols-3" data-testid="ef-area-form">
+    <div v-if="newArea" class="grid grid-cols-1 gap-2 rounded-md border border-dashed p-2 sm:col-span-2 sm:grid-cols-3" data-testid="ef-area-form">
       <Input v-model="newArea.name" maxlength="40" placeholder="区域名称，如 3 号楼" class="h-9 max-md:h-10 max-md:text-base" aria-label="新区域名称" data-testid="ef-area-name" />
       <ChoiceSelect v-model="newArea.kind" aria-label="区域类型" data-testid="ef-area-kind" :options="Object.entries(AREA_KIND)" />
       <ChoiceSelect v-model="newArea.parent" aria-label="上级区域" data-testid="ef-area-parent" :options="[['', '顶层（没有上级）'], ...areas.map((a) => [String(a.id), a.path])]" />
