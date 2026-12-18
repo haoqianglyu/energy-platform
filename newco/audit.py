@@ -52,6 +52,9 @@ def audit(c, request, action: str, target_type: str = "", target_id=None, detail
     return row[0]
 
 
+# 系统自己用的账号（巡检、问答）：登录成功每小时都有，操作日志默认不列（带 system=1 才列）；登录失败照常列
+SYSTEM_LOGINS = ("ai-agent", "ai-chat")
+
 # 动作中文名（第 17 段：操作日志页和 CSV 导出共用；前端不再自带一份）。没收录的动作原样显示动作码。
 ACTION_LABELS = {
     "agent.create": "新建服务商", "agent.update": "修改服务商档案", "agent.disable": "停用服务商", "agent.enable": "启用服务商",
@@ -75,6 +78,8 @@ ACTION_LABELS = {
     "model.profile_publish": "发布点表版本", "model.profile_retire": "停用点表版本",
     "model.submit": "提交型号到公共库", "model.submit_withdraw": "撤回型号提交", "model.approve": "通过型号提交", "model.reject": "驳回型号提交",
     "model.import_upload": "上传点表 AI 导入文件", "model.import_cancel": "取消点表 AI 导入",
+    "gateway.register": "登记网关", "gateway.disable": "停用网关", "gateway.enable": "启用网关", "gateway.config_source": "切换网关配置来源",
+    "gateway.credential.issue": "生成开通包", "gateway.credential.reset": "重置开通包", "gateway.credential.revoke": "作废开通包",
     "ota.release_upload": "上传网关程序版本", "ota.artifact_upload": "上传网关程序包", "ota.release_yank": "下架网关程序版本",
     "ota.rollout_create": "新建网关升级任务", "ota.rollout_start": "开始网关升级", "ota.rollout_advance": "放行下一批升级",
     "ota.rollout_pause": "暂停网关升级", "ota.rollout_resume": "继续网关升级", "ota.rollout_cancel": "取消网关升级",

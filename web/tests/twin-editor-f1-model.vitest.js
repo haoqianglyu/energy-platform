@@ -36,8 +36,8 @@ describe('示意图元的 id（m- + 8 位，不撞设备编码和已有 id）', 
 })
 
 describe('左栏：格子和筛选', () => {
-  test('模板清单读到了只出那边有的（且不是 part）；读不到按内置 6 个', () => {
-    expect(schematicTiles(null).map((t) => t.label)).toEqual(['储气罐', '过滤器', '总管', '分气块', '车间', '球阀'])
+  test('模板清单读到了只出那边有的（且不是 part）；读不到按内置 8 个', () => {
+    expect(schematicTiles(null).map((t) => t.label)).toEqual(['储气罐', '过滤器', '总管', '分气块', '车间', '球阀', '分集水器', '末端'])
     const tiles = schematicTiles([{ name: 'tank.vertical', type: 'tank' }, { name: 'zone.workshop', type: 'workshop' }, { name: 'valve.vent', type: 'part' }, { name: 'chiller.screw', type: 'chiller' }])
     expect(tiles.map((t) => t.template)).toEqual(['tank.vertical', 'zone.workshop'])
     expect(typesOf([{ name: 'x.y', type: 'sensor', label: 'X' }])).toMatchObject({ 'x.y': { type: 'sensor' }, 'tank.vertical': { type: 'tank' } })

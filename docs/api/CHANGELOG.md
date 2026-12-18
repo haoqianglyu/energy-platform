@@ -8,6 +8,13 @@
 - `GET /api/admin/devices` 多一个选填 `area_id`：区域 id（连下级区域一起）或 `none`（没划区域），逗号分隔多值。
 - `facets` 多一个维度 `area_id`：按设备直接所在的区域数台数，没划区域的记在 `none`；只在 `station_id` 恰好一个时能要，否则 400 `invalid_filter`。不带这两样时响应和以前一样。
 
+## 2026-12-18 · 开通包清单和作废（开关 `GATEWAY_PROVISION`，默认 0）
+
+只给平台管理员，开关关时 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_provision: true`。
+- `GET /api/admin/gateway-provisions`（分页）：一台网关一行，账号状态 `waiting` / `none` / `in_use` / `revoked` / `disabled` / `static`、生成时间和生成人、首次上线、最近数据；`counts` 是各状态台数，`broker_ok` 是账号改动有没有同步到 broker。不含密码和哈希。
+- `POST /api/admin/gateways/{gateway_id}/credentials/revoke`（`confirm_id` 填网关编号）：只作废、不重发，网关随即掉线；没有有效账号、静态账号或 `MQTT_DB_AUTH=0` 时 409。
+- 操作日志里网关登记、停用、启用、切换配置来源、生成 / 重置 / 作废开通包有了中文名。
+
 ## 2026-12-18 · 看板「对不上的数」（开关 `DATA_MISMATCH`，默认 0；关时 404）
 
 - 新接口 `GET /api/stations/{station}/mismatches`：分表超过总表、总表比分表多一大块、设备没数据、测点没数据、网关多报，逐条带原因和点过去的对象。权限同总览。
@@ -34,6 +41,11 @@
 ## 2026-12-18 · 登录可选「保持登录」
 
 - `POST /api/auth/login` 多一个选填 `remember`（默认 false）：true 时会话和 cookie 有效 `REMEMBER_DAYS` 天（默认 30），false 时照旧 `SESSION_HOURS` 小时（默认 12）。改密码、停用账号照旧立刻清会话。
+
+## 2026-12-18 · 操作日志默认不列系统账号的登录
+
+- `GET /api/admin/audit`、`GET /api/admin/audit/export`：多一个选填 `system`（默认 false）。false 时不列系统账号（`ai-agent` 巡检、`ai-chat` 问答）**登录成功**的记录；登录失败照常列，`mine=1` 不受影响。要和以前一样全列，传 `system=1`。
+- 导出 CSV 里 `auth.*` 行的「对象」写登录名，不再是账号 id（列表接口的 `target_id` 没变）。
 
 ## 2026-12-17 · 已装设备的额定值跟着型号规格走（开关 `MODEL_SPEC`，默认 0；关时接口和以前一样）
 

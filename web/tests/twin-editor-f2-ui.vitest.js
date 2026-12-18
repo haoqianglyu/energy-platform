@@ -94,6 +94,12 @@ describe('管道工具和接口显形（§4.2 第 1 条）', () => {
 })
 
 describe('从接口拖到接口（§4.2 第 2–6 条）', () => {
+  test('口挨得近、点击圈互相盖住：从离指针最近的口起线，不是最上面那个', async () => {
+    const o = structuredClone(DRAFT); o.assets.add = [...(o.assets.add || []), { id: 'h1', template: 'header.water', name: '分水器' }]; o.views = { ...o.views, '2d': { ...o.views?.['2d'], nodes: { ...o.views?.['2d']?.nodes, h1: [700, 900] } } }
+    await open({ draft: o }); await press('p'); expect(ports('h1')).toHaveLength(9)
+    ptr(portOf('h1', 'in3'), 'pointerdown', screen(at(portOf('h1', 'in1')))); await settle()
+    expect(document.querySelector('.ted-port-src').dataset.port).toBe('in1')
+  })
   test('吸到空接口：绿圈 +「松开即接到『喷涂车间 · 进口』」；松开先确认一次，全部管道 id 不变抄进来 + 新的一根；还停在管道工具，第二根不再问', async () => {
     const { cv } = await open()
     await press('p')

@@ -42,7 +42,7 @@ import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twi
 import { notesOf, areasOf } from '@/twin/marks.js'
 import { openPort, fixKey, setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
 import PipeKeys from '../twin-editor/PipeKeys.vue'
-import { schematicTiles, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
+import { schematicTiles, isCold, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
 import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, opened, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
@@ -69,7 +69,7 @@ const seq = ref(0); let sentSeq = 0
 const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present, () => { sentSeq = seq.value })
 const user = () => me.value?.username
 // 模板清单（F0 GET …/twin/library）：左栏示意图元格子、即时画 assets.add 用；读不到按内置表
-const tpls = shallowRef(null), points = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value)), types = computed(() => typesOf(tpls.value))
+const tpls = shallowRef(null), points = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value, isCold(applied.value))), types = computed(() => typesOf(tpls.value))
 // 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
 const own = shallowRef(null)
 const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value))
