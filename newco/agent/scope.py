@@ -50,6 +50,9 @@ USAGE_RE = re.compile(
 # 带着编号、「几点」也是在问怎么用：「能导出 2 号的数据吗」「日报几点出」「在哪个页面看」
 HOWTO_RE = re.compile(r"导出|下载|打印|哪个?页|哪一页|(?:日报|报告|报表).{0,4}(?:几点|什么时候|何时|多久)")
 DEVICE_NO_RE = re.compile(r"(?<![月\d])\d+[号#]")
+SUBJECT_RE = re.compile(   # 句子自己说了在问哪台设备、哪个范围（编号之外的说法）
+    r"(?<![停开关手时有待投])机(?!会|制)|泵|塔|罐|阀|[电水气仪]表|配电柜|全站|本站|整站|全厂|站里|车间|告警|报警|日报|报告|(?<![月\d十])[一二三四五六七八九十]号")
+POINT_RE = re.compile(r"它|[这那该](?:一?[台个]|设备|机组)")   # 「那台」「它」：还是要看上一问
 DATA_RE = re.compile(r"\d+[号#]|多少|几|是否|有没有")   # 问的是数据，不是怎么用
 
 CLASSIFY_PROMPT = """你是「刻度云」工商业能源设备运维平台的问题分类器。用户在某个站点的看板上提问，你只判断问题属不属于平台的回答范围，不回答问题。
@@ -129,8 +132,14 @@ class Verdict:
                                           **({"at": [at, at + len(self.keep)]} if at >= 0 else {}), **({"dep": True} if dep else {})}, "ok": True}
 
 
+def own_subject(question: str) -> bool:
+    """这一句自己说清了问的是哪台设备、哪个范围。"""
+    t = norm(question)
+    return bool(DEVICE_NO_RE.search(t) or SUBJECT_RE.search(t) and not POINT_RE.search(t))
+
+
 def depends(question: str, prev: str | None) -> bool:
-    return bool(prev) and len(norm(question)) <= NOTE_MAX_CHARS and not DEVICE_NO_RE.search(norm(question))
+    return bool(prev) and len(norm(question)) <= NOTE_MAX_CHARS and not own_subject(question)
 
 
 def kept(question: str, args: dict | None) -> str | None:
@@ -142,12 +151,14 @@ def kept(question: str, args: dict | None) -> str | None:
 
 
 def prev_text(rows: list | None) -> str | None:
-    """上一问（PREV_SQL 的结果）：说清楚的那一问 + 最近两句追问（「2号空压机功率多少 → 那昨天呢」）；
+    """上一问（PREV_SQL 的结果）：说清楚的那一问 + 中间最后一次换设备或范围的那句 + 最近两句
+    （「2号空压机功率多少 → 3号呢 → 那昨天呢」）；
     夹带的只带留下的那一段，免得无关要求从这里又进来；说清楚的那一问拿不出来就整个不带。"""
     out = [kept(q, args) for q, args in rows or []]
     if not out or not out[0]:
         return None
-    return " → ".join(t[:PREV_MAX_CHARS] for t in (out if len(out) <= 3 else [out[0], *out[-2:]]) if t)
+    last = max((i for i, t in enumerate(out) if t and own_subject(t)), default=0)
+    return " → ".join(out[i][:PREV_MAX_CHARS] for i in sorted({0, last, len(out) - 2, len(out) - 1} & set(range(len(out)))) if out[i])
 
 
 def from_pick(question: str, row) -> Verdict | None:

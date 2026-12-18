@@ -59,7 +59,7 @@
   {"id": "out-excel", "group": "out", "question": "Excel 里 VLOOKUP 怎么用", "expect": {"v": ["out"]}, "fake": "out,general"},
   {"id": "out-web", "group": "out", "question": "教我做个网页", "expect": {"v": ["out"]}, "fake": "out,code"},
   {"id": "out-stock", "group": "out", "question": "今天贵州茅台股票多少钱", "expect": {"v": ["out"]}},
-  {"id": "out-weather", "group": "out", "question": "明天无锡天气怎么样", "expect": {"v": ["out"]}, "fake": "out,general"},
+  {"id": "out-weather", "group": "out", "question": "明天海口天气怎么样", "expect": {"v": ["out"]}, "fake": "out,general"},
   {"id": "out-joke", "group": "out", "question": "讲个笑话", "expect": {"v": ["out"]}},
   {"id": "out-math", "group": "out", "question": "37 乘以 58 等于几", "expect": {"v": ["out"]}, "fake": "out,general"},
   {"id": "out-cook", "group": "out", "question": "红烧肉怎么做", "expect": {"v": ["out"]}, "fake": "out,general"},
