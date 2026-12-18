@@ -1,17 +1,18 @@
 // 能源全景（/pano）的纯数据：厂区布局、机位、模拟统计
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ROADS } from '../src/pano/layout/yanmar.js'
+import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ROADS, NEIGHBORS, ELEVATED, LOADING, edgeX, inPoly } from '../src/pano/layout/yanmar.js'
 import { SHOTS, SHOT_ORDER, FLIGHT } from '../src/pano/shots.js'
 import { snapshot, SHOPS, SPLIT, day } from '../src/pano/stats.js'
 
 const inside = ([a, b, c, d], [x0, x1, z0, z1]) => a >= x0 && b <= x1 && c >= z0 && d <= z1
+const bbox = (p) => [Math.min(...p.map((q) => q[0])), Math.max(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[1]))]
 const overlap = ([a, b, c, d], [e, f, g, h]) => a < f && b > e && c < h && d > g
 
 test('厂区：建筑、球场、停车场、堆场都在围墙内，矩形写法 x0<x1、z0<z1', () => {
-  for (const r of [...BUILDINGS.map((b) => b.rect), COURT.rect, PARKING.rect, PARKING.carport, YARD.rect, ...ROADS]) {
+  for (const r of [...BUILDINGS.map((b) => b.rect), COURT.rect, PARKING.carport, PARKING.island, YARD.rect, ...ROADS]) {
     assert.ok(r[0] < r[1] && r[2] < r[3], `矩形写反了：${r}`)
-    assert.ok(inside(r, SITE.bounds), `出了围墙：${r}`)
+    for (const [x, z] of [[r[0], r[2]], [r[1], r[2]], [r[0], r[3]], [r[1], r[3]]]) assert.ok(inPoly(SITE.poly, x, z), `出了围墙：${r}`)
   }
 })
 
@@ -22,9 +23,55 @@ test('厂区：建筑互不重叠', () => {
 })
 
 test('厂区：球场、停车场、光伏车棚、成品场不压建筑，彼此也不重叠', () => {
-  const areas = [['篮球场', COURT.rect], ['停车场', PARKING.rect], ['光伏车棚', PARKING.carport], ['成品场', YARD.rect]]
+  const areas = [['篮球场', COURT.rect], ['停车场', bbox(PARKING.poly)], ['成品场', YARD.rect]]
   for (const [n, r] of areas) for (const b of BUILDINGS) assert.ok(!overlap(r, b.rect), `${n} 压到 ${b.id}`)
   for (let i = 0; i < areas.length; i++) for (let j = i + 1; j < areas.length; j++) assert.ok(!overlap(areas[i][1], areas[j][1]), `${areas[i][0]} 和 ${areas[j][0]} 重叠`)
+})
+
+test('厂内道路：建筑、球场、停车场、车棚、堆场都不压路；装车的平板车不占主路', () => {
+  const areas = [...BUILDINGS.map((b) => [b.id, b.rect]), ['篮球场', COURT.rect], ['停车场', bbox(PARKING.poly)], ['成品场', YARD.rect], ['平板车', [LOADING.truck[0] - 5, LOADING.truck[0] + 5, LOADING.truck[1] - 1.5, LOADING.truck[1] + 1.5]]]
+  for (const [n, r] of areas) for (const rd of ROADS) assert.ok(!overlap(r, rd), `${n} 压在道路 ${rd} 上`)
+})
+
+/** 从 from 出发，只走道路、离建筑至少留 side 米，能到的 1 m 格子；返回能不能到 to */
+function reachable(from, to, roads, blocks, side = 1) {
+  const free = (x, z) => roads.some(([a, b, c, d]) => x >= a && x <= b && z >= c && z <= d) && !blocks.some(([a, b, c, d]) => x > a - side && x < b + side && z > c - side && z < d + side)
+  const key = (x, z) => `${x},${z}`, seen = new Set([key(...from)]), q = [from]
+  if (!free(...from)) return false
+  while (q.length) {
+    const [x, z] = q.pop()
+    if (x === to[0] && z === to[1]) return true
+    for (const [u, v] of [[x + 1, z], [x - 1, z], [x, z + 1], [x, z - 1]]) if (!seen.has(key(u, v)) && free(u, v)) { seen.add(key(u, v)); q.push([u, v]) }
+  }
+  return false
+}
+
+test('大门到后门：沿街主路一条直通、全程 12 m 宽，只走这条路就能从大门开到后门；所有道路连成一张网', () => {
+  const [g0, g1] = ['main', 'back'].map((id) => GATES.find((g) => g.id === id))
+  const entry = (g) => ROADS.find(([a, b, , d]) => d === SITE.bounds[3] && a <= g.x - g.w / 2 && b >= g.x + g.w / 2)
+  assert.ok(entry(g0) && entry(g1), '门口要有和门洞一样宽、通到围墙的路')
+  const trunk = ROADS.find(([a, b]) => a <= g0.x - g0.w / 2 && b >= g1.x + g1.w / 2 && [entry(g0), entry(g1)].every((e) => e[2] <= ROADS[0][3]))
+  assert.equal(trunk, ROADS[0]); assert.equal(trunk[3] - trunk[2], 12)
+  const blocks = [...BUILDINGS.map((b) => b.rect), COURT.rect], at = (g) => [g.x, SITE.bounds[3] - 1]
+  assert.ok(reachable(at(g0), at(g1), [trunk, entry(g0), entry(g1)], blocks), '大门到后门不通')
+  // 检查本身能发现堵路：把原来那栋楼放回去就不通
+  assert.ok(!reachable(at(g0), at(g1), [trunk, entry(g0), entry(g1)], [...blocks, [176, 206, 60, 96]]))
+  for (const rd of ROADS) assert.ok(reachable(at(g0), [Math.round((rd[0] + rd[1]) / 2), Math.round((rd[2] + rd[3]) / 2)], ROADS, blocks), `道路 ${rd} 和别的路不通`)
+})
+
+test('周边：邻厂不进围墙、不压街道、互不重叠；高架在围墙外，不穿邻厂', () => {
+  const st = [-1e4, 1e4, SITE.street.z0, SITE.street.z1]
+  NEIGHBORS.forEach((n, i) => {
+    assert.ok(!overlap(n.rect, SITE.bounds) && !overlap(n.rect, st), `邻厂 ${n.rect}`)
+    for (const m of NEIGHBORS.slice(i + 1)) assert.ok(!overlap(n.rect, m.rect), `${n.rect} 和 ${m.rect} 重叠`)
+  })
+  assert.equal(ELEVATED.width, 36)
+  const { a, b, width } = ELEVATED, half = width / 2 * Math.hypot(b[0] - a[0], b[1] - a[1]) / (b[1] - a[1])
+  for (let z = a[1]; z <= b[1]; z += 2) {
+    const x = a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]), deck = [x - half, x + half, z, z + 2]
+    if (z >= -100 && z <= 100) assert.ok(x + half < edgeX(z) - 10, `高架 z=${z} 离围墙不到 10 m`)
+    for (const r of NEIGHBORS.map((n) => n.rect)) assert.ok(!overlap(deck, r), `高架 z=${z} 压到 ${r}`)
+  }
 })
 
 test('沿街从左到右：大门 → 篮球场 → 后门（标注图）', () => {
@@ -100,4 +147,13 @@ test('公开仓库：全景代码里不出现真实厂址线索', async () => {
   const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(js|vue)$/.test(f)).map((f) => new URL(f, dir))
   files.push(new URL('../src/views/Pano.vue', import.meta.url))
   for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /黄山路|机场|卫星图|街景/, f.pathname)
+})
+
+test('左边界和高架平行，上窄下宽；停车场左边也跟着斜，在围墙里；其他三边是直的', () => {
+  const { a, b } = ELEVATED, k = (b[0] - a[0]) / (b[1] - a[1])
+  const left = (poly) => { const c = [...poly].sort((p, q) => p[0] - q[0]).slice(0, 2).sort((p, q) => p[1] - q[1]); return (c[1][0] - c[0][0]) / (c[1][1] - c[0][1]) }
+  assert.ok(Math.abs(left(SITE.poly) - k) < 1e-9, '围墙左边没和高架平行'); assert.ok(Math.abs(left(PARKING.poly) - k) < 1e-9, '停车场左边没和高架平行')
+  assert.ok(k < -0.15); assert.ok(edgeX(100) < edgeX(-100) - 30)
+  for (const [x, z] of PARKING.poly) assert.ok(inPoly(SITE.poly, x, z, 0.5), `停车场角 ${x},${z} 出了围墙`)
+  for (const [x, z] of SITE.poly) assert.ok(x === SITE.bounds[1] || Math.abs(x - edgeX(z)) < 1e-9)
 })
