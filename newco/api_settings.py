@@ -60,7 +60,10 @@ def readonly_items() -> list[dict]:
     ]
     items += [_ro("数据保留", f"retention.{k}", label, v, v, "db", "db", "以库脚本为准") for k, label, v in DB_RETENTION]
     items += [
-        _ro("账号与安全", "SESSION_HOURS", "登录有效期", auth.SESSION_HOURS, f"{auth.SESSION_HOURS:g} 小时", "env", "restart"),
+        _ro("账号与安全", "SESSION_HOURS", "登录有效期", auth.SESSION_HOURS, f"{auth.SESSION_HOURS:g} 小时", "env", "restart",
+            "登录时没勾「保持登录」"),
+        _ro("账号与安全", "REMEMBER_DAYS", "保持登录有效期", auth.REMEMBER_DAYS, f"{auth.REMEMBER_DAYS:g} 天", "env", "restart",
+            "登录时勾了「记住我 / 在此设备上保持登录」；改密码、停用账号立刻失效"),
         _ro("账号与安全", "ADMIN_READONLY_LOGINS", "只读账号", ro_logins, "、".join(ro_logins) or "无", "env", "restart",
             "这些账号在管理平台只能看，不能写"),
         _ro("账号与安全", "ALLOWED_ORIGINS", "允许的写请求来源", origins, "、".join(origins) or "同源", "env", "restart"),

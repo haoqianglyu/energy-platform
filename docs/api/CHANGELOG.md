@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-18 · 登录可选「保持登录」
+
+- `POST /api/auth/login` 多一个选填 `remember`（默认 false）：true 时会话和 cookie 有效 `REMEMBER_DAYS` 天（默认 30），false 时照旧 `SESSION_HOURS` 小时（默认 12）。改密码、停用账号照旧立刻清会话。
+
 ## 2026-12-17 · 已装设备的额定值跟着型号规格走（开关 `MODEL_SPEC`，默认 0；关时接口和以前一样）
 
 - `POST /api/admin/config-devices/{device_id}/replace`：`asset_id` 改成选填，另可给 `model`（型号 + 规格，自动建台账），二选一；带 `asset_id` 时可用 `spec_id` 指明规格。换上的规格和原来不同，设备额定值换成新规格的。

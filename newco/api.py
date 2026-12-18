@@ -177,6 +177,7 @@ async def check_write_origin(request: Request, call_next):
 class LoginBody(BaseModel):
     username: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=1, max_length=200)
+    remember: bool = False   # 「记住我 / 在此设备上保持登录」：会话 REMEMBER_DAYS 天，不勾 SESSION_HOURS 小时
 
 
 @app.post("/api/auth/login", tags=[T.AUTH])
@@ -227,17 +228,17 @@ def login(body: LoginBody, request: Request):
                             {"login": uname[:100], "reason": "agent_disabled", "role": "agent_admin"},
                             result="denied", actor=user, principal=P, agent_id=dis, tenant_id=user["tenant_id"])
             return errors.response(403, "agent disabled", "agent_disabled")
-        token = auth.new_token()
+        token, ttl = auth.new_token(), auth.session_seconds(body.remember)
         c.execute("DELETE FROM auth_session WHERE expires_at < now()")
         c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) "
                   "VALUES (%s, %s, now() + make_interval(secs => %s), %s)",
-                  (auth.token_hash(token), user["id"], auth.SESSION_HOURS * 3600, ip))
+                  (auth.token_hash(token), user["id"], ttl, ip))
         c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
-        audit_mod.audit(c, request, "auth.login", "user", user["id"], actor=user, principal=P,
+        audit_mod.audit(c, request, "auth.login", "user", user["id"], {"remember": body.remember}, actor=user, principal=P,
                         tenant_id=user["tenant_id"])
         me = P.me()
     resp = JSONResponse(me)
-    resp.set_cookie(auth.COOKIE, token, max_age=int(auth.SESSION_HOURS * 3600), path="/",
+    resp.set_cookie(auth.COOKIE, token, max_age=ttl, path="/",
                     httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
     return resp
 

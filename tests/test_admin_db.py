@@ -262,6 +262,42 @@ class AdminDbTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/auth/login", json={"username": "zz-t5-off-u", "password": PW}).status_code, 200)
         self.req("platform-admin", "DELETE", f"/api/admin/agents/{a['id']}/stations/{st3}")
 
+    # ---------- 保持登录：勾了 30 天、不勾 12 小时；改密码 / 停用立刻失效 ----------
+    def test_remember_login(self):
+        a = self.new_agent("zz-t5-keep")
+        self.req("platform-admin", "POST", f"/api/admin/agents/{a['id']}/users",
+                 json={"login": "zz-t5-keep-u", "display_name": "x", "password": PW})
+
+        def login(remember=None):
+            self.client.cookies.clear()
+            body = {"username": "zz-t5-keep-u", "password": PW, **({} if remember is None else {"remember": remember})}
+            r = self.client.post("/api/auth/login", json=body)
+            self.assertEqual(r.status_code, 200, r.text)
+            tok = r.cookies.get(self.auth.COOKIE)
+            secs = self.su.execute("SELECT extract(epoch FROM expires_at - now()) FROM auth_session WHERE token_hash = %s",
+                                   (self.auth.token_hash(tok),)).fetchone()[0]
+            return tok, float(secs), r.headers["set-cookie"]
+        for remember, want in ((None, 12 * 3600), (False, 12 * 3600), (True, 30 * 86400)):
+            with self.subTest(remember=remember):
+                tok, secs, cookie = login(remember)
+                self.assertAlmostEqual(secs, want, delta=60)
+                self.assertIn(f"Max-Age={want}", cookie)
+                self.assertNotIn(PW, cookie)
+                self.assertEqual(self.last_audit("auth.login")[10], {"remember": bool(remember)})
+        keep, _, _ = login(True)
+        other, _, _ = login(True)
+        # 改密码：这台设备留着，别的保持登录的会话立刻失效
+        r = self.req(None, "POST", "/api/auth/password", tok=other,
+                     json={"old_password": PW, "new_password": PW + "-new"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.req(None, "GET", "/api/auth/me", tok=keep).status_code, 401)
+        self.assertEqual(self.req(None, "GET", "/api/auth/me", tok=other).status_code, 200)
+        # 停用账号：剩下的 30 天会话也立刻失效
+        uid = self.su.execute("SELECT id FROM users WHERE login = 'zz-t5-keep-u'").fetchone()[0]
+        r = self.req("platform-admin", "POST", f"/api/admin/users/{uid}/disable", json={"confirm": "zz-t5-keep-u"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.req(None, "GET", "/api/auth/me", tok=other).status_code, 401)
+
     # ---------- 操作日志：范围 / 筛选 / 分页 ----------
     def test_audit_list_scope(self):
         a = self.new_agent("zz-t5-log")

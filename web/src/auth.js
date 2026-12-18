@@ -50,11 +50,12 @@ export async function ensureUser() {
 
 const devUser = () => ({ username: 'dev', display_name: '本地开发（模拟数据）', roles: ['platform_admin'], scopes: [], mock: true })
 
-/** 登录。成功返回 null，失败返回给用户看的错误文字 */
-export async function login(username, password) {
+/** 登录。remember = 勾了「记住我 / 在此设备上保持登录」：这台设备 30 天免登录，不勾 12 小时（时长以后端为准）。
+ *  成功返回 null，失败返回给用户看的错误文字 */
+export async function login(username, password, remember = false) {
   let res
   try {
-    res = await post('/auth/login', { username, password })
+    res = await post('/auth/login', { username, password, remember: !!remember })
   } catch {
     return '无法连接服务器，请稍后再试'
   }
