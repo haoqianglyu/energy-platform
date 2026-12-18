@@ -370,19 +370,20 @@ export function buildSite({ hi = true } = {}) {
   for (const [m, g] of roofs.static || []) B.add(m, g)
   root.add(B.build('buildings'))
   const mainRoof = buildMainRoof(M); root.add(mainRoof.group)
-  root.add(buildSigns(M))
+  const signs = buildSigns(M); signs.name = 'signs'; root.add(signs)
 
   const yb = buildYardBits(M); yb.B.add(M.pv, yb.carportRoof); root.add(yb.B.build('yard'))
   root.add(buildNeighbors(M).build('neighbors', { cast: false }))
   const el = buildElevated(M); root.add(el.B.build('elevated'))
-  const tr = traffic(); root.add(tr.group)
+  const tr = traffic(); tr.group.name = 'traffic'; root.add(tr.group)
   const city = buildCity(); root.add(city.group); disposables.push(city.dispose)
 
   // 树
   const tg = treeGeos(), tp = treePoints()
   const crownM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), trunkM = new THREE.MeshStandardMaterial({ color: 0x3a2e25, roughness: 1 })
   const tr2 = rng(3)
-  root.add(instanced(tg.crown, crownM, tp, { colors: () => new THREE.Color().setHSL(0.36 + tr2() * 0.05, 0.18 + tr2() * 0.08, 0.1 + tr2() * 0.04) }), instanced(tg.trunk, trunkM, tp))
+  const crowns = instanced(tg.crown, crownM, tp, { colors: () => new THREE.Color().setHSL(0.36 + tr2() * 0.05, 0.18 + tr2() * 0.08, 0.1 + tr2() * 0.04) }); crowns.name = 'trees'
+  root.add(crowns, instanced(tg.trunk, trunkM, tp))
 
   // 路灯：灯杆 + 灯头 + 光晕点
   const lamps = lampPoints()
