@@ -239,6 +239,10 @@ test('树：高低两档面数都在预算内，尺寸和 TREE 一致', async ()
     expect(tris(c.geometry), hi ? '高档' : '低档').toBe(tris(crownGeometry(cards, hi)))
     expect((tris(c.geometry) + tris(t.geometry)) * n, hi ? '高档' : '低档').toBeLessThan(max)
     expect(tris(t.geometry)).toBe(tris(trunkGeometry(hi)))
+    // 叶簇片总面积：半透明边的片叠得越多，手机填充越重
+    const P = c.geometry.attributes.position, v = (i) => new THREE.Vector3().fromBufferAttribute(P, i); let area = 0
+    for (let i = 0; i < cards * 6; i += 3) area += new THREE.Triangle(v(i), v(i + 1), v(i + 2)).getArea()
+    expect(area / (Math.PI * TREE.r ** 2), '每棵叶簇片总面积 ÷ 树冠投影').toBeLessThan(20)
     expect(c.material.alphaTest, '叶子要有透明边').toBeGreaterThan(0)
     const sh = { fragmentShader: THREE.ShaderLib.standard.fragmentShader }; c.material.onBeforeCompile(sh)
     expect(sh.fragmentShader, '背面不翻法线的改写没生效（three 升级改了这段？）').toContain('vec3 normal = normalize( vNormal );')
@@ -250,26 +254,32 @@ test('树：高低两档面数都在预算内，尺寸和 TREE 一致', async ()
   }
 })
 
-test('树冠不穿进建筑；培训中心大字从篮球场机位和街对面看都不被树和灯杆挡住', async () => {
+test('树冠不穿进建筑；培训中心大字、厂名牌、两个门口从机位和街对面看都不被挡住', async () => {
   const { treePoints } = await import('../src/pano/site.js')
   const { TREE } = await import('../src/pano/trees.js')
   const { SHOTS } = await import('../src/pano/shots.js')
   const trees = treePoints()
-  for (const p of trees) for (const b of BUILDINGS) {
+  const { NEIGHBORS } = await import('../src/pano/layout/yanmar.js')
+  for (const p of trees) for (const l of lampPoints().filter((l) => l.street)) expect(Math.hypot(l.x - p.x, l.z - p.z), `树 ${p.x.toFixed(1)},${p.z.toFixed(1)} 离灯杆`).toBeGreaterThanOrEqual(2.5)
+  for (const p of trees) for (const b of [...BUILDINGS, ...NEIGHBORS.map((n) => ({ id: `邻厂 ${n.rect}`, rect: n.rect }))]) {
     const [a, c, d, e] = b.rect, gap = Math.hypot(Math.max(a - p.x, 0, p.x - c), Math.max(d - p.z, 0, p.z - e))
     expect(gap, `树 ${p.x.toFixed(1)},${p.z.toFixed(1)} 和 ${b.id}`).toBeGreaterThan(TREE.r * p.s * 0.7)
   }
-  const s = buildSite({ hi: false }), w = s.root.getObjectByName('train-sign'); s.root.updateMatrixWorld(true)
-  const box = new THREE.Box3().setFromObject(w)
-  const cams = [SHOTS.court.pos, ...[-12, 0, 12].map((d) => [(box.min.x + box.max.x) / 2 + d, 1.7, 134])]
-  for (const c of cams) for (let i = 0; i <= 16; i++) for (const y of [box.min.y, box.max.y]) {
+  const s = buildSite({ hi: false }); s.root.updateMatrixWorld(true)
+  const signBox = (n) => new THREE.Box3().setFromObject(s.root.getObjectByName(n)), street = (b) => [-12, 0, 12].map((d) => [(b.min.x + b.max.x) / 2 + d, 1.7, 134])
+  const word = signBox('train-sign'), plate = signBox('plate')
+  const gates = GATES.map((g) => new THREE.Box3(new THREE.Vector3(g.x - g.w / 2, 0.5, 100), new THREE.Vector3(g.x + g.w / 2, 4, 100)))
+  // [名字, 目标框, 镜头位置, 查不查灯杆]
+  const views = [['大字', word, [SHOTS.court.pos, ...street(word)], true], ['厂名牌', plate, [SHOTS.gate.pos, ...street(plate)], true], ...gates.map((b, i) => [`${GATES[i].id} 门`, b, [...(i ? [] : [SHOTS.gate.pos]), ...street(b)], false])]
+  expect(GATES[0].id).toBe('main')
+  for (const [name, box, cams, poles] of views) for (const c of cams) for (let i = 0; i <= 16; i++) for (const y of [box.min.y, box.max.y]) {
     const to = new THREE.Vector3(box.min.x + (box.max.x - box.min.x) * i / 16, y, box.max.z), from = new THREE.Vector3(...c)
     const at = (p) => { // 视线在平面上离这个点最近处：距离和高度
       const dx = to.x - from.x, dz = to.z - from.z, k = Math.min(1, Math.max(0, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)))
       return [Math.hypot(from.x + dx * k - p.x, from.z + dz * k - p.z), from.y + (to.y - from.y) * k]
     }
-    for (const p of trees) { const [d, h] = at(p); expect(d < TREE.r * p.s && h < (TREE.h + 0.5) * p.s, `树 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡字`).toBe(false) }
-    for (const p of lampPoints()) { const [d, h] = at(p); expect(d < 0.3 && h < p.h, `灯杆 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡字`).toBe(false) }
+    for (const p of trees) { const [d, h] = at(p); expect(d < TREE.r * p.s && h < (TREE.h + 0.5) * p.s, `树 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡${name}`).toBe(false) }
+    if (poles) for (const p of lampPoints()) { const [d, h] = at(p); expect(d < 0.3 && h < p.h, `灯杆 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡${name}`).toBe(false) }
   }
   s.dispose()
 })

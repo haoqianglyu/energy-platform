@@ -17,9 +17,9 @@ export function lampPoints() {
   for (let x = -230; x <= -175; x += 27) for (let z = -80; z <= 15; z += 30) pts.push({ x, z, h: 8 })
   // 成品堆场：高杆灯
   for (const [x, z] of [[183, -6], [238, -6], [183, 64], [238, 64], [210, 30]]) pts.push({ x, z, h: 14, flood: true })
-  // 沿街路灯（街两侧；正对门口的挪到门边，正对培训中心大字的挪到楼的左边）
+  // 沿街路灯（街两侧；正对门口的挪到门的左边（右边是厂名牌），正对培训中心大字的挪到楼的左边）
   const tr = BUILDINGS.find((b) => b.id === 'train').rect
-  for (let x = -250; x <= 250; x += 32) { const lx = x + r() * 2, gt = GATES.find((g) => Math.abs(g.x - lx) < g.w / 2 + 2), front = lx > tr[0] - 1 && lx < tr[1]; pts.push({ x: gt ? gt.x + gt.w / 2 + 2.5 : front ? tr[0] - 1 : lx, z: 104, h: 10, street: true }); pts.push({ x: x + 16, z: 138, h: 10, street: true }) }
+  for (let x = -250; x <= 250; x += 32) { const lx = x + r() * 2, gt = GATES.find((g) => Math.abs(g.x - lx) < g.w / 2 + 2), front = lx > tr[0] - 1 && lx < tr[1]; pts.push({ x: gt ? gt.x - gt.w / 2 - 2.5 : front ? tr[0] - 1 : lx, z: 104, h: 10, street: true }); pts.push({ x: x + 16, z: 138, h: 10, street: true }) }
   return pts
 }
 

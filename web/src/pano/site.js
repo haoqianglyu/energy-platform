@@ -222,7 +222,7 @@ function buildSigns(M) {
   const nm = textTexture(SITE.name, { color: '#ffffff', bg: '#a8121a', px: 64, weight: 700, font: '"PingFang SC","Microsoft YaHei",sans-serif', pad: 24 })
   const nmm = new THREE.MeshStandardMaterial({ map: nm.tex, emissive: 0xffffff, emissiveMap: nm.tex, emissiveIntensity: 0.6 })
   const gx = GATES[0].x + GATES[0].w / 2 + 6
-  add(nmm, 9, 9 / nm.aspect, gx, 1.7, 100.45, 0)
+  add(nmm, 9, 9 / nm.aspect, gx, 1.7, 100.45, 0).name = 'plate'
   return g
 }
 
@@ -283,7 +283,7 @@ function instanced(geo, mat, list, { cast = true, colors } = {}) {
 /** 门口、厂名牌、培训中心大字前面这几段不种树，保证看得见：[x0, x1] */
 export function treeGaps() {
   const tr = BUILDINGS.find((b) => b.id === 'train').rect, g0 = GATES[0]
-  return [...GATES.map((g) => [g.x - g.w / 2 - 5, g.x + g.w / 2 + 5]), [g0.x, g0.x + g0.w / 2 + 16], [tr[0] - 6, tr[1]]]
+  return [...GATES.map((g) => [g.x - g.w / 2 - 7, g.x + g.w / 2 + 7]), [g0.x, g0.x + g0.w / 2 + 16], [tr[0] - 6, tr[1]]]
 }
 /** 行道树、厂内树的位置（[x, z]，s = 大小）。沿街两排大树，树冠基本相接；围墙内一排小一号 */
 export function treePoints() {
@@ -292,7 +292,7 @@ export function treePoints() {
   for (let x = -235; x <= 236; x += 9) { const p = { x: x + r() * 2, z: 98.6 + r() * 0.6, s: 0.48 }; if (open(p.x) && (x < COURT.rect[0] - 4 || x > COURT.rect[1] + 2)) pts.push(p) }
   for (let z = -82; z < 60; z += 10) pts.push({ x: -171 + r(), z, s: 0.55 }) // 停车场边
   for (let x = -240; x < -170; x += 8) pts.push({ x, z: 61 + r() * 3, s: 0.6 })
-  for (let z = -95; z < 100; z += 9) { pts.push({ x: -250 + r() * 3, z, s: 0.8 }); pts.push({ x: 248 + r() * 3, z, s: 0.8 }) }
+  for (let z = -95; z < 100; z += 9) { pts.push({ x: -250 + r() * 3, z, s: 0.8 }); pts.push({ x: 246 + r(), z, s: 0.8 }) }
   const street = lampPoints().filter((l) => l.street)
   const clear = pts.filter((p) => !street.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < 2.5)) // 灯杆不插在树干边上
   return clear.map((p) => ({ ...p, r: r() * 6.28, s: (p.s || 1) * (0.85 + r() * 0.3) }))
