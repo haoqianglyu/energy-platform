@@ -313,7 +313,8 @@ test('停车场：车位都在斜边以内，不压绿岛、路灯、树，互�
   expect(first(21)).toBeLessThan(first(-55) - 10)
   // 真摆进场景的车也都在里面
   const s = buildSite({ hi: false }), v = new THREE.Vector3()
-  for (const { m } of carMats(s.root.getObjectByName('cars'))) { for (const x of [-2.2, 2.2]) for (const z of [-0.9, 0.9]) { v.set(x, 0, z).applyMatrix4(m); expect(inPoly(PARKING.poly, v.x, v.z), `车 ${v.x.toFixed(1)},${v.z.toFixed(1)}`).toBe(true) } }
+  const LEN = { sedan: 4.74, suv: 4.65, mpv: 5.04 }   // 按各车型的实际车长查整台车（不是只查中间一段）
+  for (const { kind, m } of carMats(s.root.getObjectByName('cars'))) for (const x of [-LEN[kind] / 2, LEN[kind] / 2]) for (const z of [-0.95, 0.95]) { v.set(x, 0, z).applyMatrix4(m); expect(inPoly(PARKING.poly, v.x, v.z), `${kind} ${v.x.toFixed(1)},${v.z.toFixed(1)}`).toBe(true) }
   s.dispose()
 })
 

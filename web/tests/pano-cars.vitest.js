@@ -10,6 +10,7 @@ installCanvas()
 const THREE = await import('three')
 const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
 const { KINDS, PARTS, LIGHTS, carGeos, parkedCars, traffic, upgradeCars, shine } = await import('../src/pano/cars.js')
+const { parkingSlots } = await import('../src/pano/ground.js')
 const { DECK_LANES, DECK_TILE } = await import('../src/pano/site.js')
 
 const load = async (url) => { const b = readFileSync('public/pano/' + url.split('/').pop()); return (await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), '')).scene }
@@ -52,18 +53,25 @@ test('车流：灯跟着车走，前灯在车头、尾灯在车尾，光斑在�
       v.fromBufferAttribute(p, i * 2 + k).applyMatrix4(inv)
       expect(Math.abs(v.x - d), `第 ${i} 台`).toBeLessThan(0.2); expect(v.y).toBeCloseTo(y, 2); expect(Math.abs(v.z)).toBeCloseTo(z, 2)
     }
-    beam.getMatrixAt(i, bm); v.set(7, 0, 0).applyMatrix4(bm).applyMatrix4(inv); expect(v.x, '光斑在车前').toBeGreaterThan(8); expect(Math.abs(v.z)).toBeLessThan(0.01)
+    beam.getMatrixAt(i, bm); box(beam.geometry).getCenter(v).applyMatrix4(bm).applyMatrix4(inv); expect(v.x, '光斑在车前').toBeGreaterThan(SIZE[kind][0] / 2 + 2); expect(Math.abs(v.z)).toBeLessThan(0.01)
     if (kind === 'truck') expect(outer[i], `第 ${i} 台货车走了内侧道`).toBe(true)
   }
 })
 
-test('跑 3 分钟，同一条道上的车一直隔开（不穿车）', () => {
-  const t = traffic(DECK_LANES)
-  for (let s = 0; s < 18; s++) {
-    for (let i = 0; i < 200; i++) t.update(0.05)
-    const pos = matsOf(t.fleet).map(({ m }) => new THREE.Vector3().setFromMatrixPosition(m)); let at = 0
-    for (const L of t.lanes) { const own = pos.slice(at, at += L.n); for (const [i, a] of own.entries()) for (const b of own.slice(i + 1)) expect(a.distanceTo(b)).toBeGreaterThan(8) }
+test('每帧都把新位置交给显卡：车身、光斑、前后灯的版本号一起涨', () => {
+  const t = traffic(DECK_LANES), P = (n) => t.group.getObjectByName(n), all = () => [...[...t.fleet.userData.kinds.values()].flatMap(({ meshes: m }) => [m.paint.instanceMatrix, m.paint.instanceColor, m.trim.instanceColor]), P('head-beam').instanceMatrix, P('head-glow').geometry.attributes.position, P('tail-glow').geometry.attributes.position].map((a) => a.version)
+  const a = all(); t.update(0.05); all().forEach((v, i) => expect(v).toBeGreaterThan(a[i]))
+})
+
+test('跑 3 分钟，每一帧同一条道上的车都隔开（车头到车尾至少 2 米，不穿车）', () => {
+  const t = traffic(DECK_LANES), kinds = matsOf(t.fleet).map((c) => c.kind), slots = []
+  for (const { idx, meshes } of t.fleet.userData.kinds.values()) idx.forEach((i, k) => { slots[i] = [meshes.paint.instanceMatrix.array, k * 16] })
+  let min = Infinity
+  for (let f = 0; f < 3600; f++) {
+    t.update(0.05); let at = 0
+    for (const L of t.lanes) { for (let i = at; i < at + L.n; i++) for (let j = i + 1; j < at + L.n; j++) { const [A, a] = slots[i], [B, b] = slots[j]; min = Math.min(min, Math.hypot(A[a + 12] - B[b + 12], A[a + 14] - B[b + 14]) - (SIZE[kinds[i]][0] + SIZE[kinds[j]][0]) / 2) } at += L.n }
   }
+  expect(min).toBeGreaterThan(2)
 })
 
 test('路灯下的车偏亮偏暖，灯间压暗；大门口两台停着不动，不占马路、不压门墙', async () => {
@@ -80,8 +88,10 @@ test('路灯下的车偏亮偏暖，灯间压暗；大门口两台停着不动�
   expect(warm).toBeGreaterThan(3); expect(dim).toBeGreaterThan(3)
   for (let i = 0; i < 50; i++) t.update(0.05)
   matsOf(t.fleet).slice(-2).forEach((x, i) => expect(x.m.elements.slice(12, 15)).toEqual(gate[i]))
-  const { GATES, SITE } = await import('../src/pano/layout/yanmar.js'), g = GATES[0]
-  for (const [x, , z] of gate) { expect(Math.abs(x - g.x)).toBeLessThan(g.w / 2 - 1); expect(z + 2.6).toBeLessThan(SITE.street.z0) }
+  const { GATES, SITE } = await import('../src/pano/layout/yanmar.js'), g = GATES[0], v = new THREE.Vector3()
+  for (const { kind, m } of all.slice(-2)) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {   // 整台车的四个角：在门洞宽度里、不伸到马路上
+    v.set(sx * SIZE[kind][0] / 2, 0, sz * 1.05).applyMatrix4(m); expect(Math.abs(v.x - g.x), `${kind} 压门墙`).toBeLessThan(g.w / 2); expect(v.z, `${kind} 占马路`).toBeLessThan(SITE.street.z0)
+  }
 })
 
 test('反光：停着的和跑着的车漆、玻璃都挂上环境贴图；没有环境贴图时不碰', () => {
@@ -93,6 +103,8 @@ test('停着的车：同一台的几块共用一份矩阵；灯不发光；商�
   const g = parkedCars()
   for (const { meshes } of g.userData.kinds.values()) { for (const p of PARTS) expect(meshes[p].instanceMatrix).toBe(meshes.paint.instanceMatrix); expect(meshes.light.material.isMeshBasicMaterial).toBeFalsy() }
   expect(g.userData.kinds.has('truck')).toBe(false)
+  const slots = parkingSlots(), near = (m) => slots.reduce((a, p) => { const d = Math.hypot(p.x - m.elements[12], p.z - m.elements[14]); return d < a[0] ? [d, p] : a }, [Infinity])[1], mpv = matsOf(g).filter((c) => c.kind === 'mpv')
+  expect(mpv.length).toBeGreaterThan(5); for (const { m } of mpv) expect(near(m).l).toBeGreaterThanOrEqual(SIZE.mpv[0])
 })
 
 test('换 GLB：只换几何体，矩阵颜色不动，旧的放掉；关了页面不换；失败抛出', async () => {

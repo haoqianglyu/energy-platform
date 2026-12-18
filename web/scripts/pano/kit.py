@@ -1,4 +1,4 @@
-# cars.py / people.py / forklift.py 共用：标签色、几何小工具、收成网格、导出、预览。
+# cars.py 等建模脚本共用：标签色、几何小工具、收成网格、导出、预览。
 # 标签 = (材质, 顶点色)。同一材质里的不同零件靠顶点色区分，网页上少几次绘制。
 import bpy, bmesh, math, sys, os
 from mathutils import Vector, Matrix

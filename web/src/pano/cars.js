@@ -3,7 +3,6 @@
 // 每种车分 4 个材质、各一个 InstancedMesh，共用一份实例矩阵：paint 车漆（按台染色）、glass、trim（轮胎/轮辋/塑料）、light（灯）。
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { ELEVATED, SITE } from './layout/yanmar.js'
 import { parkingSlots, lampPoints } from './ground.js'
 import { rng, glow, canvas, tex } from './textures.js'
@@ -178,8 +177,10 @@ export function carGeos(scene) {
   }
   return out
 }
+/** 加载器用到才下载：场景代码静态引用本文件，写在顶上会拖慢首帧 */
+const loadGlb = async (url) => (await new (await import('three/addons/loaders/GLTFLoader.js')).GLTFLoader().loadAsync(url)).scene
 /** 加载车的 GLB，换掉各队车的几何体（实例矩阵和颜色不动）。页面已经关了就不换 */
-export async function upgradeCars(fleets, { hi = true, alive = () => true } = {}, load = (url) => new GLTFLoader().loadAsync(url).then((g) => g.scene)) {
+export async function upgradeCars(fleets, { hi = true, alive = () => true } = {}, load = loadGlb) {
   const geos = carGeos(await load((import.meta.env?.BASE_URL || '/') + `pano/cars${hi ? '' : '-lo'}.glb`)), old = new Set()
   if (!alive()) { for (const k of Object.values(geos)) for (const g of Object.values(k)) g.dispose(); return }
   for (const f of fleets) for (const [kind, { meshes }] of f.userData.kinds) for (const part of PARTS) { old.add(meshes[part].geometry); meshes[part].geometry = geos[kind][part]; meshes[part].computeBoundingSphere() }

@@ -6,7 +6,7 @@ import { test, expect, vi, beforeEach } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { installCanvas } from './pano-canvas.js'
 
-const R = vi.hoisted(() => ({ made: [], calls: [], fail: false, gate: null, dropped: 0 }))
+const R = vi.hoisted(() => ({ made: [], calls: [], fail: false, gate: null, dropped: 0, cars: [], carsFail: false }))
 vi.mock('three', async (orig) => {
   const T = await orig()
   class WebGLRenderer {
@@ -28,13 +28,14 @@ vi.mock('three', async (orig) => {
 vi.mock('../src/pano/assets.js', () => ({
   upgradeTractors: async (o) => { R.calls.push(o); if (R.gate) await R.gate; if (R.fail) throw new Error('404'); return () => { R.dropped++ } },
 }))
+vi.mock('../src/pano/cars.js', async (orig) => ({ ...(await orig()), upgradeCars: async (fleets, o) => { R.cars.push({ fleets, ...o }); if (R.carsFail) throw new Error('404') } }))
 installCanvas()
 Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 })
 Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 })
 const { createStage } = await import('../src/pano/stage.js')
 const cv = () => document.createElement('canvas')
 const tick = () => new Promise((r) => setTimeout(r, 0))
-beforeEach(() => { R.made.length = 0; R.calls.length = 0; R.fail = false; R.gate = null; R.dropped = 0 })
+beforeEach(() => { R.made.length = 0; R.calls.length = 0; R.fail = false; R.gate = null; R.dropped = 0; R.cars.length = 0; R.carsFail = false })
 
 test('主角和成品场那排都交给加载器；高档要高模、低档不要', async () => {
   for (const tier of ['high', 'low']) {
@@ -48,6 +49,21 @@ test('主角和成品场那排都交给加载器；高档要高模、低档不�
     expect(hero.position.toArray()).toEqual([213, 0, 63.5])
     st.dispose()
   }
+})
+
+test('路上和停车场两队车都交给加载器；高低档对应；离开后 alive 变 false；加载失败舞台照常', async () => {
+  for (const tier of ['high', 'low']) {
+    R.cars.length = 0
+    const st = createStage(cv(), { tier }); await tick()
+    expect(R.cars.length).toBe(1)
+    const { fleets, hi, alive } = R.cars[0]
+    expect(hi).toBe(tier === 'high')
+    expect(fleets.map((f) => f.name).sort()).toEqual(['cars', 'traffic-cars'])
+    for (const f of fleets) expect(st.scene.getObjectByName(f.name)).toBe(f)
+    expect(alive()).toBe(true); st.dispose(); expect(alive()).toBe(false)
+  }
+  R.carsFail = true; const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), st = createStage(cv(), { tier: 'low' }); await tick(); await tick()
+  expect(warn.mock.calls.some((c) => String(c[0]).includes('Blender 车'))).toBe(true); st.manual(true); expect(() => st.advance(1 / 30)).not.toThrow(); st.dispose(); warn.mockRestore()
 })
 
 test('加载失败：舞台照常，不抛', async () => {
