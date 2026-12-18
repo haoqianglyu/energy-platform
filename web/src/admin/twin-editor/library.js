@@ -11,17 +11,20 @@ export const SCHEMATIC = [
   { template: 'manifold.block', label: '分气块', type: 'header' },
   { template: 'zone.workshop', label: '车间', name: '用气车间', type: 'workshop' },
   { template: 'valve.vent', label: '球阀', type: 'vent' },
-  { template: 'header.water', label: '分集水器', type: 'water_header' },   // 冷站：分水器、集水器、冷却水母管都用它
-  { template: 'zone.ahu', label: '末端', name: '空调末端', type: 'zone' },
+  { template: 'header.water', label: '分集水器', type: 'water_header', cold: true },   // cold：只在冷站的图上出（放上去整张图会换成冷站画法，空压站拖一个就变样）。分水器、集水器、冷却水母管都用它
+  { template: 'zone.ahu', label: '末端', name: '空调末端', type: 'zone', cold: true },
 ]
+/** 冷站的图：有冷机、水泵、冷却塔、分集水器、末端中的任何一种 */
+export const isCold = (layout) => !!layout?.devices?.some((d) => ['chiller', 'pump', 'tower', 'water_header', 'zone'].includes(d.type))
 /** 模板 → { type, label }：applyOverlay 即时画 assets.add 用（同后端 compile_site 按模板定 type） */
 export const SCHEMATIC_TYPES = Object.fromEntries(SCHEMATIC.map((s) => [s.template, { type: s.type, label: s.label }]))
 
-/** 格子：templates = 模板清单接口的 templates（[{ name, label, type }]），null = 没读到，按内置表 */
-export function schematicTiles(templates) {
-  if (!Array.isArray(templates)) return SCHEMATIC.map((s) => ({ ...s }))
+/** 格子：templates = 模板清单接口的 templates（[{ name, label, type }]），null = 没读到，按内置表；cold：图上有没有冷站设备 */
+export function schematicTiles(templates, cold = true) {
+  const all = SCHEMATIC.filter((s) => cold || !s.cold)
+  if (!Array.isArray(templates)) return all.map((s) => ({ ...s }))
   const by = new Map(templates.map((t) => [t.name, t]))
-  return SCHEMATIC.filter((s) => by.has(s.template) && by.get(s.template).type !== 'part').map((s) => ({ ...s, type: by.get(s.template).type || s.type }))
+  return all.filter((s) => by.has(s.template) && by.get(s.template).type !== 'part').map((s) => ({ ...s, type: by.get(s.template).type || s.type }))
 }
 /** 模板清单接口的结果 → applyOverlay 用的 { 模板: { type, label, points, extra } }（内置表兜底，没有 points = 不知道有哪些标准测点） */
 export const typesOf = (templates) => ({ ...SCHEMATIC_TYPES, ...Object.fromEntries((Array.isArray(templates) ? templates : []).map((t) => [t.name, { type: t.type, label: t.label, points: t.points, extra: t.extra_points, model: t.model }])) })

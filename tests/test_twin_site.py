@@ -1,9 +1,12 @@
 """孪生站点配置 schema 2 编译 + 校验（newco/twin_site.py），以及启停式小机大屏汇总（twin.build_live start_stop）。"""
+import copy
+import hashlib
 import json
+import os
 import unittest
 from pathlib import Path
 
-from newco import twin, twin_site
+from newco import twin, twin_site, twin_store
 
 TPL = {
     "comp": {"type": "compressor", "label": "空压机", "model": {"type": "oilFreeCompressor"}, "ports": ["out"],
@@ -249,6 +252,31 @@ class LabSiteTest(unittest.TestCase):
             old = twin.load_layout(code)
             self.assertNotIn("schema", old)
             self.assertNotIn("issues", old)
+
+    def test_existing_sites_compile_unchanged(self):
+        """五个现有站的编译结果一个字不变（基线由 main bc4995a6 生成）。有意改了某个站或编译规则：UPDATE_TWIN_COMPILE_GOLDEN=1 跑一次本用例，并在 PR 里说明哪个站变了。"""
+        path = Path("tests/fixtures/twin_compile_sha.json")
+        now = {p.stem: hashlib.sha256(json.dumps(twin.load_layout(p.stem), ensure_ascii=False, sort_keys=True).encode()).hexdigest() for p in sorted(Path("config/twin").glob("*.json"))}
+        if os.environ.get("UPDATE_TWIN_COMPILE_GOLDEN") == "1":
+            path.write_text(json.dumps(now, indent=1) + "\n", encoding="utf-8")
+        self.assertEqual(len(now), 5)
+        self.assertEqual(now, json.loads(path.read_text(encoding="utf-8")))
+
+    def test_rollback_keeps_new_port_pipes_in_overlay(self):
+        """回退到 2 进 2 出以后：接在新口上的管道不画、有提示、不报 error，改动层原样留着。"""
+        T = copy.deepcopy(twin_site.load_templates())   # 清单有缓存，别改到别的用例
+        T["header.water"]["ports"] = ["in1", "in2", "out1", "out2", "bp"]
+        ports = ["in3", "in4", "out3", "out4", "out1"]
+        pipes = [{"id": p, "medium": "chw_s", **({"from": f"z{i}:out", "to": f"h:{p}"} if p.startswith("in") else {"from": f"h:{p}", "to": f"z{i}:in"})} for i, p in enumerate(ports)]
+        ov = {"schema": twin_store.OVERLAY_SCHEMA, "assets": {"add": [{"id": "h", "template": "header.water", "name": "分水器"}] + [{"id": f"z{i}", "template": "zone.ahu", "name": f"末端 {i}"} for i in range(5)]},
+              "topology": {"pipes_mode": "manual", "pipes": pipes}}
+        was = json.dumps(ov, ensure_ascii=False)
+        doc, issues = twin_store.apply({"schema": twin_site.SCHEMA_V2, "station": "st-x", "assets": [], "topology": {"pipes": []}}, ov, T)
+        out = twin_site.compile_site(doc, T)
+        self.assertEqual([p["id"] for p in out["topology"]["pipes"]], ["out1"])
+        self.assertEqual(len([i for i in issues if i["code"] == "overlay_orphan"]), 4)
+        self.assertEqual([i for i in issues + out["issues"] if i["level"] == "error"], [])
+        self.assertEqual(json.dumps(ov, ensure_ascii=False), was)
 
     def test_water_header_four_in_four_out(self):
         """分集水器 4 进 4 出加旁通都接得上；资产照旧可以用 ports 收窄。"""
