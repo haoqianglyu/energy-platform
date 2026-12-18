@@ -68,23 +68,24 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
             self.assertEqual(self.req(ADMIN, "GET", URL).status_code, 404)
             self.assertEqual(self.revoke(gid).status_code, 404)
             self.assertEqual(self.req(ADMIN, "POST", f"/api/admin/gateways/{gid}/credentials/revoke", json={}).status_code, 404)   # 不先回 422
-            off = self.req(ADMIN, "GET", "/api/admin/me").json()
+            off = self.req(ADMIN, "GET", "/api/admin/me").text
         with mock.patch.dict(os.environ):
             del os.environ["GATEWAY_PROVISION"]   # 没配 = 关
-            self.assertEqual(self.req(ADMIN, "GET", "/api/admin/me").json(), off)
+            self.assertEqual(self.req(ADMIN, "GET", "/api/admin/me").text, off)
         on = self.req(ADMIN, "GET", "/api/admin/me").json()
-        # 合并前（main 5ad1aba6）同一账号的完整响应，写死在这里
+        # 合并前（main 5ad1aba6）同一账号的完整响应，写死在这里；比的是正文，键的顺序也算
         ro = {"overview", "audit", "twin_models"}
         caps = ["overview", "agents", "projects", "users", "devices", "gateways", "audit", "licenses", "models", "registry", "twin_models", "twin_layout",
                 "alarms", "maintenance", "settings", "brand", "account"]
-        self.assertEqual(off, {
+        base = {
             "username": ADMIN, "display_name": "平台管理员", "tenant_id": None, "roles": ["platform_admin"],
             "scopes": [{"role": "platform_admin", "role_name": "平台管理员", "kind": "platform", "tenant_id": None, "org_unit": None, "station": None, "label": "全部（整个平台）"}],
             "role": "platform_admin", "role_name": "平台管理员", "customer_side": False,
             "caps": {k: {"access": "ro" if k in ro else "rw", "scope": "self" if k == "account" else "platform"} for k in caps},
-            "features": {"project_device_config": False, "energy_config": False, "ai_chat": False, "model_spec": False, "project_stage_flow": False}})
+            "features": {"project_device_config": False, "energy_config": False, "ai_chat": False, "model_spec": False, "project_stage_flow": False}}
+        self.assertEqual(off, json.dumps(base, ensure_ascii=False, separators=(",", ":")))
         self.assertIs(on["features"].pop("gateway_provision"), True)
-        self.assertEqual(on, off)                 # 除了这一个键，别的都不动
+        self.assertEqual(on, base)                # 除了这一个键，别的都不动
 
     def test_platform_only(self):
         gid = self.register()["id"]
