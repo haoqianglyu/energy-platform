@@ -17,6 +17,9 @@ from tests import test_energy_analysis_db as base
 from tests.test_admin_rules_db import RulesApiBase
 
 DSN, SH, DAY = base.DSN, base.SH, base.DAY
+# 加这个功能之前 /api/stations 的字段（在 origin/main c5922a6d 上用同一份数据、同一个账号跑出来的）
+STATIONS_KEYS = {"default_station_id", "energy_config", "license_enforced", "product_enforced", "product_pages", "stations", "tenant", "tree"}
+STATION_KEYS = {"code", "id", "license", "name", "online", "path", "products", "roles", "simulated", "status"}
 NOW = DAY + timedelta(days=1, hours=10)   # 「昨天」= DAY
 
 
@@ -193,6 +196,22 @@ class MismatchDbTest(unittest.TestCase):
         self.reject(gw, ("no-gw", "", "device_wrong_gateway"), ("reg", "", "device_unregistered"), ("unreg", "", "device_unregistered"))
         self.assertEqual({c for k, c in self.found(st) if k == "reject"}, {"no-gw", "unreg"})
 
+    def test_only_old_table_points_is_not_pending(self):
+        """唯一接过数据的是旧点表的测点：项目不是「还在接入」，条目照出。"""
+        _, pid = self.model()
+        st, gw, d = self.mini(("a", {"k1": "pending", "k2": "pending", "zz_old": "active"}, {"profile_id": pid}))
+        self.addCleanup(self.su.execute, "UPDATE device SET profile_id = NULL WHERE id = %s", (d["a"][0],))
+        self.reject(gw, ("ghost", "", "device_unknown"))
+        self.assertIs(self.collect(st=st)["pending"], False)
+        self.assertEqual(self.found(st), {("silent", "a"), ("reject", "ghost")})
+
+    def test_reject_count_is_real(self):
+        st, gw, _ = self.mini(("a", {"t": "active"}, {}))
+        self.su.execute("INSERT INTO ingest_reject (tenant_id, gateway_id, device_code, point_key, reason, count, last_at) "
+                        "SELECT %s, %s, 'x' || lpad(g::text, 4, '0'), '', 'device_unknown', 1, %s FROM generate_series(1, 2500) g", (self.tenant, gw, NOW))
+        rej = [i for i in self.collect(st=st)["items"] if i["kind"] == "reject"]
+        self.assertEqual((len(rej), rej[-1]["reason"]), (21, "一共 2500 条，这里只列前 20 条"))
+
     def test_over_total_from_db(self):
         st, _, d = self.mini(("main", {E.E_KEY: "active"}, {}), ("s1", {E.E_KEY: "active"}, {}), ("s2", {E.E_KEY: "active"}, {}))
         for code, kw, cat in (("main", 100, None), ("s1", 60, "power"), ("s2", 43, "hvac")):
@@ -231,7 +250,11 @@ class MismatchDbTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DATA_MISMATCH": "0"}):
             r = self.get(url)
             self.assertEqual((r.status_code, r.json()["code"]), (404, "feature_disabled"))
-            self.assertEqual(self.get("/api/stations").json(), on)   # 别的字段一个不差
+            off = self.get("/api/stations").json()
+            self.assertEqual(off, on)   # 别的字段一个不差
+            self.assertEqual(set(off), STATIONS_KEYS)
+            for s in off["stations"]:
+                self.assertEqual(set(s), STATION_KEYS)
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")

@@ -75,10 +75,14 @@ def energy_items(meters: list[E.Meter], calcs: dict[int, E.Calc], day: str) -> t
 
 
 # ---------- 设备和测点 ----------
+def _limit(p: dict) -> timedelta:
+    """多久没有有效数据算停了：24 小时；上报慢的测点 3 个周期。"""
+    return max(timedelta(hours=SILENT_H), timedelta(seconds=3 * (p["interval_s"] or 0)))
+
+
 def _late(p: dict, now: datetime) -> bool:
-    """超过 24 小时（上报慢的测点：3 个周期）没有有效数据。last 可能只精确到小时，按那一小时的末尾算。"""
-    limit = max(timedelta(hours=SILENT_H), timedelta(seconds=3 * (p["interval_s"] or 0)))
-    return p["last"] is None or p["last"] + timedelta(hours=1) <= now - limit
+    """last 可能只精确到小时，按那一小时的末尾算。"""
+    return p["last"] is None or p["last"] + timedelta(hours=1) <= now - _limit(p)
 
 
 def _never(p: dict, now: datetime) -> bool:
@@ -99,7 +103,9 @@ def data_items(devices: list[dict], gateways: dict[str, dict], now: datetime, tz
         late = [p for p in pts if _late(p, now)]
         if not late:
             continue
-        if not any(p["last"] and p["last"] + timedelta(hours=1) > since for p in pts):   # 24 小时内一条都没有（电量这种一天一报的不算它「还有数据」）
+        # 整台没数据：全停了；或者常报的测点停了，只剩电量这种一天一报的还没到期
+        stopped = [p for p in late if not _never(p, now) and _limit(p) == timedelta(hours=SILENT_H)]
+        if len(late) == len(pts) or (stopped and not any(p["last"] and p["last"] + timedelta(hours=1) > since for p in pts)):
             by_gw.setdefault(d["gateway_id"], []).append((d, pts))
             continue
         never, old = [p for p in late if _never(p, now)], [p for p in late if not _never(p, now)]
@@ -128,21 +134,20 @@ def data_items(devices: list[dict], gateways: dict[str, dict], now: datetime, tz
 
 # ---------- 网关多报的 ----------
 def reject_items(rows: list[tuple]) -> list[dict]:
-    """rows：(gateway_id, device_code, point_key, reason)。设备编码和测点名来自网关上报，当普通文字显示。"""
+    """rows：(gateway_id, device_code, point_key, reason, 这台网关一共多少条)，每台网关最多 MAX_REJECT 条。
+    设备编码和测点名来自网关上报，当普通文字显示。"""
     groups: dict[tuple, list[str]] = {}
-    for gid, code, key, reason in rows:
+    total: dict[str, int] = {}
+    for gid, code, key, reason, n in rows:
+        total[gid] = n
         groups.setdefault((gid, code, reason), []).append(key)
     out = []
-    count: dict[str, int] = {}
     for (gid, code, reason), keys in groups.items():
-        count[gid] = count.get(gid, 0) + 1
-        if count[gid] > MAX_REJECT:
-            continue
         text, hint = REJECT_TEXT.get(reason, ("网关上报了，平台没有收", "核对网关配置和平台配置"))
         ks = sorted(k for k in keys if k)
         out.append(_item("reject", ACT, f"{gid}:{code}:{reason}", f"网关 {gid} 多报了 {code or '（没写编号的设备）'}",
                          text + (f"：{_names(ks)}" if ks else ""), hint, {"type": "gateway", "code": code, "gateway_id": gid}))
-    for gid, n in count.items():
+    for gid, n in total.items():
         if n > MAX_REJECT:
             out.append(_item("reject", ACT, f"{gid}:more", f"网关 {gid} 还多报了 {n - MAX_REJECT} 条", f"一共 {n} 条，这里只列前 {MAX_REJECT} 条",
                              "多半是网关用错了配置，在管理平台的网关页看全部", {"type": "gateway", "code": None, "gateway_id": gid}))
@@ -168,14 +173,18 @@ SELECT g.id, g.name, (SELECT max(b.ts_recv) FROM ingest_batch b WHERE b.gateway_
 FROM gateway g WHERE g.station_id = %(sid)s"""
 # 拒收记录留着历史；已经配好的不再列（不用等 24 小时）。d.gateway_id 可能是空的（还没指定网关），比较不能得出 NULL
 REJECTS_SQL = """
-SELECT r.gateway_id, r.device_code, r.point_key, r.reason FROM ingest_reject r JOIN gateway g ON g.id = r.gateway_id
-LEFT JOIN device d ON d.station_id = g.station_id AND d.code = r.device_code AND d.status <> 'retired'
-WHERE g.station_id = %(sid)s AND r.last_at > %(since)s
-  AND NOT (r.reason IN ('device_unknown', 'device_wrong_gateway') AND d.id IS NOT NULL AND d.gateway_id IS NOT DISTINCT FROM r.gateway_id)
-  AND NOT (r.reason = 'device_unregistered' AND d.id IS NOT NULL
-           AND (d.asset_id IS NOT NULL OR EXISTS (SELECT 1 FROM device_asset a WHERE a.device_id = d.id)))
-  AND NOT (r.reason = 'point_unknown' AND EXISTS (SELECT 1 FROM point p WHERE p.device_id = d.id AND p.key = r.point_key))
-ORDER BY r.gateway_id, r.device_code, r.reason, r.point_key LIMIT 2000"""
+WITH x AS (
+  SELECT r.gateway_id, r.device_code, r.point_key, r.reason, dense_rank() OVER (PARTITION BY r.gateway_id ORDER BY r.device_code, r.reason) AS nth
+  FROM ingest_reject r JOIN gateway g ON g.id = r.gateway_id
+  LEFT JOIN device d ON d.station_id = g.station_id AND d.code = r.device_code AND d.status <> 'retired'
+  WHERE g.station_id = %(sid)s AND r.last_at > %(since)s
+    AND NOT (r.reason IN ('device_unknown', 'device_wrong_gateway') AND d.id IS NOT NULL AND d.gateway_id IS NOT DISTINCT FROM r.gateway_id)
+    AND NOT (r.reason = 'device_unregistered' AND d.id IS NOT NULL
+             AND (d.asset_id IS NOT NULL OR EXISTS (SELECT 1 FROM device_asset a WHERE a.device_id = d.id)))
+    AND NOT (r.reason = 'point_unknown' AND EXISTS (SELECT 1 FROM point p WHERE p.device_id = d.id AND p.key = r.point_key))
+), y AS (SELECT x.*, max(nth) OVER (PARTITION BY gateway_id) AS total FROM x)
+SELECT gateway_id, device_code, point_key, reason, total FROM y WHERE nth <= %(max_reject)s
+ORDER BY gateway_id, device_code, reason, point_key LIMIT 5000"""
 
 
 def _table_keys(content: dict | None, overrides: dict | None) -> set[str] | None:
@@ -185,7 +194,8 @@ def _table_keys(content: dict | None, overrides: dict | None) -> set[str] | None
     return {p["key"] for p in pts if not (ov.get(p["key"]) or {}).get("disabled")} if pts else None
 
 
-def load_devices(c, args: dict) -> list[dict]:
+def load_devices(c, args: dict) -> tuple[list[dict], bool]:
+    """→ (设备, 这个项目接进来过数据没有)。接没接过看全部测点，换点表后的旧测点也算。"""
     rows = c.execute(DEVICES_SQL, args).fetchall()
     tables = dict(c.execute("SELECT id, content FROM model_profile WHERE id = ANY(%s)", (sorted({r[4] for r in rows if r[4]}),)).fetchall())
     rest = [r[6] for r in rows if r[12] is None and not r[9]]
@@ -197,15 +207,15 @@ def load_devices(c, args: dict) -> list[dict]:
         if keys is not None and key not in keys and _late(p, args["now"]):   # 换点表、换型号后留下的旧测点：早就不采了
             continue
         devs.setdefault(code, {"code": code, "name": name, "gateway_id": gid, "created_at": created, "points": []})["points"].append(p)
-    return list(devs.values())
+    return list(devs.values()), any(not r[9] for r in rows)
 
 
 def collect(c, station_id: int, tz: ZoneInfo, now: datetime) -> dict:
     """→ {pending, checks: {energy}, items, total, truncated}。pending = 项目还一条数据都没接进来，不列条目。"""
     args = {"sid": station_id, "now": now, "since": now - timedelta(hours=SILENT_H), "old": now - timedelta(days=LOOKBACK_D),
-            "raw": now - timedelta(hours=RAW_H), "raw_end": now - timedelta(hours=RAW_H - 1)}
-    devs = load_devices(c, args)
-    if not any(not p["pending"] for d in devs for p in d["points"]):
+            "raw": now - timedelta(hours=RAW_H), "raw_end": now - timedelta(hours=RAW_H - 1), "max_reject": MAX_REJECT}
+    devs, connected = load_devices(c, args)
+    if not connected:
         return {"pending": True, "checks": {"energy": "pending"}, "items": [], "total": 0, "truncated": False}
     gws = {r[0]: {"name": r[1], "last": r[2]} for r in c.execute(GATEWAYS_SQL, args).fetchall()}
     t0, t1, _, _ = E.resolve("yesterday", None, None, tz, now)
