@@ -157,8 +157,8 @@ function buildBuildings(M, roofs) {
       B.add(wm, ...walls(b.rect, 0, h))
       B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], h, h + 0.6, 4, 4))
       const wy = Math.min(h * 0.45, 3.2)
-      if (x1 - x0 > z1 - z0) for (let x = x0 + 3, i = 0; x < x1 - 6; x += 14, i++) { B.add(winMat(i * 13 + b.h * 10, b.roof === 'dark' ? 0.6 : 0.4), bandFix(band(x, z1, x + 10, z1, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 7 + 400, 0.3), bandFix(band(x + 10, z0, x, z0, wy, wy + 1.3), wy, wy + 1.3)) }
-      else for (let z = z0 + 3, i = 0; z < z1 - 6; z += 14, i++) { B.add(winMat(i * 11 + b.h * 10, 0.45), bandFix(band(x1, z + 10, x1, z, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 5 + 450, 0.3), bandFix(band(x0, z, x0, z + 10, wy, wy + 1.3), wy, wy + 1.3)); if (i % 3 === 1) B.add(M.door, box(0.2, 4.5, 5, x1 + 0.1, 2.25, z + 5)) }
+      if (x1 - x0 > z1 - z0) for (let x = x0 + 3, i = 0; x + 10 < x1; x += 14, i++) { B.add(winMat(i * 13 + b.h * 10, b.roof === 'dark' ? 0.6 : 0.4), bandFix(band(x, z1, x + 10, z1, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 7 + 400, 0.3), bandFix(band(x + 10, z0, x, z0, wy, wy + 1.3), wy, wy + 1.3)) }
+      else for (let z = z0 + 3, i = 0; z + 10 < z1; z += 14, i++) { B.add(winMat(i * 11 + b.h * 10, 0.45), bandFix(band(x1, z + 10, x1, z, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 5 + 450, 0.3), bandFix(band(x0, z, x0, z + 10, wy, wy + 1.3), wy, wy + 1.3)); if (i % 3 === 1) B.add(M.door, box(0.2, 4.5, 5, x1 + 0.1, 2.25, z + 5)) }
       for (let z = z0 + 10; z < z1 - 6; z += 30) B.add(M.door, box(0.2, 4.5, 5, x0 - 0.1, 2.25, z))
       const rm = b.roof === 'pv' ? M.pv : b.roof === 'dark' ? M.roofDark : M.roof
       ;(roofs.static ||= []).push([rm, flat(b.rect, h + 0.08, b.roof === 'pv' ? 20 : 8)])

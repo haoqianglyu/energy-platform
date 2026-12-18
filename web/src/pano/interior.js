@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { BUILDINGS } from './layout/yanmar.js'
+import { BUILDINGS, LOADING } from './layout/yanmar.js'
 import { machine, machineRows } from './machines.js'
 import { rng, glow, canvas, tex } from './textures.js'
 
@@ -300,3 +300,14 @@ export function buildInterior() {
 
 /** 主角：一台单独的拖拉机（近景用，精度和成排的一样，但能单独打光） */
 export const heroMachine = (kind) => machine(kind)
+
+/** 发车：平板车上装一台收割机，旁边叉车和人（位置在布局的 LOADING 里） */
+export function loadingBay() {
+  const g = new THREE.Group(), { truck: [tx, tz], forklift: [fx, fz], worker: [wx, wz] } = LOADING; g.name = 'loading'
+  const put = (o, name) => { o.name = name; g.add(o); return o }
+  const tk = put(heroMachine('truck'), 'truck'); tk.position.set(tx, 0, tz); tk.rotation.y = Math.PI
+  const on = put(heroMachine('combine'), 'onBed'); on.position.set(tx + 1, 1.2, tz); on.rotation.y = Math.PI
+  const fb = new Batch(); forklift(fb, fx, fz, 0.25); put(fb.into(new THREE.Group()), 'forklift')
+  put(workers([{ x: wx, z: wz, r: 1.2 }]), 'worker')
+  return g
+}

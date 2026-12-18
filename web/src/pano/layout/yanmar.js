@@ -81,7 +81,7 @@ export const ROADS = [
 ]
 
 // 停在堆场前沿装车的平板车和叉车（不占主路）：[x, z]
-export const LOADING = { truck: [190, 67.2], forklift: [184, 63.6], worker: [186.5, 64] }
+export const LOADING = { truck: [190, 67.2], forklift: [186.8, 62.6], worker: [186.5, 64.6] }
 
 // 高架（示意）：东北端外，斜着过去，越往沿街一侧离厂区越远
 export const ELEVATED = { a: [-195, -420], b: [-377, 420], width: 36, h: 11 }

@@ -45,12 +45,12 @@ function reachable(from, to, roads, blocks, side = 1) {
   return false
 }
 
-test('大门到后门：沿街主路一条直通、全程同宽（≥ 10 m），只走这条路就能从大门开到后门；所有道路连成一张网', () => {
+test('大门到后门：沿街主路一条直通、全程 12 m 宽，只走这条路就能从大门开到后门；所有道路连成一张网', () => {
   const [g0, g1] = ['main', 'back'].map((id) => GATES.find((g) => g.id === id))
   const entry = (g) => ROADS.find(([a, b, , d]) => d === SITE.bounds[3] && a <= g.x - g.w / 2 && b >= g.x + g.w / 2)
   assert.ok(entry(g0) && entry(g1), '门口要有和门洞一样宽、通到围墙的路')
   const trunk = ROADS.find(([a, b]) => a <= g0.x - g0.w / 2 && b >= g1.x + g1.w / 2 && [entry(g0), entry(g1)].every((e) => e[2] <= ROADS[0][3]))
-  assert.equal(trunk, ROADS[0]); assert.ok(trunk[3] - trunk[2] >= 10)
+  assert.equal(trunk, ROADS[0]); assert.equal(trunk[3] - trunk[2], 12)
   const blocks = [...BUILDINGS.map((b) => b.rect), COURT.rect], at = (g) => [g.x, SITE.bounds[3] - 1]
   assert.ok(reachable(at(g0), at(g1), [trunk, entry(g0), entry(g1)], blocks), '大门到后门不通')
   // 检查本身能发现堵路：把原来那栋楼放回去就不通
@@ -64,6 +64,7 @@ test('周边：邻厂不进围墙、不压街道、互不重叠；高架在围�
     assert.ok(!overlap(n.rect, SITE.bounds) && !overlap(n.rect, st), `邻厂 ${n.rect}`)
     for (const m of NEIGHBORS.slice(i + 1)) assert.ok(!overlap(n.rect, m.rect), `${n.rect} 和 ${m.rect} 重叠`)
   })
+  assert.equal(ELEVATED.width, 36)
   const { a, b, width } = ELEVATED, half = width / 2 * Math.hypot(b[0] - a[0], b[1] - a[1]) / (b[1] - a[1])
   for (let z = a[1]; z <= b[1]; z += 2) {
     const x = a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]), deck = [x - half, x + half, z, z + 2]

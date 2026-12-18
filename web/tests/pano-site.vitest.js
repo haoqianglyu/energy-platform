@@ -183,3 +183,48 @@ test('灯杆和树不立在厂内道路、建筑、篮球场里，也不挡门�
     expect(hit, `${n} ${p.x.toFixed(1)},${p.z.toFixed(1)}`).toBeUndefined()
   }
 })
+
+const DOORS = [0xe2b21c, 0x000000] // site.js 里关着的、开着的卷帘门
+test('窗带、卷帘门不伸出墙角', () => {
+  const s = buildSite({ hi: false }), out = new Set(); let n = 0
+  s.root.getObjectByName('buildings').traverse((o) => {
+    if (!o.isMesh || !(o.material.emissiveMap || DOORS.includes(o.material.color.getHex()))) return
+    const p = o.geometry.attributes.position
+    for (let i = 0; i < p.count; i++, n++) {
+      const x = p.getX(i), z = p.getZ(i)
+      // 贴着墙面的允许凸出 0.3 m，沿墙方向不能超出墙角
+      if (!BUILDINGS.some(({ rect: [a, b, c, d] }) => (x >= a - 0.01 && x <= b + 0.01 && z >= c - 0.3 && z <= d + 0.3) || (z >= c - 0.01 && z <= d + 0.01 && x >= a - 0.3 && x <= b + 0.3))) out.add(`${x.toFixed(1)},${z.toFixed(1)}`)
+    }
+  })
+  s.dispose()
+  expect(n).toBeGreaterThan(500)
+  expect([...out]).toEqual([])
+})
+
+test('装车区：平板车、叉车、人按实际模型量，不占道路、不碰灯杆，互不穿插', async () => {
+  const { loadingBay } = await import('../src/pano/interior.js')
+  const { ROADS } = await import('../src/pano/layout/yanmar.js')
+  const g = loadingBay(); g.updateMatrixWorld(true)
+  const boxes = ['truck', 'onBed', 'forklift', 'worker'].map((n) => [n, new THREE.Box3().setFromObject(g.getObjectByName(n), true)])
+  for (const [n, b] of boxes) {
+    expect(b.isEmpty(), n).toBe(false)
+    for (const [x0, x1, z0, z1] of ROADS) expect(b.min.x < x1 && b.max.x > x0 && b.min.z < z1 && b.max.z > z0, `${n} 占了路 ${[x0, x1, z0, z1]}`).toBe(false)
+    for (const p of lampPoints()) expect(p.x > b.min.x - 0.2 && p.x < b.max.x + 0.2 && p.z > b.min.z - 0.2 && p.z < b.max.z + 0.2, `${n} 碰到灯杆 ${p.x},${p.z}`).toBe(false)
+  }
+  for (const [a, b] of [[0, 2], [0, 3], [2, 3]]) expect(boxes[a][1].intersectsBox(boxes[b][1]), `${boxes[a][0]} 和 ${boxes[b][0]}`).toBe(false)
+})
+
+test('远处城市的楼不穿高架桥面', async () => {
+  const { buildCity } = await import('../src/pano/city.js')
+  const { ELEVATED: { a, b, width } } = await import('../src/pano/layout/yanmar.js')
+  const c = buildCity(), m = new THREE.Matrix4(), len = Math.hypot(b[0] - a[0], b[1] - a[1]); let n = 0
+  c.group.traverse((o) => {
+    if (!o.isInstancedMesh || o.name !== 'city-boxes') return
+    for (let i = 0; i < o.count; i++, n++) {
+      o.getMatrixAt(i, m); const box = new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)).applyMatrix4(m)
+      const s = [[box.min.x, box.min.z], [box.max.x, box.min.z], [box.min.x, box.max.z], [box.max.x, box.max.z]].map(([x, z]) => ((x - a[0]) * (b[1] - a[1]) - (z - a[1]) * (b[0] - a[0])) / len)
+      expect(Math.min(...s) < width / 2 && Math.max(...s) > -width / 2, `楼 ${box.min.x.toFixed(0)},${box.min.z.toFixed(0)}`).toBe(false)
+    }
+  })
+  expect(n).toBeGreaterThan(50); c.dispose()
+})
