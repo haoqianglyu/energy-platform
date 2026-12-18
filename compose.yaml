@@ -166,7 +166,7 @@ services:
       ENERGY_CONFIG: ${ENERGY_CONFIG:-0}   # 用电分类管理接口总开关（newco/api_admin_energy.py）：0 = 整组接口 404；看板的总表口径不受它影响
       DATA_MISMATCH: ${DATA_MISMATCH:-0}   # 看板总览「对不上的数」（newco/api_mismatch.py）：0 = 接口 404、看板不出卡
       AI_CHAT: ${AI_CHAT:-0}   # AI 问询总开关（第二期 AI 线）：0 = 设备别名、找设备、问答建任务 / 取结果接口整组 404；agent 服务里同名一行
-      AI_CHAT_SCOPE: ${AI_CHAT_SCOPE:-0}   # AI 问询只答平台相关的问题（和 agent 同一个）：0 = 和以前一样
+      AI_CHAT_SCOPE: ${AI_CHAT_SCOPE:-0}   # AI 问询只答平台相关的问题（和 agent 同一个；接口这边先不读，后面的用量统计、每人每天上限用）：0 = 和以前一样
       MODEL_SPEC: ${MODEL_SPEC:-0}   # 系列 / 规格（newco/api_admin_models.py，P2-01b）：0 = 规格接口整组 404，/api/admin/me 不带 model_spec，配入设备传 spec_id 报 422
       AGENT_MODELS: ${AGENT_MODELS:-0}   # 服务商建自己的私有型号和品牌（newco/model_vis.py，P2-06b）：0 = 型号库只有平台能写，/api/admin/me 不带 agent_models。先跑迁移 99zzb；服务商页面（P2-07）合并部署后再打开
       MODEL_REVIEW: ${MODEL_REVIEW:-0}   # 服务商把私有型号提交公共库（newco/api_admin_review.py，P2-09a）：0 = 整组接口 404。要 AGENT_MODELS 也开；审核接口和页面（P2-09b、P2-10）合并部署后再打开

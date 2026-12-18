@@ -235,6 +235,7 @@ class AgentChatDbTest(unittest.TestCase):
         from psycopg.types.json import Jsonb
 
         from newco.agent import scope
+
         def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True):
             cid = self.row(st, user, "running", age_s, question=question)
             self.su.execute("UPDATE agent_chat SET session_id = %s WHERE id = %s", (sess, cid))
@@ -245,8 +246,8 @@ class AgentChatDbTest(unittest.TestCase):
             self.assertEqual(self.q("SELECT tools FROM agent_chat WHERE id = %s", cid)[0], tools)
             return cid
         q = self.queue()
-        prev = lambda question="那昨天呢": (q.fetchone(scope.PREV_SQL, {  # noqa: E731
-            "sid": self.a["id"], "uid": self.uid["platform-admin"], "sess": "s-1", "id": now, "win": 30, "q": question}) or (None,))[0]
+        prev = lambda question="那昨天呢": [x[0] for x in q.fetchone(scope.PREV_SQL, {  # noqa: E731
+            "sid": self.a["id"], "uid": self.uid["platform-admin"], "sess": "s-1", "id": now, "win": 30, "q": question})[0] or []]
         put("太久以前", age_s=1801)
         put("没有归类", entry=False)
         put("别站", st=self.b)
@@ -256,15 +257,22 @@ class AgentChatDbTest(unittest.TestCase):
         put("失败的", status="failed")
         put("还没答完", status="running")
         now = self.row(status="running")
-        self.assertIsNone(prev())
+        self.assertEqual(prev(), [])
         put_before = lambda *a, **k: self.su.execute("UPDATE agent_chat SET id = %s WHERE id = %s", (now - next(gap), put(*a, **k)))  # noqa: E731
-        gap = iter((1000, 999, 998))
+        gap = iter((1000, 999, 998, 997))
         put_before("范围内")
-        self.assertEqual(prev(), "范围内")
+        self.assertEqual(prev(), ["范围内"])
         put_before("夹带的", v="mixed")
-        self.assertEqual(prev(), "夹带的")
+        self.assertEqual(prev(), ["范围内", "夹带的"])
         put_before("要点选", status="need_pick")
-        self.assertEqual((prev(), prev("要点选")), ("要点选", "夹带的"))
+        self.assertEqual((prev(), prev("要点选")), (["范围内", "夹带的", "要点选"], ["范围内", "夹带的"]))
+        put_before("第四问")
+        self.assertEqual(prev(), ["夹带的", "要点选", "第四问"])                  # 最多 3 句，早的在前
+        # 点选重问：最近一次要点选的那一问；点的设备在不在它的候选里
+        pick = lambda did: q.fetchone(scope.PICK_SQL, {"sid": self.a["id"], "uid": self.uid["platform-admin"], "did": did, "id": now})  # noqa: E731
+        self.assertEqual(pick(self.dev_a), ("要点选", scope.Verdict("in", "site", "rule").entry(), False))
+        self.su.execute("UPDATE agent_chat SET candidates = %s WHERE question = '要点选'", (Jsonb([{"device_id": self.dev_a, "code": "ac-1"}]),))
+        self.assertEqual([pick(d)[2] for d in (self.dev_a, self.dev_b)], [True, False])
 
     # ---------- 权限 ----------
     def test_only_platform_admin(self):

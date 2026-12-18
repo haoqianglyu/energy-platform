@@ -719,15 +719,16 @@ class Answerer:
         return self._small
 
     def judge(self, q: TaskQueue, task: Task, on_usage) -> tuple[scope.Verdict, str | None]:
-        """这一问和平台有没有关系 + 同一会话的上一问。点选重问带着上一轮的原话，只在原话有可疑词时重判一次。"""
+        """这一问和平台有没有关系 + 同一会话的上一问。点选重问沿用那一问的判定，不再判。"""
         row, sc = task.row, self.cfg.chat_scope
         question, prev = row["question"], None
         if row.get("session_id"):
             r = q.fetchone(scope.PREV_SQL, {"sid": int(row["station_id"]), "uid": row.get("user_id"), "sess": row["session_id"],
                                             "id": task.id, "win": sc.followup_window_min, "q": question})
-            prev = r[0] if r else None
-        if row.get("picked_device_id") is not None and not scope.suspicious(question):
-            return scope.Verdict("in", scope.in_cat(scope.norm(question)), "pick"), prev
+            prev = scope.prev_text(r and r[0])
+        if row.get("picked_device_id") is not None and (v := scope.from_pick(question, q.fetchone(scope.PICK_SQL, {
+                "sid": int(row["station_id"]), "uid": row.get("user_id"), "did": row["picked_device_id"], "id": task.id}))):
+            return v, prev
         return scope.classify(question, prev, sc, self.small, on_usage, task.left_s()), prev
 
     def __call__(self, q: TaskQueue, task: Task) -> None:
@@ -782,8 +783,10 @@ class Answerer:
                 use["tokens"] += int(u.get("total_tokens") or 0)
                 use["cost"] += cost_cny(u, self.cfg.chat_scope)
                 q.add_usage(task.id, use["tokens"], use["cost"])
+                if spent + use["cost"] >= AC.DAILY_CAP_CNY:   # 判完正好到上限：不再调主模型
+                    turn.halt = "cap"
             verdict, prev = self.judge(q, task, small_usage)
-            audit = [verdict.entry()]
+            audit = [verdict.entry(asked)]
             fixed = {"out": ("refused", AC.SCOPE_TEXT), "hello": ("done", AC.HELLO_TEXT)}.get(verdict.v)
             if fixed:
                 q.finish(task.id, fixed[0], answer=fixed[1], sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
@@ -794,7 +797,7 @@ class Answerer:
                 else:
                     notes += scope.MIXED_NOTE.format(AC.MIXED_TAIL)
             if prev and len(scope.norm(asked)) <= scope.NOTE_MAX_CHARS:
-                notes += scope.PREV_NOTE.format(scrub_sites(prev, (name, code), others or [])[:80])
+                notes += scope.PREV_NOTE.format(scrub_sites(prev, (name, code), others or []))
             question += notes
         lock = SiteLock(self.api(), sid, code, task.id)
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
