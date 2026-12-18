@@ -82,3 +82,22 @@ test('不讲钱：统计里没有电价、费用字段', () => {
   for (const k of ['price', 'cost', 'yuan', '元', '费']) assert.ok(!keys.includes(k), k)
 })
 
+test('全景菜单：只在有 3D 厂区的项目下出（按站码），其余项目没有', async () => {
+  const { hasPano, PANO_SITES } = await import('../src/pano/sites.js')
+  const { navFor } = await import('../src/nav.js')
+  assert.ok(hasPano('st-49ed6416'))
+  for (const c of ['st-lab-01', '', null, undefined, 'toString', '__proto__']) assert.equal(hasPano(c), false, String(c))
+  assert.ok(Object.isFrozen(PANO_SITES))
+  const u = { roles: ['platform_admin'] }
+  assert.ok(navFor(u, undefined, undefined, { pano: true }).some((n) => n.path === '/pano'))
+  assert.ok(!navFor(u, undefined, undefined, { pano: false }).some((n) => n.path === '/pano'))
+  assert.ok(!navFor(u, undefined, undefined, {}).some((n) => n.path === '/pano'))
+})
+
+test('公开仓库：全景代码里不出现真实厂址线索', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs')
+  const dir = new URL('../src/pano/', import.meta.url)
+  const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(js|vue)$/.test(f)).map((f) => new URL(f, dir))
+  files.push(new URL('../src/views/Pano.vue', import.meta.url))
+  for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /黄山路|机场|卫星图|街景/, f.pathname)
+})

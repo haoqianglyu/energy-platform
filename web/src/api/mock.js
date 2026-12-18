@@ -269,6 +269,10 @@ export function mockStations() {
     ou(2, '华东二厂', [st(3, 'st-demo-02', '2 号空压站', 'active', false, true)]),
     ou(3, '华南分厂', [st(4, 'st-demo-03', '3 号空压站', 'pending', null, true)]),
   ]
+  // localStorage['newco.mock.pano'] = '1'：多给一个有 3D 厂区的项目（站码同线上洋马项目，看板出「全景」菜单，pano/sites.js）
+  let pano = false
+  try { pano = localStorage.getItem('newco.mock.pano') === '1' } catch { /* 无 localStorage */ }
+  if (pano) groups.push(ou(5, '洋马农机（无锡）', [st(291, 'st-49ed6416', '洋马农机（无锡）', 'active', true, true)]))
   let many = false
   try { many = localStorage.getItem('newco.mock.many') === '1' } catch { /* 无 localStorage */ }
   const tree = [{ type: 'tenant', id: 't-demo', name: T, children: groups }]
