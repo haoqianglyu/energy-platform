@@ -31,7 +31,8 @@ export const PORTS = {
     condIn: { side: 'in', dy: -24, label: '冷却水进' }, condOut: { side: 'out', dy: -24, label: '冷却水出' } },
   'pump.vsd': { suction: { side: 'in', label: '吸入口' }, discharge: { side: 'out', label: '排出口' } },
   'tower.crossflow': { in: I, out: O },
-  'header.water': { in1: { side: 'in', dy: -20 }, in2: { side: 'in', dy: 20 }, out1: { side: 'out', dy: -20 }, out2: { side: 'out', dy: 20 }, bp: { side: 'out', dy: 0, label: '旁通口' } },
+  'header.water': { in1: { side: 'in', dy: -20 }, in2: { side: 'in', dy: 20 }, in3: { side: 'in', dy: -38 }, in4: { side: 'in', dy: 38 },   // 3、4 排在 1、2 外侧：原来两进两出的位置不动
+    out1: { side: 'out', dy: -20 }, out2: { side: 'out', dy: 20 }, out3: { side: 'out', dy: -38 }, out4: { side: 'out', dy: 38 }, bp: { side: 'out', dy: 0, label: '旁通口' } },
   'zone.ahu': { in: I, out: O },
   'flowmeter.emf': { a: { side: 'in', label: 'A 口' }, b: { side: 'out', label: 'B 口' } },
 }

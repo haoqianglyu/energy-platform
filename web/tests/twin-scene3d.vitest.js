@@ -223,3 +223,17 @@ test('写坏的区域框：3D 场景不抛错，好的框仍在（#224 Opus 第 
   const z = scene([null, { rect: 5 }, 5, good, { ...good, label: { toString: 0, valueOf: 0 } }]); expect(z.length).toBe(one + 1); expect(z.every((x) => typeof x.label === 'string')).toBe(true)
   expect(() => scene(5)).not.toThrow()
 })
+
+test('分集水器没写接管：接了哪几个口就出哪几根（多了筒体加长，法兰不叠），每根管都画得出来；写了的照写的', () => {
+  const P = (n) => ({ id: `p${n}`, kind: 'pipe', medium: 'chw_s', dn: 200, pa: [`a${n}`, 'out'], pb: ['sh', `in${n}`], a: [`a${n}`, 'out'], b: ['sh', `in${n}`] })
+  const L = (k, params) => ({ devices: [{ id: 'sh', type: 'water_header', name: '分水器', model3d: { type: 'waterHeader', params: { length: 3000, diameter: 600, legHeight: 700, dn: 200, ...params } } },
+    ...Array.from({ length: k }, (_, i) => ({ id: `a${i + 1}`, type: 'zone', name: `末端 ${i + 1}`, model3d: { type: 'airHandler', params: {} } }))],
+  topology: { pipes: [...Array.from({ length: k }, (_, i) => P(i + 1)), { ...P(1), id: 'o', pa: ['sh', 'out4'], pb: ['a1', 'in'], a: ['sh', 'out4'], b: ['a1', 'in'] }] },
+  scene: { place: { sh: { pos: [0, 0] }, ...Object.fromEntries(Array.from({ length: k }, (_, i) => [`a${i + 1}`, { pos: [i * 5000 - 8000, 6000] }])) } } })
+  const mk = (l) => buildScene(l, createLibrary({ theme: 'light' }), {}), sh = (p) => p.devices.get('sh').model
+  const four = mk(L(4)); expect(Object.keys(sh(four).ports)).toEqual(['in1', 'in2', 'in3', 'in4', 'out4']); expect(four.issues).toEqual([])
+  expect(new Set(paths(four).map((x) => x.id)).size).toBe(5)
+  const xs = Object.values(sh(four).ports).map((p) => p.pos.x).sort((a, b) => a - b); xs.slice(1).forEach((x, i) => expect(x - xs[i]).toBeGreaterThan(0.34))   // DN200 法兰外径 340
+  expect(Object.keys(sh(mk(L(1))).ports)).toEqual(['in1', 'out4'])
+  expect(Object.keys(sh(mk(L(1, { nozzles: ['bp', 'in1', 'out4'] }))).ports)).toEqual(['bp', 'in1', 'out4'])
+})

@@ -11,6 +11,8 @@ export const SCHEMATIC = [
   { template: 'manifold.block', label: '分气块', type: 'header' },
   { template: 'zone.workshop', label: '车间', name: '用气车间', type: 'workshop' },
   { template: 'valve.vent', label: '球阀', type: 'vent' },
+  { template: 'header.water', label: '分集水器', type: 'water_header' },   // 冷站：分水器、集水器、冷却水母管都用它
+  { template: 'zone.ahu', label: '末端', name: '空调末端', type: 'zone' },
 ]
 /** 模板 → { type, label }：applyOverlay 即时画 assets.add 用（同后端 compile_site 按模板定 type） */
 export const SCHEMATIC_TYPES = Object.fromEntries(SCHEMATIC.map((s) => [s.template, { type: s.type, label: s.label }]))

@@ -200,7 +200,7 @@ header.water:
   type: water_header
   label: 分 / 集水器（母管）
   model: { type: waterHeader, params: { length: 3000, diameter: 600, legHeight: 700, dn: 200 } }
-  ports: [in1, in2, out1, out2, bp]
+  ports: [in1, in2, in3, in4, out1, out2, out3, out4, bp]   # 最多 4 进 4 出加旁通（一个接口只接一根管）；资产用 ports 收窄到现场接管数
   points:
     t: { label: 温度, unit: °C, dp: 1 }
     dp: { label: 供回水压差, unit: kPa, dp: 0 }

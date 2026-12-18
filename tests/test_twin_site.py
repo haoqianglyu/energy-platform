@@ -250,6 +250,19 @@ class LabSiteTest(unittest.TestCase):
             self.assertNotIn("schema", old)
             self.assertNotIn("issues", old)
 
+    def test_water_header_four_in_four_out(self):
+        """分集水器 4 进 4 出加旁通都接得上；资产照旧可以用 ports 收窄。"""
+        T = twin_site.load_templates()
+        n = [1, 2, 3, 4]
+        raw = {"schema": twin_site.SCHEMA_V2, "station": "st-x",
+               "assets": [{"id": "sh", "template": "header.water"}, {"id": "rh", "template": "header.water"}] + [{"id": f"z{i}", "template": "zone.ahu"} for i in n],
+               "topology": {"pipes": [{"from": f"sh:out{i}", "to": f"z{i}:in"} for i in n] + [{"from": f"z{i}:out", "to": f"rh:in{i}"} for i in n] + [{"from": "sh:bp", "to": "rh:bp"}]}}
+        out = twin_site.compile_site(raw, T)
+        self.assertEqual(codes(out, "error"), [])
+        self.assertEqual(len(out["topology"]["pipes"]), 9)
+        raw["assets"][0]["ports"] = ["in1", "out1", "out2", "out4"]
+        self.assertEqual([i["path"] for i in twin_site.compile_site(raw, T)["issues"] if i["code"] == "dangling_pipe"], ["topology.pipes[2]", "topology.pipes[8]"])
+
     def test_templates_well_formed(self):
         for name, t in twin_site.load_templates().items():
             self.assertIn(t["type"], twin.TYPES, name)
