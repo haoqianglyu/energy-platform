@@ -145,6 +145,9 @@ test('转屏：停在有竖屏构图的机位时换成对应那套；用户拖�
   st.setShot('court', { instant: true }); expect(pos()).toEqual(SHOTS.court.tall.pos)
   turn(); expect(pos()).toEqual(SHOTS.court.pos)
   turn(); expect(pos()).toEqual(SHOTS.court.tall.pos)
+  st.manual(true); st.setShot('overview', { instant: true }); st.setShot('court'); st.advance(0.5); turn()   // 飞到一半转屏：停在新构图上
+  for (let i = 0; i < 200; i++) st.advance(0.05)
+  expect(pos(), '飞行途中转屏').toEqual(SHOTS.court.pos); turn()
   st.controls.dispatchEvent({ type: 'start' }); turn(); expect(pos(), '拖动过').toEqual(SHOTS.court.tall.pos)
   w = 768; h = 900; st.resize(); expect(st.camera.fov, '竖屏视野不比原来窄').toBeGreaterThanOrEqual(SHOTS.court.fov)
   st.dispose()

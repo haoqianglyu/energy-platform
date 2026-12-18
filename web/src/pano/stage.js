@@ -144,7 +144,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     const s = view(id); if (!s) return
     curShot = id
     setOpen(s.open || [])
-    if (instant) { lookAt(s.pos, s.target); setFov(s.fov || 40); for (const st of roofState.values()) st.open = st.target; return }
+    if (instant) { flight = null; lookAt(s.pos, s.target); setFov(s.fov || 40); for (const st of roofState.values()) st.open = st.target; return }
     const from = { pos: camera.position.toArray(), target: controls.target.toArray(), fov: camera.userData.fov || 40 }
     flight = { keys: [from, s], t: 0, dur: s.dur || 3 }
   }
