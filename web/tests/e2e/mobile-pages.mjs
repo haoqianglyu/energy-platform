@@ -105,8 +105,8 @@ export const PAGES = [
   { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'], corner: { el: '[data-testid=tw3-views]', box: '.tw3', maxW: 0.75 } },
   // 能源全景（看板项目下的「全景」，有 3D 厂区的项目才有菜单）：PANO = 模拟出洋马项目并选中它（mock.js 的 newco.mock.pano，站 291）。
   // 底部机位条在手机上自己横滑。/pano/show = 全屏演示（隐藏看板菜单）；没有厂区的项目打开 /pano 是一句说明
-  { app: 'board', path: '/pano', name: '看板 全景', storage: PANO, content: '.pano', gl: true, cores: 8, ready: '.pn-brand' },
-  { app: 'board', path: '/pano/show', name: '看板 全景·全屏演示', storage: PANO, content: '.pano', gl: true, cores: 8, ready: '.pn-brand' },
+  { app: 'board', path: '/pano', name: '看板 全景', storage: PANO, content: '.pano', gl: true, cores: 8, ready: '.pano canvas' },
+  { app: 'board', path: '/pano/show', name: '看板 全景·全屏演示', storage: PANO, content: '.pano', gl: true, cores: 8, ready: '.pano canvas' },
   { app: 'board', path: '/pano', name: '看板 全景·没有厂区的项目', content: '.pano', ready: '[data-testid=pano-none]' },
   // 1280 展示模式（组态孪生图-3D方案 §4）：冷站 2D 在 1280×800 下工艺图高 ≥ 520 px（65%），1920×1080 一起量（不溢出）
   { app: 'board', path: '/display', query: '?view=2d', name: '看板 展示模式·1280 冷站工艺图', storage: { 'newco.mock.twinBoard': 'chiller' }, content: '.dsp', ready: '.tsc',

@@ -9,7 +9,7 @@ import { qualityOf, envNow } from '../twin/quality.js'
 import { SHOTS, SHOT_ORDER } from '../pano/shots.js'
 import { snapshot, day } from '../pano/stats.js'
 import { SITE } from '../pano/layout/yanmar.js'
-import { stations, stationId, features } from '../store.js'
+import { stations, stationId, features, pauseOverview, resumeOverview } from '../store.js'
 
 const route = useRoute()
 const show = route.name === 'pano-show'
@@ -48,7 +48,7 @@ const curve = computed(() => {
 })
 const fps = ref(0)
 const height = ref(0)   // 套页头时：画面高 = 视口减去页头和手机底栏
-let timer = 0, off = null, dead = false, started = false
+let timer = 0, off = null, dead = false, started = false, gen = 0
 
 function fit() {
   if (show || !root.value) return
@@ -56,12 +56,20 @@ function fit() {
   height.value = Math.max(420, window.innerHeight - root.value.getBoundingClientRect().top - window.scrollY - tb)
 }
 
+// 拆掉 3D：离开页面、切到没有厂区的项目、换项目时（画布会被 v-if 换掉，旧舞台必须放掉）
+function stop() {
+  gen++; started = false
+  off?.(); off = null; stage.value?.dispose(); stage.value = null
+  if (window.__pano) delete window.__pano
+}
 async function start() {
   if (started || no3d || dead) return
   started = true
+  const my = ++gen
   try {
     const { createStage } = await import('../pano/stage.js')
-    if (dead || !cv.value) return   // 加载 3D 代码期间已经离开
+    if (dead || my !== gen) return   // 加载 3D 代码期间已经离开或换了项目（stop 已经把 started 复位）
+    if (!cv.value) { started = false; return }
     const st = createStage(cv.value, { model: route.query.model || null, tier, pixelRatio: tier === 'low' ? Math.min(window.devicePixelRatio, 1.25) : Math.min(window.devicePixelRatio, 1.5) })
     stage.value = st
     if (route.query.model) st.setShot(route.query.view || 'q')
@@ -83,11 +91,13 @@ async function start() {
 onMounted(() => {
   timer = setInterval(() => { sec.value++; fit() }, 1000)   // 顺带重量高度：页头、提示条是异步出来的
   fit(); window.addEventListener('resize', fit)
-  watch(ok, (v) => { if (v) requestAnimationFrame(() => { fit(); start() }) }, { immediate: true })   // 等项目列表到了、确认有 3D 厂区再建
+  if (show) pauseOverview()   // 全屏演示没有页头，不用每 5 秒拉总览（同展示模式）
+  // 等项目列表到了、确认有 3D 厂区再建；换项目先拆再建（没有厂区的项目只拆）
+  watch(() => (ok.value ? station.value?.code : null), (code) => { stop(); if (code) requestAnimationFrame(() => { fit(); start() }) }, { immediate: true })
 })
 onBeforeUnmount(() => {
-  dead = true; clearInterval(timer); window.removeEventListener('resize', fit); off?.(); stage.value?.dispose(); stage.value = null
-  if (window.__pano) delete window.__pano
+  dead = true; clearInterval(timer); window.removeEventListener('resize', fit); stop()
+  if (show) resumeOverview()
 })
 
 function go(id) { shot.value = id; stage.value?.setShot(id) }
