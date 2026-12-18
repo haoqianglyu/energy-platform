@@ -3,6 +3,7 @@
 // 位置是固定坐标：空压站没固化的先整张固化（同挪设备）——没有坐标的图走自动排布，画不出文字和区域框。
 import { needsFreeze, freezeNodes, moveNodes, growSize } from './model.js'
 import { notesOf, areasOf, noteBox, labelBox } from '../../twin/marks.js'
+export { inside } from '../../twin/marks.js'
 const KEY = { note: 'notes', area: 'areas' }
 export const MIN_AREA = 40
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null))
@@ -26,11 +27,6 @@ export const setMark = (ov, { kind, i }, patch, ctx) => edit(ov, ctx, kind, (l) 
 export const removeMark = (ov, { kind, i }, ctx) => edit(ov, ctx, kind, (l) => { if (!l[i]) return false; l.splice(i, 1) })
 export const shiftNote = (n, [dx, dy]) => ({ ...n, at: [n.at[0] + dx, n.at[1] + dy] })
 export const shiftArea = (a, [dx, dy]) => ({ ...a, rect: [a.rect[0] + dx, a.rect[1] + dy, a.rect[2], a.rect[3]], ...(Array.isArray(a.labelAt) && { labelAt: [a.labelAt[0] + dx, a.labelAt[1] + dy, ...a.labelAt.slice(2)] }) })
-/** 框里有什么：设备（中心在框里）和文字（起点在框里）。拖区域框时一起走 */
-export function inside(v2d, rect, skip = []) {
-  const [x, y, w, h] = rect, hit = (p) => p[0] >= x && p[0] <= x + w && p[1] >= y && p[1] <= y + h
-  return { ids: Object.entries(v2d?.nodes || {}).filter(([id, p]) => !skip.includes(id) && hit(p)).map(([id]) => id), notes: notesOf(v2d).filter(({ m }) => hit(m.at)).map(({ i }) => i) }
-}
 /** 挪一条文字 / 一个框（框带着里面的设备和文字）；nodes：图上现在的坐标 */
 export function moveMark(ov, mark, d, ctx, { nodes = {}, ids = [], notes = [] } = {}) {
   let o = edit(ov, ctx, mark.kind, (l) => { if (!l[mark.i]) return false; l[mark.i] = (mark.kind === 'note' ? shiftNote : shiftArea)(l[mark.i], d) })
