@@ -54,8 +54,8 @@ class Checks(BaseModel):
 
 
 _EX = {"station_id": 7, "computed_at": "2026-12-18T10:00:00+08:00", "pending": False, "checks": {"energy": "ok"}, "total": 1, "truncated": False,
-       "items": [{"id": "silent:em-03", "kind": "silent", "level": "act", "title": "3# 电表 没有数据", "reason": "最后一次数据是 12-16 08:30",
-                  "hint": "网关在线，常见原因：设备断电、通信线松了、设备地址或串口参数不对，或者配置还没下发",
+       "items": [{"id": "silent:em-03", "kind": "silent", "level": "act", "title": "3# 电表 没有数据", "reason": "最后一次有效数据在 12-16 08 点多",
+                  "hint": "网关这 24 小时有上报，常见原因：设备断电、通信线松了、设备地址或串口参数不对，或者配置还没下发",
                   "target": {"type": "device", "code": "em-03", "gateway_id": "kd-gw-demo01"}}]}
 
 

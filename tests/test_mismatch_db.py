@@ -2,6 +2,7 @@
 
 没设 TEST_DB_DSN 时跳过（CI 有临时库）。造数沿用用能分析的库测试：自己建站、用完删；接口走 newco_api 账号（同时验证库授权够用）。
 """
+import json
 import os
 import unittest
 import uuid
@@ -82,15 +83,15 @@ class MismatchDbTest(unittest.TestCase):
     def test_five_kinds(self):
         d = self.collect()
         self.assertEqual((d["pending"], d["checks"], d["truncated"], d["total"]), (False, {"energy": "ok"}, False, len(d["items"])))
-        a, b = self.gws
+        a, b = self.gws[:2]
         self.assertEqual([(i["kind"], i["target"]["code"], i["target"]["gateway_id"]) for i in d["items"]],
-                         [("reject", "ghost", a), ("reject", "off1", a), ("reject", "part", a), ("silent", "dead", a), ("silent", None, b),
+                         [("silent", "dead", a), ("silent", None, b), ("reject", "ghost", a), ("reject", "off1", a), ("reject", "part", a),
                           ("energy_gap", "main", None), ("points", "part", a)])
         by = {(i["kind"], i["target"]["code"]): i["reason"] for i in d["items"]}
         self.assertIn("40%", by["energy_gap", "main"])
         self.assertIn("：zz", by["reject", "part"])          # t1 已经在点表里了，不再列
         self.assertNotIn("t1", by["reject", "part"])
-        self.assertIn("2 个从来没报过", by["points", "part"])
+        self.assertIn("2 个从来没有过有效数据", by["points", "part"])
         self.assertIn("2 台设备", by["silent", None])
 
     def test_incomplete_yesterday_not_compared(self):
@@ -104,10 +105,120 @@ class MismatchDbTest(unittest.TestCase):
         self.su.execute("INSERT INTO point (tenant_id, device_id, key, status) VALUES (%s, %s, 't', 'pending')", (self.tenant, did))
         self.assertEqual((self.collect(st=st)["pending"], self.collect(st=st)["items"]), (True, []))
 
-    def test_truncated(self):
-        with mock.patch.object(M, "MAX_ITEMS", 3):
-            d = self.collect()
-        self.assertEqual((len(d["items"]), d["truncated"], d["total"]), (3, True, 7))
+    def mini(self, *devs, gateway=True):
+        """另建一个站，不动公用的那个。devs：(编码, {测点: 状态}, 设备列)；返回 (站, 网关, {编码: (设备 id, {测点: id})})。"""
+        st, gw, old = self.station("测试站·对不上的数 2"), f"zz-mm-{uuid.uuid4().hex[:8]}", NOW - timedelta(days=3)
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name) VALUES (%s, %s, %s, '测试网关')", (gw, self.tenant, st["id"]))
+        self.gws.append(gw)
+        self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, n_rows, ts_recv) VALUES (%s, %s, %s, 1, 1, 1, %s)",
+                        (self.tenant, gw, uuid.uuid4(), NOW - timedelta(minutes=1)))
+        out = {}
+        for code, points, cols in devs:
+            did = self.dev(st, code, kind="meter" if E.E_KEY in points else "sensor")
+            for k, v in {"gateway_id": gw, "created_at": old, "managed_by": "db", **cols}.items():
+                self.su.execute(f"UPDATE device SET {k} = %s WHERE id = %s", (v, did))
+            out[code] = did, {k: self.q("INSERT INTO point (tenant_id, device_id, key, status, created_at) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                                        self.tenant, did, k, s, old)[0] for k, s in points.items()}
+        return st, gw, out
+
+    def model(self):
+        """一个型号 + 点表（k1、k2 两个测点）→ (型号 id, 点表 id)。"""
+        tag = uuid.uuid4().hex[:8]
+        bid = self.q("SELECT id FROM device_brand WHERE code = 'generic'")[0]
+        cat = self.q("SELECT code FROM device_category ORDER BY code LIMIT 1")[0]
+        mid = self.q("INSERT INTO device_model (category_code, brand_id, model_no) VALUES (%s, %s, %s) RETURNING id", cat, bid, f"zz-{tag}")[0]
+        vid = self.q("INSERT INTO model_variant (model_id) VALUES (%s) RETURNING id", mid)[0]
+        pid = self.q("INSERT INTO model_profile (model_id, variant_id, version, transport, content) VALUES (%s, %s, 1, 'modbus', %s) RETURNING id",
+                     mid, vid, json.dumps({"points": [{"key": "k1"}, {"key": "k2"}]}))[0]
+        for t, i in (("device_model", mid), ("model_variant", vid), ("model_profile", pid)):
+            self.addCleanup(self.su.execute, f"DELETE FROM {t} WHERE id = %s", (i,))
+        return mid, pid
+
+    def reject(self, gw, *rows):
+        for code, key, reason in rows:
+            self.su.execute("INSERT INTO ingest_reject (tenant_id, gateway_id, device_code, point_key, reason, count, last_at) "
+                            "VALUES (%s, %s, %s, %s, %s, 1, %s)", (self.tenant, gw, code, key, reason, NOW))
+
+    def found(self, st):
+        return {(i["kind"], i["target"]["code"]) for i in self.collect(st=st)["items"]}
+
+    def test_bad_quality_rows_are_not_data(self):
+        """断电、断线、地址配错：采集端照样每轮写空行（BAD_COMM）。"""
+        st, _, d = self.mini(("unplugged", {"t": "active"}, {}), ("half", {"ok": "active", "wrong": "active"}, {}), ("stopped", {"t": "active"}, {}))
+        for pid in (d["unplugged"][1]["t"], d["half"][1]["wrong"], d["stopped"][1]["t"]):
+            self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT g, %s, %s, NULL, 'BAD_COMM', 'SYNCED' "
+                            "FROM generate_series(%s::timestamptz, %s::timestamptz, '1 minute') g", (self.tenant, pid, NOW - timedelta(hours=30), NOW))
+        self.feed(d["half"][1]["ok"], NOW - timedelta(hours=1), NOW, lambda t: 1.0)
+        self.feed(d["stopped"][1]["t"], NOW - timedelta(hours=40), NOW - timedelta(hours=39), lambda t: 1.0)
+        self.refresh(NOW - timedelta(hours=42), NOW + timedelta(hours=1))
+        by = {i["target"]["code"]: (i["kind"], i["reason"]) for i in self.collect(st=st)["items"]}
+        self.assertEqual(by["unplugged"], ("silent", "配好以后一次有效数据都没有"))
+        self.assertEqual(by["half"], ("points", "1 个从来没有过有效数据：wrong"))
+        self.assertEqual(by["stopped"], ("silent", f"最后一次有效数据在 {(NOW - timedelta(hours=40)).astimezone(SH):%m-%d %H} 点多"))
+
+    def test_data_between_3h_and_24h_counts(self):
+        st, _, d = self.mini(("a", {"t": "active"}, {}))
+        self.feed(d["a"][1]["t"], NOW - timedelta(hours=10), NOW - timedelta(hours=9), lambda t: 1.0)
+        self.refresh(NOW - timedelta(hours=12), NOW + timedelta(hours=1))
+        self.assertEqual(self.found(st), set())
+
+    def test_not_collected_any_more(self):
+        """换点表后的旧测点、停用的测点、站点 YAML 里去掉的设备：都不列；刚装回来的设备给一小时。"""
+        mid, pid = self.model()
+        st, gw, d = self.mini(("new-table", {"k1": "active", "k2": "active", "zz_old": "active"},
+                               {"profile_id": pid, "overrides": json.dumps({"points": {"k2": {"disabled": True}}})}),
+                              ("yaml-gone", {"t": "pending"}, {"managed_by": "yaml"}), ("back", {"t": "active"}, {}))
+        self.addCleanup(self.su.execute, "UPDATE device SET profile_id = NULL WHERE id = %s", (d["new-table"][0],))
+        self.feed(d["new-table"][1]["k1"], NOW - timedelta(hours=1), NOW, lambda t: 1.0)
+        self.assertEqual(self.found(st), {("silent", "yaml-gone"), ("silent", "back")})   # 网关没有总线记录（不是 YAML 导入的）：照列
+        self.su.execute("INSERT INTO gateway_bus (gateway_id, code, driver) VALUES (%s, 'b1', 'modbus_rtu')", (gw,))
+        self.addCleanup(self.su.execute, "DELETE FROM gateway_bus WHERE gateway_id = %s", (gw,))
+        self.assertEqual(self.found(st), {("silent", "back")})
+        self.su.execute("ALTER TABLE device_asset_event DISABLE TRIGGER device_asset_event_guard")
+        self.addCleanup(self.su.execute, "ALTER TABLE device_asset_event ENABLE TRIGGER device_asset_event_guard")
+        aid = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", mid, uuid.uuid4().hex)[0]
+        self.addCleanup(self.su.execute, "DELETE FROM device_asset WHERE id = %s", (aid,))
+        self.addCleanup(self.su.execute, "DELETE FROM device_asset_event WHERE asset_id = %s", (aid,))
+        self.su.execute("INSERT INTO device_asset_event (asset_id, at, action, to_status, station_id, device_id) VALUES (%s, %s, 'install', 'installed', %s, %s)",
+                        (aid, NOW - timedelta(minutes=30), st["id"], d["back"][0]))
+        self.assertEqual(self.found(st), set())
+
+    def test_rejects_already_fixed(self):
+        mid, _ = self.model()
+        st, gw, d = self.mini(("no-gw", {"t": "active"}, {"gateway_id": None}), ("reg", {"t": "active"}, {}), ("unreg", {"t": "active"}, {}))
+        aid = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", mid, uuid.uuid4().hex)[0]
+        self.su.execute("UPDATE device SET asset_id = %s WHERE id = %s", (aid, d["reg"][0]))
+        self.addCleanup(self.su.execute, "DELETE FROM device_asset WHERE id = %s", (aid,))
+        self.addCleanup(self.su.execute, "UPDATE device SET asset_id = NULL WHERE id = %s", (d["reg"][0],))
+        self.reject(gw, ("no-gw", "", "device_wrong_gateway"), ("reg", "", "device_unregistered"), ("unreg", "", "device_unregistered"))
+        self.assertEqual({c for k, c in self.found(st) if k == "reject"}, {"no-gw", "unreg"})
+
+    def test_over_total_from_db(self):
+        st, _, d = self.mini(("main", {E.E_KEY: "active"}, {}), ("s1", {E.E_KEY: "active"}, {}), ("s2", {E.E_KEY: "active"}, {}))
+        for code, kw, cat in (("main", 100, None), ("s1", 60, "power"), ("s2", 43, "hvac")):
+            did, pts = d[code]
+            self.su.execute("INSERT INTO energy_meter (device_id, is_total, category_code) VALUES (%s, %s, %s)", (did, cat is None, cat))
+            self.feed(pts[E.E_KEY], DAY - timedelta(hours=1), NOW, base.EnergyAnalysisDbTest.counter(kw))
+        self.refresh(DAY - timedelta(hours=3), NOW + timedelta(hours=1))
+        (it,) = self.collect(st=st)["items"]
+        self.assertEqual((it["kind"], it["target"]["code"]), ("energy_over", "main"))
+        self.assertIn("多出 72.0 kWh", it["reason"])   # (60 + 43 − 100) × 24
+
+    def test_201_items_and_raw_reject_code_over_http(self):
+        """接口用真实时间：设备 3 天前配好、从来没有数据。编号是网关随便报的，原样当文字返回。"""
+        st, gw, _ = self.mini(*[(f"d{i:03}", {"t": "active"}, {}) for i in range(200)])
+        url, code = f"/api/stations/{st['code']}/mismatches", "<img src=x onerror=1>'; --"
+        self.su.execute("UPDATE ingest_batch SET ts_recv = now() WHERE gateway_id = %s", (gw,))
+        d = self.get(url).json()
+        self.assertEqual((len(d["items"]), d["total"], d["truncated"]), (200, 200, False))
+        self.reject(gw, (code, "", "device_unknown"))
+        self.su.execute("UPDATE ingest_reject SET last_at = now() WHERE gateway_id = %s", (gw,))
+        self.fresh()
+        d = self.get(url).json()
+        self.assertEqual((len(d["items"]), d["total"], d["truncated"]), (200, 201, True))
+        self.su.execute("UPDATE device SET status = 'retired' WHERE station_id = %s AND code <> 'd000'", (st["id"],))
+        self.fresh()
+        self.assertEqual([i["target"]["code"] for i in self.get(url).json()["items"]], ["d000", code])
 
     def test_api_switch_and_cache(self):
         url = f"/api/stations/{self.st['code']}/mismatches"
@@ -115,11 +226,12 @@ class MismatchDbTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["station_id"], self.st["id"])
         self.assertEqual(self.get(url).json()["computed_at"], r.json()["computed_at"])
-        self.assertIs(self.get("/api/stations").json()["mismatch"], True)
+        on = self.get("/api/stations").json()
+        self.assertIs(on.pop("mismatch"), True)
         with mock.patch.dict(os.environ, {"DATA_MISMATCH": "0"}):
             r = self.get(url)
             self.assertEqual((r.status_code, r.json()["code"]), (404, "feature_disabled"))
-            self.assertNotIn("mismatch", self.get("/api/stations").json())
+            self.assertEqual(self.get("/api/stations").json(), on)   # 别的字段一个不差
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")

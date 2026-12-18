@@ -49,9 +49,17 @@ class EnergyTest(unittest.TestCase):
         self.assertEqual(energy(meter(1, 100, True, jumps=1), meter(2, 500)), ([], "jumps"))
         self.assertEqual(energy(meter(1, 9, True), meter(2, 50)), ([], "small"))
 
+    def test_meter_without_points_does_not_block(self):
+        bare = meter(3, 0, missing=True)
+        bare[0].e_pid = None
+        items, st = energy(meter(1, 100, True), meter(2, 50), bare)
+        self.assertEqual((st, [i["kind"] for i in items]), ("ok", ["energy_gap"]))
+        self.assertTrue(items[0]["reason"].endswith("另有 1 块分表没配测点，没算进来"))
+        self.assertEqual(energy(meter(1, 100, True), bare), ([], "no_sub"))
 
-def pt(name, last=None, pending=False, created=NOW - 48 * H):
-    return {"name": name, "pending": pending, "last": last, "created_at": created}
+
+def pt(name, last=None, pending=False, created=NOW - 480 * H, iv=60):
+    return {"name": name, "pending": pending, "last": last, "created_at": created, "interval_s": iv}
 
 
 def dev(code, *pts, gw="g1", created=NOW - 48 * H):
@@ -70,9 +78,10 @@ class DataTest(unittest.TestCase):
 
     def test_silent_device_reason(self):
         one = lambda d: data(d)[0]["reason"]   # noqa: E731
-        self.assertEqual(one(dev("a", pt("p", NOW - 25 * H), pt("q", NOW - 30 * H))), "最后一次数据是 01-05 09:00")   # 北京时间
-        self.assertEqual(one(dev("a", pt("p", pending=True))), "配好以后一次数据都没有")
-        self.assertEqual(one(dev("a", pt("p"))), "超过 7 天没有数据")
+        self.assertEqual(one(dev("a", pt("p", NOW - 25 * H), pt("q", NOW - 30 * H))), "最后一次有效数据在 01-05 09 点多")   # 北京时间
+        self.assertEqual(one(dev("a", pt("p", pending=True))), "配好以后一次有效数据都没有")
+        self.assertEqual(one(dev("a", pt("p", created=NOW - 30 * H))), "配好以后一次有效数据都没有")   # 地址一开始就错：有空行，测点已经不是 pending
+        self.assertEqual(one(dev("a", pt("p"))), "超过 7 天没有有效数据")
         self.assertIn("没有指定由哪台网关", data(dev("a", pt("p"), gw=None))[0]["hint"])
 
     def test_boundaries(self):
@@ -84,7 +93,14 @@ class DataTest(unittest.TestCase):
     def test_some_points(self):
         items = data(dev("a", pt("好", NOW), pt("旧", NOW - 30 * H), *[pt(f"没{i}", pending=True) for i in range(7)]))
         self.assertEqual([(i["kind"], i["level"], i["title"]) for i in items], [("points", "note", "a号：8 个测点没有数据")])
-        self.assertEqual(items[0]["reason"], "7 个从来没报过：没0、没1、没2、没3、没4 等 7 个；1 个超过 24 小时没更新：旧")
+        self.assertEqual(items[0]["reason"], "7 个从来没有过有效数据：没0、没1、没2、没3、没4 等 7 个；1 个超过 24 小时没有有效数据：旧")
+
+    def test_slow_points_get_three_periods(self):
+        """LoRa 电池电量一天一报：晚几个小时不算；温湿度停了，光有昨天的电量还是「没有数据」。"""
+        bat = lambda h: pt("电量", NOW - h * H, iv=86400)   # noqa: E731
+        self.assertEqual(data(dev("a", pt("温度", NOW), bat(60))), [])
+        self.assertEqual([i["kind"] for i in data(dev("a", pt("温度", NOW), bat(74)))], ["points"])
+        self.assertEqual([i["kind"] for i in data(dev("a", pt("温度", NOW - 40 * H), bat(30)))], ["silent"])
 
 
 class RejectTest(unittest.TestCase):
@@ -93,6 +109,11 @@ class RejectTest(unittest.TestCase):
         self.assertEqual([i["title"] for i in items], ["网关 g1 多报了 <b>x", "网关 g1 多报了 a"])
         self.assertTrue(items[1]["reason"].endswith("：k1、k2"))
         self.assertEqual(len({i["id"] for i in items}), 2)
+
+    def test_many_rejects_are_capped_per_gateway(self):
+        items = M.reject_items([("g1", f"x{i}", "", "device_unknown") for i in range(25)] + [("g2", "y", "", "device_unknown")])
+        self.assertEqual(len(items), 20 + 1 + 1)
+        self.assertEqual(items[-1]["title"], "网关 g1 还多报了 5 条")
 
     def test_every_reason_has_text(self):
         from newco.ingest import REJECT_REASONS
