@@ -9,16 +9,16 @@ export const GROUND = { x0: -260, x1: 260, z0: -115, z1: 150 }
 /** 路灯位置（地面光池和灯杆共用） */
 export function lampPoints() {
   const pts = [], r = rng(21)
-  // 厂内道路：沿路一侧每 28 m 一盏
-  for (let x = -160; x <= 150; x += 28) pts.push({ x, z: 78, h: 9 })
-  for (let x = -150; x <= 236; x += 30) pts.push({ x, z: -98, h: 9 })
-  for (let z = -90; z <= 66; z += 28) { pts.push({ x: -150, z, h: 9 }); pts.push({ x: 152, z, h: 9 }) }
+  // 厂内道路：灯杆立在路边，不进路面。主路每 28 m 一盏
+  for (let x = -160; x <= 204; x += 28) pts.push({ x, z: 82.5, h: 9 })
+  for (let x = -150; x <= 236; x += 30) pts.push({ x, z: -98.7, h: 9 })
+  for (let z = -78; z <= 66; z += 28) { pts.push({ x: -167, z, h: 9 }); pts.push({ x: 154.5, z, h: 9 }) }
   // 停车场
   for (let x = -230; x <= -175; x += 27) for (let z = -80; z <= 15; z += 30) pts.push({ x, z, h: 8 })
   // 成品堆场：高杆灯
   for (const [x, z] of [[183, -6], [238, -6], [183, 64], [238, 64], [210, 30]]) pts.push({ x, z, h: 14, flood: true })
-  // 沿街路灯（街两侧）
-  for (let x = -250; x <= 250; x += 32) { pts.push({ x: x + r() * 2, z: 104, h: 10, street: true }); pts.push({ x: x + 16, z: 138, h: 10, street: true }) }
+  // 沿街路灯（街两侧；正对门口的挪到门边）
+  for (let x = -250; x <= 250; x += 32) { const lx = x + r() * 2, gt = GATES.find((g) => Math.abs(g.x - lx) < g.w / 2 + 2); pts.push({ x: gt ? gt.x + gt.w / 2 + 2.5 : lx, z: 104, h: 10, street: true }); pts.push({ x: x + 16, z: 138, h: 10, street: true }) }
   return pts
 }
 
@@ -60,7 +60,7 @@ export function buildGround({ hi = true } = {}) {
     for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '30,30,28' : '200,200,190'},${r() * 0.05})`; const s = 4 + r() * 40; g.fillRect(X(bx0 + r() * (bx1 - bx0)), Z(bz0 + r() * (bz1 - bz0)), s, s * (0.3 + r())) }
     // 沿街绿化带（围墙内侧）
     g.fillStyle = '#2b3a24'; R(g, [bx0, bx1, 96.5, 100])
-    g.fillStyle = '#2b3a24'; R(g, [-166, -149, -99, -95]); R(g, [-238, -168, 56, 66])
+    g.fillStyle = '#2b3a24'; R(g, [-239, -174, 56, 66])
     // 道路
     g.fillStyle = '#3b3e41'
     for (const rd of ROADS) R(g, rd)

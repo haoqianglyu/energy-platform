@@ -9,7 +9,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { buildSite } from './site.js'
-import { buildInterior, heroMachine, workers, forklift, Batch } from './interior.js'
+import { buildInterior, heroMachine, loadingBay } from './interior.js'
 import { nightSky, disposeTextures } from './textures.js'
 import { disposeMachines } from './machines.js'
 import { SHOTS, FLIGHT } from './shots.js'
@@ -83,10 +83,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
   // 近景主角：堆场最前排正中那台拖拉机前面再放一台（略转角度，像刚开出来）
   const hero = heroMachine('tractor'); hero.position.set(213, 0, 63.5); hero.rotation.y = -Math.PI / 2 + 0.75; scene.add(hero)
   // 发车：平板车上装一台收割机，旁边叉车和几个人
-  const tk = heroMachine('truck'); tk.position.set(190, 0, 69.5); tk.rotation.y = Math.PI; scene.add(tk)
-  const onBed = heroMachine('combine'); onBed.position.set(191, 1.2, 69.5); onBed.rotation.y = Math.PI; scene.add(onBed)
-  const fb = new Batch(); forklift(fb, 184, 66.5, 0.25); scene.add(fb.into(new THREE.Group()))
-  scene.add(workers([{ x: 186.5, z: 66.2, r: 1.2 }]))
+  scene.add(loadingBay())
   const heroLight = new THREE.SpotLight(0xfff1dc, 220, 40, 0.5, 0.7, 2)
   heroLight.position.set(224, 10, 72); heroLight.target = hero; heroLight.castShadow = hi; heroLight.shadow.mapSize.set(1024, 1024); heroLight.shadow.bias = -0.0006
   scene.add(heroLight)
