@@ -26,8 +26,8 @@ const how = computed(() => {
   }
   return [[n.same, '行整理两遍都一样'], [n.half, '行只有一遍写了'], [n.spell, '行两遍写法不同、意思一样'], [n.human, '行是人改的'], [n.blank, '行没写']].filter(([k]) => k).map(([k, t]) => `${k} ${t}`).join('，')
 })
-// 已经不用确认、但和选的不同的行：也会一起改
-const also = computed(() => props.card.agreed)
+// 已经写着别的字节序的行：选了不一样的，这些也会一起改（没写的行只算进按钮上的总数）
+const also = computed(() => (pick.value == null || pick.value === props.card.read ? 0 : props.card.rows.filter((i) => orderOf(i) && orderOf(i) !== pick.value).length))
 const changed = computed(() => props.card.rows.filter((i) => orderOf(i) !== pick.value).length)
 // 选的就是读到的：有要导入的 32 位行写着它 → 后端只确认；一行都没有（只在另一遍里、或写在别的行上）→ 会写进去，按钮照实说
 const only = computed(() => pick.value === props.card.read && props.card.rows.some((i) => orderOf(i) === pick.value))
@@ -40,7 +40,7 @@ const label = computed(() => (pick.value == null ? '先选一个' : pick.value =
       <h3 :id="`${id}-h`" class="text-sm font-medium">整张表的字节序，一次确认 {{ card.n }} 处</h3>
       <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]" data-testid="order-card-text">
         <template v-if="card.case === 'A'">原文没写 32 位数据的字节序，有 {{ card.n }} 个测点要用。知道就选；不知道可以先空着，网关会按 ABCD 读，上线时拿真机对一下读数。</template>
-        <template v-else>{{ card.by_hand ? '已经有人改成' : 'AI 读到的是' }} <b class="font-mono text-foreground">{{ card.read }}</b>。{{ card.rows.length }} 个 32 位的点里，{{ how }}。{{ card.by_hand ? 'AI 没读到字节序，请打开说明书核对再选。' : '对着原文看一眼再选。' }}</template>
+        <template v-else>{{ card.by_hand ? '已经有人改成' : 'AI 读到的是' }} <b class="font-mono text-foreground">{{ card.read }}</b>。{{ card.rows.length }} 个 32 位的点里，{{ how }}。{{ card.by_hand ? '请对着说明书核对再选。' : '对着原文看一眼再选。' }}</template>
       </p>
       <p v-if="card.not_in_text" class="text-sm text-[var(--ui-warning)]" data-testid="order-card-guess">有 {{ card.not_in_text }} 处在原文里找不到这个写法，是 AI 推断的。</p>
     </div>
@@ -56,7 +56,7 @@ const label = computed(() => (pick.value == null ? '先选一个' : pick.value =
         <input v-model="pick" type="radio" :name="`${id}-o`" :value="v" class="peer sr-only" />
         <span class="grid size-4 place-items-center rounded-full border bg-background peer-checked:border-primary" aria-hidden="true"><span v-if="pick === v" class="size-2 rounded-full bg-primary" /></span>{{ t }}</label>
     </fieldset>
-    <p v-if="card.case === 'B' && pick != null && pick !== card.read && also" class="text-sm text-[var(--ui-warning)]" role="status" data-testid="order-card-warn">和{{ card.by_hand ? '改过的' : ' AI 读到的' }}不一样：已经不用核对的 {{ also }} 行也会改成 {{ pick }}。</p>
+    <p role="status" class="text-sm text-[var(--ui-warning)] empty:hidden" data-testid="order-card-warn"><template v-if="card.case === 'B' && also">和{{ card.by_hand ? '改过的' : ' AI 读到的' }}不一样：已经写着别的字节序的 {{ also }} 行也会改成 {{ pick }}。</template></p>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
       <Button type="button" class="max-md:h-10" :disabled="busy || dirty || pick == null" data-testid="order-card-ok" @click="emit('pick', pick === BLANK ? null : pick)"><Check />{{ label }}</Button>
       <span v-if="dirty" class="text-xs text-muted-foreground">有一行改了还没保存，先保存再点。</span>

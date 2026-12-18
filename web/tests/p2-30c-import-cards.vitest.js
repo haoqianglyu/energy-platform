@@ -48,20 +48,20 @@ describe('整表字节序卡', () => {
     expect(t).toContain('AI 读到的是 ABCD'); expect(t).toContain('2 行整理两遍都一样'); expect(t).toContain('2 行只有一遍写了')
     expect([...$('order-card-source').querySelectorAll('[data-hot]')].map((e) => e.textContent)).toEqual(['注：字节序 ABCD'])
     expect($('order-card').querySelectorAll('input:checked')).toHaveLength(0); expect(ok().disabled).toBe(true); expect($('order-pick-blank')).toBe(null)
-    expect($('review-summary').textContent).toContain('3 处等你核对，其中 2 处在下面的卡片里一次确认'); expect($('order-card-guess')).toBe(null); expect($('order-card-warn')).toBe(null)
+    expect($('review-summary').textContent).toContain('3 处等你核对，其中 2 处在下面的卡片里一次确认'); expect($('order-card-guess')).toBe(null); expect($('order-card-warn').textContent).toBe('')
   })
   test('选读到的：只带 gsig 和值；点完卡片消失、剩下的照旧逐格', async () => {
-    await open(); await click('order-pick-ABCD'); expect(ok().textContent).toContain('确认是 ABCD'); expect($('order-card-warn')).toBe(null); await click('order-card-ok')
+    await open(); await click('order-pick-ABCD'); expect(ok().textContent).toContain('确认是 ABCD'); expect($('order-card-warn').textContent).toBe(''); await click('order-card-ok')
     expect(api.reviewImportCard).toHaveBeenCalledExactlyOnceWith(31, { id: 'order', gsig: 'g1', v: 'ABCD' }); expect(api.reviewImport).not.toHaveBeenCalled()
     expect($('order-card')).toBe(null); expect($('review-summary').textContent).toContain('1 处等你核对。')
   })
-  test('选了别的：按钮写清改几行，并提醒两遍一致的也会改', async () => {
-    await open(); await click('order-pick-CDAB'); expect(ok().textContent).toContain('把 4 行都写成 CDAB'); expect($('order-card-warn').textContent).toContain('已经不用核对的 2 行也会改成 CDAB')
+  test('选了别的：按钮写清改几行，并提醒已经写着别的也会改', async () => {
+    await open(); await click('order-pick-CDAB'); expect(ok().textContent).toContain('把 4 行都写成 CDAB'); expect($('order-card-warn').textContent).toContain('和 AI 读到的不一样：已经写着别的字节序的 3 行也会改成 CDAB')
     await click('order-card-ok'); expect(api.reviewImportCard).toHaveBeenLastCalledWith(31, { id: 'order', gsig: 'g1', v: 'CDAB' })
   })
   test('读到的值只在另一遍里：选它也会写进去，按钮照实说', async () => {
     const rows = ROWS.map((r) => ({ ...r, cells: { ...r.cells, order: c(null, null, { alt: 'ABCD', flag: ['disagree'] }) }, point: { order: null } }))
-    await open(REV({ rows, cards: [CARD({ n: 4, agreed: 0, one_side: 4 })] })); await click('order-pick-ABCD'); expect(ok().textContent).toContain('把 4 行都写成 ABCD'); expect($('order-card-warn')).toBe(null)
+    await open(REV({ rows, cards: [CARD({ n: 4, agreed: 0, one_side: 4 })] })); await click('order-pick-ABCD'); expect(ok().textContent).toContain('把 4 行都写成 ABCD'); expect($('order-card-warn').textContent).toBe('')
   })
   test('键盘能选：同一组单选框，各有自己的名字', async () => {
     await open(); const rs = [...$('order-card').querySelectorAll('fieldset input[type=radio]')]
@@ -85,6 +85,12 @@ describe('整表字节序卡', () => {
     mounted.pop().unmount(); document.body.innerHTML = ''   // 只有一遍写了、逐格核对过两行：标记还在，照旧说只有一遍写了；两遍写法不同但意思一样的不说「只有一遍」
     const half = [0, 1, 2, 3].map((i) => row(i, c('ABCD', 4, { alt: i === 3 ? '大端' : null, flag: ['disagree'] }), 'ABCD'))
     await open(REV({ rows: half, cards: [CARD({ agreed: 2 })] })); expect($('order-card-text').textContent).toContain('3 行只有一遍写了，1 行两遍写法不同、意思一样。'); expect($('order-card-text').textContent).not.toContain('都一样')
+  })
+  test('AI 读到过、被人改成别的：不说 AI 没读到，请人对着说明书核对；提醒里说的是改过的', async () => {
+    const rs = [row(0, c('CDAB', 4, { alt: null, edited: true }), 'CDAB'), ...[1, 2, 3].map((i) => row(i, c(null, null), null))]
+    await open(REV({ rows: rs, cards: [CARD({ read: 'CDAB', by_hand: true, n: 3, agreed: 1, one_side: 0, src: [{ b: 4 }] })] }))
+    expect($('order-card-source').textContent).toContain('字节序 ABCD'); expect($('order-card-text').textContent).not.toContain('AI'); expect($('order-card-text').textContent).toContain('请对着说明书核对再选')
+    await click('order-pick-ABCD'); expect($('order-card-warn').textContent).toContain('和改过的不一样：已经写着别的字节序的 1 行也会改成 ABCD'); expect(ok().textContent).toContain('把 4 行都写成 ABCD')
   })
   test('正在提交：按钮点不了', async () => {
     await open(); await click('order-pick-ABCD'); let done; api.reviewImportCard = vi.fn(() => new Promise((r) => { done = r }))
