@@ -55,7 +55,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
   <section v-if="!gone" class="rounded-xl border bg-card text-card-foreground shadow-xs" data-testid="mismatch">
     <div class="px-5 pt-4 max-[600px]:px-4">
       <h2 class="text-[15px] font-semibold leading-snug">对不上的数</h2>
-      <p class="mt-0.5 text-[13px] text-muted-foreground"><template v-if="data && !data.pending && items.length">{{ nAct ? `${nAct}${data.truncated ? ' 条以上' : ' 条'}要处理` : '都是提醒' }} · 共 {{ data.total }} 条</template><template v-else>总表和分表、设备和数据、网关和平台配置互相核对</template><template v-if="data"> · <Fresh :at="data.computed_at" :tier="TIER" /></template></p>
+      <p class="mt-0.5 text-[13px] text-muted-foreground"><template v-if="data && !data.pending && items.length">{{ nAct ? `${nAct}${data.truncated && nAct === items.length ? ' 条以上' : ' 条'}要处理` : '都是提醒' }} · 共 {{ data.total }} 条</template><template v-else>总表和分表、设备和数据、网关和平台配置互相核对</template><template v-if="data"> · <Fresh :at="data.computed_at" :tier="TIER" /></template></p>
     </div>
     <div class="px-5 pb-4 pt-3 max-[600px]:px-4">
       <p v-if="!data" class="text-[13px] text-muted-foreground" role="status">{{ err ? '核对结果加载失败，稍后自动重试' : '正在核对…' }}</p>
@@ -84,7 +84,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
     </div>
     <div v-if="data && !data.pending && items.length > FOLD_N" class="flex items-center border-t px-5 py-2 text-[13px] text-muted-foreground max-[600px]:px-4">
       <span v-if="!all">另有 {{ data.total - FOLD_N }} 条</span><span v-else-if="data.truncated">只列前 {{ items.length }} 条</span>
-      <button type="button" :class="cn(LINK, 'ml-auto -mr-2')" :aria-expanded="all" data-testid="mismatch-all" @click="all = !all">{{ all ? '收起' : `查看全部 ${items.length} 条` }}<ChevronRight :class="all && '-rotate-90'" /></button>
+      <button type="button" :class="cn(LINK, 'ml-auto -mr-2')" :aria-expanded="all" data-testid="mismatch-all" @click="all = !all">{{ all ? '收起' : data.truncated ? `查看前 ${items.length} 条` : `查看全部 ${items.length} 条` }}<ChevronRight :class="all && '-rotate-90'" /></button>
     </div>
   </section>
 </template>

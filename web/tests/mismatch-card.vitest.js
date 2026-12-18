@@ -76,6 +76,39 @@ describe('总览「对不上的数」', () => {
     ctl.reply = async () => res([{ ...item('x', 'reject'), title: '网关 g1 多报了 <img src=x onerror=1>' }]); await at(MismatchCard)
     expect(w.find('li img').exists()).toBe(false); expect(w.text()).toContain('<img src=x onerror=1>')
   })
+  it('上报来的编号、测点名带引号、&、#、标签：标题、原因、提示都只是文字；进链接后解码还是原值，线上走 /go/admin（不写死域名，贴牌一样）', async () => {
+    const bad = `"><b onmouseover=1>&x=1#y '`, list = [{ ...item('d'), title: `T${bad}`, reason: `R${bad}`, hint: `H${bad}`, target: { type: 'device', code: bad, gateway_id: 'g1' } }, { ...item('g', 'reject'), target: { type: 'gateway', code: 'x', gateway_id: bad } }]
+    vi.stubEnv('DEV', false); ctl.reply = async () => res(list); await at(MismatchCard); vi.unstubAllEnvs()
+    expect(w.find('li b').exists()).toBe(false); expect(w.find('li [onmouseover]').exists()).toBe(false); for (const k of ['T', 'R', 'H']) expect(w.text()).toContain(k + bad)
+    const us = links().map((h) => new URL(h, 'https://brand.example')); expect(us.map((u) => u.pathname)).toEqual(['/go/admin/devices', '/go/admin/gateways'])
+    for (const u of us) { expect(u.origin).toBe('https://brand.example'); expect([...u.searchParams.keys()]).toEqual(['station_id', 'q']); expect(u.searchParams.get('q')).toBe(bad); expect(u.hash).toBe('') }
+  })
+  it('切站：已经显示的旧站条目马上清掉', async () => {
+    ctl.reply = (sid) => (sid === 1 ? Promise.resolve(res([item('甲')])) : new Promise(() => {}))
+    await at(MismatchCard); expect(w.text()).toContain('标题 甲')
+    stationId.value = 2; await settle()
+    expect(w.text()).not.toContain('标题 甲'); expect(w.text()).toContain('正在核对')
+  })
+  it('展开后能收起；超过上限时说清只列前几条，数字对得上', async () => {
+    ctl.reply = async () => res([1, 2, 3, 4, 5, 6].map((i) => item(`d${i}`))); await at(MismatchCard)
+    await $('mismatch-all').trigger('click'); await $('mismatch-all').trigger('click')
+    expect(w.findAll('li').length).toBe(5); w.unmount()
+    ctl.reply = async () => res([...[1, 2, 3, 4, 5, 6].map((i) => item(`d${i}`)), item('n', 'points', 'note')], { total: 245, truncated: true }); await at(MismatchCard)
+    expect($('mismatch-all').text()).toBe('查看前 7 条'); expect(w.text()).toContain('另有 240 条'); expect(w.text()).toContain('6 条要处理 · 共 245 条'); w.unmount()
+    ctl.reply = async () => res([1, 2, 3, 4, 5, 6].map((i) => item(`d${i}`)), { total: 245, truncated: true }); await at(MismatchCard); expect(w.text()).toContain('6 条以上要处理')
+  })
+  it.each(['no_total', 'no_sub', 'incomplete', 'jumps', 'small'])('总表和分表没比（%s）：有没有条目都写原因', async (energy) => {
+    for (const items of [[], [item('a')]]) {
+      ctl.reply = async () => res(items, { checks: { energy } }); await at(MismatchCard)
+      expect($('mismatch-skipped').text()).toMatch(/^总表和分表没有比：.+/); expect(w.text()).not.toContain('总表和分表（昨天）'); w.unmount()
+    }
+  })
+  it('取到过结果以后再失败：旧结果留着，「多久前更新」超时变色', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try { ctl.reply = async () => res([item('a')]); await at(MismatchCard); const ok = $('fresh').html()
+      ctl.reply = async () => { throw Object.assign(new Error('x'), { status: 500 }) }; await vi.advanceTimersByTimeAsync(660000); await settle()
+      expect(w.text()).toContain('标题 a'); expect(ctl.calls.length).toBeGreaterThan(1); expect($('fresh').attributes('data-state') ?? $('fresh').html()).not.toBe(ok); expect($('fresh').text()).toMatch(/1[01] 分钟前/) } finally { vi.useRealTimers() }
+  })
   it('切站：旧站的条目马上清掉，晚到的响应不写回来', async () => {
     let late; ctl.reply = (sid) => (sid === 1 ? new Promise((r) => { late = r }) : Promise.resolve(res([item('乙')])))
     await at(MismatchCard)
