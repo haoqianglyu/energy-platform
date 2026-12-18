@@ -14,6 +14,11 @@ const cleanArea = (a) => drop(a, [a.label != null && !text1(a.label) && 'label',
 const list = (v, ok, clean) => (Array.isArray(v) ? v.map((m, i) => ({ m, i })).filter((x) => ok(x.m)).map((x) => ({ m: clean(x.m), i: x.i })) : [])   // i：在原数组里的序号（坏的项跳过，序号不变）
 export const notesOf = (view) => list(view?.notes, okNote, cleanNote)
 export const areasOf = (view) => list(view?.areas, okArea, cleanArea)
+/** 框里有什么：设备（中心在框里）和文字（起点在框里）。编辑器拖区域框时一起走，3D 视角条按它定分区 */
+export function inside(v2d, rect, skip = []) {
+  const [x, y, w, h] = rect, hit = (p) => p[0] >= x && p[0] <= x + w && p[1] >= y && p[1] <= y + h
+  return { ids: Object.entries(v2d?.nodes || {}).filter(([id, p]) => !skip.includes(id) && hit(p)).map(([id]) => id), notes: notesOf(v2d).filter(({ m }) => hit(m.at)).map(({ i }) => i) }
+}
 const wide = (c) => (c.charCodeAt(0) > 0x2e80 ? 1 : /[MW@%]/.test(c) ? 0.95 : /[A-Zmw]/.test(c) ? 0.76 : 0.58)
 const textBox = (text, x, y, px, anchor) => {
   const w = [...text].reduce((s, c) => s + px * wide(c), 0)

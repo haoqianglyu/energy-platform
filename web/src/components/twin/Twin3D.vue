@@ -15,6 +15,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { bandFull, linkFlows, view, devView, stText, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
+import { viewsOf, shownOf } from '../../twin/views3d.js'
 import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/models3d.js'
 import { createLibrary } from '../../twin/library/models.js'
 import { buildScene, libStatusOf, derivedView } from '../../twin/scene.js'
@@ -245,7 +246,7 @@ function clearPlant() {
 function insets() {
   const i = props.insets || {}
   if (!props.views || !shownViews.value.length) return i
-  return { ...i, bottom: Math.max(i.bottom || 0, S.q?.tier === 'low' ? 58 : 50) }
+  return { ...i, bottom: Math.max(i.bottom || 0, S.q?.tier === 'low' || narrowW.value ? 58 : 50) }
 }
 function safeRect() {
   const W = S.W, H = S.H, i = insets()
@@ -389,32 +390,26 @@ function buildShots() {
     { name: 'alarm', run: () => { const id = worstAlarm(1); if (id) flyToDevice(id) }, caption: captionAlarm, when: () => !!worstAlarm(1) },
   ].filter(Boolean)
 }
-// ---------------- 预设视角（右下角按钮，§2.6）：全景 / 俯视 / 正面 + 站点配置的分镜（没配的空压站：空压机组 / 后处理）+ 回到默认 ----------------
-const viewList = ref([]), curView = ref('home'), narrowW = ref(false)
-const DIR_TOP = new THREE.Vector3(0, 1, 0.1), DIR_FRONT = new THREE.Vector3(0, 0.36, 1)
+// ---------------- 预设视角（底部一排按钮）：总览 / 俯视 / 正面 + 分区或设备组 + 回到默认；有哪些见 twin/views3d.js ----------------
+const viewList = ref([]), curView = ref('home'), narrowW = ref(false), viewBar = ref(null)
 function buildViews() {
-  const P = S.plant, boxes = (xs, pad) => xs.map((x) => x.box.clone().expandByScalar(pad))
-  const list = [{ id: 'home', label: '全景', run: () => goHome() }, { id: 'top', label: '俯视', run: () => flyToBox(homeBoxes(), DIR_TOP) }, { id: 'front', label: '正面', run: () => flyToBox(homeBoxes(), DIR_FRONT) }]
-  const shots = S.v2 ? (S.L.scene.shots || []).filter((sh) => sh.id !== 'home' && sh.title && sh.targets?.length) : []
-  for (const sh of shots) {
-    const xs = sh.targets.map((id) => P.devices.get(id)).filter(Boolean)
-    if (xs.length) list.push({ id: sh.id, label: sh.title, extra: true, run: () => flyToBox(boxes(xs, 0.015), new THREE.Vector3(...(sh.dir || [-0.45, 0.72, 1]))) })
-  }
-  if (!shots.length) for (const [id, label, types] of [['comps', '空压机组', ['compressor']], ['treat', '后处理', ['dryer', 'filter']]]) {
-    const xs = [...P.devices.values()].filter((x) => !x.host && types.includes(x.d.type))
-    if (xs.length > 1) list.push({ id, label, extra: true, run: () => flyToBox(boxes(xs, S.v2 ? 0.2 : 0.4), new THREE.Vector3(0.55, 0.62, 1)) })
-  }
-  viewList.value = list.map(({ id, label, extra }) => ({ id, label, extra: !!extra }))
-  S.viewRun = new Map(list.map((v) => [v.id, v.run]))
+  const P = S.plant, list = viewsOf({ devices: [...P.devices.values()].map((x) => ({ id: x.d.id, type: x.d.type, host: x.host })), shots: S.v2 ? S.L.scene.shots : [], view2d: props.layout.view2d })
+  viewList.value = list.map(({ id, label, wide }) => ({ id, label, wide: !!wide }))
+  S.viewRun = new Map(list.map((v) => [v.id, () => {
+    if (v.id === 'home') return goHome()
+    const pad = v.tight ? 0.015 : S.v2 ? 0.2 : 0.4
+    flyToBox(v.targets ? v.targets.map((id) => P.devices.get(id).box.clone().expandByScalar(pad)) : homeBoxes(), new THREE.Vector3(...v.dir))
+  }]))
   curView.value = 'home'
 }
 function pickView(id) {
   curView.value = id
   S.idleUntil = performance.now() + IDLE_MS
+  viewBar.value?.querySelector(`[data-view="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: S.reduced ? 'auto' : 'smooth' })   // 手机一排放不下时，点到的那个滑到中间
   if (props.selected) { S.pendingView = id; emit('select', null) } else S.viewRun?.get(id)?.()
 }
 function resetView() { S.pendingView = null; curView.value = 'home'; S.idleUntil = 0; if (props.selected) emit('select', null); else goHome() }
-const shownViews = computed(() => viewList.value.filter((v) => !narrowW.value || !v.extra))
+const shownViews = computed(() => shownOf(viewList.value, narrowW.value))
 function worstAlarm(minRank = 2) {
   let best = null, rank = minRank - 1
   for (const d of props.layout?.devices || []) {
@@ -982,9 +977,9 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
   <div ref="host" class="tw3" :class="{ 'tw3-low': (quality || {}).tier === 'low' }">
     <svg ref="leaderSvg" class="tw3-leaders" aria-hidden="true"></svg>
     <div ref="labelLayer" class="tw3-labels"></div>
-    <div v-if="views && shownViews.length" class="tw3-views" role="group" aria-label="视角" data-testid="tw3-views">
-      <button v-for="v in shownViews" :key="v.id" type="button" :aria-pressed="curView === v.id" @click="pickView(v.id)">{{ v.label }}</button>
-      <button type="button" class="tw3-home" aria-label="回到默认视角" title="回到默认视角" @click="resetView"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 3l5.5 4.5M4 6.5V13h3V9.5h2V13h3V6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
+    <div v-if="views && shownViews.length" ref="viewBar" class="tw3-views" :class="{ 'tw3-vnarrow': narrowW }" role="group" aria-label="视角" data-testid="tw3-views">
+      <button v-for="v in shownViews" :key="v.id" type="button" :data-view="v.id" :aria-pressed="curView === v.id" :title="v.label.length > 8 ? v.label : undefined" @click="pickView(v.id)">{{ v.label }}</button>
+      <button v-if="!narrowW" type="button" class="tw3-home" aria-label="回到默认视角" title="回到默认视角" @click="resetView"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 3l5.5 4.5M4 6.5V13h3V9.5h2V13h3V6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
     </div>
   </div>
 </template>
@@ -1025,8 +1020,9 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-alarm.tw3-crit{border-color:var(--st-crit);box-shadow:0 0 0 3px color-mix(in srgb,var(--st-crit) 16%,transparent),0 4px 14px var(--tw-lift)}
 .tw3-part{font-size:12px;padding:2px 7px}
 .tw3-part b{font-weight:600}
-.tw3-views{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--tw-tile) 94%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 70%,transparent);box-shadow:0 2px 10px var(--tw-lift)}
-.tw3-views button{height:30px;padding:0 11px;border-radius:7px;font-size:13px;color:var(--tw-ink2);white-space:nowrap}
+.tw3-views{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:calc(100% - 24px);overflow-x:auto;scrollbar-width:none;touch-action:pan-x;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--tw-tile) 94%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 70%,transparent);box-shadow:0 2px 10px var(--tw-lift)}
+.tw3-views::-webkit-scrollbar{display:none}
+.tw3-views button{flex-shrink:0;max-width:11em;overflow:hidden;text-overflow:ellipsis;height:30px;padding:0 11px;border-radius:7px;font-size:13px;color:var(--tw-ink2);white-space:nowrap}
 .tw3-views button:hover{color:var(--tw-ink)}
 .tw3-views button:focus-visible{outline:2px solid var(--tw-ink);outline-offset:1px}
 .tw3-views button[aria-pressed=true]{background:var(--tw-ink);color:var(--tw-tile)}
@@ -1036,8 +1032,10 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-low .tw3-lbl,.tw3-low .tw3-compact{font-size:12px;line-height:17px}
 .tw3-low .tw3-lbl .tw3-tag,.tw3-low .tw3-compact .tw3-tag,.tw3-low .tw3-v small,.tw3-low .tw3-compact .tw3-v .num{font-size:12px}
 .tw3-low .tw3-lbl:not(.tw3-compact) .tw3-n{display:inline-block;max-width:7em;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
-.tw3-low .tw3-views{right:8px;bottom:8px}
-.tw3-low .tw3-views button{height:40px;min-width:44px;padding:0 10px;font-size:13px}   /* 手机上可点的 ≥ 40 px（mobile e2e strict 量） */
+.tw3-views.tw3-vnarrow{left:8px;right:8px;bottom:8px;transform:none;max-width:none}   /* 通栏，放不下横滑；放得下时居中（用外边距：justify-content 居中会把左边滑不到的部分裁掉） */
+.tw3-vnarrow button:first-child{margin-left:auto}
+.tw3-vnarrow button:last-child{margin-right:auto}
+.tw3-low .tw3-views button,.tw3-vnarrow button{height:40px;min-width:44px;padding:0 10px;font-size:13px}   /* 手机上可点的 ≥ 40 px（mobile e2e strict 量） */
 .tw3-low .tw3-views .tw3-home{padding:0 9px;justify-content:center}
 .tw3-lbl.tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>

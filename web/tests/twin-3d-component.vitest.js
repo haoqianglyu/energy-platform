@@ -246,10 +246,10 @@ test('告警地环：严重 / 警告的落地设备脚下显示对应颜色的�
   expect(S.ringMats.critical.color.equals(S.colors.crit)).toBe(true)
 })
 
-test('预设视角按钮：全景 / 俯视 / 正面 + 空压机组 / 后处理 + 回到默认；点了镜头换方向，拖动后不再高亮', async () => {
+test('预设视角按钮：总览 / 俯视 / 正面 + 空压机组 / 后处理 + 回到默认；点了镜头换方向，拖动后不再高亮', async () => {
   const { x, S } = await mount3d(demo(), LIVE, { views: true })
   const btns = x.findAll('[data-testid=tw3-views] button')
-  expect(btns.map((b) => b.text()).slice(0, 5)).toEqual(['全景', '俯视', '正面', '空压机组', '后处理'])
+  expect(btns.map((b) => b.text()).slice(0, 5)).toEqual(['总览', '俯视', '正面', '空压机组', '后处理'])
   expect(x.find('[data-testid=tw3-views] [aria-label=回到默认视角]').exists()).toBe(true)
   await btns[1].trigger('click')
   expect(btns[1].attributes('aria-pressed')).toBe('true')
@@ -261,6 +261,21 @@ test('预设视角按钮：全景 / 俯视 / 正面 + 空压机组 / 后处理 +
   expect(btns[0].attributes('aria-pressed')).toBe('true')
   const y = mount(Twin3D, { props: { layout: demo(), live: LIVE, theme: 'warm' } }); w.push(y)
   expect(y.find('[data-testid=tw3-views]').exists()).toBe(false)   // 展示模式不给
+})
+
+test('手机：视角条通栏，只有总览和分区；区域框当视角，镜头对准框里的设备', async () => {
+  viewport(390, 700)
+  try {
+    const L = demo(), dev = L.devices.filter((d) => d.type === 'compressor').slice(0, 2)
+    L.view2d = { ...(L.view2d || {}), nodes: Object.fromEntries(L.devices.map((d, i) => [d.id, [dev.includes(d) ? 100 + 50 * dev.indexOf(d) : 2000 + 150 * i, 100]])), areas: [{ rect: [0, 0, 300, 200], label: '机房' }] }
+    const { x, S } = await mount3d(L, LIVE, { views: true })
+    const bar = x.find('[data-testid=tw3-views]'), btns = bar.findAll('button')
+    expect(btns.map((b) => b.text())).toEqual(['总览', '机房']); expect(bar.classes()).toContain('tw3-vnarrow')
+    await btns[1].trigger('click')
+    expect(btns[1].attributes('aria-pressed')).toBe('true')
+    const c = new THREE.Box3(); for (const d of dev) c.union(S.plant.devices.get(d.id).box)
+    expect(S.fly.target.distanceTo(c.getCenter(new THREE.Vector3()))).toBeLessThan(c.getSize(new THREE.Vector3()).length() / 2)
+  } finally { viewport(1280, 800) }
 })
 
 test('手机低档：标签最多 8 个、都是紧凑卡片（不出名称）、字不小于 12 px 的样式类；阴影关；太卡（4 s 平均 > 45 ms）退回 2D', async () => {
