@@ -821,6 +821,9 @@ def config_device_patch(device_id: Annotated[int, Path(description="项目设备
                     g = _gateway(c, sc, d["gateway_id"], lock=True)
                     _writable_gw(g)
                     bus = _bus(c, g[0], bus_code)
+                    if body.bus is not None and category_forms.enabled():   # 换总线：传感器登记的接入方式要和新总线对得上
+                        acc = c.execute("SELECT rated->>'access' FROM device WHERE id = %s", (device_id,)).fetchone()[0]
+                        category_forms.check_access_bus(acc, bus[1])
                 elif body.bus is not None:
                     raise ApiError(422, "设备没接网关，不能选总线", "config_invalid")
                 prof = _profile(c, d["model_id"], body.profile_id if body.profile_id is not None else d["profile_id"], keep=d["profile_id"]) \

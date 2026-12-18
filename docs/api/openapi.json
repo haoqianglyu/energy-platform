@@ -17917,9 +17917,10 @@
             "type": "string"
           },
           "value": {
-            "description": "存的值",
+            "description": "存的值（首尾不能有空格：表单提交时会去掉）",
             "maxLength": 40,
             "minLength": 1,
+            "pattern": "^\\S(?:.*\\S)?$",
             "title": "Value",
             "type": "string"
           }

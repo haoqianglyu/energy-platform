@@ -81,6 +81,12 @@ def publish_issues(c, form_kind: str | None, model_id: int, model_status: str, c
     return errs
 
 
+def check_access_bus(acc: str | None, bus_driver: str | None) -> None:
+    """传感器接入方式和总线驱动要对得上（配入和改总线都查）：LoRa 直连只能选 LoRaWAN 总线，直连 485 不能选 LoRaWAN 总线。"""
+    if bus_driver is not None and acc in VIA_GATEWAY and (acc == "lora_direct") != bus_driver.startswith("lorawan"):
+        _bad(f"{'LoRa 直连要选 LoRaWAN 总线' if acc == 'lora_direct' else '直连 485 不能选 LoRaWAN 总线'}（所选总线驱动 {bus_driver}）")
+
+
 def _bad(msg: str):
     raise ApiError(422, msg, "config_invalid")
 
@@ -114,8 +120,7 @@ def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, s
             _bad(f"接入方式 {acc} 待接入线，暂不能选")
         if acc in VIA_GATEWAY and gateway_id is None:
             _bad(f"{'直连 485' if acc == 'rs485' else 'LoRa 直连'}的传感器要选网关和总线")
-        if bus_driver is not None and acc in VIA_GATEWAY and (acc == "lora_direct") != bus_driver.startswith("lorawan"):
-            _bad(f"{'LoRa 直连要选 LoRaWAN 总线' if acc == 'lora_direct' else '直连 485 不能选 LoRaWAN 总线'}（所选总线驱动 {bus_driver}）")
+        check_access_bus(acc, bus_driver)
         if acc in ACCESS and acc not in VIA_GATEWAY and gateway_id is not None:
             _bad(f"{'接在采集模块通道上' if acc == 'ai_channel' else '挂在 LoRa 节点下'}的传感器不直接接网关；"
                  f"通道在{'采集模块' if acc == 'ai_channel' else 'LoRa 节点'}的测点上指过来（测点计量对象）")

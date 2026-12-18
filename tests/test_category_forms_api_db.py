@@ -342,6 +342,23 @@ class CategoryFormsApiDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT detail->'form' FROM audit_log WHERE action = 'device_config.assign' AND target_id = %s", str(s)),
                          ({"measures_device_id": comp, "rated": {"access": "ai_channel"}},))
 
+    def test_patch_bus_checks_access(self):
+        """改总线也查接入方式：登记成 LoRa 直连的传感器不能换到 Modbus 总线，直连 485 的不能换到 LoRaWAN 总线；开关关时不查。"""
+        st = self.station()
+        gid = f"gw-zz{uuid.uuid4().hex[:6]}"
+        self.q("INSERT INTO gateway (id, tenant_id, station_id, name, status, config_source) VALUES (%s, %s, %s, 'zz', 'active', 'db') RETURNING id",
+               gid, self.tenant, st)
+        for code, drv in (("zz-mb", "modbus_rtu"), ("zz-lw", "lorawan_ug65")):
+            self.q("INSERT INTO gateway_bus (gateway_id, code, driver, params) VALUES (%s, %s, %s, '{}') RETURNING id", gid, code, drv)
+        for acc, bus in (("lora_direct", "zz-mb"), ("rs485", "zz-lw")):
+            d = self.dev(st, f"zz-{uuid.uuid4().hex[:5]}", "sensor")
+            self.q("UPDATE device SET gateway_id = %s, rated = %s WHERE id = %s RETURNING id", gid, json.dumps({"access": acc}), d)
+            with env(True):
+                self.bad(self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{d}", json={"bus": bus}), 422, "LoRaWAN 总线")
+            with env(False):
+                r = self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{d}", json={"bus": bus})
+                self.assertNotIn("LoRaWAN", r.text)                                   # 关时不查（别的检查报什么不管）
+
     # ---------- 规格 × 表单族（MODEL_SPEC × CATEGORY_FORMS 四种组合） ----------
     def test_spec_and_forms_cross(self):
         """配入时规格（#159）和表单族（P2-03b）两套逻辑并在一起：显式非默认规格配入、移出后 asset_id 装回、原位更换成另一型号，

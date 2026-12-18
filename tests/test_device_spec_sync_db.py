@@ -17,7 +17,7 @@ class DeviceSpecPureTest(unittest.TestCase):
         ok = {"key": "drive", "name": "驱动方式", "type": "choice", "options": [{"value": "fixed", "label": "定频"}]}
         self.assertEqual(SpecField.model_validate(ok).model_dump(exclude_none=True)["options"], ok["options"])
         for bad in ({**ok, "options": None}, {**ok, "options": []}, {**ok, "type": "text"},
-                    {**ok, "options": [{"value": "a", "label": "1"}, {"value": "a", "label": "2"}]}):
+                    {**ok, "options": [{"value": "a", "label": "1"}, {"value": "a", "label": "2"}]}, {**ok, "options": [{"value": " a", "label": "1"}]}, {**ok, "options": [{"value": "a ", "label": "1"}]}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 SpecField.model_validate(bad)
 

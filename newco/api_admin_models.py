@@ -101,7 +101,7 @@ class CategoryOut(BaseModel):
 
 class SpecOption(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    value: str = _F("存的值", min_length=1, max_length=40)
+    value: str = _F("存的值（首尾不能有空格：表单提交时会去掉）", min_length=1, max_length=40, pattern=r"^\S(?:.*\S)?$")
     label: str = _F("显示的文字", min_length=1, max_length=40)
 
 
