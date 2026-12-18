@@ -217,6 +217,10 @@ def login(body: LoginBody, request: Request):
             return errors.response(401, "invalid username or password", "invalid_credentials")
         limiter.reset(("user", uname.lower()))
         user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3], **({"platform_reader": True} if r[5] else {})}
+        # 和停用服务商串行（它先 UPDATE agent 再清会话）：先锁住这个账号挂的服务商再读授权，停用要么在前（这里读到已停用、不发会话），
+        # 要么等这次登录提交后再清会话（能清到这里刚发的）。否则可能落下一个停用后还有效、最长 REMEMBER_DAYS 天的会话
+        c.execute("SELECT 1 FROM agent WHERE id IN (SELECT agent_id FROM user_scopes WHERE user_id = %s AND agent_id IS NOT NULL) "
+                  "ORDER BY id FOR SHARE", (r[0],))
         P = authz.load(c, user)
         # 只靠停用服务商的授权进来的账号：不发会话（authz 已不认停用服务商的 agent_admin 授权）
         dis = None if P.scopes else c.execute(
@@ -293,11 +297,19 @@ def change_password(body: PasswordBody, request: Request):
                          auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).rowcount
         if upd != 1:
             raise ApiError(409, "password changed concurrently, please sign in again", code="state_changed")
-        killed = c.execute("DELETE FROM auth_session WHERE user_id = %s AND token_hash <> %s",
-                           (user["id"], auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).rowcount
+        # 这台设备也换一个新令牌（到期时间不变），旧令牌连同别的会话一起作废：改密码前被抄走的 cookie 不能接着用
+        exp = c.execute("SELECT expires_at FROM auth_session WHERE token_hash = %s",
+                        (auth.token_hash(request.cookies.get(auth.COOKIE) or ""),)).fetchone()[0]
+        killed = c.execute("DELETE FROM auth_session WHERE user_id = %s", (user["id"],)).rowcount - 1
+        token = auth.new_token()
+        ttl = c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) VALUES (%s, %s, %s, %s) "
+                        "RETURNING ceil(extract(epoch FROM expires_at - now()))::int",
+                        (auth.token_hash(token), user["id"], exp, auth.client_ip(request))).fetchone()[0]
         audit_mod.audit(c, request, "auth.password", "user", user["id"], {"sessions_revoked": killed},
                         tenant_id=user.get("tenant_id"))
-    return {"ok": True, "sessions_revoked": killed}
+    resp = JSONResponse({"ok": True, "sessions_revoked": killed})
+    resp.set_cookie(auth.COOKIE, token, max_age=max(1, ttl), path="/", httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
+    return resp
 
 
 @app.get("/api/auth/me", tags=[T.AUTH])

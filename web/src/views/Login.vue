@@ -26,7 +26,8 @@ const readRemembered = () => { try { return localStorage.getItem(REMEMBER_KEY) |
 const remembered = readRemembered()
 const username = ref(remembered)
 const password = ref('')
-const remember = ref(!!remembered)   // 上次勾了才会存用户名，所以有用户名 = 上次勾了
+const KEEP_KEY = 'newco.login.keep'   // 上次勾没勾；以前的「记住我」只记用户名，所以不拿「有没有存用户名」来推断，第一次默认不勾
+const remember = ref((() => { try { return localStorage.getItem(KEEP_KEY) === '1' } catch { return false } })())
 const showPass = ref(false)
 const error = ref('')
 const expired = computed(() => route.query.expired === '1') // 会话失效被踢回（main.js 401 处理）
@@ -40,7 +41,10 @@ function target() { // 只接受站内路径，防止 ?redirect= 被用来跳到
   return r.startsWith('/') && !r.startsWith('//') && !r.startsWith('/login') ? r : '/'
 }
 function saveRemember(name) {
-  try { remember.value ? localStorage.setItem(REMEMBER_KEY, name) : localStorage.removeItem(REMEMBER_KEY) } catch { /* 隐私模式 */ }
+  try {
+    remember.value ? localStorage.setItem(REMEMBER_KEY, name) : localStorage.removeItem(REMEMBER_KEY)
+    localStorage.setItem(KEEP_KEY, remember.value ? '1' : '0')
+  } catch { /* 隐私模式 */ }
 }
 async function submit() {
   if (busy.value) return
