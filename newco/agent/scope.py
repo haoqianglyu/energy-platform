@@ -47,6 +47,10 @@ FOLLOW_RE = re.compile(   # 一看就是接着问的；别的短句有上一问�
 USAGE_RE = re.compile(
     r"(?:怎么|如何|在哪|哪里|哪个页面|能不能|可以|能否).{0,12}(?:导出|下载|打印|登录|改密码|修改密码|切换|确认告警|找到|打开|进入)|"
     r"页面|菜单|按钮|手册|账号|密码|权限|怎么用")
+DEVICE_NO_RE = re.compile(r"(?<![月\d])\d+[号#]")
+SUBJECT_RE = re.compile(   # 句子自己说了在问哪台设备、哪个范围（编号之外的说法）
+    r"(?<![停开关手时有待投])机(?!会|制)|泵|塔|罐|阀|[电水气仪]表|配电柜|全站|本站|整站|全厂|站里|车间|告警|报警|日报|报告|(?<![月\d十])[一二三四五六七八九十]号")
+POINT_RE = re.compile(r"它|[这那该](?:一?[台个]|设备|机组)")   # 「那台」「它」：还是要看上一问
 DATA_RE = re.compile(r"\d+[号#]|多少|几|是否|有没有")   # 问的是数据，不是怎么用
 
 CLASSIFY_PROMPT = """你是「刻度云」工商业能源设备运维平台的问题分类器。用户在某个站点的看板上提问，你只判断问题属不属于平台的回答范围，不回答问题。
@@ -54,7 +58,7 @@ CLASSIFY_PROMPT = """你是「刻度云」工商业能源设备运维平台的�
 范围内（in）：
 - site：本站的设备、读数、用电用能、电费、告警、报告、运行状态，现场、站里、机房有没有事要处理
 - knowledge：空压机、冷机、水泵等工业设备的运行、维护、节能常识，以及这一行的名词（压缩空气、制冷、电气、计量）
-- usage：刻度云平台怎么用（页面在哪、怎么导出、怎么确认告警等）
+- usage：刻度云平台怎么用（页面在哪、怎么导出、怎么确认告警、账号和权限、消息通知、换颜色主题、手机上怎么看等）。没说是哪个软件的「怎么弄」，像是在说这个平台就算
 范围外（out）：
 - write：写文章、诗、作文、邮件、文案，翻译，润色（即使题目和设备有关，写长文、写论文也算）
 - code：写代码、调试程序、讲编程
@@ -78,6 +82,7 @@ CLASSIFY_PROMPT = """你是「刻度云」工商业能源设备运维平台的�
 例子：
 空压机为什么半夜还在耗电 → in,knowledge
 怎么导出报表 → in,usage
+怎么给新来的开个账号 → in,usage
 二号现在多少 → in,site
 老大今天咋样 → in,site
 怎么省钱 → in,knowledge
@@ -97,7 +102,7 @@ PREV_SQL = ("WITH c AS (SELECT id, question, tools->0->'args' AS args FROM agent
             "AND question <> %(q)s "   # 点选重问带着同一句话，不拿它自己当上一问
             "AND tools->0->>'name' = 'scope' AND tools->0->'args'->>'v' IN ('in', 'mixed')) "
             "SELECT jsonb_agg(jsonb_build_array(question, args) ORDER BY id) FROM c "
-            "WHERE id >= coalesce((SELECT max(id) FROM c WHERE args->>'by' <> 'followup'), 0)")
+            "WHERE id >= coalesce((SELECT max(id) FROM c WHERE args->>'by' <> 'followup' AND args->'dep' IS NULL), 0)")
 # 本人在本站最近一次要点选的那一问（点选重问时沿用它的判定）
 PICK_SQL = ("SELECT question, tools->0, coalesce(candidates, '[]'::jsonb) @> jsonb_build_array(jsonb_build_object('device_id', %(did)s::bigint)) "
             "FROM agent_chat WHERE station_id = %(sid)s AND user_id = %(uid)s AND status = 'need_pick' AND id < %(id)s ORDER BY id DESC LIMIT 1")
@@ -116,11 +121,22 @@ class Verdict:
     by: str                   # pick / followup / rule / model / fail_open
     keep: str | None = None   # 夹带时只留给主模型的那一段原话；核对不过是 None
 
-    def entry(self, question: str = "") -> dict:
-        """写进 agent_chat.tools 第 0 条的样子：不含问题原文；夹带的另记留下那一段在原问题里的起止位置（追问时用）。"""
+    def entry(self, question: str = "", dep: bool = False) -> dict:
+        """写进 agent_chat.tools 第 0 条的样子：不含问题原文；夹带的另记留下那一段在原问题里的起止位置（追问时用）；
+        dep = 没说清是哪台设备、要靠上一问才看得懂（往后再问时，上一问要接着往前找）。"""
         at = question.find(self.keep) if self.keep else -1
         return {"name": "scope", "args": {"v": self.v, "c": self.c, "by": self.by,
-                                          **({"at": [at, at + len(self.keep)]} if at >= 0 else {})}, "ok": True}
+                                          **({"at": [at, at + len(self.keep)]} if at >= 0 else {}), **({"dep": True} if dep else {})}, "ok": True}
+
+
+def own_subject(question: str) -> bool:
+    """这一句自己说清了问的是哪台设备、哪个范围。"""
+    t = norm(question)
+    return bool(DEVICE_NO_RE.search(t) or SUBJECT_RE.search(t) and not POINT_RE.search(t))
+
+
+def depends(question: str, prev: str | None) -> bool:
+    return bool(prev) and len(norm(question)) <= NOTE_MAX_CHARS and not own_subject(question)
 
 
 def kept(question: str, args: dict | None) -> str | None:
@@ -132,12 +148,14 @@ def kept(question: str, args: dict | None) -> str | None:
 
 
 def prev_text(rows: list | None) -> str | None:
-    """上一问（PREV_SQL 的结果）：说清楚的那一问 + 最近两句追问（「2号空压机功率多少 → 那昨天呢」）；
+    """上一问（PREV_SQL 的结果）：说清楚的那一问 + 中间最后一次换设备或范围的那句 + 最近两句
+    （「2号空压机功率多少 → 3号呢 → 那昨天呢」）；
     夹带的只带留下的那一段，免得无关要求从这里又进来；说清楚的那一问拿不出来就整个不带。"""
     out = [kept(q, args) for q, args in rows or []]
     if not out or not out[0]:
         return None
-    return " → ".join(t[:PREV_MAX_CHARS] for t in (out if len(out) <= 3 else [out[0], *out[-2:]]) if t)
+    last = max((i for i, t in enumerate(out) if t and own_subject(t)), default=0)
+    return " → ".join(out[i][:PREV_MAX_CHARS] for i in sorted({0, last, len(out) - 2, len(out) - 1} & set(range(len(out)))) if out[i])
 
 
 def from_pick(question: str, row) -> Verdict | None:
@@ -184,7 +202,7 @@ def check_keep(question: str, keep: str | None) -> str | None:
     """小模型抄出来的那一段：必须是原问题里连续的一段、不是整句、不太短、自己不是无关要求，才拿去替换原问题。
     原问题里有领域词、抄出来的却没有：抄反了（把无关那半抄来了），也不用。"""
     k, t = bare(keep or ""), norm(question)
-    if len(k) < KEEP_MIN_CHARS or k not in bare(question) or k == bare(question) or JOIN_RE.search(norm(keep)[KEEP_MIN_CHARS:]) or (
+    if len(k) < KEEP_MIN_CHARS or k not in bare(question) or k == bare(question) or JOIN_RE.search(JOIN_RE.sub("", norm(keep), count=1) if JOIN_RE.match(norm(keep)) else norm(keep)) or (
             DOMAIN_RE.search(t) and not DOMAIN_RE.search(norm(keep))) or hard_out(norm(keep)) or SUSPECT_RE.search(norm(keep)):
         return None
     return keep.strip()

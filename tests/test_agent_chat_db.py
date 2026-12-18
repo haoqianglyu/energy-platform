@@ -236,12 +236,12 @@ class AgentChatDbTest(unittest.TestCase):
 
         from newco.agent import scope
 
-        def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True, by="rule"):
+        def put(question, v="in", status="done", st=None, user="platform-admin", sess="s-1", age_s=60, entry=True, by="rule", dep=False):
             cid = self.row(st, user, "running", age_s, question=question)
             self.su.execute("UPDATE agent_chat SET session_id = %s WHERE id = %s", (sess, cid))
             if status == "running":
                 return cid
-            tools = [scope.Verdict(v, "site", by).entry()] if entry else [{"name": "get_alarms", "args": {}, "ok": True}]
+            tools = [scope.Verdict(v, "site", by).entry(dep=dep)] if entry else [{"name": "get_alarms", "args": {}, "ok": True}]
             self.assertTrue(q.finish(cid, status, answer="x", tools=tools, sources=[], tokens=0, cost_cny_est=0))
             self.assertEqual(self.q("SELECT tools FROM agent_chat WHERE id = %s", cid)[0], tools)
             return cid
@@ -259,7 +259,7 @@ class AgentChatDbTest(unittest.TestCase):
         now = self.row(status="running")
         self.assertEqual(prev(), [])
         put_before = lambda *a, **k: self.su.execute("UPDATE agent_chat SET id = %s WHERE id = %s", (now - next(gap), put(*a, **k)))  # noqa: E731
-        gap = iter((1000, 999, 998, 997))
+        gap = iter((1000, 999, 998, 997, 996))
         put_before("范围内")
         self.assertEqual(prev(), ["范围内"])
         put_before("夹带的", v="mixed")
@@ -268,11 +268,28 @@ class AgentChatDbTest(unittest.TestCase):
         self.assertEqual((prev(), prev("要点选")), (["夹带的", "要点选"], ["夹带的"]))
         put_before("第四问", by="followup")
         self.assertEqual(prev(), ["夹带的", "要点选", "第四问"])                  # 往前找到最近一个不是追问的，早的在前
+        put_before("那它的温度呢", dep=True)
+        self.assertEqual(prev(), ["夹带的", "要点选", "第四问", "那它的温度呢"])
         # 点选重问：最近一次要点选的那一问；点的设备在不在它的候选里
         pick = lambda did: q.fetchone(scope.PICK_SQL, {"sid": self.a["id"], "uid": self.uid["platform-admin"], "did": did, "id": now})  # noqa: E731
         self.assertEqual(pick(self.dev_a), ("要点选", scope.Verdict("in", "site", "followup").entry(), False))
         self.su.execute("UPDATE agent_chat SET candidates = %s WHERE question = '要点选'", (Jsonb([{"device_id": self.dev_a, "code": "ac-1"}]),))
         self.assertEqual([pick(d)[2] for d in (self.dev_a, self.dev_b)], [True, False])
+
+    def test_scope_followups_keep_latest_subject(self):
+        """中间换了设备或范围，再连着追问几句：上一问里还带着最后说的那台，不会退回最早那台。"""
+        from newco.agent import scope
+        q = self.queue()
+        for subject in ("干燥机露点多少", "全站今天用了多少电", "3号呢", "那台换成3号空压机呢"):
+            self.su.execute("DELETE FROM agent_chat WHERE station_id = %s", (self.a["id"],))
+            for text in ("2号空压机功率多少", subject, "那昨天呢", "前天呢", "那上周呢", "那上个月呢"):
+                cid = self.row(status="running", question=text)
+                self.su.execute("UPDATE agent_chat SET session_id = 's-1' WHERE id = %s", (cid,))
+                r = q.fetchone(scope.PREV_SQL, {"sid": self.a["id"], "uid": self.uid["platform-admin"], "sess": "s-1", "id": cid, "win": 30, "q": text})
+                prev = scope.prev_text(r and r[0])
+                v = scope.by_rule(text, prev) or scope.Verdict("in", "site", "model")
+                q.finish(cid, "done", answer="x", tools=[v.entry(text, scope.depends(text, prev))], sources=[], tokens=0, cost_cny_est=0)
+            self.assertIn(subject, prev)
 
     # ---------- 权限 ----------
     def test_only_platform_admin(self):
