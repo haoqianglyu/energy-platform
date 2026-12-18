@@ -19,6 +19,8 @@ import { TriangleAlert, CircleAlert, Info, ChevronRight } from '@lucide/vue'
 import AlarmTable from '../components/kd/AlarmTable.vue'
 import AlarmDetail from '../components/kd/AlarmDetail.vue'
 import PageHeader from '../components/kd/PageHeader.vue'
+import Fresh from '../components/kd/Fresh.vue'
+import { serverNow } from '@/lib/fresh.js'
 import { headCounts } from '@/lib/alarmKinds.js'
 
 const route = useRoute()
@@ -31,6 +33,7 @@ const selId = ref(route.query.id ? String(route.query.id) : null)
 const detail = ref(null)
 const busyAck = ref(false)
 const listEl = ref(null)
+const countsAt = ref(null)      // 上面那行计数是什么时候取的（10 s 刷一次）
 const extra = ref(null)          // 列表响应里的 counts / stations（与分页无关）
 const newer = ref(false)         // 不在最新页时有新告警：提示「回到最新」
 // 离开最新页那一刻、当前筛选下最晚一条告警的开始时间。只比「有没有开始得更晚的告警」：
@@ -61,7 +64,7 @@ const list = useServerList({
     const sid = stationId.value
     const r = await getAlarms(apiParams(p))
     if (sid !== stationId.value) return r      // 换站期间旧站的在途响应：不写计数、不自动选中（列表本身由 useServerList 的 seq 丢弃）
-    extra.value = { counts: r.counts, stations: r.stations }
+    extra.value = { counts: r.counts, stations: r.stations }; countsAt.value = serverNow()
     if (!selId.value && r.items.length && wide.value) { autoId = r.items[0].id; selId.value = autoId }   // 自动选中只做默认展示，不写 ?id=
     return r
   },
@@ -85,7 +88,7 @@ async function loadDetail() {
 // 不在最新页（翻页 / 跳日期 / 正序）时列表不动，只刷新计数；有新告警时提示回到最新（规范 §6 第 2 项、§9 第 7 条）
 async function topStarted() {
   const r = await getAlarms({ ...apiParams({ ...list.filters, severity: list.filters.severity.join(',') }), sort: '-started_at', page_size: 1 })
-  extra.value = { counts: r.counts, stations: r.stations }
+  extra.value = { counts: r.counts, stations: r.stations }; countsAt.value = serverNow()
   return r.items[0]?.started_at ?? ''
 }
 async function pollCounts() {
@@ -179,7 +182,7 @@ async function bulkAck(list) {
 <template>
   <main class="ui-scope flex min-w-0 flex-col gap-4 px-6 pb-8 pt-5 text-sm text-foreground max-[600px]:gap-3 max-[600px]:px-3 max-[600px]:pt-3">
     <PageHeader :crumbs="crumbs" current="告警" title="告警">
-      <template v-if="counts" #desc><template v-for="([l, n], i) in headCounts(counts)" :key="l">{{ i ? ' · ' : '' }}{{ l }} <b class="font-semibold text-foreground tabular-nums" :data-testid="`head-${i ? 'pending' : 'active'}`">{{ n }}</b></template> · 未确认 <b class="font-semibold text-foreground tabular-nums">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="font-semibold text-foreground tabular-nums">{{ counts.today }}</b></template>
+      <template v-if="counts" #desc><template v-for="([l, n], i) in headCounts(counts)" :key="l">{{ i ? ' · ' : '' }}{{ l }} <b class="font-semibold text-foreground tabular-nums" :data-testid="`head-${i ? 'pending' : 'active'}`">{{ n }}</b></template> · 未确认 <b class="font-semibold text-foreground tabular-nums">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="font-semibold text-foreground tabular-nums">{{ counts.today }}</b><template v-if="countsAt && !newer"> · <Fresh :at="countsAt" tier="poll" /></template></template>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="状态">
         <button v-for="[k, l] in STATUS" :key="k" type="button" :aria-pressed="status === k" @click="status = k"
                 :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', status === k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground')">{{ l }}</button>

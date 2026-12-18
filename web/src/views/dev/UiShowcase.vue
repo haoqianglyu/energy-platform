@@ -19,7 +19,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/sonner'
 import { theme } from '../../theme.js'
 import DataTable from './DataTable.vue'
+import Fresh from '../../components/kd/Fresh.vue'
 
+const t0 = Date.now()
 const station = ref('lab')
 const machines = [
   { id: '1#', model: 'BLT-37A', state: '加载', kw: 36.8, hours: 1820 },
@@ -50,6 +52,9 @@ const columns = [
         <Badge variant="outline">/dev/ui</Badge>
         <span class="text-muted-foreground ml-auto">当前主题：{{ theme }}（跟随 &lt;html data-theme&gt;）</span>
       </header>
+
+      <p class="flex flex-wrap items-center gap-4" aria-label="多久前更新">
+        <Fresh v-for="a in [3, 20, 90]" :key="a" :at="t0 - a * 1000" /><Fresh missing empty="超过 1 小时没更新" /><Fresh :at="t0 - 400e3" tier="loaded" refreshable /></p>
 
       <section class="grid gap-6 md:grid-cols-2">
         <Card>

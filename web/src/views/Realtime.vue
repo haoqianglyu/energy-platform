@@ -17,6 +17,7 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@
 import { ChevronRight, ChevronDown, ChevronUp } from '@lucide/vue'
 import PageHeader from '../components/kd/PageHeader.vue'
 import QualityBadge from '../components/kd/QualityBadge.vue'
+import Fresh from '../components/kd/Fresh.vue'
 
 const router = useRouter()
 const data = ref(null)
@@ -70,6 +71,13 @@ const gw = computed(() => {
   if (!g.length) return ''
   return g.map((x) => `网关 ${x.id} ${x.online == null ? '未接入' : x.online ? '在线' : `离线${x.age_s != null ? ' ' + fmtAge(x.age_s) : ''}`}`).join(' · ')
 })
+// 页头角标：最近一次网关上报的时间（和总览同一口径；哪台网关离线由左边的文字说）
+const dataAt = computed(() => {
+  const ages = (data.value?.gateways || []).map((x) => x.age_s).filter((x) => x != null)
+  return ages.length ? Date.parse(data.value.ts) - Math.min(...ages) * 1000 : null
+})
+// 设备卡的颜色跟后端对测点的判定走，不另算阈值；只是越限（数据是新的）不算迟
+const devFresh = (d) => (d.points.some((p) => p.q === 'stale' || p.q === 'offline') ? 'late' : 'ok')
 const proc = computed(() => {
   if (data.value?.scene) return data.value.scene.process.map((x) => ({ k: x.label, v: x.value ?? '—', u: x.unit, c: x.color }))
   const p = data.value?.process
@@ -136,7 +144,7 @@ function openHistory(d) {
       </template>
       <template #desc><span class="max-[600px]:hidden">{{ stName }} · </span>2 s 刷新 · 北京时间</template>
       <span v-if="gw" class="text-xs text-muted-foreground">{{ gw }}</span>
-      <span v-if="data" class="text-xs text-muted-foreground">更新 <b class="font-mono font-medium text-foreground tabular-nums">{{ hms(data.ts) }}</b></span>
+      <Fresh v-if="data && !pendingSt" :at="dataAt" missing empty="超过 1 小时没更新" />
     </PageHeader>
 
     <div v-if="err" class="rounded-lg border border-destructive/40 border-l-4 border-l-destructive bg-destructive/8 px-3 py-2 text-[13px]" role="alert"><template v-if="notOn">{{ err }}。可以切换到其他项目，或联系服务商开通。</template><template v-else>数据刷新失败（{{ err }}），{{ data ? `显示的是 ${hms(lastOk)} 的数据，` : '' }}自动重试中</template></div>
@@ -181,7 +189,7 @@ function openHistory(d) {
     <div v-if="data && view === 'cards'" class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,380px),1fr))] items-start gap-4 max-[600px]:gap-2.5">
       <article v-for="d in shown" :key="d.code" :class="cn(CARD, 'flex min-w-0 flex-col', DC[d.status])">
         <div class="flex items-start gap-2.5 border-b px-4 pt-3 pb-2.5">
-          <div class="min-w-0 flex-1"><b class="block text-sm font-semibold">{{ d.name }}</b><small class="mt-0.5 block text-xs text-muted-foreground">{{ d.type_name }}{{ d.model ? ' · ' + d.model : '' }}<template v-if="d.last_good && d.status !== 'offline'"> · 更新 <span class="font-mono tabular-nums">{{ hms(d.last_good) }}</span></template></small></div>
+          <div class="min-w-0 flex-1"><b class="block text-sm font-semibold">{{ d.name }}</b><small class="mt-0.5 block text-xs text-muted-foreground">{{ d.type_name }}{{ d.model ? ' · ' + d.model : '' }}<template v-if="d.last_good && d.status !== 'offline'"> · <Fresh :at="d.last_good" :state="devFresh(d)" /></template></small></div>
           <div class="flex flex-col items-end gap-1 text-right">
             <span :class="cn('text-xs font-semibold whitespace-nowrap', DST[d.status])">{{ d.status_text }}</span>
             <span v-if="d.machine" class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground" :title="`所计量的空压机：${d.machine.name}（${d.machine.rated_kw} kW ${DRIVE[d.machine.drive] || ''}），状态按电表功率推断`">

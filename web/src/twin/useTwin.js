@@ -9,6 +9,7 @@ import { stationId } from '../store.js'
 import { maskStale, STALE_MS } from './state.js'
 import { simStation } from './sim.js'
 import { createPoller } from '../lib/usePolling.js'
+import { serverNow } from '../lib/fresh.js'
 
 // enabled（ref，可选）：false = 不拉布局、不轮询（展示模式：项目没开通设备运维时不调 /twin/*，P1-12）
 export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
@@ -17,6 +18,7 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
   const raw = shallowRef(null)
   const error = ref('')
   const lastOk = ref(0)
+  const dataAt = ref(null)   // 最近一次网关上报的时间（服务器时钟，毫秒）；null = 后端没给（1 小时内没有）
   const clock = ref(Date.now())
   let gen = 0, retryT = null, backoff = 2000, clockT = null
 
@@ -29,6 +31,7 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
     clearTimeout(retryT)
     raw.value = null
     lastOk.value = 0
+    dataAt.value = null
     error.value = ''
     if (sid == null || !on()) { layout.value = null; return }
     // 先用本地缓存的布局立即画出来（布局很少变），后台再拉最新的；拉失败时继续用缓存，不显示「加载失败」
@@ -61,7 +64,7 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
     const my = gen
     try {
       const l = await getTwinLive(stationId.value)
-      if (my === gen) { raw.value = l; lastOk.value = Date.now(); clock.value = lastOk.value; error.value = '' }
+      if (my === gen) { raw.value = l; lastOk.value = Date.now(); clock.value = lastOk.value; error.value = ''; dataAt.value = l.gateway?.age_s == null ? null : serverNow() - l.gateway.age_s * 1000 }
     } catch (e) {
       if (my === gen) error.value = e.message || '连接中断'
       throw e   // 交给 poller 退避
@@ -85,7 +88,7 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
     gen++
     document.removeEventListener('visibilitychange', onVis)
   })
-  return { layout, live, error, stale, age, retry }
+  return { layout, live, error, stale, age, dataAt, retry }
 }
 
 export function webglAvailable() {

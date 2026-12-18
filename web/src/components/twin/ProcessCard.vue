@@ -11,6 +11,7 @@ import { qualityOf, envNow } from '../../twin/quality.js'
 import TwinProcess2D from './TwinProcess2D.vue'
 import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
+import Fresh from '../kd/Fresh.vue'
 import { adminUrl } from '../../admin/links.js'
 import { waterLegend } from '../../twin/state.js'
 
@@ -19,7 +20,7 @@ const Twin3D = defineAsyncComponent({
   loader: () => import('./Twin3D.vue'),
   onError(e, retry, fail) { console.warn('[twin3d] 3D 分包加载失败', e?.message || e); loadFailed.value = true; view.value = '2d'; fail() },
 })
-const { layout, live, error, stale, retry } = useTwin()
+const { layout, live, error, stale, dataAt, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
@@ -66,7 +67,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
       <div class="min-w-0">
         <h2 class="flex flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug">工艺流程
           <span v-if="layout?.simulated" class="inline-flex h-[22px] items-center rounded-md border border-dashed border-warning/70 px-2 text-xs font-normal text-warning-ink" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测">模拟数据</span></h2>
-        <p class="mt-0.5 text-[13px] text-muted-foreground">{{ pending ? '等待接入 · 设备显示离线（未接入）' : `实时 · 2 s 刷新 · 点设备看详情` }}</p>
+        <p class="mt-0.5 text-[13px] text-muted-foreground">{{ pending ? '等待接入 · 设备显示离线（未接入）' : `实时 · 2 s 刷新 · 点设备看详情` }}<template v-if="live && !pending"> · <Fresh :at="dataAt" missing empty="超过 1 小时没更新" /></template></p>
       </div>
       <div class="ml-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
         <div v-if="can3D" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-[600px]:h-10" role="group" aria-label="视图" data-testid="twin-view-switch">

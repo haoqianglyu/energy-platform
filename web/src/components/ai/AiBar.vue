@@ -12,6 +12,8 @@ import AiRead from '../kd/AiRead.vue'
 import AiFeedback from '../kd/AiFeedback.vue'
 import LevelBadge from '../kd/LevelBadge.vue'
 import Est from '../kd/Est.vue'
+import Fresh from '../kd/Fresh.vue'
+import { patrolTier } from '@/lib/fresh.js'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { Tool, ToolHeader, ToolContent } from '@/components/ai-elements/tool'
 import { Shimmer } from '@/components/ai-elements/shimmer'
@@ -76,7 +78,7 @@ const reduce = usePreferredReducedMotion()
         <template v-if="st.kind === 'running'"><span class="inline-flex items-center gap-1.5 text-ai"><i class="size-[7px] animate-pulse rounded-full bg-ai motion-reduce:animate-none" aria-hidden="true" /><template v-if="reduce === 'reduce'">巡检中（{{ st.since }} 开始）</template><Shimmer v-else as="span" :duration="2.5">巡检中（{{ st.since }} 开始）</Shimmer></span><template v-if="shown"><span class="h-3.5 w-px bg-border" />结果截至 <b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b></template></template>
         <template v-else-if="warn"><span class="inline-flex h-5 items-center gap-1.5 rounded-full border border-warning/60 px-2 text-warning-ink"><i class="size-[7px] rounded-full bg-warning" aria-hidden="true" />{{ st.reason }}</span><template v-if="shown"><span class="h-3.5 w-px bg-border" />结果截至 <b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b></template><template v-if="st.next"> · {{ st.next }} 重试</template></template>
         <template v-else-if="st.kind === 'none'">还没有巡检结果<template v-if="st.next"> · 下次 {{ st.next }}</template></template>
-        <template v-else><b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b> 巡检</template>
+        <template v-else><b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b> 巡检 · <Fresh :at="shown.created_at" :tier="patrolTier(ai?.schedule?.every_hours)" /></template>
         <template v-if="shown && list.length"><span class="h-3.5 w-px bg-border" />今日发现
           <span class="inline-flex items-center gap-1.5"><i class="size-1.5 rounded-full bg-warning" aria-hidden="true" /><b class="font-semibold text-foreground">{{ nImprove }}</b> 待改进</span>
           <span class="inline-flex items-center gap-1.5"><i class="size-1.5 rounded-full bg-muted-foreground" aria-hidden="true" /><b class="font-semibold text-foreground">{{ nNote }}</b> 提示</span>

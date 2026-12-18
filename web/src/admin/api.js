@@ -2,6 +2,7 @@
 // （线上还没部署第 5 段接口时用；写操作也在内存里模拟，不发请求）。
 import { me } from './me.js'
 import { todayBJ } from '@/lib/listing.js'
+import { noteServerDate } from '@/lib/fresh.js'
 
 const BASE = import.meta.env.VITE_API_BASE || '/api'
 const useMock = () => import.meta.env.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('newco.adminMock') === '1'
@@ -27,11 +28,13 @@ async function req(method, path, body, signal) {
     if (r.status >= 400) throw withRows(new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json), r.json.total_meters, detailInfo(r.json)), r.json)
     return r.json
   }
+  const sentAt = Date.now()
   const res = await fetch(BASE + path, {
     method, credentials: 'same-origin',
     headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
+  noteServerDate(res.headers, sentAt)
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
   if (!res.ok) {
     const e = withRows(new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters, detailInfo(json)), json)
