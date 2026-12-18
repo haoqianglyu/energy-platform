@@ -4,7 +4,7 @@
 // ③ 同一视口（1280 × 800）默认视角下，st-demo-01 的空压机屏上宽度不小于合并前旧套件的 90%；默认视角不是「细长站」那一档
 // ④ 告警地环：严重 / 警告显示，提示级不显示；⑤ 默认视角里看得到用气车间（旧格式站、自动图）
 import { describe, test, expect, vi, beforeAll, afterEach } from 'vitest'
-import { h, ref } from 'vue'
+import { h, nextTick, ref } from 'vue'
 import { readFileSync } from 'node:fs'
 import { mount, flushPromises } from '@vue/test-utils'
 
@@ -261,6 +261,21 @@ test('预设视角按钮：总览 / 俯视 / 正面 + 空压机组 / 后处理 +
   expect(btns[0].attributes('aria-pressed')).toBe('true')
   const y = mount(Twin3D, { props: { layout: demo(), live: LIVE, theme: 'warm' } }); w.push(y)
   expect(y.find('[data-testid=tw3-views]').exists()).toBe(false)   // 展示模式不给
+})
+
+test('点着分区时画框变宽变窄：还对着这个分区；场景重建后高亮和镜头一起回总览，旧的飞行作废；选着设备时点分区先取消选中再飞过去', async () => {
+  const { x, S } = await mount3d(demo(), LIVE, { views: true }), b = (t) => x.findAll('[data-testid=tw3-views] button').find((e) => e.text() === t)
+  const ids = demo().devices.filter((d) => d.type === 'compressor').map((d) => d.id)
+  const near = (p) => { const c = new THREE.Box3(); for (const id of ids) c.union(S.plant.devices.get(id).box); return p.distanceTo(c.getCenter(new THREE.Vector3())) < 0.5 }
+  await b('空压机组').trigger('click'); expect(near(S.fly.target)).toBe(true)
+  viewport(1000, 700)
+  try { window.__twin3d.resize(); await nextTick(); expect(near(S.controls.target)).toBe(true); expect(S.fly).toBeFalsy(); expect(b('空压机组').attributes('aria-pressed')).toBe('true') } finally { viewport(1280, 800) }
+  await b('空压机组').trigger('click'); expect(S.fly).toBeTruthy()
+  await x.setProps({ layout: demo() }); await nextTick()
+  expect(b('总览').attributes('aria-pressed')).toBe('true'); expect(S.fly).toBeFalsy(); expect(near(S.controls.target)).toBe(false)
+  await x.setProps({ selected: 'v1' }); await nextTick(); await b('空压机组').trigger('click')
+  expect(x.emitted('select').at(-1)).toEqual([null]); await x.setProps({ selected: null }); await nextTick()
+  expect(near(S.fly.target)).toBe(true); expect(b('空压机组').attributes('aria-pressed')).toBe('true')
 })
 
 test('手机：视角条通栏，只有总览和分区；区域框当视角，镜头对准框里的设备', async () => {

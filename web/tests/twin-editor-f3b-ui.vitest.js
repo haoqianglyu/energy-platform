@@ -156,6 +156,18 @@ describe('区域框', () => {
     $('twin-marks').querySelector('li button').click(); await settle()   // 撤销会取消选中，再点回来
     sw().click(); await settle(); sw().click(); await settle(); expect(V(await save()).areas[0]).toEqual(plain)
   })
+  test('右栏说清楚为什么没有按钮：框里没设备', async () => {
+    const hint = () => $('twin-mark-view-hint').textContent
+    await open(); await addArea(A, Z, '车间'); expect(hint()).toContain('出一个同名按钮')
+    await addArea([0, 1400], [200, 1500], '空地'); expect(hint()).toContain('框里还没有设备')
+  })
+  test.each([[false], [true]])('右栏：超过 6 个的写明排第几（配了分镜 = %s 时一个都不出，开关灰着）', async (shots) => {
+    const hint = () => $('twin-mark-view-hint').textContent
+    const many = { ...DRAFT, views: { '2d': { ...DRAFT.views['2d'], areas: Array.from({ length: 7 }, (_, i) => ({ rect: [A[0], A[1], 240, 400 + i], label: `区 ${i}` })) } } }
+    await open({ draft: many, layout: shots ? () => ({ ...AIR(), scene: { ...AIR().scene, shots: [{ id: 'a', title: '机组', targets: ['c1'] }] } }) : AIR }); const pick = async (i) => { $('twin-marks').querySelectorAll('li button:first-child')[i].click(); await settle() }
+    if (!shots) { await pick(5); expect(hint()).toContain('出一个同名按钮'); await press('Escape'); await pick(6); expect(hint()).toContain('排在第 7'); return }
+    await pick(0); expect(hint()).toContain('已经配好了视角'); expect($('twin-mark-view').disabled).toBe(true); expect($('twin-mark-view').getAttribute('aria-checked')).toBe('false')
+  })
   test('手写导入的 view、dir 写坏了：只去掉坏的字段，当默认', () => {
     const r = [0, 0, 9, 9]
     expect(areasOf({ areas: [{ rect: r, view: 'no', dir: 'up' }, { rect: r, view: false, dir: 'front' }] }).map(({ m }) => m)).toEqual([{ rect: r }, { rect: r, view: false, dir: 'front' }])

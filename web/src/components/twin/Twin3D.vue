@@ -32,7 +32,7 @@ const props = defineProps({
   cruise: { type: Boolean, default: false },
   insets: { type: Object, default: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
   quality: { type: Object, default: null },   // stage3d.js qualityOf 的结果；不给 = 桌面高档
-  views: { type: Boolean, default: false },   // 右下角预设视角按钮（看板卡片里给，展示模式有巡航不给）
+  views: { type: Boolean, default: false },   // 底部的视角按钮（看板卡片里给，展示模式有巡航不给）
 })
 const emit = defineEmits(['select', 'error', 'shot', 'slow'])
 const Q = () => props.quality || qualityOf({ dpr: window.devicePixelRatio || 1 })
@@ -236,6 +236,7 @@ function clearPlant() {
   for (const l of S.labels.values()) l.el.remove()
   S.labels = new Map()
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
+  S.fly = null   // 镜头还在飞时场景重建：旧目标作废，回总览
   S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null; S.obstSkip = null; S.L = null; S.byId = new Map(); S.derived = false
   S.perf = { t: 0, n: 0, calm: 0, warmUntil: performance.now() + 3000 }
   S.slow = null; S.statusSig = ''; S.homeWall = false
@@ -934,6 +935,9 @@ function refit(animate = true) {
   const d = homeDir(), f = frame(homeFrameBoxes(), d)   // 先定方向（bestDerivedDir 会定要不要连墙一起框）
   S.homeDist = f.pos.distanceTo(f.target)
   if (props.cruise && S.shot >= 0 && S.shotList[S.shot]) return S.shotList[S.shot].run()
+  // 点着某个视角时画框变了（转屏、拉窗口）：照这个视角重新取景，不跳回总览
+  const run = curView.value && curView.value !== 'home' && S.viewRun?.get(curView.value)
+  if (run) { run(); if (!animate && S.fly) { const g = S.fly; S.fly = null; jump(g) } return }
   animate ? startFly(f) : jump(f)
 }
 function dispose() {

@@ -16,6 +16,8 @@ import AlignBar from './AlignBar.vue'
 import BindList from './BindList.vue'
 import BandEdit from './BandEdit.vue'
 import { tplOf } from '@/twin/ports.js'
+import { areasOf, inside } from '@/twin/marks.js'
+import { MAX_ZONES } from '@/twin/views3d.js'
 import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import { templateChoices } from './library.js'
 import { gaps } from './align.js'
@@ -39,7 +41,18 @@ const curMed = computed(() => props.pipe?.medium || props.medium)
 // 输入框显示打字中的原样（去掉首尾空格后才写进图，不然打不进空格）；输入法选词时先不写
 const typed = ref(null)
 // 区域框作 3D 视角按钮（计划 07）：没标题的按钮没字可写，开关灰着；默认值（出按钮、斜看）不写进改动层
-const named = computed(() => !!(props.mark?.text || '').trim()), asView = computed(() => named.value && props.mark.view !== false)
+const named = computed(() => !!(props.mark?.text || '').trim()), asView = computed(() => named.value && !byShots.value && props.mark.view !== false)
+// 说清楚为什么有、为什么没有按钮：和看板同一套取法（twin/views3d.js）。站点文件配了分镜的，区域框一个都不用
+const byShots = computed(() => (props.layout?.scene?.shots || []).some((s) => s.id !== 'home' && s.title))
+const viewHint = computed(() => {
+  if (byShots.value) return '这张图已经配好了视角，区域框不另出按钮'
+  if (!named.value) return '先写标题，按钮上显示的就是它'
+  if (!asView.value) return '打开后，3D 图底部出一个同名按钮，点了镜头飞过去'
+  const all = areasOf(props.layout?.view2d).filter(({ m }) => m.view !== false && String(m.label ?? '').trim() && inside(props.layout.view2d, m.rect).ids.length)
+  const k = all.findIndex((x) => x.i === props.mark.i)
+  if (k < 0) return '框里还没有设备，放进设备后 3D 图底部才出按钮'
+  return k < MAX_ZONES ? '3D 图底部出一个同名按钮，点了镜头飞过去' : `最多出 ${MAX_ZONES} 个按钮，这个排在第 ${k + 1}，不会出`
+})
 watch(() => props.mark && props.mark.kind + props.mark.i, () => { typed.value = null })
 function markInput(e) { typed.value = e.target.value; if (e.isComposing) return; const s = e.target.value.trim(); if (s || props.mark.kind === 'area') emit('mark-set', props.mark.kind === 'note' ? { text: s } : { label: s || undefined }) }   // 文字清空了先不动：要删按 Del
 const isEl = computed(() => props.added.includes(props.selected))
@@ -195,8 +208,8 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
               :class="['h-8.5 rounded-lg border bg-background', mark.size === k ? 'border-primary font-medium shadow-[inset_0_0_0_1px_var(--ui-primary)]' : 'hover:bg-muted']" @click="emit('mark-set', { size: k })">{{ t }}</button></div></div>
         <template v-else>
           <div class="flex items-start gap-3"><div class="min-w-0 flex-1"><span id="twin-view-label" class="block">作为视角按钮</span>
-            <span class="mt-0.5 block text-xs text-muted-foreground" data-testid="twin-mark-view-hint">{{ named ? '框里有设备时，3D 图底部出一个同名按钮，点了镜头飞过去' : '先写标题，按钮上显示的就是它' }}</span></div>
-            <button type="button" role="switch" :aria-checked="asView" :disabled="!named" aria-labelledby="twin-view-label" data-testid="twin-mark-view"
+            <span class="mt-0.5 block text-xs text-muted-foreground" data-testid="twin-mark-view-hint">{{ viewHint }}</span></div>
+            <button type="button" role="switch" :aria-checked="asView" :disabled="!named || byShots" aria-labelledby="twin-view-label" data-testid="twin-mark-view"
               :class="['relative mt-0.5 h-5 w-9 flex-none rounded-full disabled:cursor-not-allowed disabled:opacity-50', asView ? 'bg-primary' : 'bg-input']" @click="emit('mark-set', { view: mark.view ? false : undefined })">
               <span :class="['absolute top-0.5 size-4 rounded-full bg-white shadow-sm', asView ? 'right-0.5' : 'left-0.5']" /></button></div>
           <div v-if="asView"><span class="mb-1.5 block text-xs font-medium text-muted-foreground">看的方向</span>
