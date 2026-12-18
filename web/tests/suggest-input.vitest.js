@@ -32,6 +32,16 @@ describe('SuggestInput', () => {
     expect(document.querySelector('[data-slot=suggest-content]')).toBe(null)
   })
 
+  it('没有提示项时方向键不拦（数字框照常加减）；输入法选字中不拦', async () => {
+    w = mount(SuggestInput, { attachTo: document.body, props: { modelValue: '', options: [] }, attrs: { 'data-testid': 'x' } })
+    const el = w.find('[data-testid=x]').element
+    const ev = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }); el.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    await w.setProps({ options: ['a'] })
+    const ime = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }); el.dispatchEvent(ime)
+    expect(ime.defaultPrevented).toBe(false)
+  })
+
   it('禁用时、在禁用的 fieldset 里都不弹', async () => {
     w = mount(SuggestInput, { attachTo: document.body, props: { modelValue: '', options: ['a'] }, attrs: { disabled: true, 'data-testid': 'x' } })
     w.find('[data-testid=x]').element.dispatchEvent(new Event('focus')); await new Promise((r) => setTimeout(r, 50))

@@ -85,6 +85,7 @@ async function refresh() {
     const [s, l] = await Promise.all([
       fetch(`/api/series?points=${keys}&minutes=${minutes}`).then(r => r.json()),
       fetch(`/api/latest`).then(r => r.json())]);
+    if (document.getElementById("win").dataset.value !== minutes) return;   // 等的时候换了时间窗：这份旧数据不画
     // 质量非 GOOD 的点不画（显示为断线）
     const toData = k => (s.series[k]?.data || []).map(([t, v, q]) => [t, q === "GOOD" ? v : null]);
     power.setOption({ series: POWER.map(([k]) => ({ data: toData(k) })) });

@@ -13,7 +13,11 @@ const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return
 const strip = (s) => s.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 
 const FILES = [...walk(SRC), ...walk(join(WEB, 'public')), join(WEB, 'index.html'), join(WEB, 'admin.html')]
-const NATIVE = /<(select|option|optgroup|datalist)[\s>/]|createElement\(\s*['"](select|option|datalist)['"]|\slist="|\s:list="[^"]*'/
+// 输入框的 list= 属性（静态、:list、v-bind:list）也算；ListPager / SortHead 的 :list="…" 是组件自己的属性，按标签名放过
+// 标签名区分大小写：<Select> / <SelectItem> 是 reka 组件（ChoiceSelect 里用），只拦小写或全大写的原生标签
+const TAGS = /<(select|option|optgroup|datalist|SELECT|OPTION|OPTGROUP|DATALIST)[\s>/]|(createElement|\bh)\(\s*['"](select|option|optgroup|datalist)['"]/
+const LIST_ATTR = /<input\b[^>]*\s(:|v-bind:)?list\s*=/i
+const NATIVE = { test: (l) => TAGS.test(l) || LIST_ATTR.test(l) }
 
 test('两个前端里没有原生 select / option / optgroup / datalist', () => {
   assert.ok(FILES.some((f) => f.endsWith('verify.html')) && FILES.some((f) => f.includes('/admin/')) && FILES.some((f) => f.includes('/views/')))
