@@ -44,7 +44,7 @@ function commitTyped() {
         <div class="flex gap-1.5">
           <input v-model="typed" inputmode="numeric" enterkeyhint="done" autocomplete="off" maxlength="12" placeholder="输入日期，如 2026-12-18" :aria-label="`输入${$attrs['aria-label'] || '日期'}`" data-testid="date-type"
             :aria-invalid="!!typedErr || undefined" class="h-10 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-base tabular-nums outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive sm:h-8 sm:text-sm"
-            @input="typedErr = ''" @keydown.enter.prevent="commitTyped" />
+            @input="typedErr = ''" @keydown.enter="(e) => { if (e.isComposing || e.keyCode === 229) return; e.preventDefault(); commitTyped() }" />
           <!-- 手机数字键盘可能没有回车键：给个确定按钮 -->
           <button type="button" class="h-10 shrink-0 rounded-md border px-3 text-sm transition-colors hover:bg-accent sm:h-8 sm:px-2 sm:text-xs" data-testid="date-type-ok" @click="commitTyped">确定</button>
         </div>

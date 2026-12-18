@@ -175,7 +175,7 @@ describe('用电分类页签', () => {
     expect(opts('ef-measures')).toContain('pump-far · 远处水泵'); expect($('ef-measures-note').textContent).toContain('找到 1 台')
     await choose('ef-measures', 99001); $('energy-save').click(); await settle()
     expect(api.updateEnergyMeter).toHaveBeenCalledWith(9, 101, { measures_device_id: 99001 })
-  }, 20000)   // 2000 个选项，机器忙时 5 秒不够
+  }, 60000)   // 2000 个选项，机器忙时 5 秒不够；CI 上 12-18 两次超过 20 s
   test('就地新建细分（属于所选大类）和区域（选上级），建好直接选上', async () => {
     await mnt(EnergyTab, { project: P9 })
     await editRow('meter-a')
@@ -187,7 +187,7 @@ describe('用电分类页签', () => {
     expect(valOf($('ef-area'))).toBe('1002'); expect(opts('ef-area')).toContain('1 号楼 / 2 层')
     $('energy-save').click(); await settle()
     expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { subitem_id: 1001, area_id: 1002 })
-  }, 60000)   // 2000 个选项的下拉，CI 机器上慢（12-18 一次 20 s 超时）
+  })
   test('就地新建细分 409 重名：就地提示后端原话', async () => {
     api.createEnergySubitem = vi.fn(async () => { throw new ApiError(409, '大类 hvac 下已有细分「主机」', 'already_exists') })
     await mnt(EnergyTab, { project: P9 })

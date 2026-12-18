@@ -2,7 +2,7 @@
 // 输入框 + 自己的提示下拉（替代原生 datalist，不弹系统菜单）：照样手填，也能从列表点选 / 方向键选、回车填入。
 // options：字符串 / 数字，或 { value, label }（label 灰色显示在值后面，也参与筛选）。打开时先列全部，打字后按包含筛。
 // class 和其余属性（id、type、placeholder、maxlength、aria-*、data-testid…）给输入框；v-model 的 .number / .trim 照常生效。
-import { ref, computed, useId, watch, nextTick } from 'vue'
+import { ref, computed, useId, watch, nextTick, onBeforeUnmount } from 'vue'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -25,7 +25,7 @@ const inputEl = () => wrap.value?.querySelector('input')
 // 方向键选到的项滚进可见范围
 watch(shown, (l) => { if (active.value >= l.length) active.value = -1 })   // 选项变少（如网关状态刷新）时别指到不存在的项
 const cur = ref(-1)   // 当前值在列表里的位置（只用来滚动和标出来）
-const reveal = () => { const i = active.value >= 0 ? active.value : cur.value; if (i >= 0) document.getElementById(`${listId}-${i}`)?.scrollIntoView?.({ block: 'nearest' }) }
+const reveal = () => { if (typeof document === 'undefined') return; const i = active.value >= 0 ? active.value : cur.value; if (i >= 0) document.getElementById(`${listId}-${i}`)?.scrollIntoView?.({ block: 'nearest' }) }
 watch(active, () => nextTick(reveal))
 watch(isOpen, (o) => { if (o) setTimeout(reveal, 40) })   // 弹层刚挂上、定好位以后再滚
 function show() { const el = inputEl(); if (!el || el.disabled || el.readOnly || el.closest('fieldset[disabled]')) return; if (!open.value) cur.value = shown.value.findIndex((o) => o.value === String(model.value ?? ''))   // 打开时把当前值滚进可见（不选中：回车照常提交表单）
@@ -33,7 +33,9 @@ function show() { const el = inputEl(); if (!el || el.disabled || el.readOnly ||
 function hide() { open.value = false; typed.value = false; active.value = -1 }
 function pick(o) { model.value = o.raw; hide() }
 // 失焦稍等再收：触屏点选项时有的浏览器先失焦再 click；焦点回到输入框就不收
-function onBlur() { setTimeout(() => { if (document.activeElement !== inputEl()) hide() }, 150) }
+let blurT = 0
+function onBlur() { clearTimeout(blurT); blurT = setTimeout(() => { if (typeof document !== 'undefined' && document.activeElement !== inputEl()) hide() }, 150) }
+onBeforeUnmount(() => clearTimeout(blurT))
 function onInput() { typed.value = true; active.value = -1; show() }
 function onKey(e) {
   if (e.isComposing || e.keyCode === 229) return                   // 输入法选字中：方向键 / 回车归输入法
