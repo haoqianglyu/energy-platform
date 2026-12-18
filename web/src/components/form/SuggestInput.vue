@@ -36,7 +36,7 @@ function pick(o) { model.value = o.raw; hide() }
 let blurT = 0
 function onBlur() { clearTimeout(blurT); blurT = setTimeout(() => { if (typeof document !== 'undefined' && document.activeElement !== inputEl()) hide() }, 150) }
 onBeforeUnmount(() => clearTimeout(blurT))
-function onInput() { typed.value = true; active.value = -1; show() }
+function onInput() { typed.value = true; active.value = -1; cur.value = -1; show() }
 function onKey(e) {
   if (e.isComposing || e.keyCode === 229) return                   // 输入法选字中：方向键 / 回车归输入法
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && shown.value.length) {   // 没有提示项时方向键照旧（数字框加减）
