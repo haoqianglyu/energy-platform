@@ -160,6 +160,9 @@ export const PAGES = [
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号', storage: RV, ready: '[data-testid=rv-evidence]', strict: ['[data-testid=model-review]'], viewports: W360 },
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·通过', storage: RV, steps: [{ click: '[data-testid=rv-approve]' }, { click: '[data-testid=rv-merge]' }], ready: '[data-testid=rv-brand-pick]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·驳回', storage: RV, steps: [{ click: '[data-testid=rv-reject]' }], ready: '[data-testid=rv-dialog]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
+  // 开通包（P13b）：清单、作废确认框、签发记录
+  ...[['', []], ['·作废', ['作废'], '[data-testid=confirm-danger]'], ['·签发记录', ['签发记录'], '[data-testid=pv-history] li']].map(([n, t, r]) => ({ app: 'admin', path: '/gateway-provisions', name: `管理 开通包${n}`, storage: { 'newco.mockProvision': '1' }, viewports: t.length ? W360.filter((v) => v.width < 768) : W360,
+    steps: t.map((x) => ({ click: `[data-testid=pv-card-kd-gw-3v9x7c] button:has-text("${x}")` })), ready: r || '[data-testid^=pv-card-], [data-testid^=pv-row-]', strict: [t.length ? r.split(' ')[0] : '[data-testid=pv-cards]'] })),
   { app: 'admin', path: '/gateway-ota', query: '?tab=releases', name: '管理 网关升级·版本', storage: OTA, ready: '[data-testid^=ota-rel-card-], [data-testid^=ota-rel-row-]', strict: ['[data-testid=ota]'], viewports: W360 },
   { app: 'admin', path: '/gateway-ota', query: '?tab=releases', name: '管理 网关升级·上传版本', storage: OTA, steps: [{ click: '[data-testid=ota-upload-open]' }], ready: '[data-testid=ota-upload]', strict: ['[data-testid=ota-upload]'], viewports: W360 },
   { app: 'admin', path: '/gateway-ota', name: '管理 网关升级·任务', storage: OTA, ready: '[data-testid^=ota-ro-]', strict: ['[data-testid=ota]'], viewports: W360 },
