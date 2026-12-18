@@ -361,6 +361,14 @@ describe('问题清单 / 纯函数', () => {
     expect(api.twinLive).toHaveBeenCalled()
     expect($('twin-preview').textContent).toContain('没有实时数据'); expect($('twin-preview').textContent).not.toContain('暂无数据')
   })
+  test('实时数据多久前：新鲜才是绿点；2 分钟没数据只有红点；从没报过数据不说「超过 1 小时」', async () => {
+    const show = async (d) => { while (mounted.length) mounted.pop().unmount(); api.twinLive = vi.fn(async () => ({ devices: {}, ...d })); await tab(); await click('twin-view-published')
+      const f = $('twin-preview').querySelector('[data-testid="fresh"]'); return [$('twin-live-dot')?.className.match(/bg-[\w-]+/)?.[0] ?? null, f.dataset.state, f.textContent.trim()] }
+    expect(await show({ status: 'active', gateway: { age_s: 3 } })).toEqual(['bg-success', 'ok', '3 秒前'])
+    expect(await show({ status: 'active', gateway: { age_s: 125 } })).toEqual([null, 'dead', '2 分钟前 · 没更新'])
+    expect(await show({ status: 'active', gateway: { age_s: null } })).toEqual([null, 'dead', '超过 1 小时没更新'])
+    expect(await show({ status: 'pending', gateway: { age_s: null } })).toEqual(['bg-muted-foreground', 'ok', '网关还没报过数据'])
+  })
   test('实时数据 403（没开通 / 看不到）不再每 5 秒重试；取得到时每 5 秒刷新', async () => {
     as('viewer'); twinApi(STATUS({ can_edit: false }))
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
