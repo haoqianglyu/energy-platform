@@ -30,7 +30,9 @@ const key = computed({
   set: (k) => { const o = flat.value.find((x) => x.key === k); if (o && o.value !== model.value) { model.value = o.value; emit('change', o.value) } },
 })
 // 原生 select 放在 <fieldset disabled> 里会跟着禁用；reka 的触发按钮在 pointerdown 就打开、只看自己的 disabled，这里补上
+// 鼠标在 pointerdown 打开、触屏在 pointerup 打开、键盘 ↵ / 空格 / ↑ ↓ 打开：三处都拦
 function lockedByFieldset(e) { if (e.currentTarget?.closest?.('fieldset[disabled]')) { e.stopImmediatePropagation(); e.preventDefault() } }
+function lockedKey(e) { if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) lockedByFieldset(e) }
 // 值按 === 比（原生 select 是按字符串比）：选项的值和 v-model 的类型要一致
 // 测试和调试用：当前选项文字、全部选项
 // pick(i)：按第 i 项走一遍和点选一样的路（禁用项不选），测试用
@@ -40,7 +42,7 @@ defineExpose({ labels: () => flat.value.map((o) => o.label), values: () => flat.
 
 <template>
   <Select v-model="key" :disabled="disabled">
-    <SelectTrigger v-bind="$attrs" @pointerdown.capture="lockedByFieldset" :class="cn('w-full min-w-0 max-md:h-10! max-md:text-base dark:bg-input/[0.13]', props.class)" :data-value="at ? String(at.value) : ''">
+    <SelectTrigger v-bind="$attrs" @pointerdown.capture="lockedByFieldset" @pointerup.capture="lockedByFieldset" @keydown.capture="lockedKey" :class="cn('w-full min-w-0 max-md:h-10! max-md:text-base dark:bg-input/[0.13]', props.class)" :data-value="at ? String(at.value) : ''">
       <SelectValue :placeholder="placeholder" class="min-w-0 truncate">{{ at ? at.label : placeholder }}</SelectValue>
     </SelectTrigger>
     <SelectContent :class="cn('max-h-[min(22rem,var(--reka-select-content-available-height))]', contentClass)">
