@@ -744,9 +744,11 @@ class Answerer:
             return None
         bill(rep.usage or {})
         text = (rep.content or "").strip()
-        if not text or "NEED_DATA" in text:
+        if not text or rep.finish_reason == "length" or re.search(r"need[_\s-]?data", text, re.I):
             return None
-        return text if scope.names_known(text, PLATFORM_HELP + asked) else AC.USAGE_UNSURE_TEXT
+        if AC.USAGE_UNSURE_TEXT in text or not scope.names_known(text, PLATFORM_HELP + asked):
+            return None if scope.DATA_RE.search(scope.norm(asked)) else AC.USAGE_UNSURE_TEXT   # 带编号、「多少」的：可能是在要数据，再去查一遍
+        return text
 
     def judge(self, q: TaskQueue, task: Task, on_usage) -> tuple[scope.Verdict, str | None]:
         """这一问和平台有没有关系 + 同一会话的上一问。点选重问沿用那一问的判定，不再判。"""
@@ -827,7 +829,7 @@ class Answerer:
                 else:
                     notes += scope.MIXED_NOTE.format(AC.MIXED_TAIL)
             prev = prev and scrub_sites(prev, (name, code), others or [])
-            usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id")
+            usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id") and not is_op(asked)   # 操作请求走原来的固定说明
             if usage and not turn.halt and (text := self.usage_answer(asked, prev, lambda u: bill(u, self.cfg.insight), task.left_s())):
                 step(AC.step_text("answer"))
                 text = scrub_sites(text, (name, code), others or [])
