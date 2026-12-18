@@ -3675,6 +3675,7 @@
               "kwh": 812.4,
               "meters": 2
             },
+            "computed_at": "2026-12-09T15:20:08+08:00",
             "end": "2026-12-09T15:20:00+08:00",
             "items": [
               {
@@ -3738,6 +3739,12 @@
           "classified": {
             "$ref": "#/components/schemas/Figure",
             "description": "分项合计：已归类（填了大类）的分表之和"
+          },
+          "computed_at": {
+            "description": "什么时候算的（站点时区；预设范围 60 秒内的请求返回同一次结果，时间不变）",
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
           },
           "end": {
             "description": "统计结束（不含；不晚于现在）",
@@ -3831,6 +3838,7 @@
         "required": [
           "station_id",
           "tz",
+          "computed_at",
           "start",
           "end",
           "by",
@@ -8866,21 +8874,78 @@
           }
         ],
         "properties": {
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportReviewCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "一次确认整表字节序（开关 PROFILE_IMPORT_CARDS）；和 cells 二选一"
+          },
           "cells": {
-            "description": "要确认 / 修改的格",
-            "items": {
-              "$ref": "#/components/schemas/ImportReviewCell"
-            },
-            "maxItems": 500,
-            "minItems": 1,
-            "title": "Cells",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ImportReviewCell"
+                },
+                "maxItems": 500,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "要确认 / 修改的格；和 card 二选一",
+            "title": "Cells"
+          }
+        },
+        "title": "ImportReviewBody",
+        "type": "object"
+      },
+      "ImportReviewCard": {
+        "additionalProperties": false,
+        "properties": {
+          "gsig": {
+            "description": "cards 里这张卡的 gsig（用户看到的样子），锁内重算对不上 409",
+            "maxLength": 16,
+            "title": "Gsig",
+            "type": "string"
+          },
+          "id": {
+            "const": "order",
+            "description": "卡的 id",
+            "title": "Id",
+            "type": "string"
+          },
+          "v": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ABCD",
+                  "CDAB",
+                  "BADC",
+                  "DCBA"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "选的字节序；和读到的一样 = 只确认（要导入的 32 位行都没写着它时写进去），不一样 = 写进全部 32 位行；null = 先空着（只有原文没写时能选）。写了值的格和逐格改值一样，之后不因这行别的格变化重问",
+            "title": "V"
           }
         },
         "required": [
-          "cells"
+          "id",
+          "gsig",
+          "v"
         ],
-        "title": "ImportReviewBody",
+        "title": "ImportReviewCard",
         "type": "object"
       },
       "ImportReviewCell": {
@@ -8965,6 +9030,16 @@
           }
         ],
         "properties": {
+          "cards": {
+            "default": [],
+            "description": "能一次确认的卡（开关 PROFILE_IMPORT_CARDS，关时恒为空）。现在只有整表字节序一张：`{id: \"order\", kind, case: A 原文没写 / B 读到一种, read: 读到的值或 null, by_hand: 这个值全是人逐格改出来的（不是 AI 读到的）, n: 待确认的格数, rows: 管到的行下标, agreed: 其中不用确认、和 read 相同的行数, one_side: 两遍不一致的格数, not_in_text: 原文里找不到这个写法的格数, src: 出处, choices: 能选的值, allow_blank: 能不能先空着, gsig: 提交时带回}`",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
           "errors": {
             "description": "error 级问题（必须改到没有才能存草稿）",
             "items": {
@@ -19660,6 +19735,7 @@
             "buckets": [
               "2026-12-03T00:00:00+08:00"
             ],
+            "computed_at": "2026-12-09T15:20:08+08:00",
             "end": "2026-12-09T15:20:00+08:00",
             "interval": "day",
             "no_total": false,
@@ -19705,6 +19781,12 @@
             },
             "title": "Buckets",
             "type": "array"
+          },
+          "computed_at": {
+            "description": "什么时候算的（站点时区；预设范围 60 秒内的请求返回同一次结果，时间不变）",
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
           },
           "end": {
             "description": "统计结束（不含；不晚于现在）",
@@ -19754,6 +19836,7 @@
         "required": [
           "station_id",
           "tz",
+          "computed_at",
           "interval",
           "start",
           "end",
@@ -24107,6 +24190,18 @@
             }
           },
           {
+            "description": "1 = 连系统账号（巡检、问答）登录成功的记录也列；默认不列",
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 连系统账号（巡检、问答）登录成功的记录也列；默认不列",
+              "title": "System",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "-at（默认，时间倒序）/ at（时间正序）",
             "in": "query",
             "name": "sort",
@@ -24402,6 +24497,18 @@
                 }
               ],
               "title": "Actor"
+            }
+          },
+          {
+            "description": "同列表的 system",
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "同列表的 system",
+              "title": "System",
+              "type": "boolean"
             }
           }
         ],

@@ -10,6 +10,7 @@ import { toast } from 'vue-sonner'
 import { Download, Search, X } from '@lucide/vue'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import AuditTable from '../components/AuditTable.vue'
 import DateRangePicker from '@/components/form/DateRangePicker.vue'
@@ -24,9 +25,11 @@ const catOpts = computed(() => [...Object.entries(CATS).filter(([k]) => inner.va
   ...(inner.value && me.value?.features?.automation ? [['automation', '自动化']] : [])])   // 开关关时接口不认这个类别
 const RANGES = [['today', '今天', 0], ['7d', '近 7 天', 6], ['30d', '近 30 天', 29], ['custom', '自定义']]
 
+const SYS = ['ai-agent', 'ai-chat']   // 同后端 audit.SYSTEM_LOGINS
+const sysActor = computed(() => { const a = (f.value.actor || '').trim().toLowerCase(); return a.length >= 3 && SYS.some((x) => x.includes(a)) })   // 打一两个字时还看不出是找谁，不提醒
 const str = (v) => (typeof v === 'string' ? v : '')
 const fromQuery = (q) => ({ range: str(q.range) || '30d', from: str(q.from), to: str(q.to), category: str(q.category),
-  result: str(q.result), actor: str(q.actor), project: str(q.project), agent: str(q.agent) })
+  result: str(q.result), actor: str(q.actor), project: str(q.project), agent: str(q.agent), system: q.system === '1' ? '1' : '' })
 const f = ref(fromQuery(route.query))
 const actorInput = ref(f.value.actor)
 let t = null
@@ -42,7 +45,8 @@ const span = computed(() => {
   return { since: bj(bjShift(bjToday(), -(r?.[2] ?? 29))), until: null }
 })
 const params = computed(() => ({ ...span.value, category: f.value.category || null, result: f.value.result || null, actor: f.value.actor || null,
-  station_id: f.value.project || null, agent_id: scope.value === 'platform' ? f.value.agent || null : null }))
+  station_id: f.value.project || null, agent_id: scope.value === 'platform' ? f.value.agent || null : null,
+  system: scope.value === 'platform' && f.value.system ? 1 : null }))   // 系统账号（巡检、问答）每小时的登录默认不列
 watch(f, (v) => {
   const q = Object.fromEntries(Object.entries(v).filter(([k, x]) => x && !(k === 'range' && x === '30d') && !(['from', 'to'].includes(k) && v.range !== 'custom')))
   // 列表自己的地址栏参数（sort / anchor / page_size，useServerList 写）保留，不被筛选覆盖
@@ -64,8 +68,8 @@ onMounted(async () => {
   if (scope.value === 'platform') { agOpt.search(''); if (ag.value !== ALL) agOpt.ensure(ag.value) }
 })
 const stationNames = computed(() => Object.fromEntries(stations.value.map((s) => [s.id, s.name])))
-const anyFilter = computed(() => f.value.range !== '30d' || f.value.category || f.value.result || f.value.actor || f.value.project || f.value.agent)
-function reset() { actorInput.value = ''; f.value = { range: '30d', from: '', to: '', category: '', result: '', actor: '', project: '', agent: '' } }
+const anyFilter = computed(() => f.value.range !== '30d' || f.value.category || f.value.result || f.value.actor || f.value.project || f.value.agent || f.value.system)
+function reset() { actorInput.value = ''; f.value = { range: '30d', from: '', to: '', category: '', result: '', actor: '', project: '', agent: '', system: '' } }
 // 自定义范围：一个范围选择器；刚切到「自定义」且还没选过日期时直接展开日历
 const custom = computed({ get: () => ({ from: f.value.from, to: f.value.to }), set: (v) => { f.value.from = v.from; f.value.to = v.to } })
 const rangeOpen = ref(false)
@@ -120,6 +124,8 @@ async function doExport() {
         </Select>
         <Combobox v-if="scope === 'platform'" :model-value="ag === ALL ? null : Number(ag)" :options="agentOpts" placeholder="全部服务商" search-placeholder="搜索服务商…" clear-text="全部服务商"
           class="w-full sm:w-48" remote data-testid="logs-agent" @update:model-value="(v) => (ag = v == null || v === '' ? ALL : String(v))" @search="agOpt.search" />
+        <label v-if="scope === 'platform'" class="col-span-2 flex h-9 items-center gap-2 text-sm text-muted-foreground" title="AI 巡检和问答用的账号，每小时都会登录">
+          <Checkbox :model-value="!!f.system" data-testid="logs-system" @update:model-value="(v) => (f.system = v ? '1' : '')" />显示系统账号登录<span v-if="!f.system && f.actor && sysActor" class="text-xs text-[var(--ui-warning)]" data-testid="logs-system-hint">系统账号登录成功的记录没列，勾上才看得到</span></label>
         <Button v-if="anyFilter" variant="ghost" size="sm" class="col-span-2 h-9 sm:col-span-1" data-testid="logs-reset" @click="reset">重置<X /></Button>
       </div>
     </div>

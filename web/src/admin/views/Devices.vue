@@ -17,6 +17,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import FacetFilter from '../components/FacetFilter.vue'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
+import Fresh from '@/components/kd/Fresh.vue'
+import { serverNow } from '@/lib/fresh.js'
 import { ago, stamp, freshness } from '../ledger.js'
 
 const KIND = { compressor: '空压机', meter: '电表', ai_module: '模拟量模块', sensor: '传感器', other: '其他' }   // 同后端 DEVICE_KINDS
@@ -24,7 +26,8 @@ import DevicePanel from '../components/drawer/DevicePanel.vue'
 import { useListDrawer } from '../drawer.js'
 
 const route = useRoute(), router = useRouter()
-const now = ref(Date.now())
+let dseq = 0
+const now = ref(serverNow()), loadedAt = ref(null)   // now：算「多久前」用的时刻，跟着列表走，不自己往前跳
 // 旧链接 ?project= / ?gateway=（网关状态页点设备数）换成接口参数名 station_id / gateway_id，再交给 useServerList 读地址栏
 if (route.query.project || route.query.gateway) {
   const { project, gateway, ...rest } = route.query
@@ -33,7 +36,7 @@ if (route.query.project || route.query.gateway) {
 // 服务端页码分页（列表分页规范第 12 项）：搜索 / 项目 / 类别 / 网关 / 排序 / 页码进请求和地址栏；筛选项计数和统计卡来自 facets
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', station_id: [], kind: [], gateway_id: [] }, facets: ['kind', 'station_id'],
-  fetch: async (p) => { const r = await api.devices(p); now.value = Date.now(); return r } })
+  fetch: async (p) => { const my = ++dseq; const r = await api.devices(p); if (my === dseq) now.value = loadedAt.value = serverNow(); return r } })   // 只认最后一次请求的时间
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const stations = ref([])
@@ -55,9 +58,12 @@ const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
 
 <template>
   <div class="flex flex-col gap-6" data-testid="devices-page">
-    <div>
-      <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />设备台账</h1>
-      <p class="mt-1 text-sm text-muted-foreground">各项目网关上报的设备与测点。设备由实施人员在网关配置里维护，这里只能查看。</p>
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />设备台账</h1>
+        <p class="mt-1 text-sm text-muted-foreground">各项目网关上报的设备与测点。设备由实施人员在网关配置里维护，这里只能查看。</p>
+      </div>
+      <Fresh label="更新于" v-if="loadedAt" :at="loadedAt" tier="loaded" refreshable :busy="list.loading" @refresh="list.reload()" />
     </div>
 
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-3">

@@ -18,6 +18,7 @@ tests/fixtures/profile-import/local/（已 gitignore，--local-dir 可换）。�
 「错没标」= 配上的行里，读数用得上的格（CRITICAL）错了、而核对页不会要人确认或改那一格的格数：人最容易漏看的就是这些，是最要紧的一个数。
 只有整表提示（如「按 40001 写法减了偏移」）的也算在内，明细里注明。漏掉的行不在这列里，看「配上/标准」和「漏行有提示」
 （漏掉的标准行里，程序照原文补了占位行、核对页会提示的有几行；/ 后面是漏了几行，括号里是一共补了几行占位）。
+「要点的次数」= 核对页上要人确认的格数，开关 PROFILE_IMPORT_CARDS 关 → 开各算一次（整表字节序卡算一次）；卡上读到的字节序和答案不一样的标出来，必须没有。
 「倍率≠1」只看标准倍率不是 1 的行：留空也算 1，光看倍率列会虚高。
 比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
 """
@@ -144,8 +145,17 @@ def score(gold: dict, result: dict | None) -> dict:
                key=lambda r: (r["addr"][0], r["rows"][0]))
 
 
+def _told(st: dict) -> tuple[set, set, set, set]:
+    """review_state → (会要人确认或改的格, 存不了的整列, 不导入的行, 单位里拆出倍率的行)。"""
+    def has(**want):
+        return {i for i, r in enumerate(st["rows"]) if any(all(x[k] == v for k, v in want.items()) for x in r["issues"])}
+    return ({(x["row"], x["field"]) for x in [*st["pending"], *st["errors"]]}, {x["field"] for x in st["errors"] if x["row"] is None},
+            has(level="skip"), has(code="scale_from_unit"))   # 「0.1V」：程序拆开并提示过
+
+
 def _score(gold: dict, result: dict | None) -> dict:
     """result（None = 整理失败）→ {字段: [对, 参评], "rows": [配上, 标准], "pred": 模型出的行（不含保留行）, "extra", "issues", "addr_unsure"}。"""
+    whole = result   # 要点的次数按核对页看到的全部行算（含补的占位行）
     told_lost = [r for r in (result or {}).get("rows") or [] if "missed" in r.get("flag", [])]   # 程序照原文补的占位行：不算 AI 认出来的，只看漏的行有没有提示到
     if told_lost:   # 核对页看得到的才算提示到了
         told_lost = [r for r in review_state(result, None, gold.get("category"))["rows"] if "missed" in r.get("flag", []) and not any(x["level"] == "skip" for x in r["issues"])]
@@ -184,11 +194,9 @@ def _score(gold: dict, result: dict | None) -> dict:
     pairs, used = pair(lambda c, g, mode: ok("addr", c["addr"], g["addr"], mode), mode, pairs, used)   # 名称对不上的按地址兜底，name 记错
     out, scaled, silent = {f: [0, 0] for f in SCORED}, [0, 0], []
     # 哪些格会要人确认或改，和核对页同一套判断（review_state）。整表的提示只说「请核对」，单格抄错看不出来，另数；判断不了写法的整列本来就存不了
-    st = review_state(result, None, gold.get("category")) if result else {"pending": [], "errors": [], "issues": [], "rows": []}
-    told = {(x["row"], x["field"]) for x in [*st["pending"], *st["errors"]]}
-    blocked = {x["field"] for x in st["errors"] if x["row"] is None}
-    skipped = {i for i, r in enumerate(st["rows"]) if any(x["level"] == "skip" for x in r["issues"])}
-    split = {i for i, r in enumerate(st["rows"]) if any(x["code"] == "scale_from_unit" for x in r["issues"])}   # 「0.1V」：程序拆开并提示过
+    # 开关 PROFILE_IMPORT_CARDS 关、开各判一遍（sides）：同一份结果，开关不该让「错没标」变多
+    sides = [_told(review_state(result, None, gold.get("category"), x) if result else {"pending": [], "errors": [], "rows": []}) for x in (False, True)]
+    silent2: list = []
     for gi, g in enumerate(gold["rows"]):
         got = cells[pairs[gi]] if gi in pairs else None
         for f in SCORED:
@@ -199,8 +207,21 @@ def _score(gold: dict, result: dict | None) -> dict:
                 if f == "scale" and ok(f, 1, g[f], mode) is False:
                     scaled = [scaled[0] + good, scaled[1] + 1]
                 ci = pairs.get(gi)
-                if ci is not None and not good and f in CRITICAL and (ci, f) not in told and f not in blocked and ci not in skipped and not (f == "unit" and ci in split):
-                    silent.append(f"{g['addr']}.{f}" + ("（整表提示过）" if (None, f) in told else ""))
+                for (told, blocked, skipped, split), bad in zip(sides, (silent, silent2)):
+                    if ci is not None and not good and f in CRITICAL and (ci, f) not in told and f not in blocked and ci not in skipped and not (f == "unit" and ci in split):
+                        bad.append(f"{g['addr']}.{f}" + ("（整表提示过）" if (None, f) in told else ""))
+    # 开关开时人要点几下（一张卡算一次），和字节序卡读到的值（没写也算一种）和它管的那些行的标准答案对不对
+    page = [review_state(whole, None, gold.get("category"), x) if whole else {"pending": [], "cards": []} for x in (False, True)]
+    card = next(iter(page[1]["cards"]), None)
+    at = [i for i, r in enumerate((whole or {}).get("rows") or []) if "missed" not in r.get("flag", [])]   # cells 的下标 → 核对页的行号
+    card_bad = bool(card) and any("order" in g and g["order"] != "*" and at[pairs[gi]] in card["rows"] and not ok("order", card["read"], g["order"], mode)
+                                  for gi, g in enumerate(G) if gi in pairs)
+    told, told2 = sides[0][0], sides[1][0]
+    more = sorted((i, f) for i, f in told - told2 if i is not None and f in CRITICAL and not (f == "key" and (None, "key") in told2))
+    # 点名空着的格合成整表一条「自定义点开关没开」后不再逐格问；其中标准答案其实有标准点名的单列（错没标里看不到：整表提示过）
+    folded = [f"{G[gi]['addr']}.key" for gi, ci in sorted(pairs.items()) if (ci, "key") in told - told2 and (None, "key") in told2
+              and G[gi].get("key", "*") != "*" and not ok("key", cells[ci]["key"], G[gi]["key"], mode)]
+    clicks = [len(page[0]["pending"]), len(page[1]["pending"]) - (card["n"] - 1 if card else 0)]
     lost = [g for gi, g in enumerate(G) if gi not in pairs]
     free, hinted = list(told_lost), 0
     for g in lost:   # 一行占位只抵一行漏的
@@ -209,7 +230,8 @@ def _score(gold: dict, result: dict | None) -> dict:
             hinted += 1
     pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.fullmatch(str(c["name"] or ""))]
     return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues,
-            "scaled": scaled, "silent": silent, "lost": [hinted, len(lost)], "placeholders": len(told_lost), "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
+            "clicks": clicks, "card": card and {k: card[k] for k in ("case", "read", "n")}, "card_bad": card_bad, "unasked": more, "folded": folded,
+            "scaled": scaled, "silent": silent, "silent_on": silent2, "lost": [hinted, len(lost)], "placeholders": len(told_lost), "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
 
 
 # ---------- 假模型：照标准答案应答 ----------
@@ -293,7 +315,12 @@ def table(res: list[tuple[dict, dict]]) -> str:
     lines.append(f"{'合计':<22}{tot['rows'][0]:>5}/{tot['rows'][1]:<4}{extra:>5}{pct(tot['rows'][0], pred):>10}"
                  + "".join(f"{pct(*tot[f]):>8}" for f in SCORED) + f"{pct(*tot['scaled']):>8}{sum(len(r['silent']) for _, r in res):>7}"
                  + f"{hint({'lost': [sum(r['lost'][k] for _, r in res) for k in (0, 1)], 'placeholders': sum(r['placeholders'] for _, r in res)}):>12}")
+    lines.append(f"要点的次数（开关 PROFILE_IMPORT_CARDS 关 → 开）：{sum(r['clicks'][0] for _, r in res)} → {sum(r['clicks'][1] for _, r in res)}；"
+                 + "、".join(f"{g['id']} {r['clicks'][0]}→{r['clicks'][1]}" + (f"（字节序卡 {r['card']['case']}：{r['card']['read'] or '没写'}，{r['card']['n']} 格{'，和答案不一样！' if r['card_bad'] else ''}）" if r["card"] else "") for g, r in res))
+    lines += [f"开关开了以后不再问的要紧格（应为空）{g['id']}：{r['unasked']}" for g, r in res if r["unasked"]]
+    lines += [f"点名错了、开关开后只在整表提示里的格 {g['id']}：" + "、".join(r["folded"]) for g, r in res if r["folded"]]
     lines += [f"错了没标的格（标准地址.字段）{g['id']}：" + "、".join(r["silent"]) for g, r in res if r["silent"]]
+    lines += [f"开关开了以后错没标变了（应相同）{g['id']}：关 {len(r['silent'])} → 开 {len(r['silent_on'])}：" + "、".join(r["silent_on"]) for g, r in res if r["silent"] != r["silent_on"]]
     return "\n".join(lines)
 
 
