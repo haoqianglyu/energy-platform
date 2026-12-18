@@ -472,7 +472,7 @@ def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = G
             if gw["lifecycle"] == "disabled":
                 raise ApiError(409, "网关已停用，先启用再生成账号", "state_changed")
             tenant = c.execute("SELECT tenant_id FROM gateway WHERE id = %s", (gateway_id,)).fetchone()[0]
-            old = c.execute("UPDATE gateway_credential SET revoked_at = now(), revoked_by = %s "
+            old = c.execute("UPDATE gateway_credential SET revoked_at = clock_timestamp(), revoked_by = %s "
                             "WHERE gateway_id = %s AND revoked_at IS NULL RETURNING id", (P.user["id"], gateway_id)).fetchall()
             try:
                 cid, issued_at = c.execute(

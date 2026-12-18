@@ -23,7 +23,7 @@ from .errors import ApiError
 router = APIRouter()
 _F, _iso, SK = G._F, G._iso, listing.SortKey
 STATES = {"waiting": "已生成未上线", "none": "未生成", "in_use": "使用中", "revoked": "已作废", "disabled": "网关已停用", "static": "静态账号"}
-RESET_GRACE_S = 60   # 重置后旧连接要等 broker 重载（每 5 秒看一次）才断，这段时间进来的数据不算新账号已上线
+RESET_GRACE_S = 60   # 重置后旧连接要等 broker 重载（每 5 秒看一次）才断，这段时间的连接和数据都不算新账号已上线
 
 
 def enabled() -> bool:
@@ -36,13 +36,14 @@ def _on() -> None:
         raise ApiError(404, "开通包管理未开启", "not_found")
 
 
-# 一台网关一行。「上线」= 当前凭据签发之后连上过 broker（连接日志），或过了重载那一分钟还收到数据
+# 一台网关一行。「上线」= 当前凭据签发满一分钟以后连上过 broker（连接日志），或还收到数据。
+# 两种认不准的：broker 一直没同步上（broker_sync.ok = false）时旧账号还能连，会算成已上线；没有连接日志、只有数据的网关，批次记录清掉以后会退回「已生成未上线」
 FROM = """(SELECT g.id, g.name, g.config_source, g.status AS lifecycle, s.id AS sid, s.code AS scode, s.name AS sname, t.name AS tname, g.first_seen_at,
        k.issued_at, k.revoked_at, iu.login AS issued_by, ru.login AS revoked_by,
        (SELECT max(b.ts_recv) FROM ingest_batch b WHERE b.gateway_id = g.id AND b.ts_recv > now() - interval '30 days') AS last_data_at,
        CASE WHEN g.id = ANY(%(_static)s) THEN 'static' WHEN g.status = 'disabled' THEN 'disabled' WHEN k.id IS NULL THEN 'none'
             WHEN k.revoked_at IS NOT NULL THEN 'revoked'
-            WHEN g.last_ip_at >= k.issued_at OR EXISTS (SELECT 1 FROM ingest_batch b WHERE b.gateway_id = g.id
+            WHEN g.last_ip_at > k.issued_at + make_interval(secs => %(_grace)s) OR EXISTS (SELECT 1 FROM ingest_batch b WHERE b.gateway_id = g.id
                  AND b.ts_recv > k.issued_at + make_interval(secs => %(_grace)s)) THEN 'in_use' ELSE 'waiting' END AS st
 FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id
 LEFT JOIN LATERAL (SELECT * FROM gateway_credential c WHERE c.gateway_id = g.id ORDER BY (c.revoked_at IS NULL) DESC, c.issued_at DESC, c.id DESC LIMIT 1) k ON true
@@ -62,7 +63,7 @@ class ProvisionRow(BaseModel):
     project: G.Ref = _F("所在项目")
     tenant_name: str = _F("客户名称")
     config_source: str = _F("采集配置来源：db 平台管理 / yaml 本机")
-    state: str = _F("账号状态：" + " / ".join(f"{k} {v}" for k, v in STATES.items()))
+    state: str = _F("账号状态：" + " / ".join(f"{k} {v}" for k, v in STATES.items()) + "。上线 = 当前账号生成满一分钟后连上过或有数据；broker 没同步上时旧账号还能连，也会算进来")
     state_name: str = _F("账号状态中文名")
     issued_at: str | None = _F("当前（或最近一次作废的）账号的生成时间；空 = 没生成过")
     issued_by: str | None = _F("生成人登录名")
@@ -119,7 +120,7 @@ def revoke(body: G.ConfirmBody, request: Request, gateway_id: str = G.GwId):
     """吊销当前凭据，网关回到 pending（已停用的保持停用），随即从 passwd / acl 里摘掉：网关掉线、数据中断。恢复要重新生成开通包并到现场重装。
     跟进阶段的项目也能作废（要能收回）。审计 `gateway.credential.revoke`，不含密码。broker_sync.ok = false 表示这次没同步到 broker，后台每分钟重试。"""
     G._confirm(body, gateway_id)
-    with A.pool.connection() as c:
+    with A.pool.connection() as c:   # clock_timestamp：等锁时别人刚重置完，新凭据的签发时间会晚于本事务的 now()，撞 gateway_credential_revoke_chk
         with c.transaction():
             P = authz.principal(c, request)
             sc = G._platform(c, request)
@@ -128,7 +129,7 @@ def revoke(body: G.ConfirmBody, request: Request, gateway_id: str = G.GwId):
                 raise ApiError(409, "老网关仍用 .env 静态账号，这里作废不了", "conflict")
             if not mqttauth.enabled():   # broker 没在用库里的账号，吊销了也撤不了权，不能假装成功（同停用）
                 raise ApiError(409, "库生成账号未开启（MQTT_DB_AUTH=0），作废无法从 broker 撤权", "not_enabled")
-            old = c.execute("UPDATE gateway_credential SET revoked_at = now(), revoked_by = %s WHERE gateway_id = %s AND revoked_at IS NULL RETURNING id",
+            old = c.execute("UPDATE gateway_credential SET revoked_at = clock_timestamp(), revoked_by = %s WHERE gateway_id = %s AND revoked_at IS NULL RETURNING id",
                             (P.user["id"], gateway_id)).fetchall()
             if not old:
                 raise ApiError(409, "这台网关没有有效账号，可能已经作废，请刷新", "state_changed")

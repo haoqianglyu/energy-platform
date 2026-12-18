@@ -10,7 +10,7 @@ from unittest import mock
 import test_mqttauth as TM
 
 from newco import api_admin_gateways as G
-from newco import mqttauth
+from newco import audit, mqttauth
 
 URL = "/api/admin/gateway-provisions"
 ADMIN = "platform-admin"
@@ -59,6 +59,9 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, n_rows, ts_recv) "
                         "SELECT tenant_id, id, gen_random_uuid(), 1, 1, 1, %s FROM gateway WHERE id = %s", (at, gid))
 
+    def seen(self, gid, after_s):
+        self.su.execute("SELECT record_gateway_ip(%s, '203.0.113.7', now() + make_interval(secs => %s))", (gid, after_s))
+
     def test_switch_off(self):
         gid = self.register()["id"]
         with mock.patch.dict(os.environ, {"GATEWAY_PROVISION": "0"}):
@@ -88,7 +91,8 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         for g in ids[1:]:
             self.issue(g)
         now = dt.datetime.now(dt.timezone.utc)
-        self.su.execute("SELECT record_gateway_ip(%s, '203.0.113.7', now())", (used,))
+        self.seen(used, 90)
+        self.seen(waiting, 3)                                  # 同上：旧网关在重载前重连了一次
         self.batch(data, now + dt.timedelta(seconds=90))       # 没有连接日志，只有数据
         self.batch(waiting, now + dt.timedelta(seconds=30))    # 重载那一分钟里旧连接送来的，不算
         self.assertEqual(self.revoke(gone).status_code, 200)
@@ -101,6 +105,8 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         self.assertIsNotNone(r["revoked_at"])
         self.assertIsNone(self.row(none)["issued_at"])
         self.assertIsNotNone(self.row(used)["first_seen_at"])
+        self.assertIsNotNone(self.row(data)["last_data_at"])
+        self.assertIsNone(self.row(none)["last_data_at"])
         # 重置之后旧的连接时间不算数；再连上才算
         self.su.execute("UPDATE gateway SET last_ip_at = now() - interval '1 day' WHERE id = %s", (used,))
         self.assertEqual(self.row(used)["state"], "waiting")
@@ -121,15 +127,16 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
     def test_real_reset_goes_back_to_waiting(self):
         gid = self.register()["id"]
         self.issue(gid)
-        seen = lambda: self.su.execute("SELECT record_gateway_ip(%s, '203.0.113.8', now())", (gid,))   # noqa: E731
-        seen()
+        self.seen(gid, 90)
         first = self.row(gid)
         self.assertEqual(first["state"], "in_use")
+        self.su.execute("UPDATE gateway SET last_ip_at = now() WHERE id = %s", (gid,))
         self.issue(gid)            # 重置：旧账号连上过不算
         r = self.row(gid)
         self.assertEqual((r["state"], r["revoked_at"], r["first_seen_at"]), ("waiting", None, first["first_seen_at"]))
         self.assertGreater(r["issued_at"], first["issued_at"])
-        seen()
+        self.su.execute("UPDATE gateway SET last_ip_at = NULL WHERE id = %s", (gid,))
+        self.seen(gid, 90)
         self.assertEqual(self.row(gid)["state"], "in_use")
 
     def test_no_secret_in_responses(self):
@@ -174,7 +181,8 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         never, gid = self.register()["id"], self.register()["id"]
         self.issue(gid)
         self.assertEqual(self.revoke(never).status_code, 409)
-        self.assertEqual(self.revoke(sorted(G.LEGACY_STATIC)[0]).status_code, 409)
+        r = self.revoke(sorted(G.LEGACY_STATIC)[0])
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "conflict"))   # 不能说成「没有有效账号」：它用 .env 密码还能连
         self.assertEqual(self.revoke("gw-not-there").status_code, 404)
         with mock.patch.dict(os.environ, {"MQTT_DB_AUTH": "0"}):
             self.assertEqual(self.revoke(gid).json()["code"], "not_enabled")
@@ -196,6 +204,32 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         [t.join() for t in ts]
         self.assertEqual(sorted(out), [200, 409])
         self.assertEqual(self.q("SELECT count(*) FROM audit_log WHERE action = 'gateway.credential.revoke' AND target_id = %s", gid), 1)
+
+    def test_revoke_started_before_a_reset_finished(self):
+        """作废的事务先开始、重置先拿到锁并提交：新凭据的签发时间晚于作废事务的 now()，不能撞库约束变成 500。"""
+        gid = self.register()["id"]
+        self.issue(gid)
+        real, once = G._platform, []
+
+        def slow(c, request):
+            sc = real(c, request)
+            if request.url.path.endswith("/revoke") and not once:
+                once.append(1)
+                t = threading.Thread(target=self.issue, args=(gid,))
+                t.start()
+                t.join(10)
+            return sc
+        with mock.patch.object(G, "_platform", slow):
+            r = self.revoke(gid)
+        self.assertEqual((r.status_code, once), (200, [1]), r.text)
+        self.assertEqual(self.q("SELECT count(*) FROM gateway_credential WHERE gateway_id = %s AND revoked_at IS NULL", gid), 0)
+
+    def test_revoke_allowed_for_lead_project(self):
+        """跟进阶段的项目不能生成，但要能收回。"""
+        gid = self.register()["id"]
+        self.issue(gid)
+        with mock.patch("newco.stage.check", side_effect=AssertionError("作废不该看项目阶段")):
+            self.assertEqual(self.revoke(gid).status_code, 200)
 
     def test_revoke_waits_for_a_reset_in_progress(self):
         """别人正在重置：等它提交再作废，作废的是新账号；不会出现「说没有有效账号、其实新账号还能连」。"""
@@ -226,6 +260,13 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
                 mock.patch.object(mqttauth, "_schedule_retry"):
             r = self.revoke(gid)
         self.assertEqual((r.status_code, r.json()["broker_sync"]["ok"]), (200, False))
+
+
+class LabelTest(unittest.TestCase):
+    def test_gateway_actions_have_chinese_names(self):
+        self.assertEqual({a: audit.action_name("gateway." + a) for a in ("register", "disable", "enable", "config_source", "credential.issue", "credential.reset", "credential.revoke")},
+                         {"register": "登记网关", "disable": "停用网关", "enable": "启用网关", "config_source": "切换网关配置来源",
+                          "credential.issue": "生成开通包", "credential.reset": "重置开通包", "credential.revoke": "作废开通包"})
 
 
 # 父类的用例已经在 test_mqttauth 里跑过，这里只借它的环境

@@ -13254,7 +13254,7 @@
             "title": "Revoked By"
           },
           "state": {
-            "description": "账号状态：waiting 已生成未上线 / none 未生成 / in_use 使用中 / revoked 已作废 / disabled 网关已停用 / static 静态账号",
+            "description": "账号状态：waiting 已生成未上线 / none 未生成 / in_use 使用中 / revoked 已作废 / disabled 网关已停用 / static 静态账号。上线 = 当前账号生成满一分钟后连上过或有数据；broker 没同步上时旧账号还能连，也会算进来",
             "title": "State",
             "type": "string"
           },
