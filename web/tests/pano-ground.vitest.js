@@ -7,8 +7,8 @@ import { installCanvas, opsOf, LOG } from './pano-canvas.js'
 installCanvas()
 const THREE = await import('three')
 const T = await import('../src/pano/textures.js')
-const { buildGround, lampPoints, GROUND, parkingRows } = await import('../src/pano/ground.js')
-const { COURT, PARKING, BUILDINGS, ROADS } = await import('../src/pano/layout/yanmar.js')
+const { buildGround, lampPoints, GROUND, parkingSlots } = await import('../src/pano/ground.js')
+const { COURT, PARKING, BUILDINGS, ROADS, SITE, edgeX } = await import('../src/pano/layout/yanmar.js')
 beforeAll(() => { LOG.length = 0 })
 
 test('程序贴图：都是画布贴图、尺寸不为 0、确实画了东西', () => {
@@ -55,10 +55,21 @@ test('地面：颜色图和发光图（4096 / 2048）；每盏灯的光池真的
   for (const rd of ROADS) expect(covers(map.image, '#3b3e41', ...mid(rd)), `道路 ${rd}`).toBe(true)
   expect(covers(map.image, '#6b3a2e', COURT.rect[0] + 1, COURT.rect[2] + 1), '篮球场底色').toBe(true)
   expect(covers(map.image, '#2f5d73', ...mid(COURT.rect)), '篮球场场地').toBe(true)
-  expect(covers(map.image, '#35383b', ...mid(PARKING.rect)), '停车场沥青').toBe(true)
-  expect(fills(map.image, 'rgba(235,235,225,0.85)').length, '车位线').toBe(parkingRows().reduce((s, r) => s + r.n + 1, 0))
+  // 停车场按多边形填：先 fill 的那次路径就是布局里的多边形
+  const ops = opsOf(map.image), px = pxOn(map.image)
+  const filled = (fill, poly) => ops.some((e, i) => e.op === 'fill' && e.fill === fill && poly.every(([x, z], j) => { const q = ops[i - 1 - poly.length + j], [u, v] = px(x, z); return ['moveTo', 'lineTo'].includes(q?.op) && Math.hypot(q.args[0] - u, q.args[1] - v) < 1.5 }))
+  expect(filled('#35383b', PARKING.poly), '停车场沥青（斜边）').toBe(true)
+  expect(fills(map.image, 'rgba(235,235,225,0.85)').length, '车位线').toBe(parkingSlots().length * 2)
   const main = BUILDINGS.find((b) => b.id === 'main')
   expect(covers(map.image, '#5c6669', ...mid(main.rect)), '车间地坪').toBe(true)
   expect(fills(map.image, '#d9ad22').length, '车间黄色通道线').toBeGreaterThanOrEqual(8)
   gr.dispose()
+})
+
+test('地面：混凝土按围墙多边形裁、绿化带跟着斜', () => {
+  const g = buildGround({ hi: false }), img = g.group.children[0].material.map.image, ops = opsOf(img), k = img.width / (GROUND.x1 - GROUND.x0)
+  const path = (op, poly, fill) => ops.some((e, i) => e.op === op && (!fill || e.fill === fill) && poly.every(([x, z], j) => { const q = ops[i - 1 - poly.length + j]; return q?.args && Math.hypot(q.args[0] - (x - GROUND.x0) * k, q.args[1] - (z - GROUND.z0) * k) < 1.5 }))
+  expect(path('fill', [[edgeX(-112), -112], [edgeX(-112) - 18, -112], [edgeX(100) - 18, 100], [edgeX(100), 100]], '#22301c'), '绿化带').toBe(true)
+  expect(path('clip', SITE.poly), '混凝土裁切').toBe(true)
+  g.dispose()
 })

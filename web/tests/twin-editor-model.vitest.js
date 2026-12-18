@@ -26,6 +26,7 @@ function slim(lay, routes = false, hand = false) {
     links: lay.links, topology: { pipes: lay.topology.pipes.map(({ id, a, b }) => ({ id, a, b })) } }
   if (typeof lay.title === 'string') out.title = lay.title
   if (lay.view2d?.nodes && Object.keys(lay.view2d.nodes).length) out.view2d = { nodes: lay.view2d.nodes, size: lay.view2d.size }
+  if (lay.view2d?.areas?.length) (out.view2d ||= {}).areas = lay.view2d.areas
   if (routes) { out.routes = lay.view2d?.pipes || {}; out.medium = Object.fromEntries(lay.topology.pipes.map((p) => [p.id, p.medium])) }
   if (hand) {
     lay.devices.forEach((d, i) => { for (const k of ['part_of', 'select', 'status_of', 'model3d']) if (k in d && (k !== 'model3d' || d[k] === null)) out.devices[i][k] = d[k] })

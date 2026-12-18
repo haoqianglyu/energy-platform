@@ -1,17 +1,18 @@
 // 能源全景（/pano）的纯数据：厂区布局、机位、模拟统计
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ROADS, NEIGHBORS, ELEVATED, LOADING } from '../src/pano/layout/yanmar.js'
+import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ROADS, NEIGHBORS, ELEVATED, LOADING, edgeX, inPoly } from '../src/pano/layout/yanmar.js'
 import { SHOTS, SHOT_ORDER, FLIGHT } from '../src/pano/shots.js'
 import { snapshot, SHOPS, SPLIT, day } from '../src/pano/stats.js'
 
 const inside = ([a, b, c, d], [x0, x1, z0, z1]) => a >= x0 && b <= x1 && c >= z0 && d <= z1
+const bbox = (p) => [Math.min(...p.map((q) => q[0])), Math.max(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[1]))]
 const overlap = ([a, b, c, d], [e, f, g, h]) => a < f && b > e && c < h && d > g
 
 test('厂区：建筑、球场、停车场、堆场都在围墙内，矩形写法 x0<x1、z0<z1', () => {
-  for (const r of [...BUILDINGS.map((b) => b.rect), COURT.rect, PARKING.rect, PARKING.carport, YARD.rect, ...ROADS]) {
+  for (const r of [...BUILDINGS.map((b) => b.rect), COURT.rect, PARKING.carport, PARKING.island, YARD.rect, ...ROADS]) {
     assert.ok(r[0] < r[1] && r[2] < r[3], `矩形写反了：${r}`)
-    assert.ok(inside(r, SITE.bounds), `出了围墙：${r}`)
+    for (const [x, z] of [[r[0], r[2]], [r[1], r[2]], [r[0], r[3]], [r[1], r[3]]]) assert.ok(inPoly(SITE.poly, x, z), `出了围墙：${r}`)
   }
 })
 
@@ -22,13 +23,13 @@ test('厂区：建筑互不重叠', () => {
 })
 
 test('厂区：球场、停车场、光伏车棚、成品场不压建筑，彼此也不重叠', () => {
-  const areas = [['篮球场', COURT.rect], ['停车场', PARKING.rect], ['光伏车棚', PARKING.carport], ['成品场', YARD.rect]]
+  const areas = [['篮球场', COURT.rect], ['停车场', bbox(PARKING.poly)], ['成品场', YARD.rect]]
   for (const [n, r] of areas) for (const b of BUILDINGS) assert.ok(!overlap(r, b.rect), `${n} 压到 ${b.id}`)
   for (let i = 0; i < areas.length; i++) for (let j = i + 1; j < areas.length; j++) assert.ok(!overlap(areas[i][1], areas[j][1]), `${areas[i][0]} 和 ${areas[j][0]} 重叠`)
 })
 
 test('厂内道路：建筑、球场、停车场、车棚、堆场都不压路；装车的平板车不占主路', () => {
-  const areas = [...BUILDINGS.map((b) => [b.id, b.rect]), ['篮球场', COURT.rect], ['停车场', PARKING.rect], ['光伏车棚', PARKING.carport], ['成品场', YARD.rect], ['平板车', [LOADING.truck[0] - 5, LOADING.truck[0] + 5, LOADING.truck[1] - 1.5, LOADING.truck[1] + 1.5]]]
+  const areas = [...BUILDINGS.map((b) => [b.id, b.rect]), ['篮球场', COURT.rect], ['停车场', bbox(PARKING.poly)], ['成品场', YARD.rect], ['平板车', [LOADING.truck[0] - 5, LOADING.truck[0] + 5, LOADING.truck[1] - 1.5, LOADING.truck[1] + 1.5]]]
   for (const [n, r] of areas) for (const rd of ROADS) assert.ok(!overlap(r, rd), `${n} 压在道路 ${rd} 上`)
 })
 
@@ -68,7 +69,8 @@ test('周边：邻厂不进围墙、不压街道、互不重叠；高架在围�
   const { a, b, width } = ELEVATED, half = width / 2 * Math.hypot(b[0] - a[0], b[1] - a[1]) / (b[1] - a[1])
   for (let z = a[1]; z <= b[1]; z += 2) {
     const x = a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]), deck = [x - half, x + half, z, z + 2]
-    for (const r of [SITE.bounds, ...NEIGHBORS.map((n) => n.rect)]) assert.ok(!overlap(deck, r), `高架 z=${z} 压到 ${r}`)
+    if (z >= -100 && z <= 100) assert.ok(x + half < edgeX(z) - 10, `高架 z=${z} 离围墙不到 10 m`)
+    for (const r of NEIGHBORS.map((n) => n.rect)) assert.ok(!overlap(deck, r), `高架 z=${z} 压到 ${r}`)
   }
 })
 
@@ -145,4 +147,13 @@ test('公开仓库：全景代码里不出现真实厂址线索', async () => {
   const files = readdirSync(dir, { recursive: true }).filter((f) => /\.(js|vue)$/.test(f)).map((f) => new URL(f, dir))
   files.push(new URL('../src/views/Pano.vue', import.meta.url))
   for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /黄山路|机场|卫星图|街景/, f.pathname)
+})
+
+test('左边界和高架平行，上窄下宽；停车场左边也跟着斜，在围墙里；其他三边是直的', () => {
+  const { a, b } = ELEVATED, k = (b[0] - a[0]) / (b[1] - a[1])
+  const left = (poly) => { const c = [...poly].sort((p, q) => p[0] - q[0]).slice(0, 2).sort((p, q) => p[1] - q[1]); return (c[1][0] - c[0][0]) / (c[1][1] - c[0][1]) }
+  assert.ok(Math.abs(left(SITE.poly) - k) < 1e-9, '围墙左边没和高架平行'); assert.ok(Math.abs(left(PARKING.poly) - k) < 1e-9, '停车场左边没和高架平行')
+  assert.ok(k < -0.15); assert.ok(edgeX(100) < edgeX(-100) - 30)
+  for (const [x, z] of PARKING.poly) assert.ok(inPoly(SITE.poly, x, z, 0.5), `停车场角 ${x},${z} 出了围墙`)
+  for (const [x, z] of SITE.poly) assert.ok(x === SITE.bounds[1] || Math.abs(x - edgeX(z)) < 1e-9)
 })

@@ -10,6 +10,11 @@
 - `POST /api/admin/gateways/{gateway_id}/credentials/revoke`（`confirm_id` 填网关编号）：只作废、不重发，网关随即掉线；没有有效账号、静态账号或 `MQTT_DB_AUTH=0` 时 409。
 - 操作日志里网关登记、停用、启用、切换配置来源、生成 / 重置 / 作废开通包有了中文名。
 
+## 2026-12-18 · 看板「对不上的数」（开关 `DATA_MISMATCH`，默认 0；关时 404）
+
+- 新接口 `GET /api/stations/{station}/mismatches`：分表超过总表、总表比分表多一大块、设备没数据、测点没数据、网关多报，逐条带原因和点过去的对象。权限同总览。
+- `GET /api/stations` 开关开时多 `mismatch: true`。
+
 ## 2026-12-18 · 规格小尾巴：驱动方式选项、存时拦非数字、台账带规格、传感器 LoRa 接入放开
 
 - 类别 `spec_schema` 每项的 `type` 多一种 `choice`，配 `options: [{value, label}]`（1–20 个，value 不重复；别的类型不收 options）。空压机的种子多一项「驱动方式」`drive`（fixed 定频 / vsd 变频 / start_stop 启停式）。
