@@ -107,7 +107,7 @@ export const ROADS = [
 ]
 
 // 停在堆场前沿装车的平板车和叉车（不占主路）：[x, z]
-export const LOADING = { truck: [190, 67.2], forklift: [186.8, 62.6], worker: [186.5, 64.6] }
+export const LOADING = { truck: [190, 67.2], forklift: [186.8, 62.6], worker: [190.5, 60.6] }
 
 // 周边邻厂（暗一点，只要轮廓和屋顶光伏）
 export const NEIGHBORS = [

@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { BUILDINGS, LOADING } from './layout/yanmar.js'
 import { machine, machineRows } from './machines.js'
+import { workers, forklifts, drivers, loads, COAT } from './people.js'
 import { rng, glow, canvas, tex } from './textures.js'
 
 const MAIN = BUILDINGS.find((b) => b.kind === 'plant')
@@ -55,10 +56,6 @@ function mats() {
     window: new THREE.MeshStandardMaterial({ color: 0x2a3338, emissive: 0xffe2b0, emissiveIntensity: 0.7, roughness: 0.3 }),
     booth: new THREE.MeshStandardMaterial({ color: 0xb9c2c8, roughness: 0.5, metalness: 0.1 }),
     oven: new THREE.MeshStandardMaterial({ color: 0xaeb5ba, roughness: 0.3, metalness: 0.8 }),
-    worker: new THREE.MeshStandardMaterial({ color: 0x24466e, roughness: 0.8 }),
-    skin: new THREE.MeshStandardMaterial({ color: 0xd9a27c, roughness: 0.7 }),
-    helmet: new THREE.MeshStandardMaterial({ color: 0xf2f2ee, roughness: 0.4 }),
-    fork: new THREE.MeshStandardMaterial({ color: 0xf0b414, roughness: 0.45, metalness: 0.2 }),
     tire: new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.9 }),
   }
   return MAT
@@ -87,26 +84,6 @@ function beam(a, b, t) {
   g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), Bv.clone().sub(A).normalize())))
   return g.translate(...a)
 }
-let WORKER = null
-function workerGeos() {
-  if (WORKER) return WORKER
-  const body = mergeGeometries([new THREE.CapsuleGeometry(0.22, 0.75, 4, 8).translate(0, 1.0, 0), new THREE.BoxGeometry(0.34, 0.8, 0.22).translate(0, 0.42, 0)].map(clean))
-  WORKER = { body, head: new THREE.SphereGeometry(0.12, 10, 8).translate(0, 1.58, 0), helmet: new THREE.SphereGeometry(0.14, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.62, 0) }
-  return WORKER
-}
-export function workers(list) {
-  const M = mats(), W = workerGeos(), g = new THREE.Group()
-  g.add(inst(W.body, M.worker, list), inst(W.head, M.skin, list), inst(W.helmet, M.helmet, list, (i) => (i % 5 === 0 ? 0xf1c40f : 0xf2f2ee)))
-  return g
-}
-export function forklift(B, x, z, r = 0) {
-  const M = mats(), c = Math.cos(r), s = Math.sin(r), P = (dx, dz) => [x + dx * c + dz * s, z - dx * s + dz * c]
-  const add = (mat, w, h, d, dx, y, dz) => { const [px, pz] = P(dx, dz); B.add(mat, bx(w, h, d, px, y, pz, r)) }
-  add(M.fork, 2.0, 0.9, 1.1, 0, 0.7, 0); for (const dz of [-0.38, 0.38]) add(M.steel, 0.1, 2.2, 0.1, 1.05, 1.2, dz); for (const y of [0.35, 1.3, 2.25]) add(M.steel, 0.08, 0.1, 0.86, 1.05, y, 0); add(M.robotDark, 0.06, 0.5, 0.9, 1.12, 0.45, 0); add(M.robotDark, 1.1, 0.06, 0.12, 1.6, 0.15, 0.3); add(M.robotDark, 1.1, 0.06, 0.12, 1.6, 0.15, -0.3)
-  add(M.robotDark, 0.05, 1.0, 0.05, -0.3, 1.7, 0.5); add(M.robotDark, 0.05, 1.0, 0.05, -0.3, 1.7, -0.5); add(M.fork, 1.0, 0.06, 1.1, -0.4, 2.2, 0)
-  for (const [dx, dz] of [[0.6, 0.5], [0.6, -0.5], [-0.6, 0.5], [-0.6, -0.5]]) { const [px, pz] = P(dx, dz); B.add(M.tire, new THREE.CylinderGeometry(0.28, 0.28, 0.2, 10).rotateX(Math.PI / 2).rotateY(r).translate(px, 0.28, pz)) }
-}
-
 /** 货架（蓝立柱橙横梁，参照仓库图的料架）+ 料箱；沿 x 长 len，3 层 */
 function racks(B, x0, x1, z, binsOut, depth = 1.2, levels = 3) {
   const M = mats(), bay = 2.7
@@ -115,6 +92,16 @@ function racks(B, x0, x1, z, binsOut, depth = 1.2, levels = 3) {
   const r = rng(Math.round(x0 * 13 + z * 7))
   for (let x = x0 + 0.2; x < x1 - 0.4; x += 0.62) for (let l = 0; l < levels; l++) if (r() < 0.82) binsOut.push({ x: x + 0.28, y: 0.36 + l * 1.1 + 0.25, z, sx: 0.55, sy: 0.4 + r() * 0.25, sz: depth * 0.85, c: r() })
 }
+
+const face = (s) => s * Math.PI / 2   // 站在 +z 那侧（s = 1）面朝 -z，反过来也一样
+/** 厂内主通道：AISLES[i] 是第 i 条通道中线的 z */
+const AISLES = BANDS.slice(1).map((b, i) => (BANDS[i][1] + b[0]) / 2)
+const walk = (i, x0, x1, d0, v = 1.15) => ({ pose: 'walk', coat: COAT.move, path: { a: [x0, AISLES[i]], b: [x1, AISLES[i]], v, d0 } })
+const trucks = (list) => [forklifts(list), workers(drivers(list)), loads(list)]
+/** 站着的人在干什么：k 取 0–1 */
+const jobAt = (k) => (k < 0.48 ? 'work' : k < 0.68 ? 'reach' : k < 0.8 ? 'squat' : k < 0.92 ? 'tablet' : 'stand')
+// 站的位置：离中线多远、多高（拖拉机和插秧机窄，人站在线体边沿上，手够得到机器）
+const REACH = { tractor: [1.62, 0.25], transplanter: [1.5, 0.25], combine: [2.02, 0] }
 
 // ---------- 各车间 ----------
 function assembly(zone, out) {
@@ -133,7 +120,9 @@ function assembly(zone, out) {
         const zz = z + s * 4.8
         if (k % 2 === 0) { B.add(M.bench, bx(2.0, 0.85, 0.8, m.x - 1.5, 0.425, zz)); B.add(M.benchTop, bx(2.1, 0.06, 0.9, m.x - 1.5, 0.88, zz)); B.add(M.screen, bx(0.5, 0.35, 0.04, m.x - 1.5, 1.35, zz + s * 0.3)) }
         else racks(B, m.x - 1.6, m.x + 1.0, zz + s * 0.3, bins, 0.9, 2)
-        if (r() < 0.8) people.push({ x: m.x + (r() - 0.5) * 3, z: z + s * (2.3 + r() * 0.8), r: r() * 6 })
+        // 每个工位每侧 0–2 人，两人时错开站
+        const n = r() < 0.2 ? 0 : r() < 0.72 ? 1 : 2, [off, y] = REACH[L.kind], x = m.x + (r() - 0.5) * 1.4
+        for (let i = 0; i < n; i++) people.push({ x: x + i * (1 + r() * 0.5), y, z: z + s * off, r: face(s) + (r() - 0.5) * 0.5, pose: jobAt(r()), ph: r() * 6, helmet: r() < 0.22 ? 0xe8b81c : undefined, coat: r() < 0.18 ? COAT.move : undefined })
       }
     }
     // 线边：托盘货箱、物料小车、安灯看板、线槽
@@ -154,10 +143,12 @@ function assembly(zone, out) {
   // 零件超市（靠沿街侧作业带）：成排货架
   for (let z = BANDS[4][0] + 2.5; z < BANDS[4][1] - 3; z += 4.2) racks(B, x0 + 3, x1 - 4, z, bins)
   // 背面作业带：发动机分装（发动机台架）
-  for (let x = x0 + 4; x < x1 - 4; x += 4.5) { B.add(M.robotDark, new RoundedBoxGeometry(1.4, 1.0, 0.9, 2, 0.08).translate(x, 1.1, -76.5)); B.add(M.steel, bx(1.6, 0.6, 1.0, x, 0.3, -76.5)); if (r() < 0.6) people.push({ x: x + 1, z: -74.5, r: r() * 6 }) }
-  for (let i = 0; i < 4; i++) forklift(B, x0 + 8 + i * 17, [-66, -29, 6, 41][i], i % 2 ? Math.PI / 2 : 0)
+  for (let x = x0 + 4; x < x1 - 4; x += 4.5) { B.add(M.robotDark, new RoundedBoxGeometry(1.4, 1.0, 0.9, 2, 0.08).translate(x, 1.1, -76.5)); B.add(M.steel, bx(1.6, 0.6, 1.0, x, 0.3, -76.5)); if (r() < 0.6) people.push({ x: x + 0.2, z: -75.6, r: face(1), pose: 'work', ph: r() * 6 }) }
+  // 两台叉车在通道里来回跑，另两条通道有人走
+  const fk = [1, 3].map((i, k) => ({ path: { a: [x0 + 5, AISLES[i]], b: [x1 - 5, AISLES[i]], v: 2.2, turn: 0.85, d0: 20 + k * 37 } }))
+  people.push(walk(0, x0 + 3, x1 - 3, 10), walk(2, x0 + 3, x1 - 3, 0), walk(2, x0 + 3, x1 - 3, 96, 1.15), { ...walk(2, x0 + 3, x1 - 3, 61, 1.15), helmet: 0xc8372d, coat: COAT.lead })
   out.add(B.into(new THREE.Group()))
-  out.add(binsMesh(bins), workers(people))
+  out.add(binsMesh(bins), workers(people), ...trucks(fk))
 }
 
 function binsMesh(bins) {
@@ -196,7 +187,8 @@ function welding(zone, out, fx) {
       }
       B.add(M.cncDark, bx(1.2, 1.8, 0.8, x - w / 2 + 1, 0.9, zc + d / 2 - 0.6)) // 控制柜
       B.add(M.screen, bx(0.5, 0.4, 0.04, x - w / 2 + 1, 1.5, zc + d / 2 - 0.18))
-      people.push({ x: x - w / 2 - 1, z: zc + d / 2 + 0.8, r: r() * 6 })
+      if (r() < 0.6) people.push({ x: x - w / 2 + 1 + (r() - 0.5) * 0.3, z: zc + d / 2 + 0.35, r: face(1) + (r() - 0.5) * 0.4, pose: r() < 0.5 ? 'tablet' : 'stand', ph: r() * 6 })
+      else for (const s of [-1, 1]) people.push({ x: x + 2.6 + s * 0.45, z: zc + d / 2 + 1.6, r: s > 0 ? Math.PI - 0.3 : -0.3, pose: s > 0 ? 'tablet' : 'stand', ph: r() * 6, coat: s > 0 ? COAT.lead : undefined })   // 两个人说话
     }
     for (const zz of [band[0] + 0.5, band[1] - 0.5]) B.add(M.rail, bx(x1 - x0, 0.5, 0.4, (x0 + x1) / 2, 9.4, zz))
     // 除尘风管：每个工位上方一根竖管接到顶部主管
@@ -207,8 +199,8 @@ function welding(zone, out, fx) {
   // 沿街侧：焊好的车架堆放
   for (let x = x0 + 4; x < x1 - 4; x += 5.5) for (let l = 0; l < 3; l++) B.add(M.frame, bx(4.2, 0.35, 1.2, x, 0.2 + l * 0.42, 50 + (l % 2) * 0.1), bx(4.2, 0.35, 1.2, x, 0.2 + l * 0.42, 56))
   for (let x = x0 + 4; x < x1 - 4; x += 8) B.add(M.steel, bx(6, 0.6, 1.6, x, 0.3, -77))
-  forklift(B, x0 + 20, 41, Math.PI / 2)
-  out.add(B.into(new THREE.Group()), workers(people))
+  people.push(walk(2, x0 + 3, x1 - 3, 8), walk(0, x0 + 3, x1 - 3, 30))
+  out.add(B.into(new THREE.Group()), workers(people), ...trucks([{ x: x0 + 20, z: AISLES[3], r: Math.PI }]))
   // 焊花：每个焊点一团闪烁的点
   const N = sparks.length * 14, pos = new Float32Array(N * 3)
   const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.BufferAttribute(pos, 3))
@@ -235,7 +227,7 @@ function welding(zone, out, fx) {
 function machining(zone, out) {
   const M = mats(), B = new Batch(), [x0, x1] = zone.x, people = [], r = rng(23)
   const cncs = []
-  for (const band of [BANDS[2], BANDS[3]]) for (let x = x0 + 5; x < x1 - 4; x += 5.2) for (const dz of [-6, 6]) { const z = (band[0] + band[1]) / 2 + dz; cncs.push({ x, z }); if (r() < 0.4) people.push({ x: x + 1.2, z: z - Math.sign(dz) * 2.4, r: r() * 6 }) }
+  for (const band of [BANDS[2], BANDS[3]]) for (let x = x0 + 5; x < x1 - 4; x += 5.2) for (const dz of [-6, 6]) { const z = (band[0] + band[1]) / 2 + dz; cncs.push({ x, z }); if (r() < 0.4) people.push({ x: x + 1.1, z: z + 1.75, r: face(1), pose: r() < 0.6 ? 'work' : 'tablet', ph: r() * 6 }) }
   const body = new RoundedBoxGeometry(3.2, 2.5, 2.2, 2, 0.08).translate(0, 1.25, 0)
   out.add(inst(body, M.cnc, cncs), inst(new THREE.BoxGeometry(1.6, 1.0, 0.05).translate(-0.3, 1.5, 1.12), M.glass, cncs), inst(new THREE.BoxGeometry(0.5, 0.4, 0.05).translate(1.1, 1.6, 1.12), M.screen, cncs), inst(new THREE.BoxGeometry(3.3, 0.35, 2.3).translate(0, 0.17, 0), M.cncDark, cncs))
   // 激光切割机：长床 + 龙门
@@ -288,6 +280,9 @@ function painting(zone, out, fx) {
   fx.push((t) => { for (let i = 0; i < N; i++) { path.getPointAt(((t * 0.4 + i * L / N) % L) / L, p); hang.setMatrixAt(i, m.makeTranslation(p.x, p.y, p.z)) } hang.instanceMatrix.needsUpdate = true })
 }
 
+/** 场景里的各组人和叉车（等 GLB 到了一起换） */
+export const crewsOf = (root) => { const out = []; root.traverse((o) => { if (o.userData.tick) out.push(o) }); return out }
+
 /** 生成全部车间。返回 { group, zones: Map(id → Group), update(t) } */
 export function buildInterior() {
   const M = mats(), group = new THREE.Group(); group.name = 'interior'
@@ -305,7 +300,8 @@ export function buildInterior() {
     for (const f of mine) fx.push((t) => { if (g.visible) f(t) })   // 揭顶看得见的车间才动
     zones.set(zn.id, g); group.add(g)
   }
-  return { group, zones, update: (t) => fx.forEach((f) => f(t)) }
+  const crews = crewsOf(group)   // 看得见的车间里的人和叉车才动
+  return { group, zones, crews, update: (t) => { fx.forEach((f) => f(t)); for (const c of crews) if (c.parent.visible) c.userData.tick(t) } }
 }
 
 /** 主角：一台单独的拖拉机（近景用，精度和成排的一样，但能单独打光） */
@@ -317,7 +313,8 @@ export function loadingBay() {
   const put = (o, name) => { o.name = name; g.add(o); return o }
   const tk = put(heroMachine('truck'), 'truck'); tk.position.set(tx, 0, tz); tk.rotation.y = Math.PI
   const on = put(heroMachine('combine'), 'onBed'); on.position.set(tx + 1, 1.2, tz); on.rotation.y = Math.PI
-  const fb = new Batch(); forklift(fb, fx, fz, 0.25); put(fb.into(new THREE.Group()), 'forklift')
-  put(workers([{ x: wx, z: wz, r: 1.2 }]), 'worker')
+  const fk = [{ x: fx, z: fz, r: 0.25 }]
+  put(forklifts(fk), 'forklift'); put(workers(drivers(fk)), 'driver')
+  put(workers([{ x: wx, z: wz, r: -2.65, pose: 'reach', ph: 1, coat: COAT.move }]), 'worker')   // 指挥的人在叉车侧前方，面朝司机
   return g
 }

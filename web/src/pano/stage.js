@@ -9,7 +9,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { buildSite } from './site.js'
-import { buildInterior, heroMachine, loadingBay } from './interior.js'
+import { buildInterior, heroMachine, loadingBay, crewsOf } from './interior.js'
 import { nightSky, disposeTextures } from './textures.js'
 import { disposeMachines } from './machines.js'
 import { SHOTS, FLIGHT } from './shots.js'
@@ -83,7 +83,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
   // 近景主角：堆场最前排正中那台拖拉机前面再放一台（略转角度，像刚开出来）
   const hero = heroMachine('tractor'); hero.position.set(213, 0, 63.5); hero.rotation.y = -Math.PI / 2 + 0.75; scene.add(hero)
   // 发车：平板车上装一台收割机，旁边叉车和几个人
-  scene.add(loadingBay())
+  const bay = loadingBay(), bayCrews = crewsOf(bay); scene.add(bay)
   const heroLight = new THREE.SpotLight(0xfff1dc, 220, 40, 0.5, 0.7, 2)
   heroLight.position.set(224, 10, 72); heroLight.target = hero; heroLight.castShadow = hi; heroLight.shadow.mapSize.set(1024, 1024); heroLight.shadow.bias = -0.0006
   scene.add(heroLight)
@@ -96,6 +96,8 @@ function buildStage(canvas, tier, pixelRatio, track) {
   // 路上和停车场的车同样：先是程序版，GLB 到了换几何体（换上的由 site.dispose 一起放掉）
   import('./cars.js').then((c) => c.upgradeCars(site.fleets, { hi, alive: () => alive }))
     .catch((e) => console.warn('[pano] Blender 车没加载上，用程序版：', e?.message || e))
+  import('./people.js').then((c) => c.upgradeCrews([...interior.crews, ...bayCrews], { hi, alive: () => alive }))
+    .catch((e) => console.warn('[pano] Blender 工人叉车没加载上，用程序版：', e?.message || e))
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 4000)
   const controls = new OrbitControls(camera, canvas)
@@ -223,7 +225,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     t += dt
     stepFlight(dt); stepRoofs(dt)
     if (!flight) controls.update()
-    site.traffic.update(dt); interior.update(t)
+    site.traffic.update(dt); interior.update(t); for (const c of bayCrews) c.userData.tick(t)
     fitShadow()
     renderer.info.reset()
     composer.render()
