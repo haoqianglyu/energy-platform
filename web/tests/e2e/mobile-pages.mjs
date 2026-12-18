@@ -139,6 +139,15 @@ export const PAGES = [
   { app: 'admin', path: '/users', name: '管理 用户与权限' },
   // 设备台账（P1-10）：资产编码一列 / 卡片上的资产编码链接，strict 量手机卡片
   { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'], selftest: true },
+  // 设备台账「分级」：手机上一级一级点进去（横屏 844 是左边的树）
+  ...[['各项目', ''], ['项目里的区域', '?station_id=21'], ['类别下的设备', '?station_id=21&area_id=212&kind=compressor']].map(([n, q]) => ({ app: 'admin', path: '/devices', query: q, name: `管理 设备台账·分级·${n}`, viewports: W360,
+    storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1' }, ready: '[data-testid^="drill-21/"], [data-testid^=drill-1], [data-testid=device-tree] li, [data-testid^=device-card-]', strict: ['[data-testid=device-drill]'] })),
+  { app: 'admin', path: '/devices', name: '管理 设备台账·分级·一路点到设备', viewports: W360.filter((v) => v.width < 768), storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1' }, ready: '[data-testid^=device-card-]', strict: ['[data-testid=device-drill]', '[data-testid=device-cards]'],
+    steps: ['21//', '21/211/', '21/212/', '21/212/compressor'].map((k) => ({ click: `[data-testid="drill-${k}"]` })) },
+  // 项目名、区域名很长（长中文、连续英文）：列表和面包屑换行、不横滑，面包屑还点得着（回到上一级）
+  ...[['列表', ['21//']], ['面包屑', ['21//', '21/211/', '21/212/', '21/212/compressor']], ['面包屑点回上一级', ['21//', '21/211/', '21/212/'], 2]].map(([n, ks, back]) => ({ app: 'admin', path: '/devices', name: `管理 设备台账·分级·长名称·${n}`, viewports: W360.filter((v) => v.width < 768),
+    storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1', 'newco.mockLongAreas': '1' }, ready: back ? '[data-testid="drill-21/212/"]' : n === '列表' ? '[data-testid="drill-21/211/"]' : '[data-testid^=device-card-]', strict: ['[data-testid=device-drill]'],
+    steps: [...ks.map((k) => ({ click: `[data-testid="drill-${k}"]` })), ...(back ? [{ click: `[data-testid=crumb-${back}]` }] : [])] })),
   { app: 'admin', path: '/gateways', name: '管理 网关状态' },
   { app: 'admin', path: '/models', name: '管理 型号库' },
   // P2-07：服务商的型号库（模拟 AGENT_MODELS 开），整页不横滑；新建型号里现场建品牌
