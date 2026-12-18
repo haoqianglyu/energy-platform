@@ -137,6 +137,11 @@ case ",$PROFILES," in
 esac
 echo "profiles: $PROFILES · 实验台数据源: $LAB_SRC · RESTART_SIM=$RESTART_SIM · 重建: $SERVICES"
 docker compose build
+# 先用新镜像校验 Caddy 配置（连同服务器本地 /opt/caddy-sites/ 里的独立站点）：不过就停在这里，库和正在跑的服务都还没动。
+# 不管 SERVICES 里有没有 caddy 都查：RESTART_SIM=1 时最后的 docker compose up -d 也可能重建它。
+# </dev/null：本脚本是从 stdin 喂给 sh 的，不能让 compose run 把后面的内容读走
+docker compose run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile </dev/null ||
+  { echo "中止：Caddy 配置校验不过（见上方输出；也可能是 /opt/caddy-sites/ 里的文件写错）。还没有改动库和运行中的服务。" >&2; exit 1; }
 # db 不在 SERVICES 里时不重建：compose 里 db 段（如新增 initdb 挂载）一变，裸 up 就会 Recreate db，连带业务中断（关口 F 部署时出现过）。
 # initdb 脚本只在空库首次初始化时跑，已有库的迁移走下面的 migrate.sh，所以不重建不丢东西；要换 db 镜像 / 配置时显式 SERVICES="db ..."。
 case " $SERVICES " in *" db "*) docker compose up -d --wait db ;; *) docker compose up -d --wait --no-recreate db ;; esac

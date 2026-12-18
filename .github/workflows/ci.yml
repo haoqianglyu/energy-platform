@@ -73,6 +73,18 @@ jobs:
           echo "TEST_INGEST_DSN=postgresql://newco_ingest:${INGEST_DB_PASSWORD}@localhost:5432/newco_test" >> "$GITHUB_ENV"
       - name: Ensure psql client (tests/test_migrate_ledger_db.py runs scripts/migrate.sh)
         run: command -v psql || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
+      - name: Install caddy (pinned, same version as deploy/caddy/Dockerfile, checksum verified)
+        run: |
+          v=$(sed -n 's/^FROM caddy:\([0-9.]*\)-alpine$/\1/p' deploy/caddy/Dockerfile)
+          cd "$RUNNER_TEMP"
+          base=https://github.com/caddyserver/caddy/releases/download/v$v
+          tgz=caddy_${v}_linux_amd64.tar.gz
+          curl -sSfLO "$base/$tgz"
+          curl -sSfLO "$base/caddy_${v}_checksums.txt"
+          sha512sum --check --ignore-missing "caddy_${v}_checksums.txt"
+          tar -xzf "$tgz" caddy
+          sudo install -m 755 caddy /usr/local/bin/caddy
+          caddy version
       - name: Unit + DB integration tests
         shell: bash
         run: |
@@ -81,6 +93,9 @@ jobs:
           # 库测试不许静默跳过：有 TEST_DB_DSN 还跳过说明环境没配好
           if grep -q "TEST_DB_DSN 未设置" /tmp/unittest.log; then
             echo "::error::DB tests were skipped although TEST_DB_DSN is set"; exit 1
+          fi
+          if grep -q "本机没装 caddy" /tmp/unittest.log; then
+            echo "::error::Caddyfile tests were skipped although caddy is installed"; exit 1
           fi
           tail -n 3 /tmp/unittest.log
 
