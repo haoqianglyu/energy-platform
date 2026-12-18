@@ -16,7 +16,26 @@ const result = () => ({ version: 1, model: 'mock', passes: 2, chunks: 1, calls: 
 const T0 = Date.now()
 const J = (id, filename, status, ago, more = {}) => ({ id, model_id: 2, variant_id: modelVariants(2)[0].id, filename, mime: 'application/pdf', size: 482113, sha256: '0'.repeat(64), scope: null, status,
   tokens: 0, cost_cny: 0, duration_s: null, error: null, profile_id: null, created_by: 1, created_at: iso(T0 - ago * HOUR), started_at: null, finished_at: null, extracted: null, result: null, review: null, ...more })
-const DONE = () => ({ tokens: 18200, cost_cny: 0.06312, duration_s: 96, extracted: { blocks: BLOCKS.map((text, i) => ({ page: 12, line: i + 1, text })) }, result: result() })
+const DONE = () => readOrder({ tokens: 18200, cost_cny: 0.06312, duration_s: 96, extracted: { blocks: BLOCKS.map((text, i) => ({ page: 12, line: i + 1, text })) }, result: result() })
+// 整表字节序卡（模拟 PROFILE_IMPORT_CARDS 开）：'newco.mockImportCards' = '1'；再加 'newco.mockImportOrder' = '1' → 32 位的行读到一种（不加就是原文没写）
+const NOTE = '注：32 位数据占两个寄存器，字节序 ABCD（高字在前）'
+function readOrder(d) {
+  if (!mockFlag('newco.mockImportOrder')) return d
+  d.extracted.blocks.push({ page: 14, line: 3, text: NOTE })
+  const b = d.extracted.blocks.length - 1
+  for (const i of [2, 5]) d.result.rows[i].cells.order = { ...C('ABCD', null, 0.5, { alt: null, flag: ['disagree'] }), src: [{ b, page: 14, line: 3 }] }
+  return d
+}
+function cardOf(rows, pending) {
+  if (!mockFlag('newco.mockImportCards')) return []
+  const at = rows.flatMap((r, i) => (r.point && WIDE.includes(val(r, 'type')) && !r.flag ? [i] : [])), todo = at.filter((i) => pending.some((p) => p.row === i && p.field === 'order'))
+  const read = [...new Set(rows.map((r) => val(r, 'order')).filter(Boolean))]
+  if (todo.length < 2 || read.length > 1) return []
+  const src = at.flatMap((i) => rows[i].cells.order.src || []).filter((x, k, a) => a.findIndex((y) => y.b === x.b) === k)
+  return [{ id: 'order', kind: 'order', case: read[0] ? 'B' : 'A', read: read[0] || null, by_hand: !!read[0] && at.every((i) => !val(rows[i], 'order') || rows[i].cells.order.edited), n: todo.length, rows: at,
+    agreed: at.filter((i) => !todo.includes(i) && val(rows[i], 'order')).length, one_side: todo.filter((i) => rows[i].cells.order.flag?.includes('disagree')).length, not_in_text: 0, src,
+    choices: ['ABCD', 'CDAB', 'BADC', 'DCBA'], allow_blank: !read[0], gsig: `g${pending.filter((p) => p.field === 'order').map((p) => p.sig).join('')}` }]
+}
 let jobs = null
 const all = () => (jobs ||= [J(401, '三相电表通讯协议 V2.1（示例）.pdf', 'need_review', 1, { scope: '12-15', ...DONE() }), J(402, '导轨表寄存器表.xlsx', 'running', 0.02),
   J(403, '扫描版说明书.pdf', 'failed', 30, { error: '文件里没有抽到文字（扫描件或图片暂不支持），请传文字版' }), J(404, '旧版点表.csv', 'cancelled', 52)])
@@ -37,7 +56,7 @@ function reviewOf(x) {
     const r = JSON.parse(JSON.stringify(r0)), issues = [], add = (code, level, field, msg) => issues.push({ code, level, row: i, field, msg })
     for (const f of FS) if (done[`${i}:${f}`] && 'v' in done[`${i}:${f}`]) { const { flag, ...c } = r.cells[f]; r.cells[f] = { ...c, v: done[`${i}:${f}`].v, edited: true } }   // eslint-disable-line no-unused-vars
     if (['w'].includes(val(r, 'rw'))) { add('write_only', 'skip', 'rw', '写寄存器，不导入（平台只读，网关只发 03 / 04）'); return { ...r, issues, point: null } }
-    const t = val(r, 'type'), key = val(r, 'key'), point = { key: key || `x_row${i + 1}`, addr: Number(val(r, 'addr')), fc: 3, type: t, unit: val(r, 'unit') || '', scale: Number(val(r, 'scale') ?? 1) }
+    const t = val(r, 'type'), key = val(r, 'key'), point = { order: val(r, 'order'), key: key || `x_row${i + 1}`, addr: Number(val(r, 'addr')), fc: 3, type: t, unit: val(r, 'unit') || '', scale: Number(val(r, 'scale') ?? 1) }
     if (!TYPES.includes(t)) add('type_missing', 'error', 'type', t ? `数据类型「${t}」认不出，请改成 ${TYPES.join(' / ')}` : '没写数据类型，请补上')
     if (!/^(0x[0-9a-f]+|\d+)$/i.test(val(r, 'addr') || '')) add('addr_bad', 'error', 'addr', '地址认不出，请补上')
     if (WIDE.includes(t) && !val(r, 'order')) add('order_missing', 'warn', 'order', '字节序原文没写：存成草稿后按表里别的行的字节序，都没写就按网关默认 ABCD 读，请核对手册或改成具体字节序')
@@ -51,10 +70,15 @@ function reviewOf(x) {
       if (ws.length || fl) { const sig = String([...JSON.stringify([ws, fl, FS.map((g) => val(r, g))])].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7)); if (done[`${i}:${f}`]?.sig !== sig) pending.push({ row: i, field: f, sig }) } }
     errors.push(...r.issues.filter((y) => y.level === 'error'))
   })
-  return { status: x.status, rows, issues: [], review: x.review || {}, pending, errors }
+  return { status: x.status, rows, issues: [], review: x.review || {}, pending, errors, cards: cardOf(rows, pending) }
 }
-function reviewPost(x, cells) {
+function reviewPost(x, cells, card) {
   if (x.status !== 'need_review') return err(409, `任务是 ${x.status}，只有等人确认（need_review）的任务能确认`, 'conflict')
+  if (card) {
+    const s = reviewOf(x), c = s.cards[0]
+    if (c?.gsig !== card.gsig) return err(409, '这张卡已变化或已确认过，请刷新', 'conflict')
+    cells = card.v === c.read ? s.pending.filter((p) => p.field === 'order' && c.rows.includes(p.row)) : c.rows.map((row) => ({ row, field: 'order', v: card.v }))
+  }
   const done = { ...(x.review?.cells || {}) }, k = (c) => `${c.row ?? '*'}:${c.field}`
   for (const c of cells) if ('v' in c) done[k(c)] = { v: c.v }
   const p = reviewOf({ ...x, review: { cells: done } }).pending
@@ -94,7 +118,7 @@ export function importApi(method, p, q, body, me) {
     Object.assign(x, { status: 'cancelled', finished_at: iso(Date.now()) }); return ok(brief(x))
   }
   if ((m[2] === 'review' || m[2] === 'draft') && !x.result) return err(409, 'AI 还没整理完', 'conflict')
-  if (m[2] === 'review') return method === 'POST' ? reviewPost(x, body?.cells || []) : ok(reviewOf(x))
+  if (m[2] === 'review') return method === 'POST' ? reviewPost(x, body?.cells || [], body?.card) : ok(reviewOf(x))
   if (m[2] === 'draft') return draftPost(x, body)
   return ok(full(x))
 }

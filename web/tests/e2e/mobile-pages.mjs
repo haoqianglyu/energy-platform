@@ -331,6 +331,8 @@ export const PAGES = [
   { app: 'admin', path: '/models/2', name: '管理 型号详情·AI 导入', storage: AI, viewports: W360, ready: '[data-testid=import-list]', strict: ['[data-testid=profile-imports]'] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情·AI 导入·上传', storage: AI, viewports: W360, ready: '[data-testid=import-agree]', strict: ['[data-testid=import-dialog]'], steps: [{ click: '[data-testid=import-new]' }] },
   { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·等核对', storage: AI, viewports: W360, ready: '[data-testid=import-review]', strict: ['[data-testid=import-page]'] },
+  { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·等核对·字节序卡', storage: { ...AI, 'newco.mockImportCards': '1', 'newco.mockImportOrder': '1' }, viewports: W360, ready: '[data-testid=order-card-ok]', strict: ['[data-testid=import-page]'],
+    steps: [{ click: '[data-testid=order-pick-CDAB]' }] },
   { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·核对一行', storage: AI, viewports: W360, ready: '[data-testid=source]', strict: ['[data-testid=review-detail-1]'], steps: [{ click: '[data-testid=review-open-1]' }] },
   { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·不用核对的格', storage: AI, viewports: W360, ready: '[data-testid=cell-type]', strict: ['[data-testid=review-detail-4]'], steps: [{ click: '[data-testid=review-open-4]' }] },
   { app: 'admin', path: '/models/2/imports/401', name: '管理 AI 导入·AI 漏掉的一行', storage: AI, viewports: W360, ready: '[data-testid=source]', strict: ['[data-testid=review-detail-6]'], steps: [{ click: '[data-testid=review-open-6]' }] },
