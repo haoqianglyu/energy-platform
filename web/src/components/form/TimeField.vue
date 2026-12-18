@@ -22,5 +22,5 @@ function commit(e) {
 
 <template>
   <SuggestInput :model-value="text" :options="options" :limit="48" v-bind="$attrs" :class="['tabular-nums', props.class]" inputmode="numeric" maxlength="5" placeholder="00:00"
-    @update:model-value="onText" @change="commit" @keydown.enter="commit" @focusout="commit" />
+    @update:model-value="onText" @change="commit" @keydown.enter="(e) => !e.isComposing && e.keyCode !== 229 && commit(e)" @focusout="commit" />
 </template>

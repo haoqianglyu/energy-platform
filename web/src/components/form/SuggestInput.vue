@@ -18,7 +18,7 @@ const all = computed(() => props.options.map((o) => (o != null && typeof o === '
 const shown = computed(() => {
   const q = typed.value ? String(model.value ?? '').trim().toLowerCase() : ''
   const l = q ? all.value.filter((o) => o.value.toLowerCase().includes(q) || o.label.toLowerCase().includes(q)) : all.value
-  return l.slice(0, props.limit)
+  return q ? l.slice(0, props.limit) : l   // 没打字时列全部（当前值在后面也能滚到）；打字筛的结果最多 limit 条
 })
 const isOpen = computed(() => open.value && shown.value.length > 0)
 const inputEl = () => wrap.value?.querySelector('input')
