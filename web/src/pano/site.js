@@ -307,6 +307,10 @@ function carGeo() {
 /** 高架路面贴图：沥青 + 车道线（中央隔离带两侧各 3 条车道，虚线 6 m 实 9 m 空）。一张贴图管 30 m（= 一个灯距）；
  *  另出一张发光图：中间一圈暖色灯光池（路灯照在路面上）+ 淡淡的车道线 */
 export const DECK_TILE = 30
+/** 路灯灯头离中线的横向距离 = 发光图里光池中心离中线的距离（灯在光池正上方） */
+export const DECK_LAMP = 5.5
+/** 高架车道：[离中线的横向偏移 m, 方向]，两侧各 3 条、对向行驶 */
+export const DECK_LANES = [[-10.4, 1], [-6.6, 1], [-2.9, 1], [2.9, -1], [6.6, -1], [10.4, -1]]
 export function deckTexture() {
   const W = 256, H = 1024, k = W / ELEVATED.width, mid = ELEVATED.width / 2, kv = H / DECK_TILE
   const r = rng(5)
@@ -324,7 +328,7 @@ export function deckTexture() {
   const light = canvas(W / 2, H / 2, (g) => {
     g.fillStyle = '#000'; g.fillRect(0, 0, W / 2, H / 2); g.save(); g.scale(0.5, 0.5)
     for (const s of [-1, 1]) {
-      const cx = (mid + s * 5.5) * k, cy = H / 2, gr = g.createRadialGradient(cx, cy, 0, cx, cy, 15 * kv)
+      const cx = (mid + s * DECK_LAMP) * k, cy = H / 2, gr = g.createRadialGradient(cx, cy, 0, cx, cy, 15 * kv)
       gr.addColorStop(0, 'rgba(255,196,130,0.55)'); gr.addColorStop(0.5, 'rgba(255,186,120,0.18)'); gr.addColorStop(1, 'rgba(255,180,110,0)')
       g.fillStyle = gr; g.fillRect(0, 0, W, H)
     }
@@ -342,8 +346,9 @@ function buildElevated(M) {
   // 路面（贴车道线 + 灯光池）
   const dt = deckTexture(), tiles = len / DECK_TILE
   for (const t of [dt.map, dt.emissiveMap]) t.repeat.set(1, tiles)
-  const road = new THREE.MeshStandardMaterial({ ...dt, roughness: 0.82, emissive: 0xffffff, emissiveIntensity: 1 })
-  B.add(road, new THREE.PlaneGeometry(width - 0.6, len).rotateX(-Math.PI / 2).rotateY(ang).translate(cx, h + 0.72, cz))
+  // 路面比桥面盒子顶面（h + 0.7）高 8 cm，再加 polygonOffset：俯视那么远也不闪
+  const road = new THREE.MeshStandardMaterial({ ...dt, roughness: 0.82, emissive: 0xffffff, emissiveIntensity: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+  B.add(road, new THREE.PlaneGeometry(width - 0.6, len).rotateX(-Math.PI / 2).rotateY(ang).translate(cx, h + 0.78, cz))
   // 两侧防撞墙、中央隔离墩
   for (const o of [width / 2, -width / 2]) { const [x, , z] = at(0.5, o, 0); B.add(M.concrete, box(0.5, 1.1, len, x, h + 1.25, z, ang)) }
   B.add(M.concrete, box(0.6, 0.9, len, cx, h + 1.15, cz, ang))
@@ -360,10 +365,9 @@ function buildElevated(M) {
     const t = 1 - (i + 0.5) / tiles, [x, , z] = at(t, 0, 0), top = h + 1.6 + 10
     B.add(M.pole, new THREE.CylinderGeometry(0.12, 0.2, 10, 8).translate(x, h + 1.6 + 5, z))
     for (const s of [-1, 1]) {
-      const ax = x + nx * s * 2.2, az = z + nz * s * 2.2
-      B.add(M.pole, box(0.1, 0.1, 4.4, x + nx * s * 1.1, top - 0.1, z + nz * s * 1.1, ang + Math.PI / 2))
-      B.add(M.lamp, box(0.4, 0.14, 1.0, ax + nx * s * 0.9, top - 0.2, az + nz * s * 0.9, ang + Math.PI / 2))
-      lamps.push([ax + nx * s * 0.9, top - 0.35, az + nz * s * 0.9])
+      B.add(M.pole, box(0.1, 0.1, DECK_LAMP, x + nx * s * DECK_LAMP / 2, top - 0.1, z + nz * s * DECK_LAMP / 2, ang + Math.PI / 2))
+      B.add(M.lamp, box(0.4, 0.14, 1.0, x + nx * s * DECK_LAMP, top - 0.2, z + nz * s * DECK_LAMP, ang + Math.PI / 2))
+      lamps.push([x + nx * s * DECK_LAMP, top - 0.35, z + nz * s * DECK_LAMP])
     }
   }
   return { B, ang, len, cx, cz, lamps }
@@ -373,7 +377,7 @@ function buildElevated(M) {
 function traffic() {
   const r = rng(77), lanes = []
   const { a, b, h } = ELEVATED, dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, nx = uz, nz = -ux
-  for (const [off, dir] of [[-10.4, 1], [-6.6, 1], [-2.9, 1], [2.9, -1], [6.6, -1], [10.4, -1]]) lanes.push({ o: [a[0] + nx * off, h + 1.4, a[1] + nz * off], u: [ux, 0, uz], len, dir, n: 12, v: 20 + Math.abs(off) * 0.6 + r() * 6 })
+  for (const [off, dir] of DECK_LANES) lanes.push({ o: [a[0] + nx * off, h + 1.4, a[1] + nz * off], u: [ux, 0, uz], len, dir, n: 12, v: 20 + Math.abs(off) * 0.6 + r() * 6 })
   const st = SITE.street
   for (const [z, dir] of [[st.z0 + 4, 1], [st.z0 + 11, 1], [st.z1 - 11, -1], [st.z1 - 4, -1]]) lanes.push({ o: [-420, 0.7, z], u: [1, 0, 0], len: 840, dir, n: 5, v: 12 + r() * 4 })
   const cars = []
@@ -398,7 +402,7 @@ function traffic() {
   }
   update(0)
   const g = new THREE.Group(); g.add(white, red)
-  return { group: g, update }
+  return { group: g, update, lanes }
 }
 
 // ---------- 邻厂、远处城市灯 ----------
