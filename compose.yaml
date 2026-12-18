@@ -317,6 +317,7 @@ services:
     ports: ["80:80", "443:443"]
     volumes:
       - caddydata:/data
+      - /opt/caddy-sites:/etc/caddy/sites:ro   # 服务器本地的独立站点（见 Caddyfile 末尾）；在 /opt/newco 外面，deploy.sh 的 rsync --delete 碰不到；没有时 docker 建空目录
     depends_on: [api]
     mem_limit: 64m
     logging: *logging

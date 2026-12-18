@@ -137,3 +137,7 @@
 http://{$SERVER_IP} {
 	redir https://{$SITE_DOMAIN}{uri} 302
 }
+
+# 这台机器上另外的独立站点（不属于刻度云）：配置只放在服务器本地 /opt/caddy-sites/*.caddy，compose 只读挂进来；
+# 仓库里不写域名和内容。目录空着或没有文件时什么都不加。改了以后 caddy validate 再 caddy reload。
+import /etc/caddy/sites/*.caddy

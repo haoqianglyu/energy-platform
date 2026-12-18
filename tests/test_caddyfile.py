@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -74,6 +75,29 @@ class CaddyfileTest(unittest.TestCase):
             "data.keducloud.com.cn": ["control.keducloud.com.cn"],
             "control.keducloud.com.cn": ["data.keducloud.com.cn"],
         })
+
+    def test_local_sites_imported_from_outside_repo(self):
+        """服务器本地的独立站点：Caddyfile 引入、compose 只读挂载，目录在 /opt/newco 外面（deploy.sh 的 rsync --delete 碰不到）"""
+        self.assertIn("\nimport /etc/caddy/sites/*.caddy\n", CADDYFILE.read_text())
+        compose = (CADDYFILE.parents[2] / "compose.yaml").read_text()
+        caddy = re.search(r"^  caddy:\n(.*?)^    mem_limit", compose, re.S | re.M).group(1)
+        self.assertRegex(caddy, r"(?m)^      - /opt/caddy-sites:/etc/caddy/sites:ro\b")
+
+    @unittest.skipUnless(shutil.which("caddy"), "本机没装 caddy：只做上面的文本检查")
+    def test_local_sites_add_only_their_own_host(self):
+        """没有本地站点时和原来一样；放一个进去，只多出它自己，六个刻度云站点不变"""
+        def hosts(directory):
+            conf = Path(directory) / "Caddyfile.test"
+            conf.write_text(CADDYFILE.read_text().replace("/etc/caddy/sites", directory))
+            r = subprocess.run(["caddy", "adapt", "--config", str(conf), "--adapter", "caddyfile"], capture_output=True, text=True,
+                               timeout=30, env={**os.environ, "SITE_DOMAIN": "iot.example.com", "SERVER_IP": "1.2.3.4"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return sorted(rt["match"][0]["host"][0] for rt in json.loads(r.stdout)["apps"]["http"]["servers"]["srv0"]["routes"])
+        with tempfile.TemporaryDirectory() as d:
+            before = hosts(d)
+            self.assertEqual(len(before), 6)
+            (Path(d) / "x.caddy").write_text("other.example.com {\n\trespond ok\n}\n")
+            self.assertEqual(hosts(d), sorted(before + ["other.example.com"]))
 
 
 if __name__ == "__main__":
