@@ -95,9 +95,9 @@ for (const h of document.querySelectorAll('.chap h1, .chap h2')) {
 </script></body></html>`
 const tmp = path.join(os.tmpdir(), `kd-manual-${mode}-${process.pid}.html`)   // 不写进仓库；图片靠 <base> 找回 docs/manual/
 fs.writeFileSync(tmp, page)
-const b = await chromium.launch(), p = await b.newPage()
-let problems = 0
+let problems = 0, b
 try {
+b = await chromium.launch(); const p = await b.newPage()
 await p.goto(pathToFileURL(tmp).href, { waitUntil: 'load' })
 await p.evaluate(() => Promise.all([...document.images].map((i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r }))))
 const bad = await p.evaluate(() => [...document.images].filter((i) => !i.naturalWidth).map((i) => i.getAttribute('src')))
@@ -110,6 +110,6 @@ const over = await p.evaluate(() => { const W = document.body.clientWidth + 1
 if (over.length) { problems++; console.error('超出版心：\n' + over.join('\n')) }
 await p.pdf({ path: out, preferCSSPageSize: true, printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>',
   footerTemplate: `<div style="width:100%;font-size:${M ? 7 : 8}px;color:#8a94a3;font-family:'PingFang SC',sans-serif;padding:0 ${M ? '7mm' : '16mm'};display:flex;justify-content:space-between"><span>${title} · ${date}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>` })
-} finally { await b.close(); fs.rmSync(tmp, { force: true }) }
+} finally { await b?.close(); fs.rmSync(tmp, { force: true }) }
 if (problems) { console.error('有问题，PDF 已出但请先修：', out); process.exit(1) }
 console.log('ok', out)
