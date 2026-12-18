@@ -34,7 +34,8 @@ def load_conf(path: str) -> Conf:
         url = (o.get("base_url") or f"https://{m['host']}").rstrip("/")
         if not url.startswith("https://"):
             raise ValueError("ota.base_url 必须是 https")
-        return Conf(o.get("enabled") is True, c["gateway_id"], url, read_text(pub), m.get("ca_file") or "", m)
+        from ..cfgcheck import parse_public_key   # 开通包、configd pubkey 写的是「kid=… public=…」，也认纯 base64 和 PEM
+        return Conf(o.get("enabled") is True, c["gateway_id"], url, parse_public_key(raw) if (raw := read_text(pub)) else "", m.get("ca_file") or "", m)
     except Exception as e:  # noqa: BLE001
         log.error("配置 %s 读不了，按没有开启远程升级处理：%s", path, e)
         return Conf(False, "", "", "")

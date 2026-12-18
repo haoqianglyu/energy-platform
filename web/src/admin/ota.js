@@ -65,7 +65,7 @@ export function retryState(r, t) {
 export function phaseText(t) {
   if (t.status !== 'accepted') return ''
   const p = t.report?.progress
-  return { downloading: `下载中${p?.size ? ` ${Math.floor((p.bytes / p.size) * 100)}%` : ''}`, installing: '安装中', baseline: '装好了，等条件合适就切换' }[t.phase] || ''
+  return { downloading: `下载中${p?.size ? ` ${Math.floor((p.bytes / p.size) * 100)}%` : ''}`, installing: '安装中', baseline: '等条件合适（量旧版本、采集程序稳定）再装新版并切换' }[t.phase] || ''
 }
 /** 读数成功率前后对比 */
 export function ratioText(t) {
