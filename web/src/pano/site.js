@@ -383,7 +383,8 @@ export function buildSite({ hi = true } = {}) {
   const crownM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), trunkM = new THREE.MeshStandardMaterial({ color: 0x3a2e25, roughness: 1 })
   const tr2 = rng(3)
   const crowns = instanced(tg.crown, crownM, tp, { colors: () => new THREE.Color().setHSL(0.36 + tr2() * 0.05, 0.18 + tr2() * 0.08, 0.1 + tr2() * 0.04) }); crowns.name = 'trees'
-  root.add(crowns, instanced(tg.trunk, trunkM, tp))
+  const trunks = instanced(tg.trunk, trunkM, tp); trunks.name = 'trunks'
+  root.add(crowns, trunks)
 
   // 路灯：灯杆 + 灯头 + 光晕点
   const lamps = lampPoints()

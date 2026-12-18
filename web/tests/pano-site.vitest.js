@@ -6,7 +6,7 @@ installCanvas()
 const THREE = await import('three')
 const { buildSite } = await import('../src/pano/site.js')
 const { lampPoints, parkingRows } = await import('../src/pano/ground.js')
-const { BUILDINGS, YARD, PARKING } = await import('../src/pano/layout/yanmar.js')
+const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT } = await import('../src/pano/layout/yanmar.js')
 const main = BUILDINGS.find((b) => b.kind === 'plant')
 
 test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭顶单独淡出），10 条采光带都在', () => {
@@ -45,6 +45,20 @@ test('厂区设施都挂进了场景：建筑、屋面、标识、堆场、邻�
   for (const b of BUILDINGS) { const [x0, x1, z0, z1] = b.rect; expect(has(bp, x0, z0) && has(bp, x1, z1), `建筑 ${b.id}`).toBe(true) }
   const yp = corners('yard'), [cx0, cx1, cz0, cz1] = PARKING.carport
   expect(has(yp, cx0, cz0) && has(yp, cx1, cz1), '光伏车棚').toBe(true)
+  // 围墙四角 + 沿街第一段栏杆的端点；每个门的雨棚两角；篮球场围网两角和两个篮圈；红色 V 标 4 块；每棵树都有树干
+  const yp3 = []; s.root.getObjectByName('yard').traverse((o) => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) yp3.push([p.getX(i), p.getY(i), p.getZ(i)]) } })
+  const has3 = (x, y, z, t = 0.1) => yp3.some(([a, b, c]) => Math.abs(a - x) < t && Math.abs(b - y) < t && Math.abs(c - z) < t)
+  const [bx0, bx1, bz0, bz1] = SITE.bounds
+  for (const [x, z] of [[bx0, bz0], [bx1, bz0], [bx0, bz1], [bx1, bz1]]) expect(has(yp, x, z), `围墙角 ${x},${z}`).toBe(true)
+  const firstCut = Math.min(...GATES.map((g) => g.x - g.w / 2))
+  expect(has3(firstCut, 2.3, bz1), '沿街栏杆（顶边）').toBe(true)
+  for (const g of GATES) expect(has(yp, g.x - g.w / 2 - 1, bz1 - 8.5) && has(yp, g.x + g.w / 2 + 1, bz1 - 4.5), `门 ${g.id}`).toBe(true)
+  const [k0, k1, kz0, kz1] = COURT.rect, kcx = (k0 + k1) / 2, kcz = (kz0 + kz1) / 2
+  expect(has3(k0, 3.5, kz0) && has3(k1, 3.5, kz1), '篮球场围网（顶边）').toBe(true)
+  for (const x of [kcx - 13.45, kcx + 13.45]) expect(has3(x - 0.25, 3.05, kcz, 0.05) || has3(x + 0.25, 3.05, kcz, 0.05), `篮圈 x=${x}`).toBe(true)
+  let vLogos = 0; signs.traverse((o) => { if (o.isMesh && o.material.emissive?.getHex() === 0xff2020) vLogos++ })
+  expect(vLogos, '红色 V 标').toBe(4)
+  expect(s.root.getObjectByName('trunks').count, '树干').toBe(s.root.getObjectByName('trees').count)
   const slots = parkingRows().reduce((a, r) => a + r.n, 0)
   expect(s.root.getObjectByName('cars').count).toBeGreaterThan(slots * 0.5)
   s.dispose()
