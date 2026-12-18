@@ -4836,6 +4836,29 @@
         "title": "ChatStep",
         "type": "object"
       },
+      "Checks": {
+        "properties": {
+          "energy": {
+            "description": "总表和分表比过没有：ok 比过了；no_total 没有总表；no_sub 没有分表；incomplete 昨天有表缺数；jumps 昨天有表读数跳变；small 昨天用电不到 10 kWh；pending 项目还在接入",
+            "enum": [
+              "ok",
+              "no_total",
+              "no_sub",
+              "incomplete",
+              "jumps",
+              "small",
+              "pending"
+            ],
+            "title": "Energy",
+            "type": "string"
+          }
+        },
+        "required": [
+          "energy"
+        ],
+        "title": "Checks",
+        "type": "object"
+      },
       "ConfigDetail": {
         "examples": [
           {
@@ -10072,6 +10095,146 @@
           "total"
         ],
         "title": "MaintWindowPage",
+        "type": "object"
+      },
+      "Mismatch": {
+        "properties": {
+          "hint": {
+            "description": "常见原因或怎么处理",
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "description": "条目标识，同一个问题每次相同",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "energy_over 分表之和超过总表；energy_gap 总表比分表多一大块；reject 网关报了平台没配；silent 设备（或整台网关）没数据；points 个别测点没数据",
+            "enum": [
+              "energy_over",
+              "energy_gap",
+              "reject",
+              "silent",
+              "points"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "description": "act 要处理；note 提醒",
+            "enum": [
+              "act",
+              "note"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "reason": {
+            "description": "具体数字",
+            "title": "Reason",
+            "type": "string"
+          },
+          "target": {
+            "$ref": "#/components/schemas/Target",
+            "description": "点过去的对象"
+          },
+          "title": {
+            "description": "一句话说是什么",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "level",
+          "title",
+          "reason",
+          "hint",
+          "target"
+        ],
+        "title": "Mismatch",
+        "type": "object"
+      },
+      "MismatchOut": {
+        "examples": [
+          {
+            "checks": {
+              "energy": "ok"
+            },
+            "computed_at": "2026-12-18T10:00:00+08:00",
+            "items": [
+              {
+                "hint": "网关在线，常见原因：设备断电、通信线松了、设备地址或串口参数不对，或者配置还没下发",
+                "id": "silent:em-03",
+                "kind": "silent",
+                "level": "act",
+                "reason": "最后一次数据是 12-16 08:30",
+                "target": {
+                  "code": "em-03",
+                  "gateway_id": "kd-gw-demo01",
+                  "type": "device"
+                },
+                "title": "3# 电表 没有数据"
+              }
+            ],
+            "pending": false,
+            "station_id": 7,
+            "total": 1,
+            "truncated": false
+          }
+        ],
+        "properties": {
+          "checks": {
+            "$ref": "#/components/schemas/Checks",
+            "description": "哪些核对没做、为什么"
+          },
+          "computed_at": {
+            "description": "什么时候算的（站点时区；60 秒内的请求返回同一次结果）",
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
+          },
+          "items": {
+            "description": "要处理的在前；最多 200 条",
+            "items": {
+              "$ref": "#/components/schemas/Mismatch"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "pending": {
+            "description": "项目还没有任何数据接进来：不列条目",
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          },
+          "total": {
+            "description": "一共多少条",
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "超过 200 条、没有全给",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "station_id",
+          "computed_at",
+          "pending",
+          "checks",
+          "items",
+          "total",
+          "truncated"
+        ],
+        "title": "MismatchOut",
         "type": "object"
       },
       "ModelAsset": {
@@ -19274,6 +19437,51 @@
           "rated"
         ],
         "title": "SyncSpecBody",
+        "type": "object"
+      },
+      "Target": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备位号；网关多报的是上报里写的编号（不可信，当普通文字显示）",
+            "title": "Code"
+          },
+          "gateway_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "网关编号",
+            "title": "Gateway Id"
+          },
+          "type": {
+            "description": "点过去看什么：energy 用能分析（没开通看总功率曲线）；device 这台设备；gateway 这台网关",
+            "enum": [
+              "energy",
+              "device",
+              "gateway"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "code",
+          "gateway_id"
+        ],
+        "title": "Target",
         "type": "object"
       },
       "TotalFigure": {
@@ -38400,7 +38608,7 @@
     },
     "/api/stations": {
       "get": {
-        "description": "当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。\n\n返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,\nsimulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。\n- 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）\n- status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）\n- license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）\n- products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，\n  和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）\n- energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）\n- simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟\n- ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带\n  （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口",
+        "description": "当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。\n\n返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,\nsimulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。\n- 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）\n- status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）\n- license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）\n- products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，\n  和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）\n- energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）\n- simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟\n- mismatch = true：看板出「对不上的数」卡片（DATA_MISMATCH=1 时才带这个字段）\n- ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带\n  （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口",
         "operationId": "stations",
         "parameters": [
           {
@@ -38830,6 +39038,67 @@
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）；预设范围（range）同一项目同样的参数 60 秒内返回缓存结果，自定义 start / end 每次现算。"
+      }
+    },
+    "/api/stations/{station}/mismatches": {
+      "get": {
+        "description": "总表和分表、设备和数据、点表和上报、网关上报和平台配置之间对不上的地方，逐条给原因。\n电量比的是昨天整天；设备和测点看最近 24 小时；刚配不到 1 小时的不算。",
+        "operationId": "mismatches",
+        "parameters": [
+          {
+            "description": "站码或站 id",
+            "in": "path",
+            "name": "station",
+            "required": true,
+            "schema": {
+              "description": "站码或站 id",
+              "title": "Station",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MismatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "description": "没有该站权限"
+          },
+          "404": {
+            "description": "功能未开启（DATA_MISMATCH，feature_disabled）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "对不上的数",
+        "tags": [
+          "总览"
+        ],
+        "x-permission": {
+          "kind": "station",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）；同一项目 60 秒内返回缓存结果。"
       }
     },
     "/api/stations/{station}/twin/layout": {
