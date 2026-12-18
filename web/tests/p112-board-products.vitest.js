@@ -316,3 +316,26 @@ describe('client.js 认 403 product_not_enabled', () => {
     expect(c).toBeTruthy()
   })
 })
+
+describe('全景菜单（有 3D 厂区的项目才有，pano/sites.js）', () => {
+  const PANO = () => ({ ...ST(BOTH), stations: [{ id: 1, code: 'st-a', name: '甲站', path: ['客户', '甲站'], products: BOTH }, { id: 291, code: 'st-49ed6416', name: '洋马农机（无锡）', path: ['洋马', '洋马农机（无锡）'], products: BOTH }] })
+  test('页头：切到洋马项目出「全景」，切回别的项目没了', async () => {
+    stations.value = PANO(); stationId.value = 1
+    const w = await mountAt('/', AppHeader)
+    const items = () => w.findAll('[data-nav]').map((a) => a.attributes('data-nav'))
+    expect(items()).not.toContain('pano')
+    stationId.value = 291; await settle()
+    expect(items()).toContain('pano')
+    stationId.value = 1; await settle()
+    expect(items()).not.toContain('pano')
+  })
+  test('手机：全景不占底栏前 4 格，在「更多」里；切走就没了', async () => {
+    stations.value = PANO(); stationId.value = 291
+    const w = await mountAt('/', MobileTabbar)
+    expect(w.findAll('.tabbar > a').map((a) => a.text())).toEqual(['总览', '监控', '历史', '告警', '更多'])
+    await w.find('[data-testid=tab-more]').trigger('click')
+    expect(w.findAll('.tabbar div a').map((a) => a.text())).toContain('全景')
+    stationId.value = 1; await settle()
+    expect(w.findAll('.tabbar div a').map((a) => a.text())).not.toContain('全景')
+  })
+})
