@@ -10,6 +10,7 @@ import { brandApi, mockBrand as brandBoard } from './mockBrand.js'
 import { twinApi } from './mockTwin.js'
 import { rulesApi } from './mockRules.js'
 import { otaApi } from './mockOta.js'
+import { provisionApi } from './mockProvision.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
 import { freeze2D } from '../twin/state.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
@@ -583,6 +584,7 @@ export function mockAdmin(method, path, body, me) {
     const r = rulesApi(method, p, q, body, me, (sid) => { const st = projDb.stations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent_id) || (me?.customer_side && sid === 31)) }); if (r) return r }
   { const r = importApi(method, p, q, body, me); if (r) return r }   // 点表 AI 导入（P2-30b）
   { const r = otaApi(method, p, q, body, me); if (r) return r }   // 网关远程升级
+  { const r = provisionApi(method, p, q, body, me); if (r) return r }   // 开通包
   { const r = reviewApi(method, p, q, body, me); if (r) return r }   // 型号提交公共库、复制为我的型号（P2-10）
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
   { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)(\/events)?$/), r = m && devcfgAsset(+m[1], me, adminDb.agents, !!m[2],
