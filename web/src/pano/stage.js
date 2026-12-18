@@ -117,11 +117,12 @@ function buildStage(canvas, tier, pixelRatio, track) {
     let any = 0
     for (const [k, s] of roofState) {
       if (s.open !== s.target) s.open = s.target > s.open ? Math.min(1, s.open + dt * 1.2) : Math.max(0, s.open - dt * 1.2)
-      const g = roofs.get(k), op = 1 - s.open
+      const g = roofs.get(k), op = 1 - s.open, inner = interior.zones.get(k)
+      if (!g || !inner) continue   // 屋面分区和车间对不上（改布局时）：不揭这一区，不至于每帧报错
       g.visible = op > 0.001
       for (const m of g.userData.mats) { const tr = op < 0.999; if (m.transparent !== tr) { m.transparent = tr; m.needsUpdate = true } m.opacity = op; m.depthWrite = !tr }
       g.position.y = s.open * 6
-      interior.zones.get(k).visible = s.open > 0.001
+      inner.visible = s.open > 0.001
       any = Math.max(any, s.open)
     }
     shopLight.intensity = any * 0.45
@@ -164,8 +165,8 @@ function buildStage(canvas, tier, pixelRatio, track) {
       return
     }
     const seq = flight.seq, cur = seq[flight.i], nxt = seq[flight.i + 1]
-    if (!nxt) { const d = flight.onDone; flight = null; d?.(); return }
     flight.t += dt
+    if (!nxt) { if (flight.t < cur.hold) { orbitDrift(cur, flight.t); return } const d = flight.onDone; flight = null; d?.(); return }   // 最后一站也停够 hold
     if (flight.t < cur.hold) { orbitDrift(cur, flight.t); return }
     const k = Math.min(1, (flight.t - cur.hold) / nxt.dur), e = ease(k)
     if (k > 0.05 && nxt.open) setOpen(nxt.open)
@@ -183,7 +184,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     return { pos: [tx + dx * Math.cos(a) - dz * Math.sin(a), s.pos[1], tz + dx * Math.sin(a) + dz * Math.cos(a)], target: s.target }
   }
   function orbitDrift(s, t) { const d = driftPos(s, t); lookAt(d.pos, d.target) }
-  controls.addEventListener('start', () => { flight = null })
+  controls.addEventListener('start', () => { const d = flight?.onDone; flight = null; d?.() })   // 用户拖动打断飞行：也算飞完，等着的人别挂住
 
   // 阴影相机跟着视点走（近处阴影清楚，远处也有）
   const snap = new THREE.Vector3()
@@ -223,7 +224,8 @@ function buildStage(canvas, tier, pixelRatio, track) {
     if (!manual) frame(dt)
   }
   renderer.info.autoReset = false
-  resize(); setShot('overview', { instant: true }); loop()
+  resize(); setShot('overview', { instant: true })
+  frame(0); raf = requestAnimationFrame(loop)   // 第一帧同步画：出错直接抛给 createStage（还上下文），不会留下一个每帧报错的循环
 
   return {
     renderer, scene, camera, controls,
