@@ -66,8 +66,8 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
           <p class="mt-1 text-xs text-muted-foreground">已核对：{{ skipped ? '' : '总表和分表（昨天）、' }}设备数据、测点上报、网关多报</p>
         </div>
         <ul v-else class="flex flex-col divide-y rounded-[10px] border">
-          <li v-for="i in rows" :key="i.id" class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 px-3.5 py-3 max-[600px]:grid-cols-[auto_minmax(0,1fr)]" :data-testid="`mismatch-${i.kind}`">
-            <LevelBadge :level="i.level === 'act' ? '要处理' : '提醒'" />
+          <li v-for="i in rows" :key="i.id" class="grid grid-cols-[3.75rem_minmax(0,1fr)_auto] items-start gap-x-3 px-3.5 py-3 max-[600px]:grid-cols-[3.75rem_minmax(0,1fr)]" :data-testid="`mismatch-${i.kind}`">
+            <LevelBadge :level="i.level === 'act' ? '要处理' : '提醒'" class="justify-self-start" />
             <div class="min-w-0">
               <div class="text-sm leading-[22px] font-medium [overflow-wrap:anywhere]">{{ i.title }}</div>
               <div class="mt-0.5 text-[13px] leading-relaxed [overflow-wrap:anywhere]">{{ i.reason }}</div>
