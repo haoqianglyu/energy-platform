@@ -221,6 +221,8 @@ jobs:
       - run: npm run test:mobile
         env:
           MOBILE_CONCURRENCY: "4"   # 同时开 4 页（每页独立的浏览器上下文），见 tests/e2e/mobile-overflow.e2e.mjs 头注释
+      - name: Pano overlay layout at desktop / tablet / phone widths
+        run: npm run test:pano-layout
       - name: Upload screenshots of failing pages
         if: failure()
         uses: actions/upload-artifact@v4

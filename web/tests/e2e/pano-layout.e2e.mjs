@@ -1,0 +1,110 @@
+// 全景悬浮件排版检查：内嵌（/pano）和全屏演示（/pano/show），在常见电脑 / 平板 / 手机宽度下逐个量：
+// ① 悬浮件里的字没有断行（每段文字只占一行）；② 悬浮件两两不重叠；③ 不伸出全景画面、内容没被裁掉；④ 该有的件都在（不能靠藏起来过关）。
+// 手机宽度另外打开统计抽屉再量一遍。mobile-overflow 只量手机视口的横向溢出，中间宽度的断字和重叠量不到，所以单独一份。
+//   cd web && node tests/e2e/pano-layout.e2e.mjs      # 自己起 dev server（CI 跟在 test:mobile 后面跑）
+//   BASE=http://localhost:5173 SHOTS=/tmp/x ...       # 用现成的 dev server；每个组合存一张截图
+//   GPU=1 ...                                          # 本机有显卡时：3D 照常画，截图里有画面（默认停画，只量排版）
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { mkdir } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const SHOTS = process.env.SHOTS || '', FAILED = join(HERE, 'shots-failed')
+const DESKTOP = [[1920, 1080], [1728, 1000], [1536, 730], [1440, 800], [1366, 660], [1280, 640], [1024, 768], [768, 1024]]
+const PHONE = [[390, 844]]
+const MODES = [['embed', '/pano'], ['show', '/pano/show']]
+
+async function devServer() {
+  if (process.env.BASE) return { base: process.env.BASE.replace(/\/$/, ''), stop() {} }
+  const port = await new Promise((res) => { const s = createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)) }) })
+  const env = { ...process.env }; delete env.VITE_API_TARGET
+  const p = spawn(process.execPath, [join(HERE, '../../node_modules/vite/bin/vite.js'), '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { cwd: join(HERE, '../..'), env, stdio: 'ignore' })
+  const base = `http://127.0.0.1:${port}`
+  for (let i = 0; i < 120; i++) {
+    try { if ((await fetch(base + '/')).ok) return { base, stop: () => p.kill() } } catch { /* 还没起来 */ }
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  p.kill(); throw new Error('dev server 60 秒没起来')
+}
+
+/** 在页面里量，返回问题列表（空 = 通过） */
+export const measure = ({ phone, compact, drawer }) => {
+  const root = document.querySelector('.pano'), R = root.getBoundingClientRect(), out = []
+  const seen = (el) => el && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && el.getBoundingClientRect().width > 0
+  const names = { 品牌: '.pn-brand', 页签: '.views', 右上按钮: '.right', 大数字: '.hero .big', 大数字标题: '.hero .cap', 大数字说明: '.hero .line:not(.dim)', 大数字说明2: '.hero .line.dim', 标签: '.chips', 统计面板: '.side', 图例: '.lg', 机位条: '.shots', 更新时间: '.upd' }
+  const must = compact ? ['品牌', '右上按钮', '大数字', '机位条'] : ['品牌', '右上按钮', '大数字', '图例', '机位条', '更新时间']
+  if (drawer) must.push('统计面板')
+  if (![...root.querySelectorAll('.sim')].some(seen)) out.push('没有「模拟数据」标注')
+  const box = {}
+  for (const [n, sel] of Object.entries(names)) {
+    const el = root.querySelector(sel)
+    if (!seen(el)) { if (must.includes(n)) out.push(`${n} 看不见`); continue }
+    let r = el.getBoundingClientRect()
+    if (n.startsWith('大数字')) { const g = document.createRange(); g.selectNodeContents(el); const q = g.getBoundingClientRect(); r = new DOMRect(q.left, r.top, q.width, r.height) }   // 块级文字：宽按字量（不按整行的盒子），高按行高
+    box[n] = r
+    if (r.left < R.left - 1 || r.right > R.right + 1 || r.top < R.top - 1 || r.bottom > R.bottom + 1) out.push(`${n} 伸出画面`)
+    const scrolls = (n === '机位条' && phone) || n === '品牌'   // 手机机位条本来就横滑；品牌名太长用省略号
+    if (!scrolls && el.scrollWidth > el.clientWidth + 1 && el.clientWidth) out.push(`${n} 内容被裁（${el.scrollWidth} > ${el.clientWidth}）`)
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    while (w.nextNode()) {
+      const t = w.currentNode, s = t.nodeValue.trim()
+      if (!s || !seen(t.parentElement) || t.parentElement.closest('.pn-note, svg')) continue
+      const g = document.createRange(); g.selectNodeContents(t)
+      const lines = new Set([...g.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.top)))
+      if (lines.size > 1) out.push(`${n}「${s}」断成 ${lines.size} 行`)
+    }
+  }
+  const ks = Object.keys(box)
+  for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) {
+    const a = box[ks[i]], b = box[ks[j]]
+    if (drawer && [ks[i], ks[j]].includes('统计面板')) continue   // 抽屉本来就盖在画面下半部分上
+    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${ks[i]} 和 ${ks[j]} 重叠`)
+  }
+  return out
+}
+
+const { base, stop } = await devServer()
+const browser = await chromium.launch({ args: process.env.GPU ? ['--use-angle=metal', '--enable-gpu'] : [] })
+let bad = 0, n = 0
+try {
+  // 四个组（电脑 / 手机 × 内嵌 / 全屏）互不相干，各开一页同时量
+  const groups = [[DESKTOP, false], [PHONE, true]].flatMap(([sizes, phone]) => MODES.map(([mode, path]) => ({ sizes, phone, mode, path })))
+  await Promise.all(groups.map(async ({ sizes, phone, mode, path }) => {
+    const ctx = await browser.newContext({ viewport: { width: sizes[0][0], height: sizes[0][1] }, isMobile: phone, hasTouch: phone })
+    await ctx.addInitScript(() => {
+      localStorage.setItem('newco.mock.pano', '1'); localStorage.setItem('newco.station', '291')
+      Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 8 })
+    })
+    // 这里只量 DOM：舞台建好后就停掉 3D 的逐帧绘制。没有显卡的机器（CI）软件渲染 1080p 很慢，画面本身不归这份检查管
+    if (!process.env.GPU) await ctx.addInitScript(() => {
+      const raf = window.requestAnimationFrame.bind(window)
+      window.requestAnimationFrame = (f) => (document.querySelector('.pano[data-ready]') ? 0 : raf(f))
+    })
+    const page = await ctx.newPage()
+    await page.goto(`${base}${path}?q=low`)
+    await page.waitForSelector('.pano[data-ready]', { timeout: 120000 })
+    await page.waitForTimeout(1300)   // 看板页头是异步出来的，内嵌高度每秒重量一次
+    const check = async (w, h, drawer) => {
+      await page.waitForTimeout(300)   // 等换版式、画布跟着改大小
+      const probs = await page.evaluate(measure, { phone, compact: w < 1000, drawer }), tag = `${mode}-${w}${drawer ? '-drawer' : ''}`
+      n++
+      if (probs.length) bad++
+      console.log(`${probs.length ? 'FAIL' : 'ok  '} ${tag}${probs.length ? '\n     ' + probs.join('\n     ') : ''}`)
+      const dir = SHOTS || (probs.length ? FAILED : '')
+      if (dir) { await mkdir(dir, { recursive: true }); await page.screenshot({ path: join(dir, `pano-${tag}.png`) }) }
+    }
+    for (const [w, h] of sizes) {
+      await page.setViewportSize({ width: w, height: h })
+      await check(w, h, false)
+      const toggle = page.getByRole('button', { name: '统计', exact: true })
+      if (w < 1000 && !(await toggle.count())) { bad++; n++; console.log(`FAIL ${mode}-${w} 没有「统计」按钮`) }
+      if (await toggle.count()) { await toggle.click(); await check(w, h, true); await toggle.click() }
+    }
+    await ctx.close()
+  }))
+} finally { await browser.close(); stop() }
+console.log(bad ? `全景排版：${n} 个组合里 ${bad} 个有问题` : `全景排版：${n} 个组合全部通过`)
+process.exit(bad ? 1 : 0)
