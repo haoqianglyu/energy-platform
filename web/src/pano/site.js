@@ -304,22 +304,80 @@ function carGeo() {
 }
 
 // ---------- 高架和车流 ----------
+/** 高架路面贴图：沥青 + 车道线（中央隔离带两侧各 3 条车道，虚线 6 m 实 9 m 空）。一张贴图管 30 m（= 一个灯距）；
+ *  另出一张发光图：中间一圈暖色灯光池（路灯照在路面上）+ 淡淡的车道线 */
+export const DECK_TILE = 30
+/** 路灯灯头离中线的横向距离 = 发光图里光池中心离中线的距离（灯在光池正上方） */
+export const DECK_LAMP = 5.5
+/** 高架车道：[离中线的横向偏移 m, 方向]，两侧各 3 条、对向行驶 */
+export const DECK_LANES = [[-10.4, 1], [-6.6, 1], [-2.9, 1], [2.9, -1], [6.6, -1], [10.4, -1]]
+export function deckTexture() {
+  const W = 256, H = 1024, k = W / ELEVATED.width, mid = ELEVATED.width / 2, kv = H / DECK_TILE
+  const r = rng(5)
+  const lines = (g, a) => {
+    g.fillStyle = `rgba(217,217,210,${a})`
+    for (const x of [1.0, ELEVATED.width - 1.0, mid - 1.0, mid + 1.0]) g.fillRect(x * k - 1.5, 0, 3, H) // 实线：两侧边线、隔离带边线
+    for (const o of [4.75, 8.5]) for (const x of [mid - o, mid + o]) for (const y0 of [0, 15]) g.fillRect(x * k - 1.5, y0 * kv, 3, 6 * kv)
+  }
+  const col = canvas(W, H, (g) => {
+    g.fillStyle = '#2b2d2f'; g.fillRect(0, 0, W, H)
+    for (let i = 0; i < 2800; i++) { const v = 34 + Math.floor(r() * 22); g.fillStyle = `rgb(${v},${v},${v + 2})`; g.fillRect(r() * W, r() * H, 2, 2) }
+    g.fillStyle = 'rgba(0,0,0,0.25)'; for (const o of [-8.5, -4.8, 4.8, 8.5]) g.fillRect((mid + o) * k - 6, 0, 12, H) // 轮迹
+    lines(g, 1)
+  })
+  const light = canvas(W / 2, H / 2, (g) => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, W / 2, H / 2); g.save(); g.scale(0.5, 0.5)
+    for (const s of [-1, 1]) {
+      const cx = (mid + s * DECK_LAMP) * k, cy = H / 2, gr = g.createRadialGradient(cx, cy, 0, cx, cy, 15 * kv)
+      gr.addColorStop(0, 'rgba(255,196,130,0.55)'); gr.addColorStop(0.5, 'rgba(255,186,120,0.18)'); gr.addColorStop(1, 'rgba(255,180,110,0)')
+      g.fillStyle = gr; g.fillRect(0, 0, W, H)
+    }
+    lines(g, 0.12); g.restore()
+  })
+  return { map: tex(col, { aniso: 16 }), emissiveMap: tex(light) }
+}
+
 function buildElevated(M) {
   const B = new Batch(), { a, b, width, h } = ELEVATED
   const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ang = Math.atan2(dx, dz)
-  const cx = (a[0] + b[0]) / 2, cz = (a[1] + b[1]) / 2
+  const cx = (a[0] + b[0]) / 2, cz = (a[1] + b[1]) / 2, ux = dx / len, uz = dz / len, nx = uz, nz = -ux
+  const at = (t, o, y) => [a[0] + dx * t + nx * o, y, a[1] + dz * t + nz * o]
   B.add(M.deck, box(width, 1.4, len, cx, h, cz, ang))
-  B.add(M.concrete, box(0.5, 1.1, len, cx + Math.cos(ang) * width / 2, h + 1.2, cz - Math.sin(ang) * width / 2, ang), box(0.5, 1.1, len, cx - Math.cos(ang) * width / 2, h + 1.2, cz + Math.sin(ang) * width / 2, ang))
-  for (let t = 0; t <= 1; t += 1 / 22) { const x = a[0] + dx * t, z = a[1] + dz * t; B.add(M.concrete, box(2.2, h, 2.2, x, h / 2, z, ang), box(width * 0.7, 1.4, 2.4, x, h - 1, z, ang)) }
-  // 路面下方的地面道路
-  return { B, ang, len, cx, cz }
+  // 路面（贴车道线 + 灯光池）
+  const dt = deckTexture(), tiles = len / DECK_TILE
+  for (const t of [dt.map, dt.emissiveMap]) t.repeat.set(1, tiles)
+  // 路面比桥面盒子顶面（h + 0.7）高 8 cm，再加 polygonOffset：俯视那么远也不闪
+  const road = new THREE.MeshStandardMaterial({ ...dt, roughness: 0.82, emissive: 0xffffff, emissiveIntensity: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+  B.add(road, new THREE.PlaneGeometry(width - 0.6, len).rotateX(-Math.PI / 2).rotateY(ang).translate(cx, h + 0.78, cz))
+  // 两侧防撞墙、中央隔离墩
+  for (const o of [width / 2, -width / 2]) { const [x, , z] = at(0.5, o, 0); B.add(M.concrete, box(0.5, 1.1, len, x, h + 1.25, z, ang)) }
+  B.add(M.concrete, box(0.6, 0.9, len, cx, h + 1.15, cz, ang))
+  // 桥墩：圆柱双柱 + 盖梁，约 38 m 一跨
+  const spans = Math.round(len / 38)
+  for (let i = 0; i <= spans; i++) {
+    const t = i / spans
+    for (const o of [-width * 0.25, width * 0.25]) { const [x, , z] = at(t, o, 0); B.add(M.concrete, new THREE.CylinderGeometry(1.1, 1.25, h - 1.2, 14).translate(x, (h - 1.2) / 2, z)) }
+    const [x, , z] = at(t, 0, 0); B.add(M.concrete, box(width * 0.8, 1.5, 2.6, x, h - 1.4, z, ang))
+  }
+  // 中央隔离带路灯：一个贴图周期一根（灯下正好是路面上的光池），双臂伸向两侧车道
+  const lamps = []
+  for (let i = 0; i < Math.floor(tiles); i++) {
+    const t = 1 - (i + 0.5) / tiles, [x, , z] = at(t, 0, 0), top = h + 1.6 + 10
+    B.add(M.pole, new THREE.CylinderGeometry(0.12, 0.2, 10, 8).translate(x, h + 1.6 + 5, z))
+    for (const s of [-1, 1]) {
+      B.add(M.pole, box(0.1, 0.1, DECK_LAMP, x + nx * s * DECK_LAMP / 2, top - 0.1, z + nz * s * DECK_LAMP / 2, ang + Math.PI / 2))
+      B.add(M.lamp, box(0.4, 0.14, 1.0, x + nx * s * DECK_LAMP, top - 0.2, z + nz * s * DECK_LAMP, ang + Math.PI / 2))
+      lamps.push([x + nx * s * DECK_LAMP, top - 0.35, z + nz * s * DECK_LAMP])
+    }
+  }
+  return { B, ang, len, cx, cz, lamps }
 }
 
 /** 车流灯：高架和沿街两条路上来回跑的车灯点（白色车头灯 + 红色尾灯），每帧更新 */
 function traffic() {
   const r = rng(77), lanes = []
   const { a, b, h } = ELEVATED, dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, nx = uz, nz = -ux
-  for (const [off, dir] of [[-8, 1], [-4.5, 1], [4.5, -1], [8, -1]]) lanes.push({ o: [a[0] + nx * off, h + 1.0, a[1] + nz * off], u: [ux, 0, uz], len, dir, n: 14, v: 22 + r() * 6 })
+  for (const [off, dir] of DECK_LANES) lanes.push({ o: [a[0] + nx * off, h + 1.4, a[1] + nz * off], u: [ux, 0, uz], len, dir, n: 12, v: 20 + Math.abs(off) * 0.6 + r() * 6 })
   const st = SITE.street
   for (const [z, dir] of [[st.z0 + 4, 1], [st.z0 + 11, 1], [st.z1 - 11, -1], [st.z1 - 4, -1]]) lanes.push({ o: [-420, 0.7, z], u: [1, 0, 0], len: 840, dir, n: 5, v: 12 + r() * 4 })
   const cars = []
@@ -344,7 +402,7 @@ function traffic() {
   }
   update(0)
   const g = new THREE.Group(); g.add(white, red)
-  return { group: g, update }
+  return { group: g, update, lanes }
 }
 
 // ---------- 邻厂、远处城市灯 ----------
@@ -375,6 +433,9 @@ export function buildSite({ hi = true } = {}) {
   const yb = buildYardBits(M); yb.B.add(M.pv, yb.carportRoof); root.add(yb.B.build('yard'))
   root.add(buildNeighbors(M).build('neighbors', { cast: false }))
   const el = buildElevated(M); root.add(el.B.build('elevated'))
+  const ehp = new Float32Array(el.lamps.flat()), ehg = new THREE.BufferGeometry(); ehg.setAttribute('position', new THREE.BufferAttribute(ehp, 3))
+  const eh = new THREE.Points(ehg, new THREE.PointsMaterial({ map: glow('255,200,140', 1).map, size: 5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85 }))
+  eh.name = 'elevated-lamps'; root.add(eh)
   const tr = traffic(); tr.group.name = 'traffic'; root.add(tr.group)
   const city = buildCity(); root.add(city.group); disposables.push(city.dispose)
 
