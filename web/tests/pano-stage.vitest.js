@@ -1,7 +1,7 @@
 // 能源全景 4/5：渲染舞台的建和拆（WebGLRenderer 换成记账的桩，其余 three 对象照建）。
 // ① dispose：取消 rAF、放掉 renderer、还 WebGL 上下文（来回进出不会攒到浏览器上限）
 // ② 建到一半出错：先还上下文再抛；③ 低档（手机）：投光灯和主角灯不投影，月光阴影 1024
-// ④ 揭顶：打开的车间屋面淡出、车间内部出现，关上反过来；看不见的车间动画不更新 ⑤ 连续飞行能飞完，被拖动打断也会回调
+// ④ 揭顶：打开的车间屋面淡出、车间内部出现，关上反过来；看不见的车间动画不更新 ⑤ 连续飞行最后一站停够才回调，被拖动打断也会回调 ⑥ 机位切换到位
 import { test, expect, vi, beforeEach } from 'vitest'
 import { installCanvas } from './pano-canvas.js'
 
@@ -32,6 +32,7 @@ installCanvas()
 Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 })
 Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 })
 const { createStage } = await import('../src/pano/stage.js')
+const { SHOTS, FLIGHT } = await import('../src/pano/shots.js')
 const cv = () => document.createElement('canvas')
 beforeEach(() => { R.made.length = 0; R.failSite = false })
 
@@ -76,16 +77,47 @@ test('揭顶：打开的车间屋面淡出、内部出现；关上后反过来',
   st.dispose()
 })
 
-test('连续飞行：一直推进能飞完并回调；中途被拖动打断也回调', () => {
+test('连续飞行：最后一站停够 hold 才回调；中途被拖动打断也回调', () => {
   const st = createStage(cv(), { tier: 'low' })
   st.manual(true)
+  const total = FLIGHT.reduce((a, f, i) => a + (f.hold || 0) + (i ? f.dur : 0), 0), last = FLIGHT[FLIGHT.length - 1].hold || 0
+  expect(last).toBeGreaterThan(0.5)
   const done = vi.fn()
   st.fly(done)
-  for (let i = 0; i < 30 * 60 && !done.mock.calls.length; i++) st.advance(1 / 30)
+  const dt = 1 / 30
+  for (let t = 0; t < total - last / 2; t += dt) st.advance(dt)
+  expect(done, '最后一站还没停够就回调了').not.toHaveBeenCalled()
+  for (let t = 0; t < last + 1; t += dt) st.advance(dt)
   expect(done).toHaveBeenCalledTimes(1)
   const cut = vi.fn()
-  st.fly(cut); st.advance(1 / 30)
+  st.fly(cut); st.advance(dt)
   st.controls.dispatchEvent({ type: 'start' })
   expect(cut).toHaveBeenCalledTimes(1)
+  st.dispose()
+})
+
+test('机位：立即切到位；平滑切换飞完后到位', () => {
+  const st = createStage(cv(), { tier: 'low' })
+  st.manual(true)
+  st.setShot('weld', { instant: true })
+  expect(st.camera.position.toArray().map((v) => +v.toFixed(3))).toEqual(SHOTS.weld.pos)
+  expect(st.controls.target.toArray().map((v) => +v.toFixed(3))).toEqual(SHOTS.weld.target)
+  st.setShot('overview')
+  for (let i = 0; i < 30 * 10; i++) st.advance(1 / 30)
+  expect(st.camera.position.distanceTo({ x: SHOTS.overview.pos[0], y: SHOTS.overview.pos[1], z: SHOTS.overview.pos[2] })).toBeLessThan(SHOTS.overview.pos[1] * 0.1)   // 慢慢环绕漂移，允许一点偏
+  st.dispose()
+})
+
+test('车间动画只在揭顶看得见时更新', () => {
+  const st = createStage(cv(), { tier: 'low' })
+  st.manual(true)
+  const paint = st.scene.getObjectByName('in-paint')
+  let hang = null; paint.traverse((o) => { if (o.isInstancedMesh && o.count === 60) hang = o })
+  const snap = () => Array.from(hang.instanceMatrix.array.slice(0, 16))
+  const a = snap(); for (let i = 0; i < 10; i++) st.advance(1 / 30)
+  expect(snap(), '车间没揭顶，悬挂链不该动').toEqual(a)
+  st.setOpen(['paint']); for (let i = 0; i < 40; i++) st.advance(1 / 30)
+  const b = snap(); st.advance(1 / 30)
+  expect(snap()).not.toEqual(b)
   st.dispose()
 })
