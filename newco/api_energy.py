@@ -99,7 +99,7 @@ _ITEM = {"key": "hvac", "name": "暖通空调", "kwh": 812.4, "share": 0.62, "me
          "estimated": False, "jumps": 0, "meter_code": None, "device_code": None, "avg_kw": None, "parent_id": None}
 _FIG = {"kwh": 1310.2, "meters": 1, "incomplete": False, "coverage": 1.0, "estimated": False, "jumps": 0}
 _BREAKDOWN = {
-    "station_id": 7, "tz": "Asia/Shanghai", "start": "2026-12-09T00:00:00+08:00", "end": "2026-12-09T15:20:00+08:00",
+    "station_id": 7, "tz": "Asia/Shanghai", "computed_at": "2026-12-09T15:20:08+08:00", "start": "2026-12-09T00:00:00+08:00", "end": "2026-12-09T15:20:00+08:00",
     "by": "category", "category": None, "subitem": None,
     "total": {**_FIG, "source": "total_meters"}, "classified": {**_FIG, "kwh": 812.4, "meters": 2},
     "unclassified": {"kwh": 497.8, "over_total": False, "message": None, "incomplete": False},
@@ -111,6 +111,7 @@ class BreakdownOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_BREAKDOWN]})
     station_id: int = _F("项目（站）id")
     tz: str = _F("站点时区（自然日按它切）")
+    computed_at: datetime = _F("什么时候算的（站点时区；预设范围 60 秒内的请求返回同一次结果，时间不变）")
     start: datetime = _F("统计开始（含）")
     end: datetime = _F("统计结束（不含；不晚于现在）")
     by: str = _F("切分方式 category / subitem / device / area / meter")
@@ -127,7 +128,7 @@ class BreakdownOut(BaseModel):
     prev: Prev = _F("上一个同长周期（环比用）")
 
 
-_TREND = {"station_id": 7, "tz": "Asia/Shanghai", "interval": "day", "start": "2026-12-03T00:00:00+08:00",
+_TREND = {"station_id": 7, "tz": "Asia/Shanghai", "computed_at": "2026-12-09T15:20:08+08:00", "interval": "day", "start": "2026-12-03T00:00:00+08:00",
           "end": "2026-12-09T15:20:00+08:00", "buckets": ["2026-12-03T00:00:00+08:00"],
           "series": [{"key": "hvac", "name": "暖通空调", "kwh": [812.4], "incomplete": [False], "over_total": [False]}],
           "total": {"key": "_total", "name": "总用电", "kwh": [1310.2], "incomplete": [False], "over_total": [False]},
@@ -146,6 +147,7 @@ class TrendOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_TREND]})
     station_id: int = _F("项目（站）id")
     tz: str = _F("站点时区")
+    computed_at: datetime = _F("什么时候算的（站点时区；预设范围 60 秒内的请求返回同一次结果，时间不变）")
     interval: str = _F("day / hour")
     start: datetime = _F("统计开始（含）")
     end: datetime = _F("统计结束（不含；不晚于现在）")
@@ -287,7 +289,7 @@ def breakdown_data(c, st: dict, tz, now, t0, t1, p0, p1, by: str, category: str 
     items.sort(key=lambda x: (-x["kwh"], x["key"]))
     use = E.pick_total(meters)[0]
     prev = E.agg(use, E.compute(c, use, p0, p1, now, tz))
-    return {"station_id": st["id"], "tz": st["tz"], "start": _iso(t0, tz), "end": _iso(t1, tz), "by": by, "category": category,
+    return {"station_id": st["id"], "tz": st["tz"], "computed_at": _iso(now, tz), "start": _iso(t0, tz), "end": _iso(t1, tz), "by": by, "category": category,
             "subitem": subitem, **s, "items": items,
             "prev": {"start": _iso(p0, tz), "end": _iso(p1, tz), "total_kwh": round(prev.kwh, 3), "incomplete": prev.incomplete}}
 
@@ -382,7 +384,7 @@ def trend_data(c, st: dict, tz, now, t0, t1, interval: str) -> dict:
         unc = [m for m in subs if not m.category]
         if unc:
             series.append(line(E.UNCATEGORIZED, E.NAMES[E.UNCATEGORIZED], unc)[0])
-    return {"station_id": st["id"], "tz": st["tz"], "interval": interval, "start": _iso(t0, tz), "end": _iso(t1, tz),
+    return {"station_id": st["id"], "tz": st["tz"], "computed_at": _iso(now, tz), "interval": interval, "start": _iso(t0, tz), "end": _iso(t1, tz),
             "buckets": [_iso(a, tz) for a, _ in spans], "series": series, "total": total_ln, "no_total": not has_total}
 
 

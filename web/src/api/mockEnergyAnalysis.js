@@ -102,7 +102,7 @@ export function mockEnergyBreakdown(q = {}, opt = env()) {
   items.sort((a, b) => b.kwh - a.kwh || (a.key < b.key ? -1 : 1))
   const prevF = 0.94
   return {
-    station_id: 2, tz: 'Asia/Shanghai', start: iso(d0), end: q.range === 'today' || !q.range && !q.start ? iso(d1, 15) : iso(addDays(d1, 1)),
+    station_id: 2, tz: 'Asia/Shanghai', computed_at: new Date().toISOString(), start: iso(d0), end: q.range === 'today' || !q.range && !q.start ? iso(d1, 15) : iso(addDays(d1, 1)),
     by, category: by === 'subitem' || by === 'device' ? category : null, subitem: by === 'device' ? subitem : null,
     total: s.total, classified: s.classified, unclassified: s.unclassified,
     no_total: !w.totals.length, no_total_message: w.totals.length ? null : '未配置总表',
@@ -131,6 +131,6 @@ export function mockEnergyTrend(q = {}, opt = env()) {
     const unc = w.subs.filter((m) => !m.category)
     if (unc.length) series.push(line('_uncategorized', '未归类', cell(unc)))
   }
-  return { station_id: 2, tz: 'Asia/Shanghai', interval, start: iso(d0), end: iso(d1, 15), buckets, series,
+  return { station_id: 2, tz: 'Asia/Shanghai', computed_at: new Date().toISOString(), interval, start: iso(d0), end: iso(d1, 15), buckets, series,
     total: line('_total', '总用电', sums.map((s) => s.total.kwh)), no_total: !w.totals.length }
 }
