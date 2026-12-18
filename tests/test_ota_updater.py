@@ -7,7 +7,7 @@ from newco.ota import download, updater
 from newco.ota.env import Conf
 from newco.ota.slots import Slots
 from newco.ota.state import load_state
-from ota_world import GW, KEY, PLAT, Quick, WorldTest, seal
+from ota_world import GW, KEY, PLAT, Killed, Quick, WorldTest, seal
 
 
 class UpdaterTest(WorldTest):
@@ -189,6 +189,9 @@ class UpdaterTest(WorldTest):
         w = self.w
         w.lay.slot("b").mkdir()
         (w.lay.slot("b") / "old").write_text("旧版本")
+        (w.lay.slot("b") / "bin").mkdir()
+        (w.lay.slot("b") / "bin/gateway").write_text("")
+        (w.lay.slot("b") / ".complete").write_text("1" * 64)
         w.lay.fallback_ok.write_text("b\n")
         w.gw.frozen = True
         w.send()
@@ -213,6 +216,55 @@ class UpdaterTest(WorldTest):
             w.send()
             s = self.end(w, "failed", "gateway_unstable")
         self.assertIn("没有应急退路", s["detail"])
+
+    def test_unstable_after_interrupted_install(self):
+        """装包时断电，重启后采集程序一直站不稳：退路其实已经删了，原因里不能说「还在」。"""
+        w = self.w
+        w.lay.slot("b").mkdir()
+        (w.lay.slot("b") / "old").write_text("旧版本")
+        (w.lay.slot("b") / "bin").mkdir()
+        (w.lay.slot("b") / "bin/gateway").write_text("")
+        (w.lay.slot("b") / ".complete").write_text("1" * 64)
+        w.lay.fallback_ok.write_text("b\n")
+        fault = w.fault
+
+        def f(step):
+            if step == "unpack" and not getattr(w, "done", False):
+                w.done = True
+                w.gw.frozen = True
+                w.gw.started = w.t         # 断电重启：采集程序也重新起，此后一直站不稳
+                raise Killed(step)
+            fault(step)
+        w.fault = f
+        w.send()
+        s = self.end(w, "failed", "gateway_unstable")
+        self.assertFalse(w.lay.fallback_ok.exists())
+        self.assertIn("没有应急退路", s["detail"])
+
+    def test_reinstalls_same_package_after_power_loss(self):
+        """另一个槽位碰巧就是要装的包（降级回上一版），在装包前的等待里断电：重来时照样装一遍（验签、自检用这次的），不直接切。"""
+        w = self.w
+        w.lay.slot("b").mkdir()
+        (w.lay.slot("b") / "bin").mkdir()
+        (w.lay.slot("b") / "bin/gateway").write_text("")
+        (w.lay.slot("b") / ".complete").write_text(w.sha())
+        n = []
+        install = Slots.install
+
+        def counted(me, *a, **kw):
+            n.append(1)
+            return install(me, *a, **kw)
+        w.gw.frozen = True
+        w.at(200, lambda: setattr(w.gw, "frozen", False))
+
+        def cut():
+            if w.status() and w.status()["phase"] == "baseline" and not n:
+                raise Killed("baseline")
+        w.at(100, cut)
+        with mock.patch.object(Slots, "install", counted):
+            w.send()
+            self.end(w, "committed")
+        self.assertEqual(len(n), 1)
 
     def test_waits_before_install(self):
         """量完基线、能切换了才装包：等的时候另一个槽位没被碰过。"""

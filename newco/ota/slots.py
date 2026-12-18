@@ -108,6 +108,8 @@ class Slots:
             remove_tree(to / ".complete")
             fsync_dir(to)
             raise Failed("selftest", why)
+        if self.st.get("task"):                # 本任务亲手装过：断电重来时只有这样才跳过装包（槽位里碰巧是同一个包不算）
+            self.save(task={**self.st["task"], "installed": True})
         return name
 
     def _drop_new(self) -> None:
@@ -356,8 +358,8 @@ class Slots:
             if self._installed(task):
                 return "baseline"             # 还没建 trial：切换的前提条件重新看一遍再切
             return "install"
-        if phase == "baseline":
-            return "baseline" if self._installed(task) else "install"
+        if phase == "baseline":                # 另一个槽位碰巧就是这个包（降级回上一版）也要重装：验签和自检用这次的
+            return "baseline" if self._installed(task) and task.get("installed") else "install"
         if phase == "installing":
             return "install"
         if phase in ("accepted", "downloading"):

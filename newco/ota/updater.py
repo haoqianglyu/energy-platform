@@ -293,7 +293,7 @@ class Flow:
         if self.slots.st["phase"] != "baseline":
             self.slots.save(phase="baseline")      # 装包前先等切换的全部前提：装包会盖掉另一个槽位，也就是守卫的应急退路
             self.publish()
-        if do := self.hold(installed=False):
+        if do := self.hold():
             return do
         self.waiting = ""
         self.slots.save(phase="installing")
@@ -308,7 +308,7 @@ class Flow:
             return "download"
         return "baseline"
 
-    def hold(self, installed: bool) -> str | None:
+    def hold(self) -> str | None:
         """等到能切换（not_yet() 为 None）才回 None；来了指令回要做的事。采集进程连续 UNSTABLE_S 秒站不稳就放弃：
         在用的版本在反复崩，再等下去守卫也换不回去（装包前）或已经没有退路（装包后）。"""
         since = None
@@ -324,15 +324,20 @@ class Flow:
                 since = self.clock()
             elif self.clock() - since >= UNSTABLE_S:
                 raise Failed("gateway_unstable", "在用的采集程序反复重启或没有健康文件，" + (
-                    "新包已装好但没切换，本机已经没有应急退路，要人看" if installed else "没动另一个槽位，守卫的应急退路还在"))
+                    "没动另一个槽位，守卫的应急退路还在" if self.fallback_left() else "本机已经没有应急退路（另一个槽位已被这次升级动过，或本来就没有），要人看"))
             self.wait_for(why)
             self.nap(TICK_S)
+
+    def fallback_left(self) -> bool:
+        """守卫的应急退路实际还在不在：看磁盘，不看走到了哪一步（装包断电重来、包坏重下时退路都已经删了）。"""
+        to = read_text(self.lay.fallback_ok)
+        return to in ("a", "b") and to != self.lay.cur() and self.lay.complete(to)
 
     def baseline(self) -> str:
         if self.slots.st["phase"] != "baseline":
             self.slots.save(phase="baseline")
         self.publish()
-        if do := self.hold(installed=True):
+        if do := self.hold():
             return do
         h = read_health(self.health)
         self.waiting = ""

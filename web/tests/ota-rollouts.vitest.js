@@ -100,6 +100,7 @@ describe('任务详情', () => {
     expect([st('timeout'), st('timeout', { retry_wait: true }), st('failed', { stage: 3 })]).toEqual(['ok', 'wait', ''])
     expect(retryState({ status: 'done', stage: 2 }, g('a', 1, 'failed'))).toBe('')
     expect(phaseText(g('a', 1, 'accepted', { phase: 'downloading', report: { progress: { bytes: 50, size: 200 } } }))).toBe('下载中 25%')
+    expect(phaseText(g('a', 1, 'accepted', { phase: 'baseline' }))).toBe('等条件合适（量旧版本、采集程序稳定）再装新版并切换')
     expect(ratioText(g('a', 1, 'confirmed', { report: { stats: { baseline: { ratio: 0.998 }, trial: { ratio: 0.961 } } } }))).toBe('读数成功率：升级前 99.8%，升级后 96.1%')
     expect(ratioText(g('a', 1, 'pending', { report: null }))).toBe('')
   })
