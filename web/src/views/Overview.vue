@@ -30,6 +30,8 @@ import SiteCode from '../components/kd/SiteCode.vue'
 import StartsByHour from '../components/kd/StartsByHour.vue'
 import LevelBadge from '../components/kd/LevelBadge.vue'
 import Est from '../components/kd/Est.vue'
+import Fresh from '../components/kd/Fresh.vue'
+import { freshState, serverNow, useTick } from '@/lib/fresh.js'
 import { useAiLatest } from '../components/ai/useAi.js'
 import { patrolState, diagFindings, findingByKey, startsByHour, savingText } from '../ai.js'
 import '../styles/ai.css'
@@ -132,12 +134,17 @@ const siteDesc = computed(() => {
   }
   return out.join(' · ')
 })
+const tick = useTick()
+const LIVE_DOT = { ok: 'bg-success', late: 'bg-warning', dead: 'bg-destructive' }
 const live = computed(() => {
   const x = o.value
   if (!x) return { dot: 'bg-muted-foreground', text: '连接中' }
   if (pending.value) return { dot: 'border border-muted-foreground bg-transparent', text: '等待接入' }
-  if (x.gateway?.online === false) return { dot: 'bg-destructive', text: `网关离线 · 数据截至 ${x.gateway.last_seen ? hms(x.gateway.last_seen) : '—'}` }
-  return { dot: 'bg-success', text: `实时 · 5 s 刷新 · ${hms(x.ts || now.value)}` }
+  if (x.gateway?.online === false) return { dot: 'bg-destructive', text: `网关离线${x.gateway.last_seen ? ` · 数据截至 ${hms(x.gateway.last_seen)}` : ''}`, at: true }
+  // 请求卡住时手里还是上一次的「在线」：点的颜色跟着数据时间走，不和旁边的「没更新」打架
+  tick.value
+  const st = x.gateway?.last_seen ? freshState((serverNow() - Date.parse(x.gateway.last_seen)) / 1000, 'live') : 'dead'
+  return { dot: LIVE_DOT[st], text: st === 'ok' ? '实时 · 5 s 刷新' : '最近一次上报', at: true }
 })
 // 时间范围（页头）：驱动曲线卡。空压站 → TrendPair（近 1 h / 24 h / 昨天 / 7 天，卡内还可选 10 min / 30 天 / 自定义）；场景站 → SceneTrends（24 h / 7 天）
 const trendRange = ref({ key: '1h' })
@@ -314,7 +321,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
     <!-- 页头：面包屑 / 标题 + 站点码（悬停或点一下才显示，SiteCode）/ 描述；右侧实时状态、时间范围、日报 / 诊断报告 -->
     <PageHeader :crumbs="crumbs" current="总览" :title="siteName || '总览'" :desc="siteDesc">
       <template #title><SiteCode :code="siteCode" /></template>
-      <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="off"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
+      <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="off"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}<template v-if="live.at"> · <Fresh :at="o.gateway?.last_seen" no-dot missing empty="超过 1 小时没更新" /></template></span>
       <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
         <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"
@@ -393,7 +400,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
         <section v-if="sc" :class="CARD">
           <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
             <div class="min-w-0"><h2 class="flex items-center gap-2 text-[15px] font-semibold leading-snug">诊断发现<Est /></h2>
-              <p class="mt-0.5 text-[13px] text-muted-foreground">近 24 h · 自动识别<template v-if="sc.findings.length"> · {{ sc.findings.length }} 条</template></p></div>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">近 24 h · 自动识别<template v-if="sc.findings.length"> · {{ sc.findings.length }} 条</template><template v-if="sc.findings_at"> · <Fresh :at="sc.findings_at" tier="diag" /></template></p></div>
           </div>
           <div class="flex flex-col gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">
             <p v-if="!sc.findings.length" class="text-[13px] text-muted-foreground">数据积累中（需要至少 1 h 运行数据）</p>
@@ -454,7 +461,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
         <section v-if="diagF.length" :class="CARD">
           <div class="flex flex-wrap items-start gap-3 px-5 pt-4 max-[600px]:px-4">
             <div class="min-w-0"><h2 class="flex items-center gap-2 text-[15px] font-semibold leading-snug">诊断发现<Est /></h2>
-              <p class="mt-0.5 text-[13px] text-muted-foreground">近 1 h · 自动识别 · {{ diagF.length }} 条</p></div>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">近 1 h · 自动识别 · {{ diagF.length }} 条<template v-if="o?.diag?.computed_at"> · <Fresh :at="o.diag.computed_at" tier="diag" /></template></p></div>
             <span v-if="aiOn" class="ml-auto inline-flex h-[22px] items-center rounded-md border border-ai-line bg-ai-soft px-2 text-xs text-ai">AI 建议均需人工确认</span>
           </div>
           <div class="flex flex-col gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">

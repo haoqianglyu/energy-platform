@@ -7,6 +7,7 @@ import { ref } from 'vue'
 import { notifyUnauthorized } from '../auth.js'
 import { SUSPENDED_TEXT } from '../license.js'
 import { NOT_ENABLED } from '../products.js'
+import { noteServerDate } from '@/lib/fresh.js'
 
 const BASE = import.meta.env.VITE_API_BASE || '/api'
 const TIMEOUT_MS = 2500
@@ -36,8 +37,10 @@ function notifyNotEnabled() {
 async function request(path, init = {}) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), init.timeoutMs || TIMEOUT_MS)
+  const sentAt = Date.now()
   try {
     const res = await fetch(BASE + path, { credentials: 'same-origin', ...init, signal: ctl.signal, headers: { Accept: 'application/json', ...(init.headers || {}) } })
+    noteServerDate(res.headers, sentAt)
     if (res.status === 401) { notifyUnauthorized(); throw new Unauthorized('HTTP 401') }
     if (!res.ok) {
       // 402 = 年费许可停服（newco/license.py）：带上 code，页面显示到期说明而不是报错

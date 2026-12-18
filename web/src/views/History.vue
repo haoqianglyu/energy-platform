@@ -17,6 +17,8 @@ import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst, defaultPicks } from '.
 import { quickRange, bucketText, axisLabel as axisFmt } from '../ranges.js'
 import RangePicker from '../components/RangePicker.vue'
 import PageHeader from '../components/kd/PageHeader.vue'
+import Fresh from '../components/kd/Fresh.vue'
+import { serverNow } from '@/lib/fresh.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
@@ -115,6 +117,7 @@ function cnErr(e) {
 const errRetry = ref(null)   // 出错时「重试」调哪个加载函数
 function retry() { const f = errRetry.value; err.value = ''; errRetry.value = null; f?.() }
 
+const resAt = ref(null)   // 这张图什么时候取的：本页不自动刷新，看「近 1 h / 24 h」时要知道是不是旧图；点一下重取
 async function load() {
   if (stationId.value == null || !selected.value.length) { res.value = null; return }
   const my = ++gen
@@ -130,6 +133,7 @@ async function load() {
     const r = await getHistory(stationId.value, ids, q)
     if (my !== gen) return
     res.value = r
+    resAt.value = { at: serverNow(), live: ['10m', '1h', '24h'].includes(rng.value.key) }
     await nextTick()
     draw()
   } catch (e) {
@@ -290,7 +294,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
         <div class="mt-3 mb-1.5 flex flex-wrap items-center gap-2">
           <span v-for="s in selected" :key="s.id" class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border bg-background pr-1 pl-2 text-xs dark:bg-input/[0.13]" data-testid="picked-chip"><i class="h-[3px] w-3 shrink-0 rounded-full" :style="{ background: swatch(s.id) }"></i><span class="min-w-0 truncate" :title="s.device_name + ' · ' + s.name">{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }}</span> <span class="shrink-0 text-muted-foreground">{{ s.unit }}</span>
             <button type="button" class="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground" :aria-label="`移除 ${s.name}`" @click="selected = selected.filter((x) => x.id !== s.id)"><X class="size-3.5" /></button></span>
-          <span v-if="res" class="ml-auto text-xs text-muted-foreground">聚合 <b class="font-medium text-foreground">{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
+          <span v-if="res" class="ml-auto text-xs text-muted-foreground">聚合 <b class="font-medium text-foreground">{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}<Fresh v-if="resAt?.live" class="ml-1.5" :at="resAt.at" tier="loaded" refreshable :busy="loading" @refresh="load" /></span>
         </div>
         <!-- 口径说明（后端给的 caveat，例：总表已移出，按分表合计）：图例下面单独一行，手机上也看得到，长了自己折行 -->
         <p v-for="s in selected.filter((x) => x.caveat)" :key="s.id + ':caveat'" class="mb-1.5 flex items-start gap-1.5 text-xs leading-snug text-muted-foreground" data-testid="legend-caveat"><i class="mt-[7px] h-[3px] w-3 shrink-0 rounded-full" :style="{ background: swatch(s.id) }"></i><span class="min-w-0">{{ s.name }}：{{ s.caveat }}</span></p>
