@@ -133,12 +133,12 @@ function assembly(zone, out) {
       B.add(M.bench, bx(0.9, 0.06, 0.6, x - 2.2, 0.75, zz), bx(0.06, 0.75, 0.6, x - 2.6, 0.37, zz), bx(0.06, 0.75, 0.6, x - 1.8, 0.37, zz))
       bins.push({ x: x - 2.2, y: 1.0, z: zz, sx: 0.7, sy: 0.4, sz: 0.5, c: r() })
     }
-    for (let x = xa + 10; x < xb; x += 22) { B.add(M.andon, bx(2.4, 0.75, 0.1, x, 5.2, z)); B.add(M.rail, bx(0.04, 4.2, 0.04, x - 1.0, 7.6, z), bx(0.04, 4.2, 0.04, x + 1.0, 7.6, z)) }
-    B.add(M.tray, bx(xb - xa, 0.12, 0.6, (xa + xb) / 2, 8.2, z - 2.4))
+    for (let x = xa + 10; x < xb; x += 22) { B.add(M.andon, bx(2.4, 0.75, 0.1, x, 5.2, z)); B.add(M.rail, bx(0.04, 2.7, 0.04, x - 1.0, 6.9, z), bx(0.04, 2.7, 0.04, x + 1.0, 6.9, z)) }
+    B.add(M.tray, bx(xb - xa, 0.12, 0.6, (xa + xb) / 2, 7.7, z - 2.4))
     // 行车：横跨作业带
     const cx = xb - 1.5 // 行车停在跨端，不挡视线
-    B.add(M.crane, bx(0.8, 0.9, L.band[1] - L.band[0] - 1, cx, 10.2, z), bx(1.3, 0.8, 1.3, cx, 9.5, z + (r() - 0.5) * 8))
-    for (const zz of [L.band[0] + 0.5, L.band[1] - 0.5]) B.add(M.rail, bx(x1 - x0, 0.3, 0.25, (x0 + x1) / 2, 9.4, zz))
+    B.add(M.crane, bx(0.8, 0.9, L.band[1] - L.band[0] - 1, cx, 7.2, z), bx(1.3, 0.8, 1.3, cx, 6.5, z + (r() - 0.5) * 8))
+    for (const zz of [L.band[0] + 0.5, L.band[1] - 0.5]) B.add(M.rail, bx(x1 - x0, 0.3, 0.25, (x0 + x1) / 2, 6.6, zz))
   }
   // 零件超市（靠沿街侧作业带）：成排货架
   for (let z = BANDS[4][0] + 2.5; z < BANDS[4][1] - 3; z += 4.2) racks(B, x0 + 3, x1 - 4, z, bins)
@@ -190,7 +190,7 @@ function welding(zone, out, fx) {
       if (r() < 0.6) people.push({ x: x - w / 2 + 1 + (r() - 0.5) * 0.3, z: zc + d / 2 + 0.35, r: face(1) + (r() - 0.5) * 0.4, pose: r() < 0.5 ? 'tablet' : 'stand', ph: r() * 6 })
       else for (const s of [-1, 1]) people.push({ x: x + 2.6 + s * 0.45, z: zc + d / 2 + 1.6, r: s > 0 ? Math.PI - 0.3 : -0.3, pose: s > 0 ? 'tablet' : 'stand', ph: r() * 6, coat: s > 0 ? COAT.lead : undefined })   // 两个人说话
     }
-    for (const zz of [band[0] + 0.5, band[1] - 0.5]) B.add(M.rail, bx(x1 - x0, 0.5, 0.4, (x0 + x1) / 2, 9.4, zz))
+    for (const zz of [band[0] + 0.5, band[1] - 0.5]) B.add(M.rail, bx(x1 - x0, 0.5, 0.4, (x0 + x1) / 2, 6.6, zz))
     // 除尘风管：每个工位上方一根竖管接到顶部主管
     for (let x = x0 + 9; x < x1 - 6; x += 16) { B.add(M.duct, new THREE.CylinderGeometry(0.3, 0.3, 3, 12).translate(x, 5.8, zc)); B.add(M.duct, bx(2.2, 0.6, 1.6, x, 4.0, zc)) }
     // 工位之间：待焊件料架和托盘
@@ -286,14 +286,14 @@ export const crewsOf = (root) => { const out = []; root.traverse((o) => { if (o.
 /** 生成全部车间。返回 { group, zones: Map(id → Group), update(t) } */
 export function buildInterior() {
   const M = mats(), group = new THREE.Group(); group.name = 'interior'
-  const [x0, x1, z0, z1] = MAIN.rect, H = MAIN.h
+  const x0 = MAIN.rect[0], H = MAIN.h
   // 柱网（每区自己的柱子跟着区显示）+ 高棚灯
   const zones = new Map(), fx = []
-  const builders = { asm: assembly, weld: welding, cut: machining, test: testing, paint: painting }
+  const builders = { asm: assembly, weld: welding, blank: machining, test: testing, paint: painting }
   for (const zn of MAIN.zones) {
     const g = new THREE.Group(); g.name = 'in-' + zn.id; g.visible = false
     const B = new Batch()
-    for (let x = x0; x <= x1 + 0.1; x += 23) if (x >= zn.x[0] - 0.1 && x < zn.x[1] - 0.1 && x > x0 + 1) for (const z of COL_Z) B.add(M.column, bx(0.3, H, 0.4, x, H / 2, z))
+    for (const x of MAIN.halls) if (x >= zn.x[0] && x < zn.x[1] && x > x0) for (const z of COL_Z) B.add(M.column, bx(0.3, H, 0.4, x, H / 2, z))
     // 内墙面（外墙内侧，浅色）
     B.into(g)
     const mine = []; builders[zn.id]?.(zn, g, mine)

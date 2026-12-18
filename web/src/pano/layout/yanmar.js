@@ -32,34 +32,49 @@ export const SITE = {
 // roof：pv = 铺光伏；plain = 不铺；dark = 深色屋面。h = 檐口高度
 export const BUILDINGS = [
   {
-    id: 'main', name: '联合厂房', kind: 'plant', rect: [-128, 126, -85, 69], h: 12.5,
-    // 屋顶 10 条采光带（沿 z 方向），间距 23 m；最西南一跨不铺光伏（涂装）
-    skylights: { first: -114, step: 23, count: 10, width: 3.2, inset: 5 },
-    pvSkip: [[101, 126]],
+id: 'main', name: '联合厂房', kind: 'plant', rect: [-128, 126, -85, 69], h: 8.3, parapet: 1.1,
+    // 11 跨并排（沿 x），每跨宽 23 m、进深 15 个柱距；每跨屋脊上一条通风采光气楼，最右一跨是没有气楼的装车雨棚
+    halls: [-128, -105, -82, -59, -36, -13, 10, 33, 56, 79, 102, 126], bays: 15,
+    slope: 0.05, monitor: { width: 6.9, rise: 1.9, inset: 1 }, // inset = 两头各空几个柱距
+    // 跨之间的内墙（有墙的那几条柱列）：out = 朝外的那面（-1 左、1 右），doors = 第几个柱距开 5 × 4 m 的大门
+    inner: [{ x: -82, out: -1 }, { x: -59, out: -1 }, { x: -13, out: 1 }, { x: 10, out: -1 }, { x: 102, out: 1 }], doors: [1, 5, 9, 13],
     logo: 'e', // 山墙红色 V 标：东北端（e）
-    // 车间分区（沿 x 切）：揭顶按区揭
+    // 车间分区（沿 x 切）：揭顶按区揭。open = 两头敞开、没有墙和门
     zones: [
-      { id: 'cut', name: '下料 · 机加工', x: [-128, -62] },
-      { id: 'weld', name: '焊接', x: [-62, -12] },
-      { id: 'asm', name: '总装', x: [-12, 62] },
-      { id: 'test', name: '试车 · 检验', x: [62, 101] },
-      { id: 'paint', name: '涂装', x: [101, 126] },
+      { id: 'paint', name: '涂装', x: [-128, -82] },
+      { id: 'blank', name: '下料', x: [-82, -59] },
+      { id: 'weld', name: '焊接 · 机加工', x: [-59, -13] },
+      { id: 'road', name: '厂内通道', x: [-13, 10], open: true },
+      { id: 'asm', name: '总装', x: [10, 79] },
+      { id: 'test', name: '试车 · 检验', x: [79, 102] },
+      { id: 'dock', name: '装车雨棚', x: [102, 126], open: true },
     ],
   },
   { id: 'annex', name: '东北附楼', kind: 'shed', rect: [-150, -128, -84, 42], h: 7.5, roof: 'pv' },
-  { id: 'strip', name: '西南长条厂房', kind: 'shed', rect: [156, 175, -86, 69], h: 9, roof: 'plain', logo: 'n' },
+  { id: 'strip', name: '试作车间', kind: 'shed', rect: [156, 175, -86, 69], h: 9, roof: 'plain', logo: 'n' },
   { id: 'store', name: '物料库', kind: 'shed', rect: [177, 201, -86, -22], h: 8.5, roof: 'plain' },
-  { id: 'power', name: '动力房', kind: 'shed', rect: [215, 229, -84, -60], h: 8, roof: 'equip' },
+  { id: 'power', name: '油品库', kind: 'shed', rect: [215, 229, -84, -60], h: 8, roof: 'equip' },
   { id: 'aux1', name: '辅助库房', kind: 'shed', rect: [215, 229, -47, -38], h: 4.5, roof: 'dark' },
   { id: 'aux2', name: '辅助库房', kind: 'shed', rect: [215, 229, -24, -12], h: 4.5, roof: 'plain' },
   { id: 'train', name: '培训中心', kind: 'office', rect: [159, 198, 84, 96.5], h: 9.5, logo: 'n', sign: 'YANMAR' },
-  { id: 'front1', name: '沿街附房', kind: 'shed', rect: [-54, -4, 84, 96.5], h: 5.5, roof: 'dark' },
-  { id: 'front2', name: '沿街附房', kind: 'shed', rect: [-3, 66, 84, 96.5], h: 5.5, roof: 'dark' },
-  { id: 'front4', name: '沿街附房', kind: 'shed', rect: [78, 112, 84, 96.5], h: 4.5, roof: 'plain' },
+  { id: 'front1', name: '事务所', kind: 'shed', rect: [-54, -4, 84, 96.5], h: 5.5, roof: 'dark' },
+  { id: 'front2', name: '食堂', kind: 'shed', rect: [-3, 66, 84, 96.5], h: 5.5, roof: 'dark' },
+  { id: 'front4', name: '动力房', kind: 'shed', rect: [78, 112, 84, 96.5], h: 4.5, roof: 'plain' },
   { id: 'front3', name: '综合楼', kind: 'shed', rect: [-239, -182, 74, 96], h: 8, roof: 'pv' },
   { id: 'gate1', name: '大门门卫', kind: 'brick', rect: [-143, -128, 88, 96], h: 3.6 },
   { id: 'gate2', name: '后门门卫', kind: 'brick', rect: [219, 233, 86, 96], h: 3.6 },
 ]
+
+// 厂内通道：主厂房中间一跨，前后敞开，把沿街主路和厂房背面的路连起来。h = 门洞净高；trucks = 停在里面装卸的货车 [x, z, 朝向]
+export const THROUGH = { rect: [-13, 10, -87, 70], h: 5.7, trucks: [[-8.6, 33, Math.PI / 2], [5.6, -22, -Math.PI / 2]] }
+/** 主厂房各跨 [x0, x1] */
+export const halls = (b) => b.halls.slice(1).map((c, i) => [b.halls[i], c])
+/** 第 i 条横向柱列的 z（0 = 背面山墙，bays = 沿街山墙） */
+export const axisZ = (b, i) => b.rect[2] + (b.rect[3] - b.rect[2]) * i / b.bays
+/** x 落在没有墙和门的敞开跨里 */
+export const openHall = (b, x) => b.zones.some((z) => z.open && x >= z.x[0] && x < z.x[1])
+/** 沿街山墙上的大门（每跨一个，敞开的跨没有）：中心 x，隔一个开着透出灯光 */
+export const frontDoors = (b) => halls(b).filter(([a]) => !openHall(b, a)).map(([a], i) => ({ x: a + 6, open: i % 2 === 0 }))
 
 // 两个门（都在沿街一侧 z = 100）。x = 门洞中心，w = 门洞宽
 export const GATES = [
@@ -100,7 +115,7 @@ export const ROADS = [
   [-166, 236, -98, -87], // 厂房背面
   [-166, -151, -87, 70], // 东北端（停车场与附楼之间）
   [127, 153, -87, 70], // 西南端（厂房与长条厂房之间）
-  [202, 214, -87, -11], // 物料库与动力房之间，通到堆场
+  [202, 214, -87, -11], // 物料库与油品库之间，通到堆场
   [176, 202, -17, -11], // 堆场北沿
   [-126, -110, 82, 100], // 大门进厂
   [205, 217, 82, 100], // 后门进厂

@@ -2,7 +2,7 @@
 // 另画一张「灯光图」当自发光贴图：路灯光池、门口溢光、车间高棚灯光池（静态灯光预先画进去，不放几百盏真灯）。
 import * as THREE from 'three'
 import { canvas, tex, rng, groundDetail } from './textures.js'
-import { SITE, BUILDINGS, ROADS, COURT, PARKING, YARD, GATES, edgeX } from './layout/yanmar.js'
+import { SITE, BUILDINGS, ROADS, COURT, PARKING, YARD, GATES, edgeX, THROUGH, frontDoors } from './layout/yanmar.js'
 
 export const GROUND = { x0: -300, x1: 260, z0: -115, z1: 150 }
 
@@ -27,8 +27,9 @@ export function lampPoints() {
 function spills() {
   const out = []
   const main = BUILDINGS.find((b) => b.id === 'main')
-  const [x0, x1, , z1] = main.rect
-  for (let x = x0 + 30; x < x1 - 10; x += 46) out.push([x, z1 + 4, 9, 8, 0.9]) // 主厂房正面卷帘门
+  const z1 = main.rect[3]
+  for (const d of frontDoors(main)) if (d.open) out.push([d.x, z1 + 4, 9, 8, 0.9]) // 主厂房正面开着的大门
+  for (const z of [THROUGH.rect[2], THROUGH.rect[3]]) out.push([(THROUGH.rect[0] + THROUGH.rect[1]) / 2, z, 14, 10, 0.6]) // 厂内通道两头透出来的光
   for (const g of GATES) out.push([g.x, 101, g.w + 6, 8, 0.9])
   return out
 }
@@ -109,12 +110,18 @@ export function buildGround({ hi = true } = {}) {
     g.fillStyle = '#5c6669'; R(g, [mx0, mx1, mz0, mz1])
     for (let i = 0; i < 1600; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '60,70,70' : '230,235,235'},${r() * 0.05})`; const s = 3 + r() * 30; g.fillRect(X(mx0 + r() * (mx1 - mx0)), Z(mz0 + r() * (mz1 - mz0)), s, s) }
     g.fillStyle = '#d9ad22'
-    for (const zz of [-68, -31, 4, 39]) R(g, [mx0 + 2, mx1 - 2, zz - 0.06, zz + 0.06]), R(g, [mx0 + 2, mx1 - 2, zz + 3.9, zz + 4.02]) // 主通道两侧黄线
-    for (const zn of main.zones) R(g, [zn.x[0] - 0.08, zn.x[0] + 0.08, mz0 + 1, mz1 - 1])
+    const shops = main.zones.filter((zn) => !zn.open)
+    for (const { x: [a, b] } of shops) for (const zz of [-68, -31, 4, 39]) R(g, [a + 1, b - 1, zz - 0.06, zz + 0.06]), R(g, [a + 1, b - 1, zz + 3.9, zz + 4.02]) // 主通道两侧黄线
     g.fillStyle = 'rgba(60,140,110,0.35)'
-    for (const zz of [-64, -27, 8, 43]) R(g, [mx0 + 2, mx1 - 2, zz - 3.9, zz - 0.1]) // 绿色作业区底色（浅）
+    for (const { x: [a, b] } of shops) for (const zz of [-64, -27, 8, 43]) R(g, [a + 1, b - 1, zz - 3.9, zz - 0.1]) // 绿色作业区底色（浅）
+    // 厂内通道：沥青路面一直通到前后两条路，中间虚线、两侧边线
+    const [tx0, tx1, tz0, tz1] = THROUGH.rect
+    g.fillStyle = '#3b3e41'; R(g, THROUGH.rect)
+    g.fillStyle = 'rgba(230,230,220,0.8)'; for (let z = tz0 + 2; z < tz1 - 2; z += 8) R(g, [(tx0 + tx1) / 2 - 0.08, (tx0 + tx1) / 2 + 0.08, z, z + 4])
+    g.fillStyle = '#d9ad22'; for (const x of [tx0 + 1.6, tx1 - 1.6]) R(g, [x - 0.06, x + 0.06, mz0, mz1])
+    g.fillStyle = '#7d7f7c'; R(g, [main.zones.at(-1).x[0] + 0.5, mx1, mz0, mz1]) // 装车雨棚：水泥地
     g.fillStyle = 'rgba(255,255,255,0.38)'; g.textAlign = 'center'; g.textBaseline = 'middle'
-    for (const zn of main.zones) { g.font = `700 ${7 * k}px "PingFang SC",sans-serif`; g.save(); g.translate(X((zn.x[0] + zn.x[1]) / 2), Z(mz1 - (zn.id === 'paint' ? 22 : 13))); g.fillText(zn.name, 0, 0); g.restore() }
+    for (const zn of shops) { g.font = `700 ${Math.min(7, (zn.x[1] - zn.x[0]) * 0.8 / zn.name.length) * k}px "PingFang SC",sans-serif`; g.save(); g.translate(X((zn.x[0] + zn.x[1]) / 2), Z(mz1 - (zn.id === 'paint' ? 22 : 13))); g.fillText(zn.name, 0, 0); g.restore() }
     // 其他建筑底面
     g.fillStyle = '#5c5f60'
     for (const b of BUILDINGS) if (b.id !== 'main') R(g, b.rect)

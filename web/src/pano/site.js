@@ -1,56 +1,15 @@
 // 厂区生成器：读 layout/yanmar.js，生成建筑、围墙、门卫、树、路灯、停车场、篮球场、高架、邻厂、成品堆场。
 // 同材质的静态几何体合并成一块（绘制次数少）；成排重复的东西（车、树、灯、整机）用实例绘制。
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { corrugated, pvRoof, plainRoof, windowBand, glow, wallWash, textTexture, vLogo, canvas, tex, rng } from './textures.js'
 import { crownGeometry, trunkGeometry, leafMaterial } from './trees.js'
-import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS, edgeX } from './layout/yanmar.js'
+import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS, THROUGH, halls, openHall, edgeX } from './layout/yanmar.js'
 import { buildGround, lampPoints } from './ground.js'
 import { machineRows } from './machines.js'
 import { parkedCars, traffic, shine } from './cars.js'
 import { buildCity } from './city.js'
-
-// ---------- 几何工具：贴图坐标按米（同一张平铺贴图在所有楼上尺度一致） ----------
-/** 竖直矩形面：从 (x0,z0) 到 (x1,z1)，高 y0..y1，法线朝 out 一侧。u = 沿墙米数 / su，v = 高度 / sv */
-function wallQuad(x0, z0, x1, z1, y0, y1, su = 4, sv = 4, u0 = 0) {
-  const len = Math.hypot(x1 - x0, z1 - z0)
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute([x0, y0, z0, x1, y0, z1, x1, y1, z1, x0, y1, z0], 3))
-  g.setAttribute('uv', new THREE.Float32BufferAttribute([u0 / su, y0 / sv, (u0 + len) / su, y0 / sv, (u0 + len) / su, y1 / sv, u0 / su, y1 / sv], 2))
-  g.setIndex([0, 1, 2, 0, 2, 3]); g.computeVertexNormals()
-  return g.toNonIndexed()
-}
-/** 盒子四面墙（逆时针一圈，法线朝外） */
-function walls([x0, x1, z0, z1], y0, y1, su, sv) {
-  return [wallQuad(x0, z1, x1, z1, y0, y1, su, sv), wallQuad(x1, z1, x1, z0, y0, y1, su, sv), wallQuad(x1, z0, x0, z0, y0, y1, su, sv), wallQuad(x0, z0, x0, z1, y0, y1, su, sv)]
-}
-/** 翻转面朝向（外墙的内侧面） */
-function flipQuad(g) { const p = g.attributes.position; for (let i = 0; i < p.count; i += 3) { for (const k of [0, 1, 2]) { const a = p.getComponent(i + 1, k); p.setComponent(i + 1, k, p.getComponent(i + 2, k)); p.setComponent(i + 2, k, a) } } g.computeVertexNormals(); return g }
-/** 水平矩形（朝上），uv 按米 / s */
-function flat([x0, x1, z0, z1], y, s = 20) {
-  const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0); g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, y, (z0 + z1) / 2)
-  const p = g.attributes.position, uv = g.attributes.uv
-  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / s, -p.getZ(i) / s)
-  return g.toNonIndexed()
-}
-function box(w, h, d, x, y, z, ry = 0) { const g = new THREE.BoxGeometry(w, h, d); if (ry) g.rotateY(ry); g.translate(x, y, z); return g.toNonIndexed() }
-const clean = (g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); return g.index ? g.toNonIndexed() : g }
-
-/** 按材质收集几何体，最后合并 */
-class Batch {
-  constructor() { this.m = new Map() }
-  add(mat, ...geos) { if (!this.m.has(mat)) this.m.set(mat, []); this.m.get(mat).push(...geos.map(clean)); return this }
-  build(name, { cast = true, receive = true } = {}) {
-    const grp = new THREE.Group(); grp.name = name
-    for (const [mat, arr] of this.m) {
-      if (!arr.length) continue
-      const mesh = new THREE.Mesh(mergeGeometries(arr, false), mat)
-      mesh.castShadow = cast && !mat.transparent; mesh.receiveShadow = receive
-      grp.add(mesh)
-    }
-    return grp
-  }
-}
+import { wallQuad, walls, flat, box, band, Batch } from './geo.js'
+import { plantWalls, plantRoof } from './plant.js'
 
 // ---------- 材质 ----------
 function makeMats() {
@@ -99,44 +58,13 @@ function winMat(seed, lit, warm = true) {
   if (!winMats.has(k)) { const t = windowBand(seed, lit, warm); winMats.set(k, new THREE.MeshStandardMaterial({ map: t.map, emissiveMap: t.emissiveMap, emissive: 0xffffff, emissiveIntensity: 1.25, roughness: 0.15, metalness: 0.6 })) }
   return winMats.get(k)
 }
-/** 一段窗带：沿墙 (x0,z0)→(x1,z1)，离墙 off，高 y0..y1，一张贴图 12 m */
-function band(x0, z0, x1, z1, y0, y1, off = 0.06) {
-  const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), nx = -dz / l, nz = dx / l // 朝外（和 walls() 的绕向一致）
-  const g = wallQuad(x0 + nx * off, z0 + nz * off, x1 + nx * off, z1 + nz * off, y0, y1, 12, 1)
-  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) > y0 + 0.001 ? 1 : 0) // v 0..1
-  return g
-}
-// 注：wallQuad 的 uv.y = y / sv；上面把 v 归一化到 0..1，所以要按原 y 判断：
-function bandFix(g, y0, y1) { const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setY(i, (p.getY(i) - y0) / (y1 - y0)); return g }
-
 // ---------- 建筑 ----------
 function buildBuildings(M, roofs) {
   const B = new Batch()
   for (const b of BUILDINGS) {
     const [x0, x1, z0, z1] = b.rect, h = b.h
     if (b.kind === 'plant') {
-      B.add(M.wall, ...walls(b.rect, 0, h))
-      B.add(M.inner, ...walls([x0 + 0.35, x1 - 0.35, z0 + 0.35, z1 - 0.35], 0, h).map(flipQuad)) // 内墙面（揭顶时看得到）
-      B.add(M.trim, ...walls([x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3], h, h + 1.1, 4, 4)) // 女儿墙
-      B.add(M.inner, ...walls([x0 + 0.35, x1 - 0.35, z0 + 0.35, z1 - 0.35], h, h + 1.1).map(flipQuad))
-      for (const r of [[x0 - 0.3, x1 + 0.3, z0 - 0.3, z0 + 0.35], [x0 - 0.3, x1 + 0.3, z1 - 0.35, z1 + 0.3], [x0 - 0.3, x0 + 0.35, z0, z1], [x1 - 0.35, x1 + 0.3, z0, z1]]) B.add(M.trimLight, flat(r, h + 1.1, 4)) // 墙顶压顶（揭顶时是「剖切边」）
-      B.add(M.trim, ...walls([x0 - 0.05, x1 + 0.05, z0 - 0.05, z1 + 0.05], 0, 0.6, 4, 4)) // 勒脚
-      // 两道窗带（长边）；正面上排第一段空着，墙上是红色 V 标
-      for (const [za, zb, dir] of [[z1, z1, 1], [z0, z0, -1]]) {
-        for (let x = x0 + 4, i = 0; x + 20 < x1; x += 24, i++) {
-          const xa = dir > 0 ? x : x + 20, xb = dir > 0 ? x + 20 : x
-          B.add(winMat(i + (dir > 0 ? 0 : 50), 0.85), bandFix(band(xa, za, xb, zb, 3.2, 4.6), 3.2, 4.6))
-          if (i || dir < 0) B.add(winMat(i + 100, 0.7), bandFix(band(xa, za, xb, zb, 8.6, 10.2), 8.6, 10.2))
-        }
-      }
-      // 正面卷帘门（黄色），隔一个开着透出车间灯光；门上雨棚
-      let n = 0
-      for (let x = x0 + 30; x < x1 - 10; x += 46, n++) {
-        B.add(n % 2 ? M.door : M.doorOpen, box(6, 6, 0.2, x, 3, z1 + 0.1))
-        B.add(M.trim, box(7.2, 0.25, 0.3, x, 6.2, z1 + 0.2), box(0.3, 6.2, 0.35, x - 3.3, 3.1, z1 + 0.18), box(0.3, 6.2, 0.35, x + 3.3, 3.1, z1 + 0.18))
-        B.add(M.trimLight, box(8, 0.2, 2.2, x, 6.8, z1 + 1.1))
-      }
-      for (let z = z0 + 18; z < z1 - 8; z += 40) B.add(M.door, box(0.2, 6, 6, x1 + 0.1, 3, z))
+      plantWalls(B, M, winMat)
     } else if (b.kind === 'office') {
       B.add(M.wallBlue, ...walls(b.rect, 0, h, 3, 3))
       B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], h, h + 0.8, 4, 4))
@@ -144,23 +72,23 @@ function buildBuildings(M, roofs) {
       // 竖向窗：长边一排（冷白）
       for (let x = x0 + 2; x < x1 - 1; x += 3.2) for (let fl = 0; fl < Math.floor((h - 1) / 4); fl++) {
         const y = 1.2 + fl * 4
-        B.add(winMat(Math.floor(x * 7 + fl), 0.55, false), bandFix(band(x, z0, x - 1.6, z0, y, y + 2.4), y, y + 2.4))
+        B.add(winMat(Math.floor(x * 7 + fl), 0.55, false), band(x, z0, x - 1.6, z0, y, y + 2.4))
       }
-      for (let z = z0 + 2; z < z1 - 8; z += 3.2) for (let fl = 0; fl < Math.floor((h - 1) / 4); fl++) { const y = 1.2 + fl * 4; B.add(winMat(Math.floor(z * 5 + fl) + 300, 0.5, false), bandFix(band(x0, z, x0, z + 1.6, y, y + 2.4), y, y + 2.4)) }
-      B.add(winMat(77, 0.9), bandFix(band(x1 - 26, z1, x1 - 6, z1, 0.4, 3.4), 0.4, 3.4)) // 一层大厅
+      for (let z = z0 + 2; z < z1 - 8; z += 3.2) for (let fl = 0; fl < Math.floor((h - 1) / 4); fl++) { const y = 1.2 + fl * 4; B.add(winMat(Math.floor(z * 5 + fl) + 300, 0.5, false), band(x0, z, x0, z + 1.6, y, y + 2.4)) }
+      B.add(winMat(77, 0.9), band(x1 - 26, z1, x1 - 6, z1, 0.4, 3.4)) // 一层大厅
     } else if (b.kind === 'brick') {
       B.add(M.brick, ...walls(b.rect, 0, h, 3, 3))
       B.add(M.trimLight, ...walls([x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3], h, h + 0.5, 4, 4))
       B.add(M.roofDark, flat([x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3], h + 0.5, 8))
-      B.add(winMat(5, 1), bandFix(band(x0 + 1, z1, x1 - 1, z1, 1.0, 2.4), 1.0, 2.4))
-      B.add(winMat(6, 1), bandFix(band(x1, z1 - 1, x1, z0 + 1, 1.0, 2.4), 1.0, 2.4))
+      B.add(winMat(5, 1), band(x0 + 1, z1, x1 - 1, z1, 1.0, 2.4))
+      B.add(winMat(6, 1), band(x1, z1 - 1, x1, z0 + 1, 1.0, 2.4))
     } else {
       const wm = b.roof === 'dark' ? M.wallDark : M.wall
       B.add(wm, ...walls(b.rect, 0, h))
       B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], h, h + 0.6, 4, 4))
       const wy = Math.min(h * 0.45, 3.2)
-      if (x1 - x0 > z1 - z0) for (let x = x0 + 3, i = 0; x + 10 < x1; x += 14, i++) { B.add(winMat(i * 13 + b.h * 10, b.roof === 'dark' ? 0.6 : 0.4), bandFix(band(x, z1, x + 10, z1, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 7 + 400, 0.3), bandFix(band(x + 10, z0, x, z0, wy, wy + 1.3), wy, wy + 1.3)) }
-      else for (let z = z0 + 3, i = 0; z + 10 < z1; z += 14, i++) { B.add(winMat(i * 11 + b.h * 10, 0.45), bandFix(band(x1, z + 10, x1, z, wy, wy + 1.3), wy, wy + 1.3)); B.add(winMat(i * 5 + 450, 0.3), bandFix(band(x0, z, x0, z + 10, wy, wy + 1.3), wy, wy + 1.3)); if (i % 3 === 1) B.add(M.door, box(0.2, 4.5, 5, x1 + 0.1, 2.25, z + 5)) }
+      if (x1 - x0 > z1 - z0) for (let x = x0 + 3, i = 0; x + 10 < x1; x += 14, i++) { B.add(winMat(i * 13 + b.h * 10, b.roof === 'dark' ? 0.6 : 0.4), band(x, z1, x + 10, z1, wy, wy + 1.3)); B.add(winMat(i * 7 + 400, 0.3), band(x + 10, z0, x, z0, wy, wy + 1.3)) }
+      else for (let z = z0 + 3, i = 0; z + 10 < z1; z += 14, i++) { B.add(winMat(i * 11 + b.h * 10, 0.45), band(x1, z + 10, x1, z, wy, wy + 1.3)); B.add(winMat(i * 5 + 450, 0.3), band(x0, z, x0, z + 10, wy, wy + 1.3)); if (i % 3 === 1) B.add(M.door, box(0.2, 4.5, 5, x1 + 0.1, 2.25, z + 5)) }
       for (let z = z0 + 10; z < z1 - 6; z += 30) B.add(M.door, box(0.2, 4.5, 5, x0 - 0.1, 2.25, z))
       const rm = b.roof === 'pv' ? M.pv : b.roof === 'dark' ? M.roofDark : M.roof
       ;(roofs.static ||= []).push([rm, flat(b.rect, h + 0.08, b.roof === 'pv' ? 20 : 8)])
@@ -174,44 +102,14 @@ function buildBuildings(M, roofs) {
   return B
 }
 
-/** 主厂房屋面：按车间分区拆开，揭顶时按区淡出。返回 { group, zones: Map(id → Group) } */
-function buildMainRoof(M) { // eslint-disable-line no-param-reassign
-  const b = BUILDINGS.find((x) => x.kind === 'plant'), [x0, x1, z0, z1] = b.rect, h = b.h + 0.1, sk = b.skylights
-  const group = new THREE.Group(); group.name = 'mainRoof'
-  const zones = new Map()
-  for (const zn of b.zones) {
-    const Bz = new Batch(), [a, c] = zn.x
-    // 每区一套材质副本：揭顶时单独淡出（贴图共用）
-    const C = {}, cl = (m) => (C[m.uuid] ||= m.clone())
-    const M0 = M
-    M = { pv: cl(M0.pv), roof: cl(M0.roof), skylight: cl(M0.skylight), trimLight: cl(M0.trimLight), equip: cl(M0.equip) }
-    const noPv = b.pvSkip.some(([p, q]) => a >= p && c <= q)
-    Bz.add(noPv ? M.roof : M.pv, flat([a, c, z0, z1], h, noPv ? 8 : 20))
-    for (let i = 0; i < sk.count; i++) {
-      const x = sk.first + i * sk.step
-      if (x < a || x > c) continue
-      const w = sk.width, za = z0 + sk.inset, zb = z1 - sk.inset
-      Bz.add(M.skylight, flat([x - w / 2, x + w / 2, za, zb], h + 0.7, 4))
-      Bz.add(M.trimLight, wallQuad(x - w / 2 - 0.4, za, x - w / 2 - 0.4, zb, h, h + 0.7, 4, 4), wallQuad(x + w / 2 + 0.4, zb, x + w / 2 + 0.4, za, h, h + 0.7))
-    }
-    // 屋面风机（一排小圆罩）
-    for (let x = a + 6; x < c - 4; x += 11.5) for (const z of [z0 + 2.2, z1 - 2.2]) Bz.add(M.equip, new THREE.CylinderGeometry(0.45, 0.6, 0.8, 10).translate(x, h + 0.4, z))
-    const g = Bz.build('roof-' + zn.id, { cast: true })
-    g.userData.zone = zn.id; g.userData.mats = Object.values(M)
-    M = M0
-    zones.set(zn.id, g); group.add(g)
-  }
-  return { group, zones }
-}
-
 // ---------- 标识 ----------
 function buildSigns(M) {
   const g = new THREE.Group(); g.name = 'signs'
   const lg = vLogo(), lm = new THREE.MeshStandardMaterial({ map: lg.map, transparent: true, emissive: 0xff2020, emissiveMap: lg.map, emissiveIntensity: 0.9, roughness: 0.4 })
   const add = (mat, w, h, x, y, z, ry) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat); m.position.set(x, y, z); m.rotation.y = ry; g.add(m); return m }
   const main = BUILDINGS.find((b) => b.kind === 'plant')
-  add(lm, 9, 9 / lg.aspect, main.rect[0] + 16, main.h - 2.2, main.rect[3] + 0.08, 0) // 主厂房正面东北角
-  add(lm, 7, 7 / lg.aspect, main.rect[0] - 0.08, main.h - 2.5, 55, -Math.PI / 2)
+  add(lm, 6.5, 6.5 / lg.aspect, main.rect[0] + 14, main.h - 1, main.rect[3] + 0.36, 0) // 主厂房正面东北角
+  add(lm, 6.5, 6.5 / lg.aspect, main.rect[0] - 0.36, main.h - 1, 55, -Math.PI / 2)
   const strip = BUILDINGS.find((b) => b.id === 'strip')
   add(lm, 6, 6 / lg.aspect, (strip.rect[0] + strip.rect[1]) / 2, strip.h - 2, strip.rect[3] + 0.08, 0)
   const tr = BUILDINGS.find((b) => b.id === 'train')
@@ -383,7 +281,7 @@ function buildNeighbors(M) {
     B.add(M.nWall, ...walls(n.rect, 0, n.h))
     B.add(n.roof === 'pv' ? M.pv : n.roof === 'blue' ? M.nRoofBlue : n.roof === 'dark' ? M.roofDark : M.nRoof, flat(n.rect, n.h, n.roof === 'pv' ? 20 : 8))
     B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], n.h, n.h + 0.5))
-    if (r() < 0.8) B.add(winMat(Math.floor(r() * 50) + 500, 0.4), bandFix(band(x0 + 3, z1, Math.min(x1 - 3, x0 + 3 + 12 * Math.floor((x1 - x0 - 6) / 12)), z1, n.h * 0.4, n.h * 0.4 + 1.2), n.h * 0.4, n.h * 0.4 + 1.2))
+    if (r() < 0.8) B.add(winMat(Math.floor(r() * 50) + 500, 0.4), band(x0 + 3, z1, Math.min(x1 - 3, x0 + 3 + 12 * Math.floor((x1 - x0 - 6) / 12)), z1, n.h * 0.4, n.h * 0.4 + 1.2))
   }
   return B
 }
@@ -397,7 +295,7 @@ export function buildSite({ hi = true, env = null } = {}) {
   const B = buildBuildings(M, roofs)
   for (const [m, g] of roofs.static || []) B.add(m, g)
   root.add(B.build('buildings'))
-  const mainRoof = buildMainRoof(M); root.add(mainRoof.group)
+  const mainRoof = plantRoof(M); root.add(mainRoof.group)
   const signs = buildSigns(M); signs.name = 'signs'; root.add(signs)
 
   const yb = buildYardBits(M); yb.B.add(M.pv, yb.carportRoof); root.add(yb.B.build('yard'))
@@ -439,7 +337,7 @@ export function buildSite({ hi = true, env = null } = {}) {
   // 墙面投光（主厂房正面、培训中心）
   const wash = wallWash(), washM = new THREE.MeshBasicMaterial({ map: wash.map, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 })
   const main = BUILDINGS.find((b) => b.kind === 'plant')
-  for (let x = main.rect[0] + 7; x < main.rect[1]; x += 23) { const w = new THREE.Mesh(new THREE.PlaneGeometry(9, 11), washM); w.position.set(x + 11.5, 5.5, main.rect[3] + 0.15); root.add(w) }
+  for (const [a, c] of halls(main)) if (!openHall(main, a)) { const w = new THREE.Mesh(new THREE.PlaneGeometry(9, main.h), washM); w.position.set((a + c) / 2 + 3.5, main.h / 2, main.rect[3] + 0.15); root.add(w) }
   const tc = BUILDINGS.find((b) => b.id === 'train')
   for (const x of [tc.rect[0] + 6, tc.rect[1] - 6]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(10, tc.h - 1), washM); w.position.set(x, (tc.h - 1) / 2, tc.rect[3] + 0.15); root.add(w) }
 
@@ -451,6 +349,8 @@ export function buildSite({ hi = true, env = null } = {}) {
   const yr = rng(61)
   for (const row of YARD.rows) for (let i = 0; i < row.n; i++) { if (yr() < 0.06) continue; (byKind[row.kind] ||= []).push({ x: row.x0 + i * row.gap + (yr() - 0.5) * 0.15, z: row.z + (yr() - 0.5) * 0.3, rot: -Math.PI / 2 + (yr() - 0.5) * 0.06 }) } // 停得不完全齐，偶尔空一个位
   for (const [kind, list] of Object.entries(byKind)) { const g = machineRows(kind, list); g.name = 'yard-' + kind; root.add(g) }
+
+  const inRoad = machineRows('truck', THROUGH.trucks.map(([x, z, rot]) => ({ x, z, rot }))); inRoad.name = 'road-trucks'; root.add(inRoad) // 厂内通道里停着装卸的货车
 
   if (env) shine([tr.fleet, parked], env)
   return {
