@@ -89,7 +89,7 @@ test('dispose：几何体、材质（含各区副本）都放掉；放完能再�
   again.dispose()
 })
 
-test('高架：路面贴车道线、灯光池按灯距平铺；隔离墩、每跨双柱桥墩和盖梁；每 30 m 一根双臂路灯，灯头在光池正上方；6 条对向车道', async () => {
+test('高架：路面贴车道线、灯光池按灯距平铺；隔离墩、每跨双柱桥墩和盖梁；每 30 m 一根双臂路灯，灯头在光池正上方；8 条对向车道', async () => {
   const { ELEVATED } = await import('../src/pano/layout/yanmar.js')
   const { DECK_TILE, DECK_LAMP, DECK_LANES } = await import('../src/pano/site.js')
   const { opsOf } = await import('./pano-canvas.js')
@@ -105,14 +105,14 @@ test('高架：路面贴车道线、灯光池按灯距平铺；隔离墩、每�
   let road = null; el.traverse((o) => { if (o.isMesh && o.material.emissiveMap) road = o })
   expect(road, '路面').toBeTruthy()
   for (const t of [road.material.map, road.material.emissiveMap]) expect(t.repeat.y).toBeCloseTo(len / DECK_TILE, 5)
-  // 颜色图：4 条实线 + 4 条虚线各 2 段（6 m 一段），横向位置对
+  // 颜色图：4 条实线 + 6 条虚线各 2 段（6 m 一段），横向位置对
   const cv = road.material.map.image, W = cv.width, H = cv.height, k = W / width, mid = width / 2
   const marks = opsOf(cv).filter((e) => e.op === 'fillRect' && /^rgba\(217,217,210,1\)$/.test(e.fill))
   const xsOf = (hh) => marks.filter((e) => Math.abs(e.args[3] - hh) < 1).map((e) => (e.args[0] + 1.5) / k).sort((p, q) => p - q)
   expect(xsOf(H)).toEqual([1, mid - 1, mid + 1, width - 1].map((x) => expect.closeTo(x, 3)))
   const dashes = xsOf(H * 6 / DECK_TILE)
-  expect(dashes.length).toBe(8)
-  for (const o of [4.75, 8.5]) for (const x of [mid - o, mid + o]) expect(dashes.filter((d) => Math.abs(d - x) < 0.01).length, `虚线 ${x}`).toBe(2)
+  expect(dashes.length).toBe(12)
+  for (const o of [4.75, 8.5, 12.25]) for (const x of [mid - o, mid + o]) expect(dashes.filter((d) => Math.abs(d - x) < 0.01).length, `虚线 ${x}`).toBe(2)
   // 发光图：两个光池，在贴图正中（沿路方向半个周期）、横向 ±DECK_LAMP
   const lv = road.material.emissiveMap.image, pools = opsOf(lv).filter((e) => e.op === 'radial')
   expect(pools.length).toBe(2)
@@ -147,13 +147,13 @@ test('高架：路面贴车道线、灯光池按灯距平铺；隔离墩、每�
     expect(near(headV, u, v, null, 0.6), `灯 ${i} 灯头`).toBe(true)
   }
 
-  // 车流：高架 6 条车道，偏移各不相同，两侧各 3 条且方向相反
+  // 车流：高架 8 条车道，偏移各不相同，两侧各 4 条且方向相反
   const lanes = s.traffic.lanes.filter((L) => L.o[1] > h)
   expect(lanes.length).toBe(DECK_LANES.length)
   const offs = lanes.map((L) => loc(L.o[0], L.o[2])[1])
-  expect(new Set(offs.map((o) => o.toFixed(2))).size).toBe(6)
-  for (const sgn of [-1, 1]) { const side = lanes.filter((_, i) => Math.sign(offs[i]) === sgn); expect(side.length).toBe(3); expect(new Set(side.map((L) => L.dir)).size).toBe(1) }
-  expect(lanes.filter((L) => L.dir === 1).length).toBe(3)
+  expect(new Set(offs.map((o) => o.toFixed(2))).size).toBe(8)
+  for (const sgn of [-1, 1]) { const side = lanes.filter((_, i) => Math.sign(offs[i]) === sgn); expect(side.length).toBe(4); expect(new Set(side.map((L) => L.dir)).size).toBe(1) }
+  expect(lanes.filter((L) => L.dir === 1).length).toBe(4)
   for (const L of lanes) expect(L.n).toBe(12)
   // 释放：路面两张贴图、路面材质、路灯光晕都放掉
   const eh = s.root.getObjectByName('elevated-lamps')
@@ -172,4 +172,14 @@ test('「高架」机位：在按钮栏里，镜头在高架外侧（和厂区�
   const [px0, px1, pz0, pz1] = PARKING.rect
   expect(sh.target[0]).toBeGreaterThan(px0 - 10); expect(sh.target[0]).toBeLessThan(px1 + 10)
   expect(sh.target[2]).toBeGreaterThan(pz0 - 10); expect(sh.target[2]).toBeLessThan(pz1 + 10)
+})
+
+test('灯杆和树不立在厂内道路、建筑、篮球场里，也不挡门口', async () => {
+  const { treePoints } = await import('../src/pano/site.js')
+  const { ROADS, COURT } = await import('../src/pano/layout/yanmar.js')
+  const rects = [...GATES.map((g) => [g.x - g.w / 2, g.x + g.w / 2, 99, SITE.street.z0]), ...ROADS, COURT.rect, ...BUILDINGS.map((b) => b.rect)]
+  for (const [n, pts] of [['灯', lampPoints()], ['树', treePoints()]]) for (const p of pts) {
+    const hit = rects.find(([a, b, c, d]) => p.x > a && p.x < b && p.z > c && p.z < d)
+    expect(hit, `${n} ${p.x.toFixed(1)},${p.z.toFixed(1)}`).toBeUndefined()
+  }
 })

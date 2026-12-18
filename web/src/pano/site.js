@@ -121,7 +121,7 @@ function buildBuildings(M, roofs) {
       B.add(M.trim, ...walls([x0 - 0.05, x1 + 0.05, z0 - 0.05, z1 + 0.05], 0, 0.6, 4, 4)) // 勒脚
       // 两道窗带（长边），东北端山墙一道
       for (const [za, zb, dir] of [[z1, z1, 1], [z0, z0, -1]]) {
-        for (let x = x0 + 4, i = 0; x < x1 - 8; x += 24, i++) {
+        for (let x = x0 + 4, i = 0; x + 20 < x1; x += 24, i++) {
           const xa = dir > 0 ? x : x + 20, xb = dir > 0 ? x + 20 : x
           B.add(winMat(i + (dir > 0 ? 0 : 50), 0.85), bandFix(band(xa, za, xb, zb, 3.2, 4.6), 3.2, 4.6))
           B.add(winMat(i + 100, 0.7), bandFix(band(xa, za, xb, zb, 8.6, 10.2), 8.6, 10.2))
@@ -140,11 +140,11 @@ function buildBuildings(M, roofs) {
       B.add(M.trim, ...walls([x0 - 0.2, x1 + 0.2, z0 - 0.2, z1 + 0.2], h, h + 0.8, 4, 4))
       B.add(M.roofDark, flat(b.rect, h + 0.05, 8))
       // 竖向窗：长边一排（冷白）
-      for (let x = x0 + 2; x < x1 - 1; x += 3.2) for (let fl = 0; fl < 4; fl++) {
+      for (let x = x0 + 2; x < x1 - 1; x += 3.2) for (let fl = 0; fl < Math.floor((h - 1) / 4); fl++) {
         const y = 1.2 + fl * 4
         B.add(winMat(Math.floor(x * 7 + fl), 0.55, false), bandFix(band(x, z0, x - 1.6, z0, y, y + 2.4), y, y + 2.4))
       }
-      for (let z = z0 + 2; z < z1 - 8; z += 3.2) for (let fl = 0; fl < 4; fl++) { const y = 1.2 + fl * 4; B.add(winMat(Math.floor(z * 5 + fl) + 300, 0.5, false), bandFix(band(x0, z, x0, z + 1.6, y, y + 2.4), y, y + 2.4)) }
+      for (let z = z0 + 2; z < z1 - 8; z += 3.2) for (let fl = 0; fl < Math.floor((h - 1) / 4); fl++) { const y = 1.2 + fl * 4; B.add(winMat(Math.floor(z * 5 + fl) + 300, 0.5, false), bandFix(band(x0, z, x0, z + 1.6, y, y + 2.4), y, y + 2.4)) }
       B.add(winMat(77, 0.9), bandFix(band(x1 - 26, z1, x1 - 6, z1, 0.4, 3.4), 0.4, 3.4)) // 一层大厅
     } else if (b.kind === 'brick') {
       B.add(M.brick, ...walls(b.rect, 0, h, 3, 3))
@@ -163,8 +163,9 @@ function buildBuildings(M, roofs) {
       const rm = b.roof === 'pv' ? M.pv : b.roof === 'dark' ? M.roofDark : M.roof
       ;(roofs.static ||= []).push([rm, flat(b.rect, h + 0.08, b.roof === 'pv' ? 20 : 8)])
       if (b.roof === 'equip') {
-        for (let i = 0; i < 4; i++) { B.add(M.equip, box(5, 2.6, 5, x0 + 5 + i * 6, h + 1.4, z0 + 9)); B.add(M.trim, new THREE.CylinderGeometry(1.9, 1.9, 0.5, 20).translate(x0 + 5 + i * 6, h + 2.9, z0 + 9)) }
-        B.add(M.equip, box(18, 1.4, 3, (x0 + x1) / 2, h + 0.8, z1 - 12), box(1.2, 1.2, 50, x0 + 3, h + 0.7, (z0 + z1) / 2))
+        // 冷却塔 2×2，后面一排机组，靠边一根总管
+        for (let i = 0; i < 4; i++) { const x = (x0 + x1) / 2 + (i % 2 ? 3.2 : -2.4), z = z0 + 4 + (i >> 1) * 6; B.add(M.equip, box(5, 2.6, 5, x, h + 1.4, z)); B.add(M.trim, new THREE.CylinderGeometry(1.9, 1.9, 0.5, 20).translate(x, h + 2.9, z)) }
+        B.add(M.equip, box(x1 - x0 - 5, 1.4, 3, (x0 + x1) / 2 + 0.5, h + 0.8, z1 - 5), box(1, 1, z1 - z0 - 2, x0 + 1, h + 0.6, (z0 + z1) / 2))
       }
     }
   }
@@ -286,11 +287,12 @@ function treeGeos() {
   const trunk = new THREE.CylinderGeometry(0.16, 0.25, 4.2, 6).translate(0, 2.1, 0)
   return { crown, trunk }
 }
-function treePoints() {
-  const pts = [], r = rng(31)
-  for (let x = -255; x <= 255; x += 8.5) { pts.push({ x: x + r() * 2, z: 103 + r() }); pts.push({ x: x + 4 + r() * 2, z: 140 + r() }) }
-  for (let x = -235; x <= 236; x += 9) if (!GATES.some((g) => Math.abs(g.x - x) < g.w / 2 + 3)) pts.push({ x: x + r() * 2, z: 98 + r() * 1.2, s: 0.7 })
-  for (let z = -95; z < 60; z += 10) pts.push({ x: -158 + r(), z, s: 0.75 }) // 厂内樱花树（冬天是暗绿冠，春天换花色）
+/** 行道树、厂内树的位置（[x, z]，s = 大小） */
+export function treePoints() {
+  const pts = [], r = rng(31), inGate = (x) => GATES.some((g) => Math.abs(g.x - x) < g.w / 2 + 3)
+  for (let x = -255; x <= 255; x += 8.5) { const p = { x: x + r() * 2, z: 103 + r() }; if (!inGate(p.x)) pts.push(p); pts.push({ x: x + 4 + r() * 2, z: 140 + r() }) }
+  for (let x = -235; x <= 236; x += 9) if (!inGate(x) && (x < COURT.rect[0] - 4 || x > COURT.rect[1] + 2)) pts.push({ x: x + r() * 2, z: 98 + r() * 1.2, s: 0.7 })
+  for (let z = -82; z < 60; z += 10) pts.push({ x: -171 + r(), z, s: 0.75 }) // 厂内樱花树（冬天是暗绿冠，春天换花色）
   for (let x = -240; x < -170; x += 8) pts.push({ x, z: 61 + r() * 3, s: 0.8 })
   for (let z = -95; z < 100; z += 9) { pts.push({ x: -250 + r() * 3, z, s: 0.9 }); pts.push({ x: 248 + r() * 3, z, s: 0.9 }) }
   return pts.map((p) => ({ ...p, r: r() * 6.28, s: (p.s || 1) * (0.85 + r() * 0.3) }))
@@ -304,20 +306,20 @@ function carGeo() {
 }
 
 // ---------- 高架和车流 ----------
-/** 高架路面贴图：沥青 + 车道线（中央隔离带两侧各 3 条车道，虚线 6 m 实 9 m 空）。一张贴图管 30 m（= 一个灯距）；
+/** 高架路面贴图：沥青 + 车道线（中央隔离带两侧各 4 条车道，虚线 6 m 实 9 m 空）。一张贴图管 30 m（= 一个灯距）；
  *  另出一张发光图：中间一圈暖色灯光池（路灯照在路面上）+ 淡淡的车道线 */
 export const DECK_TILE = 30
 /** 路灯灯头离中线的横向距离 = 发光图里光池中心离中线的距离（灯在光池正上方） */
 export const DECK_LAMP = 5.5
-/** 高架车道：[离中线的横向偏移 m, 方向]，两侧各 3 条、对向行驶 */
-export const DECK_LANES = [[-10.4, 1], [-6.6, 1], [-2.9, 1], [2.9, -1], [6.6, -1], [10.4, -1]]
+/** 高架车道：[离中线的横向偏移 m, 方向]，两侧各 4 条、对向行驶 */
+export const DECK_LANES = [[-14.1, 1], [-10.4, 1], [-6.6, 1], [-2.9, 1], [2.9, -1], [6.6, -1], [10.4, -1], [14.1, -1]]
 export function deckTexture() {
   const W = 256, H = 1024, k = W / ELEVATED.width, mid = ELEVATED.width / 2, kv = H / DECK_TILE
   const r = rng(5)
   const lines = (g, a) => {
     g.fillStyle = `rgba(217,217,210,${a})`
     for (const x of [1.0, ELEVATED.width - 1.0, mid - 1.0, mid + 1.0]) g.fillRect(x * k - 1.5, 0, 3, H) // 实线：两侧边线、隔离带边线
-    for (const o of [4.75, 8.5]) for (const x of [mid - o, mid + o]) for (const y0 of [0, 15]) g.fillRect(x * k - 1.5, y0 * kv, 3, 6 * kv)
+    for (const o of [4.75, 8.5, 12.25]) for (const x of [mid - o, mid + o]) for (const y0 of [0, 15]) g.fillRect(x * k - 1.5, y0 * kv, 3, 6 * kv)
   }
   const col = canvas(W, H, (g) => {
     g.fillStyle = '#2b2d2f'; g.fillRect(0, 0, W, H)
@@ -473,7 +475,7 @@ export function buildSite({ hi = true } = {}) {
   const main = BUILDINGS.find((b) => b.kind === 'plant')
   for (let x = main.rect[0] + 7; x < main.rect[1]; x += 23) { const w = new THREE.Mesh(new THREE.PlaneGeometry(9, 11), washM); w.position.set(x + 11.5, 5.5, main.rect[3] + 0.15); root.add(w) }
   const tc = BUILDINGS.find((b) => b.id === 'train')
-  for (const x of [tc.rect[0] + 6, tc.rect[1] - 6]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(10, 16), washM); w.position.set(x, 8, tc.rect[3] + 0.15); root.add(w) }
+  for (const x of [tc.rect[0] + 6, tc.rect[1] - 6]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(10, tc.h - 1), washM); w.position.set(x, (tc.h - 1) / 2, tc.rect[3] + 0.15); root.add(w) }
 
   // 停车场的车（夜里中班还在，停了大半）
   const cg2 = carGeo(), cr = rng(12), cars = []
