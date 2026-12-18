@@ -6,6 +6,7 @@ import { useElementSize } from '@vueuse/core'
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, X } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import DatePicker from '@/components/form/DatePicker.vue'
 import { PAGE_SIZES, pagerSlots, parseJump, digitsOnly, pagerShow, todayBJ, fmtTotal } from '@/lib/listing.js'
 
 const props = defineProps({
@@ -32,7 +33,7 @@ function doJump(e) {
 function endEdit() { editing.value = false; jump.value = '' }
 const today = todayBJ()
 const anchorLabel = computed(() => (L.anchor ? L.anchor.slice(5) : ''))
-function onDate(e) { L.jumpTo(e.target.value || null) }
+function onDate(v) { L.jumpTo(v || null) }
 const totalText = computed(() => fmtTotal(L.total, L.totalCapped))
 const btn = 'h-10 sm:h-8 min-w-10 sm:min-w-8 px-2 tabular-nums'
 </script>
@@ -44,8 +45,7 @@ const btn = 'h-10 sm:h-8 min-w-10 sm:min-w-8 px-2 tabular-nums'
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2" :class="narrow ? 'order-2 justify-between' : ''">
       <label v-if="cursor && narrow" class="relative">
         <span class="sr-only">跳到日期</span>
-        <input type="date" :max="today" :value="L.anchor || ''" @change="onDate" data-testid="pager-date"
-          class="h-10 rounded-md border border-border bg-background px-2 text-sm text-foreground" />
+        <DatePicker :model-value="L.anchor || ''" :max="today" clearable placeholder="跳到日期" aria-label="跳到日期" data-testid="pager-date" class="h-10 w-[10.5rem] text-foreground" @update:model-value="onDate" />
       </label>
       <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span v-if="totalText" class="tabular-nums text-foreground/80" data-testid="pager-total">{{ totalText }}</span>
@@ -103,8 +103,7 @@ const btn = 'h-10 sm:h-8 min-w-10 sm:min-w-8 px-2 tabular-nums'
       <Button v-if="!embedded" variant="ghost" size="sm" class="h-10 sm:h-8 px-3" :disabled="L.ascending && L.page === 1 && !L.anchor" data-testid="pager-oldest" @click="L.oldest()">最早</Button>
       <label v-if="!narrow" class="ml-3 inline-flex items-center gap-1.5">
         <span>跳到日期</span>
-        <input type="date" :max="today" :value="L.anchor || ''" @change="onDate" data-testid="pager-date"
-          class="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground" />
+        <DatePicker :model-value="L.anchor || ''" :max="today" clearable placeholder="选择日期" aria-label="跳到日期" data-testid="pager-date" class="h-8 w-[10.5rem] text-foreground" @update:model-value="onDate" />
       </label>
     </div>
   </nav>

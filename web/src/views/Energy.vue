@@ -5,6 +5,7 @@
 // 请求：每类请求一个序号，切范围 / 下钻 / 切项目时旧请求回来直接丢掉；自定义日期改完 400 ms 再查（防抖）。
 // 开关：/api/stations 的 energy_config（store.features，缺字段按关）关着时不发请求、整页换成一句说明；接口仍回 404（列表是旧的）时同样处理。
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import DatePicker from '@/components/form/DatePicker.vue'
 import { stationId, stations, features } from '../store.js'
 import { getEnergyBreakdown, getEnergyTrend } from '../api/client.js'
 import { bjMinute } from '../format.js'
@@ -118,8 +119,8 @@ onBeforeUnmount(() => clearTimeout(timer))
       </div>
     </PageHeader>
     <div v-if="rk === 'custom'" class="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground" data-testid="energy-custom">
-      <label class="flex items-center gap-2">从 <input v-model="cStart" type="date" aria-label="开始日期" :max="today" class="h-10 rounded-md border border-input bg-background px-2 text-base text-foreground" data-testid="ec-start"></label>
-      <label class="flex items-center gap-2">到 <input v-model="cEnd" type="date" aria-label="结束日期" :max="today" class="h-10 rounded-md border border-input bg-background px-2 text-base text-foreground" data-testid="ec-end"></label>
+      <span class="flex items-center gap-2">从 <DatePicker v-model="cStart" aria-label="开始日期" :max="today" class="h-10 w-[10.5rem] text-foreground" data-testid="ec-start" /></span>
+      <span class="flex items-center gap-2">到 <DatePicker v-model="cEnd" aria-label="结束日期" :max="today" class="h-10 w-[10.5rem] text-foreground" data-testid="ec-end" /></span>
       <span>北京时间，含结束当天，最长 366 天</span>
       <span v-if="cErr" class="text-destructive" role="alert" data-testid="ec-err">{{ cErr }}</span>
     </div>

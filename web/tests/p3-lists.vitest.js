@@ -21,6 +21,8 @@ import { mockAdmin } from '../src/api/mock.js'
 import AuditTable from '../src/admin/components/AuditTable.vue'
 import AssetDetail from '../src/admin/views/AssetDetail.vue'
 import Report from '../src/views/Report.vue'
+import DatePicker from '@/components/form/DatePicker.vue'
+const pickDate = (w, id) => w.findAllComponents(DatePicker).find((c) => c.vm.$attrs['data-testid'] === id)   // 自研日期选择（不再是原生 type=date）
 
 // 取请求参数：跳过末尾的 { signal } 选项
 function arg(a) { return [...a].reverse().find((x) => x && typeof x === 'object' && !('signal' in x)) }
@@ -77,8 +79,7 @@ describe('操作日志（顶层，写地址栏）', () => {
   test('跳到日期：请求带 anchor + 时间正序，地址栏写 anchor / sort；正序插日期分隔行', async () => {
     params.value = { category: null }
     const { w, q } = await setup('/logs?category=user', routes)
-    const el = w.get('[data-testid="pager-date"]')
-    el.element.value = '2026-11-10'; await el.trigger('change'); await settle()
+    pickDate(w, 'pager-date').vm.$emit('update:modelValue', '2026-11-10'); await settle()
     expect(last(api.audit)).toMatchObject({ anchor: '2026-11-10', sort: 'at' })
     expect(q()).toMatchObject({ anchor: '2026-11-10', sort: 'at', category: 'user' })   // 页面自己的筛选参数保留
     expect(w.findAll('[data-testid="audit-day"]').length).toBeGreaterThan(0)

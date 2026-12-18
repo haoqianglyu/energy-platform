@@ -24,8 +24,11 @@ const isOpen = computed(() => open.value && shown.value.length > 0)
 const inputEl = () => wrap.value?.querySelector('input')
 // 方向键选到的项滚进可见范围
 watch(shown, (l) => { if (active.value >= l.length) active.value = -1 })   // 选项变少（如网关状态刷新）时别指到不存在的项
-watch(active, (i) => { if (i >= 0) nextTick(() => document.getElementById(`${listId}-${i}`)?.scrollIntoView?.({ block: 'nearest' })) })
-function show() { const el = inputEl(); if (!el || el.disabled || el.readOnly || el.closest('fieldset[disabled]')) return; open.value = true }
+const reveal = () => { const i = active.value; if (i >= 0) document.getElementById(`${listId}-${i}`)?.scrollIntoView?.({ block: 'nearest' }) }
+watch(active, () => nextTick(reveal))
+watch(isOpen, (o) => { if (o) setTimeout(reveal, 40) })   // 弹层刚挂上、定好位以后再滚
+function show() { const el = inputEl(); if (!el || el.disabled || el.readOnly || el.closest('fieldset[disabled]')) return; if (!open.value) { const k = shown.value.findIndex((o) => o.value === String(model.value ?? '')); if (k >= 0) active.value = k }   // 打开时停在当前值上（滚进可见）
+  open.value = true }
 function hide() { open.value = false; typed.value = false; active.value = -1 }
 function pick(o) { model.value = o.raw; hide() }
 // 失焦稍等再收：触屏点选项时有的浏览器先失焦再 click；焦点回到输入框就不收

@@ -25,6 +25,8 @@ import { mockEnergyBreakdown, mockEnergyTrend } from '../src/api/mockEnergyAnaly
 import { mockStations } from '../src/api/mock.js'
 import AppHeader from '../src/components/AppHeader.vue'
 import Energy from '../src/views/Energy.vue'
+import DatePicker from '@/components/form/DatePicker.vue'
+const pickDate = (w, id) => w.findAllComponents(DatePicker).find((c) => c.vm.$attrs['data-testid'] === id)   // 自研日期选择（不再是原生 type=date）
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const ST = (products, energy = true) => ({ default_station_id: 1, product_enforced: false, energy_config: energy, product_pages: { ...PRODUCT_PAGES }, stations: [{ id: 1, code: 'st-a', name: '甲站', path: ['客户', '甲站'], products }] })
@@ -205,7 +207,7 @@ describe('用能分析页', () => {
     expect(T(w, 'energy-off').exists()).toBe(false)
     expect(T(w, 'energy-err').text()).toBe('加载失败，请稍后重试')
     await T(w, 'er-custom').trigger('click')
-    expect(T(w, 'ec-end').attributes('max')).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    expect(pickDate(w, 'ec-end').props('max')).toMatch(/^\d{4}-\d{2}-\d{2}$/)
     w.unmount(); mounted.pop()
     stations.value = null
     w = await mountEnergy()
@@ -278,15 +280,15 @@ describe('用能分析页', () => {
     vi.useFakeTimers()
     const n = bds().length
     await T(w, 'er-custom').trigger('click')
-    await T(w, 'ec-start').setValue('2026-11-01')
-    await T(w, 'ec-end').setValue('2026-11-05')
+    pickDate(w, 'ec-start').vm.$emit('update:modelValue', '2026-11-01'); await nextTick()
+    pickDate(w, 'ec-end').vm.$emit('update:modelValue', '2026-11-05'); await nextTick()
     vi.advanceTimersByTime(200)
-    await T(w, 'ec-end').setValue('2026-11-30')
+    pickDate(w, 'ec-end').vm.$emit('update:modelValue', '2026-11-30'); await nextTick()
     vi.advanceTimersByTime(399); await nextTick()
     expect(bds().length).toBe(n)
     vi.advanceTimersByTime(1); await nextTick()
     expect(bds().slice(n)).toEqual([{ start: '2026-11-01', end: '2026-11-30', by: 'category', category: undefined, subitem: undefined }])
-    await T(w, 'ec-end').setValue('2026-10-01'); await nextTick()
+    pickDate(w, 'ec-end').vm.$emit('update:modelValue', '2026-10-01'); await nextTick(); await nextTick()
     expect(T(w, 'ec-err').text()).toBe('结束日期不能早于开始日期')
     vi.advanceTimersByTime(1000); await nextTick()
     expect(bds().length).toBe(n + 1)
