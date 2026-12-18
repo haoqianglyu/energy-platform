@@ -106,13 +106,13 @@ class DataTest(unittest.TestCase):
 
 class RejectTest(unittest.TestCase):
     def test_grouped_and_text_kept_as_is(self):
-        items = M.reject_items([("g1", "<b>x", "", "device_unknown", 2), ("g1", "a", "k2", "point_unknown", 2), ("g1", "a", "k1", "point_unknown", 2)])
+        items = M.reject_items([("g1", "<b>x", "device_unknown", None, 0, 2), ("g1", "a", "point_unknown", ["k1", "k2"], 9, 2)])
         self.assertEqual([i["title"] for i in items], ["网关 g1 多报了 <b>x", "网关 g1 多报了 a"])
-        self.assertTrue(items[1]["reason"].endswith("：k1、k2"))
+        self.assertTrue(items[1]["reason"].endswith("：k1、k2 等 9 个"))
         self.assertEqual(len({i["id"] for i in items}), 2)
 
     def test_many_rejects_are_capped_per_gateway(self):
-        items = M.reject_items([("g1", f"x{i}", "", "device_unknown", 25) for i in range(20)] + [("g2", "y", "", "device_unknown", 1)])
+        items = M.reject_items([("g1", f"x{i}", "device_unknown", None, 0, 25) for i in range(20)] + [("g2", "y", "device_unknown", None, 0, 1)])
         self.assertEqual(len(items), 20 + 1 + 1)
         self.assertEqual(items[-1]["title"], "网关 g1 还多报了 5 条")
 

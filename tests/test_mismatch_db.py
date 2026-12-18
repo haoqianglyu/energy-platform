@@ -17,9 +17,12 @@ from tests import test_energy_analysis_db as base
 from tests.test_admin_rules_db import RulesApiBase
 
 DSN, SH, DAY = base.DSN, base.SH, base.DAY
-# 加这个功能之前 /api/stations 的字段（在 origin/main c5922a6d 上用同一份数据、同一个账号跑出来的）
-STATIONS_KEYS = {"default_station_id", "energy_config", "license_enforced", "product_enforced", "product_pages", "stations", "tenant", "tree"}
-STATION_KEYS = {"code", "id", "license", "name", "online", "path", "products", "roles", "simulated", "status"}
+# 加这个功能之前 /api/stations 的完整响应（在 origin/main c5922a6d 上用同一份测试数据、同一个账号跑出来的；id、code 按本次建的站代入）
+BASE_TOP = {"tenant": {"id": "t-demo", "name": "AI 节能示范项目"}, "license_enforced": False, "product_enforced": False,
+            "product_pages": {"energy_analysis": "energy", "realtime": "ops", "report": "ops"}, "energy_config": True}
+BASE_NODE = {"name": "测试站·对不上的数", "status": "active", "online": False, "simulated": False, "products": ["energy", "ops"],
+             "license": {"state": "suspended", "starts_on": None, "ends_on": None, "days_left": None, "reminder": None, "blocked": False, "products": None}}
+BASE_STATION = {**BASE_NODE, "path": ["AI 节能示范项目", "华东一厂", "测试站·对不上的数"], "roles": ["platform_admin"]}
 NOW = DAY + timedelta(days=1, hours=10)   # 「昨天」= DAY
 
 
@@ -205,12 +208,29 @@ class MismatchDbTest(unittest.TestCase):
         self.assertIs(self.collect(st=st)["pending"], False)
         self.assertEqual(self.found(st), {("silent", "a"), ("reject", "ghost")})
 
+    def test_only_yaml_removed_device_had_data(self):
+        st, gw, _ = self.mini(("gone", {"t": "active"}, {"managed_by": "yaml"}), ("new", {"t": "pending"}, {}))
+        self.su.execute("INSERT INTO gateway_bus (gateway_id, code, driver) VALUES (%s, 'b1', 'modbus_rtu')", (gw,))
+        self.addCleanup(self.su.execute, "DELETE FROM gateway_bus WHERE gateway_id = %s", (gw,))
+        self.assertIs(self.collect(st=st)["pending"], False)
+        self.assertEqual(self.found(st), {("silent", "new")})
+
     def test_reject_count_is_real(self):
         st, gw, _ = self.mini(("a", {"t": "active"}, {}))
         self.su.execute("INSERT INTO ingest_reject (tenant_id, gateway_id, device_code, point_key, reason, count, last_at) "
                         "SELECT %s, %s, 'x' || lpad(g::text, 4, '0'), '', 'device_unknown', 1, %s FROM generate_series(1, 2500) g", (self.tenant, gw, NOW))
+        # 同一站的第二台网关（编号排在后面）：一台设备 6000 个未知测点 + 一台没配的设备，都不能被挤掉
+        g2 = "zzz-" + gw
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name) VALUES (%s, %s, %s, '测试网关')", (g2, self.tenant, st["id"]))
+        self.gws.append(g2)
+        self.su.execute("INSERT INTO ingest_reject (tenant_id, gateway_id, device_code, point_key, reason, count, last_at) "
+                        "SELECT %s, %s, 'many', 'k' || lpad(g::text, 4, '0'), 'point_unknown', 1, %s FROM generate_series(1, 6000) g", (self.tenant, g2, NOW))
+        self.reject(g2, ("zz-ghost", "", "device_unknown"))
         rej = [i for i in self.collect(st=st)["items"] if i["kind"] == "reject"]
-        self.assertEqual((len(rej), rej[-1]["reason"]), (21, "一共 2500 条，这里只列前 20 条"))
+        mine = {g: [i for i in rej if i["target"]["gateway_id"] == g] for g in (gw, g2)}
+        self.assertEqual((len(mine[gw]), mine[gw][-1]["reason"]), (21, "一共 2500 条，这里只列前 20 条"))
+        self.assertEqual([i["target"]["code"] for i in mine[g2]], ["many", "zz-ghost"])
+        self.assertTrue(mine[g2][0]["reason"].endswith("：k0001、k0002、k0003、k0004、k0005 等 6000 个"))
 
     def test_over_total_from_db(self):
         st, _, d = self.mini(("main", {E.E_KEY: "active"}, {}), ("s1", {E.E_KEY: "active"}, {}), ("s2", {E.E_KEY: "active"}, {}))
@@ -252,9 +272,14 @@ class MismatchDbTest(unittest.TestCase):
             self.assertEqual((r.status_code, r.json()["code"]), (404, "feature_disabled"))
             off = self.get("/api/stations").json()
             self.assertEqual(off, on)   # 别的字段一个不差
-            self.assertEqual(set(off), STATIONS_KEYS)
-            for s in off["stations"]:
-                self.assertEqual(set(s), STATION_KEYS)
+            me = {"id": self.st["id"], "code": self.st["code"]}
+            demo = self.q("SELECT id FROM station WHERE code = %s", api.STATION_CFG["default"])[0]
+            self.assertEqual({k: v for k, v in off.items() if k not in ("tree", "stations")}, {**BASE_TOP, "default_station_id": demo})
+            self.assertEqual([x for x in off["stations"] if x["id"] == me["id"]], [{**BASE_STATION, **me}])
+            nodes = list(off["tree"])
+            for n in nodes:
+                nodes += n.get("children", [])
+            self.assertEqual([n for n in nodes if n["type"] == "station" and n["id"] == me["id"]], [{**BASE_NODE, **me, "type": "station"}])
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
