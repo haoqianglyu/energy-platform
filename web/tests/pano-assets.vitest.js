@@ -64,3 +64,19 @@ test('加载失败：upgradeTractors 抛出，车还是程序版', async () => {
   await expect(upgradeTractors({ hero, hi: false }, () => Promise.reject(new Error('404')))).rejects.toThrow('404')
   expect(hero.children.length).toBe(n)
 })
+
+// 成功路径（Opus 第 1 轮）：主角拿高模（低档拿低模）、成品场拿低模；返回的释放函数放掉全部几何体和材质
+const load = async (url) => { const b = readFileSync('public/pano/' + url.split('/').pop()); return (await new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), '')).scene }
+const triOf = (g) => g.children.filter((c) => c.name.startsWith('glb-')).reduce((s, m) => s + (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3, 0)
+
+for (const hi of [true, false]) test(`hi=${hi}：主角${hi ? '高' : '低'}模、成品场低模；释放函数放掉全部几何体和材质`, async () => {
+  const hero = machine('tractor'), rows = machineRows('tractor', [{ x: 1, z: 2 }, { x: 7, z: 2 }])
+  const drop = await upgradeTractors({ hero, rows, hi }, load)
+  const h = triOf(hero), r = triOf(rows)
+  expect(r).toBeGreaterThan(5000); expect(r).toBeLessThanOrEqual(12000)
+  if (hi) expect(h).toBeGreaterThan(40000); else expect(h).toBe(r)
+  const used = [...hero.children, ...rows.children].filter((c) => c.name.startsWith('glb-'))
+  const gone = new Set(); for (const m of used) { m.geometry.addEventListener('dispose', () => gone.add(m.geometry)); m.material.addEventListener('dispose', () => gone.add(m.material)) }
+  drop()
+  for (const m of used) { expect(gone.has(m.geometry)).toBe(true); expect(gone.has(m.material)).toBe(true) }
+})
