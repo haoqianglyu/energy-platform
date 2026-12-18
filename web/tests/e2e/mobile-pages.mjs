@@ -93,6 +93,7 @@ export const PAGES = [
   // 产品模块（P1-12）：底栏按当前项目开通的模块排（strict 量底栏）；ENERGY = 实验台只开能源管理（mock 的本地开关），ENFORCE = 后端 PRODUCT_ENFORCE 开
   // 服务商贴牌（P1-18）：页头换成演示服务商的 logo，页脚「技术支持：刻度云」
   { app: 'board', path: '/', name: '看板 总览·服务商贴牌', storage: BRAND, ready: '[data-testid=powered-by]', strict: ['[data-testid=board-brand]', '[data-testid=site-icp-foot]'] },
+  { app: 'board', path: '/', name: '看板 总览·对不上的数', storage: { 'newco.mockMismatch': '1' }, ready: '[data-testid=mismatch-silent]', strict: ['[data-testid=mismatch]'] },
   { app: 'board', path: '/', name: '看板 总览·手机底栏', strict: ['.tabbar'] },
   { app: 'board', path: '/', name: '看板 总览·只开能源管理', storage: ENERGY, strict: ['.tabbar'] },
   { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
