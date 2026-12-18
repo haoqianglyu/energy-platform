@@ -65,6 +65,8 @@ def slim(lay: dict, routes: bool = False, hand: bool = False) -> dict:
     v2d = lay.get("view2d") or {}
     if v2d.get("nodes"):
         out["view2d"] = {"nodes": v2d["nodes"], "size": v2d.get("size")}
+    if v2d.get("areas"):   # 区域框（连 3D 视角按钮的 view、dir）原样带着
+        out.setdefault("view2d", {})["areas"] = v2d["areas"]
     if routes:
         out["routes"] = v2d.get("pipes") or {}
         out["medium"] = {p["id"]: p.get("medium") for p in lay["topology"]["pipes"]}

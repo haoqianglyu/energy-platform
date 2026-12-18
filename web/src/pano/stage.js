@@ -9,7 +9,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { buildSite } from './site.js'
-import { buildInterior, heroMachine, workers, forklift, Batch } from './interior.js'
+import { buildInterior, heroMachine, loadingBay } from './interior.js'
 import { nightSky, disposeTextures } from './textures.js'
 import { disposeMachines } from './machines.js'
 import { SHOTS, FLIGHT } from './shots.js'
@@ -18,7 +18,7 @@ import { SHOTS, FLIGHT } from './shots.js'
 const Clamp = {
   uniforms: { tDiffuse: { value: null } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); if (any(isnan(c.rgb)) || any(isinf(c.rgb))) c.rgb = vec3(0.0); gl_FragColor = vec4(min(c.rgb, vec3(24.0)), c.a); }',
+  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); if (any(isnan(c.rgb)) || any(isinf(c.rgb))) c.rgb = vec3(0.0); gl_FragColor = vec4(min(c.rgb, vec3(5.0)), c.a); }',
 }
 const Vignette = {
   uniforms: { tDiffuse: { value: null }, amount: { value: 0.32 } },
@@ -83,10 +83,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
   // 近景主角：堆场最前排正中那台拖拉机前面再放一台（略转角度，像刚开出来）
   const hero = heroMachine('tractor'); hero.position.set(213, 0, 63.5); hero.rotation.y = -Math.PI / 2 + 0.75; scene.add(hero)
   // 发车：平板车上装一台收割机，旁边叉车和几个人
-  const tk = heroMachine('truck'); tk.position.set(190, 0, 69.5); tk.rotation.y = Math.PI; scene.add(tk)
-  const onBed = heroMachine('combine'); onBed.position.set(191, 1.2, 69.5); onBed.rotation.y = Math.PI; scene.add(onBed)
-  const fb = new Batch(); forklift(fb, 184, 66.5, 0.25); scene.add(fb.into(new THREE.Group()))
-  scene.add(workers([{ x: 186.5, z: 66.2, r: 1.2 }]))
+  scene.add(loadingBay())
   const heroLight = new THREE.SpotLight(0xfff1dc, 220, 40, 0.5, 0.7, 2)
   heroLight.position.set(224, 10, 72); heroLight.target = hero; heroLight.castShadow = hi; heroLight.shadow.mapSize.set(1024, 1024); heroLight.shadow.bias = -0.0006
   scene.add(heroLight)
@@ -103,7 +100,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
 
   // 后期
   const size = new THREE.Vector2()
-  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: hi ? 4 : 0 })
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: hi ? 4 : 2 })
   const composer = new EffectComposer(renderer, rt)
   composer.addPass(new RenderPass(scene, camera))
   composer.addPass(new ShaderPass(Clamp))
@@ -141,19 +138,23 @@ function buildStage(canvas, tier, pixelRatio, track) {
   let fovK = 1
   const setFov = (f) => { camera.userData.fov = f; camera.fov = f * fovK; camera.updateProjectionMatrix() }
   function lookAt(p, t) { camera.position.set(...p); controls.target.set(...t); controls.update() }
+  const view = (id) => { const s = SHOTS[id]; return s && camera.aspect < 1 && s.tall ? { ...s, ...s.tall } : s } // 竖屏有自己的构图就用它
+  let curShot = null, upright = null   // 当前机位（用户拖动过就不算了）；现在是不是竖屏
   function setShot(id, { instant = false } = {}) {
-    const s = SHOTS[id]; if (!s) return
+    const s = view(id); if (!s) return
+    curShot = id
     setOpen(s.open || [])
-    if (instant) { lookAt(s.pos, s.target); setFov(s.fov || 40); for (const st of roofState.values()) st.open = st.target; return }
+    if (instant) { flight = null; lookAt(s.pos, s.target); setFov(s.fov || 40); for (const st of roofState.values()) st.open = st.target; return }
     const from = { pos: camera.position.toArray(), target: controls.target.toArray(), fov: camera.userData.fov || 40 }
     flight = { keys: [from, s], t: 0, dur: s.dur || 3 }
   }
   /** 连续飞行（M1 录屏用）：按 FLIGHT 里的关键帧走一遍 */
   function fly(onDone) {
-    const k0 = SHOTS[FLIGHT[0].shot]
+    curShot = null
+    const k0 = view(FLIGHT[0].shot)
     lookAt(k0.pos, k0.target); setFov(k0.fov || 40); setOpen(k0.open || [])
     for (const st of roofState.values()) st.open = st.target
-    flight = { seq: FLIGHT.map((f) => ({ ...SHOTS[f.shot], dur: f.dur, hold: f.hold || 0 })), i: 0, t: 0, onDone }
+    flight = { seq: FLIGHT.map((f) => ({ ...view(f.shot), dur: f.dur, hold: f.hold || 0 })), i: 0, t: 0, onDone }
   }
   const lerp3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k)
   const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
@@ -189,7 +190,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     return { pos: [tx + dx * Math.cos(a) - dz * Math.sin(a), s.pos[1], tz + dx * Math.sin(a) + dz * Math.cos(a)], target: s.target }
   }
   function orbitDrift(s, t) { const d = driftPos(s, t); lookAt(d.pos, d.target) }
-  controls.addEventListener('start', () => { const d = flight?.onDone; flight = null; d?.() })   // 用户拖动打断飞行：也算飞完，等着的人别挂住
+  controls.addEventListener('start', () => { curShot = null; const d = flight?.onDone; flight = null; d?.() })   // 用户拖动打断飞行：也算飞完，等着的人别挂住
 
   // 阴影相机跟着视点走（近处阴影清楚，远处也有）
   const snap = new THREE.Vector3()
@@ -208,8 +209,10 @@ function buildStage(canvas, tier, pixelRatio, track) {
     const w = canvas.clientWidth, h = canvas.clientHeight
     if (!w || !h) return
     renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h
-    fovK = camera.aspect < 1 ? Math.min(1.6, 0.75 / camera.aspect) : 1; setFov(camera.userData.fov || 40)
+    fovK = camera.aspect < 1 ? Math.min(1.6, Math.max(1, 0.75 / camera.aspect)) : 1; setFov(camera.userData.fov || 40)
     renderer.getDrawingBufferSize(size); bloom.resolution.set(size.x / 2, size.y / 2)
+    const was = upright; upright = camera.aspect < 1
+    if (was !== null && was !== upright && SHOTS[curShot]?.tall) setShot(curShot, { instant: true })   // 转屏：换成那一套构图
   }
   let manual = false   // 录屏：逐帧推进（固定步长），画面和实时一样，只是不受机器快慢影响
   function frame(dt) {
@@ -241,7 +244,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     onFrame(f) { frameCbs.push(f); return () => { frameCbs = frameCbs.filter((x) => x !== f) } },
     /** 最近 2 秒平均帧率 */
     fps() { const n = frames.length; if (n < 2) return 0; const now = frames[n - 1]; let i = n - 1; while (i > 0 && now - frames[i - 1] < 2000) i--; return ((n - 1 - i) * 1000) / Math.max(1, now - frames[i]) },
-    info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures } },
+    info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, samples: rt.samples } },
     dispose() {
       cancelAnimationFrame(raf); controls.dispose(); alive = false; dropGlb?.()
       site.dispose(); disposeMachines(); disposeTextures()

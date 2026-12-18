@@ -21,12 +21,13 @@ function farGround() {
   return m
 }
 
-const near = (x, z, pad) => Math.abs(x) < 275 + pad && z > -120 - pad && z < 150 + pad
+const near = (x, z, pad) => x > -305 - pad && x < 275 + pad && z > -120 - pad && z < 150 + pad
 const hitsNeighbor = (x0, x1, z0, z1) => NEIGHBORS.some(({ rect: [a, b, c, d] }) => x0 < b + 8 && x1 > a - 8 && z0 < d + 8 && z1 > c - 8)
-function nearElevated(x, z) {
-  const { a, b } = ELEVATED, dx = b[0] - a[0], dz = b[1] - a[1], t = ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz)
-  const px = a[0] + dx * t, pz = a[1] + dz * t
-  return Math.hypot(x - px, z - pz) < 45
+/** 楼的矩形离高架桥面边不到 8 m（四个角分在中线两侧 = 横跨过去，也算） */
+function nearElevated(x0, x1, z0, z1) {
+  const { a, b, width } = ELEVATED, dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz)
+  const s = [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].map(([x, z]) => ((x - a[0]) * dz - (z - a[1]) * dx) / len), pad = width / 2 + 8
+  return Math.min(...s) < pad && Math.max(...s) > -pad
 }
 
 export function buildCity() {
@@ -41,7 +42,7 @@ export function buildCity() {
       const x0 = bx + ROAD / 2 + 4 + r() * (BLOCK - ROAD - 8 - w), z0 = bz + ROAD / 2 + 4 + i * (BLOCK - ROAD) / n
       const x1 = x0 + w, z1 = Math.min(z0 + d, bz + BLOCK - ROAD / 2 - 4)
       const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2
-      if (near(cx, cz, Math.max(w, d) / 2) || hitsNeighbor(x0, x1, z0, z1) || nearElevated(cx, cz) || z1 - z0 < 12) continue
+      if (near(cx, cz, Math.max(w, d) / 2) || hitsNeighbor(x0, x1, z0, z1) || nearElevated(x0, x1, z0, z1) || z1 - z0 < 12) continue
       const h = 7 + r() * (r() < 0.12 ? 30 : 10)
       boxes.push({ x: cx, z: cz, w: x1 - x0, d: z1 - z0, h, pv: r() < 0.45, shade: 0.75 + r() * 0.4 })
       // 零星亮窗（长边一排）
@@ -58,6 +59,7 @@ export function buildCity() {
   const pvBoxes = boxes.filter((b) => b.pv), plain = boxes.filter((b) => !b.pv)
   const roofPv = new THREE.InstancedMesh(roofG, new THREE.MeshStandardMaterial({ map: pvMap, roughness: 0.5, metalness: 0.3 }), pvBoxes.length)
   const roofPlain = new THREE.InstancedMesh(roofG, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75, metalness: 0.2 }), plain.length)
+  walls.name = 'city-boxes'
   const m = new THREE.Matrix4(), c = new THREE.Color()
   boxes.forEach((b, i) => { walls.setMatrixAt(i, m.makeScale(b.w, b.h, b.d).setPosition(b.x, 0, b.z)); walls.setColorAt(i, c.setScalar(b.shade * 0.4)) })
   pvBoxes.forEach((b, i) => roofPv.setMatrixAt(i, m.makeScale(b.w - 1, 1, b.d - 1).setPosition(b.x, b.h + 0.05, b.z)))

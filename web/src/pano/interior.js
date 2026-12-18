@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { BUILDINGS } from './layout/yanmar.js'
+import { BUILDINGS, LOADING } from './layout/yanmar.js'
 import { machine, machineRows } from './machines.js'
 import { rng, glow, canvas, tex } from './textures.js'
 
@@ -52,7 +52,8 @@ function mats() {
     post: new THREE.MeshStandardMaterial({ color: 0xe0b020, roughness: 0.5 }),
     frame: new THREE.MeshStandardMaterial({ color: 0x8e1a17, roughness: 0.5, metalness: 0.3 }),
     steel: new THREE.MeshStandardMaterial({ color: 0x6d757c, roughness: 0.4, metalness: 0.8 }),
-    booth: new THREE.MeshStandardMaterial({ color: 0xe9ecee, roughness: 0.5, metalness: 0.1 }),
+    window: new THREE.MeshStandardMaterial({ color: 0x2a3338, emissive: 0xffe2b0, emissiveIntensity: 0.7, roughness: 0.3 }),
+    booth: new THREE.MeshStandardMaterial({ color: 0xb9c2c8, roughness: 0.5, metalness: 0.1 }),
     oven: new THREE.MeshStandardMaterial({ color: 0xaeb5ba, roughness: 0.3, metalness: 0.8 }),
     worker: new THREE.MeshStandardMaterial({ color: 0x24466e, roughness: 0.8 }),
     skin: new THREE.MeshStandardMaterial({ color: 0xd9a27c, roughness: 0.7 }),
@@ -101,7 +102,7 @@ export function workers(list) {
 export function forklift(B, x, z, r = 0) {
   const M = mats(), c = Math.cos(r), s = Math.sin(r), P = (dx, dz) => [x + dx * c + dz * s, z - dx * s + dz * c]
   const add = (mat, w, h, d, dx, y, dz) => { const [px, pz] = P(dx, dz); B.add(mat, bx(w, h, d, px, y, pz, r)) }
-  add(M.fork, 2.0, 0.9, 1.1, 0, 0.7, 0); add(M.robotDark, 0.08, 2.2, 0.9, 1.05, 1.2, 0); add(M.robotDark, 1.1, 0.06, 0.12, 1.6, 0.15, 0.3); add(M.robotDark, 1.1, 0.06, 0.12, 1.6, 0.15, -0.3)
+  add(M.fork, 2.0, 0.9, 1.1, 0, 0.7, 0); for (const dz of [-0.38, 0.38]) add(M.steel, 0.1, 2.2, 0.1, 1.05, 1.2, dz); for (const y of [0.35, 1.3, 2.25]) add(M.steel, 0.08, 0.1, 0.86, 1.05, y, 0); add(M.robotDark, 0.06, 0.5, 0.9, 1.12, 0.45, 0); add(M.robotDark, 1.1, 0.06, 0.12, 1.6, 0.15, 0.3); add(M.robotDark, 1.1, 0.06, 0.12, 1.6, 0.15, -0.3)
   add(M.robotDark, 0.05, 1.0, 0.05, -0.3, 1.7, 0.5); add(M.robotDark, 0.05, 1.0, 0.05, -0.3, 1.7, -0.5); add(M.fork, 1.0, 0.06, 1.1, -0.4, 2.2, 0)
   for (const [dx, dz] of [[0.6, 0.5], [0.6, -0.5], [-0.6, 0.5], [-0.6, -0.5]]) { const [px, pz] = P(dx, dz); B.add(M.tire, new THREE.CylinderGeometry(0.28, 0.28, 0.2, 10).rotateX(Math.PI / 2).rotateY(r).translate(px, 0.28, pz)) }
 }
@@ -261,10 +262,19 @@ function testing(zone, out) {
   out.add(B.into(new THREE.Group()))
 }
 
+/** 喷房 / 烘房：箱体 + 踢脚、两端门洞、侧面一排亮窗、顶上风机和风管（不然从上面看就是一个白盒子） */
+function booth(B, mat, w, h, len, x, z) {
+  const M = mats(), z0 = z - len / 2
+  B.add(mat, bx(w, h, len, x, h / 2, z))
+  B.add(M.cncDark, bx(w + 0.12, 0.35, len + 0.12, x, 0.18, z), bx(w * 0.55, h * 0.72, len + 0.16, x, h * 0.36, z))
+  for (const s of [-1, 1]) for (let d = 2.5; d < len - 2; d += 5) { B.add(M.window, bx(0.08, 1.3, 3.2, x + s * w / 2, h * 0.55, z0 + d + 1)); B.add(M.tray, bx(0.12, h, 0.14, x + s * w / 2, h / 2, z0 + d - 1.2)) }
+  for (let d = 5; d < len - 3; d += 8) { B.add(M.tray, bx(2.4, 0.9, 2.4, x - w * 0.2, h + 0.45, z0 + d)); B.add(M.cncDark, new THREE.CylinderGeometry(0.9, 0.9, 0.2, 14).translate(x - w * 0.2, h + 0.98, z0 + d)) }
+  B.add(M.duct, bx(0.8, 0.7, len - 3, x + w * 0.27, h + 0.6, z))
+}
 function painting(zone, out, fx) {
   const M = mats(), B = new Batch(), [x0, x1] = zone.x, xm = (x0 + x1) / 2
-  B.add(M.booth, bx(8, 5.5, 40, xm - 6, 2.75, -40), bx(8, 5.5, 34, xm - 6, 2.75, 15))
-  B.add(M.oven, bx(9, 4.5, 50, xm + 6, 2.25, -20))
+  booth(B, M.booth, 8, 5.5, 40, xm - 6, -40); booth(B, M.booth, 8, 5.5, 34, xm - 6, 15)
+  booth(B, M.oven, 9, 4.5, 50, xm + 6, -20)
   for (let z = -78; z < 64; z += 6) B.add(M.screen, bx(0.05, 0.6, 1.5, xm - 10.05, 3, z))
   // 悬挂链：环形轨道 + 挂着的红色车架（随时间走）
   const path = new THREE.CurvePath(), y = 7.2, a = x0 + 3, b = x1 - 3, c = -80, d = 62
@@ -300,3 +310,14 @@ export function buildInterior() {
 
 /** 主角：一台单独的拖拉机（近景用，精度和成排的一样，但能单独打光） */
 export const heroMachine = (kind) => machine(kind)
+
+/** 发车：平板车上装一台收割机，旁边叉车和人（位置在布局的 LOADING 里） */
+export function loadingBay() {
+  const g = new THREE.Group(), { truck: [tx, tz], forklift: [fx, fz], worker: [wx, wz] } = LOADING; g.name = 'loading'
+  const put = (o, name) => { o.name = name; g.add(o); return o }
+  const tk = put(heroMachine('truck'), 'truck'); tk.position.set(tx, 0, tz); tk.rotation.y = Math.PI
+  const on = put(heroMachine('combine'), 'onBed'); on.position.set(tx + 1, 1.2, tz); on.rotation.y = Math.PI
+  const fb = new Batch(); forklift(fb, fx, fz, 0.25); put(fb.into(new THREE.Group()), 'forklift')
+  put(workers([{ x: wx, z: wz, r: 1.2 }]), 'worker')
+  return g
+}
