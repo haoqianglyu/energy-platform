@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import TickBox from './TickBox.vue'
+import ImportCards from './ImportCards.vue'
 import { api } from '../api.js'
 import { me } from '../me.js'
 import { KEYS } from '../pointKeys.js'
@@ -78,11 +79,11 @@ function toggle(i) {
 onBeforeRouteLeave(okToLeave); onBeforeRouteUpdate(okToLeave)
 
 /** 发一批核对 / 修改。成功返回 true；409 = 别人先动过（或任务已结束），重读一遍。上次没重读成功的，这次只重读不发：页面上的可能是旧的 */
-async function send(cells, what, at = 'row') {
+async function send(cells, what, at = 'row', call = () => api.reviewImport(props.job.id, cells)) {
   if (busy.value || !cells.length) return false
   busy.value = what; err.value = ''; errAt.value = at
   if (loadErr.value) { const ok = await load(); busy.value = ''; if (alive) err.value = ok ? '刚才页面上的可能是旧的，没有提交。已重新读取，请看一眼再点' : '最新的核对结果还是没读出来，没有提交。请稍后再试'; return false }
-  try { const r = await api.reviewImport(props.job.id, cells); if (alive) take(r); return alive }
+  try { const r = await call(); if (alive) take(r); return alive }
   catch (e) {
     if (!alive) return false
     err.value = importErrText(e)
@@ -92,6 +93,8 @@ async function send(cells, what, at = 'row') {
 }
 async function saveRow() { const i = openRow.value; if (await send(edits.value.map(([field, v]) => ({ row: i, field, v })), 'save')) fill() }
 const confirmCells = (ps, at) => send(ps.map(({ row, field, sig }) => ({ row, field, sig })), 'confirm', at)
+const card = computed(() => s.value?.cards?.[0] || null)   // 整表字节序卡：开关关、没得合并时没有
+const pickOrder = (v) => send([card.value], 'card', 'top', () => api.reviewImportCard(props.job.id, { id: card.value.id, gsig: card.value.gsig, v }))
 const rowPending = computed(() => (s.value?.pending || []).filter((p) => p.row === openRow.value && p.row != null))
 // 不导入 = 把读写改成「只写」（后端的检查会跳过只写的行）；恢复 = 改回之前的值。刷新过页面就不记得了：用 AI 整理的原值，原值也是只写的按只读，按钮上方说明
 function rwBack(i) { const v = before.has(i) ? before.get(i) : cellOf(origRows[i], 'rw').v ?? null; return isWrite(v) ? 'r' : v }
@@ -121,7 +124,7 @@ const inputCls = 'h-10 min-w-0 text-base md:h-9 md:text-sm'
   <Skeleton v-else-if="!s" class="h-64 w-full" />
   <div v-else class="flex min-w-0 flex-col gap-4" data-testid="import-review">
     <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <p class="text-sm tabular-nums" aria-live="polite" data-testid="review-summary">共 {{ rows.length }} 行，导入 {{ rows.length - n.skip }} 行。<template v-if="s.errors.length"><b class="text-destructive">{{ s.errors.length }} 处必须改</b>，</template><template v-if="s.pending.length"><b class="text-[var(--ui-warning)]">{{ s.pending.length }} 处等你核对</b>。</template><template v-else-if="!s.errors.length && !mixed">都核对完了，可以存草稿。</template><template v-else>改完才能存草稿。</template></p>
+      <p class="text-sm tabular-nums" aria-live="polite" data-testid="review-summary">共 {{ rows.length }} 行，导入 {{ rows.length - n.skip }} 行。<template v-if="s.errors.length"><b class="text-destructive">{{ s.errors.length }} 处必须改</b>，</template><template v-if="s.pending.length"><b class="text-[var(--ui-warning)]">{{ s.pending.length }} 处等你核对</b><template v-if="card">，其中 {{ card.n }} 处在下面的卡片里一次确认</template>。</template><template v-else-if="!s.errors.length && !mixed">都核对完了，可以存草稿。</template><template v-else>改完才能存草稿。</template></p>
       <div class="flex flex-wrap items-center gap-3"><TickBox class="text-sm" :checked="todoOnly" data-testid="review-todo-only" @change="todoOnly = $event.target.checked">只看要处理的（{{ todo }} 行）</TickBox>
         <Button v-if="todo" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" data-testid="review-next" @click="next">下一处</Button></div>
     </div>
@@ -129,9 +132,10 @@ const inputCls = 'h-10 min-w-0 text-base md:h-9 md:text-sm'
     <ul v-if="s.issues.length" class="flex flex-col gap-2" data-testid="table-issues">
       <li v-for="(x, k) in s.issues" :key="k" class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm" :class="x.level === 'error' ? 'border-destructive/40 bg-destructive/5' : 'bg-[var(--ui-warning)]/10'">
         <span class="min-w-0 flex-1 basis-60 [overflow-wrap:anywhere]">整张表的{{ FIELD_NAME[x.field] || '' }}：{{ x.msg }}<template v-if="x.code === 'order_mixed'">。改成同一种才能存草稿。</template></span>
-        <Button v-if="tablePending(x.field)" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" :data-testid="`table-ok-${x.field}`" @click="confirmCells([tablePending(x.field)], 'top')"><Check />核对过了</Button>
+        <Button v-if="x.level === 'warn' && tablePending(x.field)" variant="outline" size="sm" class="max-md:h-10" :disabled="!!busy" :data-testid="`table-ok-${x.field}`" @click="confirmCells([tablePending(x.field)], 'top')"><Check />核对过了</Button>
       </li>
     </ul>
+    <ImportCards v-if="card" :key="card.gsig" :card="card" :rows="s.rows" :src="src" :busy="!!busy" :dirty="dirty" @pick="pickOrder" />
     <p v-if="err && (errAt === 'top' || errAt === 'row' && openRow == null)" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="review-error">{{ err }}</p>
 
     <ul class="flex flex-col divide-y rounded-lg border" data-testid="review-rows">

@@ -185,6 +185,7 @@ export const api = {
   profileImport: (id) => req('GET', `/admin/profile-imports/${id}`),   // 带抽出的全部文字，可能很大
   importReview: (id) => req('GET', `/admin/profile-imports/${id}/review`),
   reviewImport: (id, cells) => req('POST', `/admin/profile-imports/${id}/review`, { cells }),   // 改值 {row, field, v}；核对 {row, field, sig}
+  reviewImportCard: (id, card) => req('POST', `/admin/profile-imports/${id}/review`, { card }),   // 整表字节序卡：{id, gsig, v}，v 为 null = 先空着
   saveImportDraft: (id, note) => req('POST', `/admin/profile-imports/${id}/draft`, { confirm: true, note }),
   cancelProfileImport: (id) => req('POST', `/admin/profile-imports/${id}/cancel`, { confirm: true }),
   retireProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/retire`, { confirm: true }),
