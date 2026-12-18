@@ -476,7 +476,7 @@ def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = G
                             "WHERE gateway_id = %s AND revoked_at IS NULL RETURNING id", (P.user["id"], gateway_id)).fetchall()
             try:
                 cid, issued_at = c.execute(
-                    "INSERT INTO gateway_credential (gateway_id, secret_hash, issued_by) VALUES (%s, %s, %s) RETURNING id, issued_at",
+                    "INSERT INTO gateway_credential (gateway_id, secret_hash, issued_by, issued_at) VALUES (%s, %s, %s, clock_timestamp()) RETURNING id, issued_at",
                     (gateway_id, mqttauth.hash_password(password), P.user["id"])).fetchone()
             except pg_errors.UniqueViolation:
                 raise ApiError(409, "同时有另一次重置，请刷新后再试", "state_changed") from None
