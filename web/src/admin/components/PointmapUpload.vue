@@ -10,6 +10,8 @@ import TickBox from './TickBox.vue'
 import FileDropZone from './FileDropZone.vue'
 import { api, errText } from '../api.js'
 import { KEYS } from '../pointKeys.js'
+import SuggestInput from '@/components/form/SuggestInput.vue'
+const keyOptions = Object.entries(KEYS).map(([k, v]) => ({ value: k, label: v[1] }))
 import { me } from '../me.js'
 import { readPointFile, planBody, reparse, hex4, TEMPLATE_URL, TEMPLATE_EXT_URL, pointTypesExt, UPLOAD_TYPES } from '../pointmapUpload.js'
 
@@ -143,7 +145,7 @@ const inputCls = 'h-10 text-base md:h-9 md:text-sm'
           <form v-if="ed.row === x.r.row" class="grid grid-cols-2 gap-2 sm:grid-cols-3" :data-testid="`upload-form-${x.r.row}`" @submit.prevent="apply">
             <label class="flex flex-col gap-1 text-xs">功能码<ChoiceSelect v-model="ed.f.fc" data-testid="ed-fc" :options="[['', '不填（03）'], ['03', '03'], ['04', '04'], ...(['', '03', '04'].includes(ed.f.fc) ? [] : [[ed.f.fc, ed.f.fc]])]" /></label>
             <label class="flex flex-col gap-1 text-xs">地址<Input v-model="ed.f.addr" :class="inputCls" class="font-mono" placeholder="0x1001 或 4097" data-testid="ed-addr" /></label>
-            <label class="flex flex-col gap-1 text-xs">平台测点键<Input v-model="ed.f.key" :class="inputCls" class="font-mono" list="upload-keys" data-testid="ed-key" /></label>
+            <label class="flex flex-col gap-1 text-xs">平台测点键<SuggestInput v-model="ed.f.key" :class="[inputCls, 'font-mono']" mono :options="keyOptions" autocapitalize="off" data-testid="ed-key" /></label>
             <label class="flex flex-col gap-1 text-xs">单位<Input v-model="ed.f.unit" :class="inputCls" data-testid="ed-unit" /></label>
             <label class="flex flex-col gap-1 text-xs">数据类型<ChoiceSelect v-model="ed.f.type" data-testid="ed-type" :options="[...types.map((t) => [t, t]), ...(types.includes(ed.f.type) ? [] : [[ed.f.type, `${ed.f.type || '（空）'}（暂不支持）`]])]" /></label>
             <label class="flex flex-col gap-1 text-xs">倍率<Input v-model="ed.f.scale" :class="inputCls" inputmode="decimal" placeholder="1" data-testid="ed-scale" /></label>
@@ -152,7 +154,6 @@ const inputCls = 'h-10 text-base md:h-9 md:text-sm'
           </form>
         </li>
       </ul>
-      <datalist id="upload-keys"><option v-for="(v, k) in KEYS" :key="k" :value="k">{{ v[1] }}</option></datalist>
       <details v-if="plan.errors.length" class="text-xs text-muted-foreground" data-testid="upload-publish-errors"><summary class="flex min-h-10 cursor-pointer items-center">发布校验还有 {{ plan.errors.length }} 条问题</summary><ul class="list-disc pl-5 font-mono"><li v-for="e in plan.errors" :key="e">{{ e }}</li></ul></details>
     </template>
   </div>

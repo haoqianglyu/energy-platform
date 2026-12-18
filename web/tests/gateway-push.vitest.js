@@ -13,6 +13,7 @@ import GatewayCreds from '../src/admin/components/drawer/GatewayCreds.vue'
 import RegisterGatewayDialog from '../src/admin/components/RegisterGatewayDialog.vue'
 import { ApiError } from '../src/admin/api.js'
 import { me, canPlatformWrite } from '../src/admin/me.js'
+import SuggestInput from '@/components/form/SuggestInput.vue'
 
 const P = (o) => ({ id: 1, seq: 3, kind: 'push', status: 'applied', initiator_role: 'platform', attempts: 1, reason: '', created_at: '2026-11-16T01:00:00Z',
   sent_at: null, received_at: null, ack_applied_at: null, finished_at: null, ...o })
@@ -35,7 +36,7 @@ describe('GatewayPush', () => {
     expect(w.find('[data-testid="gw-drift"]').text()).toBe('配置不一致')
     expect(w.findAll('[data-testid="gw-push-status"]').map((x) => x.text())).toEqual(['失败', '已生效', '已生效', '超时'])
     expect(w.findAll('[data-testid="gw-push-reason"]').map((x) => x.text())).toEqual(['原因：probe failed: modbus timeout', '原因：no ack'])
-    expect(w.findAll('#gw-rb-seqs option').map((o) => o.attributes('value'))).toEqual(['2'])
+    expect(w.findComponent(SuggestInput).props('options').map(String)).toEqual(['2'])
     expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeUndefined()
     w.unmount()
   })

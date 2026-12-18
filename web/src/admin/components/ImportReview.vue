@@ -14,6 +14,8 @@ import TickBox from './TickBox.vue'
 import { api } from '../api.js'
 import { me } from '../me.js'
 import { KEYS } from '../pointKeys.js'
+import SuggestInput from '@/components/form/SuggestInput.vue'
+const keyOptions = Object.entries(KEYS).map(([k, v]) => ({ value: k, label: v[1] }))
 import { pointTypesExt } from '../pointmapUpload.js'
 import { importErrText, replyLost } from '../profileImport.js'
 import { FIELDS, FIELD_NAME, RW_NAME, ROW_STATE, cellOf, choices, contextLines, droppedByUser, editValue, flagText, isMissed, isWrite, keyName, pointText, rowState, show, sourceLines, srcIds } from '../importReview.js'
@@ -159,7 +161,8 @@ const inputCls = 'h-10 min-w-0 text-base md:h-9 md:text-sm'
               <label :for="`c-${i}-${f}`" class="pt-2 text-sm text-muted-foreground">{{ label }}</label>
               <ChoiceSelect v-if="choices(f, ext)" :id="`c-${i}-${f}`" v-model="form[f]" :disabled="!!busy" :data-testid="`c-sel-${f}`"
                 :options="[['', '（空）'], ...choices(f, ext, cellOf(r, f).v, cellOf(r, f).alt).map((o) => [o, f === 'rw' ? RW_NAME[o] || o : o])]" />
-              <Input v-else :id="`c-${i}-${f}`" v-model="form[f]" :class="[inputCls, f !== 'name' && 'font-mono']" maxlength="200" :list="f === 'key' ? 'review-keys' : undefined" autocapitalize="off" :disabled="!!busy" />
+              <SuggestInput v-else-if="f === 'key'" :id="`c-${i}-${f}`" v-model="form[f]" :class="[inputCls, 'font-mono']" mono :options="keyOptions" maxlength="200" autocapitalize="off" :disabled="!!busy" />
+              <Input v-else :id="`c-${i}-${f}`" v-model="form[f]" :class="[inputCls, f !== 'name' && 'font-mono']" maxlength="200" autocapitalize="off" :disabled="!!busy" />
               <div class="col-start-2 flex min-w-0 flex-col gap-1 text-xs empty:hidden">
                 <span v-if="f === 'key' && keyName(form.key)" class="text-muted-foreground">{{ keyName(form.key) }}</span>
                 <span v-if="clash[f] && edits.some(([x]) => x === f)" class="text-destructive [overflow-wrap:anywhere]" role="alert" :data-testid="`clash-${f}`">{{ clash[f] }}</span>
@@ -186,7 +189,6 @@ const inputCls = 'h-10 min-w-0 text-base md:h-9 md:text-sm'
       </li>
       <li v-if="!shown.length" class="px-3 py-6 text-center text-sm text-muted-foreground">没有要处理的行了。</li>
     </ul>
-    <datalist id="review-keys"><option v-for="(v, k) in KEYS" :key="k" :value="k">{{ v[1] }}</option></datalist>
 
     <p v-if="err && errAt === 'draft'" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="review-error">{{ err }}</p>
     <form class="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-end" @submit.prevent="saveDraft">

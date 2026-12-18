@@ -1,21 +1,27 @@
-// 页面里不许再出现浏览器原生的下拉（<select> / <option> / <optgroup>；输入框的 <datalist> 候选词除外）：强哥 12/17「下拉框不要用原生的」。
-// 单选用 src/components/form/ChoiceSelect.vue，要搜索的用 Combobox.vue，键盘列表用 admin/twin-editor/KeyList.vue。
+// 看板和管理平台（都在 src/）以及 public/、index.html、admin.html 里不许再出现浏览器原生的下拉：<select> / <option> / <optgroup> / <datalist>、
+// 输入框的 list= 属性（强哥 12/17「下拉框不要用原生的」、12/18「自带下拉框很多地方的…你都看看吧」）。
+// 单选用 src/components/form/ChoiceSelect.vue，要搜索的用 Combobox.vue，能手填又要提示的用 SuggestInput.vue，键盘列表用 admin/twin-editor/KeyList.vue。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 const SRC = new URL('../src/', import.meta.url).pathname
+const WEB = new URL('../', import.meta.url).pathname
 const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : /\.(vue|js|ts|html)$/.test(n) ? [p] : [] })
-// 去掉注释再查，注释里提到 select 不算；输入框的候选词 <datalist> 不算下拉框（能随便打字），暂时放过
-const strip = (s) => s.replace(/<!--[\s\S]*?-->/g, '').replace(/<datalist[\s\S]*?<\/datalist>/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+// 去掉注释再查，注释里提到 select 不算
+const strip = (s) => s.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 
-test('src 里没有原生 select / option / optgroup', () => {
+const FILES = [...walk(SRC), ...walk(join(WEB, 'public')), join(WEB, 'index.html'), join(WEB, 'admin.html')]
+const NATIVE = /<(select|option|optgroup|datalist)[\s>/]|createElement\(\s*['"](select|option|datalist)['"]|\slist="|\s:list="[^"]*'/
+
+test('两个前端里没有原生 select / option / optgroup / datalist', () => {
+  assert.ok(FILES.some((f) => f.endsWith('verify.html')) && FILES.some((f) => f.includes('/admin/')) && FILES.some((f) => f.includes('/views/')))
   const bad = []
-  for (const f of walk(SRC)) {
-    strip(readFileSync(f, 'utf8')).split('\n').forEach((l, i) => { if (/<(select|option|optgroup)[\s>/]|createElement\(\s*['"](select|option)['"]/.test(l)) bad.push(`${relative(SRC, f)}:${i + 1}`) })
+  for (const f of FILES) {
+    strip(readFileSync(f, 'utf8')).split('\n').forEach((l, i) => { if (NATIVE.test(l)) bad.push(`${relative(WEB, f)}:${i + 1}`) })
   }
-  assert.deepEqual(bad, [], `换成 ChoiceSelect：\n${bad.join('\n')}`)
+  assert.deepEqual(bad, [], `换成 ChoiceSelect / SuggestInput：\n${bad.join('\n')}`)
 })
 
 test('数字框不显示浏览器的上下小箭头', () => {
