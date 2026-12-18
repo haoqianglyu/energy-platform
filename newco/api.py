@@ -180,6 +180,12 @@ class LoginBody(BaseModel):
     remember: bool = False   # 「记住我 / 在此设备上保持登录」：会话 REMEMBER_DAYS 天，不勾 SESSION_HOURS 小时
 
 
+def _lock_agents(c, user_id: int) -> None:
+    """发新会话前锁住这个账号挂的服务商（FOR SHARE，到事务结束），和「停用服务商」（先 UPDATE agent 再清会话）串行。"""
+    c.execute("SELECT 1 FROM agent WHERE id IN (SELECT agent_id FROM user_scopes WHERE user_id = %s AND agent_id IS NOT NULL) "
+              "ORDER BY id FOR SHARE", (user_id,))
+
+
 @app.post("/api/auth/login", tags=[T.AUTH])
 def login(body: LoginBody, request: Request):
     ip, uname = auth.client_ip(request), body.username.strip()
@@ -219,8 +225,7 @@ def login(body: LoginBody, request: Request):
         user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3], **({"platform_reader": True} if r[5] else {})}
         # 和停用服务商串行（它先 UPDATE agent 再清会话）：先锁住这个账号挂的服务商再读授权，停用要么在前（这里读到已停用、不发会话），
         # 要么等这次登录提交后再清会话（能清到这里刚发的）。否则可能落下一个停用后还有效、最长 REMEMBER_DAYS 天的会话
-        c.execute("SELECT 1 FROM agent WHERE id IN (SELECT agent_id FROM user_scopes WHERE user_id = %s AND agent_id IS NOT NULL) "
-                  "ORDER BY id FOR SHARE", (r[0],))
+        _lock_agents(c, r[0])
         P = authz.load(c, user)
         # 只靠停用服务商的授权进来的账号：不发会话（authz 已不认停用服务商的 agent_admin 授权）
         dis = None if P.scopes else c.execute(
@@ -298,6 +303,7 @@ def change_password(body: PasswordBody, request: Request):
         if upd != 1:
             raise ApiError(409, "password changed concurrently, please sign in again", code="state_changed")
         # 这台设备也换一个新令牌（到期时间不变），旧令牌连同别的会话一起作废：改密码前被抄走的 cookie 不能接着用
+        _lock_agents(c, user["id"])   # 和登录一样：停用服务商时不会漏掉这里新发的令牌
         cur = c.execute("DELETE FROM auth_session WHERE user_id = %s AND token_hash = %s RETURNING expires_at",
                         (user["id"], auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).fetchone()
         if cur is None:   # 同一个 cookie 刚在别的标签页退出：整个事务回滚，密码不改
@@ -306,7 +312,7 @@ def change_password(body: PasswordBody, request: Request):
         killed = c.execute("DELETE FROM auth_session WHERE user_id = %s", (user["id"],)).rowcount
         token = auth.new_token()
         ttl = c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) VALUES (%s, %s, %s, %s) "
-                        "RETURNING ceil(extract(epoch FROM expires_at - now()))::int",
+                        "RETURNING ceil(extract(epoch FROM expires_at - clock_timestamp()))::int",
                         (auth.token_hash(token), user["id"], exp, auth.client_ip(request))).fetchone()[0]
         audit_mod.audit(c, request, "auth.password", "user", user["id"], {"sessions_revoked": killed},
                         tenant_id=user.get("tenant_id"))
