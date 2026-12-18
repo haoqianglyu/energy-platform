@@ -351,5 +351,5 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 /* 右下角有「问 AI」按钮时（只有开了的账号），收起后更新时间抬到它上面 */
 :global(body.has-ai-fab .pano.embed:not(.open):not(.compact) .upd) { margin-bottom: 66px; }
 @container pano (max-width: 1499px) { :global(body.has-ai-fab .pano.embed:not(.open):not(.compact) .upd) { margin-bottom: 20px; } }
-@media (prefers-reduced-motion: reduce) { .pano { --slide: 0s; } }
+@media (prefers-reduced-motion: reduce) { .pano { --slide: 0s; } .compact .edge { animation: none; } }
 </style>

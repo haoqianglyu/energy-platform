@@ -70,9 +70,9 @@ test('?hud=0：3D 不让位，按 S 没反应', async () => {
   await open('/pano/show?hud=0'); expect(S.inset).toEqual([[0, true]]); await key(); expect(localStorage.getItem(KEY)).toBe(null)
 })
 
-test('系统开了「减少动态效果」：3D 直接到位，样式里滑动时长归零', async () => {
+test('系统开了「减少动态效果」：3D 直接到位，样式里滑动时长归零，窄版把手不再延迟淡入', async () => {
   window.matchMedia = (q) => ({ matches: q.includes('reduced-motion: reduce') }); try { await open(); await grip().trigger('click'); expect(S.inset.at(-1)).toEqual([0, true]) } finally { delete window.matchMedia }
-  const css = readFileSync('src/views/Pano.vue', 'utf8'); expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.pano \{ --slide: 0s; \} \}/)
+  const css = readFileSync('src/views/Pano.vue', 'utf8'); expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.pano \{ --slide: 0s; \} \.compact \.edge \{ animation: none; \} \}\s*<\/style>/)
   for (const sel of ['.side-enter-active, .side-leave-active', '.edge', '.chips', '.bottom']) expect(css, sel).toMatch(new RegExp(`\\n${sel.replace(/[.]/g, '\\.')} \\{[^}]*var\\(--slide\\)`))
 })
 
