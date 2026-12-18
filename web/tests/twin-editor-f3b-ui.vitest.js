@@ -14,7 +14,8 @@ import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
 import { OVERLAY_SCHEMA, relayout, applyOverlay } from '../src/admin/twin-editor/model.js'
 import { addMark, setMark, removeMark, moveMark, inside, resize, areaAt } from '../src/admin/twin-editor/marks.js'
-import { noteBox } from '../src/twin/marks.js'
+import { noteBox, areasOf } from '../src/twin/marks.js'
+import { viewsOf, DIRS } from '../src/twin/views3d.js'
 import TwinSchematic2D from '../src/components/twin/TwinSchematic2D.vue'
 import { freeze2D, frame2D } from '../src/twin/state.js'
 import { routes2D } from '../src/twin/ports.js'
@@ -138,6 +139,26 @@ describe('区域框', () => {
     expect(V(await save()).areas[0].rect).toEqual([300, 560, 240, 200])
     await dbl([400, 560]); expect(input().value).toBe('一期'); await type('二期'); expect(V(await save()).areas[0].label).toBe('二期')
     await press('Delete'); const o = await save(); expect(V(o).areas).toBeUndefined(); expect(o.assets?.hide).toBeUndefined()
+  })
+  test('作为视角按钮、看的方向：没标题灰着；默认不写，改了才写；一步撤销；3D 视角条照着出', async () => {
+    const { cv } = await open(); await addArea(A, Z, '')
+    const sw = () => $('twin-mark-view'), dir = (k) => $('twin-mark-dir').querySelector(`[data-dir="${k}"]`)
+    const bar = () => { const L = cv.props('layout'); return viewsOf({ devices: L.devices, view2d: L.view2d }).filter((v) => v.zone && v.id.startsWith('area-')) }
+    expect(sw().disabled).toBe(true); expect(sw().getAttribute('aria-checked')).toBe('false'); expect($('twin-mark-dir')).toBeNull(); expect(bar()).toEqual([])
+    const f = $('twin-mark-text'); f.value = '车间'; f.dispatchEvent(new Event('input')); await settle()
+    expect(sw().disabled).toBe(false); expect(sw().getAttribute('aria-checked')).toBe('true'); expect(dir('iso').getAttribute('aria-pressed')).toBe('true')
+    const plain = V(await save()).areas[0]; expect(Object.keys(plain).sort()).toEqual(['label', 'rect'])
+    expect(bar()).toMatchObject([{ label: '车间', dir: DIRS.iso }])
+    dir('top').click(); await settle(); expect(V(await save()).areas[0]).toEqual({ ...plain, dir: 'top' }); expect(bar()).toMatchObject([{ dir: DIRS.top }])
+    dir('iso').click(); await settle(); expect(V(await save()).areas[0]).toEqual(plain)
+    sw().click(); await settle(); expect(V(await save()).areas[0]).toEqual({ ...plain, view: false }); expect(bar()).toEqual([]); expect($('twin-mark-dir')).toBeNull()
+    await press('z', { metaKey: true }); expect(V(await save()).areas[0]).toEqual(plain); expect(bar()).toHaveLength(1)
+    $('twin-marks').querySelector('li button').click(); await settle()   // 撤销会取消选中，再点回来
+    sw().click(); await settle(); sw().click(); await settle(); expect(V(await save()).areas[0]).toEqual(plain)
+  })
+  test('手写导入的 view、dir 写坏了：只去掉坏的字段，当默认', () => {
+    const r = [0, 0, 9, 9]
+    expect(areasOf({ areas: [{ rect: r, view: 'no', dir: 'up' }, { rect: r, view: false, dir: 'front' }] }).map(({ m }) => m)).toEqual([{ rect: r }, { rect: r, view: false, dir: 'front' }])
   })
   test('预览里不能选、不能改；选了设备，标注的选中就没了（Del 不会删错）', async () => {
     const { cv } = await open(); await addArea([300, 560], [500, 700], '一期'); expect(cv.props('mark')).not.toBeNull()
