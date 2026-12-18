@@ -760,7 +760,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     _spec_usable(spec[2])
                 sx = (", spec_id, rated", ", %s, %s", (spec[0], Jsonb(spec[2]))) if spec else ("", "", ())
                 fv = category_forms.assign_values(c, fk, body.form.model_dump() if body.form else {}, mrated, station_id,
-                                                  body.gateway_id) if forms else {}
+                                                  body.gateway_id, bus[1] if bus else None) if forms else {}
                 did = c.execute(
                     "INSERT INTO device (tenant_id, station_id, code, name, kind, model, model_id, gateway_id, bus_id, conn, params, overrides, "
                     f"profile_id, managed_by{sx[0]}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db'{sx[1]}) RETURNING id",

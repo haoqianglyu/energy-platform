@@ -39,8 +39,5 @@ UPDATE device_category c SET spec_schema = '[]'::jsonb
                      {"key": "accuracy", "name": "精度", "unit": "", "required": false, "type": "text"}]')
   ) AS v(code, s)
  WHERE c.code = v.code AND c.spec_schema = v.s::jsonb;
--- 人工改过、被种子末尾补了 drive 的空压机：只拿掉和种子一模一样的 drive 这一项，其余保留。
-UPDATE device_category SET spec_schema = COALESCE((SELECT jsonb_agg(e ORDER BY i) FROM jsonb_array_elements(spec_schema) WITH ORDINALITY t(e, i)
-                                                    WHERE e <> '{"key": "drive", "name": "驱动方式", "unit": "", "required": false, "type": "choice", "options": [{"value": "fixed", "label": "定频"}, {"value": "vsd", "label": "变频"}, {"value": "start_stop", "label": "启停式"}]}'::jsonb), '[]'::jsonb)
- WHERE code = 'compressor' AND jsonb_typeof(spec_schema) = 'array' AND spec_schema @> '[{"key": "drive", "name": "驱动方式", "unit": "", "required": false, "type": "choice", "options": [{"value": "fixed", "label": "定频"}, {"value": "vsd", "label": "变频"}, {"value": "start_stop", "label": "启停式"}]}]'::jsonb;
+-- 人工改过、被种子末尾补了 drive 的空压机不动（认不出 drive 是种子补的还是人工本来就有），要去掉就单独 PATCH 那个类别。
 COMMIT;

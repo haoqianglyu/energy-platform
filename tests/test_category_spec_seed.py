@@ -183,7 +183,7 @@ class SeedDbTest(unittest.TestCase):
             self.assertEqual(after[r["code"]], {**r, "spec_schema": want}, r["code"])
 
     def test_old_seed_gets_drive_and_rolls_back(self):
-        """跑过旧版种子（空压机没有 drive）的库：重跑种子只给空压机末尾补上 drive；人工改过的也补，回滚只拿掉这一项。"""
+        """跑过旧版种子（空压机没有 drive）的库：重跑种子只给空压机末尾补上 drive；人工改过的也补，回滚不动人工改过的。"""
         self.su.execute("UPDATE device_category SET spec_schema = '[]'")
         self.seed()
         new = self.schema()["compressor"]
@@ -199,7 +199,7 @@ class SeedDbTest(unittest.TestCase):
         self.seed()
         self.assertEqual(self.schema()["compressor"], manual + [new[-1]])
         self.seed_rb()
-        self.assertEqual(self.schema()["compressor"], manual)
+        self.assertEqual(self.schema()["compressor"], manual + [new[-1]])     # 认不出 drive 是谁加的：保留
 
     def test_before_99zu_fails_cleanly(self):
         self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "

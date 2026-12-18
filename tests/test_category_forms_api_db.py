@@ -65,6 +65,17 @@ class PureTest(unittest.TestCase):
                 av("sensor", form, None, gw)
             self.assertIn(msg, e.exception.detail)
         self.assertEqual(av("meter", {"wiring": "1P2W", "ct_ratio": 40}, {}), {"rated": {"wiring": "1P2W", "ct_ratio": 40}})   # 没填 ext_ct
+        # 接入方式和总线驱动要对得上：LoRa 直连只能选 LoRaWAN 总线，直连 485 不能选 LoRaWAN 总线
+        bd = lambda form, drv: category_forms.assign_values(None, "sensor", form, None, 1, "gw-1", drv)   # noqa: E731
+        for form, drv, msg in (({"access": "lora_direct", "measures_device_id": None}, "modbus_rtu", "LoRa 直连要选 LoRaWAN 总线"),
+                               ({"access": "rs485"}, "lorawan_ug65", "直连 485 不能选 LoRaWAN 总线")):
+            with self.subTest(drv=drv), self.assertRaises(ApiError) as e:
+                bd(form, drv)
+            self.assertIn(msg, e.exception.detail)
+        for form, drv in (({"access": "lora_direct"}, "lorawan_ug65"), ({"access": "rs485"}, "modbus_rtu")):
+            with self.subTest(ok=drv), self.assertRaises(ApiError) as e:
+                bd(form, drv)
+            self.assertIn("哪台设备", e.exception.detail)                           # 驱动对得上：往下走到「测哪台」
 
     def test_admin_me_features(self):
         """关时 features 没有 category_forms 这个键（一字不差），开时是 true。"""

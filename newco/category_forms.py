@@ -85,7 +85,8 @@ def _bad(msg: str):
     raise ApiError(422, msg, "config_invalid")
 
 
-def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, station_id: int, gateway_id: str | None) -> dict:
+def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, station_id: int, gateway_id: str | None,
+                  bus_driver: str | None = None) -> dict:
     """配入时按表单族校验 form（调用方已在事务里、已拿站锁）。返回要写到新设备上的列：area_id、measures_device_id、rated（接线方式、变比）。"""
     given = {k for k, v in form.items() if v is not None}
     extra = sorted(given - set(FORM_FIELDS.get(form_kind, ())))
@@ -113,6 +114,8 @@ def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, s
             _bad(f"接入方式 {acc} 待接入线，暂不能选")
         if acc in VIA_GATEWAY and gateway_id is None:
             _bad(f"{'直连 485' if acc == 'rs485' else 'LoRa 直连'}的传感器要选网关和总线")
+        if bus_driver is not None and acc in VIA_GATEWAY and (acc == "lora_direct") != bus_driver.startswith("lorawan"):
+            _bad(f"{'LoRa 直连要选 LoRaWAN 总线' if acc == 'lora_direct' else '直连 485 不能选 LoRaWAN 总线'}（所选总线驱动 {bus_driver}）")
         if acc in ACCESS and acc not in VIA_GATEWAY and gateway_id is not None:
             _bad(f"{'接在采集模块通道上' if acc == 'ai_channel' else '挂在 LoRa 节点下'}的传感器不直接接网关；"
                  f"通道在{'采集模块' if acc == 'ai_channel' else 'LoRa 节点'}的测点上指过来（测点计量对象）")
