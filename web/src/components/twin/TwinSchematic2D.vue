@@ -101,7 +101,7 @@ const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(
   const { x, y, w, h, kind } = boxes.value.get(dev.id)
   const vals = (d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault'), info = !AIR(dev) && !kind && INFO.has(dev.type)
   const n = (!AIR(dev) && !kind && !info && !vals.length && !d?.alarm && compact(dev.id, { x, y, w, h })) || { x, y, w, h }
-  return { dev, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot: kind ? rot : boxes.value.get(dev.id).rot, lb: V.value.labels?.[dev.id],
+  return { dev, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot: kind ? rot : boxes.value.get(dev.id).rot, lb: V.value.labels?.[dev.id], up: kind === 'pump' && rot % 180 === 0 && props.layout.topology?.pipes_mode === 'manual',
     vals, info, n: { ...n, flush: true } }
 }))
 // 室外温湿度 / 配电箱这类信息卡和环路摘要不在工艺流程里：移出横滑区，图上方单独一排卡片（Fable 4c ①）
