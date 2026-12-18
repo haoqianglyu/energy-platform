@@ -228,3 +228,48 @@ test('远处城市的楼不穿高架桥面', async () => {
   })
   expect(n).toBeGreaterThan(50); c.dispose()
 })
+
+// 树：面数有上限（手机也要跑得动），树冠不穿进建筑，培训中心的大字和厂名牌不被树、灯杆挡住。
+test('树：高低两档面数都在预算内，尺寸和 TREE 一致', async () => {
+  const { crownGeometry, trunkGeometry, TREE } = await import('../src/pano/trees.js')
+  const { treePoints } = await import('../src/pano/site.js')
+  const tris = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3, n = treePoints().length
+  for (const [hi, cards, max] of [[true, 260, 200e3], [false, 90, 70e3]]) {
+    const s = buildSite({ hi }), c = s.root.getObjectByName('trees'), t = s.root.getObjectByName('trunks')
+    expect(tris(c.geometry), hi ? '高档' : '低档').toBe(tris(crownGeometry(cards, hi)))
+    expect((tris(c.geometry) + tris(t.geometry)) * n, hi ? '高档' : '低档').toBeLessThan(max)
+    expect(tris(t.geometry)).toBe(tris(trunkGeometry(hi)))
+    expect(c.material.alphaTest, '叶子要有透明边').toBeGreaterThan(0)
+    const sh = { fragmentShader: THREE.ShaderLib.standard.fragmentShader }; c.material.onBeforeCompile(sh)
+    expect(sh.fragmentShader, '背面不翻法线的改写没生效（three 升级改了这段？）').toContain('vec3 normal = normalize( vNormal );')
+    const drop = vi.spyOn(c.material.map, 'dispose')
+    c.geometry.computeBoundingBox(); const b = c.geometry.boundingBox
+    expect(Math.abs(b.max.y - TREE.h)).toBeLessThan(1.2); expect(b.min.y, '树冠下面露出树干').toBeGreaterThan(2)
+    for (const v of [b.max.x, -b.min.x, b.max.z, -b.min.z]) expect(Math.abs(v - TREE.r)).toBeLessThan(1.3)
+    s.dispose(); expect(drop, '叶子贴图要释放').toHaveBeenCalled()
+  }
+})
+
+test('树冠不穿进建筑；培训中心大字从篮球场机位和街对面看都不被树和灯杆挡住', async () => {
+  const { treePoints } = await import('../src/pano/site.js')
+  const { TREE } = await import('../src/pano/trees.js')
+  const { SHOTS } = await import('../src/pano/shots.js')
+  const trees = treePoints()
+  for (const p of trees) for (const b of BUILDINGS) {
+    const [a, c, d, e] = b.rect, gap = Math.hypot(Math.max(a - p.x, 0, p.x - c), Math.max(d - p.z, 0, p.z - e))
+    expect(gap, `树 ${p.x.toFixed(1)},${p.z.toFixed(1)} 和 ${b.id}`).toBeGreaterThan(TREE.r * p.s * 0.7)
+  }
+  const s = buildSite({ hi: false }), w = s.root.getObjectByName('train-sign'); s.root.updateMatrixWorld(true)
+  const box = new THREE.Box3().setFromObject(w)
+  const cams = [SHOTS.court.pos, ...[-12, 0, 12].map((d) => [(box.min.x + box.max.x) / 2 + d, 1.7, 134])]
+  for (const c of cams) for (let i = 0; i <= 16; i++) for (const y of [box.min.y, box.max.y]) {
+    const to = new THREE.Vector3(box.min.x + (box.max.x - box.min.x) * i / 16, y, box.max.z), from = new THREE.Vector3(...c)
+    const at = (p) => { // 视线在平面上离这个点最近处：距离和高度
+      const dx = to.x - from.x, dz = to.z - from.z, k = Math.min(1, Math.max(0, ((p.x - from.x) * dx + (p.z - from.z) * dz) / (dx * dx + dz * dz)))
+      return [Math.hypot(from.x + dx * k - p.x, from.z + dz * k - p.z), from.y + (to.y - from.y) * k]
+    }
+    for (const p of trees) { const [d, h] = at(p); expect(d < TREE.r * p.s && h < (TREE.h + 0.5) * p.s, `树 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡字`).toBe(false) }
+    for (const p of lampPoints()) { const [d, h] = at(p); expect(d < 0.3 && h < p.h, `灯杆 ${p.x.toFixed(1)},${p.z.toFixed(1)} 挡字`).toBe(false) }
+  }
+  s.dispose()
+})
