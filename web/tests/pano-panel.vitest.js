@@ -2,6 +2,7 @@
 // ① 把手和快捷键 S 都能开合，并告诉 3D 让出多宽；② 状态记在本机，刷新和全屏演示都照着来；③ 收起后搜索图标能展开并把光标放进搜索框
 // ④ 打字、组合键、离开页面后快捷键不管；⑤ 窄版是抽屉：默认收起、不写本机状态，把手也能收；⑥ 自己收起后不会自己弹出来
 import { test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { h, nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
@@ -59,6 +60,22 @@ test('快捷键 S：开合；打字、组合键、长按不管；离开页面后
   wrap.unmount(); wrap = null; await key(); expect(localStorage.getItem(KEY)).toBe('1')
 })
 
+test('菜单、弹窗里按 S 不管；输入法组字时不管', async () => {
+  await open()
+  for (const role of ['dialog', 'alertdialog', 'menu', 'listbox']) { const d = document.createElement('div'); d.setAttribute('role', role); d.innerHTML = '<button></button>'; document.body.append(d); await key({}, d.firstChild); expect(shown(), role).toBe(true) }
+  await key({ isComposing: true }); expect(shown(), '组字').toBe(true)
+})
+
+test('?hud=0：3D 不让位，按 S 没反应', async () => {
+  await open('/pano/show?hud=0'); expect(S.inset).toEqual([[0, true]]); await key(); expect(localStorage.getItem(KEY)).toBe(null)
+})
+
+test('系统开了「减少动态效果」：3D 直接到位，样式里滑动时长归零', async () => {
+  window.matchMedia = (q) => ({ matches: q.includes('reduced-motion: reduce') }); try { await open(); await grip().trigger('click'); expect(S.inset.at(-1)).toEqual([0, true]) } finally { delete window.matchMedia }
+  const css = readFileSync('src/views/Pano.vue', 'utf8'); expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.pano \{ --slide: 0s; \} \}/)
+  for (const sel of ['.side-enter-active, .side-leave-active', '.edge', '.chips', '.bottom']) expect(css, sel).toMatch(new RegExp(`\\n${sel.replace(/[.]/g, '\\.')} \\{[^}]*var\\(--slide\\)`))
+})
+
 test('自己收起后：换机位、过几秒、量高度都不会弹出来', async () => {
   await open(); await grip().trigger('click')
   await wrap.findAll('.shots button')[3].trigger('click'); window.dispatchEvent(new Event('resize')); await new Promise((r) => setTimeout(r, 1200)); expect(shown()).toBe(false)
@@ -67,7 +84,7 @@ test('自己收起后：换机位、过几秒、量高度都不会弹出来', as
 test('窄版：抽屉默认收起、没有把手；「统计」拉出后把手能收；不改宽版记住的状态；拉宽回来照旧', async () => {
   width = 800; await open(); expect(shown()).toBe(false); expect(grip().exists()).toBe(false); expect(S.inset).toEqual([[0, true]])
   const btn = wrap.findAll('button').find((b) => b.text() === '统计'); await btn.trigger('click'); expect(shown()).toBe(true); expect(btn.attributes('aria-expanded')).toBe('true'); expect(S.inset.at(-1)[0]).toBe(0)
-  await grip().trigger('click'); expect(shown()).toBe(false); await key(); expect(shown()).toBe(true); expect(localStorage.getItem(KEY)).toBe(null)
+  await grip().trigger('click'); expect(shown()).toBe(false); expect(document.activeElement, '焦点交给「统计」').toBe(btn.element); await key(); expect(shown()).toBe(true); expect(localStorage.getItem(KEY)).toBe(null)
   width = 1400; window.dispatchEvent(new Event('resize')); await nextTick(); await nextTick(); expect(shown()).toBe(true); expect(S.inset.at(-1)).toEqual([380, true])
   width = 800; window.dispatchEvent(new Event('resize')); await nextTick(); await nextTick(); expect(shown(), '拉窄后抽屉收着').toBe(false)
 })

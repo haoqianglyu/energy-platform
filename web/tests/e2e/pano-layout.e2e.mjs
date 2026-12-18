@@ -34,7 +34,7 @@ async function devServer() {
 export const measure = ({ phone, compact, drawer, long, folded }) => {
   const root = document.querySelector('.pano'), R = root.getBoundingClientRect(), out = []
   const seen = (el) => el && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && el.getBoundingClientRect().width > 0
-  const names = { 品牌: '.pn-brand', 页签: '.views', 右上按钮: '.right', 大数字: '.hero .big', 大数字标题: '.hero .cap', 大数字说明: '.hero .line:not(.dim)', 大数字说明2: '.hero .line.dim', 标签: '.chips', 统计面板: '.side', 把手: '.edge', 搜索图标: '.find', 图例: '.lg', 机位条: '.shots', 更新时间: '.upd' }
+  const names = { 品牌: '.pn-brand', 页签: '.views', 右上按钮: '.right', 大数字: '.hero .big', 大数字标题: '.hero .cap', 大数字说明: '.hero .line:not(.dim)', 大数字说明2: '.hero .line.dim', 标签: '.chips', 统计面板: '.side', 把手: '.edge', 搜索图标: '.find', 问AI: '.zz-fab', 图例: '.lg', 机位条: '.shots', 更新时间: '.upd' }
   const must = ['品牌', '右上按钮', '大数字', '大数字标题', '大数字说明', '大数字说明2', '机位条', ...(compact ? [] : ['页签', '标签', '把手', folded ? '搜索图标' : '统计面板', '图例', '更新时间'])]
   if (compact && drawer) must.push('统计面板', '把手')
   if (![...root.querySelectorAll('.sim')].some(seen)) out.push('没有「模拟数据」标注')
@@ -66,9 +66,14 @@ export const measure = ({ phone, compact, drawer, long, folded }) => {
     if (ks[i] === '把手' && ks[j] === '搜索图标') continue   // 搜索图标就在把手里
     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(`${ks[i]} 和 ${ks[j]} 重叠`)
   }
-  if (folded) {   // 收起后各件贴右边：标签、更新时间离右边缘不超过 40；机位条在整个画面正中或和图例、更新时间排成一行
-    for (const k of ['标签', '更新时间']) if (box[k] && R.right - box[k].right > 41) out.push(`${k} 没有重新贴边（离右边 ${Math.round(R.right - box[k].right)}）`)
+  if (folded) {   // 收起后各件贴右边：标签、更新时间标签离右边缘 16，更新时间不超过 46（矮窗口给把手让位）；机位条单独一行时在整个画面正中，和图例、更新时间同一行时夹在两者中间
+    for (const [k, max] of [['标签', 17], ['更新时间', 47]]) if (box[k] && R.right - box[k].right > max) out.push(`${k} 没有重新贴边（离右边 ${Math.round(R.right - box[k].right)}）`)
     if (box.把手 && R.right - box.把手.right > 1) out.push('把手没有贴在右边缘')
+    if (box.机位条 && box.图例 && box.更新时间) {
+      const b = box.机位条, mid = (b.left + b.right) / 2, sameRow = Math.abs(b.bottom - box.图例.bottom) < 30, pad = parseFloat(getComputedStyle(root.querySelector('.bottom')).paddingRight) - 16
+      const want = sameRow ? (box.图例.right + box.更新时间.left) / 2 : (R.left + R.right - pad) / 2
+      if (Math.abs(mid - want) > 3) out.push(`机位条没有重新居中（差 ${Math.round(mid - want)}）`)
+    }
   }
   if (long) {   // 项目名换成很长的：要真的放不下，并且用省略号收住
     const el = root.querySelector('.pn-brand .name')
@@ -116,8 +121,14 @@ try {
       await check(w, h, false, false, i && w > sizes[i - 1][0] ? '-back' : '')
       const toggle = page.getByRole('button', { name: '统计', exact: true })
       if (w < 1000 && !(await toggle.count())) { bad++; n++; console.log(`FAIL ${mode}-${w} 没有「统计」按钮`) }
-      if (await toggle.count()) { await toggle.click(); await check(w, h, true); await toggle.click() }
-      if (w >= 1000) { const grip = page.getByTestId('pano-grip'); await grip.click(); await check(w, h, false, false, '', true); await grip.click() }
+      if (w < 1000 && await toggle.count()) { await toggle.click(); await check(w, h, true); await toggle.click() }
+      if (w >= 1000) { const grip = page.getByTestId('pano-grip'); await grip.click(); await check(w, h, false, false, '', true)
+        if (mode === 'embed') {   // 开了「问 AI」的账号：右下角有悬浮按钮（位置大小照 AiChat.vue 的「问 AI」按钮），收起后不能盖住更新时间
+          await page.evaluate(() => { document.body.classList.add('has-ai-fab'); const b = document.createElement('div'); b.className = 'zz-fab'; b.style.cssText = 'position:fixed;right:16px;bottom:24px;width:88px;height:44px;z-index:40'; document.querySelector('.pano').append(b) })
+          await check(w, h, false, false, '-ai', true)
+          await page.evaluate(() => { document.body.classList.remove('has-ai-fab'); document.querySelector('.zz-fab').remove() })
+        }
+        await grip.click() }
       if (mode === 'show') {   // 全屏演示左上角是项目名：换成很长的再量一遍，量完换回来
         const name = page.locator('.pn-brand .name'), old = await name.textContent()
         await name.evaluate((el) => { el.textContent = '某某农业机械制造（中国）有限公司第二生产基地一期二期联合厂房能源管理项目'.repeat(4) })

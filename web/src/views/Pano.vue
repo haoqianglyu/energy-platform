@@ -33,19 +33,21 @@ const PANEL_KEY = 'newco.pano.panel', PANEL_W = 380
 const saved = () => { try { return localStorage.getItem(PANEL_KEY) !== '0' } catch { return true } }
 const side = ref(no3d || saved()), drawer = ref(no3d)
 const panel = computed(() => (compact.value ? drawer.value : side.value))
-const searchBox = ref(null)
+const searchBox = ref(null), statBtn = ref(null)
 function setPanel(on) {
   if (compact.value) { drawer.value = on; return }
   side.value = on
   try { localStorage.setItem(PANEL_KEY, on ? '1' : '0') } catch { /* 隐私模式存不了：只管这一次 */ }
 }
 const toggle = () => setPanel(!panel.value)
+/** 点把手。窄版收起后把手就没了，焦点交给顶栏「统计」，键盘用户不用从头找 */
+function onGrip() { toggle(); if (compact.value) statBtn.value?.focus({ preventScroll: true }) }
 /** 收起时点搜索图标：展开并把光标放到搜索框 */
 async function openSearch() { setPanel(true); await nextTick(); searchBox.value?.focus({ preventScroll: true }) }
-/** 快捷键 S：开合统计面板。正在打字、按着组合键、有弹窗时不管 */
+/** 快捷键 S：开合统计面板。正在打字、按着组合键、在弹窗或菜单里时不管 */
 function onKey(e) {
   if (e.code !== 'KeyS' || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !hud || none.value) return
-  if (e.target?.closest?.('input, textarea, select, [contenteditable], [role=dialog]')) return
+  if (e.target?.closest?.('input, textarea, select, [contenteditable], [role=dialog], [role=alertdialog], [role=menu], [role=listbox]')) return
   e.preventDefault(); toggle()
 }
 // 告诉 3D 右边被盖住多宽：开合时平滑移构图；换版式（窗口拉窄拉宽）时立即到位
@@ -151,7 +153,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
         <div class="right">
           <button class="ghost">摄像头</button>
           <button class="ghost">{{ tier === 'high' ? '高画质' : '省电' }}</button>
-          <button v-if="compact" class="ghost keep" :aria-expanded="panel" @click="toggle">统计</button>
+          <button ref="statBtn" class="ghost keep" :class="{ lit: panel }" :aria-expanded="panel" title="统计面板（S）" @click="toggle">统计</button>
           <button v-if="stage" class="ghost keep" @click="stage.fly()">飞行</button>
           <router-link :to="show ? '/pano' : '/pano/show'" class="present" data-testid="pano-mode">{{ show ? '退出演示' : '全屏演示' }}</router-link>
         </div>
@@ -174,7 +176,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 
       <!-- 面板边上的把手：展开时贴在面板左边（窄版在抽屉上沿），收起后留在画面右边缘。窄版收起后用顶栏「统计」 -->
       <div v-if="panel || !compact" class="edge">
-        <button class="grip" :title="panel ? '收起统计（S）' : '展开统计（S）'" :aria-label="panel ? '收起统计' : '展开统计'" :aria-expanded="panel" data-testid="pano-grip" @click="toggle"><svg viewBox="0 0 10 16" aria-hidden="true"><path d="M2.5 3l5 5-5 5" /></svg></button>
+        <button class="grip" :title="panel ? '收起统计（S）' : '展开统计（S）'" :aria-label="panel ? '收起统计' : '展开统计'" :aria-expanded="panel" data-testid="pano-grip" @click="onGrip"><svg viewBox="0 0 10 16" aria-hidden="true"><path d="M2.5 3l5 5-5 5" /></svg></button>
         <button v-if="!panel" class="find" title="搜索" aria-label="搜索" data-testid="pano-find" @click="openSearch"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg></button>
       </div>
 
@@ -249,6 +251,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 .views button.on, .pn-tabs button.on { color: #fff; border-bottom-color: #fff; }
 .right { display: flex; flex: none; gap: 14px; align-items: center; }
 .ghost { white-space: nowrap; background: none; border: 0; color: #b8c0c7; font: inherit; font-size: 13px; cursor: pointer; }
+.ghost.lit { color: #fff; }
 .present { white-space: nowrap; background: #f3f4f5; color: #111; border: 0; border-radius: 14px; padding: 5px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .hero { position: absolute; left: 0; top: 44px; padding: 18px 120px 70px 22px; background: radial-gradient(ellipse 100% 100% at 0 0, rgba(8, 10, 14, 0.6) 0, rgba(8, 10, 14, 0.42) 45%, rgba(8, 10, 14, 0) 100%); z-index: 2; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.55); pointer-events: none; }
 .big { font-size: 76px; font-weight: 500; letter-spacing: -2px; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -268,13 +271,13 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 .side-enter-from, .side-leave-to { transform: translateX(100%); }
 .edge { position: absolute; right: 0; top: max(50%, 290px); z-index: 3; display: flex; flex-direction: column; gap: 6px; transition: right var(--slide); }
 .open .edge { right: var(--panel); }
-.edge button { position: relative; display: grid; place-items: center; width: 28px; height: 40px; padding: 0; border: 1px solid #2c3035; border-right: 0; border-radius: 8px 0 0 8px; background: rgba(23, 25, 28, 0.94); color: #b8c0c7; cursor: pointer; }
+.edge button { position: relative; display: grid; place-items: center; width: 34px; height: 44px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.16); border-right: 0; border-radius: 9px 0 0 9px; background: rgba(23, 25, 28, 0.94); color: #e6e9ec; cursor: pointer; }
 .edge button:hover { color: #fff; background: #262a2e; }
 .edge button:focus-visible, .search:focus { outline: 2px solid #63b3ed; outline-offset: -2px; }
-.edge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.edge .grip svg { width: 9px; transform: rotate(180deg); }
-.open .edge .grip { width: 15px; height: 56px; }
-.open .edge .grip::before { content: ''; position: absolute; inset: -6px 0 -6px -14px; }   /* 看着细，点起来不费劲 */
+.edge svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.edge .grip svg { width: 10px; transform: rotate(180deg); }
+.open .edge .grip { width: 20px; height: 64px; }
+.open .edge .grip::before { content: ''; position: absolute; inset: -6px 0 -6px -12px; }   /* 看着细，点起来不费劲 */
 .open .edge .grip svg { transform: none; }
 .search { background: #222529; border-radius: 8px; padding: 9px 12px; color: #7f878f; font-size: 13px; }
 .pn-tabs { display: flex; gap: 22px; border-bottom: 1px solid #26292d; margin: 8px 0 4px; }
@@ -330,8 +333,8 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .compact .chips { display: none; }
 .compact .side { top: auto; height: 55%; width: auto; left: 0; border-left: 0; border-top: 1px solid #23262a; border-radius: 14px 14px 0 0; }
 .compact .edge { animation: edge-in 0.16s 0.2s both; top: auto; bottom: 55%; right: 50%; transform: translateX(50%); }
-.compact .edge .grip { width: 64px; height: 20px; border: 1px solid #2c3035; border-bottom: 0; border-radius: 10px 10px 0 0; }
-.compact .edge .grip::before { inset: -14px -12px 0; }
+.compact .edge .grip { width: 64px; height: 20px; border: 1px solid rgba(255, 255, 255, 0.16); border-bottom: 0; border-radius: 10px 10px 0 0; }
+.compact .edge .grip::before { inset: -24px -14px 0; }
 .compact .edge .grip svg { transform: rotate(90deg); }
 .compact .side-enter-from, .compact .side-leave-to { transform: translateY(100%); }
 .compact .lg, .compact .upd { display: none; }
@@ -343,7 +346,10 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .compact .hero { right: 0; padding: 12px 14px 34px; background: linear-gradient(rgba(8, 10, 14, 0.72), rgba(8, 10, 14, 0.55) 70%, rgba(8, 10, 14, 0)); }
 .compact .line.dim { color: #c3c9ce; }
 @keyframes edge-in { from { opacity: 0; } }
-/* 画面很矮（不到 560 高的窗口）：标签、把手、更新时间上下排不开，收起时标签和更新时间往左让出把手 */
-@media (max-height: 560px) { .pano:not(.open) .chips { right: 40px; } .pano:not(.open) .bottom { padding-right: 40px; } }
+/* 画面很矮（不到 560 高的窗口）：把手下面紧挨着更新时间，收起时更新时间往左让开 */
+@media (max-height: 560px) { .pano:not(.open):not(.compact) .bottom { padding-right: 46px; } }
+/* 右下角有「问 AI」按钮时（只有开了的账号），收起后更新时间抬到它上面 */
+:global(body.has-ai-fab .pano.embed:not(.open):not(.compact) .upd) { margin-bottom: 66px; }
+@container pano (max-width: 1499px) { :global(body.has-ai-fab .pano.embed:not(.open):not(.compact) .upd) { margin-bottom: 20px; } }
 @media (prefers-reduced-motion: reduce) { .pano { --slide: 0s; } }
 </style>

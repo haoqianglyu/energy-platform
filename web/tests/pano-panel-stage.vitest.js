@@ -64,3 +64,8 @@ test('立即模式：一步到位，不留滑动', () => {
   const a = make(1400, 800, 380); a.st.setInset(0); a.st.advance(1 / 60); a.st.setInset(0, { instant: true }); expect(a.mid()).toBeCloseTo(700, 1)
   a.st.setInset(380, { instant: true }); expect(a.c.clientWidth).toBe(1020); expect(a.mid()).toBeCloseTo(510, 1); const x = a.mid(); a.st.advance(1 / 60); expect(a.mid()).toBeCloseTo(x, 3); a.st.dispose()
 })
+
+test('看模型的摄影棚也有 setInset：让出面板、收起铺满', () => {
+  const c = document.createElement('canvas'), st = createStage(c, { tier: 'low', model: 'tractor' })
+  st.setInset(380, { instant: true }); expect(c.style.width).toContain('380px'); st.setInset(0); expect(c.style.width).toBe('100%'); st.dispose()
+})
