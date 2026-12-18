@@ -280,7 +280,7 @@ class AgentChatDbTest(unittest.TestCase):
         """中间换了设备或范围，再连着追问几句：上一问里还带着最后说的那台，不会退回最早那台。"""
         from newco.agent import scope
         q = self.queue()
-        for subject in ("干燥机露点多少", "全站今天用了多少电", "3号呢", "那台换成3号空压机呢"):
+        for subject in ("干燥机露点多少", "全站今天用了多少电", "3号呢", "那台换成3号空压机呢", "网关在线吗", "流量计读数多少", "所有设备都在运行吗", "老大今天咋样"):
             self.su.execute("DELETE FROM agent_chat WHERE station_id = %s", (self.a["id"],))
             for text in ("2号空压机功率多少", subject, "那昨天呢", "前天呢", "那上周呢", "那上个月呢"):
                 cid = self.row(status="running", question=text)

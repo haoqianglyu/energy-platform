@@ -98,6 +98,12 @@ class ScopeEvalTest(unittest.TestCase):
                     mock.patch.dict("os.environ", {"DASHSCOPE_API_KEY": "x"}), mock.patch("builtins.print"):
                 self.assertEqual(ev.main(["--real"]), code)
 
+    def test_bad_and_fail_open_are_counted(self):
+        res = self.res()
+        res[0]["bad"], res[1]["verdict"] = ["判错"], Verdict("in", "site", "fail_open")
+        s = ev.stats(res)
+        self.assertEqual((s["判错"], s["放行兜底"]), ([res[0]["case"]["id"]], 1))
+
     def test_costs(self):
         res = self.res()
         for r in res:
