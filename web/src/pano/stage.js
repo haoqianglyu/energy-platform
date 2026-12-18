@@ -90,6 +90,11 @@ function buildStage(canvas, tier, pixelRatio, track) {
   const heroLight = new THREE.SpotLight(0xfff1dc, 220, 40, 0.5, 0.7, 2)
   heroLight.position.set(224, 10, 72); heroLight.target = hero; heroLight.castShadow = hi; heroLight.shadow.mapSize.set(1024, 1024); heroLight.shadow.bias = -0.0006
   scene.add(heroLight)
+  // Blender 拖拉机（GLB）到了就换上主角和成品场那排；没到 / 失败一直用程序版
+  let alive = true, dropGlb = null
+  import('./assets.js').then((a) => a.upgradeTractors({ hero, rows: site.root.getObjectByName('yard-tractor'), hi }))
+    .then((d) => { if (alive) dropGlb = d; else d() })
+    .catch((e) => console.warn('[pano] Blender 拖拉机没加载上，用程序版：', e?.message || e))
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 4000)
   const controls = new OrbitControls(camera, canvas)
@@ -238,7 +243,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     fps() { const n = frames.length; if (n < 2) return 0; const now = frames[n - 1]; let i = n - 1; while (i > 0 && now - frames[i - 1] < 2000) i--; return ((n - 1 - i) * 1000) / Math.max(1, now - frames[i]) },
     info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures } },
     dispose() {
-      cancelAnimationFrame(raf); controls.dispose()
+      cancelAnimationFrame(raf); controls.dispose(); alive = false; dropGlb?.()
       site.dispose(); disposeMachines(); disposeTextures()
       interior.group.traverse((o) => o.geometry?.dispose())
       rt.dispose(); composer.dispose?.(); env.dispose(); renderer.dispose(); renderer.forceContextLoss()   // 不还上下文的话来回进出会攒到浏览器上限
