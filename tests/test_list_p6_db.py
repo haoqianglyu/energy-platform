@@ -195,6 +195,56 @@ class ListP6DbTest(unittest.TestCase):
             self.assertIn(r[0], [x["id"] for x in self.get("/api/admin/devices", page_size=100, q=r[1].upper())["items"]])
             self.assertIn(r[0], self.walk("/api/admin/devices", 50, q=r[2]))
 
+    def test_devices_by_area(self):
+        """按区域筛（含下级）和按区域数台数：只在一个项目里数；别家项目的区域筛不出东西。"""
+        url, live = "/api/admin/devices", "status <> 'retired'"
+        sids = [r[0] for r in self.su.execute(f"SELECT station_id FROM device WHERE {live} GROUP BY 1 HAVING count(*) >= 4 ORDER BY 1 LIMIT 2").fetchall()]
+        self.assertEqual(len(sids), 2)
+        sid, other = sids
+        ids = [r[0] for r in self.su.execute(f"SELECT id FROM device WHERE station_id = %s AND {live} ORDER BY id", (sid,)).fetchall()]
+        was = self.su.execute("SELECT id, area_id FROM device WHERE station_id = ANY(%s)", (sids,)).fetchall()
+
+        def area(s, name, parent=None):
+            return self.su.execute("INSERT INTO station_area (station_id, parent_id, name, kind) VALUES (%s, %s, %s, 'other') RETURNING id", (s, parent, name)).fetchone()[0]
+        a = area(sid, "zz 楼")
+        b, o = area(sid, "zz 层", a), area(other, "zz 别家")
+        try:
+            self.su.execute("UPDATE device SET area_id = NULL WHERE station_id = ANY(%s)", (sids,))
+            self.su.execute("UPDATE device SET area_id = %s WHERE id = %s", (a, ids[0]))
+            self.su.execute("UPDATE device SET area_id = %s WHERE id = ANY(%s)", (b, ids[1:3]))
+            self.su.execute("UPDATE device SET area_id = %s WHERE id = (SELECT min(id) FROM device WHERE station_id = %s)", (o, other))
+            got = lambda **p: {x["id"] for x in self.get(url, page_size=100, station_id=sid, **p)["items"]}   # noqa: E731
+            self.assertEqual(got(area_id=a), set(ids[:3]))          # 含下级
+            self.assertEqual(got(area_id=b), set(ids[1:3]))
+            self.assertEqual(got(area_id="none"), set(ids[3:]))
+            self.assertEqual(got(area_id=f"{b},none"), set(ids[1:]))
+            self.assertEqual(got(area_id=o), set())                 # 别家项目的区域
+            d = self.get(url, page_size=1, station_id=sid, facets="area_id,kind", area_id=b)
+            self.assertEqual(d["facets"]["area_id"], {str(a): 1, str(b): 2, "none": len(ids) - 3})   # 直接所在，不应用自己的筛选
+            self.assertEqual(sum(d["facets"]["kind"].values()), 2)
+            self.get(url, 400, facets="area_id")
+            self.get(url, 400, facets="area_id", station_id=f"{sid},{other}")
+            self.get(url, 400, area_id="1;drop")
+            # 可见范围仍然管着：看不到这个项目的账号，拿着区域 id 也筛不出
+            blind = self.su.execute("SELECT u.login FROM users u WHERE u.status = 'active' AND u.login = 'east'").fetchone()
+            self.assertIsNotNone(blind)
+            tok, keep = self.auth.new_token(), self.tok
+            self.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = 'east'", (self.auth.token_hash(tok),))
+            self.tok = tok
+            try:
+                seen = {x["project"]["id"] for x in self.get(url, page_size=100)["items"]}
+                for s, x in ((sid, a), (other, o)):
+                    if s not in seen:
+                        self.assertEqual(self.get(url, area_id=x)["total"], 0)
+                self.assertTrue({sid, other} - seen)
+            finally:
+                self.tok = keep
+                self.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (self.auth.token_hash(tok),))
+        finally:
+            for i, x in was:
+                self.su.execute("UPDATE device SET area_id = %s WHERE id = %s", (x, i))
+            self.su.execute("DELETE FROM station_area WHERE id = ANY(%s)", ([b, a, o],))
+
     # ---------- 站点 brief ----------
     def test_stations_brief(self):
         full = self.get("/api/stations")["stations"]

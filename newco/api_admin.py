@@ -2023,7 +2023,7 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
 DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), dm.model_no) AS model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
        s.code AS scode, s.name AS sname, t.name AS tname,
        concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn, d.asset_id AS aid,
-       s.agent_id AS sagent, da.agent_id AS aagent
+       s.agent_id AS sagent, da.agent_id AS aagent, d.area_id
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
 LEFT JOIN device_model dm ON dm.id = d.model_id LEFT JOIN device_asset da ON da.id = d.asset_id
 WHERE d.status <> 'retired') x"""   # 台账 = 当前在用的设备；已移出的在项目详情「设备配置」里按状态筛（决策记录 2026-12-08）
@@ -2044,6 +2044,17 @@ def _or(*conds: str | None) -> str | None:
     return "(" + " OR ".join(c) + ")" if c else None
 
 
+def _area_condition(raw: str | None, args: dict) -> str | None:
+    """按所在区域筛：区域 id（连下级区域一起）或 none（没划区域），逗号分隔多值。只收窄，可见范围另有条件管。"""
+    v = [x.strip() for x in (raw or "").split(",") if x.strip()]
+    ids = _int_multi(",".join(x for x in v if x != "none"), "area_id")
+    if ids:
+        args["f_area"] = ids
+    return _or("x.area_id IN (WITH RECURSIVE t(id) AS (SELECT id FROM station_area WHERE id = ANY(%(f_area)s::bigint[]) "
+               "UNION SELECT a.id FROM station_area a JOIN t ON a.parent_id = t.id) SELECT id FROM t)" if ids else None,
+               "x.area_id IS NULL" if "none" in v else None)
+
+
 def _scope_x(sc: authz.AdminScope, args: dict, col: str = "x.sid") -> list[str]:
     if sc.station_ids is None:
         return []
@@ -2058,15 +2069,19 @@ def devices_list(request: Request,
                  station_id: str | None = Query(None, description="项目（站）id，逗号分隔多值"),
                  kind: str | None = Query(None, description="设备类型，逗号分隔多值"),
                  gateway_id: str | None = Query(None, description="网关编号，逗号分隔多值"),
+                 area_id: str | None = Query(None, description="所在区域 id（含下级区域），none = 没划区域；逗号分隔多值"),
                  sort: str | None = Query(None, description="default（项目站序、设备编码）/ name / -name / last_seen_at / -last_seen_at"),
-                 facets: str | None = Query(None, description="逗号分隔：kind,station_id。每个维度不应用自己的筛选"),
+                 facets: str | None = Query(None, description="逗号分隔：kind,station_id,area_id。每个维度不应用自己的筛选。area_id 只在筛了恰好一个项目时能要，"
+                                                              "按设备直接所在的区域数（不含下级），没划区域的记在 none"),
                  params: listing.PageParams = Depends(listing.page_params)):
     """设备台账，页码分页。最近数据时间只对当前页的行算（按它排序时例外）。"""
     st_f = _int_multi(station_id, "station_id")
     kd_f = listing.parse_multi(kind, "kind", allowed=tuple(DEVICE_KINDS))
     gw_f = listing.parse_multi(gateway_id, "gateway_id")
     sname = listing.parse_sort(sort, DEVICE_SORTS, "default")
-    wanted = listing.parse_facets(facets, ("kind", "station_id"))
+    wanted = listing.parse_facets(facets, ("kind", "station_id", "area_id"))
+    if "area_id" in wanted and len(st_f or []) != 1:
+        raise ApiError(400, "facets=area_id needs exactly one station_id", "invalid_filter")
     qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("devices")
@@ -2080,6 +2095,7 @@ def devices_list(request: Request,
         filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
                 "kind": listing.multi_condition("x.kind", kd_f, args, "f_kind"),
                 "gateway_id": listing.multi_condition("x.gid", gw_f, args, "f_gw"),
+                "area_id": _area_condition(area_id, args),
                 "q": _or(listing.search_condition(("x.name", "x.code", "x.model", "x.gtext"), qv, args),
                          codes.hardware_condition("x.acode", "x.asn", qv, args))}
         res = listing.fetch_page(
@@ -2094,7 +2110,7 @@ def devices_list(request: Request,
                            "asset": {"id": r[13], "asset_code": r[14]} if r[13] and hw(r[15], r[16]) else None})
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=DEVICE_FROM, base=base, filters=filt, wanted=wanted, args=args,
-                                                 dims={"kind": "x.kind", "station_id": "x.sid"})
+                                                 dims={"kind": "x.kind", "station_id": "x.sid", "area_id": "coalesce(x.area_id::text, 'none')"})
         from . import api_admin_models   # 晚导入：api_admin_models 导入了 api_admin
         if api_admin_models.spec_enabled() and res["items"]:   # 开关 MODEL_SPEC 开时每行多 spec：设备的规格完整型号（没记规格为 null）
             sp = dict(c.execute("SELECT d.id, ms.model_no FROM device d JOIN model_spec ms ON ms.id = d.spec_id WHERE d.id = ANY(%s)",

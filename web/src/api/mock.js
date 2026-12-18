@@ -1105,6 +1105,7 @@ function registerGw(body, me) {
   regGws.push(g)
   return { status: 201, json: { ...g, project: { id: s.id, code: s.code, name: s.name } } }
 }
+const AREA = { c1: 2, c2: 2, 'meter-c1': 2, 'meter-c2': 2, 'ai-1': 1, ch1: 2, ch2: 2 }   // 设备在哪个区域：1 = 1 号楼、2 = 1 层，别的没划
 function ledgerApi(method, p, q, me, seesSt, body) {
   const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
@@ -1120,9 +1121,11 @@ function ledgerApi(method, p, q, me, seesSt, body) {
     for (const d of devs) { const i = used.get(d.project.id) || 0, a = lib.filter((x) => x.project.id === d.project.id)[i]; used.set(d.project.id, i + 1); d.asset = a ? { id: a.id, asset_code: a.asset_code, sn: a.sn, ok: hw(d, a) } : null }
     const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id, d.asset?.asset_code, d.asset?.sn))
       .map(({ asset, ...d }) => ({ ...d, asset: asset?.ok ? { id: asset.id, asset_code: asset.asset_code } : null }))
-    const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id })
+    const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id, area_id: (d) => (AREA[d.code] ? (AREA[d.code] === 2 ? [d.project.id * 10 + 1, d.project.id * 10 + 2] : [d.project.id * 10 + 1]) : 'none') })   // 区域同 mockEnergy：1 号楼 › 1 层，含下级
+    if (q.get('facets')?.includes('area_id') && !/^\d+$/.test(q.get('station_id') || '')) return err(400, 'facets=area_id needs exactly one station_id')
+    const direct = [facet.area_id[0], (d) => (AREA[d.code] ? String(d.project.id * 10 + AREA[d.code]) : 'none')]
     const sorted = mSort(rows, q, { name: (d) => d.name, last_seen_at: (d) => d.last_data_at || '' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
-    return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id } }) }
+    return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id, area_id: direct } }) }
   }
   // counts 只受可见范围和 station_id 影响（同后端），不受 status / q 影响
   const sid = q.get('station_id') && +q.get('station_id'), l = gws.filter((g) => ok.has(g.project.id) && (!sid || g.project.id === sid)), counts = { online: 0, offline: 0, pending: 0 }

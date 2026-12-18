@@ -24741,6 +24741,24 @@
             }
           },
           {
+            "description": "所在区域 id（含下级区域），none = 没划区域；逗号分隔多值",
+            "in": "query",
+            "name": "area_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "所在区域 id（含下级区域），none = 没划区域；逗号分隔多值",
+              "title": "Area Id"
+            }
+          },
+          {
             "description": "default（项目站序、设备编码）/ name / -name / last_seen_at / -last_seen_at",
             "in": "query",
             "name": "sort",
@@ -24759,7 +24777,7 @@
             }
           },
           {
-            "description": "逗号分隔：kind,station_id。每个维度不应用自己的筛选",
+            "description": "逗号分隔：kind,station_id,area_id。每个维度不应用自己的筛选。area_id 只在筛了恰好一个项目时能要，按设备直接所在的区域数（不含下级），没划区域的记在 none",
             "in": "query",
             "name": "facets",
             "required": false,
@@ -24772,7 +24790,7 @@
                   "type": "null"
                 }
               ],
-              "description": "逗号分隔：kind,station_id。每个维度不应用自己的筛选",
+              "description": "逗号分隔：kind,station_id,area_id。每个维度不应用自己的筛选。area_id 只在筛了恰好一个项目时能要，按设备直接所在的区域数（不含下级），没划区域的记在 none",
               "title": "Facets"
             }
           },
