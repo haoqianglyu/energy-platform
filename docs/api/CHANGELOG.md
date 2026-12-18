@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-18 · 操作日志默认不列系统账号的登录
+
+- `GET /api/admin/audit`、`GET /api/admin/audit/export`：多一个选填 `system`（默认 false）。false 时不列系统账号（`ai-agent` 巡检、`ai-chat` 问答）**登录成功**的记录；登录失败照常列，`mine=1` 不受影响。要和以前一样全列，传 `system=1`。
+- 导出 CSV 里 `auth.*` 行的「对象」写登录名，不再是账号 id（列表接口的 `target_id` 没变）。
+
 ## 2026-12-18 · 规格小尾巴：驱动方式选项、存时拦非数字、台账带规格、传感器 LoRa 接入放开
 
 - 类别 `spec_schema` 每项的 `type` 多一种 `choice`，配 `options: [{value, label}]`（1–20 个，value 不重复；别的类型不收 options）。空压机的种子多一项「驱动方式」`drive`（fixed 定频 / vsd 变频 / start_stop 启停式）。

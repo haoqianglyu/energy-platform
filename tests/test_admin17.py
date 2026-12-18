@@ -54,6 +54,12 @@ class AuditFilterTest(unittest.TestCase):
         self.assertIn("((l.agent_id = ANY(%(mine)s)) OR l.actor_role <> 'platform_admin')", conds)
         self.assertEqual(len(self.run_f(actor="admin", full_sql="TRUE")[0]), 1)
 
+    def test_system_logins(self):
+        self.assertEqual(self.run_f(system=True), ([], {}))
+        conds, args = self.run_f(system=False)
+        self.assertEqual(args["system_logins"], ["ai-agent", "ai-chat"])
+        self.assertEqual(len(conds), 1)
+
     def test_full_view_mixed_roles(self):
         from tests.test_admin_caps import USER, principal, row
         from newco import authz
@@ -188,6 +194,34 @@ class Admin17DbTest(base.AdminDbTest):
         self.assertEqual(self.req("platform-admin", "GET", "/api/admin/audit/export").status_code, 422)
         a = self.last_audit("audit.export")
         self.assertIn("rows", a[10])
+
+    def test_system_logins_hidden_by_default(self):
+        """巡检账号每小时登录：默认不列、不导出；登录失败、别人的登录、mine=1 照常。登录类的「对象」写登录名。"""
+        since = datetime.now(BJ) - timedelta(minutes=5)
+        me = self.su.execute("SELECT id FROM users WHERE login = 'platform-admin'").fetchone()[0]
+        ids = {}
+        for k, (login, role, act, res, detail) in {
+                "巡检登录": ("ai-agent", "viewer", "auth.login", "ok", "{}"), "问答登录": ("ai-chat", "", "auth.login", "ok", "{}"),
+                "巡检失败": ("ai-agent", "", "auth.login_failed", "failed", '{"login": "ai-agent"}'), "巡检别的动作": ("ai-agent", "viewer", "auth.logout", "ok", "{}"),
+                "普通登录": ("zz-someone", "viewer", "auth.login", "ok", "{}"), "本人": ("ai-agent", "platform_admin", "auth.login", "ok", "{}")}.items():
+            ids[k] = self.su.execute("INSERT INTO audit_log (actor_id, actor_login, actor_role, action, target_type, target_id, detail, result) "
+                                     "VALUES (%s, %s, %s, %s, 'user', '987654', %s::jsonb, %s) RETURNING id",
+                                     (me if k == "本人" else None, login, role, act, detail, res)).fetchone()[0]
+
+        def seen(**kw):
+            r = self.req("platform-admin", "GET", "/api/admin/audit", params={"since": since.isoformat(), "target_id": "987654", "page_size": 100, **kw})
+            self.assertEqual(r.status_code, 200, r.text)
+            return {k for k, i in ids.items() if i in {x["id"] for x in r.json()["items"]}}
+        self.assertEqual(seen(), {"巡检失败", "巡检别的动作", "普通登录"})
+        self.assertEqual(seen(system=1), set(ids))
+        self.assertEqual(seen(mine=1), {"本人"})
+
+        def export(**kw):
+            r = self.req("platform-admin", "GET", "/api/admin/audit/export", params={"since": since.isoformat(), "target_id": "987654", **kw})
+            return sorted(x[6] for x in list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))[1:])
+        self.assertEqual(export(), ["ai-agent", "ai-agent", "zz-someone"])
+        self.assertEqual(len(export(system=1)), 6)
+        self.assertEqual(self.last_audit("audit.export")[10]["filters"].get("system"), True)
 
     def test_export_row_cap(self):
         orig = api_admin.EXPORT_MAX_ROWS

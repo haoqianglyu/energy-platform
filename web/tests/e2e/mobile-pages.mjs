@@ -133,7 +133,7 @@ export const PAGES = [
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },
   { app: 'admin', path: '/overview', name: '管理 运营概览' },
   { app: 'admin', path: '/agents', name: '管理 服务商' },
-  { app: 'admin', path: '/projects', name: '管理 项目' },
+  { app: 'admin', path: '/projects', name: '管理 项目', ready: '[data-testid^=project-row-]', strict: ['[data-testid=projects-table]'] },   // 阶段等并进项目格，表不用横滑
   { app: 'admin', path: '/users', name: '管理 用户与权限' },
   // 设备台账（P1-10）：资产编码一列 / 卡片上的资产编码链接，strict 量手机卡片
   { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'], selftest: true },

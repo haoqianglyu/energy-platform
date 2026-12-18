@@ -23899,6 +23899,18 @@
             }
           },
           {
+            "description": "1 = 连系统账号（巡检、问答）登录成功的记录也列；默认不列",
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 连系统账号（巡检、问答）登录成功的记录也列；默认不列",
+              "title": "System",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "-at（默认，时间倒序）/ at（时间正序）",
             "in": "query",
             "name": "sort",
@@ -24194,6 +24206,18 @@
                 }
               ],
               "title": "Actor"
+            }
+          },
+          {
+            "description": "同列表的 system",
+            "in": "query",
+            "name": "system",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "同列表的 system",
+              "title": "System",
+              "type": "boolean"
             }
           }
         ],
