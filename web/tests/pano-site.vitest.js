@@ -88,3 +88,28 @@ test('dispose：几何体、材质（含各区副本）都放掉；放完能再�
   expect(again.mainRoof.zones.size).toBe(main.zones.length)
   again.dispose()
 })
+
+test('高架：路面贴车道线和灯光池；中央隔离带每 30 m 一根双臂路灯，灯正好在光池中心上方；桥墩每跨两根；车流 6 条车道', async () => {
+  const { ELEVATED } = await import('../src/pano/layout/yanmar.js')
+  const { DECK_TILE } = await import('../src/pano/site.js')
+  const s = buildSite({ hi: false })
+  const { a, b, width, h } = ELEVATED, dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz)
+  let road = null; s.root.getObjectByName('elevated').traverse((o) => { if (o.isMesh && o.material.emissiveMap) road = o })
+  expect(road, '路面').toBeTruthy()
+  expect(road.material.map.repeat.y).toBeCloseTo(len / DECK_TILE, 5)
+  const lp = s.root.getObjectByName('elevated-lamps').geometry.attributes.position
+  expect(lp.count).toBe(2 * Math.floor(len / DECK_TILE))
+  for (let i = 0; i < lp.count; i++) {
+    // 沿路方向离 b 端的距离 = 半个周期 + 整数个周期；横向在隔离带两侧 3.1 m
+    const px = lp.getX(i) - b[0], pz = lp.getZ(i) - b[1], along = -(px * dx + pz * dz) / len, side = Math.abs(px * dz - pz * dx) / len
+    const f = (along - DECK_TILE / 2) / DECK_TILE; expect(Math.abs(f - Math.round(f)), `灯 ${i}`).toBeLessThan(1e-3)
+    expect(side).toBeCloseTo(3.1, 3); expect(lp.getY(i)).toBeGreaterThan(h + 10)
+  }
+  // 桥墩：两端都有落地的墩柱（y=0 的顶点在路线两侧 width/4 附近）
+  const nx = dz / len, nz = -dx / len, pts = []
+  s.root.getObjectByName('elevated').traverse((o) => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) if (Math.abs(p.getY(i)) < 0.01) pts.push([p.getX(i), p.getZ(i)]) } })
+  for (const [ex, ez] of [a, b]) for (const o of [-width / 4, width / 4]) expect(pts.some(([x, z]) => Math.hypot(x - ex - nx * o, z - ez - nz * o) < 1.3), `墩 ${ex},${ez},${o}`).toBe(true)
+  let lights = 0; s.root.getObjectByName('traffic').traverse((o) => { if (o.isPoints) lights += o.geometry.attributes.position.count })
+  expect(lights).toBe((6 * 12 + 4 * 5) * 2 * 2)
+  s.dispose()
+})

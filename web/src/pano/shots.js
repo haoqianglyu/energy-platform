@@ -8,9 +8,10 @@ export const SHOTS = {
   asm: { name: '总装', pos: [40, 22, 52], target: [20, 0, 0], fov: 44, open: ['weld', 'asm'], drift: 0.012 },
   paint: { name: '涂装', pos: [150, 70, 120], target: [113, 0, -10], fov: 40, open: ['paint'] },
   yard: { name: '成品场', pos: [224.5, 2.3, 71.5], target: [207, 1.7, 58.5], fov: 36, drift: 0.015 },
+  elevated: { name: '高架', pos: [-372, 46, 96], target: [-215, 4, -18], fov: 40, drift: 0.008 },
   court: { name: '篮球场', pos: [118, 18, 140], target: [150, 3, 87], fov: 42 },
 }
-export const SHOT_ORDER = ['overview', 'top', 'gate', 'weld', 'asm', 'paint', 'yard', 'court']
+export const SHOT_ORDER = ['overview', 'top', 'gate', 'weld', 'asm', 'paint', 'yard', 'court', 'elevated']
 
 // 连续飞行：从成品场一台拖拉机前升起 → 越过成排整机 → 全厂夜景 → 揭顶看焊接和总装 → 回全厂
 export const FLIGHT = [
