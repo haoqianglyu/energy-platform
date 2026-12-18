@@ -142,6 +142,7 @@ const onSaved = () => list.reload()
                   <Badge v-if="p.stage" variant="outline" class="whitespace-nowrap" :class="STAGE_BADGE[p.stage]">{{ STAGE[p.stage] || p.stage_name }}</Badge>
                   <span v-if="leadText(p)" class="whitespace-nowrap text-xs leading-5.5 tabular-nums" :class="p.lead_overdue ? 'font-medium text-[var(--ui-warning-ink)]' : 'text-muted-foreground'">{{ leadText(p) }}<template v-if="p.lead_overdue"> · 超期</template></span>
                   <span class="ac-badge" :data-ac="TONE[p.status]">{{ STATUS[p.status] }}</span><LicenseBadge :lic="p.license" days />
+                  <span v-if="p.license?.products?.length === 1" class="text-xs leading-5.5 text-muted-foreground">仅{{ productsText(p.license.products) }}</span>
                 </span>
               </div></TableCell>
             <TableCell class="max-sm:hidden"><div class="max-w-64 truncate">{{ p.tenant.name }}</div><div class="max-w-64 truncate text-xs text-muted-foreground">{{ p.address }}</div></TableCell>

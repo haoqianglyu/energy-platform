@@ -21,7 +21,7 @@ import Projects from '../src/admin/views/Projects.vue'
 
 const P = { id: 1, code: 'st-1', name: '一号项目', tenant: { id: 1, name: '客户甲' }, address: '地址', station_type: 'air_compressor', station_type_name: '空压站', status: 'online', online: true,
   agent: { id: 1, name: '服务商', code: 'a', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00', stage: 'lead', stage_name: '跟进', lead_days: 120, lead_overdue: true,
-  license: { state: 'active', starts_on: '2026-01-01', ends_on: '2027-01-01', days_left: 60, reminder: null, blocked: false, kind: 'paid' } }
+  license: { state: 'active', starts_on: '2026-01-01', ends_on: '2027-01-01', days_left: 60, reminder: null, blocked: false, kind: 'paid', products: ['ops'] } }
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
 const mounted = []
@@ -64,7 +64,7 @@ describe('操作日志', () => {
 test('项目列表手机版：客户、阶段、跟进天数、运行状态、许可都在项目格里，其余列手机上收起', async () => {
   await open('/projects', Projects)
   const sub = $('project-sub-st-1'); expect(sub.className).toContain('sm:hidden')
-  for (const t of ['客户甲', '跟进', '超期']) expect(sub.textContent).toContain(t)
+  for (const t of ['客户甲', '跟进', '已跟进 120 天', '超期', '运行', '正常', $('lic-cell-products').textContent]) expect(sub.textContent).toContain(t)
   const tds = [...$('project-row-st-1').children]; expect(tds.filter((t) => !t.className.includes('max-sm:hidden'))).toHaveLength(2)
   const ths = [...document.body.querySelectorAll('thead th')]; expect(ths).toHaveLength(tds.length); expect(ths.filter((t) => !t.className.includes('max-sm:hidden'))).toHaveLength(2)
 })

@@ -618,6 +618,8 @@ def customer_view(it: dict) -> dict:
         it.pop(k, None)
     if it.get("actor_role") == "platform_admin":
         it["actor_login"], it["actor_id"] = PLATFORM_ACTOR_LABEL, None
+        if (it.get("action") or "").startswith("auth."):   # 登录失败的详情里带登录名
+            (it.get("detail") or {}).pop("login", None)
     return it
 
 
@@ -742,8 +744,10 @@ def audit_export(request: Request,
             ip = None
             if role == "platform_admin":
                 login = PLATFORM_ACTOR_LABEL
-        if act.startswith("auth."):   # 登录类的对象是账号 id，没人认得：写登录名（平台操作人已脱敏的用脱敏后的）
-            tid = login if login == PLATFORM_ACTOR_LABEL else (detail or {}).get("login") or login or tid
+                if act.startswith("auth."):
+                    (detail or {}).pop("login", None)
+        if act.startswith("auth."):   # 登录类的对象是账号 id，没人认得：写登录名（脱敏的上面已去掉真名）
+            tid = (detail or {}).get("login") or login or tid
         line = [at.astimezone(license.TZ).strftime("%Y-%m-%d %H:%M:%S"), login, audit_labels.ROLE_LABELS.get(role, role),
                 audit_labels.action_name(act), act, tt, tid, sname, "成功" if res == "ok" else "失败",
                 *([] if strip else [ip]), detail or {}]
