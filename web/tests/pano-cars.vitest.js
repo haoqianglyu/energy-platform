@@ -2,7 +2,7 @@
 // ① GLB：四种车都在、每台面数不超预算、4 个材质、车头朝 +X、轮子着地、尺寸像真车；灯的位置和代码里的 LIGHTS 对得上
 // ② 车流：每台车的前灯在车头、尾灯在车尾、光斑在车前；跑起来同一条道上不追尾穿过去；货车只走外侧道
 // ③ 换 GLB：只换几何体，矩阵和颜色不动；旧几何体放掉；页面关了就不换；加载失败抛出、车还是程序版
-import { test, expect } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { installCanvas } from './pano-canvas.js'
 
@@ -117,6 +117,17 @@ test('换 GLB：只换几何体，矩阵颜色不动，旧的放掉；关了页�
   expect(meshes.paint.geometry).not.toBe(before); expect(gone).toBe(1)
   expect(meshes.paint.instanceMatrix).toBe(mat); expect(meshes.paint.instanceColor).toBe(col)
   expect(t.fleet.userData.kinds.get('sedan').meshes.paint.geometry).toBe(meshes.paint.geometry)   // 两队车共用一份几何体
+})
+
+test('默认加载路径：真的下载对应档位的 GLB 并换上（不传假加载器）', async () => {
+  const urls = [], spy = vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async (u) => { urls.push(u); return { scene: await load(u) } })
+  for (const [hi, file] of [[true, 'cars.glb'], [false, 'cars-lo.glb']]) {
+    const g = parkedCars(), before = g.userData.kinds.get('sedan').meshes.paint.geometry
+    await (hi ? upgradeCars([g]) : upgradeCars([g], { hi }))
+    expect(urls.pop()).toMatch(new RegExp(`/pano/${file}$`)); expect(readFileSync('public/pano/' + file).length).toBeGreaterThan(1e5)
+    expect(g.userData.kinds.get('sedan').meshes.paint.geometry).not.toBe(before)
+  }
+  spy.mockRestore()
 })
 
 test('建模脚本里的面数预算和这里一样', () => {
