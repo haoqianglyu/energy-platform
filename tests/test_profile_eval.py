@@ -92,6 +92,38 @@ class ProfileEvalTest(unittest.TestCase):
         self.assertEqual(r["key"], [23, 33])     # 10 行必须对上标准点名，其余标准答案是空或可空
         self.assertEqual(r["addr"], [33, 33])
 
+    def test_clicks_and_order_card(self):
+        """要点的次数：开关开时整表字节序卡算一次；读到的和标准答案不一样要标出来；两遍不一致的量程不再问。"""
+        gold = {"category": None, "rows": [{"addr": a, "name": f"N{a}", "type": "float32", "order": "ABCD"} for a in (0, 2, 4)]}
+
+        def one(order):
+            return ev.score(gold, {"rows": [{"cells": {"name": {"v": f"N{a}"}, "addr": {"v": a}, "type": {"v": "float32"}, "scale": {"v": 1}, "fc": {"v": "03"}, "key": {"v": "u_a" if a == 0 else None},
+                                                       "unit": {"v": "V"}, "range": {"v": "0~300", "alt": None, "flag": ["disagree"]}, "order": {"v": order, "alt": None, "flag": ["disagree"]}}} for a in (0, 2, 4)]})
+        with mock.patch.dict("os.environ", {"CUSTOM_POINTS": "1"}):
+            r, bad = one("ABCD"), one("CDAB")
+        self.assertEqual((r["clicks"], r["card"], r["card_bad"], r["unasked"]), ([6, 1], {"case": "B", "read": "ABCD", "n": 3}, False, []))
+        self.assertTrue(bad["card_bad"])
+        self.assertIn("和答案不一样", ev.table([({**gold, "id": "x"}, {**bad, "error": None})]))
+        with mock.patch.dict("os.environ", {"CUSTOM_POINTS": "1"}):
+            blank = one(None)   # 手册写了 ABCD、AI 两遍都没读到：卡说「原文没写」，也算和答案不一样
+        self.assertEqual((blank["card"]["case"], blank["card_bad"]), ("A", True))
+
+    def test_silent_errors_compared_on_both_sides_of_the_switch(self):
+        """错没标在开关关、开时各算一遍：开了以后少问的格里有错的，表里要报出来。"""
+        gold = {"category": None, "rows": [{"addr": 0, "name": "N0", "type": "uint16", "unit": "V", "fc": "03", "key": "u_a"}]}
+        got = {"rows": [{"cells": {"name": {"v": "N0"}, "addr": {"v": 0}, "type": {"v": "uint16"}, "scale": {"v": 1}, "fc": {"v": "03"}, "unit": {"v": "V"}, "key": {"v": "u_b", "flag": ["disagree"]}}}]}
+        r = ev.score(gold, got)
+        self.assertEqual((r["silent"], r["silent_on"]), ([], []))
+        real = ev.review_state
+
+        def less(result, review, category, cards=False):   # 装作开关开时点名格不问了
+            s = real(result, review, category, cards)
+            return {**s, "pending": [p for p in s["pending"] if p["field"] != "key"]} if cards else s
+        with mock.patch.object(ev, "review_state", less):
+            r = ev.score(gold, got)
+        self.assertEqual((r["silent"], r["silent_on"]), ([], ["0.key"]))
+        self.assertIn("错没标变了", ev.table([({**gold, "id": "x"}, {**r, "error": None})]))
+
     def test_silent_errors_counted(self):
         """错了但没标黄、程序也没提示的格单独数；标黄的、留空有提示的不算。"""
         gold = {"category": None, "rows": [{"addr": 100, "name": "Uab", "type": "uint16", "scale": 0.1, "unit": "V", "fc": "03"}]}
