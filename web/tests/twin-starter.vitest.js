@@ -76,8 +76,8 @@ describe('生成（starter.js）', () => {
   test('冷冻水和冷却水的管子不叠在一条线上（接头处 30 px 以内的短截不算）；没有流量计时回水从最上 / 最下绕回来，不穿过图中间', () => {
     const seg = (r) => r.pts.slice(1).map((q, i) => [r.pts[i], q]), cw = (m) => m.startsWith('cw'), bad = []
     for (let a = 1; a <= 4; a++) for (let b = 1; b <= 4; b++) for (let c = 1; c <= 4; c++) for (let d = 1; d <= 4; d++) {
-      const L = site(a, b, c, d), O = applyOverlay(L, gen(L).overlay), RR = routes2D(O), R = RR.map((r) => [cw(r.p.medium), seg(r)]), ys = Object.values(O.view2d.nodes).map((p) => p[1]), ends = [['空调末端', 1], ...(a > 1 ? [['冷却水回水母管', 0]] : [])]
-      for (const [n, low] of ends) { const id = O.devices.find((x) => x.name === n).id, y = RR.find((r) => r.p.a[0] === id).pts.map((p) => p[1]); if (low ? Math.max(...y) < Math.max(...ys) : Math.min(...y) > Math.min(...ys)) bad.push(`${a}/${b}/${c}/${d} ${n} 回水没绕开`) }
+      const L = site(a, b, c, d), O = applyOverlay(L, gen(L).overlay), RR = routes2D(O), R = RR.map((r) => [cw(r.p.medium), seg(r)]), ys = Object.values(O.view2d.nodes).map((p) => p[1]), ends = [['空调末端', 1], [a > 1 ? '冷却水回水母管' : '1# 冷水机组', 0]]
+      for (const [n, low] of ends) { const id = O.devices.find((x) => x.name === n).id, y = RR.find((r) => r.p.a[0] === id && (low || r.p.medium === 'cw_r')).pts.map((p) => p[1]); if (low ? Math.max(...y) <= Math.max(...ys) : Math.min(...y) >= Math.min(...ys)) bad.push(`${a}/${b}/${c}/${d} ${n} 回水没绕开`); if (low && Math.max(...y) + 60 > O.view2d.size[1]) bad.push(`${a}/${b}/${c}/${d} 最下面那根回水贴着图边`) }
       for (const [k, s] of R.filter((x) => x[0])) for (const [, t] of R.filter((x) => !x[0])) for (const [p, q] of s) for (const [u, v] of t) for (const i of [0, 1])
         if (p[i] === q[i] && u[i] === v[i] && Math.abs(p[i] - u[i]) < 8 && Math.min(Math.max(p[1 - i], q[1 - i]), Math.max(u[1 - i], v[1 - i])) - Math.max(Math.min(p[1 - i], q[1 - i]), Math.min(u[1 - i], v[1 - i])) > 32) bad.push(`${a}/${b}/${c}/${d} ${i ? 'y' : 'x'}=${p[i]} ${JSON.stringify([p, q, u, v])}`)
     }
@@ -180,6 +180,13 @@ describe('编辑器里生成', () => {
     const cv = await open(site(2, 2, 2, 2), { draft: structuredClone(draft) }), was = JSON.stringify(cv.props('layout')); await click('twin-starter-btn'); expect($('twin-starter-chwp2')).toBe(null); await click('twin-starter-ok')
     await click('twin-save'); const saved = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(saved).toMatchObject({ title: '我的冷站', assets: { hide: ['chwp2'] } }); expect(saved.topology.pipes.length).toBeGreaterThan(10)
     await click('twin-undo'); expect(JSON.stringify(cv.props('layout'))).toBe(was); await click('twin-save'); expect(api.twinSaveDraft.mock.calls.at(-1)[2]).toEqual(draft)
+  })
+  test('1 机 1 塔：生成后冷却水回水从最上面绕，不弹「拐点保不住」；撤销后手工画第一根管照常先问', async () => {
+    const cv = await open(site(1, 1, 1, 1)); await click('twin-starter-btn'); await click('twin-starter-ok')
+    const l = cv.props('layout'), p = l.topology.pipes.find((x) => x.medium === 'cw_r'), ys = Object.values(l.view2d.nodes).map((q) => q[1]); expect(toasts.some((t) => t.includes('拐点保不住'))).toBe(false)
+    expect(p && l.view2d.pipes?.[p.id]).toBeTruthy(); expect(Math.min(...l.view2d.pipes[p.id].map((q) => q[1]))).toBeLessThan(Math.min(...ys))
+    await click('twin-undo'); cv.vm.$emit('connect', { from: { id: 'chwp1', port: 'discharge' }, to: { id: 'ch1', port: 'evapIn' } }); await settle()
+    expect(document.body.textContent).toContain('管道改成你来管？'); expect(cv.props('layout').topology.pipes).toEqual([])
   })
   test('手机只能看：有冷机也没有生成按钮', async () => {
     await open(site(1, 1, 1, 1), { phone: true }); expect($('twin-editor-gate').textContent).toContain('请在电脑上编辑'); expect($('twin-starter-btn')).toBe(null); expect(document.body.textContent).not.toContain('按冷站模板生成')

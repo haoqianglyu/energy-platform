@@ -647,7 +647,7 @@ function onStarter(roles) {
   const taken = takenIds(), newId = () => { const id = newElementId(taken); taken.add(id); return id }
   const r = buildStarter(h.value.present, ctx.value, { roles, points: points.value, newId })
   sel.value = null; group.value = []
-  act(r.overlay, '按冷站模板生成')
+  act(r.overlay, '按冷站模板生成', true)   // 坐标和走线是一起算好的，不能再按「生成前 → 生成后」的位移挪一遍走线
   const more = [...r.skipped.map((s) => `${s.loop} ${s.n} 根没连，超过 4 台请手工连`), ...r.notes]
   toast([`已生成：补了 ${r.added} 个图元，连了 ${r.piped} 根管道。${kbd('⌘Z')} 可以撤销`, ...more].join('\n'), { id: 'twin-starter', duration: more.length ? 12000 : 5000, style: { whiteSpace: 'pre-line' } })
   say(['已按冷站模板生成', ...more].join('。'))
