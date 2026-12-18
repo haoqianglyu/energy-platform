@@ -1,0 +1,5 @@
+# 脚本在本目录生成的东西：拷到 web/public/pano/ 再提交，这里的不进仓库
+*.glb
+*.blend
+*.blend1
+preview*.png
