@@ -34,10 +34,11 @@ const Maintenance = () => import('./views/Maintenance.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
 const BrandPage = () => import('./views/BrandPage.vue')
 const Rollout = () => import('./views/Rollout.vue')
+const Provision = () => import('./views/Provision.vue')   // 开通包
 const Ota = () => import('./views/Ota.vue')   // 网关远程升级
 const TwinEditor = () => import('./views/TwinEditorGate.vue')   // 孪生图编辑器：门口先看宽度和权限，编辑器本体再按需分包（编辑器设计 §5）
 
-const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, 'model-reviews': ModelReviews, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance, brand: BrandPage, 'gateway-ota': Ota }
+const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, 'model-reviews': ModelReviews, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance, brand: BrandPage, 'gateway-ota': Ota, 'gateway-provisions': Provision }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由

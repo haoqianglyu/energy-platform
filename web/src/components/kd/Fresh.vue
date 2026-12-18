@@ -34,9 +34,10 @@ const title = computed(() => {
 </script>
 
 <template>
-  <component :is="refreshable ? 'button' : 'span'" :type="refreshable ? 'button' : undefined" data-testid="fresh" :data-state="st" :title="title" :disabled="refreshable && busy ? true : undefined"
+  <!-- 正在取时用 aria-disabled 不用 disabled：禁用的按钮在浏览器里会丢焦点，键盘用户得从头按 Tab -->
+  <component :is="refreshable ? 'button' : 'span'" :type="refreshable ? 'button' : undefined" data-testid="fresh" :data-state="st" :title="title" :aria-disabled="refreshable && busy ? true : undefined"
              :class="cn('inline-flex items-center gap-1 text-xs font-normal whitespace-nowrap tabular-nums', st === 'ok' ? 'text-muted-foreground' : st === 'late' ? 'text-warning-ink' : 'text-destructive-ink',
-                        refreshable && 'rounded-md px-1.5 py-0.5 hover:bg-accent max-[600px]:min-h-10 max-[600px]:px-2')" @click="refreshable && $emit('refresh')">
+                        refreshable && 'rounded-md px-1.5 py-0.5 hover:bg-accent max-[600px]:min-h-10 max-[600px]:px-2')" @click="refreshable && !busy && $emit('refresh')">
     <i v-if="st !== 'ok' && !noDot" :class="cn('size-1.5 shrink-0 rounded-full', st === 'late' ? 'bg-warning' : 'bg-destructive')" aria-hidden="true" />{{ label && age != null ? `${label} ${text}` : text }}<RotateCw v-if="refreshable" :class="cn('size-3', busy && 'animate-spin motion-reduce:animate-none')" aria-hidden="true" />
   </component>
 </template>

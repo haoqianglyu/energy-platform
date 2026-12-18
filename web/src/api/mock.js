@@ -5,11 +5,12 @@ import { importApi } from './mockImport.js'
 import { assetsApi, assetRows } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset, devcfgDevices } from './mockDevcfg.js'
-import { energyApi } from './mockEnergy.js'
+import { energyApi, longNames } from './mockEnergy.js'
 import { brandApi, mockBrand as brandBoard } from './mockBrand.js'
 import { twinApi } from './mockTwin.js'
 import { rulesApi } from './mockRules.js'
 import { otaApi } from './mockOta.js'
+import { provisionApi } from './mockProvision.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
 import { freeze2D } from '../twin/state.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
@@ -299,17 +300,40 @@ export function mockStations() {
   try { energy = localStorage.getItem('newco.mockEnergy') === '1' } catch { /* 无 localStorage */ }
   let aiChat = false   // localStorage['newco.mockAiChat'] = '1' 模拟 AI_CHAT 开且是平台管理员（后端只在这时带 ai_chat 字段，其余不带）
   try { aiChat = localStorage.getItem('newco.mockAiChat') === '1' } catch { /* 无 localStorage */ }
+  let mismatch = false   // localStorage['newco.mockMismatch'] = '1' 模拟 DATA_MISMATCH 开；'empty' / 'pending' 换内容（mockMismatches）
+  try { mismatch = !!localStorage.getItem('newco.mockMismatch') } catch { /* 无 localStorage */ }
   return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: enforced, energy_config: energy,
-    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' }, ...(aiChat ? { ai_chat: true } : {}) }   // 同后端 newco/products.py PAGE_PRODUCT
+    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' }, ...(aiChat ? { ai_chat: true } : {}), ...(mismatch ? { mismatch: true } : {}) }   // 同后端 newco/products.py PAGE_PRODUCT
+}
+
+// ---------- 对不上的数（newco/mismatch.py 的几种条目各来一条）----------
+export function mockMismatches() {
+  let kase = ''
+  try { kase = localStorage.getItem('newco.mockMismatch') || '' } catch { /* 无 localStorage */ }
+  const it = (kind, level, key, title, reason, hint, type, code, gw = 'gw-st-lab-01-01') => ({ id: `${kind}:${key}`, kind, level, title, reason, hint, target: { type, code, gateway_id: type === 'energy' ? null : gw } })
+  const items = kase !== '1' ? [] : [
+    it('energy_over', 'act', '12-17', '分表加起来比总表还多', '12-17：总表 1200.0 kWh，5 块分表合计 1288.4 kWh，多出 88.4 kWh', '常见原因：分表里有一块其实是另一块的下级、电流互感器变比填错，或者少勾了一块总表', 'energy', 'em-main'),
+    it('silent', 'act', 'em-03', '3# 空压机电表 没有数据', '最后一次有效数据在 12-16 08 点多', '网关这 24 小时有上报，常见原因：设备断电、通信线松了、设备地址或串口参数不对，或者配置还没下发', 'device', 'em-03'),
+    it('silent', 'act', 'gw:gw-2', '网关 二号网关 没有数据', '超过 24 小时没有上报，下面 3 台设备都没有数据：4# 空压机电表、干燥机电表、露点仪', '常见原因：网关断电、断网，或者还没装好', 'gateway', null, 'gw-st-lab-01-02'),
+    it('reject', 'act', 'gw-1:em-09', '网关 gw-st-lab-01-01 多报了 em-09', '网关在上报这台设备，但平台没有配它', '把它配进项目，或者在网关配置里去掉', 'gateway', 'em-09'),
+    it('reject', 'act', 'gw-1:em-01', '网关 gw-st-lab-01-01 多报了 em-01', '网关在上报这些测点，但这台设备的点表里没有：thd_ia、thd_ib、thd_ic', '把测点加进点表重新下发，或者在网关配置里去掉', 'gateway', 'em-01'),
+    it('points', 'note', 'ai8', '压力露点模块：2 个测点没有数据', '2 个从来没有过有效数据：露点温度、湿罐压力', '常见原因：点表里的地址不对，这个型号没有这个测点，或者配置还没下发', 'device', 'ai8-01')]
+  return { station_id: 2, computed_at: new Date().toISOString(), pending: kase === 'pending', checks: { energy: kase === 'pending' ? 'pending' : kase === '1' ? 'ok' : 'no_total' }, items, total: items.length, truncated: false }
 }
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
 // localStorage['newco.mock.twinBoard']：看板孪生图换一种站形（手机竖排折行的检查和截图用，计划 §9.3）。
-//   'frozen' = 默认图固化成 views.2d.nodes（编辑器设计 §2.2）；'chiller' = 冷站 st-chiller-01（手写 3D 摆位 + 2D 图纸，PR-10b 截图 / 1280 展示模式检查）；'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
+//   'frozen' = 默认图固化成 views.2d.nodes（编辑器设计 §2.2）；'chiller' = 冷站 st-chiller-01（手写 3D 摆位 + 2D 图纸，PR-10b 截图 / 1280 展示模式检查）；'chillerAuto' = 同一个冷站只有设备、没有管道；'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
 const twinBoard = () => { try { return localStorage.getItem('newco.mock.twinBoard') || '' } catch { return '' } }
 // 冷站夹具（和测试共用 tests/fixtures 那一份）只在本地开发时带上：管理平台的模拟模式也会打包本文件，生产构建里不能有测试数据（scripts/check-dist.mjs 构建后检查）
 const chillerTwin = import.meta.env.DEV ? Object.values(import.meta.glob('../../tests/fixtures/twin-chiller-01.json', { eager: true, import: 'default' }))[0] : null
+// 'chillerAuto' = 冷站的自动底图（设备一排排摆着、没有管道和分集水器），看「按冷站模板生成」用
+const chillerAuto = (lay) => {
+  const on = lay.devices.filter((d) => d.device && d.view !== '3d'), at = Object.fromEntries(on.map((d, i) => [d.id, [160 + (i % 5) * 260, 110 + Math.floor(i / 5) * 190]]))
+  return { ...lay, title: '1 号冷站', devices: on, links: [], topology: { pipes: [], power: [], comm: [] }, view2d: { nodes: at, size: [1400, 790] }, scene: {} }
+}
 export function mockTwinLayout() {
+  if (chillerTwin && twinBoard() === 'chillerAuto') return chillerAuto(structuredClone(chillerTwin.layout))
   if (chillerTwin && twinBoard() === 'chiller') return structuredClone(chillerTwin.layout)
   const lay = mockTwinLayoutBase(), k = twinBoard(), n = +(k.match(/^c(\d)$/)?.[1] || 0)
   if (n && n < 3) {
@@ -351,7 +375,7 @@ function mockTwinLayoutBase() {
   }
 }
 export function mockTwinLive() {
-  if (chillerTwin && twinBoard() === 'chiller') return { station_id: 1, status: 'active', ...structuredClone(chillerTwin.live), ts: new Date().toISOString() }
+  if (chillerTwin && twinBoard().startsWith('chiller')) return { station_id: 1, status: 'active', ...structuredClone(chillerTwin.live), ts: new Date().toISOString() }
   const t = Date.now() / 1000
   const p = 0.66 + 0.06 * Math.sin(t / 30)
   const m = (state, kw) => ({ state, label: { LOAD: '运行加载', UNLOAD: '运行卸载', STOP: '停机' }[state], delivering: state === 'LOAD', running: state !== 'STOP',
@@ -560,6 +584,7 @@ export function mockAdmin(method, path, body, me) {
     const r = rulesApi(method, p, q, body, me, (sid) => { const st = projDb.stations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent_id) || (me?.customer_side && sid === 31)) }); if (r) return r }
   { const r = importApi(method, p, q, body, me); if (r) return r }   // 点表 AI 导入（P2-30b）
   { const r = otaApi(method, p, q, body, me); if (r) return r }   // 网关远程升级
+  { const r = provisionApi(method, p, q, body, me); if (r) return r }   // 开通包
   { const r = reviewApi(method, p, q, body, me); if (r) return r }   // 型号提交公共库、复制为我的型号（P2-10）
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
   { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)(\/events)?$/), r = m && devcfgAsset(+m[1], me, adminDb.agents, !!m[2],
@@ -665,7 +690,7 @@ function stageJson(s, internal) {
 const projDb = { next: 200, snext: 100, stations: [   // snext：新建项目的 id 从 101 起，不和下面的种子撞
   PS(11, 'st-lab-01', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(12, 'lab-chiller', '实验台冷站', 'lab', 'chiller', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
-  PS(21, 'wx-hs-01', '惠山一号空压站', 'wx', 'air_compressor', '320200', 2, '2026-09-20T10:00:00+08:00', 'online'),
+  PS(21, 'wx-hs-01', longNames() ? '华东精密机械制造有限公司惠山工业园一期动力中心空压站（含余热回收）Huishan-Phase-1-Compressed-Air-Utility-Center' : '惠山一号空压站', 'wx', 'air_compressor', '320200', 2, '2026-09-20T10:00:00+08:00', 'online'),
   PS(22, 'wx-hs-02', '惠山二号空压站', 'wx', 'air_compressor', '320200', 2, '2026-10-08T14:20:00+08:00', 'offline', { application_id: 105 }),
   PS(31, 'st-demo-01', '演示空压站', 'demo', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(41, 'st-7k2m9q4d', '木渎老厂区空压站', 'sz', 'air_compressor', '320500', 6, '2026-08-12T09:40:00+08:00', 'offline'),
@@ -1108,6 +1133,7 @@ function registerGw(body, me) {
   regGws.push(g)
   return { status: 201, json: { ...g, project: { id: s.id, code: s.code, name: s.name } } }
 }
+const AREA = { c1: 2, c2: 2, 'meter-c1': 2, 'meter-c2': 2, 'ai-1': 1, ch1: 2, ch2: 2 }   // 设备在哪个区域：1 = 1 号楼、2 = 1 层，别的没划
 function ledgerApi(method, p, q, me, seesSt, body) {
   const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
@@ -1123,9 +1149,11 @@ function ledgerApi(method, p, q, me, seesSt, body) {
     for (const d of devs) { const i = used.get(d.project.id) || 0, a = lib.filter((x) => x.project.id === d.project.id)[i]; used.set(d.project.id, i + 1); d.asset = a ? { id: a.id, asset_code: a.asset_code, sn: a.sn, ok: hw(d, a) } : null }
     const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id, d.asset?.asset_code, d.asset?.sn))
       .map(({ asset, ...d }) => ({ ...d, asset: asset?.ok ? { id: asset.id, asset_code: asset.asset_code } : null }))
-    const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id })
+    const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id, area_id: (d) => (AREA[d.code] ? (AREA[d.code] === 2 ? [d.project.id * 10 + 1, d.project.id * 10 + 2] : [d.project.id * 10 + 1]) : 'none') })   // 区域同 mockEnergy：1 号楼 › 1 层，含下级
+    if (q.get('facets')?.includes('area_id') && !/^\d+$/.test(q.get('station_id') || '')) return err(400, 'facets=area_id needs exactly one station_id')
+    const direct = [facet.area_id[0], (d) => (AREA[d.code] ? String(d.project.id * 10 + AREA[d.code]) : 'none')]
     const sorted = mSort(rows, q, { name: (d) => d.name, last_seen_at: (d) => d.last_data_at || '' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
-    return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id } }) }
+    return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id, area_id: direct } }) }
   }
   // counts 只受可见范围和 station_id 影响（同后端），不受 status / q 影响
   const sid = q.get('station_id') && +q.get('station_id'), l = gws.filter((g) => ok.has(g.project.id) && (!sid || g.project.id === sid)), counts = { online: 0, offline: 0, pending: 0 }

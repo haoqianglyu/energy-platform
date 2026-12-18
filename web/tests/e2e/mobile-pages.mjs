@@ -93,6 +93,7 @@ export const PAGES = [
   // 产品模块（P1-12）：底栏按当前项目开通的模块排（strict 量底栏）；ENERGY = 实验台只开能源管理（mock 的本地开关），ENFORCE = 后端 PRODUCT_ENFORCE 开
   // 服务商贴牌（P1-18）：页头换成演示服务商的 logo，页脚「技术支持：刻度云」
   { app: 'board', path: '/', name: '看板 总览·服务商贴牌', storage: BRAND, ready: '[data-testid=powered-by]', strict: ['[data-testid=board-brand]', '[data-testid=site-icp-foot]'] },
+  { app: 'board', path: '/', name: '看板 总览·对不上的数', storage: { 'newco.mockMismatch': '1' }, ready: '[data-testid=mismatch-silent]', strict: ['[data-testid=mismatch]'], steps: [{ click: '[data-testid=mismatch-all]' }] },
   { app: 'board', path: '/', name: '看板 总览·手机底栏', strict: ['.tabbar'] },
   { app: 'board', path: '/', name: '看板 总览·只开能源管理', storage: ENERGY, strict: ['.tabbar'] },
   { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
@@ -138,6 +139,15 @@ export const PAGES = [
   { app: 'admin', path: '/users', name: '管理 用户与权限' },
   // 设备台账（P1-10）：资产编码一列 / 卡片上的资产编码链接，strict 量手机卡片
   { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'], selftest: true },
+  // 设备台账「分级」：手机上一级一级点进去（横屏 844 是左边的树）
+  ...[['各项目', ''], ['项目里的区域', '?station_id=21'], ['类别下的设备', '?station_id=21&area_id=212&kind=compressor']].map(([n, q]) => ({ app: 'admin', path: '/devices', query: q, name: `管理 设备台账·分级·${n}`, viewports: W360,
+    storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1' }, ready: '[data-testid^="drill-21/"], [data-testid^=drill-1], [data-testid=device-tree] li, [data-testid^=device-card-]', strict: ['[data-testid=device-drill]'] })),
+  { app: 'admin', path: '/devices', name: '管理 设备台账·分级·一路点到设备', viewports: W360.filter((v) => v.width < 768), storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1' }, ready: '[data-testid^=device-card-]', strict: ['[data-testid=device-drill]', '[data-testid=device-cards]'],
+    steps: ['21//', '21/211/', '21/212/', '21/212/compressor'].map((k) => ({ click: `[data-testid="drill-${k}"]` })) },
+  // 项目名、区域名很长（长中文、连续英文）：列表和面包屑换行、不横滑，面包屑还点得着（回到上一级）
+  ...[['列表', ['21//']], ['面包屑', ['21//', '21/211/', '21/212/', '21/212/compressor']], ['面包屑点回上一级', ['21//', '21/211/', '21/212/'], 2]].map(([n, ks, back]) => ({ app: 'admin', path: '/devices', name: `管理 设备台账·分级·长名称·${n}`, viewports: W360.filter((v) => v.width < 768),
+    storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1', 'newco.mockLongAreas': '1' }, ready: back ? '[data-testid="drill-21/212/"]' : n === '列表' ? '[data-testid="drill-21/211/"]' : '[data-testid^=device-card-]', strict: ['[data-testid=device-drill]'],
+    steps: [...ks.map((k) => ({ click: `[data-testid="drill-${k}"]` })), ...(back ? [{ click: `[data-testid=crumb-${back}]` }] : [])] })),
   { app: 'admin', path: '/gateways', name: '管理 网关状态' },
   { app: 'admin', path: '/models', name: '管理 型号库' },
   // P2-07：服务商的型号库（模拟 AGENT_MODELS 开），整页不横滑；新建型号里现场建品牌
@@ -161,6 +171,9 @@ export const PAGES = [
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号', storage: RV, ready: '[data-testid=rv-evidence]', strict: ['[data-testid=model-review]'], viewports: W360 },
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·通过', storage: RV, steps: [{ click: '[data-testid=rv-approve]' }, { click: '[data-testid=rv-merge]' }], ready: '[data-testid=rv-brand-pick]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
   { app: 'admin', path: '/model-reviews/2', name: '管理 审核型号·驳回', storage: RV, steps: [{ click: '[data-testid=rv-reject]' }], ready: '[data-testid=rv-dialog]', strict: ['[data-testid=rv-dialog]'], viewports: W360 },
+  // 开通包（P13b）：清单、作废确认框、签发记录
+  ...[['', []], ['·作废', ['作废'], '[data-testid=confirm-danger]'], ['·签发记录', ['签发记录'], '[data-testid=pv-history] li']].map(([n, t, r]) => ({ app: 'admin', path: '/gateway-provisions', name: `管理 开通包${n}`, storage: { 'newco.mockProvision': '1' }, viewports: t.length ? W360.filter((v) => v.width < 768) : W360,
+    steps: t.map((x) => ({ click: `[data-testid=pv-card-kd-gw-3v9x7c] button:has-text("${x}")` })), ready: r || '[data-testid^=pv-card-], [data-testid^=pv-row-]', strict: [t.length ? r.split(' ')[0] : '[data-testid=pv-cards]'] })),
   { app: 'admin', path: '/gateway-ota', query: '?tab=releases', name: '管理 网关升级·版本', storage: OTA, ready: '[data-testid^=ota-rel-card-], [data-testid^=ota-rel-row-]', strict: ['[data-testid=ota]'], viewports: W360 },
   { app: 'admin', path: '/gateway-ota', query: '?tab=releases', name: '管理 网关升级·上传版本', storage: OTA, steps: [{ click: '[data-testid=ota-upload-open]' }], ready: '[data-testid=ota-upload]', strict: ['[data-testid=ota-upload]'], viewports: W360 },
   { app: 'admin', path: '/gateway-ota', name: '管理 网关升级·任务', storage: OTA, ready: '[data-testid^=ota-ro-]', strict: ['[data-testid=ota]'], viewports: W360 },

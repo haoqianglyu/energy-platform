@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-18 · 设备台账按区域筛
+
+- `GET /api/admin/devices` 多一个选填 `area_id`：区域 id（连下级区域一起）或 `none`（没划区域），逗号分隔多值。
+- `facets` 多一个维度 `area_id`：按设备直接所在的区域数台数，没划区域的记在 `none`；只在 `station_id` 恰好一个时能要，否则 400 `invalid_filter`。不带这两样时响应和以前一样。
+
 ## 2026-12-18 · 开通包清单和作废（开关 `GATEWAY_PROVISION`，默认 0）
 
 只给平台管理员，开关关时 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_provision: true`。

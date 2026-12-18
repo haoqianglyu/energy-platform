@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router'
 import {
   Zap, Power, Activity, Droplet, Gauge, TriangleAlert, Server, Percent, ChevronRight, ChevronDown, Calendar, Download, FileText, Thermometer, Snowflake, Cpu,
 } from '@lucide/vue'
-import { overview, now, refreshNow, stations, stationId, products, pageOk } from '../store.js'
+import { overview, now, refreshNow, stations, stationId, products, pageOk, features } from '../store.js'
 import { ackAlarm, getRuns } from '../api/client.js'
 import { fmt, range, hhmm, hms, duration, STATION_TZ } from '../format.js'
 import { quickRange } from '../ranges.js'
@@ -31,6 +31,7 @@ import StartsByHour from '../components/kd/StartsByHour.vue'
 import LevelBadge from '../components/kd/LevelBadge.vue'
 import Est from '../components/kd/Est.vue'
 import Fresh from '../components/kd/Fresh.vue'
+import MismatchCard from '../components/kd/MismatchCard.vue'
 import { freshState, serverNow, useTick } from '@/lib/fresh.js'
 import { useAiLatest } from '../components/ai/useAi.js'
 import { patrolState, diagFindings, findingByKey, startsByHour, savingText } from '../ai.js'
@@ -524,5 +525,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
         <AlarmTable :alarms="alarms" :now="now" :pending="pending" :names="devNames" :bulk-ack="ackMany" @ack="ack" />
       </div>
     </section>
+
+    <MismatchCard v-if="features.mismatch" />
   </main>
 </template>

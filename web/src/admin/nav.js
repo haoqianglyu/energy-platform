@@ -15,6 +15,8 @@ export const NAV_GROUPS = [
     // 硬件详情（/hardware/:id）不进菜单，从项目设备列表和设备台账点资产编码进
     { name: 'devices', path: '/devices', title: '设备台账', icon: 'drive', cap: 'devices', desc: '设备台账（一期只读）。可按资产编码、铭牌序列号找一台硬件。' },
     { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', cap: 'gateways', desc: '边缘网关在线状态（一期只读）。' },
+    // 开通包（网关 MQTT 账号总清单）：只给平台，开关 GATEWAY_PROVISION 开时才有
+    { name: 'gateway-provisions', path: '/gateway-provisions', title: '开通包', icon: 'package', cap: 'gateways', only: 'platform', feature: 'gateway_provision', desc: '每台网关的开通包：生成了没有、上线了没有，可以重置和作废。' },
     // 网关远程升级：只给平台，开关 GATEWAY_OTA 开时才有
     { name: 'gateway-ota', path: '/gateway-ota', title: '网关升级', icon: 'upload', cap: 'gateways', only: 'platform', feature: 'gateway_ota', desc: '给网关远程升级程序：上传版本，分批升级。' },
     { name: 'models', path: '/models', title: '型号库', icon: 'box', cap: 'models', desc: '设备类别、品牌、型号与点表版本；录入设备时按 类别 → 品牌 → 型号 选。' },
