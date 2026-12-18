@@ -10,7 +10,7 @@
 // F2（§4.2，视觉稿 f1-pipe 右栏）：选中一根管道（pipe）或在管道工具里什么都没选时换成管道属性：介质六个色块（没选管道时是「新管道用的」，
 // 记住上次选的）、流向（起点、终点、对调起点和终点 X）、删管道 Del。「这张图」里多一节「管道」：自动 / 手画几根、把管道交还自动。
 import { ref, computed, watch, nextTick } from 'vue'
-import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed, ChevronDown, RotateCw } from '@lucide/vue'
+import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed, RotateCw } from '@lucide/vue'
 import { fmtVal, MEDIA, autoLook, canTurn, rotOf } from '@/twin/state.js'
 import AlignBar from './AlignBar.vue'
 import BindList from './BindList.vue'

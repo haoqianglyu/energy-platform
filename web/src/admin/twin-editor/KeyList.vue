@@ -1,5 +1,6 @@
 <script setup>
-// 键盘列表框（PipeKeys 用，替掉原生 select size）：role=listbox，↑ ↓ / Home / End 换选中，点一项也选中；↵ 交给外面（@enter）。
+// 键盘列表框（PipeKeys 用，替掉原生 select size）：role=listbox，↑ ↓ / Home / End / PageUp / PageDown 换选中，点一项也选中；↵ 交给外面（@enter）。
+// 打字跳到文字以它开头的项（同原生列表框：0.8 秒内连着打算一个词；同一个字连按在以它开头的几项里轮转）。
 // options：[{ value, label }]。
 import { ref, computed, useId } from 'vue'
 const props = defineProps({ options: { type: Array, default: () => [] }, rows: { type: Number, default: 5 } })
@@ -14,9 +15,18 @@ function go(i) {
   model.value = props.options[n].value
   el.value?.querySelector(`#${CSS.escape(oid(n))}`)?.scrollIntoView?.({ block: 'nearest' })
 }
+let typed = '', typedAt = 0
+function seek(ch) {
+  const now = Date.now(); typed = now - typedAt < 800 ? typed + ch : ch; typedAt = now
+  const n = props.options.length, low = (o) => String(o.label).toLowerCase()
+  const same = [...typed].every((c) => c === typed[0])   // 同一个字连按：从下一项起找
+  const q = same ? typed[0].toLowerCase() : typed.toLowerCase(), from = same ? at.value + 1 : Math.max(at.value, 0)
+  for (let i = 0; i < n; i++) { const j = (from + i) % n; if (low(props.options[j]).startsWith(q)) return go(j) }
+}
 function key(e) {
-  const k = { ArrowDown: at.value + 1, ArrowUp: at.value - 1, Home: 0, End: props.options.length - 1 }[e.key]
+  const k = { ArrowDown: at.value + 1, ArrowUp: at.value - 1, Home: 0, End: props.options.length - 1, PageDown: at.value + props.rows, PageUp: at.value - props.rows }[e.key]
   if (k != null) { e.preventDefault(); go(k) } else if (e.key === 'Enter') { e.preventDefault(); emit('enter') }
+  else if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); seek(e.key) }
 }
 defineExpose({ focus: () => el.value?.focus() })
 </script>

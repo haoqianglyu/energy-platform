@@ -189,7 +189,7 @@ describe('改和存', () => {
     await pick(document.querySelector('[aria-label="几点还是一段时间"]'), '到几点'); await type(at('trigger.at'), '8:30'); await wait(800); expect(sent()).toEqual(SENT.schedule_at)
   })
   test('换条件种类：只留新种类的字段，旧的不带过去', async () => {
-    await open(); const kinds = { 读数: { type: 'compare', op: '<' }, 时间段: { type: 'period', days: 'workday', during: ['08:00', '20:00'] }, 设备状态: { type: 'state', is: 'running' }, 数据新鲜: { type: 'fresh', devices: ['$target'] } }
+    await open(); const kinds = { 时间段: { type: 'period', days: 'workday', during: ['08:00', '20:00'] }, 设备状态: { type: 'state', is: 'running' }, 数据新鲜: { type: 'fresh', devices: ['$target'] }, 读数: { type: 'compare', op: '<' } }   // 读数是现在的种类，放最后：下拉选同一项不算改
     for (const [name, want] of Object.entries(kinds)) { await pick(at('conditions.items.1.items.0.type'), name); await wait(800); expect(sent().conditions.items[1].items[0]).toEqual(want) }
   })
   test.each([['hold.for_s', 3], ['hold.clear_after_s', 2], ['conditions.items.2.within_s', 3]])('时长 %s：删空了框就空着，接着打算新的；失焦还空着才填回缺省', async (p, dflt) => {
