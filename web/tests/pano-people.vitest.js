@@ -98,6 +98,8 @@ test('走路：着地的那只脚基本不滑', async () => {
 })
 
 const mat = (im, i) => { const m = new THREE.Matrix4(); im.getMatrixAt(i, m); return new THREE.Vector3().setFromMatrixPosition(m) }
+/** 量很多遍的距离检查：只在太近时才报，省掉几十万次断言（慢机器上会超时） */
+const apart = (d, min, what) => { if (!(d > min)) expect.fail(`${what()}：相距 ${d.toFixed(2)}，至少要 ${min}`) }
 test('站位：人和人、人和柱子不重叠；每台叉车都有司机跟着；跑 2 分钟都不碰柱子', () => {
   const it = buildInterior()
   for (const [id, zone] of it.zones) {
@@ -106,7 +108,7 @@ test('站位：人和人、人和柱子不重叠；每台叉车都有司机跟�
     const cols = []; zone.traverse((o) => { if (!o.isMesh || o.isInstancedMesh || o.material.name === 'x') return; const p = o.geometry.attributes.position; if (o.parent === zone && p.count) for (let i = 0; i < p.count; i++) if (p.getY(i) > 12) cols.push([p.getX(i), p.getZ(i)]) })
     for (let t = 0; t < 120; t += 0.9) {
       it.update(t)
-      for (const c of crews) c.userData.list.forEach((p, i) => { if (!p.path) return; const v = mat(c.children[0], i), R = c.userData.kind === 'forklift' ? 0.62 : 0.3; for (const [x, z] of cols) expect(Math.hypot(v.x - x, v.z - z), `${id} ${c.name} 碰柱子 ${x},${z}`).toBeGreaterThan(R) })
+      for (const c of crews) c.userData.list.forEach((p, i) => { if (!p.path) return; const v = mat(c.children[0], i), R = c.userData.kind === 'forklift' ? 0.62 : 0.3; for (const [x, z] of cols) apart(Math.hypot(v.x - x, v.z - z), R, () => `${id} ${c.name} 碰柱子 ${x},${z}`) })
       for (const f of fk) f.userData.list.forEach((_, i) => { const v = mat(f.children[0], i); expect(ppl.some((c) => c.userData.list.some((p, k) => p.pose === 'sit' && mat(c.children[0], k).distanceTo(v) < 0.4)), `${id} 叉车没人开`).toBe(true) })
     }
     // 走动的人、跑着的叉车和所有人：一路都不撞（叉车按圆算：中心到人 1 m；司机坐在车上，不算）
@@ -114,7 +116,7 @@ test('站位：人和人、人和柱子不重叠；每台叉车都有司机跟�
     const movers = all.filter((o) => o.p.path)
     for (let t = 0; movers.length && t < 240; t += 0.5) {
       it.update(t); const pos = all.map((o) => mat(o.c.children[0], o.i))
-      movers.forEach((a) => { const k = all.indexOf(a); all.forEach((b, j) => { if (a === b) return; expect(Math.hypot(pos[k].x - pos[j].x, pos[k].z - pos[j].z), `${id} 第 ${t} 秒 ${a.c.name}#${a.i} 撞上 ${b.c.name}#${b.i}`).toBeGreaterThan(a.R + b.R) }) })
+      movers.forEach((a) => { const k = all.indexOf(a); all.forEach((b, j) => { if (a === b) return; apart(Math.hypot(pos[k].x - pos[j].x, pos[k].z - pos[j].z), a.R + b.R, () => `${id} 第 ${t} 秒 ${a.c.name}#${a.i} 撞上 ${b.c.name}#${b.i}`) }) })
     }
     const still = ppl.flatMap((c) => c.userData.list.filter((p) => !p.path && p.pose !== 'sit'))
     still.forEach((a, i) => still.slice(i + 1).forEach((b) => expect(Math.hypot(a.x - b.x, a.z - b.z), `${id} 两个人叠在一起 ${a.x.toFixed(1)},${a.z.toFixed(1)}`).toBeGreaterThan(0.6)))
