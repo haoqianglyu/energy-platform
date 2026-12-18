@@ -754,6 +754,10 @@ for name, bm in TG.items():
 
 tris = sum(len(o.data.polygons) for o in objs)
 print('LOD', LOD, 'TRIS', tris, {o.name: len(o.data.polygons) for o in objs})
+# 预算（网页侧 tests/pano-assets.vitest.js 查同样的数）：超了直接失败，不导出
+BUDGET = 60000 if HI else 12000
+if tris > BUDGET or len(MAT_NAMES) > 8:
+    sys.exit(f'超预算：{tris} 三角形 > {BUDGET}，或材质 {len(MAT_NAMES)} 个 > 8')
 
 suffix = '' if HI else '-lo'
 if '--noexport' not in argv:
