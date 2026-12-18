@@ -28,6 +28,7 @@ const title = computed(() => {
   if (ms.value == null) return undefined
   const base = `更新于 ${ymdhms(ms.value)}`
   if (props.refreshable) return `${base}，点一下重新取`
+  if (props.tier === 'loaded') return `${base}，这页不自动刷新`
   return st.value === 'ok' || props.state ? base : `${base}，比平时久，可能卡住了`
 })
 </script>

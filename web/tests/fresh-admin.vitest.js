@@ -49,6 +49,15 @@ describe('管理平台的多久前', () => {
     expect(api.devices.mock.calls.length).toBe(n + 1)
     expect(badge()).toEqual(['0 秒前', 'ok'])
   })
+  it('设备台账：先发后回的请求不改「更新于」；不自动刷新的页面悬停不说「卡住了」', async () => {
+    await at(Devices)
+    let late; api.devices.mockImplementationOnce(() => new Promise((r) => { late = r }))
+    const s = w.vm.$.setupState; s.list.reload(); await settle(); s.list.reload(); await settle()
+    vi.advanceTimersByTime(120e3); late({ items: [], total: 0, facets: { kind: {}, station_id: {} } }); await settle()
+    expect(badge()).toEqual(['2 分钟前', 'ok'])
+    w.unmount(); await at(Gateways); vi.advanceTimersByTime(301e3); await nextTick()
+    expect(w.find('[data-testid="fresh"]').attributes('title')).toMatch(/不自动刷新$/)
+  })
   it('网关状态：本机时钟慢 5 分钟，刚取回的仍是 0 秒前', async () => {
     noteServerDate(new Headers({ date: new Date(T + 300e3).toUTCString() }), T, T)
     await at(Gateways)

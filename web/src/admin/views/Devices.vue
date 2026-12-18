@@ -26,6 +26,7 @@ import DevicePanel from '../components/drawer/DevicePanel.vue'
 import { useListDrawer } from '../drawer.js'
 
 const route = useRoute(), router = useRouter()
+let dseq = 0
 const now = ref(serverNow()), loadedAt = ref(null)   // now：算「多久前」用的时刻，跟着列表走，不自己往前跳
 // 旧链接 ?project= / ?gateway=（网关状态页点设备数）换成接口参数名 station_id / gateway_id，再交给 useServerList 读地址栏
 if (route.query.project || route.query.gateway) {
@@ -35,7 +36,7 @@ if (route.query.project || route.query.gateway) {
 // 服务端页码分页（列表分页规范第 12 项）：搜索 / 项目 / 类别 / 网关 / 排序 / 页码进请求和地址栏；筛选项计数和统计卡来自 facets
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', station_id: [], kind: [], gateway_id: [] }, facets: ['kind', 'station_id'],
-  fetch: async (p) => { const r = await api.devices(p); now.value = loadedAt.value = serverNow(); return r } })
+  fetch: async (p) => { const my = ++dseq; const r = await api.devices(p); if (my === dseq) now.value = loadedAt.value = serverNow(); return r } })   // 只认最后一次请求的时间
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const stations = ref([])

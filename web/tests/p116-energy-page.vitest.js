@@ -312,6 +312,16 @@ describe('用能分析页', () => {
     } finally { vi.useRealTimers() }
   })
 
+  test('重取时两个接口都失败：角标留着当重试入口，点了恢复', async () => {
+    const w = await mountEnergy(), bd = ctl.bd, tr = ctl.tr
+    ctl.bd = ctl.tr = async () => { throw new Error('断网') }
+    await T(w, 'er-7d').trigger('click'); await settle()
+    expect(T(w, 'fresh').text()).toBe('重新加载')
+    ctl.bd = async (q) => ({ ...mockEnergyBreakdown(q, { on: true, kase: '' }), computed_at: new Date().toISOString() }); ctl.tr = async (q) => mockEnergyTrend(q, { on: true, kase: '' })
+    await T(w, 'fresh').trigger('click'); await settle()
+    expect(T(w, 'fresh').text()).toMatch(/^更新于 /); ctl.bd = bd; ctl.tr = tr
+  })
+
   test('energy_config 关：整页一句说明、不发请求；开了以后自动加载', async () => {
     stations.value = ST(['energy', 'ops'], false)
     const w = await mountEnergy()

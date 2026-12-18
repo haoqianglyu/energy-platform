@@ -163,6 +163,15 @@ describe('告警页计数', () => {
     late(top(null, 99)); await old; await settle()
     expect(app.text()).toContain('进行中 7')
   })
+  it('换范围：旧范围晚到的计数不写回来', async () => {
+    api.alarms = top(null, 5)
+    await at('/alarms?anchor=2026-12-10', Alarms)
+    const s = app.vm.$.setupState
+    let late; api.alarms = new Promise((r) => { late = r }); const old = s.pollCounts()
+    api.alarms = new Promise(() => {}); s.scope = 'all'   // 新范围的请求一直没回来：计数只可能被旧的写
+    await settle(); late(top(null, 99)); await old; await settle()
+    expect(app.text()).not.toContain('进行中 99')
+  })
   it('带着日期打开（不在最新页）：计数照样刷新，来了新告警给提示', async () => {
     api.alarms = top(iso(3600))
     await at('/alarms?anchor=2026-12-10', Alarms)
