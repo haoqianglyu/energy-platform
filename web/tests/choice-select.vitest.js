@@ -65,5 +65,7 @@ describe('KeyList 打字跳项', () => {
     await k('z'); expect(w.props('modelValue')).toBe('d')    // 找不到不动
     await k('End'); await k('Home'); expect(w.props('modelValue')).toBe('a')
     await k('PageDown'); expect(w.props('modelValue')).toBe('d')
+    box.blur(); box.querySelector('[data-value=b]').click(); await nextTick()   // 点一项：选上，焦点回到列表框，接着能按键
+    expect([w.props('modelValue'), document.activeElement]).toEqual(['b', box])
   })
 })

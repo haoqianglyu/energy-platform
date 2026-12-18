@@ -35,6 +35,6 @@ defineExpose({ focus: () => el.value?.focus() })
   <div ref="el" role="listbox" tabindex="0" :aria-activedescendant="at >= 0 ? oid(at) : undefined" :style="{ maxHeight: `${rows * 2 + 0.5}rem` }"
     class="w-full overflow-y-auto rounded-md border border-input bg-background p-1 text-[13px] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30" @keydown="key">
     <div v-for="(o, i) in options" :id="oid(i)" :key="o.value" role="option" :aria-selected="i === at" :data-value="o.value"
-      class="flex h-8 cursor-pointer items-center rounded-sm px-2 aria-selected:bg-accent aria-selected:text-accent-foreground max-md:h-10" @click="go(i)">{{ o.label }}</div>
+      class="flex h-8 cursor-pointer items-center rounded-sm px-2 aria-selected:bg-accent aria-selected:text-accent-foreground max-md:h-10" @click="go(i); el?.focus()">{{ o.label }}</div>
   </div>
 </template>
