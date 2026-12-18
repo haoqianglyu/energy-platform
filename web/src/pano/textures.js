@@ -169,9 +169,9 @@ export function wallWash() {
   return once('wash', () => {
     const W = 128, H = 256
     const cv = canvas(W, H, (g) => {
-      const gr = g.createRadialGradient(W / 2, H, 0, W / 2, H, H * 0.95)
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, H * 0.95)
       gr.addColorStop(0, 'rgba(255,226,190,0.9)'); gr.addColorStop(0.35, 'rgba(255,220,180,0.35)'); gr.addColorStop(1, 'rgba(255,220,180,0)')
-      g.fillStyle = gr; g.fillRect(0, 0, W, H)
+      g.translate(W / 2, H); g.scale(W / 2 / H, 1); g.fillStyle = gr; g.fillRect(-H, -H, H * 2, H) // 压成竖椭圆：左右边上也淡到没有，墙上看不出方块
     })
     return { map: tex(cv, { repeat: false }) }
   })

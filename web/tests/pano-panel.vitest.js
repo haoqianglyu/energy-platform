@@ -88,3 +88,10 @@ test('窄版：抽屉默认收起、没有把手；「统计」拉出后把手�
   width = 1400; window.dispatchEvent(new Event('resize')); await nextTick(); await nextTick(); expect(shown()).toBe(true); expect(S.inset.at(-1)).toEqual([380, true])
   width = 800; window.dispatchEvent(new Event('resize')); await nextTick(); await nextTick(); expect(shown(), '拉窄后抽屉收着').toBe(false)
 })
+
+test('车间布局标了「示意布局」：内嵌、全屏演示、窄版都看得到；说明里也写明不是实际布置', async () => {
+  for (const [path, w, sel] of [['/pano', 1400, '.pn-brand .sub'], ['/pano/show', 1400, '.lg .sim'], ['/pano', 800, '.cap .sim'], ['/pano/show', 800, '.cap .sim']]) {
+    width = w; await open(path); expect(wrap.find(sel).text(), `${path} ${w}`).toBe('模拟数据 · 示意布局'); wrap.unmount()
+  }
+  width = 1400; await open(); expect(wrap.find('.pn-note').text()).toContain('车间内部是示意布局，不是工厂的实际布置')
+})

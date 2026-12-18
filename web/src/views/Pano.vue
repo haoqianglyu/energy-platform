@@ -7,6 +7,7 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, shallowRef 
 import { useRoute } from 'vue-router'
 import { qualityOf, envNow } from '../twin/quality.js'
 import { SHOTS, SHOT_ORDER } from '../pano/shots.js'
+import { SHOP_PLAN } from '../pano/layout/shops-demo.js'
 import { snapshot, day } from '../pano/stats.js'
 import { SITE } from '../pano/layout/yanmar.js'
 import { stations, stationId, features, pauseOverview, resumeOverview } from '../store.js'
@@ -17,6 +18,7 @@ const root = ref(null)
 const cv = ref(null)
 const stage = shallowRef(null)
 const err = ref('')
+const SIM = SHOP_PLAN.demo ? '模拟数据 · 示意布局' : '模拟数据'
 const shot = ref(route.query.shot && SHOTS[route.query.shot] ? route.query.shot : 'overview')
 const hud = route.query.hud !== '0'
 const showFps = route.query.fps === '1'
@@ -148,7 +150,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 
     <template v-if="hud && !none">
       <header class="pn-top">
-        <div class="pn-brand"><span class="mark" /><span class="name">{{ show ? title : '能源全景' }}</span><span class="sub">{{ show ? '刻度云 · 能源全景' : '模拟数据' }}</span></div>
+        <div class="pn-brand"><span class="mark" /><span class="name">{{ show ? title : '能源全景' }}</span><span class="sub">{{ show ? '刻度云 · 能源全景' : SIM }}</span></div>
         <nav class="views"><button v-for="v in VIEWS" :key="v" :class="{ on: view === v }" @click="view = v">{{ v }}</button></nav>
         <div class="right">
           <button class="ghost">摄像头</button>
@@ -161,7 +163,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 
       <section class="hero">
         <div class="big">{{ fmt(s.total) }}<small>kW</small></div>
-        <div class="cap">全厂用电功率<span v-if="compact" class="sim">模拟数据</span></div>
+        <div class="cap">全厂用电功率<span v-if="compact" class="sim">{{ SIM }}</span></div>
         <div class="line">电网购入 {{ fmt(s.grid) }} kW · 储能放电 {{ s.battery }} kW · 光伏 0</div>
         <div class="line dim">今日已用电 {{ (s.todayKwh / 10000).toFixed(1) }} 万度 · 天然气 {{ fmt(s.todayGas) }} 标方</div>
       </section>
@@ -220,11 +222,11 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
         <h3>光伏和储能</h3>
         <div class="row"><span>今日光伏发电</span><span>{{ fmt(s.pvToday) }} 度</span></div>
         <div class="row"><span>储能电量</span><span>{{ s.storage.soc }}% · {{ s.storage.state }}</span></div>
-        <p class="pn-note">本页全部为模拟数据（按农机厂常见工艺设定），不代表工厂实际运行情况。</p>
+        <p class="pn-note">本页全部为模拟数据（按农机厂常见工艺设定），不代表工厂实际运行情况。<template v-if="SHOP_PLAN.demo">车间内部是示意布局，不是工厂的实际布置。</template></p>
       </aside></Transition>
 
       <footer class="bottom">
-        <div class="lg"><span><i class="st run" />运行</span><span><i class="st idle" />待机</span><span><i class="st stop" />停机</span><span><i class="st off" />离线</span><span class="sim">模拟数据</span></div>
+        <div class="lg"><span><i class="st run" />运行</span><span><i class="st idle" />待机</span><span><i class="st stop" />停机</span><span><i class="st off" />离线</span><span class="sim">{{ SIM }}</span></div>
         <nav ref="shotsBar" class="shots"><button v-for="k in SHOT_ORDER" :key="k" :class="{ on: shot === k }" @click="go(k)">{{ SHOTS[k].name }}</button></nav>
         <div class="upd">电表 2 秒前 · 燃气 4 秒前 · 摄像头 1 秒前<br>{{ clock }}</div>
       </footer>

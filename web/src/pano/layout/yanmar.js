@@ -5,6 +5,8 @@
 // z 朝观众 = 西北沿街一侧（大门、篮球场、后门都在这条街上）；y 向上。
 // 矩形一律写 [x0, x1, z0, z1]；不是矩形的地块写多边形 poly：[[x, z], …]（顺时针或逆时针都行，凸的）。
 
+import { SHOP_PLAN } from './shops-demo.js'
+
 // 高架（示意）：东北端外，斜着过去，越往沿街一侧离厂区越远
 export const ELEVATED = { a: [-195, -420], b: [-377, 420], width: 36, h: 11 }
 
@@ -32,19 +34,12 @@ export const SITE = {
 // roof：pv = 铺光伏；plain = 不铺；dark = 深色屋面。h = 檐口高度
 export const BUILDINGS = [
   {
-    id: 'main', name: '联合厂房', kind: 'plant', rect: [-128, 126, -85, 69], h: 12.5,
-    // 屋顶 10 条采光带（沿 z 方向），间距 23 m；最西南一跨不铺光伏（涂装）
-    skylights: { first: -114, step: 23, count: 10, width: 3.2, inset: 5 },
-    pvSkip: [[101, 126]],
+    id: 'main', name: '联合厂房', kind: 'plant', rect: [-128, 126, -85, 69], h: 10, parapet: 1.2,
+    // 11 跨并排（沿 x），屋脊上一条通风采光气楼，最右一跨是没有气楼的平屋面。高度、柱距、门窗按常见厂房估
+    halls: [-128, -105, -82, -59, -36, -13, 10, 33, 56, 79, 102, 126], bays: 17,
+    slope: 0.06, monitor: { width: 7, rise: 2.2, inset: 1 }, // inset = 两头各空几个柱距
     logo: 'e', // 山墙红色 V 标：东北端（e）
-    // 车间分区（沿 x 切）：揭顶按区揭
-    zones: [
-      { id: 'cut', name: '下料 · 机加工', x: [-128, -62] },
-      { id: 'weld', name: '焊接', x: [-62, -12] },
-      { id: 'asm', name: '总装', x: [-12, 62] },
-      { id: 'test', name: '试车 · 检验', x: [62, 101] },
-      { id: 'paint', name: '涂装', x: [101, 126] },
-    ],
+    ...SHOP_PLAN, // 车间分区、内墙和门：示意布局，单独一个文件，可以整套换
   },
   { id: 'annex', name: '东北附楼', kind: 'shed', rect: [-150, -128, -84, 42], h: 7.5, roof: 'pv' },
   { id: 'strip', name: '西南长条厂房', kind: 'shed', rect: [156, 175, -86, 69], h: 9, roof: 'plain', logo: 'n' },
@@ -60,6 +55,17 @@ export const BUILDINGS = [
   { id: 'gate1', name: '大门门卫', kind: 'brick', rect: [-143, -128, 88, 96], h: 3.6 },
   { id: 'gate2', name: '后门门卫', kind: 'brick', rect: [219, 233, 86, 96], h: 3.6 },
 ]
+
+// 厂内通道：主厂房中间一跨，前后敞开，把沿街主路和厂房背面的路连起来。h = 门洞净高；trucks = 停在里面装卸的货车 [x, z, 朝向]
+export const THROUGH = { rect: [-13, 10, -87, 70], h: 6.5, trucks: [[-8.4, 28, Math.PI / 2], [5.4, -30, -Math.PI / 2]] }
+/** 主厂房各跨 [x0, x1] */
+export const halls = (b) => b.halls.slice(1).map((c, i) => [b.halls[i], c])
+/** 第 i 条横向柱列的 z（0 = 背面山墙，bays = 沿街山墙） */
+export const axisZ = (b, i) => b.rect[2] + (b.rect[3] - b.rect[2]) * i / b.bays
+/** x 落在没有墙和门的敞开跨里 */
+export const openHall = (b, x) => b.zones.some((z) => z.open && x >= z.x[0] && x < z.x[1])
+/** 沿街山墙上的大门（每跨一个，敞开的跨没有）：中心 x，隔一个开着透出灯光 */
+export const frontDoors = (b) => halls(b).filter(([a]) => !openHall(b, a)).map(([a], i) => ({ x: a + 7, open: i % 2 === 0 }))
 
 // 两个门（都在沿街一侧 z = 100）。x = 门洞中心，w = 门洞宽
 export const GATES = [

@@ -1,4 +1,4 @@
-// 能源全景 3/5：厂区建得出来、主要设施都挂进场景；10 条采光带逐条建了；屋面按车间分区（id 和布局里的车间一一对应，舞台揭顶时按 id 取）；释放干净、能再建。
+// 能源全景 3/5：厂区建得出来、主要设施都挂进场景；10 条屋脊气楼逐条建了；屋面按车间分区（id 和布局里的车间一一对应，舞台揭顶时按 id 取）；释放干净、能再建。
 import { test, expect, vi } from 'vitest'
 import { installCanvas } from './pano-canvas.js'
 
@@ -6,13 +6,13 @@ installCanvas()
 const THREE = await import('three')
 const { buildSite } = await import('../src/pano/site.js')
 const { lampPoints, parkingSlots } = await import('../src/pano/ground.js')
-const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT, inPoly, edgeX } = await import('../src/pano/layout/yanmar.js')
+const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT, THROUGH, halls, axisZ, frontDoors, inPoly, edgeX } = await import('../src/pano/layout/yanmar.js')
 const main = BUILDINGS.find((b) => b.kind === 'plant')
 
 /** 一队车里每台的 { kind, m 矩阵 } */
 const carMats = (g) => [...g.userData.kinds].flatMap(([kind, { meshes }]) => Array.from({ length: meshes.paint.count }, (_, i) => { const m = new THREE.Matrix4(); meshes.paint.getMatrixAt(i, m); return { kind, m } }))
 
-test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭顶单独淡出），10 条采光带都在', () => {
+test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭顶单独淡出），10 条屋脊气楼都在', () => {
   const s = buildSite({ hi: false })
   expect([...s.mainRoof.zones.keys()]).toEqual(main.zones.map((z) => z.id))
   const seen = new Set()
@@ -20,13 +20,16 @@ test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭�
     expect(g.userData.mats.length).toBeGreaterThan(0)
     for (const m of g.userData.mats) { expect(seen.has(m), '两个区共用了一份材质').toBe(false); seen.add(m) }
   }
-  // 采光带：逐条核对——本区采光带网格里有这一条两侧边（x ± 宽/2）的顶点
-  const sk = main.skylights, xs = []
-  for (const g of s.mainRoof.zones.values()) g.traverse((o) => { if (o.isMesh && o.material === g.userData.mats[2]) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) xs.push(p.getX(i)) } })
-  for (let i = 0; i < sk.count; i++) {
-    const x = sk.first + i * sk.step
-    for (const e of [x - sk.width / 2, x + sk.width / 2]) expect(xs.some((v) => Math.abs(v - e) < 0.01), `第 ${i + 1} 条采光带（x=${x}）没建`).toBe(true)
-  }
+  // 气楼：除最右一跨外每跨屋脊上一条，两侧透光板在屋脊 ± 宽/2，两头各空一个柱距
+  const mo = main.monitor, at = []
+  for (const g of s.mainRoof.zones.values()) g.traverse((o) => { if (o.isMesh && o.material === g.userData.mats[2]) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) at.push([p.getX(i), p.getY(i), p.getZ(i)]) } })
+  const hs = halls(main).slice(0, -1), hit = (x, z) => at.some(([a, , c]) => Math.abs(a - x) < 0.01 && Math.abs(c - z) < 0.01)
+  expect(hs.length).toBe(10)
+  for (const [a, c] of hs) for (const e of [-1, 1]) for (const i of [mo.inset, main.bays - mo.inset]) expect(hit((a + c) / 2 + e * mo.width / 2, axisZ(main, i)), `跨 ${a} 的气楼`).toBe(true)
+  // 整个屋面（含气楼顶）：最低就在檐口、最高不超过檐口以上 3 m，气楼顶比那跨坡屋面的屋脊还高
+  const pts = []; for (const g of s.mainRoof.zones.values()) g.traverse((o) => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) pts.push([p.getX(i), p.getY(i)]) } })
+  const ys = pts.map((q) => q[1]); expect(Math.min(...ys)).toBeGreaterThanOrEqual(main.h); expect(Math.max(...ys)).toBeLessThan(main.h + 3)
+  for (const [a, c] of hs) { const m = (a + c) / 2; expect(Math.max(...pts.filter(([x]) => Math.abs(x - m) < 0.01).map((q) => q[1])), `跨 ${a} 气楼顶`).toBeGreaterThan(main.h + (c - a) / 2 * main.slope + 0.8) }
   expect(s.mainRoof.group.children.length).toBe(main.zones.length)
   s.dispose()
 })
@@ -333,7 +336,7 @@ test('树、灯不骑在围墙上，也不在高架桥面底下；左边绿化�
 
 test('主厂房正面的红色 V 标后面没有窗带穿过去', () => {
   const s = buildSite({ hi: false }), [, , , z1] = main.rect; s.root.updateMatrixWorld(true)
-  const v = s.root.getObjectByName('signs').children.find((o) => Math.abs(o.position.z - z1 - 0.08) < 0.01 && o.position.x < 0), box = new THREE.Box3().setFromObject(v); let n = 0
+  const v = s.root.getObjectByName('signs').children.find((o) => o.position.z > z1 && o.position.z < z1 + 0.5 && o.position.x < 0), box = new THREE.Box3().setFromObject(v); let n = 0
   s.root.getObjectByName('buildings').traverse((o) => {
     if (!o.isMesh || !o.material.emissiveMap) return
     const p = o.geometry.attributes.position
@@ -351,5 +354,36 @@ test('左边围墙每一段都在斜线上', () => {
     const hit = new THREE.Raycaster(new THREE.Vector3(edgeX(z) - 3, 1.2, z), new THREE.Vector3(1, 0, 0), 0, 6).intersectObject(yard, true)[0]
     expect(hit, `z=${z} 没有围墙`).toBeTruthy(); expect(Math.abs(hit.point.x - edgeX(z)), `z=${z}`).toBeLessThan(0.3)
   }
+  s.dispose()
+})
+
+test('厂房外壳：通道前后打通、净高以上有墙；内墙的大门是真洞、门边是实墙', () => {
+  const s = buildSite({ hi: false }), b = s.root.getObjectByName('buildings'), ray = new THREE.Raycaster(); b.updateMatrixWorld(true)
+  b.traverse((o) => { if (o.isMesh) o.material.side = THREE.DoubleSide })   // 两面都算挡
+  const hits = (from, to) => { const a = new THREE.Vector3(...from), d = new THREE.Vector3(...to).sub(a); ray.set(a, d.clone().normalize()); ray.far = d.length(); return ray.intersectObject(b, true).length }
+  for (const x of [-12.2, -6, -1.5, 4, 9.2]) for (const y of [0.5, 2.5, THROUGH.h - 0.2]) expect(hits([x, y, 75], [x, y, -90]), `通道 x=${x} y=${y}`).toBe(0)
+  for (const z of [69, -85]) expect(hits([-1.5, THROUGH.h + 0.4, z + 3], [-1.5, THROUGH.h + 0.4, z - 3]), '门洞上面的墙').toBeGreaterThan(0)
+  const bay = (main.rect[3] - main.rect[2]) / main.bays
+  for (const { x } of main.inner) for (let i = 0; i < main.bays; i++) {
+    const z = axisZ(main, i) + bay / 2, n = hits([x - 3, 2, z], [x + 3, 2, z])
+    if (main.doors.includes(i)) expect(n, `内墙 x=${x} 第 ${i} 个柱距的门`).toBe(0); else expect(n, `内墙 x=${x} 第 ${i} 个柱距`).toBeGreaterThanOrEqual(2)
+    if (main.doors.includes(i)) for (const e of [-1, 1]) expect(hits([x - 3, 2, z + e * 3.4], [x + 3, 2, z + e * 3.4]), `内墙 x=${x} 第 ${i} 个柱距的门边`).toBeGreaterThanOrEqual(2)
+  }
+  // 前后山墙：每个封闭的跨都建了一个大门（从外面看过去，门宽以内是门、门边和门上面不是）
+  const doorAt = (x, y, e) => { const z = e > 0 ? 69 : -85; ray.set(new THREE.Vector3(x, y, z + e * 6), new THREE.Vector3(0, 0, -e)); ray.far = 8; const m = ray.intersectObject(b, true)[0]?.object.material; return !!m && (m.color.getHex() === 0xe2b21c || m.emissive.getHex() === 0xffd9a0) }
+  for (const e of [1, -1]) for (const [a, c] of halls(main)) {
+    const d = frontDoors(main).find((q) => q.x > a && q.x < c)
+    if (!d) { for (let x = a + 1; x < c; x++) expect(doorAt(x, 2, e), `敞开的跨 ${a} 不该有门`).toBe(false); continue }
+    for (const [dx, y, on] of [[0, 2, true], [-2.8, 0.6, true], [2.8, 4.8, true], [-3.5, 2, false], [3.5, 2, false], [0, 6.2, false]]) expect(doorAt(d.x + dx, y, e), `跨 ${a} 的门 ${dx},${y}`).toBe(on)
+  }
+  expect(hits([130, 3, 60], [120, 3, 60]), '右端山墙').toBeGreaterThan(0)
+  expect(hits([-140, 3, 50], [-120, 3, 50]), '左端山墙').toBeGreaterThan(0)
+  // 停着的货车：按实际模型的大小，两台都在通道里、不碰墙；中间留得出 6 m 宽的直路
+  const g = s.root.getObjectByName('road-trucks'), m4 = new THREE.Matrix4(), boxes = []
+  g.updateMatrixWorld(true); g.traverse((o) => { if (o.isInstancedMesh) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); o.geometry.computeBoundingBox(); (boxes[i] ||= new THREE.Box3()).union(o.geometry.boundingBox.clone().applyMatrix4(m4)) } })
+  expect(boxes.length).toBe(THROUGH.trucks.length); expect(boxes.length).toBe(2)
+  for (const q of boxes) { expect(q.max.z - q.min.z).toBeGreaterThan(5); expect(q.min.x > THROUGH.rect[0] + 0.3 && q.max.x < THROUGH.rect[1] - 0.3 && q.max.y < THROUGH.h, '货车碰墙').toBe(true) }
+  const free = []; for (let x = THROUGH.rect[0] + 0.5; x <= THROUGH.rect[1] - 0.5; x += 0.25) if (boxes.every((q) => x < q.min.x || x > q.max.x)) free.push(x)
+  expect(free.some((x) => free.filter((v) => v >= x && v <= x + 6).length === 25), '货车挡住了通道').toBe(true)
   s.dispose()
 })

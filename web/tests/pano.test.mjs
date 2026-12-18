@@ -1,7 +1,7 @@
 // 能源全景（/pano）的纯数据：厂区布局、机位、模拟统计
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ROADS, NEIGHBORS, ELEVATED, LOADING, edgeX, inPoly } from '../src/pano/layout/yanmar.js'
+import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ROADS, NEIGHBORS, ELEVATED, LOADING, THROUGH, halls, openHall, frontDoors, edgeX, inPoly } from '../src/pano/layout/yanmar.js'
 import { SHOTS, SHOT_ORDER, FLIGHT } from '../src/pano/shots.js'
 import { snapshot, SHOPS, SPLIT, day } from '../src/pano/stats.js'
 
@@ -82,13 +82,26 @@ test('沿街从左到右：大门 → 篮球场 → 后门（标注图）', () =
   for (const g of GATES) assert.ok(g.x - g.w / 2 > SITE.bounds[0] && g.x + g.w / 2 < SITE.bounds[1])
 })
 
-test('主厂房：车间分区首尾相接、覆盖整栋；采光带 10 条在屋面内', () => {
-  const m = BUILDINGS.find((b) => b.kind === 'plant'), zs = m.zones
+test('主厂房：11 跨首尾相接、每跨 22–24 m；车间分区、内墙都落在跨的分界上；大门每跨一个，敞开的跨没有', () => {
+  const m = BUILDINGS.find((b) => b.kind === 'plant'), zs = m.zones, hs = halls(m)
+  assert.equal(hs.length, 11); assert.equal(m.halls[0], m.rect[0]); assert.equal(m.halls.at(-1), m.rect[1])
+  for (const [a, c] of hs) assert.ok(c - a >= 22 && c - a <= 24, `${a}–${c}`)
   assert.equal(zs[0].x[0], m.rect[0]); assert.equal(zs.at(-1).x[1], m.rect[1])
   for (let i = 1; i < zs.length; i++) assert.equal(zs[i].x[0], zs[i - 1].x[1])
-  const s = m.skylights
-  assert.equal(s.count, 10)
-  assert.ok(s.first > m.rect[0] && s.first + (s.count - 1) * s.step < m.rect[1])
+  for (const x of [...zs.map((z) => z.x[0]), ...m.inner.map((w) => w.x)]) assert.ok(m.halls.includes(x), `x=${x} 不在柱列上`)
+  const ds = frontDoors(m); assert.equal(ds.length, 10)
+  for (const [a, c] of hs) assert.equal(ds.filter((d) => d.x - 3 > a && d.x + 3 < c).length, openHall(m, a) ? 0 : 1, `跨 ${a}`)
+  assert.ok(m.doors.every((d) => Number.isInteger(d) && d >= 0 && d < m.bays))
+})
+
+test('厂内通道：正好占敞开的那一跨，前后都接到路上；从沿街主路能开到厂房背面，停着的货车不挡', () => {
+  const m = BUILDINGS.find((b) => b.kind === 'plant'), [x0, x1, z0, z1] = THROUGH.rect
+  assert.deepEqual(m.zones.find((z) => z.id === 'road').x, [x0, x1])
+  assert.ok(THROUGH.h < m.h && THROUGH.h > 4.5)
+  const solid = [[m.rect[0], x0, m.rect[2], m.rect[3]], [x1, m.rect[1], m.rect[2], m.rect[3]], ...THROUGH.trucks.map(([x, z]) => [x - 1.5, x + 1.5, z - 5.5, z + 5.5])]
+  for (const t of solid.slice(2)) assert.ok(inside(t, [x0 + 1, x1 - 1, z0, z1]), `货车 ${t} 出了通道`)
+  const roads = [ROADS[0], ROADS[1], THROUGH.rect], from = [-2, 76], to = [-2, -92]
+  assert.ok(reachable(from, to, roads, solid, 1.5)); assert.ok(!reachable(from, to, roads.slice(0, 2), solid, 1.5), '不走通道就到不了')
 })
 
 test('成品堆场：每行不出堆场', () => {
