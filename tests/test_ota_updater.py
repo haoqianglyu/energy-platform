@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest import mock
 
-from newco.ota import download
+from newco.ota import download, updater
 from newco.ota.env import Conf
 from newco.ota.slots import Slots
 from newco.ota.state import load_state
@@ -173,16 +173,57 @@ class UpdaterTest(WorldTest):
 
     # ------------------------------------------------------------ 切换的前提
     def test_waits_before_switch(self):
-        for code, off, on in (("offline", {"net": False}, {"net": True}), ("gateway", {"frozen": True}, {"frozen": False})):
+        for code, off, on, s in (("offline", {"net": False}, {"net": True}, 3000), ("gateway", {"frozen": True}, {"frozen": False}, updater.UNSTABLE_S - 60)):
             with self.subTest(code):
                 w = self.world()
                 w.gw.__dict__.update(off)
                 seen = []
-                w.at(3000, lambda w=w, seen=seen: seen.append((w.status()["waiting"], w.lay.cur())))
-                w.at(3000, lambda w=w, on=on: w.gw.__dict__.update(on))
+                w.at(s, lambda w=w, seen=seen: seen.append((w.status()["waiting"], w.lay.cur())))
+                w.at(s, lambda w=w, on=on: w.gw.__dict__.update(on))
                 w.send()
                 self.end(w, "committed")
                 self.assertEqual(seen, [(code, "a")])
+
+    def test_unstable_gateway(self):
+        """在用的采集程序一直站不稳（反复崩）：10 分钟后放弃。装包前放弃的不碰另一个槽位，守卫的应急退路还在。"""
+        w = self.w
+        w.lay.slot("b").mkdir()
+        (w.lay.slot("b") / "old").write_text("旧版本")
+        w.lay.fallback_ok.write_text("b\n")
+        w.gw.frozen = True
+        w.send()
+        t0 = w.t
+        s = self.end(w, "failed", "gateway_unstable")
+        self.assertIn("应急退路还在", s["detail"])
+        self.assertLess(w.t - t0, updater.UNSTABLE_S + 300)
+        self.assertEqual(((w.lay.slot("b") / "old").read_text(), w.lay.fallback_ok.read_text()), ("旧版本", "b\n"))
+        self.assertEqual(w.calls, [])
+
+    def test_unstable_after_install(self):
+        """装完包、要切换时才开始站不稳：同样放弃，原因里写明退路已经没了。"""
+        w = self.w
+        install = Slots.install
+
+        def then_freeze(me, *a, **kw):
+            r = install(me, *a, **kw)
+            w.gw.frozen = True
+            w.sleep(120)                     # 装包这段时间里健康文件就停了
+            return r
+        with mock.patch.object(Slots, "install", then_freeze):
+            w.send()
+            s = self.end(w, "failed", "gateway_unstable")
+        self.assertIn("没有应急退路", s["detail"])
+
+    def test_waits_before_install(self):
+        """量完基线、能切换了才装包：等的时候另一个槽位没被碰过。"""
+        w = self.w
+        w.gw.frozen = True
+        seen = []
+        w.at(300, lambda: seen.append((w.status()["phase"], w.status()["waiting"], w.lay.slot("b").exists())))
+        w.at(400, lambda: setattr(w.gw, "frozen", False))
+        w.send()
+        self.end(w, "committed")
+        self.assertEqual(seen, [("baseline", "gateway", False)])
 
     def test_min_interval_between_switches(self):
         w = self.w
