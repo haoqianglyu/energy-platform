@@ -41,15 +41,18 @@ const dataText = (g) => (g.last_data_at ? ago(g.last_data_at, now.value) : '30 �
 const NOTE = { static: '用静态账号，这里不能操作', disabled: '先在网关详情里启用，才能生成' }
 
 const target = ref(null), kind = ref(''), said = ref(null)
-const fresh = ref(null)   // 打开确认框时再问一次这台现在有没有账号：清单可能开了很久，别人生成过的话这次就是重置，会让在用的网关掉线
+const fresh = ref(null), checking = ref(false)   // 打开确认框时再问一次这台现在有没有账号：清单可能开了很久，别人生成过的话这次就是重置，会让在用的网关掉线
 const active = computed(() => !!target.value && (fresh.value?.id === target.value.id ? fresh.value.live : live(target.value)))
+let aseq = 0
 async function ask(g, k) {
-  said.value = null; fresh.value = null; target.value = g; kind.value = k
+  const my = ++aseq
+  said.value = null; fresh.value = null; target.value = g; kind.value = k; checking.value = k === 'cred'
   if (k !== 'cred') return
-  try { const c = (await api.gateway(g.id)).credentials; if (c && target.value?.id === g.id) fresh.value = { id: g.id, live: c.some((x) => !x.revoked_at) } } catch { /* 问不到就按清单上的；真提交时后端还会再看 */ }
+  try { const c = (await api.gateway(g.id)).credentials; if (c && my === aseq) fresh.value = { id: g.id, live: c.some((x) => !x.revoked_at) } } catch { /* 问不到就按清单上的 */ }
+  if (my === aseq) checking.value = false
 }
 async function onDone(k, r) {
-  if (k === 'revoke') said.value = r?.broker_sync?.ok === false ? { bad: true, t: `${target.value.display_code} 已作废，但还没同步到 broker，网关暂时还能连。后台每分钟重试。` } : { t: `${target.value.display_code} 已作废，${target.value.state === 'in_use' ? '网关几秒内掉线。' : '这份开通包不能再用了。'}` }
+  if (k === 'revoke') said.value = r?.broker_sync?.ok === false ? { bad: true, t: `${target.value.display_code} 已作废，但还没同步到 broker，网关暂时还能连。后台每分钟重试。` } : { t: `${target.value.display_code} 已作废，${target.value.state === 'in_use' ? '网关几秒内掉线。' : target.value.state === 'waiting' ? '这份开通包不能再用了；如果网关刚上线，几秒内掉线。' : '这份开通包不能再用了。'}` }
   await list.reload()
 }
 // 签发记录：点开才取
@@ -71,7 +74,7 @@ async function openHist(g) {
       <p class="mt-1 text-sm text-muted-foreground">每台网关连平台用的账号：生成了没有、上线了没有。密码只在下载的开通包里出现一次，平台不保存，这里看不到。</p>
     </div>
     <p v-if="meta && !meta.auth" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="pv-noauth">服务端没开库生成账号（MQTT_DB_AUTH=0），现在只能看，不能生成和作废。</p>
-    <p v-if="meta?.auth && meta.broker === false" class="rounded-md border border-destructive/40 p-2.5 text-sm text-destructive" data-testid="pv-broker">账号改动还没同步到 broker：刚生成的还用不了，刚作废的暂时还能连。后台每分钟重试。</p>
+    <p v-if="meta?.auth && meta.broker === false && !said?.bad" class="rounded-md border border-destructive/40 p-2.5 text-sm text-destructive" data-testid="pv-broker">账号改动还没同步到 broker：刚生成的还用不了，刚作废的暂时还能连。后台每分钟重试。</p>
     <div role="status" :class="!said && 'sr-only'"><p v-if="said" class="rounded-md border p-2.5 text-sm" :class="said.bad && 'border-destructive/40 text-destructive'" data-testid="pv-said">{{ said.t }}</p></div>
     <p v-if="loadErr && rows?.length" role="alert" class="flex flex-wrap items-center gap-x-2 rounded-md border border-destructive/40 p-2.5 text-sm text-destructive" data-testid="pv-stale">{{ loadErr }}，下面是之前的清单。<Button variant="link" size="sm" class="h-10 p-0 md:h-auto" @click="list.reload()">重试</Button></p>
 
@@ -130,7 +133,7 @@ async function openHist(g) {
     </div>
     <ListPager :list="list" />
 
-    <GatewayCredDialogs v-model:kind="kind" :gateway-id="target?.id || ''" :active="active" :offline="['disabled', 'waiting'].includes(target?.state) ? target.state : ''" @done="onDone" @failed="list.reload()" />
+    <GatewayCredDialogs v-model:kind="kind" :gateway-id="target?.id || ''" :active="active" :checking="checking" :offline="['disabled', 'waiting'].includes(target?.state) ? target.state : ''" @done="onDone" @failed="list.reload()" />
     <Dialog :open="histOpen" @update:open="(o) => (histOpen = o)">
       <DialogContent :class="['sm:max-w-md', TOUCH]" data-testid="pv-history">
         <DialogHeader><DialogTitle>签发记录</DialogTitle><DialogDescription>{{ hist?.g.name }} · {{ hist?.g.display_code }}，最近 10 条</DialogDescription></DialogHeader>

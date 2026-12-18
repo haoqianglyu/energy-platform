@@ -8,7 +8,7 @@ import ConfirmDanger from './ConfirmDanger.vue'
 import { api, errText } from '../api.js'
 import { TOUCH } from '../models.js'
 
-const props = defineProps({ gatewayId: { type: String, default: '' }, kind: { type: String, default: '' }, active: Boolean, offline: { type: String, default: '' } })   // offline：'disabled' 已停用 / 'waiting' 还没上线过，作废的说法不一样
+const props = defineProps({ gatewayId: { type: String, default: '' }, kind: { type: String, default: '' }, active: Boolean, offline: { type: String, default: '' }, checking: Boolean })   // offline：'disabled' 已停用 / 'waiting' 还没上线过，作废的说法不一样。checking：外面正在问这台现在有没有账号，问完才能点确认
 const emit = defineEmits(['update:kind', 'done', 'failed'])   // done(动作, 接口返回)；failed(动作)：没成，外面的数据可能已经旧了
 const busy = ref(false), err = ref(''), pack = ref(null)
 watch(() => props.kind, (k) => { if (k) err.value = '' })
@@ -21,7 +21,7 @@ const T = {
 }
 // 关的时候文字先别变，等收起动画走完
 const last = ref(T.issue)
-const REVOKE = { disabled: '网关已停用，现在就连不上；作废后这份开通包彻底不能再用。恢复要先启用，再重新生成开通包并到现场重装。', waiting: '作废后这份开通包不能再用。恢复要重新生成开通包并到现场重装。' }
+const REVOKE = { disabled: '网关已停用，作废后这份开通包也不能再用，启用了也连不上。恢复要先启用，再重新生成开通包并到现场重装。', waiting: '作废后这份开通包不能再用；如果网关刚上线，会立即掉线。恢复要重新生成开通包并到现场重装。' }
 const now = computed(() => (props.kind === 'cred' ? T[props.active ? 'reset' : 'issue'] : props.kind === 'revoke' && REVOKE[props.offline] ? { ...T.revoke, text: REVOKE[props.offline] } : T[props.kind]))
 watch(now, (t) => { if (t) last.value = t }, { immediate: true })
 
@@ -44,8 +44,8 @@ async function act(confirm) {
 </script>
 
 <template>
-  <ConfirmDanger :open="!!kind" :title="last.title" expect-label="网关编号" :expect="gatewayId" :busy="busy" :error="err" :description="last.text" :confirm-text="last.ok" :content-class="TOUCH"
-    @update:open="(o) => !o && !busy && emit('update:kind', '')" @confirm="act" />
+  <ConfirmDanger :open="!!kind" :title="last.title" expect-label="网关编号" :expect="gatewayId" :busy="busy" :error="err" :description="last.text" :confirm-text="last.ok" :content-class="TOUCH" :blocked="checking"
+    @update:open="(o) => !o && !busy && emit('update:kind', '')" @confirm="act"><p v-if="checking" role="status" class="text-muted-foreground" data-testid="gw-cred-checking">正在核对这台现在有没有账号…</p></ConfirmDanger>
   <Dialog :open="!!pack" @update:open="(o) => !o && (pack = null)">
     <DialogContent :class="['sm:max-w-md', TOUCH]" data-testid="gw-cred-done">
       <DialogHeader><DialogTitle>开通包已下载</DialogTitle>

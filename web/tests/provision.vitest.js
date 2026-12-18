@@ -57,7 +57,7 @@ describe('开通包页', () => {
   })
   test('作废失败：原因写在确认框里，框不关', async () => {
     api.revokeGatewayCredentials = vi.fn(async () => { throw new ApiError(409, '这台网关没有有效账号，可能已经作废，请刷新', 'state_changed') }); await open(); await click('pv-revoke-gw-c'); await type('gw-c'); await click('confirm-ok')
-    expect($('confirm-danger').textContent).toContain('可能已经作废'); expect($('pv-said')).toBe(null)
+    expect($('confirm-danger').textContent).toContain('可能已经作废'); expect($('pv-said')).toBe(null); expect($('confirm-danger').querySelector('[role=alert]').textContent).toContain('可能已经作废')
   })
   test('生成并下载：下载后提醒只出现一次；地址用完就收回，不留 Blob', async () => {
     const make = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x'), drop = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {}); vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
@@ -115,9 +115,19 @@ describe('开通包页', () => {
     await open(); await click('pv-issue-gw-b'); expect(api.gateway).toHaveBeenCalledWith('gw-b'); expect($('confirm-danger').textContent).toContain('旧密码会被吊销')
     mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; api.gateway = vi.fn(async () => { throw new ApiError(500, 'x') }); await open(); await click('pv-issue-gw-b'); expect($('confirm-danger').textContent).toContain('生成开通包')
   })
+  test('还在核对有没有账号时点不了确认：不会按「生成」的提示去重置；核对期间换了一台，晚到的不算', async () => {
+    const wait = {}; api.gateway = vi.fn((id) => new Promise((f) => { wait[id] = f })); await open(); await click('pv-issue-gw-b'); await type('gw-b')
+    expect($('confirm-ok').disabled).toBe(true); expect($('gw-cred-checking')).not.toBe(null); $('confirm-ok').click(); document.body.querySelector('#confirm-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await settle(); expect(api.gatewayCredentials).not.toHaveBeenCalled()
+    await click('confirm-cancel'); await click('pv-issue-gw-d'); wait['gw-b']({ credentials: [{ id: 1, revoked_at: null }] }); await settle(); await type('gw-d'); expect($('confirm-ok').disabled).toBe(true)
+    wait['gw-d']({ credentials: [] }); await settle(); expect($('confirm-danger').textContent).toContain('生成开通包'); expect($('confirm-ok').disabled).toBe(false)
+  })
   test('停用的、还没上线过的作废时不说立即掉线；停用的写明要先启用', async () => {
     await open(); await click('pv-revoke-gw-e'); expect($('confirm-danger').textContent).not.toContain('立即掉线'); expect($('confirm-danger').textContent).toContain('先启用'); await type('gw-e'); await click('confirm-ok'); expect($('pv-said').textContent).toBe('GW-E 已作废，这份开通包不能再用了。')
-    await click('pv-revoke-gw-a'); expect($('confirm-danger').textContent).not.toContain('立即掉线'); expect($('confirm-danger').textContent).toContain('现场重装')
+    await click('pv-revoke-gw-a'); expect($('confirm-danger').textContent).not.toContain('数据中断'); expect($('confirm-danger').textContent).toContain('如果网关刚上线，会立即掉线'); expect($('confirm-danger').textContent).toContain('现场重装')
+  })
+  test('处理中关不掉确认框；没同步上的提示不重复说两遍', async () => {
+    let ok; api.revokeGatewayCredentials = vi.fn(() => new Promise((f) => { ok = f })); await open(); await click('pv-revoke-gw-c'); await type('gw-c'); await click('confirm-ok'); await click('confirm-cancel'); expect($('confirm-danger').getAttribute('data-state')).toBe('open')
+    api.gatewayProvisions = vi.fn(async () => PAGE({ broker_ok: false })); ok({ broker_sync: { ok: false } }); await settle(); expect($('pv-said').textContent).toContain('暂时还能连'); expect($('pv-broker')).toBe(null)
   })
   test('每行的按钮读屏听得出是哪台', async () => {
     await open(); for (const el of [$('pv-card-gw-c'), $('pv-row-gw-c')]) for (const b of [...el.querySelectorAll('button')].filter((x) => x.textContent.trim() !== '三号站')) expect(b.getAttribute('aria-label')).toContain('gw-c 网关')
