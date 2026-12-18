@@ -182,6 +182,25 @@ class SeedDbTest(unittest.TestCase):
             want = vfd if r["code"] == "vfd" else r["spec_schema"]
             self.assertEqual(after[r["code"]], {**r, "spec_schema": want}, r["code"])
 
+    def test_old_seed_gets_drive_and_rolls_back(self):
+        """跑过旧版种子（空压机没有 drive）的库：重跑种子只给空压机末尾补上 drive；人工改过的也补，回滚只拿掉这一项。"""
+        self.su.execute("UPDATE device_category SET spec_schema = '[]'")
+        self.seed()
+        new = self.schema()["compressor"]
+        old = [f for f in new if f["key"] != "drive"]
+        self.su.execute("UPDATE device_category SET spec_schema = %s WHERE code = 'compressor'", (json.dumps(old),))
+        self.assertEqual(self.seed(), 1)
+        self.assertEqual(self.schema()["compressor"], new)                   # 旧值 + drive = 新种子值
+        self.assertEqual(self.seed(), 0)                                      # 幂等
+        self.seed_rb()
+        self.assertEqual(self.schema()["compressor"], [])                     # 回滚认得出
+        manual = [{"key": "x_kw", "name": "人工", "unit": "kW", "required": False}]
+        self.su.execute("UPDATE device_category SET spec_schema = %s WHERE code = 'compressor'", (json.dumps(manual),))
+        self.seed()
+        self.assertEqual(self.schema()["compressor"], manual + [new[-1]])
+        self.seed_rb()
+        self.assertEqual(self.schema()["compressor"], manual)
+
     def test_before_99zu_fails_cleanly(self):
         self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "
                         "applied_at timestamptz NOT NULL DEFAULT now(), run_count integer NOT NULL DEFAULT 1)")

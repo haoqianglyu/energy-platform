@@ -7,7 +7,7 @@
 -- 前提：99zu-category-forms.sql 已执行（没执行会报列不存在，什么都不改）。
 -- 用法：docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d newco < deploy/db/seed/category-spec-schema.sql
 --   把 psql 输出的 UPDATE n 贴进部署记录（第一次执行应是 UPDATE 9；库里少了哪个类别就少几行，不报错、不建类别）。
--- 只补空的：只改 spec_schema = '[]' 的行，非空的（界面 / 接口改过的）一律不碰；不动其它列（含 updated_at、locked），不插类别。
+-- 只补空的：只改 spec_schema = '[]' 的行，非空的（界面 / 接口改过的）不覆盖（唯一例外：空压机缺 drive 时补上这一项，见文件末尾）；不动其它列（含 updated_at、locked），不插类别。
 -- 开关打开后不要再整份重跑：认不出「有意清空成 []」的类别，重跑会把它填回去。要补某一类就单独 PATCH 那个类别。
 -- 撤掉本种子：category-spec-schema-rollback.sql（只把和下面的值完全相等的行改回 []）。两个文件的 VALUES 必须一字不差（测试钉住）。
 -- 键名跟分析代码读的走（rated_kw、cap_kw、fad_m3min …）；不放表单族固定字段（phase、ext_ct、range）、配入写的（wiring、ct_ratio、access）、
@@ -48,4 +48,8 @@ UPDATE device_category c SET spec_schema = v.s::jsonb
                      {"key": "accuracy", "name": "精度", "unit": "", "required": false, "type": "text"}]')
   ) AS v(code, s)
  WHERE c.code = v.code AND c.spec_schema = '[]'::jsonb;
+-- 2026-12-18 补「驱动方式」：跑过旧版种子（或人工改过、非空）的空压机，没有 drive 键就把它补在末尾；已有 drive 键的不碰。重跑幂等。
+UPDATE device_category SET spec_schema = spec_schema || '[{"key": "drive", "name": "驱动方式", "unit": "", "required": false, "type": "choice", "options": [{"value": "fixed", "label": "定频"}, {"value": "vsd", "label": "变频"}, {"value": "start_stop", "label": "启停式"}]}]'::jsonb
+ WHERE code = 'compressor' AND jsonb_typeof(spec_schema) = 'array' AND spec_schema <> '[]'::jsonb
+   AND NOT spec_schema @> '[{"key": "drive"}]'::jsonb;
 COMMIT;

@@ -20,7 +20,7 @@ def rated_problems(rated: dict | None) -> list[str]:
     """存型号 / 规格的额定参数时拦下诊断用不了的值：要算数的填了非数字、驱动方式不认识。"""
     errs = [f"{NUM_NAMES[k]}（{k}）要填数字" for k in bad_numbers(rated)]
     d = (rated or {}).get("drive")
-    if d is not None and d not in DRIVES:
+    if d is not None and not (isinstance(d, str) and d in DRIVES):
         errs.append(f"驱动方式（drive）只能是 {' / '.join(f'{k}（{v}）' for k, v in DRIVES.items())}")
     return errs
 

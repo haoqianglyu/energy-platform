@@ -12,6 +12,8 @@ class DeviceSpecPureTest(unittest.TestCase):
         from newco.api_admin_models import SpecField
         self.assertEqual(S.rated_problems({"rated_kw": 37, "drive": "vsd", "cooling": "风冷"}), [])
         self.assertEqual(len(S.rated_problems({"rated_kw": "37", "drive": "x"})), 2)
+        for d in ([], {}, 1, ["vsd"]):                                       # 非字符串的 drive 也是 422，不是 500
+            self.assertEqual(len(S.rated_problems({"drive": d})), 1, d)
         ok = {"key": "drive", "name": "驱动方式", "type": "choice", "options": [{"value": "fixed", "label": "定频"}]}
         self.assertEqual(SpecField.model_validate(ok).model_dump(exclude_none=True)["options"], ok["options"])
         for bad in ({**ok, "options": None}, {**ok, "options": []}, {**ok, "type": "text"},
