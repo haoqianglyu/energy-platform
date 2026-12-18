@@ -92,7 +92,9 @@ try {
     await page.waitForSelector('.pano[data-ready]', { timeout: 120000 })
     await page.waitForTimeout(1300)   // 看板页头是异步出来的，内嵌高度每秒重量一次
     const check = async (w, h, drawer, long = false, mark = '') => {
-      await page.waitForTimeout(300)   // 等换版式、画布跟着改大小
+      // 先等页面收到新宽度、换好版式（CI 慢时 resize 会晚到），再等画布跟着改大小；5 秒还没换就照样量，让它报出来。上面停了逐帧回调，所以按毫秒轮询
+      await page.waitForFunction((c) => document.querySelector('.pano').classList.contains('compact') === c, w < 1000, { polling: 50, timeout: 5000 }).catch(() => {})
+      await page.waitForTimeout(300)
       const probs = await page.evaluate(measure, { phone, compact: w < 1000, drawer, long }), tag = `${mode}-${w}${drawer ? '-drawer' : ''}${long ? '-long' : ''}${mark}`
       n++
       if (probs.length) bad++
