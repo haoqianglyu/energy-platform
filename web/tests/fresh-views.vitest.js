@@ -172,6 +172,12 @@ describe('告警页计数', () => {
     await settle(); late(top(null, 99)); await old; await settle()
     expect(app.text()).not.toContain('进行中 99')
   })
+  it('在最新页换范围：旧范围的列表晚到，计数不写回来', async () => {
+    api.alarms = top(null, 5); await at('/alarms', Alarms)
+    const s = app.vm.$.setupState; let late; api.alarms = new Promise((r) => { late = r }); s.list.reload()   // 旧范围的列表请求挂着
+    api.alarms = new Promise(() => {}); s.scope = 'all'; await settle(); late(top(null, 99)); await settle()
+    expect(app.text()).not.toContain('进行中 99')
+  })
   it('带着日期打开（不在最新页）：计数照样刷新，来了新告警给提示', async () => {
     api.alarms = top(iso(3600))
     await at('/alarms?anchor=2026-12-10', Alarms)
