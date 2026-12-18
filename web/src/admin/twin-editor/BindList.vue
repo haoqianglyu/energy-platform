@@ -6,6 +6,7 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { ChevronDown, Search, CircleX, Check, RotateCcw, TriangleAlert } from '@lucide/vue'
 import { fmtVal } from '@/twin/state.js'
+import { agoText } from '@/lib/fresh.js'
 import { pointGroups, unitOff } from './bind.js'
 
 const props = defineProps({ dev: Object, rows: Array, points: Array })   // points：null = 还没读到
@@ -20,7 +21,7 @@ const opts = computed(() => { const r = row.value; if (!r) return []
 const idx = computed(() => new Map(opts.value.map((o, i) => [o.k, i])))
 const bound = computed(() => props.rows.filter((r) => r.ref).length), miss = computed(() => props.rows.some((r) => r.required && !r.ref))
 const val = (p) => (!p ? '' : p.status === 'pending' ? '未接入' : p.quality === 'BAD_OPEN' ? '断线' : p.quality === 'BAD_OVER' ? '超量程' : p.value == null ? '没有读数' : `${fmtVal(p)} ${p.unit || ''}`.trim())
-const age = (p) => (p?.value != null && p.age_s > 60 ? `${Math.round(p.age_s / 60)} 分钟前` : '')
+const age = (p) => (p?.value != null && p.age_s > 60 ? agoText(p.age_s) : '')
 const nameOf = (p) => p.name || p.key
 const oid = (i) => `twin-bind-opt-${i}`
 

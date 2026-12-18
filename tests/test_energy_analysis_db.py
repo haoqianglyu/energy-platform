@@ -284,6 +284,19 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         self.assertTrue(seen[True] and seen[False], seen)   # 两种情况都覆盖到
         self.assertEqual(self.get("/api/stations/zz-no-such-station/energy/breakdown").status_code, 404)
 
+    def test_computed_at_kept_by_cache(self):
+        """60 秒内同样的参数：返回同一次结果，computed_at 不变；自定义日期每次现算。"""
+        t = [datetime(2026, 1, 5, 10, 0, tzinfo=SH)]
+        real = AE._window
+        with mock.patch.object(AE, "_window", lambda st, r, s, e: real(st, r, s, e, now=t[0])):
+            for path in ("breakdown", "trend"):
+                at = lambda **q: self.get(f"/api/stations/{self.st['code']}/energy/{path}", **q).json()["computed_at"]   # noqa: B023, E731
+                t[0] = datetime(2026, 1, 5, 10, 0, tzinfo=SH)
+                self.assertEqual((at(range="7d"), at(start="2026-01-04", end="2026-01-05")), ("2026-01-05T10:00:00+08:00",) * 2)
+                t[0] += timedelta(seconds=40)
+                self.assertEqual(at(range="7d"), "2026-01-05T10:00:00+08:00")
+                self.assertEqual(at(start="2026-01-04", end="2026-01-05"), "2026-01-05T10:00:40+08:00")
+
     def test_feature_switch(self):
         self.assertIs(self.get("/api/stations").json()["energy_config"], True)   # P1-16：看板按它显隐用能分析
         with mock.patch.dict(os.environ, {"ENERGY_CONFIG": "0"}):

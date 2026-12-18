@@ -21,6 +21,8 @@ import ConfirmDanger from './ConfirmDanger.vue'
 import TwinIssues from './TwinIssues.vue'
 import TwinPublishDialog from './TwinPublishDialog.vue'
 import TwinImportDialog from './TwinImportDialog.vue'
+import Fresh from '@/components/kd/Fresh.vue'
+import { serverNow } from '@/lib/fresh.js'
 import { api, errText } from '../api.js'
 import { dashboardUrl } from '../links.js'
 import { canEditTwin, phoneDevice, SOURCES, CHAIN, issueRow, versionBadges, twinErr, shortTime, downloadJson, SHEET } from '../twin.js'
@@ -30,7 +32,7 @@ const props = defineProps({ project: Object, devcfg: Boolean })
 const emit = defineEmits(['count', 'goto'])
 const sid = () => props.project.id
 const narrow = useMediaQuery('(max-width: 767.98px)'), phone = computed(() => narrow.value || phoneDevice())
-const st = ref(null), err = ref(''), vers = ref(null), verPages = ref(0), view = ref(null), pv = ref(null), pErr = ref(''), live = ref(null), liveAt = ref(0), now = ref(Date.now())
+const st = ref(null), err = ref(''), vers = ref(null), verPages = ref(0), view = ref(null), pv = ref(null), pErr = ref(''), live = ref(null), dataAt = ref(null)
 const editor = computed(() => canEditTwin(st.value))
 const writable = computed(() => editor.value && !phone.value)   // 写操作入口：能编辑的人、在电脑上
 const dim = ref('2d'), fb3d = ref(''), can3d = computed(() => twin3dOk(phone.value))
@@ -81,8 +83,7 @@ const overlay = computed(() => view.value === 'current' || (view.value === 'publ
 let stopped = false
 async function poll() {
   if (!overlay.value || stopped) { live.value = null; return }
-  try { live.value = await api.twinLive(sid()); liveAt.value = Date.now() } catch (e) { live.value = null; if ([402, 403, 404].includes(e?.status)) stopped = true }
-  now.value = Date.now()
+  try { const l = await api.twinLive(sid()); live.value = l; dataAt.value = l.gateway?.age_s == null ? null : serverNow() - l.gateway.age_s * 1000 } catch (e) { live.value = null; if ([402, 403, 404].includes(e?.status)) stopped = true }
 }
 const timer = setInterval(poll, 5000); onBeforeUnmount(() => clearInterval(timer))   // stopped 时 poll 直接返回
 watch(overlay, () => poll())
@@ -90,7 +91,7 @@ watch(() => props.project?.id, () => { stopped = false; live.value = null })   /
 // 不叠加时把有测点的设备都按「不显示状态」画（中性，不画「状态未知」问号，免得像坏了）；本来没测点的照样「无测点」
 const quiet = computed(() => ({ devices: Object.fromEntries((pv.value?.layout?.devices || []).filter((d) => d.has_points).map((d) => [d.id, { state: 'NONE' }])) }))
 const shownLive = computed(() => (overlay.value ? live.value : quiet.value))
-const fresh = computed(() => (!overlay.value ? '实时读数只叠加在客户现在看到的那一版上' : live.value ? `实时数据 · ${Math.max(1, Math.round((now.value - liveAt.value) / 1000))} 秒前` : '没有实时数据，只画结构'))
+const fresh = computed(() => (!overlay.value ? '实时读数只叠加在客户现在看到的那一版上' : live.value ? '实时数据 · ' : '没有实时数据，只画结构'))
 const rows = computed(() => (pv.value?.issues || []).map((i) => issueRow(i, pv.value.layout?.devices)))
 const counts = computed(() => pv.value?.counts || { error: 0, warn: 0, info: 0 })
 const sel = ref(null); let selT = null
@@ -200,7 +201,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <button type="button" :class="seg(dim === '3d')" :aria-pressed="dim === '3d'" data-testid="twin-dim-3d" @click="set3d(true)"><Box class="size-3.5" />3D</button>
           </div>
           <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] max-md:order-2">
-            <span class="flex items-center gap-1.5 text-muted-foreground max-md:hidden"><span class="size-1.5 rounded-full" :class="live ? 'bg-success' : 'bg-muted-foreground/50'" />{{ fresh }}</span>
+            <span class="flex items-center gap-1.5 text-muted-foreground max-md:hidden"><span class="size-1.5 rounded-full" :class="live ? 'bg-success' : 'bg-muted-foreground/50'" />{{ fresh }}<Fresh v-if="overlay && live" :at="dataAt" missing empty="超过 1 小时没更新" /></span>
             <button v-if="!phone" type="button" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-phone-preview" @click="phoneOpen = true"><Smartphone class="size-3.5" />手机效果</button>
             <a :href="twinUrl" target="_blank" rel="noopener" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-open-board" :aria-label="phone ? '在看板打开' : undefined" :title="phone ? '在看板打开' : undefined"><ExternalLink class="size-3.5 max-md:size-4" /><span class="max-md:hidden">在看板打开</span></a>
           </div>

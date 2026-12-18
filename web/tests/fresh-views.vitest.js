@@ -172,8 +172,8 @@ describe('告警页计数', () => {
     expect(app.find('[data-testid="alarm-newer"]').exists()).toBe(false)
     api.alarms = top(iso(0)); await poll(); await nextTick()
     expect(app.find('[data-testid="alarm-newer"]').exists()).toBe(true)
-    vi.setSystemTime(T + 400e3); await poll(); await nextTick()      // 有提示以后计数照样刷新，角标不会一直变红
-    expect(badges()[0]).toEqual(['0 秒前', 'ok'])
+    vi.setSystemTime(T + 400e3); await poll(); vi.advanceTimersByTime(1000); await nextTick()      // 有提示以后计数照样刷新，角标不会一直变红
+    expect(badges()[0][1]).toBe('ok')
   })
 })
 

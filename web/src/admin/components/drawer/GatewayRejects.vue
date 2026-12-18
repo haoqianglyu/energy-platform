@@ -31,7 +31,7 @@ const DEVICE_REASON = new Set(['device_unknown', 'device_wrong_gateway', 'device
         </div>
         <div class="shrink-0 text-right">
           <div class="tabular-nums">{{ r.count.toLocaleString() }} 点</div>
-          <div class="text-xs text-muted-foreground" :title="stamp(r.last_at)">{{ ago(r.last_at, now ?? Date.now()) }}</div>
+          <div class="text-xs text-muted-foreground" :title="stamp(r.last_at)">{{ ago(r.last_at, now ?? undefined) }}</div>
         </div>
       </li>
     </ul>

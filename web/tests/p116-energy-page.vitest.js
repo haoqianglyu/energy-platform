@@ -294,6 +294,24 @@ describe('用能分析页', () => {
     expect(bds().length).toBe(n + 1)
   })
 
+  test('数据多久前：停 6 分钟变黄，点一下两个接口都重取；按早的那个标', async () => {
+    const T0 = Date.parse('2026-12-18T02:00:00Z'), iso = (ago) => new Date(T0 - ago * 1000).toISOString()
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] }); vi.setSystemTime(T0)
+    try {
+      let bdAt = iso(50), trAt = iso(0)
+      ctl.bd = async (q) => ({ ...mockEnergyBreakdown(q, { on: true, kase: '' }), computed_at: bdAt })
+      ctl.tr = async (q) => ({ ...mockEnergyTrend(q, { on: true, kase: '' }), computed_at: trAt })
+      const w = await mountEnergy(), b = () => [T(w, 'fresh').text().replace(/^更新于 /, ''), T(w, 'fresh').attributes('data-state')]
+      expect(b()).toEqual(['50 秒前', 'ok'])
+      vi.advanceTimersByTime(360e3); await nextTick()
+      expect(b()).toEqual(['6 分钟前', 'late'])
+      const n = ctl.calls.length
+      bdAt = trAt = iso(-360); await T(w, 'fresh').trigger('click'); await settle()
+      expect(ctl.calls.slice(n).map((c) => c[0]).sort()).toEqual(['bd', 'tr'])
+      expect(b()).toEqual(['0 秒前', 'ok'])
+    } finally { vi.useRealTimers() }
+  })
+
   test('energy_config 关：整页一句说明、不发请求；开了以后自动加载', async () => {
     stations.value = ST(['energy', 'ops'], false)
     const w = await mountEnergy()
