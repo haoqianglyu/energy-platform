@@ -3,10 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
-## 2026-12-18 · 操作日志默认不列系统账号的登录
+## 2026-12-18 · 看板「对不上的数」（开关 `DATA_MISMATCH`，默认 0；关时 404）
 
-- `GET /api/admin/audit`、`GET /api/admin/audit/export`：多一个选填 `system`（默认 false）。false 时不列系统账号（`ai-agent` 巡检、`ai-chat` 问答）**登录成功**的记录；登录失败照常列，`mine=1` 不受影响。要和以前一样全列，传 `system=1`。
-- 导出 CSV 里 `auth.*` 行的「对象」写登录名，不再是账号 id（列表接口的 `target_id` 没变）。
+- 新接口 `GET /api/stations/{station}/mismatches`：分表超过总表、总表比分表多一大块、设备没数据、测点没数据、网关多报，逐条带原因和点过去的对象。权限同总览。
+- `GET /api/stations` 开关开时多 `mismatch: true`。
 
 ## 2026-12-18 · 规格小尾巴：驱动方式选项、存时拦非数字、台账带规格、传感器 LoRa 接入放开
 
@@ -18,6 +18,11 @@
 ## 2026-12-18 · 登录可选「保持登录」
 
 - `POST /api/auth/login` 多一个选填 `remember`（默认 false）：true 时会话和 cookie 有效 `REMEMBER_DAYS` 天（默认 30），false 时照旧 `SESSION_HOURS` 小时（默认 12）。改密码、停用账号照旧立刻清会话。
+
+## 2026-12-18 · 操作日志默认不列系统账号的登录
+
+- `GET /api/admin/audit`、`GET /api/admin/audit/export`：多一个选填 `system`（默认 false）。false 时不列系统账号（`ai-agent` 巡检、`ai-chat` 问答）**登录成功**的记录；登录失败照常列，`mine=1` 不受影响。要和以前一样全列，传 `system=1`。
+- 导出 CSV 里 `auth.*` 行的「对象」写登录名，不再是账号 id（列表接口的 `target_id` 没变）。
 
 ## 2026-12-17 · 已装设备的额定值跟着型号规格走（开关 `MODEL_SPEC`，默认 0；关时接口和以前一样）
 

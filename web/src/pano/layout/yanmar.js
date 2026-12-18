@@ -3,11 +3,28 @@
 //
 // 坐标：单位米，原点在厂区中心。x 向右 = 厂区长边方向（左 = 东北高架那头，右 = 西南长条厂房那头）；
 // z 朝观众 = 西北沿街一侧（大门、篮球场、后门都在这条街上）；y 向上。
-// 矩形一律写 [x0, x1, z0, z1]。
+// 矩形一律写 [x0, x1, z0, z1]；不是矩形的地块写多边形 poly：[[x, z], …]（顺时针或逆时针都行，凸的）。
+
+// 高架（示意）：东北端外，斜着过去，越往沿街一侧离厂区越远
+export const ELEVATED = { a: [-195, -420], b: [-377, 420], width: 36, h: 11 }
+
+/** 厂区左边界（围墙）：和高架平行的斜线，上窄下宽。给 z 返回 x */
+const SLOPE = (ELEVATED.b[0] - ELEVATED.a[0]) / (ELEVATED.b[1] - ELEVATED.a[1])
+export const edgeX = (z) => -227 + (z + 100) * SLOPE
+/** 点在凸多边形里，并且离每条边至少 pad 米 */
+export function inPoly(poly, x, z, pad = 0) {
+  let sign = 0
+  return poly.every(([ax, az], i) => {
+    const [bx, bz] = poly[(i + 1) % poly.length], d = ((bx - ax) * (z - az) - (bz - az) * (x - ax)) / Math.hypot(bx - ax, bz - az)
+    sign ||= Math.sign(d)
+    return d * sign >= pad
+  })
+}
 
 export const SITE = {
   name: '洋马农机（无锡）',
-  bounds: [-242, 242, -100, 100], // 围墙
+  poly: [[edgeX(-100), -100], [242, -100], [242, 100], [edgeX(100), 100]], // 围墙（左边是斜的）
+  bounds: [edgeX(100), 242, -100, 100], // 围墙的外接矩形
   street: { z0: 106, z1: 136, name: '厂前路（示意）' },
 }
 
@@ -52,7 +69,16 @@ export const GATES = [
 
 export const COURT = { name: '篮球场', rect: [125, 157, 83, 99] }
 
-export const PARKING = { rect: [-239, -174, -85, 22], carport: [-239, -174, 26, 50] }
+// 停车场：左边跟着围墙斜，离墙 1 m。rows 是横排，每排左端按斜边收（中间留一条车道），右端对齐 right；
+// 靠墙再停一列斜着的（edge）；上端是一块种树的绿岛
+export const PARKING = {
+  poly: [[edgeX(-96) + 1, -96], [-174, -96], [-174, 54], [edgeX(54) + 1, 54]],
+  carport: [-239, -174, 26, 50],
+  island: [-212, -178, -88, -62],
+  right: -176, lane: 13, // 横排左端离墙的距离
+  rows: [...[-55, -36, -17, 2].flatMap((z) => [{ z }, { z: z + 5.4 }, { z: z + 12.2, along: true }]), { z: 21 }],
+  edge: { z0: -92, z1: 44, step: 3.3, off: 3.9, turn: 0.5 }, // off = 车位中心离墙；turn = 比垂直于墙再斜多少（弧度）
+}
 
 // 成品堆场（红色整机成排停放）。rows：每行 [x0, z, 台数, 机型]
 export const YARD = {
@@ -82,9 +108,6 @@ export const ROADS = [
 
 // 停在堆场前沿装车的平板车和叉车（不占主路）：[x, z]
 export const LOADING = { truck: [190, 67.2], forklift: [186.8, 62.6], worker: [186.5, 64.6] }
-
-// 高架（示意）：东北端外，斜着过去，越往沿街一侧离厂区越远
-export const ELEVATED = { a: [-195, -420], b: [-377, 420], width: 36, h: 11 }
 
 // 周边邻厂（暗一点，只要轮廓和屋顶光伏）
 export const NEIGHBORS = [

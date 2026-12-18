@@ -15,9 +15,13 @@ vi.mock('../src/admin/twin3d.js', () => ({ twin3dOk: (ph) => gl.ok && !(ph && gl
 vi.mock('../src/components/twin/Twin3D.vue', () => ({ __esModule: true,
   default: defineComponent({
     props: ['layout', 'live', 'selected', 'theme', 'quality', 'views'], emits: ['select', 'error', 'slow', 'shot'],
-    setup(p, { emit }) { gl.last = { p, emit }; return () => h('div', { 'data-testid': 'twin3d-stub' }) },
+    setup(p, { emit }) { gl.last = { p, emit }
+      // 视角条照真组件的取法画出来（twin/views3d.js）
+      return () => h('div', { 'data-testid': 'twin3d-stub' }, p.views != null && p.views !== false ? gl.viewsOf({ devices: p.layout.devices, shots: p.layout.scene?.shots, view2d: p.layout.view2d }).map((v) => h('button', { 'data-view': v.id }, v.label)) : []) },
   }),
 }))
+import { viewsOf } from '../src/twin/views3d.js'
+gl.viewsOf = viewsOf
 import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA } from '../src/admin/twin-editor/model.js'
 import { freeze2D } from '../src/twin/state.js'
@@ -67,6 +71,16 @@ async function editor() {
 const pressed = (s) => $(s)?.getAttribute('aria-pressed')
 
 describe('编辑器：编辑 / 2D 预览 / 3D 预览', () => {
+  test('区域框当视角按钮：切到 3D 预览就有同名按钮；回去关掉开关，再看就没了', async () => {
+    const { cv } = await editor(), [x, y] = freeze2D(mockTwinLayout()).c1
+    const bar = async () => { $('twin-mode-3d').click(); await settle(); const t = [...$('twin3d-stub').querySelectorAll('button')].map((b) => b.textContent); $('twin-mode-edit').click(); await settle(); return t }
+    expect(await bar()).not.toContain('压缩机房')
+    cv().vm.$emit('mark-add', 'area', { rect: [x - 100, y - 100, 200, 200], label: '压缩机房' }); await settle()
+    expect(await bar()).toEqual(['总览', '俯视', '正面', '压缩机房'])
+    $('twin-marks').querySelector('li button').click(); await settle()
+    $('twin-mark-view').click(); await settle()
+    expect(await bar()).not.toContain('压缩机房')
+  })
   test('3D 预览画的是画布上这份（含刚拖、没保存的位置）；画布、右栏、底栏都收起，只看不改', async () => {
     const { cv } = await editor()
     expect(pressed('twin-mode-edit')).toBe('true'); expect($('twin-mode-3d')).not.toBeNull()

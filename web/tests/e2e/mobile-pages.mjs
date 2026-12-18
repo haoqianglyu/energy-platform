@@ -101,8 +101,8 @@ export const PAGES = [
   // 窄手机（计划 §9.3 第 2 条）：360 / 375 / 390 三个宽度，空压机 1 / 3 / 4 / 6 / 7 台和两台并联冷干机都不横滑；twin 另外量工艺图里的字（字号、不出占位框、不重叠，见 twinCheck）
   ...['c1', '', 'c4', 'c6', 'c7', 'dryers2'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图不横滑（${TWIN_CASE[k]}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
     viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
-  // 手机 3D 的预设视角条（#193）：缩成右下角小条（corner：贴右下、宽 ≤ 画框 75%、不压设备标签），360 / 375 / 390 下按钮可点区域 ≥ 40 px（strict）
-  { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'], corner: { el: '[data-testid=tw3-views]', box: '.tw3', maxW: 0.75 } },
+  // 手机 3D 的视角条：画框底部通栏（dock：贴左右和底、不压设备标签），只出总览和分区 / 设备组，360 / 375 / 390 下按钮可点区域 ≥ 40 px（strict）
+  { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'], dock: { el: '[data-testid=tw3-views]', box: '.tw3' } },
   // 能源全景（看板项目下的「全景」，有 3D 厂区的项目才有菜单）：PANO = 模拟出洋马项目并选中它（mock.js 的 newco.mock.pano，站 291）。
   // 底部机位条在手机上自己横滑。/pano/show = 全屏演示（隐藏看板菜单）；没有厂区的项目打开 /pano 是一句说明
   { app: 'board', path: '/pano', name: '看板 全景', storage: PANO, content: '.pano', gl: true, cores: 8, ready: '.pano[data-ready]' },
