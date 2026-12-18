@@ -115,12 +115,48 @@ class CaddyfileTest(unittest.TestCase):
             routes.remove(mine[0])
             self.assertEqual(after, before, "放了一个站点")
 
-    def test_deploy_validates_before_migrating(self):
-        """本地站点写坏了要在动库、重建容器之前停下，不能让 caddy 带着坏配置重建"""
+    def run_remote(self, validate_rc, services, restart_sim="0"):
+        """用假的 docker 跑 deploy.sh 在服务器上执行的那一段（同样从 stdin 喂给 sh），返回 (退出码, 按顺序的调用)"""
         sh = (CADDYFILE.parents[2] / "scripts" / "deploy.sh").read_text()
-        check = sh.index("caddy caddy validate --config /etc/caddy/Caddyfile")
-        self.assertLess(sh.index("\ndocker compose build\n"), check)
-        self.assertLess(check, sh.index("\nsh scripts/migrate.sh\n"))
+        remote = sh.split("<<'REMOTE'\n", 1)[1].split("\nREMOTE\n", 1)[0] + "\n"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "bin").mkdir()
+            (root / "scripts").mkdir()
+            (root / "config").mkdir()
+            (root / "config" / "site-lab.yaml").write_text("data_source: simulated\n")
+            (root / ".env").write_text("COMPOSE_PROFILES=sim\n")
+            for name in ("init-secrets", "migrate", "seed-admin", "seed-test-users"):
+                (root / "scripts" / f"{name}.sh").write_text(f'echo "{name}" >> "{d}/calls"\n')
+            docker = root / "bin" / "docker"
+            # compose run 会读标准输入：少了 </dev/null，后面的脚本就被它读走了
+            docker.write_text(f'#!/bin/sh\necho "$*" >> "{d}/calls"\ncase "$*" in "compose run "*) cat >/dev/null; exit {validate_rc} ;; esac\n')
+            docker.chmod(0o755)
+            r = subprocess.run(["sh", "-s"], input=remote.replace("/opt/newco", d), capture_output=True, text=True, timeout=30, cwd=d, env={
+                "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "ENV_SET": "", "SERVICES": services, "RESTART_SIM": restart_sim,
+                "DEPLOY_SHA": "abc", "DEPLOY_BRANCH": "main", "DEPLOY_TARGET": "t", "DEPLOY_NOTE": "-"})
+            return r.returncode, (root / "calls").read_text().splitlines(), (root / "DEPLOYED").exists()
+
+    def test_deploy_stops_before_touching_anything_when_invalid(self):
+        """本地站点写坏了：停在动库、重建容器之前，非零退出；SERVICES 不含 caddy 时也查"""
+        for services, sim in (("api caddy", "0"), ("api", "1")):
+            rc, calls, recorded = self.run_remote(1, services, sim)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("caddy caddy validate --config /etc/caddy/Caddyfile", calls[-1])
+            self.assertFalse([c for c in calls if c == "migrate" or " up " in c], calls)
+            self.assertFalse(recorded)
+
+    def test_deploy_runs_to_the_end_when_valid(self):
+        rc, calls, recorded = self.run_remote(0, "api caddy")
+        self.assertEqual(rc, 0)
+        self.assertLess(next(i for i, c in enumerate(calls) if "caddy validate" in c), calls.index("migrate"))
+        self.assertIn("compose up -d --no-deps api caddy", calls)
+        self.assertTrue(recorded, "校验后面的脚本没有执行完")
+
+    def test_both_dockerfiles_use_the_same_caddy(self):
+        """CI 按 Dockerfile 的版本装 caddy，生产用的是 Dockerfile.prebuilt"""
+        got = {re.search(r"(?m)^FROM (caddy:\S+)", (CADDYFILE.parent / n).read_text()).group(1) for n in ("Dockerfile", "Dockerfile.prebuilt")}
+        self.assertEqual(len(got), 1, got)
 
 
 if __name__ == "__main__":
