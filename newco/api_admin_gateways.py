@@ -472,11 +472,11 @@ def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = G
             if gw["lifecycle"] == "disabled":
                 raise ApiError(409, "网关已停用，先启用再生成账号", "state_changed")
             tenant = c.execute("SELECT tenant_id FROM gateway WHERE id = %s", (gateway_id,)).fetchone()[0]
-            old = c.execute("UPDATE gateway_credential SET revoked_at = now(), revoked_by = %s "
+            old = c.execute("UPDATE gateway_credential SET revoked_at = clock_timestamp(), revoked_by = %s "
                             "WHERE gateway_id = %s AND revoked_at IS NULL RETURNING id", (P.user["id"], gateway_id)).fetchall()
             try:
                 cid, issued_at = c.execute(
-                    "INSERT INTO gateway_credential (gateway_id, secret_hash, issued_by) VALUES (%s, %s, %s) RETURNING id, issued_at",
+                    "INSERT INTO gateway_credential (gateway_id, secret_hash, issued_by, issued_at) VALUES (%s, %s, %s, clock_timestamp()) RETURNING id, issued_at",
                     (gateway_id, mqttauth.hash_password(password), P.user["id"])).fetchone()
             except pg_errors.UniqueViolation:
                 raise ApiError(409, "同时有另一次重置，请刷新后再试", "state_changed") from None
