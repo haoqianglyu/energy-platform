@@ -15,6 +15,7 @@ const props = defineProps({
   missing: Boolean,                                // 没有时间本身就是异常（例：接口只回 1 小时内的时间）：按「没更新」显示
   refreshable: Boolean,                            // 能点一下重取（不自动刷新的块）
   busy: Boolean,
+  noDot: Boolean,                                  // 旁边已经有状态点（总览页头）
 })
 defineEmits(['refresh'])
 const tick = useTick()
@@ -26,7 +27,7 @@ const title = computed(() => {
   if (ms.value == null) return undefined
   const base = `更新于 ${ymdhms(ms.value)}`
   if (props.refreshable) return `${base}，点一下重新取`
-  return st.value === 'ok' ? base : `${base}，超过 ${Math.round(age.value)} 秒没更新，可能卡住了`
+  return st.value === 'ok' || props.state ? base : `${base}，比平时久，可能卡住了`
 })
 </script>
 
@@ -34,6 +35,6 @@ const title = computed(() => {
   <component :is="refreshable ? 'button' : 'span'" :type="refreshable ? 'button' : undefined" data-testid="fresh" :data-state="st" :title="title" :disabled="refreshable && busy ? true : undefined"
              :class="cn('inline-flex items-center gap-1 text-xs font-normal whitespace-nowrap tabular-nums', st === 'ok' ? 'text-muted-foreground' : st === 'late' ? 'text-warning-ink' : 'text-destructive-ink',
                         refreshable && 'rounded-md px-1.5 py-0.5 hover:bg-accent max-[600px]:min-h-10 max-[600px]:px-2')" @click="refreshable && $emit('refresh')">
-    <i v-if="st !== 'ok'" :class="cn('size-1.5 shrink-0 rounded-full', st === 'late' ? 'bg-warning' : 'bg-destructive')" aria-hidden="true" />{{ text }}<RotateCw v-if="refreshable" :class="cn('size-3', busy && 'animate-spin motion-reduce:animate-none')" aria-hidden="true" />
+    <i v-if="st !== 'ok' && !noDot" :class="cn('size-1.5 shrink-0 rounded-full', st === 'late' ? 'bg-warning' : 'bg-destructive')" aria-hidden="true" />{{ text }}<RotateCw v-if="refreshable" :class="cn('size-3', busy && 'animate-spin motion-reduce:animate-none')" aria-hidden="true" />
   </component>
 </template>

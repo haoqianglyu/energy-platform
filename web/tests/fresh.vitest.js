@@ -42,11 +42,17 @@ describe('服务器时钟', () => {
     expect(ago(T + 117e3)).toMatch(/^[34] 秒前$/)
   })
   it('没有 Date 头、走了缓存、来回太久：不改；差不到 2 秒当没差', () => {
-    noteServerDate(new Headers(), T, T)
-    noteServerDate(hdr(T - 600e3, { age: '600' }), T, T)
-    noteServerDate(hdr(T + 60e3), T - 5000, T)
-    noteServerDate(hdr(T + 1000), T, T)
-    expect(serverNow()).toBe(T)
+    noteServerDate(new Headers(), T, T); expect(serverNow()).toBe(T)          // 从没有过 Date 头 → 没差
+    noteServerDate(hdr(T - 600e3, { age: '600' }), T, T); expect(serverNow()).toBe(T)
+    noteServerDate(hdr(T + 60e3), T - 2001, T); expect(serverNow()).toBe(T)
+    noteServerDate(hdr(T + 1000), T, T); expect(serverNow()).toBe(T)
+  })
+  it('慢响应不改掉快响应算出来的差；过了 10 分钟才认', () => {
+    noteServerDate(hdr(T + 120e3), T - 50, T)
+    const good = serverNow()
+    noteServerDate(hdr(T + 125e3), T - 1900, T); expect(serverNow()).toBe(good)
+    vi.setSystemTime(T + 600e3)
+    noteServerDate(hdr(T + 600e3), T + 599e3, T + 600e3); expect(serverNow()).toBe(T + 600e3)
   })
   it.each([['看板', async () => (await import('../src/api/client.js')).getStations()], ['管理平台', async () => (await import('../src/admin/api.js')).api.stations()]])('%s接口的响应会校时', async (_n, call) => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"stations":[]}', { headers: { 'content-type': 'application/json', date: new Date(T + 300e3).toUTCString() } })))
@@ -78,6 +84,8 @@ describe('角标', () => {
   it('给了 state 就不自己算', () => {
     app = mount(Fresh, { props: { at: T - 3600e3, state: 'ok' } })
     expect(badge().attributes('data-state')).toBe('ok')
+    app.unmount(); app = mount(Fresh, { props: { at: T - 1000, state: 'late' } })
+    expect([badge().attributes('data-state'), badge().attributes('title')]).toEqual(['late', '更新于 2026-12-18 09:59:59'])   // 不说「可能卡住」
   })
   it('能点的是按钮，正在取时不能点', async () => {
     app = mount(Fresh, { props: { at: T, tier: 'loaded', refreshable: true } })

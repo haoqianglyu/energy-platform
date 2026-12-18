@@ -87,15 +87,18 @@ async function loadDetail() {
 }
 // 不在最新页（翻页 / 跳日期 / 正序）时列表不动，只刷新计数；有新告警时提示回到最新（规范 §6 第 2 项、§9 第 7 条）
 async function topStarted() {
+  const sid = stationId.value
   const r = await getAlarms({ ...apiParams({ ...list.filters, severity: list.filters.severity.join(',') }), sort: '-started_at', page_size: 1 })
-  extra.value = { counts: r.counts, stations: r.stations }; countsAt.value = serverNow()
+  if (sid === stationId.value) { extra.value = { counts: r.counts, stations: r.stations }; countsAt.value = serverNow() }   // 换站后才回来的不写
   return r.items[0]?.started_at ?? ''
 }
 async function pollCounts() {
-  if (list.atLatest || stationId.value == null || baseTop == null || newer.value) return
+  if (list.atLatest || stationId.value == null) return
   const my = tgen
   const t = await topStarted()   // 失败不打扰用户，抛给 poller 退避
-  if (my === tgen && !list.atLatest && t > baseTop) newer.value = true
+  if (my !== tgen || list.atLatest) return
+  if (baseTop == null) baseTop = t   // 基准还没取到（带着日期打开本页、上次取失败）：这次的就是基准
+  else if (t > baseTop) newer.value = true
 }
 // 离开最新页 / 不在最新页时换筛选或换站：重新取基准；回到最新页清提示
 watch([() => list.atLatest, () => JSON.stringify(list.filters), stationId], async () => {
@@ -109,7 +112,7 @@ watch([() => list.atLatest, () => JSON.stringify(list.filters), stationId], asyn
 // 之前一律清选中，?id=42 打开后被清掉、fetch 又自动选第一条，地址栏变成 id=1
 watch(stationId, (v, old) => {
   if (old == null) { list.first(); return }
-  dgen++; selId.value = null; detail.value = null; list.first()
+  dgen++; selId.value = null; detail.value = null; extra.value = null; countsAt.value = null; list.first()
 })
 watch(selId, (id) => {
   loadDetail()
@@ -182,7 +185,7 @@ async function bulkAck(list) {
 <template>
   <main class="ui-scope flex min-w-0 flex-col gap-4 px-6 pb-8 pt-5 text-sm text-foreground max-[600px]:gap-3 max-[600px]:px-3 max-[600px]:pt-3">
     <PageHeader :crumbs="crumbs" current="告警" title="告警">
-      <template v-if="counts" #desc><template v-for="([l, n], i) in headCounts(counts)" :key="l">{{ i ? ' · ' : '' }}{{ l }} <b class="font-semibold text-foreground tabular-nums" :data-testid="`head-${i ? 'pending' : 'active'}`">{{ n }}</b></template> · 未确认 <b class="font-semibold text-foreground tabular-nums">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="font-semibold text-foreground tabular-nums">{{ counts.today }}</b><template v-if="countsAt && !newer"> · <Fresh :at="countsAt" tier="poll" /></template></template>
+      <template v-if="counts" #desc><template v-for="([l, n], i) in headCounts(counts)" :key="l">{{ i ? ' · ' : '' }}{{ l }} <b class="font-semibold text-foreground tabular-nums" :data-testid="`head-${i ? 'pending' : 'active'}`">{{ n }}</b></template> · 未确认 <b class="font-semibold text-foreground tabular-nums">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="font-semibold text-foreground tabular-nums">{{ counts.today }}</b><template v-if="countsAt"> · <Fresh :at="countsAt" tier="poll" /></template></template>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="状态">
         <button v-for="[k, l] in STATUS" :key="k" type="button" :aria-pressed="status === k" @click="status = k"
                 :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', status === k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground')">{{ l }}</button>

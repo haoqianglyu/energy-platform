@@ -55,6 +55,7 @@ describe('总览', () => {
     expect(badges()[0]).toEqual(['20 秒前', 'late'])
     vi.advanceTimersByTime(50e3); await nextTick()
     expect(badges()[0]).toEqual(['1 分钟前 · 没更新', 'dead'])
+    expect(app.find('.bg-success').exists() && app.text().includes('实时 · 5 s')).toBe(false)   // 前面的绿点和「实时」跟着变
   })
   it('接口没给时间（1 小时内没有）：红；等待接入的站不出角标', async () => {
     ov({ gateway: { online: false, last_seen: null }, diag: null })
@@ -73,6 +74,11 @@ describe('总览', () => {
     api.ai = { ...api.ai, schedule: { every_hours: 4 } }
     await at('/', Overview)
     expect(badges(app.getComponent({ name: 'AiBar' }))[0]).toEqual(['2 小时前', 'ok'])
+  })
+  it('冷站的诊断发现也标', async () => {
+    ov({ gateway: { online: true, last_seen: iso(1) }, diag: null, machines: [], scene: { kpis: [], process: [], trends: [], findings: [], findings_at: iso(700) } })
+    await at('/', Overview)
+    expect(badges()).toContainEqual(['11 分钟前 · 没更新', 'dead'])
   })
   it('诊断 4 分钟没重算：黄', async () => {
     const ss = { machine: 'ac-01', starts: 30, starts_per_h: 30, run_pct: 40, run_s: 1440, avg_fill_s: 20, fills: 5, fad_fill_lpm: 50, peak_kw: 1, base_kw: 0.01, leak: null }
@@ -98,6 +104,12 @@ it('实时监控：页头取最近一次上报；设备卡颜色跟后端判定�
   expect(badges()).toEqual([['2 秒前', 'ok'], ['5 秒前', 'late'], ['5 秒前', 'ok'], ['5 秒前', 'ok']])   // 断线的卡有自己的红条，不再加角标
 })
 
+it('实时监控：等待接入的站不出页头角标', async () => {
+  api.rt = { ts: iso(0), station: { status: 'pending' }, gateways: [], summary: { devices_online: 0, devices: 0, ok: 0, points: 0, pending: 0, stale: 0, offline: 0, over: 0 }, process: { running: 0, machines: 0 }, devices: [] }
+  await at('/realtime', Realtime)
+  expect(badges()).toEqual([])
+})
+
 it('历史曲线：近 1 h 停 6 分钟变黄，点一下重取；近 7 天不出', async () => {
   await at('/history?range=1h&points=m:p_total', History)
   expect(badges()).toEqual([['0 秒前', 'ok']])
@@ -113,7 +125,46 @@ it('历史曲线：近 1 h 停 6 分钟变黄，点一下重取；近 7 天不�
   expect(badges()).toEqual([])
 })
 
-it('告警页计数：取到之后才出', async () => {
-  await at('/alarms', Alarms)
-  expect(badges()[0]).toEqual(['0 秒前', 'ok'])
+describe('告警页计数', () => {
+  const top = (t, active = 1) => ({ items: t ? [{ id: 1, started_at: t }] : [], counts: { active, unacked: 0, ended_unacked: 0, today: 0 }, next_cursor: null })
+  it('取不到新的：31 秒变黄、121 秒变红', async () => {
+    await at('/alarms', Alarms)
+    expect(badges()[0]).toEqual(['0 秒前', 'ok'])
+    api.alarms = api.never()
+    vi.advanceTimersByTime(30e3); await nextTick()
+    expect(badges()[0]).toEqual(['30 秒前', 'ok'])
+    vi.advanceTimersByTime(1e3); await nextTick()
+    expect(badges()[0][1]).toBe('late')
+    vi.advanceTimersByTime(90e3); await nextTick()
+    expect(badges()[0][1]).toBe('dead')
+  })
+  it('换站：旧站的计数马上清掉，旧站晚到的响应不写回来', async () => {
+    api.alarms = top(null, 5)
+    await at('/alarms?anchor=2026-12-10', Alarms)
+    let late; api.alarms = new Promise((r) => { late = r })
+    app.vm.$.setupState.pollCounts()
+    api.alarms = new Promise((r) => setTimeout(() => r(top(null, 7)), 20)); stationId.value = 2; await nextTick()
+    expect(badges()).toEqual([])
+    late(top(null, 99)); await settle()
+    expect(app.text()).not.toContain('99')
+    await new Promise((r) => setTimeout(r, 30)); await settle()
+    expect(app.text()).toContain('进行中 7')
+  })
+  it('带着日期打开（不在最新页）：计数照样刷新，来了新告警给提示', async () => {
+    api.alarms = top(iso(3600))
+    await at('/alarms?anchor=2026-12-10', Alarms)
+    const poll = app.vm.$.setupState.pollCounts
+    vi.setSystemTime(T + 40e3); await poll(); await nextTick()
+    expect(badges()[0]).toEqual(['0 秒前', 'ok'])
+    expect(app.find('[data-testid="alarm-newer"]').exists()).toBe(false)
+    api.alarms = top(iso(0)); await poll(); await nextTick()
+    expect(app.find('[data-testid="alarm-newer"]').exists()).toBe(true)
+  })
+})
+
+it('切站：工艺图卡不带着上一个站的时间', async () => {
+  api.layout = { station_id: 1, devices: [], pipes: [] }; api.live = { status: 'active', gateway: { online: true, age_s: 18 }, devices: {} }
+  await at('/', ProcessCard)
+  api.live = { status: 'active', gateway: { online: false, age_s: null }, devices: {} }; stationId.value = 2; await settle()
+  expect(badges()).toEqual([['超过 1 小时没更新', 'dead']])
 })
