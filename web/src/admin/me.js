@@ -36,6 +36,7 @@ export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 // ['newco.mockAgentModels'] = '1' 模拟 AGENT_MODELS 开（服务商自己的型号和品牌，P2-07；假数据在 mockModels.js）
 // ['newco.mockModelReview'] = '1' 模拟 MODEL_REVIEW 开（提交公共库、复制为我的型号，P2-10；要和 mockAgentModels 一起开，假数据在 mockReview.js）
 // ['newco.mockAiChat'] = '1' 模拟 AI_CHAT 开（设备配置页签的「别名」，P2-11c；别名假数据在 mockDevcfg.js）
+// ['newco.mockAiScope'] = '1' 模拟 AI_CHAT_SCOPE 开（平台设置「AI 问答用量」；假数据在 api/mockAiChat.js）
 // ['newco.mockAddressEdit'] = '1' 模拟 ADMIN_STATION_ADDRESS_EDIT 开（项目详情「修改地址」）
 // ['newco.mockAiImport'] = '1' 模拟 PROFILE_AI_IMPORT 开（型号详情「AI 导入」和任务页，P2-30b；假数据在 mockImport.js）
 // ['newco.mockPointTypes'] = '1' 模拟 POINT_TYPES_EXT 开（点表上传认 uint32 / int32 和「位」列，P2-27b；假数据的上传预演 mockModels.js 也读它）
@@ -47,7 +48,7 @@ const withRules = (m) => (!mockFlag('newco.mockAutomation') ? m : { ...m, featur
   caps: { ...m.caps, automation: { access: ['platform_admin', 'agent_admin'].includes(m.role) ? 'rw' : 'ro', scope: m.caps.projects.scope } } })
 const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理员（模拟）', customer_side: false,
   features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow'), energy_config: mockFlag('newco.mockEnergy'), model_spec: mockFlag('newco.mockModelSpec'),
-    ...(mockFlag('newco.mockPointTypes') ? { point_types_ext: true } : {}), ...(mockFlag('newco.mockAiChat') ? { ai_chat: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}),
+    ...(mockFlag('newco.mockPointTypes') ? { point_types_ext: true } : {}), ...(mockFlag('newco.mockAiChat') ? { ai_chat: true } : {}), ...(mockFlag('newco.mockAiScope') ? { ai_chat_scope: true } : {}), ...(mockFlag('newco.mockCategoryForms') ? { category_forms: true } : {}),
     ...(mockFlag('newco.mockAgentModels') ? { agent_models: true } : {}), ...(mockFlag('newco.mockAiImport') ? { profile_ai_import: true } : {}), ...(mockFlag('newco.mockModelReview') ? { model_review: true } : {}),
     ...(mockFlag('newco.mockOta') ? { gateway_ota: true } : {}), ...(mockFlag('newco.mockProvision') ? { gateway_provision: true } : {}), ...(mockFlag('newco.mockAutomation') ? { automation: true } : {}), ...(mockFlag('newco.mockAddressEdit') ? { station_address_edit: true } : {}) },   // P2-27b：同后端，关时不出现这个键
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],

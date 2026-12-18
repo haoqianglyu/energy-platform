@@ -462,6 +462,136 @@ class AgentChatDbTest(unittest.TestCase):
                         (self.uid["platform-admin"],))
         self.assertEqual(self.ask().status_code, 202)
 
+    def scope_on(self, v="1"):
+        p = mock.patch.dict(os.environ, {"AI_CHAT_SCOPE": v})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def fill_day(self, n, who="platform-admin"):
+        """今天（北京时间 0 点后）、一分钟以前的 n 问，轮流放在两个站。"""
+        bj0 = datetime.combine(datetime.now(ZoneInfo("Asia/Shanghai")).date(), datetime.min.time(), ZoneInfo("Asia/Shanghai"))
+        self.su.execute("INSERT INTO agent_chat (station_id, user_id, question, status, created_at) SELECT CASE i %% 2 WHEN 0 THEN %s ELSE %s END, %s, 'x', 'done', "
+                        "greatest(%s, now() - interval '61 seconds') FROM generate_series(1, %s) i", (self.a["id"], self.b["id"], self.uid[who], bj0, n))
+
+    def test_user_daily_limit(self):
+        """每人每天 200 问，跨站合计；第 201 问 429 user_daily_limit，Retry-After 到北京时间次日 0 点；昨天的、别人的不算；开关关时不限。"""
+        now = datetime.now(ZoneInfo("Asia/Shanghai"))
+        if now.hour == 0 and now.minute < 2:
+            self.skipTest("北京时间刚过 0 点：造不出「今天、一分钟以前」的行")
+        self.scope_on()
+        self.fill_day(AC.USER_DAILY - 1)
+        self.row(status="done", age_s=86400 + 3600)
+        self.assertEqual(self.ask().status_code, 202)
+        r = self.ask(st=self.b)
+        self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"]), (429, "user_daily_limit", AC.USER_DAILY_TEXT))
+        to_midnight = (datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), now.tzinfo) - now).total_seconds()
+        self.assertAlmostEqual(int(r.headers["Retry-After"]), to_midnight, delta=5)
+        self.assertEqual(self.ask(self.pa2).status_code, 202)
+        self.scope_on("0")
+        self.assertEqual(self.ask().status_code, 202)
+
+    def test_user_daily_boundary(self):
+        """北京时间 0 点整的算今天，前一刻的算昨天；换算不看服务器时区。"""
+        from newco.api_ai import _bj_day0
+        utc = ZoneInfo("UTC")
+        for at, day in ((datetime(2026, 12, 18, 15, 59, 59, tzinfo=utc), 18), (datetime(2026, 12, 18, 16, 0, tzinfo=utc), 19)):
+            self.assertEqual(_bj_day0(at), datetime(2026, 12, day, tzinfo=ZoneInfo("Asia/Shanghai")))
+        now = datetime.now(ZoneInfo("Asia/Shanghai"))
+        if now.hour == 0 and now.minute < 2:
+            self.skipTest("北京时间刚过 0 点：0 点的行还在每分钟次数的窗口里")
+        self.scope_on()
+        self.fill_day(AC.USER_DAILY)
+        bj0 = _bj_day0(now)
+        self.su.execute("UPDATE agent_chat SET created_at = %s", (bj0 - timedelta(microseconds=1),))
+        self.assertEqual(self.usage(rng="today").json()["total"]["asked"], 0)
+        self.assertEqual(self.ask().status_code, 202)
+        self.su.execute("UPDATE agent_chat SET created_at = %s", (bj0,))
+        self.assertEqual(self.usage(rng="today").json()["total"]["asked"], AC.USER_DAILY + 1)
+        self.assertEqual(self.ask().json()["code"], "user_daily_limit")
+
+    def test_usage_more_than_50_accounts(self):
+        """超过 50 人：只列 50 行，人数和合计仍含全部。"""
+        self.scope_on()
+        self.su.execute("DELETE FROM agent_chat")
+        pre = f"zz-chat-many-{uuid.uuid4().hex[:6]}-"
+        self.addCleanup(self.su.execute, "DELETE FROM users WHERE login LIKE %s", (pre + "%",))
+        self.su.execute("INSERT INTO users (login, display_name) SELECT %s || i, 'x' FROM generate_series(1, 53) i", (pre,))
+        self.su.execute("INSERT INTO agent_chat (station_id, user_id, question, status, cost_cny_est) SELECT %s, id, 'x', 'done', 0.01 FROM users WHERE login LIKE %s",
+                        (self.a["id"], pre + "%"))
+        r = self.usage().json()
+        self.assertEqual((len(r["accounts"]), r["users"], r["total"]["asked"], r["total"]["cost_cny_est"]), (50, 53, 53, 0.53))
+
+    def test_user_daily_limit_concurrent(self):
+        """还剩 2 问时 8 个请求同时到：正好 2 个 202。"""
+        now = datetime.now(ZoneInfo("Asia/Shanghai"))
+        if now.hour == 0 and now.minute < 2:
+            self.skipTest("北京时间刚过 0 点")
+        self.scope_on()
+        self.fill_day(AC.USER_DAILY - 2)
+        codes = []
+        ts = [threading.Thread(target=lambda: codes.append(self.ask().status_code)) for _ in range(8)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(sorted(codes), [202] * 2 + [429] * 6)
+
+    def judged_row(self, v=None, c="site", status="done", **kw):
+        from psycopg.types.json import Jsonb
+        cid = self.row(status=status, **kw)
+        tools = [{"name": "scope", "args": {"v": v, "c": c, "by": "rule"}, "ok": True}] if v else [{"name": "get_alarms", "args": {"v": "out"}, "ok": True}]
+        self.su.execute("UPDATE agent_chat SET tools = %s, answer = 'x' WHERE id = %s", (Jsonb(tools), cid))
+        return cid
+
+    def test_refuse_reason(self):
+        """范围外 → out_of_scope；费用到上限（有没有归类、旧行）→ cost_cap；其他状态 null；响应里没有 tools。"""
+        for kw, want in (({"v": "out", "c": "write", "status": "refused"}, "out_of_scope"), ({"v": "in", "status": "refused"}, "cost_cap"),
+                         ({"status": "refused"}, "cost_cap"), ({"v": "in"}, None), ({"v": "mixed", "c": "code"}, None)):
+            r = self.fetch(self.judged_row(**kw)).json()
+            self.assertEqual(r["refuse_reason"], want, kw)
+            self.assertNotIn("tools", r)
+        self.assertIsNone(self.fetch(self.row()).json()["refuse_reason"])
+        cid = self.row(status="refused")                                        # 合并前写的行：tools 是空的
+        self.assertEqual(self.fetch(cid).json()["refuse_reason"], "cost_cap")
+
+    def usage(self, who="platform-admin", rng=None):
+        return self.req(who, "GET", "/api/admin/ai/chat-usage" + (f"?range={rng}" if rng else ""))
+
+    def test_usage(self):
+        """按人的提问、被拦、夹带、归类、费用；旧行只计提问；被拦多的在前；没有问题原文；别的角色 403，开关关 404。"""
+        self.assertEqual(self.usage().status_code, 404)
+        features = lambda: self.req("platform-admin", "GET", "/api/admin/me").json()["features"]  # noqa: E731
+        self.assertNotIn("ai_chat_scope", features())
+        self.scope_on()
+        self.assertIs(features()["ai_chat_scope"], True)                        # 平台设置页按它出「AI 问答用量」
+        for who in NOT_PLATFORM:
+            self.assertEqual(self.usage(who).status_code, 403, who)
+        self.assertEqual(self.usage(None).status_code, 401)
+        self.su.execute("DELETE FROM agent_chat")
+        r = self.usage().json()
+        self.assertEqual((r["range"], r["users"], r["accounts"], r["total"]["asked"], r["total"]["last_blocked_at"]), ("7d", 0, [], 0, None))
+        for c in ("write", "write", "inject"):
+            self.judged_row("out", c, "refused", user=self.pa2, cost=0.001, question="写首诗ZZZ")
+        self.judged_row("mixed", "code", user=self.pa2, cost=0.01)
+        for _ in range(5):
+            self.judged_row("in", cost=0.01)
+        self.judged_row("in", status="refused")                                 # 费用到上限的不算被拦
+        self.judged_row()                                                       # 旧行：没有归类
+        self.judged_row("out", "chat", "refused", age_s=8 * 86400)              # 8 天前
+        res = self.usage()
+        r = res.json()
+        self.assertNotIn("ZZZ", res.text)
+        self.assertEqual([(x["login"], x["asked"], x["blocked"], x["mixed"], x["cost_cny_est"]) for x in r["accounts"]],
+                         [(self.pa2, 4, 3, 1, 0.013), ("platform-admin", 7, 0, 0, 0.05)])
+        self.assertEqual(r["accounts"][0]["by_category"], {"write": 2, "code": 0, "chat": 0, "general": 0, "inject": 1})
+        self.assertTrue(r["accounts"][0]["last_blocked_at"].endswith("+08:00"))
+        self.assertEqual((r["users"], r["total"]["asked"], r["total"]["blocked"], r["total"]["login"]), (2, 11, 3, ""))
+        r = self.usage(rng="30d").json()
+        self.assertEqual((r["total"]["asked"], r["total"]["by_category"]["chat"]), (12, 1))
+        bj0 = datetime.combine(datetime.now(ZoneInfo("Asia/Shanghai")).date(), datetime.min.time(), ZoneInfo("Asia/Shanghai"))
+        self.assertEqual(datetime.fromisoformat(self.usage(rng="today").json()["since"]), bj0)
+        self.assertEqual(self.usage(rng="1y").status_code, 422)
+
     def test_rate_concurrent(self):
         """10 个请求同时到：advisory 锁让同一个人的建任务排队，正好 6 个 202。"""
         codes = []

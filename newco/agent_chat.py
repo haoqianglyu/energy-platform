@@ -19,6 +19,7 @@ MIN_BUDGET_S = 10
 DAILY_CAP_CNY = 5.0
 RATE_PER_MIN = 6
 RATE_WINDOW_S = 60
+USER_DAILY = 200                 # 每人每天（北京时间，跨站合计，点选重问也算）；只在 AI_CHAT_SCOPE 开着时限
 USAGE_MAX_TOKENS = 500           # 平台使用题一次回答的上限
 CHANNEL = "agent_chat"          # NOTIFY / LISTEN 频道名，payload = 任务 id
 
@@ -44,8 +45,14 @@ REFUSED_TEXT = f"本站今天的 AI 问答费用已到上限（{DAILY_CAP_CNY:g}
 SCOPE_TEXT = "我只能回答本站设备、用能、告警和平台使用相关的问题"
 USAGE_UNSURE_TEXT = "这个功能我不确定，请看使用手册或联系平台客服"
 MIXED_TAIL = "其余内容和本站无关，这里不回答"
+USER_DAILY_TEXT = f"你今天的提问次数已到上限（{USER_DAILY} 次），明天再问"
 HELLO_TEXT = ("你好，我可以回答本站设备、用能、告警、报告和平台使用相关的问题，"
               "例如「1 号空压机昨天用了多少电」「怎么导出日报」。")
+
+# 这一行是被范围闸拦下的（agent_chat.tools 第 0 条是归类，见 newco/agent/scope.py）；refused 里剩下的是费用到上限
+BLOCKED_SQL = "(agent_chat.status = 'refused' AND tools->0->>'name' = 'scope' AND tools->0->'args'->>'v' = 'out') IS TRUE"
+MIXED_SQL = "(tools->0->>'name' = 'scope' AND tools->0->'args'->>'v' = 'mixed') IS TRUE"
+OUT_CATS = {"write": "写作翻译", "code": "编程", "chat": "闲聊", "general": "其他", "inject": "改规则"}
 
 # failed 的原因码 → 给人看的固定说明（库里不存原始错误文本）
 FAIL_TEXTS = {

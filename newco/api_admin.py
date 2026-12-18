@@ -214,6 +214,8 @@ def admin_me(request: Request):
                                                                         **({"gateway_ota": True} if api_admin_ota.enabled() else {}),
                                                                         # 开通包管理：关时不出这个键
                                                                         **({"gateway_provision": True} if api_admin_provision.enabled() else {}),
+                                                                        # AI 问答用量（只给平台管理员）：关时不出这个键
+                                                                        **({"ai_chat_scope": True} if agent_chat.scope_enabled() else {}),
                                                                         # 提醒类规则（自动化 A 期 R4）：关时不出这个键，和合并前逐字相同
                                                                         **({"automation": True} if authz.automation_rules() else {}),
                                                                         # 改项目地址：只在开时出现，关时响应与改动前一字不差

@@ -13,6 +13,7 @@ import { otaApi } from './mockOta.js'
 import { provisionApi } from './mockProvision.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
 import { freeze2D } from '../twin/state.js'
+import { mockAiUsage } from './mockAiChat.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
 // 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
@@ -1220,6 +1221,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
   const cap = (f) => me?.caps?.[f]?.access
   if (p === '/admin/model-library' && method === 'GET') return cap('twin_models') && cap('twin_models') !== 'none' ? { status: 200, json: { templates: TPL, schema: 2 } } : err(403, 'forbidden')
   if (p === '/admin/settings/public' && method === 'GET') return { status: 200, json: { support: Object.fromEntries(Object.keys(EDIT).map((k) => [k.split('.')[1], settingsDb[k][0]])) } }
+  if (p === '/admin/ai/chat-usage' && method === 'GET') return me?.role === 'platform_admin' ? { status: 200, json: mockAiUsage(q.get('range') || '7d') } : err(403, 'forbidden')
   if (p === '/admin/settings' && method === 'GET') return cap('settings') && cap('settings') !== 'none' ? { status: 200, json: settingsJson() } : err(403, 'forbidden')
   if (p === '/admin/settings' && method === 'PUT') {
     if (cap('settings') !== 'rw') return err(403, 'forbidden')

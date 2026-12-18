@@ -20,6 +20,8 @@ export const FAIL_TEXT = {
 }
 export const FAIL_DEFAULT = FAIL_TEXT.internal
 export const REFUSED_TEXT = '本站今天的 AI 问答费用已到上限，明天再问'
+export const SCOPE_TEXT = '我只能回答本站设备、用能、告警和平台使用相关的问题'   // 同后端 newco/agent_chat.py
+export const USER_DAILY_TEXT = '你今天的提问次数已到上限（200 次），明天再问'
 export const WAIT_TEXT = '等了 4 分钟还没有结果，请稍后再问'
 export const LOST_TEXT = '取结果失败，请稍后再问'
 export const SENT_MAYBE_TEXT = '可能已提交，请稍候查看或重试'
@@ -27,7 +29,7 @@ export const SENT_MAYBE_TEXT = '可能已提交，请稍候查看或重试'
 /** 一轮结束后给人看的说明（failed / refused / 超时）；其他状态 null */
 export function endNote(r) {
   if (r?.status === 'failed') return FAIL_TEXT[r.fail_reason] || FAIL_DEFAULT
-  if (r?.status === 'refused') return REFUSED_TEXT
+  if (r?.status === 'refused') return r.refuse_reason === 'out_of_scope' ? SCOPE_TEXT : REFUSED_TEXT
   return [...OPEN, 'done', 'need_pick'].includes(r?.status) ? null : FAIL_DEFAULT   // 约定外的状态：按出错说
 }
 
@@ -36,6 +38,7 @@ const wait = (s) => (s >= 3600 ? `${Math.ceil(s / 3600)} 小时` : s >= 60 ? `${
 export function askError(e, picking = false) {
   if (e?.timeout) return SENT_MAYBE_TEXT   // 建任务请求超时：服务端可能已经建了（接口没有幂等键，前端没法去重）
   if (e?.status === 429 && e.code === 'daily_quota_exceeded') return REFUSED_TEXT
+  if (e?.status === 429 && e.code === 'user_daily_limit') return USER_DAILY_TEXT
   if (e?.status === 429) return e.retryAfter ? `问得太快了，请 ${wait(e.retryAfter)}后再问` : '问得太快了，请稍后再问'
   if (e?.status === 422) return picking ? '这组候选已失效，请重新提问' : '问题要 1–500 字，请改一下再问'
   if (e?.status === 402) return '项目年费已到期，暂停使用'
