@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, time, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -18,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictStr
 from starlette.concurrency import run_in_threadpool
 
 from . import api as A
-from . import authz, listing, pollplan
+from . import authz, import_cards, listing, pollplan
 from . import profile_checks as PC
 from . import profile_import as PI
 from .apidoc import T, perm
@@ -291,8 +292,25 @@ def _no_confirm(f: str, c: dict) -> bool:
     return set(c["flag"]) == {"low_conf"} and (f in ("range", "rw") or f in ("type", "fc") and bool(c.get("src")))
 
 
-def review_state(result, review, category: str | None) -> dict:
+_CONV = re.compile(r"[×xX*÷/]\s*\d|\d\s*倍|10\^|10[⁻⁺]?[⁰¹²³⁴-⁹]|/\s*(?:bit|digit|count|lsb)\b", re.I)
+
+
+def _range_free(r: dict) -> bool:
+    """量程两遍不一样也不用确认（开关 PROFILE_IMPORT_CARDS）：量程不进点表，只拿来看倍率对不对（range_off）。两种照旧要确认：换成另一遍的值
+    range_off 的结果就不同；量程格里像写了换算（「×0.1V」）而倍率格空着或是 1（可能是倍率抄错了格）。"""
+    c, p = r["cells"]["range"], r.get("point")
+    if not p or not set(c["flag"]) <= {"disagree", "low_conf"}:
+        return False
+    if len({PC.range_off(x, p["key"], p["scale"]) for x in (c.get("v"), c.get("alt"))}) > 1:
+        return False
+    s = PC._v(r, "scale")
+    return not ((s is None or PC.parse_scale(s)[0] in (None, 1)) and any(_CONV.search(str(x)) for x in (c.get("v"), c.get("alt")) if x is not None))
+
+
+def review_state(result, review, category: str | None, cards: bool = False) -> dict:
     """AI 整理结果 + 人工确认记录 → 套上人改的值后跑程序检查，列出没确认或签名对不上的标黄格（pending，带 sig）和 error（errors）。
+    cards（开关 PROFILE_IMPORT_CARDS）：少点几下——自定义点开关没开从每行一条合成整表一条；量程两遍不一致不用确认（_range_free）；
+    字节序没有分歧时给一张整表卡（import_cards）。关时和以前逐字段相同（多一个恒为空的 cards）。
     签名的输入：行级 = 本行全部值（另按 SIG_COLS 加上那条 warn 依赖的整列）；整表 = 本列和决定行跳不跳过的几列。纯函数。"""
     done = (review or {}).get("cells") or {}
     rows = []
@@ -306,6 +324,11 @@ def review_state(result, review, category: str | None) -> dict:
     chk = PC.check_result(rows, category)
     for r in [*chk["rows"], chk]:   # 字节序：认不出 / 有歧义的不让存（草稿不带字节序，网关会按 ABCD 读）；原文没写的要人确认
         r["issues"] = [{**x, **ORDER_LEVEL[x["code"]]} if x["code"] in ORDER_LEVEL else x for x in r["issues"]]
+    off = [i for i, r in enumerate(chk["rows"]) if any(x["code"] == "custom_off" for x in r["issues"])] if cards else []
+    if off:   # 部署层面的一件事，和哪一行无关
+        for r in chk["rows"]:
+            r["issues"] = [{**x, "level": "info"} if x["code"] == "custom_off" else x for x in r["issues"]]
+        chk["issues"] = [*chk["issues"], PC.issue("custom_off", "warn", None, "key", f"自定义点开关 CUSTOM_POINTS 没开：这份表有 {len(off)} 个自定义点，存得了草稿但发布不了；其中点名空着的，请顺带看一眼有没有其实是标准点的")]
     sigs, pending, errors = {}, [], []
 
     def col(*gs):
@@ -315,15 +338,17 @@ def review_state(result, review, category: str | None) -> dict:
             continue
         warns = [x for x in r["issues"] if x["level"] == "warn"]
         flags = {f: c["flag"] for f, c in r["cells"].items() if isinstance(c, dict) and c.get("flag")}
-        for f in sorted({f for f in flags if not _no_confirm(f, r["cells"][f])} | {x["field"] for x in warns}, key=str):   # 签名的输入宁宽勿窄（多标黄可以，漏标不行）
+        for f in sorted({f for f in flags if not (_no_confirm(f, r["cells"][f]) or cards and f == "range" and _range_free(r))} | {x["field"] for x in warns}, key=str):   # 签名的输入宁宽勿窄（多标黄可以，漏标不行）
             ws = sorted((x["code"], x["msg"]) for x in warns if x["field"] == f)
-            ctx = (col(f, "type", "rw", "fc") if i is None
+            ctx = (off if i is None and ws and {w[0] for w in ws} == {"custom_off"} else col(f, "type", "rw", "fc") if i is None
                    else [{g: PC._v(r, g) for g in FIELDS}, [col(*SIG_COLS[w[0]]) for w in ws if w[0] in SIG_COLS]])
             s = sigs[_ck(i, f)] = _sig(flags.get(f), ws, ctx)
             if (done.get(_ck(i, f)) or {}).get("sig") != s:
                 pending.append({"row": i, "field": f, "sig": s})
         errors += [x for x in r["issues"] if x["level"] == "error"]
-    return {"rows": chk["rows"], "issues": chk["issues"], "review": review or {}, "pending": pending, "errors": errors, "sigs": sigs}
+    card = import_cards.order_card(chk["rows"], pending) if cards else None
+    return {"rows": chk["rows"], "issues": chk["issues"], "review": review or {}, "pending": pending, "errors": errors, "sigs": sigs,
+            "cards": [card] if card else []}
 
 
 class ImportReviewOut(BaseModel):
@@ -336,6 +361,9 @@ class ImportReviewOut(BaseModel):
     pending: list[dict] = Field(description="标黄还没确认的格 {row（空 = 整表问题）, field, sig}；确认时带回 sig；都确认完才能存草稿（P2-30a-2）")
     errors: list[dict] = Field(description="error 级问题（必须改到没有才能存草稿）")
     review: dict = Field(description=_REVIEW_DOC)
+    cards: list[dict] = Field(default=[], description="能一次确认的卡（开关 PROFILE_IMPORT_CARDS，关时恒为空）。现在只有整表字节序一张：`{id: \"order\", kind, case: A 原文没写 / B 读到一种, "
+                              "read: 读到的值或 null, by_hand: 这个值全是人逐格改出来的（不是 AI 读到的）, n: 待确认的格数, rows: 管到的行下标, agreed: 其中不用确认、和 read 相同的行数, one_side: 两遍不一致的格数, "
+                              "not_in_text: 原文里找不到这个写法的格数, src: 出处, choices: 能选的值, allow_blank: 能不能先空着, gsig: 提交时带回}`")
 
 
 class ImportReviewCell(BaseModel):
@@ -347,10 +375,18 @@ class ImportReviewCell(BaseModel):
     sig: str = Field(default="", max_length=16, description="确认时必带：pending 里这格的 sig（用户看到的样子），锁内和现在的比，对不上 409；改值时不带")
 
 
+class ImportReviewCard(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Literal["order"] = Field(description="卡的 id")
+    gsig: str = Field(max_length=16, description="cards 里这张卡的 gsig（用户看到的样子），锁内重算对不上 409")
+    v: Literal[import_cards.CHOICES] | None = Field(description="选的字节序；和读到的一样 = 只确认（要导入的 32 位行都没写着它时写进去），不一样 = 写进全部 32 位行；null = 先空着（只有原文没写时能选）。写了值的格和逐格改值一样，之后不因这行别的格变化重问")
+
+
 class ImportReviewBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"cells": [
         {"row": 4, "field": "addr", "v": "0x0012"}]}]})
-    cells: list[ImportReviewCell] = Field(min_length=1, max_length=500, description="要确认 / 修改的格")
+    cells: list[ImportReviewCell] | None = Field(default=None, min_length=1, max_length=500, description="要确认 / 修改的格；和 card 二选一")
+    card: ImportReviewCard | None = Field(default=None, description="一次确认整表字节序（开关 PROFILE_IMPORT_CARDS）；和 cells 二选一")
 
 
 class ImportDraftBody(BaseModel):
@@ -379,7 +415,23 @@ def import_review_get(import_id: ImportId, request: Request):
     """套上人改的值后跑程序检查的结果、还没确认的标黄格和必须改的问题。不加锁、不改库。"""
     with A.pool.connection() as c:
         st, result, review, cat, *_ = _load(c, import_id, False)
-        return {"status": st, **review_state(result, review, cat)}
+        return {"status": st, **review_state(result, review, cat, PI.cards())}
+
+
+def _apply_card(result, done: dict, cat, card: ImportReviewCard, who: dict) -> tuple[dict, dict]:
+    """锁内重算卡，和用户看到的一样才落；返回 (新的 review.cells, 记进 review.cards 的一条)。"""
+    st = review_state(result, {"cells": done}, cat, True)
+    now = next((x for x in st["cards"] if x["id"] == card.id), None)
+    if not now or now["gsig"] != card.gsig:
+        raise ApiError(409, "这张卡已变化或已确认过，请刷新", "conflict")
+    if card.v is None and not now["allow_blank"]:
+        raise _bad("card.v", "原文写了字节序，要选一个", "body")
+    cells, written = import_cards.apply(now, st["rows"], st["pending"], card.v, who)
+    done = {**done, **cells}
+    left = {p["row"] for p in review_state(result, {"cells": done}, cat, True)["pending"] if p["field"] == "order"} & set(now["rows"])
+    if left:
+        raise RuntimeError(f"字节序卡确认后还有 {len(left)} 格待确认")   # 程序错：整个事务回滚
+    return done, {"kind": "order", "case": now["case"], "read": now["read"], "v": card.v, "n": now["n"], "written": written, **who}
 
 
 @router.post(BASE + "/{import_id}/review", tags=[T.MODELS], response_model=ImportReviewOut, summary="点表 AI 导入：逐格确认 / 修改",
@@ -392,7 +444,14 @@ def import_review(import_id: ImportId, body: ImportReviewBody, request: Request)
         n = len([x for x in result.get("rows") or [] if isinstance(x, dict)])
         done = dict((review or {}).get("cells") or {})
         seen, who = set(), {"by": request.state.user["id"], "at": c.execute("SELECT now()").fetchone()[0].isoformat(timespec="seconds")}
-        for j, x in enumerate(body.cells):
+        if (body.card is None) == (body.cells is None) or body.card and not PI.cards():
+            raise _bad("card", "没开合并确认（PROFILE_IMPORT_CARDS）" if body.card and not PI.cards() else "cells 和 card 给一个，不能都给或都不给", "body")
+        logged = {}
+        if body.card:
+            done, entry = _apply_card(result, done, cat, body.card, who)
+            review = {**(review or {}), "cards": [*((review or {}).get("cards") or []), entry]}
+            logged = {"cards": 1, "card_cells": entry["n"], "edited": entry["written"]}
+        for j, x in enumerate(body.cells or []):
             edit, k = "v" in x.model_fields_set, _ck(x.row, x.field)
             if why := ("整表问题只能确认、不能改值" if x.row is None and edit else f"行下标超出（共 {n} 行）" if x.row is not None and x.row >= n
                        else "确认要带 sig，改值不带" if edit == bool(x.sig) else "同一格在一个请求里只能出现一次" if k in seen else None):
@@ -400,8 +459,8 @@ def import_review(import_id: ImportId, body: ImportReviewBody, request: Request)
             seen.add(k)
             if edit:
                 done[_ck(x.row, x.field)] = {"v": x.v, **who}
-        sigs = review_state(result, {"cells": done}, cat)["sigs"]
-        for j, x in enumerate(body.cells):
+        sigs = review_state(result, {"cells": done}, cat, PI.cards())["sigs"]
+        for j, x in enumerate(body.cells or []):
             if "v" not in x.model_fields_set:
                 if sigs.get(k := _ck(x.row, x.field)) != x.sig:
                     raise ApiError(409, f"第 {j + 1} 格已变化或已不再标黄，请刷新", "conflict")
@@ -409,8 +468,8 @@ def import_review(import_id: ImportId, body: ImportReviewBody, request: Request)
         review = {**(review or {}), "cells": done}
         c.execute("UPDATE profile_import SET review = %s WHERE id = %s", (Jsonb(review), import_id))
         audit(c, request, "model.import_review", "profile_import", import_id,
-              {"cells": len(body.cells), "edited": sum("v" in x.model_fields_set for x in body.cells)}, platform_only=True)
-        return {"status": st, **review_state(result, review, cat)}
+              {"cells": len(body.cells or []), "edited": sum("v" in x.model_fields_set for x in body.cells or []), **logged}, platform_only=True)
+        return {"status": st, **review_state(result, review, cat, PI.cards())}
 
 
 @router.post(BASE + "/{import_id}/draft", tags=[T.MODELS], response_model=ProfileImportOut, summary="点表 AI 导入：存成点表草稿",
@@ -425,7 +484,7 @@ def import_draft(import_id: ImportId, body: ImportDraftBody, request: Request):
     from .api_admin_models import _model, insert_draft
     with A.pool.connection() as c, c.transaction():
         _, result, review, cat, model_id, variant_id, filename = _load(c, import_id, True)
-        s = review_state(result, review, cat)
+        s = review_state(result, review, cat, PI.cards())
         if s["errors"]:
             raise ApiError(422, "还有必须改的问题：" + "；".join(f"第 {x['row'] + 1} 行 {x['msg']}" if x["row"] is not None else x["msg"]
                                                        for x in s["errors"][:20]), "validation_failed")

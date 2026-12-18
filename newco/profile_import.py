@@ -38,6 +38,11 @@ def enabled() -> bool:
     return os.environ.get("PROFILE_AI_IMPORT", "0") == "1"
 
 
+def cards() -> bool:
+    """核对时少点几下（整表字节序卡、自定义点提示合成一条、量程不逐格确认），见 api_admin_import.review_state。"""
+    return os.environ.get("PROFILE_IMPORT_CARDS", "0") == "1"
+
+
 def caps() -> dict:
     """{run_cap_cny, daily_cap_cny, daily_max_uploads}：config/agent.yaml 的 profile_import 段，缺了用拍板的数（2 元 / 10 元 / 50 次）。"""
     from .diag_task import load_yaml
