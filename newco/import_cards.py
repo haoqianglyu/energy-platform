@@ -40,13 +40,14 @@ def order_card(rows: list[dict], pending: list[dict]) -> dict | None:
     if len(read) > 1 or "?" in read or len(todo) < MIN_CELLS:
         return None
     val, src = next(iter(read), None), {}
-    for i in target:
-        for x in [*(_cell(rows[i]).get("src") or []), *(_cell(rows[i]).get("alt_src") or [])]:
+    for c in map(_cell, rows):   # 出处看全部行：值可能只写在 16 位行或不导入的行上
+        for x in [*(c.get("src") or []), *(c.get("alt_src") or [])]:
             src.setdefault(x["b"], x)
+    by_hand = bool(val) and not any(_order(x) for c in map(_cell, rows) if not c.get("edited") for x in (c.get("v"), c.get("alt")))
     seen = [[i, PC._typ(r), _skip(r), r.get("flag"), *(c.get(k) for k in ("v", "alt", "flag", "edited")),
              *([x["b"] for x in c.get(k) or []] for k in ("src", "alt_src")), sorted(x["code"] for x in r["issues"] if x["field"] == "order"), sigs.get(i)]
             for i, r in enumerate(rows) for c in [_cell(r)] if c.get("v") is not None or c.get("alt") is not None or PC._typ(r) in PC.WIDE]
-    return {"id": "order", "kind": "order", "case": "B" if val else "A", "read": val, "n": len(todo), "rows": target,
+    return {"id": "order", "kind": "order", "case": "B" if val else "A", "read": val, "by_hand": by_hand, "n": len(todo), "rows": target,
             "agreed": sum(i not in sigs and _order(_cell(rows[i]).get("v")) == val for i in target) if val else 0,
             "one_side": sum("disagree" in (_cell(rows[i]).get("flag") or []) for i in todo),
             "not_in_text": sum("not_in_text" in (_cell(rows[i]).get("flag") or []) for i in todo),
@@ -55,10 +56,11 @@ def order_card(rows: list[dict], pending: list[dict]) -> dict | None:
 
 
 def apply(card: dict, rows: list[dict], pending: list[dict], v: str | None, who: dict) -> tuple[dict, int]:
-    """人在卡上选了 v（None = 先空着）→ (要写进 review.cells 的格, 改了值的行数)。选的就是读到的值（或先空着）：只确认，不写值；
+    """人在卡上选了 v（None = 先空着）→ (要写进 review.cells 的格, 改了值的行数)。选的就是读到的值（或先空着）：只确认，不写值——
+    但 32 位行自己没有一行写着它（只在另一遍里，或写在 16 位行、不导入的行上）时要写进去：存草稿只看 32 位行的字节序，不写就丢了；
     选了别的：32 位行的字节序格全写成它，连两遍一致、本来不用确认的也写（一份点表只能有一种）。"""
     who = {**who, "via": "card:order"}
-    if v == card["read"]:
+    if v == card["read"] and (v is None or any(_order(_cell(rows[i]).get("v")) == v for i in card["rows"])):
         sigs = {p["row"]: p["sig"] for p in pending if p["field"] == "order"}
         return {f"{i}:order": {"sig": sigs[i], **({"v": c["v"]} if (c := _cell(rows[i])).get("edited") else {}), **who} for i in card["rows"] if i in sigs}, 0
     out = {f"{i}:order": {"v": v, **who} for i in card["rows"] if _order(_cell(rows[i]).get("v")) != v}

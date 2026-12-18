@@ -292,18 +292,19 @@ def _no_confirm(f: str, c: dict) -> bool:
     return set(c["flag"]) == {"low_conf"} and (f in ("range", "rw") or f in ("type", "fc") and bool(c.get("src")))
 
 
-_CONV = re.compile(r"[×xX*÷/]\s*\d|\d\s*倍|10\^")
+_CONV = re.compile(r"[×xX*÷/]\s*\d|\d\s*倍|10\^|10[⁻⁺]?[⁰¹²³⁴-⁹]|/\s*(?:bit|digit|count|lsb)\b", re.I)
 
 
 def _range_free(r: dict) -> bool:
     """量程两遍不一样也不用确认（开关 PROFILE_IMPORT_CARDS）：量程不进点表，只拿来看倍率对不对（range_off）。两种照旧要确认：换成另一遍的值
-    range_off 的结果就不同；量程格里像写了换算（「×0.1V」）而倍率格空着（可能是倍率抄错了格）。"""
+    range_off 的结果就不同；量程格里像写了换算（「×0.1V」）而倍率格空着或是 1（可能是倍率抄错了格）。"""
     c, p = r["cells"]["range"], r.get("point")
     if not p or not set(c["flag"]) <= {"disagree", "low_conf"}:
         return False
     if len({PC.range_off(x, p["key"], p["scale"]) for x in (c.get("v"), c.get("alt"))}) > 1:
         return False
-    return not (PC._v(r, "scale") is None and any(_CONV.search(str(x)) for x in (c.get("v"), c.get("alt")) if x is not None))
+    s = PC._v(r, "scale")
+    return not ((s is None or PC.parse_scale(s)[0] in (None, 1)) and any(_CONV.search(str(x)) for x in (c.get("v"), c.get("alt")) if x is not None))
 
 
 def review_state(result, review, category: str | None, cards: bool = False) -> dict:
@@ -327,7 +328,7 @@ def review_state(result, review, category: str | None, cards: bool = False) -> d
     if off:   # 部署层面的一件事，和哪一行无关
         for r in chk["rows"]:
             r["issues"] = [{**x, "level": "info"} if x["code"] == "custom_off" else x for x in r["issues"]]
-        chk["issues"] = [*chk["issues"], PC.issue("custom_off", "warn", None, "key", f"自定义点开关 CUSTOM_POINTS 没开：这份表有 {len(off)} 个自定义点，存得了草稿但发布不了")]
+        chk["issues"] = [*chk["issues"], PC.issue("custom_off", "warn", None, "key", f"自定义点开关 CUSTOM_POINTS 没开：这份表有 {len(off)} 个自定义点，存得了草稿但发布不了；其中点名空着的，请顺带看一眼有没有其实是标准点的")]
     sigs, pending, errors = {}, [], []
 
     def col(*gs):
@@ -361,7 +362,7 @@ class ImportReviewOut(BaseModel):
     errors: list[dict] = Field(description="error 级问题（必须改到没有才能存草稿）")
     review: dict = Field(description=_REVIEW_DOC)
     cards: list[dict] = Field(default=[], description="能一次确认的卡（开关 PROFILE_IMPORT_CARDS，关时恒为空）。现在只有整表字节序一张：`{id: \"order\", kind, case: A 原文没写 / B 读到一种, "
-                              "read: 读到的值或 null, n: 待确认的格数, rows: 管到的行下标, agreed: 其中不用确认、和 read 相同的行数, one_side: 两遍不一致的格数, "
+                              "read: 读到的值或 null, by_hand: 这个值全是人逐格改出来的（不是 AI 读到的）, n: 待确认的格数, rows: 管到的行下标, agreed: 其中不用确认、和 read 相同的行数, one_side: 两遍不一致的格数, "
                               "not_in_text: 原文里找不到这个写法的格数, src: 出处, choices: 能选的值, allow_blank: 能不能先空着, gsig: 提交时带回}`")
 
 
@@ -378,7 +379,7 @@ class ImportReviewCard(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: Literal["order"] = Field(description="卡的 id")
     gsig: str = Field(max_length=16, description="cards 里这张卡的 gsig（用户看到的样子），锁内重算对不上 409")
-    v: Literal[import_cards.CHOICES] | None = Field(description="选的字节序；和读到的一样 = 只确认，不一样 = 写进全部 32 位行；null = 先空着（只有原文没写时能选）")
+    v: Literal[import_cards.CHOICES] | None = Field(description="选的字节序；和读到的一样 = 只确认（要导入的 32 位行都没写着它时写进去），不一样 = 写进全部 32 位行；null = 先空着（只有原文没写时能选）。写了值的格和逐格改值一样，之后不因这行别的格变化重问")
 
 
 class ImportReviewBody(BaseModel):

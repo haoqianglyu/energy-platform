@@ -8905,7 +8905,7 @@
                 "type": "null"
               }
             ],
-            "description": "选的字节序；和读到的一样 = 只确认，不一样 = 写进全部 32 位行；null = 先空着（只有原文没写时能选）",
+            "description": "选的字节序；和读到的一样 = 只确认（要导入的 32 位行都没写着它时写进去），不一样 = 写进全部 32 位行；null = 先空着（只有原文没写时能选）。写了值的格和逐格改值一样，之后不因这行别的格变化重问",
             "title": "V"
           }
         },
@@ -9001,7 +9001,7 @@
         "properties": {
           "cards": {
             "default": [],
-            "description": "能一次确认的卡（开关 PROFILE_IMPORT_CARDS，关时恒为空）。现在只有整表字节序一张：`{id: \"order\", kind, case: A 原文没写 / B 读到一种, read: 读到的值或 null, n: 待确认的格数, rows: 管到的行下标, agreed: 其中不用确认、和 read 相同的行数, one_side: 两遍不一致的格数, not_in_text: 原文里找不到这个写法的格数, src: 出处, choices: 能选的值, allow_blank: 能不能先空着, gsig: 提交时带回}`",
+            "description": "能一次确认的卡（开关 PROFILE_IMPORT_CARDS，关时恒为空）。现在只有整表字节序一张：`{id: \"order\", kind, case: A 原文没写 / B 读到一种, read: 读到的值或 null, by_hand: 这个值全是人逐格改出来的（不是 AI 读到的）, n: 待确认的格数, rows: 管到的行下标, agreed: 其中不用确认、和 read 相同的行数, one_side: 两遍不一致的格数, not_in_text: 原文里找不到这个写法的格数, src: 出处, choices: 能选的值, allow_blank: 能不能先空着, gsig: 提交时带回}`",
             "items": {
               "additionalProperties": true,
               "type": "object"
