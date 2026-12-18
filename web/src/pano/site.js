@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { corrugated, pvRoof, plainRoof, windowBand, glow, wallWash, textTexture, vLogo, canvas, tex, rng } from './textures.js'
+import { crownGeometry, trunkGeometry, leafMaterial } from './trees.js'
 import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS } from './layout/yanmar.js'
 import { buildGround, lampPoints, parkingRows } from './ground.js'
 import { machineRows } from './machines.js'
@@ -215,13 +216,13 @@ function buildSigns(M) {
   const tr = BUILDINGS.find((b) => b.id === 'train')
   const t = textTexture(tr.sign, { color: '#ff2a2a', px: 120, weight: 900, italic: true })
   const tm = new THREE.MeshStandardMaterial({ map: t.tex, transparent: true, emissive: 0xff1a1a, emissiveMap: t.tex, emissiveIntensity: 2.2 })
-  add(tm, 16, 16 / t.aspect, (tr.rect[0] + tr.rect[1]) / 2 - 1, tr.h - 2.6, tr.rect[3] + 0.08, 0)
+  const word = add(tm, 16, 16 / t.aspect, (tr.rect[0] + tr.rect[1]) / 2 - 1, tr.h - 2.6, tr.rect[3] + 0.08, 0); word.name = 'train-sign'
   add(lm, 4, 4 / lg.aspect, tr.rect[1] - 3.5, tr.h - 2.6, tr.rect[3] + 0.08, 0)
   // 大门旁厂名牌（红底白字）
   const nm = textTexture(SITE.name, { color: '#ffffff', bg: '#a8121a', px: 64, weight: 700, font: '"PingFang SC","Microsoft YaHei",sans-serif', pad: 24 })
   const nmm = new THREE.MeshStandardMaterial({ map: nm.tex, emissive: 0xffffff, emissiveMap: nm.tex, emissiveIntensity: 0.6 })
   const gx = GATES[0].x + GATES[0].w / 2 + 6
-  add(nmm, 9, 9 / nm.aspect, gx, 1.7, 100.45, 0)
+  add(nmm, 9, 9 / nm.aspect, gx, 1.7, 100.45, 0).name = 'plate'
   return g
 }
 
@@ -279,23 +280,22 @@ function instanced(geo, mat, list, { cast = true, colors } = {}) {
   im.castShadow = cast; im.receiveShadow = true; im.computeBoundingSphere()
   return im
 }
-function treeGeos() {
-  const crown = mergeGeometries([new THREE.IcosahedronGeometry(2.4, 1).translate(0, 5.2, 0), new THREE.IcosahedronGeometry(1.9, 1).translate(1.2, 4.4, 0.6), new THREE.IcosahedronGeometry(1.8, 1).translate(-1.1, 4.6, -0.5), new THREE.IcosahedronGeometry(1.6, 1).translate(0.2, 6.6, 0.3)].map(clean))
-  const p = crown.attributes.position, r = rng(2)
-  for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) * (0.9 + r() * 0.2), p.getY(i) * (0.92 + r() * 0.16), p.getZ(i) * (0.9 + r() * 0.2))
-  crown.computeVertexNormals()
-  const trunk = new THREE.CylinderGeometry(0.16, 0.25, 4.2, 6).translate(0, 2.1, 0)
-  return { crown, trunk }
+/** 门口、厂名牌、培训中心大字前面这几段不种树，保证看得见：[x0, x1] */
+export function treeGaps() {
+  const tr = BUILDINGS.find((b) => b.id === 'train').rect, g0 = GATES[0]
+  return [...GATES.map((g) => [g.x - g.w / 2 - 7, g.x + g.w / 2 + 7]), [g0.x, g0.x + g0.w / 2 + 16], [tr[0] - 6, tr[1]]]
 }
-/** 行道树、厂内树的位置（[x, z]，s = 大小） */
+/** 行道树、厂内树的位置（[x, z]，s = 大小）。沿街两排大树，树冠基本相接；围墙内一排小一号 */
 export function treePoints() {
-  const pts = [], r = rng(31), inGate = (x) => GATES.some((g) => Math.abs(g.x - x) < g.w / 2 + 3)
-  for (let x = -255; x <= 255; x += 8.5) { const p = { x: x + r() * 2, z: 103 + r() }; if (!inGate(p.x)) pts.push(p); pts.push({ x: x + 4 + r() * 2, z: 140 + r() }) }
-  for (let x = -235; x <= 236; x += 9) if (!inGate(x) && (x < COURT.rect[0] - 4 || x > COURT.rect[1] + 2)) pts.push({ x: x + r() * 2, z: 98 + r() * 1.2, s: 0.7 })
-  for (let z = -82; z < 60; z += 10) pts.push({ x: -171 + r(), z, s: 0.75 }) // 厂内樱花树（冬天是暗绿冠，春天换花色）
-  for (let x = -240; x < -170; x += 8) pts.push({ x, z: 61 + r() * 3, s: 0.8 })
-  for (let z = -95; z < 100; z += 9) { pts.push({ x: -250 + r() * 3, z, s: 0.9 }); pts.push({ x: 248 + r() * 3, z, s: 0.9 }) }
-  return pts.map((p) => ({ ...p, r: r() * 6.28, s: (p.s || 1) * (0.85 + r() * 0.3) }))
+  const pts = [], r = rng(31), gaps = treeGaps(), open = (x) => !gaps.some(([a, b]) => x > a && x < b)
+  for (let x = -255; x <= 255; x += 8.5) { const p = { x: x + r() * 2, z: 103 + r() }; if (open(p.x)) pts.push(p); pts.push({ x: x + 4 + r() * 2, z: 140 + r() }) }
+  for (let x = -235; x <= 236; x += 9) { const p = { x: x + r() * 2, z: 98.6 + r() * 0.6, s: 0.48 }; if (open(p.x) && (x < COURT.rect[0] - 4 || x > COURT.rect[1] + 2)) pts.push(p) }
+  for (let z = -82; z < 60; z += 10) pts.push({ x: -171 + r(), z, s: 0.55 }) // 停车场边
+  for (let x = -240; x < -170; x += 8) pts.push({ x, z: 61 + r() * 3, s: 0.6 })
+  for (let z = -95; z < 100; z += 9) { pts.push({ x: -250 + r() * 3, z, s: 0.8 }); pts.push({ x: 246 + r(), z, s: 0.8 }) }
+  const street = lampPoints().filter((l) => l.street)
+  const clear = pts.filter((p) => !street.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < 2.5)) // 灯杆不插在树干边上
+  return clear.map((p) => ({ ...p, r: r() * 6.28, s: (p.s || 1) * (0.85 + r() * 0.3) }))
 }
 function carGeo() {
   const body = new THREE.BoxGeometry(4.4, 0.75, 1.8).translate(0, 0.62, 0)
@@ -442,11 +442,9 @@ export function buildSite({ hi = true } = {}) {
   const city = buildCity(); root.add(city.group); disposables.push(city.dispose)
 
   // 树
-  const tg = treeGeos(), tp = treePoints()
-  const crownM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), trunkM = new THREE.MeshStandardMaterial({ color: 0x3a2e25, roughness: 1 })
-  const tr2 = rng(3)
-  const crowns = instanced(tg.crown, crownM, tp, { colors: () => new THREE.Color().setHSL(0.36 + tr2() * 0.05, 0.18 + tr2() * 0.08, 0.1 + tr2() * 0.04) }); crowns.name = 'trees'
-  const trunks = instanced(tg.trunk, trunkM, tp); trunks.name = 'trunks'
+  const tp = treePoints(), tr2 = rng(3)
+  const crowns = instanced(crownGeometry(hi ? 260 : 90, hi), leafMaterial(), tp, { colors: () => new THREE.Color().setHSL(0.24 + tr2() * 0.05, 0.3 + tr2() * 0.12, 0.2 + tr2() * 0.08) }); crowns.name = 'trees'
+  const trunks = instanced(trunkGeometry(hi), new THREE.MeshStandardMaterial({ color: 0x3a2e25, roughness: 1 }), tp); trunks.name = 'trunks'
   root.add(crowns, trunks)
 
   // 路灯：灯杆 + 灯头 + 光晕点
