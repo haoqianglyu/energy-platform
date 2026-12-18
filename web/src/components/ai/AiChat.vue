@@ -130,7 +130,7 @@ onBeforeUnmount(() => { dead = true; stop(); document.body.classList.remove('has
         class="w-[440px] gap-0 p-0 sm:max-w-[440px] max-[600px]:w-full max-[600px]:max-w-none">
         <SheetHeader class="border-b px-4 py-3 pr-14">
           <SheetTitle class="flex items-center gap-1.5 text-base"><AiSpark class="size-4 text-[var(--ui-ai)]" />AI 问答</SheetTitle>
-          <SheetDescription class="text-xs">问本站设备的运行和用电，只读，不会操作设备</SheetDescription>
+          <SheetDescription class="text-xs">问本站设备的运行、用电、告警和平台怎么用；只读，不会操作设备</SheetDescription>
         </SheetHeader>
         <div ref="body" data-sheet-body class="flex-1 space-y-5 px-4 py-3">
           <p v-if="!turns.length" class="text-sm text-muted-foreground">例如：「3 号车间的空压机昨天用了多少电」</p>

@@ -21,7 +21,7 @@ vi.mock('../src/api/client.js', async (orig) => ({
 }))
 const { stations, stationId } = await import('../src/store.js')
 const { default: AiChat } = await import('../src/components/ai/AiChat.vue')
-const { WAIT_TEXT, REFUSED_TEXT, FAIL_TEXT } = await import('../src/components/ai/chat.js')
+const { WAIT_TEXT, REFUSED_TEXT, FAIL_TEXT, SCOPE_TEXT, USER_DAILY_TEXT } = await import('../src/components/ai/chat.js')
 
 const STEPS = ['正在识别问题', '正在找设备', '正在查「1 号空压机（ac-01）」的数据', '正在汇总', '正在生成回答']
 const ST = (extra) => ({ default_station_id: 1, stations: [{ id: 1, code: 'st-a' }, { id: 2, code: 'st-b' }], ...extra })
@@ -117,6 +117,8 @@ test.each([
   [{ status: 'failed', fail_reason: 'timeout', error: 'x' }, FAIL_TEXT.timeout],
   [{ status: 'failed', fail_reason: 'something_new', error: 'Traceback (most recent call last)' }, FAIL_TEXT.internal],
   [{ status: 'refused', answer: '费用到了 st-other' }, REFUSED_TEXT],
+  [{ status: 'refused', refuse_reason: 'cost_cap', answer: 'x' }, REFUSED_TEXT],
+  [{ status: 'refused', refuse_reason: 'out_of_scope', answer: 'st-other' }, SCOPE_TEXT],
 ])('结束说明用固定句，不显示原始错误（%o）', async (extra, want) => {
   srv.reply = (id) => base(id, 3, extra)
   await setup(); await openAndAsk(); await tick(1000)
@@ -129,6 +131,7 @@ test.each([
   [{ status: 429, code: 'rate_limited', retryAfter: 42 }, '问得太快了，请 42 秒后再问'],
   [{ status: 429, code: 'rate_limited' }, '问得太快了，请稍后再问'],
   [{ status: 429, code: 'daily_quota_exceeded', retryAfter: 30000 }, REFUSED_TEXT],
+  [{ status: 429, code: 'user_daily_limit', retryAfter: 30000 }, USER_DAILY_TEXT],
   [{ status: 403, code: 'forbidden' }, 'AI 问答目前不可用（未开启或没有权限）'],
   [{ status: 500 }, '提交失败，请稍后再问'],
 ])('建任务出错（%o）：友好提示，不轮询，可以再问', async (err, want) => {

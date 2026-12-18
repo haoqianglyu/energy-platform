@@ -281,6 +281,7 @@ export const api = {
   twinLive: (sid) => req('GET', `/stations/${sid}/twin/live`),   // 看板的实时读数（预览叠加用；取不到就只画结构）
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
+  aiChatUsage: (range) => req('GET', `/admin/ai/chat-usage?range=${range}`),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),
   // 贴牌（P1-17 接口，P1-18 前端）：当前账号看到的品牌（station_id 可选）；服务商的品牌设置读写、三张图上传（PNG 的 base64）/ 删除
   currentBrand: (stationId) => req('GET', `/brand?${qs({ station_id: stationId })}`),

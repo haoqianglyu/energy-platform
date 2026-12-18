@@ -466,6 +466,7 @@ def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int |
 # 时限、费用、频率的数字在 newco/agent_chat.py（和 agent 同一份）。
 # =====================================================================
 CHAT_LOCK = 7206   # pg_advisory_xact_lock(7206, hashtext(user_id))：同一个人的建任务排队（每分钟次数不会被并发冲破）
+BJ = ZoneInfo("Asia/Shanghai")
 ALIAS_LOCK = 7205  # 同 api_admin_alias.ALIAS_LOCK：同一台设备的别名写（手工的和学来的）排队，每台上限不会被并发冲破；总在 CHAT_LOCK 之后拿
 
 
@@ -495,13 +496,13 @@ class ChatOut(BaseModel):
     model_config = {"json_schema_extra": {"examples": [{
         "id": 1024, "site": "st-lab-01", "status": "done", "question": "2 号空压机昨天用了多少电", "session_id": "s-1",
         "picked_device_id": None, "answer": "……", "candidates": None, "sources": [],
-        "steps": [{"at": "2026-12-10T10:00:01+08:00", "text": "正在识别问题"}], "fail_reason": None, "error": None,
+        "steps": [{"at": "2026-12-10T10:00:01+08:00", "text": "正在识别问题"}], "fail_reason": None, "refuse_reason": None, "error": None,
         "tokens": 0, "cost_cny_est": 0.0, "created_at": "2026-12-10T10:00:00+08:00", "started_at": "2026-12-10T10:00:01+08:00",
         "finished_at": "2026-12-10T10:00:04+08:00"}]}}
     id: int = Field(description="任务 id")
     site: str = Field(description="站 code")
     status: Literal["queued", "running", "done", "need_pick", "failed", "refused"] = Field(
-        description="queued 排队中 / running 回答中 / done 已回答 / need_pick 要在候选里点选 / failed 失败 / refused 拒答（如超费用）；"
+        description="queued 排队中 / running 回答中 / done 已回答 / need_pick 要在候选里点选 / failed 失败 / refused 拒答（原因见 refuse_reason）；"
                     f"建任务起超过 {AC.TOTAL_TIMEOUT_S} 秒仍未结束、或排队超过 {AC.QUEUE_TIMEOUT_S} 秒仍没开始的，按 failed 返回")
     question: str = Field(description="问题原文")
     session_id: str | None = Field(description="会话标识")
@@ -511,6 +512,8 @@ class ChatOut(BaseModel):
     sources: list[dict] | dict | None = Field(description="数据来源（由程序汇总，不在 answer 里）")
     steps: list[ChatStep] = Field(description="步骤进度，按时间先后；轮询时逐行追加")
     fail_reason: Literal["queue_timeout", "timeout", "internal"] | None = Field(description="failed 的原因码")
+    refuse_reason: Literal["cost_cap", "out_of_scope"] | None = Field(description="refused 的原因码：cost_cap 本站当日费用已到上限 / "
+                                                                                  "out_of_scope 问题和平台无关（AI_CHAT_SCOPE 开着时才有）")
     error: str | None = Field(description="failed 时给人看的固定说明（不含原始错误文本）")
     tokens: int = Field(description="已花 token（输入 + 输出）")
     cost_cny_est: float = Field(description="估算费用（元）")
@@ -524,7 +527,8 @@ _CHAT_ERRS = {401: {"description": "未登录或会话过期"},
               403: {"description": "不是平台管理员（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"},
               404: {"description": "功能未开启（AI_CHAT），站不存在，或任务不存在 / 不是本人在本站问的"}}
 CHAT_RATE_DOC = (f"每站每天（站本地日期）问答估算费用合计满 {AC.DAILY_CAP_CNY:g} 元后 429 daily_quota_exceeded（Retry-After 到站本地次日 0 点）；"
-                 f"每个账号每 {AC.RATE_WINDOW_S} 秒最多 {AC.RATE_PER_MIN} 问，超了 429 rate_limited（带 Retry-After）。")
+                 f"每个账号每 {AC.RATE_WINDOW_S} 秒最多 {AC.RATE_PER_MIN} 问，超了 429 rate_limited（带 Retry-After）；"
+                 f"AI_CHAT_SCOPE 开着时每个账号每天（北京时间，跨站合计）最多 {AC.USER_DAILY} 问，超了 429 user_daily_limit（Retry-After 到次日 0 点）。")
 
 
 def _chat_gate(request: Request, site: str) -> dict:
@@ -537,6 +541,11 @@ def _chat_gate(request: Request, site: str) -> dict:
     return _site(request, site)
 
 
+def _bj_day0(now: datetime) -> datetime:
+    """北京时间当天 0 点。"""
+    return datetime.combine(now.astimezone(BJ).date(), time(0), BJ)
+
+
 def _clean_question(s: str) -> str:
     s = s.strip()
     if not s or len(s) > 500 or any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") and ch not in "\n\t\u200d" for ch in s):
@@ -547,7 +556,7 @@ def _clean_question(s: str) -> str:
 @router.post("/api/sites/{site}/ai/chat", tags=[T.AI], status_code=202, response_model=ChatCreated, summary="AI 问答：建任务",
              responses={**_CHAT_ERRS, 422: {"description": "问题为空 / 超过 500 字 / 含控制字符，session_id 格式不对，带了未知字段，"
                                                          "picked_device_id 不是本站在用的设备，或 pick_from 不对（validation_failed）"},
-                        429: {"description": "当日费用上限（daily_quota_exceeded）或每分钟次数（rate_limited）"}},
+                        429: {"description": "当日费用上限（daily_quota_exceeded）、每分钟次数（rate_limited）或每人每天次数（user_daily_limit）"}},
              openapi_extra={**perm.platform(write=True), "x-rate-limit": CHAT_RATE_DOC})
 def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body: ChatAskBody, request: Request):
     """问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。
@@ -580,6 +589,11 @@ def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body:
             wait = max(1, int(AC.RATE_WINDOW_S - (now - oldest).total_seconds()) + 1)
             raise ApiError(429, f"问得太快了，{wait} 秒后再问（每分钟最多 {AC.RATE_PER_MIN} 问）", "rate_limited",
                            headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
+        if AC.scope_enabled():
+            bj0 = _bj_day0(now)
+            if c.execute("SELECT count(*) FROM agent_chat WHERE user_id = %s AND created_at >= %s", (user["id"], bj0)).fetchone()[0] >= AC.USER_DAILY:
+                wait = max(1, int((bj0 + timedelta(days=1) - now).total_seconds()) + 1)
+                raise ApiError(429, AC.USER_DAILY_TEXT, "user_daily_limit", headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
         alias_id = None
         if term is not None:   # 用户点了候选：那一轮的说法记成学来的别名（由 api 写，agent 不写业务表）；已有同名别名就不重复写
             # 每台上限：同一事务里按设备串行（先锁再数再插），并发点选也不会超过 MAX_LEARNED；满了不学、不报错
@@ -638,7 +652,8 @@ def _pick_term(c, body: ChatAskBody, station_id: int, user_id: int) -> str | Non
 CHAT_COLS = ("SELECT id, status, question, session_id, picked_device_id, answer, candidates, sources, steps, fail_reason, tokens, "
              "cost_cny_est, created_at, started_at, finished_at, "
              "status IN ('queued', 'running') AND created_at < now() - make_interval(secs => %(total)s), "
-             "status = 'queued' AND created_at < now() - make_interval(secs => %(queue)s) FROM agent_chat ")
+             "status = 'queued' AND created_at < now() - make_interval(secs => %(queue)s), "
+             f"{AC.BLOCKED_SQL} FROM agent_chat ")
 
 
 def _iso(v, tz) -> str | None:
@@ -665,13 +680,67 @@ def ai_chat_get(site: Annotated[str, Path(description="站 code 或 id")],
     if r is None:
         raise ApiError(404, "chat not found", "not_found")
     (cid, status, question, session_id, picked, answer, cands, sources, steps, reason, tokens, cost,
-     created, started, finished, overdue, queue_overdue) = r
+     created, started, finished, overdue, queue_overdue, blocked) = r
     if overdue or queue_overdue:
         status, reason = "failed", "timeout" if overdue else "queue_timeout"
     return {"id": cid, "site": st["code"], "status": status, "question": question, "session_id": session_id,
             "picked_device_id": picked, "answer": answer, "candidates": cands, "sources": sources,
             "steps": [{"at": _iso(s.get("at"), tz), "text": str(s.get("text") or "")} for s in steps or [] if isinstance(s, dict)],
             "fail_reason": reason if status == "failed" else None,
+            "refuse_reason": ("out_of_scope" if blocked else "cost_cap") if status == "refused" else None,
             "error": AC.FAIL_TEXTS.get(reason) if status == "failed" else None,
             "tokens": int(tokens or 0), "cost_cny_est": float(cost or 0), "created_at": _iso(created, tz),
             "started_at": _iso(started, tz), "finished_at": _iso(finished, tz)}
+
+
+# ---------- AI 问答用量（AI_CHAT_SCOPE）：谁问得多、谁老问无关的。只有数，没有问题原文 ----------
+USAGE_DAYS = {"today": 1, "7d": 7, "30d": 30}
+USAGE_MAX_ROWS = 50
+
+
+class ChatUsageRow(BaseModel):
+    login: str = Field(description="账号登录名")
+    asked: int = Field(description="提问数（点选重问也算）")
+    blocked: int = Field(description="被拦数（和平台无关）")
+    mixed: int = Field(description="夹带数（相关的答了，无关的没答）")
+    by_category: dict[str, int] = Field(description="被拦的归类：" + " / ".join(f"{k} {v}" for k, v in AC.OUT_CATS.items()))
+    cost_cny_est: float = Field(description="估算费用（元）")
+    last_blocked_at: str | None = Field(description="最近一次被拦的时间（北京时间）")
+
+
+class ChatUsageOut(BaseModel):
+    model_config = {"json_schema_extra": {"examples": [{"range": "7d", "since": "2026-12-12T00:00:00+08:00", "users": 1, "accounts": [
+        {"login": "platform-admin", "asked": 40, "blocked": 3, "mixed": 1, "by_category": {"write": 2, "code": 1, "chat": 0, "general": 0, "inject": 0},
+         "cost_cny_est": 0.21, "last_blocked_at": "2026-12-18T10:00:00+08:00"}],
+        "total": {"login": "", "asked": 40, "blocked": 3, "mixed": 1, "by_category": {"write": 2, "code": 1, "chat": 0, "general": 0, "inject": 0},
+                  "cost_cny_est": 0.21, "last_blocked_at": "2026-12-18T10:00:00+08:00"}}]}}
+    range: str = Field(description="时间范围")
+    since: str = Field(description="从什么时候算起（北京时间自然日 0 点）")
+    users: int = Field(description="这段时间问过的人数")
+    accounts: list[ChatUsageRow] = Field(description=f"每人一行，被拦多的在前，最多 {USAGE_MAX_ROWS} 人")
+    total: ChatUsageRow = Field(description="全部人合计（login 为空串）")
+
+
+@router.get("/api/admin/ai/chat-usage", tags=[T.AI], response_model=ChatUsageOut, summary="AI 问答用量（按账号）",
+            responses={401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员"}, 404: {"description": "开关 AI_CHAT_SCOPE 没开"}},
+            openapi_extra={**perm.platform(), "x-rate-limit": "无单独限流（走全局会话鉴权）；单条查询最长 10 秒。"})
+def ai_chat_usage(request: Request, range_: Annotated[Literal["today", "7d", "30d"], Query(alias="range", description="today 今天 / 7d 近 7 天（含今天）/ 30d 近 30 天")] = "7d"):
+    """谁问了多少、被拦多少、拦的是哪几类、花了多少。不含问题原文；开关打开之前的提问没有归类，只计入提问数。"""
+    from . import authz
+    if not AC.scope_enabled():
+        raise ApiError(404, "AI 问答用量未开启", "not_found")
+    cats = ", ".join(f"count(*) FILTER (WHERE {AC.BLOCKED_SQL} AND tools->0->'args'->>'c' = '{k}')" for k in AC.OUT_CATS)
+    with limited() as c:
+        authz.principal(c, request).require_platform_admin("AI 问答用量只给平台管理员")
+        since = _bj_day0(c.execute("SELECT now()").fetchone()[0]) - timedelta(days=USAGE_DAYS[range_] - 1)
+        rows = c.execute(
+            f"SELECT u.login, count(*), count(*) FILTER (WHERE {AC.BLOCKED_SQL}) AS blocked, count(*) FILTER (WHERE {AC.MIXED_SQL}), "
+            f"sum(cost_cny_est), max(agent_chat.created_at) FILTER (WHERE {AC.BLOCKED_SQL}), count(*) OVER (), {cats} "
+            "FROM agent_chat JOIN users u ON u.id = agent_chat.user_id WHERE agent_chat.created_at >= %s "
+            "GROUP BY GROUPING SETS ((u.id, u.login), ()) ORDER BY grouping(u.id) DESC, blocked DESC, count(*) DESC, u.login LIMIT %s",
+            (since, USAGE_MAX_ROWS + 1)).fetchall()
+
+    def out(r) -> dict:
+        return {"login": r[0] or "", "asked": r[1], "blocked": r[2], "mixed": r[3], "cost_cny_est": round(float(r[4] or 0), 5),
+                "last_blocked_at": _iso(r[5], BJ), "by_category": dict(zip(AC.OUT_CATS, r[7:]))}
+    return {"range": range_, "since": since.isoformat(timespec="seconds"), "users": rows[0][6] - 1, "total": out(rows[0]), "accounts": [out(r) for r in rows[1:]]}

@@ -97,6 +97,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "too_many_attempts": (429, "登录或改密失败次数过多", "等 Retry-After 秒"),
     "rate_limited": (429, "调用太频繁（点表上传预演：每个账号 60 秒内 30 次；AI 问答：每个账号 60 秒内 6 问；网关下载升级包：全平台同时 10 个）", "等 Retry-After 秒"),
     "daily_quota_exceeded": (429, "当天的费用上限已到（AI 问答：每站每天估算 5 元；点表 AI 导入：全平台每天 10 元、50 次）", "等 Retry-After 秒（到站本地 / 北京时间次日 0 点）"),
+    "user_daily_limit": (429, "这个账号今天的 AI 问答次数到上限（AI_CHAT_SCOPE=1 时；北京时间，跨站合计）", "按 Retry-After（到次日 0 点）再问"),
     "internal_error": (500, "未预期的错误", "稍后重试，带上时间点联系平台"),
     "service_unavailable": (503, "503 的默认码，依赖的服务暂不可用", "稍后重试"),
     "configd_unavailable": (503, "下发服务 configd 心跳超过 2 分钟，或配置下发的开关未开，任务不会被发出", "检查 configd 服务（下发配置还要看 CONFIG_PUSH 开关）后重试"),

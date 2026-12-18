@@ -1,6 +1,7 @@
 <script setup>
 // 平台设置（第 17 段，只给平台管理员）：一期只有「服务联系方式」能改（platform_setting 表，立即生效）；
 // 其余是运行中进程的实际值，只读展示，并写明改法（改 .env 重启 / 随版本发布 / 库脚本）。保存前弹框列出原值 → 新值，记 settings.update。
+import AiUsage from '../components/AiUsage.vue'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed } from 'vue'
 import { toast } from 'vue-sonner'
@@ -11,11 +12,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
-import { can } from '../me.js'
+import { can, me } from '../me.js'
 import { setSupport, supportLine } from '../support.js'
 
 const data = ref(null), loadErr = ref(''), form = ref({}), asking = ref(false), busy = ref(false), saveErr = ref('')
 const rw = computed(() => can('settings', 'rw'))
+const aiUsage = computed(() => me.value?.role === 'platform_admin' && me.value?.features?.ai_chat_scope === true)
 function apply(d) { data.value = d; form.value = Object.fromEntries(d.editable.map((e) => [e.key, e.value])) }
 async function load() { try { apply(await api.settings()) } catch (e) { loadErr.value = `加载失败（${errText(e)}）` } }
 load()
@@ -82,6 +84,8 @@ async function save() {
           </div>
         </div>
       </section>
+
+      <AiUsage v-if="aiUsage" />
 
       <section v-for="[g, items] in groups" :key="g" class="rounded-lg border" :data-testid="`settings-group-${g}`">
         <div class="flex items-baseline justify-between gap-2 border-b px-5 py-3">
