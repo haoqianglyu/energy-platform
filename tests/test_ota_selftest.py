@@ -99,12 +99,19 @@ class EnvTest(unittest.TestCase):
 
     def test_load_conf(self):
         p, pub = self.d / "c.yaml", self.d / "pub"
-        pub.write_text("abc\n")
+        b64 = "C6rpc0TyqNrckqwkW/aA7d6cIK8/PjIjgZxFiMimoXU="
+        pub.write_text(b64 + "\n")
         text = f"gateway_id: g\nmqtt: {{host: h.example}}\ncloud: {{public_key_file: {pub}}}\n"
         p.write_text(text)
-        self.assertEqual(env.load_conf(str(p)), env.Conf(False, "g", "https://h.example", "abc", "", {"host": "h.example"}))
+        self.assertEqual(env.load_conf(str(p)), env.Conf(False, "g", "https://h.example", b64, "", {"host": "h.example"}))
         p.write_text(text + "ota: {enabled: true, base_url: 'https://o.example/'}\n")
-        self.assertEqual(env.load_conf(str(p)), env.Conf(True, "g", "https://o.example", "abc", "", {"host": "h.example"}))
+        self.assertEqual(env.load_conf(str(p)), env.Conf(True, "g", "https://o.example", b64, "", {"host": "h.example"}))
+        pub.write_text(f"kid=b34cb5054cf55121 public={b64}\n")         # 开通包和 configd pubkey 的写法
+        self.assertEqual(env.load_conf(str(p)).platform_pub, b64)
+        pub.unlink()                                                    # 没有公钥：开着，但指令验不过
+        self.assertEqual(env.load_conf(str(p)), env.Conf(True, "g", "https://o.example", "", "", {"host": "h.example"}))
+        pub.write_text("abc\n")                                        # 写坏了：按没开处理，不是每条指令都崩
+        self.assertFalse(env.load_conf(str(p)).enabled)
         for bad in (text + "ota: {enabled: 'yes'}", text + "ota: {enabled: true, base_url: 'http://o'}", "gateway_id: [", "{}", "ota: {enabled: true}"):
             p.write_text(bad)
             self.assertFalse(env.load_conf(str(p)).enabled, bad)
