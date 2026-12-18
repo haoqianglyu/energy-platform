@@ -24,10 +24,11 @@ const isOpen = computed(() => open.value && shown.value.length > 0)
 const inputEl = () => wrap.value?.querySelector('input')
 // 方向键选到的项滚进可见范围
 watch(shown, (l) => { if (active.value >= l.length) active.value = -1 })   // 选项变少（如网关状态刷新）时别指到不存在的项
-const reveal = () => { const i = active.value; if (i >= 0) document.getElementById(`${listId}-${i}`)?.scrollIntoView?.({ block: 'nearest' }) }
+const cur = ref(-1)   // 当前值在列表里的位置（只用来滚动和标出来）
+const reveal = () => { const i = active.value >= 0 ? active.value : cur.value; if (i >= 0) document.getElementById(`${listId}-${i}`)?.scrollIntoView?.({ block: 'nearest' }) }
 watch(active, () => nextTick(reveal))
 watch(isOpen, (o) => { if (o) setTimeout(reveal, 40) })   // 弹层刚挂上、定好位以后再滚
-function show() { const el = inputEl(); if (!el || el.disabled || el.readOnly || el.closest('fieldset[disabled]')) return; if (!open.value) { const k = shown.value.findIndex((o) => o.value === String(model.value ?? '')); if (k >= 0) active.value = k }   // 打开时停在当前值上（滚进可见）
+function show() { const el = inputEl(); if (!el || el.disabled || el.readOnly || el.closest('fieldset[disabled]')) return; if (!open.value) cur.value = shown.value.findIndex((o) => o.value === String(model.value ?? ''))   // 打开时把当前值滚进可见（不选中：回车照常提交表单）
   open.value = true }
 function hide() { open.value = false; typed.value = false; active.value = -1 }
 function pick(o) { model.value = o.raw; hide() }
@@ -66,7 +67,7 @@ defineExpose({ values: () => shown.value.map((o) => o.raw), pick: (i) => shown.v
       @open-auto-focus.prevent @close-auto-focus.prevent @interact-outside="onOutside">
       <ul :id="listId" role="listbox" @pointerdown.prevent class="max-h-[min(16rem,var(--reka-popover-content-available-height))] overflow-y-auto">
         <li v-for="(o, i) in shown" :id="`${listId}-${i}`" :key="o.value" role="option" :aria-selected="i === active" :data-value="o.value"
-          :class="cn('flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm max-md:min-h-10', i === active && 'bg-accent text-accent-foreground')"
+          :class="cn('flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm max-md:min-h-10', i === active && 'bg-accent text-accent-foreground', i !== active && i === cur && 'font-medium text-primary')"
           @click="pick(o)" @pointermove="active = i">
           <span :class="cn('min-w-0 truncate', mono && 'font-mono')">{{ o.value }}</span><span v-if="o.label" class="min-w-0 truncate text-xs text-muted-foreground">{{ o.label }}</span>
         </li>

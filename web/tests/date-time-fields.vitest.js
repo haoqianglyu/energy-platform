@@ -14,9 +14,10 @@ describe('手输解析', () => {
   it('日期：几种写法都认，不是真日期返回 null', () => {
     expect(['2026-12-18', '2026/1/5', '2026.01.05', '20261218', '2026年12月8日'].map(parseTypedDate)).toEqual(['2026-12-18', '2026-01-05', '2026-01-05', '2026-12-18', '2026-12-08'])
     expect(['2026-02-30', '2026-13-01', '12-18', 'abc', ''].map(parseTypedDate)).toEqual([null, null, null, null, null])
+    expect(['0099-01-01', '2024-02-29', '2023-02-29'].map(parseTypedDate)).toEqual(['0099-01-01', '2024-02-29', null])
   })
   it('时间：9 / 930 / 9:30 / 9点30 → HH:mm；越界返回 null', () => {
-    expect(['9', '930', '0930', '9:30', '9点30', '23:59', '7:'].map(parseTypedTime)).toEqual(['09:00', '09:30', '09:30', '09:30', '09:30', '23:59', '07:00'])
+    expect(['9', '930', '0930', '9:30', '9点30', '9点半', '１０：３０', '23:59', '7:'].map(parseTypedTime)).toEqual(['09:00', '09:30', '09:30', '09:30', '09:30', '09:30', '10:30', '23:59', '07:00'])
     expect(['24:00', '12:60', 'ab', '12345'].map(parseTypedTime)).toEqual([null, null, null, null])
   })
 })
@@ -32,7 +33,7 @@ describe('DatePicker 键盘输入', () => {
     expect(document.querySelector('[data-testid=date-type-err]').textContent).toContain('不能晚于 2026-12-18')
     expect(v.value).toBe('')
     inp.value = '20261201'; inp.dispatchEvent(new Event('input')); await nextTick()
-    inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await nextTick()
+    document.querySelector('[data-testid=date-type-ok]').click(); await nextTick()   // 手机数字键盘没回车：点「确定」
     expect(v.value).toBe('2026-12-01')
   })
 })

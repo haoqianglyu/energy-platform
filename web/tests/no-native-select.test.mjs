@@ -21,6 +21,7 @@ const LIST_ATTR = /<input\b(?:[^>"']|"[^"]*"|'[^']*')*?\s(?::|v-bind:)?list\s*=/
 // 会弹系统日期 / 时间选择器的输入框（强哥 12/18「可以」：日期时间也换成自己的）。文件选择框（type=file）不算
 // 只认属性写法（type="date"、:type="'time'"）；ECharts 的 xAxis: { type: 'time' } 不是输入框
 const DATE_TYPE = /\btype\s*=\s*["']{0,2}(date|time|datetime-local|month|week)\b/i
+const NATIVE = { test: (l) => TAGS.test(l) || DATE_TYPE.test(l) }
 const lineOf = (s, i) => s.slice(0, i).split('\n').length
 
 test('两个前端里没有原生 select / option / optgroup / datalist、日期时间输入框', () => {

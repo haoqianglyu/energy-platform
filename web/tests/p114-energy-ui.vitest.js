@@ -187,7 +187,7 @@ describe('用电分类页签', () => {
     expect(valOf($('ef-area'))).toBe('1002'); expect(opts('ef-area')).toContain('1 号楼 / 2 层')
     $('energy-save').click(); await settle()
     expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { subitem_id: 1001, area_id: 1002 })
-  })
+  }, 60000)   // 2000 个选项的下拉，CI 机器上慢（12-18 一次 20 s 超时）
   test('就地新建细分 409 重名：就地提示后端原话', async () => {
     api.createEnergySubitem = vi.fn(async () => { throw new ApiError(409, '大类 hvac 下已有细分「主机」', 'already_exists') })
     await mnt(EnergyTab, { project: P9 })

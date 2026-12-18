@@ -13,14 +13,14 @@ export function parseTypedDate(s) {
   const m = t.match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?$/) || t.match(/^(\d{4})(\d{2})(\d{2})$/)
   if (!m) return null
   const [y, mo, d] = [+m[1], +m[2], +m[3]]
-  const dt = new Date(Date.UTC(y, mo - 1, d))
+  const dt = new Date(Date.UTC(2000, mo - 1, d)); dt.setUTCFullYear(y, mo - 1, d)   // Date.UTC 会把 0–99 年当成 19xx
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null
   return `${m[1]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
-// 手输的时间转成 'HH:mm'：认 9、930、0930、9:30、09:30、9点30；不合法返回 null。
+// 手输的时间转成 'HH:mm'：认 9、930、0930、9:30、09:30、9点30、9点半、全角数字；不合法返回 null。
 export function parseTypedTime(s) {
-  const t = String(s ?? '').trim().replace(/[点時时：.]/g, ':').replace(/分$/, '')
+  const t = String(s ?? '').trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/半$/, '30').replace(/[点時时：.]/g, ':').replace(/分$/, '')
   let h, mi
   if (/^\d{1,2}:\d{0,2}$/.test(t)) [h, mi] = t.split(':').map((x) => (x === '' ? 0 : +x))
   else if (/^\d{1,4}$/.test(t)) [h, mi] = t.length <= 2 ? [+t, 0] : [+t.slice(0, -2), +t.slice(-2)]
