@@ -197,7 +197,7 @@ def login(body: LoginBody, request: Request):
     with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash, "
                       "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = users.id) FROM users "
-                      "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
+                      "WHERE login = %s AND status = 'active' FOR NO KEY UPDATE", (uname,)).fetchone()   # 后面要 UPDATE 这一行，所以不用 FOR SHARE：两处同时登录都拿着 SHARE 再升级会死锁。与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
         fwd = "x-forwarded-for" in request.headers
         reader = (r[0], r[3]) if r is not None and r[5] else None
         if fwd and reader is None:

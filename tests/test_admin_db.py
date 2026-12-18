@@ -262,6 +262,32 @@ class AdminDbTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/auth/login", json={"username": "zz-t5-off-u", "password": PW}).status_code, 200)
         self.req("platform-admin", "DELETE", f"/api/admin/agents/{a['id']}/stations/{st3}")
 
+    def test_login_same_account_at_once(self):
+        """同一账号两处同时登录：都成功。以前先拿 FOR SHARE、后面再改同一行，两边都拿着共享锁等对方，库判死锁，其中一处 500。"""
+        import threading
+        from unittest import mock
+        a = self.new_agent("zz-t5-twice")
+        self.req("platform-admin", "POST", f"/api/admin/agents/{a['id']}/users", json={"login": "zz-t5-twice-u", "display_name": "x", "password": PW})
+        both, check, codes = threading.Barrier(2), self.auth.verify_password, []
+
+        def verify(*args):   # 两边都读到账号行以后才往下走；修好后第二个在读的时候就排队，等不齐，0.5 秒后各走各的
+            try:
+                both.wait(0.5)
+            except threading.BrokenBarrierError:
+                pass
+            return check(*args)
+
+        def go():
+            from fastapi.testclient import TestClient
+            codes.append(TestClient(self.api.app, raise_server_exceptions=False).post("/api/auth/login", json={"username": "zz-t5-twice-u", "password": PW}).status_code)
+        with mock.patch.object(self.auth, "verify_password", verify):
+            ts = [threading.Thread(target=go) for _ in range(2)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        self.assertEqual(codes, [200, 200])
+
     # ---------- 保持登录：勾了 30 天、不勾 12 小时；改密码 / 停用立刻失效 ----------
     def test_remember_login(self):
         a = self.new_agent("zz-t5-keep")
