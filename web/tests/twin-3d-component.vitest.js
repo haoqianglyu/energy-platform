@@ -280,12 +280,16 @@ test('点着分区时画框变宽变窄：还对着这个分区；场景重建�
 
 test('点了总览还在飞时画框变了：直接到位，不再飞回旧目标；宽画框点着俯视缩窄（没有这个按钮了）：回总览并高亮', async () => {
   const { x, S } = await mount3d(demo(), LIVE, { views: true }), b = (t) => x.findAll('[data-testid=tw3-views] button').find((e) => e.text() === t)
+  // 镜头真的在当前画框的总览上：记下现在的位置，再点一次「总览」，飞行目标就是该在的地方
+  const atHome = async () => { const p = S.camera.position.clone(), t = S.controls.target.clone(); await b('总览').trigger('click'); expect(S.fly.pos.distanceTo(p)).toBeLessThan(1e-3); expect(S.fly.target.distanceTo(t)).toBeLessThan(1e-3) }
   await b('俯视').trigger('click'); await b('总览').trigger('click'); expect(S.fly).toBeTruthy()
   viewport(1000, 700)
   try {
     window.__twin3d.resize(); await nextTick(); expect(S.fly).toBeFalsy()
-    const home = S.camera.position.clone(); await b('俯视').trigger('click'); window.__twin3d.resize(); await nextTick(); expect(S.camera.position.distanceTo(home)).toBeGreaterThan(1); expect(b('俯视').attributes('aria-pressed')).toBe('true')
-    viewport(390, 700); window.__twin3d.resize(); await nextTick(); expect(b('俯视')).toBeUndefined(); expect(b('总览').attributes('aria-pressed')).toBe('true')
+    const home = S.camera.position.clone(); await atHome(); await b('俯视').trigger('click'); window.__twin3d.resize(); await nextTick(); expect(S.camera.position.distanceTo(home)).toBeGreaterThan(1); expect(b('俯视').attributes('aria-pressed')).toBe('true')
+    viewport(390, 700); window.__twin3d.resize(); await nextTick(); expect(b('俯视')).toBeUndefined(); expect(b('总览').attributes('aria-pressed')).toBe('true'); expect(S.fly).toBeFalsy(); await atHome()
+    S.controls.dispatchEvent({ type: 'start' }); await nextTick(); expect(b('总览').attributes('aria-pressed')).toBe('false')   // 手动拖过
+    viewport(420, 700); window.__twin3d.resize(); await nextTick(); expect(b('总览').attributes('aria-pressed')).toBe('true'); await atHome()
   } finally { viewport(1280, 800) }
 })
 

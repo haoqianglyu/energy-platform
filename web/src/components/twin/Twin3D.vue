@@ -939,6 +939,7 @@ function refit(animate = true) {
   if (curView.value && !shownViews.value.some((v) => v.id === curView.value)) curView.value = 'home'   // 窄画框没有俯视、正面：回总览，不留一个没有按钮的视角
   const run = curView.value && curView.value !== 'home' && S.viewRun?.get(curView.value)
   if (run) { run(); if (!animate && S.fly) { const g = S.fly; S.fly = null; jump(g) } return }
+  curView.value = 'home'   // 手动拖过的也回总览，按钮跟着高亮
   if (!animate) S.fly = null   // 点了「总览」还在飞时画框变了：旧的目标作废
   animate ? startFly(f) : jump(f)
 }
