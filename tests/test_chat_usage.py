@@ -66,7 +66,7 @@ class Usage(unittest.TestCase):
         self.assertIn(prompts.PLATFORM_HELP, user_msg(model))
 
     def test_operation_request_keeps_its_answer(self):
-        for q in ("可以帮我把干燥机打开吗", "能不能帮我打开冷却塔"):
+        for q in ("可以帮我把干燥机打开吗", "能不能帮我打开冷却塔", "在页面帮我打开冷却塔", "帮我把空压机关掉，按钮在哪", "能不能在页面上帮我停掉空压机"):
             _, out, *_, h = ask_usage(q, script=overview())
             self.assertEqual(h.calls, [], q)
             self.assertIn("不能远程操作", out["answer"])
@@ -111,10 +111,11 @@ class Usage(unittest.TestCase):
 
     def test_how_to_with_numbers(self):
         """带编号、「几点」的也走清单：实测这几句进工具循环会编按钮和时间。"""
-        for q in ("历史曲线能导出 Excel 吗", "日报几点出", "怎么看2号空压机昨天用了多少电，是在哪个页面", "怎么看历史曲线", "日报在哪看", "在哪看告警", "怎么确认告警", "怎么确认2号的告警"):
+        for q in ("历史曲线能导出 Excel 吗", "日报几点出", "怎么看2号空压机昨天用了多少电，是在哪个页面", "怎么看历史曲线", "日报在哪看", "在哪看告警", "怎么确认告警", "怎么确认2号的告警",
+                  "告警怎么确认", "怎么确认这条告警", "怎么把告警确认掉", "曲线怎么看", "电费在哪看", "怎么看历史数据", "哪里能看到压力曲线"):
             _, out, *_, h = ask_usage(q, line(GOOD))
             self.assertEqual((out["answer"], len(h.calls)), (GOOD, 1), q)
-        for q in ("昨天的日报几点的告警最多", "日报几点的压力最低", "怎么看待这个告警", "怎么确认干燥机坏了", "怎么确认空压机漏气", "怎么看空压机效率高不高", "哪里用电最多，看一下", "哪里漏气了帮我看看", "2号空压机几点停的", "昨天报告里说了几条告警", "本页几台在线"):
+        for q in ("昨天的日报几点的告警最多", "日报几点的压力最低", "怎么看待这个告警", "怎么看电费这么高", "曲线怎么看着不对", "告警怎么看待", "怎么确认干燥机坏了", "怎么确认空压机漏气", "怎么看空压机效率高不高", "哪里用电最多，看一下", "哪里漏气了帮我看看", "2号空压机几点停的", "昨天报告里说了几条告警", "本页几台在线"):
             self.assertEqual(scope.in_cat(scope.norm(q)), "site", q)
 
     def test_data_question_has_no_help(self):

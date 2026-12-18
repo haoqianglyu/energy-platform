@@ -829,7 +829,7 @@ class Answerer:
                 else:
                     notes += scope.MIXED_NOTE.format(AC.MIXED_TAIL)
             prev = prev and scrub_sites(prev, (name, code), others or [])
-            usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id") and (not is_op(asked) or bool(re.search("页面|菜单|按钮", asked)))   # 操作设备的走原来的固定说明，「打开告警页面」不算
+            usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id") and (not is_op(asked) or bool(re.search("(?:打开|进入|切换到).{0,8}(?:页面|菜单)", asked)))   # 操作设备的走原来的固定说明，「打开告警页面」不算
             if usage and not turn.halt and (text := self.usage_answer(asked, prev, lambda u: bill(u, self.cfg.insight), task.left_s())):
                 step(AC.step_text("answer"))
                 text = scrub_sites(text, (name, code), others or [])
