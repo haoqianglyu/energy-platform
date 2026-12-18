@@ -8,6 +8,7 @@
 // 手机版收 00、01、02、03、07，05 和 06 只收到 <!-- mobile-end --> 为止；internal 只渲染命令行给的那一个 md（内部附册，不进公开仓库）。
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -26,12 +27,14 @@ const PART = mode === 'mobile' ? ['05', '06'] : []
 const all = fs.readdirSync(dir).filter((f) => f.endsWith('.md'))
 if (mode === 'internal' && !extra) throw new Error('internal 要给附册 md 的路径')
 const src = mode === 'internal' ? [fs.readFileSync(extra, 'utf8')] : FILES.map((n) => {
-  let s = fs.readFileSync(path.join(dir, all.find((f) => f.startsWith(n + '-'))), 'utf8')
+  const f = all.find((x) => x.startsWith(n + '-'))
+  if (!f) throw new Error(`缺第 ${n} 章（docs/manual/${n}-*.md）`)
+  let s = fs.readFileSync(path.join(dir, f), 'utf8')
   if (PART.includes(n)) s = s.split('<!-- mobile-end -->')[0] + '\n> 本章其余内容见电脑版。\n'
   return s
 })
 const html = src.map((s) => `<section class="chap">${marked.parse(s)}</section>`).join('\n')
-const date = '2026-12-18'
+const date = process.env.MANUAL_DATE || '2026-12-18'   // 改版时改这里或设 MANUAL_DATE
 const title = mode === 'internal' ? '设备与告警设计决定' : '刻度云使用说明'
 const cover = `<section class="cover"><img class="mark" src="../../web/src/assets/brand/kedu-mark.svg"><div class="brand">刻度云</div>
 <h1 class="ct">${title}</h1><div class="sub">${mode === 'internal' ? '内部讨论用 · 不对外' : mode === 'mobile' ? '手机版 · 客户常用部分' : '看板 · 管理平台 · 典型流程 · 权限'}</div><div class="date">${date}</div></section>`
@@ -90,20 +93,23 @@ for (const h of document.querySelectorAll('.chap h1, .chap h2')) {
   toc.append(li)
 }
 </script></body></html>`
-const tmp = path.join(dir, `.render-${mode}.html`)
+const tmp = path.join(os.tmpdir(), `kd-manual-${mode}-${process.pid}.html`)   // 不写进仓库；图片靠 <base> 找回 docs/manual/
 fs.writeFileSync(tmp, page)
 const b = await chromium.launch(), p = await b.newPage()
+let problems = 0
+try {
 await p.goto(pathToFileURL(tmp).href, { waitUntil: 'load' })
 await p.evaluate(() => Promise.all([...document.images].map((i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r }))))
 const bad = await p.evaluate(() => [...document.images].filter((i) => !i.naturalWidth).map((i) => i.getAttribute('src')))
-if (bad.length) console.log('图片缺失：', bad.join(', '))
+if (bad.length) { problems++; console.error('图片缺失：', bad.join(', ')) }
 // 溢出检查：按版心宽度排一遍，任何元素右边超出版心就报出来
 await p.emulateMedia({ media: 'print' }); await p.setViewportSize({ width: Math.round((M ? 91 : 178) / 25.4 * 96), height: 1000 })
 const over = await p.evaluate(() => { const W = document.body.clientWidth + 1
   return [...document.querySelectorAll('.chap *')].filter((e) => e.getBoundingClientRect().right > W || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible')
     .map((e) => `${e.tagName} ${e.textContent.slice(0, 30)}`).slice(0, 20) })
-if (over.length) console.log('超出版心：\n' + over.join('\n'))
+if (over.length) { problems++; console.error('超出版心：\n' + over.join('\n')) }
 await p.pdf({ path: out, preferCSSPageSize: true, printBackground: true, displayHeaderFooter: true, headerTemplate: '<span></span>',
   footerTemplate: `<div style="width:100%;font-size:${M ? 7 : 8}px;color:#8a94a3;font-family:'PingFang SC',sans-serif;padding:0 ${M ? '7mm' : '16mm'};display:flex;justify-content:space-between"><span>${title} · ${date}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>` })
-await b.close(); fs.unlinkSync(tmp)
+} finally { await b.close(); fs.rmSync(tmp, { force: true }) }
+if (problems) { console.error('有问题，PDF 已出但请先修：', out); process.exit(1) }
 console.log('ok', out)
