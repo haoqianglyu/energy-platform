@@ -414,8 +414,8 @@ class FormFields(BaseModel):
     area_id: int | None = _F("所在区域 / 房间（本项目的；温控器必填）", default=None)
     measures_device_id: int | None = _F("传感器测的是哪台设备（本项目在用的）", default=None)
     access: Literal["rs485", "ai_channel", "lora_direct", "lora_node"] | None = _F(
-        "传感器接入方式（传感器必填）：rs485 直连 485（要选网关和总线）/ ai_channel 接在采集模块通道上（不接网关）/ "
-        "lora_direct、lora_node 待接入线，暂不能选", default=None)
+        "传感器接入方式（传感器必填）：rs485 直连 485、lora_direct LoRa 直连（都要选网关和总线）/ "
+        "ai_channel 接在采集模块通道上、lora_node 挂在 LoRa 节点下（都不接网关）", default=None)
 
 
 class AssignBodyV0(BaseModel):
@@ -760,7 +760,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     _spec_usable(spec[2])
                 sx = (", spec_id, rated", ", %s, %s", (spec[0], Jsonb(spec[2]))) if spec else ("", "", ())
                 fv = category_forms.assign_values(c, fk, body.form.model_dump() if body.form else {}, mrated, station_id,
-                                                  body.gateway_id) if forms else {}
+                                                  body.gateway_id, bus[1] if bus else None) if forms else {}
                 did = c.execute(
                     "INSERT INTO device (tenant_id, station_id, code, name, kind, model, model_id, gateway_id, bus_id, conn, params, overrides, "
                     f"profile_id, managed_by{sx[0]}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db'{sx[1]}) RETURNING id",
@@ -821,6 +821,9 @@ def config_device_patch(device_id: Annotated[int, Path(description="项目设备
                     g = _gateway(c, sc, d["gateway_id"], lock=True)
                     _writable_gw(g)
                     bus = _bus(c, g[0], bus_code)
+                    if body.bus is not None and category_forms.enabled():   # 换总线：传感器登记的接入方式要和新总线对得上
+                        acc = c.execute("SELECT rated->>'access' FROM device WHERE id = %s", (device_id,)).fetchone()[0]
+                        category_forms.check_access_bus(acc, bus[1])
                 elif body.bus is not None:
                     raise ApiError(422, "设备没接网关，不能选总线", "config_invalid")
                 prof = _profile(c, d["model_id"], body.profile_id if body.profile_id is not None else d["profile_id"], keep=d["profile_id"]) \

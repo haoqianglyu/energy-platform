@@ -4,7 +4,8 @@
 //   电表 rated.phase ∈ 1P / 3P、rated.ext_ct 是布尔；传感器 rated.range = [下限, 上限]，都是数、下限小于上限。
 // 设备（发布第一版点表时要有启用的规格：新建型号自动建默认规格）、温控器（点表要有 5 个标准点，发布时查）新建时后端不多查，只给提示。
 // spec_schema 的必填（required）后端不查，前端挡；空的不带。和表单族固定字段同名的键不重复出。存值按 type：
-//   number 只存有限数（填的不是数就不存，必填时算「还差」）；text 一律存字符串（精度等级填 1 存 "1"）；没有 type 照旧：数字样子的存数，其余存字符串。
+//   number 只存有限数（填的不是数就不存，必填时算「还差」）；text 一律存字符串（精度等级填 1 存 "1"）；choice 从 options 里选（存 value）；
+//   没有 type 照旧：数字样子的存数，其余存字符串。
 export const formsOn = (me) => me?.features?.category_forms === true
 export const PHASE = { '1P': '单相', '3P': '三相' }
 export const THERMOSTAT_POINTS = [['temp_c', '室温'], ['room_sp_c', '设定温度'], ['on_off', '开关'], ['hvac_mode', '模式'], ['fan_speed', '风速']]
@@ -33,7 +34,7 @@ const NUM = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/
 function specVal(v, type) {
   const t = String(v ?? '').trim()
   if (type === 'number') return NUM.test(t) && Number.isFinite(+t) ? +t : ''
-  if (type === 'text') return t
+  if (type === 'text' || type === 'choice') return t
   return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(t) ? +t : t
 }
 

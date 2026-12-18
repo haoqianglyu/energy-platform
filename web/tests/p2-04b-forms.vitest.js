@@ -206,12 +206,13 @@ describe('floorPlan（规则）', () => {
 })
 
 describe('传感器', () => {
-  test('接入方式四选一，两种 LoRa 置灰写「待接入线」；接入方式、测的设备或区域都要', async () => {
+  test('接入方式四选一（两种 LoRa 12/18 放开）；接入方式、测的设备或区域都要；LoRa 直连接网关、挂节点下的不接', async () => {
     const w = await dialog(); await pick(w, 'th_sensor', 6)
-    expect(['rs485', 'ai_channel', 'lora_direct', 'lora_node'].map((k) => $(`sf-access-${k}`).disabled)).toEqual([false, false, true, true])
-    expect($('sf-access-lora_node').closest('label').textContent).toContain('待接入线')
+    expect(['rs485', 'ai_channel', 'lora_direct', 'lora_node'].map((k) => $(`sf-access-${k}`).disabled)).toEqual([false, false, false, false])
+    expect($('sf-access-lora_node').closest('label').textContent).not.toContain('待接入线')
     expect(missing()).toBe('还差：接入方式、测的是哪台设备或区域'); expect($('add-save').disabled).toBe(true)
-    w.vm.$.setupState.fm.access = 'lora_direct'; await settle(); expect(missing()).toContain('接入方式')   // 绕过置灰也拦住
+    w.vm.$.setupState.fm.access = 'lora_direct'; await settle(); expect(missing()).not.toContain('接入方式'); expect($('sf-lora-hint').textContent).toContain('DevEUI')
+    w.vm.$.setupState.fm.access = 'lora_node'; await settle(); expect(missing()).not.toContain('接入方式'); expect($('sf-lora-node-hint')).not.toBe(null)
     expect(choiceValues($('sf-device'))).toEqual(['', '50'])   // 已移出的不列（后端只收在用的）
   })
   test('直连 485：带网关、总线、地址，form = access + measures_device_id', async () => {
@@ -253,9 +254,12 @@ describe('假数据的配入校验（mockDevcfg.checkForm）：温控器、传�
     expect(checkForm('thermostat', { area_id: 2 }, {}, ctx('gw-1'))).toBe(null)
     expect(code(checkForm('thermostat', { area_id: 2, access: 'rs485' }, {}, ctx('gw-1')))).toContain('不收 access')
   })
-  test('传感器：接入方式必填、LoRa 待接入线、485 要网关、通道不接网关、设备或区域至少一个、设备要本项目在用的', () => {
+  test('传感器：接入方式必填、485 / LoRa 直连要网关、通道 / LoRa 节点不接网关、设备或区域至少一个、设备要本项目在用的', () => {
     expect(code(checkForm('sensor', { area_id: 2 }, {}, ctx('gw-1')))).toContain('要选接入方式')
-    expect(code(checkForm('sensor', { access: 'lora_node', area_id: 2 }, {}, ctx(null)))).toContain('待接入线')
+    expect(checkForm('sensor', { access: 'lora_node', area_id: 2 }, {}, ctx(null))).toBe(null)
+    expect(code(checkForm('sensor', { access: 'lora_node', area_id: 2 }, {}, ctx('gw-1')))).toContain('挂在 LoRa 节点下的传感器不直接接网关')
+    expect(code(checkForm('sensor', { access: 'lora_direct', area_id: 2 }, {}, ctx(null)))).toContain('LoRa 直连的传感器要选网关')
+    expect(checkForm('sensor', { access: 'lora_direct', area_id: 2 }, {}, ctx('gw-1'))).toBe(null)
     expect(code(checkForm('sensor', { access: 'wifi', area_id: 2 }, {}, ctx(null)))).toContain('form.access')
     expect(code(checkForm('sensor', { access: 'rs485', area_id: 2 }, {}, ctx(null)))).toContain('要选网关和总线')
     expect(code(checkForm('sensor', { access: 'ai_channel', area_id: 2 }, {}, ctx('gw-1')))).toContain('不直接接网关')

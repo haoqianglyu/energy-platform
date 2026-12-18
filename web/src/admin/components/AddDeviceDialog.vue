@@ -27,7 +27,7 @@ import ThermostatFormFields from './ThermostatFormFields.vue'
 import SensorFormFields from './SensorFormFields.vue'
 import { me } from '../me.js'
 import { specOn } from '../models.js'
-import { formsOn, blankFormFields, wiringOptions, formMissing, formBody, floorPlan } from '../categoryForms.js'
+import { formsOn, blankFormFields, wiringOptions, formMissing, formBody, floorPlan, NO_GATEWAY } from '../categoryForms.js'
 import { canSeeEnergy, useEnergyRefs, blankForm, meterBody, energyErr, kwError, withMultiTotal, DEV_CAP } from '../energy.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
@@ -47,8 +47,8 @@ const agentId = computed(() => props.project.agent?.id)
 const direct = computed(() => props.project.agent?.is_direct === true)
 const defaultOwnership = () => (direct.value ? 'customer' : 'platform')
 // 地址字段跟着总线驱动走：Modbus 要 unit_id、LoRaWAN 要 dev_eui、米家插座要 host（照 siteconf.check_conn）
-// gw = 这台设备接的网关：接在采集模块通道上的传感器不接网关（P2-04b），其余同对话框的网关
-const gw = computed(() => (formKind.value === 'sensor' && fm.value.access === 'ai_channel' ? '' : props.gateway))
+// gw = 这台设备接的网关：接在采集模块通道上、挂在 LoRa 节点下的传感器不接网关（P2-04b），其余同对话框的网关
+const gw = computed(() => (formKind.value === 'sensor' && NO_GATEWAY.includes(fm.value.access) ? '' : props.gateway))
 const busDrv = computed(() => (gw.value ? props.buses.find((b) => b.code === bus.value)?.driver : null))
 const cFields = computed(() => connFields(busDrv.value))
 const cErrs = computed(() => connErrors(busDrv.value, conn.value))

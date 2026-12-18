@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from . import api as A
 from . import authz, codes, listing, model_vis
+from .api_admin_models import spec_enabled
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -82,6 +83,7 @@ class AssetOut(BaseModel):
     online: bool | None = _F("运行状态：已安装且有测点（或是网关）才有值（true 在线 / false 离线），其余为 null")
     last_data_at: str | None = _F("最近数据时间（已安装才有）")
     model: dict = _F("型号 {id, model_no, name}")
+    spec: dict | None = _F("规格 {id, model_no}（开关 MODEL_SPEC 开时才有；台账没记规格为 null）", default=None)
     category: dict = _F("类别 {code, name}")
     brand: dict = _F("品牌 {id, name}")
     agent: dict | None = _F("归属服务商 {id, name}；在库为 null")
@@ -259,6 +261,16 @@ LEFT JOIN LATERAL (SELECT max(ib.ts_recv) AS t FROM ingest_batch ib
 """
 
 
+
+def _asset_sql() -> str:
+    """开关 MODEL_SPEC 开时多带台账记的规格（r[30]、r[31]）；关时和以前一样（老库可能还没有 model_spec 表）。"""
+    if not spec_enabled():
+        return ASSET_SQL
+    return (ASSET_SQL.replace("b.code\nFROM device_asset a", "b.code, ms.id, ms.model_no\nFROM device_asset a", 1)
+            .replace("LEFT JOIN station s ON s.id = a.station_id\n", "LEFT JOIN station s ON s.id = a.station_id\n"
+                     "LEFT JOIN model_spec ms ON ms.id = a.spec_id\n", 1))
+
+
 def _row(r) -> dict:
     return {"id": r[0], "asset_code": r[1], "sn": r[2], "sn_source": r[3], "ownership": r[4], "status": r[5],
             "status_name": STATUS_NAMES[r[5]], "model": {"id": r[6], "model_no": r[7], "name": r[8]},
@@ -267,7 +279,9 @@ def _row(r) -> dict:
             "project": {"id": r[15], "code": r[16], "name": r[17]} if r[15] else None,
             "device_id": r[18], "gateway_id": r[19], "hw": r[20] or {}, "mfg_date": _iso(r[21]), "warranty_until": _iso(r[22]),
             "batch_id": r[23], "note": r[24], "created_at": _iso(r[25]), "updated_at": _iso(r[26]),
-            "last_data_at": _iso(r[27]), "online": r[28]}
+            "last_data_at": _iso(r[27]), "online": r[28],
+            # 这台硬件是哪个规格（开关 MODEL_SPEC 开时才有这个键；没记规格的老台账为 null）
+            **({"spec": {"id": r[30], "model_no": r[31]} if r[30] else None} if len(r) > 31 else {})}
 
 
 def _get(c, sc, aid: int, lock: bool = False) -> dict:
@@ -276,7 +290,7 @@ def _get(c, sc, aid: int, lock: bool = False) -> dict:
     _vis(sc, cond, args)
     if lock:   # 先按范围锁（Codex 建议）：别家的行不参与锁等待
         c.execute("SELECT 1 FROM device_asset a WHERE " + " AND ".join(cond) + " FOR UPDATE", args)
-    r = c.execute(ASSET_SQL + " WHERE " + " AND ".join(cond), args).fetchone()
+    r = c.execute(_asset_sql() + " WHERE " + " AND ".join(cond), args).fetchone()
     if not r:
         raise ApiError(404, "asset not found", "not_found")
     return _row(r)
@@ -343,7 +357,7 @@ ASSET_SORTS = _asset_sorts("a.", "a.id")
 ASSET_SORTS_ONLINE = _asset_sorts("x._", "x._aid")
 
 
-@router.get("/api/admin/assets", tags=[T.ASSETS], response_model=AssetsOut,
+@router.get("/api/admin/assets", tags=[T.ASSETS], response_model=AssetsOut, response_model_exclude_unset=True,   # spec 只在开关开时出现
             summary="设备库列表", responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
 def assets_list(request: Request,
                 status: str | None = Query(None, description="in_stock / allocated / installed / repair / scrapped，"
@@ -406,11 +420,12 @@ def assets_list(request: Request,
         rows = {}
         if ids:
             # 补全行时重新套上可见范围：两次查询之间设备被转给别的服务商，不能把新归属的详情给原服务商看
-            rows = {r[0]: _row(r) for r in c.execute(ASSET_SQL + listing._where(["a.id = ANY(%(ids)s)", *base]), {**args, "ids": ids})}
+            rows = {r[0]: _row(r) for r in c.execute(_asset_sql() + listing._where(["a.id = ANY(%(ids)s)", *base]), {**args, "ids": ids})}
         res["items"] = [rows[i] for i in ids if i in rows]
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=ASSET_FROM, base=base, filters=filt,
                                                  dims={"status": "a.status", "category": "c.code"}, wanted=wanted, args=args)
+    res.setdefault("facets", None)   # 响应排除没设的键（为了 spec 只在开关开时出现），facets 照旧给 null
     return res
 
 
@@ -436,7 +451,7 @@ def _events(c, sc, asset_id: int, sort: str, params: listing.CursorParams) -> di
     return out
 
 
-@router.get("/api/admin/assets/{asset_id}", tags=[T.ASSETS], response_model=AssetDetailOut, summary="设备详情与履历",
+@router.get("/api/admin/assets/{asset_id}", tags=[T.ASSETS], response_model=AssetDetailOut, response_model_exclude_unset=True, summary="设备详情与履历",
             responses=_errs((404, "设备不存在或不在你的范围内")), openapi_extra=_doc())
 def asset_detail(asset_id: Annotated[int, Path(description="资产 id")], request: Request):
     """一台设备的档案和最近 20 条履历（只追加，新的在前）；更早的用 events_next_cursor 翻 /events。范围同列表；范围外的按不存在处理。"""
@@ -488,7 +503,7 @@ def _active_model(c, sc, mid: int):
         raise ApiError(409, "型号不是启用状态（草稿 / 停产，或类别 / 品牌已停用），不能录入设备", "state_changed")
 
 
-@router.post("/api/admin/assets", status_code=201, tags=[T.ASSETS], response_model=AssetOut, summary="单台录入",
+@router.post("/api/admin/assets", status_code=201, tags=[T.ASSETS], response_model=AssetOut, response_model_exclude_unset=True, summary="单台录入",
              responses=_errs((404, "型号不存在"), (409, "型号未启用，或同型号下 SN 已存在"), (422, "日期 / 硬件字段格式不对")),
              openapi_extra=_doc(True))
 def asset_create(body: AssetBody, request: Request):
@@ -729,7 +744,7 @@ def _single(asset_id: int, request: Request, action: str, platform_only: bool, c
         return _get(c, sc, asset_id)
 
 
-@router.post("/api/admin/assets/{asset_id}/repair", tags=[T.ASSETS], response_model=AssetOut, summary="报修",
+@router.post("/api/admin/assets/{asset_id}/repair", tags=[T.ASSETS], response_model=AssetOut, response_model_exclude_unset=True, summary="报修",
              responses=_errs((404, "设备不存在或不在你的范围内"), (409, "已安装（先移出或走更换）、已在维修或已报废")),
              openapi_extra=_doc(True))
 def asset_repair(asset_id: Annotated[int, Path(description="资产 id")], body: NoteBody, request: Request):
@@ -743,7 +758,7 @@ def asset_repair(asset_id: Annotated[int, Path(description="资产 id")], body: 
     return _single(asset_id, request, "repair", False, check, {"note": body.note})
 
 
-@router.post("/api/admin/assets/{asset_id}/return", tags=[T.ASSETS], response_model=AssetOut, summary="修好",
+@router.post("/api/admin/assets/{asset_id}/return", tags=[T.ASSETS], response_model=AssetOut, response_model_exclude_unset=True, summary="修好",
              responses=_errs((404, "设备不存在或不在你的范围内"), (409, "不在维修中")), openapi_extra=_doc(True))
 def asset_return(asset_id: Annotated[int, Path(description="资产 id")], body: NoteBody, request: Request):
     """「维修中」的设备修好：有归属服务商的回「已分配」（原服务商），没有的回「在库」。服务商管理员限本服务商名下的。"""
@@ -756,7 +771,7 @@ def asset_return(asset_id: Annotated[int, Path(description="资产 id")], body: 
     return _single(asset_id, request, "return", False, check, {"note": body.note})
 
 
-@router.post("/api/admin/assets/{asset_id}/scrap", tags=[T.ASSETS], response_model=AssetOut, summary="报废",
+@router.post("/api/admin/assets/{asset_id}/scrap", tags=[T.ASSETS], response_model=AssetOut, response_model_exclude_unset=True, summary="报废",
              responses=_errs((404, "设备不存在"), (409, "已安装（先移出项目）或已报废"), (422, "确认 SN 不对")),
              openapi_extra=_doc(True))
 def asset_scrap(asset_id: Annotated[int, Path(description="资产 id")], body: ScrapBody, request: Request):

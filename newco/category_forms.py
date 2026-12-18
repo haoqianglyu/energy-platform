@@ -6,7 +6,8 @@
 - device 带协议的设备：型号第一次发布点表（草稿 → 启用）时要至少一条启用的规格（model_spec，99zr）；配入可选区域。
 - thermostat 房间温控器：点表要有 device_types.THERMOSTAT_KEYS 这 5 个点（每次发布都查）；配入要选房间（form.area_id）。
 - sensor 传感器：型号要量程 rated.range = [下限, 上限]；配入要接入方式 form.access（存进 device.rated.access）和「测的是哪台设备或区域」
-  （form.measures_device_id / form.area_id 至少一个）。两种 LoRa 接入方式待接入线，先拒。
+  （form.measures_device_id / form.area_id 至少一个）。直连 485、LoRa 直连接网关（选总线和地址，LoRa 的地址是 DevEUI）；
+  接在采集模块通道上、挂在 LoRa 节点下的不接网关（通道在模块 / 节点的测点上指过来）。
 - gateway 网关类：配入不收 form 里的任何字段。
 开关关：以上都不做，接口收到新字段 → 422，响应里不带新列（调用方负责）。
 """
@@ -22,7 +23,8 @@ API_FORM_KINDS = ("meter", "device", "sensor", "gateway")   # 接口能写的表
 PHASES = ("1P", "3P")
 WIRING = {"1P": ("1P2W",), "3P": ("3P3W", "3P4W")}
 ACCESS = ("rs485", "ai_channel", "lora_direct", "lora_node")
-ACCESS_PENDING = ("lora_direct", "lora_node")   # 待接入线（规划第 6 节），先拒
+ACCESS_PENDING: tuple[str, ...] = ()   # 待接入线的接入方式（先拒）；两种 LoRa 12/18 放开（强哥：开了分表单后页面加不了 LoRa 传感器）
+VIA_GATEWAY = ("rs485", "lora_direct")   # 直接接网关：要选网关和总线；其余（ai_channel、lora_node）不接网关
 FORM_FIELDS = {"meter": ("wiring", "ct_ratio", "area_id"), "device": ("area_id",), "thermostat": ("area_id",),
                "sensor": ("access", "measures_device_id", "area_id"), "gateway": ()}
 FORM_RATED_KEYS = ("wiring", "ct_ratio", "access")   # 配入时表单写进 device.rated 的键（现场装法，原位更换换型号时保留）
@@ -79,11 +81,18 @@ def publish_issues(c, form_kind: str | None, model_id: int, model_status: str, c
     return errs
 
 
+def check_access_bus(acc: str | None, bus_driver: str | None) -> None:
+    """传感器接入方式和总线驱动要对得上（配入和改总线都查）：LoRa 直连只能选 LoRaWAN 总线，直连 485 不能选 LoRaWAN 总线。"""
+    if bus_driver is not None and acc in VIA_GATEWAY and (acc == "lora_direct") != bus_driver.startswith("lorawan"):
+        _bad(f"{'LoRa 直连要选 LoRaWAN 总线' if acc == 'lora_direct' else '直连 485 不能选 LoRaWAN 总线'}（所选总线驱动 {bus_driver}）")
+
+
 def _bad(msg: str):
     raise ApiError(422, msg, "config_invalid")
 
 
-def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, station_id: int, gateway_id: str | None) -> dict:
+def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, station_id: int, gateway_id: str | None,
+                  bus_driver: str | None = None) -> dict:
     """配入时按表单族校验 form（调用方已在事务里、已拿站锁）。返回要写到新设备上的列：area_id、measures_device_id、rated（接线方式、变比）。"""
     given = {k for k, v in form.items() if v is not None}
     extra = sorted(given - set(FORM_FIELDS.get(form_kind, ())))
@@ -109,10 +118,12 @@ def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, s
             _bad("传感器要选接入方式 access")
         if acc in ACCESS_PENDING:
             _bad(f"接入方式 {acc} 待接入线，暂不能选")
-        if acc == "rs485" and gateway_id is None:
-            _bad("直连 485 的传感器要选网关和总线")
-        if acc == "ai_channel" and gateway_id is not None:
-            _bad("接在采集模块通道上的传感器不直接接网关；通道在采集模块的测点上指过来（测点计量对象）")
+        if acc in VIA_GATEWAY and gateway_id is None:
+            _bad(f"{'直连 485' if acc == 'rs485' else 'LoRa 直连'}的传感器要选网关和总线")
+        check_access_bus(acc, bus_driver)
+        if acc in ACCESS and acc not in VIA_GATEWAY and gateway_id is not None:
+            _bad(f"{'接在采集模块通道上' if acc == 'ai_channel' else '挂在 LoRa 节点下'}的传感器不直接接网关；"
+                 f"通道在{'采集模块' if acc == 'ai_channel' else 'LoRa 节点'}的测点上指过来（测点计量对象）")
         if form.get("measures_device_id") is None and form.get("area_id") is None:
             _bad("传感器要选测的是哪台设备（measures_device_id）或哪个区域（area_id）")
         out["rated"] = {"access": acc}   # 接入方式存进 device.rated（不进配置包），编辑时回显

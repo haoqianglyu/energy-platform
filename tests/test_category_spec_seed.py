@@ -22,12 +22,13 @@ DSN = os.environ.get("TEST_DB_DSN")
 ROOT = Path(__file__).resolve().parents[1]
 SEED = SEED_DIR / "category-spec-schema.sql"
 SEED_RB = SEED_DIR / "category-spec-schema-rollback.sql"
-RESERVED = {"phase", "ext_ct", "range", *FORM_RATED_KEYS, "load_mpa", "unload_mpa", "target_mpa", "min_speed", "drive"}
+RESERVED = {"phase", "ext_ct", "range", *FORM_RATED_KEYS, "load_mpa", "unload_mpa", "target_mpa", "min_speed"}   # drive 12/18 进空压机（选项）
 # 裁定第 2 节的清单，照裁定表格手抄、不从种子读（种子里中文名、单位写错要在这里失败）：类别 → [(key, 中文名, 单位, 必填, type)]
 EXPECTED_ROWS = {
     "compressor": [("rated_kw", "额定功率", "kW", True, "number"), ("fad_m3min", "额定排气量", "m³/min", True, "number"),
                    ("rated_mpa", "额定排气压力", "MPa", False, "number"), ("sp_kw_per_m3min", "机组比功率", "kW/(m³/min)", False, "number"),
-                   ("cooling", "冷却方式", "", False, "text")],
+                   ("cooling", "冷却方式", "", False, "text"),
+                   ("drive", "驱动方式", "", False, "choice", [("fixed", "定频"), ("vsd", "变频"), ("start_stop", "启停式")])],
     "chiller": [("cap_kw", "额定制冷量", "kW", True, "number"), ("rated_kw", "额定输入功率", "kW", True, "number"),
                 ("cop", "额定 COP", "", False, "number"), ("iplv", "IPLV", "", False, "number"),
                 ("chw_m3h", "冷冻水额定流量", "m³/h", False, "number"), ("cw_m3h", "冷却水额定流量", "m³/h", False, "number"),
@@ -42,7 +43,8 @@ EXPECTED_ROWS = {
     "flow_meter": [("dn_mm", "口径", "mm", False, "number"), ("output", "输出信号", "", False, "text"), ("accuracy", "精度", "", False, "text")],
 }
 # 落库 / 接口返回的形状（键序同种子）
-EXPECTED = {c: [{"key": k, "name": n, "unit": u, "required": r, "type": t} for k, n, u, r, t in rows] for c, rows in EXPECTED_ROWS.items()}
+EXPECTED = {c: [{"key": k, "name": n, "unit": u, "required": r, "type": t, **({"options": [{"value": v, "label": lb} for v, lb in o[0]]} if o else {})}
+                for k, n, u, r, t, *o in rows] for c, rows in EXPECTED_ROWS.items()}
 TEXT_BASELINE = ROOT / "tests" / "fixtures" / "category-forms-off-text.json"
 
 
@@ -179,6 +181,25 @@ class SeedDbTest(unittest.TestCase):
         for r in before:
             want = vfd if r["code"] == "vfd" else r["spec_schema"]
             self.assertEqual(after[r["code"]], {**r, "spec_schema": want}, r["code"])
+
+    def test_old_seed_gets_drive_and_rolls_back(self):
+        """跑过旧版种子（空压机没有 drive）的库：重跑种子只给空压机末尾补上 drive；人工改过的也补，回滚不动人工改过的。"""
+        self.su.execute("UPDATE device_category SET spec_schema = '[]'")
+        self.seed()
+        new = self.schema()["compressor"]
+        old = [f for f in new if f["key"] != "drive"]
+        self.su.execute("UPDATE device_category SET spec_schema = %s WHERE code = 'compressor'", (json.dumps(old),))
+        self.assertEqual(self.seed(), 1)
+        self.assertEqual(self.schema()["compressor"], new)                   # 旧值 + drive = 新种子值
+        self.assertEqual(self.seed(), 0)                                      # 幂等
+        self.seed_rb()
+        self.assertEqual(self.schema()["compressor"], [])                     # 回滚认得出
+        manual = [{"key": "x_kw", "name": "人工", "unit": "kW", "required": False}]
+        self.su.execute("UPDATE device_category SET spec_schema = %s WHERE code = 'compressor'", (json.dumps(manual),))
+        self.seed()
+        self.assertEqual(self.schema()["compressor"], manual + [new[-1]])
+        self.seed_rb()
+        self.assertEqual(self.schema()["compressor"], manual + [new[-1]])     # 认不出 drive 是谁加的：保留
 
     def test_before_99zu_fails_cleanly(self):
         self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "

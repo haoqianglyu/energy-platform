@@ -47,7 +47,8 @@ class PureTest(unittest.TestCase):
         cases = [("meter", {}, None, "接线方式"), ("meter", {"wiring": "3P4W"}, {"phase": "1P"}, "1P2W"),
                  ("meter", {"wiring": "3P4W"}, {"ext_ct": True}, "变比"), ("meter", {"wiring": "1P2W", "ct_ratio": 40}, {"ext_ct": False}, "不收 ct_ratio"),
                  ("meter", {"wiring": "1P2W", "access": "rs485"}, {}, "不收 access"), ("gateway", {"area_id": 1}, None, "不收 area_id"),
-                 ("thermostat", {}, None, "房间"), ("sensor", {}, None, "接入方式"), ("sensor", {"access": "lora_node"}, None, "待接入线"),
+                 ("thermostat", {}, None, "房间"), ("sensor", {}, None, "接入方式"), ("sensor", {"access": "lora_node"}, None, "哪台设备"),
+                 ("sensor", {"access": "lora_direct"}, None, "LoRa 直连的传感器要选网关"),
                  ("sensor", {"access": "rs485"}, None, "网关"), ("sensor", {"access": "ai_channel"}, None, "哪台设备"),
                  ("device", {"measures_device_id": 3}, None, "不收 measures_device_id")]
         for fk, form, rated, msg in cases:
@@ -58,7 +59,23 @@ class PureTest(unittest.TestCase):
         self.assertEqual(av("meter", {"wiring": "3P4W", "ct_ratio": 40}, {"phase": "3P", "ext_ct": True}),
                          {"rated": {"wiring": "3P4W", "ct_ratio": 40}})
         self.assertEqual(av("device", {}), {})
+        # LoRa 两种接入 12/18 放开：直连要网关（有了网关再往下查测的设备），挂节点下的不接网关
+        for form, gw, msg in (({"access": "lora_direct"}, "gw-1", "哪台设备"), ({"access": "lora_node"}, "gw-1", "挂在 LoRa 节点下的传感器不直接接网关")):
+            with self.subTest(form=form), self.assertRaises(ApiError) as e:
+                av("sensor", form, None, gw)
+            self.assertIn(msg, e.exception.detail)
         self.assertEqual(av("meter", {"wiring": "1P2W", "ct_ratio": 40}, {}), {"rated": {"wiring": "1P2W", "ct_ratio": 40}})   # 没填 ext_ct
+        # 接入方式和总线驱动要对得上：LoRa 直连只能选 LoRaWAN 总线，直连 485 不能选 LoRaWAN 总线
+        bd = lambda form, drv: category_forms.assign_values(None, "sensor", form, None, 1, "gw-1", drv)   # noqa: E731
+        for form, drv, msg in (({"access": "lora_direct", "measures_device_id": None}, "modbus_rtu", "LoRa 直连要选 LoRaWAN 总线"),
+                               ({"access": "rs485"}, "lorawan_ug65", "直连 485 不能选 LoRaWAN 总线")):
+            with self.subTest(drv=drv), self.assertRaises(ApiError) as e:
+                bd(form, drv)
+            self.assertIn(msg, e.exception.detail)
+        for form, drv in (({"access": "lora_direct"}, "lorawan_ug65"), ({"access": "rs485"}, "modbus_rtu")):
+            with self.subTest(ok=drv), self.assertRaises(ApiError) as e:
+                bd(form, drv)
+            self.assertIn("哪台设备", e.exception.detail)                           # 驱动对得上：往下走到「测哪台」
 
     def test_admin_me_features(self):
         """关时 features 没有 category_forms 这个键（一字不差），开时是 true。"""
@@ -324,6 +341,23 @@ class CategoryFormsApiDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT area_id FROM device WHERE id = %s", t), (area,))
         self.assertEqual(self.q("SELECT detail->'form' FROM audit_log WHERE action = 'device_config.assign' AND target_id = %s", str(s)),
                          ({"measures_device_id": comp, "rated": {"access": "ai_channel"}},))
+
+    def test_patch_bus_checks_access(self):
+        """改总线也查接入方式：登记成 LoRa 直连的传感器不能换到 Modbus 总线，直连 485 的不能换到 LoRaWAN 总线；开关关时不查。"""
+        st = self.station()
+        gid = f"gw-zz{uuid.uuid4().hex[:6]}"
+        self.q("INSERT INTO gateway (id, tenant_id, station_id, name, status, config_source) VALUES (%s, %s, %s, 'zz', 'active', 'db') RETURNING id",
+               gid, self.tenant, st)
+        for code, drv in (("zz-mb", "modbus_rtu"), ("zz-lw", "lorawan_ug65")):
+            self.q("INSERT INTO gateway_bus (gateway_id, code, driver, params) VALUES (%s, %s, %s, '{}') RETURNING id", gid, code, drv)
+        for acc, bus in (("lora_direct", "zz-mb"), ("rs485", "zz-lw")):
+            d = self.dev(st, f"zz-{uuid.uuid4().hex[:5]}", "sensor")
+            self.q("UPDATE device SET gateway_id = %s, rated = %s WHERE id = %s RETURNING id", gid, json.dumps({"access": acc}), d)
+            with env(True):
+                self.bad(self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{d}", json={"bus": bus}), 422, "LoRaWAN 总线")
+            with env(False):
+                r = self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{d}", json={"bus": bus})
+                self.assertNotIn("LoRaWAN", r.text)                                   # 关时不查（别的检查报什么不管）
 
     # ---------- 规格 × 表单族（MODEL_SPEC × CATEGORY_FORMS 四种组合） ----------
     def test_spec_and_forms_cross(self):

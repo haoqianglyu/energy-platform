@@ -403,9 +403,8 @@ export function checkForm(kind, form, rated, ctx = null) {
   else if (kind === 'sensor') {
     const acc = form.access
     if (acc == null) return bad('传感器要选接入方式 access')
-    if (['lora_direct', 'lora_node'].includes(acc)) return bad(`接入方式 ${acc} 待接入线，暂不能选`)
-    if (ctx && acc === 'rs485' && ctx.gateway == null) return bad('直连 485 的传感器要选网关和总线')
-    if (ctx && acc === 'ai_channel' && ctx.gateway != null) return bad('接在采集模块通道上的传感器不直接接网关；通道在采集模块的测点上指过来（测点计量对象）')
+    if (ctx && ['rs485', 'lora_direct'].includes(acc) && ctx.gateway == null) return bad(`${acc === 'rs485' ? '直连 485' : 'LoRa 直连'}的传感器要选网关和总线`)
+    if (ctx && ['ai_channel', 'lora_node'].includes(acc) && ctx.gateway != null) return bad(`${acc === 'ai_channel' ? '接在采集模块通道上' : '挂在 LoRa 节点下'}的传感器不直接接网关；通道在${acc === 'ai_channel' ? '采集模块' : 'LoRa 节点'}的测点上指过来（测点计量对象）`)
     if (form.measures_device_id == null && form.area_id == null) return bad('传感器要选测的是哪台设备（measures_device_id）或哪个区域（area_id）')
   }
   if (ctx && form.area_id != null && !ctx.areas.has(form.area_id)) return bad(`区域 #${form.area_id} 不存在或不属于本项目`)

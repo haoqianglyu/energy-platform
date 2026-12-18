@@ -47,7 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from pydantic_core import PydanticCustomError
 
 from . import api as A
-from . import authz, category_forms, listing, model_review, model_vis, pollplan, profile_import, profile_lint, registry, twin_site
+from . import authz, category_forms, device_spec, listing, model_review, model_vis, pollplan, profile_import, profile_lint, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -99,13 +99,29 @@ class CategoryOut(BaseModel):
     spec_schema: list[dict] | None = _F("规格额定参数的表单定义（开关开时才有）", default=None)
 
 
+class SpecOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    value: str = _F("存的值（首尾不能有空格：表单提交时会去掉）", min_length=1, max_length=40, pattern=r"^\S(?:.*\S)?$")
+    label: str = _F("显示的文字", min_length=1, max_length=40)
+
+
 class SpecField(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: str = _F("额定参数键名", pattern=r"^[a-z][a-z0-9_]{0,39}$")
     name: str = _F("显示名", min_length=1, max_length=40)
     unit: str = _F("单位", default="", max_length=20)
     required: bool = _F("是否必填", default=False)
-    type: Literal["number", "text"] | None = _F("取值类型：number 只收数，text 一律存字符串；不带 = 数字样子的存数，其余存字符串", default=None)
+    type: Literal["number", "text", "choice"] | None = _F(
+        "取值类型：number 只收数，text 一律存字符串，choice 从 options 里选一个（存 value）；不带 = 数字样子的存数，其余存字符串", default=None)
+    options: list[SpecOption] | None = _F("choice 的选项（1–20 个，value 不重复）；别的类型不收", default=None, max_length=20)
+
+    @model_validator(mode="after")
+    def _choice(self):
+        if (self.type == "choice") != (self.options is not None):
+            raise ValueError("type 是 choice 时要给 options，别的类型不收 options")
+        if self.options is not None and (not self.options or len({o.value for o in self.options}) != len(self.options)):
+            raise ValueError("options 至少一个，value 不能重复")
+        return self
 
 
 class CategoriesOut(BaseModel):
@@ -986,7 +1002,10 @@ def _same_no(c, brand_id: int, model_no: str, owner: int | None) -> str:
 
 
 def _rated_check(c, category_code: str, rated: dict | None):
-    """开关开时按类别的表单族查额定参数必填项（电表的相数、是否外接互感器；传感器的量程）。"""
+    """诊断要算数的参数填了非数字、驱动方式不认识 → 422（和开关无关）；开关开时再按类别的表单族查必填项（电表的相数、是否外接互感器；传感器的量程）。"""
+    errs = device_spec.rated_problems(rated)
+    if errs:
+        raise ApiError(422, "；".join(errs), "validation_failed")
     if category_forms.enabled():
         errs = category_forms.model_issues(_form_kind(c, category_code), rated)
         if errs:
@@ -1539,6 +1558,8 @@ def _check_spec(c, m: dict, v: dict, except_id: int | None = None) -> list[tuple
             hit = _clash(c, m["brand_id"], v["model_no"], owner, specs=True, except_id=except_id)
             if hit:
                 errs.append((409, f"该品牌下已有这个规格型号：{hit}"))
+    if "rated" in v:
+        errs += [(422, e) for e in device_spec.rated_problems(v["rated"])]
     if v.get("variant_id") is not None and not c.execute(
             "SELECT 1 FROM model_variant WHERE id = %s AND model_id = %s AND status = 'active'", (v["variant_id"], m["id"])).fetchone():
         errs.append((422, f"点表用法 {v['variant_id']} 不属于该系列或已停用"))

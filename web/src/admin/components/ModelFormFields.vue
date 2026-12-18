@@ -3,6 +3,7 @@
 // f = blankRated() 的那个对象（父组件持有，这里直接改它的字段）。
 import { computed } from 'vue'
 import { Input } from '@/components/ui/input'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import { PHASE, THERMOSTAT_POINTS, specFields, rangeError } from '../modelForms.js'
 
 const props = defineProps({ kind: { type: String, required: true }, schema: { type: Array, default: () => [] }, f: { type: Object, required: true } })
@@ -38,7 +39,9 @@ const label = 'text-sm font-medium', field = 'flex min-w-0 flex-col gap-1.5'
     <div v-for="s in fields" :key="s.key" :class="field" :data-testid="`mf-spec-${s.key}`">
       <label :class="label" class="break-words" :for="`mf-spec-${s.key}`">{{ s.name }}<span v-if="s.unit" class="font-normal text-muted-foreground">（{{ s.unit }}）</span>
         <span v-if="!s.required" class="font-normal text-muted-foreground">（可空）</span></label>
-      <Input v-if="s.type === 'number'" :id="`mf-spec-${s.key}`" v-model="f.spec[s.key]" type="number" step="any" inputmode="decimal" class="min-w-0 tabular-nums max-md:h-10" />
+      <ChoiceSelect v-if="s.type === 'choice'" :id="`mf-spec-${s.key}`" v-model="f.spec[s.key]" :placeholder="`选${s.name}`" :data-testid="`mf-choice-${s.key}`"
+        :options="[...(s.required ? [] : [['', '不填']]), ...(s.options || []).map((o) => [o.value, o.label])]" />
+      <Input v-else-if="s.type === 'number'" :id="`mf-spec-${s.key}`" v-model="f.spec[s.key]" type="number" step="any" inputmode="decimal" class="min-w-0 tabular-nums max-md:h-10" />
       <Input v-else :id="`mf-spec-${s.key}`" v-model="f.spec[s.key]" maxlength="80" class="min-w-0 max-md:h-10" /></div>
   </div>
 </template>
