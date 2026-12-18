@@ -3675,6 +3675,7 @@
               "kwh": 812.4,
               "meters": 2
             },
+            "computed_at": "2026-12-09T15:20:08+08:00",
             "end": "2026-12-09T15:20:00+08:00",
             "items": [
               {
@@ -3738,6 +3739,12 @@
           "classified": {
             "$ref": "#/components/schemas/Figure",
             "description": "分项合计：已归类（填了大类）的分表之和"
+          },
+          "computed_at": {
+            "description": "什么时候算的（站点时区；预设范围 60 秒内的请求返回同一次结果，时间不变）",
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
           },
           "end": {
             "description": "统计结束（不含；不晚于现在）",
@@ -3831,6 +3838,7 @@
         "required": [
           "station_id",
           "tz",
+          "computed_at",
           "start",
           "end",
           "by",
@@ -19891,6 +19899,7 @@
             "buckets": [
               "2026-12-03T00:00:00+08:00"
             ],
+            "computed_at": "2026-12-09T15:20:08+08:00",
             "end": "2026-12-09T15:20:00+08:00",
             "interval": "day",
             "no_total": false,
@@ -19936,6 +19945,12 @@
             },
             "title": "Buckets",
             "type": "array"
+          },
+          "computed_at": {
+            "description": "什么时候算的（站点时区；预设范围 60 秒内的请求返回同一次结果，时间不变）",
+            "format": "date-time",
+            "title": "Computed At",
+            "type": "string"
           },
           "end": {
             "description": "统计结束（不含；不晚于现在）",
@@ -19985,6 +20000,7 @@
         "required": [
           "station_id",
           "tz",
+          "computed_at",
           "interval",
           "start",
           "end",
