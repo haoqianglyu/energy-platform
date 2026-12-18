@@ -105,10 +105,10 @@ function wheel({ R, w, ri, lugs = 20, lugH = 0.045, rimMat = 'rim', dish = 0.06 
   for (let i = 0; i < 6; i++) { const a = (i + 0.5) / 6 * Math.PI * 2; k.cyl('black', ri * 0.09, ri * 0.09, 0.01, [Math.cos(a) * ri * 0.62, Math.sin(a) * ri * 0.62, dish * 0.5 + 0.012], [Math.PI / 2, 0, 0], 10) }
   return k
 }
-/** 把轮子放到 (x, y, z)；z > 0 一侧翻过来，碟面朝外 */
+/** 把轮子放到 (x, y, z)；z < 0 一侧转 180°，两边碟面都朝外 */
 const placeWheel = (k, wk, x, y, z) => k.merge(wk, M4([x, y, z], [0, z > 0 ? 0 : Math.PI, 0]))
 
-// ---------- 拖拉机（约 70 马力带驾驶室，长 3.9 宽 2.0 高 2.75） ----------
+// ---------- 拖拉机（约 70 马力带驾驶室，含前配重和后悬挂长约 4.5，宽 2.0，高 2.75） ----------
 function tractor() {
   const k = new Kit()
   const rearX = -0.95, frontX = 1.3, Rr = 0.74, Rf = 0.47

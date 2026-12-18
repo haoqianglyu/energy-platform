@@ -17,7 +17,7 @@ function farGround() {
   })
   const map = tex(cv, { repeat: false })
   const m = new THREE.Mesh(new THREE.PlaneGeometry(R * 2, R * 2).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map, roughness: 1 }))
-  m.position.y = -0.08; m.receiveShadow = true
+  m.position.y = -0.08; m.receiveShadow = true; m.name = 'far-ground'
   return m
 }
 
@@ -31,7 +31,7 @@ function nearElevated(x, z) {
 
 export function buildCity() {
   const group = new THREE.Group(); group.name = 'city'
-  group.add(farGround())
+  const far = farGround(); group.add(far)
   const r = rng(99), boxes = [], lights = [], lamps = []
   for (let bx = -R; bx < R; bx += BLOCK) for (let bz = -R; bz < R; bz += BLOCK) {
     // 每个街区切 1–4 栋
@@ -70,5 +70,6 @@ export function buildCity() {
     return p
   }
   group.add(pts(lamps, '255,190,120', 3.5, 0.5))
-  return { group, dispose() { pvMap.dispose(); group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose() }) } }
+  // 远处地面的路网贴图是这里自己画的，要自己释放（光晕贴图是 textures.js 的缓存，由 disposeTextures 统一放）
+  return { group, dispose() { pvMap.dispose(); far.material.map.dispose(); group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose() }) } }
 }
