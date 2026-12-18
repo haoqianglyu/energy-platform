@@ -105,9 +105,10 @@ describe('总览「对不上的数」', () => {
   })
   it('取到过结果以后再失败：旧结果留着，「多久前更新」超时变色', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
-    try { ctl.reply = async () => res([item('a')]); await at(MismatchCard); const ok = $('fresh').html()
-      ctl.reply = async () => { throw Object.assign(new Error('x'), { status: 500 }) }; await vi.advanceTimersByTimeAsync(660000); await settle()
-      expect(w.text()).toContain('标题 a'); expect(ctl.calls.length).toBeGreaterThan(1); expect($('fresh').attributes('data-state') ?? $('fresh').html()).not.toBe(ok); expect($('fresh').text()).toMatch(/1[01] 分钟前/) } finally { vi.useRealTimers() }
+    try { ctl.reply = async () => res([item('a')]); await at(MismatchCard)
+      ctl.reply = async () => { throw Object.assign(new Error('x'), { status: 500 }) }; await vi.advanceTimersByTimeAsync(120000); await settle(); expect($('fresh').attributes('data-state')).toBe('ok')
+      await vi.advanceTimersByTimeAsync(540000); await settle(); expect($('fresh').attributes('data-state')).toBe('dead')
+      expect(w.text()).toContain('标题 a'); expect(ctl.calls.length).toBeGreaterThan(1); expect($('fresh').text()).toMatch(/1[01] 分钟前/) } finally { vi.useRealTimers() }
   })
   it('切站：旧站的条目马上清掉，晚到的响应不写回来', async () => {
     let late; ctl.reply = (sid) => (sid === 1 ? new Promise((r) => { late = r }) : Promise.resolve(res([item('乙')])))
