@@ -23,6 +23,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 })
 import { me } from '../src/admin/me.js'
 import ModelDetail from '../src/admin/views/ModelDetail.vue'
+import { isChoice, setChoice, choiceValues, valOf } from './choice-helper.js'
 
 const WEB = resolve(__dirname, '..') + '/'
 const CSV = readFileSync(WEB + 'tests/fixtures/pointmap-upload.csv', 'utf8')
@@ -43,7 +44,7 @@ async function pickFile(name, text) {
   Object.defineProperty(input, 'files', { value: [new File([text], name, { type: 'text/plain' })], configurable: true })
   input.dispatchEvent(new Event('change')); await settle()
 }
-async function setVal(sel, v) { const e = $(sel); e.value = v; e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); await settle() }
+async function setVal(sel, v) { const e = $(sel); if (isChoice(e)) setChoice(e, v); else { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })) } await settle() }
 async function openUpload() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/models/:id', name: 'model', component: { render: () => null } }, { path: '/:p(.*)*', component: { render: () => null } }] })
   await router.push('/models/1'); await router.isReady()
@@ -171,7 +172,7 @@ test('开：上传面板换带「位」列的模板、说明多一句；预览�
   expect(state()).toEqual({ 5: 'ok', 6: 'ok', 7: 'ok', 8: 'ok', 9: 'blocked', 10: 'blocked', 11: 'blocked', 12: 'blocked' })
   await click('[data-testid=upload-edit-9]')
   expect($('[data-testid=ed-bit]').value).toBe('16')
-  expect([...$('[data-testid=ed-type]').options].map((o) => o.value)).toEqual(['float32', 'uint16', 'int16', 'uint32', 'int32'])
+  expect(choiceValues($('[data-testid=ed-type]'))).toEqual(['float32', 'uint16', 'int16', 'uint32', 'int32'])
   await setVal('[data-testid=ed-bit]', '5'); await click('[data-testid=ed-apply]')
   await click('[data-testid=upload-edit-10]'); await setVal('[data-testid=ed-type]', 'uint16'); await setVal('[data-testid=ed-unit]', ''); await click('[data-testid=ed-apply]')
   await click('[data-testid=upload-edit-11]'); await setVal('[data-testid=ed-bit]', ''); await click('[data-testid=ed-apply]')

@@ -13,6 +13,7 @@ import { ApiError } from '../src/admin/api.js'
 import { me } from '../src/admin/me.js'
 import ProfileImport from '../src/admin/views/ProfileImport.vue'
 import { contextLines, editValue, flagText, sourceLines } from '../src/admin/importReview.js'
+import { isChoice, setChoice, valOf } from './choice-helper.js'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const defer = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b }); return { p, res, rej } }
@@ -31,7 +32,7 @@ async function open() {
   mounted.push(mount({ template: '<router-view />' }, { attachTo: document.body, global: { plugins: [router] } })); await settle()
 }
 const click = async (s) => { $(s).click(); await settle() }
-const type = async (f, v) => { const e = $(`cell-${f}`).querySelector('input, select'); e.value = v; e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); await settle() }
+const type = async (f, v) => { const e = $(`cell-${f}`).querySelector('input, [data-slot=select-trigger]'); if (isChoice(e)) setChoice(e, v); else { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })) } await settle() }
 const submit = async (s) => { $(s).closest('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle() }
 beforeEach(() => {
   me.value = { role: 'platform_admin', caps: { models: { access: 'rw', scope: 'platform' } }, features: { profile_ai_import: true } }
@@ -75,7 +76,7 @@ describe('核对', () => {
     const r = { ...row('电流', 2, { type: c('uint16', 2, { flag: ['low_conf'] }), unit: c('A', 2, { flag: ['low_conf'] }) }), issues: [], point: {} }
     api.importReview = vi.fn(async () => REV({ rows: [r], pending: [P('unit', 's', 0)] })); await open(); await click('review-open-0')
     const tip = (f) => [...$(`cell-${f}`).querySelectorAll('span')].find((e) => e.textContent === 'AI 把握不大').className
-    expect($('cell-type').querySelector('select').value).toBe('uint16'); expect(tip('type')).toContain('text-muted-foreground'); expect($('ok-type')).toBe(null)
+    expect(valOf($('cell-type').querySelector('[data-slot=select-trigger]'))).toBe('uint16'); expect(tip('type')).toContain('text-muted-foreground'); expect($('ok-type')).toBe(null)
     expect(tip('unit')).toContain('--ui-warning'); expect($('ok-unit')).not.toBe(null)
   })
   test('核对一格带着看到的签名；一行几处可以一起核对', async () => {
@@ -122,7 +123,7 @@ describe('核对', () => {
   })
   test('下拉里没有的值（另一遍写的 UINT32）点「改用另一遍的」也选得中', async () => {
     api.importReview = vi.fn(async () => REV({ rows: [REV().rows[0], { ...row('x', 2, { type: c('uint16', 2, { flag: ['disagree'], alt: 'UINT32' }) }), issues: [], point: {} }] }))
-    await open(); await click('review-open-1'); await click('alt-type'); expect($('cell-type').querySelector('select').value).toBe('UINT32')
+    await open(); await click('review-open-1'); await click('alt-type'); expect(valOf($('cell-type').querySelector('[data-slot=select-trigger]'))).toBe('UINT32')
   })
   test('有没保存的修改时刷新页面会拦，没有就不拦', async () => {
     const fire = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }

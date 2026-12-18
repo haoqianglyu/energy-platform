@@ -17,11 +17,12 @@ import { me } from '../src/admin/me.js'
 import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
 import MeterFormFields from '../src/admin/components/MeterFormFields.vue'
 import { checkForm } from '../src/api/mockDevcfg.js'
+import { isChoice, setChoice, choiceLabels, choiceValues, valOf } from './choice-helper.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (t) => document.body.querySelector(`[data-testid="${t}"]`)
-const type = async (t, v) => { const e = $(t); expect(e, t).not.toBeNull(); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); await settle() }
-const opts = (t) => [...$(t).options].map((o) => o.value)
+const type = async (t, v) => { const e = $(t); expect(e, t).not.toBeNull(); if (isChoice(e)) setChoice(e, v); else { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })) } await settle() }
+const opts = (t) => choiceValues($(t))
 const html = () => document.body.innerHTML.replace(/<!--[\s\S]*?-->/g, '').replace(/ style="[^"]*(?:opacity|transform|filter)[^"]*"/g, '')
 
 const FK = { power_meter: 'meter', pump: 'device', th_sensor: 'sensor', edge_gateway: 'gateway' }
@@ -92,7 +93,7 @@ describe('开关开：电表那套', () => {
   beforeEach(() => { on = true; asMe(true) })
   test('三相、外接互感器：接线方式只给三相两种，变比必填；配入带 form；用电配置并在电表表单里', async () => {
     const w = await dialog(); await pick(w, 'power_meter', 2)
-    expect(opts('mf-wiring')).toEqual(['', '3P3W', '3P4W'])
+    expect(opts('mf-wiring')).toEqual(['3P3W', '3P4W'])
     expect($('add-missing').textContent).toBe('还差：接线方式、互感器变比'); expect($('add-save').disabled).toBe(true)
     expect(document.body.querySelectorAll('[data-testid=add-energy]').length).toBe(1); expect($('meter-form').nextElementSibling.dataset.testid).toBe('add-energy')
     await type('mf-wiring', '3P4W'); await type('mf-ct', '0'); expect($('mf-ct-err').textContent).toContain('大于 0'); expect($('add-save').disabled).toBe(true)
@@ -104,8 +105,8 @@ describe('开关开：电表那套', () => {
   })
   test('单相、不外接：接线方式直接选上，不出变比；换成三相型号清掉接线方式', async () => {
     const w = await dialog(); await pick(w, 'power_meter', 3)
-    expect($('mf-wiring').value).toBe('1P2W'); expect($('mf-ct')).toBe(null); expect($('mf-no-ct')).not.toBe(null)
-    w.vm.$.setupState.model = '2'; await settle(); expect($('mf-wiring').value).toBe(''); expect($('add-missing').textContent).toContain('接线方式')
+    expect(valOf($('mf-wiring'))).toBe('1P2W'); expect($('mf-ct')).toBe(null); expect($('mf-no-ct')).not.toBe(null)
+    w.vm.$.setupState.model = '2'; await settle(); expect(valOf($('mf-wiring'))).toBe(''); expect($('add-missing').textContent).toContain('接线方式')
     w.vm.$.setupState.model = '3'; await settle(); expect($('add-missing')).toBe(null)
     $('add-save').click(); await settle()
     expect(lastBody().form).toEqual({ wiring: '1P2W' })
@@ -115,13 +116,13 @@ describe('开关开：电表那套', () => {
     await type('mf-wiring', '3P4W'); await type('mf-ct', '40')
     w.vm.$.setupState.model = '3'; await settle()
     expect($('mf-ct')).toBe(null); expect(String(w.vm.$.setupState.fm.ct_ratio)).toBe('40')   // 前提：藏起来的值真的还在
-    expect($('mf-wiring').value).toBe('1P2W'); expect($('add-missing')).toBe(null); expect($('add-save').disabled).toBe(false)
+    expect(valOf($('mf-wiring'))).toBe('1P2W'); expect($('add-missing')).toBe(null); expect($('add-save').disabled).toBe(false)
     $('add-save').click(); await settle()
     expect(lastBody().form).toEqual({ wiring: '1P2W' })
   })
   test('老型号（没填相数、是否外接）：三种接线方式都给，变比选填', async () => {
     const w = await dialog(); await pick(w, 'power_meter', 4)
-    expect(opts('mf-wiring')).toEqual(['', '1P2W', '3P3W', '3P4W']); await type('mf-wiring', '3P3W')
+    expect(opts('mf-wiring')).toEqual(['1P2W', '3P3W', '3P4W']); await type('mf-wiring', '3P3W')
     expect($('add-missing')).toBe(null); $('add-save').click(); await settle()
     expect(lastBody().form).toEqual({ wiring: '3P3W' })
   })
@@ -141,7 +142,7 @@ describe('开关开：电表那套', () => {
     const at = (phase) => { const w = mount(MeterFormFields, { props: { form: { wiring: '', ct_ratio: '' }, energy: {}, rated: { phase }, refs: {} } }); mounted.push(w); return w }
     expect(at('1P').find('[data-testid=mf-phase]').text()).toBe('型号是单相表')
     expect(at('3P').find('[data-testid=mf-phase]').text()).toBe('型号是三相表')
-    const odd = at('3相'); expect(odd.find('[data-testid=mf-phase]').exists()).toBe(false); expect(odd.findAll('option').length).toBe(4)
+    const odd = at('3相'); expect(odd.find('[data-testid=mf-phase]').exists()).toBe(false); expect(choiceValues(odd.find('[data-testid=mf-wiring]').element)).toHaveLength(3)
   })
 })
 
@@ -149,7 +150,7 @@ describe('开关开：带协议设备那套和其余表单族', () => {
   beforeEach(() => { on = true })
   test('区域选填：选了带 form.area_id，没选不带 form；有电表提示', async () => {
     asMe(true); const w = await dialog(); await pick(w, 'pump', 5)
-    expect(opts('df-area')).toEqual(['', '1', '2']); expect($('df-area').options[2].textContent).toBe('1 号楼 / 1 层'); expect($('df-meter-hint')).not.toBe(null)
+    expect(opts('df-area')).toEqual(['', '1', '2']); expect(choiceLabels($('df-area'))[2]).toBe('1 号楼 / 1 层'); expect($('df-meter-hint')).not.toBe(null)
     expect($('meter-form')).toBe(null); expect($('add-missing')).toBe(null)
     await type('df-area', '2'); expect(w.vm.$.setupState.fm.area_id).toBe('2')
     $('add-save').click(); await settle(); expect(lastBody().form).toEqual({ area_id: 2 })

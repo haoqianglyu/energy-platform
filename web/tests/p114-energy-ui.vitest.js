@@ -21,16 +21,17 @@ import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import MultiTotalConfirm from '../src/admin/components/MultiTotalConfirm.vue'
 import { canSeeEnergy, canEditEnergy, canEditEnergyDict, energyErr, meterBody, batchBody, areaTree, subOptions, multiTotalsOf, multiAsk, askMultiTotal } from '../src/admin/energy.js'
+import { isChoice, setChoice, choiceLabels, valOf } from './choice-helper.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
 const $$ = (s) => [...document.body.querySelectorAll(`[data-testid="${s}"]`)]
-const type = async (s, v) => { const e = $(s); e.value = v; e.dispatchEvent(new Event('input')); await settle() }
-const choose = async (s, v) => { const e = $(s); e.value = String(v); e.dispatchEvent(new Event('change')); await settle() }
+const type = async (s, v) => { const e = $(s); if (isChoice(e)) setChoice(e, v); else { e.value = v; e.dispatchEvent(new Event('input')) } await settle() }
+const choose = async (s, v) => { const e = $(s); if (isChoice(e)) setChoice(e, v); else { e.value = String(v); e.dispatchEvent(new Event('change')) } await settle() }
 const check = async (el, on = true) => { el.checked = on; el.dispatchEvent(new Event('change')); await settle() }
 // 对话框关的时候有退场动画，节点会多留一会儿：按 data-state 判断
 const shown = (s) => { const el = $(s); return !!el && el.getAttribute('data-state') !== 'closed' }
-const opts = (s) => [...$(s).options].map((o) => o.textContent.trim())
+const opts = (s) => choiceLabels($(s))
 // 角色：caps.devices 照后端 authz.py（平台、服务商管理员 rw；fixture 里平台还是 ro，这里按后端改）
 const as = (role, { flag = true, devices } = {}) => {
   const m = fixtureMe(role)
@@ -137,10 +138,10 @@ describe('用电分类页签', () => {
   test('勾总表：大类、细分置灰并清空，提交体不带大类细分', async () => {
     await mnt(EnergyTab, { project: P9 })
     await editRow('meter-a')
-    expect($('ef-cat').value).toBe('hvac'); expect($('ef-sub').value).toBe('1')
+    expect(valOf($('ef-cat'))).toBe('hvac'); expect(valOf($('ef-sub'))).toBe('1')
     await check($('ef-total'))
     expect($('ef-cat').disabled).toBe(true); expect($('ef-sub').disabled).toBe(true)
-    expect($('ef-cat').value).toBe(''); expect($('ef-sub').value).toBe('')
+    expect(valOf($('ef-cat'))).toBe(''); expect(valOf($('ef-sub'))).toBe('')
     $('energy-save').click(); await settle()
     expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { is_total: true })
   })
@@ -150,11 +151,11 @@ describe('用电分类页签', () => {
     expect(opts('ef-sub')).toEqual(['不细分', '主机', '水泵', '本项目冷机（本项目）'])
     expect(opts('ef-cat')).toEqual(['未归类', '暖通空调', '动力'])
     await choose('ef-cat', 'power')
-    expect(opts('ef-sub')).toEqual(['不细分', '空压', '本项目注塑（本项目）']); expect($('ef-sub').value).toBe('')
+    expect(opts('ef-sub')).toEqual(['不细分', '空压', '本项目注塑（本项目）']); expect(valOf($('ef-sub'))).toBe('')
     $('energy-save').click(); await settle()
     expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { category_code: 'power', subitem_id: null })
     await editRow('meter-old')
-    expect(opts('ef-cat')).toContain('办公（已停用）'); expect($('ef-cat').value).toBe('office')
+    expect(opts('ef-cat')).toContain('办公（已停用）'); expect(valOf($('ef-cat'))).toBe('office')
   })
   test('计量对象：只列本项目非电表设备，不列自己；已移出的标出来', async () => {
     await mnt(EnergyTab, { project: P9 })
@@ -180,10 +181,10 @@ describe('用电分类页签', () => {
     await editRow('meter-a')
     $('ef-new-sub').click(); await settle(); await type('ef-sub-name', ' 冷却水 '); $('ef-sub-save').click(); await settle()
     expect(api.createEnergySubitem).toHaveBeenCalledWith(9, { category_code: 'hvac', name: '冷却水' })
-    expect($('ef-sub').value).toBe('1001'); expect(opts('ef-sub')).toContain('冷却水（本项目）')
+    expect(valOf($('ef-sub'))).toBe('1001'); expect(opts('ef-sub')).toContain('冷却水（本项目）')
     $('ef-new-area').click(); await settle(); await type('ef-area-name', '2 层'); await choose('ef-area-parent', 1); $('ef-area-save').click(); await settle()
     expect(api.createEnergyArea).toHaveBeenCalledWith(9, { name: '2 层', kind: 'other', parent_id: 1 })
-    expect($('ef-area').value).toBe('1002'); expect(opts('ef-area')).toContain('1 号楼 / 2 层')
+    expect(valOf($('ef-area'))).toBe('1002'); expect(opts('ef-area')).toContain('1 号楼 / 2 层')
     $('energy-save').click(); await settle()
     expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { subitem_id: 1001, area_id: 1002 })
   })
@@ -431,7 +432,7 @@ describe('对话框里的用电配置字段', () => {
     api.updateEnergyMeter = vi.fn(async () => { throw new ApiError(409, '设备 #50 已有在用的电表 meter-z', 'meter_conflict') })
     await mntCfg()
     $('edit-device').click(); await settle()
-    expect($('edit-energy')).not.toBeNull(); expect($('ef-cat').value).toBe('hvac')
+    expect($('edit-energy')).not.toBeNull(); expect(valOf($('ef-cat'))).toBe('hvac')
     await type('ef-kw', '250'); $('override-save').click(); await settle()
     expect(api.updateConfigDevice).toHaveBeenCalledTimes(1); expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { max_kw: 250 })
     expect($('override-error').textContent).toContain('设备部分已保存到草稿，不能再在这里改（要改请关掉后重新打开）；用电配置没有保存：设备 #50 已有在用的电表 meter-z')

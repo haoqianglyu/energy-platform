@@ -16,6 +16,7 @@ import { mockAdmin } from '../src/api/mock.js'
 import SENT from '../../tests/fixtures/rule_builder_sent.json'   // 搭建页填出来的规则；后端测试拿同一份过格式校验（tests/test_rule_schema.py）
 import CHANGES from '../../tests/fixtures/rule_changes_cases.json'   // 两版之间改了什么：后端（tests/test_admin_rule_versions_db.py）和这里的模拟接口对同一份
 import { diff } from '../src/api/mockRules.js'
+import { isChoice, pickLabel, choiceLabels } from './choice-helper.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
@@ -23,7 +24,7 @@ const $$ = (s) => [...document.body.querySelectorAll(`[data-testid="${s}"]`)]
 const at = (p) => document.body.querySelector(`[data-path="${p}"]`)
 const click = async (el) => { el.click(); await settle() }
 const type = async (el, v, ev = 'input') => { el.value = v; el.dispatchEvent(new Event(ev)); await settle() }
-const pick = async (el, text) => { const o = [...el.options].find((x) => x.textContent === text); expect(o, text).toBeTruthy(); await type(el, o.value, 'change') }
+const pick = async (el, text) => { if (isChoice(el)) { expect(pickLabel(el, text), text).toBe(true); await settle(); return } const o = [...el.options].find((x) => x.textContent === text); expect(o, text).toBeTruthy(); await type(el, o.value, 'change') }
 const wait = async (ms) => { await vi.advanceTimersByTimeAsync(ms); await settle() }
 const P = (key, name, unit) => ({ key, name, unit, range: null, interval_s: 1 })
 const LIB = [{ id: 1, code: 'a', name: '一号压力', states: ['offline'], points: [P('p_outlet', '出口压力', 'MPa'), P('temp', '温度', '℃')] },
@@ -142,9 +143,9 @@ describe('改和存', () => {
   test('多选设备：读数只列共有的；设备已移出、读数没有了，下拉里说明白', async () => {
     const t = { ...FULL.trigger, targets: [1, 99], key: 'gone' }
     rule = R({ draft: draft({ ...FULL, trigger: t, conditions: undefined }) }); await open()
-    expect([...at('trigger.key').options].map((o) => o.textContent)).toEqual(['出口压力', '温度', 'gone（选的设备没有）']); expect($('rule-targets').textContent).toContain('设备 #99（不在本项目）')
+    expect(choiceLabels(at('trigger.key'))).toEqual(['出口压力', '温度', 'gone（选的设备没有）']); expect($('rule-targets').textContent).toContain('设备 #99（不在本项目）')
     await click(at('trigger.targets')); await click([...document.querySelectorAll('[role=checkbox]')].find((b) => b.textContent.includes('二号'))); await wait(800)
-    expect(sent().trigger).toEqual({ ...t, targets: [1, 99, 2] }); expect([...at('trigger.key').options].map((o) => o.textContent)).toEqual(['出口压力', 'gone（选的设备没有）'])
+    expect(sent().trigger).toEqual({ ...t, targets: [1, 99, 2] }); expect(choiceLabels(at('trigger.key'))).toEqual(['出口压力', 'gone（选的设备没有）'])
   })
   test('条件：加、换种类、删；组删空就没了；条件删光整项去掉', async () => {
     rule = R({ draft: draft({ ...FULL, conditions: undefined }) }); await open(); expect($('conds-none')).not.toBeNull()
@@ -162,7 +163,7 @@ describe('改和存', () => {
     await type(at('conditions.items.2.value'), '3.0'); await click($$('cond')[1].querySelector('[aria-label="删掉这一条"]')); expect([0, 1].map((i) => at(`conditions.items.${i}.value`).value)).toEqual(['1', '3.0'])
   })
   test('「触发的那台设备」：只有一台时不给这一项，多台才有', async () => {
-    await open(); const names = () => [...at('conditions.items.1.items.0.device').options].map((o) => o.textContent)
+    await open(); const names = () => choiceLabels(at('conditions.items.1.items.0.device'))
     expect(names()).toEqual(['一号压力', '二号压力']); await click(at('trigger.targets')); await click([...document.querySelectorAll('[role=checkbox]')].find((b) => b.textContent.includes('二号'))); expect(names()[0]).toBe('触发的那台设备')
   })
   test('时间：不失焦，停手也存；打到一半的字不动，失焦才整理', async () => {
@@ -188,7 +189,7 @@ describe('改和存', () => {
     await pick(document.querySelector('[aria-label="几点还是一段时间"]'), '到几点'); await type(at('trigger.at'), '8:30'); await wait(800); expect(sent()).toEqual(SENT.schedule_at)
   })
   test('换条件种类：只留新种类的字段，旧的不带过去', async () => {
-    await open(); const kinds = { 读数: { type: 'compare', op: '<' }, 时间段: { type: 'period', days: 'workday', during: ['08:00', '20:00'] }, 设备状态: { type: 'state', is: 'running' }, 数据新鲜: { type: 'fresh', devices: ['$target'] } }
+    await open(); const kinds = { 时间段: { type: 'period', days: 'workday', during: ['08:00', '20:00'] }, 设备状态: { type: 'state', is: 'running' }, 数据新鲜: { type: 'fresh', devices: ['$target'] }, 读数: { type: 'compare', op: '<' } }   // 读数是现在的种类，放最后：下拉选同一项不算改
     for (const [name, want] of Object.entries(kinds)) { await pick(at('conditions.items.1.items.0.type'), name); await wait(800); expect(sent().conditions.items[1].items[0]).toEqual(want) }
   })
   test.each([['hold.for_s', 3], ['hold.clear_after_s', 2], ['conditions.items.2.within_s', 3]])('时长 %s：删空了框就空着，接着打算新的；失焦还空着才填回缺省', async (p, dflt) => {

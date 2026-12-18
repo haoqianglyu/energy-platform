@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import { api } from '../api.js'
 import { SPEC_STATUS, SPEC_MAX_BATCH, ratedText, ratedLines, parseRated, specModelNo, specKey, specErrText, parseSpecTable } from '../models.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
@@ -79,7 +80,6 @@ function guardPaste(e) { if (pt.text.trim() && !window.confirm('放弃已粘贴�
 
 const label = 'text-sm font-medium'
 const field = 'flex flex-col gap-1.5'
-const sel = 'h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm max-md:h-10 max-md:text-base dark:bg-input/[0.13]'
 const segBtn = (on) => ['h-8 max-md:h-10 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
 </script>
 
@@ -145,10 +145,7 @@ const segBtn = (on) => ['h-8 max-md:h-10 rounded-md px-3 text-sm transition-colo
               <p v-if="rated.e" class="flex items-center gap-1 text-xs text-destructive"><CircleAlert class="size-3.5 shrink-0" />{{ rated.e }}</p>
               <p v-else class="text-xs text-muted-foreground">配入这个规格的设备会抄这份额定参数（整份替换，不和系列合并）。</p></div>
             <div :class="field"><label :class="label" for="sd-variant">点表用法</label>
-              <select id="sd-variant" v-model="sd.f.variant_id" :class="sel" data-testid="sd-variant">
-                <option value="">取系列最新发布的</option>
-                <option v-for="v in vOpts" :key="v.id" :value="v.id">{{ v.name }}（{{ v.code }}）</option>
-              </select></div>
+              <ChoiceSelect id="sd-variant" v-model="sd.f.variant_id" data-testid="sd-variant" :options="[['', '取系列最新发布的'], ...vOpts.map((v) => [v.id, `${v.name}（${v.code}）`])]" /></div>
           </template>
           <div :class="field"><label :class="label" for="sd-sort">排序</label><Input id="sd-sort" v-model="sd.f.sort" inputmode="numeric" class="tabular-nums max-md:h-10 max-md:text-base" data-testid="sd-sort" :aria-invalid="sortBad || undefined" /></div>
           <div v-if="sd.old && !isDef" :class="[field, 'sm:col-span-2']"><span :class="label">状态</span>

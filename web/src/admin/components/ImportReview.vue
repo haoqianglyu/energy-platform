@@ -9,6 +9,7 @@ import { Check, ChevronDown, CircleAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import TickBox from './TickBox.vue'
 import { api } from '../api.js'
 import { me } from '../me.js'
@@ -111,7 +112,6 @@ async function saveDraft() {
   finally { busy.value = '' }
 }
 const inputCls = 'h-10 min-w-0 text-base md:h-9 md:text-sm'
-const selCls = 'h-10 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-base md:h-9 md:text-sm dark:bg-input/[0.13]'
 </script>
 
 <template>
@@ -157,8 +157,8 @@ const selCls = 'h-10 w-full min-w-0 rounded-md border border-input bg-transparen
             <p v-if="r.point && st !== 'skip'" class="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="point-text">存进点表：{{ pointText(r.point) }}</p>
             <div v-for="[f, label] in FIELDS" :key="f" class="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-start gap-x-2 gap-y-1" :data-testid="`cell-${f}`" @focusin="focus = f">
               <label :for="`c-${i}-${f}`" class="pt-2 text-sm text-muted-foreground">{{ label }}</label>
-              <select v-if="choices(f, ext)" :id="`c-${i}-${f}`" v-model="form[f]" :class="selCls" :disabled="!!busy"><option value="">（空）</option>
-                <option v-for="o in choices(f, ext, cellOf(r, f).v, cellOf(r, f).alt)" :key="o" :value="o">{{ f === 'rw' ? RW_NAME[o] || o : o }}</option></select>
+              <ChoiceSelect v-if="choices(f, ext)" :id="`c-${i}-${f}`" v-model="form[f]" :disabled="!!busy" :data-testid="`c-sel-${f}`"
+                :options="[['', '（空）'], ...choices(f, ext, cellOf(r, f).v, cellOf(r, f).alt).map((o) => [o, f === 'rw' ? RW_NAME[o] || o : o])]" />
               <Input v-else :id="`c-${i}-${f}`" v-model="form[f]" :class="[inputCls, f !== 'name' && 'font-mono']" maxlength="200" :list="f === 'key' ? 'review-keys' : undefined" autocapitalize="off" :disabled="!!busy" />
               <div class="col-start-2 flex min-w-0 flex-col gap-1 text-xs empty:hidden">
                 <span v-if="f === 'key' && keyName(form.key)" class="text-muted-foreground">{{ keyName(form.key) }}</span>

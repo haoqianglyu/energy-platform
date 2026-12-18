@@ -20,6 +20,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 })
 import { me } from '../src/admin/me.js'
 import ModelDetail from '../src/admin/views/ModelDetail.vue'
+import { isChoice, setChoice, valOf } from './choice-helper.js'
 
 const WEB = resolve(__dirname, '..') + '/'
 const CSV = readFileSync(WEB + 'tests/fixtures/pointmap-upload.csv', 'utf8')
@@ -127,7 +128,7 @@ async function pickFile(name, text) {
   Object.defineProperty(input, 'files', { value: [file], configurable: true })
   input.dispatchEvent(new Event('change')); await settle()
 }
-async function setVal(sel, v) { const e = $(sel); e.value = v; e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); await settle() }
+async function setVal(sel, v) { const e = $(sel); if (isChoice(e)) setChoice(e, v); else { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })) } await settle() }
 async function openUpload() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/models/:id', name: 'model', component: { render: () => null } }, { path: '/:p(.*)*', component: { render: () => null } }] })
   await router.push('/models/1'); await router.isReady()
@@ -164,7 +165,7 @@ test('上传有问题的 CSV：逐行标出，没放进点表的行挡住保存�
   expect(Object.keys(state())).toEqual(['6', '7', '8', '9'])
   // 改第 9 行地址、第 8 行类型、第 7 行地址（每次改完重新预演）
   await click('[data-testid=upload-edit-9]'); await setVal('[data-testid=ed-addr]', '0x0020'); await click('[data-testid=ed-apply]')
-  await click('[data-testid=upload-edit-8]'); expect($('[data-testid=ed-type]').value).toBe('int32'); await setVal('[data-testid=ed-type]', 'uint16'); await click('[data-testid=ed-apply]')
+  await click('[data-testid=upload-edit-8]'); expect(valOf($('[data-testid=ed-type]'))).toBe('int32'); await setVal('[data-testid=ed-type]', 'uint16'); await click('[data-testid=ed-apply]')
   expect(saveBtn().disabled).toBe(true)
   await click('[data-testid=upload-edit-7]'); await setVal('[data-testid=ed-addr]', '48'); await click('[data-testid=ed-apply]')
   expect(api.profilePlan).toHaveBeenCalledTimes(4)
@@ -189,7 +190,7 @@ test('改一行：选了测点键自动带出字典单位；取消不预演', as
   await setVal('[data-testid=ed-key]', 'i_a')
   expect($('[data-testid=ed-unit]').value).toBe('A')
   const n = api.profilePlan.mock.calls.length
-  await click('[data-testid=upload-form-6] button[type=button]')
+  await click('[data-testid=upload-form-6] button[type=button]:not([data-slot=select-trigger])')
   expect($('[data-testid=upload-form-6]')).toBeNull()
   expect(api.profilePlan.mock.calls.length).toBe(n)
 })

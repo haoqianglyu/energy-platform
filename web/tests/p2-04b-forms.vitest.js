@@ -16,10 +16,11 @@ import { me } from '../src/admin/me.js'
 import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
 import { floorPlan, BATCH_MAX } from '../src/admin/categoryForms.js'
 import { checkForm } from '../src/api/mockDevcfg.js'
+import { isChoice, setChoice, choiceLabels, choiceValues, valOf } from './choice-helper.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (t) => document.body.querySelector(`[data-testid="${t}"]`)
-const type = async (t, v) => { const e = $(t); expect(e, t).not.toBeNull(); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); await settle() }
+const type = async (t, v) => { const e = $(t); expect(e, t).not.toBeNull(); if (isChoice(e)) setChoice(e, v); else { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })) } await settle() }
 const click = async (t) => { const e = $(t); expect(e, t).not.toBeNull(); e.click(); await settle() }
 const missing = () => $('add-missing')?.textContent || ''
 
@@ -76,7 +77,7 @@ describe('温控器：一台', () => {
   test('房间必选；选了带 form.area_id（转数字），其余同公共部分', async () => {
     const w = await dialog(); await pick(w, 'room_thermostat', 8)
     expect($('form-pending')).toBe(null); expect(missing()).toBe('还差：房间'); expect($('add-save').disabled).toBe(true)
-    expect([...$('tf-room').options].map((o) => o.textContent)).toEqual(['选房间（区域）', '1 号楼', '1 号楼 / 1 层', '1 号楼 / 3 层', '1 号楼 / 3 层 / 301', '1 号楼 / 3 层 / 302', '1 号楼 / 3 层 / 303'])
+    expect(choiceLabels($('tf-room'))).toEqual(['1 号楼', '1 号楼 / 1 层', '1 号楼 / 3 层', '1 号楼 / 3 层 / 301', '1 号楼 / 3 层 / 302', '1 号楼 / 3 层 / 303'])
     await type('tf-room', '32'); expect($('add-missing')).toBe(null); expect($('add-save').textContent).toBe('配入草稿')
     $('add-save').click(); await settle()
     expect(calls()).toEqual([{ code: 'x-1', name: 'FCU 名称', ...BASE, conn: { unit_id: 7 }, form: { area_id: 32 } }])
@@ -211,7 +212,7 @@ describe('传感器', () => {
     expect($('sf-access-lora_node').closest('label').textContent).toContain('待接入线')
     expect(missing()).toBe('还差：接入方式、测的是哪台设备或区域'); expect($('add-save').disabled).toBe(true)
     w.vm.$.setupState.fm.access = 'lora_direct'; await settle(); expect(missing()).toContain('接入方式')   // 绕过置灰也拦住
-    expect([...$('sf-device').options].map((o) => o.value)).toEqual(['', '50'])   // 已移出的不列（后端只收在用的）
+    expect(choiceValues($('sf-device'))).toEqual(['', '50'])   // 已移出的不列（后端只收在用的）
   })
   test('直连 485：带网关、总线、地址，form = access + measures_device_id', async () => {
     const w = await dialog(); await pick(w, 'th_sensor', 6)
@@ -229,7 +230,7 @@ describe('传感器', () => {
   test('用电分类关：没有区域下拉，测的设备单独拉在用设备', async () => {
     asMe(false); const w = await dialog(); await pick(w, 'th_sensor', 6)
     expect($('sf-area')).toBe(null); expect(api.energyAreas).not.toHaveBeenCalled()
-    expect(api.configDevices).toHaveBeenCalledWith(9, { status: 'active', page: 1, page_size: 100 }); expect([...$('sf-device').options].map((o) => o.value)).toEqual(['', '50'])
+    expect(api.configDevices).toHaveBeenCalledWith(9, { status: 'active', page: 1, page_size: 100 }); expect(choiceValues($('sf-device'))).toEqual(['', '50'])
     expect($('sf-device-cap')).toBe(null)   // 列全了不提示
   })
   test('在用设备多于 100 台：提示只列出前 100 台，按位号搜到的加进下拉（Codex r1 建议）', async () => {
@@ -239,7 +240,7 @@ describe('传感器', () => {
     expect($('sf-device-cap').textContent).toContain('只列出前 100 台，找不到请按位号或名称搜一下')
     await type('sf-device-q', 'ch-77'); await click('sf-device-find')
     expect(api.configDevices).toHaveBeenLastCalledWith(9, { q: 'ch-77', page: 1, page_size: 100 })
-    expect([...$('sf-device').options].map((o) => o.value)).toEqual(['', '50', '77']); expect($('sf-device-note').textContent).toBe('找到 1 台，已加进下拉')
+    expect(choiceValues($('sf-device'))).toEqual(['', '50', '77']); expect($('sf-device-note').textContent).toBe('找到 1 台，已加进下拉')
   })
 })
 

@@ -5,6 +5,7 @@ import { ref, reactive, computed, watch } from 'vue'
 import { FileUp, Download, CircleAlert, CircleCheck, Pencil } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import TickBox from './TickBox.vue'
 import FileDropZone from './FileDropZone.vue'
 import { api, errText } from '../api.js'
@@ -91,7 +92,6 @@ async function apply() {
 // 选了测点键就把字典单位填上（只在单位还空着或者跟着上一个键时）
 watch(() => ed.f.key, (k, o) => { if (ed.row != null && KEYS[k] && (!ed.f.unit || ed.f.unit === KEYS[o]?.[0])) ed.f.unit = KEYS[k][0] })
 const inputCls = 'h-10 text-base md:h-9 md:text-sm'
-const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-base md:h-9 md:text-sm dark:bg-input/[0.13]'
 </script>
 
 <template>
@@ -141,11 +141,11 @@ const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-bas
           </div>
           <ul v-if="x.problems.length" class="flex flex-col gap-0.5 text-xs" :class="x.included ? 'text-[var(--ui-warning)]' : 'text-destructive'"><li v-for="p in x.problems" :key="p">{{ x.included ? '发布前要改：' : '' }}{{ p }}</li></ul>
           <form v-if="ed.row === x.r.row" class="grid grid-cols-2 gap-2 sm:grid-cols-3" :data-testid="`upload-form-${x.r.row}`" @submit.prevent="apply">
-            <label class="flex flex-col gap-1 text-xs">功能码<select v-model="ed.f.fc" :class="selCls" data-testid="ed-fc"><option value="">不填（03）</option><option value="03">03</option><option value="04">04</option><option v-if="!['', '03', '04'].includes(ed.f.fc)" :value="ed.f.fc">{{ ed.f.fc }}</option></select></label>
+            <label class="flex flex-col gap-1 text-xs">功能码<ChoiceSelect v-model="ed.f.fc" data-testid="ed-fc" :options="[['', '不填（03）'], ['03', '03'], ['04', '04'], ...(['', '03', '04'].includes(ed.f.fc) ? [] : [[ed.f.fc, ed.f.fc]])]" /></label>
             <label class="flex flex-col gap-1 text-xs">地址<Input v-model="ed.f.addr" :class="inputCls" class="font-mono" placeholder="0x1001 或 4097" data-testid="ed-addr" /></label>
             <label class="flex flex-col gap-1 text-xs">平台测点键<Input v-model="ed.f.key" :class="inputCls" class="font-mono" list="upload-keys" data-testid="ed-key" /></label>
             <label class="flex flex-col gap-1 text-xs">单位<Input v-model="ed.f.unit" :class="inputCls" data-testid="ed-unit" /></label>
-            <label class="flex flex-col gap-1 text-xs">数据类型<select v-model="ed.f.type" :class="selCls" data-testid="ed-type"><option v-for="t in types" :key="t" :value="t">{{ t }}</option><option v-if="!types.includes(ed.f.type)" :value="ed.f.type">{{ ed.f.type || '（空）' }}（暂不支持）</option></select></label>
+            <label class="flex flex-col gap-1 text-xs">数据类型<ChoiceSelect v-model="ed.f.type" data-testid="ed-type" :options="[...types.map((t) => [t, t]), ...(types.includes(ed.f.type) ? [] : [[ed.f.type, `${ed.f.type || '（空）'}（暂不支持）`]])]" /></label>
             <label class="flex flex-col gap-1 text-xs">倍率<Input v-model="ed.f.scale" :class="inputCls" inputmode="decimal" placeholder="1" data-testid="ed-scale" /></label>
             <label v-if="ext" class="flex flex-col gap-1 text-xs">位（0–15，不按位取值就空着）<Input v-model="ed.f.bit" :class="inputCls" inputmode="numeric" placeholder="空" data-testid="ed-bit" /></label>
             <div class="col-span-2 flex justify-end gap-2 sm:col-span-3"><Button type="button" variant="outline" class="h-10" @click="ed.row = null">取消</Button><Button type="submit" class="h-10" :disabled="!!busy" data-testid="ed-apply">改好了，重新检查</Button></div>
