@@ -78,14 +78,17 @@ power.setOption(baseOption(POWER, "kW", 0, v => Math.ceil(v.max / 10) * 10));
 press.setOption(baseOption(PRESS, "MPa", 0.4, 0.9));
 addEventListener("resize", () => { power.resize(); press.resize(); });
 
+let reqSeq = 0, applied = 0;   // 换时间窗、2 秒定时刷新可能重叠：比已画的旧、或时间窗已换掉的响应不画
 async function refresh() {
+  const my = ++reqSeq;
   const minutes = document.getElementById("win").dataset.value;
   const keys = [...POWER, ...PRESS].map(d => d[0]).join(",");
   try {
     const [s, l] = await Promise.all([
       fetch(`/api/series?points=${keys}&minutes=${minutes}`).then(r => r.json()),
       fetch(`/api/latest`).then(r => r.json())]);
-    if (document.getElementById("win").dataset.value !== minutes) return;   // 等的时候换了时间窗：这份旧数据不画
+    if (my < applied || document.getElementById("win").dataset.value !== minutes) return;
+    applied = my;
     // 质量非 GOOD 的点不画（显示为断线）
     const toData = k => (s.series[k]?.data || []).map(([t, v, q]) => [t, q === "GOOD" ? v : null]);
     power.setOption({ series: POWER.map(([k]) => ({ data: toData(k) })) });
@@ -97,6 +100,7 @@ async function refresh() {
     const last = l.length ? new Date(Math.max(...l.map(r => Date.parse(r.time)))) : null;
     document.getElementById("status").textContent = last ? `最新数据 ${last.toLocaleTimeString()}，每 2 秒刷新` : "暂无数据";
   } catch (e) {
+    if (my < applied) return;
     document.getElementById("status").textContent = "请求失败：" + e;
   }
 }

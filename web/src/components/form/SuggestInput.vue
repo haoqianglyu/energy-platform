@@ -23,6 +23,7 @@ const shown = computed(() => {
 const isOpen = computed(() => open.value && shown.value.length > 0)
 const inputEl = () => wrap.value?.querySelector('input')
 // 方向键选到的项滚进可见范围
+watch(shown, (l) => { if (active.value >= l.length) active.value = -1 })   // 选项变少（如网关状态刷新）时别指到不存在的项
 watch(active, (i) => { if (i >= 0) nextTick(() => document.getElementById(`${listId}-${i}`)?.scrollIntoView?.({ block: 'nearest' })) })
 function show() { const el = inputEl(); if (!el || el.disabled || el.readOnly || el.closest('fieldset[disabled]')) return; open.value = true }
 function hide() { open.value = false; typed.value = false; active.value = -1 }
@@ -37,7 +38,7 @@ function onKey(e) {
     if (!isOpen.value) { show(); active.value = e.key === 'ArrowDown' ? 0 : shown.value.length - 1; return }
     const n = shown.value.length
     active.value = e.key === 'ArrowDown' ? (active.value + 1) % n : (active.value <= 0 ? n - 1 : active.value - 1)
-  } else if (e.key === 'Enter' && isOpen.value && active.value >= 0) {
+  } else if (e.key === 'Enter' && isOpen.value && shown.value[active.value]) {
     e.preventDefault(); pick(shown.value[active.value])
   } else if (e.key === 'Escape' && isOpen.value) {
     e.stopPropagation(); hide()                                   // 只收提示，不关外面的对话框

@@ -16,14 +16,18 @@ const FILES = [...walk(SRC), ...walk(join(WEB, 'public')), join(WEB, 'index.html
 // 输入框的 list= 属性（静态、:list、v-bind:list）也算；ListPager / SortHead 的 :list="…" 是组件自己的属性，按标签名放过
 // 标签名区分大小写：<Select> / <SelectItem> 是 reka 组件（ChoiceSelect 里用），只拦小写或全大写的原生标签
 const TAGS = /<(select|option|optgroup|datalist|SELECT|OPTION|OPTGROUP|DATALIST)[\s>/]|(createElement|\bh)\(\s*['"](select|option|optgroup|datalist)['"]/
-const LIST_ATTR = /<input\b[^>]*\s(:|v-bind:)?list\s*=/i
-const NATIVE = { test: (l) => TAGS.test(l) || LIST_ATTR.test(l) }
+// 整个文件上查（属性可能换行写在标签后几行）；[^>] 能跨行
+const LIST_ATTR = /<input\b[^>]*?\s(?::|v-bind:)?list\s*=/gi
+const NATIVE = { test: (l) => TAGS.test(l) }
+const lineOf = (s, i) => s.slice(0, i).split('\n').length
 
 test('两个前端里没有原生 select / option / optgroup / datalist', () => {
   assert.ok(FILES.some((f) => f.endsWith('verify.html')) && FILES.some((f) => f.includes('/admin/')) && FILES.some((f) => f.includes('/views/')))
   const bad = []
   for (const f of FILES) {
-    strip(readFileSync(f, 'utf8')).split('\n').forEach((l, i) => { if (NATIVE.test(l)) bad.push(`${relative(WEB, f)}:${i + 1}`) })
+    const s = strip(readFileSync(f, 'utf8'))
+    s.split('\n').forEach((l, i) => { if (NATIVE.test(l)) bad.push(`${relative(WEB, f)}:${i + 1}`) })
+    for (const m of s.matchAll(LIST_ATTR)) bad.push(`${relative(WEB, f)}:${lineOf(s, m.index)}`)
   }
   assert.deepEqual(bad, [], `换成 ChoiceSelect / SuggestInput：\n${bad.join('\n')}`)
 })
