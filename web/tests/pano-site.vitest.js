@@ -50,7 +50,6 @@ test('厂区设施都挂进了场景：建筑、屋面、标识、堆场、邻�
   const has3 = (x, y, z, t = 0.1) => yp3.some(([a, b, c]) => Math.abs(a - x) < t && Math.abs(b - y) < t && Math.abs(c - z) < t)
   const bz1 = SITE.bounds[3]
   for (const [x, z] of SITE.poly) expect(has(yp, x, z), `围墙角 ${x},${z}`).toBe(true)
-  expect(has3(edgeX(100), 2.4, 100, 0.25), '左边那道围墙没有斜到沿街的墙角').toBe(true)
   const firstCut = Math.min(...GATES.map((g) => g.x - g.w / 2))
   expect(has3(firstCut, 2.3, bz1), '沿街栏杆（顶边）').toBe(true)
   for (const g of GATES) expect(has3(g.x + g.w / 2, 1.45, bz1 - 0.15) && has3(g.x - g.w / 2 + 0.5, 1, bz1 - 1.5, 0.3), `门 ${g.id}：伸缩门、道闸`).toBe(true)
@@ -305,6 +304,8 @@ test('停车场：车位都在斜边以内，不压绿岛、路灯、树，互�
     const car = cornersOf(s, 1.9, 4.6)
     for (const p of [...lampPoints(), ...treePoints()]) { const e = 0.2; expect(cross(car, [[p.x - e, p.z - e], [p.x + e, p.z - e], [p.x + e, p.z + e], [p.x - e, p.z + e]]), `${at} 的车碰到 ${p.x.toFixed(1)},${p.z.toFixed(1)}`).toBe(false) }
   })
+  const [q0, q1, q2, q3] = PARKING.carport
+  expect(slots.filter((p) => p.x > q0 && p.x < q1 && p.z > q2 && p.z < q3).length, '光伏车棚下面的车位').toBeGreaterThan(40)
   const first = (z) => Math.min(...slots.filter((s) => s.r === Math.PI / 2 && Math.abs(s.z - z) < 0.1).map((s) => s.x))
   expect(first(21)).toBeLessThan(first(-55) - 10)
   // 真摆进场景的车也都在里面
@@ -353,4 +354,13 @@ test('主厂房正面的红色 V 标后面没有窗带穿过去', () => {
     }
   })
   expect(n).toBeGreaterThan(10); s.dispose()
+})
+
+test('左边围墙每一段都在斜线上', () => {
+  const s = buildSite({ hi: false }), yard = s.root.getObjectByName('yard'); s.root.updateMatrixWorld(true)
+  for (const z of [-90, -45, 0, 45, 90]) {
+    const hit = new THREE.Raycaster(new THREE.Vector3(edgeX(z) - 3, 1.2, z), new THREE.Vector3(1, 0, 0), 0, 6).intersectObject(yard, true)[0]
+    expect(hit, `z=${z} 没有围墙`).toBeTruthy(); expect(Math.abs(hit.point.x - edgeX(z)), `z=${z}`).toBeLessThan(0.3)
+  }
+  s.dispose()
 })

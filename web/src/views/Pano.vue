@@ -107,7 +107,7 @@ onBeforeUnmount(() => {
 
 // 手机机位条是横滑的：换机位后把当前那个按钮滚到看得见的地方
 const shotsBar = ref(null)
-watch(shot, () => { const bar = shotsBar.value, on = bar?.querySelector('.on'); if (on) bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' }) }, { flush: 'post' })
+watch([shot, shotsBar], () => { const bar = shotsBar.value, on = bar?.querySelector('.on'); if (on) bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' }) }, { flush: 'post' })
 function go(id) { shot.value = id; stage.value?.setShot(id) }
 </script>
 

@@ -139,8 +139,10 @@ function buildStage(canvas, tier, pixelRatio, track) {
   const setFov = (f) => { camera.userData.fov = f; camera.fov = f * fovK; camera.updateProjectionMatrix() }
   function lookAt(p, t) { camera.position.set(...p); controls.target.set(...t); controls.update() }
   const view = (id) => { const s = SHOTS[id]; return s && camera.aspect < 1 && s.tall ? { ...s, ...s.tall } : s } // 竖屏有自己的构图就用它
+  let curShot = null, upright = null   // 当前机位（用户拖动过就不算了）；现在是不是竖屏
   function setShot(id, { instant = false } = {}) {
     const s = view(id); if (!s) return
+    curShot = id
     setOpen(s.open || [])
     if (instant) { lookAt(s.pos, s.target); setFov(s.fov || 40); for (const st of roofState.values()) st.open = st.target; return }
     const from = { pos: camera.position.toArray(), target: controls.target.toArray(), fov: camera.userData.fov || 40 }
@@ -148,6 +150,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
   }
   /** 连续飞行（M1 录屏用）：按 FLIGHT 里的关键帧走一遍 */
   function fly(onDone) {
+    curShot = null
     const k0 = view(FLIGHT[0].shot)
     lookAt(k0.pos, k0.target); setFov(k0.fov || 40); setOpen(k0.open || [])
     for (const st of roofState.values()) st.open = st.target
@@ -187,7 +190,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     return { pos: [tx + dx * Math.cos(a) - dz * Math.sin(a), s.pos[1], tz + dx * Math.sin(a) + dz * Math.cos(a)], target: s.target }
   }
   function orbitDrift(s, t) { const d = driftPos(s, t); lookAt(d.pos, d.target) }
-  controls.addEventListener('start', () => { const d = flight?.onDone; flight = null; d?.() })   // 用户拖动打断飞行：也算飞完，等着的人别挂住
+  controls.addEventListener('start', () => { curShot = null; const d = flight?.onDone; flight = null; d?.() })   // 用户拖动打断飞行：也算飞完，等着的人别挂住
 
   // 阴影相机跟着视点走（近处阴影清楚，远处也有）
   const snap = new THREE.Vector3()
@@ -206,8 +209,10 @@ function buildStage(canvas, tier, pixelRatio, track) {
     const w = canvas.clientWidth, h = canvas.clientHeight
     if (!w || !h) return
     renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h
-    fovK = camera.aspect < 1 ? Math.min(1.6, 0.75 / camera.aspect) : 1; setFov(camera.userData.fov || 40)
+    fovK = camera.aspect < 1 ? Math.min(1.6, Math.max(1, 0.75 / camera.aspect)) : 1; setFov(camera.userData.fov || 40)
     renderer.getDrawingBufferSize(size); bloom.resolution.set(size.x / 2, size.y / 2)
+    const was = upright; upright = camera.aspect < 1
+    if (was !== null && was !== upright && SHOTS[curShot]?.tall) setShot(curShot, { instant: true })   // 转屏：换成那一套构图
   }
   let manual = false   // 录屏：逐帧推进（固定步长），画面和实时一样，只是不受机器快慢影响
   function frame(dt) {
@@ -239,7 +244,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
     onFrame(f) { frameCbs.push(f); return () => { frameCbs = frameCbs.filter((x) => x !== f) } },
     /** 最近 2 秒平均帧率 */
     fps() { const n = frames.length; if (n < 2) return 0; const now = frames[n - 1]; let i = n - 1; while (i > 0 && now - frames[i - 1] < 2000) i--; return ((n - 1 - i) * 1000) / Math.max(1, now - frames[i]) },
-    info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures } },
+    info() { return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries, tex: renderer.info.memory.textures, samples: rt.samples } },
     dispose() {
       cancelAnimationFrame(raf); controls.dispose(); alive = false; dropGlb?.()
       site.dispose(); disposeMachines(); disposeTextures()

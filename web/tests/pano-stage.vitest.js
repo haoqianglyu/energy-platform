@@ -124,7 +124,7 @@ test('车间动画只在揭顶看得见时更新', () => {
 
 test('竖屏（手机）：写了 tall 的机位用竖屏构图，没写的照旧；横屏都用原来的', () => {
   const at = (st, id) => { st.setShot(id, { instant: true }); return [st.camera.position, st.controls.target].map((v) => v.toArray().map((n) => +n.toFixed(3))) }
-  const tall = Object.entries(SHOTS).filter(([, s]) => s.tall); expect(tall.length).toBeGreaterThan(0)
+  const tall = Object.entries(SHOTS).filter(([, s]) => s.tall); expect(tall.map(([id]) => id).sort()).toEqual(['court', 'paint', 'top'])
   const wide = createStage(cv(), { tier: 'low' })
   for (const [id, s] of tall) expect(at(wide, id)).toEqual([s.pos, s.target])
   wide.dispose()
@@ -132,5 +132,20 @@ test('竖屏（手机）：写了 tall 的机位用竖屏构图，没写的照�
   const st = createStage(c, { tier: 'low' })
   for (const [id, s] of tall) expect(at(st, id), id).toEqual([s.tall.pos, s.tall.target])
   expect(at(st, 'weld')).toEqual([SHOTS.weld.pos, SHOTS.weld.target])
+  st.dispose()
+})
+
+test('抗锯齿：电脑 4 倍，手机低档 2 倍（画到离屏目标，画布自带的抗锯齿用不上）', () => {
+  for (const [tier, n] of [['high', 4], ['low', 2]]) { const st = createStage(cv(), { tier }); expect(st.info().samples, tier).toBe(n); st.dispose() }
+})
+
+test('转屏：停在有竖屏构图的机位时换成对应那套；用户拖动过就不动', () => {
+  let w = 390, h = 800; const c = cv(); Object.defineProperty(c, 'clientWidth', { get: () => w }); Object.defineProperty(c, 'clientHeight', { get: () => h })
+  const st = createStage(c, { tier: 'low' }), pos = () => st.camera.position.toArray().map((n) => +n.toFixed(3)), turn = () => { [w, h] = [h, w]; st.resize() }
+  st.setShot('court', { instant: true }); expect(pos()).toEqual(SHOTS.court.tall.pos)
+  turn(); expect(pos()).toEqual(SHOTS.court.pos)
+  turn(); expect(pos()).toEqual(SHOTS.court.tall.pos)
+  st.controls.dispatchEvent({ type: 'start' }); turn(); expect(pos(), '拖动过').toEqual(SHOTS.court.tall.pos)
+  w = 768; h = 900; st.resize(); expect(st.camera.fov, '竖屏视野不比原来窄').toBeGreaterThanOrEqual(SHOTS.court.fov)
   st.dispose()
 })
