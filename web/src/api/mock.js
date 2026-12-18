@@ -299,8 +299,25 @@ export function mockStations() {
   try { energy = localStorage.getItem('newco.mockEnergy') === '1' } catch { /* 无 localStorage */ }
   let aiChat = false   // localStorage['newco.mockAiChat'] = '1' 模拟 AI_CHAT 开且是平台管理员（后端只在这时带 ai_chat 字段，其余不带）
   try { aiChat = localStorage.getItem('newco.mockAiChat') === '1' } catch { /* 无 localStorage */ }
+  let mismatch = false   // localStorage['newco.mockMismatch'] = '1' 模拟 DATA_MISMATCH 开；'empty' / 'pending' 换内容（mockMismatches）
+  try { mismatch = !!localStorage.getItem('newco.mockMismatch') } catch { /* 无 localStorage */ }
   return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: enforced, energy_config: energy,
-    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' }, ...(aiChat ? { ai_chat: true } : {}) }   // 同后端 newco/products.py PAGE_PRODUCT
+    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' }, ...(aiChat ? { ai_chat: true } : {}), ...(mismatch ? { mismatch: true } : {}) }   // 同后端 newco/products.py PAGE_PRODUCT
+}
+
+// ---------- 对不上的数（newco/mismatch.py 的几种条目各来一条）----------
+export function mockMismatches() {
+  let kase = ''
+  try { kase = localStorage.getItem('newco.mockMismatch') || '' } catch { /* 无 localStorage */ }
+  const it = (kind, level, key, title, reason, hint, type, code, gw = 'gw-st-lab-01-01') => ({ id: `${kind}:${key}`, kind, level, title, reason, hint, target: { type, code, gateway_id: type === 'energy' ? null : gw } })
+  const items = kase !== '1' ? [] : [
+    it('energy_over', 'act', '12-17', '分表加起来比总表还多', '12-17：总表 1200.0 kWh，5 块分表合计 1288.4 kWh，多出 88.4 kWh', '常见原因：分表里有一块其实是另一块的下级、电流互感器变比填错，或者少勾了一块总表', 'energy', 'em-main'),
+    it('silent', 'act', 'em-03', '3# 空压机电表 没有数据', '最后一次有效数据在 12-16 08 点多', '网关这 24 小时有上报，常见原因：设备断电、通信线松了、设备地址或串口参数不对，或者配置还没下发', 'device', 'em-03'),
+    it('silent', 'act', 'gw:gw-2', '网关 二号网关 没有数据', '超过 24 小时没有上报，下面 3 台设备都没有数据：4# 空压机电表、干燥机电表、露点仪', '常见原因：网关断电、断网，或者还没装好', 'gateway', null, 'gw-st-lab-01-02'),
+    it('reject', 'act', 'gw-1:em-09', '网关 gw-st-lab-01-01 多报了 em-09', '网关在上报这台设备，但平台没有配它', '把它配进项目，或者在网关配置里去掉', 'gateway', 'em-09'),
+    it('reject', 'act', 'gw-1:em-01', '网关 gw-st-lab-01-01 多报了 em-01', '网关在上报这些测点，但这台设备的点表里没有：thd_ia、thd_ib、thd_ic', '把测点加进点表重新下发，或者在网关配置里去掉', 'gateway', 'em-01'),
+    it('points', 'note', 'ai8', '压力露点模块：2 个测点没有数据', '2 个从来没有过有效数据：露点温度、湿罐压力', '常见原因：点表里的地址不对，这个型号没有这个测点，或者配置还没下发', 'device', 'ai8-01')]
+  return { station_id: 2, computed_at: new Date().toISOString(), pending: kase === 'pending', checks: { energy: kase === 'pending' ? 'pending' : kase === '1' ? 'ok' : 'no_total' }, items, total: items.length, truncated: false }
 }
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
