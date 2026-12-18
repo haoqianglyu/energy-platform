@@ -59,6 +59,14 @@ describe('整表字节序卡', () => {
     await open(); await click('order-pick-CDAB'); expect(ok().textContent).toContain('把 4 行都写成 CDAB'); expect($('order-card-warn').textContent).toContain('两遍一致的 2 行也会改成 CDAB')
     await click('order-card-ok'); expect(api.reviewImportCard).toHaveBeenLastCalledWith(31, { id: 'order', gsig: 'g1', v: 'CDAB' })
   })
+  test('读到的值只在另一遍里：选它也会写进去，按钮照实说', async () => {
+    const rows = ROWS.map((r) => ({ ...r, cells: { ...r.cells, order: c(null, null, { alt: 'ABCD', flag: ['disagree'] }) }, point: { order: null } }))
+    await open(REV({ rows, cards: [CARD({ n: 4, agreed: 0, one_side: 4 })] })); await click('order-pick-ABCD'); expect(ok().textContent).toContain('把 4 行都写成 ABCD'); expect($('order-card-warn')).toBe(null)
+  })
+  test('键盘能选：同一组单选框，各有自己的名字', async () => {
+    await open(); const rs = [...$('order-card').querySelectorAll('fieldset input[type=radio]')]
+    expect(rs.map((r) => r.labels[0].textContent.trim())).toEqual(['ABCD', 'CDAB', 'BADC', 'DCBA']); expect(new Set(rs.map((r) => r.name)).size).toBe(1); expect($('order-card').querySelector('legend').textContent).toBe('选字节序')
+  })
   test('原文没写：多一个「先空着」，发 null', async () => {
     await open(REV({ cards: [BLANK()] })); expect($('order-card-text').textContent).toContain('原文没写'); expect($('order-card-source')).toBe(null); expect($('order-card-nosrc')).toBe(null)
     await click('order-pick-blank'); expect(ok().textContent).toContain('先空着，这 4 处不再问'); await click('order-card-ok')

@@ -95,6 +95,8 @@ class OrderCardTest(unittest.TestCase):
         for other in ([*ZT[:4], row(4, seen("ABCD"), typ="uint16")], [*ZT[:4], row(4, seen("ABCD"), rw=cell("w"))], [*ZT, row(5, half("ABCD"), flag=["one_pass"])],
                       [*ZT, row(5, half("ABCD"), flag=["ambiguous"])], [{**ZT[0], "cells": {**ZT[0]["cells"], "order": {**seen("ABCD"), "alt": "ABCD"}}}, *ZT[1:]]):
             self.assertNotEqual(card(other)["gsig"], g)
+        same = [card([*ZT[:4], row(4, seen("ABCD"), **kw)])["gsig"] for kw in ({"typ": "uint16"}, {"typ": "float32"}, {"rw": cell("w")})]   # 写的都是 ABCD，只有类型 / 导不导入不同
+        self.assertEqual(len(set(same)), 3)
         one, two = ([*ZT, row(5, half("ABCD"), flag=[f])] for f in ("one_pass", "ambiguous"))
         self.assertNotEqual(card(one)["gsig"], card(two)["gsig"])
 
@@ -126,7 +128,7 @@ class OrderCardTest(unittest.TestCase):
             with self.subTest(name):
                 s = state(rows)
                 c = s["cards"][0]
-                self.assertEqual(c["read"], "CDAB")
+                self.assertEqual((c["read"], [x["b"] for x in c["src"]]), ("CDAB", [7]))   # 出处在别的行上也要带给人看
                 done, n = import_cards.apply(c, s["rows"], s["pending"], "CDAB", {"by": 1})
                 s = state(rows, done)
                 self.assertEqual((n, {r["point"]["order"] for r in s["rows"][:3]}), (3, {"CDAB"}))

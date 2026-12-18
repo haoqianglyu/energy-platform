@@ -108,6 +108,17 @@ class ProfileEvalTest(unittest.TestCase):
             blank = one(None)   # 手册写了 ABCD、AI 两遍都没读到：卡说「原文没写」，也算和答案不一样
         self.assertEqual((blank["card"]["case"], blank["card_bad"]), ("A", True))
 
+    def test_wrong_keys_folded_into_table_line(self):
+        """「自定义点开关没开」合成整表一条后，点名留空、答案其实是标准点的格单独列出来；前面有占位行时卡管的行号不能错位。"""
+        gold = {"category": None, "rows": [{"addr": a, "name": f"N{a}", "type": "float32", "key": k, "order": "*" if a else "ABCD"} for a, k in ((0, "i_a"), (2, "u_a"), (4, None))]}
+        cells = [{"name": {"v": f"N{a}"}, "addr": {"v": a}, "type": {"v": "float32"}, "fc": {"v": "03"}, "unit": {"v": u}, "key": {"v": k}, "order": {"v": "CDAB", "alt": None, "flag": ["disagree"]}}
+                 for a, u, k in ((0, "A", None), (2, "V", "u_a"), (4, "V", None))]
+        lost = {"flag": ["missed"], "cells": {"name": {"v": "多的一行", "flag": ["missed"]}, "addr": {"v": 90, "flag": ["missed"]}}}
+        with mock.patch.dict("os.environ", {"CUSTOM_POINTS": "0"}):
+            r = ev.score(gold, {"rows": [lost, *({"cells": x} for x in cells)]})
+        self.assertEqual((r["folded"], r["unasked"], r["card_bad"]), (["0.key"], [], True))
+        self.assertIn("只在整表提示里的格 x：0.key", ev.table([({**gold, "id": "x"}, {**r, "error": None})]))
+
     def test_silent_errors_compared_on_both_sides_of_the_switch(self):
         """错没标在开关关、开时各算一遍：开了以后少问的格里有错的，表里要报出来。"""
         gold = {"category": None, "rows": [{"addr": 0, "name": "N0", "type": "uint16", "unit": "V", "fc": "03", "key": "u_a"}]}

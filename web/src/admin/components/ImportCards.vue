@@ -13,7 +13,9 @@ const lines = computed(() => contextLines(props.src, { cells: { order: { src: pr
 const hot = computed(() => new Set(props.card.src.map((x) => x.b)))
 const opts = computed(() => [...props.card.choices.map((v) => [v, v]), ...(props.card.allow_blank ? [[BLANK, '先空着']] : [])])
 const changed = computed(() => props.card.rows.filter((i) => (props.rows[i]?.point?.order ?? null) !== pick.value).length)
-const label = computed(() => (pick.value == null ? '先选一个' : pick.value === BLANK ? `先空着，这 ${props.card.n} 处不再问` : pick.value === props.card.read ? `确认是 ${pick.value}` : `把 ${changed.value} 行都写成 ${pick.value}`))
+// 选的就是读到的：有要导入的 32 位行写着它 → 后端只确认；一行都没有（只在另一遍里、或写在别的行上）→ 会写进去，按钮照实说
+const only = computed(() => pick.value === props.card.read && props.card.rows.some((i) => props.rows[i]?.point?.order === pick.value))
+const label = computed(() => (pick.value == null ? '先选一个' : pick.value === BLANK ? `先空着，这 ${props.card.n} 处不再问` : only.value ? `确认是 ${pick.value}` : `把 ${changed.value} 行都写成 ${pick.value}`))
 </script>
 
 <template>
