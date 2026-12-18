@@ -30,6 +30,11 @@
 
 - `POST /api/auth/login` 多一个选填 `remember`（默认 false）：true 时会话和 cookie 有效 `REMEMBER_DAYS` 天（默认 30），false 时照旧 `SESSION_HOURS` 小时（默认 12）。改密码、停用账号照旧立刻清会话。
 
+## 2026-12-18 · 操作日志默认不列系统账号的登录
+
+- `GET /api/admin/audit`、`GET /api/admin/audit/export`：多一个选填 `system`（默认 false）。false 时不列系统账号（`ai-agent` 巡检、`ai-chat` 问答）**登录成功**的记录；登录失败照常列，`mine=1` 不受影响。要和以前一样全列，传 `system=1`。
+- 导出 CSV 里 `auth.*` 行的「对象」写登录名，不再是账号 id（列表接口的 `target_id` 没变）。
+
 ## 2026-12-17 · 已装设备的额定值跟着型号规格走（开关 `MODEL_SPEC`，默认 0；关时接口和以前一样）
 
 - `POST /api/admin/config-devices/{device_id}/replace`：`asset_id` 改成选填，另可给 `model`（型号 + 规格，自动建台账），二选一；带 `asset_id` 时可用 `spec_id` 指明规格。换上的规格和原来不同，设备额定值换成新规格的。

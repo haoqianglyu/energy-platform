@@ -7,6 +7,7 @@ import io
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from fastapi import HTTPException
 
@@ -53,6 +54,12 @@ class AuditFilterTest(unittest.TestCase):
         conds, _ = self.run_f(actor="admin", full_sql="(l.agent_id = ANY(%(mine)s))")   # 混合角色：客户侧那部分行照样屏蔽
         self.assertIn("((l.agent_id = ANY(%(mine)s)) OR l.actor_role <> 'platform_admin')", conds)
         self.assertEqual(len(self.run_f(actor="admin", full_sql="TRUE")[0]), 1)
+
+    def test_system_logins(self):
+        self.assertEqual(self.run_f(system=True), ([], {}))
+        conds, args = self.run_f(system=False)
+        self.assertEqual(args["system_logins"], ["ai-agent", "ai-chat"])
+        self.assertEqual(len(conds), 1)
 
     def test_full_view_mixed_roles(self):
         from tests.test_admin_caps import USER, principal, row
@@ -188,6 +195,84 @@ class Admin17DbTest(base.AdminDbTest):
         self.assertEqual(self.req("platform-admin", "GET", "/api/admin/audit/export").status_code, 422)
         a = self.last_audit("audit.export")
         self.assertIn("rows", a[10])
+
+    def test_system_logins_hidden_by_default(self):
+        """巡检账号每小时登录：默认不列、不导出；登录失败、别人的登录、mine=1 照常。登录类的「对象」写登录名。"""
+        since = datetime.now(BJ) - timedelta(minutes=5)
+        me = self.su.execute("SELECT id FROM users WHERE login = 'platform-admin'").fetchone()[0]
+        ids = {}
+        for k, (login, role, act, res, detail) in {
+                "巡检登录": ("ai-agent", "viewer", "auth.login", "ok", "{}"), "问答登录": ("ai-chat", "", "auth.login", "ok", "{}"),
+                "巡检失败": ("ai-agent", "", "auth.login_failed", "failed", '{"login": "ai-agent"}'), "巡检别的动作": ("ai-agent", "viewer", "auth.logout", "ok", "{}"),
+                "普通登录": ("zz-someone", "viewer", "auth.login", "ok", "{}"), "本人": ("ai-agent", "platform_admin", "auth.login", "ok", "{}")}.items():
+            ids[k] = self.su.execute("INSERT INTO audit_log (actor_id, actor_login, actor_role, action, target_type, target_id, detail, result) "
+                                     "VALUES (%s, %s, %s, %s, 'user', '987654', %s::jsonb, %s) RETURNING id",
+                                     (me if k == "本人" else None, login, role, act, detail, res)).fetchone()[0]
+
+        def seen(**kw):
+            r = self.req("platform-admin", "GET", "/api/admin/audit", params={"since": since.isoformat(), "target_id": "987654", "page_size": 100, **kw})
+            self.assertEqual(r.status_code, 200, r.text)
+            return {k for k, i in ids.items() if i in {x["id"] for x in r.json()["items"]}}
+        self.assertEqual(seen(), {"巡检失败", "巡检别的动作", "普通登录"})
+        self.assertEqual(seen(system=1), set(ids))
+        self.assertEqual(seen(mine=1), {"本人"})
+
+        def export(**kw):
+            r = self.req("platform-admin", "GET", "/api/admin/audit/export", params={"since": since.isoformat(), "target_id": "987654", **kw})
+            return sorted(x[6] for x in list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))[1:])
+        self.assertEqual(export(), ["ai-agent", "ai-agent", "zz-someone"])
+        self.assertEqual(len(export(system=1)), 6)
+        self.assertEqual(self.last_audit("audit.export")[10]["filters"].get("system"), True)
+
+    def test_system_logins_same_rows_every_way(self):
+        """总数、翻页、跳日期和各范围用的是同一个条件：系统账号登录成功的行哪种取法都不出现，也不占名额。"""
+        tag, t0 = "987655", datetime.now(BJ) - timedelta(days=3)
+        want, every = [], []
+        for i in range(12):   # 一小时一条，巡检登录和普通登录隔着来
+            sysrow = i % 2 == 0
+            every.append(self.su.execute("INSERT INTO audit_log (at, actor_login, actor_role, actor_agent_id, action, target_type, target_id, detail, result) VALUES "
+                                         "(%s, %s, 'viewer', (SELECT s.agent_id FROM user_scopes s JOIN users u ON u.id = s.user_id WHERE u.login = 'agent_demo' AND s.role = 'agent_admin' LIMIT 1), 'auth.login', 'user', %s, '{}', 'ok') RETURNING id",
+                                         (t0 + timedelta(hours=i), "ai-agent" if sysrow else f"zz-{i}", tag)).fetchone()[0])
+            want += [] if sysrow else [every[-1]]
+        q = {"target_id": tag, "since": (t0 - timedelta(hours=1)).isoformat()}
+
+        def walk(who, **kw):
+            got, cur = [], None
+            while True:
+                r = self.req(who, "GET", "/api/admin/audit", params={**q, "page_size": 2, "with_total": 1, **({"cursor": cur} if cur else {}), **kw}).json()
+                self.assertTrue(len(r["items"]) == 2 or not r["next_cursor"], "中间的页不能缺行")
+                got += [x["id"] for x in r["items"]]
+                cur = r["next_cursor"]
+                if not cur:
+                    return got, r
+        for who in ("platform-admin", "agent_demo"):
+            rows = self.req(who, "GET", "/api/admin/audit", params={**q, "page_size": 100}).json()
+            self.assertEqual((rows["total"], [x["id"] for x in rows["items"]]), (6, want[::-1]), who)
+            self.assertEqual(self.req(who, "GET", "/api/admin/audit", params={**q, "page_size": 4, "page": 2}).json()["total"], 6)
+            self.assertEqual(walk(who)[0], want[::-1], who)
+            self.assertEqual(walk(who, sort="at", system=1)[0], every, who)
+        first = self.req("platform-admin", "GET", "/api/admin/audit", params={**q, "page_size": 2, "with_total": 1}).json()
+        self.assertEqual(first["total"], 6)
+        r = self.req("platform-admin", "GET", "/api/admin/audit", params={**q, "sort": "at", "page_size": 100, "anchor": (t0 + timedelta(hours=5, minutes=30)).isoformat()}).json()
+        self.assertEqual([x["id"] for x in r["items"]], want[3:])
+
+    def test_real_login_not_leaked_to_customers(self):
+        """平台操作人的登录类记录：客户侧范围本来就看不到；就算经客户侧的样子给出去，登录名也全去掉。"""
+        sid = self.req("viewer", "GET", "/api/stations").json()["stations"][0]["id"]
+        self.su.execute("INSERT INTO audit_log (actor_login, actor_role, action, target_type, target_id, station_id, detail, result) "
+                        "VALUES ('zz-real-admin', 'platform_admin', 'auth.login_failed', 'user', '987656', %s, '{\"login\": \"zz-real-admin\"}', 'failed')", (sid,))
+        since = (datetime.now(BJ) - timedelta(hours=1)).isoformat()
+        for shown, prefixes in ((False, api_admin.CUSTOMER_AUDIT_PREFIXES), (True, ("auth.",))):   # 第二遍假装以后把登录类放给客户看：名字照样脱敏
+            with mock.patch.object(api_admin, "CUSTOMER_AUDIT_PREFIXES", prefixes):
+                for url in ("/api/admin/audit", "/api/admin/audit/export"):
+                    r = self.req("viewer", "GET", url, params={"since": since, "target_id": "987656", "system": 1})
+                    self.assertEqual(r.status_code, 200)
+                    self.assertNotIn("zz-real-admin", r.text, (shown, url))
+                    self.assertEqual("刻度云平台运维" in r.text, shown, url)
+            if shown:
+                self.assertEqual(list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))[1][6], "刻度云平台运维")
+        row = {"action": "auth.login_failed", "actor_role": "platform_admin", "actor_login": "zz-real-admin", "actor_id": 1, "detail": {"login": "zz-real-admin", "reason": "x"}}
+        self.assertEqual(api_admin.customer_view(row), {"action": "auth.login_failed", "actor_role": "platform_admin", "actor_login": "刻度云平台运维", "actor_id": None, "detail": {"reason": "x"}})
 
     def test_export_row_cap(self):
         orig = api_admin.EXPORT_MAX_ROWS

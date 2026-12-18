@@ -419,6 +419,9 @@ const err = (status, detail, code) => ({ status, json: code ? { detail, code } :
   .forEach(([action, sid, login, role, detail, hrs, result = 'ok'], i) => adminDb.audit.push({ id: 2000 + i, at: new Date(Date.parse('2026-11-15T10:00:00+08:00') - hrs * 3600e3).toISOString(),
     actor_id: 1, actor_login: login, actor_role: role, action, target_type: sid ? 'station' : action.split('.')[0], target_id: sid ? String(sid) : null,
     agent_id: sid === 21 ? 2 : sid ? 1 : null, station_id: sid, result, ip: '10.0.1.' + (i + 2), detail }))
+// 系统账号（巡检）：每小时登录一次，默认不列；登录失败照常列
+for (let i = 0; i < 6; i++) adminDb.audit.push({ id: 3000 + i, at: new Date(Date.parse('2026-11-15T10:05:00+08:00') - i * 3600e3).toISOString(), actor_id: 90, actor_login: 'ai-agent', actor_name: 'AI 巡检', actor_role: 'viewer',
+  action: i === 4 ? 'auth.login_failed' : 'auth.login', target_type: 'user', target_id: '90', agent_id: null, station_id: null, result: i === 4 ? 'failed' : 'ok', ip: '10.0.2.9', detail: i === 4 ? { login: 'ai-agent' } : {} })
 adminDb.audit.sort((a, b) => b.at.localeCompare(a.at))
 const agentOf = (id) => adminDb.agents.find((a) => a.id === id)
 // P5 列表分页：模拟数据也按页返回（筛选 / 搜索 / facets / summary 只做页面用到的那几样）
@@ -1221,6 +1224,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
     if (cat) items = items.filter((it) => [].concat(CATS[cat]).some((x) => it.action.startsWith(x)))
     if (q.get('result')) items = items.filter((it) => (q.get('result') === 'fail' ? it.result !== 'ok' : it.result === q.get('result')))
     if (q.get('actor')) items = items.filter((it) => (it.actor_login || '').toLowerCase().includes(q.get('actor').toLowerCase()) && !(cust && it.actor_role === 'platform_admin'))
+    if (q.get('system') !== '1' && !q.get('mine')) items = items.filter((it) => !(it.action === 'auth.login' && it.result === 'ok' && ['ai-agent', 'ai-chat'].includes(it.actor_login)))
     if (q.get('since')) items = items.filter((it) => it.at >= new Date(q.get('since')).toISOString())
     if (q.get('until')) items = items.filter((it) => it.at < new Date(q.get('until')).toISOString())
     if (q.get('agent_id')) items = items.filter((it) => it.agent_id === +q.get('agent_id'))
@@ -1236,7 +1240,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
       if (!q.get('since')) return err(422, 'since: 必填')
       const names = Object.fromEntries(projDb.stations.map((x) => [x.id, x.name]))
       const head = ['时间', '操作人', '角色', '操作', '动作码', '对象类型', '对象', '项目', '结果', ...(cust ? [] : ['IP']), '详情']
-      const lines = items.map(view).map((r) => [new Date(r.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }), r.actor_login, ROLE_NAME[r.actor_role], r.action_name, r.action, r.target_type, r.target_id,
+      const lines = items.map(view).map((r) => [new Date(r.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }), r.actor_login, ROLE_NAME[r.actor_role], r.action_name, r.action, r.target_type, r.action.startsWith('auth.') ? r.detail?.login || r.actor_login : r.target_id,
         names[r.station_id], r.result === 'ok' ? '成功' : '失败', ...(cust ? [] : [r.ip]), r.detail])
       adminAudit('audit.export', 'audit', '', null, { rows: items.length }, me)
       return { status: 200, json: {}, text: '﻿' + [head, ...lines].map((l) => l.map(csvCell).join(',')).join('\n') }

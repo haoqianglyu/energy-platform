@@ -11,7 +11,7 @@ function cycle() {
 </script>
 
 <template>
-  <button type="button" class="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground" :aria-label="`按${label}排序`"
+  <button type="button" class="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-foreground max-sm:min-h-10" :aria-label="`按${label}排序`"
     :aria-sort="asc ? 'ascending' : desc ? 'descending' : 'none'" :data-testid="`sort-${field}`" @click="cycle">
     {{ label }}<ArrowUp v-if="asc" class="size-3.5" /><ArrowDown v-else-if="desc" class="size-3.5" /><ChevronsUpDown v-else class="size-3.5 opacity-40" />
   </button>

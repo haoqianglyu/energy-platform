@@ -122,25 +122,35 @@ const onSaved = () => list.reload()
         @click="only(r.k)">{{ LIC_LABEL[r.k] }} {{ r.n }} 个</button>
     </div>
 
-    <div class="overflow-x-auto rounded-lg border" :class="list.loading && rows ? 'opacity-60' : ''">
+    <div class="overflow-x-auto rounded-lg border" data-testid="projects-table" :class="list.loading && rows ? 'opacity-60' : ''">
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead class="min-w-52"><SortHead :list="list" field="name" label="项目" /></TableHead><TableHead class="min-w-40">客户</TableHead>
-            <TableHead v-if="!agentSide">服务商</TableHead><TableHead>站房类型</TableHead><TableHead>阶段</TableHead><TableHead>运行状态</TableHead><TableHead><SortHead :list="list" field="license_end" label="年费许可" /></TableHead>
-            <TableHead v-if="platform || agentSide"><SortHead :list="list" field="created_at" label="创建时间" first="desc" /></TableHead><TableHead class="w-10" />
+            <TableHead class="sm:min-w-52"><span class="flex flex-wrap items-center gap-x-4"><SortHead :list="list" field="name" label="项目" /><!-- 手机上别的列收起了，按它们排序放到这里 --><span class="flex items-center gap-x-4 sm:hidden" data-testid="projects-sort-m"><SortHead :list="list" field="license_end" label="年费许可" /><SortHead v-if="platform || agentSide" :list="list" field="created_at" label="创建时间" first="desc" /></span></span></TableHead><TableHead class="min-w-40 max-sm:hidden">客户</TableHead>
+            <TableHead v-if="!agentSide" class="max-sm:hidden">服务商</TableHead><TableHead class="max-sm:hidden">站房类型</TableHead><TableHead class="max-sm:hidden">阶段</TableHead><TableHead class="max-sm:hidden">运行状态</TableHead><TableHead class="max-sm:hidden"><SortHead :list="list" field="license_end" label="年费许可" /></TableHead>
+            <TableHead v-if="platform || agentSide" class="max-sm:hidden"><SortHead :list="list" field="created_at" label="创建时间" first="desc" /></TableHead><TableHead class="w-10" />
           </TableRow>
         </TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 5" :key="i"><TableCell :colspan="cols"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="p in rows" v-else :key="p.id" v-bind="rowAttrs(p)" class="cursor-pointer" :data-testid="`project-row-${p.code}`">
-            <TableCell><div class="font-medium">{{ p.name }}</div></TableCell>
-            <TableCell><div class="max-w-64 truncate">{{ p.tenant.name }}</div><div class="max-w-64 truncate text-xs text-muted-foreground">{{ p.address }}</div></TableCell>
-            <TableCell v-if="!agentSide" class="whitespace-nowrap">
+            <TableCell class="max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]"><div class="font-medium">{{ p.name }}</div>
+              <!-- 手机只有「项目 + 操作」两列：客户、阶段、运行状态、年费许可并到这一格，不用横着滑 -->
+              <div class="mt-1 flex flex-col gap-1.5 sm:hidden" :data-testid="`project-sub-${p.code}`">
+                <span class="text-xs text-muted-foreground">{{ p.tenant.name }}</span>
+                <span class="flex flex-wrap items-start gap-x-2 gap-y-1">
+                  <Badge v-if="p.stage" variant="outline" class="whitespace-nowrap" :class="STAGE_BADGE[p.stage]">{{ STAGE[p.stage] || p.stage_name }}</Badge>
+                  <span v-if="leadText(p)" class="whitespace-nowrap text-xs leading-5.5 tabular-nums" :class="p.lead_overdue ? 'font-medium text-[var(--ui-warning-ink)]' : 'text-muted-foreground'">{{ leadText(p) }}<template v-if="p.lead_overdue"> · 超期</template></span>
+                  <span class="ac-badge" :data-ac="TONE[p.status]">{{ STATUS[p.status] }}</span><LicenseBadge :lic="p.license" days />
+                  <span v-if="p.license?.products?.length === 1" class="text-xs leading-5.5 text-muted-foreground">仅{{ productsText(p.license.products) }}</span>
+                </span>
+              </div></TableCell>
+            <TableCell class="max-sm:hidden"><div class="max-w-64 truncate">{{ p.tenant.name }}</div><div class="max-w-64 truncate text-xs text-muted-foreground">{{ p.address }}</div></TableCell>
+            <TableCell v-if="!agentSide" class="whitespace-nowrap max-sm:hidden">
               <span class="flex items-center gap-1.5">{{ p.agent.name }}<Badge v-if="p.agent.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge></span>
             </TableCell>
-            <TableCell class="whitespace-nowrap">{{ p.station_type_name }}</TableCell>
-            <TableCell :data-testid="`stage-cell-${p.code}`">
+            <TableCell class="whitespace-nowrap max-sm:hidden">{{ p.station_type_name }}</TableCell>
+            <TableCell class="max-sm:hidden" :data-testid="`stage-cell-${p.code}`">
               <span v-if="p.stage" class="inline-flex flex-col items-start gap-0.5">
                 <Badge variant="outline" class="whitespace-nowrap" :class="STAGE_BADGE[p.stage]" :data-stage="p.stage">{{ STAGE[p.stage] || p.stage_name }}</Badge>
                 <span v-if="leadText(p)" class="whitespace-nowrap pl-0.5 text-xs tabular-nums" :class="p.lead_overdue ? 'font-medium text-[var(--ui-warning-ink)]' : 'text-muted-foreground'"
@@ -148,12 +158,12 @@ const onSaved = () => list.reload()
               </span>
               <span v-else class="text-muted-foreground">—</span>
             </TableCell>
-            <TableCell><span class="ac-badge" :data-ac="TONE[p.status]">{{ STATUS[p.status] }}</span></TableCell>
-            <TableCell :data-testid="`lic-cell-${p.code}`"><LicenseBadge :lic="p.license" days /><div v-if="p.license?.products?.length === 1" class="mt-0.5 text-xs text-muted-foreground" data-testid="lic-cell-products">仅{{ productsText(p.license.products) }}</div></TableCell>
-            <TableCell v-if="platform || agentSide" class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(p.created_at) }}</TableCell>
+            <TableCell class="max-sm:hidden"><span class="ac-badge" :data-ac="TONE[p.status]">{{ STATUS[p.status] }}</span></TableCell>
+            <TableCell class="max-sm:hidden" :data-testid="`lic-cell-${p.code}`"><LicenseBadge :lic="p.license" days /><div v-if="p.license?.products?.length === 1" class="mt-0.5 text-xs text-muted-foreground" data-testid="lic-cell-products">仅{{ productsText(p.license.products) }}</div></TableCell>
+            <TableCell v-if="platform || agentSide" class="whitespace-nowrap max-sm:hidden tabular-nums text-muted-foreground">{{ day(p.created_at) }}</TableCell>
             <TableCell @click.stop>
               <DropdownMenu :modal="false">
-                <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" class="size-8" aria-label="操作" :data-testid="`project-menu-${p.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
+                <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" class="size-8 max-sm:size-10" aria-label="操作" :data-testid="`project-menu-${p.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   <DropdownMenuItem @select="router.push(`/projects/${p.id}`)">查看详情</DropdownMenuItem>
                   <template v-if="platform && can('projects', 'rw')"><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" data-testid="menu-change-agent" @select="change = p">换服务商…</DropdownMenuItem></template>
