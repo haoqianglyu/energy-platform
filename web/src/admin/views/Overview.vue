@@ -9,6 +9,7 @@ import { useRouter } from 'vue-router'
 import { RotateCw, ArrowUpRight } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import Fresh from '@/components/kd/Fresh.vue'
 import { api, errText } from '../api.js'
 import { dashboardUrl } from '../links.js'
 import { STATUS } from '../projects.js'
@@ -142,7 +143,10 @@ const reload = async () => { await load() }
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />运营概览</h1>
         <p class="mt-1 text-sm text-muted-foreground">需要处理的事，和近 30 天的告警、网关、年费与项目状态。</p>
       </div>
-      <Button variant="outline" size="sm" class="h-9" :disabled="busy" data-testid="ov-refresh" @click="reload"><RotateCw :class="busy && 'animate-spin'" />刷新</Button>
+      <div class="flex items-center gap-2">
+        <Fresh label="更新于" v-if="data" :at="data.generated_at" tier="loaded" />
+        <Button variant="outline" size="sm" class="h-9" :disabled="busy" data-testid="ov-refresh" @click="reload"><RotateCw :class="busy && 'animate-spin'" />刷新</Button>
+      </div>
     </div>
 
     <p v-if="loadErr" class="text-sm text-destructive">{{ loadErr }}</p>

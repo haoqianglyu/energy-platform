@@ -16,6 +16,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { offline } from '../pending.js'
+import Fresh from '@/components/kd/Fresh.vue'
+import { serverNow } from '@/lib/fresh.js'
 import { GW_STATUS, GW_DOT, GW_TONE, ago, stamp } from '../ledger.js'
 import GatewayPanel from '../components/drawer/GatewayPanel.vue'
 import { useListDrawer } from '../drawer.js'
@@ -24,13 +26,13 @@ import { me, canPlatformWrite } from '../me.js'
 import { Plus } from '@lucide/vue'
 
 const router = useRouter(), route = useRoute()
-const now = ref(Date.now()), meta = ref(null)
+const now = ref(serverNow()), meta = ref(null)
 // 服务端页码分页（列表分页规范第 11 项）：状态页签 / 搜索 / 项目 / 排序 / 页码进请求和地址栏（运营概览跳过来带 ?status=offline）。
 // 汇总和页签数量来自 counts：只受可见范围和项目筛选影响，不随状态页签和搜索变
 let gseq = 0   // counts 只认最后一次请求（快速切项目时旧响应不覆盖页签数字）
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', status: '', station_id: '' },
-  fetch: async (p) => { const my = ++gseq; const r = await api.gateways(p); if (my === gseq) { meta.value = { counts: r.counts, stale_s: r.stale_s, config_push: !!r.config_push }; if (!p.station_id) offline.value = r.counts.offline; now.value = Date.now() } return r } })
+  fetch: async (p) => { const my = ++gseq; const r = await api.gateways(p); if (my === gseq) { meta.value = { counts: r.counts, stale_s: r.stale_s, config_push: !!r.config_push }; if (!p.station_id) offline.value = r.counts.offline; now.value = serverNow() } return r } })
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const busy = computed(() => list.loading)
@@ -50,7 +52,6 @@ const n = (k) => { const c = meta.value?.counts || {}; return k ? c[k] ?? 0 : (c
 const regOpen = ref(false), isPlatform = computed(() => canPlatformWrite('gateways'))
 // 清筛选、按新编号搜索再打开，保证新网关在当前页（Codex 必修 3）
 const onCreated = async (g) => { await router.replace({ query: { q: g.id } }); await list.reload(); router.replace({ query: { ...route.query, open: g.id } }) }
-const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 </script>
 
 <template>
@@ -61,7 +62,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Sh
         <p class="mt-1 text-sm text-muted-foreground">状态按数据上报算：{{ meta?.stale_s ?? 15 }} 秒内有新数据 = 在线，超过即离线；登记后还没上报过数据 = 接入中，不算离线。MQTT 连接状态在网关详情「配置下发」里看。</p>
       </div>
       <div class="flex items-center gap-2 text-sm text-muted-foreground">
-        <span v-if="meta" class="tabular-nums">更新于 {{ time(now) }}</span>
+        <Fresh label="更新于" v-if="meta" :at="now" tier="loaded" />
         <Button v-if="isPlatform" size="sm" class="h-9" data-testid="gw-register-btn" @click="regOpen = true"><Plus />登记网关</Button>
         <Button variant="outline" size="sm" class="h-9" :disabled="busy" data-testid="gw-refresh" @click="load"><RotateCw :class="busy && 'animate-spin'" />刷新</Button>
       </div>

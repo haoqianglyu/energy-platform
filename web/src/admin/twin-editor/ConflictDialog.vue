@@ -8,12 +8,13 @@ import { ref, computed } from 'vue'
 import { User, Users, Clock, Download, Upload, Info, ExternalLink } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { agoText, serverNow } from '@/lib/fresh.js'
 import { shortTime } from '../twin.js'
 
 const props = defineProps({ open: Boolean, info: Object, mine: Object, pubSeq: Number, theirsUrl: String, busy: Boolean })
 const emit = defineEmits(['keep', 'load', 'overwrite'])
 const keepBtn = ref(null)
-const ago = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000); return !t ? '刚才' : m < 1 ? '刚才' : m < 60 ? `${m} 分钟前` : shortTime(t) }
+const ago = (t) => { const s = t ? (serverNow() - new Date(t)) / 1000 : 0; return s < 60 ? '刚才' : s < 3600 ? agoText(s) : shortTime(t) }
 const hhmm = (t) => (t ? shortTime(t).slice(6) : '')
 const who = computed(() => props.info?.by || '别人')
 const title = computed(() => ({ draft: '别人刚改过这张图', published: `${who.value} 刚把草稿发布成了第 ${props.info?.seq} 版`, discarded: `${who.value} 刚丢弃了草稿` }[props.info?.kind]))
