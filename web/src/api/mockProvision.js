@@ -34,5 +34,5 @@ export function provisionApi(method, p, q, body, me) {
   const t = (x) => (x.issued_at ? Date.parse(x.issued_at) : 0), dir = q.get('sort') === 'issued_at' ? 1 : -1
   const rows = base.filter((x) => !st.length || st.includes(x.state)).sort((a, b) => (q.get('sort') ? 0 : (b.state === 'waiting') - (a.state === 'waiting')) || dir * (t(a) - t(b)))
   return ok({ items: rows.slice((pg - 1) * n, pg * n).map((x) => ({ ...x, state_name: NAMES[x.state] })), page: pg, page_size: n, total: rows.length,
-    counts: Object.fromEntries(Object.keys(NAMES).map((k) => [k, base.filter((x) => x.state === k).length])), mqtt_db_auth: globalThis.localStorage?.getItem('newco.mockNoDbAuth') !== '1' })
+    counts: Object.fromEntries(Object.keys(NAMES).map((k) => [k, base.filter((x) => x.state === k).length])), mqtt_db_auth: globalThis.localStorage?.getItem('newco.mockNoDbAuth') !== '1', broker_ok: globalThis.localStorage?.getItem('newco.mockBrokerBad') !== '1' })
 }

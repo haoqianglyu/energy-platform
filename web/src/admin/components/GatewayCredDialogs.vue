@@ -8,8 +8,8 @@ import ConfirmDanger from './ConfirmDanger.vue'
 import { api, errText } from '../api.js'
 import { TOUCH } from '../models.js'
 
-const props = defineProps({ gatewayId: { type: String, default: '' }, kind: { type: String, default: '' }, active: Boolean })
-const emit = defineEmits(['update:kind', 'done'])   // done(动作, 接口返回)
+const props = defineProps({ gatewayId: { type: String, default: '' }, kind: { type: String, default: '' }, active: Boolean, offline: { type: String, default: '' } })   // offline：'disabled' 已停用 / 'waiting' 还没上线过，作废的说法不一样
+const emit = defineEmits(['update:kind', 'done', 'failed'])   // done(动作, 接口返回)；failed(动作)：没成，外面的数据可能已经旧了
 const busy = ref(false), err = ref(''), pack = ref(null)
 watch(() => props.kind, (k) => { if (k) err.value = '' })
 const T = {
@@ -21,7 +21,8 @@ const T = {
 }
 // 关的时候文字先别变，等收起动画走完
 const last = ref(T.issue)
-const now = computed(() => (props.kind === 'cred' ? T[props.active ? 'reset' : 'issue'] : T[props.kind]))
+const REVOKE = { disabled: '网关已停用，现在就连不上；作废后这份开通包彻底不能再用。恢复要先启用，再重新生成开通包并到现场重装。', waiting: '作废后这份开通包不能再用。恢复要重新生成开通包并到现场重装。' }
+const now = computed(() => (props.kind === 'cred' ? T[props.active ? 'reset' : 'issue'] : props.kind === 'revoke' && REVOKE[props.offline] ? { ...T.revoke, text: REVOKE[props.offline] } : T[props.kind]))
 watch(now, (t) => { if (t) last.value = t }, { immediate: true })
 
 async function act(confirm) {
@@ -38,7 +39,7 @@ async function act(confirm) {
       r = { broker_sync: { ok: r.brokerSync !== 'failed' } }
     } else r = await { revoke: api.revokeGatewayCredentials, disable: api.disableGateway, enable: api.enableGateway }[kind](id, confirm)
     emit('update:kind', ''); emit('done', kind, r)
-  } catch (e) { err.value = errText(e) } finally { busy.value = false }
+  } catch (e) { err.value = errText(e); emit('failed', kind) } finally { busy.value = false }
 }
 </script>
 

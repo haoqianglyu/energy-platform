@@ -23,7 +23,7 @@ const route = useRoute(), router = useRouter()
 const meta = ref(null), now = ref(Date.now()), stations = ref([])
 let seq = 0   // 页签数字只认最后一次请求
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 }, filters: { q: '', state: '', station_id: '' },
-  fetch: async (p) => { const my = ++seq, r = await api.gatewayProvisions(p); if (my === seq) { meta.value = { counts: r.counts, auth: r.mqtt_db_auth }; now.value = Date.now() } return r } })
+  fetch: async (p) => { const my = ++seq, r = await api.gatewayProvisions(p); if (my === seq) { meta.value = { counts: r.counts, auth: r.mqtt_db_auth, broker: r.broker_ok }; now.value = Date.now() } return r } })
 onMounted(() => { api.stations().then((s) => { stations.value = s }).catch(() => {}) })
 const rows = computed(() => (list.loaded || list.error ? list.items : null)), loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const projOpts = computed(() => stations.value.map((s) => ({ value: String(s.id), label: s.name, hint: s.code })))
@@ -41,20 +41,26 @@ const dataText = (g) => (g.last_data_at ? ago(g.last_data_at, now.value) : '30 �
 const NOTE = { static: '用静态账号，这里不能操作', disabled: '先在网关详情里启用，才能生成' }
 
 const target = ref(null), kind = ref(''), said = ref(null)
-const ask = (g, k) => { said.value = null; target.value = g; kind.value = k }
+const fresh = ref(null)   // 打开确认框时再问一次这台现在有没有账号：清单可能开了很久，别人生成过的话这次就是重置，会让在用的网关掉线
+const active = computed(() => !!target.value && (fresh.value?.id === target.value.id ? fresh.value.live : live(target.value)))
+async function ask(g, k) {
+  said.value = null; fresh.value = null; target.value = g; kind.value = k
+  if (k !== 'cred') return
+  try { const c = (await api.gateway(g.id)).credentials; if (c && target.value?.id === g.id) fresh.value = { id: g.id, live: c.some((x) => !x.revoked_at) } } catch { /* 问不到就按清单上的；真提交时后端还会再看 */ }
+}
 async function onDone(k, r) {
-  if (k === 'revoke') said.value = r?.broker_sync?.ok === false ? { bad: true, t: `${target.value.display_code} 已作废，但还没同步到 broker，网关暂时还能连。后台每分钟重试。` } : { t: `${target.value.display_code} 已作废，网关几秒内掉线。` }
+  if (k === 'revoke') said.value = r?.broker_sync?.ok === false ? { bad: true, t: `${target.value.display_code} 已作废，但还没同步到 broker，网关暂时还能连。后台每分钟重试。` } : { t: `${target.value.display_code} 已作废，${target.value.state === 'in_use' ? '网关几秒内掉线。' : '这份开通包不能再用了。'}` }
   await list.reload()
 }
 // 签发记录：点开才取
-const hist = ref(null)
+const hist = ref(null), histOpen = ref(false)   // 关的时候内容先留着，等收起动画走完
 let hseq = 0
 async function openHist(g) {
   const my = ++hseq
-  hist.value = { g, rows: null, err: '' }
+  hist.value = { g, rows: null, err: '' }; histOpen.value = true
   let got
   try { got = { g, rows: (await api.gateway(g.id)).credentials || [], err: '' } } catch (e) { got = { g, rows: null, err: errText(e) } }
-  if (my === hseq && hist.value) hist.value = got   // 关掉了、或又点了别的，就不管这次
+  if (my === hseq && histOpen.value) hist.value = got   // 关掉了、或又点了别的，就不管这次
 }
 </script>
 
@@ -65,7 +71,9 @@ async function openHist(g) {
       <p class="mt-1 text-sm text-muted-foreground">每台网关连平台用的账号：生成了没有、上线了没有。密码只在下载的开通包里出现一次，平台不保存，这里看不到。</p>
     </div>
     <p v-if="meta && !meta.auth" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="pv-noauth">服务端没开库生成账号（MQTT_DB_AUTH=0），现在只能看，不能生成和作废。</p>
-    <p v-if="said" role="status" class="rounded-md border p-2.5 text-sm" :class="said.bad && 'border-destructive/40 text-destructive'" data-testid="pv-said">{{ said.t }}</p>
+    <p v-if="meta?.auth && meta.broker === false" class="rounded-md border border-destructive/40 p-2.5 text-sm text-destructive" data-testid="pv-broker">账号改动还没同步到 broker：刚生成的还用不了，刚作废的暂时还能连。后台每分钟重试。</p>
+    <div role="status" :class="!said && 'sr-only'"><p v-if="said" class="rounded-md border p-2.5 text-sm" :class="said.bad && 'border-destructive/40 text-destructive'" data-testid="pv-said">{{ said.t }}</p></div>
+    <p v-if="loadErr && rows?.length" role="alert" class="flex flex-wrap items-center gap-x-2 rounded-md border border-destructive/40 p-2.5 text-sm text-destructive" data-testid="pv-stale">{{ loadErr }}，下面是之前的清单。<Button variant="link" size="sm" class="h-10 p-0 md:h-auto" @click="list.reload()">重试</Button></p>
 
     <div class="flex flex-wrap items-center gap-2">
       <div class="flex w-full min-w-0 flex-wrap gap-1.5" role="group" aria-label="按账号状态筛选">
@@ -89,9 +97,9 @@ async function openHist(g) {
           <dt class="text-muted-foreground">首次上线</dt><dd class="tabular-nums">{{ g.first_seen_at ? short(g.first_seen_at) : '还没连上过' }}</dd><dt class="text-muted-foreground">最近数据</dt><dd>{{ dataText(g) }}</dd></dl>
         <p v-if="NOTE[g.state]" class="text-xs text-muted-foreground">{{ NOTE[g.state] }}</p>
         <div class="flex flex-wrap gap-2">
-          <Button v-if="canIssue(g)" variant="outline" class="h-10" :disabled="!meta?.auth" @click="ask(g, 'cred')"><KeyRound />{{ live(g) ? '重置并下载' : '生成并下载' }}</Button>
-          <Button v-if="g.state !== 'static' && live(g)" variant="outline" class="h-10 text-destructive" :disabled="!meta?.auth" @click="ask(g, 'revoke')"><Ban />作废</Button>
-          <Button v-if="g.issued_at" variant="ghost" class="h-10" @click="openHist(g)"><History />签发记录</Button>
+          <Button v-if="canIssue(g)" variant="outline" class="h-10" :disabled="!meta?.auth" :aria-label="`${live(g) ? '重置' : '生成'}并下载，${g.name}`" @click="ask(g, 'cred')"><KeyRound />{{ live(g) ? '重置并下载' : '生成并下载' }}</Button>
+          <Button v-if="g.state !== 'static' && live(g)" variant="outline" class="h-10 text-destructive" :disabled="!meta?.auth" :aria-label="`作废，${g.name}`" @click="ask(g, 'revoke')"><Ban />作废</Button>
+          <Button v-if="g.issued_at" variant="ghost" class="h-10" :aria-label="`签发记录，${g.name}`" @click="openHist(g)"><History />签发记录</Button>
         </div>
       </div>
       <div v-if="rows && !rows.length" class="p-8 text-center text-sm text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有登记网关') }}</div>
@@ -111,9 +119,9 @@ async function openHist(g) {
             <TableCell class="whitespace-nowrap"><span :class="!g.last_data_at && 'text-muted-foreground'">{{ dataText(g) }}</span><div class="text-xs text-muted-foreground tabular-nums">{{ g.first_seen_at ? `首次上线 ${short(g.first_seen_at)}` : '还没连上过' }}</div></TableCell>
             <TableCell><div class="flex items-center justify-end gap-1">
               <span v-if="g.state === 'static'" class="text-xs text-muted-foreground">{{ NOTE.static }}</span>
-              <Button v-if="canIssue(g)" size="sm" variant="outline" :disabled="!meta?.auth" :data-testid="`pv-issue-${g.id}`" @click="ask(g, 'cred')"><KeyRound />{{ live(g) ? '重置' : '生成' }}</Button>
+              <Button v-if="canIssue(g)" size="sm" variant="outline" :disabled="!meta?.auth" :aria-label="`${live(g) ? '重置' : '生成'}，${g.name}`" :data-testid="`pv-issue-${g.id}`" @click="ask(g, 'cred')"><KeyRound />{{ live(g) ? '重置' : '生成' }}</Button>
               <span v-else-if="g.state === 'disabled'" class="text-xs text-muted-foreground" :title="NOTE.disabled">要先启用</span>
-              <Button v-if="g.state !== 'static' && live(g)" size="sm" variant="outline" class="text-destructive" :disabled="!meta?.auth" :data-testid="`pv-revoke-${g.id}`" @click="ask(g, 'revoke')"><Ban />作废</Button>
+              <Button v-if="g.state !== 'static' && live(g)" size="sm" variant="outline" class="text-destructive" :disabled="!meta?.auth" :aria-label="`作废，${g.name}`" :data-testid="`pv-revoke-${g.id}`" @click="ask(g, 'revoke')"><Ban />作废</Button>
               <Button v-if="g.issued_at" size="sm" variant="ghost" :aria-label="`${g.name} 的签发记录`" title="签发记录" :data-testid="`pv-hist-${g.id}`" @click="openHist(g)"><History /></Button></div></TableCell>
           </TableRow>
           <TableRow v-if="rows && !rows.length"><TableCell :colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有登记网关') }}</TableCell></TableRow>
@@ -122,8 +130,8 @@ async function openHist(g) {
     </div>
     <ListPager :list="list" />
 
-    <GatewayCredDialogs v-model:kind="kind" :gateway-id="target?.id || ''" :active="!!target && live(target)" @done="onDone" />
-    <Dialog :open="!!hist" @update:open="(o) => !o && (hist = null)">
+    <GatewayCredDialogs v-model:kind="kind" :gateway-id="target?.id || ''" :active="active" :offline="['disabled', 'waiting'].includes(target?.state) ? target.state : ''" @done="onDone" @failed="list.reload()" />
+    <Dialog :open="histOpen" @update:open="(o) => (histOpen = o)">
       <DialogContent :class="['sm:max-w-md', TOUCH]" data-testid="pv-history">
         <DialogHeader><DialogTitle>签发记录</DialogTitle><DialogDescription>{{ hist?.g.name }} · {{ hist?.g.display_code }}，最近 10 条</DialogDescription></DialogHeader>
         <p v-if="hist?.err" class="text-sm text-destructive">没读出来：{{ hist.err }}<Button variant="link" size="sm" class="h-auto p-0 pl-1" @click="openHist(hist.g)">重试</Button></p>
