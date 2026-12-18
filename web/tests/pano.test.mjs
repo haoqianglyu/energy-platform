@@ -21,6 +21,12 @@ test('厂区：建筑互不重叠', () => {
   }
 })
 
+test('厂区：球场、停车场、光伏车棚、成品场不压建筑，彼此也不重叠', () => {
+  const areas = [['篮球场', COURT.rect], ['停车场', PARKING.rect], ['光伏车棚', PARKING.carport], ['成品场', YARD.rect]]
+  for (const [n, r] of areas) for (const b of BUILDINGS) assert.ok(!overlap(r, b.rect), `${n} 压到 ${b.id}`)
+  for (let i = 0; i < areas.length; i++) for (let j = i + 1; j < areas.length; j++) assert.ok(!overlap(areas[i][1], areas[j][1]), `${areas[i][0]} 和 ${areas[j][0]} 重叠`)
+})
+
 test('沿街从左到右：大门 → 篮球场 → 后门（标注图）', () => {
   const main = GATES.find((g) => g.id === 'main'), back = GATES.find((g) => g.id === 'back'), court = (COURT.rect[0] + COURT.rect[1]) / 2
   assert.ok(main.x < court && court < back.x)
