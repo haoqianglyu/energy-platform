@@ -55,7 +55,7 @@ const stateOf = (sid, area) => (area && !projs[sid]?.err ? areaKinds[`${sid}/${a
 const key = (x) => `${x.sid}/${x.area || ''}/${x.kind || ''}`
 const cur = computed(() => key({ sid: props.sel.sid || '', area: props.sel.area, kind: props.sel.kind }))
 // 选中的节点一路展开；从地址栏直接进来也一样
-watch(() => [props.sel.sid, props.sel.area, projs[props.sel.sid]?.areas], async () => {
+watch([() => props.sel.sid, () => props.sel.area, () => projs[props.sel.sid]?.areas], async () => {
   const { sid, area } = props.sel
   if (!sid) return
   open.add(`${sid}//`); await loadProject(sid)

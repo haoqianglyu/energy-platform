@@ -88,6 +88,16 @@ describe('设备台账分级', () => {
     expect($('device-tree').textContent).toContain('没读出来'); expect(tree()).toEqual(['二号站1', '一号站6']); api.energyAreas = vi.fn(async () => ({ items: AREAS }))
     ;[...$('device-tree').querySelectorAll('button')].find((b) => b.textContent.trim() === '重试').click(); await settle(); expect(tree()).toContain('1 号楼3')
   })
+  test('选中的项目没读出来：只请求一次，停在报错和重试，不转圈重发', async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)); api.energyAreas = vi.fn(async () => { await wait(10); throw new ApiError(500, 'x') })
+    localStorage.setItem('newco.devices.view', 'tree'); await open('/devices?station_id=1'); await wait(300)
+    expect(api.energyAreas).toHaveBeenCalledTimes(1); expect($('device-tree').textContent).toContain('没读出来')
+  })
+  test('搜索词刚输入就点重置：词清掉，不再按它搜', async () => {
+    await open(); const i = $('device-search'), n = mains().length; i.value = '设备2'; i.dispatchEvent(new Event('input')); await nextTick()
+    ;[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '重置').click(); await new Promise((r) => setTimeout(r, 400)); await settle()
+    expect($('device-search').value).toBe(''); expect(mains().slice(n).some((p) => p.q)).toBe(false); expect(router.currentRoute.value.query.q).toBeUndefined()
+  })
   test('手机：一级一级点进去，到类别才出设备卡片；面包屑能回上一级；可以直接看这一层全部', async () => {
     await open(); await click('device-view-tree'); expect($('device-cards')).toBe(null); expect(drill()).toEqual(['二号站1 台', '一号站6 台'])
     await click('drill-1//'); expect(drill()).toEqual(['1 号楼3 台', '未划区域3 台']); await click('drill-1/11/'); expect(drill()).toEqual(['2 层2 台', '空压机2 台', '电表1 台']); expect($('device-cards')).toBe(null)
@@ -104,6 +114,8 @@ describe('设备台账分级', () => {
   test('手机：「看这一层全部」时分级列表让开，能回到分级；没有设备卡片时不出分页条', async () => {
     await open('/devices?station_id=1'); await click('device-view-tree'); await click('drill-show'); expect(drill()).toEqual([]); expect($('device-cards').children).toHaveLength(6)
     await click('drill-back'); expect($('device-cards')).toBe(null); expect(drill()).toHaveLength(2); expect($('drill-back')).toBe(null)
+    close(); api.devices = vi.fn(async (p) => ({ ...devices(p), total: 60 })); await open('/devices?station_id=1&area_id=11'); expect($('list-pager').className).toContain('max-md:hidden')
+    await click('drill-show'); expect($('list-pager').className).not.toContain('max-md:hidden')
   })
   test('点一个节点只请求一次，不出现「新项目配旧区域」；搜索词留着；后退回到上一个节点', async () => {
     await open('/devices?station_id=1&area_id=12&kind=compressor&q=设备'); await click('tree-toggle-2//'); const n = mains().length; await click('tree-2//meter')

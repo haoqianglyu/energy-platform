@@ -48,7 +48,7 @@ const facetDefs = computed(() => [
 const anyFilter = computed(() => !!(list.filters.q || list.filters.station_id.length || list.filters.kind.length || list.filters.gateway_id.length || list.filters.area_id.length))
 // 一次改几个筛选：整份写进地址栏，只请求一次；分级里点一层留一条历史，手机按返回键回上一层
 const goTo = (f, how = 'push') => { const { q, station_id, kind, gateway_id, area_id, page, ...rest } = route.query; router[how]({ query: { ...rest, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) } }) }
-const resetFilters = () => goTo({})
+const resetFilters = () => { list.filters.q = ''; goTo({}) }   // 刚输入的搜索词还没进地址栏
 // 列表 / 分级：默认列表，选择记在这台电脑上。分级选中的节点就是项目 + 区域 + 类别三个筛选
 const VIEW_KEY = 'newco.devices.view', saved = () => { try { return localStorage.getItem(VIEW_KEY) } catch { return null } }
 const view = ref(saved() === 'tree' ? 'tree' : 'list'), tree = computed(() => view.value === 'tree')

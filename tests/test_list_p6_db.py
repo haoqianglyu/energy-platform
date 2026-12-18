@@ -44,6 +44,10 @@ class ListP6DbTest(unittest.TestCase):
         self.assertEqual(r.status_code, _code, r.text)
         return r.json()
 
+    def text(self, path, **p):
+        self.client.cookies.clear()
+        return self.client.get(path, params=p, cookies={self.auth.COOKIE: self.tok}).text
+
     def walk(self, path, size, key="id", **p):
         seen, page = [], 1
         while True:
@@ -210,6 +214,8 @@ class ListP6DbTest(unittest.TestCase):
         b, o = area(sid, "zz 层", a), area(other, "zz 别家")
         try:
             self.su.execute("UPDATE device SET area_id = NULL WHERE station_id = ANY(%s)", (sids,))
+            plain = ({"page_size": 100, "facets": "kind,station_id"}, {"station_id": f"{sid},{other}", "sort": "-name", "page_size": 5}, {"station_id": sid, "q": "1"}, {"kind": "meter", "facets": "kind"})
+            before = [self.text(url, **p) for p in plain]
             self.su.execute("UPDATE device SET area_id = %s WHERE id = %s", (a, ids[0]))
             self.su.execute("UPDATE device SET area_id = %s WHERE id = ANY(%s)", (b, ids[1:3]))
             self.su.execute("UPDATE device SET area_id = %s WHERE id = (SELECT min(id) FROM device WHERE station_id = %s)", (o, other))
@@ -226,11 +232,15 @@ class ListP6DbTest(unittest.TestCase):
             self.get(url, 400, facets="area_id", station_id=f"{sid},{other}")
             self.get(url, 400, area_id="1;drop")
             self.get(url, 400, area_id="99999999999999999999")
-            # 不带 area_id：每行的字段和以前一样，不把区域带出去
-            p = self.get(url, page_size=1, station_id=sid, facets="kind,station_id")
+            # 不带 area_id：设备划没划区域，响应一个字都不差（和划区域之前比），值、顺序、计数对着库
+            self.assertEqual([self.text(url, **p) for p in plain], before)
+            p = self.get(url, page_size=100, station_id=sid, facets="kind,station_id", sort="name")
             self.assertEqual(set(p), {"items", "page", "page_size", "total", "facets"})
-            self.assertEqual(set(p["facets"]), {"kind", "station_id"})
-            self.assertEqual(set(p["items"][0]) - {"spec"}, {"id", "code", "name", "kind", "kind_name", "model", "gateway", "project", "tenant_name", "points", "last_data_at", "asset"})
+            rows = self.su.execute(f"SELECT d.id, d.code, d.name, d.gateway_id, s.id, s.code, s.name FROM device d JOIN station s ON s.id = d.station_id WHERE d.station_id = %s AND d.{live}", (sid,)).fetchall()
+            self.assertEqual({x["id"]: (x["code"], x["name"], (x["gateway"] or {}).get("id"), x["project"]["id"], x["project"]["code"], x["project"]["name"]) for x in p["items"]}, {r[0]: tuple(r[1:]) for r in rows})
+            self.assertEqual((p["total"], sum(p["facets"]["kind"].values()), p["facets"]["station_id"][str(sid)]), (len(ids), len(ids), len(ids)))
+            for x in p["items"]:
+                self.assertEqual(set(x) - {"spec"}, {"id", "code", "name", "kind", "kind_name", "model", "gateway", "project", "tenant_name", "points", "last_data_at", "asset"})
             # 可见范围仍然管着：看不到这个项目的账号，拿着区域 id 也筛不出
             blind = self.su.execute("SELECT u.login FROM users u WHERE u.status = 'active' AND u.login = 'east'").fetchone()
             self.assertIsNotNone(blind)

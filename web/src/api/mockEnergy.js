@@ -1,6 +1,7 @@
 // 用电分类接口的模拟：P1-13a 只读（字典、项目电表、区域）+ P1-13b 写（电表逐块 / 批量、区域、项目自建细分、大类和平台预置细分）。
 // 返回形状照 newco/api_admin_energy.py、api_admin_energy_write.py（docs/api/openapi.json 的 Energy* 模型）；规则以后端为准，这里只模拟常见的校验。
 import { mockFlag } from './mockModels.js'
+const longNames = () => globalThis.localStorage?.getItem('newco.mockLongAreas') === '1'   // 手机检查用：长中文、连续英文的区域名
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
 const ok = (json, status = 200) => ({ status, json })
 const sees = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) && me.caps.devices.access !== 'none'
@@ -33,7 +34,7 @@ function project(sid, ctx = {}) {
     const a1 = sid * 10 + 1, a2 = sid * 10 + 2, target = (ctx.devices?.(sid) || []).find((d) => d.kind !== 'meter')?.id ?? sid * 100 + 50
     const m = (k, code, name, cfg) => ({ device_id: sid * 100 + k, code, name, status: 'active', ...blank, ...(cfg && { configured: true, updated_at: T, ...cfg }) })
     projects.set(sid, {
-      areas: [{ id: a1, parent_id: null, name: '1 号楼', kind: 'building' }, { id: a2, parent_id: a1, name: '1 层', kind: 'floor' }, ...floor3(sid, a1)],
+      areas: [{ id: a1, parent_id: null, name: longNames() ? '一号生产楼（含动力中心、空压站房、循环水泵房及二期扩建预留机房）东侧裙房' : '1 号楼', kind: 'building' }, { id: a2, parent_id: a1, name: longNames() ? 'Compressor-Room-B1-Extension-North-Wing-Temporary-Area' : '1 层', kind: 'floor' }, ...floor3(sid, a1)],
       meters: [m(1, 'meter-ch1', 'CH-1 电表', { category_code: 'hvac', subitem_id: 1, area_id: a2, measures_device_id: target, max_kw: 220 }),
         m(2, 'meter-main', '总进线电表', { is_total: true }), m(3, 'meter-new', '新装电表', null)],
     })
