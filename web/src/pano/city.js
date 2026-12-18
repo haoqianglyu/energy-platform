@@ -21,7 +21,7 @@ function farGround() {
   return m
 }
 
-const near = (x, z, pad) => Math.abs(x) < 275 + pad && z > -120 - pad && z < 150 + pad
+const near = (x, z, pad) => x > -305 - pad && x < 275 + pad && z > -120 - pad && z < 150 + pad
 const hitsNeighbor = (x0, x1, z0, z1) => NEIGHBORS.some(({ rect: [a, b, c, d] }) => x0 < b + 8 && x1 > a - 8 && z0 < d + 8 && z1 > c - 8)
 /** 楼的矩形离高架桥面边不到 8 m（四个角分在中线两侧 = 横跨过去，也算） */
 function nearElevated(x0, x1, z0, z1) {

@@ -7,7 +7,7 @@ import { installCanvas, opsOf, LOG } from './pano-canvas.js'
 installCanvas()
 const THREE = await import('three')
 const T = await import('../src/pano/textures.js')
-const { buildGround, lampPoints, GROUND, parkingRows } = await import('../src/pano/ground.js')
+const { buildGround, lampPoints, GROUND, parkingSlots } = await import('../src/pano/ground.js')
 const { COURT, PARKING, BUILDINGS, ROADS } = await import('../src/pano/layout/yanmar.js')
 beforeAll(() => { LOG.length = 0 })
 
@@ -55,8 +55,11 @@ test('地面：颜色图和发光图（4096 / 2048）；每盏灯的光池真的
   for (const rd of ROADS) expect(covers(map.image, '#3b3e41', ...mid(rd)), `道路 ${rd}`).toBe(true)
   expect(covers(map.image, '#6b3a2e', COURT.rect[0] + 1, COURT.rect[2] + 1), '篮球场底色').toBe(true)
   expect(covers(map.image, '#2f5d73', ...mid(COURT.rect)), '篮球场场地').toBe(true)
-  expect(covers(map.image, '#35383b', ...mid(PARKING.rect)), '停车场沥青').toBe(true)
-  expect(fills(map.image, 'rgba(235,235,225,0.85)').length, '车位线').toBe(parkingRows().reduce((s, r) => s + r.n + 1, 0))
+  // 停车场、围墙内、绿化带按多边形填：先 fill 的那次路径就是布局里的多边形
+  const ops = opsOf(map.image), px = pxOn(map.image)
+  const filled = (fill, poly) => ops.some((e, i) => e.op === 'fill' && e.fill === fill && poly.every(([x, z], j) => { const q = ops[i - 1 - poly.length + j], [u, v] = px(x, z); return ['moveTo', 'lineTo'].includes(q?.op) && Math.hypot(q.args[0] - u, q.args[1] - v) < 1.5 }))
+  expect(filled('#35383b', PARKING.poly), '停车场沥青（斜边）').toBe(true)
+  expect(fills(map.image, 'rgba(235,235,225,0.85)').length, '车位线').toBe(parkingSlots().length * 2)
   const main = BUILDINGS.find((b) => b.id === 'main')
   expect(covers(map.image, '#5c6669', ...mid(main.rect)), '车间地坪').toBe(true)
   expect(fills(map.image, '#d9ad22').length, '车间黄色通道线').toBeGreaterThanOrEqual(8)

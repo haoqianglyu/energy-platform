@@ -2,9 +2,9 @@
 // 另画一张「灯光图」当自发光贴图：路灯光池、门口溢光、车间高棚灯光池（静态灯光预先画进去，不放几百盏真灯）。
 import * as THREE from 'three'
 import { canvas, tex, rng, groundDetail } from './textures.js'
-import { SITE, BUILDINGS, ROADS, COURT, PARKING, YARD, GATES } from './layout/yanmar.js'
+import { SITE, BUILDINGS, ROADS, COURT, PARKING, YARD, GATES, edgeX } from './layout/yanmar.js'
 
-export const GROUND = { x0: -260, x1: 260, z0: -115, z1: 150 }
+export const GROUND = { x0: -300, x1: 260, z0: -115, z1: 150 }
 
 /** 路灯位置（地面光池和灯杆共用） */
 export function lampPoints() {
@@ -14,12 +14,12 @@ export function lampPoints() {
   for (let x = -150; x <= 236; x += 30) pts.push({ x, z: -98.7, h: 9 })
   for (let z = -78; z <= 66; z += 28) { pts.push({ x: -167, z, h: 9 }); pts.push({ x: 154.5, z, h: 9 }) }
   // 停车场
-  for (let x = -230; x <= -175; x += 27) for (let z = -80; z <= 15; z += 30) pts.push({ x, z, h: 8 })
+  for (const z of [-55, -36, -17, 2]) for (const x of [-182.6, -216.4]) pts.push({ x, z: z + 2.7, h: 8 }) // 背靠背两排中间
   // 成品堆场：高杆灯
   for (const [x, z] of [[183, -6], [238, -6], [183, 64], [238, 64], [210, 30]]) pts.push({ x, z, h: 14, flood: true })
   // 沿街路灯（街两侧；正对门口的挪到门的左边（右边是厂名牌），正对培训中心大字的挪到楼的左边）
   const tr = BUILDINGS.find((b) => b.id === 'train').rect
-  for (let x = -250; x <= 250; x += 32) { const lx = x + r() * 2, gt = GATES.find((g) => Math.abs(g.x - lx) < g.w / 2 + 2), front = lx > tr[0] - 1 && lx < tr[1]; pts.push({ x: gt ? gt.x - gt.w / 2 - 2.5 : front ? tr[0] - 1 : lx, z: 104, h: 10, street: true }); pts.push({ x: x + 16, z: 138, h: 10, street: true }) }
+  for (let x = -282; x <= 250; x += 32) { const lx = x + r() * 2, gt = GATES.find((g) => Math.abs(g.x - lx) < g.w / 2 + 2), front = lx > tr[0] - 1 && lx < tr[1]; pts.push({ x: gt ? gt.x - gt.w / 2 - 2.5 : front ? tr[0] - 1 : lx, z: 104, h: 10, street: true }); pts.push({ x: x + 16, z: 138, h: 10, street: true }) }
   return pts
 }
 
@@ -37,6 +37,7 @@ export function buildGround({ hi = true } = {}) {
   const G = GROUND, W = hi ? 4096 : 2048, H = Math.round(W * (G.z1 - G.z0) / (G.x1 - G.x0)), k = W / (G.x1 - G.x0)
   const X = (x) => (x - G.x0) * k, Z = (z) => (z - G.z0) * k
   const R = (g, [a, b, c, d]) => g.fillRect(X(a), Z(c), (b - a) * k, (d - c) * k)
+  const P = (g, poly) => { g.beginPath(); poly.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.closePath() }
   const r = rng(9)
 
   const col = canvas(W, H, (g) => {
@@ -54,6 +55,7 @@ export function buildGround({ hi = true } = {}) {
     g.fillStyle = '#d8d8d2'; for (const gt of GATES) for (let i = 0; i < 7; i++) R(g, [gt.x - 6 + i * 1.8, gt.x - 5.1 + i * 1.8, st.z0 + 1, st.z1 - 1]) // 门口斑马线
     // 围墙内：混凝土地坪 + 伸缩缝
     const [bx0, bx1, bz0, bz1] = SITE.bounds
+    g.save(); P(g, SITE.poly); g.clip() // 左边是斜的，只画围墙里面
     g.fillStyle = '#7f817e'; R(g, [bx0, bx1, bz0, bz1])
     g.strokeStyle = 'rgba(40,40,40,0.25)'; g.lineWidth = 1
     for (let x = bx0; x < bx1; x += 6) { g.beginPath(); g.moveTo(X(x), Z(bz0)); g.lineTo(X(x), Z(bz1)); g.stroke() }
@@ -61,7 +63,10 @@ export function buildGround({ hi = true } = {}) {
     for (let i = 0; i < 2500; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '30,30,28' : '200,200,190'},${r() * 0.05})`; const s = 4 + r() * 40; g.fillRect(X(bx0 + r() * (bx1 - bx0)), Z(bz0 + r() * (bz1 - bz0)), s, s * (0.3 + r())) }
     // 沿街绿化带（围墙内侧）
     g.fillStyle = '#2b3a24'; R(g, [bx0, bx1, 96.5, 100])
-    g.fillStyle = '#2b3a24'; R(g, [-239, -174, 56, 66])
+    R(g, [-241, -174, 63, 72]); P(g, [[edgeX(62), 62], [-247, 62], [-247, 97], [edgeX(97), 97]]); g.fill() // 综合楼后面一条、左边一块
+    g.restore()
+    // 围墙外到高架之间：绿化带
+    g.fillStyle = '#22301c'; P(g, [[edgeX(-112), -112], [edgeX(-112) - 18, -112], [edgeX(100) - 18, 100], [edgeX(100), 100]]); g.fill()
     // 道路
     g.fillStyle = '#3b3e41'
     for (const rd of ROADS) R(g, rd)
@@ -70,10 +75,14 @@ export function buildGround({ hi = true } = {}) {
       if (b - a > d - c) { const zm = (c + d) / 2; for (let x = a + 2; x < b - 2; x += 8) R(g, [x, x + 4, zm - 0.08, zm + 0.08]) } else { const xm = (a + b) / 2; for (let z = c + 2; z < d - 2; z += 8) R(g, [xm - 0.08, xm + 0.08, z, z + 4]) }
     }
     // 停车场：沥青 + 车位线
-    const [px0, px1, pz0, pz1] = PARKING.rect
-    g.fillStyle = '#35383b'; R(g, [px0, px1, pz0, PARKING.carport[3]])
+    g.fillStyle = '#35383b'; P(g, PARKING.poly); g.fill()
+    g.fillStyle = '#2b3a24'; R(g, PARKING.island)
     g.fillStyle = 'rgba(235,235,225,0.85)'
-    for (const row of parkingRows()) for (let i = 0; i <= row.n; i++) R(g, [row.x - 0.07 + i * 2.6 - row.n * 1.3, row.x + 0.07 + i * 2.6 - row.n * 1.3, row.z - 2.6, row.z + 2.6])
+    for (const { x, z, r: a, w, l } of parkingSlots()) { // 每个车位画两侧边线（相邻的重在一起）
+      g.save(); g.translate(X(x), Z(z)); g.rotate(-a)
+      for (const s of [-1, 1]) g.fillRect(-l / 2 * k, (s * w / 2 - 0.07) * k, l * k, 0.14 * k)
+      g.restore()
+    }
     // 篮球场
     const [cx0, cx1, cz0, cz1] = COURT.rect
     g.fillStyle = '#6b3a2e'; R(g, [cx0, cx1, cz0, cz1])
@@ -105,7 +114,7 @@ export function buildGround({ hi = true } = {}) {
     g.fillStyle = 'rgba(60,140,110,0.35)'
     for (const zz of [-64, -27, 8, 43]) R(g, [mx0 + 2, mx1 - 2, zz - 3.9, zz - 0.1]) // 绿色作业区底色（浅）
     g.fillStyle = 'rgba(255,255,255,0.38)'; g.textAlign = 'center'; g.textBaseline = 'middle'
-    for (const zn of main.zones) { g.font = `700 ${7 * k}px "PingFang SC",sans-serif`; g.save(); g.translate(X((zn.x[0] + zn.x[1]) / 2), Z(mz1 - 13)); g.fillText(zn.name, 0, 0); g.restore() }
+    for (const zn of main.zones) { g.font = `700 ${7 * k}px "PingFang SC",sans-serif`; g.save(); g.translate(X((zn.x[0] + zn.x[1]) / 2), Z(mz1 - (zn.id === 'paint' ? 22 : 13))); g.fillText(zn.name, 0, 0); g.restore() }
     // 其他建筑底面
     g.fillStyle = '#5c5f60'
     for (const b of BUILDINGS) if (b.id !== 'main') R(g, b.rect)
@@ -144,9 +153,16 @@ export function buildGround({ hi = true } = {}) {
   return { group: g, dispose: () => { geo.dispose(); mat.dispose(); map.dispose(); emissiveMap.dispose(); far.geometry.dispose(); far.material.dispose() } }
 }
 
-/** 停车场每排：{ x 中心, z, n 车位数 } */
-export function parkingRows() {
-  const [px0, px1, pz0, pz1] = PARKING.rect, rows = [], n = Math.floor((px1 - px0 - 4) / 2.6)
-  for (let z = pz0 + 5; z < pz1 - 3; z += 13) { rows.push({ x: (px0 + px1) / 2, z, n }); rows.push({ x: (px0 + px1) / 2, z: z + 5.4, n }) }
-  return rows
+/** 停车场全部车位：{ x, z 中心, r 车头方向（绕 y 转，0 = 沿 x）, w 宽, l 长 }。左端按斜边收，不出停车场 */
+export function parkingSlots() {
+  const { rows, right, lane, carport: [cx0, cx1, cz0, cz1], edge: e } = PARKING, out = []
+  for (const { z, along } of rows) {
+    const [p, w, l] = along ? [6, 2.4, 5.6] : [2.6, 2.6, 5.2]
+    for (let x = right - p / 2; x - p / 2 >= edgeX(z - (along ? w : l) / 2) + lane; x -= p) out.push({ x, z, r: along ? 0 : Math.PI / 2, w, l })
+  }
+  for (const z of [cz0 + 7, cz1 - 7]) for (let x = cx0 + 3.3; x < cx1 - 2; x += 2.6) out.push({ x, z, r: Math.PI / 2, w: 2.6, l: 5.2 }) // 光伏车棚下面
+  // 靠墙一列：沿斜边排，车头朝里偏上
+  const t = Math.atan2(edgeX(1) - edgeX(0), 1), c = Math.cos(t), s = Math.sin(t)
+  for (let z = e.z0; z <= e.z1; z += e.step * c) out.push({ x: edgeX(z) + e.off * c, z: z - e.off * s, r: t + e.turn, w: 2.4, l: 4.8 })
+  return out
 }

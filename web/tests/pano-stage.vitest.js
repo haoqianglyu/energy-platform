@@ -121,3 +121,16 @@ test('车间动画只在揭顶看得见时更新', () => {
   expect(snap()).not.toEqual(b)
   st.dispose()
 })
+
+test('竖屏（手机）：写了 tall 的机位用竖屏构图，没写的照旧；横屏都用原来的', () => {
+  const at = (st, id) => { st.setShot(id, { instant: true }); return [st.camera.position, st.controls.target].map((v) => v.toArray().map((n) => +n.toFixed(3))) }
+  const tall = Object.entries(SHOTS).filter(([, s]) => s.tall); expect(tall.length).toBeGreaterThan(0)
+  const wide = createStage(cv(), { tier: 'low' })
+  for (const [id, s] of tall) expect(at(wide, id)).toEqual([s.pos, s.target])
+  wide.dispose()
+  const c = cv(); Object.defineProperty(c, 'clientWidth', { value: 390 }); Object.defineProperty(c, 'clientHeight', { value: 800 })
+  const st = createStage(c, { tier: 'low' })
+  for (const [id, s] of tall) expect(at(st, id), id).toEqual([s.tall.pos, s.tall.target])
+  expect(at(st, 'weld')).toEqual([SHOTS.weld.pos, SHOTS.weld.target])
+  st.dispose()
+})

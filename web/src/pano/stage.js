@@ -18,7 +18,7 @@ import { SHOTS, FLIGHT } from './shots.js'
 const Clamp = {
   uniforms: { tDiffuse: { value: null } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); if (any(isnan(c.rgb)) || any(isinf(c.rgb))) c.rgb = vec3(0.0); gl_FragColor = vec4(min(c.rgb, vec3(24.0)), c.a); }',
+  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); if (any(isnan(c.rgb)) || any(isinf(c.rgb))) c.rgb = vec3(0.0); gl_FragColor = vec4(min(c.rgb, vec3(5.0)), c.a); }',
 }
 const Vignette = {
   uniforms: { tDiffuse: { value: null }, amount: { value: 0.32 } },
@@ -100,7 +100,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
 
   // 后期
   const size = new THREE.Vector2()
-  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: hi ? 4 : 0 })
+  const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: hi ? 4 : 2 })
   const composer = new EffectComposer(renderer, rt)
   composer.addPass(new RenderPass(scene, camera))
   composer.addPass(new ShaderPass(Clamp))
@@ -138,8 +138,9 @@ function buildStage(canvas, tier, pixelRatio, track) {
   let fovK = 1
   const setFov = (f) => { camera.userData.fov = f; camera.fov = f * fovK; camera.updateProjectionMatrix() }
   function lookAt(p, t) { camera.position.set(...p); controls.target.set(...t); controls.update() }
+  const view = (id) => { const s = SHOTS[id]; return s && camera.aspect < 1 && s.tall ? { ...s, ...s.tall } : s } // 竖屏有自己的构图就用它
   function setShot(id, { instant = false } = {}) {
-    const s = SHOTS[id]; if (!s) return
+    const s = view(id); if (!s) return
     setOpen(s.open || [])
     if (instant) { lookAt(s.pos, s.target); setFov(s.fov || 40); for (const st of roofState.values()) st.open = st.target; return }
     const from = { pos: camera.position.toArray(), target: controls.target.toArray(), fov: camera.userData.fov || 40 }
@@ -147,10 +148,10 @@ function buildStage(canvas, tier, pixelRatio, track) {
   }
   /** 连续飞行（M1 录屏用）：按 FLIGHT 里的关键帧走一遍 */
   function fly(onDone) {
-    const k0 = SHOTS[FLIGHT[0].shot]
+    const k0 = view(FLIGHT[0].shot)
     lookAt(k0.pos, k0.target); setFov(k0.fov || 40); setOpen(k0.open || [])
     for (const st of roofState.values()) st.open = st.target
-    flight = { seq: FLIGHT.map((f) => ({ ...SHOTS[f.shot], dur: f.dur, hold: f.hold || 0 })), i: 0, t: 0, onDone }
+    flight = { seq: FLIGHT.map((f) => ({ ...view(f.shot), dur: f.dur, hold: f.hold || 0 })), i: 0, t: 0, onDone }
   }
   const lerp3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k)
   const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)

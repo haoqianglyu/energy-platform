@@ -105,6 +105,9 @@ onBeforeUnmount(() => {
   if (show) resumeOverview()
 })
 
+// 手机机位条是横滑的：换机位后把当前那个按钮滚到看得见的地方
+const shotsBar = ref(null)
+watch(shot, () => { const bar = shotsBar.value, on = bar?.querySelector('.on'); if (on) bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' }) }, { flush: 'post' })
 function go(id) { shot.value = id; stage.value?.setShot(id) }
 </script>
 
@@ -191,7 +194,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 
       <footer class="bottom" :class="{ withpanel: panel && !compact }">
         <div class="lg"><span><i class="st run" />运行</span><span><i class="st idle" />待机</span><span><i class="st stop" />停机</span><span><i class="st off" />离线</span><span class="sim">模拟数据</span></div>
-        <nav class="shots"><button v-for="k in SHOT_ORDER" :key="k" :class="{ on: shot === k }" @click="go(k)">{{ SHOTS[k].name }}</button></nav>
+        <nav ref="shotsBar" class="shots"><button v-for="k in SHOT_ORDER" :key="k" :class="{ on: shot === k }" @click="go(k)">{{ SHOTS[k].name }}</button></nav>
         <div class="upd">电表 2 秒前 · 燃气 4 秒前 · 摄像头 1 秒前<br>{{ clock }}</div>
       </footer>
     </template>
@@ -268,7 +271,7 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .st { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
 .st.run { background: #4fd1a5; } .st.idle { background: #f6c35b; } .st.stop { background: #e8eaec; } .st.off { border: 1px solid #8b939b; }
 .lg .sim { color: #8b939b; }
-.shots { display: flex; background: rgba(23, 25, 28, 0.9); border-radius: 10px; padding: 3px; }
+.shots { position: relative; display: flex; background: rgba(23, 25, 28, 0.9); border-radius: 10px; padding: 3px; }
 .shots button { white-space: nowrap; flex: none; background: none; border: 0; color: #b8c0c7; font: inherit; font-size: 13px; padding: 7px 13px; border-radius: 8px; cursor: pointer; }
 .shots button.on { background: #f3f4f5; color: #111; }
 .upd { white-space: nowrap; font-size: 12px; color: #b8c0c7; text-align: right; background: rgba(23, 25, 28, 0.85); padding: 7px 12px; border-radius: 8px; line-height: 1.5; font-variant-numeric: tabular-nums; }
@@ -292,5 +295,6 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .compact .pn-brand .sub { display: none; }
 .compact .pn-brand { font-size: 13px; }
 .compact .right .ghost:not(.keep) { display: none; }
-.compact .hero { padding: 12px 30px 20px 14px; }
+.compact .hero { right: 0; padding: 12px 14px 34px; background: linear-gradient(rgba(8, 10, 14, 0.72), rgba(8, 10, 14, 0.55) 70%, rgba(8, 10, 14, 0)); }
+.compact .line.dim { color: #c3c9ce; }
 </style>
