@@ -84,20 +84,43 @@ class CaddyfileTest(unittest.TestCase):
         self.assertRegex(caddy, r"(?m)^      - /opt/caddy-sites:/etc/caddy/sites:ro\b")
 
     @unittest.skipUnless(shutil.which("caddy"), "本机没装 caddy：只做上面的文本检查")
-    def test_local_sites_add_only_their_own_host(self):
-        """没有本地站点时和原来一样；放一个进去，只多出它自己，六个刻度云站点不变"""
-        def hosts(directory):
-            conf = Path(directory) / "Caddyfile.test"
-            conf.write_text(CADDYFILE.read_text().replace("/etc/caddy/sites", directory))
-            r = subprocess.run(["caddy", "adapt", "--config", str(conf), "--adapter", "caddyfile"], capture_output=True, text=True,
-                               timeout=30, env={**os.environ, "SITE_DOMAIN": "iot.example.com", "SERVER_IP": "1.2.3.4"})
-            self.assertEqual(r.returncode, 0, r.stderr)
-            return sorted(rt["match"][0]["host"][0] for rt in json.loads(r.stdout)["apps"]["http"]["servers"]["srv0"]["routes"])
+    def test_local_sites_leave_existing_config_unchanged(self):
+        """目录没有 / 空着：展开后的完整配置和没有 import 时一模一样；放一个站点：去掉它那一条路由后，也一模一样"""
+        text = CADDYFILE.read_text()
+        line = "import /etc/caddy/sites/*.caddy\n"
+        self.assertEqual(text.count(line), 1)
         with tempfile.TemporaryDirectory() as d:
-            before = hosts(d)
-            self.assertEqual(len(before), 6)
-            (Path(d) / "x.caddy").write_text("other.example.com {\n\trespond ok\n}\n")
-            self.assertEqual(hosts(d), sorted(before + ["other.example.com"]))
+            sites, conf = Path(d) / "sites", Path(d) / "Caddyfile"   # 每次都用同一个文件名：file_server 会把它写进 hide
+
+            def adapt(content):
+                conf.write_text(content)
+                r = subprocess.run(["caddy", "adapt", "--config", str(conf), "--adapter", "caddyfile"], capture_output=True, text=True,
+                                   timeout=30, env={**os.environ, "SITE_DOMAIN": "iot.example.com", "SERVER_IP": "1.2.3.4"})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                # groupN 是 caddy 按顺序编的号：多一个站点只会顺移，按出现顺序重排后再比（谁和谁同组仍然比得出来）
+                seen = {}
+                return json.loads(re.sub(r'"group(\d+)"', lambda m: '"g%d"' % seen.setdefault(m[1], len(seen)), r.stdout))
+
+            before = adapt(text.replace(line, ""))
+            self.assertEqual(len(before["apps"]["http"]["servers"]["srv0"]["routes"]), 6)
+            local = text.replace(line, f"import {sites}/*.caddy\n")
+            self.assertEqual(adapt(local), before, "目录不存在")
+            sites.mkdir()
+            self.assertEqual(adapt(local), before, "目录是空的")
+            (sites / "x.caddy").write_text("other.example.com {\n\trespond ok\n}\n")
+            after = adapt(local)
+            routes = after["apps"]["http"]["servers"]["srv0"]["routes"]
+            mine = [r for r in routes if r["match"] == [{"host": ["other.example.com"]}]]
+            self.assertEqual(len(mine), 1)
+            routes.remove(mine[0])
+            self.assertEqual(after, before, "放了一个站点")
+
+    def test_deploy_validates_before_migrating(self):
+        """本地站点写坏了要在动库、重建容器之前停下，不能让 caddy 带着坏配置重建"""
+        sh = (CADDYFILE.parents[2] / "scripts" / "deploy.sh").read_text()
+        check = sh.index("caddy caddy validate --config /etc/caddy/Caddyfile")
+        self.assertLess(sh.index("\ndocker compose build\n"), check)
+        self.assertLess(check, sh.index("\nsh scripts/migrate.sh\n"))
 
 
 if __name__ == "__main__":
