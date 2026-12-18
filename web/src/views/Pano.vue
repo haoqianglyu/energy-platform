@@ -3,7 +3,7 @@
 //   /pano       看板项目下的「全景」页（菜单只在有 3D 厂区的项目下出，pano/sites.js），套看板页头
 //   /pano/show  全屏演示（隐藏看板菜单，像独立产品；给老板演示用）
 // 参数：?shot=yard（直接到某机位）?fly=1（连续飞行）?hud=0（只看画面）?fps=1 ?q=low ?rec=1（挂 window.__pano 给截图 / 录屏脚本）
-import { ref, computed, watch, onMounted, onBeforeUnmount, shallowRef } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, shallowRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { qualityOf, envNow } from '../twin/quality.js'
 import { SHOTS, SHOT_ORDER } from '../pano/shots.js'
@@ -28,8 +28,31 @@ const phone = !!env.phone
 // 窄版排版：手机，或者画面不到 1000 宽（竖屏平板、半屏窗口，放不下 380 宽的右栏）。只管排版，画质还是按设备定
 const width = ref(typeof window !== 'undefined' ? window.innerWidth : 1920)
 const compact = computed(() => phone || width.value < 1000)
-const panel = ref(!compact.value || no3d)  // 窄版：统计面板默认收起，点「统计」拉出；不给 3D 时直接展开
-watch(compact, (c) => { panel.value = !c || no3d })
+// 统计面板：宽版在右侧，开合记在本机；窄版是底部抽屉，每次默认收起（一拉出来就盖住半个画面）；不给 3D 时直接展开
+const PANEL_KEY = 'newco.pano.panel', PANEL_W = 380
+const saved = () => { try { return localStorage.getItem(PANEL_KEY) !== '0' } catch { return true } }
+const side = ref(no3d || saved()), drawer = ref(no3d)
+const panel = computed(() => (compact.value ? drawer.value : side.value))
+const searchBox = ref(null)
+function setPanel(on) {
+  if (compact.value) { drawer.value = on; return }
+  side.value = on
+  try { localStorage.setItem(PANEL_KEY, on ? '1' : '0') } catch { /* 隐私模式存不了：只管这一次 */ }
+}
+const toggle = () => setPanel(!panel.value)
+/** 收起时点搜索图标：展开并把光标放到搜索框 */
+async function openSearch() { setPanel(true); await nextTick(); searchBox.value?.focus({ preventScroll: true }) }
+/** 快捷键 S：开合统计面板。正在打字、按着组合键、有弹窗时不管 */
+function onKey(e) {
+  if (e.code !== 'KeyS' || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !hud || none.value) return
+  if (e.target?.closest?.('input, textarea, select, [contenteditable], [role=dialog]')) return
+  e.preventDefault(); toggle()
+}
+// 告诉 3D 右边被盖住多宽：开合时平滑移构图；换版式（窗口拉窄拉宽）时立即到位
+const inset = computed(() => (hud && panel.value && !compact.value ? PANEL_W : 0))
+const calm = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+watch([inset, compact], ([px, c], [, was]) => stage.value?.setInset(px, { instant: c !== was || calm() }), { flush: 'post' })
+watch(compact, () => { drawer.value = no3d })
 const tab = ref('全厂')
 const view = ref('实景')
 const VIEWS = ['实景', '用能', '运行状态', '产线', '数据健康']
@@ -76,7 +99,7 @@ async function start() {
     if (dead || my !== gen) return   // 加载 3D 代码期间已经离开或换了项目（stop 已经把 started 复位）
     if (!cv.value) { started = false; return }
     const st = createStage(cv.value, { model: route.query.model || null, tier, pixelRatio: tier === 'low' ? Math.min(window.devicePixelRatio, 1.25) : Math.min(window.devicePixelRatio, 1.5) })
-    stage.value = st
+    stage.value = st; st.setInset(inset.value, { instant: true })
     if (route.query.model) st.setShot(route.query.view || 'q')
     else if (shot.value !== 'overview') st.setShot(shot.value, { instant: true })
     const el = cv.value, ro = new ResizeObserver(() => st.resize()); ro.observe(el)
@@ -95,13 +118,13 @@ async function start() {
 
 onMounted(() => {
   timer = setInterval(() => { sec.value++; fit() }, 1000)   // 顺带重量高度：页头、提示条是异步出来的
-  fit(); window.addEventListener('resize', fit)
+  fit(); window.addEventListener('resize', fit); window.addEventListener('keydown', onKey)
   if (show) pauseOverview()   // 全屏演示没有页头，不用每 5 秒拉总览（同展示模式）
   // 等项目列表到了、确认有 3D 厂区再建；换项目先拆再建（没有厂区的项目只拆）
   watch(() => (ok.value ? station.value?.code : null), (code) => { stop(); if (code) requestAnimationFrame(() => { fit(); start() }) }, { immediate: true })
 })
 onBeforeUnmount(() => {
-  dead = true; clearInterval(timer); window.removeEventListener('resize', fit); stop()
+  dead = true; clearInterval(timer); window.removeEventListener('resize', fit); window.removeEventListener('keydown', onKey); stop()
   if (show) resumeOverview()
 })
 
@@ -112,12 +135,12 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 </script>
 
 <template>
-  <div ref="root" class="pano" :class="{ compact, nohud: !hud, embed: !show }" :data-ready="stage ? '1' : null" :style="!show && height ? { height: height + 'px' } : null" data-testid="pano">
+  <div ref="root" class="pano" :class="{ compact, nohud: !hud, embed: !show, open: panel }" :data-ready="stage ? '1' : null" :style="!show && height ? { height: height + 'px' } : null" data-testid="pano">
     <div v-if="none" class="err" data-testid="pano-none">
       <p>「{{ station?.name || '当前项目' }}」还没有 3D 厂区。<br>有厂区模型的项目才有全景，可以切换到其他项目。</p>
       <router-link v-if="show" to="/" class="present">回到看板</router-link>
     </div>
-    <canvas v-else-if="!no3d" :key="station?.code" ref="cv" class="cv" :class="{ withpanel: hud && panel && !compact }" />
+    <canvas v-else-if="!no3d" :key="station?.code" ref="cv" class="cv" />
     <div v-if="err" class="err">{{ err }}</div>
     <div v-if="no3d && !none" class="err">这台手机不开 3D 画面（省电），下面只看统计</div>
 
@@ -128,7 +151,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
         <div class="right">
           <button class="ghost">摄像头</button>
           <button class="ghost">{{ tier === 'high' ? '高画质' : '省电' }}</button>
-          <button v-if="compact" class="ghost keep" @click="panel = !panel">统计</button>
+          <button v-if="compact" class="ghost keep" :aria-expanded="panel" @click="toggle">统计</button>
           <button v-if="stage" class="ghost keep" @click="stage.fly()">飞行</button>
           <router-link :to="show ? '/pano' : '/pano/show'" class="present" data-testid="pano-mode">{{ show ? '退出演示' : '全屏演示' }}</router-link>
         </div>
@@ -141,7 +164,7 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
         <div class="line dim">今日已用电 {{ (s.todayKwh / 10000).toFixed(1) }} 万度 · 天然气 {{ fmt(s.todayGas) }} 标方</div>
       </section>
 
-      <div class="chips" :class="{ withpanel: panel && !compact }">
+      <div class="chips">
         <span class="chip"><i class="dot pn-live" />人和叉车 · 1 秒前</span>
         <span class="chip">用能热力</span>
         <span class="chip warn">告警 {{ s.alarms }}</span>
@@ -149,8 +172,14 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
         <span class="chip">演示：实时</span>
       </div>
 
-      <aside v-if="panel" class="side">
-        <div class="search">⌕ <span>车间、设备、表号、告警</span></div>
+      <!-- 面板边上的把手：展开时贴在面板左边（窄版在抽屉上沿），收起后留在画面右边缘。窄版收起后用顶栏「统计」 -->
+      <div v-if="panel || !compact" class="edge">
+        <button class="grip" :title="panel ? '收起统计（S）' : '展开统计（S）'" :aria-label="panel ? '收起统计' : '展开统计'" :aria-expanded="panel" data-testid="pano-grip" @click="toggle"><svg viewBox="0 0 10 16" aria-hidden="true"><path d="M2.5 3l5 5-5 5" /></svg></button>
+        <button v-if="!panel" class="find" title="搜索" aria-label="搜索" data-testid="pano-find" @click="openSearch"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg></button>
+      </div>
+
+      <Transition name="side"><aside v-if="panel" class="side">
+        <div ref="searchBox" class="search" tabindex="-1">⌕ <span>车间、设备、表号、告警</span></div>
         <div class="pn-tabs"><button v-for="t in TABS" :key="t" :class="{ on: tab === t }" @click="tab = t">{{ t }}</button></div>
 
         <h3>各车间用能 <em>kW · 实时</em></h3>
@@ -190,9 +219,9 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
         <div class="row"><span>今日光伏发电</span><span>{{ fmt(s.pvToday) }} 度</span></div>
         <div class="row"><span>储能电量</span><span>{{ s.storage.soc }}% · {{ s.storage.state }}</span></div>
         <p class="pn-note">本页全部为模拟数据（按农机厂常见工艺设定），不代表工厂实际运行情况。</p>
-      </aside>
+      </aside></Transition>
 
-      <footer class="bottom" :class="{ withpanel: panel && !compact }">
+      <footer class="bottom">
         <div class="lg"><span><i class="st run" />运行</span><span><i class="st idle" />待机</span><span><i class="st stop" />停机</span><span><i class="st off" />离线</span><span class="sim">模拟数据</span></div>
         <nav ref="shotsBar" class="shots"><button v-for="k in SHOT_ORDER" :key="k" :class="{ on: shot === k }" @click="go(k)">{{ SHOTS[k].name }}</button></nav>
         <div class="upd">电表 2 秒前 · 燃气 4 秒前 · 摄像头 1 秒前<br>{{ clock }}</div>
@@ -203,10 +232,9 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 </template>
 
 <style scoped>
-.pano { container: pano / inline-size; position: fixed; inset: 0; z-index: 0; background: #0b0e13; color: #e9edf1; font-family: "PingFang SC", "Inter", system-ui, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
+.pano { --panel: 380px; --slide: 320ms cubic-bezier(0.215, 0.61, 0.355, 1); container: pano / inline-size; position: fixed; inset: 0; z-index: 0; background: #0b0e13; color: #e9edf1; font-family: "PingFang SC", "Inter", system-ui, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
 .cv { position: absolute; left: 0; top: 44px; width: 100%; height: calc(100% - 44px); display: block; outline: none; touch-action: none; }
 .nohud .cv { top: 0; height: 100%; }
-.cv.withpanel { width: calc(100% - 380px); }
 .err { position: absolute; inset: 44px 0 0; display: grid; place-items: center; align-content: center; gap: 14px; color: #9aa3ab; text-align: center; line-height: 1.8; z-index: 1; }
 .embed { position: relative; inset: auto; height: calc(100dvh - 64px); min-height: 420px; }
 .present { text-decoration: none; }
@@ -229,13 +257,25 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 .cap .sim { margin-left: 8px; font-size: 12px; font-weight: 400; color: #a6aeb5; }
 .line { white-space: nowrap; font-size: 14px; color: #d4dadf; margin-top: 3px; }
 .line.dim { color: #a6aeb5; }
-.chips { position: absolute; right: 16px; top: 60px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 2; }
-.chips.withpanel { right: 396px; }
+.chips { transition: right var(--slide); position: absolute; right: 16px; top: 60px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 2; }
+.open:not(.compact) .chips { right: calc(var(--panel) + 16px); }
 .chip { white-space: nowrap; background: rgba(28, 30, 33, 0.88); border: 1px solid rgba(255, 255, 255, 0.06); padding: 7px 12px; border-radius: 8px; font-size: 13px; color: #e6e9ec; backdrop-filter: blur(6px); }
 .chip.warn { color: #f6c35b; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
 .dot.pn-live { background: #4fd1a5; box-shadow: 0 0 8px #4fd1a5; }
-.side { position: absolute; right: 0; top: 44px; bottom: 0; width: 380px; background: #17191c; border-left: 1px solid #23262a; padding: 14px 20px 30px; overflow-y: auto; z-index: 3; scrollbar-width: thin; }
+.side { position: absolute; right: 0; top: 44px; bottom: 0; width: var(--panel); background: #17191c; border-left: 1px solid #23262a; padding: 14px 20px 30px; overflow-y: auto; z-index: 3; scrollbar-width: thin; }
+.side-enter-active, .side-leave-active { transition: transform var(--slide); }
+.side-enter-from, .side-leave-to { transform: translateX(100%); }
+.edge { position: absolute; right: 0; top: max(50%, 290px); z-index: 3; display: flex; flex-direction: column; gap: 6px; transition: right var(--slide); }
+.open .edge { right: var(--panel); }
+.edge button { position: relative; display: grid; place-items: center; width: 28px; height: 40px; padding: 0; border: 1px solid #2c3035; border-right: 0; border-radius: 8px 0 0 8px; background: rgba(23, 25, 28, 0.94); color: #b8c0c7; cursor: pointer; }
+.edge button:hover { color: #fff; background: #262a2e; }
+.edge button:focus-visible, .search:focus { outline: 2px solid #63b3ed; outline-offset: -2px; }
+.edge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.edge .grip svg { width: 9px; transform: rotate(180deg); }
+.open .edge .grip { width: 15px; height: 56px; }
+.open .edge .grip::before { content: ''; position: absolute; inset: -6px 0 -6px -14px; }   /* 看着细，点起来不费劲 */
+.open .edge .grip svg { transform: none; }
 .search { background: #222529; border-radius: 8px; padding: 9px 12px; color: #7f878f; font-size: 13px; }
 .pn-tabs { display: flex; gap: 22px; border-bottom: 1px solid #26292d; margin: 8px 0 4px; }
 h3 { font-size: 15px; font-weight: 600; margin: 18px 0 10px; display: flex; justify-content: space-between; align-items: baseline; }
@@ -264,8 +304,8 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .curve .now { stroke: #fff; stroke-opacity: 0.4; }
 .curve text { fill: #7f878f; font-size: 9px; }
 .pn-note { font-size: 11.5px; color: #6f777f; margin-top: 18px; line-height: 1.6; }
-.bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 0 16px 12px; z-index: 2; pointer-events: none; }
-.bottom.withpanel { right: 380px; }
+.bottom { transition: right var(--slide); position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 0 16px 12px; z-index: 2; pointer-events: none; }
+.open:not(.compact) .bottom { right: var(--panel); }
 .bottom > * { pointer-events: auto; }
 .lg { white-space: nowrap; display: flex; gap: 12px; font-size: 12px; color: #c3c9ce; background: rgba(23, 25, 28, 0.85); padding: 7px 12px; border-radius: 8px; }
 .st { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
@@ -289,6 +329,11 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .compact .views { display: none; }
 .compact .chips { display: none; }
 .compact .side { top: auto; height: 55%; width: auto; left: 0; border-left: 0; border-top: 1px solid #23262a; border-radius: 14px 14px 0 0; }
+.compact .edge { animation: edge-in 0.16s 0.2s both; top: auto; bottom: 55%; right: 50%; transform: translateX(50%); }
+.compact .edge .grip { width: 64px; height: 20px; border: 1px solid #2c3035; border-bottom: 0; border-radius: 10px 10px 0 0; }
+.compact .edge .grip::before { inset: -14px -12px 0; }
+.compact .edge .grip svg { transform: rotate(90deg); }
+.compact .side-enter-from, .compact .side-leave-to { transform: translateY(100%); }
 .compact .lg, .compact .upd { display: none; }
 .compact .bottom { display: flex; justify-content: center; }
 .compact .shots { overflow-x: auto; max-width: 100%; }
@@ -297,4 +342,8 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .compact .right .ghost:not(.keep) { display: none; }
 .compact .hero { right: 0; padding: 12px 14px 34px; background: linear-gradient(rgba(8, 10, 14, 0.72), rgba(8, 10, 14, 0.55) 70%, rgba(8, 10, 14, 0)); }
 .compact .line.dim { color: #c3c9ce; }
+@keyframes edge-in { from { opacity: 0; } }
+/* 画面很矮（不到 560 高的窗口）：标签、把手、更新时间上下排不开，收起时标签和更新时间往左让出把手 */
+@media (max-height: 560px) { .pano:not(.open) .chips { right: 40px; } .pano:not(.open) .bottom { padding-right: 40px; } }
+@media (prefers-reduced-motion: reduce) { .pano { --slide: 0s; } }
 </style>

@@ -18,7 +18,7 @@ const S = vi.hoisted(() => {
 })
 vi.mock('../src/pano/stage.js', async () => {
   await S.gate
-  return { createStage: () => { S.made++; return { setShot() {}, resize() {}, onFrame() {}, fly() {}, fps: () => 60, info: () => ({}), dispose() { S.disposed++ } } } }
+  return { createStage: () => { S.made++; return { setShot() {}, setInset() {}, resize() {}, onFrame() {}, fly() {}, fps: () => 60, info: () => ({}), dispose() { S.disposed++ } } } }
 })
 vi.mock('../src/twin/quality.js', () => ({ qualityOf: () => S.q, envNow: () => ({ phone: S.q == null }) }))
 globalThis.ResizeObserver ||= class { observe() {} disconnect() {} }

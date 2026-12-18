@@ -21,9 +21,9 @@ const Clamp = {
   fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); if (any(isnan(c.rgb)) || any(isinf(c.rgb))) c.rgb = vec3(0.0); gl_FragColor = vec4(min(c.rgb, vec3(5.0)), c.a); }',
 }
 const Vignette = {
-  uniforms: { tDiffuse: { value: null }, amount: { value: 0.32 } },
+  uniforms: { tDiffuse: { value: null }, amount: { value: 0.32 }, wide: { value: 1 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: 'uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); vec2 d = vUv - 0.5; float v = 1.0 - amount * smoothstep(0.25, 0.85, length(d * vec2(1.1, 1.0))); gl_FragColor = vec4(c.rgb * v, c.a); }',
+  fragmentShader: 'uniform sampler2D tDiffuse; uniform float amount; uniform float wide; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); vec2 d = vec2(vUv.x * wide, vUv.y) - 0.5; float v = 1.0 - amount * smoothstep(0.25, 0.85, length(d * vec2(1.1, 1.0))); gl_FragColor = vec4(c.rgb * v, c.a); }',
 }
 
 /**
@@ -112,7 +112,7 @@ function buildStage(canvas, tier, pixelRatio, track) {
   composer.addPass(new ShaderPass(Clamp))
   const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), hi ? 0.4 : 0.3, 0.4, 0.92)
   composer.addPass(bloom)
-  composer.addPass(new ShaderPass(Vignette))
+  const vignette = new ShaderPass(Vignette); composer.addPass(vignette)
   composer.addPass(new OutputPass())
 
   // ---------- 揭顶 ----------
@@ -211,19 +211,43 @@ function buildStage(canvas, tier, pixelRatio, track) {
   // ---------- 循环 ----------
   const clock = new THREE.Clock(), frames = []
   let raf = 0, t = 0, frameCbs = []
-  function resize() {
+  // 右侧面板盖住画面右边多宽：inset = 现在，goal = 要去的。滑动途中画布铺满整宽、只移构图（不重建缓冲，画面不拉伸）；
+  // 停下后画布收到面板左边为止，不白画被挡住的部分。投影按「露出来的那块」算，所以画布换宽度的那一刻画面不跳。
+  const SLIDE = 0.32   // 秒，和 Pano.vue 的 --slide 一致
+  let inset = 0, goal = 0, slide = null, sized = ''
+  const cssWidth = () => { canvas.style.width = !slide && goal ? `calc(100% - ${goal}px)` : '100%' }
+  function resize({ instant = true } = {}) {
     const w = canvas.clientWidth, h = canvas.clientHeight
     if (!w || !h) return
-    renderer.setSize(w, h, false); composer.setSize(w, h); camera.aspect = w / h
+    if (sized !== `${w}x${h}`) {   // 尺寸没变就不动缓冲：重设会清空画面，闪一下
+      sized = `${w}x${h}`; renderer.setSize(w, h, false); composer.setSize(w, h)
+      renderer.getDrawingBufferSize(size); bloom.resolution.set(size.x / 2, size.y / 2)
+    }
+    const seen = slide ? Math.max(1, w - inset) : w
+    camera.aspect = seen / h
+    if (seen < w) camera.setViewOffset(seen, h, 0, 0, w, h); else camera.clearViewOffset()
+    vignette.uniforms.wide.value = w / seen
     fovK = camera.aspect < 1 ? Math.min(1.6, Math.max(1, 0.75 / camera.aspect)) : 1; setFov(camera.userData.fov || 40)
-    renderer.getDrawingBufferSize(size); bloom.resolution.set(size.x / 2, size.y / 2)
     const was = upright; upright = camera.aspect < 1
-    if (was !== null && was !== upright && SHOTS[curShot]?.tall) setShot(curShot, { instant: true })   // 转屏：换成那一套构图
+    if (was !== null && was !== upright && SHOTS[curShot]?.tall) setShot(curShot, { instant })   // 转屏：换成那一套构图（面板滑动引起的就平滑飞过去）
+  }
+  function setInset(px, { instant = false } = {}) {
+    if (px === goal && !(instant && slide)) return
+    goal = px
+    if (instant) { slide = null; inset = px } else slide = { from: inset, t: 0 }
+    if (instant) { cssWidth(); resize() }   // 平滑的那种等下一帧再换宽度，和画面同一刻出来
+  }
+  function stepSlide(dt) {
+    if (!slide) return
+    slide.t = Math.min(1, slide.t + dt / SLIDE)
+    inset = slide.from + (goal - slide.from) * (1 - Math.pow(1 - slide.t, 3))
+    if (slide.t >= 1) slide = null
+    cssWidth(); resize({ instant: false })
   }
   let manual = false   // 录屏：逐帧推进（固定步长），画面和实时一样，只是不受机器快慢影响
   function frame(dt) {
     t += dt
-    stepFlight(dt); stepRoofs(dt)
+    stepSlide(dt); stepFlight(dt); stepRoofs(dt)
     if (!flight) controls.update()
     site.traffic.update(dt); interior.update(t); for (const c of bayCrews) c.userData.tick(t)
     fitShadow()
@@ -244,6 +268,8 @@ function buildStage(canvas, tier, pixelRatio, track) {
   return {
     renderer, scene, camera, controls,
     setShot, fly, resize, setOpen,
+    /** 右侧面板占多宽（CSS 像素，0 = 收起）：平滑铺满 / 让出；instant = 立即（窗口换版式、刚打开页面） */
+    setInset,
     /** 截图自查用：镜头直接放到任意位置（不动揭顶） */
     view(pos, target, fov = 40) { flight = null; curShot = null; lookAt(pos, target); setFov(fov) },
     /** 录屏用：停掉实时推进，之后每次 advance(dt) 画一帧 */
@@ -283,7 +309,7 @@ function createStudio(canvas, kind, pixelRatio, track) {
   resize(); loop()
   const views = { front: [6.5, 2.6, 2.2], side: [0, 1.6, 8.5], back: [-6.5, 3.2, -4], top: [3, 9, 3], q: [6.5, 3.2, 6.5] }
   return {
-    renderer, scene, camera, controls, resize, fly() {}, setOpen() {},
+    renderer, scene, camera, controls, resize, fly() {}, setOpen() {}, setInset(px) { canvas.style.width = px ? `calc(100% - ${px}px)` : '100%' },
     setShot(id) { const p = views[id] || views.q; camera.position.set(...p); controls.update() },
     onFrame(f) { cbs.push(f); return () => { cbs = cbs.filter((x) => x !== f) } },
     fps: () => 60, info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles }),
