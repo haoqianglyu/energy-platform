@@ -16,8 +16,8 @@ const FILES = [...walk(SRC), ...walk(join(WEB, 'public')), join(WEB, 'index.html
 // 输入框的 list= 属性（静态、:list、v-bind:list）也算；ListPager / SortHead 的 :list="…" 是组件自己的属性，按标签名放过
 // 标签名区分大小写：<Select> / <SelectItem> 是 reka 组件（ChoiceSelect 里用），只拦小写或全大写的原生标签
 const TAGS = /<(select|option|optgroup|datalist|SELECT|OPTION|OPTGROUP|DATALIST)[\s>/]|(createElement|\bh)\(\s*['"](select|option|optgroup|datalist)['"]/
-// 整个文件上查（属性可能换行写在标签后几行）；[^>] 能跨行
-const LIST_ATTR = /<input\b[^>]*?\s(?::|v-bind:)?list\s*=/gi
+// 整个文件上查（属性可能换行写在标签后几行）
+const LIST_ATTR = /<input\b(?:[^>"']|"[^"]*"|'[^']*')*?\s(?::|v-bind:)?list\s*=/gi   // 引号里的 > 不算标签结束
 const NATIVE = { test: (l) => TAGS.test(l) }
 const lineOf = (s, i) => s.slice(0, i).split('\n').length
 
