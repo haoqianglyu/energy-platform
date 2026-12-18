@@ -26,8 +26,9 @@ export const productEnforced = computed(() => !!stations.value?.product_enforced
 export const pageOk = (name) => { const n = NAV.find((x) => x.name === name); return !n || (productOk(n, products.value, productPages.value) && featureOk(n, features.value)) }
 // 后端功能开关（P1-16）：/api/stations 顶层 energy_config = ENERGY_CONFIG（用能分析接口关时 404）；缺这个字段按关
 // ai_chat（P2-13a）：AI_CHAT 开且是平台管理员时后端才带，只认 === true
+// mismatch：DATA_MISMATCH 开时才带，只认 === true（总览「对不上的数」卡）
 // pano：当前项目有 3D 厂区（pano/sites.js 按站码列；前端定，不走后端开关）
-export const features = computed(() => ({ energy: stations.value?.energy_config === true, aiChat: stations.value?.ai_chat === true,
+export const features = computed(() => ({ energy: stations.value?.energy_config === true, aiChat: stations.value?.ai_chat === true, mismatch: stations.value?.mismatch === true,
   pano: hasPano((stations.value?.stations || []).find((s) => s.id === stationId.value)?.code) }))
 /** 最近手动选过的站（id，新的在前，最多 5 个；站点选择器 > 8 站时置顶前 3 个） */
 export const recentStations = ref(readRecent())

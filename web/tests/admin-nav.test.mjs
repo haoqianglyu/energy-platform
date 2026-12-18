@@ -20,6 +20,9 @@ test('型号审核（P2-10b）：开关开着、而且是平台才有', () => {
 test('网关升级：开关开着、而且是平台才有', () => {
   for (const [role, features, want] of [['platform_admin', { gateway_ota: true }, true], ['platform_admin', {}, false], ['agent_admin', { gateway_ota: true }, false]]) assert.equal(titles({ ...fixtureMe(role), features }).includes('网关升级'), want)
 })
+test('开通包：开关开着、而且是平台才有', () => {
+  for (const [role, features, want] of [['platform_admin', { gateway_provision: true }, true], ['platform_admin', {}, false], ['agent_admin', { gateway_provision: true }, false]]) assert.equal(titles({ ...fixtureMe(role), features }).includes('开通包'), want)
+})
 // P1-10：设备库菜单删掉了，registry 能力还在（硬件详情、台账接口用它），只是不再对应菜单
 test('设备库不在菜单里：平台和服务商都有 registry 能力，但菜单里没有设备库、没有 /registry', () => {
   for (const role of ['platform_admin', 'agent_admin']) {

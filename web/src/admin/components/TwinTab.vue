@@ -92,6 +92,7 @@ watch(() => props.project?.id, () => { stopped = false; live.value = null })   /
 const quiet = computed(() => ({ devices: Object.fromEntries((pv.value?.layout?.devices || []).filter((d) => d.has_points).map((d) => [d.id, { state: 'NONE' }])) }))
 const shownLive = computed(() => (overlay.value ? live.value : quiet.value))
 // 圆点：没取到读数是灰点；取到了而且新鲜才是绿点，迟了 / 没更新由 Fresh 自己出黄点、红点（不然同一行一个绿点一个红点）
+// 图上的测点都还没接入，而且最近 1 小时没上报：可能从没报过，也可能断了（接口分不出来），用灰点、只说没有数据
 const neverSeen = computed(() => live.value?.status === 'pending' && dataAt.value == null)
 const tick = useTick()   // 请求卡住时也跟着变
 const dot = computed(() => { tick.value; return !live.value || neverSeen.value ? 'bg-muted-foreground/50' : dataAt.value != null && freshState((serverNow() - dataAt.value) / 1000, 'live') === 'ok' ? 'bg-success' : '' })
@@ -205,7 +206,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <button type="button" :class="seg(dim === '3d')" :aria-pressed="dim === '3d'" data-testid="twin-dim-3d" @click="set3d(true)"><Box class="size-3.5" />3D</button>
           </div>
           <div class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] max-md:order-2">
-            <span class="flex items-center gap-1.5 text-muted-foreground max-md:hidden"><span v-if="dot" class="size-1.5 rounded-full" :class="dot" data-testid="twin-live-dot" />{{ fresh }}<Fresh v-if="overlay && live" :at="dataAt" :missing="!neverSeen" :empty="neverSeen ? '网关还没报过数据' : '超过 1 小时没更新'" /></span>
+            <span class="flex items-center gap-1.5 text-muted-foreground max-md:hidden"><span v-if="dot" class="size-1.5 rounded-full" :class="dot" data-testid="twin-live-dot" />{{ fresh }}<Fresh v-if="overlay && live" :at="dataAt" :missing="!neverSeen" :empty="neverSeen ? '最近 1 小时没有数据' : '超过 1 小时没更新'" /></span>
             <button v-if="!phone" type="button" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-phone-preview" @click="phoneOpen = true"><Smartphone class="size-3.5" />手机效果</button>
             <a :href="twinUrl" target="_blank" rel="noopener" class="flex items-center gap-1 font-medium hover:text-primary" data-testid="twin-open-board" :aria-label="phone ? '在看板打开' : undefined" :title="phone ? '在看板打开' : undefined"><ExternalLink class="size-3.5 max-md:size-4" /><span class="max-md:hidden">在看板打开</span></a>
           </div>

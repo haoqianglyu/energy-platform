@@ -183,6 +183,8 @@ async function callPage(path, mockFn, timeoutMs, init = {}) {
     return mockFn(await mock)
   }
 }
+/** GET /api/stations/{station}/mismatches（跟 DATA_MISMATCH，关时 404）：总览「对不上的数」 */
+export const getMismatches = (sid) => callPage(`/stations/${encodeURIComponent(sid)}/mismatches`, (m) => m.mockMismatches(), 20000)
 const ep = (sid, what, q) => `/stations/${encodeURIComponent(sid)}/energy/${what}?${qs(q)}`
 /** GET /api/stations/{station}/energy/breakdown?range=|start=&end=&by=&category=&subitem= */
 export const getEnergyBreakdown = (sid, q) => callPage(ep(sid, 'breakdown', q), (m) => m.mockEnergyBreakdown(q), 20000)

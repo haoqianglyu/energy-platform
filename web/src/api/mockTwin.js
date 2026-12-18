@@ -58,7 +58,7 @@ const handDoc = (lay) => ({ schema: 'newco.twin.site/2', assets: lay.devices.map
 
 function evaluate(s, kind, base) {
   const lay = base(), issues = []
-  if (!drawn(lay) && !lay.devices.some((d) => d.id === 'c4')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
+  if (!drawn(lay) && !lay.devices.some((d) => d.id === 'c4' || d.type === 'chiller')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
     lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', meter_tag: 'EM-04', points: { p_kw: { point: 'meter-c4:p_total', status: 'active' } } }); lay.links.push(['c4', 'v1'])
   }
   withTopology(lay)
@@ -81,12 +81,13 @@ function evaluate(s, kind, base) {
 const P0 = { key: 'p', label: '压力', unit: 'MPa(G)', dp: 3, required: true }
 const LIB_PTS = { 'compressor.screw': [{ key: 'p_kw', label: '有功功率', unit: 'kW', dp: 2, required: true }, { key: 'energy', label: '有功总电能', unit: 'kWh', dp: 2, required: false }],
   'tank.vertical': [P0], 'header.air': [P0], 'manifold.block': [P0], 'filter.line': [{ key: 'dp', label: '压差', unit: 'kPa', dp: 1, required: true }], 'zone.workshop': [{ key: 'flow', label: '用气流量', unit: 'm³/h', dp: 1, required: false }] }
+const LIB_MODEL = { 'header.water': { type: 'waterHeader', params: { length: 3000, diameter: 600, legHeight: 700, dn: 200 } }, 'zone.ahu': { type: 'airHandler', params: { length: 3400, width: 1800, height: 2000, dn: 200 } } }   // 3D 预览里要画出来的图元
 const LIB_TPL = [['compressor.screw', '螺杆空压机', 'compressor', ['out']], ['tank.vertical', '立式储气罐', 'tank', ['in1', 'in2', 'in3', 'out']],
   ['dryer.refrigerated', '冷冻式干燥机', 'dryer', ['in', 'out']], ['filter.line', '管道过滤器', 'filter', ['in', 'out']], ['header.air', '压缩空气总管', 'header', ['a', 'b', 'b2', 'b3', 'b4']],
   ['manifold.block', '分气块', 'header', ['in', 'out1', 'out2', 'out3', 'out4']], ['zone.workshop', '用气车间（示意）', 'workshop', ['a']], ['valve.vent', '放气球阀', 'vent', ['a', 'b']],
   ['header.water', '分 / 集水器（母管）', 'water_header', ['in1', 'in2', 'in3', 'in4', 'out1', 'out2', 'out3', 'out4', 'bp']], ['zone.ahu', '空调末端 / 用冷区域（示意）', 'zone', ['in', 'out']],
   ['cabinet.control', '联控柜 / 电控柜', 'controller', []], ['shelf.pegboard', '洞洞板货架', 'part', []]]
-  .map(([name, label, type, ports]) => ({ name, label, type, ports, points: LIB_PTS[name] || [], extra_points: false, band: type === 'tank' }))
+  .map(([name, label, type, ports]) => ({ name, label, type, ports, points: LIB_PTS[name] || [], extra_points: false, band: type === 'tank', ...(LIB_MODEL[name] && { model: LIB_MODEL[name] }) }))
 // 本站测点（F4b 绑点位下拉）：模拟空压站的电表、采集模块、车间流量计、冷干机。值照看板模拟
 const PT = (device, device_name, key, name, unit, value, measures = null, o = {}) => ({ ref: `${device}:${key}`, device, device_name, key, name, unit, status: 'active', measures, value, quality: value == null ? null : 'GOOD', age_s: value == null ? null : 0.8, ...o })
 const libPoints = () => [...[1, 2, 3, 4].flatMap((i) => [PT(`meter-c${i}`, `${i}# 空压机电表`, 'energy_imp_kwh', '正向有功总电能', 'kWh', 18200 + i * 310, `c${i}`), PT(`meter-c${i}`, `${i}# 空压机电表`, 'p_total', '总有功功率', 'kW', [36.2, 11.8, 0, 35.1][i - 1], `c${i}`)]),

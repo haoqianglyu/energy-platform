@@ -17,13 +17,14 @@
 //   流向（对调 X）、删管道（Del）、⇧P 用键盘连。第一次动管道先确认一次，再把图上现在的全部管道（id 不变）抄进改动层、之后整套归人管
 //   （model.takeover，和这次改动算撤销栈里一步）；右栏「这张图」里「把管道交还自动」。拖一进一出的图元到管道上 = 串进去，删掉它两段并回一根。
 //   接口收窄过的（自动底图的总管只给 [a, b]）从 export?source=auto 读，用到收窄掉的口时加回 assets.patch.ports。
+// 按冷站模板生成（starter.js，StarterDialog.vue）：图上有冷机时顶栏多一个按钮，摆好、补图元、连好两个环路，算撤销栈里一步。
 // F4b（§4.4，视觉稿 f3-bind）绑点位：右栏每个标准测点一行，下拉选本站测点；必绑没绑的即时算进底栏；刚改的绑定用测点清单的最新值先出读数（bind.previewLive）；
 //   「去绑定」= ?select=&bind=、底栏、发布弹窗，都落到 goBind。
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Keyboard, MousePointer2, Spline, Type, SquareDashed } from '@lucide/vue'
+import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Pencil, Layers, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box, PanelRightClose, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Keyboard, MousePointer2, Spline, Type, SquareDashed, Workflow } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -41,6 +42,8 @@ import { handOf, setTemplate, templateLoss, setBand, parseBand } from '../twin-e
 import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twin-editor/marks.js'
 import { notesOf, areasOf } from '@/twin/marks.js'
 import { openPort, fixKey, setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
+import { starterState, buildStarter } from '../twin-editor/starter.js'
+import StarterDialog from '../twin-editor/StarterDialog.vue'
 import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, isCold, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
 import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../twin-editor/align.js'
@@ -636,6 +639,20 @@ const askRelayout = () => { const run = () => act(relayout(h.value.present, ctx.
   if (isHand.value) { ask.value = { title: '清掉全部手工位置？', text: `所有设备和管道走线回到手画图原来的样子。名称、绑定、隐藏不受影响。可以撤销（${kbd('⌘Z')}）。`, acts: [{ label: '回到原来的位置', run }] }; return }
   ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。${hasMarks(h.value.present, ctx.value) ? '文字和区域框留在原处，可能要重新对一下。' : ''}可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '重新排布', run }] } }
+// ---------- 按冷站模板生成 ----------
+const startOpen = ref(false), start = computed(() => (editing.value ? starterState(applied.value, h.value.present) : { show: false }))
+function onStarter(roles) {
+  startOpen.value = false
+  if (!start.value.ok) return
+  const taken = takenIds(), newId = () => { const id = newElementId(taken); taken.add(id); return id }
+  const r = buildStarter(h.value.present, ctx.value, { roles, points: points.value, newId })
+  sel.value = null; group.value = []
+  act(r.overlay, '按冷站模板生成', true)   // 坐标和走线是一起算好的，不能再按「生成前 → 生成后」的位移挪一遍走线
+  const more = [...r.skipped.map((s) => `${s.loop} ${s.n} 根没连，超过 4 台请手工连`), ...r.notes]
+  toast([`已生成：补了 ${r.added} 个图元，连了 ${r.piped} 根管道。${kbd('⌘Z')} 可以撤销`, ...more].join('\n'), { id: 'twin-starter', duration: more.length ? 12000 : 5000, style: { whiteSpace: 'pre-line' } })
+  say(['已按冷站模板生成', ...more].join('。'))
+  nextTick(() => canvas.value?.fit?.())
+}
 let bypass = false
 onBeforeRouteLeave((to) => {
   if (bypass || !dirty.value) return true
@@ -767,6 +784,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
         <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" :aria-label="`${relayoutName}：清掉全部手工位置`" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-2xl:hidden">{{ relayoutName }}</span></button>
+        <span v-if="start.show" :title="start.why || '补上分集水器、末端和母管，连好冷冻水、冷却水管道'"><button type="button" :class="G" :disabled="preview || !start.ok" aria-label="按冷站模板生成" :aria-describedby="start.why ? 'twin-starter-why' : undefined" data-testid="twin-starter-btn" @click="startOpen = true"><Workflow class="size-4" /><span class="max-xl:hidden">按冷站模板生成</span></button><span v-if="start.why" id="twin-starter-why" class="sr-only">{{ start.why }}</span></span>
         <span class="mx-0.5 h-5 w-px bg-border" />
         <div class="inline-flex h-8 flex-none items-center gap-0.5 rounded-lg bg-muted p-0.75" role="group" aria-label="工具" data-testid="twin-tools">
           <button v-for="t in [{ k: 'select', label: '选择', key: 'V', icon: MousePointer2 }, { k: 'pipe', label: '管道', key: 'P', icon: Spline }, { k: 'note', label: '文字', key: 'T', icon: Type }, { k: 'area', label: '区域', key: 'R', icon: SquareDashed }]" :key="t.k" type="button" :disabled="preview"
@@ -846,6 +864,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
     <Shortcuts v-model:open="keysOpen" />
     <PipeKeys v-model:open="keyPipe" :from="keyOpts.from" :to="keyOpts.to" :name="sel ? nameOf(sel) : ''" @connect="onKeyConnect" />
 
+    <StarterDialog v-if="start.show" v-model:open="startOpen" :layout="applied" @run="onStarter" />
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
     <TwinPublishDialog v-model:open="pubOpen" :project="{ id: sid }" :status="st" :next-seq="nextSeq" locate @published="onPublished" @conflict="refresh"
