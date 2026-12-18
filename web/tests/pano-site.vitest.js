@@ -6,7 +6,7 @@ installCanvas()
 const THREE = await import('three')
 const { buildSite } = await import('../src/pano/site.js')
 const { lampPoints, parkingSlots } = await import('../src/pano/ground.js')
-const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT, THROUGH, halls, axisZ, inPoly, edgeX } = await import('../src/pano/layout/yanmar.js')
+const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT, THROUGH, halls, axisZ, frontDoors, inPoly, edgeX } = await import('../src/pano/layout/yanmar.js')
 const main = BUILDINGS.find((b) => b.kind === 'plant')
 
 /** 一队车里每台的 { kind, m 矩阵 } */
@@ -26,7 +26,10 @@ test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭�
   const hs = halls(main).slice(0, -1), hit = (x, z) => at.some(([a, , c]) => Math.abs(a - x) < 0.01 && Math.abs(c - z) < 0.01)
   expect(hs.length).toBe(10)
   for (const [a, c] of hs) for (const e of [-1, 1]) for (const i of [mo.inset, main.bays - mo.inset]) expect(hit((a + c) / 2 + e * mo.width / 2, axisZ(main, i)), `跨 ${a} 的气楼`).toBe(true)
-  for (const [x, y] of at) { expect(x).toBeLessThan(102); expect(y).toBeGreaterThan(main.h); expect(y).toBeLessThan(main.h + 3) }
+  // 整个屋面（含气楼顶）：最低就在檐口、最高不超过檐口以上 3 m，气楼顶比那跨坡屋面的屋脊还高
+  const pts = []; for (const g of s.mainRoof.zones.values()) g.traverse((o) => { if (o.isMesh) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) pts.push([p.getX(i), p.getY(i)]) } })
+  const ys = pts.map((q) => q[1]); expect(Math.min(...ys)).toBeGreaterThanOrEqual(main.h); expect(Math.max(...ys)).toBeLessThan(main.h + 3)
+  for (const [a, c] of hs) { const m = (a + c) / 2; expect(Math.max(...pts.filter(([x]) => Math.abs(x - m) < 0.01).map((q) => q[1])), `跨 ${a} 气楼顶`).toBeGreaterThan(main.h + (c - a) / 2 * main.slope + 0.8) }
   expect(s.mainRoof.group.children.length).toBe(main.zones.length)
   s.dispose()
 })
@@ -364,9 +367,23 @@ test('厂房外壳：通道前后打通、净高以上有墙；内墙的大门�
   for (const { x } of main.inner) for (let i = 0; i < main.bays; i++) {
     const z = axisZ(main, i) + bay / 2, n = hits([x - 3, 2, z], [x + 3, 2, z])
     if (main.doors.includes(i)) expect(n, `内墙 x=${x} 第 ${i} 个柱距的门`).toBe(0); else expect(n, `内墙 x=${x} 第 ${i} 个柱距`).toBeGreaterThanOrEqual(2)
+    if (main.doors.includes(i)) for (const e of [-1, 1]) expect(hits([x - 3, 2, z + e * 2.9], [x + 3, 2, z + e * 2.9]), `内墙 x=${x} 第 ${i} 个柱距的门边`).toBeGreaterThanOrEqual(2)
+  }
+  // 前后山墙：每个封闭的跨都建了一个 5 × 4 m 的门（从外面看过去，门宽以内是门、门边和门上面不是）
+  const doorAt = (x, y, e) => { const z = e > 0 ? 69 : -85; ray.set(new THREE.Vector3(x, y, z + e * 6), new THREE.Vector3(0, 0, -e)); ray.far = 8; const m = ray.intersectObject(b, true)[0]?.object.material; return !!m && (m.color.getHex() === 0xe2b21c || m.emissive.getHex() === 0xffd9a0) }
+  for (const e of [1, -1]) for (const [a, c] of halls(main)) {
+    const d = frontDoors(main).find((q) => q.x > a && q.x < c)
+    if (!d) { for (let x = a + 1; x < c; x++) expect(doorAt(x, 2, e), `敞开的跨 ${a} 不该有门`).toBe(false); continue }
+    for (const [dx, y, on] of [[0, 2, true], [-2.3, 0.6, true], [2.3, 3.8, true], [-2.9, 2, false], [2.9, 2, false], [0, 5, false]]) expect(doorAt(d.x + dx, y, e), `跨 ${a} 的门 ${dx},${y}`).toBe(on)
   }
   expect(hits([114, 3, 75], [114, 3, 60]), '雨棚正面敞开').toBe(0); expect(hits([130, 3, 60], [104, 3, 60]), '雨棚侧面敞开').toBe(0)
   expect(hits([-140, 3, 50], [-120, 3, 50]), '左端山墙').toBeGreaterThan(0)
-  expect(s.root.getObjectByName('road-trucks')).toBeTruthy()
+  // 停着的货车：按实际模型的大小，两台都在通道里、不碰墙；中间留得出 6 m 宽的直路
+  const g = s.root.getObjectByName('road-trucks'), m4 = new THREE.Matrix4(), boxes = []
+  g.updateMatrixWorld(true); g.traverse((o) => { if (o.isInstancedMesh) for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m4); o.geometry.computeBoundingBox(); (boxes[i] ||= new THREE.Box3()).union(o.geometry.boundingBox.clone().applyMatrix4(m4)) } })
+  expect(boxes.length).toBe(THROUGH.trucks.length); expect(boxes.length).toBe(2)
+  for (const q of boxes) { expect(q.max.z - q.min.z).toBeGreaterThan(5); expect(q.min.x > THROUGH.rect[0] + 0.3 && q.max.x < THROUGH.rect[1] - 0.3 && q.max.y < THROUGH.h, '货车碰墙').toBe(true) }
+  const free = []; for (let x = THROUGH.rect[0] + 0.5; x <= THROUGH.rect[1] - 0.5; x += 0.25) if (boxes.every((q) => x < q.min.x || x > q.max.x)) free.push(x)
+  expect(free.some((x) => free.filter((v) => v >= x && v <= x + 6).length === 25), '货车挡住了通道').toBe(true)
   s.dispose()
 })
