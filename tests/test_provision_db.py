@@ -65,8 +65,14 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
             self.assertEqual(self.req(ADMIN, "GET", URL).status_code, 404)
             self.assertEqual(self.revoke(gid).status_code, 404)
             self.assertEqual(self.req(ADMIN, "POST", f"/api/admin/gateways/{gid}/credentials/revoke", json={}).status_code, 404)   # 不先回 422
-            self.assertNotIn("gateway_provision", self.req(ADMIN, "GET", "/api/admin/me").text)
-        self.assertTrue(self.req(ADMIN, "GET", "/api/admin/me").json()["features"]["gateway_provision"])
+            off = self.req(ADMIN, "GET", "/api/admin/me").json()
+        with mock.patch.dict(os.environ):
+            del os.environ["GATEWAY_PROVISION"]   # 没配 = 关
+            self.assertEqual(self.req(ADMIN, "GET", "/api/admin/me").json(), off)
+        on = self.req(ADMIN, "GET", "/api/admin/me").json()
+        self.assertNotIn("gateway_provision", off["features"])
+        self.assertIs(on["features"].pop("gateway_provision"), True)
+        self.assertEqual(on, off)                 # 除了这一个键，别的都不动
 
     def test_platform_only(self):
         gid = self.register()["id"]
@@ -111,6 +117,20 @@ class ProvisionDbTest(TM.GatewayRegistryDbTest):
         self.assertEqual((f["counts"], f["total"]), (p["counts"], p["counts"]["revoked"] + p["counts"]["none"]))
         self.assertEqual(self.page(station_id=self.sid)["total"], self.q("SELECT count(*) FROM gateway WHERE station_id = %s", self.sid))
         self.assertEqual(self.req(ADMIN, "GET", URL, params={"state": "nope"}).status_code, 400)
+
+    def test_real_reset_goes_back_to_waiting(self):
+        gid = self.register()["id"]
+        self.issue(gid)
+        seen = lambda: self.su.execute("SELECT record_gateway_ip(%s, '203.0.113.8', now())", (gid,))   # noqa: E731
+        seen()
+        first = self.row(gid)
+        self.assertEqual(first["state"], "in_use")
+        self.issue(gid)            # 重置：旧账号连上过不算
+        r = self.row(gid)
+        self.assertEqual((r["state"], r["revoked_at"], r["first_seen_at"]), ("waiting", None, first["first_seen_at"]))
+        self.assertGreater(r["issued_at"], first["issued_at"])
+        seen()
+        self.assertEqual(self.row(gid)["state"], "in_use")
 
     def test_no_secret_in_responses(self):
         gid = self.register()["id"]
