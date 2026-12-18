@@ -17,7 +17,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import FacetFilter from '../components/FacetFilter.vue'
 import DeviceTree from '../components/DeviceTree.vue'
 import { api, errText } from '../api.js'
-import { can } from '../me.js'
+import { can, me } from '../me.js'
+import { canSeeEnergy } from '../energy.js'
 import { ago, stamp, freshness } from '../ledger.js'
 
 const KIND = { compressor: '空压机', meter: '电表', ai_module: '模拟量模块', sensor: '传感器', other: '其他' }   // 同后端 DEVICE_KINDS
@@ -45,21 +46,29 @@ const facetDefs = computed(() => [
   { key: 'station_id', label: '项目', opts: Object.keys(fc('station_id')).concat(list.filters.station_id.filter((v) => !(v in fc('station_id')))).map((v) => ({ v, t: stName.value.get(v) || `项目 ${v}`, n: fc('station_id')[v] || 0 })) },
   { key: 'kind', label: '类别', opts: Object.entries(KIND).map(([v, t]) => ({ v, t, n: fc('kind')[v] || 0 })).filter((o) => o.n || list.filters.kind.includes(o.v)) }])
 const anyFilter = computed(() => !!(list.filters.q || list.filters.station_id.length || list.filters.kind.length || list.filters.gateway_id.length || list.filters.area_id.length))
-const resetFilters = () => Object.assign(list.filters, { q: '', station_id: [], kind: [], gateway_id: [], area_id: [] })
-// 列表 / 分级：默认列表，选择记在这台电脑上；地址栏带着区域进来的直接是分级（列表里没有区域筛选）。分级选中的节点就是项目 + 区域 + 类别三个筛选
+// 一次改几个筛选：整份写进地址栏，只请求一次；分级里点一层留一条历史，手机按返回键回上一层
+const goTo = (f, how = 'push') => { const { q, station_id, kind, gateway_id, area_id, page, ...rest } = route.query; router[how]({ query: { ...rest, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) } }) }
+const resetFilters = () => goTo({})
+// 列表 / 分级：默认列表，选择记在这台电脑上。分级选中的节点就是项目 + 区域 + 类别三个筛选
 const VIEW_KEY = 'newco.devices.view', saved = () => { try { return localStorage.getItem(VIEW_KEY) } catch { return null } }
-const view = ref(list.filters.area_id.length || saved() === 'tree' ? 'tree' : 'list'), tree = computed(() => view.value === 'tree')
+const view = ref(saved() === 'tree' ? 'tree' : 'list'), tree = computed(() => view.value === 'tree')
 const one = (k) => (list.filters[k].length === 1 ? String(list.filters[k][0]) : null)
-const sel = computed(() => ({ sid: one('station_id'), area: one('station_id') ? one('area_id') : null, kind: one('station_id') ? one('kind') : null }))
-const select = ({ sid, area, kind }) => Object.assign(list.filters, { station_id: sid ? [sid] : [], area_id: area ? [area] : [], kind: kind ? [kind] : [] })
+const sel = computed(() => ({ sid: one('station_id'), area: one('station_id') && canSeeEnergy(me.value) ? one('area_id') : null, kind: one('station_id') ? one('kind') : null }))
+const select = ({ sid, area, kind }, how) => goTo({ q: list.filters.q, station_id: sid, area_id: area, kind }, how)
+// 看不见的筛选不留：树上没有对应节点的组合（按网关、多选、没选项目先选了类别）用列表看；带区域的用分级看（列表里没有区域筛选）
+const picked = () => ['station_id', 'area_id', 'kind'].filter((k) => list.filters[k].length).join()
+const onNode = () => !list.filters.gateway_id.length && picked() === Object.entries({ station_id: sel.value.sid, area_id: sel.value.area, kind: sel.value.kind }).filter(([, v]) => v).map(([k]) => k).join()
+watch(() => JSON.stringify([list.filters.station_id, list.filters.area_id, list.filters.kind, list.filters.gateway_id]), () => {
+  if (list.filters.area_id.length) { view.value = 'tree'; if (!onNode()) select(sel.value, 'replace') } else if (tree.value && !onNode()) view.value = 'list'
+}, { immediate: true })
 function setView(v) {
   view.value = v
   try { localStorage.setItem(VIEW_KEY, v) } catch { /* 存不了就只管这一次 */ }
   if (v === 'list') list.filters.area_id = []
-  else select(sel.value)   // 列表里多选的项目 / 类别在树上没有对应的节点，去掉
+  else if (!onNode()) select(sel.value, 'replace')   // 列表里多选的项目 / 类别、按网关筛在树上没有对应的节点，去掉
 }
-// 手机分级：到类别、在搜索、或点了「看这一层」才出设备卡片
-const showAll = ref(false), cards = computed(() => !tree.value || !!sel.value.kind || !!list.filters.q || showAll.value)
+// 手机分级：到类别、在搜索、或点了「看这一层」才出设备卡片；搜索和「看这一层」时下一级的列表让开，不压在结果上面
+const showAll = ref(false), flat = computed(() => !!list.filters.q || showAll.value), cards = computed(() => !tree.value || !!sel.value.kind || flat.value)
 watch(sel, (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) showAll.value = false })
 const hideProj = computed(() => tree.value && !!sel.value.sid)   // 选了项目，项目列每行都一样
 const EMPTY = computed(() => (tree.value && !list.filters.q ? '这一层下面没有设备' : '没有符合条件的设备'))
@@ -110,9 +119,10 @@ const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
     </div>
 
     <div :class="tree ? 'grid min-w-0 gap-4 md:grid-cols-[260px_minmax(0,1fr)] md:items-start' : 'contents'">
-    <DeviceTree v-if="tree" :stations="stations" :kinds="KIND" :sel="sel" @select="select" />
+    <DeviceTree v-if="tree" :stations="stations" :kinds="KIND" :sel="sel" :hide="flat" @select="select" />
     <div :class="tree ? ['flex min-w-0 flex-col gap-6', !cards && 'max-md:gap-3'] : 'contents'">
     <Button v-if="tree && !cards && list.total" variant="outline" class="h-10 md:hidden" data-testid="drill-show" @click="showAll = true">看这一层全部 {{ list.total }} 台</Button>
+    <Button v-if="tree && showAll && !list.filters.q && !sel.kind" variant="outline" class="h-10 md:hidden" data-testid="drill-back" @click="showAll = false">回到分级</Button>
     <!-- 手机：每台设备一张卡片，不用横向滚动 -->
     <div v-if="cards" class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="device-cards">
       <template v-if="!rows"><div v-for="i in 4" :key="i" class="p-4"><Skeleton class="h-10 w-full" /></div></template>

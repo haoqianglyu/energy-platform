@@ -25,8 +25,11 @@ function devices(p) {
 const settle = async () => { for (let i = 0; i < 12; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`), click = async (s) => { $(s).click(); await settle() }
 const text = (s) => $(s).textContent.replace(/\s+/g, ' ').trim()
-const tree = () => [...$('device-tree').querySelectorAll('li [data-testid]:not([data-testid^=tree-toggle])')].map((e) => e.textContent.trim())
+const tree = () => [...$('device-tree').querySelectorAll('li [data-testid]:not([data-testid^=tree-toggle])')].map((e) => e.textContent.replace(/ 台$/, '').trim())
 const drill = () => [...$('device-drill').querySelectorAll('[data-testid^=drill-]')].map((e) => e.textContent.trim())
+const type = async (v) => { const i = $('device-search'); i.value = v; i.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 350)); await settle() }
+const mains = () => api.devices.mock.calls.map(([p]) => p).filter((p) => p.page_size !== 1)
+const on = (v) => $(`device-view-${v}`).getAttribute('aria-pressed') === 'true'
 const main = () => api.devices.mock.calls.map(([p]) => p).filter((p) => p.page_size !== 1).at(-1)   // 表格自己的请求（树的台数请求 page_size = 1）
 const mounted = []; let router
 async function open(path = '/devices', { role = 'platform_admin', energy = true } = {}) {
@@ -72,6 +75,14 @@ describe('设备台账分级', () => {
     for (const o of [{ energy: false }, { role: 'tenant_admin' }]) { await open('/devices?station_id=1', o); await click('device-view-tree'); expect(api.energyAreas).not.toHaveBeenCalled(); expect(tree()).toContain('空压机4'); expect(tree()).not.toContain('1 号楼3'); close(); localStorage.removeItem('newco.devices.view') }
     api.energyAreas = vi.fn(async () => { throw new ApiError(403, 'forbidden') }); await open('/devices?station_id=1'); await click('device-view-tree'); expect(tree()).toContain('空压机4')
   })
+  test('建了区域但一台都没划：不出区域层（只有「未划区域」一项，多点一次没意义），直接是类别', async () => {
+    const real = api.devices; api.devices = vi.fn(async (p) => { const r = await real(p); if (r.facets?.area_id) r.facets.area_id = { none: 6 }; return r })
+    await open('/devices?station_id=1'); await click('device-view-tree'); expect(tree()).toEqual(['二号站1', '一号站6', '空压机4', '电表1', '传感器1'])
+  })
+  test('列表看着的时候后退到带区域的地址：切到分级，不留看不见的筛选', async () => {
+    await open('/devices?station_id=1&area_id=12'); await click('device-view-list'); expect($('device-tree')).toBe(null)
+    await router.push('/devices?station_id=1&area_id=11'); await settle(); expect($('device-view-tree').getAttribute('aria-pressed')).toBe('true'); expect(main()).toMatchObject({ station_id: '1', area_id: '11' })
+  })
   test('一层没读出来：说出来、能重试，不当成没有设备', async () => {
     await open(); await click('device-view-tree'); api.energyAreas = vi.fn(async () => { throw new ApiError(500, 'x') }); await click('tree-toggle-1//')
     expect($('device-tree').textContent).toContain('没读出来'); expect(tree()).toEqual(['二号站1', '一号站6']); api.energyAreas = vi.fn(async () => ({ items: AREAS }))
@@ -82,6 +93,42 @@ describe('设备台账分级', () => {
     await click('drill-1//'); expect(drill()).toEqual(['1 号楼3 台', '未划区域3 台']); await click('drill-1/11/'); expect(drill()).toEqual(['2 层2 台', '空压机2 台', '电表1 台']); expect($('device-cards')).toBe(null)
     await click('drill-1/12/'); await click('drill-1/12/compressor'); expect($('device-cards').children).toHaveLength(2); expect(text('device-drill')).toContain('全部项目一号站1 号楼2 层空压机')
     await click('crumb-1'); expect(drill()).toEqual(['1 号楼3 台', '未划区域3 台']); expect($('device-cards')).toBe(null)
-    expect($('drill-show').textContent).toContain('6 台'); await click('drill-show'); expect($('device-cards').children).toHaveLength(6); await click('drill-1/none/'); expect($('device-cards')).toBe(null)
+    expect($('drill-show').textContent).toContain('6 台'); await click('drill-show'); expect($('device-cards').children).toHaveLength(6); await click('drill-back'); await click('drill-1/none/'); expect($('device-cards')).toBe(null)
+  })
+  test('手机：搜索时直接出结果、分级列表让开；重置回到根层', async () => {
+    await open('/devices?station_id=1&area_id=11'); expect($('device-cards')).toBe(null); await type('设备2')
+    expect($('device-cards').children).toHaveLength(1); expect(drill()).toEqual([]); expect(text('device-drill')).toContain('1 号楼')
+    ;[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '重置').click(); await settle()
+    expect(main()).toEqual({ page: 1, page_size: 20, facets: 'kind,station_id' }); expect($('tree-all').getAttribute('aria-current')).toBe('true'); expect(drill()).toHaveLength(2)
+  })
+  test('手机：「看这一层全部」时分级列表让开，能回到分级；没有设备卡片时不出分页条', async () => {
+    await open('/devices?station_id=1'); await click('device-view-tree'); await click('drill-show'); expect(drill()).toEqual([]); expect($('device-cards').children).toHaveLength(6)
+    await click('drill-back'); expect($('device-cards')).toBe(null); expect(drill()).toHaveLength(2); expect($('drill-back')).toBe(null)
+  })
+  test('点一个节点只请求一次，不出现「新项目配旧区域」；搜索词留着；后退回到上一个节点', async () => {
+    await open('/devices?station_id=1&area_id=12&kind=compressor&q=设备'); await click('tree-toggle-2//'); const n = mains().length; await click('tree-2//meter')
+    expect(mains().slice(n)).toEqual([{ q: '设备', station_id: '2', kind: 'meter', page: 1, page_size: 20, facets: 'kind,station_id' }])
+    router.back(); await settle(); expect($('tree-1/12/compressor').getAttribute('aria-current')).toBe('true'); expect(main()).toMatchObject({ station_id: '1', area_id: '12', kind: 'compressor' })
+  })
+  test('手机：点下一级后焦点在面包屑的当前这一级；按返回键回上一级，不离开这一页', async () => {
+    await open(); await click('device-view-tree'); await click('drill-1//'); expect(document.activeElement.textContent).toBe('一号站'); await click('drill-1/11/'); expect(document.activeElement.textContent).toBe('1 号楼')
+    router.back(); await settle(); expect(router.currentRoute.value.path).toBe('/devices'); expect(drill()).toEqual(['1 号楼3 台', '未划区域3 台'])
+  })
+  test('记住了分级，但带进来的筛选树上没有节点（按网关、多个项目、只有类别）：用列表看，筛选还在', async () => {
+    localStorage.setItem('newco.devices.view', 'tree')
+    for (const [q, want] of [['gateway_id=gw-1', { gateway_id: 'gw-1' }], ['gateway=gw-1', { gateway_id: 'gw-1' }], ['station_id=1,2', { station_id: '1,2' }], ['kind=meter', { kind: 'meter' }]]) { await open(`/devices?${q}`); expect(on('list'), q).toBe(true); expect(main(), q).toMatchObject(want); close() }
+    await open(); expect(on('tree')).toBe(true)   // 没动过他的选择
+  })
+  test('按网关筛着切到分级：网关筛选去掉，不留看不见的', async () => {
+    await open('/devices?gateway_id=gw-1'); await click('device-view-tree'); expect(on('tree')).toBe(true); expect(main()).not.toHaveProperty('gateway_id'); expect($('device-gw-filter')).toBe(null)
+  })
+  test('看不到区域的人打开带区域的链接：去掉区域，停在这个项目', async () => {
+    await open('/devices?station_id=1&area_id=12', { energy: false }); expect(main()).not.toHaveProperty('area_id'); expect($('tree-1//').getAttribute('aria-current')).toBe('true')
+  })
+  test('区域接口 404 也跳过区域层；区域名按数字排（2 层在 10 层前）；一台都没有的项目说清楚', async () => {
+    api.energyAreas = vi.fn(async () => { throw new ApiError(404, 'x') }); await open('/devices?station_id=1'); await click('device-view-tree'); expect(tree()).toContain('空压机4'); close()
+    api.energyAreas = vi.fn(async () => ({ items: AREAS })); const real = api.devices; api.devices = vi.fn(async (p) => { const r = await real(p); if (r.facets?.area_id) r.facets.area_id = { 12: 1, 13: 2, none: 3 }; return r })
+    await open('/devices?station_id=1&area_id=11'); expect(tree().filter((t) => t.includes('层'))).toEqual(['2 层1', '10 层2']); close()
+    await open('/devices?station_id=9', { energy: false }); await click('device-view-tree'); expect($('device-drill').textContent).toContain('这一层下面没有设备')
   })
 })

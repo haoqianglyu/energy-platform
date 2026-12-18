@@ -140,6 +140,8 @@ export const PAGES = [
   // 设备台账「分级」：手机上一级一级点进去（横屏 844 是左边的树）
   ...[['各项目', ''], ['项目里的区域', '?station_id=21'], ['类别下的设备', '?station_id=21&area_id=212&kind=compressor']].map(([n, q]) => ({ app: 'admin', path: '/devices', query: q, name: `管理 设备台账·分级·${n}`, viewports: W360,
     storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1' }, ready: '[data-testid^="drill-21/"], [data-testid^=drill-1], [data-testid=device-tree] li, [data-testid^=device-card-]', strict: ['[data-testid=device-drill]'] })),
+  { app: 'admin', path: '/devices', name: '管理 设备台账·分级·一路点到设备', viewports: W360.filter((v) => v.width < 768), storage: { 'newco.devices.view': 'tree', 'newco.mockEnergy': '1' }, ready: '[data-testid^=device-card-]', strict: ['[data-testid=device-drill]', '[data-testid=device-cards]'],
+    steps: ['21//', '21/211/', '21/212/', '21/212/compressor'].map((k) => ({ click: `[data-testid="drill-${k}"]` })) },
   { app: 'admin', path: '/gateways', name: '管理 网关状态' },
   { app: 'admin', path: '/models', name: '管理 型号库' },
   // P2-07：服务商的型号库（模拟 AGENT_MODELS 开），整页不横滑；新建型号里现场建品牌

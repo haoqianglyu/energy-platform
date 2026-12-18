@@ -225,6 +225,12 @@ class ListP6DbTest(unittest.TestCase):
             self.get(url, 400, facets="area_id")
             self.get(url, 400, facets="area_id", station_id=f"{sid},{other}")
             self.get(url, 400, area_id="1;drop")
+            self.get(url, 400, area_id="99999999999999999999")
+            # 不带 area_id：每行的字段和以前一样，不把区域带出去
+            p = self.get(url, page_size=1, station_id=sid, facets="kind,station_id")
+            self.assertEqual(set(p), {"items", "page", "page_size", "total", "facets"})
+            self.assertEqual(set(p["facets"]), {"kind", "station_id"})
+            self.assertEqual(set(p["items"][0]) - {"spec"}, {"id", "code", "name", "kind", "kind_name", "model", "gateway", "project", "tenant_name", "points", "last_data_at", "asset"})
             # 可见范围仍然管着：看不到这个项目的账号，拿着区域 id 也筛不出
             blind = self.su.execute("SELECT u.login FROM users u WHERE u.status = 'active' AND u.login = 'east'").fetchone()
             self.assertIsNotNone(blind)

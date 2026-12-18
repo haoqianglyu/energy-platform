@@ -2048,6 +2048,8 @@ def _area_condition(raw: str | None, args: dict) -> str | None:
     """按所在区域筛：区域 id（连下级区域一起）或 none（没划区域），逗号分隔多值。只收窄，可见范围另有条件管。"""
     v = [x.strip() for x in (raw or "").split(",") if x.strip()]
     ids = _int_multi(",".join(x for x in v if x != "none"), "area_id")
+    if any(abs(i) > 2**63 - 1 for i in ids or []):   # 超出 bigint：库里会抛错，先拦成 400
+        raise ApiError(400, "area_id: out of range", "invalid_filter")
     if ids:
         args["f_area"] = ids
     return _or("x.area_id IN (WITH RECURSIVE t(id) AS (SELECT id FROM station_area WHERE id = ANY(%(f_area)s::bigint[]) "
