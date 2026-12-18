@@ -104,12 +104,12 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 </script>
 
 <template>
-  <div ref="root" class="pano" :class="{ phone, nohud: !hud, embed: !show }" :style="!show && height ? { height: height + 'px' } : null" data-testid="pano">
+  <div ref="root" class="pano" :class="{ phone, nohud: !hud, embed: !show }" :data-ready="stage ? '1' : null" :style="!show && height ? { height: height + 'px' } : null" data-testid="pano">
     <div v-if="none" class="err" data-testid="pano-none">
       <p>「{{ station?.name || '当前项目' }}」还没有 3D 厂区。<br>有厂区模型的项目才有全景，可以切换到其他项目。</p>
       <router-link v-if="show" to="/" class="present">回到看板</router-link>
     </div>
-    <canvas v-else-if="!no3d" ref="cv" class="cv" :class="{ withpanel: hud && panel && !phone }" />
+    <canvas v-else-if="!no3d" :key="station?.code" ref="cv" class="cv" :class="{ withpanel: hud && panel && !phone }" />
     <div v-if="err" class="err">{{ err }}</div>
     <div v-if="no3d && !none" class="err">这台手机不开 3D 画面（省电），下面只看统计</div>
 

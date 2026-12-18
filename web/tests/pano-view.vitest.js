@@ -6,12 +6,15 @@
 // ⑦ store.features.pano 跟着当前项目的站码走（菜单按它出）
 import { test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { h } from 'vue'
+import { nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 
 const S = vi.hoisted(() => {
-  let open; const gate = new Promise((r) => { open = r })
-  return { made: 0, disposed: 0, gate, open, q: { tier: 'high' } }
+  const S = { made: 0, disposed: 0, q: { tier: 'high' } }
+  S.newGate = () => { S.gate = new Promise((r) => { S.open = r }) }   // 舞台模块下一次被 import 时卡在这里，直到 S.open()
+  S.newGate()
+  return S
 })
 vi.mock('../src/pano/stage.js', async () => {
   await S.gate
