@@ -5,11 +5,12 @@
 // 管子从图元左边进、右边出，所以从左往右排：冷却水在上，冷冻水在下，冷机在两者右边；回水从最上面 / 最下面绕回来。
 import { moveNodes, addElement, addedOf, manualPipes, growSize, isPos } from './model.js'
 import { addMark, marksIn } from './marks.js'
-import { tplOf, templatePorts } from '../../twin/ports.js'
+import { SCHEMATIC_TYPES } from './library.js'
+import { tplOf, templatePorts, portOffset, box2D } from '../../twin/ports.js'
 
 export const MAX = 4   // 分集水器 4 进 4 出：任一类超过 4 台，这个环路只摆不连
 export const ROLES = [{ v: 'chw', t: '冷冻泵' }, { v: 'cw', t: '冷却泵' }, { v: 'none', t: '不连' }]
-const DX = 260, DY = 170, X0 = 160, Y0 = 110
+const DX = 260, DY = 170, X0 = 160, Y0 = 110, SH = 60   // SH：冷冻水的泵和出口母管往左、分水器往右错开一点，两个环路的竖管不叠在一条线上
 
 const PAT = { chw: /冷冻|(?<![a-z])chw/i, cw: /冷却|(?<![a-z])cw/i }
 /** 按名称、位号、编码认环路：'chw' 冷冻 / 'cw' 冷却；都不像、或两样都像 → ''（要人选） */
@@ -26,7 +27,7 @@ export function partsOf(layout) {
 /** 按钮出不出、能不能点。why：不能点的原因 */
 export function starterState(layout, ov) {
   const show = partsOf(layout).chiller.length > 0
-  const busy = !!(layout?.topology?.pipes?.length || layout?.links?.length || manualPipes(ov).length || addedOf(ov).length)
+  const busy = !!(layout?.topology?.pipes?.length || layout?.links?.length || manualPipes(ov).length || addedOf(ov).length || layout?.devices?.some((d) => ['water_header', 'zone'].includes(d.type)))   // 手画图转来的：分集水器、末端在底图里
   return { show, ok: show && !busy, why: busy ? '图上已经有管道或手加的图元，先撤销或清掉再生成' : '' }
 }
 /** 水泵的预填：{ id: 'chw' | 'cw' | '' } */
@@ -38,7 +39,7 @@ const only = (points, key) => { const l = (points || []).filter((p) => p.key ===
 /** 生成。roles = { 水泵 id: 'chw' | 'cw' | 'none' }；points = 本站测点（模板清单接口的）；newId = () => 不重复的图元 id。
  *  返回 { overlay, piped, skipped: [{ loop, n }], notes: [文字] } */
 export function buildStarter(ov, ctx, { roles = {}, points = [], newId }) {
-  const P = partsOf(ctx.layout), at = {}, add = [], pipes = [], skipped = [], notes = [], bind = {}
+  const P = partsOf(ctx.layout), at = {}, add = [], pipes = [], back = [], skipped = [], notes = [], bind = {}
   const pumps = (k) => P.pump.filter((d) => roles[d.id] === k), chw = pumps('chw'), cw = pumps('cw'), N = P.chiller
   const meter = (k) => { const l = P.meter.filter((d) => loopOf(d) === k); if (l.length > 1) notes.push(`${k === 'chw' ? '冷冻水' : '冷却水'}有 ${l.length} 台流量计，不知道哪台在总管上，没连`); return l.length === 1 ? l[0] : null }
   const el = (template, name, tag, xy, keys = {}) => {
@@ -52,7 +53,7 @@ export function buildStarter(ov, ctx, { roles = {}, points = [], newId }) {
   const col = (list, x, y) => list.map((d, i) => { at[d.id] = [x, y + i * DY]; return y + i * DY })
   const top = Y0 + DY, rows = Math.max(1, cw.length, P.tower.length)
   const yCw = col(cw, X(3), top), yT = col(P.tower, X(1), top), yLow = top + rows * DY
-  const yChw = col(chw, X(3), yLow), low = Math.max(1, chw.length), cwMid = mid(yCw.length ? yCw : yT.length ? yT : [top]), chwMid = mid(yChw.length ? yChw : [yLow])
+  const yChw = col(chw, X(3) - SH, yLow), low = Math.max(1, chw.length), cwMid = mid(yCw.length ? yCw : yT.length ? yT : [top]), chwMid = mid(yChw.length ? yChw : [yLow])
   // 冷机在两组泵的中间；比两组泵加起来还多时从同一行开始往下排
   const h0 = top + Math.max(0, Math.round((rows + low - N.length) / 2 * DY / 10) * 10), yN = col(N, X(5), h0)
   const bottom = Math.max(yLow + low * DY, h0 + N.length * DY)
@@ -71,19 +72,22 @@ export function buildStarter(ov, ctx, { roles = {}, points = [], newId }) {
   }
   const e = (list, port) => list.map((d) => `${d.id}:${port}`)
 
+  const lost = P.meter.filter((d) => !loopOf(d))
+  if (lost.length) notes.push(`名称里看不出环路的流量计没连：${lost.map((d) => d.name || d.id).join('、')}`)
+
   // 冷冻水
-  const rh = water('集水器', 'RH', [X(2), chwMid], { t: 'chw_return_c' }), sh = water('分水器', 'SH', [X(6), chwMid], { t: 'chw_supply_c', dp: 'dp_kpa' }), zone = el('zone.ahu', '空调末端', 'AHU', [X(7), chwMid])
+  const rh = water('集水器', 'RH', [X(2), chwMid], { t: 'chw_return_c' }), sh = water('分水器', 'SH', [X(6) + SH, chwMid], { t: 'chw_supply_c', dp: 'dp_kpa' }), zone = el('zone.ahu', '空调末端', 'AHU', [X(7) + SH, chwMid])
   const fc = meter('chw')
   if (fc) at[fc.id] = [X(4), bottom, 180]
   loop('冷冻水', [N, chw].some((l) => l.length > MAX), (put) => {
     const evap = e(N, 'evapIn'), src = (n) => Array.from({ length: n }, (_, i) => `${rh}:out${i + 1}`)
     if (chw.length) {
       src(chw.length).forEach((x, i) => put(x, `${chw[i].id}:suction`, 'chw_r'))
-      join(put, e(chw, 'discharge'), evap, 'chw_r', () => water('冷冻泵出口母管', 'CHD', [X(4), chwMid]))
+      join(put, e(chw, 'discharge'), evap, 'chw_r', () => water('冷冻泵出口母管', 'CHD', [X(4) - SH, chwMid]))
     } else { src(N.length).forEach((x, i) => put(x, evap[i], 'chw_r')); notes.push('没有冷冻泵，集水器直接接到冷机') }
     N.forEach((d, i) => put(`${d.id}:evapOut`, `${sh}:in${i + 1}`, 'chw_s'))
     put(`${sh}:out1`, `${zone}:in`, 'chw_s')
-    if (fc) { put(`${zone}:out`, `${fc.id}:a`, 'chw_r'); put(`${fc.id}:b`, `${rh}:in1`, 'chw_r') } else put(`${zone}:out`, `${rh}:in1`, 'chw_r')
+    if (fc) { put(`${zone}:out`, `${fc.id}:a`, 'chw_r'); put(`${fc.id}:b`, `${rh}:in1`, 'chw_r') } else { put(`${zone}:out`, `${rh}:in1`, 'chw_r'); back.push([`${zone}:out`, bottom]) }
   })
 
   // 冷却水
@@ -102,7 +106,7 @@ export function buildStarter(ov, ctx, { roles = {}, points = [], newId }) {
     // 回水：冷机 ≥ 2 台才有回水母管，塔 ≥ 2 台才有分配管，流量计在中间
     let end = `${N[0].id}:condOut`
     if (N.length > 1) { const id = water('冷却水回水母管', 'CWR', [X(6), cwMid], { t: 'cw_return_c' }); N.forEach((d, i) => put(`${d.id}:condOut`, `${id}:in${i + 1}`, 'cw_r')); end = `${id}:out1` }
-    if (fw) { put(end, `${fw.id}:a`, 'cw_r'); end = `${fw.id}:b` }
+    if (fw) { put(end, `${fw.id}:a`, 'cw_r'); end = `${fw.id}:b` } else back.push([end, Y0])
     if (T.length > 1) { const id = water('塔进水分配管', 'CTD', [X(0), cwMid]); put(end, `${id}:in1`, 'cw_r'); T.forEach((d, i) => put(`${id}:out${i + 1}`, `${d.id}:in`, 'cw_r')) } else put(end, `${T[0].id}:in`, 'cw_r')
   })
 
@@ -122,10 +126,16 @@ export function buildStarter(ov, ctx, { roles = {}, points = [], newId }) {
   }
   for (const [id, b] of Object.entries(bind)) (o.bindings ??= {})[id] = b
   o.topology = { ...o.topology, pipes_mode: 'manual', pipes: pipes.map((p, i) => ({ id: `p${i + 1}`, ...p })) }
+  // 环路上没有流量计时回水管没有落脚点，自动走线会从图中间穿过去：写一条从最下面 / 最上面绕回来的走线（以后挪设备，走线照编辑器的规则跟着改）
+  const dev = (id) => (ctx.layout?.devices || []).find((d) => d.id === id) || { id, template: add.find((a) => a.id === id).template, type: SCHEMATIC_TYPES[add.find((a) => a.id === id).template].type }
+  const spot = (e) => { const [id, port] = e.split(':'), d = dev(id), p = at[id] || add.find((a) => a.id === id).xy, q = portOffset(d, port, box2D(d, false, p)); return [p[0] + q[0], p[1] + q[1]] }
+  for (const [from, y] of back) { const p = o.topology.pipes.find((x) => x.from === from); if (!p) continue   // 超过 4 台没连
+    const a = spot(p.from), b = spot(p.to); ((o.views['2d'].pipes ??= {})[p.id] = [a, [a[0] + 30, a[1]], [a[0] + 30, y], [b[0] - 30, y], [b[0] - 30, b[1]], b]) }
   const boxOf = (ids, pad) => { const ps = ids.map((id) => at[id] || add.find((a) => a.id === id)?.xy).filter(Boolean), xs = ps.map((p) => p[0]), ys = ps.map((p) => p[1]); return [Math.min(...xs) - pad, Math.min(...ys) - pad + 20, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad - 40] }
   const labels = new Set(marksIn(o, ctx, 'area').map((a) => a.label)), area = (label, ids) => { if (ids.length && !labels.has(label)) o = addMark(o, 'area', { rect: boxOf(ids, 120), label }, ctx) }
   area('冷却塔', [...T.map((d) => d.id), ...add.filter((a) => a.tag === 'CTD').map((a) => a.id)])
   area('机房', [...N, ...chw, ...cw].map((d) => d.id).concat(add.filter((a) => !['CTD', 'AHU'].includes(a.tag)).map((a) => a.id)))
   o = growSize(o, [...Object.keys(at), ...add.map((a) => a.id)], ctx)
+  if (back.length) { const s = o.views['2d'].size || ctx.auto?.view2d?.size || [1400, 640]; if (s[1] < bottom + 60) o.views['2d'].size = [s[0], bottom + 60] }
   return { overlay: o, piped: pipes.length, added: add.length, skipped, notes }
 }

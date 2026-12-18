@@ -18,7 +18,7 @@ const over = computed(() => [['冷水机组', P.value.chiller.length], ['冷却�
   <Dialog :open="open" @update:open="(o) => emit('update:open', o)">
     <DialogContent class="sm:max-w-[560px]" data-testid="twin-starter">
       <DialogHeader class="text-left"><DialogTitle>按冷站模板生成</DialogTitle>
-        <DialogDescription>把 {{ P.chiller.length }} 台冷水机组、{{ P.pump.length }} 台水泵、{{ P.tower.length }} 台冷却塔重新摆开，补上分水器、集水器、末端和母管，连好冷冻水、冷却水管道，画两个区域框。生成后都能再改，也能一步撤销；发布前客户看不到。</DialogDescription></DialogHeader>
+        <DialogDescription>把 {{ P.chiller.length }} 台冷水机组、{{ P.pump.length }} 台水泵、{{ P.tower.length }} 台冷却塔重新摆开，补上分水器、集水器、末端和母管，连好冷冻水、冷却水管道，画两个区域框。已有的文字和区域框留在原处，可能要重新对一下。生成后都能再改，也能一步撤销；发布前客户看不到。</DialogDescription></DialogHeader>
       <div v-if="P.pump.length" class="flex flex-col gap-2">
         <p class="text-sm font-medium">每台水泵是哪种？<span class="font-normal text-muted-foreground">按名称先填好了，请核对。</span></p>
         <ul class="flex max-h-[45vh] flex-col divide-y overflow-y-auto rounded-lg border">

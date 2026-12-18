@@ -16,6 +16,9 @@ vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign
 import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA, emptyOverlay, applyOverlay, connectPipe } from '../src/admin/twin-editor/model.js'
 import { freeze2D } from '../src/twin/state.js'
+import { routes2D } from '../src/twin/ports.js'
+import TwinSchematic2D from '../src/components/twin/TwinSchematic2D.vue'
+import { isCold } from '../src/admin/twin-editor/library.js'
 import { areasOf } from '../src/twin/marks.js'
 import { buildStarter, guessRoles, loopOf, starterState } from '../src/admin/twin-editor/starter.js'
 import '../src/admin/views/TwinEditor.vue'
@@ -50,6 +53,46 @@ describe('生成（starter.js）', () => {
     if (process.env.UPDATE_TWIN_STARTER) { const c = FX.cases.find((x) => x.name === CASE); if (c) c.overlay = got; else FX.cases.push({ name: CASE, station: 'st-chiller-01', overlay: got }); writeFileSync(path(CASES), JSON.stringify(FX)) }
     expect(FX.cases.find((c) => c.name === CASE)?.overlay).toEqual(got)
   })
+  test('各种台数的结果写进夹具，后端逐个 apply + compile_site（tests/test_twin_editor_cases.py）', () => {
+    const F = path('../../tests/fixtures/twin_starter_sites.json'), now = [[1, 1, 1, 1], [2, 3, 3, 2], [4, 4, 4, 4], [1, 4, 4, 4], [5, 2, 2, 2], [1, 0, 0, 0], [2, 1, 0, 2], [3, 0, 2, 1]].map((n) => {
+      const L = site(...n, [dev('fm1', 'meter', '冷冻水总管流量计'), dev('fm2', 'meter', '冷却水总管流量计')]); return { name: `${n[0]} 机 ${n[1]} 冷冻泵 ${n[2]} 冷却泵 ${n[3]} 塔`, devices: L.devices.map(({ id, name, type }) => ({ id, name, type: type === 'flowmeter' ? 'meter' : type })), overlay: gen(L).overlay } })
+    if (process.env.UPDATE_TWIN_STARTER) writeFileSync(F, `[\n${now.map((x) => JSON.stringify(x)).join(',\n')}\n]\n`)
+    expect(read(F)).toEqual(now)
+  })
+  test('1–5 台冷机、0–5 台泵和塔、有没有流量计、全选「不连」：没有悬空管、重复 id、一口两管；设备不重叠、不出图', () => {
+    const bad = [], chk = (tag, L, r) => {
+      const ids = new Set([...L.devices, ...(r.overlay.assets.add || [])].map((d) => d.id)), ps = r.overlay.topology.pipes, es = ps.flatMap((p) => [p.from, p.to]), O = applyOverlay(L, r.overlay), N = O.view2d.nodes, [W, H] = O.view2d.size, at = Object.entries(N)
+      if (ids.size !== L.devices.length + r.added || new Set(ps.map((p) => p.id)).size !== ps.length) bad.push(`${tag} 重复 id`)
+      if (es.some((e) => !ids.has(e.split(':')[0])) || O.topology.pipes.length !== ps.length) bad.push(`${tag} 悬空管`)
+      if (new Set(es).size !== es.length) bad.push(`${tag} 一个口两根管`)
+      if (at.length !== ids.size || at.some(([, p]) => p[0] < 100 || p[1] < 40 || p[0] > W - 60 || p[1] > H - 40)) bad.push(`${tag} 出图`)
+      const key = new Map(); for (const [id, p] of at) { for (const [o, q] of key) if (Math.abs(p[0] - q[0]) < 200 && Math.abs(p[1] - q[1]) < 100) bad.push(`${tag} ${o} 压 ${id}`); key.set(id, p) }
+    }
+    const M = [dev('f1', 'meter', '冷冻水流量计'), dev('f2', 'meter', '冷却水流量计'), dev('f3', 'meter', '补水流量计')]
+    for (let a = 1; a <= 5; a++) for (let b = 0; b <= 5; b++) for (let c = 0; c <= 5; c++) for (let d = 0; d <= 5; d++) { const L = site(a, b, c, d, (a + b + c + d) % 2 ? M : []); chk(`${a}/${b}/${c}/${d}`, L, gen(L)) }
+    const L = site(2, 2, 2, 2, M); chk('全不连', L, gen(L, { roles: Object.fromEntries(L.devices.filter((x) => x.type === 'pump').map((x) => [x.id, 'none'])) }))
+    expect(bad).toEqual([])
+  })
+  test('冷冻水和冷却水的管子不叠在一条线上（接头处 30 px 以内的短截不算）；没有流量计时回水从最上 / 最下绕回来，不穿过图中间', () => {
+    const seg = (r) => r.pts.slice(1).map((q, i) => [r.pts[i], q]), cw = (m) => m.startsWith('cw'), bad = []
+    for (let a = 1; a <= 4; a++) for (let b = 1; b <= 4; b++) for (let c = 1; c <= 4; c++) for (let d = 1; d <= 4; d++) {
+      const L = site(a, b, c, d), O = applyOverlay(L, gen(L).overlay), RR = routes2D(O), R = RR.map((r) => [cw(r.p.medium), seg(r)]), ys = Object.values(O.view2d.nodes).map((p) => p[1]), ends = [['空调末端', 1], ...(a > 1 ? [['冷却水回水母管', 0]] : [])]
+      for (const [n, low] of ends) { const id = O.devices.find((x) => x.name === n).id, y = RR.find((r) => r.p.a[0] === id).pts.map((p) => p[1]); if (low ? Math.max(...y) < Math.max(...ys) : Math.min(...y) > Math.min(...ys)) bad.push(`${a}/${b}/${c}/${d} ${n} 回水没绕开`) }
+      for (const [k, s] of R.filter((x) => x[0])) for (const [, t] of R.filter((x) => !x[0])) for (const [p, q] of s) for (const [u, v] of t) for (const i of [0, 1])
+        if (p[i] === q[i] && u[i] === v[i] && Math.abs(p[i] - u[i]) < 8 && Math.min(Math.max(p[1 - i], q[1 - i]), Math.max(u[1 - i], v[1 - i])) - Math.max(Math.min(p[1 - i], q[1 - i]), Math.min(u[1 - i], v[1 - i])) > 32) bad.push(`${a}/${b}/${c}/${d} ${i ? 'y' : 'x'}=${p[i]} ${JSON.stringify([p, q, u, v])}`)
+    }
+    expect([...new Set(bad)]).toEqual([])
+  })
+  test('草稿里改过名、隐藏过设备、画过文字和区域框、写过标题、挪过位置：除了位置都留着，隐藏的不回来、不接管', () => {
+    const ov = freezeAll({ schema: OVERLAY_SCHEMA, title: '我的冷站', assets: { hide: ['chwp2'], patch: { ch1: { name: '大机' } } }, bindings: { ct1: { t_out: null } },
+      views: { '2d': { nodes: { ch1: [900, 900], chwp1: [100, 800, 90] }, notes: [{ at: [50, 60], text: '检修中' }], areas: [{ rect: [0, 0, 300, 200], label: '机房' }] } } })
+    const base = site(2, 2, 2, 2), L = applyOverlay(base, ov); expect(L.devices.some((d) => d.id === 'chwp2')).toBe(false)
+    let n = 0; const r = buildStarter(ov, { auto: base, layout: L, freeze: () => freeze2D(base) }, { roles: guessRoles(L), newId: () => `m-x${++n}` }), o = r.overlay, A = applyOverlay(base, o)
+    expect([o.title, o.assets.hide, o.assets.patch, o.bindings, o.views['2d'].notes]).toEqual([ov.title, ov.assets.hide, ov.assets.patch, ov.bindings, ov.views['2d'].notes])
+    expect(o.views['2d'].areas.map((x) => x.label)).toEqual(['机房', '冷却塔']); expect(o.views['2d'].areas[0].rect).toEqual([0, 0, 300, 200])   // 已经有同名的区域框：用他画的，不再加一个
+    expect(A.devices.some((d) => d.id === 'chwp2')).toBe(false); expect(o.topology.pipes.some((p) => /chwp2/.test(p.from + p.to))).toBe(false); expect(A.devices.find((d) => d.id === 'ch1').name).toBe('大机'); expect(o.views['2d'].nodes.ch1).not.toEqual([900, 900]); expect(o.views['2d'].nodes.chwp1).toHaveLength(2)   // 泵转过的朝向清掉：管子左进右出
+    expect(names(r)).toContain('冷冻泵出口母管')   // 剩 1 台冷冻泵接 2 台冷机
+  })
   test('两个区域框；设备互不重叠，框住该框的；图幅装得下', () => {
     const r = gen(BASE), L = applyOverlay(BASE, r.overlay), N = L.view2d.nodes, areas = areasOf(L.view2d).map((x) => x.m)
     expect(areas.map((a) => a.label)).toEqual(['冷却塔', '机房'])
@@ -79,7 +122,7 @@ describe('生成（starter.js）', () => {
     for (const s of [[1, 1, 1, 1], [2, 3, 3, 2], [3, 2, 4, 1], [4, 4, 4, 4], [2, 1, 1, 2], [1, 2, 2, 3]]) { const u = gen(site(...s)).overlay.topology.pipes.flatMap((p) => [p.from, p.to]); expect(new Set(u).size, s.join()).toBe(u.length) }
     const a = gen(site(1, 0, 0, 0)); expect(a.notes).toEqual(['没有冷冻泵，集水器直接接到冷机', '图上没有冷却塔，冷却水没连'])
     const b = gen(site(1, 1, 0, 1)); expect(b.notes).toEqual(['没有冷却泵，冷却塔直接接到冷机']); expect(ends(b)).toContain('ct1:out → ch1:condIn cw_s')
-    const c = gen(site(1, 1, 1, 1, [dev('f1', 'meter', '1# 冷冻水流量计'), dev('f2', 'meter', '2# 冷冻水流量计'), dev('f3', 'meter', '补水流量计')])); expect(c.notes).toEqual(['冷冻水有 2 台流量计，不知道哪台在总管上，没连']); expect(ends(c).some((x) => /f[123]:/.test(x))).toBe(false)
+    const c = gen(site(1, 1, 1, 1, [dev('f1', 'meter', '1# 冷冻水流量计'), dev('f2', 'meter', '2# 冷冻水流量计'), dev('f3', 'meter', '补水流量计')])); expect(c.notes).toEqual(['名称里看不出环路的流量计没连：补水流量计', '冷冻水有 2 台流量计，不知道哪台在总管上，没连']); expect(ends(c).some((x) => /f[123]:/.test(x))).toBe(false)
   })
   test('选了「不连」的泵不接管；温度只在全站恰好一个同名测点时才绑', () => {
     const L = site(1, 2, 1, 1), r = gen(L, { roles: { ...guessRoles(L), chwp2: 'none' } }); expect(ends(r).some((x) => x.includes('chwp2'))).toBe(false); expect(r.overlay.views['2d'].nodes.chwp2).toBeTruthy()
@@ -94,9 +137,14 @@ describe('生成（starter.js）', () => {
   test('认环路：名称、位号、编码都看；两样都像或都不像就不认', () => {
     for (const [d, w] of [[{ name: 'CHWP-1' }, 'chw'], [{ name: 'CWP-1' }, 'cw'], [{ name: '1# 冷却水泵' }, 'cw'], [{ name: '循环泵', tag: 'CHWP-03' }, 'chw'], [{ name: '循环泵', id: 'p1' }, ''], [{ name: '冷冻 / 冷却共用泵' }, '']]) expect(loopOf(d), JSON.stringify(d)).toBe(w)
   })
+  test('只有水泵不算冷站（空压站也有冷却水泵）', () => { expect(isCold({ devices: [{ type: 'compressor' }, { type: 'pump' }] })).toBe(false); for (const type of ['chiller', 'tower', 'water_header', 'zone']) expect(isCold({ devices: [{ type }] })).toBe(true) })
+  test('手画管道的图里，泵横着字写上面，竖着（朝向 90 / 270）照旧写左边', () => {
+    const r = gen(BASE), at = (rot) => { const L = applyOverlay(BASE, r.overlay); L.view2d.nodes['cwp-1'] = [...L.view2d.nodes['cwp-1'].slice(0, 2), rot]; const w = mount(TwinSchematic2D, { props: { layout: L, live: null } }), a = w.find('.tw-node[data-id="cwp-1"] .tw-tag').attributes('text-anchor'); w.unmount(); return a }
+    expect([0, 90, 180, -90].map(at)).toEqual(['middle', 'end', 'middle', 'end'])
+  })
   test('按钮：有冷机才出；有管道或手加过图元就不能点', () => {
     const L = site(1, 1, 1, 1); expect(starterState(site(0, 1, 1, 1), emptyOverlay()).show).toBe(false); expect(starterState(L, emptyOverlay())).toMatchObject({ show: true, ok: true, why: '' })
-    for (const [l, o] of [[{ ...L, topology: { pipes: [{ id: 'x' }] } }, emptyOverlay()], [L, gen(L).overlay], [L, { schema: OVERLAY_SCHEMA, assets: { add: [{ id: 'm-1', template: 'zone.ahu', name: '末端' }] } }]]) expect(starterState(l, o)).toMatchObject({ show: true, ok: false, why: '图上已经有管道或手加的图元，先撤销或清掉再生成' })
+    for (const [l, o] of [[{ ...L, topology: { pipes: [{ id: 'x' }] } }, emptyOverlay()], [L, gen(L).overlay], [L, { schema: OVERLAY_SCHEMA, assets: { add: [{ id: 'm-1', template: 'zone.ahu', name: '末端' }] } }], [{ ...L, devices: [...L.devices, { id: 'sh', type: 'water_header', template: 'header.water' }] }, emptyOverlay()]]) expect(starterState(l, o)).toMatchObject({ show: true, ok: false, why: '图上已经有管道或手加的图元，先撤销或清掉再生成' })
   })
 })
 
@@ -107,11 +155,11 @@ describe('编辑器里生成', () => {
   beforeEach(() => { toasts.length = 0; Element.prototype.animate = undefined; vi.stubGlobal('ResizeObserver', class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 1100, height: 700 } }]) } disconnect() {} })
     const m = new Map(); vi.stubGlobal('localStorage', { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), clear: () => m.clear() }) })
   afterEach(() => { vi.unstubAllGlobals(); Element.prototype.animate = anim; mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k] })
-  async function open(layout) {
-    window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+  async function open(layout, { draft = null, phone = false } = {}) {
+    window.matchMedia = (q) => ({ matches: phone && q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
     me.value = fixtureMe('platform_admin')
     Object.assign(api, { project: async () => ({ id: 21, code: 'st-21', name: '一号冷站', tenant: { id: 1, name: '华东精密' } }), twin: async () => ({ station_id: 21, source: 'auto', published: null, draft_rev: 0, draft: null, can_edit: true, issues: {}, devices: {} }),
-      twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }), twinDraft: async () => ({ draft_rev: 0, mode: null, content: null }), twinPreview: async () => ({ layout: structuredClone(layout), issues: [] }),
+      twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }), twinDraft: async () => (draft ? { draft_rev: 3, mode: 'overlay', content: draft } : { draft_rev: 0, mode: null, content: null }), twinPreview: async () => ({ layout: structuredClone(layout), issues: [] }),
       twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-10T06:32:00Z' })), twinLibrary: async () => ({ templates: null, points: [] }) })
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }] })
     router.push('/projects/21/twin'); await router.isReady(); const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w.findComponent(Canvas)
@@ -126,6 +174,15 @@ describe('编辑器里生成', () => {
     expect($('twin-starter-btn').disabled).toBe(true); expect(document.getElementById('twin-starter-why').textContent).toContain('先撤销或清掉再生成')
     const tag = [...document.querySelectorAll('.tw-node[data-id=p9] .tw-tag')].at(-1); expect(tag.getAttribute('text-anchor')).toBe('middle')   // 管道横着穿过泵：位号写在上面，不压在管道上
     await click('twin-undo'); expect(document.querySelector('.tw-node[data-id=p9] .tw-tag').getAttribute('text-anchor')).toBe('end'); expect(cv.props('layout').topology.pipes).toEqual([]); expect(cv.props('layout').devices).toHaveLength(before); expect($('twin-undo').disabled).toBe(true); expect($('twin-starter-btn').disabled).toBe(false)
+  })
+  test('有草稿时生成再撤销一步：和生成前那份草稿一模一样', async () => {
+    const draft = { schema: OVERLAY_SCHEMA, title: '我的冷站', assets: { hide: ['chwp2'], patch: { ch1: { name: '大机' } } }, views: { '2d': { notes: [{ at: [50, 60], text: '检修中' }], areas: [{ rect: [0, 0, 300, 200], label: '办公室' }] } } }
+    const cv = await open(site(2, 2, 2, 2), { draft: structuredClone(draft) }), was = JSON.stringify(cv.props('layout')); await click('twin-starter-btn'); expect($('twin-starter-chwp2')).toBe(null); await click('twin-starter-ok')
+    await click('twin-save'); const saved = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(saved).toMatchObject({ title: '我的冷站', assets: { hide: ['chwp2'] } }); expect(saved.topology.pipes.length).toBeGreaterThan(10)
+    await click('twin-undo'); expect(JSON.stringify(cv.props('layout'))).toBe(was); await click('twin-save'); expect(api.twinSaveDraft.mock.calls.at(-1)[2]).toEqual(draft)
+  })
+  test('手机只能看：有冷机也没有生成按钮', async () => {
+    await open(site(1, 1, 1, 1), { phone: true }); expect($('twin-editor-gate').textContent).toContain('请在电脑上编辑'); expect($('twin-starter-btn')).toBe(null); expect(document.body.textContent).not.toContain('按冷站模板生成')
   })
   test('5 台冷机：确认框先说只摆不连，生成后报没连几根；没有冷机的图不出按钮', async () => {
     await open(site(5, 2, 2, 2)); await click('twin-starter-btn'); expect($('twin-starter-over').textContent).toContain('冷水机组 5 台'); await click('twin-starter-ok'); expect(toasts.at(-1)).toMatch(/冷冻水 \d+ 根没连，超过 4 台请手工连/)
