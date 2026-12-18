@@ -14,8 +14,8 @@ export const SCHEMATIC = [
   { template: 'header.water', label: '分集水器', type: 'water_header', cold: true },   // cold：只在冷站的图上出（放上去整张图会换成冷站画法，空压站拖一个就变样）。分水器、集水器、冷却水母管都用它
   { template: 'zone.ahu', label: '末端', name: '空调末端', type: 'zone', cold: true },
 ]
-/** 冷站的图：有冷机、水泵、冷却塔、分集水器、末端中的任何一种 */
-export const isCold = (layout) => !!layout?.devices?.some((d) => ['chiller', 'pump', 'tower', 'water_header', 'zone'].includes(d.type))
+/** 冷站的图：有冷机、冷却塔、分集水器、末端中的任何一种（水泵不算：空压站也有冷却水泵） */
+export const isCold = (layout) => !!layout?.devices?.some((d) => ['chiller', 'tower', 'water_header', 'zone'].includes(d.type))
 /** 模板 → { type, label }：applyOverlay 即时画 assets.add 用（同后端 compile_site 按模板定 type） */
 export const SCHEMATIC_TYPES = Object.fromEntries(SCHEMATIC.map((s) => [s.template, { type: s.type, label: s.label }]))
 
