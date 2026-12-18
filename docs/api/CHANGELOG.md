@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-18 · 看板「对不上的数」（开关 `DATA_MISMATCH`，默认 0；关时 404）
+
+- 新接口 `GET /api/stations/{station}/mismatches`：分表超过总表、总表比分表多一大块、设备没数据、测点没数据、网关多报，逐条带原因和点过去的对象。权限同总览。
+- `GET /api/stations` 开关开时多 `mismatch: true`。
+
 ## 2026-12-18 · 用能分析带计算时间
 
 - `GET /api/stations/{station}/energy/breakdown`、`/energy/trend` 多 `computed_at`（什么时候算的；预设范围 60 秒缓存命中时是当初算的时间）。

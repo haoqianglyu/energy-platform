@@ -25,7 +25,11 @@ const q = qualityOf(env)   // null = 这台手机不给 3D（没有 WebGL2、内
 const no3d = !q && route.query.q !== 'low'
 const tier = route.query.q === 'low' || !q ? 'low' : q.tier
 const phone = !!env.phone
-const panel = ref(!phone || no3d)  // 手机：统计面板默认收起，点「统计」拉出；不给 3D 时直接展开
+// 窄版排版：手机，或者画面不到 1000 宽（竖屏平板、半屏窗口，放不下 380 宽的右栏）。只管排版，画质还是按设备定
+const width = ref(typeof window !== 'undefined' ? window.innerWidth : 1920)
+const compact = computed(() => phone || width.value < 1000)
+const panel = ref(!compact.value || no3d)  // 窄版：统计面板默认收起，点「统计」拉出；不给 3D 时直接展开
+watch(compact, (c) => { panel.value = !c || no3d })
 const tab = ref('全厂')
 const view = ref('实景')
 const VIEWS = ['实景', '用能', '运行状态', '产线', '数据健康']
@@ -51,6 +55,7 @@ const height = ref(0)   // 套页头时：画面高 = 视口减去页头和手�
 let timer = 0, off = null, dead = false, started = false, gen = 0
 
 function fit() {
+  width.value = root.value?.clientWidth || window.innerWidth
   if (show || !root.value) return
   const bar = document.querySelector('.tabbar'), tb = bar && getComputedStyle(bar).display !== 'none' ? bar.offsetHeight : 0
   height.value = Math.max(420, window.innerHeight - root.value.getBoundingClientRect().top - window.scrollY - tb)
@@ -100,27 +105,30 @@ onBeforeUnmount(() => {
   if (show) resumeOverview()
 })
 
+// 手机机位条是横滑的：换机位后把当前那个按钮滚到看得见的地方
+const shotsBar = ref(null)
+watch([shot, shotsBar], () => { const bar = shotsBar.value, on = bar?.querySelector('.on'); if (on) bar.scrollTo({ left: on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' }) }, { flush: 'post' })
 function go(id) { shot.value = id; stage.value?.setShot(id) }
 </script>
 
 <template>
-  <div ref="root" class="pano" :class="{ phone, nohud: !hud, embed: !show }" :data-ready="stage ? '1' : null" :style="!show && height ? { height: height + 'px' } : null" data-testid="pano">
+  <div ref="root" class="pano" :class="{ compact, nohud: !hud, embed: !show }" :data-ready="stage ? '1' : null" :style="!show && height ? { height: height + 'px' } : null" data-testid="pano">
     <div v-if="none" class="err" data-testid="pano-none">
       <p>「{{ station?.name || '当前项目' }}」还没有 3D 厂区。<br>有厂区模型的项目才有全景，可以切换到其他项目。</p>
       <router-link v-if="show" to="/" class="present">回到看板</router-link>
     </div>
-    <canvas v-else-if="!no3d" :key="station?.code" ref="cv" class="cv" :class="{ withpanel: hud && panel && !phone }" />
+    <canvas v-else-if="!no3d" :key="station?.code" ref="cv" class="cv" :class="{ withpanel: hud && panel && !compact }" />
     <div v-if="err" class="err">{{ err }}</div>
     <div v-if="no3d && !none" class="err">这台手机不开 3D 画面（省电），下面只看统计</div>
 
     <template v-if="hud && !none">
       <header class="pn-top">
-        <div class="pn-brand"><span class="mark" />{{ show ? title : '能源全景' }}<span class="sub">{{ show ? '刻度云 · 能源全景' : '模拟数据' }}</span></div>
+        <div class="pn-brand"><span class="mark" /><span class="name">{{ show ? title : '能源全景' }}</span><span class="sub">{{ show ? '刻度云 · 能源全景' : '模拟数据' }}</span></div>
         <nav class="views"><button v-for="v in VIEWS" :key="v" :class="{ on: view === v }" @click="view = v">{{ v }}</button></nav>
         <div class="right">
           <button class="ghost">摄像头</button>
           <button class="ghost">{{ tier === 'high' ? '高画质' : '省电' }}</button>
-          <button v-if="phone" class="ghost keep" @click="panel = !panel">统计</button>
+          <button v-if="compact" class="ghost keep" @click="panel = !panel">统计</button>
           <button v-if="stage" class="ghost keep" @click="stage.fly()">飞行</button>
           <router-link :to="show ? '/pano' : '/pano/show'" class="present" data-testid="pano-mode">{{ show ? '退出演示' : '全屏演示' }}</router-link>
         </div>
@@ -128,12 +136,12 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 
       <section class="hero">
         <div class="big">{{ fmt(s.total) }}<small>kW</small></div>
-        <div class="cap">全厂用电功率</div>
+        <div class="cap">全厂用电功率<span v-if="compact" class="sim">模拟数据</span></div>
         <div class="line">电网购入 {{ fmt(s.grid) }} kW · 储能放电 {{ s.battery }} kW · 光伏 0</div>
         <div class="line dim">今日已用电 {{ (s.todayKwh / 10000).toFixed(1) }} 万度 · 天然气 {{ fmt(s.todayGas) }} 标方</div>
       </section>
 
-      <div class="chips" :class="{ withpanel: panel && !phone }">
+      <div class="chips" :class="{ withpanel: panel && !compact }">
         <span class="chip"><i class="dot pn-live" />人和叉车 · 1 秒前</span>
         <span class="chip">用能热力</span>
         <span class="chip warn">告警 {{ s.alarms }}</span>
@@ -184,9 +192,9 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
         <p class="pn-note">本页全部为模拟数据（按农机厂常见工艺设定），不代表工厂实际运行情况。</p>
       </aside>
 
-      <footer class="bottom" :class="{ withpanel: panel && !phone }">
+      <footer class="bottom" :class="{ withpanel: panel && !compact }">
         <div class="lg"><span><i class="st run" />运行</span><span><i class="st idle" />待机</span><span><i class="st stop" />停机</span><span><i class="st off" />离线</span><span class="sim">模拟数据</span></div>
-        <nav class="shots"><button v-for="k in SHOT_ORDER" :key="k" :class="{ on: shot === k }" @click="go(k)">{{ SHOTS[k].name }}</button></nav>
+        <nav ref="shotsBar" class="shots"><button v-for="k in SHOT_ORDER" :key="k" :class="{ on: shot === k }" @click="go(k)">{{ SHOTS[k].name }}</button></nav>
         <div class="upd">电表 2 秒前 · 燃气 4 秒前 · 摄像头 1 秒前<br>{{ clock }}</div>
       </footer>
     </template>
@@ -195,32 +203,35 @@ function go(id) { shot.value = id; stage.value?.setShot(id) }
 </template>
 
 <style scoped>
-.pano { position: fixed; inset: 0; z-index: 0; background: #0b0e13; color: #e9edf1; font-family: "PingFang SC", "Inter", system-ui, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
+.pano { container: pano / inline-size; position: fixed; inset: 0; z-index: 0; background: #0b0e13; color: #e9edf1; font-family: "PingFang SC", "Inter", system-ui, sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
 .cv { position: absolute; left: 0; top: 44px; width: 100%; height: calc(100% - 44px); display: block; outline: none; touch-action: none; }
 .nohud .cv { top: 0; height: 100%; }
 .cv.withpanel { width: calc(100% - 380px); }
 .err { position: absolute; inset: 44px 0 0; display: grid; place-items: center; align-content: center; gap: 14px; color: #9aa3ab; text-align: center; line-height: 1.8; z-index: 1; }
 .embed { position: relative; inset: auto; height: calc(100dvh - 64px); min-height: 420px; }
 .present { text-decoration: none; }
-.pn-top { position: absolute; top: 0; left: 0; right: 0; height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; background: #17191c; border-bottom: 1px solid #23262a; z-index: 3; }
-.pn-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; }
+.pn-top { position: absolute; top: 0; left: 0; right: 0; height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 0 14px; background: #17191c; border-bottom: 1px solid #23262a; z-index: 3; }
+.pn-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; min-width: 0; white-space: nowrap; }
+.pn-brand .mark { flex: none; }
+.pn-brand .name { overflow: hidden; text-overflow: ellipsis; }
 .pn-brand .mark { width: 14px; height: 14px; border-radius: 3px; background: linear-gradient(135deg, #e23a3a, #8f1111); }
 .pn-brand .sub { font-weight: 400; color: #8b939b; font-size: 13px; margin-left: 4px; }
-.views { display: flex; gap: 26px; }
-.views button, .pn-tabs button { background: none; border: 0; color: #9aa3ab; font: inherit; font-size: 14px; padding: 12px 0; cursor: pointer; border-bottom: 2px solid transparent; }
+.views { display: flex; gap: 26px; flex: none; }
+.views button, .pn-tabs button { background: none; border: 0; color: #9aa3ab; font: inherit; font-size: 14px; line-height: 20px; padding: 11px 0; white-space: nowrap; cursor: pointer; border-bottom: 2px solid transparent; }
 .views button.on, .pn-tabs button.on { color: #fff; border-bottom-color: #fff; }
-.right { display: flex; gap: 14px; align-items: center; }
+.right { display: flex; flex: none; gap: 14px; align-items: center; }
 .ghost { white-space: nowrap; background: none; border: 0; color: #b8c0c7; font: inherit; font-size: 13px; cursor: pointer; }
 .present { white-space: nowrap; background: #f3f4f5; color: #111; border: 0; border-radius: 14px; padding: 5px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .hero { position: absolute; left: 0; top: 44px; padding: 18px 120px 70px 22px; background: radial-gradient(ellipse 100% 100% at 0 0, rgba(8, 10, 14, 0.6) 0, rgba(8, 10, 14, 0.42) 45%, rgba(8, 10, 14, 0) 100%); z-index: 2; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.55); pointer-events: none; }
 .big { font-size: 76px; font-weight: 500; letter-spacing: -2px; line-height: 1; font-variant-numeric: tabular-nums; }
 .big small { font-size: 30px; font-weight: 500; margin-left: 6px; letter-spacing: 0; }
 .cap { font-size: 24px; font-weight: 600; margin: 8px 0 6px; }
-.line { font-size: 14px; color: #d4dadf; margin-top: 3px; }
+.cap .sim { margin-left: 8px; font-size: 12px; font-weight: 400; color: #a6aeb5; }
+.line { white-space: nowrap; font-size: 14px; color: #d4dadf; margin-top: 3px; }
 .line.dim { color: #a6aeb5; }
 .chips { position: absolute; right: 16px; top: 60px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 2; }
 .chips.withpanel { right: 396px; }
-.chip { background: rgba(28, 30, 33, 0.88); border: 1px solid rgba(255, 255, 255, 0.06); padding: 7px 12px; border-radius: 8px; font-size: 13px; color: #e6e9ec; backdrop-filter: blur(6px); }
+.chip { white-space: nowrap; background: rgba(28, 30, 33, 0.88); border: 1px solid rgba(255, 255, 255, 0.06); padding: 7px 12px; border-radius: 8px; font-size: 13px; color: #e6e9ec; backdrop-filter: blur(6px); }
 .chip.warn { color: #f6c35b; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
 .dot.pn-live { background: #4fd1a5; box-shadow: 0 0 8px #4fd1a5; }
@@ -253,30 +264,37 @@ h3 em { font-style: normal; font-weight: 400; font-size: 12px; color: #858d95; }
 .curve .now { stroke: #fff; stroke-opacity: 0.4; }
 .curve text { fill: #7f878f; font-size: 9px; }
 .pn-note { font-size: 11.5px; color: #6f777f; margin-top: 18px; line-height: 1.6; }
-.bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 16px 12px; z-index: 2; pointer-events: none; }
+.bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; padding: 0 16px 12px; z-index: 2; pointer-events: none; }
 .bottom.withpanel { right: 380px; }
 .bottom > * { pointer-events: auto; }
-.lg { display: flex; gap: 12px; font-size: 12px; color: #c3c9ce; background: rgba(23, 25, 28, 0.85); padding: 7px 12px; border-radius: 8px; }
+.lg { white-space: nowrap; display: flex; gap: 12px; font-size: 12px; color: #c3c9ce; background: rgba(23, 25, 28, 0.85); padding: 7px 12px; border-radius: 8px; }
 .st { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
 .st.run { background: #4fd1a5; } .st.idle { background: #f6c35b; } .st.stop { background: #e8eaec; } .st.off { border: 1px solid #8b939b; }
 .lg .sim { color: #8b939b; }
-.shots { display: flex; background: rgba(23, 25, 28, 0.9); border-radius: 10px; padding: 3px; }
+.shots { position: relative; display: flex; background: rgba(23, 25, 28, 0.9); border-radius: 10px; padding: 3px; }
 .shots button { white-space: nowrap; flex: none; background: none; border: 0; color: #b8c0c7; font: inherit; font-size: 13px; padding: 7px 13px; border-radius: 8px; cursor: pointer; }
 .shots button.on { background: #f3f4f5; color: #111; }
-.upd { font-size: 12px; color: #b8c0c7; text-align: right; background: rgba(23, 25, 28, 0.85); padding: 7px 12px; border-radius: 8px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.upd { white-space: nowrap; font-size: 12px; color: #b8c0c7; text-align: right; background: rgba(23, 25, 28, 0.85); padding: 7px 12px; border-radius: 8px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .fps { position: absolute; left: 8px; bottom: 60px; font: 12px monospace; color: #8f8; background: rgba(0, 0, 0, 0.5); padding: 2px 6px; z-index: 9; }
-/* 手机：大数字缩小，右栏变成底部抽屉，视角条横向滚动 */
-.phone .big { font-size: 44px; }
-.phone .cap { font-size: 16px; }
-.phone .line { font-size: 12px; }
-.phone .views { display: none; }
-.phone .chips { display: none; }
-.phone .side { top: auto; height: 55%; width: auto; left: 0; border-left: 0; border-top: 1px solid #23262a; border-radius: 14px 14px 0 0; }
-.phone .bottom { flex-direction: column; align-items: stretch; gap: 6px; }
-.phone .lg, .phone .upd { display: none; }
-.phone .shots { overflow-x: auto; }
-.phone .pn-brand .sub { display: none; }
-.phone .pn-brand { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.phone .right .ghost:not(.keep) { display: none; }
-.phone .hero { padding: 12px 30px 20px 14px; }
+/* 一行放不下图例 + 机位条 + 更新时间（右栏占掉 380）：图例和更新时间挪到上面一行，机位条单独在下面居中 */
+@container pano (max-width: 1499px) {
+  .bottom { display: grid; grid-template-columns: auto auto; gap: 8px 12px; }
+  .upd { justify-self: end; }
+  .shots { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+}
+/* 窄版（手机、竖屏平板、半屏窗口）：大数字缩小，右栏变成底部抽屉，视角条横向滚动 */
+.compact .big { font-size: 44px; }
+.compact .cap { font-size: 16px; }
+.compact .line { font-size: 12px; }
+.compact .views { display: none; }
+.compact .chips { display: none; }
+.compact .side { top: auto; height: 55%; width: auto; left: 0; border-left: 0; border-top: 1px solid #23262a; border-radius: 14px 14px 0 0; }
+.compact .lg, .compact .upd { display: none; }
+.compact .bottom { display: flex; justify-content: center; }
+.compact .shots { overflow-x: auto; max-width: 100%; }
+.compact .pn-brand .sub { display: none; }
+.compact .pn-brand { font-size: 13px; }
+.compact .right .ghost:not(.keep) { display: none; }
+.compact .hero { right: 0; padding: 12px 14px 34px; background: linear-gradient(rgba(8, 10, 14, 0.72), rgba(8, 10, 14, 0.55) 70%, rgba(8, 10, 14, 0)); }
+.compact .line.dim { color: #c3c9ce; }
 </style>

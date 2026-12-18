@@ -448,7 +448,7 @@ function setTool(t) { if (!editing.value || preview.value) return; tool.value = 
 // ---------- F3b：文字、区域框（{ kind, i }）；和设备、管道只选中一样 ----------
 const mark = ref(null)
 const marks = computed(() => { const V = applied.value?.view2d
-  return [...notesOf(V).map(({ m, i }) => ({ kind: 'note', i, text: m.text, size: m.size || 's' })), ...areasOf(V).map(({ m, i }) => ({ kind: 'area', i, text: String(m.label ?? '') }))] })
+  return [...notesOf(V).map(({ m, i }) => ({ kind: 'note', i, text: m.text, size: m.size || 's' })), ...areasOf(V).map(({ m, i }) => ({ kind: 'area', i, text: String(m.label ?? ''), view: m.view !== false, dir: m.dir || 'iso' }))] })
 const markInfo = computed(() => (mark.value && marks.value.find((m) => m.kind === mark.value.kind && m.i === mark.value.i)) || null)
 const markName = (m) => (m.kind === 'note' ? `文字「${m.text}」` : m.text ? `区域框「${m.text}」` : '区域框')
 function pickMark(m, clear) { if (m || clear) { sel.value = null; group.value = []; selPipe.value = null } mark.value = m; if (m && markInfo.value) say(`已选中${markName(markInfo.value)}`) }
