@@ -298,9 +298,12 @@ def change_password(body: PasswordBody, request: Request):
         if upd != 1:
             raise ApiError(409, "password changed concurrently, please sign in again", code="state_changed")
         # 这台设备也换一个新令牌（到期时间不变），旧令牌连同别的会话一起作废：改密码前被抄走的 cookie 不能接着用
-        exp = c.execute("SELECT expires_at FROM auth_session WHERE token_hash = %s",
-                        (auth.token_hash(request.cookies.get(auth.COOKIE) or ""),)).fetchone()[0]
-        killed = c.execute("DELETE FROM auth_session WHERE user_id = %s", (user["id"],)).rowcount - 1
+        cur = c.execute("DELETE FROM auth_session WHERE user_id = %s AND token_hash = %s RETURNING expires_at",
+                        (user["id"], auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).fetchone()
+        if cur is None:   # 同一个 cookie 刚在别的标签页退出：整个事务回滚，密码不改
+            raise ApiError(409, "password changed concurrently, please sign in again", code="state_changed")
+        exp = cur[0]
+        killed = c.execute("DELETE FROM auth_session WHERE user_id = %s", (user["id"],)).rowcount
         token = auth.new_token()
         ttl = c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) VALUES (%s, %s, %s, %s) "
                         "RETURNING ceil(extract(epoch FROM expires_at - now()))::int",
