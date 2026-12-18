@@ -9,6 +9,7 @@ POST /api/sites/{site}/ai/feedback           {"insight_id", "finding_key"?, "use
 GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原始功率「停机 → 运行」跳变（≤ 7 天）
 POST /api/sites/{site}/ai/chat               AI 问答建任务（P2-12a，AI_CHAT=1 才有，只给平台管理员）→ 202 {id}
 GET  /api/sites/{site}/ai/chat/{id}          AI 问答取结果：状态、步骤进度、回答（只有提问人本人取得到）
+GET  /api/admin/ai/chat-usage?range=         AI 问答用量（AI_CHAT_SCOPE=1 才有，只给平台管理员）：按账号的提问、被拦、归类、费用，没有问题原文
 
 年费许可：上面四个 AI / 日报接口在 LICENSE_ENFORCE=1 且站已停（suspended / archive_due）时返回 402 {"detail": {"code": "license_suspended", ...}}；/api/runs 是原始数据，不拦。
 权限：{site} = 站 code 或 id，按 user_scopes 校验（同 ?station_id=，越权 403）；反馈要求能看到该站（viewer 也可以反馈）。

@@ -746,7 +746,7 @@ class Answerer:
         text = (rep.content or "").strip()
         if not text or rep.finish_reason == "length" or re.search(r"need[_\s-]?data", text, re.I):
             return None
-        if AC.USAGE_UNSURE_TEXT in text or not scope.names_known(text, PLATFORM_HELP + asked):
+        if scope.bare(text) == scope.bare(AC.USAGE_UNSURE_TEXT) or not scope.names_known(text, PLATFORM_HELP + asked):
             return None if scope.DATA_RE.search(scope.norm(asked)) else AC.USAGE_UNSURE_TEXT   # 带编号、「多少」的：可能是在要数据，再去查一遍
         return text
 
@@ -829,7 +829,7 @@ class Answerer:
                 else:
                     notes += scope.MIXED_NOTE.format(AC.MIXED_TAIL)
             prev = prev and scrub_sites(prev, (name, code), others or [])
-            usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id") and not is_op(asked)   # 操作请求走原来的固定说明
+            usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id") and (not is_op(asked) or bool(re.search("页面|菜单|按钮", asked)))   # 操作设备的走原来的固定说明，「打开告警页面」不算
             if usage and not turn.halt and (text := self.usage_answer(asked, prev, lambda u: bill(u, self.cfg.insight), task.left_s())):
                 step(AC.step_text("answer"))
                 text = scrub_sites(text, (name, code), others or [])

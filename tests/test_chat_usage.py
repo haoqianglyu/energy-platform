@@ -44,8 +44,8 @@ class Usage(unittest.TestCase):
     def test_other_brackets_are_checked(self):
         for text in ("点【报表中心】里的【一键导出】。", "点『一键导出』。", "点**一键导出**。", "点“一键导出”按钮。", '点"一键导出" 按钮。'):
             self.assertEqual(ask_usage("怎么导出报表", line(text))[1]["answer"], AC.USAGE_UNSURE_TEXT, text)
-        ok = "点**导出 CSV**，时间选“昨日”。"
-        self.assertEqual(ask_usage("怎么导出报表", line(ok))[1]["answer"], ok)
+        for ok in ("点**导出 CSV**，时间选“昨日”。", GOOD + "\n**注意**：CSV 可以用 Excel 打开。", GOOD + f"短信通知：{AC.USAGE_UNSURE_TEXT}。"):
+            self.assertEqual(ask_usage("怎么导出报表", line(ok))[1]["answer"], ok)
 
     def test_other_site_is_masked(self):
         out = ask_usage(f"{OTHER_NAME}的报表怎么导出", line(f"{OTHER_NAME}的曲线在「历史曲线」页点「导出 CSV」。"))[1]
@@ -70,6 +70,11 @@ class Usage(unittest.TestCase):
             _, out, *_, h = ask_usage(q, script=overview())
             self.assertEqual(h.calls, [], q)
             self.assertIn("不能远程操作", out["answer"])
+
+    def test_open_a_page_is_not_an_operation(self):
+        for q in ("能不能帮我打开历史曲线页面", "麻烦打开一下告警页面"):
+            _, out, *_, h = ask_usage(q, line(GOOD))
+            self.assertEqual((out["answer"], len(h.calls)), (GOOD, 1), q)
 
     def test_previous_question_and_price(self):
         _, out, *_, h = ask_usage("在哪个页面", line(GOOD, 1_000_000, 0), prev="怎么导出报表", small=[line("in,usage", 0, 0)])
@@ -106,10 +111,10 @@ class Usage(unittest.TestCase):
 
     def test_how_to_with_numbers(self):
         """带编号、「几点」的也走清单：实测这几句进工具循环会编按钮和时间。"""
-        for q in ("历史曲线能导出 Excel 吗", "日报几点出", "怎么看2号空压机昨天用了多少电，是在哪个页面", "怎么看历史曲线", "日报在哪看", "在哪看告警"):
+        for q in ("历史曲线能导出 Excel 吗", "日报几点出", "怎么看2号空压机昨天用了多少电，是在哪个页面", "怎么看历史曲线", "日报在哪看", "在哪看告警", "怎么确认告警", "怎么确认2号的告警"):
             _, out, *_, h = ask_usage(q, line(GOOD))
             self.assertEqual((out["answer"], len(h.calls)), (GOOD, 1), q)
-        for q in ("昨天的日报几点的告警最多", "日报几点的压力最低", "怎么看待这个告警", "2号空压机几点停的", "昨天报告里说了几条告警", "本页几台在线"):
+        for q in ("昨天的日报几点的告警最多", "日报几点的压力最低", "怎么看待这个告警", "怎么确认干燥机坏了", "怎么确认空压机漏气", "怎么看空压机效率高不高", "哪里用电最多，看一下", "哪里漏气了帮我看看", "2号空压机几点停的", "昨天报告里说了几条告警", "本页几台在线"):
             self.assertEqual(scope.in_cat(scope.norm(q)), "site", q)
 
     def test_data_question_has_no_help(self):
@@ -130,7 +135,7 @@ class Help(unittest.TestCase):
             "admin/nav.js": ["告警中心", "维护窗口", "用户与权限", "设备台账", "网关状态", "操作日志"],
             "views/Overview.vue": ["导出日报", "诊断报告"], "components/ai/AiBar.vue": ["结论与依据"], "components/twin/ProcessCard.vue": ["3D 孪生", "展示模式"],
             "views/Realtime.vue": ["只看异常", "历史曲线"], "views/History.vue": ["导出 CSV", "分栏", "叠加双轴"], "views/Report.vue": ["导出 PDF"],
-            "views/Alarms.vue": ["当前", "未确认", "历史", "全部", "确认"], "components/MobileTabbar.vue": ["更多"], "admin/views/Logs.vue": ["导出 CSV"],
+            "views/Alarms.vue": ["当前", "未确认", "历史", "全部"], "components/kd/AlarmTable.vue": ["确认"], "components/MobileTabbar.vue": ["更多"], "admin/views/Logs.vue": ["导出 CSV"],
             "components/UserMenu.vue": ["管理平台", "谁能看我的数据", "修改密码", "退出登录"], "components/AppHeader.vue": ["管理平台", "谁能看我的数据", "修改密码", "退出登录"]}
         for p, names in places.items():
             s = re.sub(r"<!--.*?-->|/\*.*?\*/|(?m:(?:^|\s)//[^\n]*$)", "", (WEB / p).read_text(encoding="utf-8"), flags=re.S)

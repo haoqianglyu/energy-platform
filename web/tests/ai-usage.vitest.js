@@ -41,6 +41,12 @@ test('默认近 7 天；每人一行加合计；切换时间范围重新取数',
   expect(w.findAll('tr[data-testid=ai-usage-row]')[0].text()).toContain('写作翻译 5')
 })
 
+test('人太多只列一部分：说明合计含全部人', async () => {
+  srv.reply = async (r) => ({ ...mockAiUsage(r), users: 60 })
+  await open()
+  expect($('ai-usage').text()).toContain('只列被拦最多的 3 人，合计含全部 60 人')
+})
+
 test('先点的后回来：不覆盖后点的结果', async () => {
   await open()
   const wait = {}
