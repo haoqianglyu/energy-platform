@@ -391,7 +391,7 @@ export function buildSite({ hi = true } = {}) {
   const poles = lamps.map((p) => ({ x: p.x, z: p.z, sy: p.h, s: 1 }))
   const poleIm = new THREE.InstancedMesh(poleG, M.pole, lamps.length), m4 = new THREE.Matrix4()
   lamps.forEach((p, i) => poleIm.setMatrixAt(i, m4.makeScale(1, p.h, 1).setPosition(p.x, 0, p.z)))
-  poleIm.castShadow = true; root.add(poleIm)
+  poleIm.castShadow = true; poleIm.name = 'lamp-poles'; root.add(poleIm)
   const heads = lamps.filter((p) => !p.flood), floods = lamps.filter((p) => p.flood)
   root.add(instanced(headG, M.lamp, heads.map((p) => ({ x: p.x, y: p.h, z: p.z, r: p.street ? (p.z > 120 ? Math.PI / 2 : -Math.PI / 2) : 0 })), { cast: false }))
   for (const p of floods) for (let k = 0; k < 2; k++) { const f = new THREE.Mesh(floodG, M.lampCool); f.position.set(p.x + Math.cos(k * 1.57) * 0.7, p.h, p.z + Math.sin(k * 1.57) * 0.7); f.rotation.y = -k * 1.57; f.rotation.z = 0.5; root.add(f) }
@@ -418,7 +418,7 @@ export function buildSite({ hi = true } = {}) {
   for (const row of carRows) for (let i = 0; i < row.n; i++) if (cr() < 0.72) cars.push({ x: row.x - row.n * 1.3 + 1.3 + i * 2.6, z: row.z + (cr() - 0.5) * 0.3, r: Math.PI / 2 + (cr() < 0.5 ? Math.PI : 0) + (cr() - 0.5) * 0.06 })
   const carCols = [0xe8e8e8, 0xd9dadb, 0x1a1b1d, 0x6d7276, 0x9aa0a6, 0x2b3d5a, 0x7a1b1b, 0xb0b4b8]
   const carM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.5 })
-  root.add(instanced(cg2.body, carM, cars, { colors: () => carCols[Math.floor(cr() * carCols.length)] }))
+  const carIm = instanced(cg2.body, carM, cars, { colors: () => carCols[Math.floor(cr() * carCols.length)] }); carIm.name = 'cars'; root.add(carIm)
   root.add(instanced(cg2.wheels, new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 }), cars, { cast: false }))
   root.add(instanced(cg2.glass, new THREE.MeshStandardMaterial({ color: 0x15191d, roughness: 0.1, metalness: 0.8 }), cars, { cast: false }))
 

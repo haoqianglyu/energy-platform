@@ -1,10 +1,11 @@
-// 能源全景 3/5：厂区建得出来；屋面按车间分区（id 和布局里的车间一一对应，舞台揭顶时按 id 取）；释放干净、能再建。
+// 能源全景 3/5：厂区建得出来、主要设施都挂进场景；10 条采光带逐条建了；屋面按车间分区（id 和布局里的车间一一对应，舞台揭顶时按 id 取）；释放干净、能再建。
 import { test, expect, vi } from 'vitest'
 import { installCanvas } from './pano-canvas.js'
 
 installCanvas()
 const THREE = await import('three')
 const { buildSite } = await import('../src/pano/site.js')
+const { lampPoints, parkingRows } = await import('../src/pano/ground.js')
 const { BUILDINGS, YARD } = await import('../src/pano/layout/yanmar.js')
 const main = BUILDINGS.find((b) => b.kind === 'plant')
 
@@ -16,12 +17,23 @@ test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭�
     expect(g.userData.mats.length).toBeGreaterThan(0)
     for (const m of g.userData.mats) { expect(seen.has(m), '两个区共用了一份材质').toBe(false); seen.add(m) }
   }
-  // 采光带：每区里用本区采光带材质（副本第 3 个：pv, roof, skylight…）的网格，包围盒合起来要盖住布局里的 10 条
-  const boxes = []
-  for (const g of s.mainRoof.zones.values()) g.traverse((o) => { if (o.isMesh && o.material === g.userData.mats[2]) { o.geometry.computeBoundingBox(); boxes.push(o.geometry.boundingBox) } })
-  const sk = main.skylights
-  for (let i = 0; i < sk.count; i++) { const x = sk.first + i * sk.step; expect(boxes.some((b) => b.min.x <= x && b.max.x >= x), `第 ${i + 1} 条采光带（x=${x}）没建`).toBe(true) }
+  // 采光带：逐条核对——本区采光带网格里有这一条两侧边（x ± 宽/2）的顶点
+  const sk = main.skylights, xs = []
+  for (const g of s.mainRoof.zones.values()) g.traverse((o) => { if (o.isMesh && o.material === g.userData.mats[2]) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) xs.push(p.getX(i)) } })
+  for (let i = 0; i < sk.count; i++) {
+    const x = sk.first + i * sk.step
+    for (const e of [x - sk.width / 2, x + sk.width / 2]) expect(xs.some((v) => Math.abs(v - e) < 0.01), `第 ${i + 1} 条采光带（x=${x}）没建`).toBe(true)
+  }
   expect(s.mainRoof.group.children.length).toBe(main.zones.length)
+  s.dispose()
+})
+
+test('厂区设施都挂进了场景：建筑、屋面、标识、堆场、邻厂、高架、城区、路灯（每盏一根杆）、光晕、停车场的车', () => {
+  const s = buildSite({ hi: false })
+  for (const n of ['ground', 'buildings', 'mainRoof', 'yard', 'neighbors', 'elevated', 'city', 'halos']) expect(s.root.getObjectByName(n), n).toBeTruthy()
+  expect(s.root.getObjectByName('lamp-poles').count).toBe(lampPoints().length)
+  const slots = parkingRows().reduce((a, r) => a + r.n, 0)
+  expect(s.root.getObjectByName('cars').count).toBeGreaterThan(slots * 0.5)
   s.dispose()
 })
 
