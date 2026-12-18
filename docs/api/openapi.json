@@ -2500,6 +2500,19 @@
             "title": "Sn Source",
             "type": "string"
           },
+          "spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格 {id, model_no}（开关 MODEL_SPEC 开时才有；台账没记规格为 null）",
+            "title": "Spec"
+          },
           "status": {
             "description": "in_stock / allocated / installed / repair / scrapped",
             "title": "Status",
@@ -2751,6 +2764,19 @@
             "description": "vendor 铭牌 / platform 铭牌看不清用资产编码代替 / legacy 回填生成",
             "title": "Sn Source",
             "type": "string"
+          },
+          "spec": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格 {id, model_no}（开关 MODEL_SPEC 开时才有；台账没记规格为 null）",
+            "title": "Spec"
           },
           "status": {
             "description": "in_stock / allocated / installed / repair / scrapped",
@@ -8166,7 +8192,7 @@
                 "type": "null"
               }
             ],
-            "description": "传感器接入方式（传感器必填）：rs485 直连 485（要选网关和总线）/ ai_channel 接在采集模块通道上（不接网关）/ lora_direct、lora_node 待接入线，暂不能选",
+            "description": "传感器接入方式（传感器必填）：rs485 直连 485、lora_direct LoRa 直连（都要选网关和总线）/ ai_channel 接在采集模块通道上、lora_node 挂在 LoRa 节点下（都不接网关）",
             "title": "Access"
           },
           "area_id": {
@@ -17826,6 +17852,22 @@
             "title": "Name",
             "type": "string"
           },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpecOption"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "choice 的选项（1–20 个，value 不重复）；别的类型不收",
+            "title": "Options"
+          },
           "required": {
             "default": false,
             "description": "是否必填",
@@ -17837,7 +17879,8 @@
               {
                 "enum": [
                   "number",
-                  "text"
+                  "text",
+                  "choice"
                 ],
                 "type": "string"
               },
@@ -17845,7 +17888,7 @@
                 "type": "null"
               }
             ],
-            "description": "取值类型：number 只收数，text 一律存字符串；不带 = 数字样子的存数，其余存字符串",
+            "description": "取值类型：number 只收数，text 一律存字符串，choice 从 options 里选一个（存 value）；不带 = 数字样子的存数，其余存字符串",
             "title": "Type"
           },
           "unit": {
@@ -17861,6 +17904,31 @@
           "name"
         ],
         "title": "SpecField",
+        "type": "object"
+      },
+      "SpecOption": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "description": "显示的文字",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "description": "存的值",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "SpecOption",
         "type": "object"
       },
       "SpecOut": {

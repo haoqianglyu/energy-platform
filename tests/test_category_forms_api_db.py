@@ -47,7 +47,8 @@ class PureTest(unittest.TestCase):
         cases = [("meter", {}, None, "接线方式"), ("meter", {"wiring": "3P4W"}, {"phase": "1P"}, "1P2W"),
                  ("meter", {"wiring": "3P4W"}, {"ext_ct": True}, "变比"), ("meter", {"wiring": "1P2W", "ct_ratio": 40}, {"ext_ct": False}, "不收 ct_ratio"),
                  ("meter", {"wiring": "1P2W", "access": "rs485"}, {}, "不收 access"), ("gateway", {"area_id": 1}, None, "不收 area_id"),
-                 ("thermostat", {}, None, "房间"), ("sensor", {}, None, "接入方式"), ("sensor", {"access": "lora_node"}, None, "待接入线"),
+                 ("thermostat", {}, None, "房间"), ("sensor", {}, None, "接入方式"), ("sensor", {"access": "lora_node"}, None, "哪台设备"),
+                 ("sensor", {"access": "lora_direct"}, None, "LoRa 直连的传感器要选网关"),
                  ("sensor", {"access": "rs485"}, None, "网关"), ("sensor", {"access": "ai_channel"}, None, "哪台设备"),
                  ("device", {"measures_device_id": 3}, None, "不收 measures_device_id")]
         for fk, form, rated, msg in cases:
@@ -58,6 +59,11 @@ class PureTest(unittest.TestCase):
         self.assertEqual(av("meter", {"wiring": "3P4W", "ct_ratio": 40}, {"phase": "3P", "ext_ct": True}),
                          {"rated": {"wiring": "3P4W", "ct_ratio": 40}})
         self.assertEqual(av("device", {}), {})
+        # LoRa 两种接入 12/18 放开：直连要网关（有了网关再往下查测的设备），挂节点下的不接网关
+        for form, gw, msg in (({"access": "lora_direct"}, "gw-1", "哪台设备"), ({"access": "lora_node"}, "gw-1", "挂在 LoRa 节点下的传感器不直接接网关")):
+            with self.subTest(form=form), self.assertRaises(ApiError) as e:
+                av("sensor", form, None, gw)
+            self.assertIn(msg, e.exception.detail)
         self.assertEqual(av("meter", {"wiring": "1P2W", "ct_ratio": 40}, {}), {"rated": {"wiring": "1P2W", "ct_ratio": 40}})   # 没填 ext_ct
 
     def test_admin_me_features(self):

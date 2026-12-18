@@ -2095,6 +2095,12 @@ def devices_list(request: Request,
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=DEVICE_FROM, base=base, filters=filt, wanted=wanted, args=args,
                                                  dims={"kind": "x.kind", "station_id": "x.sid"})
+        from . import api_admin_models   # 晚导入：api_admin_models 导入了 api_admin
+        if api_admin_models.spec_enabled() and res["items"]:   # 开关 MODEL_SPEC 开时每行多 spec：设备的规格完整型号（没记规格为 null）
+            sp = dict(c.execute("SELECT d.id, ms.model_no FROM device d JOIN model_spec ms ON ms.id = d.spec_id WHERE d.id = ANY(%s)",
+                                ([i["id"] for i in res["items"]],)).fetchall())
+            for i in res["items"]:
+                i["spec"] = sp.get(i["id"])
     return res
 
 

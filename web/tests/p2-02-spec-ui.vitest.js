@@ -121,7 +121,7 @@ describe('开关开：型号详情「规格」页签', () => {
     await click('tab-specs'); await settle()
     expect(router.currentRoute.value.query.tab).toBe('specs')
     expect($('specs-panel')).toBeTruthy(); expect($('variants')).toBe(null)
-    expect($('spec-row-22').textContent).toContain('ct_ratio 100')
+    expect($('spec-row-22').textContent).toContain('互感器变比 100')   // 额定参数显示中文名
     for (const t of ['spec-new', 'spec-paste', 'spec-edit-22', 'spec-card-edit-22']) expect($(t), t).toBeTruthy()
   })
   test('服务商只读：没有写按钮', async () => {

@@ -91,7 +91,7 @@ const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
       <template v-if="!rows"><div v-for="i in 4" :key="i" class="p-4"><Skeleton class="h-10 w-full" /></div></template>
       <div v-for="d in rows" v-else :key="d.id" v-bind="rowAttrs(d)" role="button" class="flex cursor-pointer flex-col gap-1 p-4 text-sm hover:bg-muted/50" :data-testid="`device-card-${d.project.code}-${d.code}`">
         <div class="flex items-baseline justify-between gap-3"><span class="font-medium">{{ d.name }}</span><span class="shrink-0 text-xs text-muted-foreground">{{ d.kind_name }}</span></div>
-        <div class="text-xs text-muted-foreground">{{ d.project.name }} · {{ d.model || '型号未填' }}</div>
+        <div class="text-xs text-muted-foreground">{{ d.project.name }} · {{ d.spec || d.model || '型号未填' }}</div>
         <div class="text-xs text-muted-foreground">网关 <span class="font-mono">{{ d.gateway?.id || '—' }}</span></div>
         <div v-if="d.asset" class="flex items-center gap-1 text-xs text-muted-foreground">资产编码
           <RouterLink v-if="can('registry')" :to="`/hardware/${d.asset.id}`" class="inline-flex min-h-10 items-center font-mono text-foreground underline underline-offset-4 decoration-muted-foreground/40" data-testid="device-asset-link" @click.stop>{{ d.asset.asset_code }}</RouterLink>
@@ -117,7 +117,7 @@ const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
           <TableRow v-for="d in rows" v-else :key="d.id" v-bind="rowAttrs(d)" class="cursor-pointer" :data-testid="`device-row-${d.project.code}-${d.code}`">
             <TableCell><div class="font-medium">{{ d.name }}</div></TableCell>
             <TableCell class="whitespace-nowrap">{{ d.kind_name }}</TableCell>
-            <TableCell class="whitespace-nowrap text-muted-foreground">{{ d.model || '—' }}</TableCell>
+            <TableCell class="whitespace-nowrap text-muted-foreground" :title="d.spec ? `型号 ${d.model} · 规格 ${d.spec}` : undefined" data-testid="dev-model">{{ d.spec || d.model || '—' }}</TableCell>
             <TableCell><button type="button" class="text-left hover:underline" @click.stop="router.push(`/projects/${d.project.id}`)">{{ d.project.name }}</button></TableCell>
             <TableCell class="whitespace-nowrap"><span v-if="d.gateway" class="font-mono text-xs">{{ d.gateway.id }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
             <TableCell class="whitespace-nowrap"><template v-if="d.asset"><RouterLink v-if="can('registry')" :to="`/hardware/${d.asset.id}`" class="font-mono text-xs underline underline-offset-4 decoration-muted-foreground/40 hover:decoration-foreground" data-testid="device-asset-link" @click.stop>{{ d.asset.asset_code }}</RouterLink><span v-else class="font-mono text-xs">{{ d.asset.asset_code }}</span></template><span v-else class="text-muted-foreground">—</span></TableCell>

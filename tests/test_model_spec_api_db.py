@@ -211,7 +211,7 @@ class OffBaselineDbTest(_Db, unittest.TestCase):
 
     def test_on_default_spec_assign_matches_baseline(self):
         """验收：系列只有默认规格时，开关开、配入显式选默认规格，配入响应、配置列表、台账、设备列表和写出的设备 / 台账行都和基线逐字段相同
-        （型号详情开关开时多 specs，不在比较之列；型号列表不变）。例外：开关开时默认规格的额定参数也抄到设备上，配置接口多带规格几项。"""
+        （型号详情开关开时多 specs，不在比较之列；型号列表不变）。例外：开关开时默认规格的额定参数也抄到设备上，配置接口多带规格几项，台账多带 spec。"""
         with mock.patch.dict(os.environ, {"PROJECT_DEVICE_CONFIG": "1", "MODEL_SPEC": "1"}), self.su.transaction(force_rollback=True):
             raw = off_scenario(self, with_default_spec=True)
         details = [c[3] for c in raw if c[:2] == ("GET", "/api/admin/models/<id>")]
@@ -225,6 +225,10 @@ class OffBaselineDbTest(_Db, unittest.TestCase):
                 elif (m, path) == ("ROW", "device"):
                     self.assertEqual(x["rated"], {"rated_kw": 11})
                     x["rated"] = {}
+                elif "/api/admin/assets" in path and isinstance(x, dict) and "spec" in x:   # 开关开时台账多带规格（默认规格）
+                    self.assertTrue(x.pop("spec")["model_no"].startswith("ZZB-P"))
+                elif path == "/api/admin/devices" and isinstance(x, dict) and "spec" in x:
+                    self.assertTrue(x.pop("spec").startswith("ZZB-P"))
         got = normalized(raw)
         base = json.loads(BASELINE.read_text(encoding="utf-8"))
         self.assertEqual([c[:3] for c in got], [c[:3] for c in base])

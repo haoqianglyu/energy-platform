@@ -1,5 +1,5 @@
 <script setup>
-// 添加设备 · 传感器那套（P2-04b，开关 CATEGORY_FORMS）：接入方式四选一（form.access，两种 LoRa 待接入线、置灰），
+// 添加设备 · 传感器那套（P2-04b，开关 CATEGORY_FORMS）：接入方式四选一（form.access；两种 LoRa 12/18 放开），
 // 测的是哪台设备（measures_device_id，本项目在用的）或哪个区域（area_id），至少填一个（同 newco/category_forms.py）。
 // 接在采集模块通道上的不接网关：对话框藏掉总线和地址、请求体不带网关；通道在采集模块的测点上指过来（配入后在那台模块的测点里设计量对象）。
 // 下拉只列前 cap 台（用电分类开时 DEV_CAP，关时 100）：没列全（refs.devCapped）时下面给按位号 / 名称搜，搜到的并进下拉（同 EnergyFields，Codex r1 建议）
@@ -32,7 +32,9 @@ async function findDev() {
           <span class="grid size-4 shrink-0 place-items-center rounded-full border border-input peer-checked:border-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 peer-disabled:opacity-50 after:size-2 after:rounded-full after:bg-primary after:opacity-0 peer-checked:after:opacity-100" aria-hidden="true" />
           {{ t }}<span v-if="ACCESS_PENDING.includes(k)" class="text-xs">（待接入线）</span></label>
       </div>
-      <p v-if="form.access === 'ai_channel'" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="sf-ai-hint">不接网关，不用选总线和地址。配入后到那台采集模块的测点里，把对应通道的计量对象指到这台传感器。</p></fieldset>
+      <p v-if="form.access === 'ai_channel'" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="sf-ai-hint">不接网关，不用选总线和地址。配入后到那台采集模块的测点里，把对应通道的计量对象指到这台传感器。</p>
+      <p v-else-if="form.access === 'lora_node'" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="sf-lora-node-hint">不接网关，不用选总线和地址。配入后到那个 LoRa 节点的测点里，把对应通道的计量对象指到这台传感器。</p>
+      <p v-else-if="form.access === 'lora_direct'" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="sf-lora-hint">选网关上的 LoRaWAN 总线，地址填传感器的 DevEUI（16 位十六进制，铭牌上有）。</p></fieldset>
     <div><label :class="label" for="add-measures">测的是哪台设备</label>
       <ChoiceSelect id="add-measures" v-model="form.measures_device_id" data-testid="sf-device" :options="[['', '不填'], ...devs.map((d) => [String(d.id), `${d.code} · ${d.name}`])]" />
       <div v-if="refs.devCapped" class="mt-1.5 flex flex-col gap-1.5" data-testid="sf-device-cap">

@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-18 · 规格小尾巴：驱动方式选项、存时拦非数字、台账带规格、传感器 LoRa 接入放开
+
+- 类别 `spec_schema` 每项的 `type` 多一种 `choice`，配 `options: [{value, label}]`（1–20 个，value 不重复；别的类型不收 options）。空压机的种子多一项「驱动方式」`drive`（fixed 定频 / vsd 变频 / start_stop 启停式）。
+- 新建 / 改型号、新建 / 改 / 批量建规格：`rated` 里 `rated_kw`、`fad_m3min`、`tank_l` 不是数字，或 `drive` 不是上面三个值 → 422（以前要到写设备时才拦）。
+- `GET /api/admin/assets`、`GET /api/admin/assets/{id}` 和改台账状态的几个接口：开关 `MODEL_SPEC` 开时多 `spec: {id, model_no} | null`；`GET /api/admin/devices` 每行多 `spec`（规格完整型号或 null）。开关关时和以前一样。
+- 配入传感器 `form.access`：`lora_direct`（要网关和总线）、`lora_node`（不接网关）不再 422「待接入线」。
+
 ## 2026-12-18 · 登录可选「保持登录」
 
 - `POST /api/auth/login` 多一个选填 `remember`（默认 false）：true 时会话和 cookie 有效 `REMEMBER_DAYS` 天（默认 30），false 时照旧 `SESSION_HOURS` 小时（默认 12）。改密码、停用账号照旧立刻清会话。

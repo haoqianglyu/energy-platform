@@ -73,6 +73,8 @@ const TXT = { repair: ['报修', '设备进入「维修中」，修好后回到�
         <dl class="grid h-fit grid-cols-[6rem_1fr] gap-x-4 gap-y-3 text-sm">
           <dt class="text-muted-foreground">类别</dt><dd>{{ a.category.name }}</dd>
           <dt class="text-muted-foreground">型号</dt><dd><RouterLink v-if="can('models')" :to="`/models/${a.model.id}`" class="underline-offset-4 hover:underline">{{ a.model.model_no }}</RouterLink><span v-else>{{ a.model.model_no }}</span><span v-if="a.model.name" class="text-muted-foreground"> · {{ a.model.name }}</span></dd>
+          <template v-if="'spec' in a"><dt class="text-muted-foreground">规格</dt><dd data-testid="asset-spec" :class="!a.spec && 'text-muted-foreground'">
+            <span v-if="a.spec" class="font-mono">{{ a.spec.model_no }}</span><template v-else>没记规格</template></dd></template>
           <dt class="text-muted-foreground">铭牌序列号</dt><dd><span class="font-mono text-[13px] break-all">{{ a.sn }}</span><span class="ml-2 text-xs text-muted-foreground">{{ SN_SOURCE[a.sn_source] }}</span></dd>
           <dt class="text-muted-foreground">归属</dt><dd>{{ OWNERSHIP[a.ownership] || a.ownership }}</dd>
           <dt class="text-muted-foreground">服务商</dt><dd :class="!a.agent && 'text-muted-foreground'">{{ a.agent?.name || '未分配' }}</dd>

@@ -7,6 +7,19 @@ from tests.test_model_spec_api_db import DSN, SpecApiDbTest as _Base, _Db
 
 
 class DeviceSpecPureTest(unittest.TestCase):
+    def test_rated_problems_and_choice_field(self):
+        from newco import device_spec as S
+        from newco.api_admin_models import SpecField
+        self.assertEqual(S.rated_problems({"rated_kw": 37, "drive": "vsd", "cooling": "风冷"}), [])
+        self.assertEqual(len(S.rated_problems({"rated_kw": "37", "drive": "x"})), 2)
+        ok = {"key": "drive", "name": "驱动方式", "type": "choice", "options": [{"value": "fixed", "label": "定频"}]}
+        self.assertEqual(SpecField.model_validate(ok).model_dump(exclude_none=True)["options"], ok["options"])
+        for bad in ({**ok, "options": None}, {**ok, "options": []}, {**ok, "type": "text"},
+                    {**ok, "options": [{"value": "a", "label": "1"}, {"value": "a", "label": "2"}]}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                SpecField.model_validate(bad)
+
+
     def test_merge(self):
         from newco import device_spec as S
         rated = {"rated_kw": 37, "fad_m3min": 6.2, "role": "备用", "ct_ratio": 40, "tank_l": 300}
@@ -146,6 +159,33 @@ class DeviceSpecDbTest(_Db, unittest.TestCase):
         self.assertEqual(up["rated"], {"rated_kw": None})
         self.assertIn("rated_kw", self.post(d, "sync-spec", {"rated": up["rated"]}, 422)["detail"])
         self.assertEqual(self.cl.post(self.url, json={"code": "zz-s9", "name": "x", "model": {"model_id": self.f["m1"]}}).status_code, 422)
+
+    def test_save_rejects_bad_rated(self):
+        """存型号 / 规格时就拦：要算数的额定参数填了非数字、驱动方式不认识（以前要到写设备时才拦）。"""
+        for rated, msg in (({"rated_kw": "37kW"}, "额定功率（rated_kw）要填数字"), ({"fad_m3min": True}, "额定排气量"),
+                           ({"drive": "变频"}, "驱动方式（drive）只能是")):
+            with self.subTest(rated=rated):
+                r = self.cl.post(self.base, json={"suffix": "-X", "rated": rated})
+                self.assertEqual(r.status_code, 422, r.text); self.assertIn(msg, r.text)
+                r = self.cl.patch(f"{self.base}/{self.h}", json={"rated": rated})
+                self.assertEqual(r.status_code, 422, r.text)
+                r = self.cl.patch(f"/api/admin/models/{self.f['m1']}", json={"rated": rated})
+                self.assertEqual(r.status_code, 422, r.text)
+        r = self.cl.post(self.base, json={"suffix": "-V", "rated": {"rated_kw": 45, "drive": "vsd"}})
+        self.assertEqual(r.status_code, 201, r.text)
+
+    def test_ledger_shows_spec(self):
+        """开关开时设备台账、硬件详情带规格；关时没有这个键。"""
+        d = self.add(spec_id=self.h)
+        row = next(i for i in self.cl.get("/api/admin/devices", params={"q": "zz-s1"}).json()["items"] if i["id"] == d["id"])
+        self.assertEqual(row["spec"], "ZZB-P1-H")
+        aid = self.q("SELECT asset_id FROM device WHERE id = %s", d["id"])[0]
+        a = self.cl.get(f"/api/admin/assets/{aid}").json()
+        self.assertEqual(a["spec"], {"id": self.h, "model_no": "ZZB-P1-H"})
+        self.assertIn("spec", self.cl.get("/api/admin/assets", params={"q": a["asset_code"]}).json()["items"][0])
+        os.environ.pop("MODEL_SPEC")
+        self.assertNotIn("spec", self.cl.get(f"/api/admin/assets/{aid}").json())
+        self.assertNotIn("spec", self.cl.get("/api/admin/devices", params={"q": "zz-s1"}).json()["items"][0])
 
     def test_switch_off(self):
         d = self.add()

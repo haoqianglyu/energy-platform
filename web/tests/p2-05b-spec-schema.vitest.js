@@ -17,6 +17,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 import { me } from '../src/admin/me.js'
 import Models from '../src/admin/views/Models.vue'
 import { ratedBody, missing, specFields } from '../src/admin/modelForms.js'
+import { setChoice, choiceLabels } from './choice-helper.js'
 
 const SQL = readFileSync(resolve(process.cwd(), '../deploy/db/seed/category-spec-schema.sql'), 'utf8')   // vitest 在 web/ 下跑
 const SEED = Object.fromEntries([...SQL.matchAll(/\('([a-z_]+)', '(\[[^']*\])'\)/g)].map(([, code, s]) => [code, JSON.parse(s)]))
@@ -57,20 +58,22 @@ beforeEach(() => {
 afterEach(() => { Element.prototype.animate = anim; while (mounted.length) mounted.pop().unmount(); me.value = null; document.body.innerHTML = '' })
 
 describe('种子内容生成表单', () => {
-  test('解析出 9 个类别，每项都带 type', () => {
+  test('解析出 9 个类别，每项都带 type；choice 带选项', () => {
     expect(Object.keys(SEED).sort()).toEqual(['chiller', 'compressor', 'cooling_tower', 'flow_meter', 'power_meter', 'pressure_sensor', 'pump', 'th_sensor', 'vfd'])
-    for (const s of Object.values(SEED).flat()) expect(['number', 'text']).toContain(s.type)
+    for (const s of Object.values(SEED).flat()) { expect(['number', 'text', 'choice']).toContain(s.type); expect(s.type === 'choice').toBe(Array.isArray(s.options)) }
   })
-  test('空压机：5 个输入框，额定功率、额定排气量没填时在「还差」里；数值型输入框是数字型', async () => {
+  test('空压机：6 项（驱动方式是下拉，可空），额定功率、额定排气量没填时在「还差」里；数值型输入框是数字型', async () => {
     const w = await open(true); await pick(w, 'compressor'); await fillBase()
     expect([...document.querySelectorAll('[data-testid^="mf-spec-"]')].map((e) => e.dataset.testid))
-      .toEqual(['rated_kw', 'fad_m3min', 'rated_mpa', 'sp_kw_per_m3min', 'cooling'].map((k) => `mf-spec-${k}`))
+      .toEqual(['rated_kw', 'fad_m3min', 'rated_mpa', 'sp_kw_per_m3min', 'cooling', 'drive'].map((k) => `mf-spec-${k}`))
+    expect(choiceLabels($('mf-choice-drive'))).toEqual(['不填', '定频', '变频', '启停式'])
     expect($('md-missing').textContent).toBe('还差：额定功率、额定排气量'); expect($('md-save').disabled).toBe(true)
     expect(spec('rated_kw').getAttribute('type')).toBe('number'); expect(spec('cooling').getAttribute('type')).not.toBe('number')
     await set(spec('rated_kw'), '37'); await set(spec('fad_m3min'), '6.5'); await set(spec('cooling'), '风冷')
     expect($('md-missing')).toBe(null)
+    setChoice($('mf-choice-drive'), 'vsd'); await settle()
     await click('md-save')
-    expect(lastBody().rated).toEqual({ rated_kw: 37, fad_m3min: 6.5, cooling: '风冷' })
+    expect(lastBody().rated).toEqual({ rated_kw: 37, fad_m3min: 6.5, cooling: '风冷', drive: 'vsd' })
   })
   test('电表：只出最大电流、精度等级（不出相数重复项），text 型填 1 存 "1"', async () => {
     const w = await open(true); await pick(w, 'power_meter'); await fillBase()

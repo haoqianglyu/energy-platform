@@ -5,7 +5,9 @@
 // 直连 485 要接网关、接在采集模块通道上的不接网关，测的是哪台设备 measures_device_id / 哪个区域 area_id 至少一个。
 export const formsOn = (me) => me?.features?.category_forms === true
 export const ACCESS = { rs485: '直连 485（接网关总线）', ai_channel: '接在采集模块的通道上', lora_direct: 'LoRa 直连', lora_node: '挂在 LoRa 节点下' }
-export const ACCESS_PENDING = ['lora_direct', 'lora_node']   // 待接入线（规划第 6 节），置灰
+export const ACCESS_PENDING = []   // 待接入线的接入方式（置灰）；两种 LoRa 12/18 放开（同 newco/category_forms.py）
+/** 不接网关的接入方式：通道在采集模块 / LoRa 节点的测点上指过来（同 newco/category_forms.py VIA_GATEWAY 之外的） */
+export const NO_GATEWAY = ['ai_channel', 'lora_node']
 export const WIRING = { '1P2W': '单相两线', '3P3W': '三相三线', '3P4W': '三相四线' }
 const BY_PHASE = { '1P': ['1P2W'], '3P': ['3P3W', '3P4W'] }
 /** 接线方式的选项：型号填了相数只给对得上的，没填（老型号）三种都给 */

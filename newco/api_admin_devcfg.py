@@ -414,8 +414,8 @@ class FormFields(BaseModel):
     area_id: int | None = _F("所在区域 / 房间（本项目的；温控器必填）", default=None)
     measures_device_id: int | None = _F("传感器测的是哪台设备（本项目在用的）", default=None)
     access: Literal["rs485", "ai_channel", "lora_direct", "lora_node"] | None = _F(
-        "传感器接入方式（传感器必填）：rs485 直连 485（要选网关和总线）/ ai_channel 接在采集模块通道上（不接网关）/ "
-        "lora_direct、lora_node 待接入线，暂不能选", default=None)
+        "传感器接入方式（传感器必填）：rs485 直连 485、lora_direct LoRa 直连（都要选网关和总线）/ "
+        "ai_channel 接在采集模块通道上、lora_node 挂在 LoRa 节点下（都不接网关）", default=None)
 
 
 class AssignBodyV0(BaseModel):

@@ -46,6 +46,8 @@ if (mockFlag('newco.mockCategoryForms')) {
   Object.assign(db.categories.find((c) => c.code === 'power_meter'), { spec_schema: [S('i_max_a', '最大电流', 'A'), S('accuracy', '精度等级', '', false, 'text')] })
   Object.assign(db.categories.find((c) => c.code === 'chiller'), { spec_schema: [S('cap_kw', '额定制冷量', 'kW', true), S('rated_kw', '额定输入功率', 'kW', true),
     S('refrigerant', '制冷剂（按铭牌填写，如 R134a / R410A / R513A 等）', '', false, 'text')] })
+  Object.assign(db.categories.find((c) => c.code === 'compressor'), { spec_schema: [S('rated_kw', '额定功率', 'kW', true), S('fad_m3min', '额定排气量', 'm³/min', true),
+    { key: 'drive', name: '驱动方式', unit: '', required: false, type: 'choice', options: [{ value: 'fixed', label: '定频' }, { value: 'vsd', label: '变频' }, { value: 'start_stop', label: '启停式' }] }] })
   db.categories.push({ code: 'room_thermostat', name: '房间温控器', group_name: '暖通', role: 'asset', legacy_kind: 'other', sort: 160, status: 'active', form_kind: 'thermostat' })
 }
 /** 新建型号的额定参数必填（同 newco/category_forms.py 的 model_issues，开关开时才查） */

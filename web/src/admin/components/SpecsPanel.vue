@@ -3,7 +3,7 @@
 // 现有型号当「系列」，规格是系列下的具体型号：后缀、完整型号、额定参数、默认点表用法。默认规格（后缀空）跟随系列，只能改排序。
 // 写入口（加一条、粘贴一张表、编辑）由父组件传 rw：平台管理员，或服务商自己的私有型号（P2-07）；其余只读，接口也只给启用的规格。
 // 改后缀时后端不重拼完整型号：完整型号还是「系列号 + 旧后缀」的，这里跟着改好并一起传 model_no。
-import { reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { Plus, ClipboardPaste, Pencil, CircleAlert } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -13,10 +13,17 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import ChoiceSelect from '@/components/form/ChoiceSelect.vue'
 import { api } from '../api.js'
-import { SPEC_STATUS, SPEC_MAX_BATCH, ratedText, ratedLines, parseRated, specModelNo, specKey, specErrText, parseSpecTable } from '../models.js'
+import { SPEC_STATUS, SPEC_MAX_BATCH, ratedPretty, ratedLines, parseRated, specModelNo, specKey, specErrText, parseSpecTable } from '../models.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
 
 const props = defineProps({ model: { type: Object, required: true }, specs: { type: Array, default: () => [] }, variants: { type: Array, default: () => [] }, rw: Boolean })
+// 额定参数显示中文名、单位：取类别的 spec_schema（开关 CATEGORY_FORMS 开时才有；没有就用 models.js 里常用键的中文）
+const schema = ref([])
+watch(() => props.model.category_code, async (code) => {
+  schema.value = []
+  try { const cats = await api.modelCategories(); if (code === props.model.category_code) schema.value = cats.find((c) => c.code === code)?.spec_schema || [] } catch { /* 没取到就用键名的中文 */ }
+}, { immediate: true })
+const pretty = (r) => ratedPretty(r, schema.value)
 const emit = defineEmits(['changed'])
 const canAdd = computed(() => props.rw && props.model.status !== 'retired')   // 停产系列不能再加规格（改已有的照常）
 const vOpts = computed(() => props.variants.filter((v) => v.status !== 'retired' || v.id === sd.old?.variant_id))   // 停用的用法不给选（已经选着的留着）
@@ -103,7 +110,7 @@ const segBtn = (on) => ['h-8 max-md:h-10 rounded-md px-3 text-sm transition-colo
           <span class="ac-badge shrink-0" :data-ac="TONE[s.status]">{{ SPEC_STATUS[s.status] || s.status }}</span>
         </div>
         <div class="text-xs text-muted-foreground">后缀 <span class="font-mono">{{ s.suffix || '（空）' }}</span><template v-if="s.variant_id != null"> · 用法 {{ vName(s.variant_id) }}</template></div>
-        <div class="text-xs tabular-nums [overflow-wrap:anywhere]" :class="!ratedText(s.rated) && 'text-muted-foreground'">{{ ratedText(s.rated) || '没有额定参数' }}</div>
+        <div class="text-xs tabular-nums [overflow-wrap:anywhere]" :class="!pretty(s.rated) && 'text-muted-foreground'">{{ pretty(s.rated) || '没有额定参数' }}</div>
         <Button v-if="rw" variant="link" class="h-10 w-fit px-0 text-xs" :data-testid="`spec-card-edit-${s.id}`" @click="openSpec(s)"><Pencil class="size-3.5" />编辑</Button>
       </li>
     </ul>
@@ -117,7 +124,7 @@ const segBtn = (on) => ['h-8 max-md:h-10 rounded-md px-3 text-sm transition-colo
           <TableRow v-for="s in specs" :key="s.id" :data-testid="`spec-row-${s.id}`">
             <TableCell class="whitespace-normal"><span class="font-mono">{{ s.model_no }}</span><Badge v-if="s.is_default" variant="secondary" class="ml-1.5 font-normal">默认</Badge></TableCell>
             <TableCell class="font-mono text-xs" :class="!s.suffix && 'text-muted-foreground'">{{ s.suffix || '（空）' }}</TableCell>
-            <TableCell class="whitespace-normal text-xs tabular-nums" :class="!ratedText(s.rated) && 'text-muted-foreground'">{{ ratedText(s.rated) || '—' }}</TableCell>
+            <TableCell class="whitespace-normal text-xs tabular-nums" :class="!pretty(s.rated) && 'text-muted-foreground'">{{ pretty(s.rated) || '—' }}</TableCell>
             <TableCell class="text-xs" :class="s.variant_id == null && 'text-muted-foreground'">{{ s.variant_id == null ? '取最新' : vName(s.variant_id) }}</TableCell>
             <TableCell><span class="ac-badge" :data-ac="TONE[s.status]">{{ SPEC_STATUS[s.status] || s.status }}</span></TableCell>
             <TableCell class="text-right tabular-nums">{{ s.sort }}</TableCell>
@@ -172,7 +179,7 @@ const segBtn = (on) => ['h-8 max-md:h-10 rounded-md px-3 text-sm transition-colo
             <li v-for="(r, i) in parsed.rows" :key="r.row" class="flex flex-col gap-0.5 px-3 py-2" :data-testid="`paste-row-${r.row}`">
               <div class="flex flex-wrap items-baseline gap-x-2"><span class="tabular-nums text-muted-foreground">{{ r.row }}</span>
                 <span class="font-mono font-medium break-all">{{ parsed.items[i].model_no || specModelNo(model.model_no, parsed.items[i].suffix) }}</span>
-                <span class="tabular-nums text-muted-foreground [overflow-wrap:anywhere]">{{ ratedText(parsed.items[i].rated) }}</span></div>
+                <span class="tabular-nums text-muted-foreground [overflow-wrap:anywhere]">{{ pretty(parsed.items[i].rated) }}</span></div>
               <p v-for="e in [...r.errors, ...srvErr(r.row)]" :key="e" class="text-destructive [overflow-wrap:anywhere]">{{ e }}</p>
             </li>
           </ul>

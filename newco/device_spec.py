@@ -12,6 +12,19 @@ from . import category_forms
 SITE_KEYS = frozenset({"role", *category_forms.FORM_RATED_KEYS})   # 和开关 CATEGORY_FORMS 现在开没开无关：以前填的也不能丢
 
 
+DRIVES = {"fixed": "定频", "vsd": "变频", "start_stop": "启停式"}   # 驱动方式 rated.drive：诊断、实时页按它分定频 / 变频
+NUM_NAMES = {"rated_kw": "额定功率", "fad_m3min": "额定排气量", "tank_l": "储气罐容积"}
+
+
+def rated_problems(rated: dict | None) -> list[str]:
+    """存型号 / 规格的额定参数时拦下诊断用不了的值：要算数的填了非数字、驱动方式不认识。"""
+    errs = [f"{NUM_NAMES[k]}（{k}）要填数字" for k in bad_numbers(rated)]
+    d = (rated or {}).get("drive")
+    if d is not None and d not in DRIVES:
+        errs.append(f"驱动方式（drive）只能是 {' / '.join(f'{k}（{v}）' for k, v in DRIVES.items())}")
+    return errs
+
+
 def bad_numbers(spec: dict | None) -> list[str]:
     """规格里填了、但诊断没法当数算的额定参数键（写到设备上整站的实时页和诊断都会报错，写之前拦下）。"""
     return [k for k in ("rated_kw", "fad_m3min", "tank_l") if k in (spec or {})
