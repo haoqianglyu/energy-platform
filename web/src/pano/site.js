@@ -5,8 +5,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { corrugated, pvRoof, plainRoof, windowBand, glow, wallWash, textTexture, vLogo, canvas, tex, rng } from './textures.js'
 import { crownGeometry, trunkGeometry, leafMaterial } from './trees.js'
 import { SITE, BUILDINGS, GATES, COURT, PARKING, YARD, ELEVATED, NEIGHBORS, edgeX } from './layout/yanmar.js'
-import { buildGround, lampPoints, parkingSlots } from './ground.js'
+import { buildGround, lampPoints } from './ground.js'
 import { machineRows } from './machines.js'
+import { parkedCars, traffic, shine } from './cars.js'
 import { buildCity } from './city.js'
 
 // ---------- 几何工具：贴图坐标按米（同一张平铺贴图在所有楼上尺度一致） ----------
@@ -304,14 +305,6 @@ export function treePoints() {
   const clear = pts.filter((p) => !street.some((l) => Math.hypot(l.x - p.x, l.z - p.z) < 2.5)) // 灯杆不插在树干边上
   return clear.map((p) => ({ ...p, r: r() * 6.28, s: (p.s || 1) * (0.85 + r() * 0.3) }))
 }
-function carGeo() {
-  const body = new THREE.BoxGeometry(4.4, 0.75, 1.8).translate(0, 0.62, 0)
-  const cab = new THREE.BoxGeometry(2.3, 0.6, 1.6).translate(-0.2, 1.28, 0)
-  const p = cab.attributes.position; for (let i = 0; i < p.count; i++) if (p.getY(i) > 1.4) p.setX(i, p.getX(i) * 0.78 - 0.1)
-  const wheels = [-1.4, 1.4].flatMap((x) => [-0.8, 0.8].map((z) => new THREE.CylinderGeometry(0.33, 0.33, 0.22, 10).rotateX(Math.PI / 2).translate(x, 0.33, z)))
-  return { body: mergeGeometries([body, cab].map(clean)), wheels: mergeGeometries(wheels.map(clean)), glass: new THREE.BoxGeometry(2.0, 0.42, 1.64).translate(-0.25, 1.28, 0) }
-}
-
 // ---------- 高架和车流 ----------
 /** 高架路面贴图：沥青 + 车道线（中央隔离带两侧各 4 条车道，虚线 6 m 实 9 m 空）。一张贴图管 30 m（= 一个灯距）；
  *  另出一张发光图：中间一圈暖色灯光池（路灯照在路面上）+ 淡淡的车道线 */
@@ -382,43 +375,6 @@ function buildElevated(M) {
   return { B, ang, len, cx, cz, lamps }
 }
 
-/** 车流灯：高架和沿街两条路上来回跑的车灯点（白色车头灯 + 红色尾灯），每帧更新 */
-function traffic() {
-  const r = rng(77), lanes = []
-  const { a, b, h } = ELEVATED, dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz), ux = dx / len, uz = dz / len, nx = uz, nz = -ux
-  for (const [off, dir] of DECK_LANES) lanes.push({ o: [a[0] + nx * off, h + 1.4, a[1] + nz * off], u: [ux, 0, uz], len, dir, n: 12, v: 20 + Math.abs(off) * 0.6 + r() * 6 })
-  const st = SITE.street
-  for (const [z, dir] of [[st.z0 + 4, 1], [st.z0 + 11, 1], [st.z1 - 11, -1], [st.z1 - 4, -1]]) lanes.push({ o: [-420, 0.7, z], u: [1, 0, 0], len: 840, dir, n: 5, v: 12 + r() * 4 })
-  const cars = []
-  for (const L of lanes) for (let i = 0; i < L.n; i++) cars.push({ L, t: r() * L.len, v: L.v * (0.85 + r() * 0.3) })
-  const N = cars.length, posW = new Float32Array(N * 2 * 3), posR = new Float32Array(N * 2 * 3)
-  const mk = (arr, color, size) => {
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(arr, 3))
-    const m = new THREE.PointsMaterial({ map: glow(color, 1).map, color: 0xffffff, size, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true })
-    const p = new THREE.Points(g, m); p.frustumCulled = false; return p
-  }
-  const white = mk(posW, '255,244,220', 2.2), red = mk(posR, '255,40,30', 1.7)
-  // 车身：深色小盒子跟着灯走，近看不只是光点
-  const bodyG = mergeGeometries([new THREE.BoxGeometry(4.3, 0.7, 1.8).translate(0, -0.2, 0), new THREE.BoxGeometry(2.3, 0.55, 1.55).translate(-0.25, 0.4, 0)].map(clean))
-  const body = new THREE.InstancedMesh(bodyG, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.4 }), N), bm = new THREE.Matrix4(); body.name = 'traffic-cars'; body.frustumCulled = false
-  cars.forEach((c, i) => body.setColorAt(i, new THREE.Color([0x8e9296, 0x22262b, 0x5a6067, 0xb9bcbe, 0x5c1c1c, 0x27364d][Math.floor(r() * 6)])))
-  const update = (dt) => {
-    cars.forEach((c, i) => {
-      const L = c.L
-      c.t = (c.t + c.v * dt * L.dir + L.len) % L.len
-      const x = L.o[0] + L.u[0] * c.t, y = L.o[1], z = L.o[2] + L.u[2] * c.t
-      const fx = L.u[0] * L.dir, fz = L.u[2] * L.dir, sx = -fz * 0.75, sz = fx * 0.75
-      body.setMatrixAt(i, bm.makeRotationY(Math.atan2(-fz, fx)).setPosition(x, y, z))
-      posW.set([x + fx * 2.2 + sx, y, z + fz * 2.2 + sz, x + fx * 2.2 - sx, y, z + fz * 2.2 - sz], i * 6)
-      posR.set([x - fx * 2.2 + sx, y + 0.1, z - fz * 2.2 + sz, x - fx * 2.2 - sx, y + 0.1, z - fz * 2.2 - sz], i * 6)
-    })
-    body.instanceMatrix.needsUpdate = true; white.geometry.attributes.position.needsUpdate = true; red.geometry.attributes.position.needsUpdate = true
-  }
-  update(0)
-  const g = new THREE.Group(); g.add(body, white, red)
-  return { group: g, update, lanes }
-}
-
 // ---------- 邻厂、远处城市灯 ----------
 function buildNeighbors(M) {
   const B = new Batch(), r = rng(55)
@@ -432,7 +388,7 @@ function buildNeighbors(M) {
   return B
 }
 // ---------- 总装配 ----------
-export function buildSite({ hi = true } = {}) {
+export function buildSite({ hi = true, env = null } = {}) {
   const root = new THREE.Group(); root.name = 'site'
   const M = makeMats(), roofs = {}
   const disposables = []
@@ -450,7 +406,7 @@ export function buildSite({ hi = true } = {}) {
   const ehp = new Float32Array(el.lamps.flat()), ehg = new THREE.BufferGeometry(); ehg.setAttribute('position', new THREE.BufferAttribute(ehp, 3))
   const eh = new THREE.Points(ehg, new THREE.PointsMaterial({ map: glow('255,200,140', 1).map, size: 5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.85 }))
   eh.name = 'elevated-lamps'; root.add(eh)
-  const tr = traffic(); tr.group.name = 'traffic'; root.add(tr.group)
+  const tr = traffic(DECK_LANES, DECK_TILE); tr.group.name = 'traffic'; root.add(tr.group)
   const city = buildCity(); root.add(city.group); disposables.push(city.dispose)
 
   // 树
@@ -488,13 +444,7 @@ export function buildSite({ hi = true } = {}) {
   for (const x of [tc.rect[0] + 6, tc.rect[1] - 6]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(10, tc.h - 1), washM); w.position.set(x, (tc.h - 1) / 2, tc.rect[3] + 0.15); root.add(w) }
 
   // 停车场的车（夜里中班还在，停了大半）
-  const cg2 = carGeo(), cr = rng(12), cars = []
-  for (const p of parkingSlots()) if (cr() < 0.74) cars.push({ x: p.x, z: p.z + (cr() - 0.5) * 0.3, r: p.r + (cr() < 0.5 ? Math.PI : 0) + (cr() - 0.5) * 0.06 })
-  const carCols = [0xe8e8e8, 0xd9dadb, 0x1a1b1d, 0x6d7276, 0x9aa0a6, 0x2b3d5a, 0x7a1b1b, 0xb0b4b8]
-  const carM = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.5 })
-  const carIm = instanced(cg2.body, carM, cars, { colors: () => carCols[Math.floor(cr() * carCols.length)] }); carIm.name = 'cars'; root.add(carIm)
-  root.add(instanced(cg2.wheels, new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 }), cars, { cast: false }))
-  root.add(instanced(cg2.glass, new THREE.MeshStandardMaterial({ color: 0x15191d, roughness: 0.1, metalness: 0.8 }), cars, { cast: false }))
+  const parked = parkedCars(); root.add(parked)
 
   // 成品堆场：成排整机
   const byKind = {}
@@ -502,8 +452,9 @@ export function buildSite({ hi = true } = {}) {
   for (const row of YARD.rows) for (let i = 0; i < row.n; i++) { if (yr() < 0.06) continue; (byKind[row.kind] ||= []).push({ x: row.x0 + i * row.gap + (yr() - 0.5) * 0.15, z: row.z + (yr() - 0.5) * 0.3, rot: -Math.PI / 2 + (yr() - 0.5) * 0.06 }) } // 停得不完全齐，偶尔空一个位
   for (const [kind, list] of Object.entries(byKind)) { const g = machineRows(kind, list); g.name = 'yard-' + kind; root.add(g) }
 
+  if (env) shine([tr.fleet, parked], env)
   return {
-    root, mainRoof, traffic: tr,
+    root, mainRoof, traffic: tr, fleets: [tr.fleet, parked],
     dispose() {
       disposables.forEach((f) => f())
       // 场景里用到的全部材质和贴图（含屋面各区的材质副本、标识、车辆、灯光精灵）都放掉；缓存里的贴图再放一次无害

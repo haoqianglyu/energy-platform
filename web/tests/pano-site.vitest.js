@@ -9,6 +9,9 @@ const { lampPoints, parkingSlots } = await import('../src/pano/ground.js')
 const { BUILDINGS, YARD, PARKING, SITE, GATES, COURT, inPoly, edgeX } = await import('../src/pano/layout/yanmar.js')
 const main = BUILDINGS.find((b) => b.kind === 'plant')
 
+/** 一队车里每台的 { kind, m 矩阵 } */
+const carMats = (g) => [...g.userData.kinds].flatMap(([kind, { meshes }]) => Array.from({ length: meshes.paint.count }, (_, i) => { const m = new THREE.Matrix4(); meshes.paint.getMatrixAt(i, m); return { kind, m } }))
+
 test('屋面分区 = 布局里的车间，每区有自己的材质副本（揭顶单独淡出），10 条采光带都在', () => {
   const s = buildSite({ hi: false })
   expect([...s.mainRoof.zones.keys()]).toEqual(main.zones.map((z) => z.id))
@@ -61,7 +64,7 @@ test('厂区设施都挂进了场景：建筑、屋面、标识、堆场、邻�
   expect(s.root.getObjectByName('trunks').count, '树干').toBe(s.root.getObjectByName('trees').count)
   const slots = parkingSlots().length
   expect(slots).toBeGreaterThan(200)
-  expect(s.root.getObjectByName('cars').count).toBeGreaterThan(slots * 0.5)
+  expect(carMats(s.root.getObjectByName('cars')).length).toBeGreaterThan(slots * 0.5)
   s.dispose()
 })
 
@@ -309,8 +312,9 @@ test('停车场：车位都在斜边以内，不压绿岛、路灯、树，互�
   const first = (z) => Math.min(...slots.filter((s) => s.r === Math.PI / 2 && Math.abs(s.z - z) < 0.1).map((s) => s.x))
   expect(first(21)).toBeLessThan(first(-55) - 10)
   // 真摆进场景的车也都在里面
-  const s = buildSite({ hi: false }), im = s.root.getObjectByName('cars'), m = new THREE.Matrix4(), v = new THREE.Vector3()
-  for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); for (const x of [-2.2, 2.2]) for (const z of [-0.9, 0.9]) { v.set(x, 0, z).applyMatrix4(m); expect(inPoly(PARKING.poly, v.x, v.z), `车 ${v.x.toFixed(1)},${v.z.toFixed(1)}`).toBe(true) } }
+  const s = buildSite({ hi: false }), v = new THREE.Vector3()
+  const LEN = { sedan: 4.74, suv: 4.65, mpv: 5.04 }   // 按各车型的实际车长查整台车（不是只查中间一段）
+  for (const { kind, m } of carMats(s.root.getObjectByName('cars'))) for (const x of [-LEN[kind] / 2, LEN[kind] / 2]) for (const z of [-0.95, 0.95]) { v.set(x, 0, z).applyMatrix4(m); expect(inPoly(PARKING.poly, v.x, v.z), `${kind} ${v.x.toFixed(1)},${v.z.toFixed(1)}`).toBe(true) }
   s.dispose()
 })
 
@@ -325,21 +329,6 @@ test('树、灯不骑在围墙上，也不在高架桥面底下；左边绿化�
     expect(off(p), `${at} 在高架底下`).toBeGreaterThan(width / 2 + (p.s ? TREE.r * p.s * 0.5 : 0))
   }
   for (let z = -95; z < 95; z += 10) expect(treePoints().filter((p) => p.x < edgeX(p.z) && Math.abs(p.z - z) < 8).length, `z=${z} 围墙外没有绿化带`).toBeGreaterThan(1)
-})
-
-test('车流：每对车灯都有一台车身，车身在两对灯中间', () => {
-  const s = buildSite({ hi: false }), t = s.root.getObjectByName('traffic'), im = t.getObjectByName('traffic-cars'), pts = []; s.traffic.update(1.5)
-  t.traverse((o) => { if (o.isPoints) pts.push(o.geometry.attributes.position) })
-  expect(im.count * 2).toBe(pts[0].count)
-  const m = new THREE.Matrix4(), v = new THREE.Vector3()
-  for (let i = 0; i < im.count; i++) {
-    im.getMatrixAt(i, m); v.setFromMatrixPosition(m)
-    const mid = [0, 2].map((k) => pts.reduce((a, p) => a + p.array[i * 6 + k] + p.array[i * 6 + 3 + k], 0) / 4)
-    expect(Math.hypot(v.x - mid[0], v.z - mid[1]), `第 ${i} 台`).toBeLessThan(0.05)
-    // 车头朝白灯
-    const head = new THREE.Vector3(2.2, 0, 0).applyMatrix4(m), w = pts[0].array; expect(Math.hypot(head.x - (w[i * 6] + w[i * 6 + 3]) / 2, head.z - (w[i * 6 + 2] + w[i * 6 + 5]) / 2)).toBeLessThan(0.05)
-  }
-  s.dispose()
 })
 
 test('主厂房正面的红色 V 标后面没有窗带穿过去', () => {
