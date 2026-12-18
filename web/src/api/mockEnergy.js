@@ -1,7 +1,7 @@
 // 用电分类接口的模拟：P1-13a 只读（字典、项目电表、区域）+ P1-13b 写（电表逐块 / 批量、区域、项目自建细分、大类和平台预置细分）。
 // 返回形状照 newco/api_admin_energy.py、api_admin_energy_write.py（docs/api/openapi.json 的 Energy* 模型）；规则以后端为准，这里只模拟常见的校验。
 import { mockFlag } from './mockModels.js'
-const longNames = () => globalThis.localStorage?.getItem('newco.mockLongAreas') === '1'   // 手机检查用：长中文、连续英文的区域名
+export const longNames = () => globalThis.localStorage?.getItem('newco.mockLongAreas') === '1'   // 手机检查用：长中文、连续英文的项目名和区域名
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
 const ok = (json, status = 200) => ({ status, json })
 const sees = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) && me.caps.devices.access !== 'none'

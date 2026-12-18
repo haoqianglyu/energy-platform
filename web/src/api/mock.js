@@ -5,7 +5,7 @@ import { importApi } from './mockImport.js'
 import { assetsApi, assetRows } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset, devcfgDevices } from './mockDevcfg.js'
-import { energyApi } from './mockEnergy.js'
+import { energyApi, longNames } from './mockEnergy.js'
 import { brandApi, mockBrand as brandBoard } from './mockBrand.js'
 import { twinApi } from './mockTwin.js'
 import { rulesApi } from './mockRules.js'
@@ -662,7 +662,7 @@ function stageJson(s, internal) {
 const projDb = { next: 200, snext: 100, stations: [   // snext：新建项目的 id 从 101 起，不和下面的种子撞
   PS(11, 'st-lab-01', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(12, 'lab-chiller', '实验台冷站', 'lab', 'chiller', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
-  PS(21, 'wx-hs-01', '惠山一号空压站', 'wx', 'air_compressor', '320200', 2, '2026-09-20T10:00:00+08:00', 'online'),
+  PS(21, 'wx-hs-01', longNames() ? '华东精密机械制造有限公司惠山工业园一期动力中心空压站（含余热回收）Huishan-Phase-1-Compressed-Air-Utility-Center' : '惠山一号空压站', 'wx', 'air_compressor', '320200', 2, '2026-09-20T10:00:00+08:00', 'online'),
   PS(22, 'wx-hs-02', '惠山二号空压站', 'wx', 'air_compressor', '320200', 2, '2026-10-08T14:20:00+08:00', 'offline', { application_id: 105 }),
   PS(31, 'st-demo-01', '演示空压站', 'demo', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(41, 'st-7k2m9q4d', '木渎老厂区空压站', 'sz', 'air_compressor', '320500', 6, '2026-08-12T09:40:00+08:00', 'offline'),

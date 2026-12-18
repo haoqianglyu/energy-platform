@@ -3,7 +3,7 @@
 网关 counts 与筛选无关；配置里的站序仍然生效；逐页翻到底每行恰好一次；facets 不应用本维度；服务商详情不再带 stations。"""
 import os
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 DSN = os.environ.get("TEST_DB_DSN")
 
@@ -212,9 +212,12 @@ class ListP6DbTest(unittest.TestCase):
             return self.su.execute("INSERT INTO station_area (station_id, parent_id, name, kind) VALUES (%s, %s, %s, 'other') RETURNING id", (s, parent, name)).fetchone()[0]
         a = area(sid, "zz 楼")
         b, o = area(sid, "zz 层", a), area(other, "zz 别家")
+        fed = None
         try:
             self.su.execute("UPDATE device SET area_id = NULL WHERE station_id = ANY(%s)", (sids,))
             plain = ({"page_size": 100, "facets": "kind,station_id"}, {"station_id": f"{sid},{other}", "sort": "-name", "page_size": 5}, {"station_id": sid, "q": "1"}, {"kind": "meter", "facets": "kind"})
+            fed = self.su.execute("INSERT INTO point (tenant_id, device_id, key) SELECT tenant_id, id, 'zz_area' FROM device WHERE id = %s RETURNING id", (ids[0],)).fetchone()[0]
+            self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT now() - interval '3 hours', tenant_id, id, 1, 'GOOD', 'SYNCED' FROM point WHERE id = %s", (fed,))
             before = [self.text(url, **p) for p in plain]
             self.su.execute("UPDATE device SET area_id = %s WHERE id = %s", (a, ids[0]))
             self.su.execute("UPDATE device SET area_id = %s WHERE id = ANY(%s)", (b, ids[1:3]))
@@ -236,11 +239,18 @@ class ListP6DbTest(unittest.TestCase):
             self.assertEqual([self.text(url, **p) for p in plain], before)
             p = self.get(url, page_size=100, station_id=sid, facets="kind,station_id", sort="name")
             self.assertEqual(set(p), {"items", "page", "page_size", "total", "facets"})
-            rows = self.su.execute(f"SELECT d.id, d.code, d.name, d.gateway_id, s.id, s.code, s.name FROM device d JOIN station s ON s.id = d.station_id WHERE d.station_id = %s AND d.{live}", (sid,)).fetchall()
-            self.assertEqual({x["id"]: (x["code"], x["name"], (x["gateway"] or {}).get("id"), x["project"]["id"], x["project"]["code"], x["project"]["name"]) for x in p["items"]}, {r[0]: tuple(r[1:]) for r in rows})
+            rows = self.su.execute("SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), m.model_no), d.gateway_id, coalesce(g.name, d.gateway_id), s.id, s.code, s.name, t.name, "
+                                   "(SELECT count(*) FROM point p WHERE p.device_id = d.id), a.id, a.asset_code FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id "
+                                   "LEFT JOIN gateway g ON g.id = d.gateway_id LEFT JOIN device_model m ON m.id = d.model_id LEFT JOIN device_asset a ON a.id = d.asset_id "
+                                   f"WHERE d.station_id = %s AND d.{live} ORDER BY coalesce(d.name, ''), d.id", (sid,)).fetchall()
+            last = dict(self.su.execute("SELECT p.device_id, max(t.time) FROM point p JOIN telemetry t ON t.point_id = p.id WHERE p.device_id = ANY(%s) AND t.time > now() - interval '7 days' GROUP BY 1", (ids,)).fetchall())
+            self.assertTrue(last)   # 有数据的设备带最近时间，不是全空着比
+            stamp = lambda v: v and int(datetime.fromisoformat(v).timestamp())   # noqa: E731
+            self.assertEqual([{**{k: v for k, v in x.items() if k != "spec"}, "last_data_at": stamp(x["last_data_at"])} for x in p["items"]],
+                             [{"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "kind_name": self.adm.DEVICE_KINDS.get(r[3], r[3]), "model": r[4], "gateway": {"id": r[5], "name": r[6]} if r[5] else None,
+                               "project": {"id": r[7], "code": r[8], "name": r[9]}, "tenant_name": r[10], "points": r[11], "asset": {"id": r[12], "asset_code": r[13]} if r[12] else None,
+                               "last_data_at": int(last[r[0]].timestamp()) if r[0] in last else None} for r in rows])
             self.assertEqual((p["total"], sum(p["facets"]["kind"].values()), p["facets"]["station_id"][str(sid)]), (len(ids), len(ids), len(ids)))
-            for x in p["items"]:
-                self.assertEqual(set(x) - {"spec"}, {"id", "code", "name", "kind", "kind_name", "model", "gateway", "project", "tenant_name", "points", "last_data_at", "asset"})
             # 可见范围仍然管着：看不到这个项目的账号，拿着区域 id 也筛不出
             blind = self.su.execute("SELECT u.login FROM users u WHERE u.status = 'active' AND u.login = 'east'").fetchone()
             self.assertIsNotNone(blind)
@@ -257,6 +267,9 @@ class ListP6DbTest(unittest.TestCase):
                 self.tok = keep
                 self.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (self.auth.token_hash(tok),))
         finally:
+            if fed:
+                self.su.execute("DELETE FROM telemetry WHERE point_id = %s", (fed,))
+                self.su.execute("DELETE FROM point WHERE id = %s", (fed,))
             for i, x in was:
                 self.su.execute("UPDATE device SET area_id = %s WHERE id = %s", (x, i))
             self.su.execute("DELETE FROM station_area WHERE id = ANY(%s)", ([b, a, o],))
