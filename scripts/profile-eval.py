@@ -18,6 +18,7 @@ tests/fixtures/profile-import/local/（已 gitignore，--local-dir 可换）。�
 「错没标」= 配上的行里，读数用得上的格（CRITICAL）错了、而核对页不会要人确认或改那一格的格数：人最容易漏看的就是这些，是最要紧的一个数。
 只有整表提示（如「按 40001 写法减了偏移」）的也算在内，明细里注明。漏掉的行不在这列里，看「配上/标准」和「漏行有提示」
 （漏掉的标准行里，程序照原文补了占位行、核对页会提示的有几行；/ 后面是漏了几行，括号里是一共补了几行占位）。
+「要点的次数」= 核对页上要人确认的格数，开关 PROFILE_IMPORT_CARDS 关 → 开各算一次（整表字节序卡算一次）；卡上读到的字节序和答案不一样的标出来，必须没有。
 「倍率≠1」只看标准倍率不是 1 的行：留空也算 1，光看倍率列会虚高。
 比之前先用程序检查的同一套归一（地址写法、类型别名、单位大小写、倍率写法、功能码写法）。公开点表比客户现场的规整，准确率会偏乐观。退出码：跑完 0（不设及格线），配置或夹具不对 2。
 """
@@ -146,6 +147,7 @@ def score(gold: dict, result: dict | None) -> dict:
 
 def _score(gold: dict, result: dict | None) -> dict:
     """result（None = 整理失败）→ {字段: [对, 参评], "rows": [配上, 标准], "pred": 模型出的行（不含保留行）, "extra", "issues", "addr_unsure"}。"""
+    whole = result   # 要点的次数按核对页看到的全部行算（含补的占位行）
     told_lost = [r for r in (result or {}).get("rows") or [] if "missed" in r.get("flag", [])]   # 程序照原文补的占位行：不算 AI 认出来的，只看漏的行有没有提示到
     if told_lost:   # 核对页看得到的才算提示到了
         told_lost = [r for r in review_state(result, None, gold.get("category"))["rows"] if "missed" in r.get("flag", []) and not any(x["level"] == "skip" for x in r["issues"])]
@@ -201,6 +203,15 @@ def _score(gold: dict, result: dict | None) -> dict:
                 ci = pairs.get(gi)
                 if ci is not None and not good and f in CRITICAL and (ci, f) not in told and f not in blocked and ci not in skipped and not (f == "unit" and ci in split):
                     silent.append(f"{g['addr']}.{f}" + ("（整表提示过）" if (None, f) in told else ""))
+    # 开关 PROFILE_IMPORT_CARDS 开时人要点几下（一张卡算一次），和字节序卡读到的值对不对。同一开关不该改变「错没标」
+    sc = review_state(result, None, gold.get("category"), True) if result else {"pending": []}
+    page = [review_state(whole, None, gold.get("category"), x) if whole else {"pending": [], "cards": []} for x in (False, True)]
+    card = next(iter(page[1]["cards"]), None)
+    orders = [g["order"] for g in G if "order" in g and g["order"] != "*"]
+    card_bad = bool(card and card["read"] and orders and not any(ok("order", card["read"], x, mode) for x in orders))
+    told2 = {(x["row"], x["field"]) for x in [*sc["pending"], *(sc.get("errors") or [])]}
+    more = sorted((i, f) for i, f in told - told2 if i is not None and f in CRITICAL and not (f == "key" and (None, "key") in told2))
+    clicks = [len(page[0]["pending"]), len(page[1]["pending"]) - (card["n"] - 1 if card else 0)]
     lost = [g for gi, g in enumerate(G) if gi not in pairs]
     free, hinted = list(told_lost), 0
     for g in lost:   # 一行占位只抵一行漏的
@@ -209,6 +220,7 @@ def _score(gold: dict, result: dict | None) -> dict:
             hinted += 1
     pred = [ci for ci, c in enumerate(cells) if ci in used or not RESERVED.fullmatch(str(c["name"] or ""))]
     return {**out, "rows": [len(pairs), len(gold["rows"])], "pred": len(pred), "extra": len(pred) - len(pairs), "issues": issues,
+            "clicks": clicks, "card": card and {k: card[k] for k in ("case", "read", "n")}, "card_bad": card_bad, "unasked": more,
             "scaled": scaled, "silent": silent, "lost": [hinted, len(lost)], "placeholders": len(told_lost), "addr_unsure": mode is None and any(c["addr"] is not None for c in cells)}
 
 
@@ -293,6 +305,9 @@ def table(res: list[tuple[dict, dict]]) -> str:
     lines.append(f"{'合计':<22}{tot['rows'][0]:>5}/{tot['rows'][1]:<4}{extra:>5}{pct(tot['rows'][0], pred):>10}"
                  + "".join(f"{pct(*tot[f]):>8}" for f in SCORED) + f"{pct(*tot['scaled']):>8}{sum(len(r['silent']) for _, r in res):>7}"
                  + f"{hint({'lost': [sum(r['lost'][k] for _, r in res) for k in (0, 1)], 'placeholders': sum(r['placeholders'] for _, r in res)}):>12}")
+    lines.append(f"要点的次数（开关 PROFILE_IMPORT_CARDS 关 → 开）：{sum(r['clicks'][0] for _, r in res)} → {sum(r['clicks'][1] for _, r in res)}；"
+                 + "、".join(f"{g['id']} {r['clicks'][0]}→{r['clicks'][1]}" + (f"（字节序卡 {r['card']['case']}：{r['card']['read'] or '没写'}，{r['card']['n']} 格{'，和答案不一样！' if r['card_bad'] else ''}）" if r["card"] else "") for g, r in res))
+    lines += [f"开关开了以后不再问的要紧格（应为空）{g['id']}：{r['unasked']}" for g, r in res if r["unasked"]]
     lines += [f"错了没标的格（标准地址.字段）{g['id']}：" + "、".join(r["silent"]) for g, r in res if r["silent"]]
     return "\n".join(lines)
 

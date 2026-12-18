@@ -8843,21 +8843,78 @@
           }
         ],
         "properties": {
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportReviewCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "一次确认整表字节序（开关 PROFILE_IMPORT_CARDS）；和 cells 二选一"
+          },
           "cells": {
-            "description": "要确认 / 修改的格",
-            "items": {
-              "$ref": "#/components/schemas/ImportReviewCell"
-            },
-            "maxItems": 500,
-            "minItems": 1,
-            "title": "Cells",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ImportReviewCell"
+                },
+                "maxItems": 500,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "要确认 / 修改的格；和 card 二选一",
+            "title": "Cells"
+          }
+        },
+        "title": "ImportReviewBody",
+        "type": "object"
+      },
+      "ImportReviewCard": {
+        "additionalProperties": false,
+        "properties": {
+          "gsig": {
+            "description": "cards 里这张卡的 gsig（用户看到的样子），锁内重算对不上 409",
+            "maxLength": 16,
+            "title": "Gsig",
+            "type": "string"
+          },
+          "id": {
+            "const": "order",
+            "description": "卡的 id",
+            "title": "Id",
+            "type": "string"
+          },
+          "v": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ABCD",
+                  "CDAB",
+                  "BADC",
+                  "DCBA"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "选的字节序；和读到的一样 = 只确认，不一样 = 写进全部 32 位行；null = 先空着（只有原文没写时能选）",
+            "title": "V"
           }
         },
         "required": [
-          "cells"
+          "id",
+          "gsig",
+          "v"
         ],
-        "title": "ImportReviewBody",
+        "title": "ImportReviewCard",
         "type": "object"
       },
       "ImportReviewCell": {
@@ -8942,6 +8999,16 @@
           }
         ],
         "properties": {
+          "cards": {
+            "default": [],
+            "description": "能一次确认的卡（开关 PROFILE_IMPORT_CARDS，关时恒为空）。现在只有整表字节序一张：`{id: \"order\", kind, case: A 原文没写 / B 读到一种, read: 读到的值或 null, n: 待确认的格数, rows: 管到的行下标, agreed: 其中不用确认、和 read 相同的行数, one_side: 两遍不一致的格数, not_in_text: 原文里找不到这个写法的格数, src: 出处, choices: 能选的值, allow_blank: 能不能先空着, gsig: 提交时带回}`",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
           "errors": {
             "description": "error 级问题（必须改到没有才能存草稿）",
             "items": {

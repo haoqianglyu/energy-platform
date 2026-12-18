@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-18 · 点表 AI 导入：核对时少点几下（开关 `PROFILE_IMPORT_CARDS`，默认 0）
+
+- `GET` / `POST /api/admin/profile-imports/{import_id}/review` 响应多 `cards`（开关关时恒为 `[]`，其余字段和以前一样）。开时最多一张：整表字节序。
+- `POST …/review` 请求体多可选 `card: {id: "order", gsig, v}`，和 `cells` 二选一；`gsig` 对不上 → 409，开关关时带 `card` → 422。
+- 开关开时另有两处变化：「自定义点开关没开」从每行一条合成整表一条（`row: null, field: "key"`）；量程两遍不一致不再要求确认（两遍对倍率的判断不同、或像是把倍率写进了量程格的除外）。
+
 ## 2026-12-18 · 规格小尾巴：驱动方式选项、存时拦非数字、台账带规格、传感器 LoRa 接入放开
 
 - 类别 `spec_schema` 每项的 `type` 多一种 `choice`，配 `options: [{value, label}]`（1–20 个，value 不重复；别的类型不收 options）。空压机的种子多一项「驱动方式」`drive`（fixed 定频 / vsd 变频 / start_stop 启停式）。
