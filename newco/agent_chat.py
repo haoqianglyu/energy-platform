@@ -19,6 +19,7 @@ MIN_BUDGET_S = 10
 DAILY_CAP_CNY = 5.0
 RATE_PER_MIN = 6
 RATE_WINDOW_S = 60
+USAGE_MAX_TOKENS = 500           # 平台使用题一次回答的上限
 CHANNEL = "agent_chat"          # NOTIFY / LISTEN 频道名，payload = 任务 id
 
 STATUSES = ("queued", "running", "done", "need_pick", "failed", "refused")
@@ -41,9 +42,10 @@ NO_DATA_TEXT = "这次没有查到可用的数据，不给数字结论；请换�
 REFUSED_TEXT = f"本站今天的 AI 问答费用已到上限（{DAILY_CAP_CNY:g} 元），明天再问"
 # 范围闸（AI_CHAT_SCOPE，newco/agent/scope.py）
 SCOPE_TEXT = "我只能回答本站设备、用能、告警和平台使用相关的问题"
+USAGE_UNSURE_TEXT = "这个功能我不确定，请看使用手册或联系平台客服"
 MIXED_TAIL = "其余内容和本站无关，这里不回答"
 HELLO_TEXT = ("你好，我可以回答本站设备、用能、告警、报告和平台使用相关的问题，"
-              "例如「1 号空压机昨天用了多少电」「现在有哪些告警」。")
+              "例如「1 号空压机昨天用了多少电」「怎么导出日报」。")
 
 # failed 的原因码 → 给人看的固定说明（库里不存原始错误文本）
 FAIL_TEXTS = {

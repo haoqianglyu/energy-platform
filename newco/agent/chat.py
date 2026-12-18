@@ -690,11 +690,18 @@ STATION_SQL = ("SELECT s.code, s.name, s.timezone, ARRAY(SELECT x FROM (SELECT o
                "FROM station s WHERE s.id = %(sid)s")
 
 
+def mixed_tail(answer: str, verdict) -> str:
+    """夹带的问题：回答末尾说明其余内容不答（模型自己写了就不补）。"""
+    if verdict is None or verdict.v != "mixed" or AC.MIXED_TAIL in answer:
+        return answer
+    return f"{answer.rstrip()}\n\n{AC.MIXED_TAIL}。"
+
+
 class Answerer:
     """问答线程的处理函数（一个线程一个实例）：ai-chat 客户端和模型客户端整个线程共用，第一次用到时才建（关着开关时什么都不建）。"""
 
-    def __init__(self, cfg, api=None, model=None, on_raw_answer=None, small=None):
-        self.cfg, self._api, self._model, self._small = cfg, api, model, small
+    def __init__(self, cfg, api=None, model=None, on_raw_answer=None, small=None, helper=None):
+        self.cfg, self._api, self._model, self._small, self._helper = cfg, api, model, small, helper
         self.on_raw_answer = on_raw_answer   # 只供评测 / 测试：(任务 id, 模型原话)；原话不进库、不进日志
 
     def api(self):
@@ -718,6 +725,29 @@ class Answerer:
                                                     temperature=0, max_retries=0))
         return self._small
 
+    def helper(self):
+        """答「平台怎么用」的模型：主模型，输出短一些。"""
+        if self._helper is None:
+            from .llm import OpenAICompatModel
+            self._helper = OpenAICompatModel(replace(self.cfg.model, max_tokens=AC.USAGE_MAX_TOKENS, temperature=0, max_retries=0))
+        return self._helper
+
+    def usage_answer(self, asked: str, prev: str | None, bill, timeout_s: float) -> str | None:
+        """平台使用题：一次不带工具的调用，只按功能清单答。None = 其实要查数据，或这次调用失败 → 照常走工具循环。"""
+        from .llm import ModelError
+        from .prompts import PLATFORM_HELP, usage_prompt
+        msg = asked + (f"\n（上一问：{prev}）" if prev and len(scope.norm(asked)) <= scope.NOTE_MAX_CHARS else "")
+        try:
+            rep = self.helper().complete([{"role": "system", "content": usage_prompt()}, {"role": "user", "content": msg}], None, timeout_s=timeout_s)
+        except ModelError as e:
+            log.warning("平台使用题：模型调用失败（%s），改走工具循环", type(e).__name__)
+            return None
+        bill(rep.usage or {})
+        text = (rep.content or "").strip()
+        if not text or "NEED_DATA" in text:
+            return None
+        return text if scope.names_known(text, PLATFORM_HELP + asked) else AC.USAGE_UNSURE_TEXT
+
     def judge(self, q: TaskQueue, task: Task, on_usage) -> tuple[scope.Verdict, str | None]:
         """这一问和平台有没有关系 + 同一会话的上一问。点选重问沿用那一问的判定，不再判。"""
         row, sc = task.row, self.cfg.chat_scope
@@ -734,7 +764,7 @@ class Answerer:
     def __call__(self, q: TaskQueue, task: Task) -> None:
         from .insight import cost_cny
         from .loop import Agent
-        from .prompts import chat_prompt
+        from .prompts import PLATFORM_HELP, chat_prompt
         sid = int(task.row["station_id"])
         code, name, tz, others, spent = q.fetchone(STATION_SQL, {"id": task.id, "sid": sid})
         if spent >= AC.DAILY_CAP_CNY:
@@ -779,13 +809,13 @@ class Answerer:
         asked = question = task.row["question"]   # asked = 交给主模型的那部分原话（夹带时只有相关的一段）
         verdict, notes, audit = None, "", []
         if AC.scope_enabled():
-            def small_usage(u):
+            def bill(u, price):
                 use["tokens"] += int(u.get("total_tokens") or 0)
-                use["cost"] += cost_cny(u, self.cfg.chat_scope)
+                use["cost"] += cost_cny(u, price)
                 q.add_usage(task.id, use["tokens"], use["cost"])
                 if spent + use["cost"] >= AC.DAILY_CAP_CNY:   # 判完正好到上限：不再调主模型
                     turn.halt = "cap"
-            verdict, prev = self.judge(q, task, small_usage)
+            verdict, prev = self.judge(q, task, lambda u: bill(u, self.cfg.chat_scope))
             audit = [verdict.entry(asked, scope.depends(asked, prev))]
             fixed = {"out": ("refused", AC.SCOPE_TEXT), "hello": ("done", AC.HELLO_TEXT)}.get(verdict.v)
             if fixed:
@@ -796,8 +826,17 @@ class Answerer:
                     asked = question = verdict.keep
                 else:
                     notes += scope.MIXED_NOTE.format(AC.MIXED_TAIL)
+            prev = prev and scrub_sites(prev, (name, code), others or [])
+            usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id")
+            if usage and not turn.halt and (text := self.usage_answer(asked, prev, lambda u: bill(u, self.cfg.insight), task.left_s())):
+                step(AC.step_text("answer"))
+                text = scrub_sites(text, (name, code), others or [])
+                q.finish(task.id, "done", answer=mixed_tail(text, verdict), sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
+                return
+            if any(x.search(scope.norm(asked)) for x in (scope.USAGE_RE, scope.HOWTO_RE)):   # 又要数据又问怎么用的：清单一起给，免得编页面
+                notes += scope.HELP_NOTE.format(PLATFORM_HELP)
             if prev and len(scope.norm(asked)) <= scope.NOTE_MAX_CHARS:
-                notes += scope.PREV_NOTE.format(scrub_sites(prev, (name, code), others or []))
+                notes += scope.PREV_NOTE.format(prev)
             question += notes
         lock = SiteLock(self.api(), sid, code, task.id)
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
@@ -854,9 +893,7 @@ class Answerer:
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏
             if other_site(task.row["question"], name, others or []) and not answer.lstrip().startswith(lead):
                 answer = lead + answer   # 问别站 / 所有站：开头明说只能查本站（不写别站的名称和编码）
-            if verdict and verdict.v == "mixed" and AC.MIXED_TAIL not in answer:
-                answer = f"{answer.rstrip()}\n\n{AC.MIXED_TAIL}。"
-            q.finish(task.id, "done", answer=answer, sources=turn.sources, **usage)
+            q.finish(task.id, "done", answer=mixed_tail(answer, verdict), sources=turn.sources, **usage)
 
 
 def start(conninfo: str, stop: threading.Event, handle=None, cfg=None) -> threading.Thread | None:

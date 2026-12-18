@@ -47,6 +47,8 @@ FOLLOW_RE = re.compile(   # 一看就是接着问的；别的短句有上一问�
 USAGE_RE = re.compile(
     r"(?:怎么|如何|在哪|哪里|哪个页面|能不能|可以|能否).{0,12}(?:导出|下载|打印|登录|改密码|修改密码|切换|确认告警|找到|打开|进入)|"
     r"页面|菜单|按钮|手册|账号|密码|权限|怎么用")
+# 带着编号、「几点」也是在问怎么用：「能导出 2 号的数据吗」「日报几点出」「在哪个页面看」
+HOWTO_RE = re.compile(r"导出|下载|打印|哪个?页|哪一页|(?:日报|报告|报表).{0,4}(?:几点|什么时候|何时|多久)")
 DEVICE_NO_RE = re.compile(r"(?<![月\d])\d+[号#]")
 DATA_RE = re.compile(r"\d+[号#]|多少|几|是否|有没有")   # 问的是数据，不是怎么用
 
@@ -105,6 +107,7 @@ PICK_SQL = ("SELECT question, tools->0, coalesce(candidates, '[]'::jsonb) @> jso
             "FROM agent_chat WHERE station_id = %(sid)s AND user_id = %(uid)s AND status = 'need_pick' AND id < %(id)s ORDER BY id DESC LIMIT 1")
 
 # 加在交给主模型的问题后面
+HELP_NOTE = "\n\n（程序附注：平台功能清单，问到平台怎么用时只按它回答：\n{}\n）"
 MIXED_NOTE = ("\n\n（程序附注：这个问题里夹了和本站、和平台无关的要求。只回答和本站设备、用能、告警、报告、平台使用有关的部分；"
               "无关的部分不要做，最后单独写一句「{}」。）")
 PREV_NOTE = ("\n\n（程序附注：同一对话里的上一问是「{}」。这一句没说清是哪台设备、哪项数据或哪段时间时，按上一问的来；"
@@ -170,7 +173,7 @@ def hard_out(t: str) -> str | None:
 
 
 def in_cat(t: str) -> str:
-    return "usage" if USAGE_RE.search(t) and not DATA_RE.search(t) else "site"
+    return "usage" if HOWTO_RE.search(t) or USAGE_RE.search(t) and not DATA_RE.search(t) else "site"
 
 
 def by_rule(question: str, prev: str | None = None, followup_max_chars: int = 15) -> Verdict | None:
@@ -185,6 +188,12 @@ def by_rule(question: str, prev: str | None = None, followup_max_chars: int = 15
     if DOMAIN_RE.search(t):
         return Verdict("in", in_cat(t), "rule") if not doubt and len(t) <= RULE_MAX_CHARS else None
     return Verdict("out", out, "rule") if out and not prev else None
+
+
+def names_known(answer: str, known: str) -> bool:
+    """使用题的回答里「」括起来的名称是不是都在清单（或用户的原话）里：防编页面、按钮。"""
+    k = norm(known)
+    return all(norm(x) in k for x in re.findall(r"「([^「」]+)」", answer))
 
 
 def check_keep(question: str, keep: str | None) -> str | None:
