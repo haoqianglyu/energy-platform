@@ -9,6 +9,11 @@
 - `POST /api/sites/{site}/ai/chat`：开关开时每个账号每天（北京时间，跨站合计）最多 200 问，超了 429 `user_daily_limit`（带 `Retry-After`）。
 - 新接口 `GET /api/admin/ai/chat-usage?range=today|7d|30d`（只给平台管理员，开关关时 404）：每个账号的提问数、被拦数、夹带数、被拦归类、估算费用、最近一次被拦时间，不含问题原文。`GET /api/admin/me` 开时 `features` 多 `ai_chat_scope: true`。
 
+## 2026-12-18 · 设备台账按区域筛
+
+- `GET /api/admin/devices` 多一个选填 `area_id`：区域 id（连下级区域一起）或 `none`（没划区域），逗号分隔多值。
+- `facets` 多一个维度 `area_id`：按设备直接所在的区域数台数，没划区域的记在 `none`；只在 `station_id` 恰好一个时能要，否则 400 `invalid_filter`。不带这两样时响应和以前一样。
+
 ## 2026-12-18 · 开通包清单和作废（开关 `GATEWAY_PROVISION`，默认 0）
 
 只给平台管理员，开关关时 404，`GET /api/admin/me` 和之前一字不差；开时 `features` 多 `gateway_provision: true`。
