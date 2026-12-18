@@ -22,6 +22,8 @@ const Overview = () => import('./views/Overview.vue')
 const Placeholder = () => import('./views/Placeholder.vue')
 const Display = () => import('./views/Display.vue')
 const ModelLibrary = () => import('./views/ModelLibrary.vue')
+// 能源全景：看板项目下的「全景」页（有 3D 厂区的项目才有菜单）+ 全屏演示 /pano/show（隐藏看板菜单）；three 只在这两页按需加载
+const Pano = () => import('./views/Pano.vue')
 const Realtime = () => import('./views/Realtime.vue')
 const History = () => import('./views/History.vue')
 const Alarms = () => import('./views/Alarms.vue')
@@ -30,7 +32,7 @@ const Report = () => import('./views/Report.vue')
 const Energy = () => import('./views/Energy.vue')
 // /dev/ui：shadcn-vue 组件陈列（隐藏路由，菜单无入口；开发环境任何人、线上仅平台管理员）
 const UiShowcase = () => import('./views/dev/UiShowcase.vue')
-const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned, energy_analysis: Energy }
+const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned, energy_analysis: Energy, pano: Pano }
 
 // hash 路由：静态文件服务器（Caddy file_server）不需要配 SPA 回退
 const router = createRouter({
@@ -40,6 +42,7 @@ const router = createRouter({
     ...NAV.map((n) => ({ path: n.path, name: n.name, component: VIEWS[n.name] || Placeholder, meta: { title: n.title, nav: n } })),
     // 展示模式：全屏孪生；/display?station=1 可直接打开（旧 #/display 也会自动跳转）（展厅大屏开机自动打开）
     { path: '/display', name: 'display', component: Display, meta: { title: '展示模式', fullscreen: true } },
+    { path: '/pano/show', name: 'pano-show', component: Pano, meta: { title: '能源全景', fullscreen: true } },
     { path: '/dev/ui', name: 'dev-ui', component: UiShowcase, meta: { title: 'UI 组件', devOnly: true } },
     { path: '/:p(.*)*', redirect: '/' },
   ],

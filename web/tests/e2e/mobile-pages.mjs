@@ -50,6 +50,7 @@ const PT = { 'newco.mockPointTypes': '1' }, PT_VIEWPORTS = [...VIEWPORTS, { name
 // 贴牌（P1-18）：AGENT = 服务商管理员的样例账号；BRAND = 看板模拟服务商客户的账号（mockBrand.js：实验台是演示服务商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
 const TWIN = [{ click: '[data-testid=tab-twin]' }]
+const PANO = { 'newco.mock.pano': '1', 'newco.station': '291' }
 // 系列 / 规格（P2-02）：模拟 MODEL_SPEC 开（me.js 读 newco.mockModelSpec）。2 号型号 DTSU666 在假数据里有三条规格。
 // viewports 会替换标准视口，所以把标准三个和 360 一起列上（规划 2.1：另加 360 宽）
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
@@ -102,6 +103,11 @@ export const PAGES = [
     viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
   // 手机 3D 的预设视角条（#193）：缩成右下角小条（corner：贴右下、宽 ≤ 画框 75%、不压设备标签），360 / 375 / 390 下按钮可点区域 ≥ 40 px（strict）
   { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'], corner: { el: '[data-testid=tw3-views]', box: '.tw3', maxW: 0.75 } },
+  // 能源全景（看板项目下的「全景」，有 3D 厂区的项目才有菜单）：PANO = 模拟出洋马项目并选中它（mock.js 的 newco.mock.pano，站 291）。
+  // 底部机位条在手机上自己横滑。/pano/show = 全屏演示（隐藏看板菜单）；没有厂区的项目打开 /pano 是一句说明
+  { app: 'board', path: '/pano', name: '看板 全景', storage: PANO, content: '.pano', gl: true, cores: 8, ready: '.pn-brand' },
+  { app: 'board', path: '/pano/show', name: '看板 全景·全屏演示', storage: PANO, content: '.pano', gl: true, cores: 8, ready: '.pn-brand' },
+  { app: 'board', path: '/pano', name: '看板 全景·没有厂区的项目', content: '.pano', ready: '[data-testid=pano-none]' },
   // 1280 展示模式（组态孪生图-3D方案 §4）：冷站 2D 在 1280×800 下工艺图高 ≥ 520 px（65%），1920×1080 一起量（不溢出）
   { app: 'board', path: '/display', query: '?view=2d', name: '看板 展示模式·1280 冷站工艺图', storage: { 'newco.mock.twinBoard': 'chiller' }, content: '.dsp', ready: '.tsc',
     viewports: [{ name: '1280×800', width: 1280, height: 800 }, { name: '1920×1080', width: 1920, height: 1080 }], minH: ['.tsc', 520] },

@@ -8,6 +8,8 @@ import { PRODUCTS, PRODUCT_NAME, PRODUCT_PAGES, needOf } from './products.js'
 
 export const NAV = [
   { path: '/', name: 'overview', title: '总览', short: '总览', tab: 1 },
+  // 能源全景（3D 厂区 + 实时统计）：只在有 3D 厂区的项目下出（store.features.pano，见 pano/sites.js）
+  { path: '/pano', name: 'pano', title: '全景', short: '全景', feature: 'pano' },
   { path: '/history', name: 'history', title: '历史曲线', short: '历史', tab: 3 },
   { path: '/alarms', name: 'alarms', title: '告警', short: '告警', tab: 4 },
   { path: '/savings', name: 'savings', title: '节能对比', short: '对比', planned: true },
