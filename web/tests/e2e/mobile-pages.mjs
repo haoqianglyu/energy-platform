@@ -216,6 +216,7 @@ export const PAGES = [
   { app: 'admin', path: '/hardware/1010', name: '管理 硬件详情·按型号建的台账', ready: '[data-testid=asset-status]' },
   { app: 'admin', path: '/alarms/1', name: '管理 告警详情' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·修改名称', storage: { 'newco.mockAddressEdit': '1' }, steps: [{ click: '[data-testid=name-edit]' }], ready: '[data-testid=rename-dialog]', strict: ['[data-testid=rename-dialog]'] },
   // 设备配置（P1-01）：设备表在手机上是卡片。DEVCFG 先切到设备多的那台网关（1 号网关：在用 3 台、已移出 2 台）。
   // 页签里另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动，所以 strict 只量设备那一块和两个对话框。
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置', steps: DEVCFG, ready: '[data-testid=devcfg-card], [data-testid=devcfg-devices] [data-code]', strict: ['[data-testid=devcfg-device-section]'] },

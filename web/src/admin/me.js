@@ -37,7 +37,7 @@ export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 // ['newco.mockModelReview'] = '1' 模拟 MODEL_REVIEW 开（提交公共库、复制为我的型号，P2-10；要和 mockAgentModels 一起开，假数据在 mockReview.js）
 // ['newco.mockAiChat'] = '1' 模拟 AI_CHAT 开（设备配置页签的「别名」，P2-11c；别名假数据在 mockDevcfg.js）
 // ['newco.mockAiScope'] = '1' 模拟 AI_CHAT_SCOPE 开（平台设置「AI 问答用量」；假数据在 api/mockAiChat.js）
-// ['newco.mockAddressEdit'] = '1' 模拟 ADMIN_STATION_ADDRESS_EDIT 开（项目详情「修改地址」）
+// ['newco.mockAddressEdit'] = '1' 模拟 ADMIN_STATION_ADDRESS_EDIT 开（项目详情「修改地址」「修改名称」）
 // ['newco.mockAiImport'] = '1' 模拟 PROFILE_AI_IMPORT 开（型号详情「AI 导入」和任务页，P2-30b；假数据在 mockImport.js）
 // ['newco.mockPointTypes'] = '1' 模拟 POINT_TYPES_EXT 开（点表上传认 uint32 / int32 和「位」列，P2-27b；假数据的上传预演 mockModels.js 也读它）
 // ['newco.mockAutomation'] = '1' 模拟 AUTOMATION_RULES 开（项目详情「自动化」页签；假数据在 mockRules.js，按角色模拟时也认）

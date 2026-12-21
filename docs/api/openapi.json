@@ -11348,6 +11348,107 @@
         "title": "ModelsOut",
         "type": "object"
       },
+      "NameBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "惠山二号空压站"
+          }
+        ],
+        "properties": {
+          "name": {
+            "description": "项目名称，去掉首尾空白后 1–100 字，不能换行；可以和别的项目重名（同登记）",
+            "maxLength": 400,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "NameBody",
+        "type": "object"
+      },
+      "NameOut": {
+        "additionalProperties": true,
+        "examples": [
+          {
+            "address": "江苏省无锡市惠山区堰新路 311 号",
+            "city_code": "320200",
+            "code": "st-3f9a1c2e",
+            "id": 22,
+            "name": "惠山二号空压站",
+            "retention_days": 90,
+            "tenant": {
+              "id": "t-wx",
+              "name": "无锡惠山精密机械有限公司"
+            }
+          }
+        ],
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "项目地址",
+            "title": "Address"
+          },
+          "city_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所在市区划码",
+            "title": "City Code"
+          },
+          "code": {
+            "description": "站码",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "项目（站）id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "项目名称（改后的值）",
+            "title": "Name",
+            "type": "string"
+          },
+          "retention_days": {
+            "description": "其余字段同 GET /api/admin/projects/{id}（不带 application）",
+            "title": "Retention Days",
+            "type": "integer"
+          },
+          "tenant": {
+            "additionalProperties": true,
+            "description": "所属客户 {id, name}",
+            "title": "Tenant",
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "tenant",
+          "address",
+          "city_code",
+          "retention_days"
+        ],
+        "title": "NameOut",
+        "type": "object"
+      },
       "NoteBody": {
         "additionalProperties": false,
         "examples": [
@@ -35241,6 +35342,77 @@
         "tags": [
           "年费许可"
         ]
+      }
+    },
+    "/api/admin/projects/{station_id}/name": {
+      "patch": {
+        "description": "改项目（站）的名称，只影响显示：站码不变，登记单上的名称保留原样。谁能改、开关都和改项目地址相同。\n校验同登记：去掉首尾空白后必填、最多 100 字；允许重名。登记通过时会按项目名建一个同名的组织节点（看板切换项目时的分组名），\n它还叫旧名、而且下面只有这一个项目时一起改。和现值相同 → 不写库、不记审计；否则记操作日志 station.rename（旧名、新名）。\n开关 ADMIN_STATION_ADDRESS_EDIT 关（默认）时 404。",
+        "operationId": "project_name",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameOut"
+                }
+              }
+            },
+            "description": "改后的项目详情（同 GET 项目详情，不带登记单）"
+          },
+          "400": {
+            "description": "名称为空、超过 100 字或含换行"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员或服务商管理员、只读账号，或项目不归本服务商（out_of_scope）"
+          },
+          "404": {
+            "description": "功能未开启（ADMIN_STATION_ADDRESS_EDIT，not_found），或项目不存在（平台管理员）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改项目名称",
+        "tags": [
+          "项目"
+        ],
+        "x-permission": {
+          "feature": "projects",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/projects/{station_id}/retention": {

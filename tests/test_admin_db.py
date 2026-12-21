@@ -1004,8 +1004,8 @@ class LedgerDbTest(AdminDbTest):
         body = {"address": "  江苏省无锡市新吴区长江路 9 号 zz-t5  ", "city_code": "320200"}
         n = lambda: self.su.execute("SELECT count(*) FROM audit_log WHERE action = 'station.address'").fetchone()[0]   # noqa: E731
         priv = lambda t, col: self.su.execute("SELECT has_column_privilege('newco_api', %s, %s, 'UPDATE')", (t, col)).fetchone()[0]   # noqa: E731
-        self.assertEqual((priv("station", "address"), priv("station", "city_code"), priv("tenant", "address"), priv("station", "name")),
-                         (True, True, False, False))   # 迁移 99zza 只放开这两列
+        self.assertEqual((priv("station", "address"), priv("station", "city_code"), priv("tenant", "address"), priv("station", "code")),
+                         (True, True, False, False))   # 迁移 99zza 只放开这两列（name 由 99zzm 放开）
         try:
             with mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "0"}):
                 self.assertEqual(self.req("platform-admin", "PATCH", url(S), json=body).status_code, 404)
@@ -1047,6 +1047,110 @@ class LedgerDbTest(AdminDbTest):
                                                      (i,)).fetchone()[0], old[i][2])
         finally:
             self.su.execute("UPDATE station SET address = %s, city_code = %s WHERE id = %s", (old[S][0], old[S][1], S))
+
+    def test_station_rename(self):
+        """改项目名称：权限、开关同改地址；去空格、必填、最多 100 字、可重名；同值不写不记审计；同名的组织节点一起改；登记单和站码不动。"""
+        S, D = self.sid["st-lab-01"], self.sid["st-demo-01"]   # S 归 agent_demo，D 归直营
+        q = lambda sql, *a: self.su.execute(sql, a).fetchone()   # noqa: E731
+        url = lambda i: f"/api/admin/projects/{i}/name"   # noqa: E731
+        n = lambda: q("SELECT count(*) FROM audit_log WHERE action = 'station.rename'")[0]   # noqa: E731
+        priv = lambda t, col: q("SELECT has_column_privilege('newco_api', %s, %s, 'UPDATE')", t, col)[0]   # noqa: E731
+        self.assertEqual((priv("station", "name"), priv("org_unit", "name"), priv("station", "code"), priv("org_unit", "parent_id"), priv("tenant", "name")),
+                         (True, True, False, False, False))   # 迁移 99zzm 只放开这两列
+        code, old, ou0, tid, aid = q("SELECT code, name, org_unit_id, tenant_id, agent_id FROM station WHERE id = %s", S)
+        dname = q("SELECT name FROM station WHERE id = %s", D)[0]
+        # 照登记通过的样子：同名的组织节点，下面只有这一个站
+        ou = q("INSERT INTO org_unit (tenant_id, name, kind) VALUES (%s, %s, 'factory') RETURNING id", tid, old)[0]
+        ouname = lambda: q("SELECT name FROM org_unit WHERE id = %s", ou)[0]   # noqa: E731
+        app = q("INSERT INTO project_application (agent_id, submitted_by, customer_name, address, city_code, project_name, station_type, status, station_id, tenant_id) "
+                "SELECT %s, id, 'zz-t5 示例客户', 'zz-t5 示例路 1 号', '320200', %s, 'air_compressor', 'approved', %s, %s FROM users WHERE login = 'agent_demo' RETURNING id",
+                aid, old, S, tid)[0]
+        kid = None
+        try:
+            self.su.execute("UPDATE station SET org_unit_id = %s WHERE id = %s", (ou, S))
+            with mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "0"}):
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"x": 1}).status_code, 404)
+            with mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "1"}):
+                before = n()
+                for bad, st in (("", 400), ("  \u3000 ", 400), ("长" * 101, 400), ("上\n下", 400), ("a\x00b", 400), ("长" * 401, 422), (None, 422)):
+                    self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"name": bad}).status_code, st, bad)
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"name": "x", "code": "y"}).status_code, 422)
+                self.assertEqual(self.req("platform-admin", "PATCH", url(999999), json={"name": "x"}).status_code, 404)
+                r = self.req("agent_demo", "PATCH", url(D), json={"name": "zz-t5 越权"})
+                self.assertEqual((r.status_code, r.json()["code"]), (403, "out_of_scope"))
+                for who in ("demo-admin", "lab", "demo-operator", "viewer"):
+                    self.assertEqual(self.req(who, "PATCH", url(S), json={"name": "zz-t5 越权"}).status_code, 403, who)
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"name": f"  {old} "}).status_code, 200)   # 没变
+                self.assertEqual((n(), q("SELECT name FROM station WHERE id = %s", S)[0]), (before, old))
+
+                self.assertEqual(self.req("platform-admin", "GET", "/api/overview", params={"station_id": S}).json()["site"]["name"], old)   # 先让看板缓存里有旧名
+                r = self.req("agent_demo", "PATCH", url(S), json={"name": "  zz-t5 示范项目  "})
+                self.assertEqual((r.status_code, r.json()["name"], r.json()["code"]), (200, "zz-t5 示范项目", code), r.text)
+                a = self.last_audit("station.rename")
+                self.assertEqual((a[1], a[7], a[8], a[9]), ("agent_demo", aid, S, tid))
+                self.assertEqual(a[10], {"station_code": code, "from_name": old, "to_name": "zz-t5 示范项目"})
+                self.assertEqual((n(), ouname()), (before + 1, "zz-t5 示范项目"))
+                self.assertEqual(q("SELECT project_name FROM project_application WHERE id = %s", app)[0], old)   # 登记单不动
+                logs = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "project", "action": "station.rename"}).json()["items"]
+                self.assertEqual(logs[0]["action_name"], "修改项目名称")
+                # 列表、看板切换处、总览立即是新名
+                items = self.req("platform-admin", "GET", "/api/admin/projects", params={"q": "zz-t5 示范"}).json()["items"]
+                self.assertEqual([it["id"] for it in items], [S])
+                st = next(x for x in self.req("platform-admin", "GET", "/api/stations").json()["stations"] if x["id"] == S)
+                self.assertEqual((st["name"], st["path"][-2:]), ("zz-t5 示范项目", ["zz-t5 示范项目"] * 2))
+                self.assertEqual(self.req("platform-admin", "GET", "/api/overview", params={"station_id": S}).json()["site"]["name"], "zz-t5 示范项目")
+
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"name": dname}).status_code, 200)   # 可以和别的项目重名
+                self.assertEqual(ouname(), dname)
+                # 节点下面还有下级、还有别的站、或者早就不同名：节点不动
+                kid = q("INSERT INTO org_unit (tenant_id, parent_id, name, kind) VALUES (%s, %s, 'zz-t5 下级', 'factory') RETURNING id", tid, ou)[0]
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"name": "zz-t5 二"}).status_code, 200)
+                self.assertEqual(ouname(), dname)
+                self.su.execute("DELETE FROM org_unit WHERE id = %s", (kid,))
+                kid = None
+                self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"name": "zz-t5 三"}).status_code, 200)
+                self.assertEqual(ouname(), dname)
+                self.su.execute("UPDATE org_unit SET name = 'zz-t5 三' WHERE id = %s", (ou,))
+                other = q("INSERT INTO station (tenant_id, org_unit_id, code, name) VALUES (%s, %s, 'zz-t5-rename', 'zz-t5 邻站') RETURNING id", tid, ou)[0]
+                try:
+                    self.assertEqual(self.req("platform-admin", "PATCH", url(S), json={"name": "zz-t5 四"}).status_code, 200)
+                    self.assertEqual(ouname(), "zz-t5 三")
+                finally:
+                    self.su.execute("DELETE FROM station WHERE id = %s", (other,))
+        finally:
+            self.su.execute("UPDATE station SET name = %s, org_unit_id = %s WHERE id = %s", (old, ou0, S))
+            self.su.execute("DELETE FROM project_application WHERE id = %s", (app,))
+            self.su.execute("DELETE FROM org_unit WHERE id = ANY(%s)", ([x for x in (kid, ou) if x],))
+            self.api.drop_cached(f"slow:{S}", f"scene-meta:{S}", f"twin-layout:{S}")
+
+    @mock.patch.dict(os.environ, {"ADMIN_STATION_ADDRESS_EDIT": "1"})
+    def test_station_edit_agent_changed_while_waiting(self):
+        """改地址 / 改名称等行锁时，项目被换给了别的服务商：原服务商 403，什么都不写。"""
+        import threading
+        S = self.sid["st-lab-01"]
+        cur = lambda: self.su.execute("SELECT name, address, city_code, agent_id FROM station WHERE id = %s", (S,)).fetchone()   # noqa: E731
+        old, direct = cur(), self.su.execute("SELECT id FROM agent WHERE is_direct").fetchone()[0]
+        for path, body in (("name", {"name": "zz-t5 等锁"}), ("address", {"address": "江苏省无锡市新吴区长江路 9 号 zz-t5", "city_code": "320200"})):
+            with self.subTest(path), self.psycopg.connect(DSN) as other:
+                got = []
+                try:
+                    other.execute("UPDATE station SET agent_id = %s WHERE id = %s", (direct, S))
+                    pid = other.info.backend_pid
+                    t = threading.Thread(target=lambda: got.append(self.req("agent_demo", "PATCH", f"/api/admin/projects/{S}/{path}", json=body)))
+                    t.start()
+                    for _ in range(200):   # 确认请求真的在等这把行锁，再提交
+                        if self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))", (pid,)).fetchone()[0]:
+                            break
+                        time.sleep(0.05)
+                    else:
+                        self.fail("请求没有等在行锁上")
+                    other.commit()
+                    t.join(10)
+                    self.assertEqual((got[0].status_code, got[0].json()["code"]), (403, "out_of_scope"))
+                    self.assertEqual(cur(), (*old[:3], direct))
+                finally:
+                    other.rollback()
+                    self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (old[3], S))
 
 
 class AdminMatrixDbTest(AdminDbTest):
@@ -1182,6 +1286,7 @@ class AdminMatrixDbTest(AdminDbTest):
              lambda c: {"days": 180, "confirm": "x"}),
             ("PATCH projects/{s}/address", "PATCH", lambda c: f"/api/admin/projects/{own[c]}/address", {"P", "AG"},
              lambda c: {"address": "江苏省无锡市新吴区长江路 9 号", "city_code": "000000"}),   # city_code 不在字典 → 放行的列 400，不改数据
+            ("PATCH projects/{s}/name", "PATCH", lambda c: f"/api/admin/projects/{own[c]}/name", {"P", "AG"}, lambda c: {"name": " "}),   # 空名 → 放行的列 400
         ]
         bodies = {}
         for row, method, path, ok, body in spec:
@@ -1238,6 +1343,7 @@ class AdminMatrixDbTest(AdminDbTest):
                 ("(a) GET projects/{D}/license", "GET", f"/api/admin/projects/{D}/license", None),
                 ("(a) PATCH projects/{D}/address", "PATCH", f"/api/admin/projects/{D}/address",
                  {"address": "上海市浦东新区张江路 9 号", "city_code": "310100"}),
+                ("(a) PATCH projects/{D}/name", "PATCH", f"/api/admin/projects/{D}/name", {"name": "zz-t5 越权"}),
                 ("(a) GET applications/{A2 direct}", "GET", f"/api/admin/applications/{A2}", None),
                 ("(a) POST applications/{A2}/withdraw", "POST", f"/api/admin/applications/{A2}/withdraw", {}),
                 ("(a) POST applications agent_id=direct", "POST", "/api/admin/applications",

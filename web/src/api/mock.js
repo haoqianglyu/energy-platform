@@ -984,6 +984,22 @@ function projectsApi(method, p, q, body, me) {
     }
     return { status: 200, json: projJson(s, kind) }
   }
+  // 改项目名称（api_admin.project_name）：开关、权限同改地址；同值不记审计
+  if ((m = p.match(/^\/admin\/projects\/(\d+)\/name$/)) && method === 'PATCH') {
+    if (!me?.features?.station_address_edit) return err(404, '修改项目地址 / 名称未开启')
+    const s = projDb.stations.find((x) => x.id === +m[1])
+    if (!['platform', 'agent'].includes(kind) || cap.access !== 'rw') return err(403, 'forbidden')
+    const name = (body?.name || '').trim()
+    if (!name) return err(400, 'name: 请填写项目名称')
+    if (name.length > 100) return err(400, 'name: 项目名称最多 100 字，不能换行')
+    if (!s) return err(platform ? 404 : 403, `project ${m[1]} not found`)
+    if (!seesSt(s)) return err(403, 'not your project')
+    if (s.name !== name) {
+      adminAudit('station.rename', 'station', s.id, s.agent_id, { station_code: s.code, from_name: s.name, to_name: name }, me)
+      s.name = name
+    }
+    return { status: 200, json: projJson(s, kind) }
+  }
   // 站房类型字典（P7）：平台全部 + 引用数；服务商只读启用的；客户 403
   if (p === '/admin/station-types' || (m = p.match(/^\/admin\/station-types\/([a-z0-9_]+)(\/enable|\/disable)?$/))) {
     const sc = me?.caps?.models
@@ -1171,7 +1187,7 @@ function ledgerApi(method, p, q, me, seesSt, body) {
 // ── 第 17 段：模型库 / 平台设置 / 操作日志筛选与导出（规则照 newco/api_settings.py、api_admin.audit_*，后端才是最终裁决）──
 const ACTION_NAME = { 'agent.create': '新建服务商', 'agent.update': '修改服务商档案', 'agent.disable': '停用服务商', 'agent.enable': '启用服务商',
   'agent.create_user': '新建服务商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
-  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交登记', 'project.approve': '通过登记', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'station.address': '修改项目地址', 'license.create': '开通许可',
+  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交登记', 'project.approve': '通过登记', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'station.address': '修改项目地址', 'station.rename': '修改项目名称', 'license.create': '开通许可',
   'license.renew': '续费', 'license.set_end': '改到期日', 'license.set_products': '改开通模块', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
 const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: ['project.', 'station.'], agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }

@@ -23,7 +23,6 @@ POST   /api/admin/projects/{id}/twin/withdraw   撤回发布（confirm = 站码�
 from __future__ import annotations
 
 import json
-import threading
 from collections import Counter
 from typing import Annotated, Any, Literal
 
@@ -589,12 +588,8 @@ def _conflict(row: dict, rev: int) -> None:
 
 
 def _drop_cache(sid: int) -> None:
-    """清本进程的看板布局缓存。先拿该键的计算锁：正在算的那一次（可能读的是发布前的）算完、写进缓存后再清，不会留下旧的。"""
-    for k in (f"twin-layout:{sid}", f"twin-live:{sid}"):
-        with A._cache_lock:
-            lock = A._key_locks.setdefault(k, threading.Lock())
-        with lock, A._cache_lock:
-            A._cache.pop(k, None)
+    """清本进程的看板布局缓存（api.drop_cached）。"""
+    A.drop_cached(f"twin-layout:{sid}", f"twin-live:{sid}")
 
 
 # ---------- 读 ----------

@@ -46,6 +46,7 @@ GET    /api/admin/gateways[?station_id=&status=] 网关状态：在线 / 离线 
 PATCH  /api/admin/projects/{id}/retention     改所属客户的原始数据保留天数（平台）：body {"days" ≥ 90, "confirm": 站码}；审计 tenant.retention
 PATCH  /api/admin/projects/{id}/address       改项目地址 + 所在市（平台 / 本服务商；开关 ADMIN_STATION_ADDRESS_EDIT，默认关 = 404）：
                                                body {"address", "city_code"}，只改 station，不动客户地址；审计 station.address
+PATCH  /api/admin/projects/{id}/name          改项目名称（谁能改、开关都和改地址相同）：body {"name"}；站码、登记单不变；审计 station.rename
 GET    /api/stations/{站码或 id}/access          谁能看这个站的数据（平台合并一行「刻度云平台运维」）
 
 权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用服务商：清掉其管理员的会话，authz 也不再认停用服务商的授权；
@@ -2236,14 +2237,43 @@ def project_retention(station_id: int, body: RetentionBody, request: Request):
 
 
 def address_edit_enabled() -> bool:
-    """改项目地址（ADMIN_STATION_ADDRESS_EDIT，默认关；读法同 ENERGY_CONFIG）。关时接口 404，/api/admin/me 不带 station_address_edit。"""
+    """改项目地址和名称（ADMIN_STATION_ADDRESS_EDIT，默认关；读法同 ENERGY_CONFIG）。关时接口 404，/api/admin/me 不带 station_address_edit。"""
     return os.environ.get("ADMIN_STATION_ADDRESS_EDIT", "0") == "1"
 
 
 def _address_edit_on() -> None:
     """依赖项在请求体 / 路径校验之前跑：开关关时一律 404（不会因为请求体不对先回 422，Codex 审 #215）。"""
     if not address_edit_enabled():
-        raise ApiError(404, "修改项目地址未开启", "not_found")
+        raise ApiError(404, "修改项目地址 / 名称未开启", "not_found")
+
+
+def _station_edit_scope(P: authz.Principal, what: str) -> authz.AdminScope:
+    """改地址、改名称共用：平台管理员、服务商管理员。"""
+    sc = P.require_admin_scope("projects", write=True)
+    if sc.kind not in ("platform", "agent"):
+        raise ApiError(403, f"只有平台管理员和服务商管理员能改{what}", "forbidden")
+    return sc
+
+
+def _has_ctrl(s: str) -> bool:
+    return any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in s)   # 控制字符、换行、U+2028/2029
+
+
+def _station_edit_visible(sc: authz.AdminScope, station_id: int) -> None:
+    if sc.kind != "platform" and not sc.sees_station(station_id):   # 先判范围再锁行：不归自己的站不去锁（Opus 审 #215）
+        raise ApiError(403, "not your project", "out_of_scope")
+
+
+def _station_edit_lock(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
+    """事务内锁住站这一行并按当前行再判一次范围：等锁期间项目被换了服务商，原服务商不能再改（Codex 审 #215）。"""
+    keys = ("code", "tenant_id", "agent_id", "address", "city_code", "name", "org_unit_id")
+    r = c.execute(f"SELECT {', '.join(keys)} FROM station WHERE id = %s FOR UPDATE", (station_id,)).fetchone()
+    if r is None:
+        raise HTTPException(P.missing_status(), f"project {station_id} not found")
+    st = dict(zip(keys, r))
+    if not sc.sees_station(station_id) or (sc.kind != "platform" and st["agent_id"] not in sc.agent_ids):
+        raise ApiError(403, "not your project", "out_of_scope")
+    return st
 
 
 class AddressBody(BaseModel):
@@ -2280,32 +2310,77 @@ def project_address(body: AddressBody, request: Request, station_id: int = Path(
     开关 ADMIN_STATION_ADDRESS_EDIT 关（默认）时 404。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
-        sc = P.require_admin_scope("projects", write=True)
-        if sc.kind not in ("platform", "agent"):
-            raise ApiError(403, "只有平台管理员和服务商管理员能改项目地址", "forbidden")
+        sc = _station_edit_scope(P, "项目地址")
         addr, city = body.address.strip(), body.city_code
         if len(addr) < 4:
             raise HTTPException(400, "address: 请填写项目地址（至少 4 个字）" if addr else "address required")
-        if len(addr) > 200 or any(unicodedata.category(ch) in ("Cc", "Zl", "Zp") for ch in addr):   # 控制字符、换行、U+2028/2029
+        if len(addr) > 200 or _has_ctrl(addr):
             raise HTTPException(400, "address: 地址最多 200 字，不能换行")
         if city not in CITIES:
             raise HTTPException(400, "city_code: 请选择项目所在市（市级区划码，要在省市字典里）")
-        if sc.kind != "platform" and not sc.sees_station(station_id):   # 先判范围再锁行：不归自己的站不去锁（Opus 审 #215）
-            raise ApiError(403, "not your project", "out_of_scope")
+        _station_edit_visible(sc, station_id)
         with c.transaction():
-            r = c.execute("SELECT code, tenant_id, agent_id, address, city_code FROM station WHERE id = %s FOR UPDATE",
-                          (station_id,)).fetchone()
-            if r is None:
-                raise HTTPException(P.missing_status(), f"project {station_id} not found")
-            # 锁住后按当前行再判一次：等锁期间项目被换了服务商，原服务商不能再改（Codex 审 #215）
-            if not sc.sees_station(station_id) or (sc.kind != "platform" and r[2] not in sc.agent_ids):
-                raise ApiError(403, "not your project", "out_of_scope")
-            if (r[3], r[4]) != (addr, city):
+            st = _station_edit_lock(c, P, sc, station_id)
+            if (st["address"], st["city_code"]) != (addr, city):
                 c.execute("UPDATE station SET address = %s, city_code = %s WHERE id = %s", (addr, city, station_id))
                 audit(c, request, "station.address", "station", station_id,
-                      {"station_code": r[0], "from_address": r[3], "to_address": addr, "from_city_code": r[4], "to_city_code": city},
-                      station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
+                      {"station_code": st["code"], "from_address": st["address"], "to_address": addr, "from_city_code": st["city_code"], "to_city_code": city},
+                      station_id=station_id, tenant_id=st["tenant_id"], agent_id=st["agent_id"], principal=P)
         return _load_project(c, P, sc, station_id)
+
+
+PROJECT_NAME_MAX = 100   # 同登记表单 ApplicationBody.project_name
+
+
+class NameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "惠山二号空压站"}]})
+    name: str = Field(max_length=400, description="项目名称，去掉首尾空白后 1–100 字，不能换行；可以和别的项目重名（同登记）")
+
+
+class NameOut(AddressOut):
+    name: str = Field(description="项目名称（改后的值）")
+    address: str | None = Field(description="项目地址")
+    city_code: str | None = Field(description="所在市区划码")
+
+
+@router.patch("/api/admin/projects/{station_id}/name", tags=[T.PROJECTS], summary="修改项目名称",
+              responses={200: {"model": NameOut, "description": "改后的项目详情（同 GET 项目详情，不带登记单）"},
+                         401: {"description": "未登录或会话过期"},
+                         403: {"description": "不是平台管理员或服务商管理员、只读账号，或项目不归本服务商（out_of_scope）"},
+                         404: {"description": "功能未开启（ADMIN_STATION_ADDRESS_EDIT，not_found），或项目不存在（平台管理员）"},
+                         400: {"description": "名称为空、超过 100 字或含换行"}},
+              openapi_extra={**perm.admin("projects", True), "x-rate-limit": "无单独限流（走全局会话鉴权）。"},
+              dependencies=[Depends(_address_edit_on)])
+def project_name(body: NameBody, request: Request, station_id: int = Path(description="项目（站）id")):
+    """改项目（站）的名称，只影响显示：站码不变，登记单上的名称保留原样。谁能改、开关都和改项目地址相同。
+    校验同登记：去掉首尾空白后必填、最多 100 字；允许重名。登记通过时会按项目名建一个同名的组织节点（看板切换项目时的分组名），
+    它还叫旧名、而且下面只有这一个项目时一起改。和现值相同 → 不写库、不记审计；否则记操作日志 station.rename（旧名、新名）。
+    开关 ADMIN_STATION_ADDRESS_EDIT 关（默认）时 404。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = _station_edit_scope(P, "项目名称")
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(400, "name: 请填写项目名称")
+        if len(name) > PROJECT_NAME_MAX or _has_ctrl(name):
+            raise HTTPException(400, f"name: 项目名称最多 {PROJECT_NAME_MAX} 字，不能换行")
+        _station_edit_visible(sc, station_id)
+        with c.transaction():
+            st = _station_edit_lock(c, P, sc, station_id)
+            changed = st["name"] != name
+            if changed:
+                c.execute("UPDATE station SET name = %s WHERE id = %s", (name, station_id))
+                c.execute("UPDATE org_unit o SET name = %s WHERE o.id = %s AND o.name = %s "
+                          "AND NOT EXISTS (SELECT 1 FROM station s WHERE s.org_unit_id = o.id AND s.id <> %s) "
+                          "AND NOT EXISTS (SELECT 1 FROM org_unit k WHERE k.parent_id = o.id)",
+                          (name, st["org_unit_id"], st["name"], station_id))
+                audit(c, request, "station.rename", "station", station_id,
+                      {"station_code": st["code"], "from_name": st["name"], "to_name": name},
+                      station_id=station_id, tenant_id=st["tenant_id"], agent_id=st["agent_id"], principal=P)
+        out = _load_project(c, P, sc, station_id)
+    if changed:   # 看板总览、孪生图的短缓存里带着项目名
+        A.drop_cached(f"slow:{station_id}", f"scene-meta:{station_id}", f"twin-layout:{station_id}")
+    return out
 
 
 # =====================================================================
