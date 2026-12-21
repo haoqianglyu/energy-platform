@@ -690,6 +690,16 @@ def _cached(key: str, ttl: float, fn):
     return val
 
 
+def drop_cached(*keys: str) -> None:
+    """清本进程的短缓存。先拿该键的计算锁：正在算的那一次（可能读的是改之前的）算完、写进缓存后再清，不会留下旧的。
+    调用前先把连接还回连接池（事务已提交）。"""
+    for k in keys:
+        with _cache_lock:
+            lock = _key_locks.setdefault(k, threading.Lock())
+        with lock, _cache_lock:
+            _cache.pop(k, None)
+
+
 def _station_meta(c, station_id: int) -> dict:
     st = c.execute(
         "SELECT s.id, s.code, s.name, s.timezone, s.org_unit_id, t.name, s.tenant_id FROM station s "

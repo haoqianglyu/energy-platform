@@ -48,8 +48,13 @@ async function fetchOverview() {
   if (paused || stationId.value == null) return
   const my = gen, sid = stationId.value
   const o = await getOverview(sid)   // 失败抛出 → poller 退避
-  if (my === gen) overview.value = o // 切站期间返回的旧站数据丢掉
+  if (my !== gen) return // 切站期间返回的旧站数据丢掉
+  overview.value = o
+  // 管理平台改了项目名：总览先拿到新名，项目切换处的列表跟着重拉（最多一分钟一次，名字对不上时不会每 5 秒拉一遍）
+  const listed = stations.value?.stations?.find((s) => s.id === sid)
+  if (listed && o?.site?.name && o.site.name !== listed.name && Date.now() - renameAt > 60000) { renameAt = Date.now(); refreshStations() }
 }
+let renameAt = 0
 const poller = createPoller(fetchOverview, { interval: OVERVIEW_MS, immediate: false })
 
 async function loadStations() {

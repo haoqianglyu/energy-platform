@@ -111,6 +111,7 @@ export const api = {
   overview: () => req('GET', '/admin/overview'),
   setRetention: (id, days, confirm) => req('PATCH', `/admin/projects/${id}/retention`, { days, confirm }),
   setAddress: (id, address, cityCode) => req('PATCH', `/admin/projects/${id}/address`, { address, city_code: cityCode }),   // 改项目地址（开关 ADMIN_STATION_ADDRESS_EDIT）
+  setProjectName: (id, name) => req('PATCH', `/admin/projects/${id}/name`, { name }),   // 改项目名称（权限、开关同改地址）
   stations: () => req('GET', '/stations').then((r) => r.stations || []),
   stationsBrief: (params = {}) => req('GET', `/stations?${qs({ ...params, view: 'brief' })}`).then((r) => r.items || []),   // 下拉用 {id, code, name, tenant}
   applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}

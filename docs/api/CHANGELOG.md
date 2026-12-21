@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-20 · 改项目名称（开关 `ADMIN_STATION_ADDRESS_EDIT`，和改地址同一个，默认 0）
+
+- 新增 `PATCH /api/admin/projects/{id}/name`（`{"name"}`）：谁能改和改项目地址相同（平台管理员改任意项目，服务商管理员只改本服务商名下的）。去掉首尾空白后 1–100 字、不能换行，否则 400；允许重名（同登记）。返回改后的项目详情。和现值相同不写库、不记审计；改了记操作日志 `station.rename`（`station_code`、`from_name`、`to_name`）。站码和登记单不变。开关关时 404。
+- 登记时按项目名建的同名组织节点（`GET /api/stations` 的分组名）还叫旧名、下面只有这一个项目时一起改。
+- 迁移 `99zzm-station-rename.sql`：给 api 账号放开 `station.name`、`org_unit.name` 两列。反向 SQL 在 `deploy/db/rollback/`。
+
 ## 2026-12-18 · AI 问答只答平台相关的问题：拒答原因、每人每天上限、用量（开关 `AI_CHAT_SCOPE`，默认 0）
 
 - `GET /api/sites/{site}/ai/chat/{chat_id}` 多 `refuse_reason`：`refused` 时 `cost_cap`（本站当日费用到上限）或 `out_of_scope`（和平台无关），其他状态 null。开关关时只会是 `cost_cap` 或 null。
