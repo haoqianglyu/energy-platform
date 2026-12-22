@@ -64,6 +64,7 @@ class DevFindDbTest(unittest.TestCase):
     def _finish(cls):
         try:
             if cls.stations:
+                cls.su.execute("DELETE FROM point WHERE device_id IN (SELECT id FROM device WHERE station_id = ANY(%s))", (cls.stations,))
                 cls.su.execute("DELETE FROM device WHERE station_id = ANY(%s)", (cls.stations,))
                 cls.su.execute("DELETE FROM station_area WHERE station_id = ANY(%s)", (cls.stations,))
                 cls.su.execute("DELETE FROM station_license WHERE station_id = ANY(%s)", (cls.stations,))
