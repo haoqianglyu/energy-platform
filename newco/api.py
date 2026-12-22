@@ -370,7 +370,7 @@ def current_station(request: Request,
         if row is None:
             raise HTTPException(P.missing_status(), f"station {want} not found or not in your scope")
     if row[0] not in vis:
-        raise HTTPException(403, f"station {want} not in your scope")
+        raise HTTPException(403, f"station {want} not found or not in your scope")   # 和不存在的回得一样
     return {"id": row[0], "tenant_id": row[1], "code": row[2], "name": row[3], "tz": row[4], "roles": vis[row[0]]}
 
 

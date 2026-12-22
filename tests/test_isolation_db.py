@@ -6,7 +6,7 @@
 丁（同一个客户、另一个服务商）。每套把能挂在项目上的对象都建一份，名称里带各自的标记串。
 接口从 app.routes 枚举，新加的接口自动进来；路径参数、带编号的请求体字段和查询参数没登记就报错。
 - 编号全是别人的：不能成功、不写库、响应里没有别人的名称；只归平台的接口一律 403；
-- 自己的请求里只换一个别人的编号：同上，而且和换成不存在的编号比，状态码一样，成功时内容（抹掉编号、时间）也一样；
+- 自己的请求里只换一个别人的编号：同上，而且和换成不存在的编号比，状态码和内容（抹掉编号、时间）都一样；
 - 不带编号的列表和汇总：别的项目建出来前后，结果一字不差（抹掉时间）；
 - 对照组：平台管理员用别人的编号、服务商用自己的编号打得通，打不通的逐条写明原因，说明上面是权限拦的，不是请求填错了。
 整个用例在一个事务里，每个请求一个保存点，跑完回滚。
@@ -603,7 +603,7 @@ class IsolationTest(unittest.TestCase):
                         got.append((*self.call(who, m, tmpl, px, bx, q, body), x))
                     (r, wrote, _), (r0, _, _) = got
                     self.not_leaked(r, other, what)
-                    if r.status_code != r0.status_code or r.status_code < 400 and shape(r.text, other.x) != shape(r0.text, ghost):
+                    if r.status_code != r0.status_code or shape(r.text, other.x) != shape(r0.text, ghost):
                         bad.append(f"{what}: 别人的 {r.status_code} {r.text[:120]} / 不存在的 {r0.status_code} {r0.text[:120]}")
                     if m != "GET" and ((key, name) not in OK_FOREIGN and r.status_code < 400 or (key, name) not in WRITES and wrote):
                         bad.append(f"{what}: {r.status_code} {r.text[:120]} 写了 {sorted(wrote)}")
