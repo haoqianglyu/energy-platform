@@ -10,7 +10,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { simStation } from '@/twin/sim.js'
-import { maskStale } from '@/twin/state.js'
+import { freeze2D, maskStale } from '@/twin/state.js'
 
 const read = (p) => JSON.parse(readFileSync(resolve(process.cwd(), p), 'utf8'))   // vitest 在 web/ 下跑
 // 旧格式文件直接当布局用（resolve_layout 只补名称 / 型号 / has_points，这里按 points 补 has_points）
@@ -101,6 +101,32 @@ test.each(CASES)('%s orient=%s 告警=%s：2D 图整段 SVG 和快照相同', as
   w = mount(TwinProcess2D, { props: { layout, live, selected, orient: o } })
   await flushPromises()
   await expect(svgOf(w)).toMatchFileSnapshot(`__snapshots__/twin-nodes/${name}-${o}${al ? '-alarm' : ''}.html`)
+})
+
+// 几台空压机共用进储气罐的那段管：停着的排在后面也不能把它盖成灰的。横排、竖排、固化成坐标的图都一样
+test.each(['h', 'v', '固化'])('共用管段：有气流的画在上面（%s）', async (o) => {
+  const layout = { devices: [['c1', 'compressor'], ['c2', 'compressor'], ['c3', 'compressor'], ['v1', 'tank']].map(([id, type]) => ({ id, type, tag: id, name: id, has_points: true })), links: [['c1', 'v1'], ['c2', 'v1'], ['c3', 'v1']],
+    topology: { pipes: ['c1', 'c2', 'c3'].map((c, i) => ({ id: `p${i}`, a: [c, 'out'], b: ['v1', 'in'], medium: 'air' })) } }
+  const live = { devices: { c1: { state: 'LOAD', running: true, values: [] }, c2: { state: 'STOP', running: false, values: [] }, c3: { state: 'STOP', running: false, values: [] }, v1: { state: 'MEASURED', values: [] } } }
+  const lay = o === '固化' ? { ...layout, view2d: { nodes: freeze2D(layout) } } : layout
+  w = mount(TwinProcess2D, { props: { layout: lay, live, orient: o === '固化' ? 'h' : o } }); await flushPromises()
+  const off = w.findAll('.tsc-pipe').map((p) => p.classes('tsc-off'))
+  expect(off).toEqual([true, true, false])   // c1 在供气：最后画，压在共用的那段上面
+})
+
+// 空压站图里手画的两根管交叉：供气的画在上面，拱也在它身上（先排先后再算拱，不会被压断）
+test('交叉的管：有气流的在上面，拱在上面那根', async () => {
+  const D = (id, type) => ({ id, type, tag: id, name: id, has_points: true })
+  const layout = { devices: [D('c1', 'compressor'), D('c2', 'compressor'), D('v1', 'tank'), D('v2', 'tank')], links: [['c1', 'v1'], ['c2', 'v2']],
+    topology: { pipes: [{ id: 'p1', a: ['c1', 'out'], b: ['v1', 'in'], medium: 'air' }, { id: 'p2', a: ['c2', 'out'], b: ['v2', 'in'], medium: 'air' }] },
+    view2d: { nodes: { c1: [100, 100], c2: [100, 400], v1: [900, 400], v2: [900, 100] }, pipes: { p1: [[200, 100], [500, 100], [500, 400], [800, 400]], p2: [[200, 400], [400, 400], [400, 250], [700, 250], [700, 100], [800, 100]] } } }
+  const live = { devices: { c1: { state: 'LOAD', running: true, values: [] }, c2: { state: 'STOP', running: false, values: [] } } }
+  w = mount(TwinSchematic2D, { props: { layout, live } }); await flushPromises()
+  const ps = w.findAll('.tsc-pipe'), curves = (p) => (p.attributes('d').match(/[AQC]/g) || []).length
+  expect(ps.map((p) => p.classes('tsc-off'))).toEqual([true, false])
+  const plain = mount(TwinSchematic2D, { props: { layout: { ...layout, topology: { pipes: [layout.topology.pipes[0]] } }, live } })
+  expect(curves(ps[1])).toBeGreaterThan(curves(plain.find('.tsc-pipe')))   // 上面这根比单独画时多一个拱
+  plain.unmount()
 })
 
 // 坐标式图（TwinSchematic2D，编辑器 PR-7 在它上面做）：空压站各类按坐标画，用的是同一套图元（横向画法）
