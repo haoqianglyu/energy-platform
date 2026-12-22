@@ -56,9 +56,9 @@ const svgStyle = computed(() => {
   return Object.keys(st).length ? st : null
 })
 const flows = computed(() => linkFlows(lay2.value, props.live))
-// 竖排的支管会共用一段（母线落进下一段的进口；同一段折行后，上面一行的几台共用一条竖缝）：有气流的后画、压在上面，
-// 共用的那段只要有一台在供气就显示流动，不会被后画的停机支管盖成灰管。横排不动（版式和快照不变）
-const links = computed(() => (o.value === 'v' ? [...g.value.links].sort((a, b) => !!flows.value.get(`${a.a}>${a.b}`) - !!flows.value.get(`${b.a}>${b.b}`)) : g.value.links))
+// 支管会共用一段（竖排：母线落进下一段的进口、折行后共用一条竖缝；横排：几台设备共用竖着的那段和进下一台的那段）：
+// 有气流的后画、压在上面，共用的那段只要有一台在供气就显示流动，不会被后画的停机支管盖成灰管。同样有 / 没有气流的保持原来的先后
+const links = computed(() => { const on = (l) => !!flows.value.get(`${l.a}>${l.b}`); return [...g.value.links].sort((a, b) => on(a) - on(b)) })
 const D = computed(() => props.live?.devices || {})
 const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
   const n = g.value.nodes.get(dev.id)

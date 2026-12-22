@@ -68,8 +68,10 @@ function crossesBar(pts) {
   return false
 }
 const marks = computed(() => [...new Set(pipes.value.map((p) => p.m))])
-const pipesUnder = computed(() => pipes.value.filter((p) => !p.over))
-const pipesOver = computed(() => pipes.value.filter((p) => p.over))
+// 按自动排布样子画的空压站：几台设备共用的那段管，有气流的画在上面（同 TwinProcess2D）。手画的图照手画的先后，交叉处的拱要后画的在上
+const byFlow = (l) => (look.value ? [...l].sort((a, b) => !!a.on - !!b.on) : l)
+const pipesUnder = computed(() => byFlow(pipes.value.filter((p) => !p.over)))
+const pipesOver = computed(() => byFlow(pipes.value.filter((p) => p.over)))
 const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]) => {
   const dev = byId.value[id], d = D.value[id]
   const lb = V.value.labels?.[id] || { at: [b[0], a[1] - 12], anchor: 'end' }
