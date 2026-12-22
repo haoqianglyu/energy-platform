@@ -199,6 +199,15 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(F.check_numbers("功率 37 kW", PLATE, "看看这个", chat._CN_MEASURE, tried=True), "bad")
         self.assertEqual(F.check_numbers("附件里写的功率是 37 kW", PLATE, "看看这个", chat._CN_MEASURE, tried=True), "ok")
 
+    def test_compare_needs_platform(self):
+        """对比题：平台没取到，把附件的数安到设备头上的不给（设备用名称、位号说都一样）；只写附件的照给。"""
+        for text, ok in (("铭牌上是 37 kW，{}也是 37 kW", False), ("附件里写的是 37 kW，{}的功率没有查到", True)):
+            for name in ("2号空压机", "2号空压机（ac-2）", "ac-2"):
+                said = text.format(name)
+                with self.subTest(said=said):
+                    r = ask("和2号空压机比一下铭牌功率", [IMG], [calls(("find_device", {"q": "2号"})), calls(("get_realtime", {"site": CODE, "points": ["ac-9:p"]})), *[final(said)] * 4], [see(PLATE)])
+                    self.assertEqual("37 kW" in r[1]["answer"], ok, r[1]["answer"])
+
     def test_long_image_text_noted(self):
         self.assertIn("只读了前面一部分", ask("照片里功率多少", [IMG], [final("附件里写的是 37 kW")], [see(PLATE, reason="length")])[1]["answer"])
 
@@ -291,7 +300,11 @@ class ReadTest(unittest.TestCase):
                 ("看看这个铭牌", "附件写 75 kW，实际运行功率 37 kW", "bad"), ("2号空压机功率多少", "2号空压机运行功率为 75 kW", "bad"), ("2号空压机功率多少", "2号空压机是 75 kW", "bad"),
                 ("2号空压机功率多少", "平台没有查到。附件里写的是：\n- 额定功率 75 kW\n- 另一台 37 kW", "ok"), ("铭牌功率合多少马力", "铭牌功率 75 kW，约 100 马力", "calc"),
                 ("图里是不是 90 kW", "是的，是 90 kW", "ok"), ("照片里1号空压机功率多少", "1号空压机是 75 kW", "ok"), ("照片里现在读数多少", "现在读数是 75 kW", "ok"), ("本站总用电量是多少", "本站总功率 186.3 kW", "bad"),
-                ("看看这个铭牌", "现在功率 75 kW", "bad"), ("看看这个", "1. 额定功率 75 kW\n2. 另一台 37 kW\n3. **总额** 1234.5", "ok"), ("看看这两张", "附件1写的是 75 kW，附件2写的是 37 kW", "ok"),
+                ("看看这个", "截图里显示：\n- 当前功率：75 kW\n- 运行功率：37 kW", "ok"), ("屏幕上写了什么", "屏幕上显示当前功率 75 kW，运行功率 37 kW，今日用电 1234.5 kWh", "ok"),
+                ("看看这个", "两台合计 112 kW，相差 38 kW", "calc"), ("看看这个", "报的是排气温度高告警，当时 75 ℃", "ok"), ("和2号空压机比一下", "铭牌上是 75 kW，2号空压机也是 75 kW，两者一致", "bad"),
+                ("和2号空压机比一下", "附件里额定功率 75 kW，2号空压机功率同样为 75 kW", "bad"), ("上周用电多少", "上周用电 37 kWh", "bad"), ("上个月一共用了多少电", "上个月共用电 18600 kWh", "bad"),
+                ("总用电量是多少", "总用电量合计 1860 kWh", "bad"), ("空压机功率多少", "空压机平均功率 186.3 kW", "bad"),
+                ("屏幕上写了什么", "附件里写的是：\n| 运行温度 | 75 ℃ |\n| 告警代码 | 无 |\n- 测点 1：有功功率，地址 125", "ok"), ("照片里的读数是多少", "附件里写的排气压力 75，当前功率 37 kW", "ok"), ("看看这个", "1. 额定功率 75 kW\n2. 另一台 37 kW\n3. **总额** 1234.5", "ok"), ("看看这两张", "附件1写的是 75 kW，附件2写的是 37 kW", "ok"),
                 ("这个测点表里地址多少", "附件里这个测点的地址是 125", "ok"), ("报告里多少", "附件里写的实测功率是 37 kW", "ok"), ("今天的巡检表里压力是多少", "压力是 75，37 kW", "ok"),
                 ("照片里现在读数多少", "照片里读数是 75 kW", "ok")):
             with self.subTest(question=q, answer=a):
