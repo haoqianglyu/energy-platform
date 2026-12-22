@@ -2114,6 +2114,7 @@ from . import api_admin_energy  # noqa: E402
 from . import api_admin_energy_write  # noqa: E402
 from . import api_energy  # noqa: E402
 from . import api_mismatch  # noqa: E402
+from . import api_ops  # noqa: E402
 from . import api_admin_twin  # noqa: E402
 from . import api_brand  # noqa: E402
 from . import api_admin_alias  # noqa: E402
@@ -2142,6 +2143,7 @@ app.include_router(api_admin_energy.router)
 app.include_router(api_admin_energy_write.router)
 app.include_router(api_energy.router)
 app.include_router(api_mismatch.router)
+app.include_router(api_ops.router)
 app.include_router(api_admin_twin.router)
 app.include_router(api_brand.router)
 app.include_router(api_admin_alias.router)

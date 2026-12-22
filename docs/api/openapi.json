@@ -11672,6 +11672,313 @@
         "title": "NoteBody",
         "type": "object"
       },
+      "OpsCheck": {
+        "properties": {
+          "available_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "内存可用 %",
+            "title": "Available Pct"
+          },
+          "connections": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数据库连接数",
+            "title": "Connections"
+          },
+          "down": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "没在跑、不健康或卡在重启中的服务",
+            "title": "Down"
+          },
+          "failed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "备份服务是失败状态 = 1",
+            "title": "Failed"
+          },
+          "gateways": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "在用网关：24 小时前到 10 分钟前之间有过入库的台数",
+            "title": "Gateways"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "距上次备份成功几小时；没有记录时不给",
+            "title": "Hours"
+          },
+          "id": {
+            "description": "检查项：磁盘 / 内存 / 数据库 / 进数 / 备份 / 容器",
+            "enum": [
+              "disk",
+              "memory",
+              "db",
+              "ingest",
+              "backup",
+              "containers"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "inode_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "磁盘 inode 已用 %",
+            "title": "Inode Pct"
+          },
+          "last_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一条入库是几分钟前；从来没有 = -1",
+            "title": "Last Min"
+          },
+          "level": {
+            "description": "ok 正常；warn 要看一下；crit 马上处理；unknown 没查出来",
+            "enum": [
+              "ok",
+              "warn",
+              "crit",
+              "unknown"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "max_connections": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数据库连接数上限",
+            "title": "Max Connections"
+          },
+          "restarted": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "15 分钟内自动重启过的服务",
+            "title": "Restarted"
+          },
+          "restarts_15m": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "15 分钟内自动重启最多的那个容器重启了几次",
+            "title": "Restarts 15M"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "在跑的容器数",
+            "title": "Running"
+          },
+          "silent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "在用网关里最近 10 分钟没有入库的台数",
+            "title": "Silent"
+          },
+          "size_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数据库大小（MB）",
+            "title": "Size Mb"
+          },
+          "up": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "数据库连得上 = 1",
+            "title": "Up"
+          },
+          "used_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "磁盘已用 %",
+            "title": "Used Pct"
+          }
+        },
+        "required": [
+          "id",
+          "level"
+        ],
+        "title": "OpsCheck",
+        "type": "object"
+      },
+      "OpsStatus": {
+        "examples": [
+          {
+            "age_s": 120,
+            "checked_at": "2026-12-23T10:00:00+00:00",
+            "checks": [
+              {
+                "id": "disk",
+                "inode_pct": 12,
+                "level": "warn",
+                "used_pct": 83
+              },
+              {
+                "failed": 0,
+                "hours": 6,
+                "id": "backup",
+                "level": "ok"
+              }
+            ],
+            "state": "warn"
+          }
+        ],
+        "properties": {
+          "age_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "距上次检查多少秒",
+            "title": "Age S"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "什么时候查的",
+            "title": "Checked At"
+          },
+          "checks": {
+            "description": "逐项结果；stale 时是最后一次的",
+            "items": {
+              "$ref": "#/components/schemas/OpsCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "state": {
+            "description": "总的：ok / warn / crit 取最重的一项；stale 定时检查超过 15 分钟没更新（检查自己停了，按 crit 看）；absent 服务器上还没装，或结果文件读不了",
+            "enum": [
+              "ok",
+              "warn",
+              "crit",
+              "stale",
+              "absent"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "checks"
+        ],
+        "title": "OpsStatus",
+        "type": "object"
+      },
       "OvAlarmDay": {
         "properties": {
           "critical": {
@@ -37102,6 +37409,43 @@
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/system/status": {
+      "get": {
+        "description": "平台自己的磁盘、内存、数据库、进数、备份、容器。服务器上每 5 分钟查一次，这里只读结果；没装时 `state` 是 `absent`。",
+        "operationId": "system_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员"
+          }
+        },
+        "summary": "系统状态",
+        "tags": [
+          "平台设置"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）；只读一个小文件。"
       }
     },
     "/api/admin/users": {

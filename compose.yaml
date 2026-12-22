@@ -204,6 +204,7 @@ services:
     volumes:
       - mqttauth:/var/lib/newco/mqttauth
       - otadata:/var/lib/newco/ota              # 网关升级包（<sha256>.tar.gz）。不进数据库备份：GitHub Release 上有同样的一份，丢了重传
+      - /var/lib/newco-ops:/var/lib/newco-ops:ro   # 平台自检结果（scripts/ops-check.sh 写，deploy/ops/install.sh 装）；没装时是空目录，页面显示「还没装」
       - ./config-local:/app/config-local:ro     # 与 agent 同一份；不进 git，deploy.sh 的 rsync 不删
       - ${CONFIGD_PUBLIC_KEY_PATH:-./secrets/configd-signing.pub}:/run/secrets/configd-signing.pub:ro
     depends_on:

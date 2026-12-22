@@ -9,6 +9,8 @@ import { useRouter } from 'vue-router'
 import { RotateCw, ArrowUpRight } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import SystemStatus from '../components/SystemStatus.vue'
+import { me } from '../me.js'
 import Fresh from '@/components/kd/Fresh.vue'
 import { api, errText } from '../api.js'
 import { dashboardUrl } from '../links.js'
@@ -133,7 +135,8 @@ onMounted(async () => {
 watch(theme, () => nextTick(draw))
 watch(data, () => nextTick(draw))
 onBeforeUnmount(() => { leadSeq++; disposed = true; ro?.disconnect(); ro = null; charts.forEach((c) => c.dispose()); charts = [] })
-const reload = async () => { await load() }
+const platform = computed(() => me.value?.caps?.projects?.scope === 'platform'), sys = ref(null)
+const reload = async () => { sys.value?.load(); await load() }
 </script>
 
 <template>
@@ -151,6 +154,8 @@ const reload = async () => { await load() }
 
     <p v-if="loadErr" class="text-sm text-destructive">{{ loadErr }}</p>
     <p v-if="chartErr" class="flex items-center gap-2 text-sm text-destructive" data-testid="ov-chart-err">图表组件加载失败，可能是网络中断。<Button variant="outline" size="sm" class="h-7" @click="retryCharts">重新加载图表</Button></p>
+
+    <SystemStatus v-if="platform" ref="sys" />
 
     <!-- 一行待办：每段可点，零值淡出 -->
     <div class="rounded-lg border px-5 py-4 text-[15px] leading-7" data-testid="ov-summary">
