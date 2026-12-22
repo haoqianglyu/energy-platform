@@ -208,6 +208,23 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(out["answer"], f"故障代码 E07 排气高温一般指排气温度过高，先看冷却风扇和油位；动作值见设备说明书。\n\n{F.GENERAL}\n\n{F.ONLY_FILE}")
         self.assertEqual(out["sources"][0]["quote"]["rows"][0]["text"], "故障代码 E07 排气高温")
 
+    def test_stored_text_is_capped(self):
+        data = "\n".join(f"空压机{n},{n}" for n in range(20000)).encode()
+        r = ask("表里写了什么", [("长.csv", "file", "text/csv", data, None)], [final("见原文")])
+        self.assertLess(len(r[2].saved["f0"]), CF.MAX_TEXT * 4)
+        self.assertLess(len(sent(r[3])), CF.MAX_TEXT + 3000)
+        self.assertIn("只读了前面一部分", r[1]["answer"])
+
+    def test_device_missed(self):
+        """总览查到了、问的那台没查到：说清是哪台没有平台数据。"""
+        out = ask("和2号空压机现在的功率比一下", [IMG], [calls(("find_device", {"q": "2号"}), ("get_site_overview", {"site": CODE})), calls(("get_realtime", {"site": CODE, "points": ["ac-2:nope"]})), final("铭牌是〔附1-1〕")], [see(PLATE)])[1]
+        self.assertIn("站点总览", [s["label"] for s in out["sources"]])
+        self.assertIn(F.NO_DEVICE.format("2号空压机"), out["answer"])
+
+    def test_empty_answer(self):
+        for text in ("", chat.EMPTY_ANSWER):
+            self.assertTrue(ask("照片里功率多少", [IMG], [final(text)], [see(PLATE)])[1]["answer"].startswith(F.NO_WORDS))
+
     def test_only_file_has_no_tools(self):
         """只问附件：不给工具，也不带「必须先查」的规则，免得答成平台昨天的数；和平台比的照旧给。"""
         m = ask("三台一共用了多少电？1号比2号多多少？", [IMG], [final("见原文")], [see(PLATE)])[3]

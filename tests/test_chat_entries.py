@@ -195,6 +195,45 @@ class Round1(unittest.TestCase):
         for bad in ("附件结束", "程序附注", "〔附1-1〕）", "】〔附"):
             self.assertNotIn(bad, text.splitlines()[0])
 
+    def test_ranges_not_summed(self):
+        b = book(self.ROWS)
+        for x in ("到", "至", "~", "-", "……"):
+            self.assertEqual(b.fill(f"〔合计 附1-1 {x} 附1-5〕"), MISSING)
+        self.assertEqual(b.fill("〔合计 附1-1 附1-3 等〕"), MISSING)
+
+    def test_id_spelling(self):
+        self.check(book(self.ROWS), [(f"功率〔{x}〕", "功率37 kW") for x in ("附1–1", "附1‑1", "附1－1", "附件1-1")] + [("见〔附件1第1行〕", f"见{MISSING}"), ("10月〔附1-1〕", "10月37 kW"), ("甲〔附1-\n\n（内容不完整）", f"甲{MISSING}\n\n（内容不完整）")])
+
+    def test_units_disagree(self):
+        self.assertEqual(texts(book(table(["参数", "1#(kW)"], ["额定压力(MPa)", "0.8"], ["额定功率", "37"])))[1:], ["0.8", "37 kW"])
+        self.assertEqual(texts(book(table(["设备", "功率(kW)"], ["甲", "37"], ["设备", "台数"], ["乙", "2"]))), ["37 kW", "2"])
+
+    def test_small_convert(self):
+        self.assertIn("≈ 0.0051 kgf/cm²", book("压差 500 Pa").fill("〔换算 附1-1 公斤〕"))
+        self.assertIn("≈ 0.0444%", book("甲 0.004 kW，乙 9 kW").fill("〔百分比 附1-1 附1-2〕"))
+
+    def test_platform_unit(self):
+        b = book("37 kW")
+        b.add_known({"at": "2026-12-22 10:00", "points": [{"value": 1.5, "unit": "kW", "stats": {"kwh": 88}}]})
+        b.fill("现在 1.5 MW，压力 10 bar，电量 88 kWh，功率 1.5 kW")
+        self.assertEqual(b.own(), ["1.5 MW", "10 bar"])
+
+    def test_late_tool(self):
+        """开始写回答之后，超时的工具才回来：不再收。"""
+        b = book("37 kW")
+        b.fill("〔附1-1〕")
+        n = len(b.by_id)
+        b.add_platform(1, "kW")
+        b.add_known(99)
+        self.assertEqual((len(b.by_id), b.known), (n, set()))
+
+    def test_wide_row(self):
+        b = book(table([f"列{n}(kWh)" for n in range(60)], ["甲", *[str(n + 1000) for n in range(1, 60)]]))
+        b.fill("〔附1-90〕")
+        row = b.quotes()[0]["rows"][0]
+        self.assertEqual([c["on"] for c in row["cells"]], [False, False, True, False])
+        self.assertTrue(row["part_of_line"])
+
     def test_unpack_bad(self):
         for bad in (None, "", "空压机 37 kW", "{}", '{"v":1,"rows":[[1]],"cut":false}'):
             self.assertIsNone(unpack(bad))

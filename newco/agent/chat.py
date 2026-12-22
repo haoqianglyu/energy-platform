@@ -760,9 +760,12 @@ STATION_SQL = ("SELECT s.code, s.name, s.timezone, ARRAY(SELECT x FROM (SELECT o
                "FROM station s WHERE s.id = %(sid)s")
 
 
+EMPTY_ANSWER = "（模型没有给出回答）"   # 同 loop.py
+
+
 def file_answer(answer: str, silent: bool, files, turn: Turn, asked: str, need: bool, scrub) -> str:
     """带附件的回答：编号换成原文里的数，后面接固定的说明。说明只看查到了什么，不看模型说了什么。原文本身放在来源里（files.sources）。"""
-    out = chat_files.NO_WORDS if silent or answer.strip() in ("", AC.NO_DATA_TEXT) else files.book.fill(answer).rstrip()
+    out = chat_files.NO_WORDS if silent or answer.strip() in ("", AC.NO_DATA_TEXT, EMPTY_ANSWER) else files.book.fill(answer).rstrip()
     tail = []
     own = files.book.own(_HARMLESS)
     log.info("附件问答：引用 %d 条，自己写的数 %d 个，其中没有出处的 %d 个", len(files.book.cited), len(files.book.said(_HARMLESS)), len(own))   # 只记个数，不记内容

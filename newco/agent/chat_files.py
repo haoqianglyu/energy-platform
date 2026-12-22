@@ -155,9 +155,9 @@ def render(ex: dict) -> tuple[list[Row], bool]:
 
 
 def clip(rows: list[Row], room: int) -> tuple[list[Row], bool]:
-    """最多留 room 个字，只在行边界截。"""
+    """最多留 room 个字（算上编号），只在行边界截。"""
     for n, r in enumerate(rows):
-        room -= len(r.plain()) + 1
+        room -= len(r.plain()) + 1 + 8 * len(r.cells)   # 每格后面还要标编号，也占给模型的字数
         if room < -1:
             return rows[:n], True
     return rows, False
@@ -216,7 +216,7 @@ def read(q, ids, station_id: int, user_id: int, cfg, model, on_usage, left_s, ha
             continue
         if more or got[1]:
             res.notes.append(CUT_TEXT.format(name))
-        room -= sum(len(r.plain()) + 1 for r in rows)
+        room -= sum(len(r.plain()) + 1 + 8 * len(r.cells) for r in rows)
         res.ok.append((str(fid), name, kind == "image", rows))
     return res
 

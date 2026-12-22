@@ -13,7 +13,8 @@ const list = computed(() => props.sources.filter((s) => s.quote?.rows?.length).m
   const f = props.files.find((x) => x.id === s.attachment_id) || { name: s.name, state: 'expired' }
   return { ...s.quote, id: s.attachment_id, name: s.name, f, ok: !!f.url && (f.state || 'ok') === 'ok' }
 }))
-const place = (r) => [r.part, r.no && !r.part.startsWith('第') && `第 ${r.no} 行`].filter(Boolean).join(' · ')
+const flip = (id) => { const s = new Set(all.value); if (!s.delete(id)) s.add(id); all.value = s }
+const place = (r) => [r.part, r.no && !r.part.startsWith('第') && `第 ${r.no} ${!r.part && r.text != null ? '段' : '行'}`].filter(Boolean).join(' · ')
 </script>
 <template>
   <div v-if="list.length" class="space-y-2">
@@ -27,19 +28,19 @@ const place = (r) => [r.part, r.no && !r.part.startsWith('第') && `第 ${r.no} 
           <p class="font-medium">{{ q.image ? '从图片读出的文字，请对照图片' : '附件原文，以这个为准' }}</p>
           <p class="truncate text-xs text-muted-foreground" :title="q.name">{{ q.name }}</p>
         </div>
-        <Button v-if="q.ok" type="button" variant="link" class="h-auto shrink-0 p-0 text-[13px] max-[600px]:min-h-11" @click="$emit('view', q.f)">{{ q.image ? '看图片' : '打开' }}</Button>
+        <Button v-if="q.ok" type="button" variant="link" class="h-auto shrink-0 p-0 text-[13px] max-[600px]:min-h-11" :aria-label="`${q.image ? '看图片' : '打开'} ${q.name}`" @click="$emit('view', q.f)">{{ q.image ? '看图片' : '打开' }}</Button>
       </header>
       <ul class="divide-y">
         <li v-for="(r, i) in all.has(q.id) ? q.rows : q.rows.slice(0, HEAD)" :key="i" data-testid="ai-quote-row" class="px-3 py-1.5">
-          <p v-if="!q.image && place(r)" class="text-xs text-muted-foreground">{{ place(r) }}<template v-if="r.part_of_line">（这一段较长，只摆有关的几句）</template></p>
+          <p v-if="!q.image && place(r)" class="text-xs text-muted-foreground">{{ place(r) }}<template v-if="r.part_of_line">（{{ r.text != null ? '这一段较长，只摆有关的几句' : '这一行较长，只摆有关的几格' }}）</template></p>
           <p v-if="r.text != null" class="break-words">{{ r.text }}</p>
           <p v-else class="flex flex-wrap gap-x-4">
             <span v-for="(c, k) in r.cells" :key="k" class="min-w-0 break-words"><span v-if="c.head" class="text-muted-foreground">{{ c.head }}：</span><span :class="c.on && 'font-semibold'">{{ c.text }}</span></span>
           </p>
         </li>
       </ul>
-      <button v-if="q.rows.length > HEAD && !all.has(q.id)" type="button" data-testid="ai-quote-more" class="w-full border-t px-3 py-1.5 text-left text-primary hover:underline max-[600px]:min-h-11" @click="all = new Set([...all, q.id])">展开其余 {{ q.rows.length - HEAD }} 行</button>
-      <p v-else-if="q.more" class="border-t px-3 py-1.5 text-xs text-muted-foreground">还有 {{ q.more }} 行，{{ q.ok ? '打开附件看全部' : '附件已打不开' }}</p>
+      <button v-if="q.rows.length > HEAD" type="button" data-testid="ai-quote-more" :aria-expanded="all.has(q.id)" class="w-full border-t px-3 py-1.5 text-left text-primary hover:underline max-[600px]:min-h-11" @click="flip(q.id)">{{ all.has(q.id) ? '收起' : `展开其余 ${q.rows.length - HEAD} 行` }}</button>
+      <p v-if="q.more && (q.rows.length <= HEAD || all.has(q.id))" class="border-t px-3 py-1.5 text-xs text-muted-foreground">还有 {{ q.more }} 行，{{ q.ok ? '打开附件看全部' : '附件已打不开' }}</p>
     </section>
   </div>
 </template>

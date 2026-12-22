@@ -385,6 +385,7 @@ test('附件原文：图片和文件的标题不同，表格写成「列名：�
   await file.find('[data-testid=ai-quote-more]').trigger('click')
   expect(file.findAll('[data-testid=ai-quote-row]')).toHaveLength(5)
   expect(file.text()).toContain('还有 3 行')
+  expect(file.find('[data-testid=ai-quote-more]').text()).toBe('收起')
   expect(mount(Q, { props: { sources: [{ kind: 'attachment', attachment_id: 'z', name: 'z' }] } }).text()).toBe('')
 })
 

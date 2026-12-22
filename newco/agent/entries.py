@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import unicodedata
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
@@ -199,7 +200,8 @@ def cell_unit(row: Row, col: int, head: dict[int, str]) -> str:
     """光写了数的格用什么单位：本列表头 → 「单位」那一列 → 行名括号里的。认不出 → 空。"""
     h = head.get(col, "")
     if u := header_unit(h):
-        return u
+        other = header_unit(row.cells[0][1]) if row.cells[0][0] != col else ""
+        return u if not other or factor(other, u) == 1 else ""   # 行名写着 MPa、列头写着 kW：不知道听谁的
     if re.search(r"[(（\[【]", h):   # 表头有括号但不是认得的单位（「(×10³ kWh)」）：可能有倍数，不去别处找
         return ""
     name = re.sub(r"\s", "", nfkc(h))
@@ -251,10 +253,11 @@ def from_text(text: str) -> list[Row]:
 MISSING = "（见下方附件原文）"
 APART = "（原文）"
 CALC = {"差": "-", "合计": "+", "比值": "÷", "百分比": "÷", "换算": ""}
-_ID = r"(?:附\s*\d+\s*-\s*\d+|平\s*\d+|算\s*\d+)"   # 算N：算式套算式时里面那层的结果
+_DASH = r"[-‐‑‒–—－﹣]"
+_ID = rf"(?:附件?\s*\d+\s*{_DASH}\s*\d+|平\s*\d+|算\s*\d+)"   # 算N：算式套算式时里面那层的结果
 _OPEN, _CLOSE = r"[〔\[【｛{〈]", r"[〕\]】｝}〉]"
 _SIGN = r"(?:(?<![\d〕])[-−–—－+＋]|零下\s*|(?<!正)负)?"
-_HOLE = re.compile(rf"(?P<sign>{_SIGN})(?:{_OPEN}{{1,2}}\s*(?P<in>[^〔〕\n]{{0,8}}?{_ID}[^〔〕\n{{}}]{{0,400}}?|[^〔〕\n]{{0,8}}?{_ID})\s*{_CLOSE}{{1,2}}|(?P<bare>附\s?\d+\s?-\s?\d+(?!\d)))")   # 不带括号的只认「附1-7」：「预算 5000 元」「水平 0.7」不是编号
+_HOLE = re.compile(rf"(?P<sign>{_SIGN})(?:{_OPEN}{{1,2}}\s*(?P<in>[^〔〕\n]{{0,8}}?{_ID}[^〔〕\n{{}}]{{0,400}}?|[^〔〕\n]{{0,8}}?{_ID})\s*{_CLOSE}{{1,2}}|(?P<bare>附\s?\d+\s?{_DASH}\s?\d+(?!\d)))")   # 不带括号的只认「附1-7」：「预算 5000 元」「水平 0.7」不是编号
 # 编号后面模型自己又写的单位（去掉，以条目为准）。单个字的容易是别的词（「安全」「元件」「A 相」），后面得是标点或结尾才算
 _AFTER = re.compile(rf"\s*(?:[（(]\s*)?(?:(?![A-Za-z](?![A-Za-z³²/·%])|[一-鿿](?![一-鿿]))(?:{UNIT_RE.pattern})(?![A-Za-z一-鿿])|(?:千瓦时|兆瓦时|千瓦|兆瓦|兆帕|千帕|[万亿]元|(?=[A-Za-z]{{2}})(?:{UNIT_RE.pattern})(?![A-Za-z]))"
                     rf"|[万亿千百兆]\s*(?:{UNIT_RE.pattern})(?![A-Za-z])|(?:[A-Z]|[元度吨瓦帕万亿千百安伏])(?=\s*(?:[，。,;；、）)\n]|$)))\s*[)）]?")
@@ -264,6 +267,7 @@ _NU = rf"\**\s*{_NUM}\s*(?:%|{UNIT_RE.pattern}(?![A-Za-z]))?\**"
 _SELF = [(re.compile(rf"{_ONE}((?:\s*[+＋]\s*〔\s*{_ID}\s*〕)+)\s*[=＝≈]\s*{_NU}"), lambda m: "〔合计 " + " ".join([m[1], *re.findall(_ID, m[2])]) + "〕"),
          (re.compile(rf"{_ONE}\s*[-−–－]\s*{_ONE}\s*[=＝≈]\s*{_NU}"), lambda m: f"〔差 {m[1]} {m[2]}〕"),
          (re.compile(rf"{_ONE}\s*[÷/]\s*{_ONE}\s*(?:[×*]\s*100\s*%?\s*)?[=＝≈]\s*{_NU}"), lambda m: f"〔{'百分比' if '%' in m[0] else '比值'} {m[1]} {m[2]}〕")]
+_LEFT = re.compile(r"〔[^〔〕\n]*[附平算][^〔〕\n]*\d[^〔〕\n]*〕")   # 样子像编号、但认不出来的
 _NEST = re.compile(r"(〔[^〔〕\n]*)〔([^〔〕\n]*)〕(?=[^〔〕\n]*(?:〔[^〔〕\n]*〕[^〔〕\n]*)*〕)")   # 〔百分比 附1-1 〔合计 附1-1 附1-2〕〕
 _TAIL_NUM = re.compile(rf"(?<![\d.])({_NUM})\s*(%|{UNIT_RE.pattern})?$")
 _AGAIN = re.compile(rf"\s*(?:[=＝]\s*{_NU}|[（(]\s*({_NUM})\s*(?:%|{UNIT_RE.pattern})?\s*[)）])")
@@ -281,6 +285,7 @@ class Book:
     def __init__(self, files):
         self.files, self.by_id, self.cited, self.heads = files, {}, [], []
         self.plat: list[Entry] = []
+        self.lock, self.closed = threading.Lock(), False       # 工具在线程池里跑：开始写回答之后（fill），迟到的结果不再收
         self.done: list[tuple[Decimal, str]] = []              # 程序算出来的结果
         self.known: set[tuple[Decimal, str]] = set()                       # 平台工具结果、用户问题里出现过的数（add_known）
         self.stray = ""                                        # 换完之后，模型自己写的那部分（占位符都去掉）：评测数「占位符之外的数字」用
@@ -338,15 +343,19 @@ class Book:
 
     def add_platform(self, value, unit: str) -> str:
         """平台工具结果里的一个数 → 编号。"""
-        num = show(Decimal(str(value)))
-        e = Entry(f"平{len(self.plat) + 1}", join(num, unit), num=Decimal(str(value)), unit=unit)
-        self.plat.append(e)
-        self.by_id[e.id] = e
+        num = Decimal(str(value))
+        with self.lock:
+            e = Entry(f"平{len(self.plat) + 1}", join(show(num), unit), num=usable(num), unit=unit)
+            if not self.closed:
+                self.plat.append(e)
+                self.by_id[e.id] = e
         return e.id
 
     # ------------------------------------------------------------------ 换占位符
     def fill(self, answer: str) -> str:
         """模型的话里的编号换成条目里的值；算式换成算好的结果；编号不存在、写坏了 → MISSING。只换一遍，换上去的字不再看。"""
+        with self.lock:
+            self.closed = True
         answer = re.sub(r"[ \t\u3000\xa0]{2,}", " ", answer)
         answer = re.sub(r"\s*\n\s*\n\s*", "\n\n", answer) if len(answer) < 20000 else answer[:20000]
         for rx, to in _SELF:
@@ -369,6 +378,7 @@ class Book:
                 before = "、"
             before, wrapped = self._merge(before, got, num, answer[at:at + 1])
             at += wrapped
+            before = _LEFT.sub(MISSING, before)
             stray.append(before)
             if re.search(r"(?:^|\n)\s*\d+[.．]$", before):
                 before += " "
@@ -381,7 +391,8 @@ class Book:
             if _STICKY.match(answer, at) and not _HOLE.match(answer, at):
                 got += APART
             out += [before.translate({ord("〔"): None, ord("〕"): None}), got]
-        rest = re.sub(r"〔[^〕]*$", MISSING, answer[at:])   # 被截断的半个编号
+        rest = re.sub(r"〔[^〕\n]*(?=\n|$)", MISSING, answer[at:])   # 被截断的半个编号
+        rest = _LEFT.sub(MISSING, rest)
         stray.append(rest)
         self.stray = "\n".join(stray)
         self._link()
@@ -431,6 +442,8 @@ class Book:
     # ------------------------------------------------------------------ 模型自己写的数
     def add_known(self, v, unit: str = "") -> None:
         """平台工具结果、用户的问题里出现过的数（带单位，不知道单位的记空）：模型照着写不算自己编的。"""
+        if self.closed:
+            return
         if isinstance(v, dict):
             unit = v["unit"] if isinstance(v.get("unit"), str) else unit
             for k, x in v.items():
@@ -442,7 +455,8 @@ class Book:
         elif isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf"):
             self.known.add((abs(Decimal(str(v))), unit))
         elif isinstance(v, str):
-            self.known |= {(abs(dec(m[1])), m[2] or m[3] or "") for m in _SAID.finditer(nfkc(v))}
+            v = re.sub(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}:\d{2}(?::\d{2})?", " ", nfkc(v))   # 时间不是读数
+            self.known |= {(abs(dec(m[1])), m[2] or m[3] or "") for m in _SAID.finditer(v)}
 
     def said(self, harmless=()) -> list[tuple[str, Decimal, str, str]]:
         """模型没用编号、自己写的数：[(原话, 数, 单位, 认不出的单位)]。harmless = 不算读数的写法（日期、序号）。计数（3 条、2 台）和不带单位的一位数不算。"""
@@ -481,17 +495,19 @@ class Book:
 
     def _value(self, inner: str) -> tuple[str, Decimal | None, bool] | None:
         """占位符里的内容 → (换成什么, 其中的数, 是不是算出来的)；不是引用、编号不存在 → None。"""
-        ids = [re.sub(r"\s", "", x) for x in re.findall(_ID + r"(?!\d)", inner)]
+        ids = [re.sub(_DASH, "-", re.sub(r"\s", "", x)).replace("附件", "附") for x in re.findall(_ID + r"(?!\d)", inner)]
         head = re.split(_ID, inner, maxsplit=1)[0].strip(" :：")
         es = [self.by_id.get(i) for i in ids]
         if not ids or None in es:
             return None
-        if head and head not in CALC:
+        if head and head not in CALC or head and head != "换算" and re.split(_ID, inner)[-1].strip(" ，,、；;。"):
             return None
         self.cited += [e for e in es if e not in self.cited]
         if not head:
             rest = re.sub(_ID, "", inner)
             return ("、".join(e.text for e in es), es[0].num if len(es) == 1 else None, False) if re.fullmatch(r"[\s、，,和;；]*", rest) else None
+        if any(not re.fullmatch(r"[\s、，,;；+＋和与跟]*", x) for x in re.split(_ID, inner)[1:-1]):   # 「合计 附1-2 到 附1-24」：不能只加头尾
+            return None
         tail = re.split(_ID, inner)[-1].strip(" ，,到成为换算→>")
         had = len(self.done)
         try:
@@ -566,6 +582,10 @@ class Book:
     def _show(self, k: int, i: int, on: set) -> dict:
         r, head = self.files[k][3][i], self.heads[k][i]
         base = {"part": r.part, "no": r.no}
+        if r.text is None and len(r.plain()) > QUOTE_LINE:   # 列很多、某格很长：摆第一格、用到的那几格和前后各一格，都是整格
+            near = {c + d for (j, c) in on if j == i for d in (-1, 0, 1)}
+            keep = [x for n, x in enumerate(r.cells) if n == 0 or x[0] in near or not near and n < 6]
+            return {**base, "part_of_line": True, "cells": [{"head": head.get(c, ""), "text": t, "on": (i, c) in on} for c, t, _ in keep]}
         if r.text is None:
             return {**base, "cells": [{"head": head.get(c, ""), "text": t, "on": (i, c) in on} for c, t, _ in r.cells]}
         if len(r.text) <= QUOTE_LINE:
