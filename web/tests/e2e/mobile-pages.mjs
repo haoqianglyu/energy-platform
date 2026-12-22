@@ -134,6 +134,7 @@ export const PAGES = [
   // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },
   { app: 'admin', path: '/overview', name: '管理 运营概览' },
+  { app: 'admin', path: '/overview', name: '管理 运营概览 系统状态有问题', storage: { mock_ops: 'crit' } },
   { app: 'admin', path: '/agents', name: '管理 服务商' },
   { app: 'admin', path: '/projects', name: '管理 项目', viewports: W360, ready: '[data-testid^=project-row-]', strict: ['[data-testid=projects-table]'] },   // 阶段等并进项目格，表不用横滑
   { app: 'admin', path: '/projects', name: '管理 项目·排序后打开操作菜单', viewports: W360, ready: '[role=menu]', strict: ['[data-testid=projects-table]'], steps: [{ click: '[data-testid=sort-name]' }, { click: '[data-testid^=project-menu-]' }] },

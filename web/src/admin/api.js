@@ -109,6 +109,7 @@ export const api = {
   devices: (params = {}) => req('GET', `/admin/devices?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}
   gateways: (params = {}) => req('GET', `/admin/gateways?${qs(params)}`),   // 页码分页 {items, page, page_size, total, counts, stale_s}；counts 不受 status / q 影响
   overview: () => req('GET', '/admin/overview'),
+  systemStatus: () => req('GET', '/admin/system/status'),   // 平台自检，只给平台管理员
   setRetention: (id, days, confirm) => req('PATCH', `/admin/projects/${id}/retention`, { days, confirm }),
   setAddress: (id, address, cityCode) => req('PATCH', `/admin/projects/${id}/address`, { address, city_code: cityCode }),   // 改项目地址（开关 ADMIN_STATION_ADDRESS_EDIT）
   setProjectName: (id, name) => req('PATCH', `/admin/projects/${id}/name`, { name }),   // 改项目名称（权限、开关同改地址）

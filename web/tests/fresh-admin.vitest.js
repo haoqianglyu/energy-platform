@@ -6,12 +6,14 @@ import { createRouter, createMemoryHistory } from 'vue-router'
 
 const T = Date.parse('2026-12-18T02:00:00Z'), iso = (ago) => new Date(T - ago * 1000).toISOString()
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: {
-  overview: vi.fn(), stations: vi.fn(async () => []), projects: vi.fn(async () => ({ items: [], total: 0 })),
+  overview: vi.fn(), systemStatus: vi.fn(async () => ({ state: 'ok', age_s: 60, checks: [{ id: 'disk', level: 'ok', used_pct: 40 }] })), stations: vi.fn(async () => []), projects: vi.fn(async () => ({ items: [], total: 0 })),
   devices: vi.fn(async () => ({ items: [], total: 0, facets: { kind: {}, station_id: {} } })),
   gateways: vi.fn(async () => ({ items: [], total: 0, counts: { online: 1, offline: 0, pending: 0 }, stale_s: 15 })) } }))
 vi.mock('echarts/core', () => ({ use() {}, init: () => ({ setOption() {}, dispose() {}, resize() {}, on() {}, getZr: () => ({ on() {} }) }) }))
 import { api } from '../src/admin/api.js'
 import { noteServerDate, resetServerClock } from '../src/lib/fresh.js'
+import { me } from '../src/admin/me.js'
+import { fixtureMe } from './admin-me-fixtures.mjs'
 import Overview from '../src/admin/views/Overview.vue'
 import Devices from '../src/admin/views/Devices.vue'
 import Gateways from '../src/admin/views/Gateways.vue'
@@ -31,6 +33,20 @@ beforeEach(() => {
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })
 })
 afterEach(() => { w?.unmount(); w = null; vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
+
+describe('运营概览的系统状态卡', () => {
+  const OV = { summary: {}, alarms: { days: [], top: [] }, gateways: { days: [] }, licenses: { soonest: [] }, projects: { by_status: [] } }
+  afterEach(() => { me.value = null })
+  it('平台管理员看得到，点刷新一起重取；服务商看不到、也不去取', async () => {
+    api.overview.mockResolvedValue({ generated_at: iso(1), ...OV }); api.systemStatus.mockClear()
+    me.value = fixtureMe('platform_admin'); await at(Overview)
+    expect(w.find('[data-testid="ops"]').exists()).toBe(true); expect(api.systemStatus).toHaveBeenCalledTimes(1)
+    await w.find('[data-testid="ov-refresh"]').trigger('click'); await settle(); expect(api.systemStatus).toHaveBeenCalledTimes(2)
+    w.unmount(); api.systemStatus.mockClear()
+    me.value = fixtureMe('agent_admin'); await at(Overview)
+    expect(w.find('[data-testid="ov-summary"]').exists()).toBe(true); expect(w.find('[data-testid="ops"]').exists()).toBe(false); expect(api.systemStatus).not.toHaveBeenCalled()
+  })
+})
 
 describe('管理平台的多久前', () => {
   it('运营概览：按后端生成时间', async () => {

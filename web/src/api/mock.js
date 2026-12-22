@@ -582,6 +582,7 @@ export function mockAdmin(method, path, body, me) {
   MQ = new URLSearchParams(path.split('?')[1] || '')
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
+  if (p === '/admin/system/status' && method === 'GET') return opsStatusApi(me)
   { const r = twinApi(method, p, q, body, me, { stationOf: (id) => projDb.stations.find((s) => s.id === id), layout: mockTwinLayout, live: mockTwinLive }); if (r) return r }   // 孪生图页签（PR-6）
   { const ss = me?.scopes || [], plat = ss.some((s) => s.kind === 'platform'), ags = new Set(ss.map((s) => s.agent?.id).filter(Boolean))   // 自动化规则（R6）；客户侧的站和孪生图页签一样只用 31
     const r = rulesApi(method, p, q, body, me, (sid) => { const st = projDb.stations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent_id) || (me?.customer_side && sid === 31)) }); if (r) return r }
@@ -861,6 +862,19 @@ function licensesApi(method, p, body, me, seesSt) {
   }
   return err(404, 'Not Found')
 }
+// 系统状态（GET /api/admin/system/status）：平台自检。localStorage 的 mock_ops 可切 ok / warn / crit / stale / absent 看各种样子
+function opsStatusApi(me) {
+  if (me?.caps?.projects?.scope !== 'platform') return err(403, 'platform admins only')
+  const mode = globalThis.localStorage?.getItem('mock_ops') || 'ok', bad = mode === 'crit' || mode === 'stale'
+  if (mode === 'absent') return { status: 200, json: { state: 'absent', checks: [] } }
+  const age = mode === 'stale' ? 7200 : 130
+  return { status: 200, json: { state: mode, age_s: age, checked_at: new Date(Date.now() - age * 1000).toISOString(), checks: [
+    { id: 'disk', level: mode === 'ok' ? 'ok' : 'warn', used_pct: mode === 'ok' ? 41 : 83, inode_pct: 6 }, { id: 'memory', level: 'ok', available_pct: 38 },
+    { id: 'db', level: 'ok', up: 1, connections: 11, max_connections: 30, size_mb: 5320 }, { id: 'ingest', level: bad ? 'crit' : 'ok', gateways: 6, silent: bad ? 6 : 1, last_min: bad ? 25 : 0 },
+    { id: 'backup', level: 'ok', hours: 7, failed: 0 },
+    { id: 'containers', level: bad ? 'crit' : 'ok', running: 14, restarts_15m: bad ? 4 : 0, down: bad ? ['ingest'] : [], restarted: bad ? ['ingest'] : [] }] } }
+}
+
 // 运营概览（GET /api/admin/overview）：列表数字从同一份模拟数据算（点过去筛出来的条数一致），趋势用确定性伪随机凑 30 天
 function overviewApi(me) {
   if (!['platform', 'agent'].includes(me?.caps?.overview?.scope)) return err(403, 'no read access to overview')
