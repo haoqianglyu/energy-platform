@@ -65,14 +65,15 @@ class World:
         self.tz = ZoneInfo(self.st["tz"])
         self.now = datetime.now(self.tz)
         self.midnight = self.now.replace(hour=0, minute=0, second=0, microsecond=0)
-        self.devs = [devfind.Device(id=d["id"], code=d["code"], name=d["name"], aliases=tuple(d["aliases"]), type_name=d["type_name"],
+        ids = {d["code"]: d["id"] for d in w["devices"]}
+        self.devs = [devfind.Device(id=d["id"], measures=ids.get(d.get("machine")), code=d["code"], name=d["name"], aliases=tuple(d["aliases"]), type_name=d["type_name"],
                                     model=tuple(d["model"]), area_path=tuple(d["area"])) for d in w["devices"]]
         self.names = {d["code"]: d["name"] for d in w["devices"]}
         self.machine = {d["code"]: d["machine"] for d in w["devices"] if d.get("machine")}   # 电表 → 它计量的设备
 
     def find(self, q: str) -> dict:
-        cands = devfind.find(q, self.devs)
-        return {"status": devfind.verdict(cands), "candidates": [
+        status, cands = devfind.pick(q, self.devs)
+        return {"status": status, "candidates": [
             {"device_id": c.device.id, "code": c.device.code, "name": c.device.name, "type_name": c.device.type_name,
              "area": list(c.device.area_path), "aliases": list(c.device.aliases), "score": c.score, "reasons": []} for c in cands]}
 
@@ -128,7 +129,8 @@ class World:
                 pts = [pt("p_total", self.w["kw"][c], "kW"), pt("energy_imp_kwh", self.w["reading"][c], "kWh")]
             pts += [pt(p.split(":")[1], v, "MPa") for p, v in self.w["pressure"].items() if p.startswith(c + ":")]
             devices.append({"code": c, "name": d["name"], "type_name": d["type_name"], "points": pts,
-                            **({"machine": {"code": d["machine"], "state": self.w["state"][d["machine"]]}} if d.get("machine") else {})})
+                            "machine": {"code": d["machine"], "state": self.w["state"][d["machine"]]} if d.get("machine") in self.w["state"] else None,   # 只有空压机的电表带运行状态
+                            "measures": {"code": d["machine"], "name": self.names[d["machine"]]} if d.get("machine") else None})
         return {"station": {"code": self.st["code"], "name": self.st["name"]}, "ts": ts, "devices": devices,
                 "process": {"total_kw": round(sum(self.w["kw"].values()), 2), "p_tank": self.w["pressure"]["ai8-01:p_tank"],
                             "p_outlet": self.w["pressure"]["ai8-01:p_outlet"]}}
@@ -210,7 +212,8 @@ def run_case(w: dict, case: dict, cfg: AgentCfg, real: bool) -> dict:
     today = world.midnight.date()
     pick_cand, picked = None, None
     if case.get("pick"):
-        pick_cand = next(c for c in world.find(case["pick"]["term"])["candidates"] if c["code"] == case["pick"]["code"])
+        d = next(d for d in w["devices"] if d["code"] == case["pick"]["code"])   # 上一轮列过的候选（现在同编号的电表不再列出来，仍要能接着答）
+        pick_cand = {"device_id": d["id"], **{k: d[k] for k in ("code", "name", "type_name", "area", "aliases")}, "score": 0.5}
         pick_cand, picked = {**pick_cand, "term": case["pick"]["term"]}, pick_cand["device_id"]
     q = Queue(world, pick_cand)
     question = fill(case["question"], today)

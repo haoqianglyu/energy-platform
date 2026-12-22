@@ -55,6 +55,23 @@ export const deviceLabel = (c) => {
 }
 /** 区域路径：数组用「 / 」连 */
 export const areaText = (a) => (Array.isArray(a) ? a : [a]).filter(Boolean).join(' / ')
+
+export const PICK_TEXT = '找到几台可能的设备，请点选你问的是哪一台'
+export const PICK_NEAR_TEXT = '本站没有完全对得上的设备，下面是相近的，请点选你问的是哪一台'   // 同后端 newco/agent_chat.py
+const sameName = (c) => String(c.name || '').replace(/[#＃]/g, '号').replace(/\s+/g, '')
+/** 候选的两行字：名称一样（「1# 空压机」和「1号空压机」也算）的，把不同的地方（区域，其次类型）提到第一行；都一样就说明只有位号不同 */
+export function pickRows(cands) {
+  const names = cands.map(sameName)
+  return cands.map((c, i) => {
+    const twins = cands.filter((x, j) => j !== i && names[j] === names[i])
+    const area = areaText(c.area)
+    const sub = [area || '未分区域', c.type_name]
+    if (!twins.length) return { title: deviceLabel(c), sub: sub.filter(Boolean).join(' · ') }
+    const diff = [[area, (x) => areaText(x.area)], [c.type_name, (x) => x.type_name]].find(([v, get]) => v && twins.every((x) => get(x) !== v))?.[0]
+    if (!diff) sub.push('名称相同，看位号区分')
+    return { title: deviceLabel(diff ? { ...c, name: `${c.name} · ${diff}` } : c), sub: sub.filter(Boolean).join(' · ') }
+  })
+}
 // agent 写的是站本地「YYYY-MM-DD HH:MM」，原样显示；带时区的时间戳按北京时间显示
 const t16 = (s) => (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(s)) ? String(s) : bjMinute(s, String(s)))
 /** 数据来源的时间：start–end，或某个时刻 */

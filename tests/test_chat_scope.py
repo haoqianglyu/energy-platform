@@ -303,7 +303,7 @@ class PromptAndConfig(unittest.TestCase):
         with mock.patch.object(prompts, "_now", return_value="T"):
             off, on = prompts.chat_prompt(CODE, NAME), prompts.chat_prompt(CODE, NAME, scope=True)
         with open("tests/fixtures/agent-prompt-chat-87121461.txt", encoding="utf-8") as f:
-            self.assertEqual(off, f.read())                                     # 合并前（87121461）的输出，逐字相同
+            self.assertEqual(off, f.read())                                     # 逐字钉住（最初取自 87121461；12-22 加了「数取自哪块电表」「位数照抄」两句）
         self.assertTrue(on.startswith(off))                                     # 关着时的提示词原样在前面，只在末尾加
         self.assertIn(AC.SCOPE_TEXT, on[len(off):])
         self.assertIn(AC.MIXED_TAIL, on[len(off):])

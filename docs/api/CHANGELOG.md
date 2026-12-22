@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-22 · 问 AI 找设备更直接
+
+- `GET /api/sites/{site}/devices/find`：形状不变，判断变了。说了设备类型（空压机、冷机、水泵……）时只给这类设备，不给计量它的电表；全站该类型只有一台、或只说编号而只有一台对得上时 `unique`（以前 `ambiguous`）。编号对不上的照旧 `ambiguous`。
+- `GET /api/realtime` 的 `devices[]` 多 `measures`：这台设备计量的是哪台（`{code, name}`，没有为 null），不限空压机（`machine` 仍只有空压机的电表带）。只加字段。
+
 ## 2026-12-20 · 改项目名称（开关 `ADMIN_STATION_ADDRESS_EDIT`，和改地址同一个，默认 0）
 
 - 新增 `PATCH /api/admin/projects/{id}/name`（`{"name"}`）：谁能改和改项目地址相同（平台管理员改任意项目，服务商管理员只改本服务商名下的）。去掉首尾空白后 1–100 字、不能换行，否则 400；允许重名（同登记）。返回改后的项目详情。和现值相同不写库、不记审计；改了记操作日志 `station.rename`（`station_code`、`from_name`、`to_name`）。站码和登记单不变。开关关时 404。

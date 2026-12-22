@@ -214,6 +214,29 @@ class DevFindDbTest(unittest.TestCase):
         self.assertEqual(self.find("lengqueshuibeng")["candidates"][0]["device_id"], self.pump)
         self.assertEqual(self.find("GA37")["status"], "ambiguous")                         # 两台同型号
 
+    def test_type_only_and_its_meter(self):
+        """只有一台水泵、另有计量它的电表：说「水泵」直接认水泵，不列电表；实时接口的电表卡片带 measures（不只空压机），问答据此取数。
+        计量对象指到别站的不带出来。"""
+        st = self.station()
+        pump = self.dev(st, "p-1", "冷却水泵", "pump")
+        meter = self.dev(st, "m-1", "冷却水泵电表", "power_meter")
+        stray = self.dev(st, "m-2", "照明电表", "power_meter")
+        for did, target in ((meter, pump), (stray, self.other)):
+            self.su.execute("UPDATE device SET measures_device_id = %s WHERE id = %s", (target, did))
+            self.su.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, 'p_total', 'kW')", (self.tenant, did))
+        for q, want in (("水泵", pump), ("那台水泵", pump), ("水泵电表", meter)):
+            with self.subTest(q=q):
+                out = self.find(q, st)
+                self.assertEqual((out["status"], out["candidates"][0]["device_id"]), ("unique", want))
+        self.assertEqual([c["device_id"] for c in self.find("水泵", st)["candidates"]], [pump])
+        from fastapi.testclient import TestClient
+        cl = TestClient(api.app)
+        cl.cookies.set(self.auth.COOKIE, self.tokens["platform-admin"])
+        r = cl.get("/api/realtime", params={"station_id": st["id"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual({d["code"]: (d["machine"], d["measures"]) for d in r.json()["devices"]},
+                         {"m-1": (None, {"code": "p-1", "name": "冷却水泵"}), "m-2": (None, None)})
+
     def test_learned_alias_counts(self):
         self.assertEqual(self.find("东边那台")["status"], "none")
         self.alias(self.ac1, "东边那台", "learned")

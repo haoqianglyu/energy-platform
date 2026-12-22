@@ -1273,7 +1273,7 @@ def _realtime(st: dict) -> dict:
             "SELECT d.id, d.code, d.name, d.kind, d.device_type, d.model, d.rated, d.gateway_id, m.code, m.name, m.rated, m.kind "
             # 已移出项目的设备（device.status = retired，行和历史保留）不上实时页：不占设备卡片，也不计入摘要和总功率（P1-06）
             # 被计量的机器自己已移出时也不带出来（否则电表卡片还挂着它的运行状态，「运行台数」会比「共几台」多）
-            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id AND m.status <> 'retired' "
+            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id AND m.station_id = d.station_id AND m.status <> 'retired' "
             "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY d.id",
             (st["id"],)).fetchall()
         pts = c.execute(
@@ -1344,7 +1344,8 @@ def _realtime(st: dict) -> dict:
         out_devs.append({"code": code, "name": name, "kind": kind, "kind_name": KIND_NAME.get(kind, kind),
                          "device_type": dtype, "type_name": _type_name(dtype, kind),
                          "model": model, "gateway": gwid, "gateway_online": gon, "status": dst, "status_text": txt,
-                         "last_good": last_good, "machine": mach, "points": rows,
+                         "last_good": last_good, "machine": mach, "measures": {"code": mcode, "name": mname} if mcode else None,
+                         "points": rows,
                          "n_over": n_over})
     rank = {"offline": 0, "warn": 1, "ok": 2, "pending": 3}
     out_devs.sort(key=lambda d: rank[d["status"]])

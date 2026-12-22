@@ -25,9 +25,10 @@ from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from .. import agent_chat as AC
+from .. import devfind
 from ..device_types import KEYS as _KEYS
 from ..energy import E_KEY
-from . import scope
+from . import scope, units
 from .taskq import QueueSpec, Task, TaskQueue
 from .tools import timeutil as tu
 from .tools.base import Registry, Tool, ToolError
@@ -194,7 +195,6 @@ def op_answer(answer: str, replaced: bool) -> str:
 def other_site(question: str, name: str, others: list[str]) -> bool:
     """问题问的是别的站或所有站：说了「所有站」这类词、说了本租户别的站名 / 站码，或「N号…站」的编号和本站名不同
     （「看一下站内压力」「一站式」没有明确站名，不算）。"""
-    from .. import devfind
     k, own = devfind.key(question), devfind.key(name)
     rest = k.replace(own, "") if own else k
     if ALL_SITES_RE.search(question) or any(len(o) >= 2 and o != own and o in rest for o in map(devfind.key, others)):
@@ -270,7 +270,6 @@ def fix_codes(text: str, names: dict[str, str]) -> str:
     只有一台对得上才算）→ 整段换成那台的「名称（位号）」（位号写错、照抄提示词例子的都纠正；括号里已是正确写法时结果不变，
     后面 tag_devices 也不会再套一层）。对不上、或括号内容不像位号（380V、24h、m3、T1、GA37VSD、估算）→ 一律不动。
     names = 位号 → 名称。"""
-    from .. import devfind
     keys, core = {}, {}
     for c, n in names.items():
         keys.setdefault(devfind.key(n), set()).add(c)
@@ -350,11 +349,13 @@ class Turn:
     def __init__(self, station_id: int, code: str, picked: int | None, tz: str = tu.TZ):
         self.station_id, self.code, self.picked, self.tz = station_id, code, picked, tz
         self.devices: dict[str, str] = {}          # 位号 → 名称
+        self.meters: dict[str, str] = {}           # 计量本轮设备的那些设备（电表、变频器）位号 → 名称
         self.via: dict[str, str] = {}              # 计量本轮设备的电表位号 / 测点 id → 被计量设备的位号
         self.points: list[str] = []                # 本轮设备可用的测点 id（自己的 + 计量它的电表的），测点被拒时列给模型
         self.hinted: list[str] = []                # 测点被拒时错误信息里列过的测点 id（续问用）
         self.names: dict[str, str] = {}            # 本轮候选、工具结果里见过的本站设备 位号 → 名称（回答里的位号按它纠正）
         self.pick: list[dict] | None = None        # need_pick 时的候选
+        self.near = False                          # need_pick 的候选里没有一台完全对得上（编号或类型不同）
         self.sources: list[dict] = []
         self.tools: list[dict] = []
         self.halt: str | None = None               # need_pick / cap / gone
@@ -403,6 +404,7 @@ class Turn:
         if hit is None:
             with self.lock:
                 self.pick, self.halt = items, self.halt or "need_pick"
+                self.near = devfind.loose(q, d.get("candidates") or [])
             return {"status": "need_pick", "note": "程序会请用户在候选里点选；不要再调用工具，也不要回答"}
         return self.pin(hit)
 
@@ -418,7 +420,7 @@ class Turn:
         return self._attach(res, rt)
 
     def _attach(self, res: dict, rt: dict) -> dict:
-        """找到的设备补上它自己的测点和「计量它的电表」（实时接口里电表卡片的 machine = 它，或测点的 measures = 它）；
+        """找到的设备补上它自己的测点和「计量它的电表」（实时接口里设备卡片的 machine / measures = 它，或测点的 measures = 它）；
         电表的这些测点算作这台设备的（allowed 放行），来源里也记在这台设备名下。"""
         code = res["device"]["code"]
         own, meters = [], []
@@ -426,10 +428,11 @@ class Turn:
             ids = [f"{dv.get('code')}:{p.get('key')}" for p in dv.get("points") or []]
             if dv.get("code") == code:
                 own = ids
-            elif (dv.get("machine") or {}).get("code") == code:
+            elif code in ((dv.get("machine") or {}).get("code"), (dv.get("measures") or {}).get("code")):
                 meters.append({"code": dv["code"], "name": dv.get("name"), "points": ids})
                 with self.lock:
                     self.via[dv["code"]] = code
+                    self.meters[dv["code"]] = dv.get("name") or dv["code"]
             elif pts := [i for i, p in zip(ids, dv.get("points") or []) if (p.get("measures") or {}).get("code") == code]:
                 meters.append({"code": dv["code"], "name": dv.get("name"), "points": pts})
                 with self.lock:
@@ -439,7 +442,7 @@ class Turn:
             self.points += [p for p in own + [i for m in meters for i in m["points"]] if p not in self.points]
         if meters:
             res["measured_by"] = meters
-            res["note"] += "；它的功率 / 电量等在 measured_by 列出的电表测点上，直接用这些测点 id 查，不要自己拼测点名"
+            res["note"] += "；它的功率 / 电量等在 measured_by 列出的电表测点上（它自己有功率测点的用自己的），直接用这些测点 id 查，不要自己拼测点名"
         elif not own:
             res["note"] += "；这台设备在平台上没有测点"
         return res
@@ -463,7 +466,7 @@ class Turn:
                     rng = [tu.fmt(x) for x in tu.resolve(kw.get("hours"), kw.get("start"), kw.get("end"), max_days=90)]
                 except ToolError:
                     pass
-            v = self.only_found(t.name, t.fn(**kw))
+            v = units.tidy_result(t.name, self.only_found(t.name, t.fn(**kw)))
             self.add_source(t.name, v, rng)
             self.see(v)
             return v
@@ -480,11 +483,25 @@ class Turn:
         ② 本轮确定了设备、按设备查过测点（实时 / 历史 / 按天，测点不全是站级 site:*），但没有一条来源记在这台设备名下
            （总览成功 + 设备测点失败时模型照样会编数）。"""
         if not self.sources:
-            return has_figures(answer, self.devices)
+            return has_figures(answer, {**self.meters, **self.devices})
         dev_query = any(t["name"] in POINT_TOOLS and (not isinstance(t.get("args"), dict) or not t["args"].get("points")
                                                        or any(not str(p).startswith("site:") for p in t["args"]["points"]))
                         for t in self.tools)
         return bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources)
+
+    def meter_note(self, answer: str) -> str:
+        """回答里的数是从计量它的电表来的、又没提这块表 → 末尾补一句「功率取自……」。按实际取到值的测点算，不看模型怎么说。"""
+        got: dict[str, set[str]] = {}
+        for s in self.sources:
+            for c, k in (p.split(":", 1) for p in s.get("points") or []):
+                if c in self.meters and c not in self.devices and k in (E_KEY, "p_total"):
+                    got.setdefault(c, set()).add("电量" if k == E_KEY or s["label"] == SOURCE_LABELS["get_daily"]
+                                                 else "功率" if s["label"] == SOURCE_LABELS["get_realtime"] else "功率、电量")
+        rest = {c: w for c, w in got.items() if not re.search(rf"(?<![{CODE_CH}]){re.escape(c)}(?![{CODE_CH}])", answer)}
+        if not rest:
+            return answer
+        what = "、".join(w for w in ("功率", "电量") if any(w in x for x in rest.values()))
+        return f"{answer.rstrip()}\n{what}取自{'、'.join(device_label(self.meters[c], c) for c in rest)}。"
 
     def retry_points(self, answer: str) -> list[str]:
         """测点被拒、错误信息里给过可用测点，模型却没重查就作答（回答要换成固定句、本轮设备名下没有来源）→ 给续问用的测点。"""
@@ -616,7 +633,7 @@ def gap_min(gaps) -> float:
 def chat_registry(api: SiteLock, turn: Turn, cfg) -> Registry:
     """问答的工具集：没有 list_sites；计算类只在本站配了计算参数时给；全部包一层 turn.guard；另加 find_device。"""
     from .tools import compressor, data
-    tools = [t for t in data.build(api, cfg.sites) if t.name != "list_sites"]
+    tools = [t for t in data.build(api, cfg.sites, units.tidy) if t.name != "list_sites"]
     if (cfg.sites.get(turn.code) or {}).get("kind"):
         tools += compressor.build(api, cfg.sites)
     reg = Registry()
@@ -856,7 +873,7 @@ class Answerer:
         reg = chat_registry(lock, turn, self.cfg)
         agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s()),
                       lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None), halt=lambda: turn.halt is not None)
-        post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.devices),  # noqa: E731
+        post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), {**turn.meters, **turn.devices}),  # noqa: E731
                                      (name, code), others or [])
         try:   # keep_history：续问时接着同一个对话
             res = agent.ask(question, on_event=on_event, keep_history=True)
@@ -877,7 +894,7 @@ class Answerer:
         elif turn.halt == "cap" and res.stop == "halt":   # 超上限那一轮已是最终回答的，照常给
             q.finish(task.id, "refused", answer=AC.REFUSED_TEXT, sources=[], **usage)
         elif turn.halt == "need_pick":
-            q.finish(task.id, "need_pick", answer=AC.PICK_TEXT if turn.pick else AC.NOT_FOUND_TEXT, candidates=turn.pick,
+            q.finish(task.id, "need_pick", answer=(AC.PICK_NEAR_TEXT if turn.near else AC.PICK_TEXT) if turn.pick else AC.NOT_FOUND_TEXT, candidates=turn.pick,
                      sources=[], **usage)
         elif res.stop in ("model_error", "timeout"):   # 原始错误文本不进库
             q.finish(task.id, "failed", fail_reason="internal" if res.stop == "model_error" else "timeout", **usage)
@@ -886,11 +903,14 @@ class Answerer:
             if self.on_raw_answer:
                 self.on_raw_answer(task.id, res.answer)
             answer = post(res.answer)
+            shown = has_figures(answer, {**turn.meters, **turn.devices})
             bad = turn.unsupported(answer)   # 复测 3'：查不存在的测点失败后编了 186.3 kW
             if is_op(task.row["question"]):
                 answer = op_answer(answer, bad)
             elif bad:
                 answer = AC.NO_DATA_TEXT
+            if shown and not bad:
+                answer = scrub_sites(turn.meter_note(answer), (name, code), others or [])
             lead = ONLY_HERE.format(name)
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏
             if other_site(task.row["question"], name, others or []) and not answer.lstrip().startswith(lead):

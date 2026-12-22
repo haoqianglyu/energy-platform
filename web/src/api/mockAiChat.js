@@ -1,6 +1,6 @@
 // 看板 AI 问答的模拟数据（P2-13a，只在本地开发后端不通时用；不调模型）。问题里的关键词决定走哪条路：
 //   「限流」→ 429 rate_limited；「费用」→ 429 daily_quota_exceeded；「出错」→ failed；「上限」→ refused（费用）；「诗」→ refused（和平台无关）；「次数」→ 429 user_daily_limit；
-//   「空压机」且没点选 → need_pick；其余 → done（带数据来源）。步骤每 STEP_MS 出一条，走完才出结果。
+//   「空压机」且没点选 → need_pick；「照明」且没点选 → need_pick（同名的两块电表，没有完全对得上的）；其余 → done（带数据来源）。步骤每 STEP_MS 出一条，走完才出结果。
 const STEP_MS = 1200
 const tasks = new Map()
 let seq = 900
@@ -9,6 +9,10 @@ const CANDS = [
   { device_id: 12, code: 'ac-02', name: '2 号空压机', type_name: '空压机', area: ['3 号车间'], score: 0.8 },
   { device_id: 13, code: 'ac-03', name: '3 号空压机（备用机，长名称换行检查）', type_name: '空压机', area: ['动力站', '北区'], score: 0.71 },
 ]
+const TWINS = [
+  { device_id: 21, code: 'meter-b1', name: '照明电表', type_name: '电表', area: ['1 号楼'], score: 0.6 },
+  { device_id: 22, code: 'meter-b2', name: '照明电表', type_name: '电表', area: ['2 号楼'], score: 0.6 },
+]
 const err = (code, retry) => Object.assign(new Error('HTTP 429'), { status: 429, code, retryAfter: retry })
 
 export function mockAiAsk(body) {
@@ -16,8 +20,8 @@ export function mockAiAsk(body) {
   if (q.includes('限流')) throw err('rate_limited', 42)
   if (q.includes('费用')) throw err('daily_quota_exceeded', 3600)
   if (q.includes('次数')) throw err('user_daily_limit', 36000)
-  const picked = CANDS.find((c) => c.device_id === body?.picked_device_id)
-  const kind = q.includes('出错') ? 'failed' : q.includes('上限') ? 'refused' : q.includes('诗') ? 'scope' : q.includes('空压机') && !picked ? 'need_pick' : 'done'
+  const picked = [...CANDS, ...TWINS].find((c) => c.device_id === body?.picked_device_id)
+  const kind = q.includes('出错') ? 'failed' : q.includes('上限') ? 'refused' : q.includes('诗') ? 'scope' : /空压机|照明/.test(q) && !picked ? 'need_pick' : 'done'
   const id = ++seq
   tasks.set(id, { at: Date.now(), q, kind, picked })
   return { id, status: 'queued', created_at: new Date().toISOString() }
@@ -33,6 +37,7 @@ export function mockAiChat(id) {
   const steps = texts.slice(0, n).map((text, i) => ({ at: new Date(t.at + (i + 1) * STEP_MS).toISOString(), text }))
   const base = { id: Number(id), status: n ? 'running' : 'queued', question: t.q, steps, answer: null, candidates: null, sources: [], fail_reason: null, error: null }
   if (n < texts.length || Date.now() - t.at < (texts.length + 1) * STEP_MS) return base
+  if (t.kind === 'need_pick' && t.q.includes('照明')) return { ...base, status: 'need_pick', answer: '本站没有完全对得上的设备，下面是相近的，请点选你问的是哪一台', candidates: TWINS.map((c) => ({ ...c, term: '照明' })) }
   if (t.kind === 'need_pick') return { ...base, status: 'need_pick', answer: '找到几台可能的设备，请点选你问的是哪一台', candidates: CANDS.map((c) => ({ ...c, term: '空压机' })) }
   if (t.kind === 'failed') return { ...base, status: 'failed', fail_reason: 'internal', error: '问答出错了，请稍后再问' }
   if (t.kind === 'refused') return { ...base, status: 'refused', refuse_reason: 'cost_cap', answer: '本站今天的 AI 问答费用已到上限（5 元），明天再问' }
