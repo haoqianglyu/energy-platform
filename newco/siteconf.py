@@ -153,7 +153,7 @@ def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str,
     """点表内容（已套实例覆盖）→ {测点 key: 预期周期秒}。实际读取周期 = 所在 poll 的 interval_s（没有 poll 的轮询型用模板
     interval_s），按 collector 的拍量化：max(1, round(周期 / 网关 poll_interval_s)) × 网关周期（poll 缺省 = 网关周期）。
     测点显式值（点表的 expected_interval_s、实例覆盖的 interval_s）只能放宽：采集只看 poll，改它读不快，填得比实际读取周期小就按实际的算，
-    否则看板和告警会把正常的测点当断数。推送型（LoRa）没有轮询，显式值不小于网关周期即可。
+    否则看板和告警会把正常的测点当断数。推送型（LoRa）没有轮询，用点表写的上报周期 report_interval_s（没写就不设下限）。
     point.expected_interval_s 是整数列，向上取整、至少 1。点表解析不了返回空（不改库）。"""
     if not content or not content.get("points"):
         return {}
@@ -164,8 +164,10 @@ def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str,
     dev = pointmap.Device(id="_", bus="", unit_id=0, template=t)
     base = float(base_s or 1)
     def read(p) -> float | None:
-        """多久读一次；推送型、不在任何 poll 里的没有。"""
-        iv = next((pl.interval_s for pl in t.polls if p in pl.points), None if t.polls or t.transport == "lorawan" else t.interval_s or 1)
+        """多久来一个新值；不在任何 poll 里的、推送型没写上报周期的没有。"""
+        if t.transport == "lorawan":
+            return float(t.params.get("report_interval_s") or 0) or None
+        iv = next((pl.interval_s for pl in t.polls if p in pl.points), None if t.polls else t.interval_s or 1)
         return None if iv is None else max(1, round(iv / base)) * base
 
     def eff(p) -> float:

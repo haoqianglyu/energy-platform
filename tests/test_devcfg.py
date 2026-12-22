@@ -108,7 +108,10 @@ class DevcfgPureTest(unittest.TestCase):
         miot = {"points": [{"key": "a", "expected_interval_s": 1}], "transport": "miot", "interval_s": 10}
         self.assertEqual(siteconf.point_intervals(miot), {"a": 10})
         lora = {"points": [{"key": "t", "field": "t", "expected_interval_s": 120}, {"key": "b", "field": "b", "expected_interval_s": 86400}], "transport": "lorawan", "report_interval_s": 600}
-        self.assertEqual(siteconf.point_intervals(lora), {"t": 120, "b": 86400})   # 推送型没有轮询，照点表写的
+        self.assertEqual(siteconf.point_intervals(lora), {"t": 600, "b": 86400})   # 推送型没有轮询，不比上报周期小
+        lora = siteconf.apply_overrides({**lora, "report_interval_s": 120}, {"points": {"t": {"interval_s": 1}, "b": {"interval_s": 3600}}})
+        self.assertEqual(siteconf.point_intervals(lora), {"t": 120, "b": 3600})
+        self.assertEqual(siteconf.point_intervals({**lora, "report_interval_s": None}), {"t": 1, "b": 3600})
         self.assertEqual(siteconf.point_intervals({"points": [{"key": "a"}], "transport": "miot", "interval_s": 2.5}), {"a": 2})   # 同 collector：round(2.5) = 2 拍
         self.assertEqual(siteconf.point_intervals(None), {})
         self.assertEqual(siteconf.point_intervals({"points": [{"key": "a", "addr": 0}], "polls": []}), {})   # 解析不了 → 不改

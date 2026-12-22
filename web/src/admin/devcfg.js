@@ -73,10 +73,11 @@ export function buildOverrides({ ct_ratio, byte_order, points }, profilePoints =
   return ov
 }
 
-/** 点表里这个测点多久读一次（秒）：所在轮询块的周期（没写 = 1），没有轮询块的轮询型用点表的 interval_s；推送型（LoRa）不轮询 → null。
+/** 点表里这个测点多久读一次（秒）：所在轮询块的周期（没写 = 1），没有轮询块的轮询型用点表的 interval_s；推送型（LoRa）是点表写的上报周期（没写 → null）。
  *  网关自己的拍长不在这里算（后端 siteconf.point_intervals 会算），所以只当「点表写的读取周期」显示 */
 export function readEvery(content, p) {
-  if (!content || content.transport === 'lorawan') return null
+  if (!content) return null
+  if (content.transport === 'lorawan') return content.report_interval_s || null
   const polls = content.polls || [], n = ['uint16', 'int16'].includes(p.type) ? 1 : 2, a = Number(p.addr)
   if (!polls.length) return content.interval_s || 1
   const pl = polls.find((x) => a >= Number(x.start) && a + n <= Number(x.start) + Number(x.count))
