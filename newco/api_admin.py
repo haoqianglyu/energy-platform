@@ -809,7 +809,7 @@ def _station_row(c, station_id: int):
 
 def _check_grant(P: authz.Principal, role: str, station_id: int | None, exists: bool = True) -> None:
     if not exists:
-        raise HTTPException(P.missing_status(), "station not found")
+        raise HTTPException(*P.gone("station not found", f"cannot grant {role} here"))
     if not P.can_grant(role, station_id):
         raise HTTPException(403, f"cannot grant {role} here")
 
@@ -1030,7 +1030,7 @@ def _load_grant(c, P: authz.Principal, grant_id: int):
                   "JOIN users u ON u.id = us.user_id LEFT JOIN station st ON st.id = us.station_id WHERE us.id = %s "
                   "FOR UPDATE OF us FOR SHARE OF u", (grant_id,)).fetchone()
     if g is None:
-        raise HTTPException(P.missing_status(), "grant not found")
+        raise HTTPException(*P.gone("grant not found", "cannot change this grant"))
     ok = (P.is_platform_admin and not P.readonly and g[2] != "platform_admin") if g[2] == "agent_admin" or g[3] is None \
         else P.can_grant(g[2], g[3])
     if not ok or g[1] == P.user["id"]:
@@ -1081,7 +1081,7 @@ def _manage_user(user_id: int, request: Request, confirm: str | None, action: st
         with c.transaction():
             u = c.execute("SELECT id, login, status FROM users WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
             if u is None:
-                raise HTTPException(P.missing_status(), "user not found")
+                raise HTTPException(*P.gone("user not found", "cannot manage this account"))
             # 全站只读账号（P2-12c，登记在 platform_reader）一律不能经管理平台停用 / 启用 / 重置密码：它没有授权，按现有规则
             # 任何平台管理员都能管，不拦的话谁都能给它重置出一个自己知道的密码。紧急关闭走运维 SQL（规划 P2-12c）
             reader = c.execute("SELECT 1 FROM platform_reader WHERE user_id = %s", (user_id,)).fetchone()
@@ -1309,7 +1309,7 @@ def _app_json(r, platform: bool) -> dict:
 def _load_app(c, P: authz.Principal, sc: authz.AdminScope, app_id: int, lock: bool = False) -> dict:
     r = c.execute(APP_SQL + "WHERE p.id = %s" + (" FOR UPDATE OF p" if lock else ""), (app_id,)).fetchone()
     if r is None:
-        raise HTTPException(P.missing_status(), f"application {app_id} not found")
+        raise HTTPException(*P.gone(f"application {app_id} not found", "not your application"))
     d = _app_json(r, sc.kind == "platform")
     if sc.kind != "platform" and d["agent_id"] not in sc.agent_ids:
         raise HTTPException(403, "not your application")
@@ -1695,7 +1695,7 @@ def projects_list(request: Request,
 def _load_project(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
     r = c.execute(PROJECT_SQL + "WHERE s.id = %s", (station_id,)).fetchone()
     if r is None:
-        raise HTTPException(P.missing_status(), f"project {station_id} not found")
+        raise HTTPException(*P.gone(f"project {station_id} not found", "not your project"))
     if not sc.sees_station(station_id):
         raise HTTPException(403, "not your project")
     return _project_json(r, sc)
@@ -1933,7 +1933,7 @@ def licenses_list(request: Request,
 def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
     r = c.execute("SELECT id, code, name, tenant_id, agent_id, stage FROM station WHERE id = %s", (station_id,)).fetchone()
     if r is None:
-        raise HTTPException(P.missing_status(), f"project {station_id} not found")
+        raise HTTPException(*P.gone(f"project {station_id} not found", "not your project"))
     if not sc.sees_station(station_id):
         raise HTTPException(403, "not your project")
     on = license.today()
@@ -1966,7 +1966,7 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
         with c.transaction():
             r = c.execute("SELECT code, tenant_id, agent_id, stage FROM station WHERE id = %s FOR UPDATE", (station_id,)).fetchone()
             if r is None:
-                raise HTTPException(P.missing_status(), f"project {station_id} not found")
+                raise HTTPException(*P.gone(f"project {station_id} not found", "not your project"))
             if not sc.sees_station(station_id):
                 raise HTTPException(403, "not your project")
             if r[3] == "lead":   # 不看开关：跟进阶段的许可只能由「标记已签合同」建（sign_project），续费 / 改期不能绕过
@@ -2271,7 +2271,7 @@ def _station_edit_lock(c, P: authz.Principal, sc: authz.AdminScope, station_id: 
     keys = ("code", "tenant_id", "agent_id", "address", "city_code", "name", "org_unit_id")
     r = c.execute(f"SELECT {', '.join(keys)} FROM station WHERE id = %s FOR UPDATE", (station_id,)).fetchone()
     if r is None:
-        raise HTTPException(P.missing_status(), f"project {station_id} not found")
+        raise HTTPException(*P.gone(f"project {station_id} not found", "not your project"))
     st = dict(zip(keys, r))
     if not sc.sees_station(station_id) or (sc.kind != "platform" and st["agent_id"] not in sc.agent_ids):
         raise ApiError(403, "not your project", "out_of_scope")

@@ -128,6 +128,10 @@ class Principal:
         """对象不存在时的状态码：平台管理员 404；其他人 403（不暴露别人的 id 是否存在）。"""
         return 404 if self.is_platform_admin else 403
 
+    def gone(self, missing: str, denied: str) -> tuple[int, str]:
+        """对象不存在时回什么：平台管理员 404 + 说明不存在；其他人和没权限时一字不差（403 + denied），看不出编号在不在。"""
+        return (404, missing) if self.is_platform_admin else (403, denied)
+
     def require_platform_admin(self, detail: str = "platform admins only") -> None:
         if not self.is_platform_admin:
             raise ApiError(403, detail, "forbidden")
