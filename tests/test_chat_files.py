@@ -320,6 +320,9 @@ class ReadTest(unittest.TestCase):
         ws["B2"].number_format, ws["D2"].number_format, ws["E2"].number_format = "0.0%", "#,##0,", '0"万"'
         b = io.BytesIO()
         wb.save(b)
+        for fmt, v, want in (('0.00"%"', 85.5, ("85.5", True)), ("0.00\\%", 0.25, ("0.25", True)), ('_ * #,##0.00_ ;_ * \\-#,##0.00_ ;_ * "-"??_ ', 12.5, ("12.5", False)), ("0.0%", 0.355, ("35.5%", False)), ('0"kW"', 37, ("37", True))):
+            self.assertEqual(F.cell_text({"sheet": "a", "text": str(v), "fmt": fmt}), want, fmt)
+        self.assertEqual(F.cell_text({"text": "3.14159265358979323846", "row": 1, "col": 1}), ("3.14159265358979323846", False))
         rows, cut = F.render(PE.extract(b.getvalue(), CF.PI.TYPES[".xlsx"])[0])
         self.assertEqual([c[1:] for c in rows[1].cells], [("2026-11-01", False), ("35%", False), ("0.3", False), ("1234567", True), ("88", True)])
         book = E.Book([("a", "a.xlsx", False, rows)])
@@ -333,9 +336,9 @@ class ReadTest(unittest.TestCase):
     def test_about_file(self):
         self.assertTrue(F.asks_platform("铭牌和2号空压机对得上吗"))
         self.assertTrue(F.asks_platform("1号空压机现在功率比铭牌上的额定功率高多少"))
-        for q in ("1号空压机昨天的用电量，和表里10月平均每天比怎么样", "和2号空压机比一下", "平台上现在的压力和这个对得上吗"):
+        for q in ("1号空压机昨天的用电量，和表里10月平均每天比怎么样", "和2号空压机比一下", "附件里的压力和实时压力比", "平台上现在的压力和这个对得上吗"):
             self.assertTrue(F.asks_platform(q), q)
-        for q in ("三台一共用了多少电？1号比2号多多少？", "1号空压机功率多少", "两张铭牌的功率对比一下", "照片里1号空压机功率多少", "看看这个", "照片里压力表现在是多少", "今天的巡检表里压力是多少"):
+        for q in ("表里1号比2号高多少", "这是昨天的巡检记录，总结一下", "最近的运行记录表，哪天最高", "三台一共用了多少电？1号比2号多多少？", "1号空压机功率多少", "两张铭牌的功率对比一下", "照片里1号空压机功率多少", "看看这个", "照片里压力表现在是多少", "今天的巡检表里压力是多少"):
             self.assertFalse(F.asks_platform(q), q)
         for q in ("看看这个附件", "照片里写了什么？", "这是什么", "帮我总结一下文件内容", "第二行写的什么", "这张图上读数多少", "这个报什么"):
             self.assertTrue(F.about_file(q), q)

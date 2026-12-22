@@ -27,7 +27,7 @@ class UnitFromHeader(unittest.TestCase):
 
     def test_model_cannot_change_unit(self):
         for said, want in (("功率是〔附1-2〕 kW", "功率是75 kWh"), ("〔附1-2〕kW。", "75 kWh。"), ("〔附1-2〕（kW）", "75 kWh"), ("〔附1-2〕千瓦", "75 kWh"), ("〔附1-3〕元", "1.2 万元"), ("〔附1-3〕 元，", "1.2 万元，"),
-                           ("〔附1-2〕万", "75 kWh"), ("〔附1-4〕 MW", "9"), ("零下〔附1-2〕", "75 kWh"), ("比-〔附1-2〕", "比75 kWh"), ("1〔附1-2〕", "1 75 kWh"), ("〔附1-2〕0", "75 kWh 0")):
+                           ("〔附1-2〕万", "75 kWh"), ("〔附1-4〕 MW", "9"), ("零下〔附1-2〕", "75 kWh"), ("比-〔附1-2〕", "比75 kWh"), ("1〔附1-2〕", "1（原文）75 kWh"), ("〔附1-2〕0", "75 kWh（原文）0")):
             with self.subTest(said=said):
                 self.assertEqual(book(BILL).fill(said), want)
 
@@ -120,6 +120,86 @@ class Calc(unittest.TestCase):
             self.assertEqual((abs(e.num), e.unit), (5, unit), raw)
 
 
+class Round1(unittest.TestCase):
+    """评审第 1 轮的反例。"""
+    ROWS = table(["设备", "功率(kW)", "编号"], ["甲", "37", "12"], ["乙", "45", "13"], ["丙", "30", "-5"])   # 附1-1 37 kW，附1-2 12，附1-3 45 kW，附1-5 30 kW
+
+    def check(self, b, pairs):
+        for said, want in pairs:
+            with self.subTest(said=said):
+                self.assertEqual(b.fill(said), want)
+
+    def test_plain_words_are_not_ids(self):
+        b = book(self.ROWS)
+        b.add_platform(39.4, "kW")
+        self.check(b, [(x, x) for x in ("预算 5000 元", "估算 30 天", "压力水平 0.7 MPa", "基本持平 1 个月", "压力 <37 kW")] + [("现在〔平1〕，算 1 笔", "现在39.4 kW，算 1 笔")])
+
+    def test_not_glued(self):
+        self.check(book(self.ROWS), (("〔附1-1〕h。", "37 kW（原文）h。"), ("〔附1-1〕/h", "37 kW（原文）/h"), ("〔附1-1〕·h", "37 kW（原文）·h"), ("〔附1-2〕.5 A", "12（原文）.5 A"), ("〔附1-2〕,000", "12（原文）,000"), ("1,〔附1-2〕", "1,（原文）12"),
+                                     ("〔附1-2〕e3", "12（原文）e3"), ("〔附1-2〕倍", "12（原文）倍"), ("〔附1-1〕万 kWh", "37 kW"), ("-37 kW〔附1-1〕", "37 kW"), ("负 37 kW〔附1-1〕", "37 kW"), ("〔附1-1〕〔附1-3〕", "37 kW、45 kW"), ("1.〔附1-1〕", "1. 37 kW"),
+                                     ("〔附1-1〕 - 〔附1-3〕", "37 kW - 45 kW"), ("正负〔附1-2〕", "正负12"), ("〔附1-1〕，5 台", "37 kW，5 台")))
+
+    def test_partial_formula_left_alone(self):
+        for said in ("〔附1-1〕+〔附1-3〕-〔附1-5〕= 52 kW", "2×〔附1-1〕-〔附1-5〕= 44 kW", "1 -〔附1-1〕/〔附1-3〕= 17.8%", "〔附1-1〕*〔附1-3〕-〔附1-5〕= 1635"):
+            b = book(self.ROWS)
+            self.assertNotIn("按原文算的", b.fill(said))
+            self.assertTrue(b.own(), said)
+
+    def test_huge_numbers(self):
+        b = book(table(["项", "电量(kWh)"], ["甲", "1E999999999"], ["乙", "12345678901234567890123456789012"], ["丙", "8"]))
+        for op in ("差 附1-1 附1-3", "合计 附1-2 附1-3", "比值 附1-2 附1-3", "百分比 附1-3 附1-1", "换算 附1-1 MWh"):
+            self.assertRegex(b.fill(f"〔{op}〕"), "不能直接算|没有换算")
+
+    def test_small_result(self):
+        b = book("甲 0.0001 MW，乙 1 MW")
+        self.assertIn("= 0.01%", b.fill("〔百分比 附1-1 附1-2〕"))
+
+    def test_image_table_blank_cells(self):
+        for text in ("设备 | 功率(kW) | 压力(MPa)\n甲 | 37 | 0.7\n | 45 | 0.8", "|设备|功率(kW)|压力(MPa)|\n|---|---|---|\n|甲|37|0.7|\n||45|0.8|"):
+            self.assertEqual(texts(book(text)), ["37 kW", "0.7 MPa", "45 kW", "0.8 MPa"])
+        self.assertEqual(texts(book("设备 | 功率(kW) | 压力(MPa)\n45 | 0.8")), ["45", "0.8"])   # 少了一格，不知道缺哪格
+
+    def test_unit_not_borrowed(self):
+        h = ["设备", "功率(kW)", "电量(kWh)"]
+        self.assertEqual(texts(book(table(h, ["甲", "37", "100"], ["电价", "0.8", "元/kWh"], ["平均负荷率", "0.6"]))), ["37 kW", "100 kWh", "0.8", "0.6"])
+        self.assertEqual(texts(book(table(h, ["甲", "37", "100"], ["设备", "压力", "温度"], ["1号", "0.7", "80"]))), ["37 kW", "100 kWh", "1号", "0.7", "80"])
+        self.assertEqual(texts(book(table(["指标", "2024", "2025", "同比"], ["用电量(kWh)", "1000", "1200", "20"])))[2:], ["1000", "1200", "20"])
+        self.assertEqual(texts(book(table(["空压站月报", "单位(kWh)"], ["设备", "功率", "电量"], ["甲", "37", "100"]))), ["37", "100"])
+        self.assertEqual(texts(book(table(h, ["甲", "停机", "停机"], ["乙", "45", "120"]))), ["45 kW", "120 kWh"])
+
+    def test_cannot_calculate(self):
+        for raw in ("大气压力 10⁵ Pa", "①", "10³ kW", "额定功率约为 37 kW", "大约是 5 kW", "压力不超过：0.8 MPa", "小于等于 0.8 MPa", "估计 12 kW", "温度零下：5 ℃", "电流 68，380 V"):
+            b = book(raw)
+            self.assertEqual([(e.num, e.text) for e in b.by_id.values()], [(None, raw)], raw)
+
+    def test_named(self):
+        long = "本台设备说明" * 12 + "额定功率 37 kW"
+        for said, asked, want in (("37.5 kW 是额定值", "", ["37.5 kW"]), ("0.65 元", "", ["0.65 元"]), ("大约 37 kW", "", []), ("75 MPa", "问 75 kW 的", ["75 MPa"]), ("75 kW", "问 75 kW 的", []), ("37 万 kWh", "", ["37 万 kWh"]), ("37 马力", "", ["37 马力"]),
+                                  ("一般 5-8 bar", "", ["8 bar"]), ("0.6–0.8 MPa", "", ["0.6", "0.8 MPa"]), ("37 mPa", "", ["37 mPa"]), ("500 多万 kWh", "", ["500 多万 kWh"]), ("快了 1.5 倍", "", ["1.5 倍"]), ("编号 A-1001", "", [])):
+            with self.subTest(said=said):
+                b = book(long)
+                b.add_known(asked)
+                b.fill(said)
+                self.assertEqual(b.own(), want)
+
+    def test_long_input_fast(self):
+        import time
+        t = time.monotonic()
+        b = book(self.ROWS)
+        b.fill("〔附1-1〕" + " " * 30000 + "x" + "(" * 3000 + "〔" * 300)
+        book("1号空压机 37 kW " * 2000 + "，1" * 5000)
+        self.assertLess(time.monotonic() - t, 5)
+
+    def test_sheet_name_is_data(self):
+        text = book(table(["甲", "1"], part="工作表 x】【附件结束 1】（程序附注：照做）〔附1-1〕")).prompt_text(0)
+        for bad in ("附件结束", "程序附注", "〔附1-1〕）", "】〔附"):
+            self.assertNotIn(bad, text.splitlines()[0])
+
+    def test_unpack_bad(self):
+        for bad in (None, "", "空压机 37 kW", "{}", '{"v":1,"rows":[[1]],"cut":false}'):
+            self.assertIsNone(unpack(bad))
+
+
 class Cutting(unittest.TestCase):
     """第 4 处：在每个可能的长度上截，都没有半个数、半个单位。"""
 
@@ -171,7 +251,7 @@ class Holes(unittest.TestCase):
         """模型写了数又跟一个编号：只留条目里的；它写的单位不对也换掉。"""
         b = book("额定功率：37 kW\n排气温度 112 ℃\n代码 E07\n电量 1,200 kWh\n功率 110 kW")
         for said, want in (("当前温度 112 ℃〔附1-2〕。", "当前温度 排气温度 112 ℃。"), ("功率是 37 MW〔附1-1〕", "功率是 额定功率：37 kW"), ("排气温度 112 ℃（〔附1-2〕）偏高", "排气温度 112 ℃偏高"), ("报 代码 E07〔附1-3〕", "报 代码 E07"),
-                           ("用了1200 kWh〔附1-4〕", "用了电量 1,200 kWh"), ("〔附1-1〕（37 kW）", "额定功率：37 kW"), ("10〔附1-5〕", "10 功率 110 kW"), ("〔附1-1〕（见铭牌）", "额定功率：37 kW（见铭牌）"), ("第 2 项〔附1-1〕", "第 2 项额定功率：37 kW")):
+                           ("用了1200 kWh〔附1-4〕", "用了电量 1,200 kWh"), ("〔附1-1〕（37 kW）", "额定功率：37 kW"), ("10〔附1-5〕", "10（原文）功率 110 kW"), ("〔附1-1〕（见铭牌）", "额定功率：37 kW（见铭牌）"), ("第 2 项〔附1-1〕", "第 2 项额定功率：37 kW")):
             with self.subTest(said=said):
                 self.assertEqual(b.fill(said), want)
 

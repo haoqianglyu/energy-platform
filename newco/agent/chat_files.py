@@ -62,7 +62,7 @@ STRONG_RE = re.compile(r"空压|压缩机|冷机|冷水机|储气罐|电表|功�
 PLATFORM_RE = re.compile(r"平台|系统[里上中]")
 NOW_RE = re.compile(r"现在|当前|目前|实时|此刻|今[天日]|昨[天日]|前天|最近|[本这上][周月]|上个月|去年|近\s*\d+\s*[天日周月小]|\d月\s*\d+\s*[日号]")
 LIVE_RE = re.compile(r"实测|测点|本站|全站|实际|运行(?:功率|压力|温度|时|中)|经验|通常|一般|估计|平时|告警")
-FILE_RE = re.compile(r"附件|照片|图片|[图屏][里上中]|截图|屏幕|铭牌|表盘|表格|[表单]里|文件")
+FILE_RE = re.compile(r"记录|周报|月报|账单|报表|清单|附件|照片|图片|[图屏][里上中]|截图|屏幕|铭牌|表盘|表格|[表单]里|文件")
 COMPARE_RE = re.compile(r"[和跟与].{1,20}比|对比|比较|比[一下]|相比|比.{1,16}[高低多少大小]|对得上|对不上|一致|相同|一样|超过|超了")
 SITE_RE = re.compile(r"\d\s*[号#]|[一二两三四五六七八九十]号|本站|全站")
 DEVICE_RE = re.compile(SITE_RE.pattern + r"|空压机|冷机|水泵|风机|电表")
@@ -118,12 +118,16 @@ def about_file(question: str) -> bool:
 
 def cell_text(b: dict) -> tuple[str, bool]:
     """一格 → (文字, 单位藏在格式里)。Excel 里显示成百分比的写成百分数；二进制小数的尾巴（0.30000000000000004）去掉。"""
-    t, fmt = re.sub(r"\s+", " ", b["text"]).strip(), b.get("fmt") or ""
-    if re.fullmatch(r"-?\d+\.\d{13,}|-?\d+(?:\.\d+)?e[-+]?\d+", t):
+    t, fmt = re.sub(r"\s+", " ", b["text"]).strip(), (b.get("fmt") or "").split(";")[0]   # 分号后面是负数、零的写法
+    if "sheet" not in b:
+        return t, False
+    if re.fullmatch(r"-?\d+\.\d{13,}|-?\d+(?:\.\d+)?e[-+]?\d{1,3}", t) and abs(float(t)) < 1e15:
         t = show(Decimal(format(float(t), ".15g")))
-    if "%" in fmt and re.fullmatch(r"-?\d+(?:\.\d+)?", t):
+    words = "".join(a or c for a, c in re.findall(r'"([^"]*)"?|\\(.)', fmt))   # 格式里照字面显示的字
+    code = re.sub(r'"[^"]*"?|\\.', "", fmt)
+    if "%" in code and re.fullmatch(r"-?\d+(?:\.\d+)?", t):
         return show(Decimal(t) * 100) + "%", False
-    return re.sub(r"^(\d{4}-\d\d-\d\d) 00:00:00$", r"\1", t), bool(fmt)
+    return re.sub(r"^(\d{4}-\d\d-\d\d) 00:00:00$", r"\1", t), bool(re.search(r"[^\s\-()（）]", words) or re.search(r"[0#?],+(?:$|[^0-9#?,])", code))
 
 
 def render(ex: dict) -> tuple[list[Row], bool]:
@@ -189,7 +193,7 @@ def read(q, ids, station_id: int, user_id: int, cfg, model, on_usage, left_s, ha
             res.notes.append("有个附件已经过期，没有读。")
             continue
         name, kind, mime, content, text = row
-        got = unpack(text) if text else None
+        got = unpack(text)
         if got is None:
             left = min(left_s() - MIN_LEFT_S, end - time.monotonic())
             if left < 5:
@@ -218,9 +222,13 @@ def read(q, ids, station_id: int, user_id: int, cfg, model, on_usage, left_s, ha
 
 
 def asks_platform(question: str) -> bool:
-    """这一问要不要平台的数。要：给工具，没调工具就作答的照旧打回；不要：不给工具，只看附件（回答里写明没有查平台）。
+    """这一问要不要平台的数。要：给工具；不要：不给工具，只看附件（回答里写明没有查平台）。
     只说了设备（「1号空压机功率多少」）又没说现在、平台、实测的，按问附件算；拿附件和某一台设备比的，要查。"""
-    in_file, devices = bool(FILE_RE.search(question)), {scope.norm(x) for x in SITE_RE.findall(question)}
-    return bool(PLATFORM_RE.search(question) or COMPARE_RE.search(question) and DEVICE_RE.search(question) and (in_file or len(devices) < 2)
-                or not in_file and (NOW_RE.search(question) or LIVE_RE.search(question)))
+    return must_query(question) or not FILE_RE.search(question) and bool(NOW_RE.search(question) or LIVE_RE.search(question))
+
+
+def must_query(question: str) -> bool:
+    """说了平台，或拿附件和一台设备、和现在的数比：没调工具就作答的打回一次。"""
+    devices = {scope.norm(x) for x in SITE_RE.findall(question)}
+    return bool(PLATFORM_RE.search(question) or COMPARE_RE.search(question) and (DEVICE_RE.search(question) and len(devices) < 2 or re.search(r"实时|实测|实际|现在|当前", question)))
 

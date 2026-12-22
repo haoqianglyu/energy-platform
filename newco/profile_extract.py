@@ -64,6 +64,15 @@ class _Blocks(list):
         self.append({**pos, "text": text})
 
 
+def _fmt(cell) -> str:
+    """这一格的数字格式，只在会让看到的和存的不一样时给。样式坏了的文件取不到，当没有。"""
+    try:
+        fmt = str(cell.number_format or "")[:200]
+    except (IndexError, KeyError, AttributeError, TypeError):
+        return ""
+    return fmt if _SHOWN.search(fmt) else ""
+
+
 def _xlsx(data: bytes, out: _Blocks) -> dict:
     import openpyxl
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -73,8 +82,8 @@ def _xlsx(data: bytes, out: _Blocks) -> dict:
             for r, row in enumerate(ws.iter_rows(min_row=1, min_col=1), 1):
                 for c, x in enumerate(row, 1):
                     if (v := x.value) is not None:
-                        shown = isinstance(v, (int, float)) and not isinstance(v, bool) and _SHOWN.search(x.number_format or "")
-                        out.add(v, sheet=ws.title, row=r, col=c, **({"fmt": x.number_format[:60]} if shown else {}))
+                        fmt = _fmt(x) if isinstance(v, (int, float)) and not isinstance(v, bool) else ""
+                        out.add(v, sheet=ws.title, row=r, col=c, **({"fmt": fmt} if fmt else {}))
         return {"sheets": wb.sheetnames}
     finally:
         wb.close()

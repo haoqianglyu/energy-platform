@@ -22,7 +22,7 @@ _BASE = (r"kW·h|kW\.h|[kMG]Wh|KWH|Kwh|kwh|KWh|Wh|k[Vv]arh|k[Vv]ar|Mvar|[kM]W|KW
 UNIT_RE = re.compile(rf"(?:(?:万|亿|百万)?千瓦时|兆瓦时|千瓦|(?:[万千百亿]|百万)?(?:{_BASE}))(?:[/·](?:{_BASE})){{0,2}}")
 COUNT_RE = re.compile(r"台次|[台次个条项件套人天日周月年分]")
 _BRACKET = re.compile(r"[(\[【]\s*([^()\[\]【】]{1,16}(?:\([GgAa]\))?)\s*[)\]】]\s*$")
-_ALONE = {"A": "流", "V": "压", "W": "功率", "K": "温"}   # 单个大写字母也常是编号（「产线(A)」）：表头里有对应的词才算单位
+_ALONE = {"A": "流", "V": "压", "W": "功率", "K": "温", "L": "[容油水]", "h": "[时运]", "s": "时", "d": "[天期时]", "m": "[长高深宽距径程]", "t": "[重产质]", "g": "[重质]"}   # 单个字母也常是编号（「产线(A)」）：表头里有对应的词才算单位
 
 
 def nfkc(s: str) -> str:
@@ -39,7 +39,7 @@ def header_unit(head: str) -> str:
     m = _BRACKET.search(nfkc(head))
     if not m or not is_unit(m[1]) or re.search(r"\d\s*$", nfkc(head)[:m.start()]):   # 「75（MWh）」是数，不是表头
         return ""
-    if (need := _ALONE.get(m[1])) and need not in head:
+    if (need := _ALONE.get(m[1])) and not re.search(need, head):
         return ""
     raw = re.search(r"[(（\[【]\s*([^()（）\[\]【】]+(?:[(（][GgAa][)）])?)\s*[)）\]】]\s*$", head)
     return raw[1].strip() if raw else ""
@@ -50,8 +50,18 @@ _NUM = r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _PURE = re.compile(rf"{_NUM}(?:[eE][-+]?\d+)?")
 
 
+def odd(s: str) -> bool:
+    """有上标、下标、带圈的数字（「10⁵」「①」）：归一之后会变成别的数，不能拿来算。"""
+    return len(re.findall(r"\d", nfkc(s))) != len(re.findall(r"\d", s)) or bool(re.search(r"\d[²³]", s))
+
+
+def usable(d: Decimal) -> Decimal | None:
+    """能放心算的数：有效数字不超过 15 位、大小在 10 的 15 次方以内；资产编号那种一长串的不算。"""
+    return d if d == 0 or abs(d.adjusted()) <= 15 and len("".join(map(str, d.as_tuple().digits)).rstrip("0")) <= 15 else None
+
+
 def pure(s: str) -> bool:
-    return bool(_PURE.fullmatch(nfkc(s).strip()))
+    return not odd(s) and bool(_PURE.fullmatch(nfkc(s).strip()))
 
 
 def dec(s: str) -> Decimal:
@@ -77,7 +87,7 @@ def factor(src: str, dst: str) -> Decimal | None:
 def show(d: Decimal, dp: int | None = None) -> str:
     """Decimal → 不带指数、不留多余的 0。dp = 最多几位小数（四舍五入）。"""
     if dp is not None:
-        d = d.quantize(Decimal(1).scaleb(-dp), ROUND_HALF_UP)
+        d = d.quantize(Decimal(1).scaleb(-dp if not d or abs(d) >= Decimal(1).scaleb(-dp) else d.adjusted() - 2), ROUND_HALF_UP)   # 很小的留 3 位有效数字，不写成 0
     s = format(d, "f")
     s = s.rstrip("0").rstrip(".") if "." in s else s
     return "0" if s in ("-0", "") else s
@@ -95,6 +105,8 @@ class Row:
     text: str | None = None                                         # 一行文字；表格行是 None
     cells: list[tuple[int, str, bool]] = field(default_factory=list)   # (第几列, 原文, 单位藏在格式里)
 
+    wide: int = 0                                                   # 图片里抄的表格：这一行切出几格（空的也算）；文件里的表格是 0
+
     def plain(self) -> str:
         return self.text if self.text is not None else " | ".join(c[1] for c in self.cells)
 
@@ -111,11 +123,12 @@ class Entry:
     unit: str = ""
 
 
+_VALUE_KEYS = frozenset({"value", "avg", "min", "max", "last", "first", "diff", "stats", "rows", "than", "sum"})
 MAX_ENTRY = 60    # 一条最长这么多字；再长的不往句子里放，只在下面摆原文
 _SPLIT = re.compile(r"[。；;、！？!?\t|]|，(?!\d{3}(?!\d))|(?<!\d)，|,(?!\d)|(?<!\d),")   # 逗号在数字中间可能是千分位，不切
-_QUAL = re.compile(r"(?:零下|负|约|近|超|超过|大于|小于|高于|低于|不足|不到|至少|至多|最多|多于|少于|以上|以下|[≤≥<>~～±/×*xX.\-])$")
+_QUAL = re.compile(r"(?:零下|负|约|近|超|超过|大于|小于|高于|低于|不足|不到|至少|至多|最多|多于|少于|以上|以下|大概|大致|估计|预计|估算|等于|左右|[≤≥<>~～±/×*xX.\-])[是为:：=\s]*$")
 _VALUE_COL = re.compile(r"(?:数值|数量|读数|数据|参数值|[设计实测额定标铭牌]*值)")
-_ROW_UNIT_COL = re.compile(r"\d|[年月日周]$|值$|^数[值据量]$|^读数$")
+_ROW_UNIT_COL = re.compile(r"\d|[年月日周]$|值$|^数[值据]$|^读数$")
 
 
 def spans(text: str) -> list[tuple[int, int]]:
@@ -136,6 +149,8 @@ def pieces_of(text: str) -> list[str]:
 def number_in(clause: str) -> tuple[Decimal | None, str]:
     """「额定功率：37 kW」→ (37, kW)。只有一个数、前面没有「约」「零下」这类字、后面整段是单位（或没有）才能算，否则 (None, "")。"""
     s = nfkc(clause).strip()
+    if odd(clause) or re.search(r"\d，\d", clause):
+        return None, ""
     m = re.fullmatch(rf"(.*?)({_NUM})\s*(\([^()]+\)|[^\d]*)", re.sub(r"\d+\s*[号#]", "", s), re.S)
     if not m or re.search(r"\d", m[1]) or m[2][0] in "+-" and m[1] and m[1][-1] not in " :：=":   # 「功率-75」里的横线不一定是负号
         return None, ""
@@ -145,28 +160,38 @@ def number_in(clause: str) -> tuple[Decimal | None, str]:
     tail = tail[1:-1].strip() if tail[:1] == "(" and tail[-1:] == ")" else tail
     if tail and not is_unit(tail):
         return None, ""
-    return dec(m[2]), tail
+    num = usable(dec(m[2]))
+    return (None, "") if num is None else (num, tail)
+
+
+_BLANK = re.compile(r"[-—–－/\\\s*]+|无|空|停机|停用|停运|待机|备用|检修|故障|缺数|无数据|未记录|未抄|N/?A", re.I)   # 数据列里代替数字的字
 
 
 def headers(rows: list[Row]) -> list[dict[int, str]]:
     """每一行对应的表头（列 → 表头文字）。认不准就当没有表头（单位留空），宁可少给单位也不给错。
-    一段里第一个「两格以上、没有纯数字」的行是表头；中间隔了空行、插了只有一格文字的行、换了工作表，都重新找；
-    紧跟着又来一行全是文字、第 2 列以后带单位的，换成新的（多行表头、第二张表）。"""
-    out, head, part, last = [], {}, None, 0
+    一段里第一个「两格以上、没有纯数字」的行是表头；中间隔了空行、插了只有一格文字的行、换了工作表，都重新找。
+    后面又来一行全是文字的：第 2 列以后带单位就换成新表头，不带就当没有表头了（第二张表、标题行）；只写着「停机」「—」的不算。
+    格数比表头少、或带单位的列里写着别的文字的行（表下面的说明、平均值），不用表头。"""
+    out, head, part, last, fresh, wide = [], {}, None, 0, True, 0   # fresh = 还没找到表头
     for r in rows:
         if r.text is not None:
             out.append({})
-            head, part = {}, None
+            head, part, fresh = {}, None, True
             continue
         if r.part != part or r.no > last + 1 or len(r.cells) == 1 and not pure(r.cells[0][1]):
-            head = {}
+            head, fresh = {}, True
         part, last = r.part, r.no
         wordy = len(r.cells) >= 2 and not any(pure(t) for _, t, _ in r.cells)
-        if wordy and (not head or any(header_unit(t) for _, t, _ in r.cells[1:])):
-            head = {c: t for c, t, _ in r.cells}
+        if wordy and (fresh or any(header_unit(t) for _, t, _ in r.cells[1:])):
+            head, wide, fresh = {c: t for c, t, _ in r.cells}, r.wide, False
             out.append({})
-        else:
-            out.append(head)
+            continue
+        if wordy and not all(_BLANK.fullmatch(t) for _, t, _ in r.cells[1:]):
+            head = {}
+        fresh = False
+        short = not wide and len(r.cells) < (len(head) if len(head) <= 4 else len(head) * 2 / 3)
+        mixed = any(header_unit(head.get(c, "")) and not re.search(r"\d", t) and not _BLANK.fullmatch(t) for c, t, _ in r.cells)
+        out.append({} if short or mixed or r.wide != wide else head)
     return out
 
 
@@ -182,19 +207,27 @@ def cell_unit(row: Row, col: int, head: dict[int, str]) -> str:
         got = {t.strip() for c, t, _ in row.cells if re.sub(r"\s", "", head.get(c, "")) in ("单位", "计量单位")}
         if got:
             return u if len(got) == 1 and is_unit(u := next(iter(got))) else ""
-    if row.cells and row.cells[0][0] != col and not pure(row.cells[0][1]) and (not name or _ROW_UNIT_COL.search(name)):
+    if row.cells and row.cells[0][0] != col and not pure(row.cells[0][1]) and (_ROW_UNIT_COL.search(name) if name else len(row.cells) == 2):
         return header_unit(row.cells[0][1])
     return ""
 
 
 def pack(rows: list[Row], cut: bool) -> str:
-    return json.dumps({"v": 1, "cut": cut, "rows": [[r.part, r.no, r.text] if r.text is not None else [r.part, r.no, None, [[c, t, int(f)] for c, t, f in r.cells]] for r in rows]},
+    return json.dumps({"v": 1, "cut": cut, "rows": [[r.part, r.no, r.text] if r.text is not None else [r.part, r.no, None, [[c, t, int(f)] for c, t, f in r.cells], r.wide] for r in rows]},
                       ensure_ascii=False, separators=(",", ":"))
 
 
-def unpack(s: str) -> tuple[list[Row], bool]:
+def unpack(s: str | None) -> tuple[list[Row], bool] | None:
+    """不是 pack 写的（空的、坏的）→ None，当没读过。"""
+    try:
+        return _unpack(s) if s else None
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
+def _unpack(s: str) -> tuple[list[Row], bool]:
     d = json.loads(s)
-    return [Row(r[0], r[1], r[2], [(c, t, bool(f)) for c, t, f in r[3]] if r[2] is None else []) for r in d["rows"]], d["cut"]
+    return [Row(r[0], r[1], None, [(c, t, bool(f)) for c, t, f in r[3]], r[4]) if r[2] is None else Row(*r) for r in d["rows"]], d["cut"]
 
 
 def from_text(text: str) -> list[Row]:
@@ -209,21 +242,22 @@ def from_text(text: str) -> list[Row]:
             if out and out[-1].text is None:   # 表头下面那条横线：不占行号，免得被当成隔了空行
                 out[-1].no = n
             continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        out.append(Row(no=n, cells=[(i, c, False) for i, c in enumerate(cells, 1) if c]) if len(cells) > 1 else Row(no=n, text=cells[0]))
+        cells = [c.strip() for c in (line[1:-1] if len(line) > 1 and line[0] == line[-1] == "|" else line).split("|")]   # 只有一头有竖线：那头是个空格子
+        out.append(Row(no=n, cells=[(i, c, False) for i, c in enumerate(cells, 1) if c], wide=len(cells)) if len(cells) > 1 else Row(no=n, text=cells[0]))
     return out
 
 
 # ====================================================================== 一问的全部条目
 MISSING = "（见下方附件原文）"
+APART = "（原文）"
 CALC = {"差": "-", "合计": "+", "比值": "÷", "百分比": "÷", "换算": ""}
 _ID = r"(?:附\s*\d+\s*-\s*\d+|平\s*\d+|算\s*\d+)"   # 算N：算式套算式时里面那层的结果
-_OPEN, _CLOSE = r"[〔\[【｛{〈<]", r"[〕\]】｝}〉>]"
-_SIGN = r"(?:(?<![\d〕])[-−–—－+＋]|零下\s*|负)?"
-_HOLE = re.compile(rf"(?P<sign>{_SIGN})(?:{_OPEN}{{1,2}}\s*(?P<in>[^〔〕\n]{{0,8}}?{_ID}[^〔〕\n{{}}]{{0,400}}?|[^〔〕\n]{{0,8}}?{_ID})\s*{_CLOSE}{{1,2}}|(?P<bare>{_ID}(?!\d)))")
+_OPEN, _CLOSE = r"[〔\[【｛{〈]", r"[〕\]】｝}〉]"
+_SIGN = r"(?:(?<![\d〕])[-−–—－+＋]|零下\s*|(?<!正)负)?"
+_HOLE = re.compile(rf"(?P<sign>{_SIGN})(?:{_OPEN}{{1,2}}\s*(?P<in>[^〔〕\n]{{0,8}}?{_ID}[^〔〕\n{{}}]{{0,400}}?|[^〔〕\n]{{0,8}}?{_ID})\s*{_CLOSE}{{1,2}}|(?P<bare>附\s?\d+\s?-\s?\d+(?!\d)))")   # 不带括号的只认「附1-7」：「预算 5000 元」「水平 0.7」不是编号
 # 编号后面模型自己又写的单位（去掉，以条目为准）。单个字的容易是别的词（「安全」「元件」「A 相」），后面得是标点或结尾才算
-_AFTER = re.compile(rf"\s*[（(]?\s*(?:(?![A-Za-z](?![A-Za-z³²/·%])|[一-鿿](?![一-鿿]))(?:{UNIT_RE.pattern})(?![A-Za-z一-鿿])|(?:千瓦时|兆瓦时|千瓦|兆瓦|兆帕|千帕|[万亿]元|(?=[A-Za-z]{{2}})(?:{UNIT_RE.pattern})(?![A-Za-z]))"
-                    rf"|(?:[A-Z]|[元度吨瓦帕万亿千百安伏])(?=\s*(?:[，。,;；、）)\n]|$)))\s*[)）]?")
+_AFTER = re.compile(rf"\s*(?:[（(]\s*)?(?:(?![A-Za-z](?![A-Za-z³²/·%])|[一-鿿](?![一-鿿]))(?:{UNIT_RE.pattern})(?![A-Za-z一-鿿])|(?:千瓦时|兆瓦时|千瓦|兆瓦|兆帕|千帕|[万亿]元|(?=[A-Za-z]{{2}})(?:{UNIT_RE.pattern})(?![A-Za-z]))"
+                    rf"|[万亿千百兆]\s*(?:{UNIT_RE.pattern})(?![A-Za-z])|(?:[A-Z]|[元度吨瓦帕万亿千百安伏])(?=\s*(?:[，。,;；、）)\n]|$)))\s*[)）]?")
 _ONE = rf"〔\s*({_ID})\s*〕"
 _NU = rf"\**\s*{_NUM}\s*(?:%|{UNIT_RE.pattern}(?![A-Za-z]))?\**"
 # 模型自己列了算式和结果（「〔附1-1〕+〔附1-2〕= 40430 kWh」）→ 换成让程序算的写法
@@ -231,9 +265,11 @@ _SELF = [(re.compile(rf"{_ONE}((?:\s*[+＋]\s*〔\s*{_ID}\s*〕)+)\s*[=＝≈]\s
          (re.compile(rf"{_ONE}\s*[-−–－]\s*{_ONE}\s*[=＝≈]\s*{_NU}"), lambda m: f"〔差 {m[1]} {m[2]}〕"),
          (re.compile(rf"{_ONE}\s*[÷/]\s*{_ONE}\s*(?:[×*]\s*100\s*%?\s*)?[=＝≈]\s*{_NU}"), lambda m: f"〔{'百分比' if '%' in m[0] else '比值'} {m[1]} {m[2]}〕")]
 _NEST = re.compile(r"(〔[^〔〕\n]*)〔([^〔〕\n]*)〕(?=[^〔〕\n]*(?:〔[^〔〕\n]*〕[^〔〕\n]*)*〕)")   # 〔百分比 附1-1 〔合计 附1-1 附1-2〕〕
-_TAIL_NUM = re.compile(rf"(?<![\d.])({_NUM})\s*(?:%|{UNIT_RE.pattern})?$")
+_TAIL_NUM = re.compile(rf"(?<![\d.])({_NUM})\s*(%|{UNIT_RE.pattern})?$")
 _AGAIN = re.compile(rf"\s*(?:[=＝]\s*{_NU}|[（(]\s*({_NUM})\s*(?:%|{UNIT_RE.pattern})?\s*[)）])")
-_SAID = re.compile(rf"(?<![A-Za-z\d.\-])({_NUM})\s*(%|{UNIT_RE.pattern}(?![A-Za-z]))?")
+_SAID = re.compile(rf"(?<![A-Za-z]-)(?<![A-Za-z\d.])({_NUM})\s*(?:(%|{UNIT_RE.pattern}(?![A-Za-z]))|([A-Za-z]+|[多余几]*[万亿千百兆]\s?[^\s\d，。；、（）]{{0,3}}|马力|匹|倍|成(?!为)|折))?")
+_JOINED, _JOIN = re.compile(r"[-−–－+＋×*÷/\d.)）〕]\s*$"), re.compile(r"\s*[-−–－+＋×*÷/]")   # 算式前后还连着别的：不是完整的一条，不改写
+_STICKY = re.compile(r"[A-Za-z\d０-９·/²³%％‰]|[.,．]\d|，\d{3}(?!\d)|\s*[万亿千百兆倍](?![一-鿿])")
 _squash = lambda x: re.sub(r"\s+", "", x)   # noqa: E731
 QUOTE_ROWS = 8
 QUOTE_LINE = 300
@@ -246,7 +282,7 @@ class Book:
         self.files, self.by_id, self.cited, self.heads = files, {}, [], []
         self.plat: list[Entry] = []
         self.done: list[tuple[Decimal, str]] = []              # 程序算出来的结果
-        self.known: set[Decimal] = set()                       # 平台工具结果、用户问题里出现过的数（add_known）
+        self.known: set[tuple[Decimal, str]] = set()                       # 平台工具结果、用户问题里出现过的数（add_known）
         self.stray = ""                                        # 换完之后，模型自己写的那部分（占位符都去掉）：评测数「占位符之外的数字」用
         for k, (_, _, _, rows) in enumerate(files):
             heads = headers(rows)
@@ -273,7 +309,7 @@ class Book:
         for col, text, hidden in r.cells:
             if pure(text):
                 unit = "" if hidden else cell_unit(r, col, head)
-                out.append((col, join(text.strip(), unit), dec(text), unit))
+                out.append((col, join(text.strip(), unit), usable(dec(text)), unit))
             elif re.search(r"\d", nfkc(text)) and len(text) <= MAX_ENTRY and "|" not in text:
                 out.append((col, text, *number_in(text)))
         return out
@@ -285,7 +321,7 @@ class Book:
         out, part = [], None
         for i, r in enumerate(self.files[k][3]):
             if r.part != part and r.part:
-                out.append(f"[{r.part}]")
+                out.append(f"[{safe(r.part)}]")
             part, here = r.part, {e.col: e for e in self.at.get((k, i), [])}
             tag = lambda c, s: f"{safe(here[c].text)}〔{here[c].id}〕" if c in here else safe(s)  # noqa: E731
             if r.text is None:
@@ -311,30 +347,39 @@ class Book:
     # ------------------------------------------------------------------ 换占位符
     def fill(self, answer: str) -> str:
         """模型的话里的编号换成条目里的值；算式换成算好的结果；编号不存在、写坏了 → MISSING。只换一遍，换上去的字不再看。"""
+        answer = re.sub(r"[ \t\u3000\xa0]{2,}", " ", answer)
+        answer = re.sub(r"\s*\n\s*\n\s*", "\n\n", answer) if len(answer) < 20000 else answer[:20000]
         for rx, to in _SELF:
-            answer = rx.sub(to, answer)
+            answer = rx.sub(lambda m, to=to: m[0] if _JOINED.search(answer[max(0, m.start() - 3):m.start()]) or _JOIN.match(answer, m.end()) else to(m), answer)
         while _NEST.search(answer):
             answer = _NEST.sub(lambda m: m[1] + self._inner(m[2]), answer, count=1)
         out, stray, at = [], [], 0
         for m in _HOLE.finditer(answer):
             if m.start() < at:
                 continue
-            before = answer[at:m.start()]
+            before, sign = answer[at:m.start()], (m["sign"] or "").strip()
             got, num, calc = self._value(m["in"] or m["bare"]) or (MISSING, None, False)
-            if m["sign"] and re.search(r"(?:^|\n)\s*$", answer[:m.start()]) and m["sign"].strip() in ("-", "+", "－", "＋"):   # 行首的横线是列表
-                before += "- "
+            if sign and sign in "-−–—－+＋":
+                if re.search(r"(?:^|\n)\s*$", answer[:m.start()]):   # 行首的横线是列表
+                    before += "- "
+                elif re.search(r"[\d〕]\s*$", answer[:m.start()]):    # 「〔附1-1〕 - 〔附1-2〕」：是减号或范围，留着
+                    before += sign
             at = m.end()
+            if out and not before:
+                before = "、"
             before, wrapped = self._merge(before, got, num, answer[at:at + 1])
             at += wrapped
             stray.append(before)
-            if before[-1:].isdigit() or before[-1:] in tuple(".．"):
+            if re.search(r"(?:^|\n)\s*\d+[.．]$", before):
                 before += " "
+            elif re.search(r"[\d０-９][.,，．]?$", before):   # 前后紧挨着别的数字、字母：隔开，免得连成另一个数、另一个单位
+                before += APART
             if got != MISSING and re.search(r"[\d)）%‰℃³²A-Za-z时瓦帕元度]$", got) and (u := _AFTER.match(answer, at)) and not COUNT_RE.fullmatch(u[0].strip()):
                 at = u.end()   # 模型在编号后面自己又写了单位：以条目为准，去掉
             if (u := _AGAIN.match(answer, at)) and (calc if u[1] is None else num is not None and dec(u[1]) == num):
                 at = u.end()   # 又写了一遍结果、又在括号里写了一遍数
-            if answer[at:at + 1].isdigit():
-                got += " "
+            if _STICKY.match(answer, at) and not _HOLE.match(answer, at):
+                got += APART
             out += [before.translate({ord("〔"): None, ord("〕"): None}), got]
         rest = re.sub(r"〔[^〕]*$", MISSING, answer[at:])   # 被截断的半个编号
         stray.append(rest)
@@ -365,8 +410,8 @@ class Book:
 
         def same(text: str, label: bool) -> str | None:
             text = re.sub(r"[\s*]+$", "", text)
-            if (m := _TAIL_NUM.search(text)) and num is not None and dec(m[1]) == num:
-                text, hit = text[:m.start()], True
+            if (m := _TAIL_NUM.search(text)) and num is not None and abs(dec(m[1])) == abs(num) and not COUNT_RE.fullmatch(m[2] or ""):
+                text, hit = re.sub(r"(?:[-−–－+]|零下|(?<!正)负)\s*$", "", text[:m.start()]), True
             else:
                 hit = False
             head = re.sub(r"\s*(?:是|为|[:：])?\s*$", "", text) if label else text
@@ -384,45 +429,52 @@ class Book:
         return (before if cut is None else cut), 0
 
     # ------------------------------------------------------------------ 模型自己写的数
-    def add_known(self, v) -> None:
-        """平台工具结果、用户的问题里出现过的数：模型照着写不算自己编的。"""
+    def add_known(self, v, unit: str = "") -> None:
+        """平台工具结果、用户的问题里出现过的数（带单位，不知道单位的记空）：模型照着写不算自己编的。"""
         if isinstance(v, dict):
-            for x in v.values():
-                self.add_known(x)
+            unit = v["unit"] if isinstance(v.get("unit"), str) else unit
+            for k, x in v.items():
+                own = next((u for w, u in (("kwh", "kWh"), ("pct", "%"), ("mpa", "MPa"), ("_kw", "kW")) if w in str(k).lower()), None)
+                self.add_known(x, own or (unit if k in _VALUE_KEYS else ""))
         elif isinstance(v, (list, tuple)):
             for x in v:
-                self.add_known(x)
+                self.add_known(x, unit)
         elif isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf"):
-            self.known.add(abs(Decimal(str(v))))
+            self.known.add((abs(Decimal(str(v))), unit))
         elif isinstance(v, str):
-            self.known |= {abs(dec(x)) for x in re.findall(_NUM, nfkc(v))}
+            self.known |= {(abs(dec(m[1])), m[2] or m[3] or "") for m in _SAID.finditer(nfkc(v))}
 
-    def said(self, harmless=()) -> list[tuple[str, Decimal, str]]:
-        """模型没用编号、自己写的数：[(原话, 数, 单位)]。harmless = 不算读数的写法（日期、序号）。计数（3 条、2 台）和一位数不算。"""
-        text = self.stray
+    def said(self, harmless=()) -> list[tuple[str, Decimal, str, str]]:
+        """模型没用编号、自己写的数：[(原话, 数, 单位, 认不出的单位)]。harmless = 不算读数的写法（日期、序号）。计数（3 条、2 台）和不带单位的一位数不算。"""
+        text = re.sub(r"(?m)^\s*\d{1,2}\s*[.、)）](?!\d)", " ", nfkc(self.stray))
         for p in harmless:
             text = p.sub(" ", text)
-        text = re.sub(r"(?m)^\s*\d{1,2}\s*[.、)）]", " ", nfkc(text))
         out = []
         for m in _SAID.finditer(text):
-            unit = m[2] or ""
-            if COUNT_RE.fullmatch(unit) or not unit and len(m[1].lstrip("+-")) < 2:
+            unit, word = m[2] or "", m[3] or ""
+            if COUNT_RE.fullmatch(unit) or not unit and not word and len(m[1].lstrip("+-")) < 2:
                 continue
-            out.append((m[0].strip(), abs(dec(m[1])), unit))
+            out.append((m[0].strip(), abs(dec(m[1])), unit, word))
         return out
 
     def own(self, harmless=()) -> list[str]:
         """其中附件、平台、问题里都没有的（单位对不上也算没有）：回答下面点名说明是 AI 自己写的。"""
-        have = [(abs(e.num), e.unit) for e in self.by_id.values() if e.num is not None] + [(abs(n), u) for n, u in self.done]
-        loose = {abs(dec(x)) for e in self.by_id.values() if e.num is None for x in re.findall(_NUM, nfkc(e.text))}
-        ok = lambda n, u: n in self.known or any(n == k and (not u or factor(u, v) == 1) for k, v in have) or not u and n in loose or any(u and re.search(rf"(?<![\d.]){re.escape(show(n))}\s*{re.escape(u)}(?![A-Za-z])", nfkc(e.text)) for e in self.by_id.values() if e.num is None)  # noqa: E731
-        return list(dict.fromkeys(t for t, n, u in self.said(harmless) if not ok(n, u)))
+        have = {(abs(dec(m[1])), m[2] or m[3] or "") for *_, rows in self.files for r in rows for m in _SAID.finditer(nfkc(r.plain()))}
+        have |= {(abs(e.num), e.unit) for e in self.by_id.values() if e.num is not None} | {(abs(n), u) for n, u in self.done}
+
+        def ok(n, unit, word):
+            if word:
+                return (n, word) in have or (n, word) in self.known
+            if not unit:
+                return any(n == k for k, _ in have | self.known)
+            return any(n == k and factor(unit, u) == 1 for k, u in have) or any(n == k and (not u or factor(unit, u) == 1) for k, u in self.known)
+        return list(dict.fromkeys(t for t, n, u, w in self.said(harmless) if not ok(n, u, w)))
 
     def _link(self) -> None:
         """模型没写编号、但写的数或代码只在附件一行里有：那一行也算用到的，摆出来好对。"""
         rows: dict[tuple[str, str], set] = {}
         text = nfkc(self.stray)
-        for t in {*re.findall(r"(?<![A-Za-z\d])[A-Za-z]{1,4}[-_]?\d{2,5}(?![A-Za-z\d])", text), *(show(n) for _, n, _ in self.said())}:
+        for t in {*re.findall(r"(?<![A-Za-z\d])[A-Za-z]{1,4}[-_]?\d{2,5}(?![A-Za-z\d])", text), *(show(n) for _, n, *_ in self.said())}:
             hit = [e for e in self.by_id.values() if e.file >= 0 and re.search(rf"(?<![A-Za-z\d.]){re.escape(t)}(?![A-Za-z\d])" if t[0].isalpha() else rf"(?<![A-Za-z\d.]){re.escape(t)}(?!\d|\.\d)", nfkc(e.text).replace(",", ""))]
             if hit and len({(e.file, e.row) for e in hit}) == 1:
                 self.cited += [e for e in hit if e not in self.cited]
@@ -442,7 +494,10 @@ class Book:
             return ("、".join(e.text for e in es), es[0].num if len(es) == 1 else None, False) if re.fullmatch(r"[\s、，,和;；]*", rest) else None
         tail = re.split(_ID, inner)[-1].strip(" ，,到成为换算→>")
         had = len(self.done)
-        text = self.calc(head, es, tail)
+        try:
+            text = self.calc(head, es, tail)
+        except ArithmeticError:
+            text = "、".join(e.text for e in es) + "（不能直接算）"
         return text, self.done[-1][0] if len(self.done) > had else None, True
 
     def calc(self, op: str, es: list[Entry], to: str = "") -> str:

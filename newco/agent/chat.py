@@ -973,7 +973,7 @@ class Answerer:
                          + json.dumps({k: got[k] for k in ("device", "measured_by") if k in got}, ensure_ascii=False) + "）")
         reg = chat_registry(lock, turn, self.cfg) if need else Registry()
         agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s(), **(
-                          {"require_tool": need, "first_turn_tool_choice": None,
+                          {"require_tool": turn.picked is not None or chat_files.must_query(asked), "first_turn_tool_choice": None,
                            "max_context_chars": self.cfg.loop.max_context_chars + len(about)} if files else {})),
                       lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None) if need else file_prompt(name, scope=verdict is not None), halt=lambda: turn.halt is not None)
         post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.labels()),  # noqa: E731
