@@ -44,13 +44,16 @@ const boxes = computed(() => new Map(props.layout.devices.filter((d) => V.value.
 // 走线（ports.js routes2D，编辑器点选管道用同一份）：有折线照折线，没有的自动走线；同一对设备只画一根（手画的图每根都画）。
 // avoid：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
 const pipes = computed(() => {
-  const drawn = []
-  return routes2D(props.layout, props.avoid).map(({ p, pts }) => {
+  const drawn = [], all = routes2D(props.layout, props.avoid).map(({ p, pts }) => {
     const loop = props.live?.scene?.loops?.[LOOP_OF[p.medium]]
     const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
     const m = medium(p.medium)
     const on = LOOP_OF[p.medium] ? !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running) : !p.bypass && !!flows.value.get(`${p.a[0]}>${p.b[0]}`)
-    const over = crossesBar(pts)
+    return { p, pts, m, on, over: crossesBar(pts) }
+  })
+  // 空压站图：几台设备共用的那段管，有气流的后画、压在上面（同 TwinProcess2D）。先排好先后再算拱，拱总在上面那根。冷站图照原来的先后
+  if (look.value) all.sort((a, b) => !!a.on - !!b.on)
+  return all.map(({ p, pts, m, on, over }) => {
     const d = pipePath(pts, drawn)   // 跨母管不起拱（母管粗，拱像在母管上咬了个缺口）：压在母管上面直接过，靠管壳描边分开
     drawn.push(...segs(pts))
     return { id: p.id, d, m, med: p.medium, on, bypass: p.bypass, note: p.note, over }
@@ -68,10 +71,8 @@ function crossesBar(pts) {
   return false
 }
 const marks = computed(() => [...new Set(pipes.value.map((p) => p.m))])
-// 按自动排布样子画的空压站：几台设备共用的那段管，有气流的画在上面（同 TwinProcess2D）。手画的图照手画的先后，交叉处的拱要后画的在上
-const byFlow = (l) => (look.value ? [...l].sort((a, b) => !!a.on - !!b.on) : l)
-const pipesUnder = computed(() => byFlow(pipes.value.filter((p) => !p.over)))
-const pipesOver = computed(() => byFlow(pipes.value.filter((p) => p.over)))
+const pipesUnder = computed(() => pipes.value.filter((p) => !p.over))
+const pipesOver = computed(() => pipes.value.filter((p) => p.over))
 const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]) => {
   const dev = byId.value[id], d = D.value[id]
   const lb = V.value.labels?.[id] || { at: [b[0], a[1] - 12], anchor: 'end' }
