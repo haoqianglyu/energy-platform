@@ -9,12 +9,13 @@
 #   memory      可用内存：< 15% warn，< 8% 连续两次 crit；交换分区用了 ≥ 80% warn
 #   db          连不上 crit；连接数 ≥ 上限 80% warn，≥ 90% crit（剩下的是给超级用户留的，平台自己已经连不上）
 #   ingest      在用网关（24 小时前到 10 分钟前之间有过入库的）最近 10 分钟一台都没入库 = crit，一直到重新有入库。
-#               真网关走外网、模拟站走本机，所以真网关另算：全断了 crit，只有一台真网关时 warn（分不清是它自己断了还是平台的事）。
+#               真网关走外网、模拟站走本机，所以真网关另算：全断了 crit，只有一台真网关时 warn（分不清是它自己断了还是平台的事），也是到重新有入库才解除。
+#               真网关全部退役、不会再有数据时，手动清掉：rm /run/newco-ops/memo
 #               只断了一部分不变色，只给台数（单个网关离线归设备告警管）；一台在用的都没有 = 不判
 #   backup      距上次成功 > 26 小时或没有记录 warn；> 50 小时，或备份服务是失败状态 crit
 #   containers  15 分钟内有容器自动重启过 warn，同一个重启 ≥ 3 次 crit；必需的服务没在跑、不健康，或有容器卡在重启中，连续两次 crit
 #
-# 通知：OPS_NOTIFY_URL 留空就不发（缺省）。填了的话，最近 4 次检查里有 2 次不正常才发（时好时坏的也发），连续 2 次正常才算恢复、也发一条；
+# 通知：OPS_NOTIFY_URL 留空就不发（缺省）。填了的话，最近 4 次检查里有 2 次不正常才发（时好时坏的也发），连续 4 次正常才算恢复、也发一条；
 #       crit 一直没好，每 24 小时再发一次；没发出去下次再发。上次的状态放 /run（内存盘），磁盘写满也不影响判断和通知；重启机器后从头算。
 # 配置：/etc/newco-ops.env（OPS_ENV_FILE 可改；里面的通知地址是密钥，文件权限 600）
 #   OPS_HOST_ALIAS=platform          # 通知里的主机代号，只收字母数字和 _ -
@@ -105,7 +106,8 @@ ROW=$(dc exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d newco -AtF' ' -c "
   SELECT (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'), current_setting('max_connections'),
          pg_database_size(current_database()) / 1048576, count(*) FILTER (WHERE a.old), count(*) FILTER (WHERE a.old AND a.now),
          coalesce(floor(extract(epoch FROM now() - max(a.last)) / 60)::bigint, -1), count(*) FILTER (WHERE a.now),
-         count(*) FILTER (WHERE a.old AND NOT a.sim), count(*) FILTER (WHERE a.old AND a.now AND NOT a.sim)
+         count(*) FILTER (WHERE a.old AND NOT a.sim), count(*) FILTER (WHERE a.old AND a.now AND NOT a.sim),
+         count(*) FILTER (WHERE a.now AND NOT a.sim)
   FROM gateway g JOIN station s ON s.id = g.station_id CROSS JOIN LATERAL (SELECT
     EXISTS (SELECT 1 FROM ingest_batch b WHERE b.gateway_id = g.id AND b.ts_recv > now() - interval '24 hours' AND b.ts_recv <= now() - interval '10 minutes') AS old,
     EXISTS (SELECT 1 FROM ingest_batch b WHERE b.gateway_id = g.id AND b.ts_recv > now() - interval '10 minutes') AS now,
@@ -113,21 +115,24 @@ ROW=$(dc exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d newco -AtF' ' -c "
     coalesce(s.simulated, s.code = ANY (string_to_array('$SIMS', ','))) AS sim) a" 2>/dev/null </dev/null | tail -n 1)
 # shellcheck disable=SC2086
 set -- $ROW
-STUCK=$(memo ingest_stuck)
-BAD=0; [ $# -eq 9 ] || BAD=1
+STUCK=$(memo ingest_stuck); REAL=$(memo real_stuck)   # 断着的不看 24 小时窗口，锁到重新有入库为止：全部网关一个锁，真网关一个锁（1 = warn，2 = crit）
+BAD=0; [ $# -eq 10 ] || BAD=1
 for v in "$@"; do [ "$v" = -1 ] || isnum "$v" || BAD=1; done
 if [ $BAD = 1 ]; then
   add db crit '"up": 0'
   add ingest unknown ''
-  keep ingest_stuck "${STUCK:-0}"
+  keep ingest_stuck "${STUCK:-0}"; keep real_stuck "${REAL:-0}"
 else
   L=ok; [ $(($1 * 100)) -ge $(($2 * 80)) ] && L=warn; [ $(($1 * 100)) -ge $(($2 * 90)) ] && L=crit
   add db $L "\"up\": 1, \"connections\": $1, \"max_connections\": $2, \"size_mb\": $3"
   if [ "$7" -gt 0 ]; then STUCK=0; elif [ "$4" -gt 0 ]; then STUCK=1; fi
-  L=ok; [ "$8" -gt 0 ] && [ "$9" -eq 0 ] && { L=warn; [ "$8" -ge 2 ] && L=crit; }
-  [ "${STUCK:-0}" = 1 ] && L=crit
-  add ingest $L "\"gateways\": $4, \"silent\": $(($4 - $5)), \"last_min\": $6, \"real\": $8, \"real_silent\": $(($8 - $9))"
-  keep ingest_stuck "${STUCK:-0}"
+  NOW_REAL=${ROW##* }
+  if [ "$NOW_REAL" -gt 0 ]; then REAL=0
+  elif [ "$8" -ge 2 ]; then REAL=2
+  elif [ "$8" -eq 1 ] && [ "${REAL:-0}" != 2 ]; then REAL=1; fi
+  L=ok; [ "${REAL:-0}" = 1 ] && L=warn; { [ "${REAL:-0}" = 2 ] || [ "${STUCK:-0}" = 1 ]; } && L=crit
+  add ingest $L "\"gateways\": $4, \"silent\": $(($4 - $5)), \"last_min\": $6, \"real\": $8, \"real_silent\": $(($8 - $9)), \"real_stuck\": ${REAL:-0}"
+  keep ingest_stuck "${STUCK:-0}"; keep real_stuck "${REAL:-0}"
 fi
 
 # ---- 备份 ----
@@ -180,11 +185,11 @@ for f in memo counts restarts; do cp "$TMP/$f" "$RUN_DIR/$f" || RC=1; done
 { mkdir -p "$STATE_DIR" && cp "$TMP/status.json" "$STATE_DIR/.status.tmp" && mv "$STATE_DIR/.status.tmp" "$STATE_DIR/status.json"; } || { echo "结果写不进 $STATE_DIR" >&2; RC=1; }
 
 # ---- 通知 ----
-# 每项记最近 4 次（o / w / c）：最后两次都正常 = 恢复；4 次里有 2 次不正常 = 有问题，其中 2 次是 crit 就算 crit
+# 每项记最近 4 次（o / w / c）：4 次都正常 = 恢复；4 次里有 2 次不正常 = 有问题，其中 2 次是 crit 就算 crit
 awk -v now="$NOW" 'FILENAME == ARGV[1] { h[$1] = $2; ok[$1] = $3; sent[$1] = $4; at[$1] = $5; next }
   { split($0, a, "|"); k = a[1]; x = h[k] (a[2] == "ok" ? "o" : a[2] == "crit" ? "c" : "w"); if (length(x) > 4) x = substr(x, length(x) - 3)
     y = x; c = gsub(/c/, "", y); w = gsub(/w/, "", y); o = k in ok ? ok[k] : "ok"
-    if (x ~ /oo$/) o = "ok"; else if (c >= 2) o = "crit"; else if (c + w >= 2) o = "warn"
+    if (x == "oooo") o = "ok"; else if (c >= 2) o = "crit"; else if (c + w >= 2) o = "warn"
     s = k in sent ? sent[k] : "ok"; t = at[k] + 0
     print k, x, o, s, t, (o != s || (o == "crit" && now - t >= 86400) ? "send" : "-") }' "$TMP/state.old" "$TMP/checks" > "$TMP/state"
 if [ -n "$NOTIFY_URL" ]; then
@@ -197,7 +202,7 @@ if [ -n "$NOTIFY_URL" ]; then
       if (k == "disk") return "已用 " num("used_pct") "%" (num("inode_pct") >= 90 ? "，文件数 " num("inode_pct") "%" : "")
       if (k == "memory") return "可用 " num("available_pct") "%，交换分区已用 " num("swap_pct") "%"
       if (k == "db") return num("up") + 0 ? "连接数 " num("connections") " / " num("max_connections") : "连不上"
-      if (k == "ingest") return "在用网关 " num("gateways") " 台，断了 " num("silent") " 台；真网关 " num("real") " 台，断了 " num("real_silent") " 台；最近一条是 " num("last_min") " 分钟前"
+      if (k == "ingest") return "在用网关 " num("gateways") " 台，断了 " num("silent") " 台；其中真网关 " num("real") " 台，断了 " num("real_silent") " 台；最近一条是 " num("last_min") " 分钟前" (num("real_stuck") + 0 ? "；真网关一直没恢复" : "")
       if (k == "backup") return (num("hours") == "" ? "没有成功记录" : "上次成功是 " num("hours") " 小时前") (num("failed") + 0 ? "，最近一次失败了" : "")
       t = list("down") == "" ? "" : list("down") " 没在跑好"
       if (list("restarted") != "") t = t (t == "" ? "" : "，") list("restarted") " 15 分钟内重启了 " num("restarts_15m") " 次"

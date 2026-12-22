@@ -60,7 +60,7 @@ class OpsCheckTest(unittest.TestCase):
 
     def run_sh(self, *args, rc=0, **env):
         base = {**os.environ, "PATH": f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}", "OPS_ENV_FILE": str(self.tmp / "none"), "OPS_STATE_DIR": str(self.state), "OPS_RUN_DIR": str(self.run_dir), "SQL": str(self.tmp / "sql"), "NEWCO_DIR": str(ROOT),
-                "OPS_BACKUP_FILE": str(self.backup), "OPS_MEMINFO": str(self.mem), "SENT": str(self.sent), "DB_ROW": "10 30 900 4 4 0 4 2 2", "CONTAINERS": containers()}
+                "OPS_BACKUP_FILE": str(self.backup), "OPS_MEMINFO": str(self.mem), "SENT": str(self.sent), "DB_ROW": "10 30 900 4 4 0 4 2 2 2", "CONTAINERS": containers()}
         r = subprocess.run(["sh", str(SH), *args], env={**base, **env}, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, rc, r.stderr)
         return r
@@ -82,7 +82,7 @@ class OpsCheckTest(unittest.TestCase):
 
     def test_disk_and_db(self):
         self.assertEqual(self.levels("disk", {"DISK": "79"}, {"DISK": "80"}, {"DISK": "90"}, {"INODE": "90"}), ["ok", "warn", "crit", "crit"])
-        self.assertEqual(self.levels("db", *({"DB_ROW": f"{n} 30 900 4 4 0 4 2 2"} for n in (23, 24, 27)), {"DB_FAIL": "1"}, {"DB_ROW": "10 30"}), ["ok", "warn", "crit", "crit", "crit"])
+        self.assertEqual(self.levels("db", *({"DB_ROW": f"{n} 30 900 4 4 0 4 2 2 2"} for n in (23, 24, 27)), {"DB_FAIL": "1"}, {"DB_ROW": "10 30"}), ["ok", "warn", "crit", "crit", "crit"])
         self.assertEqual(self.check(DB_FAIL="1")["ingest"]["level"], "unknown")
         self.assertEqual(self.check(DB_FAIL="1")["level"], "crit")
 
@@ -110,16 +110,20 @@ class OpsCheckTest(unittest.TestCase):
         self.assertEqual((d["level"], "hours" in d), ("warn", False))
 
     def test_ingest_total_stop_latches_until_data_returns(self):
-        some, none_, empty, back = ({"DB_ROW": f"10 30 900 {x}"} for x in ("4 1 0 1 1 1", "4 0 12 0 0 0", "0 0 1500 0 0 0", "0 0 0 2 0 0"))
+        some, none_, empty, back = ({"DB_ROW": f"10 30 900 {x}"} for x in ("4 1 0 1 1 1 1", "4 0 12 0 0 0 0", "0 0 1500 0 0 0 0", "0 0 0 2 0 0 0"))
         self.assertEqual(self.levels("ingest", empty, some, none_, empty, back), ["ok", "ok", "crit", "crit", "ok"])
         self.assertEqual(self.check(**some)["ingest"]["silent"], 3)
         self.assertEqual(self.levels("ingest", none_, {"DB_FAIL": "1"}, empty), ["crit", "unknown", "crit"])   # 中间查不到库也不忘
 
     def test_real_gateways_are_judged_apart_from_simulated(self):
         """真网关走外网，模拟站走本机：真的全断了，不能被还在跑的模拟站盖住。"""
-        got = self.levels("ingest", *({"DB_ROW": f"10 30 900 5 {n} 0 {n} {x}"} for n, x in ((4, "3 2"), (2, "3 0"), (4, "1 0"), (5, "1 1"))))
-        self.assertEqual(got, ["ok", "crit", "warn", "ok"])
-        self.assertEqual(self.check(DB_ROW="10 30 900 5 2 0 2 3 0")["ingest"]["real_silent"], 3)
+        got = self.levels("ingest", *({"DB_ROW": f"10 30 900 5 {n} 0 {n} {x}"} for n, x in ((4, "3 2 2"), (2, "3 0 0"), (5, "1 1 1"), (4, "1 0 0"), (5, "1 1 1"))))
+        self.assertEqual(got, ["ok", "crit", "ok", "warn", "ok"])
+        # 断满 24 小时、不在「在用」里了：还是断着；刚恢复的头 10 分钟就解除
+        for n, want in ((2, "crit"), (1, "warn")):
+            got = self.levels("ingest", *({"DB_ROW": f"10 30 900 {x}"} for x in (f"6 4 0 4 {n} 0 0", "4 4 0 4 0 0 0", "4 4 0 4 0 0 0", "4 4 0 5 0 0 1")))
+            self.assertEqual(got, [want, want, want, "ok"])
+        self.assertEqual(self.check(DB_ROW="10 30 900 5 2 0 2 3 0 0")["ingest"]["real_silent"], 3)
         self.check(OPS_SIM_STATIONS="st-x1, st-x2'; DROP")
         self.assertIn("string_to_array('st-demo-01,st-demo-02,st-demo-03,st-chiller-01,st-x1,st-x2DROP', ',')", (self.tmp / "sql").read_text())
 
@@ -157,7 +161,7 @@ class OpsCheckTest(unittest.TestCase):
 
     def test_notify_on_change_and_recovery(self):
         bad, worse = {"DISK": "85"}, {"DISK": "92"}
-        self.assertEqual(self.counts({}, bad, {}, {}, {}, bad, {**bad, "CURL_FAIL": "1"}, bad, bad, worse, worse, {}, {}, {}), [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3])
+        self.assertEqual(self.counts({}, bad, {}, {}, {}, bad, {**bad, "CURL_FAIL": "1"}, bad, bad, worse, worse, {}, {}, {}, {}, {}), [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3])
         t = self.texts()
         self.assertRegex(t[0], r"^平台自检 p1x · 磁盘：要看一下（已用 85%） · \d\d-\d\d \d\d:\d\d$")
         self.assertIn("磁盘：马上处理（已用 92%）", t[1])
@@ -168,6 +172,7 @@ class OpsCheckTest(unittest.TestCase):
         self.assertEqual(self.counts({}, down, {}, down, {}, down)[-1], 1)      # 时好时坏：发一次，不来回刷
         self.assertIn("数据库：马上处理（连不上）", self.texts()[0])
         self.assertIn("数据进来：要看一下（这次查不出来）", self.texts()[0])
+        self.assertEqual(self.counts(*({}, {}, down) * 5)[-1], 1)              # 三次坏一次：不来回发「恢复 / 有问题」
 
     def test_critical_is_repeated_daily(self):
         worse = {"DISK": "92"}
@@ -186,9 +191,9 @@ class OpsCheckTest(unittest.TestCase):
 
     def test_wording(self):
         two = lambda **e: [self.check(**{**self.URL, **e}) for _ in range(2)]   # noqa: E731
-        two(CONTAINERS=containers({"api": 1}, {"ingest": "exited"}), UNIT="failed", DB_ROW="28 30 900 5 2 0 2 3 0", INODE="93")
+        two(CONTAINERS=containers({"api": 1}, {"ingest": "exited"}), UNIT="failed", DB_ROW="28 30 900 5 2 0 2 3 0 0", INODE="93")
         t = self.texts()[-1]
-        for want in ("磁盘：马上处理（已用 40%，文件数 93%）", "数据库：马上处理（连接数 28 / 30）", "数据进来：马上处理（在用网关 5 台，断了 3 台；真网关 3 台，断了 3 台；最近一条是 0 分钟前）",
+        for want in ("磁盘：马上处理（已用 40%，文件数 93%）", "数据库：马上处理（连接数 28 / 30）", "数据进来：马上处理（在用网关 5 台，断了 3 台；其中真网关 3 台，断了 3 台；最近一条是 0 分钟前；真网关一直没恢复）",
                      "备份：马上处理（上次成功是 0 小时前，最近一次失败了）", "（ingest 没在跑好）"):
             self.assertIn(want, t)
         self.check(CONTAINERS=containers({"api": 4}), **self.URL)
@@ -251,7 +256,7 @@ class OpsSqlTest(unittest.TestCase):
                               "VALUES (%s, %s, gen_random_uuid(), %s, %s, 1, now() - make_interval(mins => %s))", (t, gid, i, i, m))
             row = c.execute(sql.replace("$SIMS", sim)).fetchone()
             c.rollback()
-        self.assertEqual(tuple(row[3:]), (3, 2, 1, 2, 2, 1))   # e 在模拟站上，不算真网关
+        self.assertEqual(tuple(row[3:]), (3, 2, 1, 2, 2, 1, 1))   # e 在模拟站上，不算真网关
         self.assertGreater(row[2], 0)
 
 
