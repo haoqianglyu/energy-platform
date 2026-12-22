@@ -159,6 +159,7 @@ def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str,
         return {}
     try:
         t = pointmap._load_templates({"templates": {"_": content}})["_"]
+        report = float(t.params.get("report_interval_s") or 0) or None
     except (KeyError, ValueError, TypeError):
         return {}
     dev = pointmap.Device(id="_", bus="", unit_id=0, template=t)
@@ -166,8 +167,8 @@ def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str,
     def read(p) -> float | None:
         """多久来一个新值；不在任何 poll 里的、推送型没写上报周期的没有。"""
         if t.transport == "lorawan":
-            return float(t.params.get("report_interval_s") or 0) or None
-        iv = next((pl.interval_s for pl in t.polls if p in pl.points), None if t.polls else t.interval_s or 1)
+            return report
+        iv = min((pl.interval_s for pl in t.polls if p in pl.points), default=None if t.polls else t.interval_s or 1)   # 落在几个轮询块里：几块都会读，按最快的
         return None if iv is None else max(1, round(iv / base)) * base
 
     def eff(p) -> float:

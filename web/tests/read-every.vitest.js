@@ -11,6 +11,7 @@ describe('读取周期', () => {
     expect(readEvery({ transport: 'lorawan', report_interval_s: 120 }, {})).toBe(120)
     expect(readEvery({ transport: 'miot', interval_s: 10 }, {})).toBe(10)
     expect(readEvery(null, p(0))).toBe(null)
+    expect(readEvery({ polls: [{ start: 0, count: 10, interval_s: 60 }, { start: 0, count: 2, interval_s: 5 }] }, p(0))).toBe(5)
   })
   it('填得比读取快才提示', () => {
     expect([1, '4', 5, 300, '', null].map((v) => tooFast(c, p(0), v))).toEqual([true, true, false, false, false, false])

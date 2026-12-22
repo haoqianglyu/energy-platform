@@ -80,8 +80,8 @@ export function readEvery(content, p) {
   if (content.transport === 'lorawan') return content.report_interval_s || null
   const polls = content.polls || [], n = ['uint16', 'int16'].includes(p.type) ? 1 : 2, a = Number(p.addr)
   if (!polls.length) return content.interval_s || 1
-  const pl = polls.find((x) => a >= Number(x.start) && a + n <= Number(x.start) + Number(x.count))
-  return pl ? pl.interval_s || 1 : null
+  const hit = polls.filter((x) => a >= Number(x.start) && a + n <= Number(x.start) + Number(x.count))   // 落在几块里：几块都会读，按最快的
+  return hit.length ? Math.min(...hit.map((x) => x.interval_s || 1)) : null
 }
 /** 断数判断周期填得比读取周期小：后端按读取周期算，提示一句 */
 export const tooFast = (content, p, v) => { const r = readEvery(content, p); return v !== '' && v != null && r != null && +v < r }

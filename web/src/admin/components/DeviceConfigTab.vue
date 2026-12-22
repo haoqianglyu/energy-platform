@@ -405,7 +405,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
                 <TableCell class="tabular-nums text-xs text-muted-foreground">{{ p.scale ?? 1 }}</TableCell>
                 <TableCell><Input v-model="form.points[p.key].scale" type="number" step="any" class="h-7 w-24 tabular-nums" /></TableCell>
                 <TableCell><Input v-model="form.points[p.key].interval_s" type="number" min="1" class="h-7 w-20 tabular-nums" :placeholder="String(Math.max(p.expected_interval_s ?? 0, readEvery(eContent, p) ?? 0) || '')" :aria-label="`${p.key} 断数周期，秒`" :data-testid="`iv-${p.key}`" />
-                  <span v-if="tooFast(eContent, p, form.points[p.key].interval_s)" class="mt-1 block text-xs text-[var(--ui-warning-ink)]" :data-testid="`iv-fast-${p.key}`">按 {{ readEvery(eContent, p) }} 秒算</span></TableCell>
+                  <span v-if="tooFast(eContent, p, form.points[p.key].interval_s)" class="mt-1 block text-xs text-[var(--ui-warning-ink)]" :data-testid="`iv-fast-${p.key}`">至少按 {{ readEvery(eContent, p) }} 秒算</span></TableCell>
                 <TableCell><Checkbox v-model="form.points[p.key].disabled" :aria-label="`停采 ${p.key}`" :data-testid="`off-${p.key}`" /></TableCell>
               </TableRow>
             </TableBody>
