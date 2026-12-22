@@ -177,36 +177,32 @@ class AnswerTest(unittest.TestCase):
         self.assertIn("约为 3%", out["answer"])
         self.assertEqual([s["label"] for s in out["sources"]], ["实时数据", "附件"])
 
-    def test_invented_numbers_blocked(self):
-        """没查平台却写了附件里没有的数：换成固定句；附件里的、个数、日期不拦。"""
-        for text, ok in (("现在功率 39.4 kW，附件里写的是 37 kW", False), ("附件里写的是 37.0 kW、0.75 MPa，共 3 项", True), ("附件里没有写功率", True), ("大约三十九千瓦", False)):
+    def test_no_platform_data(self):
+        """没查到平台数据：数都是附件里原样有的、写明附件里 → 照给；有一个不是 → 改成原样列出附件内容，不整段换成「没查到数据」。"""
+        said = "附件里写的额定功率是 37 kW，附件里没有写排气量"
+        self.assertEqual(ask("照片里功率多少", [IMG], [final(said)], [see(PLATE)])[1]["answer"], said)
+        quote = f"附件里写的是：\n{PLATE}\n\n{F.NO_PLATFORM}"
+        for text in ("现在功率 39.4 kW，附件里写的是 37 kW", "大约三十九千瓦", "合计 37.75", "额定功率 37 kW"):
             with self.subTest(text=text):
                 out = ask("照片里的功率对吗", [IMG], [final(text)], [see(PLATE)])[1]
-                self.assertEqual(out["answer"], text if ok else AC.NO_DATA_TEXT)
-        said = f"只能查本站（{NAME}，站码 {CODE}）。附件里写的是 37 kW"   # 站名、站码里带的数字不算编的（12/22 真调遇到）
-        self.assertEqual(ask("照片里写了什么", [IMG], [final(said)], [see(PLATE)])[1]["answer"], said)
+                self.assertEqual(out["answer"], quote)
+                self.assertEqual([s["label"] for s in out["sources"]], ["附件"])
+        r = ask("和平台上现在的功率比一下", [IMG], [final("平台上当前也是 37 kW")] * 2, [see(PLATE)])   # 没调工具：先打回一次
+        self.assertEqual((len(r[3].calls), r[1]["answer"]), (2, quote))
+        for name in ("2号空压机", "2号空压机（ac-2）", "ac-2"):   # 查了没取到，把附件的数安到设备头上
+            r = ask("和2号空压机比一下铭牌功率", [IMG], [calls(("find_device", {"q": "2号"})), calls(("get_realtime", {"site": CODE, "points": ["ac-9:p"]})),
+                                              *[final(f"附件里写的是 37 kW，{name}也是 37 kW")] * 4], [see(PLATE)])
+            self.assertEqual(r[1]["answer"], quote)
 
-    def test_calc_and_compare(self):
-        """按附件算出来的数照给、末尾提醒核对；要平台数据的问题没查平台就作答，先打回一次，再不查就不给数。"""
-        out = ask("照片里两个数相差多少", [IMG], [final("37 kW 和 0.75，相差 36.25")], [see(PLATE)])[1]
-        self.assertEqual(out["answer"], f"37 kW 和 0.75，相差 36.25\n\n{F.CALC_NOTE}")
-        r = ask("和平台上现在的功率比一下", [IMG], [final("平台上当前也是 37 kW")] * 2, [see(PLATE)])
-        self.assertEqual(len(r[3].calls), 2)
-        self.assertNotIn("37", r[1]["answer"])
-
-    def test_tried_platform(self):
-        """查过平台没取到：没写明是附件的数不给。"""
-        self.assertEqual(F.check_numbers("功率 37 kW", PLATE, "看看这个", chat._CN_MEASURE, tried=True), "bad")
-        self.assertEqual(F.check_numbers("附件里写的功率是 37 kW", PLATE, "看看这个", chat._CN_MEASURE, tried=True), "ok")
-
-    def test_compare_needs_platform(self):
-        """对比题：平台没取到，把附件的数安到设备头上的不给（设备用名称、位号说都一样）；只写附件的照给。"""
-        for text, ok in (("铭牌上是 37 kW，{}也是 37 kW", False), ("附件里写的是 37 kW，{}的功率没有查到", True)):
-            for name in ("2号空压机", "2号空压机（ac-2）", "ac-2"):
-                said = text.format(name)
-                with self.subTest(said=said):
-                    r = ask("和2号空压机比一下铭牌功率", [IMG], [calls(("find_device", {"q": "2号"})), calls(("get_realtime", {"site": CODE, "points": ["ac-9:p"]})), *[final(said)] * 4], [see(PLATE)])
-                    self.assertEqual("37 kW" in r[1]["answer"], ok, r[1]["answer"])
+    def test_quote(self):
+        two = F.Read(ok=[("a", "甲.jpg", "功率 37 kW"), ("b", "乙.csv", "\n".join(f"第 {n} 行 {n * 1111}" for n in range(200)))])
+        got = F.quote(two)
+        self.assertTrue(got.startswith("附件里（甲.jpg）写的是：\n功率 37 kW\n\n附件里（乙.csv）写的是：\n第 0 行 0\n"))
+        self.assertIn("只列了前面一部分", got)
+        body = got.split("乙.csv）写的是：\n")[1].split("\n（内容较多")[0]
+        self.assertTrue(all(line in two.ok[1][2].splitlines() for line in body.splitlines()))   # 不从中间断开
+        self.assertLess(len(got), F.QUOTE_MAX + 200)
+        self.assertNotIn("98765", F.quote(F.Read(ok=[("a", "x", "功" * (F.QUOTE_MAX - 5) + "98765432 kW")])))
 
     def test_long_image_text_noted(self):
         self.assertIn("只读了前面一部分", ask("照片里功率多少", [IMG], [final("附件里写的是 37 kW")], [see(PLATE, reason="length")])[1]["answer"])
@@ -286,29 +282,19 @@ class ReadTest(unittest.TestCase):
             self.assertEqual(PE.extract(b"a,b", "text/csv", wait_s=0.05), (None, PE.BUSY))
         self.assertEqual(len(PE.extract(b"a,b", "text/csv")[0]["blocks"]), 2)
 
-    def test_numbers(self):
-        """没有平台来源时：附件里写的照给；算出来的给但提醒核对；说成平台的、附件里没有的不给。"""
-        known = "序号 功率 75 kW、37 kW，总额1234.5，共 125 条"
-        for q, a, want in (
-                ("照片里写了什么", "附件里写的是 75.0 kW，共 3 项", "ok"), ("表里多少条", "共 125 条", "ok"), ("表里总额多少", "合计 1,234.50 元", "ok"),
-                ("两张铭牌功率差多少", "75 kW 和 37 kW，相差 38 kW", "calc"), ("75 kW 合多少马力", "合 102 马力", "calc"),
-                ("和平台上现在的功率比一下", "平台上当前也是 75 kW", "bad"), ("和平台上现在的功率比一下", "平台当前功率，是 75 kW", "bad"),
-                ("和平台上现在的功率比一下", "附件里写的是 75 kW，平台现在没有查到功率", "ok"), ("现在是不是 0.7 MPa", "是的，0.7 MPa", "bad"),
-                ("现在功率多少", "现在是八十千瓦", "bad"), ("照片里功率多少", "功率 39.4 kW", "bad"), ("今天有几条告警", "今天告警 99 条", "bad"), ("效率怎么样", "效率高 5 个百分点", "bad"),
-                ("屏幕上写了什么", "屏幕上当前功率 75 kW", "ok"),
-                ("和平台上现在的总功率比一下", "附件里写的是 75 kW。本站总功率为 130 kW", "bad"), ("看看这个", "按经验这类机器每年耗电共 40 万 kWh", "bad"),
-                ("看看这个铭牌", "附件写 75 kW，实际运行功率 37 kW", "bad"), ("2号空压机功率多少", "2号空压机运行功率为 75 kW", "bad"), ("2号空压机功率多少", "2号空压机是 75 kW", "bad"),
-                ("2号空压机功率多少", "平台没有查到。附件里写的是：\n- 额定功率 75 kW\n- 另一台 37 kW", "ok"), ("铭牌功率合多少马力", "铭牌功率 75 kW，约 100 马力", "calc"),
-                ("图里是不是 90 kW", "是的，是 90 kW", "ok"), ("照片里1号空压机功率多少", "1号空压机是 75 kW", "ok"), ("照片里现在读数多少", "现在读数是 75 kW", "ok"), ("本站总用电量是多少", "本站总功率 186.3 kW", "bad"),
-                ("看看这个", "截图里显示：\n- 当前功率：75 kW\n- 运行功率：37 kW", "ok"), ("屏幕上写了什么", "屏幕上显示当前功率 75 kW，运行功率 37 kW，今日用电 1234.5 kWh", "ok"),
-                ("看看这个", "两台合计 112 kW，相差 38 kW", "calc"), ("看看这个", "报的是排气温度高告警，当时 75 ℃", "ok"), ("和2号空压机比一下", "铭牌上是 75 kW，2号空压机也是 75 kW，两者一致", "bad"),
-                ("和2号空压机比一下", "附件里额定功率 75 kW，2号空压机功率同样为 75 kW", "bad"), ("上周用电多少", "上周用电 37 kWh", "bad"), ("上个月一共用了多少电", "上个月共用电 18600 kWh", "bad"),
-                ("总用电量是多少", "总用电量合计 1860 kWh", "bad"), ("空压机功率多少", "空压机平均功率 186.3 kW", "bad"),
-                ("屏幕上写了什么", "附件里写的是：\n| 运行温度 | 75 ℃ |\n| 告警代码 | 无 |\n- 测点 1：有功功率，地址 125", "ok"), ("照片里的读数是多少", "附件里写的排气压力 75，当前功率 37 kW", "ok"), ("看看这个", "1. 额定功率 75 kW\n2. 另一台 37 kW\n3. **总额** 1234.5", "ok"), ("看看这两张", "附件1写的是 75 kW，附件2写的是 37 kW", "ok"),
-                ("这个测点表里地址多少", "附件里这个测点的地址是 125", "ok"), ("报告里多少", "附件里写的实测功率是 37 kW", "ok"), ("今天的巡检表里压力是多少", "压力是 75，37 kW", "ok"),
-                ("照片里现在读数多少", "照片里读数是 75 kW", "ok")):
-            with self.subTest(question=q, answer=a):
-                self.assertEqual(F.check_numbers(a, known, q, chat._CN_MEASURE), want)
+    def test_quoted(self):
+        """守住这一条：没查到平台数据时，回答里的每个数都在附件文字里一字不差，而且那个短句以「附件里」开头。"""
+        text = "额定功率 75 kW，压力 0.8 MPa，总额 1,234.5 元，共 125 条，温度 -5 ℃，报警 E07，出厂 2024-08-17\n设备 | 功率 kW\n空压机甲 | 37.5\n八十千瓦"
+        q = lambda a: F.quoted(a, text, chat._CN_MEASURE)  # noqa: E731
+        for a in ("附件里写的额定功率是 75 kW，附件里写的压力是 0.8 MPa", "- 附件里写的功率是 75kW\n- 附件里写的总额是 1,234.5 元", "**附件里写的是 75 kW**", "附件里没有写排气量，平台上也没有查到",
+                  "附件里的报警是 E07", "附件里写的功率是 37.5 kW", "附件里写的是八十千瓦", "附件里写的温度是 -5 ℃", "附件里写的日期是 2024-08-17", "附件里共 125 条", "两者一致"):
+            self.assertTrue(q(a), a)
+        for a in ("附件里写的功率是 76 kW", "附件里写的功率是 75.0 kW", "附件里写的是 75 MPa", "附件里写的是 75 万", "附件里写的总额是 1234.5 元", "附件里写的温度是 5 ℃", "附件里写的是 7 kW", "附件里写的是九十千瓦", "附件里写的占百分之八",
+                  "附件里写的是 75 kW，约 102 马力", "附件里合计 112.5 kW", "附件里写的多了三成", "附件里写的约一半", "附件里共 3 项", "附件里写的是 ７６ kW",
+                  "附件里写的是 75 立方", "附件里写的功率是 37.5 MW", "附件里写的报警是 07", "附件里写的是零下 75 kW", "附件里写的是十千瓦", "附件里写的是柒拾陆千瓦", "附件里有三台空压机", "附件里写的多了一倍", "附件里写的是半小时",
+                  "75 kW", "功率是 75 kW", "平台上是 75 kW", "附件里写的是 75 kW，2号空压机也是 75 kW", "附件里写的是 75 kW、空压机也是 75 kW", "附件里没写但平台上是 75 kW", "附件里和本站一样是 75 kW",
+                  "附件里写的是：\n- 额定功率 75 kW", "1. 附件里写的是 75 kW", "附件里写的是 75 kW。今天告警 99 条", "附件里写的是 75 kW,实际 37.5 kW"):
+            self.assertFalse(q(a), a)
 
     def test_about_file(self):
         self.assertTrue(F.asks_platform("铭牌和2号空压机对得上吗"))

@@ -365,8 +365,7 @@ class Turn:
         self.pick: list[dict] | None = None        # need_pick 时的候选
         self.near = False                          # need_pick 的候选里没有一台完全对得上（编号或类型不同）
         self.sources: list[dict] = []
-        self.known = self.asked = ""               # 附件里读出的文字（加站名站码）、这一问：没查到平台数据时，回答里的数要能在附件里找到
-        self.calc = False                          # 回答里有按附件算出来的数：末尾提醒核对
+        self.known = ""                            # 附件里读出的文字：没查到平台数据时，回答里的数要能在这里一字不差找到
         self.tools: list[dict] = []
         self.halt: str | None = None               # need_pick / cap / gone
         self.lock = threading.Lock()
@@ -498,16 +497,10 @@ class Turn:
         dev_query = any(t["name"] in POINT_TOOLS and (not isinstance(t.get("args"), dict) or not t["args"].get("points")
                                                        or any(not str(p).startswith("site:") for p in t["args"]["points"]))
                         for t in self.tools)
-        bad = (has_figures(answer, seen) if not self.sources
-               else bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources))
-        if bad and self.known:   # 带了附件：数是附件里写的、没说成平台的，照常给
-            for x in sorted({y for c, n in seen.items() for y in (device_label(n, c), n, c)}, key=len, reverse=True):
-                answer = answer.replace(x, chat_files.DEVICE_MARK)
-            got = chat_files.check_numbers(bare_figures(answer, {}), self.known, self.asked, _CN_MEASURE,
-                                           tried=any(t["name"] != "find_device" for t in self.tools))
-            self.calc = got == "calc"
-            return got == "bad"
-        return bad
+        missed = bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources)
+        if self.known and (missed or not self.sources):   # 带了附件：没查到平台数据，只认附件里原样有的数
+            return not chat_files.quoted(answer, self.known, _CN_MEASURE)
+        return missed if self.sources else has_figures(answer, seen)
 
     def labels(self) -> dict[str, str]:
         """回答里要补位号的：本轮设备 + 计量它们的表（和设备同名的表不算，免得设备自己的位号补不上）。"""
@@ -923,7 +916,7 @@ class Answerer:
             if fixed:   # 一个都没读出来，或问题和附件都和设备、用能无关：不调主模型
                 q.finish(task.id, "done", answer=fixed, sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
                 return
-            turn.asked, turn.known = asked, f"{name}\n{code}\n{files.text}"   # 站名、站码里的数字不算编的
+            turn.known = files.text
             question += files.prompt()
         lock = SiteLock(self.api(), sid, code, task.id)
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
@@ -977,6 +970,8 @@ class Answerer:
             bad = turn.unsupported(answer)   # 复测 3'：查不存在的测点失败后编了 186.3 kW
             if is_op(task.row["question"]):
                 answer = op_answer(answer, bad)
+            elif files and (bad or res.stop == "no_tool" or answer == AC.NO_DATA_TEXT):   # 附件里有的照样告诉人
+                bad, answer = True, scrub_sites(chat_files.quote(files), (name, code), others or [])
             elif bad:
                 answer = AC.NO_DATA_TEXT
             if shown and not bad:
@@ -985,8 +980,8 @@ class Answerer:
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏
             if other_site(task.row["question"], name, others or []) and not answer.lstrip().startswith(lead):
                 answer = lead + answer   # 问别站 / 所有站：开头明说只能查本站（不写别站的名称和编码）
-            if tail := (files.notes if files else []) + ([chat_files.CALC_NOTE] if turn.calc and not bad else []):
-                answer = "\n".join([answer.rstrip(), "", *tail])
+            if files and files.notes:
+                answer = "\n".join([answer.rstrip(), "", *files.notes])
             q.finish(task.id, "done", answer=mixed_tail(answer, verdict), sources=turn.sources + (files.sources() if files else []), **usage)
 
 
