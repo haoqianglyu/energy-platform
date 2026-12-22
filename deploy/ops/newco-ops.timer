@@ -1,0 +1,10 @@
+[Unit]
+Description=newco 平台自检定时器
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

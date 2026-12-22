@@ -294,6 +294,13 @@ sh scripts/sim-history.sh purge st-lab-01 --before <切换时刻 ISO+08:00> --ye
   pre_restore / pg_restore / post_restore，核对恢复出来的数不少于清单（不满足非零退出）。已有上次 `--keep` 留下的恢复库时拒绝运行。真灾备时用 `--keep` 保留卷，再接到 compose 的 db 上。
   2026-11-30 演练：1.2 GB 备份，pg_restore 9 分钟，0 错误；telemetry 2.2 亿行、3 个连续聚合、12 个 job、告警与线上一致；configd 私钥解密后 sha256 一致。
 
+### 平台自检
+
+- 每 5 分钟（systemd `newco-ops.timer`）跑 `scripts/ops-check.sh`：磁盘、内存、数据库、多久没进数、最近一次备份、容器有没有停或反复重启。阈值写在脚本开头。
+- 结果在服务器 `/var/lib/newco-ops/status.json`。安装（一次）：`sh /opt/newco/deploy/ops/install.sh`；看一眼当前结果：`sh /opt/newco/scripts/ops-check.sh --dry`；日志 `journalctl -u newco-ops`。
+- 默认不发通知。要发：在 `/etc/newco-ops.env` 填 `OPS_NOTIFY_URL`（是密钥，只放服务器）和 `OPS_NOTIFY_FORMAT`。只在级别变化时发，恢复也发一条。
+- 整台服务器挂了它也停，这种情况要靠外面的探活。
+
 ## 演示站（2026-12-05 老板会现场演示）
 
 现场从零演示「登记 → 新型号 → 登记网关 / 开通包 → 虚拟网关上线 → 配设备下发 → 告警 → 日报」用。全部是模拟设备，不碰实验台和各模拟站。
