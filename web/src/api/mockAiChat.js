@@ -1,6 +1,8 @@
 // 看板 AI 问答的模拟数据（P2-13a，只在本地开发后端不通时用；不调模型）。问题里的关键词决定走哪条路：
 //   「限流」→ 429 rate_limited；「费用」→ 429 daily_quota_exceeded；「出错」→ failed；「上限」→ refused（费用）；「诗」→ refused（和平台无关）；「次数」→ 429 user_daily_limit；
 //   「空压机」且没点选 → need_pick；「照明」且没点选 → need_pick（同名的两块电表，没有完全对得上的）；其余 → done（带数据来源）。步骤每 STEP_MS 出一条，走完才出结果。
+import { bjMinute } from '../format.js'
+
 const STEP_MS = 1200
 const tasks = new Map()
 let seq = 900
@@ -14,7 +16,9 @@ const TWINS = [
   { device_id: 22, code: 'meter-b2', name: '照明电表', type_name: '电表', area: ['2 号楼'], score: 0.6 },
 ]
 // 固定的完整回答（问题里带这些字就给这条）：数字都取自来源里的 items（模型自己算的差值、百分比除外）
-const DAY0 = '2026-12-09 00:00', DAY = ['2026-12-10 00:00', '2026-12-11 00:00'], NOW = '2026-12-11 09:30'
+const bj = (back) => bjMinute(Date.now() - back)   // 日期跟着今天走，「昨天」才对得上
+const day0 = (n) => `${bj(n * 86400e3).split(' ')[0]} 00:00`
+const DAY0 = day0(2), DAY = [day0(1), day0(0)], NOW = bj(120e3)
 const DEV = (n) => `${n}# 空压机（GA37，c${n}）`, METER = (n) => `${n}# 空压机电表（meter-c${n}）`
 const V = (agg, value) => ({ agg, value })
 const kwh = (n, v) => ({ point: `meter-c${n}:energy_imp_kwh`, device: METER(n), of: DEV(n), name: '电量', unit: 'kWh', values: [V('sum', v)] })
@@ -28,7 +32,7 @@ const REPLIES = [
   ['现在功率', { answer: `${DEV(1)}现在功率 39.4 kW，正在加载。\n功率取自 1# 空压机电表（meter-c1）。`, sources: [LIVE] }],
   ['各用了多少', { answer: `昨天三台空压机共用电 1,391 kWh，1# 用得最多。\n\n| 设备 | 昨天 | 前天 | 相差 |\n| --- | --- | --- | --- |\n| ${DEV(1)} | 805 kWh | 790 kWh | +1.9% |\n| ${DEV(2)} | 513 kWh | 520 kWh | −1.3% |\n| ${DEV(3)} | 73.2 kWh | 77.3 kWh | −5.3% |\n\n电量取自各台空压机自己的电表。`,
     sources: [src('按日汇总', [DEV(1), DEV(2), DEV(3)], [kwh(1, 805), kwh(2, 513), kwh(3, 73.2)], TO), src('按日汇总', [DEV(1), DEV(2), DEV(3)], [kwh(1, 790), kwh(2, 520), kwh(3, 77.3)], TO0)] }],
-  ['为什么', { thinking: '（模拟的思考文字）先确认「昨天」是 12 月 10 日。\n\n全站昨天 1,392 kWh，前天 1,388 kWh，只多 4 kWh。再按设备看：1# 多 15，2# 少 7，其余是别的用电。',
+  ['为什么', { thinking: '（模拟的思考文字）先确认「昨天」是哪一天。\n\n全站昨天 1,392 kWh，前天 1,388 kWh，只多 4 kWh。再按设备看：1# 多 15，2# 少 7，其余是别的用电。',
     answer: `昨天用电比前天多 4 kWh（+0.3%），主要是${DEV(1)}多用了 15 kWh。\n\n**依据**\n- 全站昨天 1,392 kWh，前天 1,388 kWh（都是 00:00–24:00）。\n- ${DEV(1)}昨天 805 kWh，前天 790 kWh，多 1.9%；平均功率 33.5 kW，最高 41.2 kW。\n- ${DEV(2)}昨天 513 kWh，前天 520 kWh，少 1.3%。\n- 储气罐压力最低 0.612 MPa，最高 0.748 MPa，没有低于 0.6 MPa。\n\n**可能的原因**\n1. 14:00–17:00 用气量上升，1# 空压机连续加载约 2.6 小时，前天同一时段只有 1.9 小时。\n2. 2# 空压机的卸载时间变长，少用的电没有抵掉 1# 多用的部分。\n\n**建议，需人工确认**\n- 到现场核对 14:00–17:00 是否有新增用气设备。\n- 下班后看一次储气罐压力下降速度，排除泄漏。\n\n功率、电量取自 1# 空压机电表（meter-c1）、2# 空压机电表（meter-c2）。`,
     sources: [{ label: '站点总览', at: NOW },
       src('历史数据', [DEV(1)], [{ point: 'meter-c1:p_total', device: METER(1), of: DEV(1), name: '有功功率', unit: 'kW', values: [V('avg', 33.5), V('max', 41.2)] }, { point: 'site:p_tank', device: null, name: '储气罐压力', unit: 'MPa', values: [V('min', 0.612), V('max', 0.748)] }], TO),
@@ -84,7 +88,7 @@ export function mockAiChat(id) {
   if (t.kind === 'refused') return { ...base, status: 'refused', refuse_reason: 'cost_cap', answer: '本站今天的 AI 问答费用已到上限（5 元），明天再问' }
   if (t.kind === 'scope') return { ...base, status: 'refused', refuse_reason: 'out_of_scope', answer: '我只能回答本站设备、用能、告警和平台使用相关的问题' }
   if (t.fixed) return { ...base, status: 'done', ...t.fixed, sources: [...t.fixed.sources, ...att] }
-  return { ...base, status: 'done', answer: `${dev}昨天（12/10）用电 1,286 kWh，比前天多 4.2%。\n主要多在 14:00–17:00，加载率 78%，高于平时的 65%。`,
+  return { ...base, status: 'done', answer: `${dev}昨天用电 1,286 kWh，比前天多 4.2%。\n主要多在 14:00–17:00，加载率 78%，高于平时的 65%。`,
     sources: [src('历史数据', [dev], [{ point: `${t.picked?.code || 'ac-01'}:energy_kwh`, device: dev, name: '电量', unit: 'kWh', values: [V('sum', 1286)] }], TO),
       src('实时数据', [dev], [{ point: `${t.picked?.code || 'ac-01'}:load_pct`, device: dev, name: '加载率', unit: '%', values: [V('last', 78)] }], { at: NOW }), ...att] }
 }

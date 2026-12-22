@@ -256,8 +256,8 @@ const coverage = computed(() => {
   return { pct: Math.max(0, 100 - (gap / span) * 100), gap }
 })
 
-watch(stationId, async () => { res.value = null; await loadPoints(); load() })
-let hold = 0   // 正在照新地址换测点和范围：两样都换好再取一次，中途取会把旧测点写回地址
+watch(stationId, async () => { hold = false; turn++; res.value = null; await loadPoints(); load() })
+let hold = false, turn = 0   // 正在照新地址换测点和范围：两样都换好再取一次，中途取会把旧测点写回地址
 watch([selected, rng], () => { if (!hold) load() }, { deep: true })
 // 已经在这一页时又从别处（问答的来源）点进来：地址里的测点、范围和现在的不一样就照新的来
 watch(() => [route.query.points, route.query.start, route.query.end, route.query.range].join('|'), async () => {
@@ -265,12 +265,13 @@ watch(() => [route.query.points, route.query.start, route.query.end, route.query
   const q = route.query, r = rng.value
   const same = q.points === selected.value.map((s) => s.id).join(',') && (r.key === 'custom' ? q.start === String(r.start) && q.end === String(r.end) : q.range === r.key)
   if (same || !q.points) return
-  const my = ++hold
+  const my = ++turn
+  hold = true
   rng.value = queryRange()
   const ok = await loadPoints()
   await nextTick()
-  if (my !== hold) return   // 又点了另一条：由后一次收尾
-  hold = 0
+  if (my !== turn) return   // 又点了另一条，或换了站：由后一次收尾
+  hold = false
   if (ok) load()
 })
 watch([split, theme], () => nextTick(() => { disposeChart(); draw() }))

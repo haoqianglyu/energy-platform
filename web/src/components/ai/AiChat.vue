@@ -221,7 +221,7 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
             <AiFiles v-if="t.files.length" :files="t.files" class="mb-1.5" @view="(f) => show(f, t.files)" />
             <div data-testid="ai-chat-question" class="mb-2 ml-auto w-fit max-w-[85%] rounded-lg bg-muted px-3 py-2 text-sm leading-[1.7] break-words whitespace-pre-wrap max-[600px]:text-[15px]">{{ t.pickedLabel || t.question }}</div>
             <AiProcess :turn="t" :now="now" />
-            <AiMarkdown v-if="t.answer" data-testid="ai-chat-answer" class="ai-new mt-1" :text="t.answer" :sources="t.sources" @locate="(k) => srcRefs[t.key]?.locate(k)" />
+            <AiMarkdown v-if="t.answer" data-testid="ai-chat-answer" class="ai-new mt-1" :text="t.answer" :sources="t.sources" :at="t.start" @locate="(k) => srcRefs[t.key]?.locate(k)" />
             <ul v-if="t.candidates.length" data-testid="ai-chat-candidates" class="mt-2 divide-y overflow-hidden rounded-lg border">
               <li v-for="(row, i) in pickRows(t.candidates)" :key="t.candidates[i].device_id">
                 <button type="button" :data-testid="`ai-pick-${t.candidates[i].device_id}`" :disabled="busy || t.picked != null"

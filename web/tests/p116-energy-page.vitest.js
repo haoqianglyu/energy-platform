@@ -57,6 +57,12 @@ test('地址带 start / end：打开就是那几天；留在这页再点一条�
   expect(bds()).toEqual([expect.objectContaining({ start: '2026-12-10', end: '2026-12-10' })])
   await w.vm.$router.push('/energy?start=2026-12-08&end=2026-12-09'); await settle()
   expect(bds().at(-1)).toMatchObject({ start: '2026-12-08', end: '2026-12-09' })
+  await new Promise((r) => setTimeout(r, 450)); await settle()
+  expect(bds()).toHaveLength(2)   // 日期框跟着变，不再多取一次
+  await T(w, 'er-today').trigger('click'); await settle()
+  expect(router.currentRoute.value.query).toEqual({})
+  await w.vm.$router.push('/energy?start=2026-12-08&end=2026-12-09'); await settle()   // 看过别的，再点同一条来源
+  expect(bds().at(-1)).toMatchObject({ start: '2026-12-08', end: '2026-12-09' })
   ctl.calls = []
   await mountEnergy({}, '/energy?start=2026-12-10&end=x')
   expect(bds()[0].start).toBeUndefined()
