@@ -58,7 +58,7 @@ def _series(x, daily=False):
     if "stats" in out:
         out["stats"] = _stats(out["stats"], unit, daily)
     if "kwh" in out:
-        out["kwh"] = tidy_kwh(out["kwh"])
+        out["kwh"] = tidy_kwh(out["kwh"]) if daily else tidy(out["kwh"], "kWh")
     if out.get("rows"):
         out["rows"] = [[r[0], *(tidy(v, unit) for v in r[1:])] for r in out["rows"]]
     return out
@@ -75,13 +75,21 @@ def daily_changes(days: list[dict]) -> list[dict]:
             v, unit, what = (src["kwh"], "kWh", "电量") if "kwh" in src else (st.get("avg"), x.get("unit"), "平均值")
             if v is None:
                 continue
-            if (p := seen.get(x["id"])) and p[2:] == (unit, what):
+            if (p := seen.get(x["id"])) and p[2:4] == (unit, what):
                 diff = float(v) - float(p[1])
+                part = [n for n, whole in ((d.get("date"), d.get("whole_day")), (p[0], p[4])) if whole is False]
                 out.append({"id": x["id"], "what": what, "date": d.get("date"), "than": p[0], "unit": unit,
                             "diff": tidy_kwh(diff) if what == "电量" else tidy(diff, unit),
-                            **({"pct": _round(diff / float(p[1]) * 100, 1)} if p[1] > 0 else {})})
-            seen[x["id"]] = (d.get("date"), v, unit, what)
+                            **({"pct": _round(diff / float(p[1]) * 100, 1)} if p[1] > 0 else {}),
+                            **({"partial": f"{part[0]} 还没过完，不是整天对整天，回答里要说明"} if part else {})})
+            seen[x["id"]] = (d.get("date"), v, unit, what, d.get("whole_day"))
     return out
+
+
+def _close(series: list[dict]) -> bool:
+    """同一天几块表的电量原值不同、取整后却一样（804.49 和 803.51）：这一天留 2 位，免得答成一样多。"""
+    vals = [(str(x.get("id")).split(":", 1)[0], x.get("kwh") if "kwh" in x else (x.get("stats") or {}).get("kwh")) for x in series]
+    return any(a != b and v is not None and w is not None and v != w and tidy_kwh(v) == tidy_kwh(w) for a, v in vals for b, w in vals)
 
 
 def _by_name(v, key=""):
@@ -110,6 +118,6 @@ def tidy_result(name: str, v):
     if name == "get_daily":
         days = v.get("days") or []
         ch = daily_changes(days)
-        return {**v, "days": [{**d, "series": [_series(x, True) for x in d["series"]]} if d.get("series") else d for d in days],
+        return {**v, "days": [{**d, "series": [_series(x, not _close(d["series"])) for x in d["series"]]} if d.get("series") else d for d in days],
                 **({"changes": ch} if ch else {})}
     return _by_name(v) if name == "get_site_overview" else v

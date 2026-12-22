@@ -496,7 +496,8 @@ class DemoFixesTest(unittest.TestCase):
         for label, key, want in (("实时数据", "p_total", "功率"), ("实时数据", "i_a", "数据"), ("按日汇总", "energy_imp_kwh", "电量"), ("按日汇总", "p_total", "电量")):
             with self.subTest(label=label, key=key):
                 t.sources = [{"label": label, "points": [f"m9:{key}"]}]
-                self.assertEqual(t.meter_note("用了 3 度"), f"用了 3 度\n{want}取自多回路电表（m9）。")
+                self.assertEqual(t.meter_note("用了 3 度电"), f"用了 3 度电\n{want}取自多回路电表（m9）。")
+        self.assertIn("\n功率取自", t.meter_note("平均 3.1 kW，机房温度 25 度"))   # 温度的「度」不算电量
         self.assertEqual(t.meter_note("平均 3.1 kW"), "平均 3.1 kW\n功率取自多回路电表（m9）。")
         self.assertEqual(t.meter_note("多回路电表（m9）显示 3 kW"), "多回路电表（m9）显示 3 kW")
         t.sources = [{"label": "实时数据", "points": ["c2:p_total"]}]

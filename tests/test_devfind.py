@@ -355,6 +355,10 @@ class PickTest(unittest.TestCase):
         self.check(devs, "3号车间", "ambiguous", [1])
         self.check(devs, "3号车间昨天用了多少电", "ambiguous", [1])
 
+        devs = [D(1, "c1", "A栋空压机", (), "空压机"), D(2, "m1", "A栋空压机电表", (), "电表", measures=1), D(3, "c2", "一期空压机", (), "空压机")]
+        self.check(devs, "A栋昨天用了多少电", "ambiguous", [1])
+        self.check(devs, "一期用了多少电", "ambiguous", [3])
+
     def test_untyped_counts(self):
         """类型没填、名称带「空压机」的也算一台：不能当成只有一台。"""
         self.check([self.ONE[0], D(3, "x", "备用空压机")], "空压机", "ambiguous", [1, 3])

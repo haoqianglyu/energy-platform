@@ -348,7 +348,7 @@ def _named_in(q: str, d: Device) -> bool:
     return any(f in ("name", "alias", "code") and len(k) - len(t) in _occurs(t, k) for f, _, t, _ in _terms(d))
 
 
-_PLACE = re.compile(r"(?:车间|楼|层|房|室|站|区|厂)$")
+_PLACE = re.compile(r"(?:车间|楼|层|房|室|站|区|厂|栋|座|期)$")
 
 
 def _rest_is_type(q: str, d: Device) -> bool:

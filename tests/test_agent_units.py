@@ -37,6 +37,21 @@ class UnitsTest(unittest.TestCase):
         self.assertIn({"id": "m:p_total", "what": "电量", "date": "d3", "than": "d1", "unit": "kWh", "diff": 0.9, "pct": 0.1}, v["changes"])
         self.assertIn({"id": "t:temp_c", "what": "平均值", "date": "d3", "than": "d1", "unit": "°C", "diff": 1.5, "pct": 7.3}, v["changes"])
 
+    def test_changes_partial_day(self):
+        """评审 r2：今天只算到现在，和昨天整天比要带说明。"""
+        day = lambda ds, kwh, whole: {"date": ds, "whole_day": whole, "series": [{"id": "m:e", "kwh": kwh}]}   # noqa: E731
+        ch = units.tidy_result("get_daily", {"days": [day("d1", 100.0, True), day("d2", 110.0, True), day("d3", 40.0, False)]})["changes"]
+        self.assertEqual([("partial" in c, c["diff"]) for c in ch], [(False, 10.0), (True, -70.0)])
+        self.assertIn("d3 还没过完", ch[1]["partial"])
+
+    def test_two_meters_same_day(self):
+        """评审 r2：同一天两块表 804.49 和 803.51，取整都是 804，会答成一样多：这时留 2 位。"""
+        for a, b, want in ((804.49, 803.51, [804.49, 803.51]), (804.49, 790.1, [804, 790]), (804.49, 804.49, [804, 804])):
+            with self.subTest(a=a, b=b):
+                v = units.tidy_result("get_daily", {"days": [{"date": "d", "series": [{"id": "a:e", "kwh": a}, {"id": "b:p", "stats": {"kwh": b}}]}]})
+                x, y = v["days"][0]["series"]
+                self.assertEqual([x["kwh"], y["stats"]["kwh"]], want)
+
     def test_shapes(self):
         rt = units.tidy_result("get_realtime", {"points": [{"id": "m:p_total", "value": 39.372588, "unit": "kW"}, {"id": "x", "value": None, "unit": None}]})
         self.assertEqual([p["value"] for p in rt["points"]], [39.4, None])

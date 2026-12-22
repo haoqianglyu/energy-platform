@@ -498,7 +498,7 @@ class Turn:
     def meter_note(self, answer: str) -> str:
         """回答里的数是从计量它的电表来的、又没提这块表 → 末尾补一句「功率取自……」。按实际取到值的测点算，不看模型怎么说。"""
         got: dict[str, set[str]] = {}
-        used = [w for w, rx in (("功率", r"kW(?!h)|千瓦(?!时)"), ("电量", r"kWh|千瓦时|度")) if re.search(rx, answer)]   # 功率测点的历史 / 按日结果里两样都有：看回答写了哪样
+        used = [w for w, rx in (("功率", r"kW(?!h)|千瓦(?!时)"), ("电量", r"kWh|千瓦时|度电")) if re.search(rx, answer)]   # 功率测点的历史 / 按日结果里两样都有：看回答写了哪样
         for s in self.sources:
             for c, k in (p.split(":", 1) for p in s.get("points") or []):
                 if c in self.meters and c not in self.devices:
