@@ -73,6 +73,18 @@ export function buildOverrides({ ct_ratio, byte_order, points }, profilePoints =
   return ov
 }
 
+/** 点表里这个测点多久读一次（秒）：所在轮询块的周期（没写 = 1），没有轮询块的轮询型用点表的 interval_s；推送型（LoRa）不轮询 → null。
+ *  网关自己的拍长不在这里算（后端 siteconf.point_intervals 会算），所以只当「点表写的读取周期」显示 */
+export function readEvery(content, p) {
+  if (!content || content.transport === 'lorawan') return null
+  const polls = content.polls || [], n = ['uint16', 'int16'].includes(p.type) ? 1 : 2, a = Number(p.addr)
+  if (!polls.length) return content.interval_s || 1
+  const pl = polls.find((x) => a >= Number(x.start) && a + n <= Number(x.start) + Number(x.count))
+  return pl ? pl.interval_s || 1 : null
+}
+/** 断数判断周期填得比读取周期小：后端按读取周期算，提示一句 */
+export const tooFast = (content, p, v) => { const r = readEvery(content, p); return v !== '' && v != null && r != null && +v < r }
+
 /** 只认最新一次请求：wrap(fn) 返回的函数在被更新的调用超过后，旧调用的结果 resolve 成 STALE（调用方丢弃） */
 export const STALE = Symbol('stale')
 export function latestOnly(fn) {

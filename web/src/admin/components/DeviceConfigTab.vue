@@ -37,7 +37,7 @@ import { api, errText } from '../api.js'
 import { me } from '../me.js'
 import { specOn } from '../models.js'
 import { LEAD_DEVCFG_NOTE } from '../stage.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome, readEvery, tooFast } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 // 选的网关、在用 / 已移出、搜索词、页码记在地址栏（?gw= &dst=retired &q= &page=，P1-10）：从资产编码进硬件详情再「返回」时回到同一张列表。
@@ -398,18 +398,20 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         <Skeleton v-if="eLoading && !eErr" class="h-24 w-full" data-testid="points-loading" />
         <div v-if="points.length" class="overflow-x-auto rounded-md border">
           <Table>
-            <TableHeader><TableRow><TableHead>测点</TableHead><TableHead>单位</TableHead><TableHead>点表倍率</TableHead><TableHead>覆盖倍率</TableHead><TableHead>周期 s</TableHead><TableHead>停采</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>测点</TableHead><TableHead>单位</TableHead><TableHead>点表倍率</TableHead><TableHead>覆盖倍率</TableHead><TableHead>断数周期 s</TableHead><TableHead>停采</TableHead></TableRow></TableHeader>
             <TableBody>
               <TableRow v-for="p in points" :key="p.key">
                 <TableCell class="font-mono text-xs">{{ p.key }}</TableCell><TableCell class="text-xs">{{ p.unit || '—' }}</TableCell>
                 <TableCell class="tabular-nums text-xs text-muted-foreground">{{ p.scale ?? 1 }}</TableCell>
                 <TableCell><Input v-model="form.points[p.key].scale" type="number" step="any" class="h-7 w-24 tabular-nums" /></TableCell>
-                <TableCell><Input v-model="form.points[p.key].interval_s" type="number" min="1" class="h-7 w-20 tabular-nums" /></TableCell>
-                <TableCell><input v-model="form.points[p.key].disabled" type="checkbox" class="size-4 accent-primary" :aria-label="`停采 ${p.key}`" /></TableCell>
+                <TableCell><Input v-model="form.points[p.key].interval_s" type="number" min="1" class="h-7 w-20 tabular-nums" :placeholder="String(p.expected_interval_s ?? readEvery(eContent, p) ?? '')" :aria-label="`${p.key} 断数周期，秒`" :data-testid="`iv-${p.key}`" />
+                  <span v-if="tooFast(eContent, p, form.points[p.key].interval_s)" class="mt-1 block text-xs text-[var(--ui-warning-ink)]" :data-testid="`iv-fast-${p.key}`">按 {{ readEvery(eContent, p) }} 秒算</span></TableCell>
+                <TableCell><Checkbox v-model="form.points[p.key].disabled" :aria-label="`停采 ${p.key}`" :data-testid="`off-${p.key}`" /></TableCell>
               </TableRow>
             </TableBody>
           </Table>
         </div>
+        <p v-if="points.length" class="-mt-2 text-xs text-muted-foreground" data-testid="iv-note">断数周期：3 个周期没有新值（至少 15 秒）算断数，灰字是点表的。多久读一次由点表定，这里改不了；填得比读取快，按读取的算。</p>
         </fieldset>
         <section v-if="eForm" class="flex flex-col gap-2 border-t pt-3" data-testid="edit-energy">
           <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">立即生效，不用提交版本</span></h4>

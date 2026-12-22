@@ -427,6 +427,16 @@ describe('对话框里的用电配置字段', () => {
     router.push('/'); await router.isReady()
     const w = mount(DeviceConfigTab, { props: { project: P9 }, attachTo: document.body, global: { plugins: [router] } }); mounted.push(w); await settle(); return w
   }
+  test('设备「配置」：断数周期填得比读取快有提示、灰字是点表的；停采能勾、存得进去', async () => {
+    cfgApi()
+    api.model = async () => ({ profiles: [{ id: 31, content: { polls: [{ fc: 3, start: 0, count: 4, interval_s: 60 }], points: [{ key: 'u', addr: 0, type: 'float32', unit: 'V' }, { key: 'i', addr: 2, type: 'float32', unit: 'A' }] } }] })
+    await mntCfg(); $('edit-device').click(); await settle()
+    expect($('iv-u').placeholder).toBe('60'); expect($('iv-fast-u')).toBeNull()
+    await type('iv-u', '1'); expect($('iv-fast-u').textContent).toContain('按 60 秒算')
+    expect($('off-i').getAttribute('role')).toBe('checkbox'); $('off-i').click(); await settle()
+    $('override-save').click(); await settle()
+    expect(api.updateConfigDevice.mock.calls[0][1].overrides.points).toEqual({ u: { interval_s: 1 }, i: { disabled: true } })
+  })
   test('设备「配置」：电表带用电配置，先存设备、再存用电配置；后一步失败说清楚、重试不再存设备', async () => {
     cfgApi()
     api.updateEnergyMeter = vi.fn(async () => { throw new ApiError(409, '设备 #50 已有在用的电表 meter-z', 'meter_conflict') })
