@@ -311,10 +311,10 @@ _TYPE_WORDS = {"空压机": ("空压机",), "冷机": ("冷机", "冷机组", "�
                "冷却塔": ("冷却塔", "冷塔", "凉水塔"), METER: (METER, "电能表", "电度表"), "流量计": ("流量计",),
                "压力变送器": ("压力变送器",), "温湿度传感器": ("温湿度传感器",)}
 _WORD_TYPE = {w: t for t, ws in _TYPE_WORDS.items() for w in ws}
-_TYPE_RE = re.compile("(" + "|".join(sorted(_WORD_TYPE, key=len, reverse=True)) + ")(?![房站室间])")   # 「空压机房」是地方
+_TYPE_RE = re.compile("(" + "|".join(sorted(_WORD_TYPE, key=len, reverse=True)) + r")\d*$")   # 类型词要在最后（后面最多跟编号）：「空压机冷却泵」「空压机出口压力」「空压机房」问的都不是空压机
 _TYPE_INITIALS = {"kyj": "空压机", "lqt": "冷却塔", "llj": "流量计"}   # 三个字母以上、只对应一种类型的才认
 # 口头语：不帮着认设备，拿不准时去掉再比一次
-_FILLER = re.compile(r"请问|本站|站里|我们|咱们|[这那哪](?:一?[台个块])?|现在|当前|目前|今天|昨天|前天|的?(?:功率|电量|用电量?|耗电量?)|用了|是?多少(?:度?电|度)?|怎么样|[吗呢啊呀？?]")
+_FILLER = re.compile(r"请问|本站|站里|我们|咱们|[这那哪](?:一?[台个块])?|现在|当前|目前|今天|昨天|前天|的?(?:功率|电量|用电量?|耗电量?|电流|电压|读数)(?!表)|的?(?:运行)?(?:状态|情况)|用了|是?多少(?:度?电|度)?|怎么样|[吗呢啊呀？?]")
 
 
 def _strip(q: str) -> str:
@@ -322,7 +322,7 @@ def _strip(q: str) -> str:
 
 
 def asked_type(q: str) -> tuple[str | None, bool]:
-    """(说的是哪类设备, 是不是只说了类型)。类型取最后提到的那个：「空压机电表」问的是电表。
+    """(说的是哪类设备, 是不是只说了类型)。类型要是最后说的那个词：「空压机电表」问的是电表，「空压机冷却泵」不按类型过滤。
     同音字、拼音全拼 / 首字母只在整句就是类型时认；一个字的错别字不认（「空调机」和「空压机」只差一个字）。"""
     k = key(_strip(q))
     if k in _WORD_TYPE:
@@ -335,14 +335,20 @@ def asked_type(q: str) -> tuple[str | None, bool]:
                 return t, True
     if re.fullmatch(r"\d*泵", k):
         return "水泵", k == "泵"
-    said = _TYPE_RE.findall(key(q))
-    return (_WORD_TYPE[said[-1]], False) if said else (None, False)
+    said = _TYPE_RE.search(k)
+    return (_WORD_TYPE[said.group(1)], False) if said else (None, False)
+
+
+_METER_TAIL = re.compile("(?:" + "|".join(_TYPE_WORDS[METER]) + r")\d*$")
 
 
 def _named_in(q: str, d: Device) -> bool:
     """名称、别名或位号整段出现在 q 里。"""
     k = key(q)
     return any(f in ("name", "alias", "code") and _occurs(t, k) for f, _, t, _ in _terms(d))
+
+
+_PLACE = re.compile(r"(?:车间|楼|层|房|室|站|区|厂)$")
 
 
 def _rest_is_type(q: str, d: Device) -> bool:
@@ -355,7 +361,26 @@ def _rest_is_type(q: str, d: Device) -> bool:
 
     def ok(rest):
         return rest in words or (typed and rest.isdigit())
+    if _PLACE.search(k) or any(key(a) == k for a in d.area_path):   # 「3号车间」说的是地方，不是「3号车间空压机」
+        return False
     return bool(k) and any(f in ("name", "alias") and any(ok(t[:i] + t[i + len(k):]) for i in _occurs(k, t)) for f, _, t, _ in _terms(d))
+
+
+def _meters_of(q: str, devices: list[Device]) -> tuple[str, list[Candidate]]:
+    """「空压机电表」「2号空压机的电表」：先认前面说的那台，再按计量关系找它的电表（电表名称里常常没有「空压机」：「2# 电表」）。
+    那台没有登记电表 → 列出那台让用户点。"""
+    host = _METER_TAIL.sub("", key(_strip(q)))
+    if not host:
+        return "none", []
+    status, hosts = pick(host, devices)
+    if status == "unique":
+        hosts = hosts[:1]
+    ids = {c.device.id for c in hosts}
+    why = ({"field": "type", "match": "part", "text": METER},)
+    ms = [Candidate(d, SURE, why) for d in devices if d.type_name == METER and d.measures in ids]
+    if not ms:
+        return ("ambiguous" if hosts else "none"), hosts
+    return ("unique" if status == "unique" and len(ms) == 1 else "ambiguous"), ms
 
 
 def pick(q: str, devices: list[Device], limit: int = LIMIT) -> tuple[str, list[Candidate]]:
@@ -364,7 +389,8 @@ def pick(q: str, devices: list[Device], limit: int = LIMIT) -> tuple[str, list[C
     2. 说了类型：已知是别的类型的不要，名称 / 别名 / 位号整段说中的留着；
     3. 没说「表」时，电表和它计量的那台都在候选里 → 不列电表（要的数从那台带出来）；
     4. 说了类型但站里没有对得上的：只列名称带这个类型、编号对得上的电表，要反问；
-    5. 只剩一个，且说的就是类型（全站该类型只有它）、或说中名称的一段而其余只是类型 → 直接用它。
+    5. 说了某台的电表、按名称认不出哪块 → 按计量关系找（_meters_of）；
+    6. 只剩一个，且说的就是类型（全站该类型只有它）、或说中名称的一段而其余只是类型 → 直接用它。
     没对上编号的（「5号空压机」）、错别字分数不够的照旧反问。"""
     typ, only_type = asked_type(q)
     said = typ if only_type else q
@@ -383,12 +409,23 @@ def pick(q: str, devices: list[Device], limit: int = LIMIT) -> tuple[str, list[C
         score_of = {c.device.id: c.score for c in kept}
         kept = [c for c in kept if c.device.type_name != METER or c.device.measures not in score_of
                 or (c.score >= SURE and c.score > score_of[c.device.measures])]
+    if typ == METER and not only_type and verdict(kept) != "unique":
+        st, ms = _meters_of(q, devices)
+        if st == "unique" or (ms and not kept):
+            return st, ms[:limit]
     if typ and not kept:
         nums = set(_DIGITS.findall(key(q)))
         kept = [c for c in cands if c.device.type_name == METER and any(w in key(c.device.name) for w in _TYPE_WORDS[typ])
                 and nums <= set(_DIGITS.findall(key(c.device.name)))]
         return ("ambiguous" if kept else "none"), kept[:limit]
+    if typ and not only_type:   # 滤掉的（电表除外）反而更像：说不准，一起列出来问
+        ids = {c.device.id for c in kept}
+        better = [c for c in cands if c.device.id not in ids and c.device.type_name != METER and c.score > kept[0].score]
+        if better:
+            return "ambiguous", (better + kept)[:limit]
     status = verdict(kept)
+    if status == "unique" and not typ and verdict(cands) != "unique" and any(w in key(said) for w in _WORD_TYPE):
+        return "ambiguous", kept[:limit]   # 「1号空压机风机」：后面说的是别的东西，不能因为去掉了电表就认定是空压机
     if status == "ambiguous" and len(kept) == 1:
         d = kept[0].device
         if only_type:

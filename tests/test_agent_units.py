@@ -28,15 +28,25 @@ class UnitsTest(unittest.TestCase):
             self.assertIs(units.tidy(v, "kW"), v)
             self.assertIs(units.tidy_kwh(v), v)
 
+    def test_changes_from_raw_values(self):
+        """评审 r1：1392.45 和 1391.52 取整后一样，差要用原值算；缺数的日子跳过；没有电量的比平均值。"""
+        day = lambda ds, kwh, t: {"date": ds, "series": [{"id": "m:p_total", "unit": "kW", "stats": {"avg": 58.0, "kwh": kwh}},   # noqa: E731
+                                                         {"id": "t:temp_c", "unit": "°C", "stats": {"avg": t}}]}
+        v = units.tidy_result("get_daily", {"days": [day("d1", 1391.52, 20.04), day("d2", None, None), day("d3", 1392.45, 21.5)]})
+        self.assertEqual([d["series"][0]["stats"]["kwh"] for d in v["days"]], [1392, None, 1392])
+        self.assertIn({"id": "m:p_total", "what": "电量", "date": "d3", "than": "d1", "unit": "kWh", "diff": 0.9, "pct": 0.1}, v["changes"])
+        self.assertIn({"id": "t:temp_c", "what": "平均值", "date": "d3", "than": "d1", "unit": "°C", "diff": 1.5, "pct": 7.3}, v["changes"])
+
     def test_shapes(self):
         rt = units.tidy_result("get_realtime", {"points": [{"id": "m:p_total", "value": 39.372588, "unit": "kW"}, {"id": "x", "value": None, "unit": None}]})
         self.assertEqual([p["value"] for p in rt["points"]], [39.4, None])
         h = units.tidy_result("get_history", {"series": [{"id": "m:p_total", "unit": "kW", "stats": {"avg": 12.3456, "kwh": 804.9912, "n": 60},
                                                          "rows": [["10:00", 12.3456, 0.04012, 39.372588]]}, {"id": "y", "error": "测点不存在"}]})
-        self.assertEqual(h["series"][0]["stats"], {"avg": 12.3, "kwh": 805, "n": 60})
+        self.assertEqual(h["series"][0]["stats"], {"avg": 12.3, "kwh": 804.99, "n": 60})
         self.assertEqual(h["series"][0]["rows"], [["10:00", 12.3, 0.04, 39.4]])
         d = units.tidy_result("get_daily", {"days": [{"series": [{"id": "m:energy_imp_kwh", "unit": "kWh", "kwh": 73.1834}]}, {"error": "这一天还没到"}]})
         self.assertEqual(d["days"][0]["series"][0]["kwh"], 73.2)
+        self.assertNotIn("changes", d)
         o = units.tidy_result("get_site_overview", {
             "process": {"total_kw": 39.37, "p_tank": 0.634567, "running": 1}, "machines": [{"p_kw": 39.37, "rated_kw": 37}],
             "today": {"energy_today_kwh": 1013.7}, "diag": {"1h": {"kwh": 36.254, "pressure_mpa": {"p5": 0.61234}}}})

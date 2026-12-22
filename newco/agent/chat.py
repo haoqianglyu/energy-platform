@@ -437,6 +437,8 @@ class Turn:
                 meters.append({"code": dv["code"], "name": dv.get("name"), "points": pts})
                 with self.lock:
                     self.via.update(dict.fromkeys(pts, code))
+                    if dv.get("type_name") == devfind.METER:   # 一块表按回路分别计量几台：同样要说明数从它来
+                        self.meters[dv["code"]] = dv.get("name") or dv["code"]
         res["device"]["points"] = own
         with self.lock:
             self.points += [p for p in own + [i for m in meters for i in m["points"]] if p not in self.points]
@@ -489,18 +491,24 @@ class Turn:
                         for t in self.tools)
         return bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources)
 
+    def labels(self) -> dict[str, str]:
+        """回答里要补位号的：本轮设备 + 计量它们的表（和设备同名的表不算，免得设备自己的位号补不上）。"""
+        return {**{c: n for c, n in self.meters.items() if n not in self.devices.values()}, **self.devices}
+
     def meter_note(self, answer: str) -> str:
         """回答里的数是从计量它的电表来的、又没提这块表 → 末尾补一句「功率取自……」。按实际取到值的测点算，不看模型怎么说。"""
         got: dict[str, set[str]] = {}
+        used = [w for w, rx in (("功率", r"kW(?!h)|千瓦(?!时)"), ("电量", r"kWh|千瓦时|度")) if re.search(rx, answer)]   # 功率测点的历史 / 按日结果里两样都有：看回答写了哪样
         for s in self.sources:
             for c, k in (p.split(":", 1) for p in s.get("points") or []):
-                if c in self.meters and c not in self.devices and k in (E_KEY, "p_total"):
-                    got.setdefault(c, set()).add("电量" if k == E_KEY or s["label"] == SOURCE_LABELS["get_daily"]
-                                                 else "功率" if s["label"] == SOURCE_LABELS["get_realtime"] else "功率、电量")
+                if c in self.meters and c not in self.devices:
+                    got.setdefault(c, set()).add("电量" if k == E_KEY else "数据" if k != "p_total"
+                                                 else "功率" if s["label"] == SOURCE_LABELS["get_realtime"] else "、".join(used) or "数据")
         rest = {c: w for c, w in got.items() if not re.search(rf"(?<![{CODE_CH}]){re.escape(c)}(?![{CODE_CH}])", answer)}
         if not rest:
             return answer
-        what = "、".join(w for w in ("功率", "电量") if any(w in x for x in rest.values()))
+        said = {w for x in rest.values() for y in x for w in y.split("、")}
+        what = "数据" if "数据" in said else "、".join(w for w in ("功率", "电量") if w in said)
         return f"{answer.rstrip()}\n{what}取自{'、'.join(device_label(self.meters[c], c) for c in rest)}。"
 
     def retry_points(self, answer: str) -> list[str]:
@@ -672,7 +680,7 @@ def chat_registry(api: SiteLock, turn: Turn, cfg) -> Registry:
             got = energy.day(ds)
             days.append({"date": ds, "start": tu.fmt(d0, turn.tz), "end": tu.fmt(d1, turn.tz), "whole_day": d1 == d0 + timedelta(days=1),
                          "series": [daily_series(x, got.get(str(x.get("id")).split(":", 1)[0])) for x in h.get("series") or []]})
-        return {"site": site, "days": days, "note": "每天的数是平台按这一天单独算的（kwh = 当天电量）；比较时直接用，不要再拆分或推算。"
+        return {"site": site, "days": days, "note": "每天的数是平台按这一天单独算的（kwh = 当天电量）；比较时用 changes 里算好的差，不要再拆分或推算。"
                 "missing_data_min > 0 的日子有缺数，kwh 偏小：比较时要在回答里说明"}
     reg.register(turn.guard(Tool(
         "get_daily", "按自然日（本站时区 00:00–24:00；今天算到现在）分别统计测点：每天单独给最小 / 均值 / 最大，功率测点另给当天电量 kwh。"
@@ -873,7 +881,7 @@ class Answerer:
         reg = chat_registry(lock, turn, self.cfg)
         agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s()),
                       lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None), halt=lambda: turn.halt is not None)
-        post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), {**turn.meters, **turn.devices}),  # noqa: E731
+        post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.labels()),  # noqa: E731
                                      (name, code), others or [])
         try:   # keep_history：续问时接着同一个对话
             res = agent.ask(question, on_event=on_event, keep_history=True)

@@ -25,6 +25,7 @@ class RuleModel:
     """假模型：找设备 → 查一个测点 → 工具给什么数就写什么数（看得出数有没有取位数）。"""
 
     def __init__(self, case, today):
+        self.today = today
         self.c, self.day, self.ids, self.name = case, str(today - timedelta(days=case.get("day", 0))), itertools.count(), None
 
     def call(self, name, **args):
@@ -35,6 +36,8 @@ class RuleModel:
         return ModelReply(content=text, usage={"total_tokens": 1})
 
     def query(self, site, pid):
+        if self.c.get("compare"):
+            return self.call("get_daily", site=site, points=[pid], dates=[str(self.today - timedelta(days=n)) for n in (1, 2)])
         if "day" in self.c:
             return self.call("get_daily", site=site, points=[pid], dates=[self.day])
         return self.call("get_realtime", site=site, points=[pid])
@@ -53,6 +56,9 @@ class RuleModel:
             key = ":" + self.c.get("key", "p_total")
             pts = [p for p in [*r["device"]["points"], *(p for m in r.get("measured_by") or [] for p in m["points"])] if p.endswith(key)]
             return self.query(site, pts[0]) if pts else self.say(f"{self.name}在平台上没有功率测点")
+        if self.c.get("compare"):   # 旧代码没有 changes：拿两天的数自己减
+            a, b = (d["series"][0]["stats"]["kwh"] for d in r["days"])
+            return self.say(f"{self.name}昨天比前天多 {r['changes'][0]['diff'] if 'changes' in r else round(b - a, 2)} kWh")
         if "days" in r:
             return self.say(f"{self.name}昨天用电 {r['days'][0]['series'][0]['stats']['kwh']} kWh")
         x = r["points"][0]
@@ -94,4 +100,4 @@ if __name__ == "__main__":
     for c in DATA["cases"]:
         res = ask(c)
         text = res["answer"].replace("\n", " ") if res["status"] == "done" else "反问：" + ("、".join(x["code"] for x in res["candidates"]) or "没找到")
-        print("|".join(["对" if not problems(c, res) else "错", c["kind"], {"one": "单台站", "multi": "多台站"}[c["world"]], c["ask"], text]))
+        print("|".join(["对" if not problems(c, res) else "错", c["kind"], {"one": "单台站", "multi": "多台站", "mixed": "混合站"}[c["world"]], c["ask"], text]))

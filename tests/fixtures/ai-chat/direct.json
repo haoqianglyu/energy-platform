@@ -10,6 +10,17 @@
    "state": {"c1": "LOAD"}, "kw": {"meter-c1": 39.372588}, "reading": {"meter-c1": 20000.12345},
    "pressure": {"ai8-01:p_outlet": 0.612345, "ai8-01:p_tank": 0.634567}, "daily_kwh": {"meter-c1": [571.337, 804.9912, 73.1834]}
   },
+  "mixed": {
+   "station": {"id": 1, "code": "zz-mixed", "name": "丙空压站", "tz": "Asia/Shanghai"}, "other_sites": ["甲空压站"],
+   "devices": [
+    {"id": 1, "code": "c1", "name": "2号车间1号空压机", "type_name": "空压机", "aliases": [], "model": [], "area": ["2号车间"]},
+    {"id": 2, "code": "p1", "name": "2号车间1号空压机冷却水泵", "type_name": "水泵", "aliases": [], "model": [], "area": ["2号车间"]},
+    {"id": 3, "code": "meter-c1", "name": "2号车间1号空压机电表", "type_name": "电表", "aliases": [], "model": [], "area": ["2号车间"], "machine": "c1"},
+    {"id": 4, "code": "meter-p1", "name": "2号车间1号空压机冷却水泵电表", "type_name": "电表", "aliases": [], "model": [], "area": ["2号车间"], "machine": "p1"},
+    {"id": 5, "code": "ai8-01", "name": "压力采集模块", "type_name": "采集模块", "aliases": [], "model": [], "area": ["2号车间"]}],
+   "state": {"c1": "LOAD"}, "kw": {"meter-c1": 39.372588, "meter-p1": 2.2}, "reading": {"meter-c1": 1, "meter-p1": 1},
+   "pressure": {"ai8-01:p_outlet": 0.612345, "ai8-01:p_tank": 0.634567}, "daily_kwh": {"meter-c1": [1, 1392.45, 1391.52], "meter-p1": [1, 1, 1]}
+  },
   "multi": {
    "station": {"id": 1, "code": "zz-multi", "name": "乙空压站", "tz": "Asia/Shanghai"}, "other_sites": ["甲空压站", "zz-one"],
    "devices": [
@@ -30,7 +41,7 @@
  },
  "cases": [
   {"kind": "单台", "world": "one", "ask": "那台空压机现在功率多少", "q": "那台空压机", "done": ["1# 空压机（GA37，c1）", " 39.4 kW", "功率取自1# 空压机电表（meter-c1）"]},
-  {"kind": "单台", "world": "one", "ask": "空压机昨天用了多少电", "q": "空压机", "day": 1, "done": ["1# 空压机（GA37，c1）", " 805 kWh", "电量取自1# 空压机电表（meter-c1）"]},
+  {"kind": "单台", "world": "one", "ask": "空压机昨天用了多少电", "q": "空压机", "day": 1, "done": ["1# 空压机（GA37，c1）", " 805 kWh", "\n电量取自1# 空压机电表（meter-c1）"]},
   {"kind": "单台", "world": "one", "ask": "1号空压机现在功率多少", "q": "1号空压机", "done": ["1# 空压机（GA37，c1）", " 39.4 kW", "meter-c1"]},
   {"kind": "单台·只说编号", "world": "one", "ask": "1号现在功率多少", "q": "1号", "done": ["1# 空压机（GA37，c1）", " 39.4 kW"]},
   {"kind": "单台·整句当设备名", "world": "one", "ask": "空压机现在功率多少", "q": "空压机现在功率多少", "done": ["1# 空压机（GA37，c1）", " 39.4 kW"]},
@@ -53,6 +64,9 @@
   {"kind": "水泵有电表", "world": "multi", "ask": "水泵功率多少", "q": "水泵", "done": ["冷却水泵（p1）", " 7.51 kW", "功率取自冷却水泵电表（meter-p1）"]},
   {"kind": "没有电表也没有测点", "world": "multi", "ask": "冷机功率多少", "q": "冷机", "done": ["1# 冷机（ch1）", "没有"], "not": ["kW"]},
   {"kind": "只有它的电表", "world": "multi", "ask": "2号冷却塔功率多少", "q": "2号冷却塔", "need_pick": ["meter-t2"], "near": true},
+  {"kind": "名称里带别的设备", "world": "mixed", "ask": "2号车间1号空压机冷却泵功率多少", "q": "2号车间1号空压机冷却泵", "done": ["2号车间1号空压机冷却水泵（p1）", " 2.2 kW"], "not": ["39.4"]},
+  {"kind": "说的是地方", "world": "mixed", "ask": "2号车间功率多少", "q": "2号车间", "need_pick": ["c1", "p1", "ai8-01"]},
+  {"kind": "两天只差一点", "world": "mixed", "ask": "2号车间1号空压机昨天比前天多用多少电", "q": "2号车间1号空压机", "compare": true, "done": ["多 0.9 kWh"]},
   {"kind": "几类设备同编号（位号也算）", "world": "multi", "ask": "1号功率多少", "q": "1号", "need_pick": ["c1", "p1", "ch1"]}
  ]
 }

@@ -318,6 +318,41 @@ class PickTest(unittest.TestCase):
         self.check(devs, "空压机变频器", "unique", [5])
         self.check(devs, "空压机总表", "unique", [6])
 
+    def test_type_word_as_modifier(self):
+        """评审 r1：类型词后面还有别的字（「空压机冷却泵」「空压机出口压力」）时，不能按空压机过滤，更不能直接给空压机。"""
+        ac, pump = D(1, "c1", "1# 空压机", (), "空压机"), D(2, "p1", "空压机冷却水泵", (), "水泵")
+        self.check([ac, pump], "空压机冷却泵", "unique", [2])
+        fan = D(3, "f1", "东区空压机排风机", (), "电表")
+        got = devfind.pick("东区空压机风机", [D(1, "c1", "东区空压机", (), "空压机"), fan])
+        self.assertEqual((got[0], got[1][0].device.id), ("ambiguous", 3))
+        meter = D(5, "m1", "1# 空压机电表", (), "电表", measures=1)
+        for q in ("1号空压机风机", "1号空压机出口", "1号空压机水冷"):   # 去掉电表后只剩空压机分数高，也不能认定
+            self.assertEqual(devfind.pick(q, [ac, meter, D(6, "x", "1# 空压机冷却风机", (), "智能插座")])[0], "ambiguous", q)
+        press = D(4, "pt", "空压机出口压力变送器", (), "压力变送器")
+        self.assertIn(4, [c.device.id for c in devfind.pick("空压机出口压力", [ac, press])[1]])
+        self.check([ac, D(5, "m1", "1# 空压机功率电表", (), "电表", measures=1)], "空压机状态", "unique", [1])
+
+    def test_meter_found_by_measures(self):
+        """评审 r1（Fable）：电表名称里没有「空压机」（「1# 电表」「单相电表」）时，按计量关系找，不能说没找到。"""
+        c1, c2 = D(1, "c1", "1# 空压机", (), "空压机"), D(2, "c2", "2# 空压机", (), "空压机")
+        m1, m2 = D(3, "m1", "1# 电表", (), "电表", measures=1), D(4, "m2", "2# 电表", (), "电表", measures=2)
+        self.check([c1, D(3, "m", "单相电表", (), "电表", measures=1)], "空压机的电表", "unique", [3])
+        self.check([c1, D(3, "m", "单相电表", (), "电表", measures=1)], "空压机的电表读数", "unique", [3])
+        self.check([c1, c2, m1, m2], "空压机电表", "ambiguous", [3, 4])
+        self.check([c1, c2, m1, m2], "2号空压机电表", "unique", [4])
+        self.check([c1, c2], "2号空压机电表", "ambiguous", [2])      # 没登记电表：列出那台
+        self.check([c1, m1], "冷机电表", "none", [])
+
+    def test_power_meter_word(self):
+        """评审 r1：「1号空压机功率表」说的是表。"""
+        self.assertNotEqual(devfind.pick("1号空压机功率表", self.ONE)[1][0].device.id, 1)
+
+    def test_place_not_device(self):
+        """评审 r1：「3号车间」是地方，不能认成「3号车间空压机」。"""
+        devs = [D(1, "c1", "3号车间空压机", (), "空压机"), D(2, "m1", "3号车间空压机电表", (), "电表", measures=1)]
+        self.check(devs, "3号车间", "ambiguous", [1])
+        self.check(devs, "3号车间昨天用了多少电", "ambiguous", [1])
+
     def test_untyped_counts(self):
         """类型没填、名称带「空压机」的也算一台：不能当成只有一台。"""
         self.check([self.ONE[0], D(3, "x", "备用空压机")], "空压机", "ambiguous", [1, 3])

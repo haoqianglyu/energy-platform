@@ -487,6 +487,21 @@ class DemoFixesTest(unittest.TestCase):
         self.assertIn(AC.step_text("query_dev", "2# 空压机（c2）"), q.steps)
         self.assertIn("measured_by", prompts.chat_prompt(CODE, NAME, {}))
 
+    def test_meter_note(self):
+        """数从电表来就说明：按回路计量几台的表、电流这类也算；回答里已写了那块表的不重复；自己有测点的不写。"""
+        t = chat.Turn(SID, CODE, None)
+        t.pin({"code": "c2", "name": "2# 空压机"})
+        t.attach({"device": {"code": "c2"}, "note": ""}, {"devices": [{"code": "m9", "name": "多回路电表", "type_name": "电表", "points": [
+            {"key": "p_total", "measures": {"code": "c2"}}, {"key": "i_a", "measures": {"code": "c2"}}]}]})
+        for label, key, want in (("实时数据", "p_total", "功率"), ("实时数据", "i_a", "数据"), ("按日汇总", "energy_imp_kwh", "电量"), ("按日汇总", "p_total", "电量")):
+            with self.subTest(label=label, key=key):
+                t.sources = [{"label": label, "points": [f"m9:{key}"]}]
+                self.assertEqual(t.meter_note("用了 3 度"), f"用了 3 度\n{want}取自多回路电表（m9）。")
+        self.assertEqual(t.meter_note("平均 3.1 kW"), "平均 3.1 kW\n功率取自多回路电表（m9）。")
+        self.assertEqual(t.meter_note("多回路电表（m9）显示 3 kW"), "多回路电表（m9）显示 3 kW")
+        t.sources = [{"label": "实时数据", "points": ["c2:p_total"]}]
+        self.assertEqual(t.meter_note("3 kW"), "3 kW")
+
     def test_other_or_all_sites_said_up_front(self):
         """问 5 / 问 8：问别的站（「N号…站」编号不同、本租户别的站名）或「所有站」：回答开头明说只能查本站；不写别站的名称和编码。"""
         lead = chat.ONLY_HERE.format(NAME)
