@@ -40,16 +40,19 @@ SCOPE_TEXT = "附件里没有看到和设备、用能有关的内容。我只能
 CUT_TEXT = "「{}」内容较多，只读了前面一部分。"
 # 只是在问附件的问法：去掉这些字后不剩别的意思，才算（「图里这道数学题怎么解」还剩「数学题」，不算）
 ABOUT_RE = re.compile(r"附件|图片|照片|相片|图[里上中]?|截图|文件|文档|表格|铭牌|第?[\d一二两三四五六七八九十]+[张个份行页列]?")
-FILLER_RE = re.compile(r"[\s，。？！?!,.、:：]|帮我|帮忙|给我|请|麻烦|看看|看一?下|看|读一?下|说说|讲讲|总结|概括|分析|识别|一下|里面|上面|里|上|中|这|那|[张个份些]|是什么|什么|多少|哪些|哪|写了?|有|是|的|了|吗|呢|啊|吧|内容|东西|意思|说")
+FILLER_RE = re.compile(r"[\s，。？！?!,.、:：]|帮我|帮忙|给我|请|麻烦|看看|看一?下|看|读一?下|说说|讲讲|总结|概括|分析|识别|一下|里面|上面|里|上|中|这|那|[张个份些两]|是什么|什么|多少|哪些|哪|写了?|有|是|的|了|吗|呢|啊|吧|内容|东西|意思|说|读数|数值|显示|报")
 SEEN_RE = re.compile(r"机器|设备|漏油|油迹|油污|漏水|锈|仪表|表盘|指针|指示灯|皮带|阀门?|管道|铭牌")   # 现场照片的描述里常见、领域词表里没有的
+STRONG_RE = re.compile(r"空压|压缩机|冷机|冷水机|储气罐|电表|功率|用电量|能耗|故障|报警|kwh?", re.I)   # 附件里有一个就算和平台有关
 TRUNCATED = "（后面的没有写完）"
-# 回答里的数从哪来：说平台的要有工具来源，说附件的要在附件里有
-PLATFORM_RE = re.compile(r"平台|系统[里上中]|实测|测点")
+# 回答里的数从哪来：说平台、说站里现状的要有工具来源，说附件的要在附件里有
+PLATFORM_RE = re.compile(r"平台|系统[里上中]")
 NOW_RE = re.compile(r"现在|当前|目前|实时|此刻|今[天日]|昨[天日]|前天|最近|本[周月]")
-FILE_RE = re.compile(r"附件|照片|图片|[图屏][里上中]|截图|屏幕|铭牌|表盘|表格|文件")
-COMPARE_RE = re.compile(r"对比|比较|比[一下]|相比|对得上|对不上|一致|相同|一样")
-DEVICE_RE = re.compile(r"\d\s*[号#]|空压机|冷机|水泵|风机|电表|本站|全站")
-CALC_RE = re.compile(r"共|合计|总|相差|差|平均|换算|折合|相当于|合\s*\d|倍")
+LIVE_RE = re.compile(r"实测|测点|本站|全站|实际|运行(?:功率|压力|温度|时|中)|经验|通常|一般|估计|平时|告警")
+FILE_RE = re.compile(r"附件|照片|图片|[图屏][里上中]|截图|屏幕|铭牌|表盘|表格|[表单]里|文件")
+COMPARE_RE = re.compile(r"对比|比较|比[一下]|相比|比.{1,16}[高低多少大小]|对得上|对不上|一致|相同|一样|超过|超了")
+SITE_RE = re.compile(r"\d\s*[号#]|[一二两三四五六七八九十]号|本站|全站")
+DEVICE_RE = re.compile(SITE_RE.pattern + r"|空压机|冷机|水泵|风机|电表")
+CALC_RE = re.compile(r"共|合计|总计|总和|相差|差值|平均|换算|折合|约合|相当于|合\s*\d|[\d.]\s*倍|马力")
 CALC_NOTE = "里面的合计、差值或换算是按附件内容算的，请核对。"
 
 @dataclass
@@ -72,8 +75,10 @@ class Read:
 
 
 def related(question: str, text: str) -> bool:
-    """问题里有和设备、用能有关的词，或附件里至少有两个（规则判，不调模型）。"""
+    """问题里有和设备、用能有关的词，或附件里有一个明确的、两个一般的（规则判，不调模型）。"""
     if scope.DOMAIN_RE.search(scope.norm(question)):
+        return True
+    if STRONG_RE.search(scope.norm(text)):
         return True
     return len({m.group() for p in (scope.DOMAIN_RE, SEEN_RE) for m in p.finditer(scope.norm(text))}) >= 2   # 只碰上一个词的（通知里的「3号楼」）不算
 
@@ -166,39 +171,49 @@ def read(q, ids, station_id: int, user_id: int, cfg, model, on_usage, left_s, ha
 
 
 _NUM = re.compile(r"\d+(?:\.\d+)?")
-_COUNT = re.compile(r"(?:共|有|列了|写了)\s*\d{1,2}\s*[项行页列张份]")
+_COUNT = re.compile(r"(?:共|有|列了|写了)\s*\d{1,2}\s*[项行页列张份]|(?:附件|照片|图片|图)\s*\d(?![\d.])|^\s*(?:\*\*)?\d{1,2}\s*(?:[、)）]|\.(?!\d))")   # 清点、附件编号、行首序号
 
 
 def _numbers(s: str) -> set[float]:
     s = s.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
-    return {float(x) for x in _NUM.findall(re.sub(r"(?<=\d)[,，](?=\d{3}(?!\d))", "", s))}
+    return {float(x) for x in _NUM.findall(re.sub(r"(?<=\d),(?=\d{3}(?!\d))|(?<=m)[23](?![\d.])", "", s))}
 
 
 def asks_platform(question: str) -> bool:
-    """这一问要不要平台的数：提到平台、现在、昨天，或要和站里的设备对比。"""
-    return bool(PLATFORM_RE.search(question) or NOW_RE.search(question) or COMPARE_RE.search(question) and DEVICE_RE.search(question))
+    """这一问要不要平台的数（要：没调工具就作答的照旧打回）。问的明明是附件里的（「照片里1号的读数」）不算。"""
+    in_file = bool(FILE_RE.search(question))
+    return bool(PLATFORM_RE.search(question) or COMPARE_RE.search(question) and DEVICE_RE.search(question)
+                or not in_file and (NOW_RE.search(question) or SITE_RE.search(question) or LIVE_RE.search(question)))
 
 
-def check_numbers(answer: str, known: str, question: str, cn: re.Pattern) -> str:
-    """没有平台来源时，回答里的数能不能给：ok 都是附件里写的；calc 有按附件算出来的（要提醒核对）；bad 在说平台的数，或附件里没有。
-    known = 附件文字 + 站名站码；question 里的数只在说附件时算见过；cn = 「中文数字 + 单位」的写法。"""
-    have, out, want = _numbers(known), "ok", asks_platform(question)
-    asked = _numbers(question)
-    for sent in re.split(r"[。；;！!？?\n]", answer):
-        plat = False   # 这句前面说到平台、还没转回附件
-        for part in re.split(r"[，,](?!\d{3}(?!\d))", sent):
-            in_file = bool(FILE_RE.search(part))
-            if PLATFORM_RE.search(part) or (want and NOW_RE.search(part) and not in_file):
-                plat = True
-            elif in_file:
-                plat = False
+def check_numbers(answer: str, known: str, question: str, cn: re.Pattern, tried: bool = False) -> str:
+    """没有平台来源时，回答里的数能不能给：ok 都是附件里写的；calc 有按附件算出来的（要提醒核对）；bad 在说平台或站里现状，或附件里没有。
+    - 问题要平台的数、或查过平台没取到（tried）：只有明说是附件里的那几句能带数；只问附件的：除了说平台、说现状的，都能带；
+    - 数要在附件里有；没有的，同一处写明是合计、相差、折合的才算「按附件算的」。
+    known = 附件文字 + 站名站码；cn = 「中文数字 + 单位」的写法。"""
+    strict = asks_platform(question) or tried
+    have, out = _numbers(known) | (set() if strict else _numbers(question)), "ok"
+    now = strict or not NOW_RE.search(question)   # 只问附件、自己说了「现在」（「照片里现在读数多少」）：回答里的「现在」说的就是照片
+    lead = False   # 上一行以「附件里写的：」这样收尾，下面各行都在说附件
+    for line in re.split(r"[。；;！!？?\n]", answer):
+        ctx = lead or None   # 这句说到哪了：True 附件 / False 平台、现状 / None 没说
+        for part in re.split(r"，|,(?!\d{3}(?!\d))", line):
+            if PLATFORM_RE.search(part):
+                ctx = False
+            elif FILE_RE.search(part):
+                ctx = True
+            elif LIVE_RE.search(part) or now and NOW_RE.search(part):
+                ctx = False
             nums = _numbers(_COUNT.sub(" ", part))
             if cn.search(part) and not cn.search(known):
                 return "bad"
-            if nums and plat:
+            if not nums:
+                continue
+            if ctx is False or strict and not ctx:
                 return "bad"
-            if nums - have - (asked if in_file else set()):
+            if nums - have:
                 if not CALC_RE.search(part):
                     return "bad"
                 out = "calc"
+        lead = bool(ctx) and line.rstrip().endswith(("：", ":")) or lead and not line.strip().startswith("**") and bool(re.match(r"\s*(?:[-*•|]|\d+[.、)]|$)", line))
     return out

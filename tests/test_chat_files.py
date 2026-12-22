@@ -194,6 +194,11 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(len(r[3].calls), 2)
         self.assertNotIn("37", r[1]["answer"])
 
+    def test_tried_platform(self):
+        """查过平台没取到：没写明是附件的数不给。"""
+        self.assertEqual(F.check_numbers("功率 37 kW", PLATE, "看看这个", chat._CN_MEASURE, tried=True), "bad")
+        self.assertEqual(F.check_numbers("附件里写的功率是 37 kW", PLATE, "看看这个", chat._CN_MEASURE, tried=True), "ok")
+
     def test_long_image_text_noted(self):
         self.assertIn("只读了前面一部分", ask("照片里功率多少", [IMG], [final("附件里写的是 37 kW")], [see(PLATE, reason="length")])[1]["answer"])
 
@@ -281,19 +286,29 @@ class ReadTest(unittest.TestCase):
                 ("和平台上现在的功率比一下", "平台上当前也是 75 kW", "bad"), ("和平台上现在的功率比一下", "平台当前功率，是 75 kW", "bad"),
                 ("和平台上现在的功率比一下", "附件里写的是 75 kW，平台现在没有查到功率", "ok"), ("现在是不是 0.7 MPa", "是的，0.7 MPa", "bad"),
                 ("现在功率多少", "现在是八十千瓦", "bad"), ("照片里功率多少", "功率 39.4 kW", "bad"), ("今天有几条告警", "今天告警 99 条", "bad"), ("效率怎么样", "效率高 5 个百分点", "bad"),
-                ("屏幕上写了什么", "屏幕上当前功率 75 kW", "ok")):
+                ("屏幕上写了什么", "屏幕上当前功率 75 kW", "ok"),
+                ("和平台上现在的总功率比一下", "附件里写的是 75 kW。本站总功率为 130 kW", "bad"), ("看看这个", "按经验这类机器每年耗电共 40 万 kWh", "bad"),
+                ("看看这个铭牌", "附件写 75 kW，实际运行功率 37 kW", "bad"), ("2号空压机功率多少", "2号空压机运行功率为 75 kW", "bad"), ("2号空压机功率多少", "2号空压机是 75 kW", "bad"),
+                ("2号空压机功率多少", "平台没有查到。附件里写的是：\n- 额定功率 75 kW\n- 另一台 37 kW", "ok"), ("铭牌功率合多少马力", "铭牌功率 75 kW，约 100 马力", "calc"),
+                ("图里是不是 90 kW", "是的，是 90 kW", "ok"), ("照片里1号空压机功率多少", "1号空压机是 75 kW", "ok"), ("照片里现在读数多少", "现在读数是 75 kW", "ok"), ("本站总用电量是多少", "本站总功率 186.3 kW", "bad"),
+                ("看看这个铭牌", "现在功率 75 kW", "bad"), ("看看这个", "1. 额定功率 75 kW\n2. 另一台 37 kW\n3. **总额** 1234.5", "ok"), ("看看这两张", "附件1写的是 75 kW，附件2写的是 37 kW", "ok"),
+                ("这个测点表里地址多少", "附件里这个测点的地址是 125", "ok"), ("报告里多少", "附件里写的实测功率是 37 kW", "ok"), ("今天的巡检表里压力是多少", "压力是 75，37 kW", "ok"),
+                ("照片里现在读数多少", "照片里读数是 75 kW", "ok")):
             with self.subTest(question=q, answer=a):
                 self.assertEqual(F.check_numbers(a, known, q, chat._CN_MEASURE), want)
 
     def test_about_file(self):
         self.assertTrue(F.asks_platform("铭牌和2号空压机对得上吗"))
-        self.assertFalse(F.asks_platform("两张铭牌的功率对比一下"))
-        for q in ("看看这个附件", "照片里写了什么？", "这是什么", "帮我总结一下文件内容", "第二行写的什么"):
+        self.assertTrue(F.asks_platform("1号空压机现在功率比铭牌上的额定功率高多少"))
+        for q in ("两张铭牌的功率对比一下", "照片里1号空压机功率多少", "看看这个", "照片里压力表现在是多少", "今天的巡检表里压力是多少"):
+            self.assertFalse(F.asks_platform(q), q)
+        for q in ("看看这个附件", "照片里写了什么？", "这是什么", "帮我总结一下文件内容", "第二行写的什么", "这张图上读数多少", "这个报什么"):
             self.assertTrue(F.about_file(q), q)
         for q in ("今天上海天气是什么样", "图里这道数学题怎么解", "帮我算一下上面的个税", "世界杯谁赢了", "把照片翻译成英文"):
             self.assertFalse(F.about_file(q), q)
         self.assertFalse(F.related("看看这个", "3号楼业主大会通知"))
-        self.assertTrue(F.related("看看这个", "机器底部有油迹"))
+        for text in ("机器底部有油迹", "控制器显示 E05 故障", "1234.5 kWh"):
+            self.assertTrue(F.related("看看这个", text), text)
 
     def test_purge_failure_does_not_stop_queue(self):
         q = chat.ChatQueue.__new__(chat.ChatQueue)

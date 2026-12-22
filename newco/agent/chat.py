@@ -501,7 +501,8 @@ class Turn:
         bad = (has_figures(answer, seen) if not self.sources
                else bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources))
         if bad and self.known:   # 带了附件：数是附件里写的、没说成平台的，照常给
-            got = chat_files.check_numbers(bare_figures(answer, seen), self.known, self.asked, _CN_MEASURE)
+            got = chat_files.check_numbers(bare_figures(answer, seen), self.known, self.asked, _CN_MEASURE,
+                                           tried=any(t["name"] != "find_device" for t in self.tools))
             self.calc = got == "calc"
             return got == "bad"
         return bad
