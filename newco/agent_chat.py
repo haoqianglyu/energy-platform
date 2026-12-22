@@ -29,6 +29,7 @@ OPEN = ("queued", "running")
 # 步骤进度的固定句（键 → 文字）。P2-12a 的假应答按顺序走一遍。
 STEP_TEXTS = {
     "understand": "正在识别问题",
+    "files": "正在看附件",
     "find": "正在找设备",
     "query": "正在查数据",
     "summarize": "正在汇总",

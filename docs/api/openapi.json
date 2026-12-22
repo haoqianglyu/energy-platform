@@ -4508,6 +4508,23 @@
           }
         ],
         "properties": {
+          "attachments": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "附件 id（先用「AI 问答的附件：上传」），最多 4 个；只能是本人在本站传的、还没过期的。开关 AI_CHAT_FILES 关着时不能带",
+            "title": "Attachments"
+          },
           "pick_from": {
             "anyOf": [
               {
@@ -4594,6 +4611,177 @@
         "title": "ChatCreated",
         "type": "object"
       },
+      "ChatFile": {
+        "properties": {
+          "id": {
+            "description": "附件 id",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "image 图片 / file 文档",
+            "enum": [
+              "image",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "文件名",
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "description": "上传时的大小（字节）",
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "description": "ok 能看 / expired 过了 7 天，内容已清掉",
+            "enum": [
+              "ok",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "thumb_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "缩略图地址：图片同 url，文档为 null",
+            "title": "Thumb Url"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "原件地址（要登录，只有上传的人取得到）；过期后为 null",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "kind",
+          "url",
+          "thumb_url",
+          "state"
+        ],
+        "title": "ChatFile",
+        "type": "object"
+      },
+      "ChatFileCreated": {
+        "examples": [
+          {
+            "expires_at": "2026-12-29T10:00:00+08:00",
+            "id": "0b8f6a52-7c1e-4a55-9d7e-3f0f6a1c2b3d",
+            "kind": "image",
+            "mime": "image/jpeg",
+            "name": "铭牌.jpg",
+            "size": 412345,
+            "state": "ok",
+            "thumb_url": "/api/sites/st-lab-01/ai/chat/files/0b8f6a52-7c1e-4a55-9d7e-3f0f6a1c2b3d",
+            "url": "/api/sites/st-lab-01/ai/chat/files/0b8f6a52-7c1e-4a55-9d7e-3f0f6a1c2b3d"
+          }
+        ],
+        "properties": {
+          "expires_at": {
+            "description": "内容清掉的时刻（上传后 7 天；没随问题提交的 1 小时后就清掉）",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "description": "附件 id",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "image 图片 / file 文档",
+            "enum": [
+              "image",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime": {
+            "description": "按内容判断的类型",
+            "title": "Mime",
+            "type": "string"
+          },
+          "name": {
+            "description": "文件名",
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "description": "上传时的大小（字节）",
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "description": "ok 能看 / expired 过了 7 天，内容已清掉",
+            "enum": [
+              "ok",
+              "expired"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "thumb_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "缩略图地址：图片同 url，文档为 null",
+            "title": "Thumb Url"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "原件地址（要登录，只有上传的人取得到）；过期后为 null",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "kind",
+          "url",
+          "thumb_url",
+          "state",
+          "mime",
+          "expires_at"
+        ],
+        "title": "ChatFileCreated",
+        "type": "object"
+      },
       "ChatOut": {
         "examples": [
           {
@@ -4629,6 +4817,21 @@
             ],
             "description": "回答（done / refused 时有）",
             "title": "Answer"
+          },
+          "attachments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ChatFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "这一问带的附件；没带为 null",
+            "title": "Attachments"
           },
           "candidates": {
             "anyOf": [
@@ -4769,7 +4972,7 @@
                 "type": "null"
               }
             ],
-            "description": "数据来源（由程序汇总，不在 answer 里）：{label, devices?, points?, items?, count?, start?, end?, at?}。items 是每个测点的名称和给模型看的数：{point, device（名称（位号），全站测点为 null）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数",
+            "description": "数据来源（由程序汇总，不在 answer 里）：{label, devices?, points?, items?, count?, start?, end?, at?}。items 是每个测点的名称和给模型看的数：{point, device（名称（位号），全站测点为 null）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数。回答用到的附件是 {label: 附件, kind: attachment, attachment_id, name}",
             "title": "Sources"
           },
           "started_at": {
@@ -38959,6 +39162,170 @@
         "x-rate-limit": "每站每天（站本地日期）问答估算费用合计满 5 元后 429 daily_quota_exceeded（Retry-After 到站本地次日 0 点）；每个账号每 60 秒最多 6 问，超了 429 rate_limited（带 Retry-After）；AI_CHAT_SCOPE 开着时每个账号每天（北京时间，跨站合计）最多 200 问，超了 429 user_daily_limit（Retry-After 到次日 0 点）。"
       }
     },
+    "/api/sites/{site}/ai/chat/files": {
+      "post": {
+        "description": "请求体就是文件的原始字节（Content-Type: application/octet-stream）。图片 JPG / PNG / WEBP（≤ 5 MB，边长 ≤ 4096），文档 xlsx / csv / docx / 文字版 pdf\n（≤ 8 MB）；带宏的、旧版 Office、加密的不收。类型按内容判断。图片存之前去掉拍摄地点等附带信息。内容提问时才发给大模型服务。\n审计 `ai.chat_upload`：不记文件名和内容，不挂站。",
+        "operationId": "ai_chat_upload",
+        "parameters": [
+          {
+            "description": "站 code 或 id",
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "description": "站 code 或 id",
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "description": "原文件名",
+            "in": "query",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "description": "原文件名",
+              "maxLength": 300,
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatFileCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "402": {
+            "description": "年费许可已停（license_suspended，LICENSE_ENFORCE=1 时）"
+          },
+          "403": {
+            "description": "不是平台管理员（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"
+          },
+          "404": {
+            "description": "功能未开启（AI_CHAT、AI_CHAT_FILES），站不存在，或附件不存在 / 已过期 / 不是本人在本站传的"
+          },
+          "413": {
+            "description": "太大（too_large）"
+          },
+          "415": {
+            "description": "类型不收，或内容和后缀对不上（unsupported_type）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          },
+          "429": {
+            "description": "当天的额度用完（daily_quota_exceeded）"
+          }
+        },
+        "summary": "AI 问答的附件：上传",
+        "tags": [
+          "AI 巡检与运行记录"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "每人每天（北京时间，跨站合计）最多 30 个、100 MB，全平台每天 500 MB，超了 429 daily_quota_exceeded（Retry-After 到次日 0 点）。"
+      }
+    },
+    "/api/sites/{site}/ai/chat/files/{file_id}": {
+      "get": {
+        "description": "图片直接显示，文档按下载给。每次都查登录、平台管理员、站点权限和是不是本人传的；别人的、别站的、过期的一律 404。不缓存。",
+        "operationId": "ai_chat_file",
+        "parameters": [
+          {
+            "description": "站 code 或 id",
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "description": "站 code 或 id",
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "description": "附件 id",
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "description": "附件 id",
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "example": "（二进制内容）",
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "文件的原始字节"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "402": {
+            "description": "年费许可已停（license_suspended，LICENSE_ENFORCE=1 时）"
+          },
+          "403": {
+            "description": "不是平台管理员（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"
+          },
+          "404": {
+            "description": "功能未开启（AI_CHAT、AI_CHAT_FILES），站不存在，或附件不存在 / 已过期 / 不是本人在本站传的"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "AI 问答的附件：原件",
+        "tags": [
+          "AI 巡检与运行记录"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/sites/{site}/ai/chat/{chat_id}": {
       "get": {
         "description": "取一次提问的状态、步骤进度和回答。只有提问人本人在同一个站上取得到（别人的任务、别站的任务一律 404）。\nagent 没在跑时：建任务起超过 240 秒仍未结束、或排队超过 60 秒仍没被领走的，这里按 failed 返回（只算，不写库）。",
@@ -39580,7 +39947,7 @@
     },
     "/api/stations": {
       "get": {
-        "description": "当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。\n\n返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,\nsimulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。\n- 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）\n- status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）\n- license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）\n- products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，\n  和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）\n- energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）\n- simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟\n- mismatch = true：看板出「对不上的数」卡片（DATA_MISMATCH=1 时才带这个字段）\n- ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带\n  （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口",
+        "description": "当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。\n\n返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,\nsimulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。\n- 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）\n- status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）\n- license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）\n- products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，\n  和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）\n- energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）\n- simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟\n- mismatch = true：看板出「对不上的数」卡片（DATA_MISMATCH=1 时才带这个字段）\n- ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带\n  （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口。ai_chat_files = true：问答能带附件（再加 AI_CHAT_FILES=1）",
         "operationId": "stations",
         "parameters": [
           {

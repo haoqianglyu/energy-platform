@@ -56,7 +56,7 @@ class FlagAndThread(unittest.TestCase):
         svc = mock.Mock()
         svc.store.conninfo = "host=db dbname=newco"
         with mock.patch.object(service, "build_service", return_value=svc), mock.patch.object(service.signal, "signal"), \
-                mock.patch.object(chat, "TaskQueue") as tq, mock.patch.object(threading.Thread, "start") as start, \
+                mock.patch.object(chat, "ChatQueue") as tq, mock.patch.object(threading.Thread, "start") as start, \
                 mock.patch.object(threading.Thread, "join") as join:
             for flag, started in (("0", 0), ("1", 1)):
                 start.reset_mock()

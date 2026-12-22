@@ -29,7 +29,8 @@ from .. import agent_chat as AC
 from .. import devfind
 from ..device_types import KEYS as _KEYS
 from ..energy import E_KEY
-from . import scope, units
+from .. import chat_files as CF
+from . import chat_files, scope, units
 from .taskq import QueueSpec, Task, TaskQueue
 from .tools import timeutil as tu
 from .tools.base import Registry, Tool, ToolError
@@ -38,7 +39,7 @@ log = logging.getLogger("agent.chat")
 
 SPEC = QueueSpec(
     table="agent_chat", channel=AC.CHANNEL,
-    cols=("station_id", "user_id", "question", "session_id", "picked_device_id"),
+    cols=("station_id", "user_id", "question", "session_id", "picked_device_id", "file_ids"),
     result_cols=frozenset({"answer", "candidates", "tools", "sources", "tokens", "cost_cny_est", "fail_reason"}),
     json_cols=frozenset({"candidates", "tools", "sources"}),
     queue_timeout_s=AC.QUEUE_TIMEOUT_S, total_timeout_s=AC.TOTAL_TIMEOUT_S, min_budget_s=AC.MIN_BUDGET_S)
@@ -114,13 +115,19 @@ _CN_MEASURE = re.compile(rf"百分之|[{_CN_NUM}]+(?:点[{_CN_NUM}]+)?\s*(?:千�
                          r"摄氏|安|伏|赫兹|升|个百分点)")
 
 
-def has_figures(text: str, devices: dict[str, str]) -> bool:
-    """回答里有没有数字结论（见上）。devices = 本轮设备 位号 → 名称。"""
+def bare_figures(text: str, devices: dict[str, str]) -> str:
+    """去掉本轮设备的名称 / 位号、日期、序号这些不算读数的写法。"""
     for c, n in devices.items():
         for x in (device_label(n, c), n, c):
             text = text.replace(x, " ")
     for p in _HARMLESS:
         text = p.sub(" ", text)
+    return text
+
+
+def has_figures(text: str, devices: dict[str, str]) -> bool:
+    """回答里有没有数字结论（见上）。devices = 本轮设备 位号 → 名称。"""
+    text = bare_figures(text, devices)
     return bool(re.search(r"[0-9０-９]", text) or _CN_MEASURE.search(text))
 POINT_TOOLS = frozenset({"get_realtime", "get_history", "get_daily"})
 RANGE_TOOLS = frozenset({"get_history", "get_alarms", "analyze_compressor_runs", "estimate_saving"})
@@ -358,6 +365,7 @@ class Turn:
         self.pick: list[dict] | None = None        # need_pick 时的候选
         self.near = False                          # need_pick 的候选里没有一台完全对得上（编号或类型不同）
         self.sources: list[dict] = []
+        self.known = ""                            # 附件里读出的文字 + 问题：没查到平台数据时，回答里的数要能在这里找到
         self.tools: list[dict] = []
         self.halt: str | None = None               # need_pick / cap / gone
         self.lock = threading.Lock()
@@ -485,8 +493,11 @@ class Turn:
            只找设备、不带数字的回答（「有，2号空压机在本站」「本站有 3 台空压机」）照常给；
         ② 本轮确定了设备、按设备查过测点（实时 / 历史 / 按天，测点不全是站级 site:*），但没有一条来源记在这台设备名下
            （总览成功 + 设备测点失败时模型照样会编数）。"""
+        seen = {**self.meters, **self.devices}
+        if self.known and re.search(r"[0-9０-９]", bare := bare_figures(answer, seen)) and chat_files.numbers_known(bare, self.known):
+            return False   # 数都是附件里写的
         if not self.sources:
-            return has_figures(answer, {**self.meters, **self.devices})
+            return has_figures(answer, seen)
         dev_query = any(t["name"] in POINT_TOOLS and (not isinstance(t.get("args"), dict) or not t["args"].get("points")
                                                        or any(not str(p).startswith("site:") for p in t["args"]["points"]))
                         for t in self.tools)
@@ -742,8 +753,8 @@ def mixed_tail(answer: str, verdict) -> str:
 class Answerer:
     """问答线程的处理函数（一个线程一个实例）：ai-chat 客户端和模型客户端整个线程共用，第一次用到时才建（关着开关时什么都不建）。"""
 
-    def __init__(self, cfg, api=None, model=None, on_raw_answer=None, small=None, helper=None):
-        self.cfg, self._api, self._model, self._small, self._helper = cfg, api, model, small, helper
+    def __init__(self, cfg, api=None, model=None, on_raw_answer=None, small=None, helper=None, vision=None):
+        self.cfg, self._api, self._model, self._small, self._helper, self._vision = cfg, api, model, small, helper, vision
         self.on_raw_answer = on_raw_answer   # 只供评测 / 测试：(任务 id, 模型原话)；原话不进库、不进日志
 
     def api(self):
@@ -773,6 +784,15 @@ class Answerer:
             from .llm import OpenAICompatModel
             self._helper = OpenAICompatModel(replace(self.cfg.model, max_tokens=AC.USAGE_MAX_TOKENS, temperature=0, max_retries=0))
         return self._helper
+
+    def vision(self):
+        """看图的模型（AI_CHAT_FILES）：和主模型同一个接口、同一把密钥。"""
+        if self._vision is None:
+            from .llm import OpenAICompatModel
+            fc = self.cfg.chat_files
+            self._vision = OpenAICompatModel(replace(self.cfg.model, model=fc.vision_model, max_tokens=fc.max_tokens, timeout_s=fc.timeout_s,
+                                                     temperature=0, max_retries=0))
+        return self._vision
 
     def usage_answer(self, asked: str, prev: str | None, bill, timeout_s: float) -> str | None:
         """平台使用题：一次不带工具的调用，只按功能清单答。None = 其实要查数据，或这次调用失败 → 照常走工具循环。"""
@@ -852,14 +872,19 @@ class Answerer:
             return
         asked = question = task.row["question"]   # asked = 交给主模型的那部分原话（夹带时只有相关的一段）
         verdict, notes, audit = None, "", []
+        file_ids = task.row.get("file_ids") or []
+        files = None
+
+        def bill(u, price):
+            use["tokens"] += int(u.get("total_tokens") or 0)
+            use["cost"] += cost_cny(u, price)
+            q.add_usage(task.id, use["tokens"], use["cost"])
+            if spent + use["cost"] >= AC.DAILY_CAP_CNY:   # 判完、看完图正好到上限：不再调主模型
+                turn.halt = "cap"
         if AC.scope_enabled():
-            def bill(u, price):
-                use["tokens"] += int(u.get("total_tokens") or 0)
-                use["cost"] += cost_cny(u, price)
-                q.add_usage(task.id, use["tokens"], use["cost"])
-                if spent + use["cost"] >= AC.DAILY_CAP_CNY:   # 判完正好到上限：不再调主模型
-                    turn.halt = "cap"
             verdict, prev = self.judge(q, task, lambda u: bill(u, self.cfg.chat_scope))
+            if file_ids and (verdict.v == "hello" or verdict.v == "out" and chat_files.about_file(asked)):   # 只看这句话判不出，读完附件再看
+                verdict = scope.Verdict("in", "site", verdict.by)
             audit = [verdict.entry(asked, scope.depends(asked, prev))]
             fixed = {"out": ("refused", AC.SCOPE_TEXT), "hello": ("done", AC.HELLO_TEXT)}.get(verdict.v)
             if fixed:
@@ -872,7 +897,7 @@ class Answerer:
                     notes += scope.MIXED_NOTE.format(AC.MIXED_TAIL)
             prev = prev and scrub_sites(prev, (name, code), others or [])
             usage = (verdict.c if verdict.v == "in" else scope.in_cat(scope.norm(asked))) == "usage" and not task.row.get("picked_device_id") and (not is_op(asked) or bool(re.search("(?:打开|进入|切换到).{0,8}(?:页面|菜单)", asked)))   # 操作设备的走原来的固定说明，「打开告警页面」不算
-            if usage and not turn.halt and (text := self.usage_answer(asked, prev, lambda u: bill(u, self.cfg.insight), task.left_s())):
+            if usage and not file_ids and not turn.halt and (text := self.usage_answer(asked, prev, lambda u: bill(u, self.cfg.insight), task.left_s())):
                 step(AC.step_text("answer"))
                 text = scrub_sites(text, (name, code), others or [])
                 q.finish(task.id, "done", answer=mixed_tail(text, verdict), sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
@@ -882,6 +907,18 @@ class Answerer:
             if prev and len(scope.norm(asked)) <= scope.NOTE_MAX_CHARS:
                 notes += scope.PREV_NOTE.format(prev)
             question += notes
+        if file_ids and not turn.halt:
+            step(AC.step_text("files"))
+            fc = self.cfg.chat_files
+            files = chat_files.read(q, file_ids, sid, task.row.get("user_id"), fc, self.vision, lambda u: bill(u, fc), task.left_s,
+                                    lambda: turn.halt is not None)
+            fixed = (None if turn.halt else "\n".join(files.notes) if not files.ok else
+                     None if chat_files.related(asked, files.text) else chat_files.SCOPE_TEXT)
+            if fixed:   # 一个都没读出来，或问题和附件都和设备、用能无关：不调主模型
+                q.finish(task.id, "done", answer=fixed, sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
+                return
+            turn.known = f"{asked}\n{files.text}"
+            question += files.prompt()
         lock = SiteLock(self.api(), sid, code, task.id)
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
                                                                     "id": task.id})
@@ -896,7 +933,9 @@ class Answerer:
                          "」，问的就是这台设备。它的测点和计量它的电表测点如下，查数据直接用这些测点 id，不要自己拼测点名："
                          + json.dumps({k: got[k] for k in ("device", "measured_by") if k in got}, ensure_ascii=False) + "）")
         reg = chat_registry(lock, turn, self.cfg)
-        agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s()),
+        agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s(), **(
+                          {"require_tool": False, "first_turn_tool_choice": None,
+                           "max_context_chars": self.cfg.loop.max_context_chars + len(files.text)} if files else {})),
                       lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None), halt=lambda: turn.halt is not None)
         post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.labels()),  # noqa: E731
                                      (name, code), others or [])
@@ -940,7 +979,25 @@ class Answerer:
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏
             if other_site(task.row["question"], name, others or []) and not answer.lstrip().startswith(lead):
                 answer = lead + answer   # 问别站 / 所有站：开头明说只能查本站（不写别站的名称和编码）
-            q.finish(task.id, "done", answer=mixed_tail(answer, verdict), sources=turn.sources, **usage)
+            if files and files.notes:
+                answer = "\n".join([answer.rstrip(), "", *files.notes])
+            q.finish(task.id, "done", answer=mixed_tail(answer, verdict), sources=turn.sources + (files.sources() if files else []), **usage)
+
+
+class ChatQueue(TaskQueue):
+    """领取线程顺便清附件：过了保留期的、传了没用上的，内容清空（不看附件开关：关掉以后剩下的也要清）。清不掉只记日志，不挡问答。"""
+    PURGE_EVERY_S = 600
+    purge_at = 0.0
+
+    def reap(self) -> int:
+        if time.monotonic() >= self.purge_at:
+            self.purge_at = time.monotonic() + self.PURGE_EVERY_S
+            try:
+                if n := self._exec(CF.PURGE_SQL).rowcount:
+                    log.info("清空了 %d 个附件的内容", n)
+            except Exception:  # noqa: BLE001
+                log.exception("附件清理失败")
+        return super().reap()
 
 
 def start(conninfo: str, stop: threading.Event, handle=None, cfg=None) -> threading.Thread | None:
@@ -949,7 +1006,7 @@ def start(conninfo: str, stop: threading.Event, handle=None, cfg=None) -> thread
         return None
     handle = handle or Answerer(cfg)
     import psycopg
-    q = TaskQueue(SPEC, lambda: psycopg.connect(conninfo, autocommit=True))
+    q = ChatQueue(SPEC, lambda: psycopg.connect(conninfo, autocommit=True))
     th = threading.Thread(target=q.serve, args=(handle, stop), name="agent-chat", daemon=True)
     th.start()
     return th

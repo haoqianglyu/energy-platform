@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-22 · 问 AI 能带图片和文件（开关 `AI_CHAT_FILES`，默认 0；要先开 `AI_CHAT`）
+
+- `POST /api/sites/{site}/ai/chat/files?filename=`：请求体是文件原始字节（`application/octet-stream`），返回 201 `{id, name, size, kind, mime, url, thumb_url, state, expires_at}`。收 JPG / PNG / WEBP（≤ 5 MB）和 xlsx / csv / docx / 文字版 pdf（≤ 8 MB），类型按内容判断。每人每天 30 个、100 MB，全平台每天 500 MB，超了 429 `daily_quota_exceeded`。
+- `GET /api/sites/{site}/ai/chat/files/{id}`：原件；只有上传的人在同一个站上取得到，其他情况一律 404。7 天后清空；传了没随问题提交的 1 小时后清空。
+- `POST /api/sites/{site}/ai/chat` 多一个选填 `attachments`（附件 id，最多 4 个）；取结果多 `attachments`（没带为 null），`state` = `ok` / `expired`；`sources[]` 里用到的附件是 `{label: "附件", kind: "attachment", attachment_id, name}`。
+- `GET /api/stations`：平台管理员在两个开关都开时多 `ai_chat_files: true`。
+- 迁移 `99zzn-agent-chat-file.sql`：新表 `agent_chat_file`，`agent_chat` 加 `file_ids`。反向 SQL 在 `deploy/db/rollback/`。
+- 图片由 `config/agent.yaml` 的 `chat_files.vision_model` 读成文字，百炼密钥要有这个模型的权限。
+
 ## 2026-12-22 · 问 AI 的来源带测点名称和数值
 
 - `GET /api/sites/{site}/ai/chat/{chat_id}` 的 `sources[]` 多两个字段，只加不改，以前的回答没有：

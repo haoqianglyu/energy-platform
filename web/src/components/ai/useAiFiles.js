@@ -2,6 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { uploadAiFile } from '../../api/client.js'
 import { FILES, fileKind, fileProblem } from './chat.js'
+import { shrinkImage } from './shrinkImage.js'
 
 let seq = 0
 export function useAiFiles(site) {
@@ -11,10 +12,12 @@ export function useAiFiles(site) {
   async function send(x) {
     Object.assign(x, { state: 'up', pct: null, error: '', retry: false })
     try {
-      const r = await uploadAiFile(site.value, x.file, (p) => { x.pct = p })
+      const file = x.kind === 'image' ? await shrinkImage(x.file) : x.file
+      const r = await uploadAiFile(site.value, file, (p) => { x.pct = p })
       Object.assign(x, { state: 'ok', id: r.id })
     } catch (e) {
-      const kind = { 403: '没有上传权限', 413: '文件太大', 415: '不支持这种文件' }[e?.status]
+      const kind = e?.status === 422 ? '文件打不开，请另存一份再传' : e?.status === 429 ? '今天的附件额度用完了，明天再传'
+        : e?.code === 'bad_image' ? '这张图打不开，请换成 JPG 再传' : { 403: '没有上传权限', 413: '文件太大', 415: '不支持这种文件' }[e?.status]
       Object.assign(x, { state: 'bad', error: kind || '上传失败', retry: !kind })
     }
   }

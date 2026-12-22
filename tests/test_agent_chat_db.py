@@ -23,6 +23,7 @@ from newco import agent_chat as AC
 ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "deploy/db/init/99zs-agent-chat.sql"
 ROLLBACK = ROOT / "deploy/db/rollback/99zs-agent-chat.sql"
+FILES_MIGRATION = ROOT / "deploy/db/init/99zzn-agent-chat-file.sql"
 
 
 def _strip_tx(sql: str) -> str:
@@ -622,6 +623,123 @@ class AgentChatDbTest(unittest.TestCase):
                 ac.execute(sql, (cid,))
         ac.execute("UPDATE agent_chat SET status = 'running' WHERE id = %s", (cid,))
 
+    # ---------- 附件（AI_CHAT_FILES）----------
+    def files_on(self, v="1"):
+        p = mock.patch.dict(os.environ, {"AI_CHAT_FILES": v})
+        p.start()
+        self.addCleanup(p.stop)
+        self.su.execute("DELETE FROM agent_chat_file WHERE station_id = ANY(%s) OR user_id = ANY(%s)", (self.stations, [self.uid["platform-admin"], self.pa2_uid]))
+
+    def up(self, who="platform-admin", st=None, name="点表.csv", data=b"a,b\n1,2"):
+        return self.req(who, "POST", f"/api/sites/{(st or self.a)['code']}/ai/chat/files", params={"filename": name}, content=data,
+                        headers={"Content-Type": "application/octet-stream"})
+
+    def test_files_upload_ask_read(self):
+        """上传 → 只有本人在同一个站取得到 → 随问题提交 → 结果里带附件；点选重问可以再用；审计不记文件名、不挂站。"""
+        self.files_on()
+        r = self.up(name="C:\\x\\点表.csv")
+        self.assertEqual(r.status_code, 201, r.text)
+        f = r.json()
+        self.assertEqual((f["name"], f["kind"], f["mime"], f["size"], f["state"], f["thumb_url"]), ("点表.csv", "file", "text/csv", 7, "ok", None))
+        got = self.req("platform-admin", "GET", f["url"])
+        self.assertEqual((got.status_code, got.content, got.headers["content-type"]), (200, b"a,b\n1,2", "application/octet-stream"))
+        self.assertEqual((got.headers["cache-control"], got.headers["x-content-type-options"]), ("private, no-store", "nosniff"))
+        self.assertTrue(got.headers["content-disposition"].startswith("attachment;"))
+        path = f"/api/sites/{{}}/ai/chat/files/{f['id']}"
+        for who, site, want in ((self.pa2, self.a, 404), ("platform-admin", self.b, 404), ("demo-operator", self.a, 403), (None, self.a, 401)):
+            with self.subTest(who=who, site=site["code"]):
+                self.assertEqual(self.req(who, "GET", path.format(site["code"])).status_code, want)
+        for who, st in ((self.pa2, self.a), ("platform-admin", self.b)):   # 别人的、别站的附件不能带
+            r = self.ask(who, st, attachments=[f["id"]])
+            self.assertEqual((r.status_code, r.json()["detail"]["code"] if isinstance(r.json()["detail"], dict) else "validation_failed"), (422, "validation_failed"), r.text)
+        self.assertEqual((self.count(), self.count(self.b)), (0, 0))
+        for _ in range(2):
+            r = self.ask(attachments=[f["id"]])
+            self.assertEqual(r.status_code, 202, r.text)
+        d = self.fetch(r.json()["id"]).json()
+        self.assertEqual([(x["id"], x["state"], x["url"]) for x in d["attachments"]], [(f["id"], "ok", f["url"])])
+        self.assertIsNone(self.fetch(self.ask().json()["id"]).json()["attachments"])
+        au = self.q("SELECT detail::text, station_id FROM audit_log WHERE action = 'ai.chat_upload' ORDER BY id DESC LIMIT 1")
+        self.assertNotIn("点表", au[0])
+        self.assertIsNone(au[1])
+
+    def test_files_expire_and_purge(self):
+        """7 天后取不到、不能再带、结果里写已过期；清理由 agent 账号做：到期的、传了没用上的清空内容，行留着（还算额度）。"""
+        self.files_on()
+        used, idle, fresh = (self.up(name=f"{n}.csv").json()["id"] for n in "abc")
+        cid = self.ask(attachments=[used]).json()["id"]
+        self.su.execute("UPDATE agent_chat_file SET created_at = now() - interval '7 days 1 minute' WHERE id = %s", (used,))
+        self.su.execute("UPDATE agent_chat_file SET created_at = now() - interval '61 minutes' WHERE id = %s", (idle,))
+        for _ in range(2):   # 没清之前就按过期算，清完一样
+            self.assertEqual(self.req("platform-admin", "GET", f"/api/sites/{self.a['code']}/ai/chat/files/{used}").status_code, 404)
+            self.assertEqual(self.ask(attachments=[used]).status_code, 422)
+            x, = self.fetch(cid).json()["attachments"]
+            self.assertEqual((x["name"], x["state"], x["url"]), ("a.csv", "expired", None))
+            from newco.agent import chat
+            q = chat.ChatQueue(chat.SPEC, self.agent_conn)
+            self.queues.append(q)
+            q.reap()
+        left = {str(r[0]): r[1] for r in self.su.execute("SELECT id, content IS NOT NULL FROM agent_chat_file WHERE station_id = %s", (self.a["id"],))}
+        self.assertEqual(left, {used: False, idle: False, fresh: True})
+
+    def test_files_limits_and_flag(self):
+        from newco import chat_files as CF
+        self.files_on()
+        for name, data, want in (("a.exe", b"MZ", 415), ("a.png", b"\xff\xd8\xff", 415), ("a.csv", b"", 422), ("a.pdf", b"x", 422), ("a\u202eb.csv", b"x", 422),
+                                 ("a.csv", b"x" * (CF.FILE_MAX + 1), 413)):
+            with self.subTest(name=name):
+                self.assertEqual(self.up(name=name, data=data).status_code, want)
+        ok = self.up().json()["id"]
+        self.assertEqual(self.ask(attachments=[ok] * 5).status_code, 422)
+        self.su.execute("INSERT INTO agent_chat_file (station_id, user_id, name, kind, mime, size) SELECT %s, %s, 'x', 'file', 'text/csv', 1 FROM generate_series(2, %s)",
+                        (self.b["id"], self.uid["platform-admin"], CF.USER_DAILY_FILES))
+        r = self.up()
+        self.assertEqual((r.status_code, r.json()["detail"]["code"] if isinstance(r.json()["detail"], dict) else r.json().get("code")), (429, "daily_quota_exceeded"), r.text)
+        self.assertGreater(int(r.headers["retry-after"]), 0)
+        self.assertEqual(self.up(self.pa2).status_code, 201)
+        self.files_on("0")
+        self.assertEqual(self.up().status_code, 415)                                     # 和没有这个接口时一样只收 JSON
+        self.assertEqual(self.req("platform-admin", "GET", f"/api/sites/{self.a['code']}/ai/chat/files/{ok}").status_code, 404)
+        self.assertEqual(self.ask(attachments=[ok]).status_code, 422)
+        self.assertNotIn("ai_chat_files", self.req("platform-admin", "GET", "/api/stations").json())
+
+    def test_files_grants_and_agent_reads(self):
+        """api 改不了内容、删不了；agent 改不了归属、插不了；agent 账号能按人和站取到、能存读出的文字。"""
+        from newco.agent import chat, chat_files as F
+        self.files_on()
+        self.assertIs(self.req("platform-admin", "GET", "/api/stations").json()["ai_chat_files"], True)
+        fid = uuid.UUID(self.up().json()["id"])
+        ac = self.agent_conn()
+        self.addCleanup(ac.close)
+        with self.pool.connection() as c:
+            for conn, sql in ((c, "UPDATE agent_chat_file SET content = NULL WHERE id = %s"), (c, "DELETE FROM agent_chat_file WHERE id = %s"),
+                              (ac, "UPDATE agent_chat_file SET user_id = user_id WHERE id = %s"), (ac, "DELETE FROM agent_chat_file WHERE id = %s"),
+                              (ac, "INSERT INTO agent_chat_file (station_id, user_id, name, kind, mime, size) SELECT station_id, user_id, 'x', 'file', 'x', 1 FROM agent_chat_file WHERE id = %s"),
+                              (ac, "UPDATE agent_chat SET file_ids = NULL WHERE %s IS NOT NULL")):
+                with self.subTest(sql=sql), self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
+                    conn.execute(sql, (fid,))
+        self.ask(attachments=[str(fid)])
+        q = chat.ChatQueue(chat.SPEC, self.agent_conn)
+        self.queues.append(q)
+        t = q.claim()
+        self.assertEqual(t.row["file_ids"], [fid])
+        me = self.uid["platform-admin"]
+        self.assertEqual([q.fetchone(F.LOAD_SQL, (fid, s, u)) is not None for s, u in ((self.a["id"], me), (self.b["id"], me), (self.a["id"], self.pa2_uid))], [True, False, False])
+        self.assertEqual(q.fetchone(F.SAVE_SQL, ("读出的字", fid)), (fid,))
+        self.assertEqual(q.fetchone(F.LOAD_SQL, (fid, self.a["id"], me))[4], "读出的字")
+        q.finish(t.id, "done", answer="x", sources=[], tokens=0, cost_cny_est=0)
+
+    def test_files_migration_round_trip(self):
+        name = "99zzn-agent-chat-file.sql"
+        up, down = (_strip_tx((ROOT / "deploy/db" / d / name).read_text(encoding="utf-8")) for d in ("init", "rollback"))
+        with self.psycopg.connect(DSN) as c:   # 一个事务里来回，最后回滚
+            c.execute(up)
+            c.execute(down)
+            self.assertIsNone(c.execute("SELECT to_regclass('agent_chat_file')").fetchone()[0])
+            c.execute(up)
+            self.assertEqual(c.execute("SELECT count(*) FROM agent_chat_file").fetchone()[0], 0)
+            c.rollback()
+
     # ---------- 迁移往返 ----------
     def test_migration_rerun_rollback_and_reapply(self):
         """在临时库里实际执行（事务里做，最后回滚）：正迁连跑两遍结果相同、不动已有行 → 反向 SQL → 表和台账行没了、备份表在 →
@@ -632,7 +750,7 @@ class AgentChatDbTest(unittest.TestCase):
                       "WHERE table_name = 'agent_chat' AND grantee LIKE 'newco%%' GROUP BY 1, 2 ORDER BY 1, 2")
         shape_sql = ("SELECT string_agg(column_name || ':' || data_type, ',' ORDER BY ordinal_position) FROM information_schema.columns "
                      "WHERE table_name = 'agent_chat'")
-        fwd = _strip_tx(MIGRATION.read_text(encoding="utf-8"))
+        fwd = _strip_tx(MIGRATION.read_text(encoding="utf-8")) + _strip_tx(FILES_MIGRATION.read_text(encoding="utf-8"))   # 后者给这张表加列
         with self.su.transaction(force_rollback=True):
             before = (self.su.execute(grants_sql).fetchall(), self.q(shape_sql))
             self.su.execute(fwd)
