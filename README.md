@@ -298,7 +298,7 @@ sh scripts/sim-history.sh purge st-lab-01 --before <切换时刻 ISO+08:00> --ye
 
 - 每 5 分钟（systemd `newco-ops.timer`）跑 `scripts/ops-check.sh`：磁盘、内存、数据库、多久没进数、最近一次备份、容器有没有停或反复重启。阈值写在脚本开头。
 - 结果在服务器 `/var/lib/newco-ops/status.json`。安装（一次）：`sh /opt/newco/deploy/ops/install.sh`；看一眼当前结果：`sh /opt/newco/scripts/ops-check.sh --dry`；日志 `journalctl -u newco-ops`。
-- 默认不发通知。要发：在 `/etc/newco-ops.env` 填 `OPS_NOTIFY_URL`（是密钥，只放服务器）和 `OPS_NOTIFY_FORMAT`。只在级别变化时发，恢复也发一条。
+- 默认不发通知。要发：在 `/etc/newco-ops.env` 填 `OPS_NOTIFY_URL`（是密钥，只放服务器，留着单引号）和 `OPS_NOTIFY_FORMAT`，再跑 `sh /opt/newco/scripts/ops-check.sh --test-notify` 看通不通。变化时发，恢复也发，严重的没好每天再发一次。
 - 整台服务器挂了它也停，这种情况要靠外面的探活。
 
 ## 演示站（2026-12-05 老板会现场演示）
