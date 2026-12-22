@@ -325,6 +325,7 @@ class PickTest(unittest.TestCase):
         fan = D(3, "f1", "东区空压机排风机", (), "电表")
         got = devfind.pick("东区空压机风机", [D(1, "c1", "东区空压机", (), "空压机"), fan])
         self.assertEqual((got[0], got[1][0].device.id), ("ambiguous", 3))
+        self.assertEqual(devfind.pick("1号空压机水泵", [ac, D(2, "p1", "1# 空压机冷却水泵", (), "水泵")])[0], "ambiguous")
         meter = D(5, "m1", "1# 空压机电表", (), "电表", measures=1)
         for q in ("1号空压机风机", "1号空压机出口", "1号空压机水冷"):   # 去掉电表后只剩空压机分数高，也不能认定
             self.assertEqual(devfind.pick(q, [ac, meter, D(6, "x", "1# 空压机冷却风机", (), "智能插座")])[0], "ambiguous", q)

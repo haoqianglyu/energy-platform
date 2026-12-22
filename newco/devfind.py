@@ -343,9 +343,9 @@ _METER_TAIL = re.compile("(?:" + "|".join(_TYPE_WORDS[METER]) + r")\d*$")
 
 
 def _named_in(q: str, d: Device) -> bool:
-    """名称、别名或位号整段出现在 q 里。"""
-    k = key(q)
-    return any(f in ("name", "alias", "code") and _occurs(t, k) for f, _, t, _ in _terms(d))
+    """q 说到最后就是它的名称、别名或位号（「1号空压机水泵」里的「1号空压机」是修饰，不算）。"""
+    k = key(_strip(q))
+    return any(f in ("name", "alias", "code") and len(k) - len(t) in _occurs(t, k) for f, _, t, _ in _terms(d))
 
 
 _PLACE = re.compile(r"(?:车间|楼|层|房|室|站|区|厂)$")
@@ -386,7 +386,7 @@ def _meters_of(q: str, devices: list[Device]) -> tuple[str, list[Candidate]]:
 def pick(q: str, devices: list[Device], limit: int = LIMIT) -> tuple[str, list[Candidate]]:
     """问答认设备：(unique / ambiguous / none, 候选)。打分照 find，再加几条（规则由 Fable 定，2026-12-22）：
     1. 整句认不准时去掉「那台」「现在功率多少」这类口头语再比一次；
-    2. 说了类型：已知是别的类型的不要，名称 / 别名 / 位号整段说中的留着；
+    2. 说了类型：已知是别的类型的不要，说到最后就是它名称 / 别名 / 位号的留着；
     3. 没说「表」时，电表和它计量的那台都在候选里 → 不列电表（要的数从那台带出来）；
     4. 说了类型但站里没有对得上的：只列名称带这个类型、编号对得上的电表，要反问；
     5. 说了某台的电表、按名称认不出哪块 → 按计量关系找（_meters_of）；
