@@ -56,6 +56,31 @@ afterEach(() => {
   stations.value = null; stationId.value = null
 })
 
+test('后端给了模型的思考文字：过程里多一段「思考过程」，默认收着，点开是纯文本；没给就没有这一段', async () => {
+  let thinking = '先看 1# 的功率\n<b>再比</b>昨天'
+  srv.reply = (id) => base(id, 5, { status: 'done', finished_at: '2026-12-11T10:00:09+08:00', answer: '功率 39.4 kW。', thinking })
+  await setup(); await openAndAsk(); await tick(1000)
+  expect(document.body.textContent).not.toContain('思考过程')            // 过程收着时不露
+  $('[data-testid=ai-chat-process-toggle]').click(); await settle()
+  expect($('[data-testid=ai-chat-thinking]').textContent.trim()).toBe('思考过程')
+  $('[data-testid=ai-chat-thinking-toggle]').click(); await settle()
+  expect($('[data-testid=ai-chat-thinking] p').textContent).toBe(thinking)
+  expect($('[data-testid=ai-chat-thinking] b')).toBeNull()
+  expect($('[data-testid=ai-chat-answer]').textContent).not.toContain('再比')
+  for (thinking of [undefined, null, '  ', { a: 1 }]) {
+    w.unmount(); document.body.innerHTML = ''; srv.gets = []
+    await setup(); await openAndAsk(); await tick(1000)
+    $('[data-testid=ai-chat-process-toggle]').click(); await settle()
+    expect($$('[data-testid=ai-chat-steps] li')).toHaveLength(5)
+    expect($('[data-testid=ai-chat-thinking]')).toBeNull()
+  }
+})
+
+test('来源：全站测点的名称自己带「全站」时不重复写', () => {
+  expect(C.sourceItems({ items: [{ device: null, name: '全站总功率' }, { device: null, name: '储气罐压力' }, { device: '1#（c1）', name: '功率' }] }).map((x) => x.name))
+    .toEqual(['全站总功率', '全站 储气罐压力', '1#（c1） 功率'])
+})
+
 test.each([[{}], [{ ai_chat: false }], [{ ai_chat: 'true' }], [{ ai_chat: 1 }]])('开关关 / 非平台管理员（%o）：什么都不渲染，也不发请求', async (extra) => {
   await setup(extra)
   expect(w.html()).toBe("<!--v-if-->")   // 钉住：开关关时看板上只多一个空注释节点，什么都不显示
@@ -66,7 +91,7 @@ test.each([[{}], [{ ai_chat: false }], [{ ai_chat: 'true' }], [{ ai_chat: 1 }]])
 test('只认 ai_chat === true：出按钮；问一句 → 过程只有一行、原地换字 → done，过程和来源各收成一行，不显示模型原始内容', async () => {
   srv.reply = (id, n) => (n < 6 ? base(id, n) : base(id, 5, { status: 'done', finished_at: '2026-12-11T10:00:01+08:00', answer: '1 号空压机（ac-01）昨天用电 1,286 kWh。',
     sources: [{ label: '历史数据', devices: ['1 号空压机（ac-01）'], points: ['ac-01:energy_kwh'], start: '2026-12-10 00:00', end: '2026-12-11 00:00' }],
-    tools: [{ name: 'get_history', args: { thinking: '模型原始思考XYZ' } }], thinking: '模型原始思考XYZ' }))
+    tools: [{ name: 'get_history', args: { thinking: '模型原始思考XYZ' } }] }))
   await setup()
   expect($('[data-testid=ai-chat-open]').textContent).toContain('问 AI')
   await openAndAsk()
@@ -220,7 +245,6 @@ test('来源的链接：曲线带准确起止和测点（最多 6 个、2 种单
   expect(L(e).to.path).toBe('/energy')
   expect(L(e, (n) => n !== 'energy').to.path).toBe('/history')
   expect(L({ label: '告警记录', ...day }).to.query).toEqual({ status: 'all', since: '7' })
-  expect(L({ label: '告警记录', alarm_ids: [8], ...day }).to.query).toEqual({ id: '8' })
   expect(L({ label: '告警记录', start: '2026-10-01 00:00', end: '2026-10-02 00:00' })).toBeNull()
   expect(L({ label: '历史数据', points: ['a'], ...day }, () => false)).toBeNull()
   expect(L({ label: '泄漏估算' })).toBeNull()

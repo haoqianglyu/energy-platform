@@ -147,6 +147,15 @@ def run(script, spent=0.0, picked=None, plat=None, sites=None, question="2号空
     return status, out, q, model, plat
 
 
+def item(point, device, name, unit, **values):
+    """来源里的一个测点（sources[].items）。"""
+    return {"point": point, "device": device, "name": name, "unit": unit, "values": [{"agg": k, "value": v} for k, v in values.items()]}
+
+
+def ms_of(s):
+    return int(datetime.strptime(s, "%Y-%m-%d %H:%M").replace(tzinfo=TZ).timestamp() * 1000)
+
+
 def lock(plat):
     with mock.patch.dict(os.environ, {"NEWCO_API_USER": "ai-chat", "NEWCO_API_PASSWORD": "pw"}):
         return chat.SiteLock(PlatformAPI(PlatformCfg(base_url="http://api.test"), transport=httpx.MockTransport(plat)), SID, CODE, 42)
@@ -331,12 +340,36 @@ class StepsAndSourcesTest(unittest.TestCase):
         self.assertNotIn("5号车间", json.dumps(q.steps, ensure_ascii=False))   # 用户原话（本站没有的区域名）不进 steps
         self.assertEqual(q.steps, ["正在识别问题", "正在找设备", "正在查「2号空压机（ac-2）」的数据", "正在汇总", "正在生成回答"])
         self.assertEqual(out["sources"], [
-            {"label": "实时数据", "devices": ["2号空压机（ac-2）"], "points": ["ac-2:p_total"], "at": "2026-12-10 10:00"},
-            {"label": "历史数据", "devices": ["2号空压机（ac-2）"], "points": ["ac-2:p_total"], "start": "2026-12-10 00:00",
+            {"label": "实时数据", "devices": ["2号空压机（ac-2）"], "points": ["ac-2:p_total"], "items": [item(
+                "ac-2:p_total", "2号空压机（ac-2）", "功率", "kW", last=1.0)], "at": "2026-12-10 10:00"},
+            {"label": "历史数据", "devices": ["2号空压机（ac-2）"], "points": ["ac-2:p_total"], "items": [item(
+                "ac-2:p_total", "2号空压机（ac-2）", "电量", "kWh", sum=round(day_kwh(ms_of("2026-12-10 00:00")), 2))], "start": "2026-12-10 00:00",
              "end": "2026-12-10 23:59"}])
         self.assertEqual(out["answer"], "2号空压机（ac-2）昨天用了 1 kWh")       # 来源不拼进回答
         for s in q.steps:   # 步骤只来自模板：固定句，或带本站设备「名称（位号）」的那一条
             self.assertTrue(s in AC.STEP_TEXTS.values() or s == AC.step_text("query_dev", "2号空压机（ac-2）"), s)
+
+    def test_source_items(self):
+        """来源里每个测点带名称、所属设备、单位和给模型看的数；没有值的测点不列；计数器的历史读数不当用量给。"""
+        t = chat.Turn(SID, CODE, None)
+        t.pin({"code": "c1", "name": "1# 空压机"})
+        t.add_source("get_history", {"series": [
+            {"id": "c1:p_total", "name": "有功功率", "unit": "kW", "rows": [["00:00", 1, 1, 1]], "stats": {"min": 0.0, "avg": 33.5, "max": 41.2, "n": 9, "kwh": 805}},
+            {"id": "site:p_tank", "name": "储气罐压力", "unit": "MPa", "rows": [["00:00", 1, 1, 1]], "stats": {"min": 0.612, "avg": None, "max": float("nan")}},
+            {"id": "c1:energy_imp_kwh", "name": "正向电能", "unit": "kWh", "rows": [["00:00", 900.1, 900, 901]], "increment": None},
+            {"id": "c1:gone", "error": "测点不存在"}, {"id": "c1:empty", "name": "空", "rows": [], "stats": {"avg": None, "n": 0}}]}, ["a", "b"])
+        t.add_source("get_daily", {"days": [{"start": "d0", "end": "d1", "series": [{"id": "c1:energy_imp_kwh", "name": "正向电能", "unit": "kWh", "kwh": 0}]},
+                                            {"start": "d1", "end": "d2", "series": [{"id": "c1:energy_imp_kwh", "name": "正向电能", "unit": "kWh", "kwh": None}]}]}, None)
+        t.add_source("get_alarms", {"total": 12, "returned": 5, "items": []}, ["a", "b"])
+        t.add_source("get_site_overview", {"time": "x", "total": 3}, None)
+        dev = "1# 空压机（c1）"
+        self.assertEqual([s.get("items") for s in t.sources], [
+            [item("c1:p_total", dev, "有功功率", "kW", avg=33.5, max=41.2, min=0.0), item("c1:p_total", dev, "电量", "kWh", sum=805),
+             item("site:p_tank", None, "储气罐压力", "MPa", min=0.612), item("c1:energy_imp_kwh", dev, "正向电能", "kWh")],
+            [item("c1:energy_imp_kwh", dev, "电量", "kWh", sum=0)], None, None])
+        self.assertEqual(t.sources[2], {"label": "告警记录", "count": 12, "start": "a", "end": "b"})
+        self.assertNotIn("count", t.sources[3])
+        json.dumps(t.sources, allow_nan=False)   # 要写进 jsonb
 
     def test_errors_and_model_failure_stay_out(self):
         plat = FakePlatform(history_fail=True)
@@ -482,6 +515,8 @@ class DemoFixesTest(unittest.TestCase):
         self.assertEqual([t["ok"] for t in out["tools"]], [True, True, False, False])
         self.assertEqual([r["id"] for r in json.loads(tool_results(model, "get_realtime")[0])["points"]], ["meter-c2:p_total", "ai8-01:t_c2"])
         self.assertEqual(out["sources"], [{"label": "实时数据", "devices": ["2# 空压机（c2）"], "points": ["meter-c2:p_total", "ai8-01:t_c2"],
+                                           "items": [item("meter-c2:p_total", "2# 电表（meter-c2）", "p_total", "kW", last=12.1),   # 写测点自己那台的名称
+                                                     item("ai8-01:t_c2", "采集模块（ai8-01）", "t_c2", "kW", last=12.1)],
                                            "at": "2026-12-11 18:47"}])
         self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 12.1 kW，卸载\n功率取自2# 电表（meter-c2）。")
         self.assertIn(AC.step_text("query_dev", "2# 空压机（c2）"), q.steps)
@@ -621,6 +656,7 @@ class DemoFixesR2Test(unittest.TestCase):
         self.assertEqual([t["ok"] for t in out["tools"]], [True, False])               # 别的电表照样拒
         self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 38.9 kW\n功率取自2# 电表（meter-c2）。")
         self.assertEqual(out["sources"], [{"label": "实时数据", "devices": ["2# 空压机（c2）"], "points": ["meter-c2:p_total"],
+                                           "items": [item("meter-c2:p_total", "2# 电表（meter-c2）", "有功功率", "kW", last=38.9)],
                                            "at": "2026-12-11 19:22"}])
         self.assertTrue(all(r.headers["x-chat-task"] == "42" and r.url.params["station_id"] == str(SID) for r in plat.reqs))
         # 别人的 / 不在候选里的点选：不预先放进来（只按原来的 find_device 规矩）

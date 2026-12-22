@@ -120,7 +120,7 @@ const AGG = { last: '', sum: '合计 ', avg: '平均 ', max: '最高 ', min: '�
 const num = (v) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 })
 /** 一条来源的测点行：[{name, vals: [{pre, text}]}]；后端没给 items（中文名和数值）时空 */
 export const sourceItems = (s) => (Array.isArray(s.items) ? s.items : []).filter((x) => x?.name).map((x) => ({
-  name: `${x.device || '全站'} ${x.name}`,
+  name: x.device ? `${x.device} ${x.name}` : /^全站/.test(x.name) ? x.name : `全站 ${x.name}`,
   vals: (x.values || []).filter((v) => Number.isFinite(v?.value)).map((v) => ({ pre: AGG[v.agg] ?? '', text: `${num(v.value)}${x.unit ? ` ${x.unit}` : ''}` })),
 }))
 /** 没有测点行时的一句话：1# 空压机（c1）等 2 台 · 3 个测点 */
@@ -144,7 +144,6 @@ export function sourceLink(s, can = () => true, now = Date.now()) {
   if (s.label === '站点总览') return { text: '看总览', to: { path: '/' } }
   if (s.label === '告警记录') {
     if (!can('alarms')) return null
-    if (s.alarm_ids?.length === 1) return { text: '看告警', to: { path: '/alarms', query: { id: String(s.alarm_ids[0]) } } }
     const days = (now - msOf(s.start || s.at)) / 86400e3, since = [1, 7, 30].find((d) => days <= d)
     return since ? { text: '看告警', to: { path: '/alarms', query: { status: 'all', since: String(since) } } } : null
   }

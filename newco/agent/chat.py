@@ -15,6 +15,7 @@ fake_answer 是 P2-12a 的假应答，只留给通道测试用。
 from __future__ import annotations
 
 import json
+import math
 import logging
 import re
 import threading
@@ -570,6 +571,19 @@ class Turn:
             return
         self._add(name, v, rng, {"get_realtime": "points", "get_history": "series"}.get(name))
 
+    def values(self, r: dict) -> list[dict]:
+        """来源里的一个测点：名称、所属设备（site:* 是全站，没有设备）、单位和给模型看的那几个数（取位之后的，和回答里照抄的一样）。
+        电量另起一项，单位 kWh。计数器的历史曲线只给名称：读数不是用量，不放数。"""
+        pid, st = str(r["id"]), r.get("stats") or {}
+        code = pid.split(":", 1)[0]
+        name = {**self.names, **self.meters, **self.devices}.get(code)
+        head = {"point": pid, "device": None if pid in SITE_POINTS else device_label(name, code) if name else code}
+        num = lambda agg, v: [{"agg": agg, "value": v}] if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else []  # noqa: E731
+        vals = num("last", r.get("value")) + [y for k in ("avg", "max", "min") for y in num(k, st.get(k))]
+        kwh = num("sum", r["kwh"] if r.get("kwh") is not None else st.get("kwh"))
+        out = [{**head, "name": r.get("name") or "", "unit": r.get("unit") or "", "values": vals}] if vals or not kwh else []
+        return out + ([{**head, "name": "电量", "unit": "kWh", "values": kwh}] if kwh else [])
+
     def _add(self, name: str, v, rng, rows_key: str | None) -> None:
         src: dict = {"label": SOURCE_LABELS.get(name, name)}
         rows = v.get(rows_key) if rows_key and isinstance(v, dict) else None
@@ -581,6 +595,9 @@ class Turn:
             src["devices"] = [device_label(self.devices[c], c) for c in devs]
         if pts:
             src["points"] = pts
+            src["items"] = [i for x in rows if isinstance(x, dict) and x.get("id") in pts for i in self.values(x)]
+        elif isinstance(v, dict) and name == "get_alarms":
+            src["count"] = v.get("total") if v.get("total") is not None else v.get("returned")
         if rng:
             src["start"], src["end"] = rng
         elif isinstance(v, dict) and v.get("time"):

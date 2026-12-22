@@ -67,6 +67,7 @@ function apply(t, r) {
   t.status = r?.status
   t.steps = (Array.isArray(r?.steps) ? r.steps : []).map((s) => ({ text: String(s?.text ?? ''), at: s?.at }))
   if (Array.isArray(r?.attachments)) t.files = r.attachments.map((f) => ({ ...f, url: f.url || t.files.find((x) => x.id === f.id)?.url, thumb_url: f.thumb_url || t.files.find((x) => x.id === f.id)?.thumb_url }))
+  t.thinking = typeof r?.thinking === 'string' ? r.thinking.trim() : ''   // 模型真实的思考文字；后端现在还不给，给了才显示
   if (!OPEN.includes(t.status)) t.end = Date.parse(r?.finished_at ?? '') || Date.now()
   if (t.status === 'done') {
     t.answer = String(r.answer ?? '')
@@ -104,7 +105,7 @@ async function tick(t, my, once = false) {
 async function ask(question, extra = null, pickedLabel = '', from = null, files = []) {
   const s = site.value
   turns.value.push({ key: ++seq, site: s, question, pickedLabel, id: null, status: 'sending', steps: [], answer: '', candidates: [], sources: [], note: null, picked: null, deadline: 0, once: false,
-    extra, files, start: Date.now(), end: 0, stepsOpen: false, sourcesOpen: false })
+    extra, files, start: Date.now(), end: 0, thinking: '', stepsOpen: false, thinkingOpen: false, sourcesOpen: false })
   const t = turns.value[turns.value.length - 1]
   sending.value = true
   scroll()

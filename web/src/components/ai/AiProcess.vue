@@ -1,6 +1,7 @@
 <script setup>
 // 过程行：进行中只有一行（三个点 + 当前这一步 + 已用秒数，下一步原地替换）；做完收成一句总结，点开看每一步。
-// 只显示后端按固定模板写的步骤，不显示工具名、参数、测点编号。
+// 步骤是后端按固定模板写的，不含工具名、参数、测点编号。后端给了模型真实的思考文字（turn.thinking）时，步骤下面多一段「思考过程」，
+// 默认收着；没给就没有这一段，不拿步骤冒充。原样当纯文本显示，不解析格式、不做成链接。
 import { computed } from 'vue'
 import { usePreferredReducedMotion } from '@vueuse/core'
 import { CircleAlert } from '@lucide/vue'
@@ -30,18 +31,22 @@ const rows = computed(() => props.turn.steps.map((s, i, a) => {
     </span>
     <span v-if="step" aria-hidden="true" class="shrink-0 tabular-nums">{{ secs(spent) }}</span>
   </div>
-  <AiFold v-else-if="text && rows.length" v-model:open="turn.stepsOpen" testid="ai-chat-process" :bad="bad" class="ai-in">
+  <AiFold v-else-if="text && (rows.length || turn.thinking)" v-model:open="turn.stepsOpen" testid="ai-chat-process" :bad="bad" class="ai-in">
     <template #title>
       <CircleAlert v-if="bad" aria-hidden="true" class="size-3.5 shrink-0" />
       <span class="min-w-0">{{ text }}<span v-if="total" class="tabular-nums"> · {{ total }}</span></span>
     </template>
-    <ol data-testid="ai-chat-steps" class="space-y-1 py-0.5">
+    <ol v-if="rows.length" data-testid="ai-chat-steps" class="space-y-1 py-0.5">
       <li v-for="(r, i) in rows" :key="i" class="flex items-start gap-1.5" :class="r.bad && 'text-[var(--ui-destructive-ink)]'">
         <CircleAlert v-if="r.bad" aria-hidden="true" class="mt-0.5 size-3.5 shrink-0" />
         <span class="min-w-0 flex-1 break-words">{{ r.text }}<template v-if="r.bad">，没完成</template></span>
         <span v-if="r.time" class="shrink-0 tabular-nums">{{ r.time }}</span>
       </li>
     </ol>
+    <AiFold v-if="turn.thinking" v-model:open="turn.thinkingOpen" testid="ai-chat-thinking">
+      <template #title><span>思考过程</span></template>
+      <p class="py-0.5 leading-[1.7] break-words whitespace-pre-wrap">{{ turn.thinking }}</p>
+    </AiFold>
   </AiFold>
   <p v-else-if="text" data-testid="ai-chat-process" class="flex items-center gap-1 py-1 text-xs max-[600px]:text-[13px]" :class="bad ? 'text-[var(--ui-destructive-ink)]' : 'text-muted-foreground'">
     <CircleAlert v-if="bad" aria-hidden="true" class="size-3.5 shrink-0" />{{ text }}<template v-if="total"> · {{ total }}</template>
