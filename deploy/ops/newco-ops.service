@@ -1,0 +1,10 @@
+# 平台自身的定时检查（scripts/ops-check.sh）。安装：sh deploy/ops/install.sh（见该文件）
+[Unit]
+Description=newco 平台自检（磁盘、内存、数据库、进数、备份、容器）
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /opt/newco/scripts/ops-check.sh
+Nice=10
+TimeoutStartSec=4min
