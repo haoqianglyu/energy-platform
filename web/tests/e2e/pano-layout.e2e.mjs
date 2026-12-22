@@ -92,14 +92,10 @@ try {
     await page.waitForSelector('.pano[data-ready]', { timeout: 120000 })
     await page.waitForTimeout(1300)   // 看板页头是异步出来的，内嵌高度每秒重量一次
     const check = async (w, h, drawer, long = false, mark = '') => {
-      // 改了视口以后换版式要一会儿，机器忙的时候 300 毫秒不够（电脑版式还没换成抽屉，会量出一串重叠）：有问题就过半秒再量，5 秒后还有才算
-      let probs
-      for (let i = 0; i < 11; i++) {
-        await page.waitForTimeout(i ? 500 : 300)
-        probs = await page.evaluate(measure, { phone, compact: w < 1000, drawer, long })
-        if (!probs.length) break
-      }
-      const tag = `${mode}-${w}${drawer ? '-drawer' : ''}${long ? '-long' : ''}${mark}`
+      // 窄屏版式（.compact）由页面自己按宽度加，最晚等它每秒一次的重量；机器忙时 300 毫秒不够，会量到换了一半的样子。等它和宽度对上，再量一次
+      await page.waitForFunction((narrow) => document.querySelector('.pano')?.classList.contains('compact') === narrow, phone || w < 1000, { timeout: 10000, polling: 100 }).catch(() => console.log(`${mode}-${w} 等了 10 秒版式还没换过来`))
+      await page.waitForTimeout(300)   // 等画布跟着改大小
+      const probs = await page.evaluate(measure, { phone, compact: w < 1000, drawer, long }), tag = `${mode}-${w}${drawer ? '-drawer' : ''}${long ? '-long' : ''}${mark}`
       n++
       if (probs.length) bad++
       console.log(`${probs.length ? 'FAIL' : 'ok  '} ${tag}${probs.length ? '\n     ' + probs.join('\n     ') : ''}`)
