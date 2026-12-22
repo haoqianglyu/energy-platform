@@ -150,21 +150,32 @@ def apply_overrides(content: dict, ov: dict) -> dict:
 
 
 def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str, int]:
-    """点表内容（已套实例覆盖）→ {测点 key: 预期周期秒}。与网关同口径：pointmap.Device.interval（测点显式 expected_interval_s
-    > 所在 poll 的 interval_s > 模板 interval_s）；poll / 模板周期再按 collector 的拍量化：max(1, round(周期 / 网关 poll_interval_s)) × 网关周期
-    （poll 缺省 = 网关周期）；测点显式值不小于网关周期。
+    """点表内容（已套实例覆盖）→ {测点 key: 预期周期秒}。实际读取周期 = 所在 poll 的 interval_s（没有 poll 的轮询型用模板
+    interval_s），按 collector 的拍量化：max(1, round(周期 / 网关 poll_interval_s)) × 网关周期（poll 缺省 = 网关周期）。
+    测点显式值（点表的 expected_interval_s、实例覆盖的 interval_s）只能放宽：采集只看 poll，改它读不快，填得比实际读取周期小就按实际的算，
+    否则看板和告警会把正常的测点当断数。推送型（LoRa）没有轮询，用点表写的上报周期 report_interval_s（没写就不设下限）。
     point.expected_interval_s 是整数列，向上取整、至少 1。点表解析不了返回空（不改库）。"""
     if not content or not content.get("points"):
         return {}
     try:
         t = pointmap._load_templates({"templates": {"_": content}})["_"]
+        report = float(t.params.get("report_interval_s") or 0) or None
     except (KeyError, ValueError, TypeError):
         return {}
     dev = pointmap.Device(id="_", bus="", unit_id=0, template=t)
     base = float(base_s or 1)
+    def read(p) -> float | None:
+        """多久来一个新值；不在任何 poll 里的、推送型没写上报周期的没有。"""
+        if t.transport == "lorawan":
+            return report
+        iv = min((pl.interval_s for pl in t.polls if p in pl.points), default=None if t.polls else t.interval_s or 1)   # 落在几个轮询块里：几块都会读，按最快的
+        return None if iv is None else max(1, round(iv / base)) * base
+
     def eff(p) -> float:
-        iv = dev.interval(p)
-        return max(iv, base) if p.expected_interval_s else max(1, round(iv / base)) * base
+        polled = read(p)
+        if p.expected_interval_s:
+            return max(float(p.expected_interval_s), base, polled or 0)
+        return polled or max(1, round(dev.interval(p) / base)) * base
     return {k: max(1, math.ceil(eff(p) - 1e-9)) for k, p in t.points.items()}
 
 

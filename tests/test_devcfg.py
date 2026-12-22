@@ -101,6 +101,20 @@ class DevcfgPureTest(unittest.TestCase):
         self.assertEqual(siteconf.point_intervals(c90, 60)["e"], 120)   # 与 collector 同：round(90 / 60) = 2 拍
         ov = siteconf.apply_overrides(c, {"points": {"p": {"interval_s": 30}}})
         self.assertEqual(siteconf.point_intervals(ov)["p"], 30)
+        # 覆盖填得比实际读取快：采集还是按 poll 读，预期跟着实际的走（以前写成 1，60 秒一读的测点会一直报断数）
+        ov = siteconf.apply_overrides(c, {"points": {"e": {"interval_s": 1}, "p": {"interval_s": 0.5}}})
+        self.assertEqual(siteconf.point_intervals(ov), {"p": 5, "i": 5, "e": 60, "x": 1})
+        self.assertEqual(siteconf.point_intervals(siteconf.apply_overrides(c90, {"points": {"e": {"interval_s": 100}}}), 60)["e"], 120)
+        two = {**c, "polls": [{"fc": 3, "start": 0, "count": 202, "interval_s": 60}, *c["polls"]]}
+        self.assertEqual(siteconf.point_intervals(two), {"p": 5, "i": 5, "e": 60, "x": 1})   # 落在两个轮询块里，按快的
+        self.assertEqual(siteconf.point_intervals({"points": [{"key": "a", "field": "a"}], "transport": "lorawan", "report_interval_s": "2min"}), {})   # 解析不了 → 不改
+        miot = {"points": [{"key": "a", "expected_interval_s": 1}], "transport": "miot", "interval_s": 10}
+        self.assertEqual(siteconf.point_intervals(miot), {"a": 10})
+        lora = {"points": [{"key": "t", "field": "t", "expected_interval_s": 120}, {"key": "b", "field": "b", "expected_interval_s": 86400}], "transport": "lorawan", "report_interval_s": 600}
+        self.assertEqual(siteconf.point_intervals(lora), {"t": 600, "b": 86400})   # 推送型没有轮询，不比上报周期小
+        lora = siteconf.apply_overrides({**lora, "report_interval_s": 120}, {"points": {"t": {"interval_s": 1}, "b": {"interval_s": 3600}}})
+        self.assertEqual(siteconf.point_intervals(lora), {"t": 120, "b": 3600})
+        self.assertEqual(siteconf.point_intervals({**lora, "report_interval_s": None}), {"t": 1, "b": 3600})
         self.assertEqual(siteconf.point_intervals({"points": [{"key": "a"}], "transport": "miot", "interval_s": 2.5}), {"a": 2})   # 同 collector：round(2.5) = 2 拍
         self.assertEqual(siteconf.point_intervals(None), {})
         self.assertEqual(siteconf.point_intervals({"points": [{"key": "a", "addr": 0}], "polls": []}), {})   # 解析不了 → 不改
