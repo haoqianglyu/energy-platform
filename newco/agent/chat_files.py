@@ -224,11 +224,12 @@ def read(q, ids, station_id: int, user_id: int, cfg, model, on_usage, left_s, ha
 def asks_platform(question: str) -> bool:
     """这一问要不要平台的数。要：给工具；不要：不给工具，只看附件（回答里写明没有查平台）。
     只说了设备（「1号空压机功率多少」）又没说现在、平台、实测的，按问附件算；拿附件和某一台设备比的，要查。"""
-    return must_query(question) or not FILE_RE.search(question) and bool(NOW_RE.search(question) or LIVE_RE.search(question))
+    devices = {scope.norm(x) for x in SITE_RE.findall(question)}
+    return must_query(question) or bool(COMPARE_RE.search(question) and DEVICE_RE.search(question) and len(devices) < 2) or not FILE_RE.search(question) and bool(NOW_RE.search(question) or LIVE_RE.search(question))
 
 
 def must_query(question: str) -> bool:
-    """说了平台，或拿附件和一台设备、和现在的数比：没调工具就作答的打回一次。"""
+    """说了平台，或拿附件和现在的数、和某一台设备比：没调工具就作答的打回一次。"""
     devices = {scope.norm(x) for x in SITE_RE.findall(question)}
-    return bool(PLATFORM_RE.search(question) or COMPARE_RE.search(question) and (DEVICE_RE.search(question) and len(devices) < 2 or re.search(r"实时|实测|实际|现在|当前", question)))
+    return bool(PLATFORM_RE.search(question) or COMPARE_RE.search(question) and (len(devices) == 1 and not FILE_RE.search(question) or re.search(r"实时|实测|实际|现在|当前", question)))
 

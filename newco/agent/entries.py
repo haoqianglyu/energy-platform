@@ -165,14 +165,15 @@ def number_in(clause: str) -> tuple[Decimal | None, str]:
     return (None, "") if num is None else (num, tail)
 
 
-_BLANK = re.compile(r"[-—–－/\\\s*]+|无|空|停机|停用|停运|待机|备用|检修|故障|缺数|无数据|未记录|未抄|N/?A", re.I)   # 数据列里代替数字的字
+_BLANK = re.compile(r"[-—–－/\\\s*]+|无|空|正常|异常|停机|停用|停运|关机|待机|备用|检修|维修|大修|调试|故障|报废|退役|离线|断线|缺数|无数据|未\w{1,3}|N/?A", re.I)   # 数据列里代替数字的字
+_RATIO = re.compile(r"(?<![功频])率|占比|同比|环比|单价|电价|系数")   # 行名是这些的，数多半不是这一列的单位（表下面的「平均负荷率 0.6」）
 
 
 def headers(rows: list[Row]) -> list[dict[int, str]]:
     """每一行对应的表头（列 → 表头文字）。认不准就当没有表头（单位留空），宁可少给单位也不给错。
     一段里第一个「两格以上、没有纯数字」的行是表头；中间隔了空行、插了只有一格文字的行、换了工作表，都重新找。
-    后面又来一行全是文字的：第 2 列以后带单位就换成新表头，不带就当没有表头了（第二张表、标题行）；只写着「停机」「—」的不算。
-    格数比表头少、或带单位的列里写着别的文字的行（表下面的说明、平均值），不用表头。"""
+    后面又来一行全是文字的：第 2 列以后带单位就换成新表头，不带就当没有表头了（第二张表、标题行）；写着「停机」「未投用」这类、
+    或几格都一样、或格里自带单位（「37 kW」）的是数据，不算。带单位的列里写着别的文字的行（表下面的说明）、行名是比率单价的行，不用表头。"""
     out, head, part, last, fresh, wide = [], {}, None, 0, True, 0   # fresh = 还没找到表头
     for r in rows:
         if r.text is not None:
@@ -182,17 +183,19 @@ def headers(rows: list[Row]) -> list[dict[int, str]]:
         if r.part != part or r.no > last + 1 or len(r.cells) == 1 and not pure(r.cells[0][1]):
             head, fresh = {}, True
         part, last = r.part, r.no
-        wordy = len(r.cells) >= 2 and not any(pure(t) for _, t, _ in r.cells)
-        if wordy and (fresh or any(header_unit(t) for _, t, _ in r.cells[1:])):
-            head, wide, fresh = {c: t for c, t, _ in r.cells}, r.wide, False
-            out.append({})
-            continue
-        if wordy and not all(_BLANK.fullmatch(t) for _, t, _ in r.cells[1:]):
-            head = {}
+        rest = [t for _, t, _ in r.cells[1:]]
+        measured = any(re.match(r"[-+≤≥<>~～约]?\s*\d", nfkc(t)) and not header_unit(t) and not re.search(r"[年月日周号#季相级]", nfkc(t)) for t in rest)   # 「37 kW」「0.5-0.6」是数据，「10月」「1#(kW)」可以是表头
+        if rest and not measured and not any(pure(t) for _, t, _ in r.cells):
+            if fresh or any(header_unit(t) for t in rest):
+                head, wide, fresh = {c: t for c, t, _ in r.cells}, r.wide, False
+                out.append({})
+                continue
+            if not all(_BLANK.fullmatch(t) for t in rest) and not (len(rest) > 1 and len(set(rest)) == 1):
+                head = {}
         fresh = False
-        short = not wide and len(r.cells) < (len(head) if len(head) <= 4 else len(head) * 2 / 3)
-        mixed = any(header_unit(head.get(c, "")) and not re.search(r"\d", t) and not _BLANK.fullmatch(t) for c, t, _ in r.cells)
-        out.append({} if short or mixed or r.wide != wide else head)
+        mixed = any(header_unit(head.get(c, "")) and not re.search(r"\d", t) and not _BLANK.fullmatch(t) for c, t, _ in r.cells[1:]) and not (len(rest) > 1 and len(set(rest)) == 1)
+        ratio = (m := _RATIO.search(r.cells[0][1])) and not any(_RATIO.search(h) for h in head.values())
+        out.append({} if mixed or ratio or r.wide != wide else head)
     return out
 
 
@@ -255,6 +258,7 @@ APART = "（原文）"
 CALC = {"差": "-", "合计": "+", "比值": "÷", "百分比": "÷", "换算": ""}
 _DASH = r"[-‐‑‒–—－﹣]"
 _ID = rf"(?:附件?\s*\d+\s*{_DASH}\s*\d+|平\s*\d+|算\s*\d+)"   # 算N：算式套算式时里面那层的结果
+_BETWEEN = {"差": r"减去?|[-−–—－]|比", "合计": r"[+＋]|加上?", "比值": r"[÷/]|除以|比", "百分比": r"[÷/]|除以|占"}   # 算式里编号之间可以写的字；写「到」的是范围，不算
 _OPEN, _CLOSE = r"[〔\[【｛{〈]", r"[〕\]】｝}〉]"
 _SIGN = r"(?:(?<![\d〕])[-−–—－+＋]|零下\s*|(?<!正)负)?"
 _HOLE = re.compile(rf"(?P<sign>{_SIGN})(?:{_OPEN}{{1,2}}\s*(?P<in>[^〔〕\n]{{0,8}}?{_ID}[^〔〕\n{{}}]{{0,400}}?|[^〔〕\n]{{0,8}}?{_ID})\s*{_CLOSE}{{1,2}}|(?P<bare>附\s?\d+\s?{_DASH}\s?\d+(?!\d)))")   # 不带括号的只认「附1-7」：「预算 5000 元」「水平 0.7」不是编号
@@ -269,9 +273,11 @@ _SELF = [(re.compile(rf"{_ONE}((?:\s*[+＋]\s*〔\s*{_ID}\s*〕)+)\s*[=＝≈]\s
          (re.compile(rf"{_ONE}\s*[÷/]\s*{_ONE}\s*(?:[×*]\s*100\s*%?\s*)?[=＝≈]\s*{_NU}"), lambda m: f"〔{'百分比' if '%' in m[0] else '比值'} {m[1]} {m[2]}〕")]
 _LEFT = re.compile(r"〔[^〔〕\n]*[附平算][^〔〕\n]*\d[^〔〕\n]*〕")   # 样子像编号、但认不出来的
 _NEST = re.compile(r"(〔[^〔〕\n]*)〔([^〔〕\n]*)〕(?=[^〔〕\n]*(?:〔[^〔〕\n]*〕[^〔〕\n]*)*〕)")   # 〔百分比 附1-1 〔合计 附1-1 附1-2〕〕
-_TAIL_NUM = re.compile(rf"(?<![\d.])({_NUM})\s*(%|{UNIT_RE.pattern})?$")
+_TAIL_NUM = re.compile(rf"(?<![\d.A-Za-z])({_NUM})\s*(%|{UNIT_RE.pattern})?$")
 _AGAIN = re.compile(rf"\s*(?:[=＝]\s*{_NU}|(?:[（(]|为|是|即)\s*({_NUM})\s*(?:%|{UNIT_RE.pattern})?\s*[)）]?)")
 _SAID = re.compile(rf"(?<![A-Za-z]-)(?<![A-Za-z\d.])({_NUM})\s*(?:(%|{UNIT_RE.pattern}(?![A-Za-z]))|([A-Za-z]+|[多余几]*[万亿千百兆]\s?[^\s\d，。；、（）]{{0,3}}|马力|匹|倍|成(?!为)|折))?")
+_GUESS = re.compile(rf"\s*({UNIT_RE.pattern})(?![A-Za-z])((?<=[A-Za-z³²%℃°/])(?!\s*[相组区座栋段号])|(?<=[一-鿿]{{2}})(?<!\d[一-鿿])|(?=左右|以[上下内]|[的和与、多]))?")
+_CHAIN = re.compile(rf"{_NUM}(?:\s*(?:[-~～/、×xX*至到]|\.{{2,}})\s*{_NUM})+\s*({UNIT_RE.pattern})(?![A-Za-z])")   # 「0.7~0.8 MPa」「1200×800 mm」：前面的数也是这个单位
 _JOINED, _JOIN = re.compile(r"[-−–－+＋×*÷/\d.)）〕]\s*$"), re.compile(r"\s*[-−–－+＋×*÷/]")   # 算式前后还连着别的：不是完整的一条，不改写
 _STICKY = re.compile(r"[A-Za-z\d０-９·/²³%％‰]|[.,．]\d|，\d{3}(?!\d)|\s*[万亿千百兆倍](?![一-鿿])")
 _squash = lambda x: re.sub(r"\s+", "", x)   # noqa: E731
@@ -356,8 +362,9 @@ class Book:
         """模型的话里的编号换成条目里的值；算式换成算好的结果；编号不存在、写坏了 → MISSING。只换一遍，换上去的字不再看。"""
         with self.lock:
             self.closed = True
-        answer = re.sub(r"[ \t\u3000\xa0]{2,}", " ", answer)
+        answer = re.sub(r"(?<=\S)[ \t\u3000\xa0]{2,}", " ", answer)
         answer = re.sub(r"\s*\n\s*\n\s*", "\n\n", answer) if len(answer) < 20000 else answer[:20000]
+        answer = re.sub(r"\*\*\s*(〔[^〔〕\n]*〕)\s*\*\*", r"\1", answer)
         for rx, to in _SELF:
             answer = rx.sub(lambda m, to=to: m[0] if _JOINED.search(answer[max(0, m.start() - 3):m.start()]) or _JOIN.match(answer, m.end()) else to(m), answer)
         while _NEST.search(answer):
@@ -386,6 +393,11 @@ class Book:
                 before += APART
             if got != MISSING and re.search(r"[\d)）%‰℃³²A-Za-z时瓦帕元度]$", got) and (u := _AFTER.match(answer, at)) and not COUNT_RE.fullmatch(u[0].strip()):
                 at = u.end()   # 模型在编号后面自己又写了单位：以条目为准，去掉
+            elif num is not None and not calc and got[-1:].isdigit() and (u := _GUESS.match(answer, at)) and not COUNT_RE.fullmatch(u[1]):   # 原文没写单位，模型补了一个
+                if u[2] is not None:
+                    at = u.end(1)
+                else:   # 分不清是单位还是别的词（「68 A 相」）：留着，按它自己写的数去核对
+                    stray.append(f"{show(num)} {u[1]}")
             if (u := _AGAIN.match(answer, at)) and (calc if u[1] is None else num is not None and dec(u[1]) == num):
                 at = u.end()   # 又写了一遍结果、又在括号里写了一遍数
             if _STICKY.match(answer, at) and not _HOLE.match(answer, at):
@@ -396,7 +408,8 @@ class Book:
         stray.append(rest)
         self.stray = "\n".join(stray)
         self._link()
-        return re.sub(rf"(?:{re.escape(MISSING)}[、，\s]*){{2,}}", MISSING, "".join([*out, rest.translate({ord("〔"): None, ord("〕"): None})]))
+        done = "\n".join(x if x.count("**") % 2 == 0 else x.replace("**", "") for x in "".join([*out, rest.translate({ord("〔"): None, ord("〕"): None})]).split("\n"))   # 去掉重复的字时可能只剩半边加粗
+        return re.sub(rf"(?:{re.escape(MISSING)}[、，\s]*){{2,}}", MISSING, done)
 
     def _inner(self, text: str) -> str:
         """算式里套的那一层：先算好，当一个条目用；算不了 → 不存在的编号，外面那层也就不算。"""
@@ -422,14 +435,14 @@ class Book:
         def same(text: str, label: bool) -> str | None:
             text = re.sub(r"[\s*]+$", "", text)
             if (m := _TAIL_NUM.search(text)) and num is not None and abs(dec(m[1])) == abs(num) and not COUNT_RE.fullmatch(m[2] or ""):
-                text, hit = re.sub(r"(?:[-−–－+]|零下|(?<!正)负)\s*$", "", text[:m.start()]), True
+                text, hit = re.sub(r"(?:(?<!\d)[-−–－+]|零下|(?<!正)负)\s*$", "", text[:m.start()]), True
             else:
                 hit = False
             head = re.sub(r"\s*(?:是|为|[:：])?\s*$", "", text) if label else text
             for n in range(min(len(head), MAX_ENTRY + 10), 1, -1):
                 x = head[-n:]
                 q = _squash(x)
-                if len(q) < 2 or x[0].isspace() or "\n" in x or x[0].isdigit() and head[-n - 1:-n] and re.match(r"[\d.,]", head[-n - 1:-n]):
+                if len(q) < 2 or x[0].isspace() or "\n" in x or x[0].isdigit() and head[-n - 1:-n] and re.match(r"[\d.,A-Za-z]", head[-n - 1:-n]):
                     continue
                 if (whole.startswith(q) and (label or q == whole or hit)) or whole.endswith(q) and re.search(r"\d", q):
                     return head[:-n]
@@ -474,6 +487,10 @@ class Book:
     def own(self, harmless=()) -> list[str]:
         """其中附件、平台、问题里都没有的（单位对不上也算没有）：回答下面点名说明是 AI 自己写的。"""
         have = {(abs(dec(m[1])), m[2] or m[3] or "") for *_, rows in self.files for r in rows for m in _SAID.finditer(nfkc(r.plain()))}
+        for k, (*_, rows) in enumerate(self.files):
+            for r, head in zip(rows, self.heads[k]):
+                have |= {(abs(dec(x)), m[1]) for m in _CHAIN.finditer(nfkc(r.plain())) for x in re.findall(_NUM, m[0])}
+                have |= {(abs(dec(x)), u) for c, t, _ in r.cells if (u := header_unit(head.get(c, ""))) for x in re.findall(_NUM, nfkc(t))}
         have |= {(abs(e.num), e.unit) for e in self.by_id.values() if e.num is not None} | {(abs(n), u) for n, u in self.done}
 
         def ok(n, unit, word):
@@ -500,13 +517,13 @@ class Book:
         es = [self.by_id.get(i) for i in ids]
         if not ids or None in es:
             return None
-        if head and head not in CALC or head and head != "换算" and re.split(_ID, inner)[-1].strip(" ，,、；;。"):
+        if head and head not in CALC or head and head != "换算" and (t := re.split(_ID, inner)[-1].strip(" ，,、；;。")) and not is_unit(t):
             return None
         self.cited += [e for e in es if e not in self.cited]
         if not head:
             rest = re.sub(_ID, "", inner)
             return ("、".join(e.text for e in es), es[0].num if len(es) == 1 else None, False) if re.fullmatch(r"[\s、，,和;；]*", rest) else None
-        if any(not re.fullmatch(r"[\s、，,;；+＋和与跟]*", x) for x in re.split(_ID, inner)[1:-1]):   # 「合计 附1-2 到 附1-24」：不能只加头尾
+        if any(not re.fullmatch(rf"[\s、，,;；和与跟]*(?:{_BETWEEN.get(head, '')})?\s*", x) for x in re.split(_ID, inner)[1:-1]):   # 「合计 附1-2 到 附1-24」：不能只加头尾
             return None
         tail = re.split(_ID, inner)[-1].strip(" ，,到成为换算→>")
         had = len(self.done)
@@ -533,7 +550,7 @@ class Book:
         fs = [factor(e.unit, unit) for e in es]
         if None in fs:
             return f"{side}（单位不同，没有换算）"
-        if not unit and len({(e.file, e.row >= 0 and self.files[e.file][3][e.row].part, e.head, e.col if e.head else -1) for e in es}) > 1:
+        if not unit and len({(e.file, e.row >= 0 and self.files[e.file][3][e.row].part, e.head, -1 if e.row >= 0 and self.files[e.file][3][e.row].text is not None else e.col) for e in es}) > 1:
             return f"{side}（原文没写单位，没有算）"
         nums = [e.num * f for e, f in zip(es, fs)]
         note = "（按原文算的）"

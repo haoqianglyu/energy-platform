@@ -359,6 +359,10 @@ class ReadTest(unittest.TestCase):
             self.assertTrue(F.asks_platform(q), q)
         for q in ("表里1号比2号高多少", "这是昨天的巡检记录，总结一下", "最近的运行记录表，哪天最高", "三台一共用了多少电？1号比2号多多少？", "1号空压机功率多少", "两张铭牌的功率对比一下", "照片里1号空压机功率多少", "看看这个", "照片里压力表现在是多少", "今天的巡检表里压力是多少"):
             self.assertFalse(F.asks_platform(q), q)
+        for q in ("对比一下这两个月空压机的用电", "这两张铭牌的空压机功率一样吗", "电表读数和上个月比高了多少"):
+            self.assertFalse(F.must_query(q), q)
+        for q in ("和2号空压机比一下", "1号空压机现在功率比铭牌高多少", "和平台对一下"):
+            self.assertTrue(F.must_query(q), q)
         for q in ("看看这个附件", "照片里写了什么？", "这是什么", "帮我总结一下文件内容", "第二行写的什么", "这张图上读数多少", "这个报什么"):
             self.assertTrue(F.about_file(q), q)
         for q in ("今天上海天气是什么样", "图里这道数学题怎么解", "帮我算一下上面的个税", "世界杯谁赢了", "把照片翻译成英文"):

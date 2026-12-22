@@ -167,6 +167,42 @@ class Round1(unittest.TestCase):
         self.assertEqual(texts(book(table(["空压站月报", "单位(kWh)"], ["设备", "功率", "电量"], ["甲", "37", "100"]))), ["37", "100"])
         self.assertEqual(texts(book(table(h, ["甲", "停机", "停机"], ["乙", "45", "120"]))), ["45 kW", "120 kWh"])
 
+    def test_blank_cells_keep_header(self):
+        """备注空着、中间一行写「未投用」、格里自带单位：表头照用。"""
+        b = book(table(["月份", "用电量(kWh)", "电费(元)", "备注"], ["10月", "7200.5", "5760.4", "检修3天"], ["11月", "7510.5", "6008.4"]))
+        self.assertEqual(texts(b), ["10月", "7200.5 kWh", "5760.4 元", "检修3天", "11月", "7510.5 kWh", "6008.4 元"])
+        self.assertEqual(b.fill("〔差 附1-6 附1-2〕"), "7510.5 kWh − 7200.5 kWh = 310 kWh（按原文算的）")
+        self.assertEqual([c["head"] for c in b.quotes()[0]["rows"][1]["cells"]], ["月份", "用电量(kWh)", "电费(元)"])
+        h = ["设备", "功率(kW)", "压力(MPa)"]
+        for mid in (["2号", "未投用", "未投用"], ["2号", "拆走了", "拆走了"], ["2号", "停机"], ["2号", "37 kW", "0.7 MPa"]):
+            self.assertEqual(texts(book(table(h, ["1号", "37", "0.75"], mid, ["3号", "75", "0.8"])))[-2:], ["75 kW", "0.8 MPa"], mid)
+        b = book(table(["设备", "功率", "压力"], ["甲", "37 kW", "0.75 MPa"], ["乙", "45 kW", "0.8 MPa"]))
+        b.fill("〔附1-3〕")
+        self.assertEqual(b.quotes()[0]["rows"][0]["cells"][1], {"head": "功率", "text": "45 kW", "on": True})
+
+    def test_guessed_unit(self):
+        """原文没写单位，模型补的：去掉；分不清是不是单位的留着，但点名。"""
+        b = book(table(["设备", "电流", "运行"], ["甲", "68", "8"]))
+        self.check(b, (("电流是〔附1-1〕 A 左右，运行〔附1-2〕小时左右。", "电流是68 左右，运行8左右。"), ("〔附1-1〕安培", "68安培"), ("〔附1-1〕kW比", "68比")))
+        b.fill("〔附1-1〕 A 相")
+        self.assertEqual(b.own(), ["68 A"])
+
+    def test_ranges_known(self):
+        b = book("工作压力 0.7~0.8 MPa\n环境温度 5-40 ℃\n排气量 6.2、7.5 m³/min\n尺寸 1200×800×1500 mm\n| 项 | 压力范围(MPa) |\n|---|---|\n| 甲 | 0.5-0.6 |")
+        b.fill("0.7 MPa，最低 5℃，6.2 m³/min，长 1200 mm，0.5 MPa，0.7 kW")
+        self.assertEqual(b.own(), ["0.7 kW"])
+
+    def test_range_and_model_kept(self):
+        self.check(book(self.ROWS), (("范围 30-37 kW〔附1-1〕", "范围 30-37 kW"), ("GA37〔附1-1〕", "GA37（原文）37 kW")))
+
+    def test_no_head_columns_not_mixed(self):
+        b = book(table(["2024", "5", "6"], ["2025", "7", "8"]))
+        self.assertIn("没有算", b.fill("〔合计 附1-2 附1-3〕"))
+
+    def test_bold_and_operators(self):
+        self.check(book("额定功率：37 kW\n实测功率：30 kW"), (("额定功率：**〔附1-1〕**", "额定功率：37 kW"), ("额定功率：**37 kW〔附1-1〕**，**正常**", "额定功率：**额定功率：37 kW**，**正常**"), ("〔差 附1-1 - 附1-2〕", "37 kW − 30 kW = 7 kW（按原文算的）"),
+                   ("〔合计 附1-1 附1-2 kW〕", "37 kW + 30 kW = 67 kW（按原文算的）"), ("〔百分比 附1-2 占 附1-1〕", "30 kW ÷ 37 kW ≈ 81.1%（按原文算的）"), ("〔比值 附1-1 ÷ 附1-2〕", "37 kW ÷ 30 kW ≈ 1.23（按原文算的）")))
+
     def test_cannot_calculate(self):
         for raw in ("大气压力 10⁵ Pa", "①", "10³ kW", "额定功率约为 37 kW", "大约是 5 kW", "压力不超过：0.8 MPa", "小于等于 0.8 MPa", "估计 12 kW", "温度零下：5 ℃", "电流 68，380 V"):
             b = book(raw)
