@@ -40,6 +40,7 @@ export function askError(e, picking = false) {
   if (e?.status === 429 && e.code === 'daily_quota_exceeded') return REFUSED_TEXT
   if (e?.status === 429 && e.code === 'user_daily_limit') return USER_DAILY_TEXT
   if (e?.status === 429) return e.retryAfter ? `问得太快了，请 ${wait(e.retryAfter)}后再问` : '问得太快了，请稍后再问'
+  if (e?.status === 422 && e.invalid?.loc?.includes('attachments')) return '附件已过期或找不到了，请重新上传后再问'
   if (e?.status === 422) return picking ? '这组候选已失效，请重新提问' : '问题要 1–500 字，请改一下再问'
   if (e?.status === 402) return '项目年费已到期，暂停使用'
   if (e?.status === 403 || e?.status === 404) return 'AI 问答目前不可用（未开启或没有权限）'

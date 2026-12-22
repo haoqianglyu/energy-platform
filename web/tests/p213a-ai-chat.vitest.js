@@ -15,12 +15,16 @@ vi.mock('../src/api/client.js', async (orig) => ({
     if (srv.postErr) throw srv.postErr
     return { id: ++srv.seq, status: 'queued', created_at: srv.noCreated ? undefined : created }
   },
-  uploadAiFile: async () => srv.upload.shift()(),
+  uploadAiFile: async (_s, file) => { (srv.sent ||= []).push(file.name); return srv.upload.shift()() },
   getAiChat: async (site, id) => {
     srv.gets.push({ site, id })
     return srv.reply(id, srv.gets.filter((g) => g.id === id).length)
   },
 }))
+vi.mock('../src/components/ai/shrinkImage.js', async (orig) => ({ ...(await orig()), shrinkImage: async (f) => {   // jsdom 没有画布
+  if (f.name.includes('坏')) throw Object.assign(new Error('x'), { code: 'bad_image' })
+  return new File([f], f.name.replace(/\.[^.]*$/, '.jpg'), { type: 'image/jpeg' })
+} }))
 const { stations, stationId } = await import('../src/store.js')
 const { default: AiChat } = await import('../src/components/ai/AiChat.vue')
 const { WAIT_TEXT, REFUSED_TEXT, FAIL_TEXT, SCOPE_TEXT, USER_DAILY_TEXT, PICK_NEAR_TEXT, pickRows } = await import('../src/components/ai/chat.js')
@@ -320,6 +324,24 @@ test('附件开关只认 ai_chat_files === true：关着没有入口，粘贴和
   expect($('[data-testid=ai-drop]')).toBeNull()
 })
 
+test('附件：图片先缩小转 JPG 再传，文件原样传；打不开、额度用完、内容不对各有说明，不给没用的重试', async () => {
+  const { useAiFiles } = await import('../src/components/ai/useAiFiles.js')
+  const { fit } = await import('../src/components/ai/shrinkImage.js')
+  expect([fit(4032, 3024), fit(800, 600), fit(9000, 3)]).toEqual([[2048, 1536], [800, 600], [2048, 1]])
+  const fail = (status) => () => { throw Object.assign(new Error('x'), { status }) }
+  srv.sent = []; srv.upload = [() => ({ id: 'a' }), () => ({ id: 'b' }), fail(429), fail(422)]
+  const tray = useAiFiles({ value: 's' })
+  const f = (n, type = '') => new File(['x'], n, { type })
+  tray.add([f('铭牌.HEIC', 'image/heic'), f('表.xlsx'), f('c.csv'), f('d.pdf')]); await settle()
+  expect(srv.sent.sort()).toEqual(['c.csv', 'd.pdf', '表.xlsx', '铭牌.jpg'].sort())
+  const err = tray.items.value.filter((x) => x.state === 'bad').map((x) => [x.error, x.retry])
+  expect(err).toHaveLength(2)
+  expect(err.every(([e, r]) => /额度|打不开/.test(e) && !r)).toBe(true)
+  tray.clear(); srv.sent = []
+  tray.add([f('坏.heic', 'image/heic')]); await settle()
+  expect([tray.items.value[0].error, tray.items.value[0].retry, srv.sent]).toEqual(['这张图打不开，请换成 JPG 再传', false, []])
+})
+
 test('附件：传好才能发，带上编号；传不上去的挡住发送；超个数、类型、大小', async () => {
   URL.createObjectURL = () => 'blob:x'; URL.revokeObjectURL = () => {}
   await setup({ ai_chat: true, ai_chat_files: true })
@@ -497,4 +519,9 @@ test('候选名称自带括号时并进同一个括号，不套两层（12/12 �
   expect(deviceLabel({ name: '2# 空压机(GA37)', code: 'c2' })).toBe('2# 空压机（GA37，c2）')
   expect(deviceLabel({ name: '1 号空压机', code: 'ac-01' })).toBe('1 号空压机（ac-01）')
   expect(deviceLabel({ name: '主机', code: '' })).toBe('主机')
+})
+
+test('附件过期再发、文件本身有问题：说明说的是真正的原因', async () => {
+  expect(C.askError({ status: 422, invalid: { loc: ['body', 'attachments'], msg: 'x' } })).toBe('附件已过期或找不到了，请重新上传后再问')
+  expect(C.askError({ status: 422, invalid: { loc: ['body', 'question'] } })).toBe('问题要 1–500 字，请改一下再问')
 })

@@ -30,7 +30,7 @@ XFF = {"X-Forwarded-For": "203.0.113.7"}
 ADMIN_GET_OK = {"/api/admin/me", "/api/admin/settings/public"}
 WRITE_OK = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout")}
 SWITCHES_ON = {"PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "1", "CONFIG_PUSH": "1", "MQTT_DB_AUTH": "1", "AI_CHAT": "1",
-               "MODEL_SPEC": "1", "PROFILE_AI_IMPORT": "1", "AGENT_MODELS": "1", "MODEL_REVIEW": "1", "AUTOMATION_RULES": "1", "GATEWAY_OTA": "1", "DATA_MISMATCH": "1", "GATEWAY_PROVISION": "1", "AI_CHAT_SCOPE": "1"}   # #159 规格、P2-28a 点表 AI 导入的接口关时 404，要开着才能测到 403
+               "MODEL_SPEC": "1", "PROFILE_AI_IMPORT": "1", "AGENT_MODELS": "1", "MODEL_REVIEW": "1", "AUTOMATION_RULES": "1", "GATEWAY_OTA": "1", "DATA_MISMATCH": "1", "GATEWAY_PROVISION": "1", "AI_CHAT_SCOPE": "1", "AI_CHAT_FILES": "1"}   # #159 规格、P2-28a 点表 AI 导入的接口关时 404，要开着才能测到 403
 REQUIRED_QUERY = {"since": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "address": "无锡", "draft_rev": "1", "points": "site:p_total", "start": "0",
                   "model_id": "1", "variant_id": "1", "filename": "a.csv"}   # P2-28a 上传
 # 看板读接口（问答工具现在用到的几类）
@@ -152,7 +152,9 @@ class PlatformReaderDbTest(unittest.TestCase):
 
     @staticmethod
     def _routes(with_template=False):
-        """(方法, 填好路径参数的路径, 必填查询参数)。路径参数：int 型填 1，其余（站码、site、kind 等）填 st-lab-01。必填查询参数要在 REQUIRED_QUERY 登记一个能通过校验的值（否则会在鉴权之前 422）。"""
+        """(方法, 填好路径参数的路径, 必填查询参数)。路径参数：int 型填 1，uuid 型填全 0，其余（站码、site、kind 等）填 st-lab-01。必填查询参数要在 REQUIRED_QUERY 登记一个能通过校验的值（否则会在鉴权之前 422）。"""
+        from uuid import UUID
+
         from fastapi.routing import APIRoute
         from starlette.routing import Route
 
@@ -162,7 +164,8 @@ class PlatformReaderDbTest(unittest.TestCase):
             if isinstance(r, Route):
                 need = required(r.dependant) if isinstance(r, APIRoute) else []
                 ints = {p.alias for p in r.dependant.path_params if p.field_info.annotation is int} if isinstance(r, APIRoute) else set()
-                path = re.sub(r"\{(\w+)(?::\w+)?\}", lambda g: "1" if g.group(1) in ints else "st-lab-01", r.path)
+                uuids = {p.alias for p in r.dependant.path_params if p.field_info.annotation is UUID} if isinstance(r, APIRoute) else set()
+                path = re.sub(r"\{(\w+)(?::\w+)?\}", lambda g: "1" if g.group(1) in ints else str(UUID(int=0)) if g.group(1) in uuids else "st-lab-01", r.path)
                 for m in sorted(r.methods or ()):
                     if m != "HEAD":
                         yield (m, path, need, r.path) if with_template else (m, path, need)

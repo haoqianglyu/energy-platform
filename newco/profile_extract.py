@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from . import profile_import as PI
@@ -37,6 +38,10 @@ NO_TEXT = "文件里没有抽到文字（扫描件或图片暂不支持），请
 ENCRYPTED = "PDF 加密（含只限权限的），暂不支持"
 OOM = "文件太复杂，解析时超出内存上限，请只留点表那部分再传"
 _BAD_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")   # jsonb 不收 \u0000，孤立代理项编不成 UTF-8
+
+
+_ONE = threading.Lock()   # 点表导入和问答附件各一个线程：解析子进程一次只跑一个，两个一起会超出容器内存
+BUSY = "文件解析正忙，请稍后再试"
 
 
 class Reject(Exception):
@@ -175,14 +180,18 @@ def child_env() -> dict[str, str]:
 
 
 def extract(data: bytes, mime: str, timeout_s: float = TIMEOUT_S, mem_mb: int = MEM_MB,
-            cmd: list[str] | None = None) -> tuple[dict | None, str | None]:
+            cmd: list[str] | None = None, wait_s: float = TIMEOUT_S + 10) -> tuple[dict | None, str | None]:
     """起子进程解析，返回 (extracted, None) 或 (None, 给人看的原因)。超时杀掉子进程；崩了、输出不对都只算这个文件失败。
-    cmd 只给测试换成会崩 / 会卡的命令。"""
+    同时只跑一个，前一个没完就等 wait_s 秒。cmd 只给测试换成会崩 / 会卡的命令。"""
     cmd = cmd or [sys.executable, "-m", "newco.profile_extract", mime, str(mem_mb)]
+    if not _ONE.acquire(timeout=wait_s):
+        return None, BUSY
     try:
         p = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout_s, cwd=ROOT, env=child_env())
     except subprocess.TimeoutExpired:
         return None, f"文件解析超时（超过 {timeout_s:g} 秒），请只留点表那部分再传"
+    finally:
+        _ONE.release()
     try:
         res = json.loads(p.stdout)
     except ValueError:

@@ -9,6 +9,8 @@ POST /api/sites/{site}/ai/feedback           {"insight_id", "finding_key"?, "use
 GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原始功率「停机 → 运行」跳变（≤ 7 天）
 POST /api/sites/{site}/ai/chat               AI 问答建任务（P2-12a，AI_CHAT=1 才有，只给平台管理员）→ 202 {id}
 GET  /api/sites/{site}/ai/chat/{id}          AI 问答取结果：状态、步骤进度、回答（只有提问人本人取得到）
+POST /api/sites/{site}/ai/chat/files?filename=   AI 问答的附件：上传（AI_CHAT_FILES=1 才有）→ 201 {id}，提问时带上
+GET  /api/sites/{site}/ai/chat/files/{id}    AI 问答的附件：原件（只有上传的人在同一个站上取得到）
 GET  /api/admin/ai/chat-usage?range=         AI 问答用量（AI_CHAT_SCOPE=1 才有，只给平台管理员）：按账号的提问、被拦、归类、费用，没有问题原文
 
 年费许可：上面四个 AI / 日报接口在 LICENSE_ENFORCE=1 且站已停（suspended / archive_due）时返回 402 {"detail": {"code": "license_suspended", ...}}；/api/runs 是原始数据，不拦。
@@ -23,17 +25,22 @@ from contextlib import contextmanager
 import re
 import unicodedata
 from typing import Annotated, Literal
+from urllib.parse import quote
+from uuid import UUID
 from datetime import date as date_cls, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import psycopg
 from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from .apidoc import T, perm
 from .errors import ApiError
 from pydantic import BaseModel, Field
 
 from . import api as A
 from . import agent_chat as AC
+from . import chat_files as CF
 from . import cfglocal, devalias, devfind, diag, license, listing, site_names
 from .diag_task import load_yaml, machine_window
 
@@ -479,6 +486,18 @@ class ChatAskBody(BaseModel):
     picked_device_id: int | None = Field(None, ge=1, description="用户在上一轮候选里点选的设备（本站在用的设备），可不传")
     pick_from: int | None = Field(None, ge=1, description="点选来自哪一轮：上一轮 need_pick 的任务 id（本人在本站问的）。和 picked_device_id 一起传时，"
                                                          "把那一轮找设备用的说法记成这台设备的学来的别名（learned），再带着选中的设备重新问")
+    attachments: list[UUID] | None = Field(None, max_length=CF.MAX_FILES, description=f"附件 id（先用「AI 问答的附件：上传」），最多 {CF.MAX_FILES} 个；"
+                                           "只能是本人在本站传的、还没过期的。开关 AI_CHAT_FILES 关着时不能带")
+
+
+class ChatFile(BaseModel):
+    id: UUID = Field(description="附件 id")
+    name: str = Field(description="文件名")
+    size: int = Field(description="上传时的大小（字节）")
+    kind: Literal["image", "file"] = Field(description="image 图片 / file 文档")
+    url: str | None = Field(description="原件地址（要登录，只有上传的人取得到）；过期后为 null")
+    thumb_url: str | None = Field(description="缩略图地址：图片同 url，文档为 null")
+    state: Literal["ok", "expired"] = Field(description=f"ok 能看 / expired 过了 {CF.KEEP_DAYS} 天，内容已清掉")
 
 
 class ChatCreated(BaseModel):
@@ -510,9 +529,11 @@ class ChatOut(BaseModel):
     picked_device_id: int | None = Field(description="点选的设备")
     answer: str | None = Field(description="回答（done / refused 时有）")
     candidates: list[dict] | None = Field(description="候选设备（need_pick 时有）")
+    attachments: list[ChatFile] | None = Field(None, description="这一问带的附件；没带为 null")
     sources: list[dict] | dict | None = Field(
         description="数据来源（由程序汇总，不在 answer 里）：{label, devices?, points?, items?, count?, start?, end?, at?}。items 是每个测点的名称和给模型看的数："
-                    "{point, device（名称（位号），全站测点为 null）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数")
+                    "{point, device（名称（位号），全站测点为 null）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数。"
+                    "回答用到的附件是 {label: 附件, kind: attachment, attachment_id, name}")
     steps: list[ChatStep] = Field(description="步骤进度，按时间先后；轮询时逐行追加")
     fail_reason: Literal["queue_timeout", "timeout", "internal"] | None = Field(description="failed 的原因码")
     refuse_reason: Literal["cost_cap", "out_of_scope"] | None = Field(description="refused 的原因码：cost_cap 本站当日费用已到上限 / "
@@ -577,6 +598,7 @@ def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body:
             raise ApiError(422, [{"loc": ["body", "picked_device_id"], "msg": "不是本站在用的设备", "type": "value_error"}],
                            "validation_failed")
         term = _pick_term(c, body, st["id"], user["id"])
+        files = _use_files(c, body.attachments, st["id"], user["id"])
         c.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s::text))", (CHAT_LOCK, user["id"]))
         now = c.execute("SELECT now()").fetchone()[0].astimezone(tz)
         day0 = datetime.combine(now.date(), time(0), tz)
@@ -608,14 +630,28 @@ def ai_chat_ask(site: Annotated[str, Path(description="站 code 或 id")], body:
                 "ON CONFLICT DO NOTHING RETURNING id", (body.picked_device_id, term, user["id"])).fetchone()
             alias_id = r and r[0]
         cid, created = c.execute(
-            "INSERT INTO agent_chat (station_id, user_id, session_id, question, picked_device_id) VALUES (%s, %s, %s, %s, %s) "
-            "RETURNING id, created_at", (st["id"], user["id"], body.session_id, q, body.picked_device_id)).fetchone()
+            "INSERT INTO agent_chat (station_id, user_id, session_id, question, picked_device_id, file_ids) VALUES (%s, %s, %s, %s, %s, %s) "
+            "RETURNING id, created_at", (st["id"], user["id"], body.session_id, q, body.picked_device_id, files)).fetchone()
         c.execute("SELECT pg_notify(%s, %s)", (AC.CHANNEL, str(cid)))   # 提交时才发出
         audit.audit(c, request, "ai.chat_ask", "agent_chat", cid,
                     {"station_id": st["id"], "site": st["code"], "chat_id": cid, "chars": len(q),
-                     "picked_device_id": body.picked_device_id, "pick_from": body.pick_from, "learned_alias_id": alias_id},
+                     "picked_device_id": body.picked_device_id, "pick_from": body.pick_from, "learned_alias_id": alias_id,
+                     **({"files": len(files)} if files else {})},
                     platform_only=True)
     return {"id": cid, "status": "queued", "created_at": created.astimezone(tz).isoformat(timespec="seconds")}
+
+
+def _use_files(c, ids: list[UUID] | None, station_id: int, user_id: int) -> list[UUID] | None:
+    """随问题提交的附件：都要是本人在本站传的、还没清掉的，否则 422（不说是哪一种）；第一次用时记 used_at。"""
+    ids = list(dict.fromkeys(ids or []))
+    if not ids:
+        return None
+    ok = CF.enabled() and len(c.execute(
+        "UPDATE agent_chat_file SET used_at = coalesce(used_at, now()) WHERE id = ANY(%s) AND station_id = %s AND user_id = %s "
+        f"AND {CF.ALIVE_SQL} RETURNING id", (ids, station_id, user_id)).fetchall()) == len(ids)
+    if not ok:
+        raise ApiError(422, [{"loc": ["body", "attachments"], "msg": "附件不存在或已过期，请重新上传", "type": "value_error"}], "validation_failed")
+    return ids
 
 
 def _pick_term(c, body: ChatAskBody, station_id: int, user_id: int) -> str | None:
@@ -653,10 +689,11 @@ def _pick_term(c, body: ChatAskBody, station_id: int, user_id: int) -> str | Non
 
 
 CHAT_COLS = ("SELECT id, status, question, session_id, picked_device_id, answer, candidates, sources, steps, fail_reason, tokens, "
-             "cost_cny_est, created_at, started_at, finished_at, "
+             "cost_cny_est, created_at, started_at, finished_at, file_ids, "
              "status IN ('queued', 'running') AND created_at < now() - make_interval(secs => %(total)s), "
              "status = 'queued' AND created_at < now() - make_interval(secs => %(queue)s), "
              f"{AC.BLOCKED_SQL} FROM agent_chat ")
+CHAT_FILE_IDS = 15   # CHAT_COLS 里 file_ids 是第几列（从 0 数）
 
 
 def _iso(v, tz) -> str | None:
@@ -680,20 +717,120 @@ def ai_chat_get(site: Annotated[str, Path(description="站 code 或 id")],
         r = c.execute(CHAT_COLS + "WHERE id = %(id)s AND station_id = %(sid)s AND user_id = %(uid)s",
                       {"id": chat_id, "sid": st["id"], "uid": request.state.user["id"],
                        "total": AC.TOTAL_TIMEOUT_S, "queue": AC.QUEUE_TIMEOUT_S}).fetchone()
+        ids = r[CHAT_FILE_IDS] if r else None
+        files = {x[0]: x for x in c.execute(f"SELECT id, name, size, kind, {CF.ALIVE_SQL} FROM agent_chat_file WHERE id = ANY(%s) AND station_id = %s "
+                                            "AND user_id = %s", (ids, st["id"], request.state.user["id"])).fetchall()} if ids else {}
     if r is None:
         raise ApiError(404, "chat not found", "not_found")
     (cid, status, question, session_id, picked, answer, cands, sources, steps, reason, tokens, cost,
-     created, started, finished, overdue, queue_overdue, blocked) = r
+     created, started, finished, file_ids, overdue, queue_overdue, blocked) = r
     if overdue or queue_overdue:
         status, reason = "failed", "timeout" if overdue else "queue_timeout"
     return {"id": cid, "site": st["code"], "status": status, "question": question, "session_id": session_id,
             "picked_device_id": picked, "answer": answer, "candidates": cands, "sources": sources,
+            "attachments": [_file_out(st, *files[i]) for i in file_ids if i in files] if file_ids else None,
             "steps": [{"at": _iso(s.get("at"), tz), "text": str(s.get("text") or "")} for s in steps or [] if isinstance(s, dict)],
             "fail_reason": reason if status == "failed" else None,
             "refuse_reason": ("out_of_scope" if blocked else "cost_cap") if status == "refused" else None,
             "error": AC.FAIL_TEXTS.get(reason) if status == "failed" else None,
             "tokens": int(tokens or 0), "cost_cny_est": float(cost or 0), "created_at": _iso(created, tz),
             "started_at": _iso(started, tz), "finished_at": _iso(finished, tz)}
+
+
+# ---------- AI 问答的附件（AI_CHAT_FILES）----------
+CHAT_FILE_LOCK = 7213   # pg_advisory_xact_lock(7213, 0)：附件上传排队，每人、全平台每天的额度不会被并发冲破（命名空间同 CHAT_LOCK 7206）
+FILES = "/api/sites/{site}/ai/chat/files"
+_FILE_ERRS = {**_CHAT_ERRS, 404: {"description": "功能未开启（AI_CHAT、AI_CHAT_FILES），站不存在，或附件不存在 / 已过期 / 不是本人在本站传的"}}
+FILE_RATE = (f"每人每天（北京时间，跨站合计）最多 {CF.USER_DAILY_FILES} 个、{CF.USER_DAILY_BYTES >> 20} MB，全平台每天 {CF.ALL_DAILY_BYTES >> 20} MB，"
+             "超了 429 daily_quota_exceeded（Retry-After 到次日 0 点）。")
+
+
+class ChatFileCreated(ChatFile):
+    model_config = {"json_schema_extra": {"examples": [{
+        "id": "0b8f6a52-7c1e-4a55-9d7e-3f0f6a1c2b3d", "name": "铭牌.jpg", "size": 412345, "kind": "image", "mime": "image/jpeg", "state": "ok",
+        "url": "/api/sites/st-lab-01/ai/chat/files/0b8f6a52-7c1e-4a55-9d7e-3f0f6a1c2b3d",
+        "thumb_url": "/api/sites/st-lab-01/ai/chat/files/0b8f6a52-7c1e-4a55-9d7e-3f0f6a1c2b3d", "expires_at": "2026-12-29T10:00:00+08:00"}]}}
+    mime: str = Field(description="按内容判断的类型")
+    expires_at: str = Field(description=f"内容清掉的时刻（上传后 {CF.KEEP_DAYS} 天；没随问题提交的 {CF.UNUSED_H} 小时后就清掉）")
+
+
+def _file_out(st: dict, fid, name, size, kind, alive=True) -> dict:
+    url = f"/api/sites/{st['id']}/ai/chat/files/{fid}" if alive else None   # 用站 id：站码可能要转义
+    return {"id": fid, "name": name, "size": size, "kind": kind, "url": url, "thumb_url": url if kind == "image" else None,
+            "state": "ok" if alive else "expired"}
+
+
+def _file_gate(request: Request, site: str) -> dict:
+    if not CF.enabled():
+        raise ApiError(404, "AI 问询的附件未开启", "not_found")
+    return _chat_gate(request, site)
+
+
+@router.post(FILES, tags=[T.AI], status_code=201, response_model=ChatFileCreated, summary="AI 问答的附件：上传",
+             responses={**_FILE_ERRS, 413: {"description": "太大（too_large）"}, 415: {"description": "类型不收，或图片内容和后缀对不上（unsupported_type）"},
+                        422: {"description": "文件名不合规，或文件是空的、损坏、加密、内容和后缀对不上；detail[0].msg 是给人看的说明（validation_failed）"}, 429: {"description": "当天的额度用完（daily_quota_exceeded）"}},
+             openapi_extra={**perm.platform(write=True), "x-rate-limit": FILE_RATE, "requestBody": {"required": True, "content": {
+                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
+async def ai_chat_upload(site: Annotated[str, Path(description="站 code 或 id")], request: Request,
+                         filename: Annotated[str, Query(max_length=300, description="原文件名")]):
+    """请求体就是文件的原始字节（Content-Type: application/octet-stream）。图片 JPG / PNG / WEBP（≤ 5 MB，边长 ≤ 4096），文档 xlsx / csv / docx / 文字版 pdf
+    （≤ 8 MB）；带宏的、旧版 Office、加密的不收。类型按内容判断。图片存之前去掉拍摄地点等附带信息。内容提问时才发给大模型服务。
+    审计 `ai.chat_upload`：不记文件名和内容，不挂站。"""
+    from .api_admin_import import _read_body
+    st = await run_in_threadpool(_file_gate, request, site)
+    try:
+        name = CF.PI.clean_filename(unicodedata.normalize("NFC", filename))
+        if any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in name):
+            raise ValueError("文件名不能含控制字符")
+    except ValueError as e:
+        raise ApiError(422, [{"loc": ["query", "filename"], "msg": str(e), "type": "value_error"}], "validation_failed") from None
+    data = await _read_body(request, CF.FILE_MAX, f"文件超过 {CF.FILE_MAX >> 20} MB")
+    return await run_in_threadpool(_store_file, request, st, name, data)
+
+
+def _store_file(request: Request, st: dict, name: str, data: bytes) -> dict:
+    from . import audit
+    try:
+        kind, mime, content = CF.check(name, data)
+    except CF.Unsupported as e:
+        raise ApiError(415, str(e), "unsupported_type") from None
+    except ValueError as e:
+        raise ApiError(422, [{"loc": ["body", "file"], "msg": str(e), "type": "value_error"}], "validation_failed") from None
+    uid = request.state.user["id"]
+    with limited() as c:
+        c.execute("SELECT pg_advisory_xact_lock(%s, 0)", (CHAT_FILE_LOCK,))
+        now = c.execute("SELECT now()").fetchone()[0]
+        n, mine, total = c.execute("SELECT count(*) FILTER (WHERE user_id = %(u)s), coalesce(sum(size) FILTER (WHERE user_id = %(u)s), 0), "
+                                   "coalesce(sum(size), 0) FROM agent_chat_file WHERE created_at >= %(d)s", {"u": uid, "d": _bj_day0(now)}).fetchone()
+        why = (f"你今天传的附件已到上限（{CF.USER_DAILY_FILES} 个）" if n >= CF.USER_DAILY_FILES else
+               f"你今天传的附件合计已到上限（{CF.USER_DAILY_BYTES >> 20} MB）" if mine + len(content) > CF.USER_DAILY_BYTES else
+               "平台今天的附件容量已用完" if total + len(content) > CF.ALL_DAILY_BYTES else None)
+        if why:
+            wait = max(1, int((_bj_day0(now) + timedelta(days=1) - now).total_seconds()) + 1)
+            raise ApiError(429, f"{why}，明天再传", "daily_quota_exceeded", headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
+        fid, created = c.execute("INSERT INTO agent_chat_file (station_id, user_id, name, kind, mime, size, content) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                                 "RETURNING id, created_at", (st["id"], uid, name, kind, mime, len(content), content)).fetchone()
+        audit.audit(c, request, "ai.chat_upload", "agent_chat_file", str(fid), {"station_id": st["id"], "site": st["code"], "kind": kind, "mime": mime,
+                                                                                "size": len(content)}, platform_only=True)
+    return {**_file_out(st, fid, name, len(content), kind), "mime": mime,
+            "expires_at": (created + timedelta(days=CF.KEEP_DAYS)).astimezone(ZoneInfo(st["tz"])).isoformat(timespec="seconds")}
+
+
+@router.get(FILES + "/{file_id}", tags=[T.AI], summary="AI 问答的附件：原件", response_class=Response,
+            responses={**_FILE_ERRS, 200: {"description": "文件的原始字节", "content": {"application/octet-stream": {
+                "schema": {"type": "string", "format": "binary"}, "example": "（二进制内容）"}}}},
+            openapi_extra={**perm.platform(), "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
+def ai_chat_file(site: Annotated[str, Path(description="站 code 或 id")], file_id: Annotated[UUID, Path(description="附件 id")], request: Request):
+    """图片直接显示，文档按下载给。每次都查登录、平台管理员、站点权限和是不是本人传的；别人的、别站的、过期的一律 404。不缓存。"""
+    st = _file_gate(request, site)
+    with limited() as c:
+        r = c.execute(f"SELECT name, kind, mime, content FROM agent_chat_file WHERE id = %s AND station_id = %s AND user_id = %s AND {CF.ALIVE_SQL}",
+                      (file_id, st["id"], request.state.user["id"])).fetchone()
+    if r is None:
+        raise ApiError(404, "附件不存在或已过期", "not_found")
+    return Response(bytes(r[3]), media_type=r[2] if r[1] == "image" else "application/octet-stream", headers={
+        "Content-Disposition": f"{'inline' if r[1] == 'image' else 'attachment'}; filename*=UTF-8''{quote(r[0], safe='')}",
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"})
 
 
 # ---------- AI 问答用量（AI_CHAT_SCOPE）：谁问得多、谁老问无关的。只有数，没有问题原文 ----------

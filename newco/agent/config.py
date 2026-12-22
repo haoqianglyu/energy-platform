@@ -48,6 +48,7 @@ class LoopCfg:
     max_tool_result_chars: int = 6000
     max_context_chars: int = 40000
     keep_recent_tool_results: int = 4
+    require_tool: bool = True         # False = 不查数据也可以作答（问答带了附件时：答案可能就在附件里）
     first_turn_tool_choice: str | None = None    # "required" = 每问第 1 轮必须调工具
 
 
@@ -84,6 +85,16 @@ class ScopeCfg:
 
 
 @dataclass
+class FilesCfg:
+    """问 AI 的附件（newco/agent/chat_files.py，开关 AI_CHAT_FILES）：看图用的模型；base_url 和密钥沿用 model 段。"""
+    vision_model: str = "qwen3.8-flash"
+    max_tokens: int = 1000
+    timeout_s: float = 60
+    price_input_cny_per_m: float = 0.8
+    price_output_cny_per_m: float = 2.7
+
+
+@dataclass
 class AgentCfg:
     model: ModelCfg
     platform: PlatformCfg
@@ -91,6 +102,7 @@ class AgentCfg:
     sites: dict
     insight: InsightCfg = field(default_factory=InsightCfg)
     chat_scope: ScopeCfg = field(default_factory=ScopeCfg)
+    chat_files: FilesCfg = field(default_factory=FilesCfg)
 
 
 def _build(cls, raw: dict | None):
@@ -120,4 +132,4 @@ def load(path: str | os.PathLike | None = None) -> AgentCfg:
     return AgentCfg(model=_build(ModelCfg, raw.get("model")), platform=_build(PlatformCfg, raw.get("platform")),
                     loop=_build(LoopCfg, raw.get("loop")), sites=raw.get("sites") or {},
                     insight=overlay_sites(_build(InsightCfg, raw.get("insight"))),
-                    chat_scope=_build(ScopeCfg, raw.get("chat_scope")))
+                    chat_scope=_build(ScopeCfg, raw.get("chat_scope")), chat_files=_build(FilesCfg, raw.get("chat_files")))

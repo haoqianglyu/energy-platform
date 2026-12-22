@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site, twin_store
-from . import agent_chat, alarm_lifecycle, diag, license, model_vis
+from . import agent_chat, alarm_lifecycle, chat_files, diag, license, model_vis
 from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
 from .alarm_kinds import is_event, pending_sql, unacked_event_sql
@@ -428,7 +428,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
     - mismatch = true：看板出「对不上的数」卡片（DATA_MISMATCH=1 时才带这个字段）
     - ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带
-      （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口
+      （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口。ai_chat_files = true：问答能带附件（再加 AI_CHAT_FILES=1）
     """
     with pool.connection() as c:
         P = authz.principal(c, request)
@@ -496,7 +496,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
             "tree": tree, "stations": flat, "license_enforced": license.enforce(),
             "product_enforced": product_mod.enforce(), "product_pages": dict(product_mod.PAGE_PRODUCT),
-            "energy_config": _energy_config(), **({"ai_chat": True} if P.is_platform_admin and agent_chat.enabled() else {}),
+            "energy_config": _energy_config(), **({"ai_chat": True, **({"ai_chat_files": True} if chat_files.enabled() else {})} if P.is_platform_admin and agent_chat.enabled() else {}),
             **({"mismatch": True} if _mismatch_on() else {})}
 
 

@@ -142,7 +142,7 @@ class Agent:
                 # 千问常见失败：不调工具直接编数字，还在回答里写「（get_xxx）」假装查过。打回一次。
                 called = {e["name"] for e in res.events if e.get("type") == "tool"}
                 cited = {n for n in self.reg.tools if n in (reply.content or "")} - called
-                note = NO_TOOL_NOTE if not called else (FAKE_CITE_NOTE.format(names="、".join(sorted(cited))) if cited else None)
+                note = NO_TOOL_NOTE if not called and self.cfg.require_tool else (FAKE_CITE_NOTE.format(names="、".join(sorted(cited))) if cited else None)
                 if note:
                     nudges += 1
                     emit({"type": "nudge", "turn": turn, "reason": "no_tool" if not called else "fake_citation",
