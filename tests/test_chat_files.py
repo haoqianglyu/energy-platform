@@ -242,6 +242,8 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual([r["text"] for r in out["sources"][0]["quote"]["rows"]], ["排气温度：108 ℃"])   # 没写编号，但数只在这一行有
 
     def test_english_screen(self):
+        for text in ("保养提示\n空滤到期 -36 h\n油滤剩余 214 h", "停机原因\n相序错误 Er-09\nL1-L2 402 V", "变频器 F0011\n电机过温", "干燥机\n露点高报警 H2"):
+            self.assertTrue(F.related("这个屏幕报的什么？要怎么处理？", text), text)
         self.assertTrue(F.related("这个屏幕报的什么？要怎么处理？", "ALARM 21\nHigh Discharge Pressure\nP2: 9.6 bar"))
         self.assertFalse(F.related("看看这个", "Happy birthday, Tom"))
 

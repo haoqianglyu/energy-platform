@@ -57,7 +57,7 @@ CUT_TEXT = "「{}」内容较多，只读了前面一部分。"
 ABOUT_RE = re.compile(r"附件|图片|照片|相片|图[里上中]?|截图|文件|文档|表格|铭牌|第?[\d一二两三四五六七八九十]+[张个份行页列]?")
 FILLER_RE = re.compile(r"[\s，。？！?!,.、:：]|帮我|帮忙|给我|请|麻烦|看看|看一?下|看|读一?下|说说|讲讲|总结|概括|分析|识别|一下|里面|上面|里|上|中|这|那|[张个份些两]|是什么|什么|多少|哪些|哪|写了?|有|是|的|了|吗|呢|啊|吧|内容|东西|意思|说|读数|数值|显示|报")
 SEEN_RE = re.compile(r"机器|设备|漏油|油迹|油污|漏水|锈|仪表|表盘|指针|指示灯|皮带|阀门?|管道|铭牌")   # 现场照片的描述里常见、领域词表里没有的
-STRONG_RE = re.compile(r"空压|压缩机|冷机|冷水机|储气罐|电表|功率|用电量|能耗|故障|报警|kwh?|(?<![a-z])(?:alarm|fault|error|trip|overload|motor|compressor|chiller|pump|pressure|temperature|voltage|mpa|kpa|bar|rpm|hz)(?![a-z])", re.I)   # 附件里有一个就算和平台有关
+STRONG_RE = re.compile(r"空压|压缩机|冷机|冷水机|储气罐|电表|功率|用电量|能耗|故障|报警|停机|过载|过温|相序|变频|电压|电流|转速|干燥机|露点|保养|[空油]滤|滤芯|润滑油|排气|kwh?|(?<![a-z])(?:alarm|fault|error|trip|overload|motor|compressor|chiller|pump|pressure|temperature|voltage|mpa|kpa|bar|rpm|hz)(?![a-z])", re.I)   # 附件里有一个就算和平台有关
 # 这一问要不要平台的数（asks_platform）
 PLATFORM_RE = re.compile(r"平台|系统[里上中]")
 NOW_RE = re.compile(r"现在|当前|目前|实时|此刻|今[天日]|昨[天日]|前天|最近|[本这上][周月]|上个月|去年|近\s*\d+\s*[天日周月小]|\d月\s*\d+\s*[日号]")
@@ -72,7 +72,7 @@ NO_DEVICE = "这次没有查到「{}」的平台数据，上面写它的数不�
 OWN = "{}在附件和平台数据里都没有，是 AI 自己写的或自己算的，不能当依据。"
 NO_WORDS = "AI 这次没有给出解释，附件原文在下面。"
 GENERAL = "报警和名词的解释是一般说明，具体以设备说明书为准。"
-GENERAL_RE = re.compile(r"报警|故障|告警|跳闸|错误码|代码|alarm|fault|error|trip", re.I)
+GENERAL_RE = re.compile(r"报警|故障|告警|跳闸|错误码|代码|过温|过载|过流|怎么处理|什么意思|报的?什么|alarm|fault|error|trip", re.I)
 
 
 @dataclass

@@ -270,7 +270,7 @@ _SELF = [(re.compile(rf"{_ONE}((?:\s*[+＋]\s*〔\s*{_ID}\s*〕)+)\s*[=＝≈]\s
 _LEFT = re.compile(r"〔[^〔〕\n]*[附平算][^〔〕\n]*\d[^〔〕\n]*〕")   # 样子像编号、但认不出来的
 _NEST = re.compile(r"(〔[^〔〕\n]*)〔([^〔〕\n]*)〕(?=[^〔〕\n]*(?:〔[^〔〕\n]*〕[^〔〕\n]*)*〕)")   # 〔百分比 附1-1 〔合计 附1-1 附1-2〕〕
 _TAIL_NUM = re.compile(rf"(?<![\d.])({_NUM})\s*(%|{UNIT_RE.pattern})?$")
-_AGAIN = re.compile(rf"\s*(?:[=＝]\s*{_NU}|[（(]\s*({_NUM})\s*(?:%|{UNIT_RE.pattern})?\s*[)）])")
+_AGAIN = re.compile(rf"\s*(?:[=＝]\s*{_NU}|(?:[（(]|为|是|即)\s*({_NUM})\s*(?:%|{UNIT_RE.pattern})?\s*[)）]?)")
 _SAID = re.compile(rf"(?<![A-Za-z]-)(?<![A-Za-z\d.])({_NUM})\s*(?:(%|{UNIT_RE.pattern}(?![A-Za-z]))|([A-Za-z]+|[多余几]*[万亿千百兆]\s?[^\s\d，。；、（）]{{0,3}}|马力|匹|倍|成(?!为)|折))?")
 _JOINED, _JOIN = re.compile(r"[-−–－+＋×*÷/\d.)）〕]\s*$"), re.compile(r"\s*[-−–－+＋×*÷/]")   # 算式前后还连着别的：不是完整的一条，不改写
 _STICKY = re.compile(r"[A-Za-z\d０-９·/²³%％‰]|[.,．]\d|，\d{3}(?!\d)|\s*[万亿千百兆倍](?![一-鿿])")
@@ -488,8 +488,8 @@ class Book:
         """模型没写编号、但写的数或代码只在附件一行里有：那一行也算用到的，摆出来好对。"""
         rows: dict[tuple[str, str], set] = {}
         text = nfkc(self.stray)
-        for t in {*re.findall(r"(?<![A-Za-z\d])[A-Za-z]{1,4}[-_]?\d{2,5}(?![A-Za-z\d])", text), *(show(n) for _, n, *_ in self.said())}:
-            hit = [e for e in self.by_id.values() if e.file >= 0 and re.search(rf"(?<![A-Za-z\d.]){re.escape(t)}(?![A-Za-z\d])" if t[0].isalpha() else rf"(?<![A-Za-z\d.]){re.escape(t)}(?!\d|\.\d)", nfkc(e.text).replace(",", ""))]
+        for t in {*re.findall(r"(?<![A-Za-z\d])(?:[A-Za-z]{1,4}[-_]?\d{2,5}|0\d{1,5})(?![A-Za-z\d.])", text), *(show(n) for _, n, *_ in self.said())}:
+            hit = [e for e in self.by_id.values() if e.file >= 0 and re.search(rf"(?<![A-Za-z\d.]){re.escape(t)}(?![A-Za-z\d])" if t[0].isalpha() or t[0] == "0" and t.isdigit() else rf"(?<![A-Za-z\d.]){re.escape(t)}(?!\d|\.\d)", nfkc(e.text).replace(",", ""))]
             if hit and len({(e.file, e.row) for e in hit}) == 1:
                 self.cited += [e for e in hit if e not in self.cited]
 
