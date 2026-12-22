@@ -262,3 +262,119 @@ class ParenNameTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PickTest(unittest.TestCase):
+    """问答认设备（devfind.pick）：只认说的那类设备、不列它的电表；只剩一个直接用。打分（find / verdict）不变。"""
+    ONE = [D(1, "c1", "1# 空压机（GA37）", (), "空压机", ("GA37",), ("1号楼",)), D(2, "meter-c1", "1# 空压机电表", (), "电表", measures=1)]
+    TWO = [*ONE, D(3, "c2", "2# 空压机", (), "空压机"), D(4, "meter-c2", "2# 空压机电表", (), "电表", measures=3)]
+
+    def check(self, devs, q, status, ids):
+        with self.subTest(q=q):
+            got = devfind.pick(q, devs)
+            self.assertEqual((got[0], [c.device.id for c in got[1]][:1 if status == "unique" else None]), (status, ids))   # 直接认的只用第一名
+
+    def test_single(self):
+        for q in ("空压机", "那台空压机", "这台空压机", "压缩机", "kyj", "kongyaji", "空鸭机", "1号", "1号空压机", "空压机现在功率多少", "1号空压机功率"):
+            self.check(self.ONE, q, "unique", [1])
+        for q in ("电表", "那块电表", "空压机电表", "1号空压机电表", "1号空压机的电表"):
+            self.check(self.ONE, q, "unique", [2])
+        for q in ("空压", "压机", "5号空压机", "空压机房"):   # 泛的一段、编号对不上、说的是地方：仍反问，也不列它的电表
+            self.check(self.ONE, q, "ambiguous", [1])
+        for q in ("空调机", "冷机", "热泵"):
+            self.check(self.ONE, q, "none", [])
+
+    def test_two(self):
+        self.check(self.TWO, "那台空压机", "ambiguous", [1, 3])
+        self.check(self.TWO, "空压机电表", "ambiguous", [2, 4])
+        self.check(self.TWO, "2号", "unique", [3])
+        self.check(self.TWO, "2号空压机", "unique", [3])
+
+    def test_fixed_cases_unchanged(self):
+        """原来的固定问法：除「只剩一个」的两条变成直接认，其余和 find / verdict 一样。"""
+        now = {"总进线": "unique", "冷机": "unique"}
+        for q, status, ids, _ in CASES:
+            with self.subTest(q=q):
+                got = devfind.pick(q, STATION)
+                self.assertEqual((got[0], [c.device.id for c in got[1]][:len(ids)]), (now.get(q, status), ids))
+
+    def test_filter_before_limit(self):
+        """电表排在前面占满 5 个名额时，空压机不能被挤掉。"""
+        devs = [D(i, f"m{i}", f"空压机{i}表", (), "电表") for i in range(1, 9)] + [D(20, "c1", "1# 空压机（GA37）", (), "空压机")]
+        self.check(devs, "空压机", "unique", [20])
+
+    def test_learned_alias_on_meter(self):
+        """以前点选时把「那台空压机」记成了电表的别名：现在问的仍是空压机。"""
+        devs = [self.ONE[0], D(2, "meter-c1", "1# 空压机电表", ("那台空压机",), "电表", measures=1)]
+        self.check(devs, "那台空压机", "unique", [1])
+
+    def test_same_name_meter(self):
+        """电表和空压机同名：没说「表」就是空压机。"""
+        self.check([D(1, "c1", "1# 空压机", (), "空压机"), D(2, "m1", "1# 空压机", (), "电表", measures=1)], "1号空压机", "unique", [1])
+
+    def test_other_type_said_in_full(self):
+        """名称里带别的类型词、整段说全了的，照样认得出（不被按类型滤掉）。"""
+        devs = [*self.ONE, D(5, "v1", "空压机变频器", (), "变频器"), D(6, "t1", "空压机总表", (), "电表")]
+        self.check(devs, "空压机变频器", "unique", [5])
+        self.check(devs, "空压机总表", "unique", [6])
+
+    def test_type_word_as_modifier(self):
+        """评审 r1：类型词后面还有别的字（「空压机冷却泵」「空压机出口压力」）时，不能按空压机过滤，更不能直接给空压机。"""
+        ac, pump = D(1, "c1", "1# 空压机", (), "空压机"), D(2, "p1", "空压机冷却水泵", (), "水泵")
+        self.check([ac, pump], "空压机冷却泵", "unique", [2])
+        fan = D(3, "f1", "东区空压机排风机", (), "电表")
+        got = devfind.pick("东区空压机风机", [D(1, "c1", "东区空压机", (), "空压机"), fan])
+        self.assertEqual((got[0], got[1][0].device.id), ("ambiguous", 3))
+        self.check([ac, D(2, "p1", "1# 空压机冷却水泵", (), "水泵")], "1号空压机水泵", "ambiguous", [2])
+        self.check([ac, D(2, "p1", "补水泵", (), "水泵")], "1号空压机冷却塔", "ambiguous", [1])
+        meter = D(5, "m1", "1# 空压机电表", (), "电表", measures=1)
+        for q in ("1号空压机风机", "1号空压机出口", "1号空压机水冷"):   # 去掉电表后只剩空压机分数高，也不能认定
+            self.assertEqual(devfind.pick(q, [ac, meter, D(6, "x", "1# 空压机冷却风机", (), "智能插座")])[0], "ambiguous", q)
+        press = D(4, "pt", "空压机出口压力变送器", (), "压力变送器")
+        self.assertIn(4, [c.device.id for c in devfind.pick("空压机出口压力", [ac, press])[1]])
+        self.check([ac, D(5, "m1", "1# 空压机功率电表", (), "电表", measures=1)], "空压机状态", "unique", [1])
+
+    def test_meter_found_by_measures(self):
+        """评审 r1（Fable）：电表名称里没有「空压机」（「1# 电表」「单相电表」）时，按计量关系找，不能说没找到。"""
+        c1, c2 = D(1, "c1", "1# 空压机", (), "空压机"), D(2, "c2", "2# 空压机", (), "空压机")
+        m1, m2 = D(3, "m1", "1# 电表", (), "电表", measures=1), D(4, "m2", "2# 电表", (), "电表", measures=2)
+        self.check([c1, D(3, "m", "单相电表", (), "电表", measures=1)], "空压机的电表", "unique", [3])
+        self.check([c1, D(3, "m", "单相电表", (), "电表", measures=1)], "空压机的电表读数", "unique", [3])
+        self.check([c1, c2, m1, m2], "空压机电表", "ambiguous", [3, 4])
+        self.check([c1, c2, m1, m2], "2号空压机电表", "unique", [4])
+        self.check([c1, c2], "2号空压机电表", "ambiguous", [2])      # 没登记电表：列出那台
+        self.check([c1, m1], "冷机电表", "none", [])
+
+    def test_power_meter_word(self):
+        """评审 r1：「1号空压机功率表」说的是表。"""
+        self.assertNotEqual(devfind.pick("1号空压机功率表", self.ONE)[1][0].device.id, 1)
+
+    def test_place_not_device(self):
+        """评审 r1：「3号车间」是地方，不能认成「3号车间空压机」。"""
+        devs = [D(1, "c1", "3号车间空压机", (), "空压机"), D(2, "m1", "3号车间空压机电表", (), "电表", measures=1)]
+        self.check(devs, "3号车间", "ambiguous", [1])
+        self.check(devs, "3号车间昨天用了多少电", "ambiguous", [1])
+
+        devs = [D(1, "c1", "A栋空压机", (), "空压机"), D(2, "m1", "A栋空压机电表", (), "电表", measures=1), D(3, "c2", "一期空压机", (), "空压机")]
+        self.check(devs, "A栋昨天用了多少电", "ambiguous", [1])
+        self.check(devs, "一期用了多少电", "ambiguous", [3])
+
+    def test_untyped_counts(self):
+        """类型没填、名称带「空压机」的也算一台：不能当成只有一台。"""
+        self.check([self.ONE[0], D(3, "x", "备用空压机")], "空压机", "ambiguous", [1, 3])
+
+    def test_generic_part(self):
+        self.check([D(1, "l1", "主机房照明箱", (), "电表")], "主机", "ambiguous", [1])
+        self.check([D(1, "l1", "主机房照明箱", ("东边那台",), "空压机")], "那台", "ambiguous", [1])
+
+    def test_only_its_meter(self):
+        devs = [D(1, "m", "2# 水泵电表", (), "电表"), D(2, "n", "3# 水泵电表", (), "电表")]
+        self.check(devs, "2号水泵", "ambiguous", [1])
+        self.check(devs, "5号水泵", "none", [])
+
+    def test_loose(self):
+        c = [{"name": "1# 空压机", "code": "c1", "type_name": "空压机", "area": ["2号楼"]}]
+        self.assertTrue(devfind.loose("5号空压机", c))
+        self.assertTrue(devfind.loose("1号水泵", [{"name": "1# 水泵电表", "code": "m", "type_name": "电表"}]))
+        for q, cs in (("那台空压机", c), ("1号", c), ("2号楼空压机", c), ("5号空压机", [])):
+            self.assertFalse(devfind.loose(q, cs), q)

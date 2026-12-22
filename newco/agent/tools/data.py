@@ -63,7 +63,8 @@ def sanitize_start_stop(out: dict, ss_ids: set[str]) -> dict:
     return out
 
 
-def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
+def build(api: PlatformAPI, sites: dict | None = None, num=None) -> list[Tool]:
+    """num(值, 单位)：总览里拼成字符串的读数先过它（问答用来取位数）；不给就写原值。"""
     sites = sites or {}
     # ------------------------------------------------------------------ list_sites
     def list_sites():
@@ -82,7 +83,7 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
             pts = []
             for p in dv.get("points", []):
                 q = Q_TEXT.get(p.get("q"), p.get("q"))
-                val = p.get("value")
+                val = num(p.get("value"), p.get("unit")) if num else p.get("value")
                 s = f"{dv['code']}:{p['key']} {p.get('name')} = {val if val is not None else '无'}{(' ' + p['unit']) if p.get('unit') else ''}"
                 if q != "正常":
                     s += f"（{q}{('：' + p['reason']) if p.get('reason') else ''}）"

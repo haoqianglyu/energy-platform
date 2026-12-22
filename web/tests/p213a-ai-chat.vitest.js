@@ -21,7 +21,7 @@ vi.mock('../src/api/client.js', async (orig) => ({
 }))
 const { stations, stationId } = await import('../src/store.js')
 const { default: AiChat } = await import('../src/components/ai/AiChat.vue')
-const { WAIT_TEXT, REFUSED_TEXT, FAIL_TEXT, SCOPE_TEXT, USER_DAILY_TEXT } = await import('../src/components/ai/chat.js')
+const { WAIT_TEXT, REFUSED_TEXT, FAIL_TEXT, SCOPE_TEXT, USER_DAILY_TEXT, PICK_NEAR_TEXT, pickRows } = await import('../src/components/ai/chat.js')
 
 const STEPS = ['正在识别问题', '正在找设备', '正在查「1 号空压机（ac-01）」的数据', '正在汇总', '正在生成回答']
 const ST = (extra) => ({ default_station_id: 1, stations: [{ id: 1, code: 'st-a' }, { id: 2, code: 'st-b' }], ...extra })
@@ -103,6 +103,18 @@ test('need_pick：候选显示名称（位号）、区域、类型；点选后�
   expect(srv.posts[1].body).toMatchObject({ question: '空压机昨天怎么样', pick_from: 101, picked_device_id: 12, session_id: srv.posts[0].body.session_id })
   expect($$('[data-testid=ai-chat-candidates] button').every((b) => b.disabled)).toBe(true)
   expect($$('[data-testid=ai-chat-turn]')[1].textContent).toContain('选了：2 号空压机（ac-02）')
+})
+
+test('need_pick：同名的候选把区域提到第一行；没有完全对得上的给另一句说明（只认固定句）', async () => {
+  const c = (id, code, name, area, type_name = '电表') => ({ device_id: id, code, name, type_name, area })
+  srv.reply = (id) => base(id, 2, { status: 'need_pick', answer: PICK_NEAR_TEXT, candidates: [c(1, 'm1', '照明电表', ['1号楼']), c(2, 'm2', '照明电表', ['2号楼']), c(3, 'm3', '总电表', [])] })
+  await setup(); await openAndAsk(); await tick(1000)
+  expect($('[data-testid=ai-chat-answer]').textContent).toBe(PICK_NEAR_TEXT)
+  expect($$('[data-testid=ai-chat-candidates] button').map((b) => b.textContent)).toEqual(['照明电表 · 1号楼（m1）1号楼 · 电表', '照明电表 · 2号楼（m2）2号楼 · 电表', '总电表（m3）未分区域 · 电表'])
+  expect(pickRows([c(1, 'c1', '1# 空压机（GA37）', ['南'], '空压机'), c(2, 'c2', '1号空压机（GA37）', ['北'], '空压机')]).map((x) => x.title)).toEqual(['1# 空压机（GA37） · 南（c1）', '1号空压机（GA37） · 北（c2）'])
+  expect(pickRows([c(1, 'x1', '1号', ['南'], '空压机'), c(2, 'x2', '1号', ['南'], '水泵')]).map((x) => x.title)).toEqual(['1号 · 空压机（x1）', '1号 · 水泵（x2）'])
+  const sub = '未分区域 · 电表 · 名称相同，看位号区分'
+  expect(pickRows([c(1, 'x1', '电表', []), c(2, 'x2', '电表', [])])).toEqual([{ title: '电表（x1）', sub }, { title: '电表（x2）', sub }])
 })
 
 test('need_pick 没有候选：固定句「没有找到」', async () => {

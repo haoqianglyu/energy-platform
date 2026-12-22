@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fmtKwh } from '../src/energy.js'
 import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst, filterDevices, defaultPicks, totalPowerHints } from '../src/monitor.js'
+
+test('fmtNum / fmtKwh 和问答取位数用同一份用例（newco/agent/units.py）', () => {
+  const { cases } = JSON.parse(readFileSync(new URL('../../tests/fixtures/num-format.json', import.meta.url), 'utf8'))
+  for (const [v, unit, shown] of cases) assert.equal(unit === 'period_kwh' ? fmtKwh(v) : fmtNum(v, unit), shown, `${v} ${unit}`)
+})
 
 test('fmtNum by unit', () => {
   assert.equal(fmtNum(0.63912, 'MPa'), '0.639')

@@ -26,7 +26,8 @@ KIND_NAMES = {"compressor": "空压机", "meter": "电表", "ai_module": "采集
 
 DEVICES_SQL = """
 SELECT d.id, d.code, d.name, d.device_type, d.kind, d.model, m.model_no, m.name, b.name, d.area_id,
-       coalesce((SELECT array_agg(a.alias ORDER BY a.id) FROM device_alias a WHERE a.device_id = d.id), '{}')
+       coalesce((SELECT array_agg(a.alias ORDER BY a.id) FROM device_alias a WHERE a.device_id = d.id), '{}'),
+       d.measures_device_id
 FROM device d LEFT JOIN device_model m ON m.id = d.model_id LEFT JOIN device_brand b ON b.id = m.brand_id
 WHERE d.station_id = %s AND d.status <> 'retired'
 ORDER BY d.id
@@ -51,12 +52,12 @@ def load_devices(c, station_id: int) -> list[devfind.Device]:
     """一个站在用的设备 → devfind 的输入。"""
     areas = _area_paths(c, station_id)
     out = []
-    for did, code, name, dtype, kind, model, model_no, model_name, brand, area_id, aliases in c.execute(
+    for did, code, name, dtype, kind, model, model_no, model_name, brand, area_id, aliases, measures in c.execute(
             DEVICES_SQL, (station_id,)).fetchall():
         models = tuple(dict.fromkeys(x for x in (model, model_no, model_name, brand) if x))
         out.append(devfind.Device(id=did, code=code, name=name, aliases=tuple(aliases), model=models,
                                   type_name=DEVICE_TYPES.get(dtype or "") or KIND_NAMES.get(kind, ""),
-                                  area_path=areas.get(area_id, ())))
+                                  area_path=areas.get(area_id, ()), measures=measures))
     return out
 
 
@@ -92,7 +93,7 @@ _EX = {"status": "unique", "candidates": [{
 class FindOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_EX]})
     status: Literal["unique", "ambiguous", "none"] = _F(
-        "unique = 可以直接用第一名；ambiguous = 第一名分数不够或前两名接近，要让用户在候选里点；none = 没找到")
+        "unique = 可以直接用第一名；ambiguous = 不止一台对得上，或唯一那台还拿不准，要让用户在候选里点；none = 没找到")
     candidates: list[FindCandidate] = _F(f"候选，分数从高到低，最多 {devfind.LIMIT} 个")
 
 
@@ -111,7 +112,7 @@ def device_find(site: Annotated[str, Path(description="站 code 或 id")], reque
                 q: str | None = Query(None, description=f"用户说的设备，例：「老二」「2 号空压机」「3 号车间的空压机」"
                                                                        f"「kyj」；去首尾空白后 1–{devfind.MAX_Q} 个字")):
     """按用户说的词在本站在用的设备里找（名称、位号、别名、类型、型号、区域；支持拼音全拼 / 首字母、中文数字、错别字），
-    给出带分数的候选和是否歧义。只读，不写别名、不记审计。"""
+    给出带分数的候选和是否歧义。说了设备类型（空压机、冷机、水泵……）时只给这类设备，不给计量它的电表；全站该类型只有一台时直接认定。只读，不写别名、不记审计。"""
     if not devalias.enabled():
         raise ApiError(404, "AI 问询未开启", "not_found")
     if not request.state.user.get("platform_reader"):   # 全站只读账号（P2-12c 会话校验时查出）放行，其余只给平台管理员
@@ -123,8 +124,8 @@ def device_find(site: Annotated[str, Path(description="站 code 或 id")], reque
         raise ApiError(422, [{"loc": ["query", "q"], "msg": f"q 要 1–{devfind.MAX_Q} 个字", "type": "value_error"}], "validation_failed")
     with A.pool.connection() as c:
         devices = load_devices(c, st["id"])
-    cands = devfind.find(q, devices)
-    return {"status": devfind.verdict(cands), "candidates": [{
+    status, cands = devfind.pick(q, devices)
+    return {"status": status, "candidates": [{
         "device_id": x.device.id, "code": x.device.code, "name": x.device.name, "type_name": x.device.type_name,
         "area": list(x.device.area_path), "aliases": list(x.device.aliases), "score": x.score, "reasons": list(x.reasons)}
         for x in cands]}

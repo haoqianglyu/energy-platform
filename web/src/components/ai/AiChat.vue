@@ -13,9 +13,8 @@ import { Button } from '@/components/ui/button'
 import AiSpark from './AiSpark.vue'
 import { postAiChat, getAiChat } from '../../api/client.js'
 import { features, stations, stationId } from '../../store.js'
-import { POLL_MS, OPEN, endNote, askError, deadlineOf, deviceLabel, areaText, sourceTime, WAIT_TEXT, LOST_TEXT } from './chat.js'
+import { POLL_MS, OPEN, endNote, askError, deadlineOf, deviceLabel, pickRows, sourceTime, PICK_TEXT, PICK_NEAR_TEXT, WAIT_TEXT, LOST_TEXT } from './chat.js'
 
-const PICK_TEXT = '找到几台可能的设备，请点选你问的是哪一台'
 const NOT_FOUND_TEXT = '本站没有找到你说的设备，请换个说法（例如设备名称或位号）再问'
 
 const site = computed(() => (stations.value?.stations || []).find((s) => s.id === stationId.value)?.code || null)
@@ -41,7 +40,7 @@ function apply(t, r) {
     t.sources = Array.isArray(r.sources) ? r.sources : []
   } else if (t.status === 'need_pick') {
     t.candidates = Array.isArray(r.candidates) ? r.candidates : []
-    t.answer = t.candidates.length ? PICK_TEXT : NOT_FOUND_TEXT
+    t.answer = !t.candidates.length ? NOT_FOUND_TEXT : r.answer === PICK_NEAR_TEXT ? PICK_NEAR_TEXT : PICK_TEXT   // 只认固定句
   } else t.note = endNote(r)
 }
 
@@ -147,12 +146,12 @@ onBeforeUnmount(() => { dead = true; stop(); document.body.classList.remove('has
             </ol>
             <p v-if="t.answer" data-testid="ai-chat-answer" class="text-sm leading-relaxed break-words whitespace-pre-wrap">{{ t.answer }}</p>
             <ul v-if="t.candidates.length" data-testid="ai-chat-candidates" class="space-y-1.5">
-              <li v-for="c in t.candidates" :key="c.device_id">
-                <button type="button" :data-testid="`ai-pick-${c.device_id}`" :disabled="busy || t.picked != null"
+              <li v-for="(row, i) in pickRows(t.candidates)" :key="t.candidates[i].device_id">
+                <button type="button" :data-testid="`ai-pick-${t.candidates[i].device_id}`" :disabled="busy || t.picked != null"
                   class="min-h-11 w-full rounded-md border px-3 py-2 text-left hover:bg-accent disabled:opacity-60"
-                  :class="t.picked === c.device_id && 'border-primary !opacity-100'" @click="pick(t, c)">
-                  <span class="block text-sm font-medium break-words">{{ deviceLabel(c) }}</span>
-                  <span class="block text-xs text-muted-foreground break-words">{{ [areaText(c.area) || '未分区域', c.type_name].filter(Boolean).join(' · ') }}</span>
+                  :class="t.picked === t.candidates[i].device_id && 'border-primary !opacity-100'" @click="pick(t, t.candidates[i])">
+                  <span class="block text-sm font-medium break-words">{{ row.title }}</span>
+                  <span class="block text-xs text-muted-foreground break-words">{{ row.sub }}</span>
                 </button>
               </li>
             </ul>

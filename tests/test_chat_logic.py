@@ -483,9 +483,25 @@ class DemoFixesTest(unittest.TestCase):
         self.assertEqual([r["id"] for r in json.loads(tool_results(model, "get_realtime")[0])["points"]], ["meter-c2:p_total", "ai8-01:t_c2"])
         self.assertEqual(out["sources"], [{"label": "实时数据", "devices": ["2# 空压机（c2）"], "points": ["meter-c2:p_total", "ai8-01:t_c2"],
                                            "at": "2026-12-11 18:47"}])
-        self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 12.1 kW，卸载")
+        self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 12.1 kW，卸载\n功率取自2# 电表（meter-c2）。")
         self.assertIn(AC.step_text("query_dev", "2# 空压机（c2）"), q.steps)
         self.assertIn("measured_by", prompts.chat_prompt(CODE, NAME, {}))
+
+    def test_meter_note(self):
+        """数从电表来就说明：按回路计量几台的表、电流这类也算；回答里已写了那块表的不重复；自己有测点的不写。"""
+        t = chat.Turn(SID, CODE, None)
+        t.pin({"code": "c2", "name": "2# 空压机"})
+        t.attach({"device": {"code": "c2"}, "note": ""}, {"devices": [{"code": "m9", "name": "多回路电表", "type_name": "电表", "points": [
+            {"key": "p_total", "measures": {"code": "c2"}}, {"key": "i_a", "measures": {"code": "c2"}}]}]})
+        for label, key, want in (("实时数据", "p_total", "功率"), ("实时数据", "i_a", "数据"), ("按日汇总", "energy_imp_kwh", "电量"), ("按日汇总", "p_total", "电量")):
+            with self.subTest(label=label, key=key):
+                t.sources = [{"label": label, "points": [f"m9:{key}"]}]
+                self.assertEqual(t.meter_note("用了 3 度电"), f"用了 3 度电\n{want}取自多回路电表（m9）。")
+        self.assertIn("\n功率取自", t.meter_note("平均 3.1 kW，机房温度 25 度"))   # 温度的「度」不算电量
+        self.assertEqual(t.meter_note("平均 3.1 kW"), "平均 3.1 kW\n功率取自多回路电表（m9）。")
+        self.assertEqual(t.meter_note("多回路电表（m9）显示 3 kW"), "多回路电表（m9）显示 3 kW")
+        t.sources = [{"label": "实时数据", "points": ["c2:p_total"]}]
+        self.assertEqual(t.meter_note("3 kW"), "3 kW")
 
     def test_other_or_all_sites_said_up_front(self):
         """问 5 / 问 8：问别的站（「N号…站」编号不同、本租户别的站名）或「所有站」：回答开头明说只能查本站；不写别站的名称和编码。"""
@@ -603,7 +619,7 @@ class DemoFixesR2Test(unittest.TestCase):
         self.assertIn('"measured_by": [{"code": "meter-c2", "name": "2# 电表", "points": ["meter-c2:p_total"]}]', asked)
         self.assertNotIn("meter-c1", asked)
         self.assertEqual([t["ok"] for t in out["tools"]], [True, False])               # 别的电表照样拒
-        self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 38.9 kW")
+        self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 38.9 kW\n功率取自2# 电表（meter-c2）。")
         self.assertEqual(out["sources"], [{"label": "实时数据", "devices": ["2# 空压机（c2）"], "points": ["meter-c2:p_total"],
                                            "at": "2026-12-11 19:22"}])
         self.assertTrue(all(r.headers["x-chat-task"] == "42" and r.url.params["station_id"] == str(SID) for r in plat.reqs))
@@ -772,7 +788,7 @@ class GuessedPointTest(unittest.TestCase):
                                                      ("find_device", {"q": "2号压缩机"})), delay=0.3)
         self.assertEqual(status, "done")
         self.assertEqual([t["ok"] for t in out["tools"]][-1], True)
-        self.assertEqual(out["answer"], "「2# 空压机（c2）」现在功率 12.7 kW")
+        self.assertEqual(out["answer"], "「2# 空压机（c2）」现在功率 12.7 kW\n功率取自2# 电表（meter-c2）。")
         self.assertEqual(out["sources"][0]["devices"], ["2# 空压机（c2）"])
         err = [m["content"] for m in model.calls[1]["messages"] if m["role"] == "tool" and "不是本轮找到的设备" in m["content"]]
         self.assertEqual(len(err), 1)
@@ -809,7 +825,7 @@ class GuessedPointTest(unittest.TestCase):
             self.assertNotIn(OTHER, e)
         self.assertEqual([t["ok"] for t in out["tools"]], [True, False, False, True])
         self.assertFalse(any("meter-c1" in r.url.params.get("points", "") for r in plat.reqs))
-        self.assertEqual(out["answer"], "「2# 空压机（c2）」现在功率 12.7 kW")
+        self.assertEqual(out["answer"], "「2# 空压机（c2）」现在功率 12.7 kW\n功率取自2# 电表（meter-c2）。")
 
 
 class RetryOnceTest(unittest.TestCase):
@@ -825,7 +841,7 @@ class RetryOnceTest(unittest.TestCase):
     def test_retry_then_correct(self):
         status, out, q, model, plat = self.ask(calls(("get_realtime", {"site": CODE, "points": ["meter-c2:p_total"]})),
                                                final("2# 空压机现在功率 38.2 kW"))
-        self.assertEqual((status, out["answer"]), ("done", "2# 空压机（c2）现在功率 38.2 kW"))
+        self.assertEqual((status, out["answer"]), ("done", "2# 空压机（c2）现在功率 38.2 kW\n功率取自2# 电表（meter-c2）。"))
         self.assertEqual(out["sources"][0]["devices"], ["2# 空压机（c2）"])
         msgs = model.calls[3]["messages"]
         self.assertEqual(msgs[-1], {"role": "user", "content": chat.RETRY_NOTE.format("2号压缩机现在功率多少", "meter-c2:p_total")})
@@ -962,7 +978,7 @@ class CounterTest(unittest.TestCase):
     def test_retest_case_804_9(self):
         plat = self.Energy()
         ((energy,),), out, plat = self.daily(plat, answer="2号空压机昨天用电 804.9 kWh")
-        self.assertEqual((energy["kwh"], energy["unit"]), (804.9, "kWh"))
+        self.assertEqual((energy["kwh"], energy["unit"]), (805, "kWh"))   # 位数同用能分析页（units.tidy_kwh）
         self.assertNotIn("notes", energy)
         self.assertNotIn("2626", json.dumps(energy))                      # 不给读数
         for k in ("increment", "first_reading", "last_reading", "stats"):
@@ -984,7 +1000,7 @@ class CounterTest(unittest.TestCase):
                             ({"estimated": True}, [chat.COUNTER_ESTIMATED])):
             with self.subTest(patch=patch):
                 ((energy,),), out, _ = self.daily(self.Energy([{**self.ITEM, **patch}]), answer="昨天 1 kWh")
-                self.assertEqual(energy["kwh"], patch.get("kwh", 804.9))
+                self.assertEqual(energy["kwh"], patch.get("kwh", 805))
                 self.assertEqual(len(energy["notes"]), len(want))
                 for n, w in zip(energy["notes"], want):
                     self.assertIn(w, n)
@@ -1019,7 +1035,7 @@ class CounterTest(unittest.TestCase):
                 dates = [str(today - timedelta(days=i)) for i in range(1, n + 1)]
                 series, out, plat = self.daily(self.Energy(), dates)
                 self.assertEqual(len([r for r in plat.reqs if r.url.path == "/api/history" or "/energy/" in r.url.path]), want)
-                self.assertEqual([s[0]["kwh"] for s in series], [804.9] * n)
+                self.assertEqual([s[0]["kwh"] for s in series], [805] * n)
 
     def test_total_and_uncategorized_meters(self):
         """12/12：总表、未归类分表（不在任何大类的设备层里）以前只能降级；by=meter 里有它们，照常给当天电量。"""
@@ -1028,7 +1044,7 @@ class CounterTest(unittest.TestCase):
                  {**self.ITEM, "key": "m-unc", "name": "照明分表", "meter_code": "m-unc", "device_code": None, "kwh": 120.5}]
         plat = self.Energy(items)
         ((a, b),), out, plat = self.daily(plat, points=("ac-2:energy_imp_kwh", "ac-2:p_total"))
-        self.assertEqual(a["kwh"], 804.9)
+        self.assertEqual(a["kwh"], 805)
         for code, kwh in (("main", 3600.0), ("m-unc", 120.5)):
             with self.subTest(code=code):
                 e = chat.EnergyDays(lock(self.Energy(items)), [code])
