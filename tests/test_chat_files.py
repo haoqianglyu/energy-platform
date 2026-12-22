@@ -17,7 +17,7 @@ from newco.agent.config import FilesCfg, PlatformCfg, load
 from newco.agent.llm import ModelError, ModelReply
 from newco.agent.taskq import Task
 from newco.agent.tools.platform_api import PlatformAPI
-from tests.test_chat_logic import CODE, OTHER, OTHER_NAME, SID, FakeModel, FakePlatform, FakeQueue, calls, cfg, final
+from tests.test_chat_logic import CODE, NAME, OTHER, OTHER_NAME, SID, FakeModel, FakePlatform, FakeQueue, calls, cfg, final
 
 ROOT = Path(__file__).resolve().parent.parent
 GPS = b"GPS-31.2N-121.4E"
@@ -183,6 +183,8 @@ class AnswerTest(unittest.TestCase):
             with self.subTest(text=text):
                 out = ask("照片里的功率对吗", [IMG], [final(text)], [see(PLATE)])[1]
                 self.assertEqual(out["answer"], text if ok else AC.NO_DATA_TEXT)
+        said = f"只能查本站（{NAME}，站码 {CODE}）。附件里写的是 37 kW"   # 站名、站码里带的数字不算编的（12/22 真调遇到）
+        self.assertEqual(ask("照片里写了什么", [IMG], [final(said)], [see(PLATE)])[1]["answer"], said)
 
     def test_cached_text_not_read_again(self):
         out, vm = (r := ask("照片里功率多少", [(*IMG[:4], PLATE)], [final("附件里写的是 37 kW")]))[1], r[4]

@@ -917,7 +917,7 @@ class Answerer:
             if fixed:   # 一个都没读出来，或问题和附件都和设备、用能无关：不调主模型
                 q.finish(task.id, "done", answer=fixed, sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
                 return
-            turn.known = f"{asked}\n{files.text}"
+            turn.known = f"{asked}\n{name}\n{code}\n{files.text}"   # 站名、站码里的数字不算编的
             question += files.prompt()
         lock = SiteLock(self.api(), sid, code, task.id)
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
