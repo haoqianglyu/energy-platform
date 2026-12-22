@@ -33,6 +33,8 @@ describe('系统状态', () => {
   it('各项的说法', () => {
     expect(opsText({ id: 'db', level: 'crit', up: 0 }).value).toBe('连不上')
     expect(opsText({ id: 'ingest', level: 'crit', gateways: 6, silent: 6, last_min: 25 })).toEqual({ value: '全部断了', note: '最近一条是 25 分钟前' })
+    expect(opsText({ id: 'ingest', level: 'crit', gateways: 5, silent: 3, real: 3, real_silent: 3, last_min: 0 })).toEqual({ value: '真网关全断了', note: '3 台都没数据，模拟站还在' })
+    expect(opsText({ id: 'memory', level: 'warn', available_pct: 40, swap_pct: 85 })).toEqual({ value: '可用 40%', note: '交换分区已用 85%' })
     expect(opsText({ id: 'ingest', level: 'ok', gateways: 0, silent: 0, last_min: -1 }).value).toBe('没有在用网关')
     expect(opsText({ id: 'backup', level: 'warn', failed: 0 }).value).toBe('没有成功记录')
     expect(opsText({ id: 'backup', level: 'crit', hours: 51, failed: 1 })).toEqual({ value: '2 天前', note: '最近一次失败了' })

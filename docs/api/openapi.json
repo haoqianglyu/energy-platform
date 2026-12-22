@@ -11809,6 +11809,30 @@
             "description": "数据库连接数上限",
             "title": "Max Connections"
           },
+          "real": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "在用网关里的真网关台数（不算模拟站的）",
+            "title": "Real"
+          },
+          "real_silent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "真网关里最近 10 分钟没有入库的台数",
+            "title": "Real Silent"
+          },
           "restarted": {
             "anyOf": [
               {
@@ -11871,6 +11895,18 @@
             ],
             "description": "数据库大小（MB）",
             "title": "Size Mb"
+          },
+          "swap_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "交换分区已用 %",
+            "title": "Swap Pct"
           },
           "up": {
             "anyOf": [
