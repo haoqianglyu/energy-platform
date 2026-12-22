@@ -11,10 +11,11 @@ const emit = defineEmits(['locate'])
 const blocks = computed(() => parseBlocks(props.text))
 // 手机上正文里的数点得着，但不算按钮（行内的字做不到 40 px 高）：同样的内容点下面整行的「来源」也看得到
 const narrow = useMediaQuery('(max-width: 600px)')
-const Inline = ({ s, plain }) => {
+const Inline = ({ s, plain, before = '' }) => {   // before = 这段字前面的话，几行来源数值一样时用来分是哪一行
   const segs = inline(s).map((x) => ({ ...x }))
+  const ctx = segs.map((_, i) => before + segs.slice(0, i).map((x) => x.s).join(''))
   return segs.map((x, i) => {
-    const at = x.n ? matchSource(props.sources, x.n, x.u) : null
+    const at = x.n ? matchSource(props.sources, x.n, x.u, ctx[i]) : null
     let body = x.s
     if (at) {
       body = h(narrow.value ? 'span' : 'button', { ...(narrow.value ? {} : { type: 'button', title: '看来源' }), class: [plain ? 'ai-num-plain' : 'aiv', 'ai-num'], 'data-testid': 'ai-num', onClick: () => emit('locate', at) }, x.s)
@@ -27,12 +28,12 @@ const Inline = ({ s, plain }) => {
 /** 表格第一列（设备名）：手机上只在「（」前面折，变成两行，好让后面的数都露出来 */
 const Name = ({ s }) => { const k = s.indexOf('（'); return k > 0 && s.length <= 24 ? [h('span', { class: 'whitespace-nowrap' }, s.slice(0, k)), h('wbr'), h('span', { class: 'whitespace-nowrap' }, s.slice(k))] : s }
 Name.props = ['s']
-Inline.props = ['s', 'plain']
+Inline.props = ['s', 'plain', 'before']
 </script>
 <template>
   <div class="ai-md text-sm leading-[1.7] break-words max-[600px]:text-[15px]">
     <template v-for="(b, i) in blocks" :key="i">
-      <p v-if="b.t === 'p'"><template v-for="(l, k) in b.lines" :key="k"><br v-if="k"><Inline :s="l" /></template></p>
+      <p v-if="b.t === 'p'"><template v-for="(l, k) in b.lines" :key="k"><br v-if="k"><Inline :s="l" :before="b.lines.slice(0, k).join('\n')" /></template></p>
       <h4 v-else-if="b.t === 'h'" class="font-semibold">{{ b.text }}</h4>
       <component :is="b.t" v-else-if="b.t !== 'table'" :start="b.start" class="space-y-1 pl-5" :class="b.t === 'ul' ? 'list-disc' : 'list-decimal tabular-nums'">
         <li v-for="(x, k) in b.items" :key="k" class="marker:text-muted-foreground"><Inline :s="x" /></li>
@@ -40,10 +41,10 @@ Inline.props = ['s', 'plain']
       <div v-else data-testid="ai-table" class="ai-tb overflow-hidden rounded-md border">
         <Table class="text-[13px]">
           <TableHeader class="bg-muted/50"><TableRow class="hover:bg-transparent">
-            <TableHead v-for="(c, k) in b.head" :key="k" class="h-auto px-2.5 max-[600px]:px-2 py-1.5 text-xs font-normal text-muted-foreground" :class="b.num[k] && 'text-right'">{{ c }}</TableHead>
+            <TableHead v-for="(c, k) in b.head" :key="k" class="h-auto px-2.5 max-[600px]:px-2 py-1.5 text-xs font-normal text-muted-foreground" :class="b.num[k] && 'text-right'">{{ c.replace(/\*\*/g, '') }}</TableHead>
           </TableRow></TableHeader>
           <TableBody><TableRow v-for="(r, j) in b.rows" :key="j" class="hover:bg-transparent">
-            <TableCell v-for="(c, k) in r" :key="k" class="px-2.5 py-1.5 max-[600px]:px-2" :class="b.num[k] ? 'text-right tabular-nums' : k ? 'whitespace-normal' : c.length > 24 ? 'min-w-24 whitespace-normal' : 'max-[600px]:whitespace-normal'"><Name v-if="!k && !/\*\*/.test(c)" :s="c" /><Inline v-else :s="c" :plain="true" /></TableCell>
+            <TableCell v-for="(c, k) in r" :key="k" class="px-2.5 py-1.5 max-[600px]:px-2" :class="b.num[k] ? 'text-right tabular-nums' : k ? 'whitespace-normal' : c.length > 24 ? 'min-w-24 whitespace-normal' : 'max-[600px]:whitespace-normal'"><Name v-if="!k && !/\*\*/.test(c)" :s="c" /><Inline v-else :s="c" :plain="true" :before="`${r[0]} ${b.head[k]} `" /></TableCell>
           </TableRow></TableBody>
         </Table>
       </div>

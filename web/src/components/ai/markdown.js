@@ -1,5 +1,5 @@
 // AI 回答的排版：只认段落、粗体、小标题、两种列表、表格，其余当普通文字。不出 HTML（不用 v-html），由 AiMarkdown.vue 画。
-import { splitNumbers } from '../../ai.js'
+import { splitNumbers, TOKEN_CHAT } from '../../ai.js'
 
 const SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
@@ -44,7 +44,7 @@ export function inline(text) {
   return plain.split(/(\*\*[^*]+\*\*)/).filter(Boolean).flatMap((part) => {
     const b = /^\*\*[^*]+\*\*$/.test(part), s = b ? part.slice(2, -2) : part
     let pos = 0
-    return splitNumbers(s).map((x) => {
+    return splitNumbers(s, [], TOKEN_CHAT).map((x) => {
       if (x.t === 'text') { pos += x.s.length; return { b, s: x.s } }
       const from = pos
       pos += x.n.length

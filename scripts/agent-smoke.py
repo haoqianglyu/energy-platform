@@ -1,6 +1,6 @@
 """冒烟：真实模型 + 线上平台 API 跑一组问题，输出 Markdown 记录（问答 + 工具轨迹 + token + 耗时）。
 用法（在 platform/ 下）：
-  DASHSCOPE_API_KEY=$(security find-generic-password -s chitu-bailian-newco-agent-key -w) \
+  DASHSCOPE_API_KEY=… \
   NEWCO_API_USER=admin NEWCO_API_PASSWORD=… python scripts/agent-smoke.py out.md
 """
 import json

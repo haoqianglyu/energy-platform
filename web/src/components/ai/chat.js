@@ -144,25 +144,58 @@ export function sourceLink(s, can = () => true, now = Date.now()) {
   if (s.label === '站点总览') return { text: '看总览', to: { path: '/' } }
   if (s.label === '告警记录') {
     if (!can('alarms')) return null
-    const days = (now - msOf(s.start || s.at)) / 86400e3, since = [1, 7, 30].find((d) => days <= d)
+    // 告警页的「近 N 天」从 N−1 天前的 0 点算：按日历天数，不按 24 小时
+    const back = (msOf(`${dayText(now)} 00:00`) - msOf(`${t16(s.start || s.at).split(' ')[0]} 00:00`)) / 86400e3, since = [1, 7, 30].find((d) => back < d)
     return since ? { text: '看告警', to: { path: '/alarms', query: { status: 'all', since: String(since) } } } : null
   }
   if (!pts.length) return null
-  if (s.label === '按日汇总' && pts.every((p) => /kwh$/i.test(p)) && can('energy')) return { text: '看用能分析', to: { path: '/energy' } }
+  if (s.label === '按日汇总' && pts.every((p) => /kwh$/i.test(p)) && can('energy')) {
+    const a = t16(s.start).split(' ')[0], b = dayText(msOf(s.end) - 60e3)
+    return { text: '看用能分析', to: { path: '/energy', ...(a <= b ? { query: { start: a, end: b } } : {}) } }
+  }
   if (!can('history')) return null
-  const a = msOf(s.start), b = msOf(s.end)
+  // 实时数据：前后各半小时；一小时以内的就看「近 1 小时」
+  const at = msOf(s.at), old = !s.start && now - at > 3000e3, a = old ? at - 1800e3 : msOf(s.start), b = old ? at + 1800e3 : msOf(s.end)
   return { text: '看曲线', to: { path: '/history', query: { points: curvePoints(s), ...(a < b ? { start: String(a), end: String(b) } : { range: '1h' }) } } }
 }
-/** 正文里的「数字 + 单位」在来源里对应哪一行：'来源序号-行序号'；对不上 null（按正文的小数位比，单位要一样）。
+const code = (label) => /[（(]([^（()）]*)[)）]\s*$/.exec(label)?.[1].split(/[，,]/).pop().trim()
+const short = (label) => label.replace(/\s*[（(][^（()）]*[)）]\s*$/, '')
+const dayText = (ms) => bjMinute(ms).split(' ')[0]
+/** 这一行在正文里会怎么称呼：设备（自己的，和它计量的那台）、哪一天 */
+function names(s, x) {
+  const dev = [x.device, x.of, ...((s.devices || []).length === 1 && x.device ? s.devices : [])].filter(Boolean)
+  return dev.length ? [...new Set(dev.flatMap((d) => [d, short(d), code(d)]))].filter((y) => y && y.length > 1) : ['全站', '本站', x.name]
+}
+function days(s, now) {
+  const a = msOf(s.start), b = msOf(s.end)
+  if (!(a < b) || b - a > 86400e3) return []
+  const d = dayText(a), [y, m, n] = d.split('-').map(Number), back = Math.round((msOf(`${dayText(now)} 00:00`) - msOf(`${d} 00:00`)) / 86400e3)
+  return [d, `${d.split('-')[1]}-${d.split('-')[2]}`, `${m}月${n}日`, `${m}/${n}`, `${y}年${m}月${n}日`, ['今天', '昨天', '前天'][back]].filter(Boolean)
+}
+/** 按数字前面的字挑：离得最近的称呼是谁就留谁；只有一个候选、但前面说的明明是别人，也不留 */
+function pickBy(before, cands, all, aliases) {
+  const at = (r) => Math.max(-1, ...aliases(r).map((a) => { const k = before.lastIndexOf(a); return k < 0 ? -1 : k + a.length }))
+  const best = Math.max(-1, ...all.map(at))
+  if (best < 0) return cands
+  if (cands.length === 1) return at(cands[0]) >= 0 || !aliases(cands[0]).length ? cands : []
+  return cands.filter((r) => at(r) === best)
+}
+// 数字前面写着这些：是算出来的差、铭牌上的额定值，数值碰巧一样也不是来源里那个
+const DERIVED = /(?:相差|差|多|少|(?<!最)[高低](?:了|出|于|约)?\s*$|增加|减少|上升|下降|节省|额定|铭牌|附件里)[^，。；、\d]{0,6}$/
+/** 正文里的「数字 + 单位」在来源里对应哪一行：'来源序号-行序号'；对不上、分不清是哪一行都给 null，宁可不能点也不指错。
+ *  before = 同一句里这个数前面的字（表格是行名 + 列名），几行数值一样时靠它分。按正文的小数位比，单位要一样；
  *  取整后不到 3 位有效数字的不猜（「不低于 0.6 MPa」不是来源里的 0.612），除非两边本来就相等 */
-export function matchSource(sources, n, u) {
-  if (!u || !/^[-−]?[\d,]+(\.\d+)?$/.test(n)) return null
+export function matchSource(sources, n, u, before = '', now = Date.now()) {
+  const same = (x) => ({ 度: 'kWh', '°C': '℃' })[x] || x
+  if (!u || !/^[-−]?[\d,]+(\.\d+)?$/.test(n) || DERIVED.test(before)) return null
   const v = Number(n.replace(/,/g, '').replace('−', '-')), dp = (n.split('.')[1] || '').length
   const near = n.replace(/\D/g, '').replace(/^0+/, '').length >= 3   // 有效数字够多，才认「四舍五入后相等」
-  for (const [i, s] of (sources || []).entries()) for (const [k, x] of (Array.isArray(s.items) ? s.items : []).filter((y) => y?.name).entries()) {
-    if (x.unit === u && (x.values || []).some((y) => Number.isFinite(y?.value) && (y.value === v || (near && Number(y.value.toFixed(dp)) === v)))) return `${i}-${k}`
-  }
-  return null
+  const all = (sources || []).flatMap((s, i) => (Array.isArray(s.items) ? s.items : []).filter((y) => y?.name).map((x, k) => ({ s, x, key: `${i}-${k}` })))
+  let hit = all.filter(({ x }) => same(x.unit) === same(u) && (x.values || []).some((y) => Number.isFinite(y?.value) && (y.value === v || (near && Number(y.value.toFixed(dp)) === v))))
+  if (hit.length) hit = pickBy(before, hit, all, ({ s, x }) => names(s, x))
+  if (hit.length) hit = pickBy(before, hit, all, ({ s }) => days(s, now))
+  const one = hit[0]
+  return one && hit.every(({ s, x }) => x.point === one.x.point && s.start === one.s.start) ? one.key : null
 }
 
 // ---------- 附件（开关 ai_chat_files，默认关）。上限只在这里写一份，界面上的话都从这里取 ----------

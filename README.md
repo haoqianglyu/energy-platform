@@ -472,7 +472,7 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
 
 ```bash
 # 依赖：openai httpx pyyaml（11-14 起 openai 进了镜像，云端 agent 服务要用）；Python ≥ 3.10
-export DASHSCOPE_API_KEY=$(security find-generic-password -s chitu-bailian-newco-agent-key -w)   # 百炼业务空间 newco-agent-dev，只授权 qwen-plus
+export DASHSCOPE_API_KEY=…   # 百炼密钥，从自己的密钥库取，不要写进仓库
 export NEWCO_API_USER=lab NEWCO_API_PASSWORD=…        # 平台账号（只读即可）
 python -m newco.agent ask "实验台空压机今天运行怎么样？" --verbose   # --verbose：每步工具调用 / 耗时 / token；--trace f.json 存轨迹
 python -m newco.agent chat -v                                         # 交互模式（/reset、/quit）

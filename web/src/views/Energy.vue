@@ -5,6 +5,7 @@
 // 请求：每类请求一个序号，切范围 / 下钻 / 切项目时旧请求回来直接丢掉；自定义日期改完 400 ms 再查（防抖）。
 // 开关：/api/stations 的 energy_config（store.features，缺字段按关）关着时不发请求、整页换成一句说明；接口仍回 404（列表是旧的）时同样处理。
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
 import DatePicker from '@/components/form/DatePicker.vue'
 import { stationId, stations, features } from '../store.js'
 import { getEnergyBreakdown, getEnergyTrend } from '../api/client.js'
@@ -93,6 +94,16 @@ function schedule() {   // 自定义：日期停手 400 ms、合法了才查
   clearTimeout(timer)
   timer = setTimeout(() => { if (rk.value === 'custom' && !cErr.value) applied.value = { key: 'custom', start: cStart.value, end: cEnd.value } }, DEBOUNCE_MS)
 }
+// 地址带 start / end（日期）= 自定义那几天：问答的来源点过来
+const route = useRoute()
+function fromQuery() {
+  const { start, end } = route?.query || {}
+  if (!start || !end || customError(start, end)) return
+  rk.value = 'custom'; cStart.value = start; cEnd.value = end
+  applied.value = { key: 'custom', start, end }
+}
+fromQuery()
+watch(() => [route?.query.start, route?.query.end].join('|'), fromQuery)
 watch([cStart, cEnd], () => { if (rk.value === 'custom') schedule() })
 watch(applied, reload)
 watch(() => features.value.energy, (v) => { gone.value = false; if (v) reload() })

@@ -106,6 +106,7 @@ async function loadPoints() {
     selected.value = []
     for (const p of pick) if (canAdd(selected.value, p).ok) selected.value.push({ id: p.id, name: p.name, unit: p.unit, device_name: p.device_name, caveat: p.caveat })
     open.value = new Set([...groups.value.slice(0, 2).map((g) => g.device), ...pick.map((p) => p.group)])
+    return true
   } catch (e) { err.value = `测点列表加载失败：${cnErr(e)}`; errRetry.value = loadPoints }
 }
 
@@ -256,15 +257,21 @@ const coverage = computed(() => {
 })
 
 watch(stationId, async () => { res.value = null; await loadPoints(); load() })
-watch([selected, rng], () => load(), { deep: true })
+let hold = 0   // 正在照新地址换测点和范围：两样都换好再取一次，中途取会把旧测点写回地址
+watch([selected, rng], () => { if (!hold) load() }, { deep: true })
 // 已经在这一页时又从别处（问答的来源）点进来：地址里的测点、范围和现在的不一样就照新的来
 watch(() => [route.query.points, route.query.start, route.query.end, route.query.range].join('|'), async () => {
   if (route.name && route.name !== 'history') return
   const q = route.query, r = rng.value
   const same = q.points === selected.value.map((s) => s.id).join(',') && (r.key === 'custom' ? q.start === String(r.start) && q.end === String(r.end) : q.range === r.key)
   if (same || !q.points) return
+  const my = ++hold
   rng.value = queryRange()
-  await loadPoints()
+  const ok = await loadPoints()
+  await nextTick()
+  if (my !== hold) return   // 又点了另一条：由后一次收尾
+  hold = 0
+  if (ok) load()
 })
 watch([split, theme], () => nextTick(() => { disposeChart(); draw() }))
 const onNarrow = () => { if (rng.value.key === '24h') load() }

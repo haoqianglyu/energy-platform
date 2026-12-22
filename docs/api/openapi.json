@@ -4769,7 +4769,7 @@
                 "type": "null"
               }
             ],
-            "description": "数据来源（由程序汇总，不在 answer 里）：{label, devices?, points?, items?, count?, start?, end?, at?}。items 是每个测点的名称和给模型看的数：{point, device（名称（位号），全站测点为 null）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数",
+            "description": "数据来源（由程序汇总，不在 answer 里）：{label, devices?, points?, items?, count?, start?, end?, at?}。items 是每个测点的名称和给模型看的数：{point, device（名称（位号），全站测点为 null）, of?（电表测点：它计量的那台设备）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数",
             "title": "Sources"
           },
           "started_at": {

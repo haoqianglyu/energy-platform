@@ -147,9 +147,9 @@ def run(script, spent=0.0, picked=None, plat=None, sites=None, question="2号空
     return status, out, q, model, plat
 
 
-def item(point, device, name, unit, **values):
+def item(point, device, name, unit, of=None, **values):
     """来源里的一个测点（sources[].items）。"""
-    return {"point": point, "device": device, "name": name, "unit": unit, "values": [{"agg": k, "value": v} for k, v in values.items()]}
+    return {"point": point, "device": device, **({"of": of} if of else {}), "name": name, "unit": unit, "values": [{"agg": k, "value": v} for k, v in values.items()]}
 
 
 def ms_of(s):
@@ -515,8 +515,8 @@ class DemoFixesTest(unittest.TestCase):
         self.assertEqual([t["ok"] for t in out["tools"]], [True, True, False, False])
         self.assertEqual([r["id"] for r in json.loads(tool_results(model, "get_realtime")[0])["points"]], ["meter-c2:p_total", "ai8-01:t_c2"])
         self.assertEqual(out["sources"], [{"label": "实时数据", "devices": ["2# 空压机（c2）"], "points": ["meter-c2:p_total", "ai8-01:t_c2"],
-                                           "items": [item("meter-c2:p_total", "2# 电表（meter-c2）", "p_total", "kW", last=12.1),   # 写测点自己那台的名称
-                                                     item("ai8-01:t_c2", "采集模块（ai8-01）", "t_c2", "kW", last=12.1)],
+                                           "items": [item("meter-c2:p_total", "2# 电表（meter-c2）", "p_total", "kW", of="2# 空压机（c2）", last=12.1),   # 写测点自己那台的名称，另带它计量的那台
+                                                     item("ai8-01:t_c2", "采集模块（ai8-01）", "t_c2", "kW", of="2# 空压机（c2）", last=12.1)],
                                            "at": "2026-12-11 18:47"}])
         self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 12.1 kW，卸载\n功率取自2# 电表（meter-c2）。")
         self.assertIn(AC.step_text("query_dev", "2# 空压机（c2）"), q.steps)
@@ -656,7 +656,7 @@ class DemoFixesR2Test(unittest.TestCase):
         self.assertEqual([t["ok"] for t in out["tools"]], [True, False])               # 别的电表照样拒
         self.assertEqual(out["answer"], "2# 空压机（c2）现在功率 38.9 kW\n功率取自2# 电表（meter-c2）。")
         self.assertEqual(out["sources"], [{"label": "实时数据", "devices": ["2# 空压机（c2）"], "points": ["meter-c2:p_total"],
-                                           "items": [item("meter-c2:p_total", "2# 电表（meter-c2）", "有功功率", "kW", last=38.9)],
+                                           "items": [item("meter-c2:p_total", "2# 电表（meter-c2）", "有功功率", "kW", of="2# 空压机（c2）", last=38.9)],
                                            "at": "2026-12-11 19:22"}])
         self.assertTrue(all(r.headers["x-chat-task"] == "42" and r.url.params["station_id"] == str(SID) for r in plat.reqs))
         # 别人的 / 不在候选里的点选：不预先放进来（只按原来的 find_device 规矩）

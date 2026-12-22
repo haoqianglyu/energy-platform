@@ -17,11 +17,11 @@ const TWINS = [
 const DAY0 = '2026-12-09 00:00', DAY = ['2026-12-10 00:00', '2026-12-11 00:00'], NOW = '2026-12-11 09:30'
 const DEV = (n) => `${n}# 空压机（GA37，c${n}）`, METER = (n) => `${n}# 空压机电表（meter-c${n}）`
 const V = (agg, value) => ({ agg, value })
-const kwh = (n, v) => ({ point: `meter-c${n}:energy_imp_kwh`, device: METER(n), name: '电量', unit: 'kWh', values: [V('sum', v)] })
+const kwh = (n, v) => ({ point: `meter-c${n}:energy_imp_kwh`, device: METER(n), of: DEV(n), name: '电量', unit: 'kWh', values: [V('sum', v)] })
 const site = (v) => ({ point: 'site:p_total', device: null, name: '用电', unit: 'kWh', values: [V('sum', v)] })
 const src = (label, devices, items, time) => ({ label, devices, points: items.map((x) => x.point), items, ...time })
 const TO = { start: DAY[0], end: DAY[1] }, TO0 = { start: DAY0, end: DAY[0] }
-const LIVE = src('实时数据', [DEV(1)], [{ point: 'meter-c1:p_total', device: METER(1), name: '有功功率', unit: 'kW', values: [V('last', 39.4)] }], { at: NOW })
+const LIVE = src('实时数据', [DEV(1)], [{ point: 'meter-c1:p_total', device: METER(1), of: DEV(1), name: '有功功率', unit: 'kW', values: [V('last', 39.4)] }], { at: NOW })
 const REPLIES = [
   ['过期', { answer: '照片里是 1# 空压机的铭牌，额定功率 37 kW。', sources: [] }],
   ['铭牌', { answer: `照片里的铭牌写的是额定功率 37 kW、额定排气压力 0.75 MPa。\n\n${DEV(1)}现在功率 39.4 kW，比铭牌高约 6%。电表量的是整机输入功率，含风扇和变频损耗，略高于铭牌属于常见情况。\n\n功率取自 1# 空压机电表（meter-c1）。`, sources: [LIVE] }],
@@ -31,7 +31,7 @@ const REPLIES = [
   ['为什么', { thinking: '（模拟的思考文字）先确认「昨天」是 12 月 10 日。\n\n全站昨天 1,392 kWh，前天 1,388 kWh，只多 4 kWh。再按设备看：1# 多 15，2# 少 7，其余是别的用电。',
     answer: `昨天用电比前天多 4 kWh（+0.3%），主要是${DEV(1)}多用了 15 kWh。\n\n**依据**\n- 全站昨天 1,392 kWh，前天 1,388 kWh（都是 00:00–24:00）。\n- ${DEV(1)}昨天 805 kWh，前天 790 kWh，多 1.9%；平均功率 33.5 kW，最高 41.2 kW。\n- ${DEV(2)}昨天 513 kWh，前天 520 kWh，少 1.3%。\n- 储气罐压力最低 0.612 MPa，最高 0.748 MPa，没有低于 0.6 MPa。\n\n**可能的原因**\n1. 14:00–17:00 用气量上升，1# 空压机连续加载约 2.6 小时，前天同一时段只有 1.9 小时。\n2. 2# 空压机的卸载时间变长，少用的电没有抵掉 1# 多用的部分。\n\n**建议，需人工确认**\n- 到现场核对 14:00–17:00 是否有新增用气设备。\n- 下班后看一次储气罐压力下降速度，排除泄漏。\n\n功率、电量取自 1# 空压机电表（meter-c1）、2# 空压机电表（meter-c2）。`,
     sources: [{ label: '站点总览', at: NOW },
-      src('历史数据', [DEV(1)], [{ point: 'meter-c1:p_total', device: METER(1), name: '有功功率', unit: 'kW', values: [V('avg', 33.5), V('max', 41.2)] }, { point: 'site:p_tank', device: null, name: '储气罐压力', unit: 'MPa', values: [V('min', 0.612), V('max', 0.748)] }], TO),
+      src('历史数据', [DEV(1)], [{ point: 'meter-c1:p_total', device: METER(1), of: DEV(1), name: '有功功率', unit: 'kW', values: [V('avg', 33.5), V('max', 41.2)] }, { point: 'site:p_tank', device: null, name: '储气罐压力', unit: 'MPa', values: [V('min', 0.612), V('max', 0.748)] }], TO),
       src('按日汇总', [DEV(1), DEV(2)], [kwh(1, 805), kwh(2, 513), site(1392)], TO), src('按日汇总', [DEV(1), DEV(2)], [kwh(1, 790), kwh(2, 520), site(1388)], TO0),
       { label: '告警记录', ...TO, count: 2 }] }],
   ['露点', { answer: '这次没有查到可用的数据，不给数字结论；请换个说法或稍后再问', sources: [] }],

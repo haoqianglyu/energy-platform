@@ -156,6 +156,8 @@ const ready = computed(() => !busy.value && !tray.uploading.value && !tray.faile
 const box = ref(null)
 watch(text, () => nextTick(() => { const el = box.value; if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight}px` } }))
 
+const freeUrls = () => turns.value.flatMap((t) => t.files).forEach((f) => { if (f.url?.startsWith('blob:')) URL.revokeObjectURL(f.url) })
+
 function submit() {
   if (!ready.value) return
   const q = text.value.trim() || FILE_ONLY_TEXT
@@ -183,13 +185,13 @@ watch(open, (v) => {
   if (t?.id && OPEN.includes(t.status)) { stop(); tick(t, gen, Date.now() >= t.deadline) }
   scroll()
 })
-watch(site, () => { stop(); turns.value = []; text.value = ''; tray.clear(); view.value = null })
+watch(site, () => { stop(); freeUrls(); turns.value = []; text.value = ''; tray.clear(); view.value = null })
 watch(canFile, (v) => { if (!v) { tray.clear(); dragging.value = false } })
 watch(on, (v) => {
   if (!v) open.value = false
   document.body.classList.toggle('has-ai-fab', !!v)
 }, { immediate: true })
-onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear(); document.body.classList.remove('has-ai-fab') })
+onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear(); freeUrls(); document.body.classList.remove('has-ai-fab') })
 </script>
 
 <template>

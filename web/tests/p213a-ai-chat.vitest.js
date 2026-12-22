@@ -238,13 +238,17 @@ test('来源的链接：曲线带准确起止和测点（最多 6 个、2 种单
   const day = { start: '2026-12-10 00:00', end: '2026-12-11 00:00' }
   expect(L({ label: '历史数据', points: ['a:p'], ...day }).to).toEqual({ path: '/history', query: { points: 'a:p', start: '1796832000000', end: '1796918400000' } })
   expect(L({ label: '实时数据', points: ['a:p'], at: '2026-12-11 09:30' }).to.query).toEqual({ points: 'a:p', range: '1h' })
+  const old = Date.parse('2026-12-11T07:00:00+08:00')   // 一小时前的实时数据：前后各半小时，不是现在的「近 1 小时」
+  expect(L({ label: '实时数据', points: ['a:p'], at: '2026-12-11 07:00' }).to.query).toEqual({ points: 'a:p', start: String(old - 1800e3), end: String(old + 1800e3) })
   const items = ['kW', 'MPa', '℃', 'kW'].map((unit, i) => ({ point: `p${i}`, unit }))
   expect(L({ label: '历史数据', points: ['p0', 'p1', 'p2', 'p3'], items, ...day }).to.query.points).toBe('p0,p1,p3')
   expect(L({ label: '历史数据', points: [1, 2, 3, 4, 5, 6, 7].map((i) => `x${i}`), ...day }).to.query.points.split(',')).toHaveLength(6)
   const e = { label: '按日汇总', points: ['m:energy_imp_kwh'], ...day }
-  expect(L(e).to.path).toBe('/energy')
+  expect(L(e).to).toEqual({ path: '/energy', query: { start: '2026-12-10', end: '2026-12-10' } })
   expect(L(e, (n) => n !== 'energy').to.path).toBe('/history')
   expect(L({ label: '告警记录', ...day }).to.query).toEqual({ status: 'all', since: '7' })
+  const since = (start) => L({ label: '告警记录', start, end: '2026-12-11 10:00' })?.to.query.since   // 按日历天数：今天 / 6 天前 / 7 天前（虽然不满 7×24 小时）
+  expect(['2026-12-11 00:00', '2026-12-10 23:00', '2026-12-05 00:00', '2026-12-04 12:00', '2026-11-11 23:00'].map(since)).toEqual(['1', '7', '7', '30', undefined])
   expect(L({ label: '告警记录', start: '2026-10-01 00:00', end: '2026-10-02 00:00' })).toBeNull()
   expect(L({ label: '历史数据', points: ['a'], ...day }, () => false)).toBeNull()
   expect(L({ label: '泄漏估算' })).toBeNull()
@@ -259,6 +263,33 @@ test('正文的数和来源对：值和单位都一样才算（按正文的小�
   expect(C.matchSource([{ items: [{ name: '压力', unit: 'MPa', values: [{ value: 0.612 }] }] }], '0.6', 'MPa')).toBeNull()
   expect(C.matchSource([{ items: [{ name: '台', unit: 'kW', values: [{ value: 0.6 }] }] }], '0.6', 'kW')).toBe('0-0')
   expect(C.matchSource(src, '33.5', '')).toBeNull()
+  expect(C.matchSource([{ items: [{ name: '电量', unit: 'kWh', values: [{ value: 805 }] }, { name: '温度', unit: '°C', values: [{ value: 7.5 }] }] }], '805', '度')).toBe('0-0')
+  expect(C.matchSource([{ items: [{ name: '温度', unit: '°C', values: [{ value: 7.5 }] }] }], '7.5', '℃')).toBe('0-0')
+})
+
+test('几行数值一样：按同一句里最近的设备和日期分；分不清、说的是别的设备、是算出来的差或额定值，都不标', () => {
+  const row = (n, v, unit = 'kWh') => ({ point: `m${n}:e`, device: `${n}# 电表（m${n}）`, of: `${n}# 空压机（c${n}）`, name: '电量', unit, values: [{ value: v }] })
+  const day = (d, items) => ({ start: `2026-12-${d} 00:00`, end: `2026-12-${d + 1} 00:00`, items })
+  const src = [day(10, [row(1, 805), row(2, 513), row(10, 805)]), day(9, [row(1, 805), row(2, 520)])]
+  const M = (before, n, u = 'kWh') => C.matchSource(src, n, u, before, NOW)
+  expect(M('昨天 1# 空压机（c1）用了 ', '805')).toBe('0-0')
+  expect(M('昨天 10# 空压机（c10）用了 ', '805')).toBe('0-2')
+  expect(M('1# 空压机昨天 805 kWh，前天 ', '805')).toBe('1-0')
+  expect(M('1# 空压机（c1） 12-09 ', '805')).toBe('1-0')   // 表格：行名 + 列名
+  expect(M('1# 空压机 12月10日 ', '805')).toBe('0-0')
+  expect(M('1# 空压机用了 ', '805')).toBeNull()          // 两天一样，没说哪天
+  expect(M('昨天用了 ', '805')).toBeNull()               // 两台一样，没说哪台
+  expect(M('昨天用了 ', '513')).toBe('0-1')
+  expect(M('昨天 1# 空压机用了 ', '513')).toBeNull()      // 说的是 1#，数是 2# 的
+  expect(M('前天 2# 空压机用了 ', '513')).toBeNull()      // 说的是前天，数是昨天的
+  for (const b of ['比前天多 ', '两台相差 ', '前天比昨天少了 ', '额定功率 ', '铭牌写着 ', '比平时高 ']) expect(M(b, '513')).toBeNull()
+  expect(M('昨天最高 ', '513')).toBe('0-1')
+  // 同一测点同一段时间查了两次：指哪条都对；全站的数前面最近说的是设备时不标
+  expect(C.matchSource([src[0], src[0]], '513', 'kWh', '', NOW)).toBe('0-1')
+  const all = [day(10, [row(1, 805), { point: 'site:e', device: null, name: '电量', unit: 'kWh', values: [{ value: 1392 }] }])]
+  expect(C.matchSource(all, '1,392', 'kWh', '全站昨天 ', NOW)).toBe('0-1')
+  expect(C.matchSource(all, '1,392', 'kWh', '昨天三台共用 ', NOW)).toBe('0-1')
+  expect(C.matchSource(all, '1,392', 'kWh', '1# 空压机昨天 ', NOW)).toBeNull()
 })
 
 test('过程总结', () => {
@@ -283,12 +314,13 @@ test('排版：段落、小标题、两种列表、表格；其余当文字', ()
   expect(parseBlocks('a | b')).toEqual([{ t: 'p', lines: ['a | b'] }])
   const t = '用电 **1,286 kWh**，见 [说明](http://x.test) 和 <b>x</b>，14:00–17:00'
   expect(inline(t).map((x) => x.s).join('')).toBe('用电 1,286 kWh，见 说明 和 <b>x</b>，14:00–17:00')
+  expect(inline('出口 7.5 ℃、7.5°C，50 Hz，71 A').filter((x) => x.n).map((x) => x.u)).toEqual(['℃', '°C', 'Hz', 'A'])
   expect(inline(t).find((x) => x.n)).toEqual({ b: true, s: '1,286 kWh', n: '1,286', u: 'kWh' })
 })
 
 test('正文里的 HTML 不会变成标签；对得上的数点了展开来源', async () => {
-  srv.reply = (id) => base(id, 2, { status: 'done', answer: '功率 39.4 kW，高 6%。<img src=x onerror=alert(1)>',
-    sources: [{ label: '实时数据', devices: ['1#'], points: ['m:p'], at: '2026-12-11 09:30', items: [{ point: 'm:p', device: '1# 电表', name: '有功功率', unit: 'kW', values: [{ agg: 'last', value: 39.4 }] }] }] })
+  srv.reply = (id) => base(id, 2, { status: 'done', answer: '功率 39.4 kW，高 6%，电流 71 A。<img src=x onerror=alert(1)>',
+    sources: [{ label: '实时数据', devices: ['1#'], points: ['m:p'], at: new Date(Date.now() - 60e3).toISOString(), items: [{ point: 'm:p', device: '1# 电表', name: '有功功率', unit: 'kW', values: [{ agg: 'last', value: 39.4 }] }] }] })
   await setup(); await openAndAsk(); await tick(1000)
   expect($('[data-testid=ai-chat-answer] img')).toBeNull()
   expect($$('[data-testid=ai-num]').map((x) => x.textContent)).toEqual(['39.4 kW'])

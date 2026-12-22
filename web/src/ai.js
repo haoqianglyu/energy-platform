@@ -11,7 +11,9 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 const SKIP = String.raw`\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}|\d{1,2}:\d{2}(?::\d{2})?(?:\s*[–~-]\s*\d{1,2}:\d{2}(?::\d{2})?)?|\d{1,2}\s*[–~-]\s*\d{1,2}\s*点|\d{1,2}\s*点|[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_-]+|[A-Za-z]+\d+[A-Za-z0-9]*`
 const NUM = String.raw`\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?`
 // 数字（可带区间 3–4）+ 可选单位；前面不能紧跟字母数字（F12 里的 12 不抓）
-const TOKEN = new RegExp(String.raw`(${SKIP})|(?<![A-Za-z0-9_.,])([-−]?(?:${NUM})(?:\s*[–~-]\s*(?:${NUM}))?)(?![0-9])(\s*(?:万|千)?\s*(?:${UNITS.map(esc).join('|')}))?(?![A-Za-z])`, 'g')
+const token = (units) => new RegExp(String.raw`(${SKIP})|(?<![A-Za-z0-9_.,])([-−]?(?:${NUM})(?:\s*[–~-]\s*(?:${NUM}))?)(?![0-9])(\s*(?:万|千)?\s*(?:${units.map(esc).join('|')}))?(?![A-Za-z])`, 'g')
+const TOKEN = token(UNITS)
+export const TOKEN_CHAT = token(['℃', '°C', 'Hz', ...UNITS, 'A'])   // 问答里多认温度、频率、电流；巡检和日报的单位表要和后端一致，不加
 
 /** 后端 unverified_numbers 的原文（如 "18.2%"、"34 kWh"）统一去空白后比较 */
 const norm = (s) => String(s).replace(/\s+/g, '').replace('−', '-')
@@ -20,13 +22,13 @@ const norm = (s) => String(s).replace(/\s+/g, '').replace('−', '-')
  * 把 AI 正文切成 [{t:'text', s}] / [{t:'num', n, u, bad}]。
  * unverified：后端 checks 给出的、核对不上的数字原文列表（可空）。
  */
-export function splitNumbers(text, unverified = []) {
+export function splitNumbers(text, unverified = [], re = TOKEN) {
   const s = String(text ?? '')
   const bad = new Set((unverified || []).map(norm))
   const out = []
   let last = 0
   const push = (x) => { if (x) { const p = out[out.length - 1]; if (p?.t === 'text') p.s += x; else out.push({ t: 'text', s: x }) } }
-  for (const m of s.matchAll(TOKEN)) {
+  for (const m of s.matchAll(re)) {
     if (m[1]) continue          // 时间 / 编码：按普通文字
     push(s.slice(last, m.index))
     const n = m[2], u = (m[3] || '').trim()

@@ -6,7 +6,7 @@
 ## 2026-12-22 · 问 AI 的来源带测点名称和数值
 
 - `GET /api/sites/{site}/ai/chat/{chat_id}` 的 `sources[]` 多两个字段，只加不改，以前的回答没有：
-  - `items`：`[{point, device, name, unit, values: [{agg, value}]}]`，实时数据、历史数据、按日汇总才有。`device` 是测点自己那台设备的「名称（位号）」，全站测点（`site:*`）为 null；`agg` = `last`（最新）/ `avg` / `max` / `min` / `sum`（这段时间的电量，单位 kWh，单独一项）；`value` 是取位之后的数，和回答里照抄的一样。
+  - `items`：`[{point, device, name, unit, values: [{agg, value}]}]`，实时数据、历史数据、按日汇总才有。`device` 是测点自己那台设备的「名称（位号）」，全站测点（`site:*`）为 null，电表给别的设备计量时多一个 `of`（那台设备）；`agg` = `last`（最新）/ `avg` / `max` / `min` / `sum`（这段时间的电量，单位 kWh，单独一项）；`value` 是取位之后的数，和回答里照抄的一样。
   - `count`：告警记录的条数。
 
 ## 2026-12-22 · 问 AI 找设备更直接

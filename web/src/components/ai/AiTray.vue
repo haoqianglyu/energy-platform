@@ -20,7 +20,7 @@ defineEmits(['remove', 'retry', 'view'])
               </div>
             </div>
           </template>
-          <button v-if="x.retry" type="button" :aria-label="`重试 ${x.name}`" class="flex items-center justify-center rounded-full bg-background/90 text-foreground" :class="x.kind === 'image' ? 'absolute inset-0 m-auto size-7' : 'size-7 shrink-0'" @click="$emit('retry', x)"><RotateCw class="size-3.5" /></button>
+          <button v-if="x.retry" type="button" :aria-label="`重试 ${x.name}`" class="flex items-center justify-center rounded-full bg-background/90 text-foreground max-[600px]:size-10" :class="x.kind === 'image' ? 'absolute inset-0 m-auto size-7' : 'size-7 shrink-0'" @click="$emit('retry', x)"><RotateCw class="size-3.5" /></button>
           <span v-if="x.state === 'up'" class="absolute bottom-0 left-0 h-0.5 bg-primary transition-[width]" :class="x.pct == null && 'w-full animate-pulse'" :style="x.pct == null ? null : { width: `${x.pct}%` }" />
         </div>
         <span v-if="x.kind === 'image' && x.error" class="absolute top-full left-0 text-[11px] max-[600px]:text-xs whitespace-nowrap text-[var(--ui-destructive-ink)]">{{ x.error }}</span>
