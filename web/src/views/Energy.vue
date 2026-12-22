@@ -5,6 +5,7 @@
 // 请求：每类请求一个序号，切范围 / 下钻 / 切项目时旧请求回来直接丢掉；自定义日期改完 400 ms 再查（防抖）。
 // 开关：/api/stations 的 energy_config（store.features，缺字段按关）关着时不发请求、整页换成一句说明；接口仍回 404（列表是旧的）时同样处理。
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import DatePicker from '@/components/form/DatePicker.vue'
 import { stationId, stations, features } from '../store.js'
 import { getEnergyBreakdown, getEnergyTrend } from '../api/client.js'
@@ -84,6 +85,7 @@ watch(() => [anyErr.value, bdLoading.value || trLoading.value], ([e, busy]) => {
 const dataAt = computed(() => [bd.value, tr.value].map((x) => x?.computed_at).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0])
 
 function pickRange(k) {
+  if (k !== 'custom') dropQuery()
   rk.value = k
   clearTimeout(timer)
   if (k !== 'custom') applied.value = { key: k }
@@ -91,8 +93,29 @@ function pickRange(k) {
 }
 function schedule() {   // 自定义：日期停手 400 ms、合法了才查
   clearTimeout(timer)
-  timer = setTimeout(() => { if (rk.value === 'custom' && !cErr.value) applied.value = { key: 'custom', start: cStart.value, end: cEnd.value } }, DEBOUNCE_MS)
+  timer = setTimeout(() => {
+    const a = applied.value
+    if (rk.value !== 'custom' || cErr.value || (a.key === 'custom' && a.start === cStart.value && a.end === cEnd.value)) return   // 和现在的一样（地址带来的）不重取
+    if (cStart.value !== route?.query.start || cEnd.value !== route?.query.end) dropQuery()
+    applied.value = { key: 'custom', start: cStart.value, end: cEnd.value }
+  }, DEBOUNCE_MS)
 }
+// 地址带 start / end（日期）= 自定义那几天：问答的来源点过来
+const route = useRoute(), router = useRouter()
+/** 自己换了范围：地址里的日期就不算了，去掉，再点同一条来源才有反应 */
+function dropQuery() {
+  if (!route?.query.start && !route?.query.end) return
+  const { start: _s, end: _e, ...rest } = route.query
+  router.replace({ query: rest })
+}
+function fromQuery() {
+  const { start, end } = route?.query || {}
+  if (!start || !end || customError(start, end)) return
+  rk.value = 'custom'; cStart.value = start; cEnd.value = end
+  applied.value = { key: 'custom', start, end }
+}
+fromQuery()
+watch(() => [route?.query.start, route?.query.end].join('|'), fromQuery)
 watch([cStart, cEnd], () => { if (rk.value === 'custom') schedule() })
 watch(applied, reload)
 watch(() => features.value.energy, (v) => { gone.value = false; if (v) reload() })

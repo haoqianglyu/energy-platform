@@ -11,8 +11,8 @@ vi.mock('../src/api/client.js', async (orig) => ({
   getTwinLive: () => (api.live ? Promise.resolve(api.live) : Promise.reject(new Error('断'))),
   getAiLatest: () => (api.ai ? Promise.resolve(api.ai) : api.never()), getAiPatrols: api.never, getRuns: api.never, getStations: api.never, getOverview: api.never,
   getRealtime: () => Promise.resolve(api.rt),
-  getHistoryPoints: () => Promise.resolve({ groups: [{ device: 'm', name: '表', points: [{ id: 'm:p_total', name: '功率', unit: 'kW' }] }] }),
-  getHistory: () => { api.history++; return Promise.resolve({ start_ms: Date.now() - 3600e3, end_ms: Date.now(), bucket_s: 0, series: [] }) },
+  getHistoryPoints: () => Promise.resolve({ groups: [{ device: 'm', name: '表', points: [{ id: 'm:p_total', name: '功率', unit: 'kW' }, { id: 'm:p_a', name: 'A 相功率', unit: 'kW' }] }] }),
+  getHistory: (...a) => { api.history++; api.asked = a; return Promise.resolve({ start_ms: Date.now() - 3600e3, end_ms: Date.now(), bucket_s: 0, series: [] }) },
   getAlarms: () => Promise.resolve(api.alarms),
 }))
 vi.mock('echarts/core', () => ({ use() {}, init: () => ({ setOption() {}, dispose() {}, resize() {}, on() {}, getZr: () => ({ on() {} }) }) }))
@@ -123,6 +123,22 @@ it('历史曲线：近 1 h 停 6 分钟变黄，点一下重取；近 7 天不�
   expect(api.history).toBe(n + 1)
   expect(badges()).toEqual([['0 秒前', 'ok']])
   app.unmount()
+  // 地址带 start / end = 自定义范围（问答的来源点过来）；留在这一页再点另一条，照新的来
+  await at('/history?points=m:p_total&start=1796832000000&end=1796918400000', History)
+  expect(api.asked.slice(1)).toEqual([['m:p_total'], { start: 1796832000000, end: 1796918400000 }])
+  expect(app.vm.$route.query).toEqual({ points: 'm:p_total', start: '1796832000000', end: '1796918400000' })
+  await app.vm.$router.push('/history?points=m:p_total&range=1h'); await settle()
+  expect(api.asked[2]).toEqual({ range: '1h' })
+  expect(app.vm.$route.query).toEqual({ points: 'm:p_total', range: '1h' })
+  // 换的是测点：时间一样、时间也变、连点两条，都只按最后那条取一次，不会把旧测点写回地址
+  for (const to of [['/history?points=m:p_a&range=1h'], ['/history?points=m:p_total&start=1796832000000&end=1796918400000'], ['/history?points=m:p_total&range=1h', '/history?points=m:p_a&start=1796832000000&end=1796918400000']]) {
+    const k = api.history
+    to.slice(0, -1).forEach((x) => app.vm.$router.push(x)); await app.vm.$router.push(to.at(-1)); await settle()
+    const q = Object.fromEntries(new URLSearchParams(to.at(-1).split('?')[1]))
+    expect(app.vm.$route.query).toEqual(q)
+    expect(api.asked[1]).toEqual([q.points])
+    expect(api.history).toBe(k + 1)
+  }
   await at('/history?range=7d&points=m:p_total', History)
   expect(api.history).toBeGreaterThan(n + 1)
   expect(badges()).toEqual([])

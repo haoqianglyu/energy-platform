@@ -35,9 +35,9 @@ const bds = () => ctl.calls.filter((c) => c[0] === 'bd').map((c) => c[2])
 const deferred = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b }); return { p, res, rej } }
 const mounted = []
 let router
-async function mountEnergy(stubs = {}) {
+async function mountEnergy(stubs = {}, path = '/energy') {
   router = createRouter({ history: createMemoryHistory(), routes: NAV.map((n) => ({ path: n.path, name: n.name, component: { render: () => h('main', n.title) }, meta: { title: n.title, nav: n } })) })
-  router.push('/energy'); await router.isReady()
+  router.push(path); await router.isReady()
   const w = mount(Energy, { attachTo: document.body, global: { plugins: [router], stubs: { EnergyChart: true, ...stubs } } })
   mounted.push(w); await settle(); return w
 }
@@ -51,6 +51,22 @@ beforeEach(() => {
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })
 })
 afterEach(() => { vi.useRealTimers(); while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; stations.value = null; stationId.value = null })
+
+test('地址带 start / end：打开就是那几天；留在这页再点一条照新的来；日期不对当没带', async () => {
+  const w = await mountEnergy({}, '/energy?start=2026-12-10&end=2026-12-10')
+  expect(bds()).toEqual([expect.objectContaining({ start: '2026-12-10', end: '2026-12-10' })])
+  await w.vm.$router.push('/energy?start=2026-12-08&end=2026-12-09'); await settle()
+  expect(bds().at(-1)).toMatchObject({ start: '2026-12-08', end: '2026-12-09' })
+  await new Promise((r) => setTimeout(r, 450)); await settle()
+  expect(bds()).toHaveLength(2)   // 日期框跟着变，不再多取一次
+  await T(w, 'er-today').trigger('click'); await settle()
+  expect(router.currentRoute.value.query).toEqual({})
+  await w.vm.$router.push('/energy?start=2026-12-08&end=2026-12-09'); await settle()   // 看过别的，再点同一条来源
+  expect(bds().at(-1)).toMatchObject({ start: '2026-12-08', end: '2026-12-09' })
+  ctl.calls = []
+  await mountEnergy({}, '/energy?start=2026-12-10&end=x')
+  expect(bds()[0].start).toBeUndefined()
+})
 
 describe('菜单（模块 + ENERGY_CONFIG）', () => {
   test('开通能源管理且开关开：「能源管理」组出现、里面是用能分析；只开设备运维不出；开关没确认 / 关也不出', () => {

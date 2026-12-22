@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-22 · 问 AI 的来源带测点名称和数值
+
+- `GET /api/sites/{site}/ai/chat/{chat_id}` 的 `sources[]` 多两个字段，只加不改，以前的回答没有：
+  - `items`：`[{point, device, name, unit, values: [{agg, value}]}]`，实时数据、历史数据、按日汇总才有。`device` 是测点自己那台设备的「名称（位号）」，全站测点（`site:*`）为 null；`agg` = `last`（最新）/ `avg` / `max` / `min` / `sum`（这段时间的电量，单位 kWh，单独一项）；`value` 是取位之后的数，和回答里照抄的一样。
+  - `count`：告警记录的条数。
+
 ## 2026-12-22 · 问 AI 找设备更直接
 
 - `GET /api/sites/{site}/devices/find`：形状不变，判断变了。说了设备类型（空压机、冷机、水泵……）时只给这类设备，不给计量它的电表；全站该类型只有一台、或只说编号而只有一台对得上时 `unique`（以前 `ambiguous`）。编号对不上的照旧 `ambiguous`。

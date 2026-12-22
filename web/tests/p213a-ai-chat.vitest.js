@@ -1,10 +1,11 @@
-// P2-13a 看板 AI 问答抽屉（假接口，不调模型）：开关关 / 非平台管理员时什么都不渲染；步骤逐行追加；need_pick 点选后带 pick_from 重问；
-// 数据来源单独一块；failed / refused / 429 固定说明，不显示原始错误；轮询 1 秒一次、最多 240 秒、关抽屉停。
+// P2-13a 看板 AI 问答抽屉（假接口，不调模型）：开关关 / 非平台管理员时什么都不渲染；只显示当前一步；need_pick 点选后带 pick_from 重问；
+// 来源一行、默认收着；failed / refused / 429 固定说明，不显示原始错误；轮询 1 秒一次、最多 240 秒、关抽屉停。
 import { test, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
-const srv = vi.hoisted(() => ({ posts: [], gets: [], reply: null, postErr: null, seq: 100 }))
+const srv = vi.hoisted(() => ({ go: [], posts: [], gets: [], reply: null, postErr: null, seq: 100 }))
+vi.mock('vue-router', async (orig) => ({ ...(await orig()), useRouter: () => ({ push: (to) => srv.go.push(to) }) }))
 vi.mock('../src/api/client.js', async (orig) => ({
   ...(await orig()),
   postAiChat: async (site, body) => {
@@ -14,6 +15,7 @@ vi.mock('../src/api/client.js', async (orig) => ({
     if (srv.postErr) throw srv.postErr
     return { id: ++srv.seq, status: 'queued', created_at: srv.noCreated ? undefined : created }
   },
+  uploadAiFile: async () => srv.upload.shift()(),
   getAiChat: async (site, id) => {
     srv.gets.push({ site, id })
     return srv.reply(id, srv.gets.filter((g) => g.id === id).length)
@@ -46,12 +48,37 @@ async function openAndAsk(q = '3 号车间空压机昨天用了多少电') {
 beforeEach(() => {
   animate = Element.prototype.animate; Element.prototype.animate = undefined   // 同 sheet-motion：motion 走 JS 动画
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-  Object.assign(srv, { posts: [], gets: [], postErr: null, hold: null, noCreated: false, seq: 100, reply: (id, n) => base(id, n) })
+  Object.assign(srv, { go: [], posts: [], gets: [], postErr: null, hold: null, noCreated: false, seq: 100, reply: (id, n) => base(id, n) })
 })
 afterEach(() => {
   w?.unmount(); w = null; document.body.innerHTML = ''
   vi.useRealTimers(); Element.prototype.animate = animate
   stations.value = null; stationId.value = null
+})
+
+test('后端给了模型的思考文字：过程里多一段「思考过程」，默认收着，点开是纯文本；没给就没有这一段', async () => {
+  let thinking = '先看 1# 的功率\n<b>再比</b>昨天'
+  srv.reply = (id) => base(id, 5, { status: 'done', finished_at: '2026-12-11T10:00:09+08:00', answer: '功率 39.4 kW。', thinking })
+  await setup(); await openAndAsk(); await tick(1000)
+  expect(document.body.textContent).not.toContain('思考过程')            // 过程收着时不露
+  $('[data-testid=ai-chat-process-toggle]').click(); await settle()
+  expect($('[data-testid=ai-chat-thinking]').textContent.trim()).toBe('思考过程')
+  $('[data-testid=ai-chat-thinking-toggle]').click(); await settle()
+  expect($('[data-testid=ai-chat-thinking] p').textContent).toBe(thinking)
+  expect($('[data-testid=ai-chat-thinking] b')).toBeNull()
+  expect($('[data-testid=ai-chat-answer]').textContent).not.toContain('再比')
+  for (thinking of [undefined, null, '  ', { a: 1 }]) {
+    w.unmount(); document.body.innerHTML = ''; srv.gets = []
+    await setup(); await openAndAsk(); await tick(1000)
+    $('[data-testid=ai-chat-process-toggle]').click(); await settle()
+    expect($$('[data-testid=ai-chat-steps] li')).toHaveLength(5)
+    expect($('[data-testid=ai-chat-thinking]')).toBeNull()
+  }
+})
+
+test('来源：全站测点的名称自己带「全站」时不重复写', () => {
+  expect(C.sourceItems({ items: [{ device: null, name: '全站总功率' }, { device: null, name: '储气罐压力' }, { device: '1#（c1）', name: '功率' }] }).map((x) => x.name))
+    .toEqual(['全站总功率', '全站 储气罐压力', '1#（c1） 功率'])
 })
 
 test.each([[{}], [{ ai_chat: false }], [{ ai_chat: 'true' }], [{ ai_chat: 1 }]])('开关关 / 非平台管理员（%o）：什么都不渲染，也不发请求', async (extra) => {
@@ -61,10 +88,10 @@ test.each([[{}], [{ ai_chat: false }], [{ ai_chat: 'true' }], [{ ai_chat: 1 }]])
   expect(srv.posts.length + srv.gets.length).toBe(0)
 })
 
-test('只认 ai_chat === true：出按钮；问一句 → 步骤逐行追加 → done，数据来源单独一块，不显示模型原始内容', async () => {
-  srv.reply = (id, n) => (n < 6 ? base(id, n) : base(id, 5, { status: 'done', answer: '1 号空压机（ac-01）昨天用电 1,286 kWh。',
+test('只认 ai_chat === true：出按钮；问一句 → 过程只有一行、原地换字 → done，过程和来源各收成一行，不显示模型原始内容', async () => {
+  srv.reply = (id, n) => (n < 6 ? base(id, n) : base(id, 5, { status: 'done', finished_at: '2026-12-11T10:00:01+08:00', answer: '1 号空压机（ac-01）昨天用电 1,286 kWh。',
     sources: [{ label: '历史数据', devices: ['1 号空压机（ac-01）'], points: ['ac-01:energy_kwh'], start: '2026-12-10 00:00', end: '2026-12-11 00:00' }],
-    tools: [{ name: 'get_history', args: { thinking: '模型原始思考XYZ' } }], thinking: '模型原始思考XYZ' }))
+    tools: [{ name: 'get_history', args: { thinking: '模型原始思考XYZ' } }] }))
   await setup()
   expect($('[data-testid=ai-chat-open]').textContent).toContain('问 AI')
   await openAndAsk()
@@ -73,16 +100,21 @@ test('只认 ai_chat === true：出按钮；问一句 → 步骤逐行追加 →
   expect(srv.posts[0].body).toMatchObject({ question: '3 号车间空压机昨天用了多少电' })
   expect(srv.posts[0].body.session_id).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
   for (let n = 1; n <= 5; n++) {
-    expect($$('[data-testid=ai-chat-steps] li').map((li) => li.textContent.replace(/^[·✓]/, ''))).toEqual(STEPS.slice(0, n))
+    expect($$('[data-testid=ai-chat-live]')).toHaveLength(1)
+    expect($('[data-testid=ai-chat-live] [role=status]').textContent).toBe(STEPS[n - 1])
     await tick(1000)
   }
   expect($('[data-testid=ai-chat-turn]').dataset.status).toBe('done')
   expect($('[data-testid=ai-chat-answer]').textContent).toBe('1 号空压机（ac-01）昨天用电 1,286 kWh。')
-  const src = $('[data-testid=ai-chat-sources]').textContent
-  expect(src).toContain('数据来源')
-  expect(src).toContain('历史数据：1 号空压机（ac-01），2026-12-10 00:00 – 2026-12-11 00:00')
-  expect(src).toContain('ac-01:energy_kwh')
-  expect($('[data-testid=ai-chat-answer]').textContent).not.toContain('数据来源')
+  expect($('[data-testid=ai-chat-live]')).toBeNull()
+  expect($('[data-testid=ai-chat-process]').textContent).toContain('查了 1 台设备、1 个测点 · ')
+  expect($('[data-testid=ai-chat-steps]')).toBeNull()                 // 默认收着
+  expect($('[data-testid=ai-chat-sources]').textContent).toBe('来源 1 项')
+  $('[data-testid=ai-chat-process-toggle]').click(); $('[data-testid=ai-chat-sources-toggle]').click(); await settle()
+  expect($$('[data-testid=ai-chat-steps] li').map((li) => li.textContent)).toEqual(['识别问题', '找设备', '查「1 号空压机（ac-01）」的数据', '汇总', '生成回答'])
+  expect($('[data-testid=ai-source]').textContent).toContain('历史数据 · 12-10 全天')
+  expect($('[data-testid=ai-source]').textContent).toContain('1 号空压机（ac-01） · 1 个测点')   // 后端没给 items：不显示测点编号
+  expect(document.body.textContent).not.toContain('ac-01:energy_kwh')
   expect(document.body.textContent).not.toContain('模型原始思考')
   const n = srv.gets.length
   await tick(5000)
@@ -102,7 +134,7 @@ test('need_pick：候选显示名称（位号）、区域、类型；点选后�
   $('[data-testid=ai-pick-12]').click(); await settle()
   expect(srv.posts[1].body).toMatchObject({ question: '空压机昨天怎么样', pick_from: 101, picked_device_id: 12, session_id: srv.posts[0].body.session_id })
   expect($$('[data-testid=ai-chat-candidates] button').every((b) => b.disabled)).toBe(true)
-  expect($$('[data-testid=ai-chat-turn]')[1].textContent).toContain('选了：2 号空压机（ac-02）')
+  expect($$('[data-testid=ai-chat-turn]')[1].querySelector('[data-testid=ai-chat-question]').textContent).toBe('2 号空压机（ac-02）')
 })
 
 test('need_pick：同名的候选把区域提到第一行；没有完全对得上的给另一句说明（只认固定句）', async () => {
@@ -189,11 +221,128 @@ test('换站：清空对话、停轮询，新问题发到新站', async () => {
   expect(srv.posts.at(-1).site).toBe('st-b')
 })
 
-test('数据来源的时间：站本地「YYYY-MM-DD HH:MM」原样；带时区的按北京时间', async () => {
-  const { sourceTime } = await import('../src/components/ai/chat.js')
-  expect(sourceTime({ start: '2026-12-10 00:00', end: '2026-12-11 00:00' })).toBe('2026-12-10 00:00 – 2026-12-11 00:00')
-  expect(sourceTime({ at: '2026-12-11T01:30:00+00:00' })).toBe('2026-12-11 09:30')
-  expect(sourceTime({ label: '站点总览' })).toBe('')
+const C = await import('../src/components/ai/chat.js')
+const NOW = Date.parse('2026-12-11T10:00:00+08:00')
+test('来源的时间：整天、同一天、跨天、某一刻；带时区的按北京时间；不是今年带年份', () => {
+  const T = (s) => C.sourceTime(s, NOW)
+  expect(T({ start: '2026-12-10 00:00', end: '2026-12-11 00:00' })).toBe('12-10 全天')
+  expect(T({ start: '2026-12-10 14:00', end: '2026-12-10 17:00' })).toBe('12-10 14:00–17:00')
+  expect(T({ start: '2026-12-09 00:00', end: '2026-12-11 00:00' })).toBe('12-09 00:00 – 12-11 00:00')
+  expect(T({ at: '2026-12-11T01:30:00+00:00' })).toBe('12-11 09:30')
+  expect(T({ at: '2025-12-31 09:30' })).toBe('2025-12-31 09:30')
+  expect(T({ label: '站点总览' })).toBe('')
+})
+
+test('来源的链接：曲线带准确起止和测点（最多 6 个、2 种单位）；电量去用能分析；告警按能盖住的天数；去不了的页不给', () => {
+  const L = (s, can) => C.sourceLink(s, can, NOW)
+  const day = { start: '2026-12-10 00:00', end: '2026-12-11 00:00' }
+  expect(L({ label: '历史数据', points: ['a:p'], ...day }).to).toEqual({ path: '/history', query: { points: 'a:p', start: '1796832000000', end: '1796918400000' } })
+  expect(L({ label: '实时数据', points: ['a:p'], at: '2026-12-11 09:30' }).to.query).toEqual({ points: 'a:p', range: '1h' })
+  const old = Date.parse('2026-12-11T07:00:00+08:00')   // 一小时前的实时数据：前后各半小时，不是现在的「近 1 小时」
+  expect(L({ label: '实时数据', points: ['a:p'], at: '2026-12-11 07:00' }).to.query).toEqual({ points: 'a:p', start: String(old - 1800e3), end: String(old + 1800e3) })
+  const items = ['kW', 'MPa', '℃', 'kW'].map((unit, i) => ({ point: `p${i}`, unit }))
+  expect(L({ label: '历史数据', points: ['p0', 'p1', 'p2', 'p3'], items, ...day }).to.query.points).toBe('p0,p1,p3')
+  expect(L({ label: '历史数据', points: [1, 2, 3, 4, 5, 6, 7].map((i) => `x${i}`), ...day }).to.query.points.split(',')).toHaveLength(6)
+  const e = { label: '按日汇总', points: ['m:energy_imp_kwh'], ...day }
+  expect(L(e).to).toEqual({ path: '/energy', query: { start: '2026-12-10', end: '2026-12-10' } })
+  expect(L(e, (n) => n !== 'energy').to.path).toBe('/history')
+  expect(L({ label: '告警记录', ...day }).to.query).toEqual({ status: 'all', since: '7' })
+  const since = (start) => L({ label: '告警记录', start, end: '2026-12-11 10:00' })?.to.query.since   // 按日历天数：今天 / 6 天前 / 7 天前（虽然不满 7×24 小时）
+  expect(['2026-12-11 00:00', '2026-12-10 23:00', '2026-12-05 00:00', '2026-12-04 12:00', '2026-11-11 23:00'].map(since)).toEqual(['1', '7', '7', '30', undefined])
+  expect(L({ label: '告警记录', start: '2026-10-01 00:00', end: '2026-10-02 00:00' })).toBeNull()
+  expect(L({ label: '历史数据', points: ['a'], ...day }, () => false)).toBeNull()
+  expect(L({ label: '泄漏估算' })).toBeNull()
+})
+
+test('过程总结', () => {
+  const P = (o) => C.processText({ steps: [{ text: '正在识别问题' }, { text: '正在查「1# 空压机（c1）」的数据' }], answer: '', candidates: [], sources: [], note: null, ...o })
+  expect(P({ status: 'failed', note: 'x' })).toBe('出错了，停在「查数据」这一步')
+  expect(P({ status: 'timeout', note: 'x', steps: [] })).toBe('出错了')
+  expect(P({ status: 'need_pick', candidates: [1, 2, 3] })).toBe('找到 3 台可能的设备')
+  expect(P({ status: 'done', answer: '这次没有查到可用的数据，不给数字结论' })).toBe('没有取到数据')
+  expect(P({ status: 'done', answer: '在报表页导出' })).toBe('2 步')
+  expect(P({ status: 'done', sources: [{ label: '站点总览' }, { label: '告警记录' }] })).toBe('查了站点总览、告警记录')
+  expect(P({ status: 'done', sources: [{ devices: ['a'], points: ['p', 'q'] }, { kind: 'attachment' }] })).toBe('看了 1 个附件、查了 1 台设备、2 个测点')
+  expect(P({ status: 'refused', note: 'x' })).toBe('')
+  expect(C.secs(65_000)).toBe('1 分 05 秒')
+})
+
+const { parseBlocks, inline } = await import('../src/components/ai/markdown.js')
+test('排版：段落、小标题、两种列表、表格；其余当文字', () => {
+  const b = parseBlocks('第一行\n第二行\n\n**依据**\n- 甲\n- 乙\n\n1. 一\n2. 二\n\n| 设备 | 昨天 | 说明 |\n| --- | ---: | --- |\n| 1# | 805 kWh | 正常 |\n| 2# | −1.3% |\n\n## 结尾\n5.5 kW 不是列表')
+  expect(b.map((x) => x.t)).toEqual(['p', 'h', 'ul', 'ol', 'table', 'h', 'p'])
+  expect(b[0].lines).toEqual(['第一行', '第二行'])
+  expect(b[4]).toMatchObject({ head: ['设备', '昨天', '说明'], rows: [['1#', '805 kWh', '正常'], ['2#', '−1.3%', '']], num: [false, true, false] })
+  expect(parseBlocks('a | b')).toEqual([{ t: 'p', lines: ['a | b'] }])
+  const t = '用电 **1,286 kWh**，见 [说明](http://x.test) 和 <b>x</b>，14:00–17:00'
+  expect(inline(t).map((x) => x.s).join('')).toBe('用电 1,286 kWh，见 说明 和 <b>x</b>，14:00–17:00')
+  expect(inline(t).find((x) => x.b)).toEqual({ b: true, s: '1,286 kWh' })
+})
+
+test('正文里的 HTML 不会变成标签；数字是普通文字，点「来源」看测点和数值', async () => {
+  srv.reply = (id) => base(id, 2, { status: 'done', answer: '功率 39.4 kW，高 6%，电流 71 A。<img src=x onerror=alert(1)>',
+    sources: [{ label: '实时数据', devices: ['1#'], points: ['m:p'], at: new Date(Date.now() - 60e3).toISOString(), items: [{ point: 'm:p', device: '1# 电表', name: '有功功率', unit: 'kW', values: [{ agg: 'last', value: 39.4 }] }] }] })
+  await setup(); await openAndAsk(); await tick(1000)
+  expect($('[data-testid=ai-chat-answer] img')).toBeNull()
+  expect($$('[data-testid=ai-chat-answer] button')).toHaveLength(0)
+  $('[data-testid=ai-chat-sources-toggle]').click(); await settle()
+  expect($('[data-testid=ai-source] li').textContent).toBe('1# 电表 有功功率39.4 kW')
+  $('[data-testid=ai-source-link]').click(); await settle()
+  expect(srv.go).toEqual([{ path: '/history', query: { points: 'm:p', range: '1h' } }])
+  $('[data-testid=ai-chat-open]').click(); await settle()
+  expect($$('[data-testid=ai-chat-turn]')).toHaveLength(1)   // 回来对话还在
+})
+
+test('出错有「重新问」，同一个问题再发一次；被拦下的没有', async () => {
+  srv.reply = (id) => base(id, 3, { status: 'failed', fail_reason: 'internal' })
+  await setup(); await openAndAsk('功率多少'); await tick(1000)
+  srv.reply = (id) => base(id, 1, { status: 'refused', refuse_reason: 'out_of_scope' })
+  $('[data-testid=ai-chat-again]').click(); await settle()
+  expect(srv.posts.map((p) => p.body.question)).toEqual(['功率多少', '功率多少'])
+  await tick(1000)
+  expect($$('[data-testid=ai-chat-turn]')[1].dataset.status).toBe('refused')
+  expect($$('[data-testid=ai-chat-again]')).toHaveLength(1)
+})
+
+test('附件开关只认 ai_chat_files === true：关着没有入口，粘贴和拖放都不处理', async () => {
+  const { features } = await import('../src/store.js')
+  for (const v of [undefined, false, 1, 'true']) { stations.value = ST({ ai_chat: true, ai_chat_files: v }); expect(features.value.aiChatFiles).toBe(false) }
+  await setup()
+  $('[data-testid=ai-chat-open]').click(); await settle()
+  expect($('[data-testid=ai-file-add]')).toBeNull()
+  expect($('[data-testid=ai-file-input]')).toBeNull()
+  const e = new Event('paste', { bubbles: true, cancelable: true }); e.clipboardData = { files: [new File(['x'], 'a.png', { type: 'image/png' })] }
+  $('[data-testid=ai-chat-input]').dispatchEvent(e)
+  const d = new Event('dragover', { bubbles: true, cancelable: true }); d.dataTransfer = { types: ['Files'] }
+  $('[data-testid=ai-chat]').dispatchEvent(d); await settle()
+  expect(d.defaultPrevented).toBe(false)
+  expect($('[data-testid=ai-tray]')).toBeNull()
+  expect($('[data-testid=ai-drop]')).toBeNull()
+})
+
+test('附件：传好才能发，带上编号；传不上去的挡住发送；超个数、类型、大小', async () => {
+  URL.createObjectURL = () => 'blob:x'; URL.revokeObjectURL = () => {}
+  await setup({ ai_chat: true, ai_chat_files: true })
+  $('[data-testid=ai-chat-open]').click(); await settle()
+  const paste = (...files) => { const e = new Event('paste', { bubbles: true }); e.clipboardData = { files }; $('[data-testid=ai-chat-input]').dispatchEvent(e) }
+  const F = (name, type = '', size = 10) => Object.defineProperty(new File(['x'], name, { type }), 'size', { value: size })
+  srv.upload = [() => ({ id: 'f-1' }), () => { throw Object.assign(new Error('x'), { status: 500 }) }]
+  paste(F('铭牌.png', 'image/png')); await settle()
+  expect($('[data-testid=ai-chat-send]').disabled).toBe(false)      // 只有附件也能发
+  paste(F('点表.xlsx')); await settle()
+  expect($('[data-testid=ai-chat-send]').disabled).toBe(true)
+  expect(document.body.textContent).toContain('有附件没传上去')
+  $('[aria-label="移除 点表.xlsx"]').click(); await settle()
+  $('[data-testid=ai-chat-send]').click(); await settle()
+  expect(srv.posts[0].body).toMatchObject({ question: '看看这个附件', attachments: ['f-1'] })
+  expect($('[data-testid=ai-tray]')).toBeNull()
+  expect($('[data-testid=ai-files] img')).not.toBeNull()
+  paste(...[1, 2, 3, 4, 5, 6].map((i) => F(`${i}.exe`))); await settle()
+  expect($('[data-testid=ai-tray]').textContent).toContain('最多 4 个，有 2 个没有添加')
+  expect(C.fileProblem(F('a.exe'))).toBe('不支持这种文件')
+  expect(C.fileProblem(F('a.svg', 'image/svg+xml'))).toBe('不支持这种文件')
+  expect(C.fileProblem(F('a.xlsx', '', 9 * 1048576))).toBe('超过 8 MB')
+  expect(C.fileProblem(F('a.jpg', 'image/jpeg', 9 * 1048576))).toBe('')
 })
 
 test('一直开着：1 秒一次，到建任务起 240 秒整不再发 GET', async () => {

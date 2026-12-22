@@ -510,7 +510,9 @@ class ChatOut(BaseModel):
     picked_device_id: int | None = Field(description="点选的设备")
     answer: str | None = Field(description="回答（done / refused 时有）")
     candidates: list[dict] | None = Field(description="候选设备（need_pick 时有）")
-    sources: list[dict] | dict | None = Field(description="数据来源（由程序汇总，不在 answer 里）")
+    sources: list[dict] | dict | None = Field(
+        description="数据来源（由程序汇总，不在 answer 里）：{label, devices?, points?, items?, count?, start?, end?, at?}。items 是每个测点的名称和给模型看的数："
+                    "{point, device（名称（位号），全站测点为 null）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数")
     steps: list[ChatStep] = Field(description="步骤进度，按时间先后；轮询时逐行追加")
     fail_reason: Literal["queue_timeout", "timeout", "internal"] | None = Field(description="failed 的原因码")
     refuse_reason: Literal["cost_cap", "out_of_scope"] | None = Field(description="refused 的原因码：cost_cap 本站当日费用已到上限 / "

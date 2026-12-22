@@ -124,10 +124,10 @@ export const PAGES = [
   // AI 问答抽屉（P2-13a）：CHAT = 模拟 AI_CHAT 开且是平台管理员（mock.js mockStations 读 newco.mockAiChat）；问题里的关键词决定假数据走哪条路（mockAiChat.js）。
   // 标准视口之外加 360 宽（viewports 是替换，所以把标准的也列上）；手机上抽屉全屏，strict 量整个抽屉
   { app: 'board', path: '/', name: '看板 总览·AI 问答按钮', storage: CHAT, ready: '[data-testid=ai-chat-open]', viewports: V360 },
-  ...[['提问中', '3 号车间昨天用了多少电', '[data-testid=ai-chat-steps] li'], ['候选点选', '空压机昨天用了多少电', '[data-testid=ai-chat-candidates]'],
+  ...[['提问中', '3 号车间昨天用了多少电', '[data-testid=ai-chat-live]'], ['候选点选', '空压机昨天用了多少电', '[data-testid=ai-chat-candidates]'],
     ['候选同名', '3 号照明用了多少电', '[data-testid=ai-chat-candidates]'],
     ['回答和数据来源', '3 号车间昨天用了多少电', '[data-testid=ai-chat-sources]'], ['失败', '查数据出错了吗', '[data-testid=ai-chat-note]'],
-    ['限流', '限流测试', '[data-testid=ai-chat-note]']].map(([k, q, ready]) => (
+    ['表格', '三台空压机昨天各用了多少电', '[data-testid=ai-table]'], ['限流', '限流测试', '[data-testid=ai-chat-note]']].map(([k, q, ready]) => (
     { app: 'board', path: '/', name: `看板 AI 问答·${k}`, storage: CHAT, viewports: V360, ready, strict: ['[data-testid=ai-chat]'],
       steps: [{ click: '[data-testid=ai-chat-open]' }, { fill: '[data-testid=ai-chat-input]', value: q }, { click: '[data-testid=ai-chat-send]' }] })),
   // —— 管理平台：菜单页 ——
