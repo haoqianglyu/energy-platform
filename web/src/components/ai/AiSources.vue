@@ -1,6 +1,6 @@
 <script setup>
 // 来源行：默认收着；点开每条来源一组（名称 · 时间、测点和数值、跳到对应页面）。测点编号只用来拼链接，不显示。
-import { computed, nextTick, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ChevronRight, FileText, Image } from '@lucide/vue'
 import AiFold from './AiFold.vue'
 import { sourceBrief, sourceItems, sourceLink, sourceTime } from './chat.js'
@@ -11,24 +11,13 @@ const emit = defineEmits(['go', 'view'])
 const open = defineModel('open', { type: Boolean, default: false })
 const HEAD = 6
 const can = (n) => pageOk(n) && (n !== 'energy' || features.value.energy)
-const more = ref(new Set()), hit = ref(null), root = ref(null)
+const more = ref(new Set())
 const groups = computed(() => props.sources.map((s, i) => ({ s, i })).filter(({ s }) => s.kind !== 'attachment')
   .map(({ s, i }) => ({ i, title: [s.label, sourceTime(s)].filter(Boolean).join(' · '), items: sourceItems(s), brief: sourceBrief(s), count: s.count, link: sourceLink(s, can) })))
 const atts = computed(() => props.sources.filter((s) => s.kind === 'attachment').map((s) => props.files.find((f) => f.id === s.attachment_id) || { name: s.name, kind: 'file', state: 'expired' }))
-let timer = null
-async function locate(key) {
-  const [i, k] = key.split('-').map(Number)
-  open.value = true
-  if (k >= HEAD) more.value = new Set([...more.value, i])
-  hit.value = key
-  clearTimeout(timer); timer = setTimeout(() => { hit.value = null }, 1200)
-  await nextTick()
-  setTimeout(() => root.value?.querySelector(`[data-src="${key}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 220)   // 等展开动画走完再滚
-}
-defineExpose({ locate })
 </script>
 <template>
-  <div ref="root">
+  <div>
     <AiFold v-model:open="open" testid="ai-chat-sources">
       <template #title><span>来源 {{ sources.length }} 项<template v-if="atts.length">（含 {{ atts.length }} 个附件）</template></span></template>
       <div class="space-y-2 py-0.5">
@@ -40,8 +29,8 @@ defineExpose({ locate })
               {{ g.link.text }}<ChevronRight aria-hidden="true" class="size-3.5" /></button>
           </div>
           <ul v-if="g.items.length" class="mt-0.5">
-            <li v-for="(x, k) in more.has(g.i) ? g.items : g.items.slice(0, HEAD)" :key="k" :data-src="`${g.i}-${k}`"
-              class="-mx-1 flex items-start justify-between gap-3 rounded-sm px-1 py-0.5 transition-colors" :class="hit === `${g.i}-${k}` && 'bg-accent text-foreground'">
+            <li v-for="(x, k) in more.has(g.i) ? g.items : g.items.slice(0, HEAD)" :key="k"
+              class="flex items-start justify-between gap-3 py-0.5">
               <span class="min-w-0 break-words">{{ x.name }}</span>
               <span class="flex shrink-0 flex-wrap justify-end gap-x-2"><span v-for="(v, m) in x.vals" :key="m" class="whitespace-nowrap">{{ v.pre }}<span class="aiv">{{ v.text }}</span></span></span>
             </li>

@@ -254,58 +254,6 @@ test('来源的链接：曲线带准确起止和测点（最多 6 个、2 种单
   expect(L({ label: '泄漏估算' })).toBeNull()
 })
 
-const { matchSource } = await import('../src/components/ai/sourceMatch.js')
-test('正文的数和来源对：值和单位都一样才算（按正文的小数位）；对不上的不标', () => {
-  const src = [{ label: '告警记录' }, { items: [{ name: '功率', unit: 'kW', values: [{ agg: 'avg', value: 33.52 }, { agg: 'max', value: 1286 }] }] }]
-  expect(matchSource(src, '33.5', 'kW')).toBe('1-0')
-  expect(matchSource(src, '1,286', 'kW')).toBe('1-0')
-  expect(matchSource(src, '33.5', 'kWh')).toBeNull()
-  expect(matchSource(src, '33.6', 'kW')).toBeNull()
-  expect(matchSource([{ items: [{ name: '压力', unit: 'MPa', values: [{ value: 0.612 }] }] }], '0.6', 'MPa')).toBeNull()
-  expect(matchSource([{ items: [{ name: '台', unit: 'kW', values: [{ value: 0.6 }] }] }], '0.6', 'kW')).toBe('0-0')
-  expect(matchSource(src, '33.5', '')).toBeNull()
-  expect(matchSource([{ items: [{ name: '电量', unit: 'kWh', values: [{ value: 805 }] }, { name: '温度', unit: '°C', values: [{ value: 7.5 }] }] }], '805', '度')).toBe('0-0')
-  expect(matchSource([{ items: [{ name: '温度', unit: '°C', values: [{ value: 7.5 }] }] }], '7.5', '℃')).toBe('0-0')
-})
-
-test('数字指哪行：值在来源里只对得上一行才标；说的是别的设备、别的日期、别的测点，或是算出来的差、额定值，不标', () => {
-  const row = (n, v, unit = 'kWh') => ({ point: `m${n}:e`, device: `${n}# 电表（m${n}）`, of: `${n}# 空压机（c${n}）`, name: '电量', unit, values: [{ value: v }] })
-  const kw = (n, v) => row(n, v, 'kW'), live = { at: '2026-12-11 09:50' }
-  const day = (d, items) => ({ start: `2026-12-${d} 00:00`, end: `2026-12-${d + 1} 00:00`, items })
-  const site = (name, v, unit) => ({ point: 'site:x', device: null, name, unit, values: [{ value: v }] })
-  /** 整句里每个带单位的数各指到哪行 */
-  const each = (sources, s) => { const g = inline(s); return g.flatMap((x, i) => (x.u ? [matchSource(sources, x.n, x.u, g.slice(0, i).map((y) => y.s).join(''), NOW, g.slice(i + 1).map((y) => y.s).join(''))] : [])) }
-  const src = [day(10, [row(1, 805), row(2, 513)]), day(9, [row(1, 790), row(2, 520)])], same = [day(10, [row(1, 805), row(2, 805)]), day(9, [row(1, 805)])]
-  const two = [{ ...live, items: [kw(1, 39.4), kw(2, 12)] }], zero = [{ ...live, items: [kw(1, 0), kw(2, 0)] }]
-  for (const [s, text, want] of [
-    [src, '1# 空压机（c1）昨天 805 kWh、前天 790 kWh，2# 空压机昨天 513 kWh', ['0-0', '1-0', '0-1']],
-    [src, '**依据**\n1号空压机昨天 805 kWh', ['0-0']], [src, '1# 空压机 12-09 790 kWh，12月10日 805 kWh', ['1-0', '0-0']],
-    [src, '1# 空压机：805 kWh（昨天），790 kWh（12-09）', ['0-0', '1-0']], [src, '昨天最多用了 513 kWh', ['0-1']],
-    [src, '昨天 1# 空压机用了 513 kWh', [null]], [src, '前天 2# 空压机用了 513 kWh', [null]], [src, '1# 空压机大前天 805 kWh', [null]], [src, '一周前 1# 空压机 805 kWh', [null]],
-    [src, '2# 空压机比前天多 513 kWh，两台相差 513 kWh，额定功率 513 kWh，铭牌写着 513 kWh', [null, null, null, null]], [src, '1# 空压机用了 805 kWh 和前天持平', [null]],
-    // 几行数值一样：不猜
-    [same, '1# 空压机（c1）昨天 805 kWh，2# 空压机昨天 805 kWh', [null, null]], [same, '1# 空压机昨天和前天分别用了 805 kWh 和 805 kWh', [null, null]],
-    [zero, '1# 空压机（c1）0 kW，2# 0 kW', [null, null]], [zero, '0 kW（1# 空压机），0 kW（2# 空压机）', [null, null]],
-    [[day(10, [site('储气罐压力', 0.75, 'MPa')]), day(9, [site('储气罐压力', 0.75, 'MPa')])], '储气罐压力昨天最高 0.75 MPa、前天最高 0.75 MPa', [null, null]],
-    [zero, '1# 空压机现在功率 0 kW（2# 空压机也是 0 kW）', [null, null]], [same, '1# 空压机昨天用电 805 kWh（前天也是 805 kWh）', [null, null]],
-    [[{ ...live, items: [kw(1, 50), kw(2, 50)] }], '1# 空压机（c1）在运行，功率 50 kW、2# 空压机（c2）功率 50 kW', [null, null]],
-    [[{ ...live, items: [kw(1, 50), kw(2, 45), kw(3, 50)] }], '1# 空压机，2# 空压机，3# 空压机功率依次为 50 kW、45 kW、50 kW', [null, null, null]],
-    [src, '1# 空压机昨天 805 kWh（前天 790 kWh）', ['0-0', '1-0']], [two, '2# 空压机功率 39.4 kW（1# 空压机也是 39.4 kW）', [null, '0-0']],
-    [[src[0], src[0]], '2# 空压机昨天 513 kWh', ['0-1']],   // 同一测点同一段时间查了两次：指哪条都对
-    // 模型把数安到别的设备、别的测点上
-    [two, '1# 空压机（c1）功率 39.4 kW，2# 空压机（c2）功率 39.4 kW', ['0-0', null]], [two, '1# 空压机（c1）功率 39.4 kW，总功率 39.4 kW', ['0-0', null]],
-    [two, '1# 空压机（c1）功率 39.4 kW，9# 空压机（c9）功率 39.4 kW，冷干机功率 39.4 kW', ['0-0', null, null]],
-    [two, '冷干机功率 39.4 kW', [null]], [two, '1# 冷却泵 39.4 kW', [null]], [two, '11# 空压机 39.4 kW', [null]], [two, '39.4 kW 是 2# 空压机的', [null]], [two, '39.4 kW 是 1# 空压机的', ['0-0']],
-    [two, '1# 空压机（c1）正在加载，现在功率约为 39.4 kW。', ['0-0']], [two, '1# 空压机报警阈值 39.4 kW，设定功率 39.4 kW', [null, null]],
-    [[{ ...live, items: [{ ...row(1, 0.7, 'MPa'), name: '出口压力' }, site('储气罐压力', 0.65, 'MPa')] }], '1# 空压机（c1）停机后储气罐压力 0.7 MPa，1# 空压机出口压力 0.7 MPa', [null, '0-0']],
-    // 设备名里带的功率不是读数
-    [[{ ...live, items: [{ ...kw(1, 75), device: '1# 空压机（75 kW 定频，c1）', of: undefined }] }], '1# 空压机（75 kW 定频，c1）现在功率 75 kW', [null, '0-0']],
-    [[day(10, [row(1, 805), site('电量', 1392, 'kWh')])], '全站昨天 1,392 kWh，昨天三台共用 1,392 kWh，1# 空压机昨天 1,392 kWh', ['0-1', '0-1', null]],
-  ]) expect([text, each(s, text)]).toEqual([text, want])
-  expect(matchSource(src, '805', 'kWh', '1# 空压机（c1） 昨天 ', NOW)).toBe('0-0')   // 表格：行名 + 列名
-  expect(matchSource(src, '805', 'kWh', '1# 空压机（c1） 前天 ', NOW)).toBeNull()
-})
-
 test('过程总结', () => {
   const P = (o) => C.processText({ steps: [{ text: '正在识别问题' }, { text: '正在查「1# 空压机（c1）」的数据' }], answer: '', candidates: [], sources: [], note: null, ...o })
   expect(P({ status: 'failed', note: 'x' })).toBe('出错了，停在「查数据」这一步')
@@ -328,18 +276,17 @@ test('排版：段落、小标题、两种列表、表格；其余当文字', ()
   expect(parseBlocks('a | b')).toEqual([{ t: 'p', lines: ['a | b'] }])
   const t = '用电 **1,286 kWh**，见 [说明](http://x.test) 和 <b>x</b>，14:00–17:00'
   expect(inline(t).map((x) => x.s).join('')).toBe('用电 1,286 kWh，见 说明 和 <b>x</b>，14:00–17:00')
-  expect(inline('出口 7.5 ℃、7.5°C，50 Hz，71 A').filter((x) => x.n).map((x) => x.u)).toEqual(['℃', '°C', 'Hz', 'A'])
-  expect(inline(t).find((x) => x.n)).toEqual({ b: true, s: '1,286 kWh', n: '1,286', u: 'kWh' })
+  expect(inline(t).find((x) => x.b)).toEqual({ b: true, s: '1,286 kWh' })
 })
 
-test('正文里的 HTML 不会变成标签；对得上的数点了展开来源', async () => {
+test('正文里的 HTML 不会变成标签；数字是普通文字，点「来源」看测点和数值', async () => {
   srv.reply = (id) => base(id, 2, { status: 'done', answer: '功率 39.4 kW，高 6%，电流 71 A。<img src=x onerror=alert(1)>',
     sources: [{ label: '实时数据', devices: ['1#'], points: ['m:p'], at: new Date(Date.now() - 60e3).toISOString(), items: [{ point: 'm:p', device: '1# 电表', name: '有功功率', unit: 'kW', values: [{ agg: 'last', value: 39.4 }] }] }] })
   await setup(); await openAndAsk(); await tick(1000)
   expect($('[data-testid=ai-chat-answer] img')).toBeNull()
-  expect($$('[data-testid=ai-num]').map((x) => x.textContent)).toEqual(['39.4 kW'])
-  $('[data-testid=ai-num]').click(); await settle()
-  expect($('[data-src="0-0"]').textContent).toBe('1# 电表 有功功率39.4 kW')
+  expect($$('[data-testid=ai-chat-answer] button')).toHaveLength(0)
+  $('[data-testid=ai-chat-sources-toggle]').click(); await settle()
+  expect($('[data-testid=ai-source] li').textContent).toBe('1# 电表 有功功率39.4 kW')
   $('[data-testid=ai-source-link]').click(); await settle()
   expect(srv.go).toEqual([{ path: '/history', query: { points: 'm:p', range: '1h' } }])
   $('[data-testid=ai-chat-open]').click(); await settle()

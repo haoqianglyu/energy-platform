@@ -4,7 +4,7 @@
 // 按钮只在 /api/stations 返回 ai_chat === true 时出现
 // （后端只在 AI_CHAT=1 且是平台管理员时带这个字段；真正的限制在问答接口）。抽屉里：提问 → 建任务 → 每 1 秒轮询，最多 240 秒；
 // 步骤只显示当前一步；need_pick 列候选（名称（位号）、区域、类型），点选后带 pick_from 重问；done 的来源读 sources；
-// failed / refused / 建任务出错一律显示固定说明，不显示原始错误；不展示模型的原始思考（只读 steps / answer / candidates / sources）。
+// failed / refused / 建任务出错一律显示固定说明，不显示原始错误；只读 steps、answer、candidates、sources、thinking，后端不给 thinking 就没有「思考过程」。
 // 截止时间 = 建任务时刻（POST 响应的 created_at）+ 240 秒；连续轮询到截止时间就不再发 GET。关抽屉、换站、卸载都停轮询。
 // 重新打开时：没到截止时间就接着轮询；已过截止时间（关着的时候过的）只再取一次——答案可能已经出来了（钱已经花了），
 // 或者后端已按超时 failed 返回，只取一次就能把真实结果显示出来，不让人以为没结果去重问；之后不再取（协调人裁定，P2-13a 第 1 轮）。
@@ -171,7 +171,6 @@ function enter(e) {
 function example(q) { text.value = q; box.value?.focus() }
 const canRetry = (t) => FAILED.includes(t.status) || (t.status === 'error' && [SENT_MAYBE_TEXT, '提交失败，请稍后再问'].includes(t.note))
 const again = (t) => { if (!busy.value) ask(t.question, t.extra, t.pickedLabel, null, t.files) }
-const srcRefs = {}
 function go(to) { open.value = false; router?.push(to) }
 function pick(t, c) {
   if (busy.value || t.picked != null) return
@@ -221,7 +220,7 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
             <AiFiles v-if="t.files.length" :files="t.files" class="mb-1.5" @view="(f) => show(f, t.files)" />
             <div data-testid="ai-chat-question" class="mb-2 ml-auto w-fit max-w-[85%] rounded-lg bg-muted px-3 py-2 text-sm leading-[1.7] break-words whitespace-pre-wrap max-[600px]:text-[15px]">{{ t.pickedLabel || t.question }}</div>
             <AiProcess :turn="t" :now="now" />
-            <AiMarkdown v-if="t.answer" data-testid="ai-chat-answer" class="ai-new mt-1" :text="t.answer" :sources="t.sources" :at="t.start" @locate="(k) => srcRefs[t.key]?.locate(k)" />
+            <AiMarkdown v-if="t.answer" data-testid="ai-chat-answer" class="ai-new mt-1" :text="t.answer" />
             <ul v-if="t.candidates.length" data-testid="ai-chat-candidates" class="mt-2 divide-y overflow-hidden rounded-lg border">
               <li v-for="(row, i) in pickRows(t.candidates)" :key="t.candidates[i].device_id">
                 <button type="button" :data-testid="`ai-pick-${t.candidates[i].device_id}`" :disabled="busy || t.picked != null"
@@ -236,7 +235,7 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
               <span data-testid="ai-chat-note" role="alert">{{ t.note }}</span>
               <Button v-if="canRetry(t)" type="button" variant="link" data-testid="ai-chat-again" class="ml-2 h-auto p-0 max-[600px]:ml-0 max-[600px]:flex max-[600px]:h-11" :disabled="busy" @click="again(t)">重新问</Button>
             </div>
-            <AiSources v-if="t.sources.length" :ref="(el) => { srcRefs[t.key] = el }" v-model:open="t.sourcesOpen" class="mt-2" :sources="t.sources" :files="t.files" @go="go" @view="(f) => show(f, t.files)" />
+            <AiSources v-if="t.sources.length" v-model:open="t.sourcesOpen" class="mt-2" :sources="t.sources" :files="t.files" @go="go" @view="(f) => show(f, t.files)" />
           </section>
         </div>
         <form class="shrink-0 px-3 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]" @submit.prevent="submit">

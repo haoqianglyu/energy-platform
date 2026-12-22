@@ -1,6 +1,4 @@
 // AI 回答的排版：只认段落、粗体、小标题、两种列表、表格，其余当普通文字。不出 HTML（不用 v-html），由 AiMarkdown.vue 画。
-import { splitNumbers, TOKEN_CHAT } from '../../ai.js'
-
 const SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim())
 const NUMERIC = /^[-−+]?\s*[\d,]+(?:\.\d+)?\s*[^\d\s]{0,6}$|^[—–-]$/
@@ -38,18 +36,8 @@ export function parseBlocks(src) {
   return out
 }
 
-/** 一段文字 → [{b: 是否粗体, s: 文字, n?, u?}]；带 n 的是「数字 + 单位」，s 保持原样 */
+/** 一段文字 → [{b: 是否粗体, s: 文字}]；链接只留文字 */
 export function inline(text) {
   const plain = String(text ?? '').replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, '$1')
-  return plain.split(/(\*\*[^*]+\*\*)/).filter(Boolean).flatMap((part) => {
-    const b = /^\*\*[^*]+\*\*$/.test(part), s = b ? part.slice(2, -2) : part
-    let pos = 0
-    return splitNumbers(s, [], TOKEN_CHAT).map((x) => {
-      if (x.t === 'text') { pos += x.s.length; return { b, s: x.s } }
-      const from = pos
-      pos += x.n.length
-      if (x.u) pos = s.indexOf(x.u, pos) + x.u.length
-      return { b, s: s.slice(from, pos), n: x.n, u: x.u }
-    })
-  })
+  return plain.split(/(\*\*[^*]+\*\*)/).filter(Boolean).map((part) => (/^\*\*[^*]+\*\*$/.test(part) ? { b: true, s: part.slice(2, -2) } : { b: false, s: part }))
 }

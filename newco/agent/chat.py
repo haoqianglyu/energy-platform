@@ -578,8 +578,6 @@ class Turn:
         code = pid.split(":", 1)[0]
         name = {**self.names, **self.meters, **self.devices}.get(code)
         head = {"point": pid, "device": None if pid in SITE_POINTS else device_label(name, code) if name else code}
-        if (own := self.owner(pid)) and own != code:   # 计量它的电表上的测点：说明是给哪台设备计量的
-            head["of"] = device_label(self.devices[own], own)
         num = lambda agg, v: [{"agg": agg, "value": v}] if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else []  # noqa: E731
         vals = num("last", r.get("value")) + [y for k in ("avg", "max", "min") for y in num(k, st.get(k))]
         kwh = num("sum", r["kwh"] if r.get("kwh") is not None else st.get("kwh"))
