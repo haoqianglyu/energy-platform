@@ -382,7 +382,7 @@ class Book:
             stray.append(before)
             if re.search(r"(?:^|\n)\s*\d+[.．]$", before):
                 before += " "
-            elif re.search(r"[\d０-９][.,，．]?$", before):   # 前后紧挨着别的数字、字母：隔开，免得连成另一个数、另一个单位
+            elif re.search(r"[\d０-９]$", before) or re.search(r"[\d０-９][.,．]$", before) and got[0].isdigit() or before[-1:] == "，" and re.search(r"\d，$", before) and re.match(r"\d{3}(?!\d)", got):   # 前后紧挨着别的数字、字母：隔开，免得连成另一个数、另一个单位
                 before += APART
             if got != MISSING and re.search(r"[\d)）%‰℃³²A-Za-z时瓦帕元度]$", got) and (u := _AFTER.match(answer, at)) and not COUNT_RE.fullmatch(u[0].strip()):
                 at = u.end()   # 模型在编号后面自己又写了单位：以条目为准，去掉
