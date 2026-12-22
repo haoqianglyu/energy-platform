@@ -417,6 +417,12 @@ def pick(q: str, devices: list[Device], limit: int = LIMIT) -> tuple[str, list[C
         nums = set(_DIGITS.findall(key(q)))
         kept = [c for c in cands if c.device.type_name == METER and any(w in key(c.device.name) for w in _TYPE_WORDS[typ])
                 and nums <= set(_DIGITS.findall(key(c.device.name)))]
+        if not kept and not only_type:   # 「1号空压机水泵」：这类设备里名称带那台的（「1# 空压机冷却水泵」）；没有就列那台，都要反问
+            hosts = [(c, t) for c in cands if c.device.type_name != METER for f, _, t, _ in _terms(c.device)
+                     if f in ("name", "alias") and len(t) > 1 and _occurs(t, key(q))]
+            kept = [Candidate(d, MIN_SCORE, ({"field": "type", "match": "part", "text": typ},)) for d in devices
+                    if d.type_name == typ and any(_occurs(t, key(d.name)) for _, t in hosts)]
+            kept = kept or list({c.device.id: c for c, _ in hosts}.values())
         return ("ambiguous" if kept else "none"), kept[:limit]
     if typ and not only_type:   # 滤掉的（电表除外）反而更像：说不准，一起列出来问
         ids = {c.device.id for c in kept}
