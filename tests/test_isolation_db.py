@@ -231,7 +231,7 @@ PLATFORM_IDS = {"release_id", "rollout_id", "sha256"}
 # 不是谁家的编号：第几版、测点键、图片种类；{code} 在总线以外的接口里是平台字典的编码
 SHARED_IDS = {"seq", "key", "kind"}
 _TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d:?\d\d|Z)?")
-VOLATILE = {"duration_s", "computed_at", "generated_at", "age_s", "now", "server_time", "ts", "asof"}   # 每次请求都会变的字段
+VOLATILE = {"duration_s", "computed_at", "generated_at", "age_s", "now", "server_time", "ts", "asof", "energy_today_kwh"}   # 每次请求都会变的字段（今日电量按读数估到此刻，每秒都在长）
 
 
 def scrub(v):
