@@ -190,7 +190,8 @@ def _numbers(s: str) -> set[tuple[str, str]]:
 
 
 def quoted(answer: str, text: str, cn: re.Pattern) -> bool:
-    """没查到平台数据时的一条规则：回答里的每个数，都必须在附件文字里一字不差找得到，而且所在的那个短句以「附件里」开头、不提平台和本站。
+    """已知还有漏的（表头里的单位、「加倍」这类），打开 AI_CHAT_FILES 前要换掉，见 docs/platform-plan/phase2-model-ai.md。
+    没查到平台数据时的一条规则：回答里的每个数，都必须在附件文字里一字不差找得到，而且所在的那个短句以「附件里」开头、不提平台和本站。
     单位也要一样（附件里那个数没写单位的，单位要在附件别处写着，例如表头）。有一个做不到 → False，回答换成 quote()。cn = 「中文数字 + 单位」的写法。"""
     have, flat = _numbers(text), re.sub(r"\s", "", text)
     bare = {n for n, _ in have}
