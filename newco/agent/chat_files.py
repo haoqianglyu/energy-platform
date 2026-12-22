@@ -202,7 +202,7 @@ def quoted(answer: str, text: str, cn: re.Pattern) -> bool:
             return False
         if not all((n, u) in have or (u in flat and (n, "") in have if u else n in bare) for n, u in nums):
             return False
-        if not all(re.search(rf"(?<![{_CN}点\d]){re.escape(w)}", flat) for w in words):   # 「八十千瓦」不能证明「十千瓦」
+        if not all(re.search(rf"(?<![{_CN}点]){re.escape(w)}", flat) for w in words):   # 「八十千瓦」不能证明「十千瓦」
             return False
     return True
 
