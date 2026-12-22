@@ -54,6 +54,11 @@ class CaddyfileTest(unittest.TestCase):
             self.assertIn("https://{args[0]}", body, name)
             self.assertIn("reverse_proxy api:8000", body, name)
 
+    def test_security_headers_on_both(self):
+        for name in ("(dashboard)", "(admin)"):
+            for h in ('Strict-Transport-Security "max-age=31536000"', "X-Content-Type-Options nosniff", "Content-Security-Policy \"frame-ancestors 'self'\"", "X-Frame-Options SAMEORIGIN"):
+                self.assertIn(h, self.b[name], name)
+
     def test_ip_redirects_to_primary(self):
         self.assertIn("redir https://{$SITE_DOMAIN}{uri} 302", self.b["http://{$SERVER_IP}"])
 
