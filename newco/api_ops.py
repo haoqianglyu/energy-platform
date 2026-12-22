@@ -46,6 +46,7 @@ class OpsCheck(BaseModel):
     silent: int | None = _F("在用网关里最近 10 分钟没有入库的台数", default=None)
     real: int | None = _F("在用网关里的真网关台数（不算模拟站的）", default=None)
     real_silent: int | None = _F("真网关里最近 10 分钟没有入库的台数", default=None)
+    real_stuck: int | None = _F("真网关全断、还没恢复：0 没有；1 断的是唯一一台；2 断了两台以上", default=None)
     last_min: int | None = _F("最近一条入库是几分钟前；从来没有 = -1", default=None)
     hours: int | None = _F("距上次备份成功几小时；没有记录时不给", default=None)
     failed: int | None = _F("备份服务是失败状态 = 1", default=None)

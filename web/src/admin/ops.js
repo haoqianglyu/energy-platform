@@ -17,7 +17,7 @@ export function opsText(c) {
     case 'ingest': {
       if (!c.gateways && c.level === 'ok') return { value: '没有在用网关', note: '' }
       const last = c.last_min < 0 ? '从来没有' : ago(c.last_min)
-      if (c.level !== 'ok' && c.silent < c.gateways) return { value: '真网关全断了', note: `${c.real_silent} 台都没数据，模拟站还在` }
+      if (c.real_stuck && c.silent < c.gateways) return { value: '真网关全断了', note: '模拟站还有数据' }
       return { value: c.level === 'crit' ? '全部断了' : last, note: c.level === 'crit' ? `最近一条是 ${last}` : `${c.gateways} 台在用网关${c.silent ? `，${c.silent} 台 10 分钟没数据` : ''}` }
     }
     case 'backup': return { value: c.hours == null ? '没有成功记录' : ago(c.hours * 60), note: c.failed ? '最近一次失败了' : '' }
