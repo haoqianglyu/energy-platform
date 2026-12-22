@@ -520,3 +520,8 @@ test('候选名称自带括号时并进同一个括号，不套两层（12/12 �
   expect(deviceLabel({ name: '1 号空压机', code: 'ac-01' })).toBe('1 号空压机（ac-01）')
   expect(deviceLabel({ name: '主机', code: '' })).toBe('主机')
 })
+
+test('附件过期再发、文件本身有问题：说明说的是真正的原因', async () => {
+  expect(C.askError({ status: 422, invalid: { loc: ['body', 'attachments'], msg: 'x' } })).toBe('附件已过期或找不到了，请重新上传后再问')
+  expect(C.askError({ status: 422, invalid: { loc: ['body', 'question'] } })).toBe('问题要 1–500 字，请改一下再问')
+})

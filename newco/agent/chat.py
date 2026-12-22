@@ -365,7 +365,8 @@ class Turn:
         self.pick: list[dict] | None = None        # need_pick 时的候选
         self.near = False                          # need_pick 的候选里没有一台完全对得上（编号或类型不同）
         self.sources: list[dict] = []
-        self.known = ""                            # 附件里读出的文字 + 问题：没查到平台数据时，回答里的数要能在这里找到
+        self.known = self.asked = ""               # 附件里读出的文字（加站名站码）、这一问：没查到平台数据时，回答里的数要能在附件里找到
+        self.calc = False                          # 回答里有按附件算出来的数：末尾提醒核对
         self.tools: list[dict] = []
         self.halt: str | None = None               # need_pick / cap / gone
         self.lock = threading.Lock()
@@ -494,14 +495,16 @@ class Turn:
         ② 本轮确定了设备、按设备查过测点（实时 / 历史 / 按天，测点不全是站级 site:*），但没有一条来源记在这台设备名下
            （总览成功 + 设备测点失败时模型照样会编数）。"""
         seen = {**self.meters, **self.devices}
-        if self.known and re.search(r"[0-9０-９]", bare := bare_figures(answer, seen)) and chat_files.numbers_known(bare, self.known):
-            return False   # 数都是附件里写的
-        if not self.sources:
-            return has_figures(answer, seen)
         dev_query = any(t["name"] in POINT_TOOLS and (not isinstance(t.get("args"), dict) or not t["args"].get("points")
                                                        or any(not str(p).startswith("site:") for p in t["args"]["points"]))
                         for t in self.tools)
-        return bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources)
+        bad = (has_figures(answer, seen) if not self.sources
+               else bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources))
+        if bad and self.known:   # 带了附件：数是附件里写的、没说成平台的，照常给
+            got = chat_files.check_numbers(bare_figures(answer, seen), self.known, self.asked, _CN_MEASURE)
+            self.calc = got == "calc"
+            return got == "bad"
+        return bad
 
     def labels(self) -> dict[str, str]:
         """回答里要补位号的：本轮设备 + 计量它们的表（和设备同名的表不算，免得设备自己的位号补不上）。"""
@@ -917,7 +920,7 @@ class Answerer:
             if fixed:   # 一个都没读出来，或问题和附件都和设备、用能无关：不调主模型
                 q.finish(task.id, "done", answer=fixed, sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
                 return
-            turn.known = f"{asked}\n{name}\n{code}\n{files.text}"   # 站名、站码里的数字不算编的
+            turn.asked, turn.known = asked, f"{name}\n{code}\n{files.text}"   # 站名、站码里的数字不算编的
             question += files.prompt()
         lock = SiteLock(self.api(), sid, code, task.id)
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
@@ -934,7 +937,7 @@ class Answerer:
                          + json.dumps({k: got[k] for k in ("device", "measured_by") if k in got}, ensure_ascii=False) + "）")
         reg = chat_registry(lock, turn, self.cfg)
         agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s(), **(
-                          {"require_tool": False, "first_turn_tool_choice": None,
+                          {"require_tool": chat_files.asks_platform(asked), "first_turn_tool_choice": None,
                            "max_context_chars": self.cfg.loop.max_context_chars + len(files.text)} if files else {})),
                       lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None), halt=lambda: turn.halt is not None)
         post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.labels()),  # noqa: E731
@@ -979,8 +982,8 @@ class Answerer:
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏
             if other_site(task.row["question"], name, others or []) and not answer.lstrip().startswith(lead):
                 answer = lead + answer   # 问别站 / 所有站：开头明说只能查本站（不写别站的名称和编码）
-            if files and files.notes:
-                answer = "\n".join([answer.rstrip(), "", *files.notes])
+            if tail := (files.notes if files else []) + ([chat_files.CALC_NOTE] if turn.calc and not bad else []):
+                answer = "\n".join([answer.rstrip(), "", *tail])
             q.finish(task.id, "done", answer=mixed_tail(answer, verdict), sources=turn.sources + (files.sources() if files else []), **usage)
 
 

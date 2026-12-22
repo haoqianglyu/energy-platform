@@ -105,7 +105,8 @@ COUNTS=$(printf '%s\n' "$RAW" | tr '\n' ' ')
 [ -n "$VERS" ] && [ -n "$RAW" ] || { echo "失败：读不到版本 / 核对数" >&2; exit 1; }
 # 2. 库：自定义格式（-Fc 自带压缩），只读事务快照；加密后直接切片
 # nice 放进容器里：pg_dump 是 dockerd 在 db 容器里起的进程，不归本 systemd unit 管（Opus 建议 4）
-run_enc_split "$OUT.tmp/newco.dump.age." dc exec -T db nice -n 10 pg_dump -U postgres -d newco -Fc -Z 6
+# 问 AI 的附件只留 7 天，内容不进备份（备份最长留 183 天）；恢复出来的问答照常，附件显示已过期
+run_enc_split "$OUT.tmp/newco.dump.age." dc exec -T db nice -n 10 pg_dump -U postgres -d newco -Fc -Z 6 --exclude-table-data=agent_chat_file
 run_enc "$OUT.tmp/globals.sql.age" dc exec -T db pg_dumpall -U postgres --globals-only
 {
   echo "date=$D"; echo "stamp=$STAMP"; echo "server=$VERS"; echo "counts=$COUNTS"

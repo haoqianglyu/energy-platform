@@ -658,7 +658,10 @@ class AgentChatDbTest(unittest.TestCase):
             self.assertEqual(r.status_code, 202, r.text)
         d = self.fetch(r.json()["id"]).json()
         self.assertEqual([(x["id"], x["state"], x["url"]) for x in d["attachments"]], [(f["id"], "ok", f["url"])])
-        self.assertIsNone(self.fetch(self.ask().json()["id"]).json()["attachments"])
+        for cid, n in ((r.json()["id"], 1), (self.ask().json()["id"], 0)):   # 答完的（finished_at 有值）带没带附件都取得到
+            self.su.execute("UPDATE agent_chat SET status = 'done', answer = 'x', finished_at = now() WHERE id = %s", (cid,))
+            done = self.fetch(cid)
+            self.assertEqual((done.status_code, done.json()["status"], len(done.json()["attachments"] or [])), (200, "done", n), done.text)
         au = self.q("SELECT detail::text, station_id FROM audit_log WHERE action = 'ai.chat_upload' ORDER BY id DESC LIMIT 1")
         self.assertNotIn("点表", au[0])
         self.assertIsNone(au[1])

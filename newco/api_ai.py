@@ -693,6 +693,7 @@ CHAT_COLS = ("SELECT id, status, question, session_id, picked_device_id, answer,
              "status IN ('queued', 'running') AND created_at < now() - make_interval(secs => %(total)s), "
              "status = 'queued' AND created_at < now() - make_interval(secs => %(queue)s), "
              f"{AC.BLOCKED_SQL} FROM agent_chat ")
+CHAT_FILE_IDS = 15   # CHAT_COLS 里 file_ids 是第几列（从 0 数）
 
 
 def _iso(v, tz) -> str | None:
@@ -716,8 +717,9 @@ def ai_chat_get(site: Annotated[str, Path(description="站 code 或 id")],
         r = c.execute(CHAT_COLS + "WHERE id = %(id)s AND station_id = %(sid)s AND user_id = %(uid)s",
                       {"id": chat_id, "sid": st["id"], "uid": request.state.user["id"],
                        "total": AC.TOTAL_TIMEOUT_S, "queue": AC.QUEUE_TIMEOUT_S}).fetchone()
+        ids = r[CHAT_FILE_IDS] if r else None
         files = {x[0]: x for x in c.execute(f"SELECT id, name, size, kind, {CF.ALIVE_SQL} FROM agent_chat_file WHERE id = ANY(%s) AND station_id = %s "
-                                            "AND user_id = %s", (r[14], st["id"], request.state.user["id"])).fetchall()} if r and r[14] else {}
+                                            "AND user_id = %s", (ids, st["id"], request.state.user["id"])).fetchall()} if ids else {}
     if r is None:
         raise ApiError(404, "chat not found", "not_found")
     (cid, status, question, session_id, picked, answer, cands, sources, steps, reason, tokens, cost,
@@ -765,8 +767,8 @@ def _file_gate(request: Request, site: str) -> dict:
 
 
 @router.post(FILES, tags=[T.AI], status_code=201, response_model=ChatFileCreated, summary="AI 问答的附件：上传",
-             responses={**_FILE_ERRS, 413: {"description": "太大（too_large）"}, 415: {"description": "类型不收，或内容和后缀对不上（unsupported_type）"},
-                        422: {"description": "文件名不合规，或文件是空的、损坏、加密（validation_failed）"}, 429: {"description": "当天的额度用完（daily_quota_exceeded）"}},
+             responses={**_FILE_ERRS, 413: {"description": "太大（too_large）"}, 415: {"description": "类型不收，或图片内容和后缀对不上（unsupported_type）"},
+                        422: {"description": "文件名不合规，或文件是空的、损坏、加密、内容和后缀对不上；detail[0].msg 是给人看的说明（validation_failed）"}, 429: {"description": "当天的额度用完（daily_quota_exceeded）"}},
              openapi_extra={**perm.platform(write=True), "x-rate-limit": FILE_RATE, "requestBody": {"required": True, "content": {
                  "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
 async def ai_chat_upload(site: Annotated[str, Path(description="站 code 或 id")], request: Request,

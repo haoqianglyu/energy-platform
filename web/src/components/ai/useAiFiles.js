@@ -16,7 +16,7 @@ export function useAiFiles(site) {
       const r = await uploadAiFile(site.value, file, (p) => { x.pct = p })
       Object.assign(x, { state: 'ok', id: r.id })
     } catch (e) {
-      const kind = e?.status === 422 ? '文件打不开，请另存一份再传' : e?.status === 429 ? '今天的附件额度用完了，明天再传'
+      const kind = e?.status === 422 ? (e.invalid?.type === 'value_error' && e.invalid.msg) || '文件打不开，请另存一份再传' : e?.status === 429 ? '今天的附件额度用完了，明天再传'
         : e?.code === 'bad_image' ? '这张图打不开，请换成 JPG 再传' : { 403: '没有上传权限', 413: '文件太大', 415: '不支持这种文件' }[e?.status]
       Object.assign(x, { state: 'bad', error: kind || '上传失败', retry: !kind })
     }

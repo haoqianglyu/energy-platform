@@ -274,6 +274,7 @@ class BackupRunTest(unittest.TestCase):
     def test_dump_runs_niced_inside_container(self):
         self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
         self.assertIn("exec -T db nice -n 10 pg_dump", self.calls.read_text())
+        self.assertIn("--exclude-table-data=agent_chat_file", self.calls.read_text())   # 附件只留 7 天，不进备份
 
 
 INSTALL = ROOT / "deploy" / "backup" / "install.sh"
