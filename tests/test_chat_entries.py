@@ -229,7 +229,7 @@ class Round1(unittest.TestCase):
 
     def test_code_without_id_is_linked(self):
         b = book("Fault 0032\nMotor overload\n输出频率：48.50 Hz\nSet 85.0 A")
-        self.assertEqual(b.fill("报警代码 0032，输出频率〔附1-2〕为 48.50 Hz，接近工频"), "报警代码 0032，输出频率：48.50 Hz，接近工频")
+        self.assertEqual(b.fill("报警代码 0032，输出频率〔附1-3〕为 48.50 Hz，接近工频"), "报警代码 0032，输出频率：48.50 Hz，接近工频")
         self.assertEqual([r["text"] for r in b.quotes()[0]["rows"]], ["Fault 0032", "输出频率：48.50 Hz"])
 
     def test_wide_row(self):
