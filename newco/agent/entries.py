@@ -166,14 +166,22 @@ def number_in(clause: str) -> tuple[Decimal | None, str]:
 
 
 _BLANK = re.compile(r"[-—–－/\\\s*]+|无|空|正常|异常|停机|停用|停运|关机|待机|备用|检修|维修|大修|调试|故障|报废|退役|离线|断线|缺数|无数据|未\w{1,3}|N/?A", re.I)   # 数据列里代替数字的字
-_RATIO = re.compile(r"(?<![功频])率|占比|同比|环比|单价|电价|系数")   # 行名是这些的，数多半不是这一列的单位（表下面的「平均负荷率 0.6」）
+_RATIO = re.compile(r"(?<![功频])率|占比|同比|环比|单价|电价|系数|因数|单耗|需量|负荷|容量|[天台次人]数|小时数|运行小时|时长")   # 行名是这些的，数多半不是这一列的单位（表下面的「平均负荷率 0.6」「功率因数 0.92」）
+_TOTAL = re.compile(r"(?:本[页月年表])?(?:合计|小计|总计|累计|平均值?|最[大小高低]值?)")   # 只填了一格也照用表头的行名
+
+
+def _same_kind(name: str, head: str) -> bool:
+    """行名和列头说的是同一种量（「平均单价」对「单价(元/kWh)」），或都是百分数（「同比」对「负载率(%)」）。"""
+    words = set(_RATIO.findall(name))
+    return bool(words & set(_RATIO.findall(head))) or header_unit(head) == "%" and bool(words & {"率", "占比", "同比", "环比"})
 
 
 def headers(rows: list[Row]) -> list[dict[int, str]]:
     """每一行对应的表头（列 → 表头文字）。认不准就当没有表头（单位留空），宁可少给单位也不给错。
     一段里第一个「两格以上、没有纯数字」的行是表头；中间隔了空行、插了只有一格文字的行、换了工作表，都重新找。
     后面又来一行全是文字的：第 2 列以后带单位就换成新表头，不带就当没有表头了（第二张表、标题行）；写着「停机」「未投用」这类、
-    或几格都一样、或格里自带单位（「37 kW」）的是数据，不算。带单位的列里写着别的文字的行（表下面的说明）、行名是比率单价的行，不用表头。"""
+    或几格都一样、或格里自带单位（「37 kW」）的是数据，不算。带单位的列里写着别的文字的行（表下面的说明）、只有「名字 + 一个数」的行，不用表头；
+    行名是比率、单价、天数这类的行，只用说同一种量的那几列。"""
     out, head, part, last, fresh, wide = [], {}, None, 0, True, 0   # fresh = 还没找到表头
     for r in rows:
         if r.text is not None:
@@ -190,12 +198,19 @@ def headers(rows: list[Row]) -> list[dict[int, str]]:
                 head, wide, fresh = {c: t for c, t, _ in r.cells}, r.wide, False
                 out.append({})
                 continue
-            if not all(_BLANK.fullmatch(t) for t in rest) and not (len(rest) > 1 and len(set(rest)) == 1):
+            off = any(_BLANK.fullmatch(t) and header_unit(head.get(c, "")) for c, t, _ in r.cells[1:])   # 「8:00 | 2# | 停机 | 停机」
+            if not off and not all(_BLANK.fullmatch(t) for t in rest) and not (len(rest) > 1 and len(set(rest)) == 1):
                 head = {}
         fresh = False
         mixed = any(header_unit(head.get(c, "")) and not re.search(r"\d", t) and not _BLANK.fullmatch(t) for c, t, _ in r.cells[1:]) and not (len(rest) > 1 and len(set(rest)) == 1)
-        ratio = (m := _RATIO.search(r.cells[0][1])) and not any(_RATIO.search(h) for h in head.values())
-        out.append({} if mixed or ratio or r.wide != wide else head)
+        name = re.sub(r"\s", "", r.cells[0][1])
+        lone = not wide and len(r.cells) == 2 and sum(bool(header_unit(h)) for h in head.values()) > 1 and not _TOTAL.fullmatch(name)   # 好几列带单位，这行只有「名字 + 一个数」：是表下面的说明
+        if mixed or r.wide != wide:
+            out.append({})
+        elif _RATIO.search(name):
+            out.append({c: h for c, h in head.items() if not header_unit(h) or _same_kind(name, h)})
+        else:
+            out.append({} if lone else head)
     return out
 
 
