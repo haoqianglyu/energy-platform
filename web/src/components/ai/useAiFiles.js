@@ -9,7 +9,7 @@ export function useAiFiles(site) {
   const over = ref(0)          // 超出个数、没有添加的有几个
   const free = (x) => { if (x.url) URL.revokeObjectURL(x.url) }
   async function send(x) {
-    Object.assign(x, { state: 'up', pct: 0, error: '', retry: false })
+    Object.assign(x, { state: 'up', pct: null, error: '', retry: false })
     try {
       const r = await uploadAiFile(site.value, x.file, (p) => { x.pct = p })
       Object.assign(x, { state: 'ok', id: r.id })
@@ -23,7 +23,7 @@ export function useAiFiles(site) {
     over.value = Math.max(0, all.length - room)
     for (const file of all.slice(0, room)) {
       const kind = fileKind(file), error = fileProblem(file)
-      const x = reactive({ key: ++seq, file, name: file.name || '粘贴的图片.png', size: file.size, kind, url: kind === 'image' ? URL.createObjectURL(file) : '', state: error ? 'bad' : 'up', pct: 0, error, retry: false })
+      const x = reactive({ key: ++seq, file, name: file.name || '粘贴的图片.png', size: file.size, kind, url: kind === 'image' ? URL.createObjectURL(file) : '', state: error ? 'bad' : 'up', pct: null, error, retry: false })
       items.value.push(x)
       if (!error) send(x)
     }

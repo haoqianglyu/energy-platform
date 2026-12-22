@@ -32,7 +32,7 @@ defineExpose({ locate })
     <AiFold v-model:open="open" testid="ai-chat-sources">
       <template #title><span>来源 {{ sources.length }} 项<template v-if="atts.length">（含 {{ atts.length }} 个附件）</template></span></template>
       <div class="space-y-2 py-0.5">
-        <p v-if="atts.length && groups.length" class="text-[11px]">平台数据</p>
+        <p v-if="atts.length && groups.length" class="text-[11px] max-[600px]:text-xs">平台数据</p>
         <section v-for="g in groups" :key="g.i" data-testid="ai-source">
           <div class="flex items-baseline justify-between gap-3 max-[600px]:block">
             <div class="min-w-0 font-medium text-foreground">{{ g.title }}</div>
@@ -50,7 +50,7 @@ defineExpose({ locate })
           <button v-if="g.items.length > HEAD && !more.has(g.i)" type="button" class="py-0.5 text-primary hover:underline max-[600px]:min-h-11" @click="more = new Set([...more, g.i])">还有 {{ g.items.length - HEAD }} 个测点</button>
         </section>
         <section v-if="atts.length" data-testid="ai-source-files">
-          <p class="text-[11px]"><template v-if="groups.length">你上传的附件 · </template>附件里的内容不是平台测到的数据</p>
+          <p class="text-[11px] max-[600px]:text-xs"><template v-if="groups.length">你上传的附件 · </template>附件里的内容不是平台测到的数据</p>
           <button v-for="(f, i) in atts" :key="i" type="button" :disabled="f.state !== 'ok'" class="flex w-full items-center gap-2 py-1 text-left disabled:opacity-60 max-[600px]:min-h-11" @click="emit('view', f)">
             <img v-if="f.kind === 'image' && f.state === 'ok'" :src="f.thumb_url || f.url" alt="" class="size-5 shrink-0 rounded-sm object-cover"><component :is="f.kind === 'image' ? Image : FileText" v-else aria-hidden="true" class="size-4 shrink-0" />
             <span class="min-w-0 flex-1 truncate">{{ f.name }}</span>

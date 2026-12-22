@@ -18,7 +18,7 @@ const bad = computed(() => text.value.startsWith('出错了'))
 const total = computed(() => (props.turn.end ? secs(props.turn.end - props.turn.start) : ''))
 const rows = computed(() => props.turn.steps.map((s, i, a) => {
   const next = i < a.length - 1 ? Date.parse(a[i + 1].at) : props.turn.end, ms = next - Date.parse(s.at)
-  return { text: stepName(s.text), time: ms >= 1000 ? secs(ms) : '', bad: bad.value && i === a.length - 1 }
+  return { text: stepName(s.text), time: ms >= 1500 ? secs(ms) : '', bad: bad.value && i === a.length - 1 }
 }))
 </script>
 <template>

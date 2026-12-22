@@ -1,6 +1,7 @@
 <script setup>
 // AI 回答正文。和来源对得上的「数字 + 单位」可以点（定位到来源那一行）；对不上的（模型自己算的差值、百分比）保持普通正文。
 import { computed, h } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { inline, parseBlocks } from './markdown.js'
 import { matchSource } from './chat.js'
@@ -8,11 +9,24 @@ import { matchSource } from './chat.js'
 const props = defineProps({ text: { type: String, default: '' }, sources: { type: Array, default: () => [] } })
 const emit = defineEmits(['locate'])
 const blocks = computed(() => parseBlocks(props.text))
-const Inline = ({ s, plain }) => inline(s).map((x) => {
-  const at = x.n ? matchSource(props.sources, x.n, x.u) : null
-  const body = at ? h('button', { type: 'button', class: [plain ? 'ai-num-plain' : 'aiv', 'ai-num'], title: '看来源', 'data-testid': 'ai-num', onClick: () => emit('locate', at) }, x.s) : x.s
-  return x.b ? h('strong', { class: 'font-semibold' }, body) : body
-})
+// 手机上正文里的数点得着，但不算按钮（行内的字做不到 40 px 高）：同样的内容点下面整行的「来源」也看得到
+const narrow = useMediaQuery('(max-width: 600px)')
+const Inline = ({ s, plain }) => {
+  const segs = inline(s).map((x) => ({ ...x }))
+  return segs.map((x, i) => {
+    const at = x.n ? matchSource(props.sources, x.n, x.u) : null
+    let body = x.s
+    if (at) {
+      body = h(narrow.value ? 'span' : 'button', { ...(narrow.value ? {} : { type: 'button', title: '看来源' }), class: [plain ? 'ai-num-plain' : 'aiv', 'ai-num'], 'data-testid': 'ai-num', onClick: () => emit('locate', at) }, x.s)
+      const next = segs[i + 1], punct = next && !next.n && /^[，。；、：）！？]/.exec(next.s)?.[0]   // 后面的标点跟着数走，不单独落到下一行开头
+      if (punct) { next.s = next.s.slice(1); body = h('span', { class: 'whitespace-nowrap' }, [body, punct]) }
+    }
+    return x.b ? h('strong', { class: 'font-semibold' }, [body]) : body
+  })
+}
+/** 表格第一列（设备名）：手机上只在「（」前面折，变成两行，好让后面的数都露出来 */
+const Name = ({ s }) => { const k = s.indexOf('（'); return k > 0 && s.length <= 24 ? [h('span', { class: 'whitespace-nowrap' }, s.slice(0, k)), h('wbr'), h('span', { class: 'whitespace-nowrap' }, s.slice(k))] : s }
+Name.props = ['s']
 Inline.props = ['s', 'plain']
 </script>
 <template>
@@ -26,10 +40,10 @@ Inline.props = ['s', 'plain']
       <div v-else data-testid="ai-table" class="ai-tb overflow-hidden rounded-md border">
         <Table class="text-[13px]">
           <TableHeader class="bg-muted/50"><TableRow class="hover:bg-transparent">
-            <TableHead v-for="(c, k) in b.head" :key="k" class="h-auto px-2.5 py-1.5 text-xs font-normal text-muted-foreground" :class="b.num[k] && 'text-right'">{{ c }}</TableHead>
+            <TableHead v-for="(c, k) in b.head" :key="k" class="h-auto px-2.5 max-[600px]:px-2 py-1.5 text-xs font-normal text-muted-foreground" :class="b.num[k] && 'text-right'">{{ c }}</TableHead>
           </TableRow></TableHeader>
           <TableBody><TableRow v-for="(r, j) in b.rows" :key="j" class="hover:bg-transparent">
-            <TableCell v-for="(c, k) in r" :key="k" class="px-2.5 py-1.5" :class="b.num[k] ? 'text-right tabular-nums' : k || c.length > 18 ? 'min-w-24 whitespace-normal' : ''"><Inline :s="c" :plain="true" /></TableCell>
+            <TableCell v-for="(c, k) in r" :key="k" class="px-2.5 py-1.5 max-[600px]:px-2" :class="b.num[k] ? 'text-right tabular-nums' : k ? 'whitespace-normal' : c.length > 24 ? 'min-w-24 whitespace-normal' : 'max-[600px]:whitespace-normal'"><Name v-if="!k && !/\*\*/.test(c)" :s="c" /><Inline v-else :s="c" :plain="true" /></TableCell>
           </TableRow></TableBody>
         </Table>
       </div>
@@ -42,7 +56,8 @@ Inline.props = ['s', 'plain']
 .ai-md > h4 + *{margin-top:4px}
 .ai-tb :is(th,td):first-child{position:sticky;left:0;background:var(--ui-background)}
 .ai-tb th:first-child{background:color-mix(in srgb,var(--ui-muted) 50%,var(--ui-background))}
-.ai-num{border:0;cursor:pointer;line-height:1.5}
+.ai-num{border:0;cursor:pointer;line-height:1.35;padding-block:0}
+:root[data-theme="dark"] .ai-num.aiv{background:color-mix(in srgb,var(--vbg) 70%,transparent)}
 .ai-num-plain{padding:0;background:none;font:inherit;color:inherit}
 .ai-num:hover{text-decoration:underline;text-underline-offset:3px}
 .ai-num:focus-visible{outline:2px solid var(--ui-ring);outline-offset:1px}

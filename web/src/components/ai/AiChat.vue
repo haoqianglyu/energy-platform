@@ -224,7 +224,7 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
                 <button type="button" :data-testid="`ai-pick-${t.candidates[i].device_id}`" :disabled="busy || t.picked != null"
                   class="flex min-h-[52px] w-full items-center gap-2 px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent disabled:hover:bg-transparent max-[600px]:min-h-14"
                   :class="t.picked != null && t.picked !== t.candidates[i].device_id && 'opacity-50'" @click="pick(t, t.candidates[i])">
-                  <span class="min-w-0 flex-1"><span class="block text-sm font-medium break-words">{{ row.title }}</span><span class="block text-xs text-muted-foreground break-words">{{ row.sub }}</span></span>
+                  <span class="min-w-0 flex-1"><span class="block text-sm font-medium break-words"><template v-for="(w, k) in row.title.split(/(?<=[，（])/)" :key="k"><span :class="w.length < 16 && 'whitespace-nowrap'">{{ w }}</span><wbr></template></span><span class="block text-xs text-muted-foreground break-words">{{ row.sub }}</span></span>
                   <Check v-if="t.picked === t.candidates[i].device_id" aria-label="已选" class="size-4 shrink-0 text-primary" /><ChevronRight v-else aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
                 </button>
               </li>
@@ -240,7 +240,7 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
           <div class="rounded-xl border bg-background focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
             <AiTray v-if="canFile && (trayItems.length || trayOver)" :items="trayItems" :over="trayOver" @remove="tray.remove" @retry="tray.retry" @view="(f) => show(f, trayItems)" />
             <textarea ref="box" v-model="text" data-testid="ai-chat-input" rows="1" maxlength="500" placeholder="问本站的设备…" aria-label="问题"
-              class="block max-h-[9.5rem] w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-1 text-sm leading-6 outline-none max-[600px]:text-base" @keydown.enter.exact="enter" @paste="paste" />
+              class="block max-h-[10rem] w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-1.5 text-sm leading-6 outline-none max-[600px]:text-base" @keydown.enter.exact="enter" @paste="paste" />
             <div class="flex items-center gap-2 px-2 pb-2">
               <template v-if="canFile">
                 <input ref="picker" type="file" class="hidden" data-testid="ai-file-input" @change="(e) => tray.add(e.target.files)">
@@ -251,12 +251,12 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
                 <Button v-else type="button" variant="ghost" size="icon-sm" data-testid="ai-file-add" aria-label="添加图片或文件" :title="`添加图片或文件（${FILE_LIMIT_TEXT}）`" class="rounded-full" @click="choose()"><Plus /></Button>
               </template>
               <span class="min-w-0 flex-1 text-right text-xs text-muted-foreground"><span v-if="fileNote" class="text-[var(--ui-destructive-ink)]">{{ fileNote }}</span><span v-else-if="text.length > 450" class="tabular-nums" :class="text.length >= 500 && 'text-[var(--ui-destructive-ink)]'">{{ text.length }} / 500</span></span>
-              <Button type="submit" size="icon-sm" data-testid="ai-chat-send" aria-label="发送" class="relative rounded-full before:absolute before:-inset-1.5 max-[600px]:size-9" :disabled="!ready"><ArrowUp /></Button>
+              <Button type="submit" size="icon-sm" data-testid="ai-chat-send" aria-label="发送" class="relative rounded-full before:absolute before:-inset-1.5 max-[600px]:size-10" :disabled="!ready"><ArrowUp /></Button>
             </div>
           </div>
-          <p class="mt-1.5 text-center text-[11px] leading-4 text-muted-foreground">回答由 AI 生成，数字以来源为准<template v-if="canFile">；附件会发给大模型服务读取</template></p>
+          <p class="mt-1.5 text-center text-[11px] leading-4 text-muted-foreground max-[600px]:text-xs">回答由 AI 生成，数字以来源为准<template v-if="canFile">；附件会发给大模型服务读取</template></p>
         </form>
-        <div v-if="dragging" data-testid="ai-drop" class="pointer-events-none absolute inset-0 z-10 bg-background/90 p-4">
+        <div v-if="dragging" data-testid="ai-drop" class="pointer-events-none absolute inset-0 z-10 bg-background/[0.97] p-4">
           <div class="flex h-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-primary text-sm">松开，添加到这次提问<span class="text-xs text-muted-foreground">{{ FILE_LIMIT_TEXT }}</span></div>
         </div>
       </SheetContent>
