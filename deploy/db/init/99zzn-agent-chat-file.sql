@@ -2,7 +2,7 @@
 -- 内容：新表 agent_chat_file（一个附件一行，字节存库，和点表导入的原始文件同样做法）；agent_chat 加一列 file_ids（这一问带了哪些附件）。
 --   只加不改，默认没有任何行。同一个附件可以被同一个人在同一个站的几问用到（反问之后点选重问）。
 -- 保留：7 天后、或传了 1 小时没用上，由 agent 的问答线程把 content 和 content_text 清空，行留着（文件名、大小、时间，也用来算每天的额度）。
---   每日备份里的副本跟备份走，会留得更久。
+--   每日备份不含本表内容（scripts/backup-db.sh）。
 -- 库账号：newco_api 查询、按列插入、只能改 used_at；newco_agent 查询、只能改 content / content_text（清空、存读出的文字）。都没有 DELETE。
 -- 锁：加列只改目录（可空、没有默认值）；新表外键对 station、users 各拿一次 SHARE ROW EXCLUSIVE。5 秒拿不到放弃，scripts/migrate.sh 重试。
 -- 幂等。反向 SQL：deploy/db/rollback/99zzn-agent-chat-file.sql。
