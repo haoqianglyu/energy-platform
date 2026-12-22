@@ -736,6 +736,7 @@ class AgentChatDbTest(unittest.TestCase):
         name = "99zzn-agent-chat-file.sql"
         up, down = (_strip_tx((ROOT / "deploy/db" / d / name).read_text(encoding="utf-8")) for d in ("init", "rollback"))
         with self.psycopg.connect(DSN) as c:   # 一个事务里来回，最后回滚
+            c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL)")   # 台账由 migrate.sh 建，临时库里没有
             c.execute(up)
             c.execute(down)
             self.assertIsNone(c.execute("SELECT to_regclass('agent_chat_file')").fetchone()[0])
