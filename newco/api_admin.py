@@ -1017,6 +1017,8 @@ def grant_create(user_id: int, body: GrantBody, request: Request):
         if u is None:
             raise HTTPException(P.missing_status(), "user not found")
         if u[0] != st[3]:
+            if not P.is_platform_admin:   # 和账号不存在回得一样
+                raise HTTPException(403, "user not found")
             raise HTTPException(409, "account belongs to another tenant")
         with c.transaction():
             return _grant(c, request, P, user_id, st, body.role, expires_at)
