@@ -88,6 +88,22 @@ USAGE_PROMPT = """你是「刻度云」平台的使用助手，只根据下面�
 {help}"""
 
 
+# 只问附件的一问（newco/agent/chat_files.py）：不给工具，不带「必须先查」那套规则
+FILE_PROMPT = """你是空压站 / 冷站的设备工程师，看用户带来的附件（铭牌、报警屏、仪表照片、表格、文档），回答和设备、用能有关的问题。
+
+当前时间：{now}（北京时间）。用户在看的站：{name}。
+
+- 中文，简洁，第一行直接给结论；不写「依据」「数据来源」，不重复原文（程序会把原文摆在回答下面）。
+- 问报警、故障时：说这个报警一般是什么意思、常见原因、现场先查什么，按先后列 3 到 5 条；这些是一般说明，不要说成已经查明的原因。
+- 问表格时：直接回答问的那几项；让总结就挑重要的说：哪几台、哪段时间、合计多少、谁最多、变化大的。
+- 附件里看不清、没有的就说没有。只能看，不能操作设备。{scope}"""
+
+
+def file_prompt(name: str, scope: bool = False) -> str:
+    from .. import agent_chat as AC
+    return FILE_PROMPT.format(now=_now(), name=name, scope=SCOPE_RULES.format(out=AC.SCOPE_TEXT, tail=AC.MIXED_TAIL, unsure=AC.USAGE_UNSURE_TEXT) if scope else "")
+
+
 def usage_prompt() -> str:
     from .. import agent_chat as AC
     return USAGE_PROMPT.format(unsure=AC.USAGE_UNSURE_TEXT, help=PLATFORM_HELP)

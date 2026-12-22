@@ -4,7 +4,7 @@ profile_import.extracted。只在 agent 容器里、而且只在子进程里解�
 文件字节从 stdin 进，结果 JSON 从 stdout 出）。openpyxl / pypdf / python-docx 只在子进程里导入。
 
 文字块（extracted.blocks，每块一个 text 加位置，行列页号都从 1 起）：
-  xlsx：sheet、row、col；csv：row、col；docx：正文段落 para，表格单元格 table、row、col（合并格只出一次；单元格里套的表格
+  xlsx：sheet、row、col（数字格式带百分号、文字或缩放的另有 fmt）；csv：row、col；docx：正文段落 para，表格单元格 table、row、col（合并格只出一次；单元格里套的表格
   table 写成 "1.1"：第 1 个表里的第 1 个内层表，再套一层 "1.1.1"，紧跟在外层那格之后）；pdf：page、line。
 文字里 PG 存不下的字符（NUL、其他控制字符、孤立代理项）在子进程里就去掉。子进程只拿到最小的环境变量（不带密钥）。
 失败原因是给人看的固定说明（不放原始异常文本）。
@@ -44,6 +44,9 @@ _ONE = threading.Lock()   # 点表导入和问答附件各一个线程：解析�
 BUSY = "文件解析正忙，请稍后再试"
 
 
+_SHOWN = re.compile(r'[%"\\]|[0#?],+(?:$|[;.%"\s\\])')   # 数字格式会让看到的和存的不一样：百分比、带字（0"kW"）、按千缩放（0,）
+
+
 class Reject(Exception):
     """文件不能用，消息直接给人看。"""
 
@@ -67,10 +70,11 @@ def _xlsx(data: bytes, out: _Blocks) -> dict:
     try:
         for ws in wb.worksheets:
             ws.reset_dimensions()   # 不信文件里写的范围：远处一个带格式的空格会让 read_only 补出上百亿个空格
-            for r, row in enumerate(ws.iter_rows(min_row=1, min_col=1, values_only=True), 1):
-                for c, v in enumerate(row, 1):
-                    if v is not None:
-                        out.add(v, sheet=ws.title, row=r, col=c)
+            for r, row in enumerate(ws.iter_rows(min_row=1, min_col=1), 1):
+                for c, x in enumerate(row, 1):
+                    if (v := x.value) is not None:
+                        shown = isinstance(v, (int, float)) and not isinstance(v, bool) and _SHOWN.search(x.number_format or "")
+                        out.add(v, sheet=ws.title, row=r, col=c, **({"fmt": x.number_format[:60]} if shown else {}))
         return {"sheets": wb.sheetnames}
     finally:
         wb.close()

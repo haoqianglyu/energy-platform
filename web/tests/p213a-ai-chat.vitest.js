@@ -367,6 +367,27 @@ test('附件：传好才能发，带上编号；传不上去的挡住发送；�
   expect(C.fileProblem(F('a.jpg', 'image/jpeg', 9 * 1048576))).toBe('')
 })
 
+test('附件原文：图片和文件的标题不同，表格写成「列名：值」，先 4 行、点开看其余；没有原文的不显示', async () => {
+  const Q = (await import('../src/components/ai/AiQuote.vue')).default
+  const row = (n) => ({ part: '工作表 甲', no: n, cells: [{ head: '月份', text: `${n} 月`, on: false }, { head: '电量(kWh)', text: `${n}00`, on: true }] })
+  const m = mount(Q, { props: { files: [{ id: 'a', name: '铭牌.jpg', kind: 'image', url: '/u', state: 'ok' }], sources: [{ label: '实时数据' }, { kind: 'attachment', attachment_id: 'z', name: 'z' },
+    { kind: 'attachment', attachment_id: 'a', name: '铭牌.jpg', quote: { image: true, more: 0, rows: [{ part: '', no: 1, text: '额定功率：37 kW' }] } },
+    { kind: 'attachment', attachment_id: 'b', name: '表.xlsx', quote: { image: false, more: 3, rows: [1, 2, 3, 4, 5].map(row) } }] } })
+  const [img, file] = m.findAll('[data-testid=ai-quote]')
+  expect(m.findAll('[data-testid=ai-quote]')).toHaveLength(2)
+  expect(img.text()).toContain('从图片读出的文字，请对照图片')
+  expect(img.find('img').attributes('src')).toBe('/u')
+  expect(img.text()).toContain('额定功率：37 kW')
+  expect(file.text()).toContain('附件原文，以这个为准')
+  expect(file.findAll('[data-testid=ai-quote-row]')).toHaveLength(4)
+  expect(file.find('[data-testid=ai-quote-row]').text()).toContain('电量(kWh)：100')
+  expect(file.find('.font-semibold').text()).toBe('100')
+  await file.find('[data-testid=ai-quote-more]').trigger('click')
+  expect(file.findAll('[data-testid=ai-quote-row]')).toHaveLength(5)
+  expect(file.text()).toContain('还有 3 行')
+  expect(mount(Q, { props: { sources: [{ kind: 'attachment', attachment_id: 'z', name: 'z' }] } }).text()).toBe('')
+})
+
 test('一直开着：1 秒一次，到建任务起 240 秒整不再发 GET', async () => {
   await setup(); await openAndAsk()
   await tick(239_999)

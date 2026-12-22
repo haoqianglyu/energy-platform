@@ -22,6 +22,7 @@ import AiProcess from './AiProcess.vue'
 import AiMarkdown from './AiMarkdown.vue'
 import AiSources from './AiSources.vue'
 import AiFiles from './AiFiles.vue'
+import AiQuote from './AiQuote.vue'
 import AiTray from './AiTray.vue'
 import { useAiFiles } from './useAiFiles.js'
 import { postAiChat, getAiChat } from '../../api/client.js'
@@ -169,6 +170,7 @@ function enter(e) {
   e.preventDefault(); submit()
 }
 function example(q) { text.value = q; box.value?.focus() }
+const quoted = (t) => t.sources.some((s) => s.quote?.rows?.length)
 const canRetry = (t) => FAILED.includes(t.status) || (t.status === 'error' && [SENT_MAYBE_TEXT, '提交失败，请稍后再问'].includes(t.note))
 const again = (t) => { if (!busy.value) ask(t.question, t.extra, t.pickedLabel, null, t.files) }
 function go(to) { open.value = false; router?.push(to) }
@@ -220,7 +222,9 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
             <AiFiles v-if="t.files.length" :files="t.files" class="mb-1.5" @view="(f) => show(f, t.files)" />
             <div data-testid="ai-chat-question" class="mb-2 ml-auto w-fit max-w-[85%] rounded-lg bg-muted px-3 py-2 text-sm leading-[1.7] break-words whitespace-pre-wrap max-[600px]:text-[15px]">{{ t.pickedLabel || t.question }}</div>
             <AiProcess :turn="t" :now="now" />
+            <p v-if="t.answer && quoted(t)" data-testid="ai-quote-hint" class="mt-1 text-xs text-muted-foreground max-[600px]:text-[13px]">AI 的解释，数字以下面原文为准</p>
             <AiMarkdown v-if="t.answer" data-testid="ai-chat-answer" class="ai-new mt-1" :text="t.answer" />
+            <AiQuote v-if="quoted(t)" class="ai-new mt-3" :sources="t.sources" :files="t.files" @view="(f) => show(f, t.files)" />
             <ul v-if="t.candidates.length" data-testid="ai-chat-candidates" class="mt-2 divide-y overflow-hidden rounded-lg border">
               <li v-for="(row, i) in pickRows(t.candidates)" :key="t.candidates[i].device_id">
                 <button type="button" :data-testid="`ai-pick-${t.candidates[i].device_id}`" :disabled="busy || t.picked != null"

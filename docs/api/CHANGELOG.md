@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-22 · 问 AI 带附件时，来源里有附件原文
+
+- `GET /api/sites/{site}/ai/chat/{chat_id}`：`sources[]` 里 `kind = "attachment"` 的多一个 `quote`（没有要摆的就不带）：`{image, cited, more, rows}`。`rows[]` 是附件里的整行，文字行 `{part, no, text}`，表格行 `{part, no, cells: [{head, text, on}]}`；`part` 是工作表 / 第几页，`no` 是第几行，`on` 是回答用到的那格；很长的一段只摆有关的几句，带 `part_of_line: true`。只加字段，只有带附件的回答才有。
+- 表结构不变；`agent_chat_file.content_text` 改存按行切好的 JSON（开关没开过，没有旧数据）。
+
 ## 2026-12-22 · 问 AI 能带图片和文件（开关 `AI_CHAT_FILES`，默认 0；要先开 `AI_CHAT`）
 
 - `POST /api/sites/{site}/ai/chat/files?filename=`：请求体是文件原始字节（`application/octet-stream`），返回 201 `{id, name, size, kind, mime, url, thumb_url, state, expires_at}`。收 JPG / PNG / WEBP（≤ 5 MB）和 xlsx / csv / docx / 文字版 pdf（≤ 8 MB），类型按内容判断。每人每天 30 个、100 MB，全平台每天 500 MB，超了 429 `daily_quota_exceeded`。
