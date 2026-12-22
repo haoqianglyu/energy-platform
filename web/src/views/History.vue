@@ -31,8 +31,14 @@ const route = useRoute()
 const router = useRouter()
 // 时间范围：10 min / 1 h / 24 h / 7 天 / 30 天 + 今天 / 昨天 / 本周 / 本月 + 自定义（RangePicker，北京时间）
 const RKEYS = ['10m', '1h', '24h', '7d', '30d', 'today', 'yesterday', 'week', 'month']
-const rk = RKEYS.includes(route.query.range) ? route.query.range : '24h'
-const rng = ref({ key: rk, ...(quickRange(rk) || {}) })
+// 地址里带 start / end（毫秒）= 自定义范围：问答的来源、复制出去的链接打开就是那一段
+function queryRange() {
+  const q = route.query, a = Number(q.start), b = Number(q.end)
+  if (q.start && q.end && a > 0 && b > a) return { key: 'custom', start: a, end: b }
+  const k = RKEYS.includes(q.range) ? q.range : '24h'
+  return { key: k, ...(quickRange(k) || {}) }
+}
+const rng = ref(queryRange())
 const groups = ref([])
 const selected = ref([])          // [{id, name, unit, device_name}]
 const open = ref(new Set())
@@ -128,7 +134,8 @@ async function load() {
   const fixed = ['10m', '1h', '24h', '7d', '30d'].includes(r.key)
   const q = fixed ? { range: r.key } : r.key === 'custom' ? { start: r.start, end: r.end } : quickRange(r.key)   // 快捷项每次按当前时间重算
   if (r.key === '24h' && narrowMq.matches) q.bucket = 300   // 手机 24 h：1 440 点挤在 ~330 px 里看不清，改 5 分钟平均
-  router.replace({ query: { ...route.query, points: ids.join(','), range: r.key === 'custom' ? undefined : r.key } })
+  router.replace({ query: { ...route.query, points: ids.join(','), range: r.key === 'custom' ? undefined : r.key,
+    start: r.key === 'custom' ? r.start : undefined, end: r.key === 'custom' ? r.end : undefined } })
   try {
     const r = await getHistory(stationId.value, ids, q)
     if (my !== gen) return
@@ -250,6 +257,15 @@ const coverage = computed(() => {
 
 watch(stationId, async () => { res.value = null; await loadPoints(); load() })
 watch([selected, rng], () => load(), { deep: true })
+// 已经在这一页时又从别处（问答的来源）点进来：地址里的测点、范围和现在的不一样就照新的来
+watch(() => [route.query.points, route.query.start, route.query.end, route.query.range].join('|'), async () => {
+  if (route.name && route.name !== 'history') return
+  const q = route.query, r = rng.value
+  const same = q.points === selected.value.map((s) => s.id).join(',') && (r.key === 'custom' ? q.start === String(r.start) && q.end === String(r.end) : q.range === r.key)
+  if (same || !q.points) return
+  rng.value = queryRange()
+  await loadPoints()
+})
 watch([split, theme], () => nextTick(() => { disposeChart(); draw() }))
 const onNarrow = () => { if (rng.value.key === '24h') load() }
 onMounted(async () => { narrowMq.addEventListener('change', onNarrow); await loadPoints(); load() })

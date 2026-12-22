@@ -216,5 +216,9 @@ export const postAiChat = (site, body) => callPage(`${sp(site)}/chat`, (m) => m.
 /** GET /api/sites/{site}/ai/chat/{id} → {status, steps, answer, candidates, sources, fail_reason, …} */
 export const getAiChat = (site, id) => callPage(`${sp(site)}/chat/${encodeURIComponent(id)}`, (m) => m.mockAiChat(id), 8000)
 
+/** 问答附件上传（ai_chat_files，默认关；后端另做，现在只有假数据用得到）→ {id, name, size, mime, kind, url, thumb_url, expires_at}；progress(百分比) */
+export const uploadAiFile = (site, file, progress) => callPage(`${sp(site)}/chat/files?${qs({ filename: file.name })}`, (m) => m.mockAiUpload(file, progress), 60000,
+  { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file })
+
 // ---------- 服务商管理（只给平台管理员；后端非管理员 403）：直接 request()，错误由页面显示 ----------
 const jpost = (method, body) => ({ method, timeoutMs: 10000, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })

@@ -301,10 +301,12 @@ export function mockStations() {
   try { energy = localStorage.getItem('newco.mockEnergy') === '1' } catch { /* 无 localStorage */ }
   let aiChat = false   // localStorage['newco.mockAiChat'] = '1' 模拟 AI_CHAT 开且是平台管理员（后端只在这时带 ai_chat 字段，其余不带）
   try { aiChat = localStorage.getItem('newco.mockAiChat') === '1' } catch { /* 无 localStorage */ }
+  let aiFiles = false   // localStorage['newco.mockAiFiles'] = '1' 模拟问答能传附件（ai_chat_files）
+  try { aiFiles = localStorage.getItem('newco.mockAiFiles') === '1' } catch { /* 无 localStorage */ }
   let mismatch = false   // localStorage['newco.mockMismatch'] = '1' 模拟 DATA_MISMATCH 开；'empty' / 'pending' 换内容（mockMismatches）
   try { mismatch = !!localStorage.getItem('newco.mockMismatch') } catch { /* 无 localStorage */ }
   return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: enforced, energy_config: energy,
-    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' }, ...(aiChat ? { ai_chat: true } : {}), ...(mismatch ? { mismatch: true } : {}) }   // 同后端 newco/products.py PAGE_PRODUCT
+    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' }, ...(aiChat ? { ai_chat: true } : {}), ...(aiChat && aiFiles ? { ai_chat_files: true } : {}), ...(mismatch ? { mismatch: true } : {}) }   // 同后端 newco/products.py PAGE_PRODUCT
 }
 
 // ---------- 对不上的数（newco/mismatch.py 的几种条目各来一条）----------
@@ -1302,7 +1304,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
 }
 export { mockList, MockListError } from '../lib/listing.js'   // 模拟数据公共函数（列表分页规范 §7.3）
 export { mockEnergyBreakdown, mockEnergyTrend } from './mockEnergyAnalysis.js'   // 看板用能分析（P1-16）
-export { mockAiAsk, mockAiChat } from './mockAiChat.js'   // 看板 AI 问答（P2-13a）
+export { mockAiAsk, mockAiChat, mockAiUpload } from './mockAiChat.js'   // 看板 AI 问答（P2-13a）
 
 // 贴牌（P1-18）：平台缺省的客服 = 平台设置里的（同后端）；看板 GET /api/brand 的模拟
 function platformSupport() { return Object.fromEntries(Object.entries(settingsDb).filter(([k]) => k.startsWith('support.')).map(([k, v]) => [k.slice(8), v[0] || null])) }

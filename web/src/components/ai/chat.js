@@ -72,10 +72,113 @@ export function pickRows(cands) {
     return { title: deviceLabel(diff ? { ...c, name: `${c.name} · ${diff}` } : c), sub: sub.filter(Boolean).join(' · ') }
   })
 }
-// agent 写的是站本地「YYYY-MM-DD HH:MM」，原样显示；带时区的时间戳按北京时间显示
-const t16 = (s) => (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(s)) ? String(s) : bjMinute(s, String(s)))
-/** 数据来源的时间：start–end，或某个时刻 */
-export function sourceTime(s) {
-  if (s?.start && s?.end) return `${t16(s.start)} – ${t16(s.end)}`
-  return s?.at ? t16(s.at) : ''
+
+// ---------- 过程行 ----------
+const uniq = (a) => [...new Set(a)]
+const files = (t) => (t.sources || []).filter((s) => s.kind === 'attachment')
+export const dataSources = (t) => (t.sources || []).filter((s) => s.kind !== 'attachment')
+export const NO_DATA_HEAD = '这次没有查到可用的数据'   // 同后端 newco/agent_chat.py NO_DATA_TEXT 的开头
+/** 步骤文字去掉「正在」（做完了还写「正在」不对） */
+export const stepName = (s) => String(s || '').replace(/^正在/, '')
+const shortStep = (s) => (/^正在查「/.test(s) ? '查数据' : stepName(s))
+/** 用时：6 秒、1 分 05 秒 */
+export function secs(ms) {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`
 }
+export const FAILED = ['failed', 'timeout', 'lost']
+/** 一轮结束后的过程总结（不含用时）；不该有过程行的（被拦下、没建成）返回空 */
+export function processText(t) {
+  if (FAILED.includes(t.status) || (t.note && t.status !== 'refused' && t.status !== 'error')) {
+    const last = t.steps[t.steps.length - 1]?.text
+    return last ? `出错了，停在「${shortStep(last)}」这一步` : '出错了'
+  }
+  if (t.status === 'need_pick') return t.candidates.length ? `找到 ${t.candidates.length} 台可能的设备` : '没有找到对得上的设备'
+  if (t.status !== 'done') return ''
+  const src = dataSources(t), n = files(t).length, out = n ? [`看了 ${n} 个附件`] : []
+  if (!src.length) return n ? out[0] : t.answer.startsWith(NO_DATA_HEAD) ? '没有取到数据' : t.steps.length ? `${t.steps.length} 步` : ''
+  const dev = uniq(src.flatMap((s) => s.devices || [])).length, pts = uniq(src.flatMap((s) => s.points || [])).length
+  if (pts || dev) out.push(...[dev && `查了 ${dev} 台设备`, pts && `${dev ? '' : '查了 '}${pts} 个测点`].filter(Boolean))
+  else out.push(`查了${uniq(src.map((s) => s.label)).join('、')}`)
+  return out.join('、')
+}
+
+// ---------- 来源 ----------
+// agent 写的是站本地「YYYY-MM-DD HH:MM」；带时区的时间戳按北京时间
+const t16 = (s) => (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(s)) ? String(s) : bjMinute(s, String(s)))
+export const msOf = (s) => (s ? Date.parse(`${t16(s).replace(' ', 'T')}:00+08:00`) : NaN)
+/** 来源的时间：12-10 全天 / 12-10 14:00–17:00 / 12-09 00:00 – 12-11 00:00 / 12-11 09:30；不是今年的带年份 */
+export function sourceTime(s, now = Date.now()) {
+  const year = `${bjMinute(now).split('-')[0]}-`
+  const short = (x) => (x.startsWith(year) ? x.replace(year, '') : x)
+  if (!s?.start || !s?.end) return s?.at ? short(t16(s.at)) : ''
+  const a = t16(s.start), b = t16(s.end), [d1, h1] = a.split(' '), [d2, h2] = b.split(' ')
+  if (h1 === '00:00' && msOf(b) - msOf(a) === 86400e3) return `${short(d1)} 全天`
+  return d1 === d2 ? `${short(a)}–${h2}` : `${short(a)} – ${short(b)}`
+}
+const AGG = { last: '', sum: '合计 ', avg: '平均 ', max: '最高 ', min: '最低 ' }
+const num = (v) => Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 })
+/** 一条来源的测点行：[{name, vals: [{pre, text}]}]；后端没给 items（中文名和数值）时空 */
+export const sourceItems = (s) => (Array.isArray(s.items) ? s.items : []).filter((x) => x?.name).map((x) => ({
+  name: `${x.device || '全站'} ${x.name}`,
+  vals: (x.values || []).filter((v) => Number.isFinite(v?.value)).map((v) => ({ pre: AGG[v.agg] ?? '', text: `${num(v.value)}${x.unit ? ` ${x.unit}` : ''}` })),
+}))
+/** 没有测点行时的一句话：1# 空压机（c1）等 2 台 · 3 个测点 */
+export function sourceBrief(s) {
+  const d = s.devices || [], n = (s.points || []).length
+  return [d.length > 1 ? `${d[0]}等 ${d.length} 台` : d[0], n && `${n} 个测点`].filter(Boolean).join(' · ')
+}
+/** 历史曲线一次最多 6 条线、2 种单位（monitor.js canAdd）：超出的不带 */
+function curvePoints(s) {
+  const unit = Object.fromEntries((s.items || []).map((x) => [x.point, x.unit || ''])), units = new Set(), out = []
+  for (const p of s.points || []) {
+    const u = unit[p] ?? ''
+    if (out.length >= 6 || (units.size >= 2 && !units.has(u))) continue
+    units.add(u); out.push(p)
+  }
+  return out.join(',')
+}
+/** 来源点去哪：{text, to} | null。can(页面名) = 本站能不能去那一页 */
+export function sourceLink(s, can = () => true, now = Date.now()) {
+  const pts = s.points || []
+  if (s.label === '站点总览') return { text: '看总览', to: { path: '/' } }
+  if (s.label === '告警记录') {
+    if (!can('alarms')) return null
+    if (s.alarm_ids?.length === 1) return { text: '看告警', to: { path: '/alarms', query: { id: String(s.alarm_ids[0]) } } }
+    const days = (now - msOf(s.start || s.at)) / 86400e3, since = [1, 7, 30].find((d) => days <= d)
+    return since ? { text: '看告警', to: { path: '/alarms', query: { status: 'all', since: String(since) } } } : null
+  }
+  if (!pts.length) return null
+  if (s.label === '按日汇总' && pts.every((p) => /kwh$/i.test(p)) && can('energy')) return { text: '看用能分析', to: { path: '/energy' } }
+  if (!can('history')) return null
+  const a = msOf(s.start), b = msOf(s.end)
+  return { text: '看曲线', to: { path: '/history', query: { points: curvePoints(s), ...(a < b ? { start: String(a), end: String(b) } : { range: '1h' }) } } }
+}
+/** 正文里的「数字 + 单位」在来源里对应哪一行：'来源序号-行序号'；对不上 null（按正文的小数位比，单位要一样）。
+ *  取整后不到 3 位有效数字的不猜（「不低于 0.6 MPa」不是来源里的 0.612），除非两边本来就相等 */
+export function matchSource(sources, n, u) {
+  if (!u || !/^[-−]?[\d,]+(\.\d+)?$/.test(n)) return null
+  const v = Number(n.replace(/,/g, '').replace('−', '-')), dp = (n.split('.')[1] || '').length
+  const near = n.replace(/\D/g, '').replace(/^0+/, '').length >= 3   // 有效数字够多，才认「四舍五入后相等」
+  for (const [i, s] of (sources || []).entries()) for (const [k, x] of (Array.isArray(s.items) ? s.items : []).filter((y) => y?.name).entries()) {
+    if (x.unit === u && (x.values || []).some((y) => Number.isFinite(y?.value) && (y.value === v || (near && Number(y.value.toFixed(dp)) === v)))) return `${i}-${k}`
+  }
+  return null
+}
+
+// ---------- 附件（开关 ai_chat_files，默认关）。上限只在这里写一份，界面上的话都从这里取 ----------
+export const FILES = { max: 4, imageMB: 20, fileMB: 8, image: ['jpg', 'jpeg', 'png', 'webp', 'heic'], file: ['pdf', 'xlsx', 'csv', 'docx'] }
+export const FILE_ACCEPT = [...FILES.image, ...FILES.file].map((x) => `.${x}`).join(',')
+export const FILE_LIMIT_TEXT = `最多 ${FILES.max} 个，图片不超过 ${FILES.imageMB} MB，文件不超过 ${FILES.fileMB} MB`
+export const FILE_ONLY_TEXT = '看看这个附件'   // 只有附件、没写字时替他问的话
+const ext = (n) => (/\.([a-z0-9]+)$/i.exec(n || '')?.[1] || '').toLowerCase()
+export const fileKind = (f) => (FILES.image.includes(ext(f.name)) || /^image\//.test(f.type || '') ? 'image' : 'file')
+/** 选中的文件能不能传：不能传返回红字（服务器还会按内容再查一遍） */
+export function fileProblem(f) {
+  const kind = fileKind(f), mb = kind === 'image' ? FILES.imageMB : FILES.fileMB
+  if (kind === 'image' ? f.type && !/^image\/(jpeg|png|webp|heic|heif)$/.test(f.type) : !FILES.file.includes(ext(f.name))) return '不支持这种文件'
+  return f.size > mb * 1048576 ? `超过 ${mb} MB` : ''
+}
+export const sizeText = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`)
+/** 长文件名从中间截断，留住扩展名 */
+export const midName = (n, max = 18) => (n.length <= max ? n : `${n.slice(0, max - 8)}…${n.slice(-7)}`)

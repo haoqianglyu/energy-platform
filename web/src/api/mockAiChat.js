@@ -13,6 +13,42 @@ const TWINS = [
   { device_id: 21, code: 'meter-b1', name: '照明电表', type_name: '电表', area: ['1 号楼'], score: 0.6 },
   { device_id: 22, code: 'meter-b2', name: '照明电表', type_name: '电表', area: ['2 号楼'], score: 0.6 },
 ]
+// 固定的完整回答（问题里带这些字就给这条）：数字都取自来源里的 items（模型自己算的差值、百分比除外）
+const DAY0 = '2026-12-09 00:00', DAY = ['2026-12-10 00:00', '2026-12-11 00:00'], NOW = '2026-12-11 09:30'
+const DEV = (n) => `${n}# 空压机（GA37，c${n}）`, METER = (n) => `${n}# 空压机电表（meter-c${n}）`
+const V = (agg, value) => ({ agg, value })
+const kwh = (n, v) => ({ point: `meter-c${n}:energy_imp_kwh`, device: METER(n), name: '电量', unit: 'kWh', values: [V('sum', v)] })
+const site = (v) => ({ point: 'site:p_total', device: null, name: '用电', unit: 'kWh', values: [V('sum', v)] })
+const src = (label, devices, items, time) => ({ label, devices, points: items.map((x) => x.point), items, ...time })
+const TO = { start: DAY[0], end: DAY[1] }, TO0 = { start: DAY0, end: DAY[0] }
+const LIVE = src('实时数据', [DEV(1)], [{ point: 'meter-c1:p_total', device: METER(1), name: '有功功率', unit: 'kW', values: [V('last', 39.4)] }], { at: NOW })
+const REPLIES = [
+  ['过期', { answer: '照片里是 1# 空压机的铭牌，额定功率 37 kW。', sources: [] }],
+  ['铭牌', { answer: `照片里的铭牌写的是额定功率 37 kW、额定排气压力 0.75 MPa。\n\n${DEV(1)}现在功率 39.4 kW，比铭牌高约 6%。电表量的是整机输入功率，含风扇和变频损耗，略高于铭牌属于常见情况。\n\n功率取自 1# 空压机电表（meter-c1）。`, sources: [LIVE] }],
+  ['现在功率', { answer: `${DEV(1)}现在功率 39.4 kW，正在加载。\n功率取自 1# 空压机电表（meter-c1）。`, sources: [LIVE] }],
+  ['各用了多少', { answer: `昨天三台空压机共用电 1,391 kWh，1# 用得最多。\n\n| 设备 | 昨天 | 前天 | 相差 |\n| --- | --- | --- | --- |\n| ${DEV(1)} | 805 kWh | 790 kWh | +1.9% |\n| ${DEV(2)} | 513 kWh | 520 kWh | −1.3% |\n| ${DEV(3)} | 73.2 kWh | 77.3 kWh | −5.3% |\n\n电量取自各台空压机自己的电表。`,
+    sources: [src('按日汇总', [DEV(1), DEV(2), DEV(3)], [kwh(1, 805), kwh(2, 513), kwh(3, 73.2)], TO), src('按日汇总', [DEV(1), DEV(2), DEV(3)], [kwh(1, 790), kwh(2, 520), kwh(3, 77.3)], TO0)] }],
+  ['为什么', { answer: `昨天用电比前天多 4 kWh（+0.3%），主要是${DEV(1)}多用了 15 kWh。\n\n**依据**\n- 全站昨天 1,392 kWh，前天 1,388 kWh（都是 00:00–24:00）。\n- ${DEV(1)}昨天 805 kWh，前天 790 kWh，多 1.9%；平均功率 33.5 kW，最高 41.2 kW。\n- ${DEV(2)}昨天 513 kWh，前天 520 kWh，少 1.3%。\n- 储气罐压力最低 0.612 MPa，最高 0.748 MPa，没有低于 0.6 MPa。\n\n**可能的原因**\n1. 14:00–17:00 用气量上升，1# 空压机连续加载约 2.6 小时，前天同一时段只有 1.9 小时。\n2. 2# 空压机的卸载时间变长，少用的电没有抵掉 1# 多用的部分。\n\n**建议，需人工确认**\n- 到现场核对 14:00–17:00 是否有新增用气设备。\n- 下班后看一次储气罐压力下降速度，排除泄漏。\n\n功率、电量取自 1# 空压机电表（meter-c1）、2# 空压机电表（meter-c2）。`,
+    sources: [{ label: '站点总览', at: NOW },
+      src('历史数据', [DEV(1)], [{ point: 'meter-c1:p_total', device: METER(1), name: '有功功率', unit: 'kW', values: [V('avg', 33.5), V('max', 41.2)] }, { point: 'site:p_tank', device: null, name: '储气罐压力', unit: 'MPa', values: [V('min', 0.612), V('max', 0.748)] }], TO),
+      src('按日汇总', [DEV(1), DEV(2)], [kwh(1, 805), kwh(2, 513), site(1392)], TO), src('按日汇总', [DEV(1), DEV(2)], [kwh(1, 790), kwh(2, 520), site(1388)], TO0),
+      { label: '告警记录', ...TO, count: 2 }] }],
+  ['露点', { answer: '这次没有查到可用的数据，不给数字结论；请换个说法或稍后再问', sources: [] }],
+]
+// 附件（开关 ai_chat_files）：文件名带「失败」传不上去，带「慢」停在 43%；问题里有「过期」→ 取结果时附件已过期
+const uploads = new Map()
+export async function mockAiUpload(file, progress = () => {}) {
+  const name = file.name || '图片.png'
+  for (const p of [18, 43, 71, 100]) {
+    await new Promise((r) => setTimeout(r, 150))
+    progress(p)
+    if (p === 43 && name.includes('失败')) throw Object.assign(new Error('HTTP 500'), { status: 500 })
+    if (p === 43 && name.includes('慢')) await new Promise((r) => setTimeout(r, 600_000))
+  }
+  const id = `f-${++seq}`, f = { id, name, size: file.size, mime: file.type, kind: /^image\//.test(file.type) ? 'image' : 'file', url: '', thumb_url: '', expires_at: new Date(Date.now() + 7 * 86400e3).toISOString() }
+  uploads.set(id, f)
+  return f
+}
 const err = (code, retry) => Object.assign(new Error('HTTP 429'), { status: 429, code, retryAfter: retry })
 
 export function mockAiAsk(body) {
@@ -21,30 +57,35 @@ export function mockAiAsk(body) {
   if (q.includes('费用')) throw err('daily_quota_exceeded', 3600)
   if (q.includes('次数')) throw err('user_daily_limit', 36000)
   const picked = [...CANDS, ...TWINS].find((c) => c.device_id === body?.picked_device_id)
-  const kind = q.includes('出错') ? 'failed' : q.includes('上限') ? 'refused' : q.includes('诗') ? 'scope' : /空压机|照明/.test(q) && !picked ? 'need_pick' : 'done'
+  const fixed = REPLIES.find(([k]) => q.includes(k))?.[1]
+  const kind = fixed ? 'done' : q.includes('出错') ? 'failed' : q.includes('上限') ? 'refused' : q.includes('诗') ? 'scope' : /空压机|照明/.test(q) && !picked ? 'need_pick' : 'done'
   const id = ++seq
-  tasks.set(id, { at: Date.now(), q, kind, picked })
+  tasks.set(id, { at: Date.now(), q, kind, picked, fixed, files: (body?.attachments || []).map((x) => uploads.get(x)).filter(Boolean) })
   return { id, status: 'queued', created_at: new Date().toISOString() }
 }
 
 export function mockAiChat(id) {
   const t = tasks.get(Number(id))
   if (!t) throw Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found' })
-  const dev = t.picked ? `${t.picked.name}（${t.picked.code}）` : '1 号空压机（ac-01）'
+  const dev = t.picked ? `${t.picked.name}（${t.picked.code}）` : t.fixed ? DEV(1) : '1 号空压机（ac-01）'
   const texts = t.kind === 'need_pick' ? ['正在识别问题', '正在找设备']
-    : ['refused', 'scope'].includes(t.kind) ? ['正在识别问题'] : ['正在识别问题', '正在找设备', `正在查「${dev}」的数据`, ...(t.kind === 'failed' ? [] : ['正在汇总', '正在生成回答'])]
+    : ['refused', 'scope'].includes(t.kind) ? ['正在识别问题'] : ['正在识别问题', ...(t.files.length ? ['正在看附件'] : []), '正在找设备', `正在查「${dev}」的数据`, ...(t.kind === 'failed' ? [] : ['正在汇总', '正在生成回答'])]
   const n = Math.min(texts.length, Math.floor((Date.now() - t.at) / STEP_MS))
   const steps = texts.slice(0, n).map((text, i) => ({ at: new Date(t.at + (i + 1) * STEP_MS).toISOString(), text }))
-  const base = { id: Number(id), status: n ? 'running' : 'queued', question: t.q, steps, answer: null, candidates: null, sources: [], fail_reason: null, error: null }
+  const base = { id: Number(id), status: n ? 'running' : 'queued', question: t.q, steps, answer: null, candidates: null, sources: [], fail_reason: null, error: null, created_at: new Date(t.at).toISOString(), finished_at: null,
+    ...(t.files.length ? { attachments: t.files.map((f) => ({ ...f, state: t.q.includes('过期') ? 'expired' : 'ok' })) } : {}) }
   if (n < texts.length || Date.now() - t.at < (texts.length + 1) * STEP_MS) return base
+  base.finished_at = new Date(t.at + (texts.length + 1) * STEP_MS).toISOString()
+  const att = t.files.map((f) => ({ label: '附件', kind: 'attachment', attachment_id: f.id, name: f.name }))
   if (t.kind === 'need_pick' && t.q.includes('照明')) return { ...base, status: 'need_pick', answer: '本站没有完全对得上的设备，下面是相近的，请点选你问的是哪一台', candidates: TWINS.map((c) => ({ ...c, term: '照明' })) }
   if (t.kind === 'need_pick') return { ...base, status: 'need_pick', answer: '找到几台可能的设备，请点选你问的是哪一台', candidates: CANDS.map((c) => ({ ...c, term: '空压机' })) }
   if (t.kind === 'failed') return { ...base, status: 'failed', fail_reason: 'internal', error: '问答出错了，请稍后再问' }
   if (t.kind === 'refused') return { ...base, status: 'refused', refuse_reason: 'cost_cap', answer: '本站今天的 AI 问答费用已到上限（5 元），明天再问' }
   if (t.kind === 'scope') return { ...base, status: 'refused', refuse_reason: 'out_of_scope', answer: '我只能回答本站设备、用能、告警和平台使用相关的问题' }
+  if (t.fixed) return { ...base, status: 'done', ...t.fixed, sources: [...t.fixed.sources, ...att] }
   return { ...base, status: 'done', answer: `${dev}昨天（12/10）用电 1,286 kWh，比前天多 4.2%。\n主要多在 14:00–17:00，加载率 78%，高于平时的 65%。`,
-    sources: [{ label: '历史数据', devices: [dev], points: [`${t.picked?.code || 'ac-01'}:energy_kwh`], start: '2026-12-10 00:00', end: '2026-12-11 00:00' },
-      { label: '实时数据', devices: [dev], points: [`${t.picked?.code || 'ac-01'}:load_pct`], at: '2026-12-11 09:30' }] }
+    sources: [src('历史数据', [dev], [{ point: `${t.picked?.code || 'ac-01'}:energy_kwh`, device: dev, name: '电量', unit: 'kWh', values: [V('sum', 1286)] }], TO),
+      src('实时数据', [dev], [{ point: `${t.picked?.code || 'ac-01'}:load_pct`, device: dev, name: '加载率', unit: '%', values: [V('last', 78)] }], { at: NOW }), ...att] }
 }
 
 // 平台设置「AI 问答用量」（GET /api/admin/ai/chat-usage）的假数据
