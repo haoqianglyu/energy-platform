@@ -23,6 +23,9 @@
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
+		# 不让别的网站把页面嵌进去（防点击劫持）；客户大屏要嵌时在这里加对方域名
+		Content-Security-Policy "frame-ancestors 'self'"
+		X-Frame-Options SAMEORIGIN
 	}
 	handle /api/* {
 		reverse_proxy api:8000
@@ -75,6 +78,9 @@
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
+		# 不让别的网站把页面嵌进去（防点击劫持）；客户大屏要嵌时在这里加对方域名
+		Content-Security-Policy "frame-ancestors 'self'"
+		X-Frame-Options SAMEORIGIN
 	}
 	handle /api/* {
 		reverse_proxy api:8000
