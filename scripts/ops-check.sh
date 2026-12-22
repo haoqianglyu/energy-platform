@@ -10,7 +10,7 @@
 #   db          连不上 crit；连接数 ≥ 上限 80% warn，≥ 90% crit（剩下的是给超级用户留的，平台自己已经连不上）
 #   ingest      在用网关（24 小时前到 10 分钟前之间有过入库的）最近 10 分钟一台都没入库 = crit，一直到重新有入库。
 #               真网关走外网、模拟站走本机，所以真网关另算：全断了 crit，只有一台真网关时 warn（分不清是它自己断了还是平台的事），也是到重新有入库才解除。
-#               真网关全部退役、不会再有数据时，手动清掉：rm /run/newco-ops/memo
+#               真网关全部退役、不会再有数据时，等最后一次数据过了 24 小时，手动清掉：rm /run/newco-ops/memo
 #               只断了一部分不变色，只给台数（单个网关离线归设备告警管）；一台在用的都没有 = 不判
 #   backup      距上次成功 > 26 小时或没有记录 warn；> 50 小时，或备份服务是失败状态 crit
 #   containers  15 分钟内有容器自动重启过 warn，同一个重启 ≥ 3 次 crit；必需的服务没在跑、不健康，或有容器卡在重启中，连续两次 crit
@@ -185,11 +185,11 @@ for f in memo counts restarts; do cp "$TMP/$f" "$RUN_DIR/$f" || RC=1; done
 { mkdir -p "$STATE_DIR" && cp "$TMP/status.json" "$STATE_DIR/.status.tmp" && mv "$STATE_DIR/.status.tmp" "$STATE_DIR/status.json"; } || { echo "结果写不进 $STATE_DIR" >&2; RC=1; }
 
 # ---- 通知 ----
-# 每项记最近 4 次（o / w / c）：4 次都正常 = 恢复；4 次里有 2 次不正常 = 有问题，其中 2 次是 crit 就算 crit
+# 每项记最近 4 次（o / w / c）：4 次都正常 = 恢复；4 次里有 2 次不正常 = 有问题，其中 2 次是 crit 就算 crit；算了 crit 以后，4 次里一次 crit 都没有才降成 warn
 awk -v now="$NOW" 'FILENAME == ARGV[1] { h[$1] = $2; ok[$1] = $3; sent[$1] = $4; at[$1] = $5; next }
   { split($0, a, "|"); k = a[1]; x = h[k] (a[2] == "ok" ? "o" : a[2] == "crit" ? "c" : "w"); if (length(x) > 4) x = substr(x, length(x) - 3)
     y = x; c = gsub(/c/, "", y); w = gsub(/w/, "", y); o = k in ok ? ok[k] : "ok"
-    if (x == "oooo") o = "ok"; else if (c >= 2) o = "crit"; else if (c + w >= 2) o = "warn"
+    if (x == "oooo") o = "ok"; else if (c >= 2 || (o == "crit" && c)) o = "crit"; else if (c + w >= 2) o = "warn"
     s = k in sent ? sent[k] : "ok"; t = at[k] + 0
     print k, x, o, s, t, (o != s || (o == "crit" && now - t >= 86400) ? "send" : "-") }' "$TMP/state.old" "$TMP/checks" > "$TMP/state"
 if [ -n "$NOTIFY_URL" ]; then

@@ -174,6 +174,10 @@ class OpsCheckTest(unittest.TestCase):
         self.assertIn("数据进来：要看一下（这次查不出来）", self.texts()[0])
         self.assertEqual(self.counts(*({}, {}, down) * 5)[-1], 1)              # 三次坏一次：不来回发「恢复 / 有问题」
 
+    def test_no_flood_between_warn_and_crit(self):
+        self.assertEqual(self.counts(*({"DISK": "92"}, {"DISK": "88"}, {"DISK": "88"}) * 4)[-1], 2)   # 先「要看一下」，再「马上处理」，之后不来回发
+        self.assertEqual(self.counts(*[{"DISK": "88"}] * 4)[-1], 3)
+
     def test_critical_is_repeated_daily(self):
         worse = {"DISK": "92"}
         self.assertEqual(self.counts(worse, worse, worse), [0, 1, 1])
