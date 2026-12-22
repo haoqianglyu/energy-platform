@@ -263,6 +263,7 @@ NOT_FOR_PLATFORM = {
 }
 # 只归平台的接口，路径或请求体里是平台自己的对象（升级版本、升级任务、平台字典）：这里不建，直接断言非平台账号 403
 PLATFORM_ONLY = {f"{m} {p}" for m, p in (
+    ("GET", "/api/admin/system/status"),
     ("PATCH", "/api/admin/models/categories/{code}"), ("DELETE", "/api/admin/models/categories/{code}"), ("PATCH", "/api/admin/station-types/{code}"),
     ("POST", "/api/admin/station-types/{code}/enable"), ("POST", "/api/admin/station-types/{code}/disable"), ("PATCH", "/api/admin/energy-categories/{code}"),
     ("POST", "/api/admin/energy-categories/{code}/subitems"), ("PATCH", "/api/admin/energy-subitems/{subitem_id}"),

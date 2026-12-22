@@ -3,7 +3,7 @@
 GET /api/admin/system/status
 
 数据是服务器上的定时检查 scripts/ops-check.sh 每 5 分钟写的 status.json，compose 只读挂进来；这里不自己去查主机。
-文件超过 STALE_S 没更新 = 定时检查自己停了，按 crit 算；没有这个文件 = 还没装（deploy/ops/install.sh）。
+文件超过 STALE_S 没更新 = 定时检查自己停了，按 crit 算；没有这个文件 = 还没装（deploy/ops/install.sh）；有文件但读不了 = 装过但坏了，按 crit 算。
 """
 from __future__ import annotations
 
@@ -62,8 +62,8 @@ _EX = {"state": "warn", "checked_at": "2026-12-23T10:00:00+00:00", "age_s": 120,
 
 class OpsStatus(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_EX]})
-    state: Literal["ok", "warn", "crit", "stale", "absent"] = _F(
-        "总的：ok / warn / crit 取最重的一项；stale 定时检查超过 15 分钟没更新（检查自己停了，按 crit 看）；absent 服务器上还没装，或结果文件读不了")
+    state: Literal["ok", "warn", "crit", "stale", "broken", "absent"] = _F(
+        "总的：ok / warn / crit 取最重的一项；stale 定时检查超过 15 分钟没更新（检查自己停了，按 crit 看）；broken 有结果文件但读不了（按 crit 看）；absent 服务器上还没装")
     checked_at: str | None = _F("什么时候查的", default=None)
     age_s: int | None = _F("距上次检查多少秒", default=None)
     checks: list[OpsCheck] = _F("逐项结果；stale 时是最后一次的")
@@ -77,8 +77,10 @@ def read(path: str | None = None, now: float | None = None) -> OpsStatus:
         at = float(d["at"])
         checks = [OpsCheck(**{k: v for k, v in c.items() if k in OpsCheck.model_fields}) for c in d["checks"] if c.get("id") in CHECKS]
         when = datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):   # ValidationError 是 ValueError
+    except FileNotFoundError:
         return OpsStatus(state="absent", checks=[])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):   # ValidationError 是 ValueError
+        return OpsStatus(state="broken", checks=[])
     age = max(0, int((time.time() if now is None else now) - at))
     worst = {c.level for c in checks}
     state = "stale" if age > STALE_S else "crit" if "crit" in worst else "warn" if worst & {"warn", "unknown"} or not checks else "ok"

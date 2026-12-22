@@ -34,7 +34,10 @@ class ReadTest(unittest.TestCase):
 
     def test_bad_files(self):
         for text in ("", "{", "[]", '{"at": "x", "checks": []}', '{"at": 1e30, "checks": []}', '{"at": 1, "checks": [1]}', '{"at": 1, "checks": [{"id": "db", "level": "zz"}]}'):
-            self.assertEqual(self.read(text).state, "absent", text)
+            self.assertEqual(self.read(text).state, "broken", text)
+        self.f.unlink()
+        self.f.mkdir()
+        self.assertEqual(self.read().state, "broken")
 
     def test_unknown_items_and_fields_are_dropped(self):
         r = self.read(checks=[{"id": "disk", "level": "ok", "used_pct": 1, "host": "x"}, {"id": "new", "level": "ok"}])

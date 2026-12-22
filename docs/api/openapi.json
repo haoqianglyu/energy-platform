@@ -12008,12 +12008,13 @@
             "type": "array"
           },
           "state": {
-            "description": "总的：ok / warn / crit 取最重的一项；stale 定时检查超过 15 分钟没更新（检查自己停了，按 crit 看）；absent 服务器上还没装，或结果文件读不了",
+            "description": "总的：ok / warn / crit 取最重的一项；stale 定时检查超过 15 分钟没更新（检查自己停了，按 crit 看）；broken 有结果文件但读不了（按 crit 看）；absent 服务器上还没装",
             "enum": [
               "ok",
               "warn",
               "crit",
               "stale",
+              "broken",
               "absent"
             ],
             "title": "State",
