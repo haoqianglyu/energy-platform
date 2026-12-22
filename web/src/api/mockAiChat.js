@@ -29,6 +29,7 @@ const LIVE = src('实时数据', [DEV(1)], [{ point: 'meter-c1:p_total', device:
 const REPLIES = [
   ['过期', { answer: '照片里是 1# 空压机的铭牌，额定功率 37 kW。', sources: [] }],
   ['铭牌', { answer: `照片里的铭牌写的是额定功率 37 kW、额定排气压力 0.75 MPa。\n\n${DEV(1)}现在功率 39.4 kW，比铭牌高约 6%。电表量的是整机输入功率，含风扇和变频损耗，略高于铭牌属于常见情况。\n\n功率取自 1# 空压机电表（meter-c1）。`, sources: [LIVE] }],
+  ['两个月', { answer: '两个月相差不大：7510.5 kWh − 7200.5 kWh = 310 kWh（按原文算的）。\n\n电费也跟着多了一点，备注里写了 11 月有检修停机。\n\n这次没有查到平台数据，上面的数都不是平台测到的。', sources: [] }],
   ['现在功率', { answer: `${DEV(1)}现在功率 39.4 kW，正在加载。\n功率取自 1# 空压机电表（meter-c1）。`, sources: [LIVE] }],
   ['各用了多少', { answer: `昨天三台空压机共用电 1,391 kWh，1# 用得最多。\n\n| 设备 | 昨天 | 前天 | 相差 |\n| --- | --- | --- | --- |\n| ${DEV(1)} | 805 kWh | 790 kWh | +1.9% |\n| ${DEV(2)} | 513 kWh | 520 kWh | −1.3% |\n| ${DEV(3)} | 73.2 kWh | 77.3 kWh | −5.3% |\n\n电量取自各台空压机自己的电表。`,
     sources: [src('按日汇总', [DEV(1), DEV(2), DEV(3)], [kwh(1, 805), kwh(2, 513), kwh(3, 73.2)], TO), src('按日汇总', [DEV(1), DEV(2), DEV(3)], [kwh(1, 790), kwh(2, 520), kwh(3, 77.3)], TO0)] }],
@@ -42,6 +43,9 @@ const REPLIES = [
 ]
 // 附件（开关 ai_chat_files）：文件名带「失败」传不上去，带「慢」停在 43%；问题里有「过期」→ 取结果时附件已过期
 const uploads = new Map()
+const QUOTE_IMG = { image: true, cited: true, more: 0, rows: [{ part: '', no: 2, text: '额定功率：37 kW，额定排气压力：0.75 MPa' }, { part: '', no: 5, text: '报警 E07 排气高温' }] }
+const C = (head, text, on = false) => ({ head, text, on })
+const QUOTE_FILE = { image: false, cited: true, more: 5, rows: ['10', '11', '12', '1', '2', '3'].map((m, i) => ({ part: '工作表 用电明细', no: i + 2, cells: [C('月份', `${m} 月`), C('设备', '1# 空压机（GA37，备用）'), C('用电量(kWh)', `${7200 + i * 310}.5`, true), C('电费(元)', `${5760 + i * 248}.4`, i < 2), C('电价(元/kWh)', '0.8'), C('备注', i % 2 ? '含 3 天检修停机' : '正常')] })) }
 export async function mockAiUpload(file, progress = () => {}) {
   const name = file.name || '图片.png'
   for (const p of [18, 43, 71, 100]) {
@@ -81,7 +85,7 @@ export function mockAiChat(id) {
     ...(t.files.length ? { attachments: t.files.map((f) => ({ ...f, state: t.q.includes('过期') ? 'expired' : 'ok' })) } : {}) }
   if (n < texts.length || Date.now() - t.at < (texts.length + 1) * STEP_MS) return base
   base.finished_at = new Date(t.at + (texts.length + 1) * STEP_MS).toISOString()
-  const att = t.files.map((f) => ({ label: '附件', kind: 'attachment', attachment_id: f.id, name: f.name }))
+  const att = t.files.map((f) => ({ label: '附件', kind: 'attachment', attachment_id: f.id, name: f.name, quote: f.kind === 'image' ? QUOTE_IMG : QUOTE_FILE }))
   if (t.kind === 'need_pick' && t.q.includes('照明')) return { ...base, status: 'need_pick', answer: '本站没有完全对得上的设备，下面是相近的，请点选你问的是哪一台', candidates: TWINS.map((c) => ({ ...c, term: '照明' })) }
   if (t.kind === 'need_pick') return { ...base, status: 'need_pick', answer: '找到几台可能的设备，请点选你问的是哪一台', candidates: CANDS.map((c) => ({ ...c, term: '空压机' })) }
   if (t.kind === 'failed') return { ...base, status: 'failed', fail_reason: 'internal', error: '问答出错了，请稍后再问' }

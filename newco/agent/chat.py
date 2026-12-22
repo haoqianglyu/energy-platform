@@ -365,7 +365,7 @@ class Turn:
         self.pick: list[dict] | None = None        # need_pick 时的候选
         self.near = False                          # need_pick 的候选里没有一台完全对得上（编号或类型不同）
         self.sources: list[dict] = []
-        self.known = ""                            # 附件里读出的文字：没查到平台数据时，回答里的数要能在这里一字不差找到
+        self.book = None                           # 带了附件时能引用的条目（entries.Book）：工具结果里的数也编上号
         self.tools: list[dict] = []
         self.halt: str | None = None               # need_pick / cap / gone
         self.lock = threading.Lock()
@@ -480,6 +480,9 @@ class Turn:
             v = units.tidy_result(t.name, self.only_found(t.name, t.fn(**kw)))
             self.add_source(t.name, v, rng)
             self.see(v)
+            if self.book:
+                self.book.add_known(v)
+                v = self.number(t.name, v)
             return v
         props = {**t.parameters["properties"], "site": {"type": "string", "enum": [self.code], "description": f"固定填本站站码 {self.code}"}}
         if "points" in props:   # 原描述里的例子是实验台的测点，问别的站时不给模型看
@@ -493,14 +496,14 @@ class Turn:
            只找设备、不带数字的回答（「有，2号空压机在本站」「本站有 3 台空压机」）照常给；
         ② 本轮确定了设备、按设备查过测点（实时 / 历史 / 按天，测点不全是站级 site:*），但没有一条来源记在这台设备名下
            （总览成功 + 设备测点失败时模型照样会编数）。"""
-        seen = {**self.meters, **self.devices}
+        return self.missed() if self.sources else has_figures(answer, {**self.meters, **self.devices})
+
+    def missed(self) -> bool:
+        """确定了设备、按设备查过测点，却没有一条来源记在它名下（上面的 ②）。"""
         dev_query = any(t["name"] in POINT_TOOLS and (not isinstance(t.get("args"), dict) or not t["args"].get("points")
                                                        or any(not str(p).startswith("site:") for p in t["args"]["points"]))
                         for t in self.tools)
-        missed = bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources)
-        if self.known and (missed or not self.sources):   # 带了附件：没查到平台数据，只认附件里原样有的数
-            return not chat_files.quoted(answer, self.known, _CN_MEASURE)
-        return missed if self.sources else has_figures(answer, seen)
+        return bool(self.devices) and dev_query and not any(s.get("devices") for s in self.sources)
 
     def labels(self) -> dict[str, str]:
         """回答里要补位号的：本轮设备 + 计量它们的表（和设备同名的表不算，免得设备自己的位号补不上）。"""
@@ -593,6 +596,21 @@ class Turn:
         kwh = num("sum", r["kwh"] if r.get("kwh") is not None else st.get("kwh"))
         out = [{**head, "name": r.get("name") or "", "unit": r.get("unit") or "", "values": vals}] if vals or not kwh else []
         return out + ([{**head, "name": "电量", "unit": "kWh", "values": kwh}] if kwh else [])
+
+    def number(self, name: str, v):
+        """带了附件的一问：测点的数编上号（refs：last / avg / max / min / sum → 平N），和附件的数放在一起算。"""
+        def one(r):
+            if not isinstance(r, dict) or not r.get("id") or r.get("error") or not has_value(r):
+                return r
+            with self.lock:
+                refs = {x["agg"]: self.book.add_platform(x["value"], i["unit"]) for i in self.values(r) for x in i["values"]}
+            return {**r, "refs": refs} if refs else r
+        if not isinstance(v, dict):
+            return v
+        if name == "get_daily":
+            return {**v, "days": [{**d, "series": [one(x) for x in d["series"]]} if d.get("series") else d for d in v.get("days") or []]}
+        key = {"get_realtime": "points", "get_history": "series"}.get(name)
+        return {**v, key: [one(x) for x in v.get(key) or []]} if key else v
 
     def _add(self, name: str, v, rng, rows_key: str | None) -> None:
         src: dict = {"label": SOURCE_LABELS.get(name, "平台数据")}
@@ -742,6 +760,28 @@ STATION_SQL = ("SELECT s.code, s.name, s.timezone, ARRAY(SELECT x FROM (SELECT o
                "FROM station s WHERE s.id = %(sid)s")
 
 
+EMPTY_ANSWER = "（模型没有给出回答）"   # 同 loop.py
+
+
+def file_answer(answer: str, silent: bool, files, turn: Turn, asked: str, need: bool, scrub) -> str:
+    """带附件的回答：编号换成原文里的数，后面接固定的说明。说明只看查到了什么，不看模型说了什么。原文本身放在来源里（files.sources）。"""
+    out = chat_files.NO_WORDS if silent or answer.strip() in ("", AC.NO_DATA_TEXT, EMPTY_ANSWER) else files.book.fill(answer).rstrip()
+    tail = []
+    own = files.book.own(_HARMLESS)
+    log.info("附件问答：引用 %d 条，自己写的数 %d 个，其中没有出处的 %d 个", len(files.book.cited), len(files.book.said(_HARMLESS)), len(own))   # 只记个数，不记内容
+    if own:
+        tail.append(chat_files.OWN.format("、".join(f"「{x}」" for x in own[:6]) + ("等" if len(own) > 6 else "")))
+    if turn.sources and (note := turn.meter_note(out)[len(out):].strip()):   # 只清理补上的这句，原文里的字不动
+        tail.append(scrub(note))
+    if chat_files.GENERAL_RE.search(asked + files.text):
+        tail.append(chat_files.GENERAL)
+    if not turn.sources:
+        tail.append(chat_files.NO_PLATFORM if need else chat_files.ONLY_FILE)
+    elif turn.missed():
+        tail.append(chat_files.NO_DEVICE.format("、".join(turn.devices.values())))
+    return "\n\n".join([out, *tail])
+
+
 def mixed_tail(answer: str, verdict) -> str:
     """夹带的问题：回答末尾说明其余内容不答（模型自己写了就不补）。"""
     if verdict is None or verdict.v != "mixed" or AC.MIXED_TAIL in answer:
@@ -827,7 +867,7 @@ class Answerer:
     def __call__(self, q: TaskQueue, task: Task) -> None:
         from .insight import cost_cny
         from .loop import Agent
-        from .prompts import PLATFORM_HELP, chat_prompt
+        from .prompts import PLATFORM_HELP, chat_prompt, file_prompt
         sid = int(task.row["station_id"])
         code, name, tz, others, spent = q.fetchone(STATION_SQL, {"id": task.id, "sid": sid})
         if spent >= AC.DAILY_CAP_CNY:
@@ -872,7 +912,7 @@ class Answerer:
         asked = question = task.row["question"]   # asked = 交给主模型的那部分原话（夹带时只有相关的一段）
         verdict, notes, audit = None, "", []
         file_ids = task.row.get("file_ids") or []
-        files = None
+        files, need = None, True   # need = 要查平台；只问附件的不给工具
 
         def bill(u, price):
             use["tokens"] += int(u.get("total_tokens") or 0)
@@ -916,8 +956,11 @@ class Answerer:
             if fixed:   # 一个都没读出来，或问题和附件都和设备、用能无关：不调主模型
                 q.finish(task.id, "done", answer=fixed, sources=[], tools=audit, tokens=use["tokens"], cost_cny_est=round(use["cost"], 5))
                 return
-            turn.known = files.text
-            question += files.prompt()
+            turn.book = files.book
+            turn.book.add_known(asked)
+            need = turn.picked is not None or chat_files.asks_platform(asked)
+            about = files.prompt(need)
+            question += about
         lock = SiteLock(self.api(), sid, code, task.id)
         picked = turn.picked is not None and q.fetchone(PICKED_SQL, {"sid": sid, "uid": task.row.get("user_id"), "did": turn.picked,
                                                                     "id": task.id})
@@ -931,11 +974,11 @@ class Answerer:
             question += ("\n\n（程序附注：用户已在候选里点选了「" + device_label(got["device"]["name"], got["device"]["code"]) +
                          "」，问的就是这台设备。它的测点和计量它的电表测点如下，查数据直接用这些测点 id，不要自己拼测点名："
                          + json.dumps({k: got[k] for k in ("device", "measured_by") if k in got}, ensure_ascii=False) + "）")
-        reg = chat_registry(lock, turn, self.cfg)
+        reg = chat_registry(lock, turn, self.cfg) if need else Registry()
         agent = Agent(BatchSpy(self.model(), lambda cs: turn.expect(cs, reg)), reg, replace(self.cfg.loop, total_timeout_s=task.left_s(), **(
-                          {"require_tool": chat_files.asks_platform(asked), "first_turn_tool_choice": None,
-                           "max_context_chars": self.cfg.loop.max_context_chars + len(files.text)} if files else {})),
-                      lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None), halt=lambda: turn.halt is not None)
+                          {"require_tool": turn.picked is not None or chat_files.must_query(asked), "first_turn_tool_choice": None,
+                           "max_context_chars": self.cfg.loop.max_context_chars + len(about)} if files else {})),
+                      lambda: chat_prompt(code, name, self.cfg.sites, scope=verdict is not None) if need else file_prompt(name, scope=verdict is not None), halt=lambda: turn.halt is not None)
         post = lambda a: scrub_sites(tag_devices(fix_codes(plain(a), {**turn.names, **turn.devices}), turn.labels()),  # noqa: E731
                                      (name, code), others or [])
         try:   # keep_history：续问时接着同一个对话
@@ -967,14 +1010,14 @@ class Answerer:
                 self.on_raw_answer(task.id, res.answer)
             answer = post(res.answer)
             shown = has_figures(answer, {**turn.meters, **turn.devices})
-            bad = turn.unsupported(answer)   # 复测 3'：查不存在的测点失败后编了 186.3 kW
+            bad = not files and turn.unsupported(answer)   # 带附件的另有做法（file_answer）；复测 3'：查不存在的测点失败后编了 186.3 kW
+            if files:
+                answer = file_answer(answer, res.stop == "no_tool", files, turn, asked, need, lambda a: scrub_sites(a, (name, code), others or []))
             if is_op(task.row["question"]):
                 answer = op_answer(answer, bad)
-            elif files and (bad or res.stop == "no_tool" or answer == AC.NO_DATA_TEXT):   # 附件里有的照样告诉人
-                bad, answer = True, scrub_sites(chat_files.quote(files), (name, code), others or [])
             elif bad:
                 answer = AC.NO_DATA_TEXT
-            if shown and not bad:
+            if shown and not bad and not files:
                 answer = scrub_sites(turn.meter_note(answer), (name, code), others or [])
             lead = ONLY_HERE.format(name)
             # 只有回答开头就是程序的固定句（整句相同）才不补；模型自己说一遍、程序再补一遍可以接受，宁可重复不能漏

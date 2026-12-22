@@ -533,7 +533,8 @@ class ChatOut(BaseModel):
     sources: list[dict] | dict | None = Field(
         description="数据来源（由程序汇总，不在 answer 里）：{label, devices?, points?, items?, count?, start?, end?, at?}。items 是每个测点的名称和给模型看的数："
                     "{point, device（名称（位号），全站测点为 null）, name, unit, values: [{agg: last / avg / max / min / sum, value}]}；count 是告警条数。"
-                    "回答用到的附件是 {label: 附件, kind: attachment, attachment_id, name}")
+                    "带的附件是 {label: 附件, kind: attachment, attachment_id, name, quote?}；quote 是摆在回答下面的附件原文：{image（是不是图片读出来的）, cited（是回答用到的几行，否则是前几行）, "
+                    "more（还有几行没摆）, rows: [{part, no, text} 或 {part, no, cells: [{head, text, on}]}]}")
     steps: list[ChatStep] = Field(description="步骤进度，按时间先后；轮询时逐行追加")
     fail_reason: Literal["queue_timeout", "timeout", "internal"] | None = Field(description="failed 的原因码")
     refuse_reason: Literal["cost_cap", "out_of_scope"] | None = Field(description="refused 的原因码：cost_cap 本站当日费用已到上限 / "

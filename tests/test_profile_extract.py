@@ -40,6 +40,17 @@ def run(name: str, data: bytes | None = None):
 
 
 class ExtractTest(unittest.TestCase):
+    def test_xlsx_broken_style(self):
+        """样式下标越界的文件照样读得出数。"""
+        import re
+        import zipfile
+        src, out = xlsx(lambda ws: ws.append(["功率", 37.5])), io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(src)) as a, zipfile.ZipFile(out, "w") as b:
+            for n in a.namelist():
+                d = a.read(n)
+                b.writestr(n, re.sub(rb'<c r="B1"', b'<c r="B1" s="999"', d) if n.endswith("sheet1.xml") else d)
+        self.assertEqual([x["text"] for x in PE.parse(out.getvalue(), XLSX)["blocks"]], ["功率", "37.5"])
+
     def test_xlsx(self):
         got, err = run("points.xlsx")
         self.assertIsNone(err)
