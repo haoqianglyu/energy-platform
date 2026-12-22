@@ -2,12 +2,13 @@
 
     TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_isolation_db
 
-三套虚构数据：甲一、甲二（同一个客户、同一个服务商的两个项目）和乙（另一个客户、另一个服务商），每套把能挂在项目上的对象都建一份，
-名称里带各自的标记串。接口从 app.routes 枚举，新加的接口自动进来；路径参数要在 ids() 里有对应的编号，没有就报错。
-- 外人（甲的各角色）拿乙的编号，只管甲一的人拿甲二的编号：一律 403（authz：不存在和没权限都是 403，不露编号在不在）；
-- 路径里外层是自己的、里层是别人的；请求体里夹带别人的编号：不能成功，别人的数据一行不变；
-- 不带编号的列表：能成功，但结果里不能有别人的标记串；
-- 对照组：平台管理员用同样的编号打得通，说明上面的 403 是权限拦的，不是编号填错了。
+五套虚构数据：甲一、甲二（同一个客户、同一个服务商），乙（另一个客户、另一个服务商），丙（另一个客户、同一个服务商），
+丁（同一个客户、另一个服务商）。每套把能挂在项目上的对象都建一份，名称里带各自的标记串。
+接口从 app.routes 枚举，新加的接口自动进来；路径参数、带编号的请求体字段和查询参数没登记就报错。
+- 编号全是别人的：不能成功、不写库、响应里没有别人的名称；只归平台的接口一律 403；
+- 自己的请求里只换一个别人的编号：同上，而且和换成不存在的编号比，状态码和内容（抹掉编号、时间）一样；
+- 不带编号的列表和汇总：别的项目建出来前后，结果一字不差（抹掉时间）；
+- 对照组：平台管理员用别人的编号、服务商用自己的编号打得通，打不通的逐条写明原因，说明上面是权限拦的，不是请求填错了。
 整个用例在一个事务里，每个请求一个保存点，跑完回滚。
 """
 import base64
@@ -34,6 +35,13 @@ SWITCHES = {k: "1" for k in (
     "PROJECT_STAGE_FLOW", "ADMIN_STATION_ADDRESS_EDIT", "CATEGORY_FORMS")}
 PROFILE = {"byte_order": "ABCD", "manual": "虚构手册", "polls": [{"fc": 3, "start": 0, "count": 2, "interval_s": 5}],
            "points": [{"key": "p_total", "addr": 0, "type": "float32", "unit": "kW", "range": [0, 100]}]}
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+_PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 6, 0, 0, 0))
+                        + _chunk(b"IDAT", zlib.compress(b"\0" * (64 * 257))) + _chunk(b"IEND", b"")).decode()
 
 
 def rule_content(device_id) -> dict:
@@ -90,7 +98,7 @@ class World:
         t.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) VALUES (%s, %s, true)", (dev, sid))
         user = q("INSERT INTO users (tenant_id, login, display_name) VALUES (%s, %s, %s) RETURNING id", tenant, f"u-{mark}", n)[0]
         grant = q("INSERT INTO user_scopes (user_id, tenant_id, role, station_id) VALUES (%s, %s, 'operator', %s) RETURNING id", user, tenant, sid)[0]
-        alarm = q("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, descr, started_at) VALUES (%s, %s, 'point_stale', %s, 'warning', %s, %s, now()) RETURNING id",
+        alarm = q("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, descr, started_at) VALUES (%s, %s, 'point_stale', %s, 'critical', %s, %s, now()) RETURNING id",
                   tenant, sid, f"m-{mark}", n, n)[0]
         win = q("INSERT INTO maintenance_window (tenant_id, station_id, starts_at, ends_at, planned_ends_at, reason, created_by_login) "
                 "VALUES (%s, %s, now(), now() + interval '1 hour', now() + interval '1 hour', %s, %s) RETURNING id", tenant, sid, n, f"u-{mark}")[0]
@@ -106,8 +114,27 @@ class World:
         file = q("INSERT INTO agent_chat_file (station_id, user_id, name, kind, mime, size, content) VALUES (%s, %s, %s, 'file', 'text/csv', 1, 'x') RETURNING id", sid, t.uid["platform"], n)[0]
         q("INSERT INTO audit_log (actor_login, action, target_type, target_id, agent_id, station_id, tenant_id, detail) VALUES (%s, 'device.update', 'device', %s, %s, %s, %s, %s) RETURNING id",
           f"u-{mark}", str(dev), agent, sid, tenant, json.dumps({"n": n}))
-        t.su.execute("INSERT INTO agent_brand (agent_id, brand_name, enabled) VALUES (%s, %s, true) ON CONFLICT DO NOTHING", (agent, n))
-        self.x = {"station_id": sid, "site": f"st-{mark}", "station": f"st-{mark}", "gateway_id": gw, "device_id": dev, "alarm_id": alarm, "asset_id": asset, "app_id": app,
+        t.su.execute("INSERT INTO agent_brand (agent_id, brand_name, enabled, logo_light) VALUES (%s, %s, true, %s) ON CONFLICT DO NOTHING", (agent, n, base64.b64decode(_PNG)))
+        # 一台已经移出的设备：原硬件报修，移回时要换一台
+        gone = q("INSERT INTO device (tenant_id, station_id, code, name, kind, gateway_id, managed_by, conn, model_id, profile_id, status) "
+                 "VALUES (%s, %s, %s, %s, 'meter', %s, 'db', '{\"unit_id\": 8}', %s, %s, 'retired') RETURNING id", tenant, sid, f"g-{mark}", n, gw, model, prof)[0]
+        old = q("INSERT INTO device_asset (asset_code, model_id, sn, note) VALUES (%s, %s, %s, %s) RETURNING id", f"KD-G{mark}", model, f"SNG-{mark}", n)[0]
+        t.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (agent, old))
+        t.su.execute("UPDATE device_asset SET status = 'repair' WHERE id = %s", (old,))
+        q("INSERT INTO device_asset_event (asset_id, action, from_status, to_status, agent_id, station_id, device_id, detail) "
+          "VALUES (%s, 'remove', 'installed', 'allocated', %s, %s, %s, '{}') RETURNING id", old, agent, sid, gone)
+        extra = {}
+        for key, cat in (("sensor", "pressure_sensor"), ("gw", "edge_gateway")):
+            mid = extra[f"{key}_model_id"] = q("INSERT INTO device_model (category_code, brand_id, model_no, name, status, owner_agent_id, visibility) "
+                                               "VALUES (%s, %s, %s, %s, 'active', %s, 'private') RETURNING id", cat, brand, f"{key}-{mark}", n, agent)[0]
+            v = q("INSERT INTO model_variant (model_id, code, name) VALUES (%s, 'v1', %s) RETURNING id", mid, n)[0]
+            q("INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, note, published_at) "
+              "VALUES (%s, %s, 1, 'modbus', %s, 'published', %s, now()) RETURNING id", mid, v, json.dumps(PROFILE), n)
+        batch = q("INSERT INTO asset_import_batch (filename, rows) VALUES (%s, 1) RETURNING id", f"{mark}.xlsx")[0]
+        gw_asset = q("INSERT INTO device_asset (asset_code, model_id, sn, note, batch_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                     f"KD-GW-{mark}", extra["gw_model_id"], f"SNW-{mark}", n, batch)[0]
+        t.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (agent, gw_asset))
+        self.x = {**extra, "gw_asset_id": gw_asset, "batch_id": batch, "gone_id": gone, "station_id": sid, "site": f"st-{mark}", "station": f"st-{mark}", "gateway_id": gw, "device_id": dev, "alarm_id": alarm, "asset_id": asset, "app_id": app,
                   "window_id": win, "user_id": user, "grant_id": grant, "model_id": model, "spec_id": spec, "variant_id": var, "profile_id": prof, "brand_id": brand,
                   "submission_id": sub, "import_id": imp, "rid": rule, "seq": 1, "area_id": area, "area2_id": area2, "alias_id": alias, "subitem_id": subitem, "agent_id": agent,
                   "point_id": f"m-{mark}:p_total", "chat_id": chat, "file_id": str(file), "code": bus[1], "key": "p_total", "kind": "logo_light",
@@ -118,16 +145,11 @@ class World:
 # 一个接口有几种带编号的写法时用列表，逐个试
 _SOON = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
 
-
-def _chunk(kind: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-
-_PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 6, 0, 0, 0))
-                        + _chunk(b"IDAT", zlib.compress(b"\0" * (64 * 257))) + _chunk(b"IEND", b"")).decode()
 RAW = {"POST /api/sites/{site}/ai/chat/files", "POST /api/admin/profile-imports"}   # 请求体是文件原始字节
 _P, _G, _M, _R = "/api/admin/projects/{station_id}", "/api/admin/gateways/{gateway_id}", "/api/admin/models/{model_id}", "/api/admin/projects/{station_id}/automation/rules"
 _NEW = {"code": "zz-new", "name": "zz 新表", "gateway_id": "$gateway_id", "bus": "$code", "conn": {"unit_id": 9}, "form": {"wiring": "3P4W", "area_id": "$area_id"}}
+_SENSOR = {**_NEW, "form": {"access": "rs485", "measures_device_id": "$machine_id"}}
+PATHS = {"POST /api/admin/config-devices/{device_id}/restore": {"device_id": "gone_id"}}   # 路径参数换用别的对象
 BODIES = {
     "POST /api/admin/agents/{agent_id}/disable": {"confirm": "$agent_code"},
     "POST /api/admin/agents/{agent_id}/enable": {"confirm": "$agent_code"},
@@ -152,8 +174,8 @@ BODIES = {
     "POST /api/admin/config-devices/{device_id}/replace": [
         {"asset_id": "$asset_id", "old_to": "repair", "reason": "虚构"}, {"asset_id": "$asset_id", "spec_id": "$spec_id", "reason": "虚构"},
         {"model": {"model_id": "$model_id", "spec_id": "$spec_id"}, "reason": "虚构"}],
-    "POST /api/admin/config-devices/{device_id}/restore": {"bus": "$code", "asset_id": "$asset_id"},
-    "POST /api/admin/gateways": {"station_id": "$station_id", "name": "zz 新网关", "config_source": "db"},
+    "POST /api/admin/config-devices/{device_id}/restore": {"spec_id": "$spec_id", "bus": "$code", "asset_id": "$asset_id"},
+    "POST /api/admin/gateways": [{"station_id": "$station_id", "name": "zz 新网关", "asset_id": "$gw_asset_id"}, {"station_id": "$station_id", "name": "zz 新网关", "model_id": "$gw_model_id"}],
     f"POST {_G}/config-source": {"confirm_id": "$gateway_id", "config_source": "yaml"},
     f"POST {_G}/config-push": {"confirm": "$gateway_id", "seq": 1},
     f"POST {_G}/config-rollback": {"confirm": "$gateway_id", "to_seq": 1},
@@ -161,7 +183,7 @@ BODIES = {
     "POST /api/admin/grants/{grant_id}/revoke": {"confirm": "$login"},
     "POST /api/admin/maintenance-windows": [{"station_id": "$station_id", "device_id": "$device_id", "ends_at": _SOON, "reason": "虚构"}, {"alarm_id": "$alarm_id", "ends_at": _SOON, "reason": "虚构"}],
     "POST /api/admin/model-submissions/{submission_id}/reject": {"confirm": True, "comment": "虚构"},
-    "POST /api/admin/models": {"brand_id": "$brand_id", "category_code": "power_meter", "model_no": "ZZ-NEW-1", "name": "zz"},
+    "POST /api/admin/models": {"brand_id": "$brand_id", "category_code": "compressor", "model_no": "ZZ-NEW-1", "name": "zz"},
     "POST /api/admin/models/brands": {"code": "zz-new-brand", "name": "zz 虚构新品牌"},
     "PATCH /api/admin/models/brands/{brand_id}": {"name": "zz 虚构改名"},
     f"PATCH {_M}": {"brand_id": "$brand_id"},
@@ -174,9 +196,9 @@ BODIES = {
     f"POST {_P}/areas": {"name": "zz 新区", "parent_id": "$area_id"},
     f"PATCH {_P}/areas/{{area_id}}": [{"name": "zz 改名"}, {"parent_id": "$area2_id"}],
     f"POST {_P}/config-devices": [{**_NEW, "asset_id": "$asset_id"}, {**_NEW, "model": {"model_id": "$model_id", "spec_id": "$spec_id"}, "profile_id": "$profile_id"},
-                                  {**_NEW, "customer": {"model_id": "$model_id"}}],
-    f"PATCH {_P}/energy-meters": {"items": [{"device_id": "$device_id", "is_total": False, "area_id": "$area_id", "category_code": "power", "subitem_id": "$subitem_id"}]},
-    f"PATCH {_P}/energy-meters/{{device_id}}": {"is_total": False, "area_id": "$area_id", "category_code": "power", "subitem_id": "$subitem_id"},
+                                  {**_NEW, "customer": {"model_id": "$model_id"}}, {**_SENSOR, "model": {"model_id": "$sensor_model_id"}}],
+    f"PATCH {_P}/energy-meters": {"items": [{"device_id": "$device_id", "is_total": False, "area_id": "$area_id", "category_code": "power", "subitem_id": "$subitem_id", "measures_device_id": "$machine_id"}]},
+    f"PATCH {_P}/energy-meters/{{device_id}}": {"is_total": False, "area_id": "$area_id", "category_code": "power", "subitem_id": "$subitem_id", "measures_device_id": "$machine_id"},
     f"PUT {_P}/twin/draft": {"content": {"schema": "newco.twin.overlay/1"}, "draft_rev": 0, "mode": "overlay"},
     f"POST {_P}/twin/rollback": {"confirm": "$station", "seq": 1},
     f"POST {_P}/twin/withdraw": {"confirm": "$station"},
@@ -198,7 +220,7 @@ for _x in ("credentials", "credentials/revoke", "disable", "enable"):
 QUERY = {"address": "虚构路", "draft_rev": "0", "points": "$point_ref", "start": str(int(datetime.now(timezone.utc).timestamp() * 1000) - 3600_000), "filename": "a.csv", "q": "表",
          "since": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "confirm": "true", "scope": "虚构",
          "station_id": "$station_id", "agent_id": "$agent_id", "tenant_id": "$tenant_id", "device_id": "$device_id", "assignee_id": "$user_id",
-         "model_id": "$model_id", "variant_id": "$variant_id", "brand_id": "$brand_id", "gateway_id": "$gateway_id", "area_id": "$area_id", "machine": "$machine_code", "subitem": "$subitem_id"}
+         "model_id": "$model_id", "variant_id": "$variant_id", "brand_id": "$brand_id", "gateway_id": "$gateway_id", "area_id": "$area_id", "machine": "$machine_code", "batch_id": "$batch_id", "subitem": "$subitem_id", "station": "$station", "target_id": "$device_id"}
 
 
 # 不在这里测：登录相关、存活检查、网关凭升级令牌下载（不认会话，用例在 test_api_ota_db）
@@ -207,7 +229,28 @@ OUT = {"/api/auth/login", "/api/auth/logout", "/api/auth/password", "/api/health
 PLATFORM_IDS = {"release_id", "rollout_id", "sha256"}
 # 不是谁家的编号：第几版、测点键、图片种类；{code} 在总线以外的接口里是平台字典的编码
 SHARED_IDS = {"seq", "key", "kind"}
-# 对照组里不求打通的：只给服务商用的，和请求的是平台字典 / 升级版本这类没建的对象。非平台账号打它们都是 403
+_TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d:?\d\d|Z)?")
+VOLATILE = {"duration_s", "computed_at", "generated_at", "age_s", "now", "server_time", "ts", "asof", "energy_today_kwh"}   # 每次请求都会变的字段
+
+
+def scrub(v):
+    """抹掉时间，两次请求才比得了。"""
+    if isinstance(v, dict):
+        return {k: None if k in VOLATILE else scrub(w) for k, w in v.items()}
+    if isinstance(v, list):
+        return [scrub(w) for w in v]
+    if isinstance(v, int) and v > 10**12:   # 毫秒时间戳
+        return "T"
+    return _TIME.sub("T", v) if isinstance(v, str) else v
+
+
+def shape(text: str, x: dict) -> str:
+    """响应内容，抹掉填进去的编号、标记和所有数字：剩下的不一样 = 能看出差别。"""
+    for v in sorted((str(v) for v in x.values()), key=len, reverse=True):
+        if not v.isdigit():
+            text = text.replace(v, "#")
+    return re.sub(r"\d+", "0", text)
+# 平台对照组里打不通的，逐条写明原因
 NOT_FOR_PLATFORM = {
     "POST /api/admin/models/{model_id}/submissions": "只有型号所属的服务商能提交",
     "POST /api/admin/model-submissions/{submission_id}/withdraw": "只能撤回自己的提交",
@@ -216,20 +259,38 @@ NOT_FOR_PLATFORM = {
     "DELETE /api/admin/agents/{agent_id}/stations/{station_id}": "项目里有私有型号的设备，不能转走",
     "POST /api/admin/projects/{station_id}/license/end-date": "没有付费许可",
     "POST /api/admin/projects/{station_id}/agent": "已经属于该服务商",
-    "GET /api/brand/logo/{agent_id}/{kind}": "没传图片",
-    **{k: "平台字典的编码 / 预置细分 / 升级版本，这里没建" for k in (
-        "PATCH /api/admin/models/categories/{code}", "DELETE /api/admin/models/categories/{code}", "PATCH /api/admin/station-types/{code}",
-        "POST /api/admin/station-types/{code}/enable", "POST /api/admin/station-types/{code}/disable", "PATCH /api/admin/energy-categories/{code}",
-        "POST /api/admin/energy-categories/{code}/subitems", "PATCH /api/admin/energy-subitems/{subitem_id}",
-        "POST /api/admin/ota/rollouts/preview", "POST /api/admin/ota/rollouts", "POST /api/admin/ota/releases")},
 }
-# 只换一个编号也回 2xx 的写接口，逐条说明为什么没事
+# 只归平台的接口，路径或请求体里是平台自己的对象（升级版本、升级任务、平台字典）：这里不建，直接断言非平台账号 403
+PLATFORM_ONLY = {f"{m} {p}" for m, p in (
+    ("PATCH", "/api/admin/models/categories/{code}"), ("DELETE", "/api/admin/models/categories/{code}"), ("PATCH", "/api/admin/station-types/{code}"),
+    ("POST", "/api/admin/station-types/{code}/enable"), ("POST", "/api/admin/station-types/{code}/disable"), ("PATCH", "/api/admin/energy-categories/{code}"),
+    ("POST", "/api/admin/energy-categories/{code}/subitems"), ("PATCH", "/api/admin/energy-subitems/{subitem_id}"),
+    ("POST", "/api/admin/ota/rollouts/preview"), ("POST", "/api/admin/ota/rollouts"), ("POST", "/api/admin/ota/releases"))}
+# 409 = 过了权限、卡在对象的状态上（路径里的编号照样和不存在的编号比过）。对照组只认这里列的，多一个、少一个都报错
+STATE_409 = {
+    *(f"POST {_P}/{x}" for x in ("sign", "deliver", "twin/convert", "twin/publish", "twin/rollback")), f"DELETE {_P}/areas/{{area_id}}",
+    *(f"POST {_R}/{{rid}}/{x}" for x in ("publish", "rollback", "enable")), f"DELETE {_R}/{{rid}}",
+    *(f"POST {_G}/{x}" for x in ("credentials", "credentials/revoke", "enable", "config-push", "config-rollback")), f"DELETE {_G}/buses/{{code}}",
+    "DELETE /api/admin/models/brands/{brand_id}", "POST /api/admin/models/profiles/{profile_id}/publish",
+    "POST /api/admin/assets/allocate", "POST /api/admin/assets/{asset_id}/return", "POST /api/admin/config-devices/{device_id}/sync-spec",
+    "POST /api/admin/alarms/{alarm_id}/close",
+    "GET /api/admin/profile-imports/{import_id}/review", "POST /api/admin/profile-imports/{import_id}/review", "POST /api/admin/profile-imports/{import_id}/draft",
+}
+# 带编号、但没有登记进 BODIES / QUERY 的字段：写明为什么不用测
+UNMAPPED = {
+    "POST /api/sites/{site}/ai/chat session_id": "浏览器自己起的会话名，不是库里的编号",
+    "POST /api/admin/model-submissions/{submission_id}/approve brand_id": "只给平台管理员",
+    f"PATCH {_P}/energy-meters/{{device_id}} parent_meter_id": "还不支持，填了一律 400",
+    f"PATCH {_P}/energy-meters items.parent_meter_id": "同上",
+}
+# 只换一个编号也回 2xx 的写接口，写明为什么没事；没列 WRITES 的照样断言没写库
 OK_FOREIGN = {
-    ("POST /api/alarms/ack", "alarm_id"): "批量确认逐条判权限，没权限的列在 skipped；没有写",
+    ("POST /api/alarms/ack", "alarm_id"): "批量确认逐条判权限，没权限的列在 skipped",
     (f"POST {_R}", "device_id"): "草稿能存认不出的设备，发布时按本项目校验（见 test_rule_on_foreign_device_is_not_publishable）",
     (f"PUT {_R}/{{rid}}/draft", "device_id"): "同上",
 }
-# 同一个客户的账号可以加到自己管的项目里（接口说明：同租户的账号才行），所以拿甲二的账号能成功
+WRITES = {(f"POST {_R}", "device_id"), (f"PUT {_R}/{{rid}}/draft", "device_id")}
+# 同一个客户的账号可以加到自己管的项目里（接口说明：同租户的账号才行）
 SAME_TENANT = {("POST /api/admin/users/{user_id}/grants", "user_id")}
 
 
@@ -255,6 +316,20 @@ def sample(s, S):
     if t == "object":
         return {k: sample(v, S) for k, v in s.get("properties", {}).items() if k in s.get("required", ())}
     return {"array": [], "integer": 1, "number": 1, "boolean": True}.get(t, "2030-01-01" if s.get("format") == "date" else "zz-sample-1")
+
+
+def id_fields(s, S, pre="", seen=()) -> set:
+    """请求体里名字以 _id / _ids 结尾的字段路径。"""
+    if "$ref" in s:
+        name = s["$ref"].split("/")[-1]
+        return set() if name in seen else id_fields(S[name], S, pre, (*seen, name))
+    out = set()
+    for sub in (*s.get("anyOf", ()), *s.get("oneOf", ()), *([s["items"]] if isinstance(s.get("items"), dict) else ())):
+        out |= id_fields(sub, S, pre, seen)
+    for k, v in s.get("properties", {}).items():
+        path = f"{pre}.{k}" if pre else k
+        out |= ({path} if k.endswith(("_id", "_ids")) else set()) | id_fields(v, S, path, seen)
+    return out
 
 
 def query_names(route, required=False) -> set:
@@ -293,12 +368,14 @@ class IsolationTest(unittest.TestCase):
         cls.su = psycopg.connect(DSN, autocommit=True)
         cls.addClassCleanup(cls.su.close)
         doc = _schemas()
-        cls.S, cls.samples = doc["components"]["schemas"], {}
+        cls.S, cls.samples, cls.fields = doc["components"]["schemas"], {}, {}
         for p, ms in doc["paths"].items():
             for m, o in ms.items():
                 j = (o.get("requestBody") or {}).get("content", {}).get("application/json")
                 if j:
                     cls.samples[f"{m.upper()} {p}"] = sample(j["schema"], cls.S)
+                    if ids := id_fields(j["schema"], cls.S):
+                        cls.fields[f"{m.upper()} {p}"] = ids
 
     def setUp(self):
         from tests.test_model_spec_db import _OnePool
@@ -310,20 +387,30 @@ class IsolationTest(unittest.TestCase):
         self.tok, self.uid = {}, {}
         self.user("platform", "platform_admin")
         tag = uuid.uuid4().hex[:5]
-        ag = [self.q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-{k}-{tag}", f"zz iso{k}{tag}")[0] for k in "ab"]
-        tn = [f"zz-iso{k}{tag}" for k in "ab"]
-        ou = []
-        for t in tn:
+        self.ag = [self.q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-{k}-{tag}", f"zz iso{k}{tag}")[0] for k in "abd"]
+        self.tn, self.ou = [f"zz-iso{k}{tag}" for k in "ab"], []
+        for t in self.tn:
             self.su.execute("INSERT INTO tenant (id, name) VALUES (%s, %s)", (t, f"zz {t}"))
-            ou.append(self.q("INSERT INTO org_unit (tenant_id, name) VALUES (%s, %s) RETURNING id", t, f"zz {t}")[0])
-        self.a1 = World(self, f"isoa1{tag}", ag[0], tn[0], ou[0])
-        self.a2 = World(self, f"isoa2{tag}", ag[0], tn[0], ou[0])
-        self.b = World(self, f"isob{tag}", ag[1], tn[1], ou[1])
-        self.ghost = {k: 2_000_000_000 if isinstance(v, int) else v.replace(self.b.mark, "isob00000") for k, v in self.b.x.items()} | {"seq": 1, "file_id": str(uuid.uuid4())}
-        self.user("agent", "agent_admin", agent_id=ag[0])
-        self.user("tenant", "tenant_admin", tenant_id=tn[0])
+            self.ou.append(self.q("INSERT INTO org_unit (tenant_id, name) VALUES (%s, %s) RETURNING id", t, f"zz {t}")[0])
+        sub = self.q("INSERT INTO org_unit (tenant_id, name, parent_id) VALUES (%s, 'zz 分厂', %s) RETURNING id", self.tn[0], self.ou[0])[0]
+        self.tag = tag
+        self.a1 = World(self, f"isoa1{tag}", self.ag[0], self.tn[0], sub)
+        self.user("agent", "agent_admin", agent_id=self.ag[0])
+        self.user("tenant", "tenant_admin", tenant_id=self.tn[0])
+        self.user("org", "site_manager", tenant_id=self.tn[0], org_unit_id=sub)   # 只管甲一所在的分厂
         for r in ("site_manager", "operator", "viewer"):
-            self.user(r, r, tenant_id=tn[0], station_id=self.a1.x["station_id"])
+            self.user(r, r, tenant_id=self.tn[0], station_id=self.a1.x["station_id"])
+
+    def others(self):
+        self.b = getattr(self, "b", None) or World(self, f"isob0{self.tag}", self.ag[1], self.tn[1], self.ou[1])
+        self.a2 = World(self, f"isoa2{self.tag}", self.ag[0], self.tn[0], self.ou[0])
+        self.c = World(self, f"isoc0{self.tag}", self.ag[0], self.tn[1], self.ou[1])
+        self.d = World(self, f"isod0{self.tag}", self.ag[2], self.tn[0], self.ou[0])
+
+    @staticmethod
+    def ghost(w: "World") -> dict:
+        """和 w 长得一样、但都不存在的编号。"""
+        return {k: 2_000_000_000 if isinstance(v, int) else v.replace(w.mark, "isox000000") for k, v in w.x.items()} | {"seq": 1, "file_id": str(uuid.uuid4())}
 
     def q(self, sql, *a):
         return self.su.execute(sql, a).fetchone()
@@ -353,7 +440,8 @@ class IsolationTest(unittest.TestCase):
         cl = TestClient(api.app, raise_server_exceptions=False)
         if who:
             cl.cookies.set(self.auth.COOKIE, self.tok[who])
-        path = re.sub(r"\{(\w+)(?::\w+)?\}", lambda g: str(path_x.get(g.group(1), "1")), tmpl)
+        alt = PATHS.get(f"{m} {tmpl}", {})
+        path = re.sub(r"\{(\w+)(?::\w+)?\}", lambda g: str(path_x.get(alt.get(g.group(1), g.group(1)), "1")), tmpl)
         kw = {} if body is None else {"json": fill(copy.deepcopy(body), body_x or path_x)}
         if f"{m} {tmpl}" in RAW:
             kw = {"content": "地址,名称\n1,虚构\n".encode(), "headers": {"Content-Type": "application/octet-stream"}}
@@ -361,8 +449,16 @@ class IsolationTest(unittest.TestCase):
         with self._savepoint():
             before = self.written()
             r = cl.request(m, path, params=query, **kw)
-            after = self.written()
-        return r, {t for t, n in after.items() if n != before.get(t, 0)}
+            wrote = {t for t, n in self.written().items() if n != before.get(t, 0)}
+        if wrote and r.status_code >= 400:   # 计数含接口自己回滚掉的：再发一次，比表里的内容
+            with self._savepoint():
+                before = {t: self.content(t) for t in wrote}
+                cl.request(m, path, params=query, **kw)
+                wrote = {t for t in wrote if self.content(t) != before[t]}
+        return r, wrote
+
+    def content(self, table: str):
+        return self.q(f"SELECT count(*), md5(string_agg(t::text, '|' ORDER BY t::text)) FROM {table} t")
 
     def bodies(self, m, tmpl) -> list:
         b = None if m == "GET" else BODIES.get(f"{m} {tmpl}", self.samples.get(f"{m} {tmpl}"))
@@ -398,72 +494,146 @@ class IsolationTest(unittest.TestCase):
     # ---------- 用例 ----------
     def test_not_logged_in(self):
         for m, tmpl, _, route, body in self.every():
-            r, wrote = self.call(None, m, tmpl, self.b.x, query=self.query(m, tmpl, route, self.b.x), body=body)
+            r, wrote = self.call(None, m, tmpl, self.a1.x, query=self.query(m, tmpl, route, self.a1.x), body=body)
             self.assertEqual((r.status_code, wrote), (401, set()), f"{m} {tmpl}")
 
-    def test_path_ids_are_known(self):
-        """新接口用了新的路径参数：在 World.x 里补上对应的对象，别让它拿 1 去碰运气。"""
-        for m, tmpl, ps, _, _ in self.every():
-            self.assertLessEqual(set(ps) - PLATFORM_IDS, set(self.b.x), f"{m} {tmpl}")
-
-    def test_control_platform_gets_through(self):
-        """对照组：平台管理员用同样的编号、同样的请求体能过校验、找得到对象。"""
-        bad = []
-        for m, tmpl, ps, route, body in self.every():
-            if set(ps) & PLATFORM_IDS or f"{m} {tmpl}" in NOT_FOR_PLATFORM:
+    def test_everything_is_registered(self):
+        """新接口用了新的编号：在 World.x、BODIES、QUERY 里补上，或者在 UNMAPPED 写明为什么不用测。"""
+        known, unknown = {k for v in PATHS.values() for k in v} | set(self.a1.x), []
+        for m, tmpl, ps, route, _ in self.every():
+            unknown += [f"{m} {tmpl} 路径 {p}" for p in ps if p not in known | PLATFORM_IDS]
+            unknown += [f"{m} {tmpl} 查询 {q}" for q in sorted(query_names(route)) if q.endswith("_id") and q not in QUERY and f"{m} {tmpl} {q}" not in UNMAPPED]
+            key = f"{m} {tmpl}"
+            if key in PLATFORM_ONLY or set(ps) & PLATFORM_IDS or key not in self.fields:
                 continue
-            r, _ = self.call("platform", m, tmpl, self.b.x, query=self.query(m, tmpl, route, self.b.x), body=body)
-            if r.status_code in (400, 403, 404, 422) or r.status_code >= 500:
-                bad.append(f"{m} {tmpl}: {r.status_code} {r.text[:160]}")
-        self.assertEqual(bad, [])
+            have = set().union(*(self.placed(b) for b in self.bodies(m, tmpl)))
+            unknown += [f"{key} 请求体 {f}" for f in sorted(self.fields[key] - have) if f"{key} {f}" not in UNMAPPED]
+        self.assertEqual(unknown, [])
+
+    @staticmethod
+    def placed(v, pre="") -> set:
+        """请求体里填了 "$名" 的字段路径。"""
+        if isinstance(v, dict):
+            return set().union(*(IsolationTest.placed(w, f"{pre}.{k}" if pre else k) for k, w in v.items())) if v else set()
+        if isinstance(v, list):
+            return set().union(*(IsolationTest.placed(w, pre) for w in v)) if v else set()
+        return {pre} if isinstance(v, str) and v.startswith("$") else set()
+
+    def controls(self, who, x, skip=(), only_bodies=False):
+        bad, stale = [], set(STATE_409)
+        for m, tmpl, ps, route, body in self.every():
+            key = f"{m} {tmpl}"
+            if set(ps) & PLATFORM_IDS or key in PLATFORM_ONLY or only_bodies and not names(body):
+                continue
+            r, _ = self.call(who, m, tmpl, x, query=self.query(m, tmpl, route, x), body=body)
+            if who != "platform" and r.status_code == 403 and r.json()["code"] == "forbidden":
+                continue   # 这个角色本来就用不了，换编号也测不到什么
+            stale -= {key} if r.status_code == 409 else set()
+            if key not in skip and (r.status_code >= 400 and (r.status_code != 409 or key not in STATE_409)):
+                bad.append(f"{key}: {r.status_code} {r.text[:160]}")
+        return bad, stale
+
+    def test_control_platform(self):
+        """平台管理员用乙的编号、同样的请求体，能过校验、找得到对象。"""
+        self.others()
+        bad, stale = self.controls("platform", self.b.x, NOT_FOR_PLATFORM)
+        self.assertEqual((bad, stale), ([], set()))
+
+    def test_control_agent(self):
+        """服务商用自己的编号打请求体里带编号的写接口，能成功：只换一个编号时，拦下来的就是那个编号。"""
+        self.assertEqual(self.controls("agent", self.a1.x, only_bodies=True)[0], [])
 
     def attacks(self):
         """(谁, 自己的项目, 别人的项目)。"""
-        yield from ((who, self.a1, self.b) for who in ("agent", "tenant", "site_manager", "operator", "viewer"))
-        yield from ((who, self.a1, self.a2) for who in ("site_manager", "operator", "viewer"))   # 同一客户的另一个项目
+        a, b, c, d = self.a2, self.b, self.c, self.d
+        for who, ws in (("agent", (b, d)), ("tenant", (b, c)), ("org", (a, d)), ("site_manager", (b, a)), ("operator", (b, a)), ("viewer", (b, a))):
+            for w in ws:
+                yield who, self.a1, w
 
     def test_all_ids_foreign(self):
+        self.others()
         for who, own, other in self.attacks():
             for m, tmpl, ps, route, body in self.every():
-                what = f"{who} → {other.mark} {m} {tmpl}"
+                key = f"{m} {tmpl}"
+                what = f"{who} → {other.mark} {key}"
                 r, wrote = self.call(who, m, tmpl, other.x, query=self.query(m, tmpl, route, other.x), body=body)
                 self.not_leaked(r, other, what)
                 self.assertLess(r.status_code, 500, what)
-                if ps and not set(ps) <= SHARED_IDS:
+                if key in PLATFORM_ONLY or set(ps) & PLATFORM_IDS:
+                    self.assertEqual((r.status_code, wrote), (403, set()), what)
+                elif {p for p in ps if other.x[p] != own.x[p]} - SHARED_IDS:
                     self.assertGreaterEqual(r.status_code, 400, what)
                     self.assertEqual(wrote, set(), what)
 
     def test_one_foreign_id(self):
-        """自己的请求里只换一个编号（路径里层、请求体、查询参数）：不能成功；而且和换成一个不存在的编号回得一样，看不出别人有没有这个编号。"""
+        self.others()
         bad = []
         for who, own, other in self.attacks():
+            ghost = self.ghost(other)
             for m, tmpl, ps, route, body in self.every():
                 key, base = f"{m} {tmpl}", self.query(m, tmpl, route, own.x)
-                spots = [("path", p) for p in ps if p not in SHARED_IDS] + [("body", b) for b in sorted(names(body))] + \
+                if key in PLATFORM_ONLY or set(ps) & PLATFORM_IDS:
+                    continue
+                alt = PATHS.get(key, {})
+                spots = [("path", alt.get(p, p)) for p in ps if p not in SHARED_IDS] + [("body", b) for b in sorted(names(body))] + \
                         [("query", k) for k in sorted(query_names(route)) if str(QUERY.get(k, "")).startswith("$")]
                 for where, name in spots:
                     val = QUERY[name][1:] if where == "query" else name
-                    if other.x.get(val) == own.x.get(val) or other is self.a2 and (key, name) in SAME_TENANT:
+                    if other.x[val] == own.x[val] or (key, name) in SAME_TENANT and other.x["tenant_id"] == own.x["tenant_id"]:
                         continue
-                    what = f"{who} → {other.mark} {key} {where}.{name}"
-                    got = []
-                    for x in (other.x, self.ghost):
+                    what, got = f"{who} → {other.mark} {key} {where}.{name}", []
+                    for x in (other.x, ghost):
                         px, bx, q = dict(own.x), dict(own.x), dict(base)
                         if where == "query":
                             q[name] = fill(QUERY[name], x)
+                            if name == "station":
+                                q.pop("station_id", None)
                         else:
-                            (px if where == "path" else bx)[name] = x.get(name, "1")
-                        got.append(self.call(who, m, tmpl, px, bx, q, body))
-                    (r, wrote), (r0, _) = got
+                            (px if where == "path" else bx)[name] = x[name]
+                        got.append((*self.call(who, m, tmpl, px, bx, q, body), x))
+                    (r, wrote, _), (r0, _, _) = got
                     self.not_leaked(r, other, what)
-                    if r.status_code != r0.status_code:
+                    if r.status_code != r0.status_code or r.status_code < 400 and shape(r.text, other.x) != shape(r0.text, ghost):
                         bad.append(f"{what}: 别人的 {r.status_code} {r.text[:120]} / 不存在的 {r0.status_code} {r0.text[:120]}")
-                    if m != "GET" and (key, name) not in OK_FOREIGN and (r.status_code < 400 or wrote):
+                    if m != "GET" and ((key, name) not in OK_FOREIGN and r.status_code < 400 or (key, name) not in WRITES and wrote):
                         bad.append(f"{what}: {r.status_code} {r.text[:120]} 写了 {sorted(wrote)}")
         self.assertEqual(bad, [])
 
+    def test_lists_and_counts_ignore_other_projects(self):
+        """不带编号的 GET（列表、概览、角标、用量）：别的项目建出来之前和之后，看到的一样。"""
+        def snap(whos):
+            api._cache.clear()
+            out = {}
+            for who in whos:
+                for m, tmpl, ps, route, _ in self.every():
+                    if m == "GET" and not ps and tmpl != "/api/runs":   # /api/runs 是一台机器到此刻为止的运行时间，每秒都在变
+                        r, _ = self.call(who, m, tmpl, {}, query=self.query(m, tmpl, route, self.a1.x))
+                        out[who, tmpl] = (r.status_code, scrub(r.json()) if "json" in r.headers.get("content-type", "") else _TIME.sub("T", r.text))
+            return out
+
+        def same(before, after):
+            for k in before:
+                self.assertEqual(before[k], after[k], k)
+        everyone, station = ("agent", "tenant", "org", "site_manager", "viewer"), ("org", "site_manager", "viewer")
+        first = snap(everyone)
+        self.assertGreater(sum(v[0] == 200 for v in first.values()), 60)
+        self.b = World(self, f"isob0{self.tag}", self.ag[1], self.tn[1], self.ou[1])
+        same(first, snap(everyone))      # 另一个客户、另一个服务商的项目：谁都不受影响
+        self.others()
+        same({k: v for k, v in first.items() if k[0] in station}, snap(station))   # 同一客户 / 服务商的别的项目：只管甲一的人不受影响
+
+    def test_disabled_agent_sees_nothing(self):
+        self.su.execute("UPDATE agent SET status = 'disabled' WHERE id = %s", (self.ag[0],))
+        for m, tmpl, ps, route, body in self.every():
+            r, wrote = self.call("agent", m, tmpl, self.a1.x, query=self.query(m, tmpl, route, self.a1.x), body=body)
+            self.not_leaked(r, self.a1, f"{m} {tmpl}")
+            self.assertEqual(wrote, set(), f"{m} {tmpl}")
+            if ps and not set(ps) & PLATFORM_IDS:
+                self.assertGreaterEqual(r.status_code, 400, f"{m} {tmpl}")
+
     def test_rule_on_foreign_device_is_not_publishable(self):
         """规则草稿可以存没写完的内容（含认不出的设备），发布时按本项目的设备校验。"""
+        self.others()
         own, body = self.a1.x, rule_content(self.b.x["device_id"])
         self.su.execute("UPDATE auto_rule SET draft = %s WHERE id = %s", (json.dumps(body), own["rid"]))
         rev = self.q("SELECT draft_rev FROM auto_rule WHERE id = %s", own["rid"])[0]
