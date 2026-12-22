@@ -6,7 +6,7 @@
 丁（同一个客户、另一个服务商）。每套把能挂在项目上的对象都建一份，名称里带各自的标记串。
 接口从 app.routes 枚举，新加的接口自动进来；路径参数、带编号的请求体字段和查询参数没登记就报错。
 - 编号全是别人的：不能成功、不写库、响应里没有别人的名称；只归平台的接口一律 403；
-- 自己的请求里只换一个别人的编号：同上，而且和换成不存在的编号比，状态码和内容（抹掉编号、时间）一样；
+- 自己的请求里只换一个别人的编号：同上，而且和换成不存在的编号比，状态码一样，成功时内容（抹掉编号、时间）也一样；
 - 不带编号的列表和汇总：别的项目建出来前后，结果一字不差（抹掉时间）；
 - 对照组：平台管理员用别人的编号、服务商用自己的编号打得通，打不通的逐条写明原因，说明上面是权限拦的，不是请求填错了。
 整个用例在一个事务里，每个请求一个保存点，跑完回滚。
@@ -92,7 +92,8 @@ class World:
         dev = q("INSERT INTO device (tenant_id, station_id, code, name, kind, gateway_id, managed_by, bus_id, conn, model_id, profile_id, area_id, measures_device_id) "
                 "VALUES (%s, %s, %s, %s, 'meter', %s, 'db', %s, '{\"unit_id\": 7}', %s, %s, %s, %s) RETURNING id", tenant, sid, f"m-{mark}", n, gw, bus[0], model, prof, area, machine)[0]
         pt = q("INSERT INTO point (tenant_id, device_id, key, unit, name, status) VALUES (%s, %s, 'p_total', 'kW', %s, 'active') RETURNING id", tenant, dev, n)[0]
-        t.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT now() - i * interval '10 seconds', %s, %s, 12.5, 'GOOD', 'synced' FROM generate_series(0, 5) i", (tenant, pt))
+        # 数据停在 20 分钟前：离每个「多久没新值」「近 1 小时」的界线都远，测试跑得快慢不影响结果
+        t.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT now() - interval '20 minutes' - i * interval '10 seconds', %s, %s, 12.5, 'GOOD', 'synced' FROM generate_series(0, 5) i", (tenant, pt))
         alias = q("INSERT INTO device_alias (device_id, alias) VALUES (%s, %s) RETURNING id", dev, n)[0]
         subitem = q("INSERT INTO energy_subitem (category_code, station_id, name) VALUES ('power', %s, %s) RETURNING id", sid, n)[0]
         t.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) VALUES (%s, %s, true)", (dev, sid))
@@ -230,7 +231,7 @@ PLATFORM_IDS = {"release_id", "rollout_id", "sha256"}
 # 不是谁家的编号：第几版、测点键、图片种类；{code} 在总线以外的接口里是平台字典的编码
 SHARED_IDS = {"seq", "key", "kind"}
 _TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?([+-]\d\d:?\d\d|Z)?")
-VOLATILE = {"duration_s", "computed_at", "generated_at", "age_s", "now", "server_time", "ts", "asof", "energy_today_kwh"}   # 每次请求都会变的字段
+VOLATILE = {"duration_s", "computed_at", "generated_at", "age_s", "now", "server_time", "ts", "asof"}   # 每次请求都会变的字段
 
 
 def scrub(v):
@@ -249,7 +250,7 @@ def shape(text: str, x: dict) -> str:
     for v in sorted((str(v) for v in x.values()), key=len, reverse=True):
         if not v.isdigit():
             text = text.replace(v, "#")
-    return re.sub(r"\d+", "0", text)
+    return re.sub(r'(?<!"total":)(?<!\d)\d+', "0", text)   # 条数留着
 # 平台对照组里打不通的，逐条写明原因
 NOT_FOR_PLATFORM = {
     "POST /api/admin/models/{model_id}/submissions": "只有型号所属的服务商能提交",
@@ -275,6 +276,14 @@ STATE_409 = {
     "POST /api/admin/assets/allocate", "POST /api/admin/assets/{asset_id}/return", "POST /api/admin/config-devices/{device_id}/sync-spec",
     "POST /api/admin/alarms/{alarm_id}/close",
     "GET /api/admin/profile-imports/{import_id}/review", "POST /api/admin/profile-imports/{import_id}/review", "POST /api/admin/profile-imports/{import_id}/draft",
+}
+# 服务商用不了的写接口（请求体里带编号的）：换编号测不到什么，只断言 403
+NOT_FOR_AGENT = {
+    f"PATCH {_P}/retention", *(f"POST {_P}/{x}" for x in ("agent", "sign", "deliver", "license/renew", "license/end-date", "license/products")),
+    "POST /api/admin/gateways", *(f"POST {_G}/{x}" for x in ("config-source", "credentials/revoke", "disable", "enable")),
+    "POST /api/admin/agents/{agent_id}/disable", "POST /api/admin/agents/{agent_id}/enable", "POST /api/admin/applications/{app_id}/reject",
+    "POST /api/admin/assets", "POST /api/admin/assets/allocate", "POST /api/admin/assets/recall", "POST /api/admin/assets/{asset_id}/scrap",
+    "POST /api/sites/{site}/ai/chat",
 }
 # 带编号、但没有登记进 BODIES / QUERY 的字段：写明为什么不用测
 UNMAPPED = {
@@ -404,7 +413,7 @@ class IsolationTest(unittest.TestCase):
     def others(self):
         self.b = getattr(self, "b", None) or World(self, f"isob0{self.tag}", self.ag[1], self.tn[1], self.ou[1])
         self.a2 = World(self, f"isoa2{self.tag}", self.ag[0], self.tn[0], self.ou[0])
-        self.c = World(self, f"isoc0{self.tag}", self.ag[0], self.tn[1], self.ou[1])
+        self.c = getattr(self, "c", None) or World(self, f"isoc0{self.tag}", self.ag[0], self.tn[1], self.ou[1])
         self.d = World(self, f"isod0{self.tag}", self.ag[2], self.tn[0], self.ou[0])
 
     @staticmethod
@@ -526,8 +535,9 @@ class IsolationTest(unittest.TestCase):
             if set(ps) & PLATFORM_IDS or key in PLATFORM_ONLY or only_bodies and not names(body):
                 continue
             r, _ = self.call(who, m, tmpl, x, query=self.query(m, tmpl, route, x), body=body)
-            if who != "platform" and r.status_code == 403 and r.json()["code"] == "forbidden":
-                continue   # 这个角色本来就用不了，换编号也测不到什么
+            if who == "agent" and key in NOT_FOR_AGENT:
+                self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"), key)
+                continue
             stale -= {key} if r.status_code == 409 else set()
             if key not in skip and (r.status_code >= 400 and (r.status_code != 409 or key not in STATE_409)):
                 bad.append(f"{key}: {r.status_code} {r.text[:160]}")
@@ -619,8 +629,14 @@ class IsolationTest(unittest.TestCase):
         self.assertGreater(sum(v[0] == 200 for v in first.values()), 60)
         self.b = World(self, f"isob0{self.tag}", self.ag[1], self.tn[1], self.ou[1])
         same(first, snap(everyone))      # 另一个客户、另一个服务商的项目：谁都不受影响
+        self.c = World(self, f"isoc0{self.tag}", self.ag[0], self.tn[1], self.ou[1])
+        same({k: v for k, v in first.items() if k[0] != "agent"}, snap(("tenant", *station)))   # 同一服务商、别的客户的项目：客户的人不受影响
+        with self._savepoint():
+            mine = snap(("agent",))
+            World(self, f"isod0{self.tag}", self.ag[2], self.tn[0], self.ou[0])
+            same(mine, snap(("agent",)))   # 同一客户、别的服务商的项目：服务商不受影响
         self.others()
-        same({k: v for k, v in first.items() if k[0] in station}, snap(station))   # 同一客户 / 服务商的别的项目：只管甲一的人不受影响
+        same({k: v for k, v in first.items() if k[0] in station}, snap(station))   # 只管甲一的人都不受影响
 
     def test_disabled_agent_sees_nothing(self):
         self.su.execute("UPDATE agent SET status = 'disabled' WHERE id = %s", (self.ag[0],))
