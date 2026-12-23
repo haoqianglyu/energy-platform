@@ -49,6 +49,11 @@ const { devView, stText } = await import('@/twin/state.js')
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'))
 const demo = () => { const L = read('../config/twin/st-demo-01.json'); return { ...L, devices: L.devices.map((d) => ({ ...d, has_points: !!Object.keys(d.points || {}).length })) } }
 const V = (key, value) => ({ key, label: key, unit: 'kW', value, quality: 'GOOD', kind: 'measured' })
+test('两路以上出口：第 2 路起挨着第 1 路并排放在管尾，不落到场地前沿', async () => {
+  const L = read('tests/fixtures/twin-out4.json').layout
+  const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined()
+  const at = (name) => S.plant.devices.get(L.devices.find((d) => d.name === name).id).holder.position, a = at('A 车间'); for (const [k, m] of [['B 车间', 1.1], ['C 线', 2.2], ['D 线', 3.3]]) { expect(at(k).x).toBeCloseTo(a.x, 3); expect(at(k).y).toBeCloseTo(a.y, 3); expect(Math.abs(at(k).z - a.z)).toBeCloseTo(m, 3) }
+})
 test('管接头：3D 里是一小段三通，不挂标签、点不中', async () => {
   const L = demo(); L.devices.push({ id: 'jt', type: 'joint', template: 'pipe.merge', name: '汇流接头', model: { type: 'pipeTee', params: { dn: 50, branchDn: 50 } }, ports: ['a', 'b', 'branch'], points: {} })
   const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined()

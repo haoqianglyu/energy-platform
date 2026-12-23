@@ -245,6 +245,18 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     return ok
   }
   for (const id of devices.keys()) resolve(id)
+  // 第 2 路起的出口：总管的模型只有一个出口，接不上去。挨着已经接上的那个车间并排放，不扔到场地前沿（那里挨着干燥机，标签看着像别人的读数）
+  const upOf = (id) => pipes.filter((p) => p.pb?.[0] === id).map((p) => p.pa[0]), LANE = 1.1
+  for (const x of devices.values()) {
+    if (x.placed || x.d.type !== 'workshop') continue
+    const ups = upOf(x.d.id), sib = [...devices.values()].find((y) => y.placed && !y.beside && y.d.type === 'workshop' && upOf(y.d.id).some((u) => ups.includes(u)))
+    if (!sib) continue
+    const n = [...devices.values()].filter((y) => y.beside === sib.d.id).length, side = -(n + 1) * LANE   // 按出口先后往里排
+    sib.holder.updateMatrixWorld(true)
+    x.holder.rotation.copy(sib.holder.rotation)
+    x.holder.position.copy(sib.holder.position).add(new THREE.Vector3(0, 0, side).applyEuler(sib.holder.rotation))
+    x.beside = sib.d.id; x.placed = true
+  }
   // 还没位置的：一次落地一台（没写 on 的根设备）排在场地前沿，再重新解析挂在它上面 / 和它对接的件（自动布局兜底）
   let ax = 0
   for (;;) {
