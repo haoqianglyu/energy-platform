@@ -79,7 +79,7 @@ const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]
   const lb = V.value.labels?.[id] || { at: [b[0], a[1] - 12], anchor: 'end' }
   const v = d?.values?.find((x) => x.value != null)
   const med = (props.layout.topology?.pipes || []).find((p) => p.a[0] === id || p.b[0] === id)?.medium
-  return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: medium(med), alarm: d?.alarm }
+  return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + (estMark(v) ? '≈' : '') + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: medium(med), alarm: d?.alarm }
 }))
 // 通用卡片的大小（冷站各类）；空压站类型按自动排布图的占位（nodeBox）；泵、流量计是圆
 // 没有读数的卡片（如末端区域 AHU）：不留大空框，缩成名字标签——贴着管道接入的那一侧，高度只包住接入点

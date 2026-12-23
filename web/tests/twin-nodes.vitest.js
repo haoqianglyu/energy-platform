@@ -10,7 +10,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { simStation } from '@/twin/sim.js'
-import { freeze2D, maskStale } from '@/twin/state.js'
+import { freeze2D, maskStale, tw } from '@/twin/state.js'
 
 const read = (p) => JSON.parse(readFileSync(resolve(process.cwd(), p), 'utf8'))   // vitest 在 web/ 下跑
 // 旧格式文件直接当布局用（resolve_layout 只补名称 / 型号 / has_points，这里按 points 补 has_points）
@@ -318,6 +318,21 @@ describe('横卡：名字、状态、一个数', () => {
     const at = (severity) => draw({}, { state: 'LOAD', label: '运行加载', values: kw(30.2), alarm: { severity, title: '超温' } })
     let n = await at('critical'); expect(seen(n)).toContain('告警'); expect(seen(n)).toContain('超温'); expect(n.find('rect.al-critical').exists()).toBe(true)
     n = await at('warning'); expect(seen(n)).toContain('警告'); expect(n.find('.tw-ic.tw-sev-warning path.r').exists()).toBe(true)
-    n = await at('info'); expect(seen(n)).toContain('加载'); expect(seen(n)).not.toContain('超温'); expect(n.find('.tw-halo').exists()).toBe(false)
+    n = await at('info'); expect(n.find('.tw-ic.tw-sev-info').exists()).toBe(true); expect(seen(n)).toContain('加载'); expect(seen(n)).not.toContain('超温'); expect(n.find('.tw-halo').exists()).toBe(false)
   })
+})
+
+// 断数、离线、断线：状态字短写，原因放第二行；不出卡片、不压名字（#354 Opus 第 1 轮）
+test.each([['数据中断', null, 125000], ['离线（未接入）', '离线（未接入）'], ['状态未知', '状态未知'], ['用气流量 断线', '用气流量 断线'], ['长告警', '停机', 0, 'critical'], ['提示', '离线（未接入）', 0, 'info']])('横卡的状态字不出卡片、不压名字：%s', async (_, label, cut, sev) => {
+  const layout = { devices: [['c1', 'compressor', '1# 空压机'], ['d1', 'dryer', '冷干机'], ['ws', 'workshop', '用气车间']].map(([id, type, name]) => ({ id, type, name, has_points: true, points: { p: 'x' } })), links: [['c1', 'd1'], ['d1', 'ws']] }
+  const live = { devices: Object.fromEntries(layout.devices.map((d) => [d.id, { state: label ? 'OFFLINE' : 'RUN', label: label || '运行', values: [V('p', '功率', 'kW', label ? null : 30)], alarm: sev && { severity: sev, title: `${d.name}排气温度过高` } }])) }
+  w = mount(TwinProcess2D, { props: { layout, live: cut ? maskStale(live, cut) : live, orient: 'h' } }); await flushPromises()
+  for (const d of layout.devices) {
+    const n = w.find(`[data-id="${d.id}"]`), W = +n.find('rect.tw-tile').attributes('width'), nm = n.find('text.tw-tag'), st = n.find('text.tw-st')
+    const left = W / 2 - 23 - tw(seen(st))
+    expect(left, d.id).toBeGreaterThanOrEqual(+nm.attributes('x') + tw(seen(nm), 13))
+    expect(seen(nm), d.id).toBe(d.name)   // 名字一个字不少
+    const note = n.find('.tw-note'); if (note.exists()) expect(tw(seen(note)), d.id).toBeLessThanOrEqual(W - 24)
+    if (sev === 'critical') { expect(seen(note)).toMatch(/^(离线|停机) · 排气|^排气/); expect(seen(note)).not.toContain(d.name) }
+  }
 })

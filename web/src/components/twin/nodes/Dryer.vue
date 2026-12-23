@@ -4,7 +4,7 @@ import Tile from './Tile.vue'
 import Lbl from './Lbl.vue'
 import UnitCard from './UnitCard.vue'
 import { fmtVal } from '../../../twin/state.js'
-import { nodeProps, fitText, nameOf, unitOf } from './common.js'
+import { nodeProps, fitText, nameOf, unitOf, estMark } from './common.js'
 
 defineProps(nodeProps)
 const gw = (x) => (x.pv ? 96 : 64)   // 竖图没有测点：只有图标，卡片窄一号
@@ -23,7 +23,7 @@ const snow = (s) => `M0,${-s}v${2 * s}M${-0.87 * s},${-s / 2}l${1.73 * s},${s}M$
         <rect x="-15" y="-15" width="30" height="30" rx="8" class="tw-well" />
         <path :d="snow(10)" class="tw-sym" :class="`st-${x.v.st}`" />
       </g>
-      <text v-if="x.pv" class="tw-val sm" :class="{ dim: x.pv.value == null }" x="2" y="1">{{ fmtVal(x.pv) }}</text>
+      <text v-if="x.pv" class="tw-val sm" :class="{ dim: x.pv.value == null }" x="2" y="1">{{ estMark(x.pv) ? '≈' : '' }}{{ fmtVal(x.pv) }}</text>
       <text v-if="unitOf(x.pv)" class="tw-unit" x="2" y="16">{{ unitOf(x.pv) }}</text>
     </Tile>
     <Lbl :x="x" :at="[gw(x) / 2 + 12, -4]" a="start" :w="x.n.w / 2 - gw(x) / 2 - 16" fit />

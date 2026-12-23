@@ -193,7 +193,7 @@ const strictCheck = (page, roots) => page.evaluate(({ roots, TOUCH_MIN, FONT_MIN
 // twin：工艺图（svg.tw2d）里的字（计划 §9.3 第 2 条，窄手机不横滑）：
 // ① 按 1:1 或更大画（svg 实际宽 ≥ viewBox 宽），字不会被缩小；② 屏幕上的字号 ≥ 12px（按 SVG 缩放后算），没有例外；
 // ③ 每台设备的字都在它自己的占位框（.tw-hit 外扩 3；罐的读数行外扩 5，见下）里，不出卡片；④ 不同设备的字互不重叠；⑤ 字都在图里（不出 svg）；
-// ⑥ 处理段小图标行（.tw-row）的两行说明（「处理段」、压降）在行框里、互不重叠，也不压行里的小图标
+// ⑥ 处理段小图标行（.tw-row）的两行说明（「后处理」、压降）在行框里、互不重叠，也不压行里的小图标
 // twin: 'font' 只查 ②④⑤（冷站坐标图：泵、流量计的字本来就写在占位外面）
 const twinCheck = (page, mode) => page.evaluate((mode) => {
   const bad = [], svg = [...document.querySelectorAll('svg.tw2d, svg.tsc')].find((s) => s.checkVisibility())

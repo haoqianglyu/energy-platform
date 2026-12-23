@@ -2,11 +2,11 @@
 // 单读数传感器（多读数的按通用卡片画，见 isCard）：仪表圈写类型（TE），名称和读数写在右边
 import Lbl from './Lbl.vue'
 import { fmtVal } from '../../../twin/state.js'
-import { nodeProps, stLabel, unitOf } from './common.js'
+import { nodeProps, stLabel, unitOf, estMark } from './common.js'
 
 defineProps(nodeProps)
 const cx = (x, o) => -x.n.w / 2 + 24
-const vals = (x) => (x.d?.values || []).map((v) => `${fmtVal(v)} ${unitOf(v)}`).join(' · ')
+const vals = (x) => (x.d?.values || []).map((v) => `${estMark(v) ? '≈' : ''}${fmtVal(v)} ${unitOf(v)}`).join(' · ')
 </script>
 
 <template>

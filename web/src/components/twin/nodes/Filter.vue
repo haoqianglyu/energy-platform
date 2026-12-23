@@ -4,10 +4,10 @@
 import Tile from './Tile.vue'
 import Lbl from './Lbl.vue'
 import { fmtVal } from '../../../twin/state.js'
-import { nodeProps, fitText, nameOf, unitOf } from './common.js'
+import { nodeProps, fitText, nameOf, unitOf, estMark } from './common.js'
 
 defineProps(nodeProps)
-const st = (x) => (x.pv?.value != null ? `${fmtVal(x.pv)} ${unitOf(x.pv)}`.trim() : undefined)
+const st = (x) => (x.pv?.value != null ? `${estMark(x.pv) ? '≈' : ''}${fmtVal(x.pv)} ${unitOf(x.pv)}`.trim() : undefined)
 </script>
 
 <template>

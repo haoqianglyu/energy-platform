@@ -14,26 +14,27 @@ const c = computed(() => {
   const x = p.x, inner = p.w - L - R, name = nameOf(x.dev), s = cardState(x)
   // 名字和「变频 82%」一行放不下时，百分数挪到右下角
   let st = s.text, note = s.note
-  const sw = (t) => (t ? tw(t) + 14 : s.info ? 14 : 0)
+  const sw = (t) => (t ? tw(t) + 14 : 0)
   if (s.pct && !note && tw(name, FS) + 6 + sw(`${st} ${s.pct}`) > inner) note = s.pct
   else if (s.pct && !note) st = `${st} ${s.pct}`
   const has = x.pv?.value != null && x.v.st !== 'nopoint',   // 没读到不写「— kW」，原因在右上的状态里
      val = has ? fmtVal(x.pv, p.dp) : '', unit = has ? unitOf(x.pv) : '', est = has && estMark(x.pv)
   const vw = tw(val, p.big ? 18 : 16) + (est ? 14 : 0) + (unit ? 4 + tw(unit) : 0)
   const n = fitText(name, inner - (sw(st) ? sw(st) + 6 : 0), FS)
-  return { inner, name, n, st, icon: s.icon, sev: s.sev, info: s.info, note: note && fitText(note, inner - vw - 4), noteFull: note, val, unit, est, dim: has && x.v.st === 'stop' }
+  return { inner, name, n, st, icon: s.icon, sev: s.sev, info: s.info, note: note && fitText(note, inner - vw - 4 - (s.info ? 14 : 0)), noteFull: note, val, unit, est, dim: has && x.v.st === 'stop' }
 })
 </script>
 
 <template>
   <Tile :x="x" :w="w" :h="h" accent :badge="false">
     <text class="tw-tag" :x="-w / 2 + L" :y="c.val || c.note ? -10 : 4.5"><title v-if="c.n !== c.name">{{ c.name }}</title>{{ c.n }}</text>
-    <g v-if="c.st || c.info" :transform="`translate(${w / 2 - R},${c.val || c.note ? -10 : 4.5})`">
+    <g v-if="c.st" :transform="`translate(${w / 2 - R},${c.val || c.note ? -10 : 4.5})`">
       <StateIcon v-if="c.st" :st="c.icon" :sev="c.sev" :x="-4" :y="-4" />
-      <StateIcon v-else sev="info" :x="-4" :y="-4" />
       <text v-if="c.st" class="tw-st" :class="c.sev ? `tw-al tw-sev-${c.sev}` : `st-${x.v.st}`" x="-13" text-anchor="end">{{ c.st }}</text>
     </g>
     <text v-if="c.val" class="tw-val" :class="{ big, dim: c.dim }" :x="-w / 2 + L" y="19"><tspan v-if="c.est" class="tw-est">≈</tspan>{{ c.val }}<tspan v-if="c.unit" class="tw-unit" dx="4">{{ c.unit }}</tspan></text>
-    <text v-if="c.note" class="tw-note" :x="c.val ? w / 2 - R : -w / 2 + L" y="19" :text-anchor="c.val ? 'end' : 'start'"><title v-if="c.note !== c.noteFull">{{ c.noteFull }}</title>{{ c.note }}</text>
+    <!-- 提示级告警：状态图标正下方加一个小标记，原因在侧栏里 -->
+    <StateIcon v-if="c.info" sev="info" :x="w / 2 - R - 4" :y="c.val || c.note ? 15 : 20" />
+    <text v-if="c.note" class="tw-note" :x="c.val ? w / 2 - R - (c.info ? 14 : 0) : -w / 2 + L" y="19" :text-anchor="c.val ? 'end' : 'start'"><title v-if="c.note !== c.noteFull">{{ c.noteFull }}</title>{{ c.note }}</text>
   </Tile>
 </template>

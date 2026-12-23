@@ -1,14 +1,14 @@
 <script setup>
 // 状态图标（SVG 片段，放在 <svg> 里用；界面设计 3.4）：形状区分状态，颜色只是辅助。x/y 为中心。
-// st：run 实心圆 / stop 空心环 / alarm、warn 实心三角 / offline 圆 + 斜杠 / nopoint 虚线环 / unknown 灰底「?」/ meas 中性实心圆；
+// st：run 实心圆 / stop 空心环 / alarm 实心三角 / warn 空心三角 / offline 圆 + 斜杠 / nopoint 虚线环 / unknown 灰底「?」/ meas 中性实心圆；
 // sev（告警级别）给了就按告警画：严重实心三角、警告空心三角、提示圈里一个 i
 defineProps({ st: String, sev: String, x: { type: Number, default: 0 }, y: { type: Number, default: 0 } })
 </script>
 
 <template>
   <g class="tw-ic" :class="sev ? `tw-sev-${sev}` : `st-${st}`" :transform="`translate(${x},${y})`">
-    <path v-if="sev === 'warning'" class="r" d="M0,-4L4.2,3.4H-4.2Z" stroke-linejoin="round" />
-    <path v-else-if="sev ? sev !== 'info' : st === 'alarm' || st === 'warn'" class="f" d="M0,-4.6L4.8,3.8H-4.8Z" />
+    <path v-if="sev === 'warning' || (!sev && st === 'warn')" class="r" d="M0,-4L4.2,3.4H-4.2Z" stroke-linejoin="round" />
+    <path v-else-if="sev ? sev !== 'info' : st === 'alarm'" class="f" d="M0,-4.6L4.8,3.8H-4.8Z" />
     <g v-else-if="sev" class="r"><circle r="4.4" /><path d="M0,-.4V2.2M0,-2.2v.1" /></g>
     <circle v-else-if="st === 'stop'" class="r" r="3.25" />
     <g v-else-if="st === 'offline'" class="r"><circle r="3.25" /><path d="M-2.3,2.3L2.3,-2.3" /></g>

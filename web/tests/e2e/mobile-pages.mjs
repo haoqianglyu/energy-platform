@@ -105,6 +105,9 @@ export const PAGES = [
   // 电脑上的工艺图也量字号（≥ 12px）和重叠：空压站几种站形、冷站
   ...['', 'c7', 'dryers2', 'chiller'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（电脑，${TWIN_CASE[k] || '冷站'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
     viewports: [{ name: '1440', width: 1440, height: 900 }], ready: '.tw2d-wrap svg', twin: k === 'chiller' ? 'font' : true })),
+  // 最坏的字：每台都有长告警、每台都离线
+  ...['alarm', 'offline'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（${k === 'alarm' ? '每台都有告警' : '每台都离线'}）`, storage: { 'newco.mock.twinLive': k, 'newco.mock.twinBoard': 'c7' },
+    viewports: [{ name: '1440', width: 1440, height: 900 }, NARROW[2] || NARROW[0]], ready: '.tw2d-wrap svg', twin: true })),
   // 手机 3D 的视角条：画框底部通栏（dock：贴左右和底、不压设备标签），只出总览和分区 / 设备组，360 / 375 / 390 下按钮可点区域 ≥ 40 px（strict）
   { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'], dock: { el: '[data-testid=tw3-views]', box: '.tw3' } },
   // 能源全景（看板项目下的「全景」，有 3D 厂区的项目才有菜单）：PANO = 模拟出洋马项目并选中它（mock.js 的 newco.mock.pano，站 291）。

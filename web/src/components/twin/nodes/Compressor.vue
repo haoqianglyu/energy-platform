@@ -4,7 +4,7 @@ import Tile from './Tile.vue'
 import Lbl from './Lbl.vue'
 import UnitCard from './UnitCard.vue'
 import { fmtVal, NARROW_TILE } from '../../../twin/state.js'
-import { nodeProps } from './common.js'
+import { nodeProps, estMark } from './common.js'
 
 defineProps(nodeProps)
 // 一格宽 < NARROW_TILE（360 宽手机）时卡片宽 min(86, 格宽 − 6)、圆 r12 → r10、左内边距 10 → 8；字号不变
@@ -22,7 +22,7 @@ const geo = (x) => (x.n.w < NARROW_TILE ? { w: Math.min(86, x.n.w - 6), h: 56, c
           <circle :r="G.r" class="tw-sym" />
         </g>
         <g :transform="`translate(${-G.w / 2 + G.pad + 7 + G.r * 2},0)`">
-          <text class="tw-val sm" :class="{ dim: x.v.st !== 'run' }" y="1">{{ fmtVal(x.pv) }}</text>
+          <text class="tw-val sm" :class="{ dim: x.v.st !== 'run' }" y="1">{{ estMark(x.pv) ? '≈' : '' }}{{ fmtVal(x.pv) }}</text>
           <text class="tw-unit" y="16">kW</text>
         </g>
       </Tile>

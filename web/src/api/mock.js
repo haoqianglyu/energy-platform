@@ -381,7 +381,14 @@ function mockTwinLayoutBase() {
     links: [['c1', 'v1'], ['c2', 'v1'], ['c3', 'v1'], ['v1', 'f1'], ['f1', 'd1'], ['d1', 'f2'], ['f2', 'v2'], ['v2', 'hdr'], ['hdr', 'ws']],
   }
 }
+// localStorage['newco.mock.twinLive']：'alarm' = 每台都挂一条长告警；'offline' = 每台都离线、没有读数（量字会不会出框、互相压用）
 export function mockTwinLive() {
+  const l = mockTwinLiveBase(), k = (() => { try { return localStorage.getItem('newco.mock.twinLive') } catch { return null } })()
+  if (k !== 'alarm' && k !== 'offline') return l
+  return { ...l, devices: Object.fromEntries(Object.entries(l.devices).map(([id, d], i) => [id, k === 'alarm' ? { ...d, alarm: { severity: ['critical', 'warning', 'info'][i % 3], title: '排气温度过高，油冷却器可能堵塞' } }
+    : d.values?.length ? { ...d, state: 'OFFLINE', label: '离线（未接入）', delivering: false, running: false, alarm: null, values: d.values.map((v) => ({ ...v, value: null, quality: 'STALE' })) } : d])) }
+}
+function mockTwinLiveBase() {
   const own = twinJson()
   if (own) return { station_id: 1, status: 'active', ...own.live }
   if (chillerTwin && twinBoard().startsWith('chiller')) return { station_id: 1, status: 'active', ...structuredClone(chillerTwin.live), ts: new Date().toISOString() }

@@ -15,12 +15,18 @@ export const nameOf = (dev) => (!dev.name || ([dev.id, dev.device].includes(dev.
 export const unitOf = (v) => (v?.unit === 'MPa(G)' ? 'MPa' : v?.unit === '℃' ? '°C' : v?.unit || '')
 /** 估算的数前面加「≈」 */
 export const estMark = (v) => v?.kind === 'estimated' && v.value != null
-/** 横卡右上的状态和右下的解释：{ text, icon, sev, note, pct（变频机的负载）, info（只有提示级告警） } */
+/** 告警原因里去掉开头的设备名（卡上已经写着名字） */
+const cause = (title, name) => { const t = String(title || ''); return name && t.startsWith(name) ? t.slice(name.length).replace(/^[\s：:，,·-]+/, '') || t : t }
+/** 横卡右上最多写四个字：「离线（未接入）」→「离线」、「用气流量 断线」→「断线」、「状态未知」→「未知」；全文放第二行 */
+const brief = (t) => { const a = t.replace(/（.*$/, '').trim(), b = a.split(' ').at(-1); return b === '状态未知' ? '未知' : b.length > 4 ? b.slice(0, 4) : b }
+/** 横卡右上的状态和右下的解释：{ text, icon, sev, note, pct（变频机的负载，按功率估的）, info（有提示级告警：只加一个小标记） } */
 export function cardState(x) {
-  const al = x.alarm, sev = al && al.severity !== 'info' ? al.severity : ''
-  if (sev) return { text: sev === 'critical' ? '告警' : SEV_NAME[sev] || '告警', sev, note: al.title || '' }
-  const t = stText(stLabel(x.v.label)).replace(/^运行 · /, ''), off = ['nopoint', 'meas', ''].includes(x.v.st)   // 没接数据、只有读数没有运行状态的，不写状态字
-  return { text: off ? '' : t, icon: x.v.st, info: !!al, note: x.d?.state === 'UNLOAD' ? '不出气' : '', pct: x.d?.state === 'RUN' && x.d?.load_pct != null ? `${Math.round(x.d.load_pct)}%` : '' }
+  const al = x.alarm, sev = al && al.severity !== 'info' ? al.severity : '', full = stText(stLabel(x.v.label)).replace(/^运行 · /, '')
+  const off = ['nopoint', 'meas', ''].includes(x.v.st)   // 没接数据、只有读数没有运行状态的，不写状态字
+  const none = x.pv?.value == null, t = off ? '' : brief(full)
+  if (sev) return { text: sev === 'critical' ? '告警' : SEV_NAME[sev] || '告警', sev, note: `${none && x.v.st === 'offline' ? `${t} · ` : ''}${cause(al.title, nameOf(x.dev))}` }
+  return { text: t, icon: x.v.st, info: !!al, note: x.d?.state === 'UNLOAD' ? '不出气' : t && none && t !== full && full !== '状态未知' ? full.replace(new RegExp(`^${t}（(.*)）$`), '$1') : '',
+    pct: x.d?.state === 'RUN' && x.d?.load_pct != null ? `≈${Math.round(x.d.load_pct)}%` : '' }
 }
 export const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s)
 export const K = (kind) => kindShort(kind, simStation.value)
