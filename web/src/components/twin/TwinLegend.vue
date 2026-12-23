@@ -8,13 +8,14 @@ import { MEDIA, legendMedia, mapView, linkStates } from '../../twin/state.js'
 const props = defineProps({ compact: Boolean, water: Boolean, layout: Object, is3d: Boolean, live: Object })   // water：水系统（冷站）——没有加载 / 卸载、压力 / 功率曲线
 const media = computed(() => legendMedia(props.layout)), airOnly = computed(() => media.value.length === 1 && media.value[0] === 'air')
 const devs = computed(() => (props.layout?.devices || []).filter((d) => d.view !== '3d').map((d) => mapView(d, props.live?.devices?.[d.id]).st))
+const warned = computed(() => Object.values(props.live?.devices || {}).some((d) => d.alarm?.severity === 'warning'))
 const est = computed(() => Object.values(props.live?.devices || {}).some((d) => d.values?.some((v) => v.kind === 'estimated' && v.value != null)))   // 图上有估算的数才写
 const pipes = computed(() => (props.live ? [...linkStates(props.layout, props.live).values()] : [])), flowing = computed(() => pipes.value.includes('on'))
 const unk = computed(() => pipes.value.includes('unknown'))
 const bypass = computed(() => (props.layout?.topology?.pipes || []).some((p) => p.bypass))
 const ST = computed(() => (props.is3d
   ? [['run', '运行'], !props.water && ['unload', '卸载'], ['stop', '停机'], ['alarm', '告警'], ['offline', '离线'], ['nopoint', '无测点'], ['unknown', '状态未知']]
-  : [['run', '运行'], !props.water && ['unload', '卸载'], ['stop', '停机'], ['alarm', '告警'], ['offline', '断数'], ['nopoint', '未接数据'], devs.value.includes('unknown') && ['unknown', '状态未知']]).filter(Boolean))
+  : [['run', '运行'], !props.water && ['unload', '卸载'], ['stop', '停机'], ['alarm', '告警'], warned.value && ['warn', '警告'], ['offline', '断数'], ['nopoint', '未接数据'], devs.value.includes('unknown') && ['unknown', '状态未知']]).filter(Boolean))
 </script>
 
 <template>

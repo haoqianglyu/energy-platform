@@ -83,8 +83,8 @@ const titles = computed(() => (g.value?.titles || []).map((t) => {
   if (t.zone !== 'src') return { ...t, text: t.zone === 'out' ? '供气' : '后处理' }
   const cs = lay2.value.devices.filter((d) => d.type === 'compressor'), st = (d) => D.value[d.id]?.state, kw = props.live?.summary?.total_kw?.value
   // 有断数的：台数后面注明，免得把看不到的当成停机；全都没数只写「空压机」
-  const lost = cs.filter((d) => ['OFFLINE', 'UNKNOWN', undefined].includes(st(d))).length, run = lost < cs.length ? ` · 运行 ${cs.filter((d) => D.value[d.id]?.running).length} / ${cs.length} 台` : ''
-  const all = !run ? [] : lost ? [`空压机${run} · ${lost} 台没数`, `空压机 · ${lost} 台没数`] : [...(kw != null ? [`空压机${run} · ${Number(kw).toFixed(1)} kW`] : []), `空压机${run}`]
+  const none = cs.filter((d) => ['OFFLINE', 'UNKNOWN', undefined].includes(st(d))), lost = none.length, pend = none.filter((d) => mapView(d, D.value[d.id]).st === 'nopoint').length, cut = [lost > pend && `${lost - pend} 台断数`, pend && `${pend} 台未接`].filter(Boolean).join(' · '), run = lost < cs.length ? ` · 运行 ${cs.filter((d) => D.value[d.id]?.running).length} / ${cs.length} 台` : ''
+  const all = !run ? [] : lost ? [`空压机${run} · ${cut}`, `空压机${run.replace(' 台', '')} · ${cut.replace(/(\d+) 台(..)/g, '$2 $1')}`, `空压机 · ${cut}`, `空压机${run}`] : [...(kw != null ? [`空压机${run} · ${Number(kw).toFixed(1)} kW`] : []), `空压机${run}`]
   return { ...t, text: all.find((s) => noteW(s) <= t.room) || '空压机' }
 }))
 const sel = (id) => emit('select', id)

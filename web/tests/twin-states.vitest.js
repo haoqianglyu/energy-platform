@@ -12,7 +12,7 @@ import TwinLegend from '@/components/twin/TwinLegend.vue'
 import TwinSidebar from '@/components/twin/TwinSidebar.vue'
 import ProcessCard from '@/components/twin/ProcessCard.vue'
 import { stationId } from '@/store.js'
-import { linkStates, flowArrows, durText, mapView, holdStale, maskStale, freeze2D } from '@/twin/state.js'
+import { linkStates, flowArrows, durText, mapView, holdStale, holdLost, maskStale, freeze2D } from '@/twin/state.js'
 
 const kw = (value, x = {}) => ({ key: 'p_kw', label: '功率', unit: 'kW', kind: 'measured', quality: 'GOOD', value, ...x })
 const lost = (last, s) => ({ state: 'OFFLINE', label: '离线', values: [kw(null, { quality: 'STALE', age_s: s, ...(last != null && { last: { value: last, age_s: s } }) })] })
@@ -96,6 +96,14 @@ test('冷站：断连时大屏指标和环路读数清空；环路流量断数�
   const at = async (value) => { w?.unmount(); w = mount(TwinSchematic2D, { props: { layout: cold, live: { devices: { ch: { state: 'RUN', running: true, values: [] } }, scene: { loops: { chw: { flow: value > 5, values: [{ key: 'f', unit: 'm³/h', value }] } } } } } }); await flushPromises(); return w.find('path.tsc-pipe').classes() }
   expect(await at(null)).toContain('tsc-unk'); expect(await at(0)).not.toContain('tsc-unk'); expect(await at(0)).toContain('tsc-off'); expect(await at(120)).not.toContain('tsc-off')
 })
+test('冷站网关断数：读数填回去（机组、泵、环路卡），设备仍是断数，环路管子仍是「不知道」；不改传进来的数据', async () => {
+  const l = example('twin-chiller-01'), raw = { devices: allLost(l), scene: { loops: { chw: { flow: false, values: [{ key: 'f', name: '流量', unit: 'm³/h', value: null, last: { value: 120, age_s: 200 } }] } } } }, keep = JSON.stringify(raw)
+  const h = holdLost(raw); expect(JSON.stringify(raw)).toBe(keep)
+  w = mount(TwinSchematic2D, { props: { layout: l, live: h } }); await flushPromises()
+  expect(w.text()).not.toMatch(/上次|分钟|离线/); expect(w.text()).toContain('12.3'); expect(w.find('.tsc-info').text()).toContain('120'); expect(seen(w.find('.tw-node[data-id="fmchw"]'))).toMatch(/^FM12\.3/)
+  expect(w.findAll('.tw-hatch').length).toBeGreaterThan(5); expect(w.findAll('path.tsc-flow').length).toBe(0); expect(w.find('path.tsc-unk').exists()).toBe(true)
+  expect(mapView({ type: 'pump', has_points: true }, holdLost({ devices: { p: { state: 'NO_POINT', values: [kw(null, { quality: 'STALE', last: { value: 3, age_s: 99 } })] } } }).devices.p).st).toBe('offline')
+})
 test('时长写法', () => { expect([30, 60, 740, 3600, 12000, 90000, 172800].map(durText)).toEqual(['不到 1 分钟', '1 分钟', '12 分钟', '1 小时', '3 小时 20 分', '1 天 1 小时', '2 天']) })
 test('图例：空压站一行；不知道有没有气、旁通、状态未知、≈ 只在图上有时才写；冷站不写卸载', () => {
   const at = (p) => { w?.unmount(); w = mount(TwinLegend, { props: { compact: true, layout, ...p } }); return w.text() }
@@ -151,7 +159,10 @@ describe('整站断数（ProcessCard + useTwin）', () => {
     API.live = { ...live, devices: all, status: 'active', gateway: { online: false, age_s: 190 } }
     await run()
     const b = w.find('[data-testid="twin-outage"]'); expect(b.text()).toContain('网关 3 分钟没上报，下面是'); expect(b.find('button').exists()).toBe(false)
-    expect(w.find('.tw2d-held').exists()).toBe(false); expect(w.findAll('.tw-hatch').length).toBeGreaterThan(5)
+    // 提示条说了「下面是…最后读数」：读数照平常写、整图变淡加斜纹，不逐台写「上次」；管子仍是「不知道」
+    expect(w.find('.tw2d-held').exists()).toBe(true); expect(w.findAll('.tw-hatch').length).toBeGreaterThan(5); expect(seen(w.find('.tw2d-wrap'))).not.toMatch(/上次|分钟/)
+    expect(seen(w.find('[data-id="c1"]'))).toBe('1# 空压机断数1.0kW'); expect(w.findAll('path.tsc-flow').length).toBe(0); expect(w.findAll('path.tsc-unk').length).toBeGreaterThan(5)
+    expect(w.text()).not.toContain('实时 ·')
     w.unmount(); API.live = { ...API.live, devices: { ...all, c1: live.devices.c1 } }; await run()   // 只断一部分：不出提示条
     expect(w.find('[data-testid="twin-outage"]').exists()).toBe(false)
   })

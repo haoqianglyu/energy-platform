@@ -5,7 +5,7 @@ import { fmtVal } from '../../../twin/state.js'
 import { nodeProps, nameOf, estMark, unitOf, lostSt, lostVal } from './common.js'
 
 defineProps(nodeProps)
-const txt = (x) => { const v = x.d?.values?.find((q) => q.key !== 'run' && q.key !== 'fault'); return v && x.v.st !== 'nopoint' ? (lostSt(x) && !lostVal(x, v) ? nameOf(x.dev) : `${estMark(v) ? '≈' : ''}${lostVal(x, v) || fmtVal(v)} ${unitOf(v)}`) : nameOf(x.dev) }   // 有读数只写数：圈里的 FM 和单位已经说明是流量
+const txt = (x) => { const v = x.d?.values?.find((q) => q.key !== 'run' && q.key !== 'fault'); return v && x.v.st !== 'nopoint' ? (v.value == null && lostSt(x) && !lostVal(x, v) ? nameOf(x.dev) : `${estMark(v) ? '≈' : ''}${lostVal(x, v) || fmtVal(v)} ${unitOf(v)}`) : nameOf(x.dev) }   // 有读数只写数：圈里的 FM 和单位已经说明是流量
 </script>
 
 <template>

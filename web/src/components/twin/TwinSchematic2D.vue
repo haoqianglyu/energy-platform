@@ -144,7 +144,7 @@ function measure() {
 // 温差、流量（环路上的流量计）、运行泵数；一行都拼不出来就不显示这张卡（以前是空卡）
 const loopRows = (lp) => {
   const live = props.live?.scene?.loops?.[lp.id]?.values
-  if (live?.length) return live.map((v) => ({ key: v.key, name: v.name, val: n(v.value, v.dp), unit: un(v.unit) }))
+  if (live?.length && !(props.live.stale && live.every((v) => v.value == null))) return live.map((v) => ({ key: v.key, name: v.name, val: n(v.value, v.dp), unit: un(v.unit) }))
   const fam = String(lp.medium || '').replace(/_[sr]$/, ''), pipes = props.layout.topology?.pipes || []
   const on = (side) => new Set(pipes.filter((p) => p.medium === `${fam}_${side}`).flatMap((p) => [p.a[0], p.b[0]]))
   const all = new Set([...on('s'), ...on('r')]), devs = props.layout.devices

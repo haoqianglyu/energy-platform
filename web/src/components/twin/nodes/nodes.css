@@ -11,7 +11,7 @@
 .tw-tile.lost{fill:var(--tw-tile-dim)}
 /* 断数：斜纹底；整站断数（留着最后一包读数）：整图变淡、去色 */
 .tw-hatch{fill:url(#tw-hatch);pointer-events:none}.tw-hatch-l{fill:var(--tw-line);fill-opacity:.34}
-.tw2d-held :is(svg.tw2d,svg.tsc),.tsc-root.tw2d-held .tsc-info{opacity:.6;filter:grayscale(1)}
+.tw2d-held :is(svg.tw2d,svg.tsc),.tsc-root.tw2d-held .tsc-info{opacity:.75;filter:grayscale(1)}
 .tw2d-held .tsc-flow{display:none}
 .tw-lift{fill:var(--tw-lift)}
 .tw-well{fill:var(--tw-well)}
@@ -59,7 +59,7 @@
 .tsc-pipe.tsc-off{stroke:color-mix(in srgb,var(--m) 30%,var(--tw-idle))}.tsc-pipe.tsc-off.tsc-air{stroke:var(--tw-idle)}
 .tsc-case.tsc-bp{stroke-width:5;stroke-dasharray:7 4}.tsc-pipe.tsc-bp{stroke-width:2.5;stroke-dasharray:7 4}
 /* 不知道有没有气（上游断数）：灰点线 */
-.tsc-pipe.tsc-unk,.tsc-pipe.tsc-off.tsc-unk.tsc-air{stroke:var(--tw-idle-edge);stroke-width:6;stroke-dasharray:2.5 4;stroke-linejoin:miter}
+.tsc-pipe.tsc-unk,.tsc-pipe.tsc-off.tsc-unk.tsc-air{stroke:var(--tw-muted);stroke-width:6;stroke-dasharray:2.5 4;stroke-linejoin:miter}
 .tsc-chev path{fill:none;stroke-linecap:round;stroke-linejoin:round}.tsc-chev .e{stroke:var(--me,color-mix(in srgb,var(--m) 68%,#000));stroke-width:4}.tsc-chev .w{stroke:#fff;stroke-width:1.9}
 .tsc-flow{fill:none;stroke:var(--tw-flow);stroke-opacity:.45;stroke-width:1.5;stroke-dasharray:4 10;stroke-linecap:round;animation:tw-flow 1s linear infinite}
 .tsc-arrow{fill:var(--me,color-mix(in srgb,var(--m) 68%,#000))}

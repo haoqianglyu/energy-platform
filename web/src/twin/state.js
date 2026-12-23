@@ -35,10 +35,10 @@ export const mapView = (dev, d) => {
   if (d?.state === 'NO_POINT' && lostVals(d)) return STATE_VIEW.OFFLINE
   return devView(dev, d)
 }
-const lostVals = (d) => { const m = (d.values || []).filter((v) => v.kind === 'measured'); return m.length > 0 && m.every((v) => v.value == null) && m.some((v) => v.quality === 'STALE') }
+const lostVals = (d) => { const m = (d.values || []).filter((v) => v.kind === 'measured'); return m.length > 0 && m.every((v) => v.value == null || v.held) && m.some((v) => v.quality === 'STALE') }
 const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
 /** 环路有没有水靠流量判：流量测点断数时后端按 0 算，不能画成「没水」 */
-const lostFlow = (live, lp) => { const v = live?.scene?.loops?.[lp]?.values?.find((x) => x.unit === 'm³/h'); return !!v && v.value == null }
+const lostFlow = (live, lp) => { const v = live?.scene?.loops?.[lp]?.values?.find((x) => x.unit === 'm³/h'); return !!v && (v.value == null || !!v.held) }
 /** 时长：不到 1 分钟 / N 分钟 / H 小时 M 分 / D 天 H 小时 */
 export function durText(s) {
   if (!Number.isFinite(s) || s < 0) return ''
@@ -158,6 +158,14 @@ export function maskStale(live, ageMs) {
 
 /** 断连时 2D 图用的那一份：最后一包读数原样留着，标上 stale（画的人据此整图变淡、停掉管内流动；各台的状态、读数、箭头都是断开前的样子） */
 export const holdStale = (live, ageMs) => live && { ...live, stale: true, stale_s: Math.round((ageMs || 0) / 1000) }
+/** 2D 图用：网关不上报、全站都断了，提示条已经写了「下面是 hh:mm 的最后读数」。读数照平常的样子写（有上次读数的填回去），
+ *  整图变淡加斜纹，不再逐台写断了多久。设备状态仍是断数，管子仍是「不知道」；只给图用，侧栏、大屏指标、3D 用清空的那份 */
+export const holdLost = (live) => {
+  const back = (v) => { if (v.value != null || v.last?.value == null) return v; const { last, age_s: _a, ...r } = v; return { ...r, value: last.value, held: true } }
+  const devices = Object.fromEntries(Object.entries(live.devices || {}).map(([id, d]) => { const { since_s, ...r } = d; return [id, { ...(d.state === 'OFFLINE' ? r : d), values: (d.values || []).map(back) }] }))
+  const lp = live.scene?.loops
+  return { ...live, stale: true, devices, ...(lp && { scene: { ...live.scene, loops: Object.fromEntries(Object.entries(lp).map(([k, l]) => [k, { ...l, values: (l.values || []).map(back) }])) } }) }
+}
 
 /**
  * 时间序列断点：相邻两点间隔 > maxGapMs（或该点为 null）→ 在中间插一个 null，曲线断开而不是连成直线 / 掉到 0；
