@@ -1,7 +1,7 @@
 // T3：停机、卸载、断数、没接数据各有画法；管上四种样子 + 流向箭头；整站断数留着最后一包读数
 import { describe, test, expect, vi, afterEach, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { ref } from 'vue'
+import { h, ref } from 'vue'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 const API = vi.hoisted(() => ({ live: null, fail: false }))
@@ -103,6 +103,10 @@ test('冷站网关断数：读数填回去（机组、泵、环路卡），设�
   expect(w.text()).not.toMatch(/上次|分钟|离线/); expect(w.text()).toContain('12.3'); expect(w.find('.tsc-info').text()).toContain('120'); expect(seen(w.find('.tw-node[data-id="fmchw"]'))).toMatch(/^FM12\.3/)
   expect(w.findAll('.tw-hatch').length).toBeGreaterThan(5); expect(w.findAll('path.tsc-flow').length).toBe(0); expect(w.find('path.tsc-unk').exists()).toBe(true)
   expect(mapView({ type: 'pump', has_points: true }, holdLost({ devices: { p: { state: 'NO_POINT', values: [kw(null, { quality: 'STALE', last: { value: 3, age_s: 99 } })] } } }).devices.p).st).toBe('offline')
+})
+test('窄卡写不下「24.80 m³/min」：少写一位小数，单位不丢、不出框', async () => {
+  const UnitCard = (await import('@/components/twin/nodes/UnitCard.vue')).default, at = (w0) => { w?.unmount(); w = mount({ render: () => h('svg', h(UnitCard, { w: w0, h: 56, x: { dev: { id: 'a', name: 'B 车间' }, d: { state: 'MEASURED' }, v: { st: 'meas', label: '实测' }, pv: { value: 24.8, unit: 'm³/min', kind: 'measured' }, n: { w: w0, h: 76, c: true } } })) }); return w.find('.tw-val').text() }
+  expect(at(112)).toBe('24.8m³/min'); expect(at(168)).toBe('24.80m³/min')
 })
 test('时长写法', () => { expect([30, 60, 740, 3600, 12000, 90000, 172800].map(durText)).toEqual(['不到 1 分钟', '1 分钟', '12 分钟', '1 小时', '3 小时 20 分', '1 天 1 小时', '2 天']) })
 test('图例：空压站一行；不知道有没有气、旁通、状态未知、≈ 只在图上有时才写；冷站不写卸载', () => {

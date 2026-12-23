@@ -171,7 +171,7 @@ export function layoutFit(input, width) {
   })
 
   // ---- 不在气路上的设备（联控柜、电表、传感器…）：先放最后一行末尾的空处，放不下排在下面 ----
-  const last = rows.at(-1), rest = layout.devices.filter((d) => !dm.has(d.id)).map((d) => ({ d, ...unitOfDev(d) }))
+  const last = rows.at(-1), rest = layout.devices.filter((d) => !dm.has(d.id)).map((d) => { const u = unitOfDev(d); return { d, ...u, w: Math.max(u.w, u.lw || 0) } })   // 排成一排：按字宽占位，名字不挨着
   const [sx, ex] = !last ? [T.pad, W - T.pad] : last.dir > 0 ? [last.e + 28, W - T.pad] : [T.pad, last.e - 28]
   let x = sx, y = last ? last.top : TOP, rowH = 0, beside = !!last
   const hits = (e, h) => put.some((b) => b.r > x - 12 && b.l < x + e.w + 12 && b.b > y - 8 && b.t < y + h + 8)
