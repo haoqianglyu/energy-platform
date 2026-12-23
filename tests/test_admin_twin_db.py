@@ -563,7 +563,7 @@ class AdminTwinDbTest(unittest.TestCase):
             self.assertEqual(o["pressure"], r["pressure"])
             std.append((o["header"]["p_mpa"], r["p_outlet"]))                              # 旧字段（AI 用）照旧是标准测点
             lay = self.req("viewer", "GET", f"/api/stations/{self.sid[ST_A]}/twin/layout")
-            self.assertEqual((lay.status_code, "_marks" in lay.text), (200, False))
+            self.assertEqual((lay.status_code, "marks" in lay.text), (200, False))
             return [(o["pressure"][k]["state"], o["pressure"][k]["p_mpa"]) for k in ("tank", "header")]
         x = {k: f"{ST_A}-ai:{k}" for k in ("x_wet", "x_main")}
         point("x_wet")
@@ -589,6 +589,9 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(top(), [("lost", None), ("lost", None)])
         su.execute("UPDATE point SET expected_interval_s = 60 WHERE id = %s", (pid["p_outlet"],))
         self.assertEqual(top()[1], ("ok", 0.55))                                           # 60 秒一报的点：50 秒前的不算断
+        su.execute("UPDATE point SET expected_interval_s = 200 WHERE id = %s", (pid["p_outlet"],))
+        feed(ago=400, p_outlet=0.55)
+        self.assertEqual(top()[1], ("ok", 0.55))
         from unittest import mock
         with self.api._cache_lock:
             self.api._cache.clear()

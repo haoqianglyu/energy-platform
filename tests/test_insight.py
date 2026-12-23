@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from datetime import date, datetime, timedelta
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from newco.agent.config import AgentCfg, InsightCfg, LoopCfg, ModelCfg, PlatformCfg
@@ -980,6 +981,17 @@ class ApiHelpersTest(unittest.TestCase):
         self.assertEqual(runs_from_transitions([(5, False, False), (70, True, False)], 0),
                          [{"start_ms": 70, "end_ms": None, "open_end": True}])
 
+
+class OverviewToolKeepsStandardPoints(unittest.TestCase):
+    def test_board_pressure_not_sent_to_model(self):
+        """realtime 的 process.pressure 是看板顶上用的（跟工艺图走），给模型的总览里不带：不然同时有两个出口压力，它分不清。"""
+        from newco.agent.tools import data
+        rt = {"station": {"code": "s", "name": "S"}, "process": {"p_outlet": 0.55, "total_kw": 30, "pressure": {"header": {"state": "ok", "p_mpa": 0.68}}}, "devices": []}
+        api = mock.Mock()
+        api.get.side_effect = lambda path, *a, **k: rt if "realtime" in path else {"machines": [], "kpis": {}}
+        tool = next(t for t in data.build(api) if t.name == "get_site_overview")
+        out = tool.fn(site="s")
+        self.assertEqual(out["process"], {"p_outlet": 0.55, "total_kw": 30})
 
 if __name__ == "__main__":
     unittest.main()

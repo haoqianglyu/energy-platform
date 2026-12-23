@@ -847,9 +847,9 @@ def _pressures(st: dict, site: dict[str, tuple]) -> dict[str, dict]:
     图读不出来（布局坏了、库报错）时也只用标准测点，不影响总览其余的数。"""
     out = {}
     try:
-        lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+        lay, marks = _twin_cached(st)
         live = _cached(f"twin-live:{st['id']}", 1.0, lambda: _twin_live(st))
-        out = {k: twin.pressure_of(lay, live, k, lay["_marks"]) for k in site}
+        out = {k: twin.pressure_of(lay, live, k, marks) for k in site}
     except Exception as e:  # noqa: BLE001
         logging.getLogger("twin").warning("overview %s: 读孪生图的压力失败，用标准测点：%s", st["code"], type(e).__name__)
     res = {}
@@ -873,16 +873,16 @@ def overview(st: StationDep):
     with pool.connection() as c:
         spts = meta["site_points"]
         want = [pid for pid in [spts.get("p_tank"), spts.get("p_outlet")] + [m["p_pid"] for m in meta["machines"]] if pid]
-        latest = {r[0]: (r[1], r[2], r[3]) for r in c.execute(
-            "SELECT p, l.time, l.value, l.quality FROM unnest(%s::int[]) AS p CROSS JOIN LATERAL ("
-            " SELECT time, value, quality FROM telemetry WHERE point_id = p AND time > now() - interval '5 minutes'"
-            " ORDER BY time DESC LIMIT 1) l", (want,)).fetchall()}
-        last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch WHERE gateway_id = ANY(%s) "
-                              "AND ts_recv > now() - interval '1 hour'", (meta["gateways"],)).fetchone()[0]
         # 标准测点还没接入（pending）的不算有：没有数可写，也不是断数
         wired = {r[0]: max(ONLINE_S, 3 * float(r[1] or 1)) for r in c.execute(   # 多久没来算断数：同工艺图，慢的点按 3 个周期
             "SELECT id, expected_interval_s FROM point WHERE id = ANY(%s) AND status <> 'pending'",
             ([p for p in (spts.get("p_tank"), spts.get("p_outlet")) if p],)).fetchall()}
+        latest = {r[0]: (r[1], r[2], r[3]) for r in c.execute(
+            "SELECT p, l.time, l.value, l.quality FROM unnest(%s::int[]) AS p CROSS JOIN LATERAL ("
+            " SELECT time, value, quality FROM telemetry WHERE point_id = p AND time > now() - make_interval(secs => %s)"
+            " ORDER BY time DESC LIMIT 1) l", (want, max([60.0, *wired.values()]))).fetchall()}
+        last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch WHERE gateway_id = ANY(%s) "
+                              "AND ts_recv > now() - interval '1 hour'", (meta["gateways"],)).fetchone()[0]
     now = datetime.now(tz)
 
     def good(pid, max_age_s=ONLINE_S):
@@ -929,7 +929,7 @@ def overview(st: StationDep):
         "coverage_pct": None if h1["coverage_pct"] is None else round(h1["coverage_pct"])}
     running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD", "RUN"))
     try:   # 储气罐压力带（加载 / 卸载设定、末端最低需求）以孪生布局为准，曲线和工艺图同一套数
-        lay = _cached(f"twin-layout:{sid}", 30, lambda: _twin_layout(st))
+        lay = _twin_cached(st)[0]
         band = next((d["band"] for d in lay["devices"] if d["type"] == "tank" and d.get("has_points") and d.get("band")), None)
     except Exception:  # noqa: BLE001
         band = None
@@ -1049,10 +1049,15 @@ def _twin_auto_on() -> bool:
 
 
 def _twin_layout(st: dict) -> dict:
-    """看板用的布局。_marks：图上还没核对的绑定，和布局同一份缓存（免得一新一旧），只在后端用，不下发。"""
-    lay, meta = _twin_compose(st)
-    lay["_marks"] = meta["marks"]
-    return lay
+    return _twin_compose(st)[0]
+
+
+def _twin_cached(st: dict) -> tuple[dict, frozenset]:
+    """(看板用的布局, 图上还没核对的绑定)，按站缓存 30 秒。两样放同一份缓存：免得一新一旧，把待核对的当成没绑。"""
+    def load():
+        lay, meta = _twin_compose(st)
+        return lay, meta["marks"]
+    return _cached(f"twin-layout:{st['id']}", 30, load)
 
 
 def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
@@ -1178,11 +1183,11 @@ def twin_layout(station: str, request: Request):
     编译提醒清单 issues 不下发（逐项清单只在管理平台接口按编辑权限给，PR-9a）。"""
     st = _twin_station(request, station)
     require_product(st, "realtime")   # 2D / 3D 孪生属于实时监控（设备运维）
-    lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+    lay = _twin_cached(st)[0]
     with pool.connection() as c:   # 缓存的布局按站共用；编辑权限按人，每次现算（Principal 在本请求里已查过，这里不再查库）
         sc = authz.principal(c, request).admin_scope("twin_layout", True)
     can_edit = bool(sc and sc.sees_station(st["id"]))
-    return {**{k: v for k, v in lay.items() if k not in ("issues", "_marks", *twin_store.EDITOR_ONLY)}, "can_edit": can_edit,
+    return {**{k: v for k, v in lay.items() if k not in ("issues", *twin_store.EDITOR_ONLY)}, "can_edit": can_edit,
             "layout_warning": lay.get("layout_warning") if can_edit else None}
 
 
@@ -1198,7 +1203,7 @@ def twin_live(station: str, request: Request):
 
 
 def _twin_live(st: dict) -> dict:
-    lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+    lay = _twin_cached(st)[0]
     refs = sorted({p["point"] for d in lay["devices"] for p in d["points"].values()})
     tz = ZoneInfo(st["tz"])
     with pool.connection() as c:
