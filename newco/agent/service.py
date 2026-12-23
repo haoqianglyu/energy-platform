@@ -362,6 +362,9 @@ def main_serve(cfg) -> int:
     from . import importq
     if importq.start(svc.store.conninfo, svc.stop, cfg=cfg) is not None:   # PROFILE_AI_IMPORT=1：点表导入领取线程，和巡检、问答分线程
         log.info("点表导入领取线程已启动（PROFILE_AI_IMPORT=1）")
+    from . import twinq
+    if twinq.start(svc.store.conninfo, svc.stop, cfg=cfg) is not None:   # TWIN_AI_SUGGEST=1：孪生图建议领取线程
+        log.info("孪生图建议领取线程已启动（TWIN_AI_SUGGEST=1）")
     svc.serve()
     if th is not None:
         th.join(3)   # 让手上的一问收尾（compose stop_grace_period 5 s）；没收完的由超时规则置 failed

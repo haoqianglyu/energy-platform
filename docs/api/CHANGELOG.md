@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-23 · 孪生图编辑器：AI 建议（开关 `TWIN_AI_SUGGEST`，默认 0）
+
+- `POST /api/admin/projects/{station_id}/twin/suggest`：建一个任务，返回 202 `{id, status, message, result}`；`GET …/twin/suggest/{suggest_id}` 取结果。只给能编辑孪生图的人；关着时两个接口 404。每站每天最多 20 次、2 元，超了 429 `daily_quota_exceeded`。
+- `GET …/twin/library` 多 `ai_suggest`（开没开）。
+- 迁移 `99zzo-twin-suggest.sql`：新表 `twin_suggest`。反向 SQL 在 `deploy/db/rollback/`。
+
 ## 2026-12-23 · 系统状态
 
 - 新接口 `GET /api/admin/system/status`（只给平台管理员）：平台自己的磁盘、内存、数据库、进数、备份、容器，服务器上每 5 分钟查一次的结果。没装自检时 `state` = `absent`，超过 15 分钟没更新 = `stale`，结果文件读不了 = `broken`。

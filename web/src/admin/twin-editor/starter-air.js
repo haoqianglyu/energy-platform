@@ -188,7 +188,7 @@ export const guessedMeters = (params) => new Set(params.outlets.filter((w) => w.
 const only = (l) => (l.length === 1 ? l[0] : null), said = (p) => [p.name, p.key, p.device_name].filter(Boolean).join(' ')
 /** 生成以后还要人核对的地方（写进 review）：向导里照系统建议没动过的、按名称猜的测点、旁通的位置。
  *  标准 key 完全对得上的由自动底图直接绑，不在这里。layout：生成后的布局；r：buildAir 的返回；g：airGuess 的返回 */
-export function airReview(layout, params, r, g, points = []) {
+export function airReview(layout, params, r, g, points = [], ai = null) {
   const out = {}, devs = layout?.devices || [], at = (type) => devs.filter((d) => d.type === type), has = (d, k) => !!d?.points?.[k], used = new Set(devs.flatMap((d) => Object.values(d.points || {}).map((v) => (typeof v === 'string' ? v : v?.point))))
   const free = points.filter((p) => !used.has(p.ref) && p.status !== 'pending'), bind = (d, k, p, conf, why) => { if (d && p && !has(d, k)) { out[`bind:${d.id}.${k}`] = { src: 'rule', conf, why: `${why}：测点叫「${String(p.name || p.key).slice(0, 40)}」${p.unit ? `，单位 ${p.unit}` : ''}`, ref: p.ref }; used.add(p.ref) } }
   // 压力：单位是 MPa、名称像「湿罐 / 储气罐 / 总管 / 出口」的，全站只有一个才给
@@ -202,8 +202,35 @@ export function airReview(layout, params, r, g, points = []) {
   const dew = only(free.filter((p) => /露点|dew/i.test(said(p)))), dryers = at('dryer')
   bind(only(dryers.filter((d) => d.template === 'dryer.adsorption')) || only(dryers), 'dew_c', dew, 'mid', '本站只有一个露点')
   // 出口流量计：向导里照建议没改的
-  for (const [i, w] of params.outlets.entries()) { const s = g.outlets.find((x) => x.meter === w.meter), id = r.outlets?.[i]; if (w.meter && !w.picked && r.flows?.[id]) out[`bind:${id}.flow`] = { src: 'rule', conf: s?.conf || 'low', why: s?.why || '沿用上次的答案，现在看名称认不出是哪一路', ref: r.flows[id] } }
-  for (const d of params.dryers) { const s = d.id && g.dryers.find((x) => x.id === d.id && x.kind === d.kind); if (s && s.conf !== 'high' && devs.some((x) => x.id === d.id)) out[`asset:${d.id}`] = { src: 'rule', conf: s.conf, why: s.why } }
+  for (const [i, w] of params.outlets.entries()) { const s = g.outlets.find((x) => x.meter === w.meter), id = r.outlets?.[i]; if (w.meter && !w.picked && r.flows?.[id]) out[`bind:${id}.flow`] = { src: 'rule', conf: s?.conf || 'low', why: s?.why || '沿用上次的答案，现在看名称认不出是哪一路', ref: r.flows[id] }; if (r.flows?.[id]) used.add(r.flows[id]) }
+  for (const d of params.dryers) { const s = d.id && g.dryers.find((x) => x.id === d.id && x.kind === d.kind); if (s && s.conf !== 'high' && devs.some((x) => x.id === d.id)) out[`asset:${d.id}`] = { src: s.src || 'rule', conf: s.conf, why: s.why } }
+  // AI 的：规则没给出来的才补，标 src: 'ai'
+  const all = new Map(points.filter((p) => p.status !== 'pending').map((p) => [p.ref, p])), dry = at('tank').find((d) => d !== wet && /干/.test(d.name || '')), to = { wet_p: [wet, 'p'], dry_p: [dry, 'p'], main_p: [hdr, 'p'], dew: [only(dryers.filter((d) => d.template === 'dryer.adsorption')) || only(dryers), 'dew_c'] }
+  for (const x of ai?.points || []) {
+    const [d, k] = x.role === 'flow' ? [devs.find((e) => e.type === 'workshop' && e.name === x.outlet), 'flow'] : to[x.role] || []
+    if (!d || has(d, k) || out[`bind:${d.id}.${k}`] || used.has(x.ref) || !all.has(x.ref)) continue
+    out[`bind:${d.id}.${k}`] = { src: 'ai', conf: x.conf, why: x.why, ref: x.ref }; used.add(x.ref)
+  }
   const by = layout?.topology?.pipes?.find((p) => p.bypass); if (by) out[`pipe:${by.id}`] = { src: 'rule', conf: 'chosen', why: '默认接在干燥机组两头，过滤器不在旁通里' }
   return out
+}
+
+/** 把 AI 的建议并进来（规则已经认出来的不动）：g = airGuess 的返回，q = 向导现在的答案，touched = 人动过的几项（不盖）。
+ *  返回 { guess, params, by: 哪几项是 AI 填的（只有干燥机）, hint: 其余几项它的看法 } */
+export function mergeAi(layout, g, q, ai, touched = new Set()) {
+  const guess = clone(g), params = clone(q), by = [], KINDS = { 'dryer.refrigerated': 'refrigerated', 'dryer.adsorption': 'adsorption' }
+  const devs = new Map((layout?.devices || []).filter((d) => d.device && d.template === 'generic.card').map((d) => [d.device, d]))   // 只有还是读数卡的才归它管
+  for (const t of ai?.templates || []) {
+    const d = devs.get(t.device), kind = KINDS[t.template]; if (!d || !kind) continue
+    const i = guess.dryers.findIndex((x) => x.id === d.id), item = { id: d.id, name: d.name || d.id, kind, conf: t.conf, why: t.why, src: 'ai' }
+    if (i >= 0 && guess.dryers[i].conf !== 'low') continue   // 规则看得出来的听规则的
+    if (i >= 0) guess.dryers[i] = item; else guess.dryers.push(item)
+    if (touched.has('dryers')) continue
+    const j = params.dryers.findIndex((x) => x.id === d.id)
+    if (j >= 0) params.dryers[j].kind = kind; else if (params.dryers.length < MAX_DRYER) params.dryers.push({ id: d.id, kind })
+    by.push('dryers')
+  }
+  // 湿罐、干罐、旁通、几级过滤：只在旁边写它怎么看，不替人选
+  const hint = {}; for (const [k, ok] of [['wet', 'boolean'], ['dry', 'boolean'], ['bypass', 'boolean'], ['pre', 'number'], ['post', 'number']]) { const v = ai?.answers?.[k]; if (typeof v === ok && params[k] !== v && !touched.has(k)) hint[k] = v }
+  return { guess, params, by: [...new Set(by)], hint }
 }

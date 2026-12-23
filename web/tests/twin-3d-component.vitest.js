@@ -79,6 +79,14 @@ test('镜头点名的没接数据的设备照出标签；自动摆的站标签�
   const was = cover(false), now = cover(true); expect(was).toBeGreaterThan(0); expect(now).toBeLessThan(was)
   const { S: H } = await mount3d(read('../config/twin/st-chiller-01.json')); expect(H.derived).toBe(false)   // 手工摆的站不走避让那一段
 })
+test('没点「对」的读数：流程图、手机清单、3D（看板和展示模式同一套组件）都不出猜的数，按没接数据画', async () => {
+  const L = demo(), off = (d) => (d.id === 'v1' || d.id === 'hdr' ? { ...d, points: {}, has_points: false } : d), G = { src: 'rule', conf: 'mid', why: '按测点名称猜的', ref: 'ai8:x1', value: 0.987 }
+  const layout = { ...L, devices: L.devices.map(off), review: { 'bind:v1.p': G, 'bind:hdr.p': G }, starter: { template: 'air' } }, live = { devices: { ...LIVE.devices, v1: { state: 'NO_POINT', values: [] }, hdr: { state: 'NO_POINT', values: [] } } }   // 就算标记漏到前端，也没有地方会画
+  const TwinList = (await import('@/components/twin/TwinList.vue')).default, seen = []
+  for (const [C, x] of [[TwinProcess2D, { orient: 'h' }], [TwinProcess2D, { orient: 'v' }], [TwinList, {}]]) { const m = mount(C, { props: { layout, live, ...x } }); w.push(m); seen.push(m.text()) }
+  const { S } = await mount3d(layout, live); window.__twin3d.layoutLabels(); for (const id of ['v1', 'hdr']) { expect(S.labels.get(id).idle).toBe(true); expect(S.labels.get(id).el.style.display).toBe('none') }
+  seen.push([...S.labels.values()].map((l) => l.el.textContent).join(' ')); expect(seen).toHaveLength(4); for (const t of seen) { expect(t).toContain('30'); expect(t).not.toMatch(/0\.98|0\.99|猜的|待核对|ai8/) }
+})
 test('管接头：3D 里是一小段三通，不挂标签、点不中', async () => {
   const L = demo(); L.devices.push({ id: 'jt', type: 'joint', template: 'pipe.merge', name: '汇流接头', model: { type: 'pipeTee', params: { dn: 50, branchDn: 50 } }, ports: ['a', 'b', 'branch'], points: {} })
   const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined()
