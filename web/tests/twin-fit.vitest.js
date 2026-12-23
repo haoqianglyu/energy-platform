@@ -113,3 +113,25 @@ test('没有坐标的图：768 宽的平板用横图（不缩小、不横滑）�
     expect(w.find('svg.tw2d-h').exists()).toBe(!!vb); if (vb) expect(+w.find('svg').attributes('viewBox').split(' ')[2]).toBe(vb)
   } } finally { globalThis.ResizeObserver = RO }
 })
+test('总管有提示级告警：横着的照写压降；竖着的字在同一处，让给告警（两个小标记不叠在一起）', async () => {
+  const lay = par(1, 1), nodes = freeze2D(lay)
+  for (const [rot, drop] of [[0, true], [90, false]]) {
+    w?.unmount(); w = mount(TwinProcess2D, { props: { layout: { ...lay, view2d: { nodes: { ...nodes, h: [...nodes.h, rot] } } }, orient: 'h', live: { summary: { treatment_drop: { from: 'v1', to: 'h', value: 0.061, warn: true, threshold: 0.05 } }, devices: { h: { state: 'MEASURED', label: '实测', values: [{ key: 'p', value: 0.62, unit: 'MPa(G)', kind: 'measured', quality: 'GOOD' }], alarm: { severity: 'info', title: '提示' } } } } } }); await flushPromises()
+    const n = w.find('[data-id="h"]')
+    expect(n.text().includes('滤芯可能堵'), String(rot)).toBe(drop); expect(n.find('.tw-sev-info').exists(), String(rot)).toBe(true)
+  }
+})
+test('跨几行的回头连线：从出发那行上面的走管带出、到达那行下面的进，横段不穿设备', () => {
+  let n = 0
+  for (const extra of [['h', 'c1'], ['w', 'c2'], ['v2', 'c1'], ['w', 'f1']]) for (const W of [330, 360, 420, 480, 560, 640]) {   // 环里谁算「回头」由深度定，把排出来的都查一遍
+    const g = layoutFit({ ...long(2), links: [...long(2).links, extra] }, W)
+    for (const l of g.links) {
+      const A = g.nodes.get(l.a), B = g.nodes.get(l.b); if (A.row - B.row < 2) continue
+      const ys = l.pts.slice(1).flatMap((q, i) => (q[1] === l.pts[i][1] ? [q[1]] : [])).filter((y) => y !== A.y && y !== B.y)
+      expect(Math.max(...ys), `${extra} ${W}`).toBeLessThan(A.y); expect(Math.min(...ys), `${extra} ${W}`).toBeGreaterThan(B.y)
+      for (let i = 1; i < l.pts.length; i++) if (l.pts[i - 1][1] === l.pts[i][1]) for (const [id, x] of g.nodes) if (id !== l.a && id !== l.b) expect(crosses([l.pts[i - 1], l.pts[i]], body(x)), `${extra} ${W} ${id}`).toBe(false)
+      n++
+    }
+  }
+  expect(n).toBeGreaterThan(3)
+})
