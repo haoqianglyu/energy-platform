@@ -65,6 +65,13 @@ test('每个接口只接一根管；没有重复 id；记下答案；不写坐�
     expect(o.starter).toMatchObject({ template: 'air', params: { bypass: p.bypass } }); expect(o.views, name).toBeUndefined()
   }
 })
+test('放不下的说清楚：干燥机超过 4 台、出口超过 4 路；台账里有总管时不再多出一根自动底图补的', () => {
+  const [, s, p] = CASES[2], r = gen(s, { ...p, dryers: Array.from({ length: 5 }, () => ({ kind: 'refrigerated' })) }); expect(r.notes.join()).toContain('干燥机 5 台，只连了前 4 台')
+  expect(gen(s, { ...p, outlets: Array.from({ length: 5 }, (_, i) => ({ name: `出口 ${i}`, meter: null })) }).skipped).toContain('只摆了前 4 路')
+  const b = BASES[s].layout, hd = b.devices.find((d) => d.type === 'header'), two = { ...b, devices: [...b.devices, { ...hd, id: 'hd-led', device: 'hd-led', name: '1# 总管' }] }
+  let n = 0; const o = buildAir({ layout: two }, p, { types, points: [], newId: () => `n${++n}` }).overlay
+  expect(o.assets.hide).toContain(hd.id); expect(o.topology.pipes.some((x) => x.to === 'hd-led:a')).toBe(true)
+})
 test('按钮：空压站才出；手画过管道不能直接生成；生成过的可以再来；冷站不出', () => {
   const b = BASES['4 台'].layout, o = gen('4 台', CASES[2][2]).overlay
   expect(airState(b, {})).toMatchObject({ show: true, ok: true, again: false }); expect(airState(b, { topology: { pipes_mode: 'manual', pipes: [] } })).toMatchObject({ ok: false })

@@ -624,9 +624,11 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                     d["basis"] = "4–20 mA 质量码 BAD_OPEN（< 3.8 mA）/ BAD_OVER（> 20.5 mA），读数无效"
             if t == "header":
                 d["_needs_supply"] = True
-        elif t in EQUIP_TYPES or (t == "dryer" and "run" in dev["points"]):   # 冷站设备、绑了运行信号的干燥机：run / fault 测点判状态，其余绑定测点按 values_meta 列出
+        elif t in EQUIP_TYPES or (t == "dryer" and {"run", "fault"} & set(dev["points"])):   # 冷站设备、绑了运行或故障信号的干燥机：run / fault 测点判状态，其余绑定测点按 values_meta 列出
             ref, run, q, age, status = pt(dev, "run")
-            _, flt, fq, fage, _ = pt(dev, "fault")
+            fref, flt, fq, fage, _ = pt(dev, "fault")
+            if t == "dryer" and not (fref and fage is not None and fage <= point_stale_s(fref)):
+                flt = None   # 故障信号断了：旧的 1 不当成现在还在故障（冷站设备照旧）
             fresh = age is not None and age <= point_stale_s(ref) if ref else False
             for key, meta in (dev.get("values_meta") or {}).items():
                 if key in ("run", "fault"):
@@ -634,7 +636,12 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                 v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1))
                 if v:
                     d["values"].append(v)
-            if ref is None:
+            if ref is None and t == "dryer" and flt is not None and fq == "GOOD" and gateway_online is not False:   # 只绑了故障信号
+                d.update(state="FAULT", label="故障停机", running=False, basis="设备故障信号 = 1") if flt >= 0.5 else d.update(state="MEASURED", label="实测")
+            elif ref is None and t == "dryer":
+                ok = [v for v in d["values"] if v["value"] is not None]
+                d.update(state="MEASURED" if ok else "OFFLINE", label="实测" if ok else "离线")
+            elif ref is None:
                 d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
             elif status == "pending":
                 d.update(state="OFFLINE", label="离线（未接入）", running=False)

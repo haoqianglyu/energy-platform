@@ -36,7 +36,7 @@ export function buildAir(ctx, params, { types = {}, points = [], newId }) {
   let o = { schema: OVERLAY_SCHEMA, starter: { template: 'air', params: clone(q) } }
   const add = [], pipes = [], patch = {}, hide = new Set(), bind = {}, ports = new Map()
   const outlets = q.outlets.slice(0, MAX_OUT)
-  let skipped = P.comps.length > MAX_COMP ? `空压机 ${P.comps.length} 台，超过 ${MAX_COMP} 台只摆好、没有连管，要手工连` : q.outlets.length > MAX_OUT ? `出口 ${q.outlets.length} 路，超过 ${MAX_OUT} 路只摆好、没有连管，要手工连` : ''
+  let skipped = P.comps.length > MAX_COMP ? `空压机 ${P.comps.length} 台，超过 ${MAX_COMP} 台只摆好、没有连管，要手工连` : q.outlets.length > MAX_OUT ? `出口 ${q.outlets.length} 路，超过 ${MAX_OUT} 路：只摆了前 ${MAX_OUT} 路、没有连管，其余要手工加` : ''
 
   // 用现成的（台账里的优先，其次自动底图补的），没有才加示意图元
   const pool = (list) => [...list.filter(own), ...list.filter((d) => !own(d))]
@@ -69,6 +69,7 @@ export function buildAir(ctx, params, { types = {}, points = [], newId }) {
     return el('filter.line', `${post ? '后置过滤' : '前置过滤'}${n > 1 ? ` ${i + 1}` : ''}`)
   }
   for (let i = 0; i < q.pre; i++) through(pickFilter(false, q.pre, i))
+  if (q.dryers.length > MAX_DRYER) notes.push(`干燥机 ${q.dryers.length} 台，只连了前 ${MAX_DRYER} 台，其余要手工连`)
   const D = q.dryers.slice(0, MAX_DRYER), order = q.mode === 'series' ? [...D].sort((a, b) => (a.kind === 'adsorption') - (b.kind === 'adsorption')) : D
   const seen = {}, count = {}; for (const d of D) if (!d.id) count[d.kind] = (count[d.kind] || 0) + 1
   const dryers = order.map((d) => {
@@ -95,7 +96,8 @@ export function buildAir(ctx, params, { types = {}, points = [], newId }) {
   if (dry) through(dry, dry1?.template === 'tank.integrated' ? 'in' : 'in1')
 
   // ---- 总管和出口 ----
-  const h0 = pool(P.headers)[0], hdr = h0 ? rename(h0, '供气总管') : el('header.air', '供气总管', 'PT-101')
+  const h0 = pool(P.headers)[0]; for (const d of P.headers) if (d !== h0 && !own(d)) hide.add(d.id)   // 台账里有总管时，自动底图补的那根用不上
+  const hdr = h0 ? rename(h0, '供气总管') : el('header.air', '供气总管', 'PT-101')
   through(hdr, 'a', 'b')
   const shops = pool(P.workshops), used = new Set()
   outlets.forEach((w, i) => {

@@ -51,6 +51,13 @@ class DryerLive(unittest.TestCase):
         self.assertEqual(self.live(b, {"m:p": (0.0, "GOOD", 1), "x:run": (0, "GOOD", 1)})["devices"]["d1"]["state"], "STOP")
         self.assertEqual(self.live(b, {"y:dew": (-40.2, "GOOD", 900)})["devices"]["d2"]["state"], "OFFLINE")
 
+    def test_fault_signal(self):
+        on = lambda run, fault: self.live({"d1": {"run": "x:run", "fault": "x:flt"}}, {"x:run": run, "x:flt": fault})["devices"]["d1"]["state"]   # noqa: E731
+        self.assertEqual(on((1, "GOOD", 1), (1, "GOOD", 1)), "FAULT")
+        self.assertEqual(on((1, "GOOD", 1), (1, "GOOD", 900)), "RUN")       # 故障信号断了：旧的 1 不算
+        only = lambda v: self.live({"d1": {"fault": "x:flt"}}, {"x:flt": v})["devices"]["d1"]["state"]   # noqa: E731
+        self.assertEqual([only((1, "GOOD", 1)), only((0, "GOOD", 1)), only((1, "GOOD", 900))], ["FAULT", "MEASURED", "OFFLINE"])
+
 
 if __name__ == "__main__":
     unittest.main()
