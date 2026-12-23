@@ -2,7 +2,7 @@
 import os
 import unittest
 
-from newco import twin_since as S
+from newco import twin, twin_since as S
 
 DSN = os.environ.get("TEST_DB_DSN")
 P = lambda ref, status="active": {"point": ref, "status": status}
@@ -38,6 +38,27 @@ class Pure(unittest.TestCase):
         lv["devices"]["pu"].update(state="NO_POINT")   # 没绑运行点的泵：读数超时了一样查上次读数
         self.assertEqual(S.wanted(LAY, lv)[1]["pu"], {"f": "zz-pu:f"})
 
+    def test_last_uses_live_conversion(self):
+        """上次读数和实时值走同样的换算：采集模块反算成 mA，插座写通电 / 断电。"""
+        lay = twin.resolve_layout({"devices": [{"id": "m", "type": "module", "points": {"ch1": "zz-ai:a"}, "values_meta": {"ch1": {"label": "CH1", "unit": "mA", "ma": [0, 1.6]}}},
+                                               {"id": "pl", "type": "plug", "points": {"on": "zz-pl:on"}}], "links": []}, [], {"zz-ai:a": "active", "zz-pl:on": "active"})
+        at = lambda age: twin.build_live(lay, {"zz-ai:a": (0.8, "GOOD", age, "active", 1), "zz-pl:on": (1.0, "GOOD", age, "active", 1)}, gateway_online=True, gateway_age_s=1, diag_1h=None, alarms=[])   # noqa: E731
+        lv = at(100)
+        S.attach(lv, *S.wanted(lay, lv), {}, {"zz-ai:a": (0.8, 100), "zz-pl:on": (1.0, 100)}, devs={d["id"]: d for d in lay["devices"]})
+        for dev in ("m", "pl"):
+            now, old = at(1)["devices"][dev]["values"][0], lv["devices"][dev]["values"][0]
+            self.assertIsNone(old["value"])
+            self.assertEqual(old["last"]["value"], now["value"])
+
+    def test_run_signal_counts(self):
+        """泵的运行信号断了 60 秒、频率早断了 3 小时：断数写 1 分钟，不写 3 小时。"""
+        lv = live()
+        lv["devices"]["pu"]["state"] = "OFFLINE"
+        stop, lost = S.wanted(LAY, lv)
+        self.assertEqual(lost["pu"], {"f": "zz-pu:f", "run": "zz-pu:run"})
+        S.attach(lv, stop, lost, {}, {"zz-pu:f": (42.0, 10800), "zz-pu:run": (1, 60)})
+        self.assertEqual(lv["devices"]["pu"]["since_s"], 60)
+
     def test_attach_keeps_value_null(self):
         lv = live()
         S.attach(lv, *S.wanted(LAY, lv), {"zz-m1:p": 12000.4}, {"zz-m2:p": (36.2049, 740.2)})
@@ -71,6 +92,8 @@ class Pure(unittest.TestCase):
                 class C:
                     def __enter__(s): return s
                     def __exit__(s, *a): return False
+                    def transaction(s): return s
+                    def execute(s, *a): return s
                 return C()
         orig, S.fetch = S.fetch, lambda c, sid, stop, lost: ({r: 60.0 for r, _ in stop.values()}, {})
         try:
@@ -82,6 +105,16 @@ class Pure(unittest.TestCase):
             lv["devices"]["c1"]["state"] = "LOAD"
             S.add(Pool(), 1, LAY, lv, cached)
             self.assertEqual(calls, [30, 0])                       # 变了：马上重查
+            self.assertNotIn("since_s", lv["devices"]["c1"])
+
+            def boom(*a):
+                raise RuntimeError("超时")
+            S.fetch, calls[:] = boom, []
+            box.clear()
+            with self.assertLogs("twin", "ERROR") as logs:
+                for _ in range(3):
+                    lv = S.add(Pool(), 1, LAY, live(), cached)
+            self.assertEqual((calls, len(logs.records)), ([30], 1))   # 查不了也记 30 秒，不反复查、不刷日志
             self.assertNotIn("since_s", lv["devices"]["c1"])
         finally:
             S.fetch = orig
@@ -128,10 +161,14 @@ class Db(unittest.TestCase):
         foreign = self.point(self.b, "zz-since-4", "p")
         self.put(foreign, "10 minutes", 5)
         self.refresh()
-        stop = {"x": ("zz-since-1:p", 4.0), "y": ("zz-since-3:p", 1e6)}
+        far = self.point(self.a, "zz-since-5", "p")
+        self.put(far, "3 days", 30)
+        self.refresh()
+        stop = {"z": ("zz-since-5:p", 4.0), "x": ("zz-since-1:p", 4.0), "y": ("zz-since-3:p", 1e6)}
         ran, last = S.fetch(self.c, self.a, stop, {"o": {"p": "zz-since-2:p"}, "d": {"p": "zz-since-3:p"}, "f": {"p": "zz-since-4:p"}})
         self.assertAlmostEqual(ran["zz-since-1:p"], 12000, delta=70)
         self.assertNotIn("zz-since-3:p", ran)                           # 从没到过阈值：不给，不能变成 0 秒
+        self.assertAlmostEqual(ran["zz-since-5:p"], 3 * 86400, delta=3700)   # 停了一天以上：小时聚合
         v, age = last["zz-since-2:p"]
         self.assertEqual(v, 36.2)
         self.assertAlmostEqual(age, 720, delta=5)
