@@ -11,8 +11,10 @@
 // 没有手工坐标的横图按容器宽度排（twin/fit.js layoutFit）：不缩放、不横滑，一行放不下折到下一行
 // PR-5b：图元 / 管道按《组态孪生图-界面设计》第 3 节精修，画布底色跟主题（.tw-canvas）。
 // 有坐标（views.2d）的图走 TwinSchematic2D；但没有母管 / 环路的简单图在手机上忽略手工坐标、照样竖排（计划 Q5）
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
+import TwinList from './TwinList.vue'
+import { canList } from '../../twin/list.js'
 import HatchDef from './HatchDef.vue'
 import FlowArrows from './FlowArrows.vue'
 import TwinNode from './nodes/TwinNode.vue'
@@ -27,13 +29,14 @@ const props = defineProps({
   minScale: { type: Number, default: 0 }, // 横向图缩放低于它时不再缩小，改为可横向拖动
   maxH: { type: Number, default: 0 }, // 非滚动时 SVG 最高多少 px（宽屏别放太大）；不会压到 minScale 以下
 })
-const emit = defineEmits(['select'])
+const emit = defineEmits(['select', 'list'])   // list：现在画的是不是清单（外面据此不出图例）
 
 const root = ref(null)
 const width = ref(1000), height = ref(0)
+const outer = ref(1016)   // 连内边距的宽：清单没有内边距、图有 16，只看内容宽会在 640 附近来回切停不下来
 let ro = null
 onMounted(() => {
-  ro = new ResizeObserver(([e]) => { width.value = e.contentRect.width; height.value = e.contentRect.height || 0 })
+  ro = new ResizeObserver(([e]) => { width.value = e.contentRect.width; const s = getComputedStyle(root.value); outer.value = e.contentRect.width + (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.paddingRight) || 0); height.value = e.contentRect.height || 0 })
   if (root.value) ro.observe(root.value)
 })
 onBeforeUnmount(() => ro?.disconnect())
@@ -41,6 +44,9 @@ onBeforeUnmount(() => ro?.disconnect())
 const o = computed(() => (props.orient === 'auto' ? (width.value < 640 || (!!props.layout?.view2d?.nodes && !props.minScale && width.value < 900) ? 'v' : 'h') : props.orient))
 const lay2 = computed(() => mergeJoints(only3d(props.layout)))   // 货架等只在 3D 里画
 // 简单图：没有母管（bars）、没有环路、管道都是压缩空气（或没写介质）
+// 手机（宽 < 640）上的空压站：换成一行一台的清单（TwinList）。横屏、展示模式（给了 orient / fit）和冷站照旧画图
+const list = computed(() => props.orient === 'auto' && !props.fit && outer.value - 16 < 640 && canList(props.layout))
+watch(list, (v) => emit('list', v), { immediate: true })
 const simple = computed(() => { const v = props.layout?.view2d; return !!v && !Object.keys(v.bars || {}).length && !(v.loops || []).length && (props.layout.topology?.pipes || []).every((p) => medium(p.medium) === 'air') })
 const coord = computed(() => !!props.layout?.view2d?.nodes && !(simple.value && o.value === 'v'))
 // 竖排按容器宽度给可用宽度（计划 §9.3 第 2 条）：内容宽 − 16（图四周留白），夹在 270–300；≥ 316 宽时就是 300，和以前一样
@@ -109,8 +115,9 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 </script>
 
 <template>
-  <div ref="root" class="tw2d-wrap tw-canvas" :class="{ 'tw2d-fit': fit, 'tw2d-scroll': scroll, 'tw2d-held': live?.stale }">
-    <TwinSchematic2D v-if="coord" :layout="layout" :live="live" :selected="selected" :fit="fit" :svg-style="air ? svgStyle || {} : null" @select="sel" />
+  <div ref="root" class="tw2d-wrap" :class="{ 'tw-canvas': !list, 'tw2d-fit': fit, 'tw2d-scroll': scroll, 'tw2d-held': live?.stale }">
+    <TwinList v-if="list" :layout="layout" :live="live" :selected="selected" @select="sel" />
+    <TwinSchematic2D v-else-if="coord" :layout="layout" :live="live" :selected="selected" :fit="fit" :svg-style="air ? svgStyle || {} : null" @select="sel" />
     <svg v-else-if="g" class="tw2d" :class="`tw2d-${o}`" :style="svgStyle" :viewBox="`0 0 ${g.w} ${g.h}`" preserveAspectRatio="xMidYMid meet"
          role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs><HatchDef /></defs>

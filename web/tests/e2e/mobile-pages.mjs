@@ -101,14 +101,17 @@ export const PAGES = [
   // 手机竖排折行（组态孪生图计划 §9.3，#138）：看板模拟换成 4 台空压机（mock.js 的 newco.mock.twinBoard），390 宽下工艺图 2 × 2 折行、不横滑。
   // 只量 390：430 宽更宽；横屏 844 是横排（桌面式）图，本来就可能横滑
   // 窄手机（计划 §9.3 第 2 条）：360 / 375 / 390 三个宽度，空压机 1 / 3 / 4 / 6 / 7 台和两台并联冷干机都不横滑；twin 另外量工艺图里的字（字号、不出占位框、不重叠，见 twinCheck）
-  ...['c1', '', 'c4', 'c6', 'c7', 'dryers2'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图不横滑（${TWIN_CASE[k]}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
-    viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
+  ...['c1', '', 'c4', 'c6', 'c7', 'dryers2'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·手机清单（${TWIN_CASE[k]}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
+    viewports: NARROW, ready: '[data-testid=twin-list]', noScroll: ['.tw2d-wrap'], twin: { list: k === 'c6' || k === 'c7' ? 1.5 : 1 } })),
   // 电脑上的工艺图：字号（≥ 12px）、重叠；空压站几种站形在 1350 / 1440 / 1920 都一屏看全、不横滑
   ...['', 'c7', 'dryers2', 'chiller'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（电脑，${TWIN_CASE[k] || '冷站'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
     viewports: k === 'chiller' ? [DESK[1]] : DESK, ready: '.tw2d-wrap svg', ...(k !== 'chiller' && { noScroll: ['.tw2d-wrap'] }), twin: k === 'chiller' ? 'font' : true })),
   // 最坏的字：每台都有长告警、每台都离线
   ...['alarm', 'offline'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（${k === 'alarm' ? '每台都有告警' : '每台都离线'}）`, storage: { 'newco.mock.twinLive': k, 'newco.mock.twinBoard': 'c7' },
-    viewports: [{ name: '1440', width: 1440, height: 900 }, NARROW[2] || NARROW[0]], ready: '.tw2d-wrap svg', twin: true })),
+    viewports: [DESK[1]], ready: '.tw2d-wrap svg', twin: true })),
+  { app: 'board', path: '/', name: '看板 总览·手机清单（iPad mini 竖屏，宽度在分界附近，不来回切）', storage: { 'newco.mock.twinBoard': 'c4' }, viewports: [{ name: '744', width: 744, height: 1133 }], ready: '[data-testid=twin-list]', noScroll: ['.tw2d-wrap'], twin: { list: 1 } },
+  ...['alarm', 'offline', 'states'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·手机清单的字（${{ alarm: '每台都有告警', offline: '每台都离线', states: '各种状态' }[k]}）`, storage: { 'newco.mock.twinLive': k, 'newco.mock.twinBoard': 'c7' },
+    viewports: NARROW, ready: '[data-testid=twin-list]', noScroll: ['.tw2d-wrap'], twin: { list: 9 } })),
   // 手机 3D 的视角条：画框底部通栏（dock：贴左右和底、不压设备标签），只出总览和分区 / 设备组，360 / 375 / 390 下按钮可点区域 ≥ 40 px（strict）
   { app: 'board', path: '/', name: '看板 总览·3D 视角条（手机）', viewports: NARROW, gl: true, cores: 8, steps: [{ click: '[data-testid=twin-view-switch] button:nth-child(2)' }], ready: '[data-testid=tw3-views]', strict: ['[data-testid=tw3-views]'], dock: { el: '[data-testid=tw3-views]', box: '.tw3' } },
   // 能源全景（看板项目下的「全景」，有 3D 厂区的项目才有菜单）：PANO = 模拟出洋马项目并选中它（mock.js 的 newco.mock.pano，站 291）。
@@ -291,8 +294,8 @@ export const PAGES = [
   // 31 用租户管理员看（只读：没有写按钮，手机上只有提示语）。工艺图本身宽于屏幕时在图自己的横向滚动容器里（TwinProcess2D）
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图', steps: TWIN, ready: '[data-testid=twin-issue], [data-testid=twin-issues] p' },
   // 页签预览的工艺图在窄手机上不横滑（计划 §9.3 第 2 条）：预览 = 看板模拟图 + 4# 空压机；6 台、两台并联冷干机两种站形
-  ...['', 'c6', 'dryers2'].map((k) => ({ app: 'admin', path: '/projects/21', name: `管理 项目详情·孪生图·预览不横滑（${k ? TWIN_CASE[k] : '4 台空压机'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
-    steps: TWIN, viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
+  ...['', 'c6', 'dryers2'].map((k) => ({ app: 'admin', path: '/projects/21', name: `管理 项目详情·孪生图·手机清单预览（${k ? TWIN_CASE[k] : '4 台空压机'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
+    steps: TWIN, viewports: NARROW, ready: '[data-testid=twin-list]', noScroll: ['.tw2d-wrap'], twin: { list: 9 } })),
   // 手机上只看不改（强哥 12-12）：发布 / 回滚 / 撤销草稿都不在手机上，只有「请在电脑上编辑」提示 + 2D / 3D 和版本记录（没有写入口由 twin-admin-tab.vitest 断言）
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·手机只看（请在电脑上编辑）', steps: TWIN, ready: '[data-testid=twin-edit-hint]' },
   // 编辑器路由在手机上（编辑器设计 §5）：「请在电脑上编辑」+ 草稿只读预览，不加载编辑器；整页没有侧栏，内容区是 <main>。横屏 844 宽也按手机（触屏、短边 < 760，twin-editor-gate.vitest 有一条），这里只量竖屏两档

@@ -252,9 +252,9 @@ test.each([['自动排布 st-demo-01', () => SITES['st-demo-01'], 'cp1'], ['坐�
     TW.layout = ref(layout); TW.live = ref(live)
     w = mount(ProcessCard, { attachTo: document.body, global: { stubs: { Twin3D: true } } })
     await flushPromises()
-    const node = w.find(`.tw-node[data-id="${id}"]`)
+    const list = pick === 'cp1', node = w.find(`${list ? '.twg-c' : '.tw-node'}[data-id="${id}"]`)   // 空压站在手机上是清单，冷站照旧是图
     expect(node.exists()).toBe(true)
-    expect(node.find('text.tw-al').text()).toContain('…')            // 图上是截断的
+    if (list) expect(node.find('.sev-critical').exists()).toBe(true); else expect(node.find('text.tw-al').text()).toContain('…')            // 图上是截断的
     await node.trigger('click')
     await flushPromises()
     const side = w.find('.tws')
@@ -518,7 +518,7 @@ test.each(Object.keys(WRAP))('折行 %s：手机竖排图宽 ≤ 390 宽看板�
   const RO = globalThis.ResizeObserver
   globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: PHONE_W } }]) } disconnect() {} }
   try {
-    w = mount(TwinProcess2D, { props: { layout, live: alarmed(layout), minScale: 0 } })
+    w = mount(TwinProcess2D, { props: { layout, live: alarmed(layout), minScale: 0, orient: 'v' } })
     await flushPromises()
     expect(w.find('svg.tw2d').classes()).toContain('tw2d-v')
     expect(w.find('.tw2d-wrap').classes()).not.toContain('tw2d-scroll')
