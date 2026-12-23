@@ -26,13 +26,13 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
   const stale = computed(() => !!raw.value && age.value != null && age.value > STALE_MS)
   const live = computed(() => (stale.value ? maskStale(raw.value, age.value) : raw.value))
 
-  // 数据中断的提示条：前端连不上，或者网关不上报、全站有读数的设备都断了（只断一部分的不出，图上看那几台）。{ s 断了多少秒, at 最后读数的时间（毫秒）, net 是不是前端连不上 }
+  // 数据中断的提示条：前端连不上，或者网关不上报、全站有读数的设备都断了（只断一部分的不出，图上看那几台）。{ s 断了多少秒, at 最后读数的时间（毫秒）, net 是不是前端连不上, none 后端一个上次读数都没给 }
   const outage = computed(() => {
     if (stale.value) return { s: age.value / 1000, at: dataAt.value ?? lastOk.value, net: true }
     // 只看有实测读数的设备：没绑压力的总管也会带一条「供气量」估算值，不能算进来。没绑运行点的泵、冷机后端一直给 NO_POINT，看它的实测读数是不是都没了
     const g = raw.value?.gateway, metered = Object.values(raw.value?.devices || {}).filter((d) => d.values?.some((v) => v.kind === 'measured'))
     if (raw.value?.status === 'pending' || g?.online !== false || !metered.length || !metered.every((d) => d.state === 'OFFLINE' || d.values.every((v) => v.kind !== 'measured' || v.value == null))) return null
-    return { s: g.age_s ?? null, at: dataAt.value, net: false }   // 断了 1 小时以上后端不给 age_s：照样出提示条，写「超过 1 小时」
+    return { s: g.age_s ?? null, at: dataAt.value, net: false, none: !metered.some((d) => d.values.some((v) => v.last?.value != null)) }   // 断了 1 小时以上后端不给 age_s：照样出提示条，写「超过 1 小时」
   })
 
   // 2D 图用：整站断数时留着最后读数（整图变淡），不清空

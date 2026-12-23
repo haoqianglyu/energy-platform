@@ -507,6 +507,21 @@ def machine_diag(drive: str, md: dict, window: dict) -> dict:
             "sp": md.get("sp"), "sp_note": md.get("sp_note")}
 
 
+def to_ma(value, ma, dp=2):
+    """工程值反算回通道电流（4–20 mA ↔ 量程 ma = [下限, 上限]）。"""
+    return _r(4 + (float(value) - ma[0]) / (ma[1] - ma[0]) * 16, dp)
+
+
+def last_shown(dev: dict, key: str, value: float):
+    """断数后写的「上次读数」：和实时值走同样的换算（采集模块反算成 mA，插座写通电 / 断电），不然数和单位对不上。"""
+    meta = (dev.get("values_meta") or {}).get(key) or {}
+    if dev.get("type") == "plug" and key == "on":
+        return "通电" if value >= 0.5 else "断电"
+    if meta.get("ma") and dev.get("type") not in ("filter", "workshop", "dryer"):
+        return to_ma(value, meta["ma"], meta.get("dp", 2))
+    return round(value, 3)
+
+
 def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool | None, gateway_age_s: float | None,
                diag_1h: dict | None, alarms: list[dict], stale_s: float = STALE_S, diag_at: str | None = None,
                waste: dict | None = None, start_stop: dict | None = None, energy_today_kwh: float | None = None,
@@ -553,7 +568,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1), keep_bad=bool(ma))
             if v and ma and v["value"] is not None:   # 采集模块：工程值反算回通道电流（4–20 mA ↔ 量程）
                 lo, hi = ma
-                v["value"] = _r(4 + (float(v["value"]) - lo) / (hi - lo) * 16, meta.get("dp", 2))
+                v["value"] = to_ma(v["value"], ma, meta.get("dp", 2))
                 v["basis"] = f"由 {lo}–{hi} MPa 读数反算（4–20 mA 线性）"
             if v:
                 d["values"].append(v)

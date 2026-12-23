@@ -4,12 +4,15 @@
 // 3D（is3d）：同一套 StateIcon（离线、无测点用 3D 标签上的说法），另加卸载的黄灯带（空压站）、告警地环、压力 / 功率色、气流动画说明
 import { computed } from 'vue'
 import StateIcon from './StateIcon.vue'
-import { MEDIA, legendMedia, mapView, linkStates } from '../../twin/state.js'
+import { MEDIA, legendMedia, mapView, linkStates, primaryValue, isCard } from '../../twin/state.js'
 const props = defineProps({ compact: Boolean, water: Boolean, layout: Object, is3d: Boolean, live: Object })   // water：水系统（冷站）——没有加载 / 卸载、压力 / 功率曲线
 const media = computed(() => legendMedia(props.layout)), airOnly = computed(() => media.value.length === 1 && media.value[0] === 'air')
 const devs = computed(() => (props.layout?.devices || []).filter((d) => d.view !== '3d').map((d) => mapView(d, props.live?.devices?.[d.id]).st))
 const warned = computed(() => Object.values(props.live?.devices || {}).some((d) => d.alarm?.severity === 'warning'))
-const est = computed(() => Object.values(props.live?.devices || {}).some((d) => d.values?.some((v) => v.kind === 'estimated' && v.value != null)))   // 图上有估算的数才写
+// 图上真写了估算的数才出「≈」：主读数是估的、变频机的负载百分数、多读数卡片里有估的（flow_est 这类只在侧栏里的不算）
+const est = computed(() => (props.layout?.devices || []).some((dev) => { const d = props.live?.devices?.[dev.id]; if (!d || dev.view === '3d') return false
+  const is = (v) => v?.kind === 'estimated' && v.value != null
+  return is(primaryValue(dev, d)) || (dev.type === 'compressor' && d.state === 'RUN' && d.load_pct != null) || (isCard(dev) && d.values?.some(is)) }))
 const pipes = computed(() => (props.live ? [...linkStates(props.layout, props.live).values()] : [])), flowing = computed(() => pipes.value.includes('on'))
 const unk = computed(() => pipes.value.includes('unknown'))
 const bypass = computed(() => (props.layout?.topology?.pipes || []).some((p) => p.bypass))

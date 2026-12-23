@@ -25,7 +25,7 @@ test('水泵按卡片画，类型名是「水泵」', () => {
   expect(TYPE_NAME.pump).toBe('水泵')
 })
 
-test.each([['RUN', '运行', false], ['STOP', '停机', false], ['OFFLINE', '离线', true]])('2D 有 CWP-01 卡：频率 / 功率 / 出口压力 / 运行状态（%s）', async (state, label, bad) => {
+test.each([['RUN', '运行', false], ['STOP', '停机', false], ['OFFLINE', '断数', true]])('2D 有 CWP-01 卡：频率 / 功率 / 出口压力 / 运行状态（%s）', async (state, label, bad) => {
   w = mount(TwinProcess2D, { props: { layout, live: live(state, label), orient: 'h' } })
   await flushPromises()
   const node = w.findAll('.tw-node').find((n) => n.attributes('data-id') === 'pump1')

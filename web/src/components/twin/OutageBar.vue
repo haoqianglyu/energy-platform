@@ -3,14 +3,14 @@
 // 现场网关没上报「网关 3 分钟没上报，下面是 …」
 import { durText } from '../../twin/state.js'
 import { hhmm } from '../../format.js'
-defineProps({ outage: { type: Object, required: true }, cleared: Boolean })   // cleared：这一屏没有留着读数（3D 断连时清空），不说「下面是…」
+defineProps({ outage: { type: Object, required: true }, cleared: Boolean })   // cleared：这一屏没有留着读数（3D 断连时清空），不说「下面是…」；后端没给上次读数（outage.none）时同样不说
 defineEmits(['retry'])
 const dur = (s) => (s == null ? '超过 1 小时' : s < 60 ? `${Math.round(s)} 秒` : durText(s))
 </script>
 
 <template>
   <div class="twin-outage" role="alert" data-testid="twin-outage">
-    <span>{{ outage.net ? `连不上平台 ${dur(outage.s)}` : `网关 ${dur(outage.s)}没上报` }}<template v-if="outage.at">，{{ cleared ? '最后读数是' : '下面是' }} {{ hhmm(outage.at) }} 的{{ cleared ? '' : '最后读数' }}</template></span>
+    <span>{{ outage.net ? `连不上平台 ${dur(outage.s)}` : `网关 ${dur(outage.s)}没上报` }}<template v-if="outage.at">，{{ cleared || outage.none ? `最后读数是 ${hhmm(outage.at)} 的` : `下面是 ${hhmm(outage.at)} 的最后读数` }}</template></span>
     <button v-if="outage.net" type="button" @click="$emit('retry')">立即重试</button>
   </div>
 </template>
