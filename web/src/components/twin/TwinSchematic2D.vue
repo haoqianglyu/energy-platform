@@ -94,6 +94,7 @@ const taken = computed(() => {
     ...bars.value.flatMap((b) => [{ r: [Math.min(b.a[0], b.b[0]) - 7, Math.min(b.a[1], b.b[1]) - 7, Math.max(b.a[0], b.b[0]) + 7, Math.max(b.a[1], b.b[1]) + 7] }, { r: line(`${b.dev?.name || b.id} · 00.0 °C`, b.lb.at, b.lb.anchor) }]),
     ...pipes.value.flatMap((p) => segs(p.pts).map(([p1, p2]) => ({ r: [Math.min(p1[0], p2[0]) - 5, Math.min(p1[1], p2[1]) - 5, Math.max(p1[0], p2[0]) + 5, Math.max(p1[1], p2[1]) + 5] }))),
     ...[...boxes.value.keys()].flatMap((id) => { const lb = V.value.labels?.[id]; return lb ? [{ id, r: line('000.0 m³/h', lb.at, lb.anchor) }] : [] }),
+    ...areas.value.filter(({ m }) => m.label).map(({ m }) => ({ r: line(m.label, labelPos(m), m.labelAt ? labelPos(m)[2] : 'start') })),
     ...notes.value.map(({ m }) => ({ r: line(m.text || '', m.at, m.anchor, notePx(m)) }))]
 })
 const clear = (r, skip) => !taken.value.some((t) => t.id !== skip && t.r[0] < r[2] && t.r[2] > r[0] && t.r[1] < r[3] && t.r[3] > r[1])
@@ -120,7 +121,7 @@ function compact(id, b) {
   const left = ends.every((e) => e[0] < b.x), right = ends.every((e) => e[0] > b.x)
   if (!left && !right) return null
   const x = left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2
-  return { x: left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2, y, w: W, h, strip: left ? 'start' : 'end', top: clear([x - 46, y - h / 2 - 44, x + 46, y - h / 2 - 4], id) }   // 上面空着：名字写在条的上面，不把图撑宽
+  return { x, y, w: W, h, strip: left ? 'start' : 'end', top: clear([x - 46, y - h / 2 - 44, x + 46, y - h / 2 - 4], id) }   // 上面空着：名字写在条的上面，不把图撑宽
 }
 // 空压站图：总管下面写比湿罐低多少（同自动排布图）
 const drops = computed(() => { const t = props.live?.summary?.treatment_drop, n = look.value && dropNote(props.layout, t, props.live); return n ? { [t.to]: n } : {} })
@@ -218,7 +219,7 @@ function aim() {
   const k = el.scrollWidth / VB.value[2]
   // 没有告警：对齐到最左边的设备（左边不留一大片空白）；泵的字写在左边，连字一起露出来
   if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - (x.kind === 'pump' && !x.up ? 32 + 150 : x.n.w / 2))) - VB.value[0]) * k - 12); return }
-  const right = (a.n.x + a.n.w / 2 - VB.value[0]) * k
+  const right = (a.n.x + (a.right ? 32 + PUMP_W + 20 : a.n.w / 2) - VB.value[0]) * k   // 泵的字写在右边的，连字一起露出来
   if (right > el.clientWidth - 48) el.scrollLeft = right - el.clientWidth + 56
 }
 const onScroll = () => { scrolled.value = (wrap.value?.scrollLeft || 0) > 4 }
@@ -229,6 +230,7 @@ onMounted(() => {
 })
 watch([boxW, minW], () => { over.value = ownScroll.value && !props.fit && boxW.value > 0 && boxW.value < minW.value - 1; nextTick(aim) })
 watch(() => [props.layout, props.viewBox], () => { tries = 0; nextTick(measure) })   // 编辑器把 viewBox 拿掉后重新量
+watch(() => flowNodes.value.map((x) => x.n.strip || '').join(), () => { tries = 0; nextTick(measure) })   // 末端来了告警，窄条变回卡片：重新量
 watch(() => !!props.live, () => { tries = 0; nextTick(() => { measure(); aim() }) })
 onBeforeUnmount(() => ro?.disconnect())
 const clsColor = (c) => ({ good: 'var(--st-good)', crit: 'var(--st-crit)', warn: 'var(--st-warn)' }[c] || 'var(--st-off)')

@@ -55,9 +55,9 @@ watch([stations, () => route.query.station], ([list, q]) => {
 watch(stationId, (id) => { if (id != null && String(id) !== String(route.query.station)) router.replace({ query: { ...route.query, station: id } }); sel.value = null })
 
 const hdr = computed(() => {
-  const t = layout.value?.devices.find((d) => d.type === 'header' && d.points?.p)
+  const t = layout.value?.devices.find((d) => d.type === 'header' && d.points?.p && d.points.p.status !== 'missing')
   const v = t ? live.value?.devices?.[t.id]?.values?.find((v) => v.key === 'p') : null
-  return v && v.quality !== 'PENDING' ? v : null   // 图上没绑总管压力（或还没接入）：这一格不出，不留横杠
+  return v && v.quality !== 'PENDING' ? v : null   // 图上没绑总管压力（默认图写着本站没有的标准测点也算没绑）、或还没接入：这一格不出，不留横杠
 })
 // 启停式小机（实验台 0.6 kW）：「年可省电费」没有意义，改成今日用电 / 启停次数 / 平均充气时间 / 运行率（大站不变）
 const ssKpis = (s) => {

@@ -638,7 +638,7 @@ def _conflict(row: dict, rev: int) -> None:
 
 def _drop_cache(sid: int) -> None:
     """清本进程的看板布局缓存（api.drop_cached）。"""
-    A.drop_cached(f"twin-layout:{sid}", f"twin-live:{sid}", f"twin-marks:{sid}")
+    A.drop_cached(f"twin-layout:{sid}", f"twin-live:{sid}")
 
 
 # ---------- 读 ----------

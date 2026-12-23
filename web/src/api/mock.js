@@ -217,8 +217,8 @@ export function mockOverview() {
       alarms: { unacked: alarms.filter((a) => !a.acked).length, today: alarms.length, critical: 0 },
     },
     tank: { p_mpa: twinBoard() ? pres.tank[1] : P, load_mpa: LOAD_MPA, unload_mpa: UNLOAD_MPA }, header: { p_mpa: pres.header[1] },
-    pressure_state: { tank: pres.tank[0], header: pres.header[0] },
-    total_kw: kw[0] + kw[1] + kw[2],
+    pressure: { tank: { state: pres.tank[0], p_mpa: twinBoard() ? pres.tank[1] : P }, header: { state: pres.header[0], p_mpa: pres.header[1] } },
+    total_kw: twinJson()?.live?.summary?.total_kw?.value ?? kw[0] + kw[1] + kw[2],
     machines: [
       { id: 'c1', name: '1# 空压机', rated_kw: RATED, drive: '定频', role: '主机' },
       { id: 'c2', name: '2# 空压机', rated_kw: RATED, drive: '定频', role: '调节' },

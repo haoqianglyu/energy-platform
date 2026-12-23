@@ -340,22 +340,22 @@ describe('全景菜单（有 3D 厂区的项目才有，pano/sites.js）', () =>
   })
 })
 
-describe('顶上的罐压、总管压力（和工艺图同一个来源，后端给 pressure_state）', () => {
+describe('顶上的罐压、总管压力（和工艺图同一个来源，后端给 pressure）', () => {
   const OV = (tank, header, state) => ({ ts: new Date().toISOString(), site: { id: 'st-a', name: '甲站', path: ['甲站'], status: 'active', points: { total: 3, pending: 0 } }, gateway: { online: true, last_seen: new Date().toISOString() },
-    kpis: { energy_today_kwh: 10, sp: null, load_rate_pct: 50, devices: { online: 1, total: 1, running: 1, stopped: 0 }, alarms: { unacked: 0, today: 0, critical: 0, active: 0 } }, tank: { p_mpa: tank }, header: { p_mpa: header }, ...(state && { pressure_state: state }), total_kw: 30, machines: [], alarms: [], devices: [] })
+    kpis: { energy_today_kwh: 10, sp: null, load_rate_pct: 50, devices: { online: 1, total: 1, running: 1, stopped: 0 }, alarms: { unacked: 0, today: 0, critical: 0, active: 0 } }, tank: { p_mpa: tank }, header: { p_mpa: header }, ...(state && { pressure: { tank: { state: state.tank, p_mpa: tank }, header: { state: state.header, p_mpa: header } }, tank: { p_mpa: 9 }, header: { p_mpa: 9 } }), total_kw: 30, machines: [], alarms: [], devices: [] })
   const bar = async (o) => { overview.value = o; const w = await mountAt('/overview', Overview), t = (s) => w.find(s).text().replace(/\s+/g, ''); return { top: t('[aria-label=实时摘要]'), cards: t('[aria-label=关键指标]') } }
   test('有读数的写数；没接（或没核对）的整格不出；断数写「断数」；都不留横杠', async () => {
     let r = await bar(OV(0.712, 0.692, { tank: 'ok', header: 'ok' })); expect(r.top).toContain('罐压0.712MPa'); expect(r.top).toContain('总管压力0.692MPa'); expect(r.cards).toContain('储气罐压力'); expect(r.cards).toContain('总管0.692MPa')
     r = await bar(OV(0.712, null, { tank: 'ok', header: 'none' })); expect(r.top).toContain('罐压0.712MPa'); expect(r.top).not.toMatch(/总管压力|—/)
     r = await bar(OV(null, null, { tank: 'none', header: 'none' })); expect(r.top).toBe('总功率30.0kW'); expect(r.cards).not.toContain('压力')
     r = await bar(OV(null, 0.692, { tank: 'none', header: 'ok' })); expect(r.cards).toContain('总管压力'); expect(r.cards).not.toContain('储气罐压力')
-    r = await bar(OV(null, null, { tank: 'ok', header: 'lost' })); expect(r.top).toContain('总管压力断数'); expect(r.top).not.toContain('断数MPa')
+    r = await bar(OV(0.7, null, { tank: 'ok', header: 'lost' })); expect(r.top).toContain('总管压力断数'); expect(r.top).not.toContain('断数MPa')
     r = await bar(OV(0.7, null)); expect(r.top).toContain('罐压0.700MPa'); expect(r.top).not.toContain('总管压力')   // 后端还没更新：没值就不出
   })
   test('展示模式：图上没绑总管压力就不出「管网压力」这一格；断数写「断数」', async () => {
     const K = async (points, values) => { stations.value = ST(BOTH); calls.layout = { station_id: 1, station_code: 'st-a', station_name: '甲站', devices: [{ id: 'hdr', type: 'header', name: '总管', has_points: !!points.p, points }], links: [], topology: {} }
       calls.live2 = { summary: { total_kw: { value: 30, unit: 'kW' }, running: 1, compressors: 1, alarms_active: 0 }, gateway: { online: true, age_s: 1 }, devices: { hdr: { state: 'MEASURED', values } } }; const w = await mountAt('/display?view=2d', Display); return w.find('[aria-label=关键指标]').text().replace(/\s+/g, '') }
     const P = { p: { point: 'a:b', status: 'active' } }, V = (value, quality) => [{ key: 'p', value, unit: 'MPa(G)', kind: 'measured', quality }]
-    expect(await K(P, V(0.692, 'GOOD'))).toMatch(/管网压力.*0\.692MPa/); expect(await K({}, [])).not.toMatch(/管网压力|—/); expect(await K(P, V(null, 'STALE'))).toMatch(/管网压力(实测)?断数/); expect(await K(P, V(null, 'PENDING'))).not.toContain('管网压力')
+    expect(await K(P, V(0.692, 'GOOD'))).toMatch(/管网压力.*0\.692MPa/); expect(await K({}, [])).not.toMatch(/管网压力|—/); expect(await K(P, V(null, 'STALE'))).toMatch(/管网压力(实测)?断数/); expect(await K(P, V(null, 'PENDING'))).not.toContain('管网压力'); expect(await K({ p: { point: 'a:b', status: 'missing' } }, V(null, 'STALE'))).not.toContain('管网压力')   // 默认图写着本站没有的标准测点
   })
 })

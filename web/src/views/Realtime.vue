@@ -83,7 +83,7 @@ const proc = computed(() => {
   const p = data.value?.process
   if (!p) return []
   // 压力和工艺图同一个来源：没接（或图上还没核对）的整格不出，断数写「断数」
-  const pr = (k, name, v) => { const s = p.pressure_state?.[k] ?? (v == null ? 'none' : 'ok'); return s === 'none' ? [] : [{ k: name, v: s === 'ok' ? fmtNum(v, 'MPa') : '断数', u: s === 'ok' ? 'MPa' : '', c: 'var(--q-pressure)' }] }
+  const pr = (k, name, old) => { const v = p.pressure ? p.pressure[k]?.p_mpa : old, s = p.pressure?.[k]?.state ?? (v == null ? 'none' : 'ok'); return s === 'none' ? [] : [{ k: name, v: s === 'ok' ? fmtNum(v, 'MPa') : '断数', u: s === 'ok' ? 'MPa' : '', c: 'var(--q-pressure)' }] }
   return [
     ...pr('header', '出口压力', p.p_outlet), ...pr('tank', '储气罐压力', p.p_tank),
     { k: '全站功率', v: p.total_kw != null ? fmtNum(p.total_kw, 'kW') : '—', u: 'kW', c: 'var(--q-power)',

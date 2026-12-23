@@ -205,7 +205,6 @@ const kpis = computed(() => {
   const tr = (key, lower, color, name) => ({ spark: H.map((h) => h[key]), arrow: trendArrow(H, key, lower), color, sparkLabel: `${name}近 ${H.length} 小时趋势` })
   const a = k.alarms
   const x = ss.value
-  const tank = o.value.tank, hdr = o.value.header
   const mState = machines.value.length === 1 ? `空压机${machines.value[0].label}` : machines.value.length ? `运行 ${k.devices.running} 台 · 停机 ${k.devices.stopped} 台` : ''
   return [
     k.energy_today_partial
@@ -222,7 +221,7 @@ const kpis = computed(() => {
       ? { label: '泄漏估算', est: true, value: x.leak ? fmt(x.leak.q_lpm, 2) : '—', unit: 'L/min', sub: x.leak ? `保压段压降法 · 占排气 ${fmt(x.leak.share_of_fad_pct, 1)}%` : '近 1 h 无足够长的保压段' }
       : { label: '在线设备', value: String(k.devices.online), unit: `/ ${k.devices.total}`, sub: `运行 ${k.devices.running} · 停机 ${k.devices.stopped}` },
     // 没接罐压测点的站不出这张卡（和工艺图同一个来源，见 presOf）
-    presOf('tank').st !== 'none' && { label: '储气罐压力', value: presOf('tank').v, unit: presOf('tank').st === 'ok' ? 'MPa' : '', sub: [hdr?.p_mpa != null ? `${x ? '出口' : '总管'} ${fmt(hdr.p_mpa, 3)} MPa` : '', mState].filter(Boolean).join(' · ') },
+    presOf('tank').st !== 'none' && { label: '储气罐压力', value: presOf('tank').v, unit: presOf('tank').st === 'ok' ? 'MPa' : '', subs: [presOf('header').st === 'ok' && `${x ? '出口' : '总管'} ${presOf('header').v} MPa`, mState].filter(Boolean) },
     presOf('tank').st === 'none' && presOf('header').st !== 'none' && { label: '总管压力', value: presOf('header').v, unit: presOf('header').st === 'ok' ? 'MPa' : '', sub: mState },
     // 告警口径统一：活动（未恢复）/ 未确认（含已恢复未确认）。展示模式、3D、工艺图同一套数
     { label: '告警', value: String(a.active ?? 0), unit: '条进行中', sub: `未确认 ${a.unacked} · 今日 ${a.today} · 严重 ${a.critical}`, alert: (a.active ?? 0) > 0 },
@@ -252,7 +251,7 @@ const alarmSum = computed(() => {
 })
 // 罐压（tank）、总管压力（header）：后端和工艺图取同一个来源。ok 有读数；lost 接了但断数；none 没接、或图上还没核对 → 整格不出，不留横杠
 const presOf = (k) => {
-  const v = o.value?.[k]?.p_mpa, st = o.value?.pressure_state?.[k] ?? (v == null ? 'none' : 'ok')
+  const p = o.value?.pressure?.[k], v = p ? p.p_mpa : o.value?.[k]?.p_mpa, st = p?.state ?? (v == null ? 'none' : 'ok')   // 后端还没更新时退回旧字段
   return { st, v: st === 'ok' ? fmt(v, 3) : '断数' }
 }
 const pres = (k, name) => { const p = presOf(k); return p.st === 'none' ? [] : [{ k: name, v: p.v, u: p.st === 'ok' ? 'MPa' : '', c: 'var(--ui-chart-1)' }] }
@@ -359,7 +358,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
           <RollNumber :value="k.value" :class="cn('font-serif text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]')" />
           <span class="min-w-0 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{{ k.unit }}</span>
         </div>
-        <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success-ink' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
+        <div class="mt-1.5 text-xs leading-snug text-muted-foreground"><span v-for="s in k.subs || []" :key="s" class="mr-2 inline-block">{{ s }}</span>{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success-ink' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
         <div v-if="k.spark && !k.wait" class="mt-2 flex min-h-5 items-center gap-2">
           <Spark :values="k.spark" :color="k.color" :label="k.sparkLabel" />
           <span v-if="k.arrow" :class="cn('inline-flex items-center gap-0.5 text-xs whitespace-nowrap tabular-nums', k.arrow.good == null ? 'text-muted-foreground' : k.arrow.good ? 'text-success-ink' : 'text-destructive')"

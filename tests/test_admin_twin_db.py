@@ -539,7 +539,7 @@ class AdminTwinDbTest(unittest.TestCase):
         su, t = self.su, self.tenant
         ai = su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, %s, '采集模块', 'ai_module') RETURNING id",
                         (t, self.sid[ST_A], f"{ST_A}-ai")).fetchone()[0]
-        pid = {}
+        pid, std = {}, []
 
         def undo():
             su.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", (list(pid.values()),))
@@ -560,10 +560,11 @@ class AdminTwinDbTest(unittest.TestCase):
                 self.api._cache.clear()
             o = self.ok(self.req("viewer", "GET", f"/api/overview?station_id={ST_A}"))
             r = self.ok(self.req("viewer", "GET", f"/api/realtime?station_id={ST_A}"))["process"]
-            got = [(o["pressure_state"][k], o[k]["p_mpa"]) for k in ("tank", "header")]
-            self.assertEqual(got, [(r["pressure_state"]["tank"], r["p_tank"]), (r["pressure_state"]["header"], r["p_outlet"])])
-            self.assertNotIn("review", str(o["pressure_state"]))
-            return got
+            self.assertEqual(o["pressure"], r["pressure"])
+            std.append((o["header"]["p_mpa"], r["p_outlet"]))                              # 旧字段（AI 用）照旧是标准测点
+            lay = self.req("viewer", "GET", f"/api/stations/{self.sid[ST_A]}/twin/layout")
+            self.assertEqual((lay.status_code, "_marks" in lay.text), (200, False))
+            return [(o["pressure"][k]["state"], o["pressure"][k]["p_mpa"]) for k in ("tank", "header")]
         x = {k: f"{ST_A}-ai:{k}" for k in ("x_wet", "x_main")}
         point("x_wet")
         point("x_main")
@@ -579,17 +580,20 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(top()[1], ("none", None))                                         # 有标准测点，但图上那处还没核对：照旧不显示
         self.publish(ov(bindings={"v1": {"p": x["x_wet"]}, "hdr": {"p": x["x_main"]}}))
         self.assertEqual(top(), [("ok", 0.71), ("ok", 0.68)])                              # 点了「对」：用图上的点，不用标准测点
+        self.assertEqual(std[-1], (0.55, 0.55))
         feed(x_wet=0.71, p_outlet=0.55)
         self.assertEqual(top(), [("ok", 0.71), ("lost", None)])                            # 图上的点断了：写断数，不拿别的点顶
         self.publish(ov(bindings={"v1": {"p": x["x_wet"]}, "hdr": {"p": None}}))
         self.assertEqual(top()[1], ("ok", 0.55))                                           # 图上没绑：退回标准测点
         feed(ago=50, x_wet=0.71, p_outlet=0.55)
         self.assertEqual(top(), [("lost", None), ("lost", None)])
+        su.execute("UPDATE point SET expected_interval_s = 60 WHERE id = %s", (pid["p_outlet"],))
+        self.assertEqual(top()[1], ("ok", 0.55))                                           # 60 秒一报的点：50 秒前的不算断
         from unittest import mock
         with self.api._cache_lock:
             self.api._cache.clear()
         with mock.patch.object(self.api, "_twin_live", side_effect=RuntimeError("x")), self.assertLogs("twin", "WARNING"):
-            self.assertEqual(self.ok(self.req("viewer", "GET", f"/api/overview?station_id={ST_A}"))["pressure_state"]["tank"], "none")   # 图读不出来：总览照出
+            self.assertEqual(self.ok(self.req("viewer", "GET", f"/api/overview?station_id={ST_A}"))["pressure"]["tank"]["state"], "none")   # 图读不出来：总览照出
 
     def test_unreviewed_guess_is_unbound_on_board(self):
         """没核对的读数能发布，但客户那边是没绑；存草稿、发布、版本里都留着待核对；核对完再发布才有。写坏的 review 不让存。"""
