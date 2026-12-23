@@ -557,7 +557,9 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
     def meta_values(dev, d):
         for key, meta in (dev.get("values_meta") or {}).items():
             ma = meta.get("ma") if dev["type"] not in ("filter", "workshop") else None   # 反算电流是给采集模块的；过滤器、车间写了量程也照出工程值
-            v = mval(dev, key, meta.get("label", key), unit_of(dev, key, meta.get("unit")), meta.get("dp", 1), keep_bad=bool(ma))
+            unit = unit_of(dev, key, meta.get("unit"))
+            dp = meta.get("dp", 1) if unit == meta.get("unit") else max(2, meta.get("dp", 1))   # 换成 m³/min 这类大单位，数小：至少两位小数
+            v = mval(dev, key, meta.get("label", key), unit, dp, keep_bad=bool(ma))
             if v and ma and v["value"] is not None:   # 采集模块：工程值反算回通道电流（4–20 mA ↔ 量程）
                 lo, hi = ma
                 v["value"] = _r(4 + (float(v["value"]) - lo) / (hi - lo) * 16, meta.get("dp", 2))

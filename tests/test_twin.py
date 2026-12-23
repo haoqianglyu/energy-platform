@@ -269,6 +269,8 @@ class FlowUnit(unittest.TestCase):
         for own, want in (("m³/min", "m³/min"), ("Nm³/h", "Nm³/h"), ("m³/h", "m³/h"), (None, "m³/h"), ("kW", "m³/h")):
             v = twin.build_live(lay, {"fm:f": (12.4, "GOOD", 1.0, "active", 1, own)}, gateway_online=True, gateway_age_s=1, diag_1h=None, alarms=[])["devices"]["w"]["values"][0]
             self.assertEqual((v["value"], v["unit"]), (12.4, want), own)
+        v = twin.build_live(lay, {"fm:f": (0.352, "GOOD", 1.0, "active", 1, "m³/min")}, gateway_online=True, gateway_age_s=1, diag_1h=None, alarms=[])["devices"]["w"]["values"][0]
+        self.assertEqual(v["value"], 0.35)   # 单位大、数小：不按模板的一位小数取整成 0.4
 
 
 if __name__ == "__main__":
