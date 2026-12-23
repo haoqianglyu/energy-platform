@@ -3,7 +3,7 @@
 //   x：节点视图 { dev（布局里的设备）, d（live 里这台的实时数据）, v（view(d)）, pv（primaryValue）, alarm, card, n: { x, y, w, h, mini } }
 //   o：'h' 横向（桌面；坐标式图固定横向）| 'v' 纵向（手机自动排布）
 //   x 另有：kind（坐标式图的 pump / fm）、rot（朝向 90 / 180 / 270，坐标式图；90、270 时 o = 'v'。泵是出口方向）、lb（流量计标签位置）、up（泵的字写在上面）、n.flush（卡片 = 占位框，坐标式图）
-import { tw, stText, SEV_NAME } from '../../../twin/state.js'
+import { tw, stText, SEV_NAME, fmtVal } from '../../../twin/state.js'
 import { kindShort, simStation } from '../../../twin/sim.js'
 
 export const nodeProps = { x: { type: Object, required: true }, o: { type: String, default: 'h' } }
@@ -13,6 +13,8 @@ export const stLabel = (l) => (l === '实测' && simStation.value ? '模拟' : l
 export const nameOf = (dev) => (!dev.name || ([dev.id, dev.device].includes(dev.name) && dev.tag) ? dev.tag || dev.name || dev.id || '' : dev.name)
 /** 图上写的单位：表压的「(G)」不写（侧栏里有），等宽字体缺的「℃」写成 °C */
 export const unitOf = (v) => (v?.unit === 'MPa(G)' ? 'MPa' : v?.unit === '℃' ? '°C' : v?.unit || '')
+/** 图上的读数：压力两位小数（侧栏里三位），其余同 fmtVal */
+export const mapVal = (v, dp) => fmtVal(v, dp ?? (/^MPa/.test(v?.unit || '') ? 2 : undefined))
 /** 估算的数前面加「≈」 */
 export const estMark = (v) => v?.kind === 'estimated' && v.value != null
 /** 告警原因里去掉开头的设备名（卡上已经写着名字） */

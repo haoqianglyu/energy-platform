@@ -134,7 +134,7 @@ test('储气罐：只写名字和压力，容积、「实测」不上图（在�
   expect(comp('v1').findAll('text').length).toBe(2)
   w.unmount(); await mountAt(SITES['3 台（st-demo-01）'], 286, tankLive)
   expect(comp('v1').find('text.tw-tag').text()).toBe('湿罐')
-  expect(comp('v1').find('text.tw-val').text()).toContain('0.653')
+  expect(comp('v1').find('text.tw-val').text()).toBe('0.65MPa')
 })
 
 test('窄手机：放不下的状态字按宽度截断（…），不缩字号；没接数据的只写名字', async () => {

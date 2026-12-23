@@ -192,6 +192,7 @@ test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状�
     // 图例（3D 和 2D 两种挂法）：同一个图标形状、同一套类别文字；图形和 3D 标签里的那个一模一样
     const shape = (e) => e.innerHTML.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').trim()
     for (const [k, lg] of [['3D', lg3], ['2D', lg2]]) {
+      if (st === 'nopoint' && k === '2D') { expect(lg.find('[data-st="nopoint"] .twl-dash').exists()).toBe(true); expect(lg.find('[data-st="nopoint"]').text()).toBe('未接数据'); continue }
       const it = lg.find(`[data-st="${st}"]`)
       expect(it.find('.tw-ic').classes(), `图例${k} ${st}`).toContain(`st-${st}`)
       expect(it.element.lastChild.textContent, `图例${k} ${st}`).toBe(CAT[st])

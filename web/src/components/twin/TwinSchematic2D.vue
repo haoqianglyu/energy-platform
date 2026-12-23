@@ -183,8 +183,8 @@ function aim() {
   if (!a && !props.live) return
   aimed = true
   const k = el.scrollWidth / VB.value[2]
-  // 没有告警：对齐到最左边的设备（左边不留一大片空白）
-  if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - x.n.w / 2)) - VB.value[0]) * k - 12); return }
+  // 没有告警：对齐到最左边的设备（左边不留一大片空白）；泵的字写在左边，连字一起露出来
+  if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - (x.kind === 'pump' && !x.up ? 32 + 150 : x.n.w / 2))) - VB.value[0]) * k - 12); return }
   const right = (a.n.x + a.n.w / 2 - VB.value[0]) * k
   if (right > el.clientWidth - 48) el.scrollLeft = right - el.clientWidth + 56
 }
