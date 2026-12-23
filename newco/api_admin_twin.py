@@ -33,7 +33,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, listing, twin, twin_auto, twin_legacy, twin_site, twin_store
+from . import authz, listing, twin, twin_auto, twin_legacy, twin_site, twin_store, twin_suggest
 from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
 from .apidoc import T, perm
 from .audit import audit
@@ -269,6 +269,36 @@ class LibraryOut(BaseModel):
                     "unit": "kW", "status": "active", "measures": "c1", "value": 42.5, "quality": "GOOD", "age_s": 3.2}]}]})
     templates: list[TplOut] = _F("图元模板清单（config/twin/templates.yaml，按文件顺序）")
     points: list[StationPoint] = _F("本站在用设备的全部测点（按设备、key 排序）；不含别的站、已移出的设备")
+    ai_suggest: bool = _F("能不能让 AI 提建议（开关 TWIN_AI_SUGGEST）", default=False)
+
+
+class SuggestTemplate(BaseModel):
+    device: str = _F("设备编码")
+    template: str = _F("建议的图元模板")
+    conf: Literal["high", "mid", "low"] = _F("把握")
+    why: str = _F("一句理由")
+
+
+class SuggestPoint(BaseModel):
+    ref: str = _F("测点（设备编码:key）")
+    role: str = _F("角色：wet_p 湿罐压力 / dry_p 干罐压力 / main_p 总管压力 / dew 露点 / flow 某一路流量 / main_flow 总流量")
+    outlet: str | None = _F("出口名（只有 role = flow 有）", default=None)
+    conf: Literal["high", "mid", "low"] = _F("把握")
+    why: str = _F("一句理由")
+
+
+class SuggestResult(BaseModel):
+    templates: list[SuggestTemplate] = _F("设备 → 图元模板")
+    points: list[SuggestPoint] = _F("测点 → 标准测点 / 属于哪一路")
+    answers: dict[str, Any] = _F("向导答案的预填：wet / dry / bypass（真假）、pre / post（几级过滤）；看不出来的没有")
+
+
+class SuggestOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 7, "status": "done", "message": None, "result": {"templates": [{"device": "ad-2", "template": "dryer.adsorption", "conf": "mid", "why": "名称里有吸干"}], "points": [], "answers": {"dry": True}}}]})
+    id: int = _F("任务编号")
+    status: Literal["queued", "running", "done", "failed"] = _F("状态")
+    message: str | None = _F("没成时给人看的一句话", default=None)
+    result: SuggestResult | None = _F("建议；每一条都要人核对才生效", default=None)
 
 
 # ---------- 范围、读写的共用部分 ----------
@@ -777,7 +807,70 @@ def twin_library(station_id: Sid, request: Request):
     points = [{"ref": f"{r[0]}:{r[2]}", "device": r[0], "device_name": r[1] or r[0], "key": r[2],
                "name": r[3] or (KEYS.get(r[2]) or ("", ""))[1], "unit": r[4] or (KEYS.get(r[2]) or ("", ""))[0], "status": r[5], "measures": r[6],
                "value": r[7], "quality": r[8], "age_s": None if r[9] is None else round(float(r[9]), 1)} for r in rows]
-    return {"templates": _templates(), "points": points}
+    return {"templates": _templates(), "points": points, "ai_suggest": twin_suggest.enabled()}
+
+
+# ---------- AI 建议（规划 G4，开关 TWIN_AI_SUGGEST） ----------
+def _suggest_on() -> None:
+    if not twin_suggest.enabled():
+        raise ApiError(404, "没有这个接口", "not_found")
+
+
+def _suggest_out(r) -> dict:
+    """r = (id, status, fail_reason, result, 建任务到现在的秒数)。agent 没在跑、没人清理超时的，这里按失败返回（只算不写库）。"""
+    status, reason = r[1], r[2]
+    if status in ("queued", "running") and r[4] > twin_suggest.TOTAL_TIMEOUT_S:
+        status, reason = "failed", "timeout"
+    return {"id": r[0], "status": status, "message": twin_suggest.FAIL_TEXTS.get(reason or "internal") if status == "failed" else None,
+            "result": r[3] if status == "done" else None}
+
+
+@router.post("/api/admin/projects/{station_id}/twin/suggest", status_code=202, tags=[T.TWIN_ADMIN], response_model=SuggestOut, summary="让 AI 提建议（建任务）",
+             responses=_errs((404, "没开 AI 建议（开关 TWIN_AI_SUGGEST），或项目不存在"), (429, "这个站今天的次数或费用到上限（daily_quota_exceeded）")), openapi_extra=_doc(True))
+def twin_suggest_start(station_id: Sid, request: Request):
+    """把本站的设备名、型号、测点名和单位（去掉客户名和站名，不带读数）交给模型，只要四类建议：图元模板、标准测点、流量计属于哪一路、向导预填。
+    只提建议，不改草稿。一个任务只调一次模型；清单和上次一样时（7 天内）直接给上次的结果，不再调。只给能编辑这个项目的人。审计 twin_layout.suggest。"""
+    _suggest_on()
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, _ = _station(c, request, True, lock=True)
+            n, cost, wait = c.execute("SELECT count(*), coalesce(sum(cost_cny_est), 0), "
+                                "ceil(extract(epoch FROM (date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') + interval '1 day') AT TIME ZONE 'Asia/Shanghai' - now()))::int FROM twin_suggest WHERE station_id = %s "
+                                "AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'", (st["id"],)).fetchone()
+            names = [r[0] for r in c.execute("SELECT s.name FROM station s WHERE s.id = %s UNION SELECT t.name FROM tenant t WHERE t.id = %s "
+                                             "UNION SELECT o.name FROM org_unit o WHERE o.tenant_id = %s", (st["id"], st["tenant_id"], st["tenant_id"])).fetchall()]
+            devs = [{"code": r[0], "name": r[1], "model": r[2], "type": r[3]} for r in c.execute(
+                f"SELECT d.code, d.name, d.model, coalesce(d.device_type, d.kind) FROM device d WHERE d.station_id = %s AND {A.IN_USE.format(d='d')} ORDER BY d.code", (st["id"],)).fetchall()]
+            pts = [{"ref": f"{r[0]}:{r[2]}", "device": r[0], "name": r[3] or (KEYS.get(r[2]) or ("", ""))[1] or r[2], "unit": r[4] or (KEYS.get(r[2]) or ("", ""))[0]}
+                   for r in c.execute(LIB_POINTS_SQL, (st["id"], st["tenant_id"])).fetchall()]
+            inp, back = twin_suggest.build_input(devs, pts, names)
+            box = Jsonb({"input": inp, "back": back})
+            # 清单没变：用上次的结果（正在跑的接着等），不再调模型。跑了太久没人收尾的不算
+            old = c.execute("SELECT id, status, fail_reason, result, extract(epoch FROM now() - created_at)::float8 FROM twin_suggest WHERE station_id = %s AND input = %s "
+                            "AND (status = 'done' OR (status IN ('queued', 'running') AND created_at > now() - make_interval(secs => %s))) ORDER BY id DESC LIMIT 1",
+                            (st["id"], box, twin_suggest.TOTAL_TIMEOUT_S)).fetchone()
+            if old:
+                return _suggest_out(old)
+            if n >= twin_suggest.DAILY_MAX or float(cost) >= twin_suggest.DAILY_CAP_CNY:
+                raise ApiError(429, twin_suggest.FAIL_TEXTS["cap"], "daily_quota_exceeded", headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
+            r = c.execute("INSERT INTO twin_suggest (station_id, user_id, input) VALUES (%s, %s, %s) RETURNING id, status, fail_reason, result, 0",
+                          (st["id"], request.state.user["id"], box)).fetchone()
+            c.execute("SELECT pg_notify(%s, %s)", (twin_suggest.CHANNEL, str(r[0])))
+            audit(c, request, "twin_layout.suggest", "station", st["id"], {"id": r[0], "devices": len(inp["devices"]), "points": len(inp["points"])}, station_id=st["id"])
+    return _suggest_out(r)
+
+
+@router.get("/api/admin/projects/{station_id}/twin/suggest/{suggest_id}", tags=[T.TWIN_ADMIN], response_model=SuggestOut, summary="AI 建议的结果",
+            responses=_errs((404, "没开 AI 建议、项目不存在，或不是这个项目的任务")), openapi_extra=_doc())
+def twin_suggest_get(station_id: Sid, suggest_id: Annotated[int, Path(ge=1, description="任务编号（建任务时返回的 id）")], request: Request):
+    """编辑器每秒取一次，直到 done / failed。读接口，不记审计。"""
+    _suggest_on()
+    with A.pool.connection() as c:
+        st, _ = _station(c, request, True)
+        r = c.execute("SELECT id, status, fail_reason, result, extract(epoch FROM now() - created_at)::float8 FROM twin_suggest WHERE id = %s AND station_id = %s", (suggest_id, st["id"])).fetchone()
+    if r is None:
+        raise ApiError(404, "没有这个任务", "not_found")
+    return _suggest_out(r)
 
 
 # ---------- 写 ----------

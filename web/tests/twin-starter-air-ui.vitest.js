@@ -13,7 +13,7 @@ const toasts = vi.hoisted(() => [])
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign((m) => toasts.push(m), { success: (m) => toasts.push(m), error: (m) => toasts.push(m), dismiss() {} }) }))
 import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA, renameNode, moveNode } from '../src/admin/twin-editor/model.js'
-import { airGuess, airPrefill, airLost, airIds, buildAir, guessedMeters } from '../src/admin/twin-editor/starter-air.js'
+import { airGuess, airPrefill, airLost, airIds, buildAir, guessedMeters, mergeAi } from '../src/admin/twin-editor/starter-air.js'
 import { freeze2D } from '../src/twin/state.js'
 import { reviewList, confirmReview, dropReview, tidyReview, asSeen, pruneReview, withGuesses, parseKey } from '../src/admin/twin-editor/review.js'
 import '../src/admin/views/TwinEditor.vue'
@@ -80,12 +80,12 @@ describe('编辑器里', () => {
   beforeEach(() => { clicks = 0; toasts.length = 0; Element.prototype.animate = undefined; vi.stubGlobal('ResizeObserver', class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 1100, height: 700 } }]) } disconnect() {} })
     const m = new Map(); vi.stubGlobal('localStorage', { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), clear: () => m.clear() }) })
   afterEach(() => { tplList = null; vi.unstubAllGlobals(); Element.prototype.animate = anim; mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k] })
-  async function open(layout, draft = null, points = []) {
+  async function open(layout, draft = null, points = [], ai = false) {
     window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
     me.value = fixtureMe('platform_admin')
     Object.assign(api, { project: async () => ({ id: 21, code: 'st-21', name: '一号空压站', tenant: { id: 1, name: '示例' } }), twin: async () => ({ station_id: 21, source: 'auto', published: null, draft_rev: 0, draft: null, can_edit: true, issues: {}, devices: {} }),
       twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }), twinDraft: async () => (draft ? { draft_rev: 3, mode: 'overlay', content: draft } : { draft_rev: 0, mode: null, content: null }), twinPreview: async () => ({ layout: structuredClone(layout), issues: [] }),
-      twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-23T06:32:00Z' })), twinLibrary: async () => ({ templates: tplList, points }) })
+      twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-23T06:32:00Z' })), twinLibrary: async () => ({ templates: tplList, points, ai_suggest: ai }) })
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }] })
     router.push('/projects/21/twin'); await router.isReady(); const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w.findComponent(Canvas)
   }
@@ -178,6 +178,27 @@ describe('编辑器里', () => {
   test('草稿里标着待核对、又写进了绑定（导入来的）：打开后绑定挪回标记里，改别的不会把标记弄丢', async () => {
     const bad = { schema: OVERLAY_SCHEMA, bindings: { v1: { p: 'ai:x1' }, c1: { p_kw: 'm:p' } }, review: { 'bind:v1.p': { src: 'rule', conf: 'mid', ref: 'ai:x9' } } }, t = tidyReview(bad)
     expect(t.bindings).toEqual({ c1: { p_kw: 'm:p' } }); expect(t.review['bind:v1.p'].ref).toBe('ai:x1'); expect(pruneReview(bad, { ...bad, title: 'x' }).review).toBeTruthy(); expect(tidyReview({ schema: 'x' })).toEqual({ schema: 'x' })
+  })
+  test('AI 建议：没开开关不问；开了打开就问一次，只填规则没认出来、人没动过的；测点进待核对并标 AI；失败不影响生成', async () => {
+    const L = structuredClone(FULL); L.devices.find((d) => d.id === 'ad-2').name = '后处理设备 B'
+    const pt = (ref, name, unit) => ({ ref, device: 'dw', device_name: '采集模块 2', key: ref.split(':')[1], name, unit, status: 'active', value: 0.7, quality: 'GOOD', age_s: 1, measures: null }), pts = [pt('dw:x1', 'AI1', '℃')]
+    api.twinSuggest = vi.fn(async () => ({ id: 7, status: 'done', result: null })); await open(L, null, pts); await click('twin-air-btn'); expect(api.twinSuggest).not.toHaveBeenCalled(); expect($('twin-air-ai')).toBe(null)
+    mounted.splice(0).forEach((x) => x.unmount()); document.body.innerHTML = ''
+    api.twinSuggest = vi.fn(async () => ({ id: 7, status: 'done', result: { templates: [{ device: 'ad-2', template: 'dryer.adsorption', conf: 'mid', why: '型号像吸附式' }, { device: 'ad-1', template: 'dryer.adsorption', conf: 'mid', why: 'x' }, { device: 'c1', template: 'dryer.adsorption', conf: 'mid', why: 'x' }],
+      points: [{ ref: 'dw:x1', role: 'dew', conf: 'low', why: '只有这一个温度' }], answers: { dry: true, bypass: false, post: 2 } } }))
+    const cv = await open(L, null, pts, true); await click('twin-air-btn'); expect(api.twinSuggest).toHaveBeenCalledTimes(1)
+    expect($('air-dryer-0').querySelector('[data-kind=refrigerated]').getAttribute('aria-checked')).toBe('true')   // 名称里有「冷干」：听规则的
+    expect($('air-dryer-1').textContent).toContain('后处理设备 B'); expect($('air-dryer-1').textContent).toContain('AI 建议 · 把握中')
+    expect($('air-hint-dry').textContent).toBe('AI 看是：有'); expect($('air-hint-bypass').textContent).toBe('AI 看是：没有'); expect($('air-dry-true').getAttribute('aria-checked')).toBe('false'); expect($('air-post-1').getAttribute('aria-checked')).toBe('true'); expect($('twin-air-ok').disabled).toBe(true)   // 只写它的看法，不替人选
+    await click('air-dry-true'); await click('air-bypass-false'); expect($('air-hint-dry')).toBe(null); expect($('twin-air-ok').disabled).toBe(false)
+    await click('twin-air-ok'); const row = [...document.querySelectorAll('[data-testid=twin-review] li')].find((r) => /dew_c$/.test(r.dataset.k)); await click(row); expect(row.textContent).toContain('只有这一个温度（AI 建议）')
+    await click('twin-save'); expect(Object.values(api.twinSaveDraft.mock.calls.at(-1)[2].review).filter((r) => r.src === 'ai')).toHaveLength(2); expect(cv.props('layout').devices.find((d) => d.id === 'ad-2').template).toBe('dryer.adsorption')
+    mounted.splice(0).forEach((x) => x.unmount()); document.body.innerHTML = ''
+    api.twinSuggest = async () => { throw new Error('404') }; await open(L, null, pts, true); await click('twin-air-btn'); expect($('twin-air-ai').textContent).toContain('不影响生成'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok'); expect(toasts.at(-1)).toContain('已生成')
+  })
+  test('人动过的 AI 不盖', () => {
+    const g = airGuess(FULL), q = { ...airPrefill(FULL, null).params, dry: false }, r = mergeAi(FULL, g, q, { answers: { dry: true, bypass: true, pre: 2, wet: false }, templates: [] }, new Set(['pre', 'wet']))
+    expect(r.params).toMatchObject({ dry: false, bypass: null, pre: 1, wet: true }); expect(r.by).toEqual([]); expect(r.hint).toEqual({ dry: true, bypass: true }); expect(q.bypass).toBe(null)
   })
   test('手画过管道的图：按钮点不了，说明原因', async () => {
     await open(FOUR, { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [] } }); expect($('twin-air-btn').disabled).toBe(true); expect(document.getElementById('twin-air-why').textContent).toContain('先撤销或清掉再生成')

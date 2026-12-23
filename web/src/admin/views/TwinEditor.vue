@@ -141,7 +141,7 @@ const dirty = computed(() => editing.value && saver.dirty())
 const loadOwn = () => api.twinExport(sid, { source: 'base' }).then((r) => { if (alive) own.value = Object.fromEntries((Array.isArray(r?.assets) ? r.assets : []).filter((a) => a && Array.isArray(a.ports)).map((a) => [a.id, a.ports])) }).catch(() => {})
 // 模板清单 + 本站测点（带最新值）。测点值会旧：打开下拉时、有绑定要靠它出读数时再读
 let libAt = 0
-const loadLib = () => { libAt = Date.now(); return api.twinLibrary(sid).then((r) => { if (!alive) return; if (Array.isArray(r?.templates)) tpls.value = r.templates; if (Array.isArray(r?.points)) points.value = r.points }).catch(() => {}) }
+const loadLib = () => { libAt = Date.now(); return api.twinLibrary(sid).then((r) => { if (!alive) return; if (Array.isArray(r?.templates)) tpls.value = r.templates; if (Array.isArray(r?.points)) points.value = r.points; aiOn.value = r?.ai_suggest === true }).catch(() => {}) }
 const freshLib = (ms) => { if (Date.now() - libAt >= ms) loadLib() }
 // 客户现在看到的那份布局：实时接口按它算，和画布上的绑定比一比才知道哪几台的读数要换（读不到就不换）
 const seenLay = shallowRef(null)
@@ -655,11 +655,18 @@ const airBuild = (params, guessed) => buildAir({ layout: auto.value, auto: auto.
 // 会丢掉的手工改动：和「用上次的答案刚生成出来」的样子比；没生成过就和空改动层比
 const airGone = computed(() => { if (!airOpen.value) return []; const s = h.value.present.starter
   return airLost(h.value.present, s?.template === 'air' ? airBuild(s.params, guessedMeters(s.params)).overlay : null) })
-function onAir(params) {
+// AI 建议（开关 TWIN_AI_SUGGEST）：建任务、每秒取一次，最多等 60 秒；没开、失败、超时都当没有
+const aiOn = ref(false)
+async function askAi() {
+  let r = await api.twinSuggest(sid)
+  for (let i = 0; i < 60 && alive && ['queued', 'running'].includes(r.status); i++) { await new Promise((ok) => setTimeout(ok, 1000)); r = await api.twinSuggestGet(sid, r.id) }
+  return r.status === 'done' ? r.result : null
+}
+function onAir(params, { guess, ai } = {}) {
   airOpen.value = false
   if (!air.value.ok) return
-  const g = airGuess(auto.value), guessed = guessedMeters(params)
-  const r = airBuild(params, guessed), rv = airReview(applyOverlay(auto.value, r.overlay, types.value), params, r, g, points.value || [])
+  const g = guess || airGuess(auto.value), guessed = guessedMeters(params)
+  const r = airBuild(params, guessed), rv = airReview(applyOverlay(auto.value, r.overlay, types.value), params, r, g, points.value || [], ai)
   if (Object.keys(rv).length) r.overlay.review = rv
   const more = [r.skipped, ...r.notes].filter(Boolean)
   sel.value = null; group.value = []; selPipe.value = null
@@ -918,7 +925,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
     <Shortcuts v-model:open="keysOpen" />
     <PipeKeys v-model:open="keyPipe" :from="keyOpts.from" :to="keyOpts.to" :name="sel ? nameOf(sel) : ''" @connect="onKeyConnect" />
 
-    <StarterAirDialog v-if="air.show" v-model:open="airOpen" :layout="auto" :starter="h.present.starter" :lost="airGone" @run="onAir" />
+    <StarterAirDialog v-if="air.show" v-model:open="airOpen" :layout="auto" :starter="h.present.starter" :lost="airGone" :ask="aiOn ? askAi : undefined" @run="onAir" />
     <StarterDialog v-if="start.show" v-model:open="startOpen" :layout="applied" @run="onStarter" />
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />

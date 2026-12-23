@@ -31,7 +31,7 @@ DSN = os.environ.get("TEST_DB_DSN")
 ROOT = Path(__file__).resolve().parents[1]
 SWITCHES = {k: "1" for k in (
     "PROJECT_DEVICE_CONFIG", "ENERGY_CONFIG", "CONFIG_PUSH", "MQTT_DB_AUTH", "AI_CHAT", "AI_CHAT_FILES", "AI_CHAT_SCOPE", "MODEL_SPEC",
-    "PROFILE_AI_IMPORT", "AGENT_MODELS", "MODEL_REVIEW", "AUTOMATION_RULES", "GATEWAY_OTA", "DATA_MISMATCH", "GATEWAY_PROVISION",
+    "PROFILE_AI_IMPORT", "TWIN_AI_SUGGEST", "AGENT_MODELS", "MODEL_REVIEW", "AUTOMATION_RULES", "GATEWAY_OTA", "DATA_MISMATCH", "GATEWAY_PROVISION",
     "PROJECT_STAGE_FLOW", "ADMIN_STATION_ADDRESS_EDIT", "CATEGORY_FORMS")}
 PROFILE = {"byte_order": "ABCD", "manual": "虚构手册", "polls": [{"fc": 3, "start": 0, "count": 2, "interval_s": 5}],
            "points": [{"key": "p_total", "addr": 0, "type": "float32", "unit": "kW", "range": [0, 100]}]}
@@ -135,10 +135,11 @@ class World:
         gw_asset = q("INSERT INTO device_asset (asset_code, model_id, sn, note, batch_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
                      f"KD-GW-{mark}", extra["gw_model_id"], f"SNW-{mark}", n, batch)[0]
         t.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (agent, gw_asset))
+        sug = q("INSERT INTO twin_suggest (station_id, user_id, status, result) VALUES (%s, %s, 'done', %s) RETURNING id", sid, user, json.dumps({"templates": [], "points": [], "answers": {"n": n}}))[0]
         self.x = {**extra, "gw_asset_id": gw_asset, "batch_id": batch, "gone_id": gone, "station_id": sid, "site": f"st-{mark}", "station": f"st-{mark}", "gateway_id": gw, "device_id": dev, "alarm_id": alarm, "asset_id": asset, "app_id": app,
                   "window_id": win, "user_id": user, "grant_id": grant, "model_id": model, "spec_id": spec, "variant_id": var, "profile_id": prof, "brand_id": brand,
                   "submission_id": sub, "import_id": imp, "rid": rule, "seq": 1, "area_id": area, "area2_id": area2, "alias_id": alias, "subitem_id": subitem, "agent_id": agent,
-                  "point_id": f"m-{mark}:p_total", "chat_id": chat, "file_id": str(file), "code": bus[1], "key": "p_total", "kind": "logo_light",
+                  "point_id": f"m-{mark}:p_total", "chat_id": chat, "suggest_id": sug, "file_id": str(file), "code": bus[1], "key": "p_total", "kind": "logo_light",
                   "tenant_id": tenant, "insight_id": ins, "machine_id": machine, "point_ref": f"m-{mark}:p_total", "device_code": f"m-{mark}", "machine_code": f"c-{mark}", "login": f"u-{mark}", "project_name": n, "agent_code": q("SELECT code FROM agent WHERE id = %s", agent)[0], "sn": f"SN-{mark}"}
 
 
