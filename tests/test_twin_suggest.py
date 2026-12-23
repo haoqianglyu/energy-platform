@@ -28,6 +28,8 @@ class BuildInput(unittest.TestCase):
     def test_short_names_and_case(self):
         inp, _ = TS.build_input([{"code": "a", "name": "示例工厂 冷干机", "model": "ACME rd-1"}], [{"ref": "a:x_secret", "device": "a", "name": "", "unit": "MPa"}], ["示例工厂有限公司", "Acme"])
         self.assertEqual(inp["devices"][0], {"id": "d1", "name": "冷干机", "model": "rd-1"})
+        inp2, _ = TS.build_input([{"code": "a", "name": "示例 冷干机"}, {"code": "b", "name": "干燥机 2"}], [], ["示例有限公司", "干燥机有限公司"])
+        self.assertEqual([d["name"] for d in inp2["devices"]], ["冷干机", "干燥机 2"])   # 两个字的简称也抹；通用词不抹
         self.assertEqual(inp["points"], [{"id": "p1", "device": "d1", "unit": "MPa"}])   # 没名字的测点不拿 key 顶上
 
     def test_limits(self):

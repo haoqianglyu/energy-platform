@@ -3,6 +3,7 @@
 
 用法（要能连到模型，密钥从环境变量读，不写在命令里）：
     DASHSCOPE_API_KEY=… python scripts/twin-suggest-eval.py [--out 记录.json]
+镜像里没有 scripts/，密钥只在 agent 容器：先把本文件拷进容器，再带 PYTHONPATH=/app 跑（没在容器里试过）。
 打印每份的对错、总体对的比例、标「高」的错几条、用了多少 token 和估算费用。没过门槛退出码 1。
 过了门槛，再把 newco/twin_suggest.py 的 CONF_DOWN 改成 0（现在是 1：没评测过，整体降一级）。
 站名、设备名全部虚构；对错按 score() 算：建议里的每一条和标准答案比，标准答案没有的算错（宁可不说，不许乱说）；漏说的单独数，不算错。
@@ -89,13 +90,20 @@ def main(argv=None) -> int:
     from newco.agent.config import load
     from newco.agent import twinq
     from newco.agent.insight import cost_cny
-    from newco.agent.llm import OpenAICompatModel
+    from newco.agent.llm import ModelError, OpenAICompatModel
     cfg = load()
     model = OpenAICompatModel(twinq.model_cfg(cfg.model))
     total, tokens, cost, log = {"right": 0, "wrong": 0, "high_wrong": 0, "missed": 0}, 0, 0.0, []
+    failed = 0
     for c in cases():
         inp, back = TS.build_input(c["devices"], c["points"], [])
-        r = model.complete(TS.messages(inp), None, timeout_s=60)
+        try:
+            r = model.complete(TS.messages(inp), None, timeout_s=60)
+        except ModelError as e:   # 一份没答上不丢前面的；没答上的不算过
+            failed += 1
+            log.append({"name": c["name"], "error": type(e).__name__})
+            print(c["name"], "没答上：", type(e).__name__)
+            continue
         got = TS.clean(TS.parse(r.content) or {}, inp, back, down=0)   # 评测看模型原来的把握，不降级
         s = score(got, c["want"])
         tokens, cost = tokens + int(r.usage.get("total_tokens") or 0), cost + cost_cny(r.usage, cfg.insight)
@@ -103,11 +111,11 @@ def main(argv=None) -> int:
             total[k] += s[k]
         log.append({"name": c["name"], "score": s, "reply": r.content})
         print(c["name"], s)
-    n = total["right"] + total["wrong"]
-    print(f"合计：对 {total['right']} / {n}（{total['right'] / max(n, 1):.0%}），标「高」的错 {total['high_wrong']}，漏 {total['missed']}；{tokens} token，约 {cost:.3f} 元；{'过' if passed(total) else '没过'}门槛")
+    n, ok = total["right"] + total["wrong"], passed(total) and not failed
+    print(f"合计：对 {total['right']} / {n}（{total['right'] / max(n, 1):.0%}），标「高」的错 {total['high_wrong']}，漏 {total['missed']}；{tokens} token，约 {cost:.3f} 元；{'过' if ok else '没过'}门槛" + (f"；{failed} 份没答上，要重跑" if failed else ""))
     if a.out:
         Path(a.out).write_text(json.dumps({"model": model.name, "total": total, "tokens": tokens, "cost_cny": round(cost, 4), "cases": log}, ensure_ascii=False, indent=1), encoding="utf-8")
-    return 0 if passed(total) else 1
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

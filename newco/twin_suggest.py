@@ -37,16 +37,23 @@ def enabled() -> bool:
 
 
 CTRL = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]+")   # 控制字符、半个代理对：写不进 jsonb
+GENERIC = {"空压", "空压机", "空压站", "干燥", "干燥机", "过滤", "过滤器", "流量", "流量计", "压力", "车间", "总管", "设备"}
 SUFFIX = re.compile(r"(集团)?(股份|责任)?(有限)?(责任)?公司$|集团$")
 
 
-def _scrub(text, names: list[str]) -> str:
-    """去掉名字里带的客户名、站名；控制字符换成空格，截到 60 字。"""
-    s = CTRL.sub(" ", str(text or ""))
+def _names_re(names: list[str]) -> re.Pattern | None:
+    """客户名、站名和去掉「有限公司」的简称，长的在前，合成一条正则（名字多时只编译一次）。简称正好是设备类通用词的不抹。"""
     full = {n.strip() for n in names if n and len(n.strip()) >= 2}
     short = {SUFFIX.sub("", n).strip() for n in full}
-    for n in sorted(full | {n for n in short if len(n) >= 3}, key=len, reverse=True):
-        s = re.sub(re.escape(n), "", s, flags=re.I)
+    ns = sorted(full | {n for n in short if len(n) >= 2 and n not in GENERIC}, key=len, reverse=True)
+    return re.compile("|".join(map(re.escape, ns)), re.I) if ns else None
+
+
+def _scrub(text, names_re: re.Pattern | None) -> str:
+    """去掉名字里带的客户名、站名；控制字符换成空格，截到 60 字。"""
+    s = CTRL.sub(" ", str(text or ""))
+    if names_re:
+        s = names_re.sub("", s)
     return re.sub(r"\s+", " ", s).strip(" ·-—_/")[:60]
 
 
@@ -54,6 +61,7 @@ def build_input(devices: list[dict], points: list[dict], names: list[str]) -> tu
     """→ (发给模型的内容, 编号对照 {"d1": 设备编码, "p1": "设备:key"})。devices：{code, name, model, type}；points：{ref, device, name, unit, measures}。
     空压机、电表、网关这些规则认得的只作上下文，不多给；names：本站和客户的名字，要从文字里抹掉。"""
     ids, out, back = {}, {"devices": [], "points": []}, {}
+    names = _names_re(names)
     for d in devices[:MAX_DEVICES]:
         i = f"d{len(ids) + 1}"
         ids[d["code"]] = i
