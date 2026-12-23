@@ -751,6 +751,7 @@ function layoutLabels() {
       let o = Math.hypot(x0 + w / 2 - it.ax - dx, y0 + h + 10 - it.ay - dy) * 2   // 被夹回的位置略扣分
       for (const q of placed) o += 4 * Math.max(0, Math.min(rect[2], q[2]) - Math.max(rect[0], q[0]) + 8) * Math.max(0, Math.min(rect[3], q[3]) - Math.max(rect[1], q[1]) + 8)   // 标签间至少留 8 px
       for (const q of obs) if (!skip.has(q.id)) o += 2 * Math.max(0, Math.min(rect[2], q.r[2]) - Math.max(rect[0], q.r[0]) + 4) * Math.max(0, Math.min(rect[3], q.r[3]) - Math.max(rect[1], q.r[1]) + 4)   // 机身留 4 px
+      if (S.derived) { const q = obs.find((q) => q.id === it.id); if (q) o += Math.max(0, Math.min(rect[2], q.r[2]) - Math.max(rect[0], q.r[0])) * Math.max(0, Math.min(rect[3], q.r[3]) - Math.max(rect[1], q.r[1])) }   // 自动摆的站：也尽量不盖住自己那台
       if (rect[1] < (R.top || 0) || rect[0] < 0 || rect[2] > S.W - (R.right || 0)) o += w * h * 0.5
       if (ci !== li) o += 600 + w * h * 0.04   // 换位置的门槛
       if (o < bestO) { bestO = o; best = rect; bestI = ci }

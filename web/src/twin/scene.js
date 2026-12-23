@@ -293,6 +293,7 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     }
     x.box = bb.applyMatrix4(x.holder.matrixWorld)
     x.anchor = (x.model.anchors.label || x.box.getCenter(new THREE.Vector3()).setY(x.box.max.y)).clone().applyMatrix4(x.holder.matrixWorld)
+    if (x.d.type === 'header' && x.model.ports?.a && [...devices.values()].some((y) => y.beside)) x.anchor.lerp(portWorld(x, 'a').pos, 0.7)   // 出口并排放时，总管的标签靠进气那头，不夹在几个车间标签中间
   }
   // 车间（旧格式 / 自动图里是一段管）：管尾加一块半透明的「车间」墙，同旧套件和 2D 的车间图块，只是个终点
   for (const x of devices.values()) {
