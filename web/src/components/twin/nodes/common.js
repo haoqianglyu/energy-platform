@@ -27,6 +27,14 @@ export function lostNote(x, room) {
   const all = [[dur, last].filter(Boolean).join(' · '), last, dur].filter(Boolean)
   return { dur, last, full: [dur && `断了 ${dur}`, last && `${last} ${unitOf(v)}`.trim()].filter(Boolean).join('，'), text: room == null ? all[0] || '' : all.find((s) => noteW(s) <= room) || '' }
 }
+/** 断数的状态字：「断数 12 分钟」，不是断数（或传感器断线）给空；放不下（room）只写「断数」 */
+export function lostSt(x, room = 999) {
+  if (x.v.st !== 'offline' || /断线/.test(x.v.label || '')) return ''
+  const v = x.d?.values?.find((q) => q.last) || x.d?.values?.find((q) => q.age_s) || x.pv, { dur } = lostNote({ ...x, pv: v }), full = dur ? `断数 ${dur}` : '断数'
+  return tw(full) <= room ? full : '断数'
+}
+/** 断数时一个读数的写法：「上次 36.2」；没有上次读数给空 */
+export const lostVal = (x, v) => (v?.value == null && v?.last?.value != null && lostSt(x) ? `上次 ${typeof v.last.value === 'string' ? v.last.value : fmtVal({ ...v, value: v.last.value })}` : '')
 /** 横卡右上的状态和右下的解释：{ text, icon, sev, note, only（第二行只写 note、不写读数）, pct（变频机的负载，按功率估的）, info（有提示级告警：只加一个小标记） } */
 export function cardState(x) {
   const al = x.alarm, sev = al && al.severity !== 'info' ? al.severity : '', full = stText(stLabel(x.v.label)).replace(/^运行 · /, '')

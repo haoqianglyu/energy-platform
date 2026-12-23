@@ -31,8 +31,14 @@ export const devView = (dev, d) => view(d || (dev.has_points ? d : { state: dev.
 export const mapView = (dev, d) => {
   if (d?.state === 'OFFLINE' && (d.reason === 'pending' || /未接入/.test(d.label || '') || (d.values?.length && d.values.every((v) => v.quality === 'PENDING')))) return { ...STATE_VIEW.NO_POINT, label: '未接入' }
   if (dev?.type === 'workshop' && !dev.has_points) return STATE_VIEW.NO_POINT   // 没绑流量的车间和别的没接数据的图元一样画虚线框
+  // 没绑运行点、只绑了功率等读数的泵 / 冷机 / 塔：后端给 NO_POINT，读数全超时了同样是断数
+  if (d?.state === 'NO_POINT' && lostVals(d)) return STATE_VIEW.OFFLINE
   return devView(dev, d)
 }
+const lostVals = (d) => { const m = (d.values || []).filter((v) => v.kind === 'measured'); return m.length > 0 && m.every((v) => v.value == null) && m.some((v) => v.quality === 'STALE') }
+const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
+/** 环路有没有水靠流量判：流量测点断数时后端按 0 算，不能画成「没水」 */
+const lostFlow = (live, lp) => { const v = live?.scene?.loops?.[lp]?.values?.find((x) => x.unit === 'm³/h'); return !!v && v.value == null }
 /** 时长：不到 1 分钟 / N 分钟 / H 小时 M 分 / D 天 H 小时 */
 export function durText(s) {
   if (!Number.isFinite(s) || s < 0) return ''
@@ -250,7 +256,6 @@ export function linkFlows(layout, live) {
   const main = anyDelivering || pressurized
   for (const [a, b] of layout.links) out.set(`${a}>${b}`, types[a] === 'compressor' ? dlv(a) : main)
   // 水系统（冷站，11-12）：按 topology.pipes 的介质找环路；环路有流量、两端的主机 / 泵 / 塔都在运行才算有流（同 2D 工艺图）
-  const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
   for (const p of layout.topology?.pipes || []) {
     const lp = LOOP[p.medium]
     if (!lp || p.bypass) continue
@@ -267,11 +272,11 @@ export function linkStates(layout, live) {
   const flows = linkFlows(layout, live), out = new Map(), L = live?.devices || {}
   const types = Object.fromEntries((layout?.devices || []).map((d) => [d.id, d.type])), cut = (id) => ['OFFLINE', 'UNKNOWN'].includes(L[id]?.state)
   const byId = new Map((layout?.devices || []).map((d) => [d.id, d])), noData = (id) => mapView(byId.get(id), L[id]).st === 'nopoint'   // 还没接入的出口和没绑流量的一样，跟着主管画
-  const src = (layout?.devices || []).filter((d) => ['compressor', 'tank', 'header'].includes(d.type)).some((d) => cut(d.id))   // 主管没气时：是真没气，还是有设备断数看不出来
-  const WATER = new Set((layout?.topology?.pipes || []).filter((p) => /^c[hw]w?_/.test(p.medium || '')).map((p) => `${p.a[0]}>${p.b[0]}`))
+  const src = (layout?.devices || []).filter((d) => ['compressor', 'tank', 'header'].includes(d.type)).some((d) => cut(d.id) && (d.type === 'compressor' || !noData(d.id)))   // 主管没气时：是真没气，还是有设备断数看不出来（还没接入的罐、总管不算断数）
+  const WATER = new Map((layout?.topology?.pipes || []).filter((p) => LOOP[p.medium]).map((p) => [`${p.a[0]}>${p.b[0]}`, LOOP[p.medium]])), eq = (id) => EQ.has(types[id]) && cut(id)
   for (const [k, on] of flows) {
     const [a, b] = k.split('>')
-    const lost = !!live && (WATER.has(k) ? !on && (cut(a) || cut(b)) : types[a] === 'compressor' ? cut(a) : types[b] === 'workshop' && cut(b) && !noData(b) ? true : !on && src)
+    const lost = !!live && (WATER.has(k) ? !on && (eq(a) || eq(b) || lostFlow(live, WATER.get(k))) : types[a] === 'compressor' ? cut(a) : types[b] === 'workshop' && cut(b) && !noData(b) ? true : !on && src)
     out.set(k, lost ? 'unknown' : on ? 'on' : 'off')
   }
   return out

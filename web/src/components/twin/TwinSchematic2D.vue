@@ -18,7 +18,7 @@ import { mapView, fmtVal, SEV_NAME, primaryValue, isCard, linkStates, flowArrows
   autoLook, frame2D, dropNote } from '../../twin/state.js'
 import { box2D, routes2D } from '../../twin/ports.js'
 import { notesOf, areasOf, labelPos, notePx } from '../../twin/marks.js'
-import { nameOf, estMark } from './nodes/common.js'
+import { nameOf, estMark, lostSt, lostVal } from './nodes/common.js'
 import { simStation } from '../../twin/sim.js'
 
 // fit：展示模式等比缩放填满，不横滑；viewBox：[x, y, w, h]，给了就按它画（编辑器控制视窗）；svgStyle：autoLook 时 TwinProcess2D 按自动排布图的规则给的尺寸
@@ -37,8 +37,6 @@ const LOOP_OF = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }
 const EQUIP = new Set(['chiller', 'pump', 'tower'])
 const states = computed(() => linkStates(props.layout, props.live))
 const stl = (l) => (l === '实测' && simStation.value ? '模拟' : l)
-// 环路有没有水靠流量判：流量测点断数时后端按 0 算，不能画成「没水」
-const lostFlow = (lp) => { const v = props.live?.scene?.loops?.[lp]?.values?.find((x) => x.unit === 'm³/h'); return !!v && v.value == null }
 const segs = (pts) => pts.slice(1).map((q, i) => [pts[i], q])
 // 设备占位 { x, y, w, h }：autoLook 同自动排布图（boxH），否则按坐标式的规格；没有折线的管道按它自动走线
 // 占位的规格在 ports.js 的 box2D（编辑器算接口位置用同一份）
@@ -54,8 +52,8 @@ const pipes = computed(() => {
     const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
     const m = medium(p.medium)
     const on = LOOP_OF[p.medium] ? !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running) : !p.bypass && states.value.get(`${p.a[0]}>${p.b[0]}`) === 'on'
-    // 断数：空压站图里这一路看不出来；冷站两端的主机 / 泵 / 塔有断数的
-    const unk = !p.bypass && (LOOP_OF[p.medium] ? !on && (ends.some((d) => D.value[d.id]?.state === 'OFFLINE') || lostFlow(LOOP_OF[p.medium])) : states.value.get(`${p.a[0]}>${p.b[0]}`) === 'unknown')
+    // 断数、看不出来有没有的（图例用同一个判法）
+    const unk = !p.bypass && states.value.get(`${p.a[0]}>${p.b[0]}`) === 'unknown'
     return { p, pts, m, on: on && !unk, unk, over: crossesBar(pts) }
   })
   // 空压站图：几台设备共用的那段管，有气流的后画、压在上面（同 TwinProcess2D）。先排好先后再算拱，拱总在上面那根。冷站图照原来的先后
@@ -213,11 +211,11 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           :aria-label="`${nameOf(x.dev)}：${stl(x.v.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
       <div class="flex items-baseline justify-between gap-2">
         <span class="truncate text-[13px] font-semibold" :title="nameOf(x.dev)">{{ nameOf(x.dev) }}</span>
-        <span v-if="x.v.st !== 'meas'" class="flex-none text-xs font-medium" :style="{ color: clsColor(x.v.cls) }">{{ stText(stl(x.v.label)) }}</span>
+        <span v-if="x.v.st !== 'meas'" class="flex-none whitespace-nowrap text-xs font-medium" :style="{ color: clsColor(x.v.cls) }">{{ lostSt(x) || stText(stl(x.v.label)) }}</span>
       </div>
       <div v-for="v in x.vals.slice(0, 4)" :key="v.key" class="flex justify-between gap-2 text-xs">
         <span class="truncate text-muted-foreground">{{ v.label }}</span>
-        <span class="whitespace-nowrap font-mono">{{ estMark(v) ? '≈' : '' }}{{ txt(v) }} <span class="text-muted-foreground">{{ un(v.unit) }}</span></span>
+        <span class="whitespace-nowrap font-mono">{{ estMark(v) ? '≈' : '' }}{{ lostVal(x, v) || txt(v) }} <span class="text-muted-foreground">{{ un(v.unit) }}</span></span>
       </div>
       <div v-if="x.alarm" class="tsc-alarm text-xs font-semibold text-destructive-ink" :title="x.alarm.title">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</div>
     </Card>

@@ -29,6 +29,19 @@ const seen = (n) => { const e = n.element.cloneNode(true); e.querySelectorAll('t
 let w
 afterEach(() => { w?.unmount(); w = null })
 
+// 冷站 / 实验台示例图：所有设备都断数 200 秒，每个实测读数带上次的值
+const example = (f) => { const j = JSON.parse(readFileSync(resolve(process.cwd(), `tests/fixtures/${f}.json`), 'utf8')); return j.layout || j }
+const allLost = (l, s = 200) => Object.fromEntries(l.devices.filter((d) => Object.keys(d.points || {}).length).map((d) => [d.id, { state: 'OFFLINE', label: '离线', reason: 'timeout', values: Object.keys(d.points).map((k) => ({ key: k, label: k, unit: 'kW', kind: 'measured', quality: 'STALE', value: null, age_s: s, last: { value: 12.3, age_s: s } })) }]))
+describe('冷站、实验台的图元断数时也写断了多久和上次读数，不写「离线」', () => {
+  test.each(['twin-chiller-01', 'twin-lab-01'])('%s', async (f) => {
+    const l = example(f), D = allLost(l); w = mount(l.view2d ? TwinSchematic2D : TwinProcess2D, { props: { layout: l, live: { devices: D } } }); await flushPromises()
+    const all = seen(w); expect(all).not.toMatch(/离线|超时/); expect(all).toContain('断数 3 分钟'); expect(all).toContain('上次 12.3'); expect(all).not.toContain('· 上次 12.3 kW · 上次')
+    for (const d of l.devices.filter((q) => D[q.id])) {
+      const n = w.find(`.tw-node[data-id="${d.id}"]`); if (!n.exists()) continue   // 信息卡在图上方，不是图元
+      expect(seen(n), d.id).toMatch(/断数|上次/); if (['pump', 'flowmeter', 'sensor', 'chiller', 'panel', 'module'].includes(d.type)) expect(n.find('.tw-hatch').exists(), d.id).toBe(true)
+    }
+  })
+})
 const VIEWS = { 自动排布: () => mount(TwinProcess2D, { props: { layout, live, orient: 'h' } }), 手工坐标: () => mount(TwinSchematic2D, { props: { layout: { ...layout, view2d: { nodes: freeze2D(layout) } }, live } }) }
 describe.each(Object.keys(VIEWS))('六种状态：%s', (k) => {
   test('各有各的形状和字；断数和没接数据分得开', async () => {
@@ -105,7 +118,16 @@ test('没绑流量的车间：虚线框（和别的没接数据的图元一样�
   w = mount(TwinProcess2D, { props: { layout: l2, live: { devices: { ...live.devices, a: { state: 'NONE', values: [] } } }, orient: 'h' } }); await flushPromises()
   expect(w.find('[data-id="a"] rect.dashed').exists()).toBe(true); expect(seen(w.find('[data-id="a"]'))).toBe('A 车间'); expect(w.find('[data-id="b"] rect.dashed').exists()).toBe(false)
 })
-test('mapView：未接入按没接数据；真断数还是断数', () => {
+test('大屏连不上平台：图例跟着图上留着的那包读数，不多写「不知道有没有气」', () => {
+  expect(readFileSync(resolve(process.cwd(), 'src/views/Display.vue'), 'utf8')).toContain(':live="use3D ? live : held" :is3d="use3D"')
+})
+test('还没接入的罐不算断数：全停机时主管是「没气」', () => {
+  const D = { ...Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`c${i}`, { state: 'STOP' }])), v1: { state: 'OFFLINE', label: '离线（未接入）', values: [kw(null, { quality: 'PENDING' })] }, h: { state: 'NO_POINT' } }
+  expect(linkStates(layout, { devices: D }).get('v1>h')).toBe('off')
+})
+test('mapView：未接入按没接数据；真断数还是断数；没绑运行点、读数全超时的泵也是断数', () => {
+  const pump = (v) => mapView({ id: 'p', type: 'pump', has_points: true }, { state: 'NO_POINT', values: [v] }).st
+  expect(pump(kw(null, { quality: 'STALE' }))).toBe('offline'); expect(pump(kw(3))).toBe('nopoint'); expect(pump(kw(null, { quality: 'PENDING' }))).toBe('nopoint')
   expect(mapView(layout.devices[4], live.devices.c5).st).toBe('nopoint'); expect(mapView(layout.devices[3], live.devices.c4).st).toBe('offline')
 })
 
@@ -135,6 +157,7 @@ describe('整站断数（ProcessCard + useTwin）', () => {
   })
   test.each([
     ['断了超过 1 小时（后端 age_s = null）', null, {}],
+    ['没绑运行点的泵（后端一直给 NO_POINT，读数已超时）', 190, { c2: { state: 'NO_POINT', label: '无测点', values: [kw(null, { quality: 'STALE', age_s: 190 })] } }],
     ['总管没绑压力点（后端给 NO_POINT + 供气量估算）', 190, { h: { state: 'NO_POINT', label: '无测点', values: [{ key: 'flow_est', value: null, unit: 'm³/min', kind: 'estimated' }] } }],
   ])('网关不上报：%s，也要有提示条', async (_, age_s, extra) => {
     const all = Object.fromEntries(Object.keys(live.devices).map((id) => [id, lost(null, age_s)]))
