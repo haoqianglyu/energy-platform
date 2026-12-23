@@ -153,13 +153,13 @@ const loopRows = (lp) => {
   const cnt = (id, side) => pipes.filter((p) => p.medium === `${fam}_${side}` && (p.a[0] === id || p.b[0] === id)).length
   const hdrT = (a, b) => devs.filter((d) => d.type === 'water_header' && cnt(d.id, a) > cnt(d.id, b)).map((d) => val(d.id, 't')).find((v) => v != null)
   const ts = hdrT('s', 'r'), tr = hdrT('r', 's')
-  const flow = devs.filter((d) => all.has(d.id)).map((d) => val(d.id, 'flow')).find((v) => v != null)
+  const flow = devs.filter((d) => all.has(d.id)).map((d) => D.value[d.id]?.values?.find((v) => v.key === 'flow')).find((v) => v?.value != null)
   const pumps = devs.filter((d) => d.type === 'pump' && all.has(d.id))
   const rows = []
   if (ts != null) rows.push({ key: 'ts', name: '供水温度', val: n(ts, 1), unit: '°C' })
   if (tr != null) rows.push({ key: 'tr', name: '回水温度', val: n(tr, 1), unit: '°C' })
   if (ts != null && tr != null) rows.push({ key: 'dt', name: '温差', val: n(Math.abs(tr - ts), 1), unit: 'K' })
-  if (flow != null) rows.push({ key: 'f', name: '流量', val: n(flow, 0), unit: 'm³/h' })
+  if (flow != null) rows.push({ key: 'f', name: '流量', val: n(flow.value, /min$/.test(flow.unit || '') ? 2 : 0), unit: flow.unit || 'm³/h' })   // 单位跟流量计走
   // 只数状态已知的泵（运行 / 停机 / 故障：故障算已知、未运行，另注台数）；离线、状态未知、没绑定数据的单独注明「状态不明」；
   // 一台都不知道就不写这行
   const stOf = (d) => D.value[d.id]?.state, known = pumps.filter((d) => ['RUN', 'STOP', 'LOAD', 'UNLOAD', 'FAULT'].includes(stOf(d)))

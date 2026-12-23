@@ -1175,7 +1175,7 @@ def _twin_live(st: dict) -> dict:
     with pool.connection() as c:
         rows = c.execute(
             "SELECT d.code || ':' || p.key, p.status, l.value, l.quality, extract(epoch FROM now() - l.time), "
-            "  p.expected_interval_s FROM point p JOIN device d ON d.id = p.device_id "
+            "  p.expected_interval_s, p.unit FROM point p JOIN device d ON d.id = p.device_id "
             "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
             "  AND t.time > now() - make_interval(secs => greatest(300, 3 * p.expected_interval_s)) "
             "  ORDER BY time DESC LIMIT 1) l ON true "
@@ -1183,8 +1183,8 @@ def _twin_live(st: dict) -> dict:
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
                               "WHERE g.station_id = %s AND b.ts_recv > now() - interval '1 hour'",
                               (st["id"],)).fetchone()[0]
-    # 第 5 项 = 预期周期：孪生按测点判离线（max(15 s, 3 × 周期)，方案 v3 修订 §3.4）
-    latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1], r[5]) for r in rows}
+    # 第 6 项 = 测点自己的单位（流量按它写）；第 5 项 = 预期周期：孪生按测点判离线（max(15 s, 3 × 周期)，方案 v3 修订 §3.4）
+    latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1], r[5], r[6]) for r in rows}
     now = datetime.now(timezone.utc)
     gw_age = None if last_seen is None else (now - last_seen).total_seconds()
     pending = all(r[1] == "pending" for r in rows) if rows else True
