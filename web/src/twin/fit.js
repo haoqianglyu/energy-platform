@@ -1,6 +1,6 @@
 // 自动排布图的横图：按容器宽度排（看板电脑版、平板、展示模式）。没有手工坐标的图才用；手工摆过的图照坐标画（TwinSchematic2D）。
 // 规则（规划 T2 + Fable 12-23 补定）：图不缩放，1 个单位 = 屏幕 1 像素；一行放得下就一行，多余的宽度均分给管段（每段最长 96）；
-// 放不下折到下一行，从左往右接着画，断点依次挑：干罐后、并联汇流后、湿罐后，取放得下的最靠后一处，都没有就在任意一处单根管断开；不断在并联组中间。
+// 放不下折到下一行，从左往右接着画：填满一行再折，断在单根管的地方，不断在并联组里面，也不让最后一台自己占一行。
 // 编辑器固化坐标（freeze2D）仍用 state.js 的 layout2D：手工图的占位尺寸不变。
 import { depths, boxH, tw, isCard, pipePath, only3d, port } from './state.js'
 
@@ -45,11 +45,11 @@ export function layoutFit(input, width) {
     return { u, many, w: Math.max(...u.map((e) => e.w)), i: Math.min(...u.map((e) => e.i)), o: Math.max(...u.map((e) => e.o)), type: devs[0].type }
   })
   const N = cols.length, colOf = new Map(cols.flatMap((c, k) => c.u.map((e) => [e.id, k])))
-  const firstTank = cols.findIndex((c) => c.type === 'tank')
   // 相邻两列占位框之间最少留多少：接口到接口不短于 SEG（有一边是并联的不短于 SEG_JOIN）
   const segMin = (k) => (cols[k].many || cols[k + 1].many ? SEG_JOIN : SEG)
   const slack = (k) => cols[k].w / 2 - cols[k].o + cols[k + 1].w / 2 + cols[k + 1].i   // 接口缩在占位框里面的那两截
-  const gapMin = (k) => Math.max(cols[k].many || cols[k + 1].many ? 16 : 4, segMin(k) - slack(k)), gapMax = (k) => Math.max(gapMin(k), SEG_MAX - slack(k))
+  const gapMin = (k) => Math.max(k === 0 && cols[0].type === 'compressor' ? 36 : cols[k].many || cols[k + 1].many ? 16 : 4,   // 36：小标题「空压机 · 运行 3 / 4 台 · 132.2 kW」写得下
+    segMin(k) - slack(k)), gapMax = (k) => Math.max(gapMin(k), SEG_MAX - slack(k))
   const lead = (a) => (a ? LEAD + SEG : 0)
   const need = (a, b) => { let s = PAD * 2 + lead(a) + (b < N - 1 ? TAIL : 0); for (let k = a; k <= b; k++) s += cols[k].w + (k < b ? gapMin(k) : 0); return s }
 
@@ -60,9 +60,8 @@ export function layoutFit(input, width) {
     if (need(a, b) > W) {
       const fits = []; for (let k = a; k < N - 1; k++) if (need(a, k) <= W) fits.push(k)
       const single = fits.filter((k) => !cols[k + 1].many)
-      const merge = (k) => cols[k].many && cols[k].type !== 'compressor'
-      const good = single.filter((k) => (cols[k].type === 'tank' && k > 0) || merge(k) || (k === firstTank))
-      b = good.at(-1) ?? single.at(-1) ?? fits.at(-1) ?? a
+      b = single.at(-1) ?? fits.at(-1) ?? a
+      if (b === N - 2 && single.includes(b - 1)) b--   // 不让最后一台（车间）自己占一行：连总管一起折下去
     }
     rows.push({ a, b }); a = b + 1
   }
@@ -99,7 +98,7 @@ export function layoutFit(input, width) {
       c.x = x + c.w / 2
       for (const e of c.u) nodes.set(e.id, { x: Math.round(c.x), y: Math.round(r.axis + e.y), w: e.w, h: e.up + e.dn, up: e.up, dn: e.dn, depth: r.a + i, row: ri, i: e.i, o: e.o, ...(e.c && { c: true }), ...(e.wrap && { wrap: e.wrap }) })
       const z = zoneOf(c.u[0].d)
-      if (titles.at(-1)?.zone !== z || titles.at(-1).row !== ri) titles.push({ zone: z, row: ri, x: Math.round(x), y: y + 14 })
+      if (!titles.some((t) => t.zone === z)) titles.push({ zone: z, row: ri, x: Math.round(x), y: y + 14 })
       x += c.w + (gaps[i] || 0)
     })
     r.right = x
@@ -116,7 +115,8 @@ export function layoutFit(input, width) {
     const x1 = ka < ra.b ? mid(ka) : Math.min(ra.right + TAIL - 8, W - 7), x2 = kb > rb.a ? mid(kb - 1) : rb.a ? PAD + LEAD : 7   // 第一列左边没有留走管的位置：贴着图边走，不压设备
     let pts
     if (ra !== rb) {
-      const down = rows[Math.min(A.row, B.row)].bottom + LANE / 2, up = rows[Math.max(A.row, B.row) - 1].bottom + LANE / 2
+      const fwd = B.row > A.row   // 往下一行走：从 A 下面的走管带出、B 上面的进；回头的连线反过来
+      const down = rows[fwd ? A.row : A.row - 1].bottom + LANE / 2, up = rows[fwd ? B.row - 1 : B.row].bottom + LANE / 2
       pts = down === up ? [p, [x1, p[1]], [x1, down], [x2, down], [x2, q[1]], q] : [p, [x1, p[1]], [x1, down], [PAD + LEAD, down], [PAD + LEAD, up], [x2, up], [x2, q[1]], q]
     } else if (l.lane) {
       const ly = ra.axis + ra.dn + DETOUR * l.lane

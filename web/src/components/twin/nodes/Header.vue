@@ -20,7 +20,7 @@ const hw = (x) => (x.n.c ? 36 : 62)
   </template>
   <Lbl v-else :x="x" :at="[18, x.pv ? -8 : 4]" a="start" :w="x.n.w / 2 - 22" val :st="x.pv?.value != null ? '' : undefined" />
   <!-- 压降：比湿罐低多少；超过阈值用警告色，写滤芯可能堵。转成竖着的总管（手工图）写在右边的字下面 -->
-  <g v-if="x.drop && !(x.alarm && x.alarm.severity !== 'info')" class="tw-drop" :transform="o === 'h' ? null : `translate(18,4)`">
+  <g v-if="x.drop && !(x.alarm && (o !== 'h' || x.alarm.severity !== 'info'))" class="tw-drop" :transform="o === 'h' ? null : `translate(18,4)`">
     <StateIcon v-if="x.drop.warnText" sev="warning" :x="o === 'h' ? -tw(x.drop.text) / 2 - 3 : 4" :y="22" />
     <text class="tw-drop-t" :class="{ warn: x.drop.warnText }" :x="!x.drop.warnText ? 0 : o === 'h' ? 5 : 13" y="26" :text-anchor="o === 'h' ? 'middle' : 'start'">{{ x.drop.text }}</text>
     <text v-if="x.drop.warnText" class="tw-drop-t warn" y="42" :text-anchor="o === 'h' ? 'middle' : 'start'">{{ x.drop.warnText }}</text>

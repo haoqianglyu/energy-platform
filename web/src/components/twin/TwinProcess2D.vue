@@ -14,7 +14,7 @@
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
 import TwinNode from './nodes/TwinNode.vue'
-import { fitText } from './nodes/common.js'
+import { fitText, noteW } from './nodes/common.js'
 import { layoutFit, layoutBest } from '../../twin/fit.js'
 import { layout2D, vspanOf, tw, linkFlows, devView, primaryValue, isCard, only3d, medium, autoLook, frame2D, dropNote } from '../../twin/state.js'
 
@@ -79,7 +79,7 @@ const titles = computed(() => (g.value?.titles || []).map((t) => {
   const cs = lay2.value.devices.filter((d) => d.type === 'compressor'), st = (d) => D.value[d.id]?.state, kw = props.live?.summary?.total_kw?.value
   const run = cs.some((d) => !['OFFLINE', 'UNKNOWN', undefined].includes(st(d))) ? ` · 运行 ${cs.filter((d) => D.value[d.id]?.running).length} / ${cs.length} 台` : ''
   const all = [`空压机${run}${run && kw != null ? ` · ${Number(kw).toFixed(1)} kW` : ''}`, `空压机${run}`, '空压机']
-  return { ...t, text: all.find((s) => tw(s) <= t.room) || '空压机' }
+  return { ...t, text: all.find((s) => noteW(s) <= t.room) || '空压机' }
 }))
 const sel = (id) => emit('select', id)
 

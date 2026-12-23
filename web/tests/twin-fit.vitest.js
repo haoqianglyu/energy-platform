@@ -44,12 +44,16 @@ describe.each(Object.keys(SITES))('按宽度排：%s', (name) => {
     }
   })
 })
-test('放得下就一行；放不下按干罐后 → 并联汇流后 → 湿罐后断开，不断在并联组中间', () => {
+test('放得下就一行；放不下填满一行再折，不断在并联组里面，车间不自己占一行', () => {
   const row = (g, id) => g.nodes.get(id).row, lay = par(4)
   const one = layoutFit(lay, 1346); expect(one.lines).toBe(1)
   const g = layoutFit(lay, 866); expect(g.lines).toBe(2); expect([row(g, 'v2'), row(g, 'h')]).toEqual([0, 1])
-  const m = layoutFit(lay, 640); expect(row(m, 'd1')).toBe(row(m, 'd2')); expect(row(m, 'f2')).toBe(row(m, 'd1') + 1)
-  const s = layoutFit(long(4), 776); expect([row(s, 'v1'), row(s, 'f1')]).toEqual([0, 1])
+  const s = layoutFit(long(3), 866); expect(s.lines).toBe(2); expect([row(s, 'd2'), row(s, 'w')]).toEqual([0, 1])
+  for (const W of WIDTHS) for (const l of [par(4), par(7, 4), long(3), long(7)]) {
+    const m = layoutFit(l, W); if (m.nodes.has('d2') && !l.links.some(([a, b]) => a === 'f2' && b === 'd2')) expect(row(m, 'd1')).toBe(row(m, 'd2'))
+    if (m.lines > 1 && W >= 600) expect([...m.nodes.values()].filter((n) => n.row === m.lines - 1).length, `${W}`).toBeGreaterThan(1)
+    expect(new Set(m.titles.map((t) => t.zone)).size).toBe(m.titles.length)   // 每个分区的标题只写一次
+  }
   // 同一行里管段不短于 28、不长于 96
   for (const l of one.links) if (l.pts.length === 2) { const d = l.pts[1][0] - l.pts[0][0]; expect(d).toBeGreaterThanOrEqual(27); expect(d).toBeLessThanOrEqual(97) }
 })
@@ -70,7 +74,9 @@ test('压降写在总管下面：正常一行，超过阈值两行；差太小�
 
 test('回头的连线：不死循环，不出图，不贴着图边被裁', () => {
   const lay = { ...long(2), links: [...long(2).links, ['h', 'c1'], ['w', 'f1']] }
-  for (const W of [360, 684, 866, 1346]) { const g = layoutFit(lay, W); for (const l of g.links) for (const [x] of l.pts) { expect(x).toBeGreaterThanOrEqual(6); expect(x).toBeLessThanOrEqual(W - 6) } }
+  for (const W of [360, 684, 866, 1346]) { const g = layoutFit(lay, W); for (const l of g.links) for (const [x] of l.pts) { expect(x).toBeGreaterThanOrEqual(6); expect(x).toBeLessThanOrEqual(W - 6) }
+    // 往下一行走的管不受影响：照旧不穿设备
+    for (const l of g.links) for (let i = 1; i < l.pts.length; i++) for (const [id, n] of g.nodes) if (l.b !== 'c1' && l.b !== 'f1' && l.a !== id && l.b !== id && n.i != null) expect(crosses([l.pts[i - 1], l.pts[i]], body(n)), `${W} ${l.a}>${l.b} ${id}`).toBe(false) }
 })
 
 let w
@@ -80,7 +86,7 @@ test('组件：分区小标题写台数和功率；停机支管是灰的', async
   const live = { summary: { total_kw: { value: 132.2 } }, devices: Object.fromEntries(st.map((s, i) => [`c${i + 1}`, { state: s, running: s !== 'STOP', delivering: s === 'LOAD', values: [] }])) }
   w = mount(TwinProcess2D, { props: { layout: lay, live, orient: 'h' } }); await flushPromises()
   const z = w.findAll('text.tw-zone').map((t) => t.text())
-  expect(z[0]).toMatch(/^空压机 · 运行 3 \/ 4 台/); expect(z).toContain('后处理'); expect(z).toContain('供气')
+  expect(z[0]).toBe('空压机 · 运行 3 / 4 台 · 132.2 kW'); expect(z).toContain('后处理'); expect(z).toContain('供气')
   expect([...linkFlows(lay, live)].filter(([k]) => /^c/.test(k)).map(([, v]) => v)).toEqual([true, false, true, false])
   w.unmount(); w = mount(TwinProcess2D, { props: { layout: lay, live: null, orient: 'h' } }); await flushPromises()
   expect(w.find('text.tw-zone').text()).toBe('空压机')   // 还没有实时数据：不写「运行 0 / 4 台」
