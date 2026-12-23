@@ -559,6 +559,12 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertIn("p", tank()["points"])
         r = self.req("platform-admin", "PUT", self.url("/draft"), json={"draft_rev": self.rev(), "mode": "overlay", "content": ov(review={"x": 1})})
         self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"][0]["code"]), (422, "twin_invalid", "bad_review"))
+        full = {"schema": "newco.twin.site/2", "assets": [{"id": "v1", "template": "tank.vertical"}], "bindings": {}, "topology": {"pipes": []}, "views": {"2d": {"nodes": {"v1": [1, 1]}}}}
+        for mode, content in (("full", {**full, "review": g}), ("overlay", ov(base={**full, "starter": {"template": "air"}}))):   # 整份的图、自带底图里不许带
+            r = self.req("platform-admin", "PUT", self.url("/draft"), json={"draft_rev": self.rev(), "mode": mode, "content": content})
+            self.assertEqual((r.status_code, [x["code"] for x in r.json()["detail"]]), (422, ["bad_review"]), mode)
+        v = self.publish(ov(review=g, assets={"hide": ["v1"]}))                                      # 隐藏了的：右栏不列，也不数
+        self.assertNotIn("review_pending", [i["code"] for i in v["issues"]])
 
     def test_convert_file_then_edit_and_publish(self):
         prev = lambda s: self.ok(self.req("platform-admin", "GET", self.url(f"/preview?source={s}")))

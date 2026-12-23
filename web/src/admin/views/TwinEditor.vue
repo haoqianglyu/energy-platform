@@ -43,8 +43,8 @@ import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twi
 import { notesOf, areasOf } from '@/twin/marks.js'
 import { openPort, fixKey, setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
 import { starterState, buildStarter } from '../twin-editor/starter.js'
-import { airState, buildAir, airLost, airIds, airGuess, airReview } from '../twin-editor/starter-air.js'
-import { withGuesses, reviewList, confirmReview, dropReview, pruneReview } from '../twin-editor/review.js'
+import { airState, buildAir, airLost, airIds, airGuess, airReview, guessedMeters } from '../twin-editor/starter-air.js'
+import { withGuesses, reviewList, tidyReview, confirmReview, dropReview, pruneReview } from '../twin-editor/review.js'
 import ReviewList from '../twin-editor/ReviewList.vue'
 import StarterAirDialog from '../twin-editor/StarterAirDialog.vue'
 import StarterDialog from '../twin-editor/StarterDialog.vue'
@@ -79,7 +79,7 @@ const user = () => me.value?.username
 const tpls = shallowRef(null), points = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value, isCold(applied.value))), types = computed(() => typesOf(tpls.value))
 // 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
 const own = shallowRef(null)
-const applied = computed(() => auto.value && applyOverlay(auto.value, withGuesses(h.value.present), types.value))   // 猜的绑定只叠在画面上，不进草稿的 bindings
+const applied = computed(() => auto.value && applyOverlay(auto.value, preview.value ? h.value.present : withGuesses(h.value.present), types.value))   // 猜的绑定只在编辑时叠在画面上，不进草稿的 bindings；预览（2D / 3D）和客户看到的一样，不叠
 // 图上的示意图元（改动层 assets.add 里、合并后真画出来的）
 const added = computed(() => { const on = new Set((applied.value?.devices || []).map((d) => d.id)); return addedOf(h.value.present).map((a) => a.id).filter((id) => on.has(id)) })
 const isEl = (id) => added.value.includes(id)
@@ -168,8 +168,8 @@ async function load() {
     const pub = !d.content && s.published ? { mode: s.published.mode, content: s.published.mode === 'overlay' ? await api.twinExport(sid, { source: 'published' }) : {} } : null
     const o = openOverlay(d, pub)
     auto.value = a.layout; seenLay.value = null; loadSeen(s); hasDraft.value = !!d.content; since.value = null; savedAt.value = 0; baseSeq.value = s.published?.seq ?? null
-    mark.value = null; h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
-    const lv = o.editable && local.read(sid, user()), sameBase = lv && sameOverlay(lv.overlay.base ?? null, h.value.present.base ?? null), lc = sameBase && { ...lv, overlay: opened(lv.overlay) }   // 旧副本里没写编号的管道也补上
+    mark.value = null; h.value = initHistory(tidyReview(o.overlay) || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
+    const lv = o.editable && local.read(sid, user()), sameBase = lv && sameOverlay(lv.overlay.base ?? null, h.value.present.base ?? null), lc = sameBase && { ...lv, overlay: tidyReview(opened(lv.overlay)) }   // 旧副本里没写编号的管道也补上
     if (lc && sameOverlay(lc.overlay, h.value.present)) local.clear(sid, user())
     // 这个框不能点外面 / Esc 关掉（must）：关掉后一改就会用新内容盖掉这份副本，上次的改动就无声丢了，所以只给两个明确的选择
     else if (lc) ask.value = { must: true, title: '有上次没保存上的改动', text: `上次（${shortTime(lc.at)}）有 ${lc.count} 处改动没保存上，要恢复吗？`, acts: [
@@ -549,6 +549,8 @@ function onBind(id, key, to) {
   if (!editing.value) return
   const r = bindRows(devOf(id) || {}, tpls.value, auto.value, h.value.present, points.value)?.find((x) => x.key === key), p = points.value?.find((x) => x.ref === to)
   if (!r) return
+  const rk = `bind:${id}.${key}`, guess = h.value.present.review?.[rk]
+  if (guess && to == null) { rvDrop(rk); return }   // 解除的是系统猜的那个：等同「先不绑」
   act(setBinding(h.value.present, auto.value, id, key, to, r.extra && p ? { label: p.name || p.key, unit: p.unit } : undefined), `${to === null ? '解除绑定' : '绑点位'} ${nameOf(id)}`)
   say(to === null ? `已解除 ${r.label} 的绑定` : to === undefined ? `${r.label} 已恢复自动绑定` : `${r.label} 已绑到 ${p ? `${p.device_name} ${p.name || p.key}` : to}`)
 }
@@ -651,11 +653,11 @@ const airOpen = ref(false), air = computed(() => (editing.value ? airState(appli
 const airBuild = (params, guessed) => buildAir({ layout: auto.value, auto: auto.value }, params, { guessed, types: types.value, points: points.value || [], newId: airIds((auto.value?.devices || []).map((d) => d.id)) })
 // 会丢掉的手工改动：和「用上次的答案刚生成出来」的样子比；没生成过就和空改动层比
 const airGone = computed(() => { if (!airOpen.value) return []; const s = h.value.present.starter
-  return airLost(h.value.present, s?.template === 'air' ? airBuild(s.params).overlay : null) })
+  return airLost(h.value.present, s?.template === 'air' ? airBuild(s.params, guessedMeters(s.params, airGuess(auto.value))).overlay : null) })
 function onAir(params) {
   airOpen.value = false
   if (!air.value.ok) return
-  const g = airGuess(auto.value), guessed = new Set(params.outlets.filter((w) => g.outlets.some((x) => x.meter === w.meter && x.name === w.name)).map((w) => w.meter))
+  const g = airGuess(auto.value), guessed = guessedMeters(params, g)
   const r = airBuild(params, guessed), rv = airReview(applyOverlay(auto.value, r.overlay, types.value), params, r, g, points.value || [])
   if (Object.keys(rv).length) r.overlay.review = rv
   const more = [r.skipped, ...r.notes].filter(Boolean)

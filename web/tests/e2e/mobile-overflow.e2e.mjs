@@ -227,7 +227,7 @@ const twinCheck = (page, mode) => page.evaluate((mode) => {
       const h = node.querySelector(':scope > .tw-hit').getBoundingClientRect()
       // 外扩 3 的余量：.tw-hit 四周本来就各缩了 2。罐的读数行外扩 5：字宽是估算的（tw()），390 宽时「0.6xx MPa(G) 实测」
       // 实际比估算宽，左边超出占位框 2 px（老样子，390 的输出按要求不动；不压别的东西，见 ④）
-      const m = t.classList.contains('tw-val') && node.classList.contains('tw-t-tank') ? 5 : 3
+      const m = t.classList.contains('tw-drop-t') ? 26 : t.classList.contains('tw-val') && node.classList.contains('tw-t-tank') ? 5 : 3   // 总管下面的压降往进口那头伸，故意伸出占位（twin/fit.js 给它留了地方；压没压到别的看 ④ 和 twin-fit）
       if (mode !== 'font' && (r.left < h.left - m || r.right > h.right + m || r.top < h.top - m || r.bottom > h.bottom + m)) bad.push(`字出了 ${node.dataset.id} 的占位框：「${t.textContent.trim().slice(0, 12)}」`)
       boxes.push({ id: node.dataset.id, r, s: t.textContent.trim().slice(0, 12) })
     }

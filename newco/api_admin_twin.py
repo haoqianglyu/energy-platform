@@ -383,6 +383,8 @@ def _shape(content: dict, mode: str | None, st: dict) -> str:
             bad += _base_bad(content["base"])
     if got == "overlay":
         bad += [_issue("error", "bad_review", m, p) for p, m in twin_store.review_issues(content)]
+    whole = [("", content)] if got == "full" else [("base.", content["base"])] if isinstance(content.get("base"), dict) else []
+    bad += [_issue("error", "bad_review", "待核对和向导的答案只能写在改动层里，整份的图不能带", p + k) for p, doc in whole for k in twin_store.EDITOR_ONLY if k in doc]
     if bad:
         raise ApiError(422, bad, "twin_invalid")
     return got
@@ -423,8 +425,11 @@ def _band_ok(b) -> bool:
 
 def _pending(content: dict) -> tuple[int, int]:
     """还没核对的：(总数, 其中绑定数)。"""
-    rv = content.get("review")
-    return (len(rv), len(twin_store.guessed(content))) if isinstance(rv, dict) else (0, 0)
+    rv, assets = content.get("review"), content.get("assets")
+    hide = assets.get("hide") if isinstance(assets, dict) else None
+    gone = tuple(f"{x}." for x in hide if isinstance(x, str)) if isinstance(hide, list) else ()   # 隐藏了的图元：图上没有，右栏也不列
+    ks = [k for k in rv if isinstance(k, str) and not (k.partition(":")[2] + ".").startswith(gone or "\0")] if isinstance(rv, dict) else []
+    return len(ks), sum(k.startswith("bind:") for k in ks)
 
 
 def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> dict:

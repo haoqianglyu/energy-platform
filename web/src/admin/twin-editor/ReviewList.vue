@@ -14,6 +14,7 @@ const title = (r) => (r.kind === 'bind' ? `${r.dev.name}${props.labels[r.k] || r
   : r.kind === 'asset' ? `${r.dev.name} → ${r.dev.template === 'dryer.adsorption' ? '吸附式' : r.dev.template === 'dryer.refrigerated' ? '冷冻式' : ''}图元` : r.pipe.bypass ? '旁通接在干燥机两头' : '这根管道的接法')
 function step(d) { const i = props.rows.findIndex((r) => r.k === cur.value?.k), n = props.rows[i + d]; if (n) emit('pick', n.k) }
 function key(e) {
+  if (e.repeat && e.key === 'Enter') return e.preventDefault()   // 按住回车不会一口气全确认掉
   if (e.isComposing || e.target.closest?.('button') && e.key === 'Enter') return   // 焦点在按钮上：回车就是按那个按钮
   if (e.key === 'ArrowDown' || e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') step(-1); else if (e.key === 'Enter' && cur.value) emit('ok', cur.value.k); else return
   e.preventDefault(); e.stopPropagation()
@@ -25,6 +26,7 @@ defineExpose({ focus: () => root.value?.focus({ preventScroll: true }) })
 <template>
   <section ref="root" tabindex="0" class="flex max-h-[46%] flex-none flex-col border-b outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" aria-label="待核对" data-testid="twin-review" @keydown="key">
     <h3 class="flex items-baseline gap-2 px-4 pb-1.5 pt-3 text-sm font-semibold">待核对 {{ rows.length }}<span class="ml-auto text-xs font-normal text-muted-foreground">↵ 对 · ↑↓ 换一条</span></h3>
+    <span class="sr-only" role="status" data-testid="twin-review-say">{{ cur ? `第 ${cur.n} 条，${title(cur)}${cur.kind === 'bind' ? `，现在读数 ${val(by.get(cur.ref))}` : ''}` : '' }}</span>
     <ul class="min-h-0 flex-1 overflow-y-auto px-3 pb-3 text-[13px]">
       <li v-for="r in rows" :key="r.k" :data-k="r.k" class="mt-1.5 cursor-pointer rounded-lg border px-2.5 py-2" :class="cur?.k === r.k && '[border-color:var(--ui-review)] [background:var(--ui-review-soft)]'" :aria-current="cur?.k === r.k" @click="emit('pick', r.k)">
         <div class="flex items-start gap-2"><span class="mt-px grid size-[18px] flex-none place-items-center rounded-full text-[11px] font-semibold text-white [background:var(--ui-review)] dark:text-black">{{ r.n }}</span>

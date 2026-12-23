@@ -13,9 +13,9 @@ const toasts = vi.hoisted(() => [])
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign((m) => toasts.push(m), { success: (m) => toasts.push(m), error: (m) => toasts.push(m), dismiss() {} }) }))
 import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA, renameNode, moveNode } from '../src/admin/twin-editor/model.js'
-import { airGuess, airPrefill, airLost, airIds, buildAir } from '../src/admin/twin-editor/starter-air.js'
+import { airGuess, airPrefill, airLost, airIds, buildAir, guessedMeters } from '../src/admin/twin-editor/starter-air.js'
 import { freeze2D } from '../src/twin/state.js'
-import { reviewList, confirmReview, dropReview, pruneReview, withGuesses, parseKey } from '../src/admin/twin-editor/review.js'
+import { reviewList, confirmReview, dropReview, tidyReview, pruneReview, withGuesses, parseKey } from '../src/admin/twin-editor/review.js'
 import '../src/admin/views/TwinEditor.vue'
 import Canvas from '../src/admin/twin-editor/Canvas.vue'
 
@@ -125,6 +125,28 @@ describe('编辑器里', () => {
     for (let i = 0; i < 4; i++) { $('twin-review').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await settle() }
     expect($('twin-review')).toBe(null); expect(ring()).toBe(0)
     await click('twin-undo'); expect($('twin-review').textContent).toContain('待核对 1')
+  })
+  const FPT = [['fm-a:flow_m3h', 12.4], ['fm-b:flow_m3h', 8.1]].map(([ref, value]) => ({ ref, device: ref.split(':')[0], device_name: ref.split(':')[0], key: 'flow_m3h', name: '流量', unit: 'm³/h', status: 'active', value, quality: 'GOOD', age_s: 1, measures: null }))
+  test('预览（2D）和客户看到的一样：没核对的不叠；回到编辑又看得到', async () => {
+    const cv = await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok')
+    const flow = () => !!document.querySelector('[data-testid=twin-mode]') && cv.props('layout').devices.find((d) => d.name === 'A 车间').points?.flow, mode = async (i) => { document.querySelectorAll('[data-testid=twin-mode] button')[i].click(); await settle() }
+    expect(flow()).toBeTruthy(); await mode(1); expect(flow()).toBeFalsy(); expect(cv.props('live')?.devices?.[cv.props('layout').devices.find((d) => d.name === 'A 车间').id]?.values || []).toEqual([]); await mode(0); expect(flow()).toBeTruthy()
+  })
+  test('只改出口名称不算核对过；在下拉里自己选的才算', async () => {
+    await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true')
+    const i = $('air-outlet-0').querySelector('input'); i.value = 'A 车间一层'; i.dispatchEvent(new Event('input')); await settle(); await click('twin-air-ok'); await click('twin-save')
+    const o = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(Object.values(o.review).filter((x) => x.ref === 'fm-a:flow_m3h')).toHaveLength(1); expect(JSON.stringify(o.bindings || {})).not.toContain('fm-a')
+    const g = airGuess(FULL); expect([...guessedMeters({ outlets: [{ name: 'x', meter: 'fm-a', picked: true }, { name: 'B 车间', meter: 'fm-b' }] }, g)]).toEqual(['fm-b'])
+  })
+  test('按住回车不会一口气全确认掉；换条时读屏能听到', async () => {
+    await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok')
+    const n = document.querySelectorAll('[data-testid=twin-review] li').length, key = async (k, repeat) => { $('twin-review').dispatchEvent(new KeyboardEvent('keydown', { key: k, repeat, bubbles: true, cancelable: true })); await settle() }
+    for (let i = 0; i < 5; i++) await key('Enter', true); expect(document.querySelectorAll('[data-testid=twin-review] li').length).toBe(n)
+    const s = $('twin-review-say').textContent; await key('ArrowDown'); expect($('twin-review-say').textContent).not.toBe(s); expect($('twin-review-say').textContent).toContain('第 2 条')
+  })
+  test('草稿里标着待核对、又写进了绑定（导入来的）：打开后绑定挪回标记里，改别的不会把标记弄丢', async () => {
+    const bad = { schema: OVERLAY_SCHEMA, bindings: { v1: { p: 'ai:x1' }, c1: { p_kw: 'm:p' } }, review: { 'bind:v1.p': { src: 'rule', conf: 'mid', ref: 'ai:x9' } } }, t = tidyReview(bad)
+    expect(t.bindings).toEqual({ c1: { p_kw: 'm:p' } }); expect(t.review['bind:v1.p'].ref).toBe('ai:x1'); expect(pruneReview(bad, { ...bad, title: 'x' }).review).toBeTruthy(); expect(tidyReview({ schema: 'x' })).toEqual({ schema: 'x' })
   })
   test('手画过管道的图：按钮点不了，说明原因', async () => {
     await open(FOUR, { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [] } }); expect($('twin-air-btn').disabled).toBe(true); expect(document.getElementById('twin-air-why').textContent).toContain('先撤销或清掉再生成')

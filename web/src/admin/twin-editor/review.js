@@ -39,6 +39,15 @@ export function confirmReview(ov, k) {
   if (p?.kind === 'bind' && r.ref) ((o.bindings ??= {})[p.id] ??= {})[p.key] = r.ref
   return without(o, k)
 }
+/** 载入草稿时：标着待核对、却已经写进 bindings 的（导入或接口写进来的），挪回 review 的 ref，免得随手一改就变成真绑定 */
+export function tidyReview(ov) {
+  const ks = Object.keys(ov?.review || {}).filter((k) => { const p = parseKey(k); return p?.kind === 'bind' && own(ov.bindings?.[p.id], p.key) })
+  if (!ks.length) return ov
+  const o = clone(ov)
+  for (const k of ks) { const p = parseKey(k), v = o.bindings[p.id][p.key], ref = typeof v === 'string' ? v : v?.point; if (ref) o.review[k].ref = ref; delete o.bindings[p.id][p.key]; if (!Object.keys(o.bindings[p.id]).length) delete o.bindings[p.id] }
+  if (!Object.keys(o.bindings).length) delete o.bindings
+  return o
+}
 /** 「先不绑」：不写绑定，只去掉标记（按没接数据画） */
 export const dropReview = (ov, k) => (own(ov?.review, k) ? without(clone(ov), k) : ov)
 /** 人手改过的那一项自动去掉标记：绑定动过、换过模板、改过名、管道改过 / 删过、图元删了。act() 每一步都过一遍 */
@@ -50,7 +59,7 @@ export function pruneReview(prev, next) {
     const p = parseKey(k); if (!p) return true
     if (p.kind === 'pipe') return p0.get(p.id) !== p1.get(p.id)
     if (a0.has(p.id) && !a1.has(p.id)) return true
-    if (p.kind === 'bind') return J(prev.bindings?.[p.id]?.[p.key]) !== J(next.bindings?.[p.id]?.[p.key]) || own(next.bindings?.[p.id], p.key)
+    if (p.kind === 'bind') return J(prev.bindings?.[p.id]?.[p.key]) !== J(next.bindings?.[p.id]?.[p.key]) 
     const of = (o, a) => J([o.assets?.patch?.[p.id]?.template, o.assets?.patch?.[p.id]?.name, a.get(p.id)?.template, a.get(p.id)?.name])
     return of(prev, a0) !== of(next, a1)
   })

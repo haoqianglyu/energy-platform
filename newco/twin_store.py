@@ -73,6 +73,7 @@ def build(version: dict, base, fix, found: list | None = None) -> dict:
         doc = copy.deepcopy(content)
     else:
         raise ValueError(f"已发布的布局 mode 不认识：{version.get('mode')!r}")
+    doc = _strip(doc, guessed(content))
     # hidden_ends 只认 apply 刚算出来的：整份（导入 / 手写）里带的一律丢掉，免得一个口永远不报 open_port
     topo = doc.get("topology")
     quiet = topo.pop("hidden_ends", None) if isinstance(topo, dict) else None
@@ -188,19 +189,37 @@ def _forget(doc: dict, hidden: set) -> None:
         v3["shots"] = out
 
 
-REVIEW_KEY = re.compile(r"(bind|asset|pipe):(\S{1,200})")
-REVIEW_MAX, WHY_MAX = 500, 200
+REVIEW_KEY = re.compile(r"bind:[^\s.][^\s]*\.[^\s.]+|(asset|pipe):\S+")
+REVIEW_MAX, WHY_MAX, KEY_MAX = 500, 200, 210
+EDITOR_ONLY = ("review", "starter")   # 只给编辑器用的两段：出布局时一律去掉
 
 
-def guessed(overlay) -> list[tuple[str, str]]:
-    """review 里还没核对的绑定：[(图元 id, 测点 key)]。写法 bind:<图元>.<测点>，图元编号里可以有点、测点 key 里没有。"""
-    rv = overlay.get("review") if isinstance(overlay, dict) else None
-    out = []
-    for k in rv if isinstance(rv, dict) else ():
-        aid, dot, key = k[5:].rpartition(".") if isinstance(k, str) and k.startswith("bind:") else ("", "", "")
-        if dot and aid and key:
-            out.append((aid, key))
-    return out
+def guessed(doc) -> set[str]:
+    """review 里还没核对的绑定：{"图元.测点"}（小写）。整段比，不拆：图元编号、测点 key 里都可能有点；大小写写岔了的也算标了。"""
+    rv = doc.get("review") if isinstance(doc, dict) else None
+    return {k[5:].strip().casefold() for k in (rv if isinstance(rv, dict) else ()) if isinstance(k, str) and k.startswith("bind:")}
+
+
+def _unbind(binds: dict, marks: set[str]) -> None:
+    for aid in list(binds) if marks else ():
+        if isinstance(binds[aid], dict):
+            for key in [k for k in binds[aid] if f"{aid}.{k}".casefold() in marks]:
+                binds[aid].pop(key)
+            if not binds[aid]:
+                binds.pop(aid)
+
+
+def _strip(doc: dict, marks: set[str]) -> dict:
+    """整份文档（schema 2 / 旧格式）：没核对的摘掉，编辑器用的两段去掉。改动层合并出来的也过一遍（自带底图里可能带着）。"""
+    marks = marks | guessed(doc)
+    if isinstance(doc.get("bindings"), dict):
+        _unbind(doc["bindings"], marks)
+    for d in doc["devices"] if isinstance(doc.get("devices"), list) else ():
+        if isinstance(d, dict) and isinstance(d.get("points"), dict):
+            d["points"] = {k: v for k, v in d["points"].items() if f"{d.get('id')}.{k}".casefold() not in marks}
+    for k in EDITOR_ONLY:
+        doc.pop(k, None)
+    return doc
 
 
 def review_issues(overlay: dict) -> list[tuple[str, str]]:
@@ -213,7 +232,7 @@ def review_issues(overlay: dict) -> list[tuple[str, str]]:
     if not isinstance(rv, dict) or len(rv) > REVIEW_MAX:
         return [*out, ("review", f"要是对象，最多 {REVIEW_MAX} 条")]
     for n, (k, r) in enumerate(rv.items(), 1):   # 只写第几条，不写内容（同 apply 的问题项）
-        ok = (REVIEW_KEY.fullmatch(k) and isinstance(r, dict) and r.get("src") in ("rule", "ai") and r.get("conf") in ("high", "mid", "low", "chosen")
+        ok = (REVIEW_KEY.fullmatch(k) and len(k) <= KEY_MAX and k.isprintable() and isinstance(r, dict) and r.get("src") in ("rule", "ai") and r.get("conf") in ("high", "mid", "low", "chosen")
               and (r.get("why") is None or (isinstance(r["why"], str) and len(r["why"]) <= WHY_MAX))
               and (isinstance(r.get("ref"), str) and twin_site.POINT_RE.fullmatch(r["ref"]) if k.startswith("bind:") else r.get("ref") is None))
         if not ok:
@@ -335,12 +354,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         if not cur:
             binds.pop(k)
     # 还没核对的绑定（review）一律当没绑：客户那边按「没接数据」画，不把猜的数给客户看。编辑器把猜的测点只写在 review 的 ref 里，
-    # 这里再挡一道：手写、导入的改动层把猜的直接写进 bindings、只打了标记的，也不生效
-    for aid, key in guessed(ov):
-        if isinstance(binds.get(aid), dict) and key in binds[aid] and isinstance((ov.get("bindings") or {}).get(aid), dict) and key in ov["bindings"][aid]:
-            binds[aid].pop(key)
-            if not binds[aid]:
-                binds.pop(aid)
+    # 这里再挡一道：只要打着标记，不管绑定写在改动层、自带底图还是自动底图里，都不生效
+    _unbind(binds, guessed(ov) | guessed(own))
 
     # 底图变了（设备没了、型号换了模板）以后，改动层里嵌套的引用也逐项忽略，不让 compile_site 报 error 整份退回（§4.3）
     tpl = {a["id"]: _tpl(T, a) for a in assets if isinstance(a.get("id"), str)}

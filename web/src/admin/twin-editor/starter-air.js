@@ -170,7 +170,7 @@ export function airLost(now, was) {
   add('删掉的图元', [...b.keys()].filter((id) => !a.has(id)).length, '个')
   add('改名称、模板、压力带', keyDiff(now?.assets?.patch, was?.assets?.patch) + [...a].filter(([id, x]) => b.has(id) && J(x) !== J(b.get(id))).length, '处')
   if (J(now?.assets?.hide || []) !== J(was?.assets?.hide || [])) out.push('隐藏 / 恢复的设备')
-  add('改绑定', keyDiff(now?.bindings, was?.bindings), '台')
+  add('绑定（包括核对过的）', keyDiff(now?.bindings, was?.bindings), '台')
   const ps = (o) => Object.fromEntries((o?.topology?.pipes || []).map((p) => [p.id, p]))
   add('改管道', keyDiff(ps(now), ps(was)), '根'); add('手工走线', n(v(now).pipes), '根')
   add('文字和区域框', (v(now).notes?.length || 0) + (v(now).areas?.length || 0), '个')
@@ -181,6 +181,8 @@ export function airLost(now, was) {
 /** 生成用的编号：按顺序给（m-ga000001…），同样的答案每次生成出一样的结果，才比得出生成后人手改了什么 */
 export function airIds(taken = []) { const has = new Set(taken); let i = 0; return () => { let id; do id = `m-ga${String(++i).padStart(6, '0')}`; while (has.has(id)); return id } }
 
+/** 哪几台流量计是系统猜着放上去的（人在下拉里自己选的不算；只改出口名称不算核对过） */
+export const guessedMeters = (params, g) => new Set(params.outlets.filter((w) => w.meter && !w.picked && g.outlets.some((x) => x.meter === w.meter)).map((w) => w.meter))
 const only = (l) => (l.length === 1 ? l[0] : null), said = (p) => [p.name, p.key, p.device_name].filter(Boolean).join(' ')
 /** 生成以后还要人核对的地方（写进 review）：向导里照系统建议没动过的、按名称猜的测点、旁通的位置。
  *  标准 key 完全对得上的由自动底图直接绑，不在这里。layout：生成后的布局；r：buildAir 的返回；g：airGuess 的返回 */
@@ -198,7 +200,7 @@ export function airReview(layout, params, r, g, points = []) {
   const dew = only(free.filter((p) => /露点|dew/i.test(said(p)))), dryers = at('dryer')
   bind(only(dryers.filter((d) => d.template === 'dryer.adsorption')) || only(dryers), 'dew_c', dew, 'mid', '本站只有一个露点')
   // 出口流量计：向导里照建议没改的
-  for (const [i, w] of params.outlets.entries()) { const s = g.outlets.find((x) => x.meter === w.meter), id = r.outlets?.[i]; if (w.meter && s && s.name === w.name && r.flows?.[id]) out[`bind:${id}.flow`] = { src: 'rule', conf: s.conf, why: s.why, ref: r.flows[id] } }
+  for (const [i, w] of params.outlets.entries()) { const s = g.outlets.find((x) => x.meter === w.meter), id = r.outlets?.[i]; if (w.meter && s && !w.picked && r.flows?.[id]) out[`bind:${id}.flow`] = { src: 'rule', conf: s.conf, why: s.why, ref: r.flows[id] } }
   for (const d of params.dryers) { const s = d.id && g.dryers.find((x) => x.id === d.id && x.kind === d.kind); if (s && s.conf !== 'high' && devs.some((x) => x.id === d.id)) out[`asset:${d.id}`] = { src: 'rule', conf: s.conf, why: s.why } }
   const by = layout?.topology?.pipes?.find((p) => p.bypass); if (by) out[`pipe:${by.id}`] = { src: 'rule', conf: 'chosen', why: '默认接在干燥机组两头，过滤器不在旁通里' }
   return out

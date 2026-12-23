@@ -61,7 +61,7 @@ const TIP = 'rounded-md border border-dashed px-1.5 py-0.5 text-xs [border-color
             <div class="flex items-center gap-2"><div :class="SEG" role="radiogroup" aria-label="出口几路"><button v-for="x in num(MAX_OUT, 1)" :key="x.v" type="button" role="radio" :aria-checked="q.outlets.length === x.v" :class="B(q.outlets.length === x.v)" :data-testid="`air-out-${x.v}`" @click="setOutlets(x.v)">{{ x.t }}</button></div>路<span v-if="!again && g.outlets.length" :class="TIP">建议 · 按流量计名称</span></div>
             <div v-for="(o, i) in q.outlets" :key="i" class="flex flex-wrap items-center gap-2" :data-testid="`air-outlet-${i}`">
               <Input v-model="o.name" class="h-8 w-40 max-sm:h-10 max-sm:flex-1" maxlength="40" :aria-label="`第 ${i + 1} 路名称`" />
-              <Select v-if="meters.length" :model-value="o.meter || NONE" @update:model-value="(v) => (o.meter = v === NONE ? null : v)">
+              <Select v-if="meters.length" :model-value="o.meter || NONE" @update:model-value="(v) => { o.meter = v === NONE ? null : v; o.picked = true }">
                 <SelectTrigger class="h-8 w-52 max-sm:w-full" :aria-label="`第 ${i + 1} 路的流量计`"><SelectValue /></SelectTrigger>
                 <SelectContent><SelectItem :value="NONE">没有流量计</SelectItem><SelectItem v-for="m in free(o)" :key="m.device" :value="m.device">{{ m.name || m.device }}</SelectItem></SelectContent></Select>
             </div></div></div>
