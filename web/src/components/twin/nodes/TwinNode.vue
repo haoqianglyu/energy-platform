@@ -18,14 +18,15 @@ import Vent from './Vent.vue'
 import Pump from './Pump.vue'
 import Flowmeter from './Flowmeter.vue'
 
-const props = defineProps({ x: { type: Object, required: true }, o: { type: String, default: 'h' }, selected: Boolean })
+const props = defineProps({ x: { type: Object, required: true }, o: { type: String, default: 'h' }, selected: Boolean, held: Boolean })   // held：连不上平台、画的是最后一包读数
 const emit = defineEmits(['select'])
 // 有专门图元的类型（和 state.js 的 DRAWN_TYPES 一致）；x.card 为真的一律按通用卡片画；坐标式图的泵 / 流量计按 x.kind
 const NODES = { compressor: Compressor, tank: Tank, filter: Filter, dryer: Dryer, header: Header, workshop: Workshop,
   controller: Controller, sensor: Sensor, regulator: Regulator, vent: Vent, pump: Pump, fm: Flowmeter }
 const sel = () => emit('select', props.x.dev.id)
 const onKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel() } }
-const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}${stLabel(x.v.label) ? '：' + stLabel(x.v.label) : ''}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? `，${SEV_NAME[x.alarm.severity] || ''}告警：${x.alarm.title}` : ''}`
+const lastOf = (x) => (x.pv?.value == null && x.pv?.last?.value != null ? `，上次 ${fmtVal({ ...x.pv, value: x.pv.last.value })} ${x.pv.unit || ''}` : '')
+const label = (x) => `${props.held ? '最后读数，' : ''}${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}${stLabel(x.v.label) ? '：' + stLabel(x.v.label) : ''}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${lastOf(x)}${x.alarm ? `，${SEV_NAME[x.alarm.severity] || ''}告警：${x.alarm.title}` : ''}`
 </script>
 
 <template>

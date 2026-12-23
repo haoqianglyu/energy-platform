@@ -7,6 +7,7 @@ import { describe, test, expect, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
+import { noteW } from '@/components/twin/nodes/common.js'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { simStation } from '@/twin/sim.js'
@@ -251,7 +252,7 @@ test.each(['h', 'v'])('过滤器压差、车间流量绑上以后图上出读数
   }
   const [f, ws] = await text({ state: 'MEASURED', label: '实测', values: [V('dp', '压差', 'kPa', 6)] })
   expect(f).toContain('6.0 kPa'); expect(f).not.toContain('无测点'); expect(ws).toContain('120.0')
-  expect((await text({ state: 'OFFLINE', label: '离线', values: [V('dp', '压差', 'kPa', null, 'STALE')] }))[0]).toContain('离线')
+  expect((await text({ state: 'OFFLINE', label: '离线', values: [V('dp', '压差', 'kPa', null, 'STALE')] }))[0]).toContain('断数')
   const none = { state: 'NO_POINT', label: '无测点', values: [] }
   expect((await text(none))[0]).toBe('过滤器')
   // 车间：没读到写状态，不写「— m³/h」；上千的不带小数
@@ -260,7 +261,7 @@ test.each(['h', 'v'])('过滤器压差、车间流量绑上以后图上出读数
   expect((await text(none, { state: 'MEASURED', label: '实测', values: [V('flow', '用气流量', 'm³/h', 12000)] }))[1]).toMatch(/12000\s*m³/)
   // 断连后的长状态字截断，不出占位框
   const cut = maskStale({ devices: { f1: { state: 'MEASURED', label: '实测', values: [V('dp', '压差', 'kPa', 6)] } } }, 125000).devices.f1
-  const long = (await text(cut))[0]; expect(long).toContain('离线'); expect(long).toContain('…')
+  expect((await text(cut))[0]).toContain('断数')
 })
 
 // #232 Opus 第 1 轮：读数一个字都不能少；有告警时这一行写告警、读数看侧栏（同单读数传感器）
@@ -278,10 +279,10 @@ test.each(['h', 'v'])('过滤器读数不截断；有告警写告警（%s）', a
   // 没读到：原因要看得见，放不下先去掉测点名
   for (const [name, tag] of [['1# 精密过滤器', 'FL-101'], ['空压站后置精密过滤器', 'FLT-1001']]) {
     expect(seen(await node(name, tag, null, undefined, '压差 断线')), name).toContain('断线')
-    expect(seen(await node(name, tag, null, undefined, '离线')), name).toContain('离线')
+    expect(seen(await node(name, tag, null, undefined, '离线')), name).toContain('断数')
   }
   const cut = await node('空压站后置精密过滤器', 'FLT-1001', null, undefined, '离线（数据中断 125 s）')
-  expect(seen(cut)).toContain('离线（'); expect(cut.find('.tw-st title').text()).toBe('离线（数据中断 125 s）')
+  expect(seen(cut)).toContain('断数')
   const a = await node('过滤器', 'F-1', 6, { severity: 'critical', title: '压差高' })
   expect(a.find('.tw-st.tw-al').text()).toContain('严重'); expect(a.text()).not.toContain('kPa')
 })
@@ -312,7 +313,7 @@ describe('横卡：名字、状态、一个数', () => {
   test('估算的数前面有「≈」；没读到不写「— kW」', async () => {
     expect(seen(await draw({}, { state: 'LOAD', label: '运行加载', values: kw(30.2, 'estimated') }))).toContain('≈30.2')
     const off = seen(await draw({}, { state: 'OFFLINE', label: '离线', values: kw(null, 'measured', 'STALE') }))
-    expect(off).toContain('离线'); expect(off).not.toMatch(/kW|—/)
+    expect(off).toContain('断数'); expect(off).not.toMatch(/kW|—/)
   })
   test('告警三级：严重写「告警」+ 原因，警告写「警告」+ 原因；提示级状态照旧、不写原因', async () => {
     const at = (severity) => draw({}, { state: 'LOAD', label: '运行加载', values: kw(30.2), alarm: { severity, title: '超温' } })
@@ -323,7 +324,7 @@ describe('横卡：名字、状态、一个数', () => {
 })
 
 // 断数、离线、断线：状态字短写，原因放第二行；不出卡片、不压名字（#354 Opus 第 1 轮）
-test.each([['数据中断', null, 125000], ['离线（未接入）', '离线（未接入）'], ['状态未知', '状态未知'], ['用气流量 断线', '用气流量 断线'], ['长告警', '停机', 0, 'critical'], ['提示', '离线（未接入）', 0, 'info']])('横卡的状态字不出卡片、不压名字：%s', async (_, label, cut, sev) => {
+test.each([['数据中断', null, 125000], ['状态未知', '状态未知'], ['用气流量 断线', '用气流量 断线'], ['长告警', '停机', 0, 'critical'], ['提示', '离线', 0, 'info']])('横卡的状态字不出卡片、不压名字：%s', async (_, label, cut, sev) => {
   const layout = { devices: [['c1', 'compressor', '1# 空压机'], ['d1', 'dryer', '冷干机'], ['ws', 'workshop', '用气车间']].map(([id, type, name]) => ({ id, type, name, has_points: true, points: { p: 'x' } })), links: [['c1', 'd1'], ['d1', 'ws']] }
   const live = { devices: Object.fromEntries(layout.devices.map((d) => [d.id, { state: label ? 'OFFLINE' : 'RUN', label: label || '运行', values: [V('p', '功率', 'kW', label ? null : 30)], alarm: sev && { severity: sev, title: `${d.name}排气温度过高` } }])) }
   w = mount(TwinProcess2D, { props: { layout, live: cut ? maskStale(live, cut) : live, orient: 'h' } }); await flushPromises()
@@ -332,15 +333,15 @@ test.each([['数据中断', null, 125000], ['离线（未接入）', '离线（�
     const left = W / 2 - 23 - tw(seen(st))
     expect(left, d.id).toBeGreaterThanOrEqual(+nm.attributes('x') + tw(seen(nm), 13))
     expect(seen(nm), d.id).toBe(d.name)   // 名字一个字不少
-    const note = n.find('.tw-note'); if (note.exists()) expect(tw(seen(note)), d.id).toBeLessThanOrEqual(W - 24)
-    if (sev === 'critical') { expect(seen(note)).toMatch(/^(离线|停机) · 排气|^排气/); expect(seen(note)).not.toContain(d.name) }
+    const note = n.find('.tw-note'); if (note.exists()) expect(noteW(seen(note)), d.id).toBeLessThanOrEqual(W - 20)
+    if (sev === 'critical') { expect(seen(note)).toMatch(/^(断数|停机) · 排气|^排气/); expect(seen(note)).not.toContain(d.name) }
   }
 })
 
 // 提示级告警只加标记，不顶掉状态和读数（#354 Opus 第 2 轮）
 test.each([
   ['h', 'v1', '低于下限', { state: 'LOW', label: '低于下限', values: [V('p', '压力', 'MPa(G)', 0.498)] }],
-  ['h', 'v1', '离线', { state: 'OFFLINE', label: '离线', values: [V('p', '压力', 'MPa(G)', null)] }],
+  ['h', 'v1', '断数', { state: 'OFFLINE', label: '离线', values: [V('p', '压力', 'MPa(G)', null)] }],
   ['h', 'f1', '6.0 kPa', { state: 'MEASURED', label: '实测', values: [V('p', '压差', 'kPa', 6)] }],
   ['v', 'c1', '停机', { state: 'STOP', label: '停机', values: [V('p_kw', '功率', 'kW', 0)] }],
 ])('提示级告警不顶掉状态和读数：%s %s %s', async (orient, id, want, d) => {
@@ -350,5 +351,5 @@ test.each([
   let n = await draw('info')
   expect(n.find('.tw-sev-info').exists()).toBe(true); expect(seen(n)).toContain(want)
   if (want === '低于下限') expect(seen(n)).toContain('0.498')   // 不写成 0.50（正好等于下限，看着矛盾）
-  if (want === '离线') { n = await draw('critical'); expect(seen(n)).toContain('离线 · 压'); expect(n.find('.tw-ic.tw-sev-critical').exists()).toBe(true) }
+  if (want === '断数') { n = await draw('critical'); expect(seen(n)).toContain('离线 · 压'); expect(n.find('.tw-ic.tw-sev-critical').exists()).toBe(true) }
 })

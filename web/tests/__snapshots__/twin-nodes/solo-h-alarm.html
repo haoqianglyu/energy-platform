@@ -1,20 +1,18 @@
 <svg class="tw2d tw2d-h" style="height: 246px;" viewBox="0 0 1000 246" preserveAspectRatio="xMidYMid meet" role="group" aria-label=" 工艺流程图">
 <defs>
-<marker id="tw-arr" class="tsc-air" viewBox="0 0 8 8" refX="6" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
-<path class="tsc-arrow" d="M0,0 L8,4 L0,8 Z">
-</path>
-</marker>
+<pattern id="tw-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+<rect class="tw-hatch-l" width="3.5" height="8">
+</rect>
+</pattern>
 </defs>
 <g>
-<path class="tsc-case tsc-air tsc-off" d="M218,106L314,106">
-</path>
-<path class="tsc-pipe tsc-air tsc-off" d="M218,106L314,106" marker-end="url(#tw-arr)">
+<path class="tsc-pipe tsc-air tsc-off tsc-unk" d="M218,106L314,106">
 </path>
 </g>
 <g>
 <path class="tsc-case tsc-air" d="M350,106L446,106">
 </path>
-<path class="tsc-pipe tsc-air" d="M350,106L446,106" marker-end="url(#tw-arr)">
+<path class="tsc-pipe tsc-air" d="M350,106L446,106">
 </path>
 <path class="tsc-flow" d="M350,106L446,106">
 </path>
@@ -22,7 +20,7 @@
 <g>
 <path class="tsc-case tsc-air" d="M578,106L674,106">
 </path>
-<path class="tsc-pipe tsc-air" d="M578,106L674,106" marker-end="url(#tw-arr)">
+<path class="tsc-pipe tsc-air" d="M578,106L674,106">
 </path>
 <path class="tsc-flow" d="M578,106L674,106">
 </path>
@@ -30,10 +28,48 @@
 <g>
 <path class="tsc-case tsc-air" d="M722,106L818,106">
 </path>
-<path class="tsc-pipe tsc-air" d="M722,106L818,106" marker-end="url(#tw-arr)">
+<path class="tsc-pipe tsc-air" d="M722,106L818,106">
 </path>
 <path class="tsc-flow" d="M722,106L818,106">
 </path>
+</g>
+<g class="tsc-chev tsc-air" aria-hidden="true">
+<g transform="translate(374,106) rotate(0)">
+<path class="e" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+<path class="w" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+</g>
+<g transform="translate(422,106) rotate(0)">
+<path class="e" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+<path class="w" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+</g>
+<g transform="translate(602,106) rotate(0)">
+<path class="e" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+<path class="w" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+</g>
+<g transform="translate(650,106) rotate(0)">
+<path class="e" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+<path class="w" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+</g>
+<g transform="translate(746,106) rotate(0)">
+<path class="e" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+<path class="w" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+</g>
+<g transform="translate(794,106) rotate(0)">
+<path class="e" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+<path class="w" d="M-2.2,-3.2L1.6,0L-2.2,3.2">
+</path>
+</g>
 </g>
 <text class="tw-zone" x="50" y="24">空压机</text>
 <text class="tw-zone" x="300" y="24">后处理</text>
@@ -135,15 +171,15 @@
 <title>警告 · 排气温度过高持续五分钟</title>警告 · 排气…</text>
 </g>
 </g>
-<g class="tw-node tw-t-workshop st-none" transform="translate(884,106)" data-id="ws" role="button" tabindex="0" aria-label="车间" aria-pressed="false">
+<g class="tw-node tw-t-workshop st-nopoint" transform="translate(884,106)" data-id="ws" role="button" tabindex="0" aria-label="车间：无测点" aria-pressed="false">
 <rect class="tw-hit" x="-64" y="-36" width="128" height="72" rx="10">
 </rect>
 <g>
 <rect class="tw-lift" x="-66" y="-26.5" width="132" height="56" rx="10">
 </rect>
-<rect class="tw-tile" x="-66" y="-28" width="132" height="56" rx="10">
+<rect class="tw-tile dashed" x="-66" y="-28" width="132" height="56" rx="10">
 </rect>
-<rect class="tw-accent st-" x="-61" y="-18" width="3" height="36" rx="1.5">
+<rect class="tw-accent st-nopoint" x="-61" y="-18" width="3" height="36" rx="1.5">
 </rect>
 <text class="tw-tag" x="-52" y="4.5">车间</text>
 </g>

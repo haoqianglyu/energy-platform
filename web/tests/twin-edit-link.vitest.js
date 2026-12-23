@@ -5,7 +5,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 
 const TW = vi.hoisted(() => ({ layout: null }))
-vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => false, useTwin: () => ({ layout: TW.layout, live: ref(null), error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
+vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => false, useTwin: () => ({ layout: TW.layout, live: ref(null), held: ref(null), outage: ref(null), error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
 vi.mock('vue-router', async (orig) => ({ ...(await orig()), useRoute: () => ({ query: {} }), useRouter: () => ({ replace: () => {} }) }))
 import ProcessCard from '@/components/twin/ProcessCard.vue'
 import Display from '@/views/Display.vue'

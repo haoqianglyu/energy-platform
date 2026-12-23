@@ -15,7 +15,7 @@ import { ref } from 'vue'
 
 // 看板「工艺流程 · 实时」卡片（ProcessCard）的数据源换成测试给的 layout / live（不连后端）；侧栏的曲线接口给空
 const TW = vi.hoisted(() => ({ layout: null, live: null }))
-vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => false, useTwin: () => ({ layout: TW.layout, live: TW.live, error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
+vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => false, useTwin: () => ({ layout: TW.layout, live: TW.live, held: TW.live, outage: ref(null), error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
 vi.mock('@/api/client.js', async (orig) => ({ ...(await orig()), getSeries: async () => ({ series: [] }), getHistory: async () => ({ points: [] }) }))
 import ProcessCard from '@/components/twin/ProcessCard.vue'
 
@@ -109,7 +109,7 @@ test('③ 状态不出英文：后端给的 UNKNOWN 显示「状态未知」（2
   }
 })
 
-test('⑤ 四种状态：颜色（st-* 类）+ 形状（实心圆 / 空心环 / 三角 / 圆 + 斜杠）+ 文字；没接数据的只写名字、虚线框', async () => {
+test('⑤ 四种状态：颜色（st-* 类）+ 形状（实心圆 / 空心方 / 三角 / 圆 + 斜杠）+ 文字；没接数据的只写名字、虚线框', async () => {
   const S = [['LOAD', '运行加载', 'run'], ['STOP', '停机', 'stop'], ['FAULT', '故障', 'alarm'], ['OFFLINE', '离线', 'offline']]
   const layout = { devices: [...S.map(([s], i) => ({ id: `c${i}`, type: 'compressor', tag: `C-0${i}`, name: `${i}# 空压机`, has_points: true })), { id: 'f1', type: 'filter', tag: 'F-01', name: '过滤器' }],
     links: [...S.map((_, i) => [`c${i}`, 'f1'])] }
@@ -117,28 +117,28 @@ test('⑤ 四种状态：颜色（st-* 类）+ 形状（实心圆 / 空心环 / 
   w = mount(TwinProcess2D, { props: { layout, live, orient: 'h' } })
   await flushPromises()
   const node = (id) => w.find(`.tw-node[data-id=${id}]`)
-  const SHAPE = { run: 'circle.f', stop: 'circle.r', alarm: 'path.f', offline: 'g.r path' }
+  const SHAPE = { run: 'circle.f', stop: 'rect.r', alarm: 'path.f', offline: 'g.r path' }
   S.forEach(([, , st], i) => {
     const n = node(`c${i}`)
     expect(n.classes(), st).toContain(`st-${st}`)
     expect(n.find(`.tw-ic.st-${st} ${SHAPE[st]}`).exists(), st).toBe(true)
-    expect(n.find('rect.tw-tile').classes('dashed'), st).toBe(st === 'offline')
+    expect(n.find('rect.tw-tile').classes('dashed'), st).toBe(false); expect(n.find('.tw-hatch').exists(), st).toBe(st === 'offline')   // 断数铺斜纹，虚线框只给没接数据的
   })
   expect(node('c0').text()).toContain('加载')
-  expect(node('c3').classes()).toContain('st-offline')   // CSS：.tw-node.st-offline{opacity:.75}
+  expect(node('c3').classes()).toContain('st-offline')
   const f = node('f1')   // 没有实时数据、本来就没有测点：虚线框 + 名字，不逐个写「无测点」，也不是「状态未知」
   expect(f.find('.tw-ic').exists()).toBe(false)
   expect(f.find('rect.tw-tile').classes()).toContain('dashed')
   expect(f.text()).toBe('过滤器')
   const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
-  expect(css).toMatch(/\.tw-node\.st-offline\{opacity:\.75\}/)
+  expect(css).toMatch(/\.tw2d-held \.tsc-flow\{display:none\}/)   // 整站断数：停掉流动，整图变淡
   expect(css).toMatch(/prefers-reduced-motion:reduce\)\{\.tsc-flow,\.tw-halo,\.tw-imp\{animation:none!important\}/)   // 系统减少动态效果：管道流动、告警光晕、泵叶轮都不动
 })
 
-test('② 图例只列本图用到的介质：空压站只有压缩空气；冷站只有冷冻 / 冷却水四种', async () => {
+test('② 图例只列本图用到的介质：空压站写有气 / 没气；冷站只有冷冻 / 冷却水四种', async () => {
   const media = (wr) => wr.findAll('.twl-pipe:not(.twl-idle)').map((x) => x.element.parentElement.textContent.trim())
   w = mount(TwinLegend, { props: { compact: true, layout: SITES['st-demo-01'] } })
-  expect(media(w)).toEqual(['压缩空气'])
+  expect(media(w)).toEqual([]); expect(w.text()).toContain('有气，箭头是流向')
   expect(w.text()).not.toContain('冷冻水')
   w.unmount()
   const { layout } = read('tests/fixtures/twin-chiller-01.json')

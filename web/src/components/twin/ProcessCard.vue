@@ -11,6 +11,7 @@ import { qualityOf, envNow } from '../../twin/quality.js'
 import TwinProcess2D from './TwinProcess2D.vue'
 import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
+import OutageBar from './OutageBar.vue'
 import Fresh from '../kd/Fresh.vue'
 import { adminUrl } from '../../admin/links.js'
 import { waterLegend } from '../../twin/state.js'
@@ -20,7 +21,7 @@ const Twin3D = defineAsyncComponent({
   loader: () => import('./Twin3D.vue'),
   onError(e, retry, fail) { console.warn('[twin3d] 3D 分包加载失败', e?.message || e); loadFailed.value = true; view.value = '2d'; fail() },
 })
-const { layout, live, error, stale, dataAt, retry } = useTwin()
+const { layout, live, held, outage, error, dataAt, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
@@ -67,7 +68,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
       <div class="min-w-0">
         <h2 class="flex flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug">工艺流程
           <span v-if="layout?.simulated" class="inline-flex h-[22px] items-center rounded-md border border-dashed border-warning/70 px-2 text-xs font-normal text-warning-ink" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测">模拟数据</span></h2>
-        <p class="mt-0.5 text-[13px] text-muted-foreground">{{ pending ? '等待接入 · 设备显示离线（未接入）' : `实时 · 2 s 刷新 · 点设备看详情` }}<template v-if="live && !pending"> · <Fresh :at="dataAt" missing empty="超过 1 小时没更新" /></template></p>
+        <p class="mt-0.5 text-[13px] text-muted-foreground">{{ pending ? '等待接入 · 设备显示离线（未接入）' : `${outage ? '' : '实时 · 2 s 刷新 · '}点设备看详情` }}<template v-if="live && !pending"> · <Fresh :at="dataAt" missing empty="超过 1 小时没更新" /></template></p>
       </div>
       <div class="ml-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
         <div v-if="can3D" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-[600px]:h-10" role="group" aria-label="视图" data-testid="twin-view-switch">
@@ -81,7 +82,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
       </div>
     </div>
     <div class="relative flex flex-col gap-2 px-5 pb-4 pt-3 max-[600px]:px-4">
-      <div v-if="stale" class="twin-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
+      <OutageBar v-if="outage" :outage="outage" :cleared="use3D" @retry="retry" />
       <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
       <p v-if="loadFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]" role="status" data-testid="twin-load-failed">3D 没加载出来（网络中断或版本已更新），已切换为 2D 工艺图；刷新页面可再试</p>
       <p v-else-if="glFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
@@ -90,11 +91,11 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
         <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border max-[1023px]:h-[min(72vh,560px)] max-[1023px]:min-h-[420px]">
           <Twin3D :key="quality.tier" :layout="layout" :live="live" :selected="sel" :theme="theme" :quality="quality" views @select="pick" @error="on3DError" @slow="on3DSlow" />
         </div>
-        <TwinProcess2D v-else-if="layout" :layout="layout" :live="live" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" />
+        <TwinProcess2D v-else-if="layout" :layout="layout" :live="held" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" />
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
         <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
       </div>
-      <TwinLegend class="border-t pt-2" compact :water="waterLegend(layout)" :layout="layout" :live="live" :is3d="use3D" />
+      <TwinLegend class="border-t pt-2" compact :water="waterLegend(layout)" :layout="layout" :live="use3D ? live : held" :is3d="use3D" />
       <TwinSidebar v-if="selDev" class="proc-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
     </div>
   </section>

@@ -6,7 +6,7 @@
 import { computed } from 'vue'
 import StateIcon from '../StateIcon.vue'
 import { tw, stText, SEV_NAME } from '../../../twin/state.js'
-import { stLabel, fitText, fitState, wrapName, nameOf, estMark, unitOf, mapVal } from './common.js'
+import { stLabel, fitText, fitState, wrapName, nameOf, estMark, unitOf, mapVal, lostNote, noteW } from './common.js'
 
 const FS = 13, VS = 18
 const p = defineProps({ x: { type: Object, required: true }, at: { type: Array, default: () => [0, 0] }, a: { type: String, default: 'middle' }, w: { type: Number, default: 140 },
@@ -25,6 +25,7 @@ const rows = computed(() => {
     const v = mapVal(x.pv, ['LOW', 'HIGH'].includes(x.d?.state) ? 3 : undefined), u = unitOf(x.pv), est = estMark(x.pv)
     push({ k: 'v', x0: off(tw(v, VS) + (est ? 13 : 0) + (u ? 4 + tw(u) : 0)), v, u, est }, 20)
   }
+  const lost = p.st == null && x.v.st === 'offline' && !/断线/.test(x.v.label || ''), ls = lost && p.val && lostNote(x)
   const ic = x.v.st === 'nopoint' ? '' : x.v.st, iw = ic ? 12 : 0   // 行首图标
   // 提示级告警：状态、读数照写，行尾加一个小标记（原因在侧栏里）；没有状态行时单独画标记
   const info = p.al && x.alarm?.severity === 'info', mw = info ? 14 : 0
@@ -32,9 +33,11 @@ const rows = computed(() => {
     const full = `${x.v.st === 'offline' && p.st == null ? '离线' : SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12)   // 断数又有告警：两样都看得到（级别看图标）
     push({ k: 'a', x0: off(tw(t) + 12), t, full, sev: x.alarm.severity }, 18)
   } else if ((!x.alarm || info || p.st !== '') && (p.st || x.v.st !== 'nopoint')) {
-    const t0 = p.st ?? stText(stLabel(x.v.label)), t = p.fit ? (p.st ? t0 : fitState(t0, p.w - iw - mw)) : narrow ? fitText(t0, p.w - iw - mw) : t0
+    const t0 = p.st || (lost ? `断数${ls?.dur ? ` ${ls.dur}` : ''}` : p.st ?? stText(stLabel(x.v.label))), t = p.fit ? (p.st ? t0 : fitState(t0, p.w - iw - mw)) : narrow ? fitText(t0, p.w - iw - mw) : t0
     if (t) push({ k: 's', x0: off(tw(t) + iw + mw), t, full: p.fit && t !== t0 ? t0 : '', st: ic, info: info && iw + tw(t) + 9 }, 18)
   }
+  // 断数：状态行写「断数 12 分钟」，另起一行写上次读数
+  if (ls?.last && !(x.alarm && !info && p.al)) push({ k: 'l', x0: off(noteW(ls.last)), t: ls.last, full: ls.full }, 16)
   if (info && !out.some((r) => r.info)) push({ k: 'i', x0: off(8) }, 18)
   return out
 })
@@ -45,6 +48,7 @@ const rows = computed(() => {
     <text v-if="r.k === 'n' || r.k === 'n2'" class="tw-tag"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text>
     <text v-else-if="r.k === 'v'" class="tw-val"><tspan v-if="r.est" class="tw-est">≈</tspan>{{ r.v }}<tspan v-if="r.u" class="tw-unit" dx="4">{{ r.u }}</tspan></text>
     <template v-else-if="r.k === 'a'"><StateIcon :sev="r.sev" :x="4" :y="-4" /><text class="tw-st tw-al" :class="`tw-sev-${r.sev}`" x="12"><title>{{ r.full }}</title>{{ r.t }}</text></template>
+    <text v-else-if="r.k === 'l'" class="tw-note"><title>{{ r.full }}</title>{{ r.t }}</text>
     <StateIcon v-else-if="r.k === 'i'" sev="info" :x="4" :y="-4" />
     <template v-else><StateIcon v-if="r.st" :st="r.st" :x="4" :y="-4" /><text class="tw-st" :class="`st-${r.st}`" :x="r.st ? 12 : 0"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text><StateIcon v-if="r.info" sev="info" :x="r.info" :y="-4" /></template>
   </g>

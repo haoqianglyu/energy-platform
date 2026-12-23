@@ -16,7 +16,7 @@ const UNIT = {
   workshop: { w: 132, up: 38, dn: 38, i: -66, o: 66 },
   tank: { w: 72, up: 70, dn: 126, i: -24, o: 24 },
   filter: { w: 64, up: 22, dn: 58, i: -18, o: 18 },
-  header: { w: 120, up: 54, dn: 48, i: -36, o: 36 },
+  header: { w: 120, up: 62, dn: 48, i: -36, o: 36 },
   controller: { w: 178, up: 30, dn: 48, i: 0, o: 0 },
 }
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))

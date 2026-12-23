@@ -8,7 +8,7 @@ import { ref } from 'vue'
 import { freeze2D } from '@/twin/state.js'
 
 const TW = vi.hoisted(() => ({ layout: null, live: null }))
-vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => true, useTwin: () => ({ layout: TW.layout, live: TW.live, error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
+vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => true, useTwin: () => ({ layout: TW.layout, live: TW.live, held: TW.live, outage: ref(null), error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
 vi.mock('@/api/client.js', async (orig) => ({ ...(await orig()), getSeries: async () => ({ series: [] }), getHistory: async () => ({ points: [] }) }))
 vi.mock('vue-router', async (orig) => ({ ...(await orig()), useRoute: () => ({ query: {} }), useRouter: () => ({ replace: () => {} }) }))
 import ProcessCard from '@/components/twin/ProcessCard.vue'

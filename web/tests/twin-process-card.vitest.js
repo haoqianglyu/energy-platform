@@ -21,7 +21,7 @@ vi.mock('../src/components/twin/Twin3D.vue', async () => {
 const LAYOUT = { station_id: 1, can_edit: true, devices: [{ id: 'c1', type: 'compressor', tag: 'C-01' }], links: [] }
 vi.mock('../src/twin/useTwin.js', async (orig) => ({
   ...(await orig()),
-  useTwin: () => ({ layout: shallowRef(LAYOUT), live: shallowRef({ status: 'active', devices: {} }), error: ref(''), stale: ref(false), retry() {} }),
+  useTwin: () => ({ layout: shallowRef(LAYOUT), live: shallowRef({ status: 'active', devices: {} }), held: shallowRef({ status: 'active', devices: {} }), outage: ref(null), error: ref(''), stale: ref(false), retry() {} }),
 }))
 const STUBS = { TwinProcess2D: { template: '<div data-testid="p2d" />' }, TwinLegend: true, TwinSidebar: true, 'router-link': { template: '<a><slot /></a>' } }
 

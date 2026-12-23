@@ -113,12 +113,12 @@ test('没有坐标的图：768 宽的平板用横图（不缩小、不横滑）�
     expect(w.find('svg.tw2d-h').exists()).toBe(!!vb); if (vb) expect(+w.find('svg').attributes('viewBox').split(' ')[2]).toBe(vb)
   } } finally { globalThis.ResizeObserver = RO }
 })
-test('总管有提示级告警：横着的照写压降；竖着的字在同一处，让给告警（两个小标记不叠在一起）', async () => {
+test('总管有提示级告警：横着的照写压降；竖着的下移一行，两个小标记不叠在一起', async () => {
   const lay = par(1, 1), nodes = freeze2D(lay)
-  for (const [rot, drop] of [[0, true], [90, false]]) {
+  for (const [rot, tf] of [[0, null], [90, 'translate(18,20)']]) {
     w?.unmount(); w = mount(TwinProcess2D, { props: { layout: { ...lay, view2d: { nodes: { ...nodes, h: [...nodes.h, rot] } } }, orient: 'h', live: { summary: { treatment_drop: { from: 'v1', to: 'h', value: 0.061, warn: true, threshold: 0.05 } }, devices: { h: { state: 'MEASURED', label: '实测', values: [{ key: 'p', value: 0.62, unit: 'MPa(G)', kind: 'measured', quality: 'GOOD' }], alarm: { severity: 'info', title: '提示' } } } } } }); await flushPromises()
     const n = w.find('[data-id="h"]')
-    expect(n.text().includes('滤芯可能堵'), String(rot)).toBe(drop); expect(n.find('.tw-sev-info').exists(), String(rot)).toBe(true)
+    expect(n.text(), String(rot)).toContain('滤芯可能堵'); expect(n.find('.tw-drop').attributes('transform') ?? null).toBe(tf); expect(n.find('.tw-sev-info').exists(), String(rot)).toBe(true)
   }
 })
 test('跨几行的回头连线：从出发那行上面的走管带出、到达那行下面的进，横段不穿设备', () => {

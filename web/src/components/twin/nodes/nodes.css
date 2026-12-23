@@ -8,12 +8,16 @@
 .tw-tile{fill:var(--tw-tile);stroke:var(--tw-line);stroke-width:1.25}
 .tw-tile.dashed{stroke-dasharray:4 3;fill:var(--tw-tile-dim)}
 .tw-tile.al-critical{stroke:var(--st-crit);stroke-width:2}.tw-tile.al-warning{stroke:var(--st-warn);stroke-width:2}
+.tw-tile.lost{fill:var(--tw-tile-dim)}
+/* 断数：斜纹底；整站断数（留着最后一包读数）：整图变淡、去色 */
+.tw-hatch{fill:url(#tw-hatch);pointer-events:none}.tw-hatch-l{fill:var(--tw-line);fill-opacity:.34}
+.tw2d-held :is(svg.tw2d,svg.tsc),.tsc-root.tw2d-held .tsc-info{opacity:.75;filter:grayscale(1)}
+.tw2d-held .tsc-flow{display:none}
 .tw-lift{fill:var(--tw-lift)}
 .tw-well{fill:var(--tw-well)}
 .tw-seam{stroke:var(--tw-line);stroke-width:1;opacity:.55;fill:none}
 .tw-sym{fill:none;stroke:var(--tw-sym);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .tw-sym.thin{stroke-width:1.3}.tw-sym.dash{stroke-dasharray:2.5 2.5}
-.tw-node.st-offline{opacity:.75}
 .tw-halo{opacity:.1}.tw-sev-critical .tw-halo,.tw-halo.tw-sev-critical{fill:var(--st-crit)}.tw-halo.tw-sev-warning{fill:var(--st-warn)}.tw-halo.tw-sev-info{fill:var(--st-info)}
 .tw-badge.tw-sev-critical{fill:var(--st-crit)}.tw-badge.tw-sev-warning{fill:var(--st-warn)}.tw-badge.tw-sev-info{fill:var(--st-info)}
 .tw-badge-ink{stroke:#fff;stroke-width:1.8;stroke-linecap:round;fill:none}
@@ -34,9 +38,9 @@
 .tw2d .tw-val-s{font:500 12px var(--font-mono);font-variant-numeric:tabular-nums}
 .tw2d .tw-val-s.tw-bad{fill:var(--tw-crit-ink)}
 /* 状态色（只表示状态）：实心 / 描边 / 符号线 */
-.st-run{--s:var(--st-good)}.st-stop,.st-offline,.st-nopoint,.st-unknown{--s:var(--st-off)}.st-alarm{--s:var(--st-crit)}.st-warn{--s:var(--st-warn)}.st-meas{--s:var(--tw-ink2)}.st-none{--s:var(--tw-line)}
+.st-run{--s:var(--st-good)}.st-unload{--s:var(--st-warn)}.st-stop,.st-offline,.st-nopoint,.st-unknown{--s:var(--st-off)}.st-alarm{--s:var(--st-crit)}.st-warn{--s:var(--st-warn)}.st-meas{--s:var(--tw-ink2)}.st-none{--s:var(--tw-line)}
 .tw-accent{fill:var(--s)}.tw-accent.st-meas,.tw-accent.st-{fill:var(--tw-line)}
-.tw-sym.st-run,.tw-sym.st-alarm,.tw-sym.st-warn,.tw-sym.st-stop,.tw-sym.st-offline{stroke:var(--s)}
+.tw-sym.st-run,.tw-sym.st-unload,.tw-sym.st-alarm,.tw-sym.st-warn,.tw-sym.st-stop,.tw-sym.st-offline{stroke:var(--s)}
 /* 状态图标 .tw-ic 的样式在 StateIcon.vue（3D 标签、侧边栏也用，不一定加载本文件） */
 /* 储气罐：压力条轨道 + 压力带（加载–卸载）+ 上下限外的淡红 / 淡琥珀 + 当前值指针 */
 .tw-track{fill:var(--tw-well)}
@@ -46,7 +50,7 @@
 .tw2d .tw-fill-q{fill:var(--q-pressure)}.tw2d .tw-fill-warn{fill:var(--st-warn)}.tw2d .tw-fill-crit{fill:var(--st-crit)}
 .tw-lim-low{stroke:var(--st-crit);stroke-width:1.5}.tw-lim-high{stroke:var(--st-warn);stroke-width:1.5}
 .tw-ptr{fill:var(--tw-ink)}
-/* 管道（3.5）：外沿 7 + 内芯 4.5 的介质色；有流量时管内白色短划线流动；未流动 = 灰管（冷站留三成介质色） */
+/* 管道（3.5）：外沿 7 + 内芯 4.5 的介质色；有流量时管内白色短划线流动、每隔一段一个白箭头（FlowArrows）；未流动 = 灰管（冷站留三成介质色） */
 .tsc-air{--m:var(--tw-air);--me:var(--tw-air-edge)}
 .tsc-water{--m:#6f8fb3}.tsc-chw_s{--m:#2f86e8}.tsc-chw_r{--m:#7db6ee}.tsc-cw_s{--m:#e0802a}.tsc-cw_r{--m:#e9b07a}
 .tsc-case{fill:none;stroke:var(--me,color-mix(in srgb,var(--m) 68%,#000));stroke-width:7;stroke-linejoin:round}
@@ -54,9 +58,13 @@
 .tsc-case.tsc-off{stroke:var(--tw-idle-edge)}
 .tsc-pipe.tsc-off{stroke:color-mix(in srgb,var(--m) 30%,var(--tw-idle))}.tsc-pipe.tsc-off.tsc-air{stroke:var(--tw-idle)}
 .tsc-case.tsc-bp{stroke-width:5;stroke-dasharray:7 4}.tsc-pipe.tsc-bp{stroke-width:2.5;stroke-dasharray:7 4}
-.tsc-flow{fill:none;stroke:var(--tw-flow);stroke-opacity:.9;stroke-width:1.5;stroke-dasharray:4 10;stroke-linecap:round;animation:tw-flow 1s linear infinite}
+/* 不知道有没有气（上游断数）：灰点线 */
+.tsc-pipe.tsc-unk,.tsc-pipe.tsc-off.tsc-unk.tsc-air{stroke:var(--tw-muted);stroke-width:6;stroke-dasharray:2.5 4;stroke-linejoin:miter}
+.tsc-chev path{fill:none;stroke-linecap:round;stroke-linejoin:round}.tsc-chev .e{stroke:var(--me,color-mix(in srgb,var(--m) 68%,#000));stroke-width:4}.tsc-chev .w{stroke:#fff;stroke-width:1.9}
+.tsc-flow{fill:none;stroke:var(--tw-flow);stroke-opacity:.45;stroke-width:1.5;stroke-dasharray:4 10;stroke-linecap:round;animation:tw-flow 1s linear infinite}
 .tsc-arrow{fill:var(--me,color-mix(in srgb,var(--m) 68%,#000))}
 .tw-hdr{fill:var(--m);stroke:var(--me);stroke-width:1.25}
+.tw-hdr-lost .tw-hdr{fill:var(--tw-idle);stroke:var(--tw-idle-edge)}
 @keyframes tw-flow{to{stroke-dashoffset:-14}}
 /* 交互：悬停淡底；选中 / 键盘焦点 = 选中框（深色白、浅色深蓝） */
 .tw2d .tw-node{cursor:pointer;outline:none}
@@ -75,6 +83,7 @@
 .tw-hub{fill:var(--s,var(--tw-sym))}
 .tw-imp{transform-box:fill-box;transform-origin:center}
 .tw2d .tw-node.st-run .tw-imp{animation:tw-spin 4s linear infinite}
+.tw2d-held .tw2d .tw-node.st-run .tw-imp{animation:none}
 @keyframes tw-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.tsc-flow,.tw-halo,.tw-imp{animation:none!important}}
 /* 压降：总管下面「比湿罐低 0.03」；竖图写在后处理那一行里 */

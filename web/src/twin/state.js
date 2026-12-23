@@ -2,13 +2,13 @@
 // 状态映射本身在后端（newco/twin.py，带单元测试）；这里只把状态翻译成显示用的 class / 图标 / 文字，并推断管道通断。
 
 /** 状态 → 显示：cls 对应 CSS 颜色变量，icon 是形状（不只靠颜色区分）；3D、侧栏用 cls / icon。
- *  st 是 2D 图（组态孪生图-界面设计 3.4）的五种状态：运行 run / 停机 stop / 告警 alarm / 离线 offline / 无测点 nopoint，
+ *  st 是 2D 图（组态孪生图-界面设计 3.4）的五种状态：运行 run / 卸载 unload（在转、不出气）/ 停机 stop / 告警 alarm / 离线 offline / 无测点 nopoint，
  *  另有压力超上限 warn（琥珀三角）、只有读数没有运行状态的 meas（中性实心圆）。形状见 nodes/StateIcon.vue */
 import { markBoxes } from './marks.js'
 export const STATE_VIEW = {
   LOAD: { cls: 'good', icon: 'dot', label: '运行加载', st: 'run' },
   RUN: { cls: 'good', icon: 'dot', label: '运行', st: 'run' },
-  UNLOAD: { cls: 'warn', icon: 'ring', label: '运行卸载', st: 'run' },
+  UNLOAD: { cls: 'warn', icon: 'ring', label: '运行卸载', st: 'unload' },
   STOP: { cls: 'off', icon: 'square', label: '停机', st: 'stop' },
   OFFLINE: { cls: 'off', icon: 'unlink', label: '离线', st: 'offline' },
   // 后端 STATE_LABEL 写的是英文 UNKNOWN（判不出状态：电表数据质量不是 GOOD），界面上一律写中文，见 view()
@@ -27,6 +27,24 @@ export const view = (d) => {
 }
 /** 2D 图用：没有实时数据、本来也没有测点的设备（过滤器、冷干机等）按「无测点」，不当成判不出状态 */
 export const devView = (dev, d) => view(d || (dev.has_points ? d : { state: dev.type === 'workshop' ? 'NONE' : 'NO_POINT' }))   // 车间是管路终点，后端同样给 NONE
+/** 2D 图上画的状态：绑了点、但点位还没接入（「离线（未接入）」）的按「没接数据」画虚线框，和断数分开；断数的状态字写「断数」 */
+export const mapView = (dev, d) => {
+  if (d?.state === 'OFFLINE' && (d.reason === 'pending' || /未接入/.test(d.label || '') || (d.values?.length && d.values.every((v) => v.quality === 'PENDING')))) return { ...STATE_VIEW.NO_POINT, label: '未接入' }
+  if (dev?.type === 'workshop' && !dev.has_points) return STATE_VIEW.NO_POINT   // 没绑流量的车间和别的没接数据的图元一样画虚线框
+  // 没绑运行点、只绑了功率等读数的泵 / 冷机 / 塔：后端给 NO_POINT，读数全超时了同样是断数
+  if (d?.state === 'NO_POINT' && lostVals(d)) return STATE_VIEW.OFFLINE
+  return devView(dev, d)
+}
+const lostVals = (d) => { const m = (d.values || []).filter((v) => v.kind === 'measured'); return m.length > 0 && m.every((v) => v.value == null || v.held) && m.some((v) => v.quality === 'STALE') }
+const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
+/** 环路有没有水靠流量判：流量测点断数时后端按 0 算，不能画成「没水」 */
+const lostFlow = (live, lp) => { const v = live?.scene?.loops?.[lp]?.values?.find((x) => x.unit === 'm³/h'); return !!v && (v.value == null || !!v.held) }
+/** 时长：不到 1 分钟 / N 分钟 / H 小时 M 分 / D 天 H 小时 */
+export function durText(s) {
+  if (!Number.isFinite(s) || s < 0) return ''
+  const m = Math.floor(s / 60), h = Math.floor(m / 60)
+  return m < 1 ? '不到 1 分钟' : m < 60 ? `${m} 分钟` : h < 24 ? `${h} 小时${m % 60 ? ` ${m % 60} 分` : ''}` : `${Math.floor(h / 24)} 天${h % 24 ? ` ${h % 24} 小时` : ''}`
+}
 /** 2D 状态字：带子状态的写成「运行 · 加载」（界面设计 3.4） */
 export const stText = (l) => (/^运行(加载|卸载)$/.test(l || '') ? `运行 · ${l.slice(2)}` : l || '')
 
@@ -104,7 +122,8 @@ export const SEV_NAME = { critical: '严重', warning: '警告', info: '提示' 
 export const STALE_MS = 15000
 
 /**
- * 断连 / 超时：把整包 live 变成「离线（数据中断）」——读数置空、状态离线、支路无气流（管道动画停）。
+ * 断连 / 超时：把整包 live 变成「离线（数据中断）」——读数置空（原来的数挪到 last）、状态离线、支路无气流（管道动画停）。3D、侧栏、大屏指标用它；
+ * 2D 图用 holdStale：最后一包读数留着、整图变淡，图上方写断了多久。
  * 不改原对象（live 是 shallowRef 整包）。
  */
 export function maskStale(live, ageMs) {
@@ -116,14 +135,16 @@ export function maskStale(live, ageMs) {
     const hasVal = (d.values || []).length > 0
     devices[id] = {
       ...d, delivering: false, running: false, load_pct: null,
-      values: (d.values || []).map((v) => ({ ...v, value: v.kind === 'illustrative' ? '—' : null, range: null, quality: 'STALE' })),
+      values: (d.values || []).map((v) => ({ ...v, ...(v.value != null && v.kind !== 'illustrative' && { last: { value: v.value, age_s: (v.age_s || 0) + s } }), value: v.kind === 'illustrative' ? '—' : null, range: null, quality: 'STALE' })),
       ...(hasVal || ['LOAD', 'UNLOAD', 'RUN', 'STOP', 'NORMAL', 'LOW', 'HIGH', 'MEASURED', 'UNKNOWN'].includes(d.state)
         ? { state: 'OFFLINE', label, basis: `前端已 ${s} s 没有拿到实时数据（网络或后端中断），读数不再显示` } : {}),
     }
   }
   const sm = live.summary || {}
+  const sc = live.scene   // 冷站的大屏指标、环路读数：同样不显示旧值
   return {
     ...live, stale: true, stale_s: s, devices,
+    ...(sc && { scene: { ...sc, ...(Array.isArray(sc.kpis) && { kpis: sc.kpis.map((k) => ({ ...k, value: null, grade: null, sub: '' })) }), ...(sc.loops && { loops: Object.fromEntries(Object.entries(sc.loops).map(([k, l]) => [k, { ...l, flow: false, values: (l.values || []).map((v) => ({ ...v, value: null })) }])) }) } }),
     summary: {
       ...sm, running: null, delivering: 0,
       total_kw: sm.total_kw && { ...sm.total_kw, value: null, subtotal: null },
@@ -133,6 +154,17 @@ export function maskStale(live, ageMs) {
       start_stop: sm.start_stop && Object.fromEntries(Object.keys(sm.start_stop).map((k) => [k, null])),
     },
   }
+}
+
+/** 断连时 2D 图用的那一份：最后一包读数原样留着，标上 stale（画的人据此整图变淡、停掉管内流动；各台的状态、读数、箭头都是断开前的样子） */
+export const holdStale = (live, ageMs) => live && { ...live, stale: true, stale_s: Math.round((ageMs || 0) / 1000) }
+/** 2D 图用：网关不上报、全站都断了，提示条已经写了「下面是 hh:mm 的最后读数」。读数照平常的样子写（有上次读数的填回去），
+ *  整图变淡加斜纹，不再逐台写断了多久。设备状态仍是断数，管子仍是「不知道」；只给图用，侧栏、大屏指标、3D 用清空的那份 */
+export const holdLost = (live) => {
+  const back = (v) => { if (v.value != null || v.last?.value == null) return v; const { last, age_s: _a, ...r } = v; return { ...r, value: last.value, held: true } }
+  const devices = Object.fromEntries(Object.entries(live.devices || {}).map(([id, d]) => { const { since_s, ...r } = d; return [id, { ...(d.state === 'OFFLINE' ? r : d), values: (d.values || []).map(back) }] }))
+  const lp = live.scene?.loops
+  return { ...live, stale: true, devices, ...(lp && { scene: { ...live.scene, loops: Object.fromEntries(Object.entries(lp).map(([k, l]) => [k, { ...l, values: (l.values || []).map(back) }])) } }) }
 }
 
 /**
@@ -232,7 +264,6 @@ export function linkFlows(layout, live) {
   const main = anyDelivering || pressurized
   for (const [a, b] of layout.links) out.set(`${a}>${b}`, types[a] === 'compressor' ? dlv(a) : main)
   // 水系统（冷站，11-12）：按 topology.pipes 的介质找环路；环路有流量、两端的主机 / 泵 / 塔都在运行才算有流（同 2D 工艺图）
-  const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
   for (const p of layout.topology?.pipes || []) {
     const lp = LOOP[p.medium]
     if (!lp || p.bypass) continue
@@ -240,6 +271,37 @@ export function linkFlows(layout, live) {
     const ends = [p.a[0], p.b[0]].filter((id) => EQ.has(types[id]))
     const on = !!live?.scene?.loops?.[lp]?.flow && ends.every((id) => L[id]?.running)
     out.set(k, on)
+  }
+  return out
+}
+
+/** 每根管画成哪种：'on' 有气 / 'off' 没气 / 'unknown' 不知道（上游或这一路的设备断数了）。Map("a>b" → …)，口径同 linkFlows */
+export function linkStates(layout, live) {
+  const flows = linkFlows(layout, live), out = new Map(), L = live?.devices || {}
+  const types = Object.fromEntries((layout?.devices || []).map((d) => [d.id, d.type])), cut = (id) => ['OFFLINE', 'UNKNOWN'].includes(L[id]?.state)
+  const byId = new Map((layout?.devices || []).map((d) => [d.id, d])), noData = (id) => mapView(byId.get(id), L[id]).st === 'nopoint'   // 还没接入的出口和没绑流量的一样，跟着主管画
+  const src = (layout?.devices || []).filter((d) => ['compressor', 'tank', 'header'].includes(d.type)).some((d) => cut(d.id) && (d.type === 'compressor' || !noData(d.id)))   // 主管没气时：是真没气，还是有设备断数看不出来（还没接入的罐、总管不算断数）
+  const WATER = new Map((layout?.topology?.pipes || []).filter((p) => LOOP[p.medium]).map((p) => [`${p.a[0]}>${p.b[0]}`, LOOP[p.medium]])), eq = (id) => EQ.has(types[id]) && cut(id)
+  for (const [k, on] of flows) {
+    const [a, b] = k.split('>')
+    const lost = !!live && (WATER.has(k) ? !on && (eq(a) || eq(b) || lostFlow(live, WATER.get(k))) : types[a] === 'compressor' ? cut(a) : types[b] === 'workshop' && cut(b) && !noData(b) ? true : !on && src)
+    out.set(k, lost ? 'unknown' : on ? 'on' : 'off')
+  }
+  return out
+}
+
+/** 管上的流向箭头：每段直管上大约每 step 一个，离拐角、接头 ≥ 12；几根管共用一段时不重复画。
+ *  lines：[[点…], …] 只给有气的；返回 [{ x, y, a }]（a：朝向角度，0 = 向右） */
+export function flowArrows(lines, step = 46) {
+  const out = []
+  for (const pts of lines) for (let i = 1; i < pts.length; i++) {
+    const [p, q] = [pts[i - 1], pts[i]], len = Math.hypot(q[0] - p[0], q[1] - p[1])
+    if (len < 24) continue
+    const n = Math.max(1, Math.round(len / step)), ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len
+    for (let k = 0; k < n; k++) {
+      const t = (len * (k + 0.5)) / n, x = p[0] + ux * t, y = p[1] + uy * t
+      if (!out.some((o) => Math.abs(o.x - x) + Math.abs(o.y - y) < step * 0.6)) out.push({ x: +x.toFixed(1), y: +y.toFixed(1), a: Math.round((Math.atan2(uy, ux) * 180) / Math.PI) })
+    }
   }
   return out
 }
@@ -446,7 +508,7 @@ export function layout2D(layout, orient = 'h', vspan = V_SPAN) {
     }
   }
   const types = Object.fromEntries(layout.devices.map((d) => [d.id, d.type]))
-  const links = layout.links.map(([a, b]) => ({ a, b, d: route(nodes.get(a), nodes.get(b), orient, types[a], types[b]) }))
+  const links = layout.links.map(([a, b]) => { const pts = routePts(nodes.get(a), nodes.get(b), orient, types[a], types[b]); return { a, b, d: pts ? pipePath(pts) : '', pts: pts || [] } })
   return orient === 'h'
     ? { w: lenAlong, h: lenAcross + extra, nodes, links, extras, orient, rows }
     : { w: lenAcross, h: lenAlong + extra, nodes, links, extras, orient, rows }
@@ -552,8 +614,8 @@ export function frame2D(layout) {
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2 + P)) - x, h: Math.max(...bs.map((b) => b.y + b.h / 2 + (b.ex ? 16 : P))) - y }
 }
 /** 总管下面的压降提示：{ text, warnText }。差 ≤ 0.005 或有一端没数 → null（不写）。t：live.summary.treatment_drop（两端实测相减） */
-export function dropNote(layout, t) {
-  if (!t || t.value == null || (!t.warn && t.value <= 0.005) || !layout?.devices.some((d) => d.id === t.to)) return null
+export function dropNote(layout, t, live) {
+  if (!t || t.value == null || [t.from, t.to].some((id) => live?.devices?.[id]?.state === 'OFFLINE') || (!t.warn && t.value <= 0.005) || !layout?.devices.some((d) => d.id === t.to)) return null
   const from = layout.devices.find((d) => d.id === t.from)?.name || ''
   return { text: `比${from && tw(from) <= 48 ? from : '储气罐'}低 ${t.value.toFixed(2)}`, warnText: t.warn ? '滤芯可能堵' : '' }
 }

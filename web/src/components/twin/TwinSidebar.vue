@@ -19,7 +19,7 @@ import { MINUTES, bucketText, seriesAggText, axisLabel } from '../../ranges.js'
 import { cst } from '../../monitor.js'
 import { theme } from '../../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../../format.js'
-import { bandFull, devView, stText, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
+import { bandFull, devView, stText, KIND, TYPE_NAME, SEV_NAME, fmtVal, durText as lastText, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
 import KindBadge from './KindBadge.vue'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, VisualMapComponent, CanvasRenderer])
@@ -298,6 +298,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
             <td class="num">{{ fmtVal(x) }}<span class="tws-u">{{ x.unit || '' }}</span>
               <div v-if="x.range" class="tws-range">区间 {{ range2(x.range) }}</div>
               <div v-if="x.quality && QUAL[x.quality] !== ''" class="tws-q">{{ qualText(x.quality) }}</div>
+              <div v-if="x.value == null && x.last?.value != null" class="tws-q" data-testid="tws-last">上次 {{ fmtVal({ ...x, value: x.last.value }) }}<template v-if="x.last.age_s >= 60"> · {{ lastText(x.last.age_s) }}前</template></div>
             </td>
             <td><KindBadge :kind="x.kind" :title="x.basis || KIND[x.kind]?.long" /></td>
           </tr>

@@ -5,7 +5,7 @@
 import Tile from './Tile.vue'
 import StateIcon from '../StateIcon.vue'
 import { fmtVal, tw, RUN_ROW, stText, SEV_NAME } from '../../../twin/state.js'
-import { nodeProps, short, stLabel, fitText, wrapName, nameOf, estMark } from './common.js'
+import { nodeProps, short, stLabel, fitText, wrapName, nameOf, estMark, lostSt, lostVal } from './common.js'
 
 const props = defineProps(nodeProps)
 const UNIT_W = 30   // 单位列宽（kWh / kPa / dBm / s 前）
@@ -21,12 +21,12 @@ function rows() {
   const fit = Math.floor((H() - Y.foot - Y.row - (x.alarm ? Y.step : 0)) / Y.step) + 1
   return (x.d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault').slice(0, run ? 3 : 4).map((v) => ({
     k: v.key, label: v.label, unit: v.unit === 's 前' ? 's 前' : v.unit === '℃' ? '°C' : v.unit || '',
-    text: v.value == null ? (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : (estMark(v) ? '≈' : '') + fmtVal(v, v.unit === 'kW' && !x.n.flush ? 3 : undefined),
-    bad: v.value == null || ['BAD_OPEN', 'BAD_OVER'].includes(v.quality),
+    text: v.value == null ? lostVal(x, v) || (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : (estMark(v) ? '≈' : '') + fmtVal(v, v.unit === 'kW' && !x.n.flush ? 3 : undefined),
+    bad: (v.value == null && !lostVal(x, v)) || ['BAD_OPEN', 'BAD_OVER'].includes(v.quality),
   })).concat(run ? [{ k: '_run', label: '运行状态', unit: '', text: stLabel(x.v.label) || '—', bad: !['RUN', 'STOP'].includes(x.d?.state) }] : []).slice(0, Math.max(0, fit))
 }
 // 只有读数、没有运行状态的（「实测」）和没接数据的，不写状态字
-const st = () => (['meas', 'nopoint', ''].includes(props.x.v.st) && ['实测', '无测点', '', undefined].includes(props.x.v.label) ? '' : short(stText(stLabel(props.x.v.label)), 8))
+const st = () => (['meas', 'nopoint', ''].includes(props.x.v.st) && ['实测', '无测点', '', undefined].includes(props.x.v.label) ? '' : lostSt(props.x, W() - 44 - tw(name(), 13)) || short(stText(stLabel(props.x.v.label)), 8))
 const al = () => `${SEV_NAME[props.x.alarm.severity] || ''} · ${props.x.alarm.title || ''}`
 </script>
 

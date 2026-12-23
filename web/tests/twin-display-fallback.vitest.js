@@ -5,7 +5,7 @@ import { ref, shallowRef } from 'vue'
 
 vi.mock('@/components/twin/Twin3D.vue', () => { throw new TypeError('Failed to fetch dynamically imported module: /assets/Twin3D-xxxx.js') })
 const LAY = { version: 1, station_id: 42, station_code: 'st-x', station_name: '某站', devices: [{ id: 'c1', type: 'compressor', name: '1# 机', points: {}, has_points: false }], links: [] }
-vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => true, useTwin: () => ({ layout: shallowRef(LAY), live: shallowRef({ status: 'active', devices: {} }), error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
+vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => true, useTwin: () => ({ layout: shallowRef(LAY), live: shallowRef({ status: 'active', devices: {} }), held: shallowRef({ status: 'active', devices: {} }), outage: ref(null), error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
 vi.mock('vue-router', async (orig) => ({ ...(await orig()), useRoute: () => ({ query: {} }), useRouter: () => ({ replace: () => {} }) }))
 import Display from '@/views/Display.vue'
 

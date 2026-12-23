@@ -79,6 +79,7 @@ test('断连：前端按数据年龄把读数置空、状态离线、管道全�
   assert.equal(m.devices.c1.state, 'OFFLINE')
   assert.match(m.devices.c1.label, /数据中断 21 s/)
   assert.equal(m.devices.c1.values[0].value, null)
+  assert.equal(m.devices.c1.values[0].last.value, live.devices.c1.values[0].value)   // 原来的数挪到 last：侧栏写「上次 …」
   assert.equal(m.devices.d1.state, 'NO_POINT')            // 无测点设备不变
   assert.equal(m.summary.total_kw.value, null)
   assert.equal([...linkFlows(layout, m).values()].some(Boolean), false)
@@ -147,13 +148,13 @@ test('seriesAggText：冷站 4/6 s 交替点距时文字稳定，接近粒度不
   assert.equal(seriesAggText(2, 10), '原始值（约 10 s 一点）')
 })
 
-test('PR-5b 2D 状态：五种状态 st；UNKNOWN 不出英文（和后端 STATE_LABEL 同一个口径，只是显示成中文）；没有测点又没有数据的按无测点', () => {
+test('PR-5b 2D 状态：六种状态 st；UNKNOWN 不出英文（和后端 STATE_LABEL 同一个口径，只是显示成中文）；没有测点又没有数据的按无测点', () => {
   assert.equal(view({ state: 'UNKNOWN', label: 'UNKNOWN' }).label, '状态未知')
   assert.equal(view(null).label, '状态未知')
   assert.equal(view({ state: 'OFFLINE', label: '离线（未接入）' }).label, '离线（未接入）')
   for (const l of Object.values(STATE_VIEW).map((v) => v.label)) assert.doesNotMatch(l, /[A-Z]{3,}/)
   const st = (s) => view({ state: s }).st
-  assert.deepEqual(['LOAD', 'UNLOAD', 'RUN', 'STOP', 'FAULT', 'OFFLINE', 'NO_POINT', 'UNKNOWN'].map(st), ['run', 'run', 'run', 'stop', 'alarm', 'offline', 'nopoint', 'unknown'])   // UNKNOWN 有读数但判不出状态，单独一种形状（不是无测点）
+  assert.deepEqual(['LOAD', 'UNLOAD', 'RUN', 'STOP', 'FAULT', 'OFFLINE', 'NO_POINT', 'UNKNOWN'].map(st), ['run', 'unload', 'run', 'stop', 'alarm', 'offline', 'nopoint', 'unknown'])   // UNKNOWN 有读数但判不出状态，单独一种形状（不是无测点）
   assert.equal(view({ state: 'UNLOAD' }).cls, 'warn')   // 3D / 侧栏的颜色不变
   assert.equal(devView({ has_points: false }, undefined).st, 'nopoint')
   assert.equal(devView({ has_points: true }, undefined).label, '状态未知')
