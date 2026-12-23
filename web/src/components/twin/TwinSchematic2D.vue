@@ -14,7 +14,7 @@ import { Card } from '@/components/ui/card'
 import HatchDef from './HatchDef.vue'
 import FlowArrows from './FlowArrows.vue'
 import TwinNode from './nodes/TwinNode.vue'
-import { mapView, fmtVal, SEV_NAME, primaryValue, isCard, linkStates, flowArrows, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText,
+import { mapView, fmtVal, SEV_NAME, primaryValue, isCard, linkStates, flowArrows, byLabel, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText,
   autoLook, frame2D, dropNote } from '../../twin/state.js'
 import { box2D, routes2D } from '../../twin/ports.js'
 import { notesOf, areasOf, labelPos, notePx } from '../../twin/marks.js'
@@ -105,7 +105,8 @@ function compact(id, b) {
 // 空压站图：总管下面写比湿罐低多少（同自动排布图）
 const drops = computed(() => { const t = props.live?.summary?.treatment_drop, n = look.value && dropNote(props.layout, t, props.live); return n ? { [t.to]: n } : {} })
 const AIR = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
-const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(d.id)).map((dev) => {
+// 管接头只在编辑器里画（给了 viewBox），看板上只看到管子交汇
+const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(d.id) && (d.type !== 'joint' || props.viewBox)).map((dev) => {
   const rot = V.value.nodes[dev.id][2] || 0
   const d = D.value[dev.id]
   // autoLook：和自动排布图（TwinProcess2D）给 TwinNode 的完全一样——按 isCard 画卡片（水泵也是卡片），信息卡留在图内
@@ -257,6 +258,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <text class="tsc-lbl" :x="b.lb.at[0]" :y="b.lb.at[1]" :text-anchor="b.lb.anchor || 'start'">{{ b.text }}</text>
         </g></template>
       </g>
+      <text v-for="p in pipes.filter((q) => q.bypass && look)" :key="'bp' + p.id" class="tsc-note" :x="byLabel(p.pts).x" :y="byLabel(p.pts).y" text-anchor="middle">旁通 · 常闭</text>
       <FlowArrows v-for="a in arrows" :key="a.m" :list="a.list" :m="a.m" />
       <text v-for="{ m: t, i } in notes" :key="i" class="tsc-note" :style="t.size ? { fontSize: `${notePx(t)}px` } : null" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
       <g class="tw2d">

@@ -20,6 +20,9 @@ export const PORTS = {
   'tank.vertical': { ...n(8, 'in'), out: O },
   'tank.integrated': { in: I, out: O },
   'dryer.refrigerated': { in: I, out: O },
+  'dryer.adsorption': { in: I, out: O },
+  'pipe.split': { a: { side: 'in', x: 0, label: '进口' }, b: { side: 'out', x: 0, label: '出口' }, branch: { side: 'out', x: 0, label: '支路出口' } },   // 管接头：几个口都在圆点中心，管子画到一起
+  'pipe.merge': { a: { side: 'in', x: 0, label: '进口' }, b: { side: 'out', x: 0, label: '出口' }, branch: { side: 'in', x: 0, label: '支路进口' } },
   'filter.line': { in: I, out: O },
   'regulator.frl': { in: I, out: O },
   'header.air': { a: { side: 'in', label: '进口' }, b: { side: 'out', label: '出口' }, b2: { side: 'out', label: '出口 2' }, b3: { side: 'out', label: '出口 3' }, b4: { side: 'out', label: '出口 4' } },
@@ -178,6 +181,13 @@ export function barRoute(A, B) {
   return on === at ? [P(on, c), P(on, to)] : [P(on, c), P(on, mid), P(at, mid), P(at, to)]
 }
 
+/** 空压站图里的旁通：从两头之间的设备下面绕过去（没有设备挡着也绕，免得和主管画成一条线） */
+function under(A, B, oa, ob, boxes) {
+  const p = [A.x + (oa?.[0] ?? A.w / 2), A.y + (oa?.[1] ?? 0)], q = [B.x + (ob?.[0] ?? -B.w / 2), B.y + (ob?.[1] ?? 0)], [l, r] = [Math.min(p[0], q[0]), Math.max(p[0], q[0])]
+  const y = Math.max(p[1] + 60, q[1] + 60, ...[...boxes.values()].filter((o) => o !== A && o !== B && o.x > l && o.x < r && Math.abs(o.y - p[1]) < 400).map((o) => o.y + o.h / 2 + 16))
+  return [p, [p[0], y], [q[0], y], q].map((k) => k.map(Math.round))
+}
+
 /**
  * 坐标式图要画的每根管道的折线（TwinSchematic2D 画、编辑器点选 / 串进管道判断用同一份）：[{ p, pts }]。
  * 有折线（view2d.pipes）照折线；没有的自动走线（routePts）。管道是手画的图（topology.pipes_mode = manual）按接口走：
@@ -214,6 +224,7 @@ export function routes2D(layout, avoid = []) {
         pts = turnRoute([A.x + oa[0], A.y + oa[1]], portDir(da, p.a[1], ra), [B.x + ob[0], B.y + ob[1]], portDir(db, p.b[1], rb), obs)
         if (pts) { out.push({ p, pts }); continue }
       }
+      if (p.bypass && look && A && B) { out.push({ p, pts: under(A, B, oa, ob, boxes) }); continue }
       if (!byPort) { pts = routePts(A, B, 'h', da?.type, db?.type, obs); if (pts) out.push({ p, pts }); continue }
       if (portSide(da, p.a[1]) === 'in' && portSide(db, p.b[1]) === 'out') pts = routePts(B, A, 'h', db.type, da.type, obs, { o: ob, i: oa })?.reverse()
       else pts = routePts(A, B, 'h', da?.type, db?.type, obs, (oa || ob) && { o: oa, i: ob })

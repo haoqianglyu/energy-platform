@@ -18,7 +18,7 @@ import FlowArrows from './FlowArrows.vue'
 import TwinNode from './nodes/TwinNode.vue'
 import { fitText, noteW } from './nodes/common.js'
 import { layoutFit, layoutBest } from '../../twin/fit.js'
-import { layout2D, vspanOf, tw, linkStates, flowArrows, mapView, primaryValue, isCard, only3d, medium, autoLook, frame2D, dropNote } from '../../twin/state.js'
+import { byLabel, mergeJoints, layout2D, vspanOf, tw, linkStates, flowArrows, mapView, primaryValue, isCard, only3d, medium, autoLook, frame2D, dropNote } from '../../twin/state.js'
 
 const props = defineProps({
   layout: Object, live: Object, selected: String,
@@ -39,7 +39,7 @@ onMounted(() => {
 onBeforeUnmount(() => ro?.disconnect())
 
 const o = computed(() => (props.orient === 'auto' ? (width.value < 640 || (!!props.layout?.view2d?.nodes && !props.minScale && width.value < 900) ? 'v' : 'h') : props.orient))
-const lay2 = computed(() => only3d(props.layout))   // 货架等只在 3D 里画
+const lay2 = computed(() => mergeJoints(only3d(props.layout)))   // 货架等只在 3D 里画
 // 简单图：没有母管（bars）、没有环路、管道都是压缩空气（或没写介质）
 const simple = computed(() => { const v = props.layout?.view2d; return !!v && !Object.keys(v.bars || {}).length && !(v.loops || []).length && (props.layout.topology?.pipes || []).every((p) => medium(p.medium) === 'air') })
 const coord = computed(() => !!props.layout?.view2d?.nodes && !(simple.value && o.value === 'v'))
@@ -70,7 +70,6 @@ const states = computed(() => linkStates(lay2.value, props.live)), stateOf = (l)
 const RANK = { bypass: 0, off: 1, unknown: 2, on: 3 }
 const links = computed(() => g.value.links.map((l) => ({ ...l, st: stateOf(l) })).sort((a, b) => RANK[a.st] - RANK[b.st]))
 const arrows = computed(() => flowArrows(links.value.filter((l) => l.st === 'on').map((l) => l.pts)))
-const byLabel = (pts) => { const s = pts.slice(1).map((q, i) => [pts[i], q]).sort((a, b) => Math.abs(b[1][0] - b[0][0]) - Math.abs(a[1][0] - a[0][0]))[0]; return { x: (s[0][0] + s[1][0]) / 2, y: s[0][1] + 18 } }
 const D = computed(() => props.live?.devices || {})
 const drops = computed(() => { const t = props.live?.summary?.treatment_drop, n = dropNote(lay2.value, t, props.live); return n ? { [t.to]: n } : {} })
 const devs = computed(() => (lay2.value?.devices || []).map((dev) => {

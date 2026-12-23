@@ -76,9 +76,9 @@ describe('左栏设备库（§4.1，视觉稿 f2）', () => {
     expect([...$('twin-lib-tiles').querySelectorAll('[data-template]')].map((x) => x.textContent.trim())).toEqual(['储气罐', '过滤器', '车间'])
     expect($('twin-library').className).toContain('w-[252px]'); expect($('twin-panel').className).toContain('w-[316px]')
   })
-  test('模板清单读不到：格子按内置的出（冷站 8 个，空压站不含分集水器和末端），编辑器照常', async () => {
+  test('模板清单读不到：格子按内置的出（冷站 12 个，空压站不含分集水器和末端），编辑器照常', async () => {
     await open({ library: null, cold: true })
-    expect($('twin-lib-tiles').querySelectorAll('[data-template]').length).toBe(8)
+    expect($('twin-lib-tiles').querySelectorAll('[data-template]').length).toBe(12)
   })
   test('/ 跳到搜索框；搜位号只剩那一台；搜不到写「没有找到」+ 设备配置 ↗', async () => {
     await open()

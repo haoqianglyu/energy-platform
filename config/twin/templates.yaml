@@ -262,6 +262,32 @@ dryer.refrigerated:
   label: 冷冻式干燥机
   model: { type: refrigeratedDryer }
   ports: [in, out]
+  points: &dryer_points   # 都不必绑：没绑就按没接数据画
+    p_kw: { label: 功率, unit: kW, dp: 1, bind: [{ "on": meter, key: p_total }, { "on": self, key: p_total }] }
+    dew_c: { label: 压力露点, unit: ℃, dp: 1 }   # 标准测点里还没有露点，没有自动绑定提示，编辑器里绑
+    run: { label: 运行, unit: "", dp: 0, bind: [{ "on": self, key: run }] }
+    fault: { label: 故障, unit: "", dp: 0, bind: [{ "on": self, key: fault }] }
+
+dryer.adsorption:
+  type: dryer
+  label: 吸附式干燥机
+  model: { type: adsorptionDryer }
+  ports: [in, out]
+  points: *dryer_points
+
+# 管接头（三通）：一个接口只接一根管，并联、旁通的分叉和汇合用它。看图时不画（只看到管子交汇），编辑器里是一个小圆点，3D 是一小段三通
+pipe.split:
+  type: joint
+  label: 分流接头
+  model: { type: pipeTee, params: { dn: 50, branchDn: 50 } }
+  ports: [a, b, branch]   # a 进，b、branch 出
+  points: {}
+
+pipe.merge:
+  type: joint
+  label: 汇流接头
+  model: { type: pipeTee, params: { dn: 50, branchDn: 50 } }
+  ports: [a, b, branch]   # a、branch 进，b 出
   points: {}
 
 filter.line:

@@ -80,7 +80,7 @@ export const unitOff = (tplUnit, p) => !!p && !!bare(tplUnit) && !!bare(p.unit) 
 
 /** 合并到布局上：改动层 bindings → devices[].points / has_points / values_meta（twin_store.apply + compile_site 的镜像，applyOverlay 用）。
  *  types：{ 模板: { points, extra } }；模板没有的测点名跳过（后端也忽略） */
-export const META_TYPES = new Set(['sensor', 'panel', 'module', 'lora_gw', 'chiller', 'pump', 'tower', 'water_header', 'zone', 'filter', 'workshop'])
+export const META_TYPES = new Set(['sensor', 'panel', 'module', 'lora_gw', 'chiller', 'pump', 'tower', 'water_header', 'zone', 'filter', 'workshop', 'dryer'])
 export function mergeBindings(devices, bindings, types) {
   if (!isObj(bindings)) return
   for (const d of devices) {
@@ -121,7 +121,7 @@ export function previewLive(live, layout, seen, points) {
     const refsOf = (x) => Object.entries(x?.points || {}).map(([k, v]) => [k, refOf(v)]).filter(([k, r]) => by.has(r) && (!key || k === key))
     const refs = refsOf(d), was = new Map(refsOf(old.get(d.id)))
     if ((!old.has(d.id) || old.get(d.id).type === d.type) && refs.length === was.size && refs.every(([k, r]) => was.get(k) === r)) continue
-    const equip = ['chiller', 'pump', 'tower'].includes(d.type), listed = refs.filter(([k]) => !equip || (k !== 'run' && k !== 'fault')), cur = live.devices?.[d.id]
+    const equip = ['chiller', 'pump', 'tower'].includes(d.type) || (d.type === 'dryer' && refs.some(([k]) => k === 'run')), listed = refs.filter(([k]) => !equip || (k !== 'run' && k !== 'fault')), cur = live.devices?.[d.id]
     ids.push(d.id)
     const val = ([k, r]) => {
       const p = by.get(r), ok = p?.status !== 'pending' && p?.value != null && p.quality === 'GOOD' && (p.age_s ?? 0) <= FRESH_S, m = d.values_meta?.[k] || {}

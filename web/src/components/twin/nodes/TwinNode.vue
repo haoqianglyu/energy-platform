@@ -17,12 +17,13 @@ import Regulator from './Regulator.vue'
 import Vent from './Vent.vue'
 import Pump from './Pump.vue'
 import Flowmeter from './Flowmeter.vue'
+import Joint from './Joint.vue'
 
 const props = defineProps({ x: { type: Object, required: true }, o: { type: String, default: 'h' }, selected: Boolean, held: Boolean })   // held：连不上平台、画的是最后一包读数
 const emit = defineEmits(['select'])
 // 有专门图元的类型（和 state.js 的 DRAWN_TYPES 一致）；x.card 为真的一律按通用卡片画；坐标式图的泵 / 流量计按 x.kind
 const NODES = { compressor: Compressor, tank: Tank, filter: Filter, dryer: Dryer, header: Header, workshop: Workshop,
-  controller: Controller, sensor: Sensor, regulator: Regulator, vent: Vent, pump: Pump, fm: Flowmeter }
+  controller: Controller, sensor: Sensor, regulator: Regulator, vent: Vent, pump: Pump, fm: Flowmeter, joint: Joint }
 const sel = () => emit('select', props.x.dev.id)
 const onKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel() } }
 const lastOf = (x) => (x.pv?.value == null && x.pv?.last?.value != null ? `，上次 ${fmtVal({ ...x.pv, value: x.pv.last.value })} ${x.pv.unit || ''}` : '')

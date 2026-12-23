@@ -2,7 +2,7 @@
 // 规则（规划 T2 + Fable 12-23 补定）：图不缩放，1 个单位 = 屏幕 1 像素；一行放得下就一行，多余的宽度均分给管段（每段最长 96）；
 // 放不下折到下一行，从左往右接着画：填满一行再折，断在单根管的地方，不断在并联组里面，也不让最后一台自己占一行。
 // 编辑器固化坐标（freeze2D）仍用 state.js 的 layout2D：手工图的占位尺寸不变。
-import { depths, boxH, tw, isCard, pipePath, only3d, port } from './state.js'
+import { depths, boxH, tw, isCard, pipePath, only3d, port, mergeJoints } from './state.js'
 
 const PAD = 16, TOP = 10, TITLE = 26, LANE = 48   // 四周留白；分区小标题那一行；两行之间的走管带
 const SEG = 28, SEG_JOIN = 40, SEG_MAX = 96       // 管段（接口到接口）最短；汇流 / 分叉处；最长
@@ -33,7 +33,7 @@ const zoneOf = (d) => (d.type === 'compressor' ? 'src' : ['header', 'workshop', 
 /** 排布。返回 { w, h, nodes: Map(id → { x, y, w, h, up, dn, c, depth, row }), links: [{ a, b, d, pts, bypass? }], titles: [{ zone, x, y, room }], lines: 行数 }。
  *  width：容器内容宽（图就是这么宽）；放不下最窄的一列时图比容器宽（不会发生在 ≥ 320 的容器里） */
 export function layoutFit(input, width) {
-  const layout = only3d(input), byId = new Map(layout.devices.map((d) => [d.id, d]))
+  const layout = mergeJoints(only3d(input)), byId = new Map(layout.devices.map((d) => [d.id, d]))
   const dm = depths(layout), raw = []
   for (const d of layout.devices) if (dm.has(d.id)) (raw[dm.get(d.id)] ||= []).push(d)
   const cols = raw.filter(Boolean).map((devs) => {

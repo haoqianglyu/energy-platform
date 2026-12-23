@@ -171,7 +171,7 @@ function buildV2() {
   S.selMat = new THREE.LineBasicMaterial({ color: S.colors.sel, transparent: true, opacity: 0.9 })
   own.push(...Object.values(S.haloMats), S.selMat)
   for (const [id, x] of plant.devices) {
-    if (x.d.type === 'part' && !x.d.has_points) continue
+    if ((x.d.type === 'part' && !x.d.has_points) || x.d.type === 'joint') continue
     const m = new THREE.LineSegments(BOX_EDGES, S.haloMats.warning)
     const b = x.box.clone().expandByScalar(Math.max(0.008, x.box.getSize(new THREE.Vector3()).length() * 0.04))
     b.getCenter(m.position); b.getSize(m.scale)

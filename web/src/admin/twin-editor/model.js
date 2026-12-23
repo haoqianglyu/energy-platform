@@ -25,7 +25,7 @@ const AUTO = ['views', '2d', 'auto']
 const NODE_W = 200, NODE_H = 150, STEP_X = 260, STEP_Y = 190, X0 = 160, Y0 = 110   // twin_store 的摆放常数
 
 export const emptyOverlay = () => ({ schema: OVERLAY_SCHEMA })
-const clone = (x) => JSON.parse(JSON.stringify(x))   // 改动层是 JSON；也能拷 Vue 的 reactive（structuredClone 不行）
+export const clone = (x) => JSON.parse(JSON.stringify(x))   // 改动层是 JSON；也能拷 Vue 的 reactive（structuredClone 不行）
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 const obj = (v) => (isObj(v) ? v : {})
 const arr = (v) => (Array.isArray(v) ? v : [])
@@ -527,6 +527,7 @@ function linksOf(lay) {
   const part = new Set(lay.devices.filter((d) => d.type === 'part').map((d) => d.id)), seen = new Set(), out = []
   for (const p of arr(lay.topology?.pipes)) {
     const [x, y] = [p.a?.[0], p.b?.[0]], k = `${x}>${y}`
+    if (p.bypass && (p.medium ?? 'air') === 'air') continue   // 压缩空气的旁通不进工艺连线（同后端 compile_site）
     if (x !== y && !part.has(x) && !part.has(y) && !seen.has(k)) { seen.add(k); out.push([x, y]) }
   }
   return out
@@ -755,6 +756,12 @@ export function followRoutes(ov, before, after, layout) {
 export function setPipeMedium(ov, layout, id, medium) {
   const o = takeover(ov, layout), p = o.topology.pipes.find((x) => x.id === id)
   if (p && medium in MEDIA) p.medium = medium
+  return o
+}
+/** 标成旁通（常闭，画细虚线、不算气流）/ 取消 */
+export function setPipeBypass(ov, layout, id, on) {
+  const o = takeover(ov, layout), p = o.topology.pipes.find((x) => x.id === id)
+  if (p) { if (on) p.bypass = true; else delete p.bypass }
   return o
 }
 /** 把管道交还自动：topology 整段删掉、views.2d.pipes 删掉；手画时加宽过的接口（assets.patch.ports，widen 写的数组；null 是换模板写的，留着）也收回，免得和自动管道抢口、误报没接 */
