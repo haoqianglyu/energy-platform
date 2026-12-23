@@ -45,7 +45,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site, twin_store
+from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_since, twin_site, twin_store
 from . import agent_chat, alarm_lifecycle, chat_files, diag, license, model_vis
 from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
@@ -1175,7 +1175,7 @@ def _twin_live(st: dict) -> dict:
     with pool.connection() as c:
         rows = c.execute(
             "SELECT d.code || ':' || p.key, p.status, l.value, l.quality, extract(epoch FROM now() - l.time), "
-            "  p.expected_interval_s FROM point p JOIN device d ON d.id = p.device_id "
+            "  p.expected_interval_s, p.unit FROM point p JOIN device d ON d.id = p.device_id "
             "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
             "  AND t.time > now() - make_interval(secs => greatest(300, 3 * p.expected_interval_s)) "
             "  ORDER BY time DESC LIMIT 1) l ON true "
@@ -1183,8 +1183,8 @@ def _twin_live(st: dict) -> dict:
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
                               "WHERE g.station_id = %s AND b.ts_recv > now() - interval '1 hour'",
                               (st["id"],)).fetchone()[0]
-    # 第 5 项 = 预期周期：孪生按测点判离线（max(15 s, 3 × 周期)，方案 v3 修订 §3.4）
-    latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1], r[5]) for r in rows}
+    # 第 6 项 = 测点自己的单位（流量按它写）；第 5 项 = 预期周期：孪生按测点判离线（max(15 s, 3 × 周期)，方案 v3 修订 §3.4）
+    latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1], r[5], r[6]) for r in rows}
     now = datetime.now(timezone.utc)
     gw_age = None if last_seen is None else (now - last_seen).total_seconds()
     pending = all(r[1] == "pending" for r in rows) if rows else True
@@ -1211,6 +1211,8 @@ def _twin_live(st: dict) -> dict:
                            diag_1h=(dg["diag"] or {}).get("1h"), alarms=dg["alarms"],
                            diag_at=(dg["diag"] or {}).get("computed_at"), waste=(dg["diag"] or {}).get("waste"),
                            start_stop=ss, energy_today_kwh=e_today, extra_values=extra)
+    if not pending:
+        twin_since.add(pool, st["id"], lay, live, _cached)   # 停机停了多久、断数断了多久和上次读数
     if scene_live:
         live["scene"] = scene_live
     live.update(ts=datetime.now(tz).isoformat(timespec="seconds"), station_id=st["id"],

@@ -23,7 +23,7 @@ function rows() {
     k: v.key, label: v.label, unit: v.unit === 's 前' ? 's 前' : v.unit === '℃' ? '°C' : v.unit || '',
     text: v.value == null ? lostVal(x, v) || (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : (estMark(v) ? '≈' : '') + fmtVal(v, v.unit === 'kW' && !x.n.flush ? 3 : undefined),
     bad: (v.value == null && !lostVal(x, v)) || ['BAD_OPEN', 'BAD_OVER'].includes(v.quality),
-  })).concat(run ? [{ k: '_run', label: '运行状态', unit: '', text: stLabel(x.v.label) || '—', bad: !['RUN', 'STOP'].includes(x.d?.state) }] : []).slice(0, Math.max(0, fit))
+  })).concat(run ? [{ k: '_run', label: '运行状态', unit: '', text: lostSt(x, 0) || stLabel(x.v.label) || '—', bad: !['RUN', 'STOP'].includes(x.d?.state) }] : []).slice(0, Math.max(0, fit))
 }
 // 只有读数、没有运行状态的（「实测」）和没接数据的，不写状态字
 const st = () => (['meas', 'nopoint', ''].includes(props.x.v.st) && ['实测', '无测点', '', undefined].includes(props.x.v.label) ? '' : lostSt(props.x, W() - 44 - tw(name(), 13)) || short(stText(stLabel(props.x.v.label)), 8))

@@ -156,6 +156,17 @@ class TwinLayoutDbTest(unittest.TestCase):
         self.assertEqual(dv["v1"]["points"], {})
         self.assertEqual(dv["mine"]["points"]["p_kw"]["status"], "active")
 
+    def test_flow_unit_from_point(self):
+        """车间流量按测点自己的单位写：从库里的 point.unit 一直带到实时包。"""
+        pid, old = self.c.execute("SELECT p.id, p.unit FROM point p JOIN device d ON d.id = p.device_id WHERE d.code = %s AND p.key = 'p_total'", (M1,)).fetchone()
+        self.addCleanup(self.c.execute, "UPDATE point SET unit = %s WHERE id = %s", (old, pid))
+        raw = {"schema": "newco.twin.site/2", "station": STATION, "assets": [{"id": "w", "template": "zone.workshop", "name": "A 车间"}], "bindings": {"w": {"flow": f"{M1}:p_total"}}, "topology": {"pipes": []}}
+        with self.hand(raw):
+            for own, want in (("m³/min", "m³/min"), ("m³/h", "m³/h"), ("", "m³/h")):
+                self.c.execute("UPDATE point SET unit = %s WHERE id = %s", (own, pid))
+                self.fresh()
+                self.assertEqual([v["unit"] for v in self.api._twin_live(self.st)["devices"]["w"]["values"]], [want])
+
     def test_v2_foreign_refs_removed(self):
         """schema 2：先逐项核对、再编译（编译后不再核对一遍），同样钉住。"""
         raw = {"schema": "newco.twin.site/2", "station": STATION, "assets": [
