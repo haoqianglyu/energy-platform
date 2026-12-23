@@ -55,8 +55,9 @@ watch([stations, () => route.query.station], ([list, q]) => {
 watch(stationId, (id) => { if (id != null && String(id) !== String(route.query.station)) router.replace({ query: { ...route.query, station: id } }); sel.value = null })
 
 const hdr = computed(() => {
-  const t = layout.value?.devices.find((d) => d.type === 'header' && d.has_points)
-  return t ? live.value?.devices?.[t.id]?.values?.find((v) => v.key === 'p') : null
+  const t = layout.value?.devices.find((d) => d.type === 'header' && d.points?.p)
+  const v = t ? live.value?.devices?.[t.id]?.values?.find((v) => v.key === 'p') : null
+  return v && v.quality !== 'PENDING' ? v : null   // 图上没绑总管压力（或还没接入）：这一格不出，不留横杠
 })
 // 启停式小机（实验台 0.6 kW）：「年可省电费」没有意义，改成今日用电 / 启停次数 / 平均充气时间 / 运行率（大站不变）
 const ssKpis = (s) => {
@@ -82,14 +83,14 @@ const kpis = computed(() => {
   return [
     { k: '总功率', v: partial ? fmt(tk.subtotal, 1) : fmtVal(tk, 1), u: 'kW', kind: 'measured', q: 'power',
       note: partial ? `小计：${tk.covered[0]}/${tk.covered[1]} 台有数据` : '' },
-    { k: '管网压力', v: fmtVal(hdr.value), u: 'MPa', kind: 'measured', q: 'pressure' },
+    hdr.value && { k: '管网压力', v: hdr.value.value == null ? '断数' : fmtVal(hdr.value), u: hdr.value.value == null ? '' : 'MPa', kind: 'measured', q: 'pressure' },
     { k: '运行台数', v: s.running == null ? '—' : String(s.running), u: `/ ${s.compressors} 台` },
     // 金额（年可省电费）按 config.js:SHOW_MONEY 开关；现阶段关闭，换成进行中告警（11-12 用户决定，避免演示时被追问口径）
     SHOW_MONEY
       ? { k: '年可省电费', v: w?.cny_wan ? `${fmt(w.cny_wan[0], 1)}–${fmt(w.cny_wan[1], 1)}` : '—', u: '万元', kind: 'estimated', weak,
           note: weak ? `样本不足，仅示意 · 已有 ${w.sample_days >= 1 ? w.sample_days.toFixed(1) + ' 天' : (w.sample_days * 24).toFixed(1) + ' h'}数据（不足 7 天）` : '空载 + 泄漏 + 压力带过宽' }
       : { k: '进行中告警', v: s.alarms_active == null ? '—' : String(s.alarms_active), u: '条', note: s.alarms_unacked ? `未确认 ${s.alarms_unacked}` : '' },
-  ]
+  ].filter(Boolean)
 })
 const alarmText = computed(() => {
   const s = live.value?.summary

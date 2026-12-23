@@ -14,7 +14,7 @@ import TwinLegend from './TwinLegend.vue'
 import OutageBar from './OutageBar.vue'
 import Fresh from '../kd/Fresh.vue'
 import { adminUrl } from '../../admin/links.js'
-import { waterLegend } from '../../twin/state.js'
+import { autoLook, waterLegend } from '../../twin/state.js'
 
 // 3D 分包加载失败（手机网络抖动、发版后旧页面引用的分包已删）：组件没加载出来就发不出 error，要在这里接住，退回 2D 并提示
 const Twin3D = defineAsyncComponent({
@@ -24,7 +24,7 @@ const Twin3D = defineAsyncComponent({
 const { layout, live, held, outage, error, dataAt, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
-const bleed = computed(() => desktop.value && !use3D.value && !!layout.value && !layout.value.view2d?.nodes)
+const bleed = computed(() => desktop.value && !use3D.value && !!layout.value && (!layout.value.view2d?.nodes || !autoLook(layout.value)))
 const asList = ref(false)
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
@@ -89,7 +89,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
       <p v-if="loadFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]" role="status" data-testid="twin-load-failed">3D 没加载出来（网络中断或版本已更新），已切换为 2D 工艺图；刷新页面可再试</p>
       <p v-else-if="glFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
       <p v-else-if="slowMs" class="text-xs text-muted-foreground max-[600px]:text-[13px]" data-testid="twin-slow">这台设备显示 3D 太卡（平均 {{ slowMs }} ms / 帧），已切回 2D 工艺图</p>
-      <!-- 自动排布的横图一行要放下整座站：图框贴近卡片边（每侧留 5）；手工摆过的图照旧 -->
+      <!-- 自动排布的横图一行要放下整座站：图框贴近卡片边（每侧留 5），冷站图同样；手工摆过的空压站图照旧 -->
       <div class="relative" :class="bleed && 'tw2d-bleed -mx-[15px]'">
         <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border max-[1023px]:h-[min(72vh,560px)] max-[1023px]:min-h-[420px]">
           <Twin3D :key="quality.tier" :layout="layout" :live="live" :selected="sel" :theme="theme" :quality="quality" views @select="pick" @error="on3DError" @slow="on3DSlow" />

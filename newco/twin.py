@@ -775,6 +775,20 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
     }
 
 
+def pressure_of(layout: dict, live: dict, kind: str, marks=frozenset()) -> tuple[str, float | None]:
+    """看板顶上的罐压（kind = tank）、总管压力（header）：和工艺图同一个来源。返回 (状态, 值)：
+    ok 有读数；lost 接了但现在没有有效读数；unbound 图上没绑（调用方可以退回本站标准测点）；pending 图上系统猜了、还没人核对（不给值，也不许退回）。
+    几个罐时取图上第一个绑了压力的（湿罐在前，同处理段压降）。marks：还没核对的绑定（twin_store.guessed）。"""
+    devs = [d for d in layout["devices"] if d["type"] == kind]
+    d = next((d for d in devs if (d["points"].get("p") or {}).get("status", "missing") != "missing"), None)   # 默认图会写上本站没有的标准测点，不算绑了
+    if d is None:
+        return ("pending" if any(f"{d['id']}.p".casefold() in marks for d in devs) else "unbound"), None
+    v = next((x for x in (live["devices"].get(d["id"]) or {}).get("values") or [] if x and x["key"] == "p"), None)
+    if v is None or v["quality"] == "PENDING":   # 测点还没接入：没有数可写
+        return "unbound", None
+    return ("lost", None) if v["value"] is None else ("ok", v["value"])
+
+
 def treatment_drop(layout: dict, devices: dict[str, dict]) -> dict | None:
     """处理段压降 = 储气罐（湿罐，工艺上游第一个有压力测点的罐）− 总管压力，两端都是实测且 GOOD 才给值。
     不加传感器就能多出的一条诊断：超过 drop_warn_mpa（缺省 0.05 MPa）提示过滤器滤芯可能堵塞（fable 第 10 条）。"""

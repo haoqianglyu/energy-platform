@@ -202,6 +202,7 @@ export function mockOverview() {
     { id: 'a1', time: nowMs - 320 * 60e3, severity: 'info', title: '无生产时段疑似泄漏', desc: '00:00–05:00 加载率 23%', acked: true },
   ].map((a) => ({ ...a, time: new Date(a.time).toISOString(), acked: !!(a.acked || ackState.get(a.id)) }))
 
+  const pres = { tank: mockPressure('tank'), header: mockPressure('header') }
   return {
     ts: new Date(nowMs).toISOString(),
     site: { id: 'lab-sim', name: '1 号空压站', path: ['试点集团', '试点站', '1 号空压站'] },
@@ -215,7 +216,8 @@ export function mockOverview() {
       devices: { online: 3, total: 3, running, stopped: 3 - running },
       alarms: { unacked: alarms.filter((a) => !a.acked).length, today: alarms.length, critical: 0 },
     },
-    tank: { p_mpa: P, load_mpa: LOAD_MPA, unload_mpa: UNLOAD_MPA },
+    tank: { p_mpa: twinBoard() ? pres.tank[1] : P, load_mpa: LOAD_MPA, unload_mpa: UNLOAD_MPA }, header: { p_mpa: pres.header[1] },
+    pressure_state: { tank: pres.tank[0], header: pres.header[0] },
     total_kw: kw[0] + kw[1] + kw[2],
     machines: [
       { id: 'c1', name: '1# 空压机', rated_kw: RATED, drive: '定频', role: '主机' },
@@ -324,6 +326,11 @@ export function mockMismatches() {
   return { station_id: 2, computed_at: new Date().toISOString(), pending: kase === 'pending', checks: { energy: kase === 'pending' ? 'pending' : kase === '1' ? 'ok' : 'no_total' }, items, total: items.length, truncated: false }
 }
 
+// 罐压、总管压力和工艺图同一个来源（同后端 twin.pressure_of）：[状态, 值]
+function mockPressure(type) {
+  const d = mockTwinLayout().devices.find((x) => x.type === type && x.points?.p), v = d && mockTwinLive().devices?.[d.id]?.values?.find((x) => x.key === 'p')
+  return !v || v.quality === 'PENDING' ? ['none', null] : v.value == null ? ['lost', null] : ['ok', v.value]
+}
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
 // localStorage['newco.mock.twinBoard']：看板孪生图换一种站形（手机竖排折行的检查和截图用，计划 §9.3）。
 //   'frozen' = 默认图固化成 views.2d.nodes（编辑器设计 §2.2）；'chiller' = 冷站 st-chiller-01（手写 3D 摆位 + 2D 图纸，PR-10b 截图 / 1280 展示模式检查）；'chillerAuto' = 同一个冷站只有设备、没有管道；'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图

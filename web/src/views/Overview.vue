@@ -183,10 +183,10 @@ const FSEV = { warn: '待改进', info: '提示', ok: '正常' }
 // 类别色只点在 KPI 图标上（暖色 / 深色；冷浅色仍是 muted），数字不染色
 // 加色稿 §5：告警 / 在线设备的图标和管理平台同一对象色；告警数字保持正文色，级别看状态徽标
 const KOBJ = { 告警: 'alarm', 在线设备: 'device' }
-const KCAT = { 今日用电: 'energy', 比功率: 'energy', 今日启停: 'cycles', 运行率: 'load', 加载率: 'load', 泄漏估算: 'leak', 储气罐压力: 'pressure', 冷站综合能效: 'energy', 冷站总功率: 'energy', 冷冻水供水温度: 'pressure', 运行主机: 'load' }
+const KCAT = { 今日用电: 'energy', 比功率: 'energy', 今日启停: 'cycles', 运行率: 'load', 加载率: 'load', 泄漏估算: 'leak', 储气罐压力: 'pressure', 总管压力: 'pressure', 冷站综合能效: 'energy', 冷站总功率: 'energy', 冷冻水供水温度: 'pressure', 运行主机: 'load' }
 const ICON = {
   今日用电: Zap, 今日启停: Power, 运行率: Activity, 比功率: Gauge, 加载率: Percent, 在线设备: Server, 告警: TriangleAlert,
-  泄漏估算: Droplet, 储气罐压力: Gauge, 冷站综合能效: Gauge, 冷站总功率: Zap, 冷冻水供水温度: Thermometer, 运行主机: Snowflake,
+  泄漏估算: Droplet, 储气罐压力: Gauge, 总管压力: Gauge, 冷站综合能效: Gauge, 冷站总功率: Zap, 冷冻水供水温度: Thermometer, 运行主机: Snowflake,
 }
 const kpis = computed(() => {
   if (sc.value) return sc.value.kpis.map((x) => ({ ...x, value: x.value ?? '—' }))
@@ -221,10 +221,12 @@ const kpis = computed(() => {
     x
       ? { label: '泄漏估算', est: true, value: x.leak ? fmt(x.leak.q_lpm, 2) : '—', unit: 'L/min', sub: x.leak ? `保压段压降法 · 占排气 ${fmt(x.leak.share_of_fad_pct, 1)}%` : '近 1 h 无足够长的保压段' }
       : { label: '在线设备', value: String(k.devices.online), unit: `/ ${k.devices.total}`, sub: `运行 ${k.devices.running} · 停机 ${k.devices.stopped}` },
-    { label: '储气罐压力', value: fmt(tank?.p_mpa, 3), unit: 'MPa', sub: [hdr?.p_mpa != null ? `${x ? '出口' : '总管'} ${fmt(hdr.p_mpa, 3)} MPa` : '', mState].filter(Boolean).join(' · ') },
+    // 没接罐压测点的站不出这张卡（和工艺图同一个来源，见 presOf）
+    presOf('tank').st !== 'none' && { label: '储气罐压力', value: presOf('tank').v, unit: presOf('tank').st === 'ok' ? 'MPa' : '', sub: [hdr?.p_mpa != null ? `${x ? '出口' : '总管'} ${fmt(hdr.p_mpa, 3)} MPa` : '', mState].filter(Boolean).join(' · ') },
+    presOf('tank').st === 'none' && presOf('header').st !== 'none' && { label: '总管压力', value: presOf('header').v, unit: presOf('header').st === 'ok' ? 'MPa' : '', sub: mState },
     // 告警口径统一：活动（未恢复）/ 未确认（含已恢复未确认）。展示模式、3D、工艺图同一套数
     { label: '告警', value: String(a.active ?? 0), unit: '条进行中', sub: `未确认 ${a.unacked} · 今日 ${a.today} · 严重 ${a.critical}`, alert: (a.active ?? 0) > 0 },
-  ]
+  ].filter(Boolean)
 })
 const kpiCols = computed(() => Math.max(1, Math.min(6, kpis.value.length)))
 
@@ -248,6 +250,12 @@ const alarmSum = computed(() => {
   const a = o.value?.kpis?.alarms
   return a ? `进行中 ${a.active ?? 0} · 未确认 ${a.unacked} · 今日 ${a.today}` : ''
 })
+// 罐压（tank）、总管压力（header）：后端和工艺图取同一个来源。ok 有读数；lost 接了但断数；none 没接、或图上还没核对 → 整格不出，不留横杠
+const presOf = (k) => {
+  const v = o.value?.[k]?.p_mpa, st = o.value?.pressure_state?.[k] ?? (v == null ? 'none' : 'ok')
+  return { st, v: st === 'ok' ? fmt(v, 3) : '断数' }
+}
+const pres = (k, name) => { const p = presOf(k); return p.st === 'none' ? [] : [{ k: name, v: p.v, u: p.st === 'ok' ? 'MPa' : '', c: 'var(--ui-chart-1)' }] }
 // 手机顶部固定摘要条（总功率 / 罐压 / 总管压力；场景站取 process 前 3 项）
 const QCOLOR = { 'var(--q-power)': 'var(--ui-chart-2)', 'var(--q-pressure)': 'var(--ui-chart-1)' }
 const msum = computed(() => {
@@ -257,8 +265,7 @@ const msum = computed(() => {
   const p = x.total_kw_partial
   return [
     { k: '总功率', v: x.total_kw != null ? fmt(x.total_kw, 1) : p ? `小计 ${fmt(p.subtotal, 1)}` : '—', u: 'kW', c: 'var(--ui-chart-2)' },
-    { k: '罐压', v: fmt(x.tank?.p_mpa, 3), u: 'MPa', c: 'var(--ui-chart-1)' },
-    { k: '总管压力', v: fmt(x.header?.p_mpa, 3), u: 'MPa', c: 'var(--ui-chart-1)' },
+    ...pres('tank', '罐压'), ...pres('header', '总管压力'),
   ]
 })
 // AI 巡检：站点未启用（冷站等）→ 不显示巡检条，也不显示 AI 解读

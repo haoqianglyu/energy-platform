@@ -533,6 +533,64 @@ class AdminTwinDbTest(unittest.TestCase):
 
     LOOK = ("devices", "links", "view2d", "scene", "title", "signals")
 
+    def test_top_pressures_follow_the_drawing(self):
+        """看板顶上的罐压、总管压力和工艺图同一个来源：图上绑了、核对过的用图上的点；没核对的不给值、也不退回标准测点；
+        图上没绑的退回标准测点；两边都没有 = none（前端整格不出）；接了但断数 = lost。总览、实时监控两个接口一样。"""
+        su, t = self.su, self.tenant
+        ai = su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, %s, '采集模块', 'ai_module') RETURNING id",
+                        (t, self.sid[ST_A], f"{ST_A}-ai")).fetchone()[0]
+        pid = {}
+
+        def undo():
+            su.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", (list(pid.values()),))
+            su.execute("DELETE FROM point WHERE device_id = %s", (ai,))
+            su.execute("DELETE FROM device WHERE id = %s", (ai,))
+        self.addCleanup(undo)
+
+        def point(key, status="active"):
+            pid[key] = su.execute("INSERT INTO point (tenant_id, device_id, key, unit, status, expected_interval_s) VALUES (%s, %s, %s, 'MPa', %s, 1) RETURNING id", (t, ai, key, status)).fetchone()[0]
+
+        def feed(ago=1, **kv):
+            su.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", (list(pid.values()),))
+            for k, v in kv.items():
+                su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) VALUES (now() - make_interval(secs => %s), %s, %s, %s, 'GOOD', 'SYNCED')", (ago, t, pid[k], v))
+
+        def top():
+            with self.api._cache_lock:
+                self.api._cache.clear()
+            o = self.ok(self.req("viewer", "GET", f"/api/overview?station_id={ST_A}"))
+            r = self.ok(self.req("viewer", "GET", f"/api/realtime?station_id={ST_A}"))["process"]
+            got = [(o["pressure_state"][k], o[k]["p_mpa"]) for k in ("tank", "header")]
+            self.assertEqual(got, [(r["pressure_state"]["tank"], r["p_tank"]), (r["pressure_state"]["header"], r["p_outlet"])])
+            self.assertNotIn("review", str(o["pressure_state"]))
+            return got
+        x = {k: f"{ST_A}-ai:{k}" for k in ("x_wet", "x_main")}
+        point("x_wet")
+        point("x_main")
+        feed(x_wet=0.71, x_main=0.68)
+        self.assertEqual(top(), [("none", None), ("none", None)])                          # 两边都没有
+        g = {f"bind:{d}.p": {"src": "rule", "conf": "mid", "why": "按名称猜的", "ref": x[k]} for d, k in (("v1", "x_wet"), ("hdr", "x_main"))}
+        self.publish(ov(review=g))
+        self.assertEqual(top(), [("none", None), ("none", None)])                          # 猜了没核对
+        point("p_outlet", "pending")
+        self.assertEqual(top()[1], ("none", None))                                         # 标准测点还没接入：不算有
+        su.execute("UPDATE point SET status = 'active' WHERE id = %s", (pid["p_outlet"],))
+        feed(x_wet=0.71, x_main=0.68, p_outlet=0.55)
+        self.assertEqual(top()[1], ("none", None))                                         # 有标准测点，但图上那处还没核对：照旧不显示
+        self.publish(ov(bindings={"v1": {"p": x["x_wet"]}, "hdr": {"p": x["x_main"]}}))
+        self.assertEqual(top(), [("ok", 0.71), ("ok", 0.68)])                              # 点了「对」：用图上的点，不用标准测点
+        feed(x_wet=0.71, p_outlet=0.55)
+        self.assertEqual(top(), [("ok", 0.71), ("lost", None)])                            # 图上的点断了：写断数，不拿别的点顶
+        self.publish(ov(bindings={"v1": {"p": x["x_wet"]}, "hdr": {"p": None}}))
+        self.assertEqual(top()[1], ("ok", 0.55))                                           # 图上没绑：退回标准测点
+        feed(ago=50, x_wet=0.71, p_outlet=0.55)
+        self.assertEqual(top(), [("lost", None), ("lost", None)])
+        from unittest import mock
+        with self.api._cache_lock:
+            self.api._cache.clear()
+        with mock.patch.object(self.api, "_twin_live", side_effect=RuntimeError("x")), self.assertLogs("twin", "WARNING"):
+            self.assertEqual(self.ok(self.req("viewer", "GET", f"/api/overview?station_id={ST_A}"))["pressure_state"]["tank"], "none")   # 图读不出来：总览照出
+
     def test_unreviewed_guess_is_unbound_on_board(self):
         """没核对的读数能发布，但客户那边是没绑；存草稿、发布、版本里都留着待核对；核对完再发布才有。写坏的 review 不让存。"""
         g = {"bind:v1.p": {"src": "rule", "conf": "mid", "why": "按名称猜的", "ref": f"{ST_A}-m1:p_total"}, "asset:v1": {"src": "ai", "conf": "low"}}
