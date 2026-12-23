@@ -24,7 +24,7 @@ const TWIN = [['compressor.oilfree', 'compressor', '无油静音空压机（一�
   ['fit.silencer', 'part', '消音器'], ['chiller.screw', 'chiller', '螺杆冷水机组（水冷）'], ['pump.vsd', 'pump', '端吸离心泵（变频）'], ['tower.crossflow', 'tower', '横流方形冷却塔（风机变频）'],
   ['header.water', 'water_header', '分 / 集水器（母管）'], ['zone.ahu', 'zone', '空调末端 / 用冷区域（示意）'], ['flowmeter.emf', 'sensor', '电磁流量计'],
   ['weather.outdoor', 'sensor', '室外温湿度（百叶箱）'], ['panel.power', 'panel', '冷站配电柜（总进线电表）'], ['compressor.screw', 'compressor', '螺杆空压机'],
-  ['tank.vertical', 'tank', '立式储气罐'], ['dryer.refrigerated', 'dryer', '冷冻式干燥机'], ['filter.line', 'filter', '管道过滤器'], ['header.air', 'header', '压缩空气总管'],
+  ['tank.vertical', 'tank', '立式储气罐'], ['dryer.refrigerated', 'dryer', '冷冻式干燥机'], ['dryer.adsorption', 'dryer', '吸附式干燥机'], ['pipe.split', 'joint', '分流接头'], ['pipe.merge', 'joint', '汇流接头'], ['filter.line', 'filter', '管道过滤器'], ['header.air', 'header', '压缩空气总管'],
   ['zone.workshop', 'workshop', '用气车间（示意）'], ['cabinet.control', 'controller', '联控柜 / 电控柜'], ['generic.card', 'sensor', '通用设备（读数卡片）']].map(([name, type, label]) => ({ name, label, type }))
 const twinBad = (v) => (v && !TWIN.some((t) => t.name === v) ? err(400, `3D 图元模板 ${v} 不在模板清单里，请从下拉中选择`) : null)
 const db = {
