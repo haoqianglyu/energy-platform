@@ -70,6 +70,7 @@ describe('绑点位纯函数', () => {
   })
   test('unitOff：MPa 和 MPa(G) 算一样；有一边没写不提醒', () => {
     expect(unitOff('MPa(G)', { unit: 'MPa' })).toBe(false); expect(unitOff('MPa(G)', { unit: 'kPa' })).toBe(true); expect(unitOff('kPa', { unit: '' })).toBe(false)
+    expect(unitOff('m³/h', { unit: 'm³/min' })).toBe(false); expect(unitOff('m³/h', { unit: 'kW' })).toBe(true)   // 流量按测点自己的单位写
   })
   const pv = (ov, pts = LIB.points, live = { devices: { c1: { state: 'LOAD', values: [{ key: 'p_kw', value: 30, kind: 'measured', point: 'meter-c1:p_total' }, { key: 'load_pct', value: 80, kind: 'estimated' }], alarm: { severity: 'info', title: 'x' } }, f2: { state: 'NO_POINT', values: [] } } }) =>
     previewLive(live, applyOverlay(AUTO(), ov, T), AUTO(), pts)
@@ -88,6 +89,8 @@ describe('绑点位纯函数', () => {
     expect(a).toMatchObject({ state: 'NO_POINT', values: [], alarm: { title: 'x' } })
     expect(pv(OV({ c1: { energy: 'meter-c1:energy_imp_kwh' } })).ids).toEqual([])
     expect(pv(OV({ ws: { flow: 'fm-01:flow_m3h' } })).live.devices.ws).toMatchObject({ state: 'MEASURED', values: [{ value: 1260.4 }] })
+    const u = (unit) => pv(OV({ ws: { flow: 'fm-01:flow_m3h' } }), LIB.points.map((p) => (p.key === 'flow_m3h' ? { ...p, unit } : p))).live.devices.ws.values[0].unit
+    expect([u('m³/min'), u('m³/h'), u('')]).toEqual(['m³/min', 'm³/h', 'm³/h'])   // 预览也按测点自己的单位写
   })
 })
 

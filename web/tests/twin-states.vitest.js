@@ -113,6 +113,8 @@ test('图例：空压站一行；不知道有没有气、旁通、状态未知�
   expect(at({ live })).toContain('不知道有没有气')
   expect(at({ live: { devices: { c1: { state: 'UNKNOWN' } } } })).toContain('状态未知')
   expect(at({ layout: { ...layout, topology: { pipes: [{ id: 'x', a: ['v1'], b: ['h'], bypass: true }] } } })).toContain('旁通（常闭）')
+  const est = (c1) => at({ live: { devices: { c1 } } }), fe = { key: 'flow_est', value: 6.2, kind: 'estimated' }
+  expect(est({ state: 'LOAD', values: [kw(30), fe] })).not.toContain('≈'); expect(est({ state: 'RUN', load_pct: 82, values: [kw(30)] })).toContain('≈ 估算'); expect(est({ state: 'LOAD', values: [kw(30, { kind: 'estimated' })] })).toContain('≈ 估算')
   expect(at({ water: true })).not.toContain('卸载')
 })
 test('侧栏：断数时写上次读数和多久以前', async () => {
@@ -163,6 +165,8 @@ describe('整站断数（ProcessCard + useTwin）', () => {
     expect(w.find('.tw2d-held').exists()).toBe(true); expect(w.findAll('.tw-hatch').length).toBeGreaterThan(5); expect(seen(w.find('.tw2d-wrap'))).not.toMatch(/上次|分钟/)
     expect(seen(w.find('[data-id="c1"]'))).toBe('1# 空压机断数1.0kW'); expect(w.findAll('path.tsc-flow').length).toBe(0); expect(w.findAll('path.tsc-unk').length).toBeGreaterThan(5)
     expect(w.text()).not.toContain('实时 ·')
+    w.unmount(); API.live = { ...API.live, devices: Object.fromEntries(Object.keys(all).map((id) => [id, lost(null, 190)])) }; await run()   // 后端一个上次读数都没给：不说「下面是…」
+    expect(w.find('[data-testid="twin-outage"]').text()).toMatch(/最后读数是 .+ 的$/); w.unmount(); API.live = { ...API.live, devices: all }; await run()
     w.unmount(); API.live = { ...API.live, devices: { ...all, c1: live.devices.c1 } }; await run()   // 只断一部分：不出提示条
     expect(w.find('[data-testid="twin-outage"]').exists()).toBe(false)
   })
