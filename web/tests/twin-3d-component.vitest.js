@@ -49,6 +49,36 @@ const { devView, stText } = await import('@/twin/state.js')
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'))
 const demo = () => { const L = read('../config/twin/st-demo-01.json'); return { ...L, devices: L.devices.map((d) => ({ ...d, has_points: !!Object.keys(d.points || {}).length })) } }
 const V = (key, value) => ({ key, label: key, unit: 'kW', value, quality: 'GOOD', kind: 'measured' })
+test('两路以上出口：第 2 路起挨着第 1 路并排放在管尾，不落到场地前沿', async () => {
+  const L = read('tests/fixtures/twin-out4.json').layout
+  const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined()
+  const at = (name) => S.plant.devices.get(L.devices.find((d) => d.name === name).id).holder.position, a = at('A 车间'); for (const [k, m] of [['B 车间', 1.1], ['C 线', 2.2], ['D 线', 3.3]]) { expect(at(k).x).toBeCloseTo(a.x, 3); expect(at(k).y).toBeCloseTo(a.y, 3); expect(Math.abs(at(k).z - a.z)).toBeCloseTo(m, 3) }
+})
+test('支路上串着过滤器、车间上挂着件：第 2 路照样并排放，件跟着车间走', async () => {
+  const L = read('tests/fixtures/twin-out4.json').layout, id = (n) => L.devices.find((d) => d.name === n).id, b = id('B 车间'), P = L.topology.pipes, i = P.findIndex((p) => p.pb[0] === b), f = L.devices.find((d) => d.name === '前置过滤')
+  const pipe = (n, x, y) => ({ id: n, from: x.join(':'), to: y.join(':'), medium: 'air', a: x, b: y, pa: x, pb: y, kind: 'pipe' }), from = P[i].pa
+  P.splice(i, 1, pipe('z1', from, ['zf', 'in']), pipe('z2', ['zf', 'out'], [b, 'a']), { ...pipe('z3', [b, 'b'], ['zo', 'in']), kind: 'direct' }); L.devices.push({ ...structuredClone(f), id: 'zf', name: '支路过滤' }, { ...structuredClone(f), id: 'zo', name: '墙上的件' })
+  const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined(); const at = (k) => S.plant.devices.get(k).holder.position, a = at(id('A 车间'))
+  expect(at(b).x).toBeCloseTo(a.x, 3); expect(Math.abs(at(b).z - a.z)).toBeCloseTo(1.1, 3); for (const k of ['zf', 'zo']) expect([k, S.plant.issues.some((m) => m.startsWith(`${k}：没有摆放信息`))]).toEqual([k, false])
+  const mid = (k) => S.plant.devices.get(k).box.getCenter(new THREE.Vector3()), B = mid(b); for (const k of ['zo','zf']) { expect(Math.abs(mid(k).z - B.z)).toBeLessThan(0.3); expect(Math.abs(mid(k).x - B.x)).toBeLessThan(2.5) }
+})
+test('出口并排放时，总管的标签靠进气那头；手工摆的站锚点不动', async () => {
+  const L = read('tests/fixtures/twin-out4.json').layout, { S } = await mount3d(L), P = S.plant, h = P.devices.get('hdr'), port = (k) => h.holder.localToWorld(h.model.ports[k].pos.clone())
+  expect(h.anchor.distanceTo(port('a'))).toBeLessThan(h.anchor.distanceTo(port('b')) * 0.4)
+  const one = structuredClone(L), gone = one.devices.filter((d) => /^(B 车间|C 线|D 线)$/.test(d.name)).map((d) => d.id); one.devices = one.devices.filter((d) => !gone.includes(d.id)); one.topology.pipes = one.topology.pipes.filter((p) => !gone.includes(p.pb[0]))
+  const { S: S1 } = await mount3d(one), h1 = S1.plant.devices.get('hdr'), p1 = (k) => h1.holder.localToWorld(h1.model.ports[k].pos.clone()); expect(h1.anchor.distanceTo(p1('a')) / h1.anchor.distanceTo(p1('b'))).toBeCloseTo(1, 1)   // 只有一路：照旧在中间
+})
+test('镜头点名的没接数据的设备照出标签；自动摆的站标签少盖自己那台，手工摆的不变', async () => {
+  const L = read('tests/fixtures/twin-out4.json').layout, { S } = await mount3d(L), id = L.devices.find((d) => d.name === '前置过滤').id, lb = S.labels.get(id), run = () => window.__twin3d.layoutLabels()
+  run(); expect(lb.idle).toBe(true); expect(lb.el.style.display).toBe('none')
+  S.shotTargets = new Set([id]); S.shotCompact = false; run(); expect(lb.el.style.display).toBe(''); S.shotTargets = null
+  const cover = (derived) => { S.derived = derived; let sum = 0; for (const [k, x] of S.labels) {   // 一次只留一个标签，免得互相挤
+      for (const y of S.labels.values()) y.idle = y !== x; run(); Object.assign(x, { lastCand: null, w: 150, h: 26 }); run(); const m = x.el.style.transform.match(/translate\((-?\d+)px, ?(-?\d+)px\)/), b = S.plant.devices.get(k).box; if (x.el.style.display === 'none' || !m || S.plant.devices.get(k).d.type === 'workshop') continue
+      const xs = [], ys = []; for (const X of [b.min.x, b.max.x]) for (const Y of [b.min.y, b.max.y]) for (const Z of [b.min.z, b.max.z]) { const v = new THREE.Vector3(X, Y, Z).project(S.camera); xs.push((v.x + 1) / 2 * S.W); ys.push((1 - v.y) / 2 * S.H) }
+      sum += Math.max(0, Math.min(+m[1] + x.w, Math.max(...xs)) - Math.max(+m[1], Math.min(...xs))) * Math.max(0, Math.min(+m[2] + x.h, Math.max(...ys)) - Math.max(+m[2], Math.min(...ys))) } return sum }
+  const was = cover(false), now = cover(true); expect(was).toBeGreaterThan(0); expect(now).toBeLessThan(was)
+  const { S: H } = await mount3d(read('../config/twin/st-chiller-01.json')); expect(H.derived).toBe(false)   // 手工摆的站不走避让那一段
+})
 test('管接头：3D 里是一小段三通，不挂标签、点不中', async () => {
   const L = demo(); L.devices.push({ id: 'jt', type: 'joint', template: 'pipe.merge', name: '汇流接头', model: { type: 'pipeTee', params: { dn: 50, branchDn: 50 } }, ports: ['a', 'b', 'branch'], points: {} })
   const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined()
@@ -209,6 +239,26 @@ test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状�
   }
 })
 
+// T5：3D 标签写名字，不写位号；没接数据的默认不出标签，点了、有告警才出
+test('3D 标签：名字在前、不出位号；没接数据的设备默认不出标签', async () => {
+  const layout = demo(); layout.devices = layout.devices.map((d) => (d.id === 'c1' ? { ...d, name: '1# 空压机', tag: 'C-01' } : d.id === 'f1' ? { ...d, name: '前置过滤器', tag: 'F-01' } : d))
+  const { S, x } = await mount3d(layout), at = (id) => S.labels.get(id)
+  expect(at('c1').el.textContent).toMatch(/^1# 空压机30\.0kW/); expect(at('c1').el.textContent).not.toContain('C-01')
+  expect(at('f1').el.textContent).toContain('前置过滤器'); expect(at('f1').el.textContent).not.toContain('F-01')
+  expect(at('c1').idle).toBe(false); expect(at('f1').idle).toBe(true); expect(at('v1').idle).toBe(false)   // v1 断数：标签照出
+  const seen = (id) => at(id).el.style.display !== 'none'
+  await x.setProps({ selected: null }); window.__twin3d.layoutLabels(); expect(seen('f1')).toBe(false)
+  await x.setProps({ selected: 'f1' }); window.__twin3d.layoutLabels(); expect(at('f1').el.style.display).toBe('')
+})
+
+test('3D 标签：只绑了功率、没绑运行信号的照写读数；没接数据但有告警的照出；估算的数前加 ≈', async () => {
+  const layout = demo(); layout.devices = layout.devices.map((d) => (d.id === 'f1' ? { ...d, has_points: true } : d))
+  const { S, x } = await mount3d(layout), at = (id) => S.labels.get(id), set = async (f1) => { await x.setProps({ live: { devices: { ...LIVE.devices, f1 } } }); window.__twin3d.layoutLabels() }
+  await set({ state: 'NO_POINT', values: [V('p_kw', 11.2)] }); expect(at('f1').idle).toBe(false); expect(at('f1').el.textContent).toContain('11.2')
+  await set({ state: 'NO_POINT', values: [{ ...V('p_kw', 11.2), kind: 'estimated' }] }); expect(at('f1').el.textContent).toContain('≈11.2')
+  await set({ state: 'NO_POINT', values: [] }); expect(at('f1').idle).toBe(true); expect(at('f1').el.style.display).toBe('none')
+  at('f1').alarm = true; window.__twin3d.layoutLabels(); expect(at('f1').el.style.display).toBe('')
+})
 test('st-demo-01 默认视角：不是细长站那一档；1280 × 800 下空压机屏上宽度 ≥ 合并前旧套件的 90%', async () => {
   const width = (S, id) => {
     const b = S.plant.devices.get(id).box, v = new THREE.Vector3()
