@@ -209,6 +209,18 @@ test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状�
   }
 })
 
+// T5：3D 标签写名字，不写位号；没接数据的默认不出标签，点了、有告警才出
+test('3D 标签：名字在前、不出位号；没接数据的设备默认不出标签', async () => {
+  const layout = demo(); layout.devices = layout.devices.map((d) => (d.id === 'c1' ? { ...d, name: '1# 空压机', tag: 'C-01' } : d.id === 'f1' ? { ...d, name: '前置过滤器', tag: 'F-01' } : d))
+  const { S, x } = await mount3d(layout), at = (id) => S.labels.get(id)
+  expect(at('c1').el.textContent).toMatch(/^1# 空压机30\.0kW/); expect(at('c1').el.textContent).not.toContain('C-01')
+  expect(at('f1').el.textContent).toContain('前置过滤器'); expect(at('f1').el.textContent).not.toContain('F-01')
+  expect(at('c1').idle).toBe(false); expect(at('f1').idle).toBe(true); expect(at('v1').idle).toBe(false)   // v1 断数：标签照出
+  const seen = (id) => at(id).el.style.display !== 'none'
+  await x.setProps({ selected: null }); window.__twin3d.layoutLabels(); expect(seen('f1')).toBe(false)
+  await x.setProps({ selected: 'f1' }); window.__twin3d.layoutLabels(); expect(at('f1').el.style.display).toBe('')
+})
+
 test('st-demo-01 默认视角：不是细长站那一档；1280 × 800 下空压机屏上宽度 ≥ 合并前旧套件的 90%', async () => {
   const width = (S, id) => {
     const b = S.plant.devices.get(id).box, v = new THREE.Vector3()

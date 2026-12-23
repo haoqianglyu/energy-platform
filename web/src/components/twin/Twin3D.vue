@@ -14,7 +14,8 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { bandFull, linkFlows, view, devView, stText, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
+import { nameOf, estMark } from './nodes/common.js'
+import { bandFull, linkFlows, view, devView, mapView, stText, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
 import { viewsOf, shownOf } from '../../twin/views3d.js'
 import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/models3d.js'
 import { createLibrary } from '../../twin/library/models.js'
@@ -98,7 +99,7 @@ function build() {
     S.tanks = []
     for (const [id, x] of plant.devices) {
       if (x.d.type !== 'tank' || !x.d.has_points || !bandFull(x.d.band)) continue
-      const g = tankGauge(S.kit, x.d.band, { title: `${x.d.tag || ''} 罐压` })
+      const g = tankGauge(S.kit, x.d.band, { title: `${nameOf(x.d)} 罐压` })
       const gw = 2.1 * g.aspect
       g.sprite.scale.set(gw, 2.1, 1)
       g.sprite.position.set(x.p.x + x.size[0] / 2 + 0.3 + gw / 2, 0.35 + x.size[2] * 0.5, x.p.z + 0.35)
@@ -155,7 +156,7 @@ function buildV2() {
   S.gaugeKit = { T: (t) => (own.push(t), t), M: (m) => (own.push(m), m), dispose: () => own.forEach((o) => o.dispose()) }
   for (const [id, x] of plant.devices) {
     if (x.d.type !== 'tank' || !x.d.has_points || !bandFull(x.d.band)) continue
-    const g = tankGauge(S.gaugeKit, x.d.band, { title: `${x.d.tag || ''} 罐压` })
+    const g = tankGauge(S.gaugeKit, x.d.band, { title: `${nameOf(x.d)} 罐压` })
     // 放宿主右后方、留 150 mm 空隙（不和机器 / 软管挤）；全景时隐藏，罐压看标签（layoutLabels）
     const h = Math.max(0.2, unit * 0.22)
     g.sprite.scale.set(h * g.aspect, h, 1)
@@ -430,12 +431,12 @@ function captionHome() {
 function captionComps() {
   return '空压机组 · ' + props.layout.devices.filter((d) => d.type === 'compressor').map((d) => {
     const x = L(d.id), pv = primaryValue(d, x)
-    return `${d.tag || d.id} ${view(x).label}${pv && pv.value != null && x?.running ? ' ' + fmtVal(pv) + ' kW' : ''}`
+    return `${nameOf(d)} ${view(x).label}${pv && pv.value != null && x?.running ? ' ' + fmtVal(pv) + ' kW' : ''}`
   }).join(' · ')
 }
 function captionTank(d) {
   const pv = primaryValue(d, L(d.id)), b = d.band
-  return `储气罐 ${d.tag || ''} 压力带 · 当前 ${pv && pv.value != null ? fmtVal(pv) + ' MPa' : '—'}，加载 ${b.load_mpa} / 卸载 ${b.unload_mpa}（人工录入，带宽 ${(b.unload_mpa - b.load_mpa).toFixed(2)} MPa）`
+  return `${nameOf(d) || '储气罐'} 压力带 · 当前 ${pv && pv.value != null ? fmtVal(pv) + ' MPa' : '—'}，加载 ${b.load_mpa} / 卸载 ${b.unload_mpa}（人工录入，带宽 ${(b.unload_mpa - b.load_mpa).toFixed(2)} MPa）`
 }
 function captionAlarm() {
   const id = worstAlarm(1)
@@ -579,16 +580,17 @@ function renderLabel(lb, d) {
   const dev = lb.x.d
   const v = devView(dev, d)
   const pv = primaryValue(dev, d)
-  if (dev.type === 'part') {   // 无数据部件：只写位号 + 名称（点它选中所属的数据设备）
-    const html = `<span class="tw3-h"><b>${esc(dev.tag || '')}</b><span class="tw3-n"> ${esc(dev.short || dev.name)}</span></span>`
+  if (dev.type === 'part') {   // 无数据部件：只写名称（点它选中所属的数据设备）
+    const html = `<span class="tw3-h"><b>${esc(dev.short || dev.name || dev.tag)}</b></span>`
     if (lb.html !== html) { lb.el.innerHTML = html; lb.html = html; lb.w = 0 }
     lb.el.classList.add('tw3-part')
     return
   }
-  // 卡片（PR-5b 样式）：全景一行「图标 + 位号 + 主读数」，没测点的只有位号；靠近 / 选中 / 告警展开名称和状态字
+  // 卡片（PR-5b 样式）：全景一行「图标 + 名称 + 主读数」；靠近 / 选中 / 告警展开状态字。位号不写（侧栏里有）。没接数据的默认不出标签，点了才出（见 layoutLabels 的 idle）
+  lb.idle = mapView(dev, d).st === 'nopoint'
   const dot = v.st ? stateIconSvg(v.st) : ''
-  const val = dev.has_points && pv ? `<span class="tw3-v"><span class="num">${esc(fmtVal(pv))}</span><small>${esc(pv.unit || '')}</small></span>` : ''
-  const head = `<span class="tw3-h">${dot}${dev.tag ? `<b class="tw3-tag">${esc(dev.tag)}</b><span class="tw3-n">${esc(dev.name)}</span>` : `<b>${esc(dev.name)}</b>`}${val}</span>`
+  const val = dev.has_points && pv ? `<span class="tw3-v"><span class="num">${estMark(pv) ? '≈' : ''}${esc(fmtVal(pv))}</span><small>${esc(pv.unit || '')}</small></span>` : ''
+  const head = `<span class="tw3-h">${dot}<b class="tw3-name" title="${esc(nameOf(dev))}">${esc(nameOf(dev))}</b>${val}</span>`
   let body = ''
   if (dev.type === 'workshop') {   // 车间绑了流量（F4）但没读到：写明为什么（断线 / 离线…）；有读数、没绑照旧只有第一行
     if (dev.has_points && pv?.value == null && v.label) body = `<span class="tw3-st tw3-c-${v.cls}">${esc(stText(v.label))}</span>`
@@ -686,6 +688,7 @@ function layoutLabels() {
       else show = !lb.part && (!S.homeShow || S.homeShow.has(id))   // 全景：只显示 home 分镜 show 白名单里的设备
       if (lb.part && props.selected && lb.target === props.selected) focus = true
     }
+    if (lb.idle && !lb.part && !sel && !lb.alarm) show = false   // 没接数据的：点了、有告警才出
     if (!show) { lb.el.style.display = 'none'; continue }
     lb.el.style.display = ''
     const compact = !sel && !lb.alarm && !focus && (S.q.tier === 'low' || dist > homeDist * (lb.compact ? 0.58 : 0.66))   // 带回差，镜头在临界距离附近时不来回切
@@ -978,7 +981,7 @@ onMounted(init)
 onBeforeUnmount(dispose)
 defineExpose({ goHome, flyToDevice })
 // 开发 / 截图用：window.__twin3d.shot('power') 直接切分镜；线上构建不暴露
-if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S, watchSlow, pickView, resize }
+if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S, watchSlow, layoutLabels, pickView, resize }
 </script>
 
 <template>
@@ -1001,10 +1004,9 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-labels{position:absolute;inset:0;pointer-events:none}
 .tw3-lbl{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;font-size:12px;line-height:18px;color:var(--tw-ink);background:color-mix(in srgb,var(--tw-tile) 94%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 70%,transparent);border-radius:8px;padding:4px 9px 4px 7px;white-space:nowrap;box-shadow:0 1px 2px var(--tw-lift),0 4px 14px var(--tw-lift);user-select:none;will-change:transform}
 .tw3-lbl b{font-weight:600;color:var(--tw-ink)}
-.tw3-lbl .tw3-tag{font:600 11.5px/16px var(--font-mono);padding:0 5px;border:1px solid var(--tw-chip-line);background:var(--tw-chip);border-radius:5px}
+.tw3-lbl .tw3-name{max-width:12em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tw3-h{display:flex;align-items:center;gap:6px}
 .tw3-ic{flex-shrink:0;overflow:visible}
-.tw3-n{color:var(--tw-ink2)}
 .tw3-b{display:flex;align-items:center;gap:8px;margin-top:2px;padding-left:19px}
 .tw3-st{font-weight:600}
 .tw3-v{display:inline-flex;align-items:baseline;gap:3px}
@@ -1014,9 +1016,9 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-nopt{color:var(--tw-muted)}
 .tw3-compact{padding:2px 7px 2px 5px;font-size:11px;line-height:16px;border-radius:7px}
 .tw3-compact .tw3-h{gap:4px}
-.tw3-compact .tw3-tag{font-size:10.5px;line-height:14px;padding:0 4px}
+.tw3-compact .tw3-name{max-width:8em}
 .tw3-compact .tw3-v .num{font-size:12px}
-.tw3-compact .tw3-n,.tw3-compact .tw3-b{display:none}
+.tw3-compact .tw3-b{display:none}
 .tw3-c-good{color:var(--st-good)}.tw3-c-warn{color:var(--st-warn)}.tw3-c-crit{color:var(--st-crit)}
 .tw3-c-off,.tw3-c-unknown,.tw3-c-none{color:var(--st-off)}.tw3-c-neutral{color:var(--ink-2)}
 .tw3-al{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:12px;font-weight:600;color:var(--ink-1)}
@@ -1038,8 +1040,8 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-views .tw3-home svg{width:16px;height:16px}
 /* 手机低档：字不小于 12 px（强哥的规矩），长名字截断不缩字；按钮高 40 */
 .tw3-low .tw3-lbl,.tw3-low .tw3-compact{font-size:12px;line-height:17px}
-.tw3-low .tw3-lbl .tw3-tag,.tw3-low .tw3-compact .tw3-tag,.tw3-low .tw3-v small,.tw3-low .tw3-compact .tw3-v .num{font-size:12px}
-.tw3-low .tw3-lbl:not(.tw3-compact) .tw3-n{display:inline-block;max-width:7em;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+.tw3-low .tw3-v small,.tw3-low .tw3-compact .tw3-v .num{font-size:12px}
+.tw3-low .tw3-lbl .tw3-name{max-width:7em}
 .tw3-views.tw3-vnarrow{left:8px;right:8px;bottom:8px;transform:none;max-width:none}   /* 通栏，放不下横滑；放得下时居中（用外边距：justify-content 居中会把左边滑不到的部分裁掉） */
 .tw3-vnarrow button:first-child{margin-left:auto}
 .tw3-vnarrow button:last-child{margin-right:auto}
