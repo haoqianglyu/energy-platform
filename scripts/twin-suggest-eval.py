@@ -86,11 +86,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
     a = ap.parse_args(argv)
-    from newco.agent.config import load_config
+    from newco.agent.config import load
+    from newco.agent import twinq
     from newco.agent.insight import cost_cny
     from newco.agent.llm import OpenAICompatModel
-    cfg = load_config()
-    model = OpenAICompatModel(cfg.model)
+    cfg = load()
+    model = OpenAICompatModel(twinq.model_cfg(cfg.model))
     total, tokens, cost, log = {"right": 0, "wrong": 0, "high_wrong": 0, "missed": 0}, 0, 0.0, []
     for c in cases():
         inp, back = TS.build_input(c["devices"], c["points"], [])

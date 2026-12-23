@@ -811,6 +811,9 @@ def twin_library(station_id: Sid, request: Request):
 
 
 # ---------- AI 建议（规划 G4，开关 TWIN_AI_SUGGEST） ----------
+SUGGEST_LOCK = 7211   # pg_advisory_xact_lock(7211, station_id)
+
+
 def _suggest_on() -> None:
     if not twin_suggest.enabled():
         raise ApiError(404, "没有这个接口", "not_found")
@@ -834,6 +837,7 @@ def twin_suggest_start(station_id: Sid, request: Request):
     with A.pool.connection() as c:
         with c.transaction():
             st, _ = _station(c, request, True, lock=True)
+            c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (SUGGEST_LOCK, st["id"]))   # 同一个站的排队：数上限、找上次的结果、插入不能交错
             n, cost, wait = c.execute("SELECT count(*), coalesce(sum(cost_cny_est), 0), "
                                 "ceil(extract(epoch FROM (date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') + interval '1 day') AT TIME ZONE 'Asia/Shanghai' - now()))::int FROM twin_suggest WHERE station_id = %s "
                                 "AND created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'", (st["id"],)).fetchone()
@@ -841,7 +845,7 @@ def twin_suggest_start(station_id: Sid, request: Request):
                                              "UNION SELECT o.name FROM org_unit o WHERE o.tenant_id = %s", (st["id"], st["tenant_id"], st["tenant_id"])).fetchall()]
             devs = [{"code": r[0], "name": r[1], "model": r[2], "type": r[3]} for r in c.execute(
                 f"SELECT d.code, d.name, d.model, coalesce(d.device_type, d.kind) FROM device d WHERE d.station_id = %s AND {A.IN_USE.format(d='d')} ORDER BY d.code", (st["id"],)).fetchall()]
-            pts = [{"ref": f"{r[0]}:{r[2]}", "device": r[0], "name": r[3] or (KEYS.get(r[2]) or ("", ""))[1] or r[2], "unit": r[4] or (KEYS.get(r[2]) or ("", ""))[0]}
+            pts = [{"ref": f"{r[0]}:{r[2]}", "device": r[0], "name": r[3] or (KEYS.get(r[2]) or ("", ""))[1], "unit": r[4] or (KEYS.get(r[2]) or ("", ""))[0]}
                    for r in c.execute(LIB_POINTS_SQL, (st["id"], st["tenant_id"])).fetchall()]
             inp, back = twin_suggest.build_input(devs, pts, names)
             box = Jsonb({"input": inp, "back": back})

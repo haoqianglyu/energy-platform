@@ -4,8 +4,8 @@
   ① 设备 → 图元模板；② 测点 → 标准测点（湿罐压力、干罐压力、总管压力、露点）；③ 流量计属于哪一路；④ 向导答案的预填。
 - 模型只能从程序给的候选里选：设备、测点用临时编号（d1、p1…），模板、角色是固定名单；答了别的、重复的一律丢掉（clean）。
 - 数值、管路连接不由模型定：回答里有也不收。
-- 只发设备名、型号、测点名和单位；不发读数、编码、客户名和站名（名字里带着的也抹掉，见 build_input）。
-- 每一条建议都进「待核对」，人点了「对」才生效；关掉开关，按模板生成照样能用。
+- 只发设备名、型号、测点名和单位；不发读数、编码、客户名和站名（名字里带着的全称、去掉「有限公司」后的简称也抹掉，见 _scrub；别的叫法认不出）。
+- 测点建议都进「待核对」，人点了「对」才绑上，没点的客户看不到读数；干燥机是哪一种会先画上去、也标待核对（图元只提醒不拦）；关掉开关，按模板生成照样能用。
 - 把握档位：CONF_DOWN = 1 时整体降一级（高 → 中 → 低）。规划定的门槛：30 份虚构点表上标「高」的不许错、总体对 90% 以上，不到就降。
   真模型还没跑过评测（scripts/twin-suggest-eval.py），所以先按降一级出。
 """
@@ -36,11 +36,17 @@ def enabled() -> bool:
     return os.environ.get("TWIN_AI_SUGGEST", "0") == "1"
 
 
+CTRL = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]+")   # 控制字符、半个代理对：写不进 jsonb
+SUFFIX = re.compile(r"(集团)?(股份|责任)?(有限)?(责任)?公司$|集团$")
+
+
 def _scrub(text, names: list[str]) -> str:
     """去掉名字里带的客户名、站名；控制字符换成空格，截到 60 字。"""
-    s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or ""))
-    for n in sorted({n.strip() for n in names if n and len(n.strip()) >= 2}, key=len, reverse=True):
-        s = s.replace(n, "")
+    s = CTRL.sub(" ", str(text or ""))
+    full = {n.strip() for n in names if n and len(n.strip()) >= 2}
+    short = {SUFFIX.sub("", n).strip() for n in full}
+    for n in sorted(full | {n for n in short if len(n) >= 3}, key=len, reverse=True):
+        s = re.sub(re.escape(n), "", s, flags=re.I)
     return re.sub(r"\s+", " ", s).strip(" ·-—_/")[:60]
 
 
@@ -95,7 +101,7 @@ def _conf(v, down: int) -> str:
 
 
 def _why(v) -> str:
-    return re.sub(r"\s+", " ", str(v or "")).strip()[:60]
+    return re.sub(r"\s+", " ", CTRL.sub(" ", str(v or ""))).strip()[:60]
 
 
 def clean(raw: dict, inp: dict, back: dict, down: int = CONF_DOWN) -> dict:

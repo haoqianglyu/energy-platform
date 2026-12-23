@@ -202,10 +202,10 @@ export function airReview(layout, params, r, g, points = [], ai = null) {
   const dew = only(free.filter((p) => /露点|dew/i.test(said(p)))), dryers = at('dryer')
   bind(only(dryers.filter((d) => d.template === 'dryer.adsorption')) || only(dryers), 'dew_c', dew, 'mid', '本站只有一个露点')
   // 出口流量计：向导里照建议没改的
-  for (const [i, w] of params.outlets.entries()) { const s = g.outlets.find((x) => x.meter === w.meter), id = r.outlets?.[i]; if (w.meter && !w.picked && r.flows?.[id]) out[`bind:${id}.flow`] = { src: 'rule', conf: s?.conf || 'low', why: s?.why || '沿用上次的答案，现在看名称认不出是哪一路', ref: r.flows[id] } }
+  for (const [i, w] of params.outlets.entries()) { const s = g.outlets.find((x) => x.meter === w.meter), id = r.outlets?.[i]; if (w.meter && !w.picked && r.flows?.[id]) out[`bind:${id}.flow`] = { src: 'rule', conf: s?.conf || 'low', why: s?.why || '沿用上次的答案，现在看名称认不出是哪一路', ref: r.flows[id] }; if (r.flows?.[id]) used.add(r.flows[id]) }
   for (const d of params.dryers) { const s = d.id && g.dryers.find((x) => x.id === d.id && x.kind === d.kind); if (s && s.conf !== 'high' && devs.some((x) => x.id === d.id)) out[`asset:${d.id}`] = { src: s.src || 'rule', conf: s.conf, why: s.why } }
   // AI 的：规则没给出来的才补，标 src: 'ai'
-  const all = new Map(points.map((p) => [p.ref, p])), dry = at('tank').find((d) => d !== wet && /干/.test(d.name || '')), to = { wet_p: [wet, 'p'], dry_p: [dry, 'p'], main_p: [hdr, 'p'], dew: [only(dryers.filter((d) => d.template === 'dryer.adsorption')) || only(dryers), 'dew_c'] }
+  const all = new Map(points.filter((p) => p.status !== 'pending').map((p) => [p.ref, p])), dry = at('tank').find((d) => d !== wet && /干/.test(d.name || '')), to = { wet_p: [wet, 'p'], dry_p: [dry, 'p'], main_p: [hdr, 'p'], dew: [only(dryers.filter((d) => d.template === 'dryer.adsorption')) || only(dryers), 'dew_c'] }
   for (const x of ai?.points || []) {
     const [d, k] = x.role === 'flow' ? [devs.find((e) => e.type === 'workshop' && e.name === x.outlet), 'flow'] : to[x.role] || []
     if (!d || has(d, k) || out[`bind:${d.id}.${k}`] || used.has(x.ref) || !all.has(x.ref)) continue

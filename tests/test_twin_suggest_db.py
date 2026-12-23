@@ -93,6 +93,23 @@ class SuggestDb(T.AdminTwinDbTest):
         self.su.execute("UPDATE twin_suggest SET created_at = now() - interval '2 days'")
         self.assertEqual(self.start().status_code, 202)
 
+    def test_same_station_waits_in_line(self):
+        """数上限、找上次结果、插入要排队：别人占着这个站的锁时，请求等着，不会先数完再一起插。"""
+        import threading
+
+        import psycopg
+
+        from newco.api_admin_twin import SUGGEST_LOCK
+        got = []
+        with psycopg.connect(T.DSN) as c:
+            c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (SUGGEST_LOCK, self.sid[T.ST_A]))
+            th = threading.Thread(target=lambda: got.append(self.start().status_code))
+            th.start()
+            th.join(1.0)
+            self.assertEqual((got, self.su.execute("SELECT count(*) FROM twin_suggest").fetchone()[0]), ([], 0))
+        th.join(10)
+        self.assertEqual(got, [202])
+
     def test_grants_and_migration_rerun(self):
         sql = MIG.read_text(encoding="utf-8")
         self.su.execute(sql)

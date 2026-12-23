@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import replace
 
 from .. import twin_suggest as TS
 from .taskq import QueueSpec, Task, TaskQueue
 
 log = logging.getLogger("agent.twinq")
+MAX_TOKENS = 4000
 
 SPEC = QueueSpec(table="twin_suggest", channel=TS.CHANNEL, cols=("station_id", "input"),
                  result_cols=frozenset({"result", "tokens", "cost_cny_est", "fail_reason"}), json_cols=frozenset({"result"}),
@@ -22,6 +24,11 @@ class SuggestQueue(TaskQueue):
         return super().reap()
 
 
+def model_cfg(m):
+    """不重试（重试会让一次卡住的请求占着领取线程翻倍的时间，突破总时长）；设备多的站回答长，字数放宽。"""
+    return replace(m, max_retries=0, max_tokens=max(m.max_tokens, MAX_TOKENS))
+
+
 class Handler:
     def __init__(self, cfg, model=None):
         self.cfg, self.model = cfg, model
@@ -29,7 +36,7 @@ class Handler:
     def _model(self):
         if self.model is None:
             from .llm import OpenAICompatModel
-            self.model = OpenAICompatModel(self.cfg.model)
+            self.model = OpenAICompatModel(model_cfg(self.cfg.model))
         return self.model
 
     def __call__(self, q: TaskQueue, task: Task) -> None:

@@ -13,7 +13,7 @@ const toasts = vi.hoisted(() => [])
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign((m) => toasts.push(m), { success: (m) => toasts.push(m), error: (m) => toasts.push(m), dismiss() {} }) }))
 import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA, renameNode, moveNode } from '../src/admin/twin-editor/model.js'
-import { airGuess, airPrefill, airLost, airIds, buildAir, guessedMeters, mergeAi } from '../src/admin/twin-editor/starter-air.js'
+import { airGuess, airPrefill, airLost, airIds, buildAir, guessedMeters, mergeAi, airReview } from '../src/admin/twin-editor/starter-air.js'
 import { freeze2D } from '../src/twin/state.js'
 import { reviewList, confirmReview, dropReview, tidyReview, asSeen, pruneReview, withGuesses, parseKey } from '../src/admin/twin-editor/review.js'
 import '../src/admin/views/TwinEditor.vue'
@@ -199,6 +199,20 @@ describe('编辑器里', () => {
   test('人动过的 AI 不盖', () => {
     const g = airGuess(FULL), q = { ...airPrefill(FULL, null).params, dry: false }, r = mergeAi(FULL, g, q, { answers: { dry: true, bypass: true, pre: 2, wet: false }, templates: [] }, new Set(['pre', 'wet']))
     expect(r.params).toMatchObject({ dry: false, bypass: null, pre: 1, wet: true }); expect(r.by).toEqual([]); expect(r.hint).toEqual({ dry: true, bypass: true }); expect(q.bypass).toBe(null)
+  })
+  test('AI 不能把规则已经用掉的流量计再给另一路；还没接入的点不提', () => {
+    const lay = { devices: [{ id: 'a', type: 'workshop', name: 'A 车间' }, { id: 'b', type: 'workshop', name: 'B 车间' }, { id: 'h', type: 'header', name: '总管' }] }, params = { dryers: [], outlets: [{ name: 'A 车间', meter: 'fm-a' }, { name: 'B 车间', meter: null }] }
+    const pts = [{ ref: 'fm-a:flow', key: 'flow', name: '流量', unit: 'm³/h', status: 'active' }, { ref: 'x:p', key: 'p', name: '口 3', unit: 'MPa', status: 'pending' }]
+    const out = airReview(lay, params, { outlets: ['a', 'b'], flows: { a: 'fm-a:flow' } }, { outlets: [], dryers: [] }, pts, { points: [{ ref: 'fm-a:flow', role: 'flow', outlet: 'B 车间', conf: 'mid', why: 'x' }, { ref: 'x:p', role: 'main_p', conf: 'mid', why: 'x' }] })
+    expect(Object.keys(out)).toEqual(['bind:a.flow'])
+  })
+  test('等 AI 时偶尔一次没取到结果，接着等', async () => {
+    let n = 0; const pt = { ref: 'dw:x1', device: 'dw', device_name: '采集模块 2', key: 'x1', name: 'AI1', unit: '℃', status: 'active', value: 0.7, quality: 'GOOD', age_s: 1, measures: null }
+    vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true, advanceTimeDelta: 200 })
+    try {
+      api.twinSuggest = async () => ({ id: 7, status: 'queued' }); api.twinSuggestGet = async () => { if (++n < 3) throw new Error('502'); return { id: 7, status: 'done', result: { templates: [], points: [], answers: { dry: true } } } }
+      await open(FULL, null, [pt], true); await click('twin-air-btn'); await vi.waitFor(() => expect($('air-hint-dry')).toBeTruthy(), { timeout: 4000 }); expect(n).toBe(3)
+    } finally { vi.useRealTimers() }
   })
   test('手画过管道的图：按钮点不了，说明原因', async () => {
     await open(FOUR, { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [] } }); expect($('twin-air-btn').disabled).toBe(true); expect(document.getElementById('twin-air-why').textContent).toContain('先撤销或清掉再生成')

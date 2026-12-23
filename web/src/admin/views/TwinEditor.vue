@@ -658,8 +658,8 @@ const airGone = computed(() => { if (!airOpen.value) return []; const s = h.valu
 // AI 建议（开关 TWIN_AI_SUGGEST）：建任务、每秒取一次，最多等 60 秒；没开、失败、超时都当没有
 const aiOn = ref(false)
 async function askAi() {
-  let r = await api.twinSuggest(sid)
-  for (let i = 0; i < 60 && alive && ['queued', 'running'].includes(r.status); i++) { await new Promise((ok) => setTimeout(ok, 1000)); r = await api.twinSuggestGet(sid, r.id) }
+  let r = await api.twinSuggest(sid), miss = 0
+  for (let i = 0; i < 60 && alive && ['queued', 'running'].includes(r.status); i++) { await new Promise((ok) => setTimeout(ok, 1000)); try { r = await api.twinSuggestGet(sid, r.id); miss = 0 } catch (e) { if (++miss > 2) throw e } }   // 偶尔一次没取到接着等
   return r.status === 'done' ? r.result : null
 }
 function onAir(params, { guess, ai } = {}) {
