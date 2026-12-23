@@ -12,7 +12,7 @@
 /* 断数：斜纹底；整站断数（留着最后一包读数）：整图变淡、去色 */
 .tw-hatch{fill:url(#tw-hatch);pointer-events:none}.tw-hatch-l{fill:var(--tw-line);fill-opacity:.34}
 .tw2d-held :is(svg.tw2d,svg.tsc),.tsc-root.tw2d-held .tsc-info{opacity:.6;filter:grayscale(1)}
-.tw2d-held .tsc-flow{display:none}
+.tw2d-held .tsc-flow{display:none}.tw2d .tw2d-held .tw-imp,.tw2d-held .tw2d .tw-node .tw-imp{animation:none}
 .tw-lift{fill:var(--tw-lift)}
 .tw-well{fill:var(--tw-well)}
 .tw-seam{stroke:var(--tw-line);stroke-width:1;opacity:.55;fill:none}

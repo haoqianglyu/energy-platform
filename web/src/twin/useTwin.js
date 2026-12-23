@@ -31,8 +31,10 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
   // 数据中断的提示条：前端连不上，或者网关不上报、全站有读数的设备都断了（只断一部分的不出，图上看那几台）。{ s 断了多少秒, at 最后读数的时间（毫秒）, net 是不是前端连不上 }
   const outage = computed(() => {
     if (stale.value) return { s: age.value / 1000, at: dataAt.value ?? lastOk.value, net: true }
-    const g = raw.value?.gateway, metered = Object.values(raw.value?.devices || {}).filter((d) => d.values?.length)
-    return raw.value?.status !== 'pending' && g?.online === false && g.age_s != null && metered.length && metered.every((d) => d.state === 'OFFLINE') ? { s: g.age_s, at: dataAt.value, net: false } : null
+    // 只看有实测读数的设备：没绑压力的总管也会带一条「供气量」估算值，不能算进来
+    const g = raw.value?.gateway, metered = Object.values(raw.value?.devices || {}).filter((d) => d.values?.some((v) => v.kind === 'measured'))
+    if (raw.value?.status === 'pending' || g?.online !== false || !metered.length || !metered.every((d) => d.state === 'OFFLINE')) return null
+    return { s: g.age_s ?? null, at: dataAt.value, net: false }   // 断了 1 小时以上后端不给 age_s：照样出提示条，写「超过 1 小时」
   })
 
   async function loadLayout(sid) {

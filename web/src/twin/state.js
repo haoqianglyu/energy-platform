@@ -135,8 +135,10 @@ export function maskStale(live, ageMs) {
     }
   }
   const sm = live.summary || {}
+  const sc = live.scene   // 冷站的大屏指标、环路读数：同样不显示旧值
   return {
     ...live, stale: true, stale_s: s, devices,
+    ...(sc && { scene: { ...sc, ...(Array.isArray(sc.kpis) && { kpis: sc.kpis.map((k) => ({ ...k, value: null, grade: null })) }), ...(sc.loops && { loops: Object.fromEntries(Object.entries(sc.loops).map(([k, l]) => [k, { ...l, flow: false, values: (l.values || []).map((v) => ({ ...v, value: null })) }])) }) } }),
     summary: {
       ...sm, running: null, delivering: 0,
       total_kw: sm.total_kw && { ...sm.total_kw, value: null, subtotal: null },
@@ -260,15 +262,16 @@ export function linkFlows(layout, live) {
   return out
 }
 
-/** 每根管画成哪种：'on' 有气 / 'off' 没气 / 'unknown' 不知道（上游或这一路的设备断数了，）。Map("a>b" → …)，口径同 linkFlows */
+/** 每根管画成哪种：'on' 有气 / 'off' 没气 / 'unknown' 不知道（上游或这一路的设备断数了）。Map("a>b" → …)，口径同 linkFlows */
 export function linkStates(layout, live) {
   const flows = linkFlows(layout, live), out = new Map(), L = live?.devices || {}
   const types = Object.fromEntries((layout?.devices || []).map((d) => [d.id, d.type])), cut = (id) => ['OFFLINE', 'UNKNOWN'].includes(L[id]?.state)
+  const byId = new Map((layout?.devices || []).map((d) => [d.id, d])), noData = (id) => mapView(byId.get(id), L[id]).st === 'nopoint'   // 还没接入的出口和没绑流量的一样，跟着主管画
   const src = (layout?.devices || []).filter((d) => ['compressor', 'tank', 'header'].includes(d.type)).some((d) => cut(d.id))   // 主管没气时：是真没气，还是有设备断数看不出来
   const WATER = new Set((layout?.topology?.pipes || []).filter((p) => /^c[hw]w?_/.test(p.medium || '')).map((p) => `${p.a[0]}>${p.b[0]}`))
   for (const [k, on] of flows) {
     const [a, b] = k.split('>')
-    const lost = !!live && (WATER.has(k) ? !on && (cut(a) || cut(b)) : types[a] === 'compressor' ? cut(a) : cut(b) && types[b] === 'workshop' ? true : !on && src)
+    const lost = !!live && (WATER.has(k) ? !on && (cut(a) || cut(b)) : types[a] === 'compressor' ? cut(a) : types[b] === 'workshop' && cut(b) && !noData(b) ? true : !on && src)
     out.set(k, lost ? 'unknown' : on ? 'on' : 'off')
   }
   return out

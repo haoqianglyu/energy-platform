@@ -37,6 +37,8 @@ const LOOP_OF = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }
 const EQUIP = new Set(['chiller', 'pump', 'tower'])
 const states = computed(() => linkStates(props.layout, props.live))
 const stl = (l) => (l === '实测' && simStation.value ? '模拟' : l)
+// 环路有没有水靠流量判：流量测点断数时后端按 0 算，不能画成「没水」
+const lostFlow = (lp) => { const v = props.live?.scene?.loops?.[lp]?.values?.find((x) => x.unit === 'm³/h'); return !!v && v.value == null }
 const segs = (pts) => pts.slice(1).map((q, i) => [pts[i], q])
 // 设备占位 { x, y, w, h }：autoLook 同自动排布图（boxH），否则按坐标式的规格；没有折线的管道按它自动走线
 // 占位的规格在 ports.js 的 box2D（编辑器算接口位置用同一份）
@@ -53,7 +55,7 @@ const pipes = computed(() => {
     const m = medium(p.medium)
     const on = LOOP_OF[p.medium] ? !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running) : !p.bypass && states.value.get(`${p.a[0]}>${p.b[0]}`) === 'on'
     // 断数：空压站图里这一路看不出来；冷站两端的主机 / 泵 / 塔有断数的
-    const unk = !p.bypass && (LOOP_OF[p.medium] ? !on && ends.some((d) => D.value[d.id]?.state === 'OFFLINE') : states.value.get(`${p.a[0]}>${p.b[0]}`) === 'unknown')
+    const unk = !p.bypass && (LOOP_OF[p.medium] ? !on && (ends.some((d) => D.value[d.id]?.state === 'OFFLINE') || lostFlow(LOOP_OF[p.medium])) : states.value.get(`${p.a[0]}>${p.b[0]}`) === 'unknown')
     return { p, pts, m, on: on && !unk, unk, over: crossesBar(pts) }
   })
   // 空压站图：几台设备共用的那段管，有气流的后画、压在上面（同 TwinProcess2D）。先排好先后再算拱，拱总在上面那根。冷站图照原来的先后
@@ -260,7 +262,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       <FlowArrows v-for="a in arrows" :key="a.m" :list="a.list" :m="a.m" />
       <text v-for="{ m: t, i } in notes" :key="i" class="tsc-note" :style="t.size ? { fontSize: `${notePx(t)}px` } : null" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
       <g class="tw2d">
-        <TwinNode v-for="x in flowNodes" :key="x.dev.id" :x="x" :o="(x.rot || 0) % 180 && !x.kind ? 'v' : 'h'" :selected="selected === x.dev.id" @select="sel" @pointerdown="down($event, x.dev.id)" />
+        <TwinNode v-for="x in flowNodes" :held="live?.stale" :key="x.dev.id" :x="x" :o="(x.rot || 0) % 180 && !x.kind ? 'v' : 'h'" :selected="selected === x.dev.id" @select="sel" @pointerdown="down($event, x.dev.id)" />
       </g>
       </g>
       <!-- 编辑器的叠加层（选中框、对齐线、接口圈）：和图同一套坐标，不算进内容范围 -->

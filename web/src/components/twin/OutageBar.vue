@@ -5,7 +5,7 @@ import { durText } from '../../twin/state.js'
 import { hhmm } from '../../format.js'
 defineProps({ outage: { type: Object, required: true }, cleared: Boolean })   // cleared：这一屏没有留着读数（3D 断连时清空），不说「下面是…」
 defineEmits(['retry'])
-const dur = (s) => (s < 60 ? `${Math.round(s)} 秒` : durText(s))
+const dur = (s) => (s == null ? '超过 1 小时' : s < 60 ? `${Math.round(s)} 秒` : durText(s))
 </script>
 
 <template>

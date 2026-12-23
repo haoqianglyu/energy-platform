@@ -134,7 +134,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 
       <text v-for="(t, i) in titles" :key="'z' + i" class="tw-zone" :x="t.x" :y="t.y">{{ t.text }}</text>
 
-      <TwinNode v-for="x in devs" :key="x.dev.id" :x="x" :o="o" :selected="selected === x.dev.id" @select="sel" />
+      <TwinNode v-for="x in devs" :held="live?.stale" :key="x.dev.id" :x="x" :o="o" :selected="selected === x.dev.id" @select="sel" />
     </svg>
   </div>
 </template>

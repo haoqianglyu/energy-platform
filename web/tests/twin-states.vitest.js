@@ -68,6 +68,19 @@ test('箭头：沿走向、约 46 一个、共用的那段不重复；太短的�
   expect(flowArrows([[[0, 0], [20, 0]]])).toEqual([])
   expect(flowArrows([[[100, 0], [0, 0]]])[0].a).toBe(180)
 })
+test('还没接入的出口跟着主管画，不画成「不知道」；读屏：断数读上次读数，连不上平台先说「最后读数」', async () => {
+  const L = { ...live.devices, b: { state: 'OFFLINE', label: '离线（未接入）', values: [kw(null, { quality: 'PENDING' })] } }
+  expect(linkStates(layout, { devices: L }).get('h>b')).toBe('on')
+  const say = async (l, id) => { w?.unmount(); w = mount(TwinProcess2D, { props: { layout, live: l, orient: 'h' } }); await flushPromises(); return w.find(`[data-id="${id}"]`).attributes('aria-label') }
+  expect(await say(live, 'c4')).toContain('上次 36.2 kW'); expect(await say(live, 'c1')).not.toContain('最后读数'); expect(await say(holdStale(live, 60000), 'c1')).toMatch(/^最后读数，1# 空压机/)
+})
+test('冷站：断连时大屏指标和环路读数清空；环路流量断数时管子画「不知道」，不画成没水', async () => {
+  const m = maskStale({ devices: {}, scene: { kpis: [{ key: 'cop', value: 5.1 }], loops: { chw: { flow: true, values: [{ key: 'f', unit: 'm³/h', value: 120 }] } } } }, 60000).scene
+  expect(m.kpis[0].value).toBe(null); expect(m.loops.chw).toMatchObject({ flow: false, values: [{ value: null }] })
+  const cold = { devices: [{ id: 'ch', type: 'chiller', name: '冷机', has_points: true }, { id: 'z', type: 'zone', name: '末端' }], links: [], topology: { pipes: [{ id: 'p', a: ['ch', 'evapOut'], b: ['z', 'in'], medium: 'chw_s' }] }, view2d: { nodes: { ch: [200, 200], z: [600, 200] } } }
+  const at = async (value) => { w?.unmount(); w = mount(TwinSchematic2D, { props: { layout: cold, live: { devices: { ch: { state: 'RUN', running: true, values: [] } }, scene: { loops: { chw: { flow: value > 5, values: [{ key: 'f', unit: 'm³/h', value }] } } } } } }); await flushPromises(); return w.find('path.tsc-pipe').classes() }
+  expect(await at(null)).toContain('tsc-unk'); expect(await at(0)).not.toContain('tsc-unk'); expect(await at(0)).toContain('tsc-off'); expect(await at(120)).not.toContain('tsc-off')
+})
 test('时长写法', () => { expect([30, 60, 740, 3600, 12000, 90000, 172800].map(durText)).toEqual(['不到 1 分钟', '1 分钟', '12 分钟', '1 小时', '3 小时 20 分', '1 天 1 小时', '2 天']) })
 test('图例：空压站一行；不知道有没有气、旁通、状态未知、≈ 只在图上有时才写；冷站不写卸载', () => {
   const at = (p) => { w?.unmount(); w = mount(TwinLegend, { props: { compact: true, layout, ...p } }); return w.text() }
@@ -117,6 +130,15 @@ describe('整站断数（ProcessCard + useTwin）', () => {
     expect(w.find('.tw2d-held').exists()).toBe(false); expect(w.findAll('.tw-hatch').length).toBeGreaterThan(5)
     w.unmount(); API.live = { ...API.live, devices: { ...all, c1: live.devices.c1 } }; await run()   // 只断一部分：不出提示条
     expect(w.find('[data-testid="twin-outage"]').exists()).toBe(false)
+  })
+  test.each([
+    ['断了超过 1 小时（后端 age_s = null）', null, {}],
+    ['总管没绑压力点（后端给 NO_POINT + 供气量估算）', 190, { h: { state: 'NO_POINT', label: '无测点', values: [{ key: 'flow_est', value: null, unit: 'm³/min', kind: 'estimated' }] } }],
+  ])('网关不上报：%s，也要有提示条', async (_, age_s, extra) => {
+    const all = Object.fromEntries(Object.keys(live.devices).map((id) => [id, lost(null, age_s)]))
+    API.live = { ...live, devices: { ...all, ...extra }, status: 'active', gateway: { online: false, age_s } }
+    await run()
+    expect(w.find('[data-testid="twin-outage"]').text()).toMatch(age_s ? /^网关 3 分钟没上报/ : /^网关 超过 1 小时没上报$|^网关超过 1 小时没上报$/)
   })
   test('还没接入的站：不出提示条', async () => { API.live = { devices: {}, status: 'pending', gateway: { online: null, age_s: null } }; await run(); expect(w.find('[data-testid="twin-outage"]').exists()).toBe(false) })
 })
