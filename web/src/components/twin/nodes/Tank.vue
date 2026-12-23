@@ -44,7 +44,7 @@ const okSt = (x) => ['MEASURED', 'NORMAL'].includes(x.d?.state)
         </g>
       </template>
     </Tile>
-    <Lbl v-if="o === 'h'" :x="x" :at="[0, G.h / 2 + 19]" :w="x.n.w" :wrap="false" val :st="okSt(x) ? '' : undefined" fit />
+    <Lbl v-if="o === 'h'" :x="x" :at="[0, G.h / 2 + 19]" :w="x.n.lw || x.n.w" :wrap="false" val :st="okSt(x) ? '' : undefined" fit />
     <Lbl v-else :x="x" :at="[-G.w / 2 - 12, -10]" a="end" :w="x.n.w / 2 - 36" val :st="okSt(x) ? '' : undefined" fit />
   </template>
 </template>

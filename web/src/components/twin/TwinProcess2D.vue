@@ -69,7 +69,8 @@ const states = computed(() => linkStates(lay2.value, props.live)), stateOf = (l)
 // 有气流的后画、压在上面，共用的那段只要有一台在供气就显示流动，不会被后画的停机支管盖成灰管。同样有 / 没有气流的保持原来的先后
 const RANK = { bypass: 0, off: 1, unknown: 2, on: 3 }
 const links = computed(() => g.value.links.map((l) => ({ ...l, st: stateOf(l) })).sort((a, b) => RANK[a.st] - RANK[b.st]))
-const arrows = computed(() => flowArrows(links.value.filter((l) => l.st === 'on').map((l) => l.pts)))
+// 横图的短管（16 起）也画一个箭头：折行后反着走的那行最靠它认方向
+const arrows = computed(() => flowArrows(links.value.filter((l) => l.st === 'on').map((l) => l.pts), 46, o.value === 'h' ? 16 : 24))
 const D = computed(() => props.live?.devices || {})
 const drops = computed(() => { const t = props.live?.summary?.treatment_drop, n = dropNote(lay2.value, t, props.live); return n ? { [t.to]: n } : {} })
 const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
@@ -77,13 +78,13 @@ const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
   const d = D.value[dev.id]
   return { dev, n, d, v: mapView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev), drop: o.value === 'h' ? drops.value[dev.id] : undefined }
 }).filter((x) => x.n))
-// 分区小标题（只有按宽度排的横图）：空压机 · 运行 3 / 4 台 · 132.2 kW | 后处理 | 供气。放不下先去掉功率、再去掉台数
+// 分区小标题（只有按宽度排的横图）：空压机 · 运行 3 / 4 台 · 132.2 kW | 后处理 | 供气。放不下先缩短，再去掉功率、台数
 const titles = computed(() => (g.value?.titles || []).map((t) => {
   if (t.zone !== 'src') return { ...t, text: t.zone === 'out' ? '供气' : '后处理' }
   const cs = lay2.value.devices.filter((d) => d.type === 'compressor'), st = (d) => D.value[d.id]?.state, kw = props.live?.summary?.total_kw?.value
   // 有断数的：台数后面注明，免得把看不到的当成停机；全都没数只写「空压机」
   const none = cs.filter((d) => ['OFFLINE', 'UNKNOWN', undefined].includes(st(d))), lost = none.length, pend = none.filter((d) => mapView(d, D.value[d.id]).st === 'nopoint').length, cut = [lost > pend && `${lost - pend} 台断数`, pend && `${pend} 台未接`].filter(Boolean).join(' · '), run = lost < cs.length ? ` · 运行 ${cs.filter((d) => D.value[d.id]?.running).length} / ${cs.length} 台` : ''
-  const all = !run ? [] : lost ? [`空压机${run} · ${cut}`, `空压机${run.replace(' 台', '')} · ${cut.replace(/(\d+) 台(..)/g, '$2 $1')}`, `空压机 · ${cut}`, `空压机${run}`] : [...(kw != null ? [`空压机${run} · ${Number(kw).toFixed(1)} kW`] : []), `空压机${run}`]
+  const all = !run ? [] : lost ? [`空压机${run} · ${cut}`, `空压机${run.replace(' 台', '')} · ${cut.replace(/(\d+) 台(..)/g, '$2 $1')}`, `空压机 · ${cut}`, `空压机${run}`] : [...(kw != null ? [`空压机${run} · ${Number(kw).toFixed(1)} kW`, `空压机${run.replace('运行 ', '')} · ${Math.round(kw)} kW`] : []), `空压机${run}`]
   return { ...t, text: all.find((s) => noteW(s) <= t.room) || '空压机' }
 }))
 const sel = (id) => emit('select', id)
@@ -131,7 +132,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
       </g>
       <FlowArrows :list="arrows" m="air" />
 
-      <text v-for="(t, i) in titles" :key="'z' + i" class="tw-zone" :x="t.x" :y="t.y">{{ t.text }}</text>
+      <text v-for="(t, i) in titles" :key="'z' + i" class="tw-zone" :x="t.x" :y="t.y" :text-anchor="t.end ? 'end' : null">{{ t.text }}</text>
 
       <TwinNode v-for="x in devs" :held="live?.stale" :key="x.dev.id" :x="x" :o="o" :selected="selected === x.dev.id" @select="sel" />
     </svg>
@@ -142,6 +143,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d-wrap{position:relative;width:100%;min-height:0}
 .tw2d-wrap .tw2d{display:block;width:100%;height:auto;max-height:100%}
 .tw2d-fit{height:100%}
+.tw2d-bleed>.tw2d-wrap{padding-inline:0}
 /* 展示模式（fit）里的坐标式图：信息卡一排在上，工艺图占满剩下的高度并等比缩放（不再按 1:1 撑出容器、被图例盖住） */
 .tw2d-fit>.tsc-root{height:100%;display:flex;flex-direction:column}
 .tw2d-fit>.tsc-root>.tsc-wrap{flex:1;min-height:0}

@@ -54,8 +54,8 @@ const ST = computed(() => (props.is3d
 .twl-pipe{display:inline-block;width:22px;height:6px;border-radius:3px;background:var(--m);box-shadow:0 0 0 1px var(--me,color-mix(in srgb,var(--m) 68%,#000))}
 .twl-pipe.twl-idle{background:var(--tw-idle);box-shadow:0 0 0 1px var(--tw-idle-edge)}
 .twl-pipe-on{width:26px;height:8px;flex-shrink:0;--m:var(--tw-air);--me:var(--tw-air-edge)}.twl-pipe-on path{fill:none;stroke-linecap:round;stroke-linejoin:round}.twl-pipe-on .c{stroke:var(--m);stroke-width:6}.twl-pipe-on .w{stroke:#fff;stroke-width:1.6}
-.twl-dots{display:inline-block;width:22px;height:6px;background:repeating-linear-gradient(90deg,var(--tw-idle-edge) 0 2.5px,transparent 2.5px 6.5px);flex-shrink:0}
-.twl-bp{display:inline-block;width:22px;border-top:2px dashed var(--tw-idle-edge);flex-shrink:0}
+.twl-dots{display:inline-block;width:22px;height:6px;background:repeating-linear-gradient(90deg,var(--tw-muted) 0 2.5px,transparent 2.5px 6.5px);flex-shrink:0}
+.twl-bp{display:inline-block;width:22px;border-top:2px dashed var(--tw-muted);flex-shrink:0}
 .twl-dash{display:inline-block;width:16px;height:11px;border-radius:3px;border:1.25px dashed var(--tw-line);background:var(--tw-tile-dim);flex-shrink:0}
 .twl-note{color:var(--muted)}
 .twl-compact{flex-direction:row;flex-wrap:wrap;gap:6px 14px}

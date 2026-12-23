@@ -64,7 +64,7 @@ test.each(Object.keys(SITES).flatMap((s) => ['h', 'v'].map((o) => [s, o])))('①
   let n = 0
   for (const node of w.findAll('.tw-node')) {
     const id = node.attributes('data-id')
-    const box = g.nodes.get(id)
+    const n0 = g.nodes.get(id), box = { ...n0, w: n0.lw || n0.w }   // lw：罐、过滤器、总管的字可以比图元宽一点（twin-fit 里查不压别的）
     for (const t of node.findAll('text.tw-al')) {
       const [ox, oy] = offset(t.element), x = ox + +(t.attributes('x') || 0), y = oy + +(t.attributes('y') || 0)
       // 横卡右上角的「告警」右对齐，原因在右下的 .tw-note（按卡内宽截断）；其余的告警行左对齐、行首有图标

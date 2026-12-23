@@ -24,6 +24,7 @@ const Twin3D = defineAsyncComponent({
 const { layout, live, held, outage, error, dataAt, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
+const bleed = computed(() => desktop.value && !use3D.value && !!layout.value && !layout.value.view2d?.nodes)
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
 // 能编辑这个站孪生图的人（后端 can_edit）：跳到管理平台「项目详情 → 孪生图」页签（新标签页；计划 §3.2，PR-9a）。
@@ -87,7 +88,8 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
       <p v-if="loadFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]" role="status" data-testid="twin-load-failed">3D 没加载出来（网络中断或版本已更新），已切换为 2D 工艺图；刷新页面可再试</p>
       <p v-else-if="glFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
       <p v-else-if="slowMs" class="text-xs text-muted-foreground max-[600px]:text-[13px]" data-testid="twin-slow">这台设备显示 3D 太卡（平均 {{ slowMs }} ms / 帧），已切回 2D 工艺图</p>
-      <div class="relative">
+      <!-- 自动排布的横图一行要放下整座站：图框贴近卡片边（每侧留 5）；手工摆过的图照旧 -->
+      <div class="relative" :class="bleed && 'tw2d-bleed -mx-[15px]'">
         <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border max-[1023px]:h-[min(72vh,560px)] max-[1023px]:min-h-[420px]">
           <Twin3D :key="quality.tier" :layout="layout" :live="live" :selected="sel" :theme="theme" :quality="quality" views @select="pick" @error="on3DError" @slow="on3DSlow" />
         </div>
