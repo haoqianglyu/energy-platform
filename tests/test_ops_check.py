@@ -21,6 +21,7 @@ case "$*" in
   info*) echo / ;;
   *psql*) echo "$*" > "$SQL"; [ "${DB_FAIL:-0}" = 1 ] && { echo "FATAL: secret-host refused" >&2; exit 2; }; echo SET; echo "$DB_ROW" ;;
   ps*) [ "${PS_FAIL:-0}" = 1 ] && exit 1; echo ids ;;
+  inspect*.State.Health*) echo 'map has no entry for key "Health"' >&2; exit 1 ;;   # docker 29：没有健康检查的容器，State 里没有这个键
   inspect*) printf '%b' "$CONTAINERS" ;;
 esac
 """,
