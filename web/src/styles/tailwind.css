@@ -77,6 +77,7 @@
   --ui-orange: #ea580c;
   --ui-orange-ink: #c2410c;
   --ui-warning-ink: #b45309;
+  --ui-review: #7c3aed; --ui-review-ink: #6d28d9; --ui-review-soft: rgb(124 58 237 / .08);   /* 孪生图编辑器「待核对」：系统猜的地方，不和告警的红、黄混用 */
   --ui-destructive: #dc2626;
   --ui-border: #e4e4e7;
   /* 浮层（设备抽屉）：比卡片高一级；标题区再高半级 */
@@ -153,6 +154,7 @@
   --ui-success-soft: #e4efe7;
   --ui-warning: #c9631c;
   --ui-warning-ink: #9a4a12;
+  --ui-review: #7a4bc4; --ui-review-ink: #5f34a6; --ui-review-soft: rgb(122 75 196 / .09);   /* 孪生图编辑器「待核对」：系统猜的地方，不和告警的红、黄混用 */
   --ui-warning-soft: #f6e8da;
   --ui-orange: #c9631c;
   --ui-orange-ink: #9a4a12;
@@ -220,6 +222,7 @@
   --ui-orange: #fb923c;
   --ui-orange-ink: #fdba74;
   --ui-warning-ink: #fbbf24;
+  --ui-review: #a78bfa; --ui-review-ink: #c4b5fd; --ui-review-soft: rgb(167 139 250 / .14);   /* 孪生图编辑器「待核对」：系统猜的地方，不和告警的红、黄混用 */
   --ui-destructive: #f05252;
   --ui-border: rgb(255 255 255 / 10%);
   --ui-surface-overlay: #1a1f26;

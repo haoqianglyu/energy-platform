@@ -30,8 +30,9 @@ export function airDefaults(layout) {
 
 /** 生成。ctx = { auto, layout, base }（base：没有改动时的图，重新生成时从它算起；不给就用 layout）；types：模板 → { type, points }；newId()：不重复的 id；
  *  points：本站测点 [{ ref, key, device, measures }]。params 见 airDefaults；另可给 pressure: { wet: 测点, main: 测点 }、dryers[i].id（台账里的那台）/ name。
- *  返回 { overlay, piped, added, bound, skipped: 没连的原因 | '' , notes } */
-export function buildAir(ctx, params, { types = {}, points = [], newId }) {
+ *  guessed：系统猜的、人没改过的流量计（设备编码），不直接绑，由 airReview 写成待核对。
+ *  返回 { overlay, piped, added, bound, skipped: 没连的原因 | '' , notes, outlets: [出口图元 id], flows: { 出口 id: 流量测点 } } */
+export function buildAir(ctx, params, { types = {}, points = [], newId, guessed = new Set() }) {
   const layout = ctx.base || ctx.layout, P = airParts(layout), q = { ...airDefaults(layout), ...params }, notes = []
   let o = { schema: OVERLAY_SCHEMA, starter: { template: 'air', params: clone(q) } }
   const add = [], pipes = [], patch = {}, hide = new Set(), bind = {}, ports = new Map()
@@ -99,17 +100,22 @@ export function buildAir(ctx, params, { types = {}, points = [], newId }) {
   const h0 = pool(P.headers)[0]; for (const d of P.headers) if (d !== h0 && !own(d)) hide.add(d.id)   // 台账里有总管时，自动底图补的那根用不上
   const hdr = h0 ? rename(h0, '供气总管') : el('header.air', '供气总管', 'PT-101')
   through(hdr, 'a', 'b')
-  const shops = pool(P.workshops), used = new Set()
+  const shops = pool(P.workshops), used = new Set(), outIds = [], flows = {}
   outlets.forEach((w, i) => {
     const s = shops.shift(), id = s ? rename(s, w.name || `用气点 ${i + 1}`) : el('zone.workshop', w.name || `用气点 ${i + 1}`)
+    outIds.push(id)
     if (!skipped) pipe([hdr, ['b', 'b2', 'b3', 'b4'][i]], [id, 'a'])
     if (w.meter) {   // 流量计并进这一路：读数写在出口上，流量计自己不再单独出一张卡
       const ref = w.point || points.find((p) => p.device === w.meter && /flow/i.test(p.key))?.ref
-      if (ref) { (bind[id] ??= {}).flow = ref; used.add(w.meter) } else notes.push(`${w.name || `第 ${i + 1} 路`}的流量计没有流量测点，没绑`)
+      if (ref) { flows[id] = ref; if (!guessed.has(w.meter)) (bind[id] ??= {}).flow = ref; used.add(w.meter) } else notes.push(`${w.name || `第 ${i + 1} 路`}的流量计没有流量测点，没绑`)
     }
   })
   for (const s of shops) if (!own(s)) hide.add(s.id)
   for (const d of P.meters) if (used.has(d.device) || used.has(d.id)) hide.add(d.id)
+  // 采集模块这类：自己有测点、但一个都没上卡（测点绑到罐、总管上去了），只剩一张写着名字的空卡，收起来
+  const blank = main2d(layout).filter((d) => own(d) && d.template === 'generic.card' && !Object.keys(d.points || {}).length && !dryers.some((x) => x.id === d.id) && points.some((p) => p.device === d.device))
+  for (const d of blank) hide.add(d.id)
+  if (blank.length) notes.push(`${blank.map((d) => d.name || d.id).join('、')}没有放上图（卡片上没有读数），左下角可以恢复`)
   if (q.pressure?.wet && wet) (bind[wet] ??= {}).p = q.pressure.wet
   if (q.pressure?.main) (bind[hdr] ??= {}).p = q.pressure.main
 
@@ -127,5 +133,77 @@ export function buildAir(ctx, params, { types = {}, points = [], newId }) {
   }
   for (const [id, b] of Object.entries(bind)) (o.bindings ??= {})[id] = { ...o.bindings?.[id], ...b }
   o.topology = { pipes_mode: 'manual', pipes: skipped ? [] : pipes }
-  return { overlay: o, piped: skipped ? 0 : pipes.length, added: add.filter((a) => !a.template.startsWith('pipe.')).length, bound: Object.values(bind).reduce((n, b) => n + Object.keys(b).length, 0), skipped, notes }
+  return { outlets: outIds, flows, overlay: o, piped: skipped ? 0 : pipes.length, added: add.filter((a) => !a.template.startsWith('pipe.')).length, bound: Object.values(bind).reduce((n, b) => n + Object.keys(b).length, 0), skipped, notes }
+}
+
+/** 从名称、型号看出来的后处理设备和出口流量计（向导预填用，人要核对）。只有台账里、现在落成读数卡或已经是干燥机的才算；电表、流量计不算设备本身。
+ *  返回 { dryers: [{ id, name, kind, conf: 'high' | 'mid' | 'low', why }], outlets: [{ name, meter, conf, why }], mainMeter } */
+export function airGuess(layout) {
+  const ds = main2d(layout).filter(own), txt = (d) => [d.name, d.model].filter(Boolean).join(' ')
+  const dryers = ds.filter((d) => d.type === 'dryer' || d.template === 'generic.card').flatMap((d) => {
+    const s = txt(d), it = (kind, conf, why) => [{ id: d.id, name: d.name || d.id, kind, conf, why }]
+    if (d.type === 'dryer') return it(d.template === 'dryer.adsorption' ? 'adsorption' : 'refrigerated', 'high', '台账型号')
+    if (/露点仪|流量|电表|压力/.test(s)) return []
+    if (/吸干|吸附/.test(s)) return it('adsorption', 'mid', `名称里有「${s.match(/吸干|吸附/)[0]}」`)
+    if (/冷干|冷冻式/.test(s)) return it('refrigerated', 'mid', `名称里有「${s.match(/冷干|冷冻式/)[0]}」`)
+    return /干燥|干机/.test(s) ? it('refrigerated', 'low', '名称里有「干燥」，看不出是哪种') : []
+  })
+  const meters = airParts(layout).meters.filter(own), isMain = (d) => /总/.test(d.name || '')
+  const outlets = meters.filter((d) => !isMain(d)).map((d) => ({ name: (d.name || '').replace(/(用气|压缩空气|空气|供气)?流量(计|表|仪)?$/, '').trim() || d.name || d.id, meter: d.device, conf: /车间|厂房|线|号楼|用气/.test(d.name || '') ? 'high' : 'mid', why: `按流量计名称「${d.name || d.id}」` }))
+  return { dryers, outlets, mainMeter: meters.find(isMain)?.device || null }
+}
+/** 向导打开时填好的答案：上次生成过就用上次的；没有就按台账和名称猜 */
+export function airPrefill(layout, starter) {
+  const g = airGuess(layout), last = starter?.template === 'air' && starter.params
+  if (last) return { params: { ...airDefaults(layout), ...clone(last) }, guess: g, again: true }
+  return { params: { ...airDefaults(layout), dryers: g.dryers.slice(0, MAX_DRYER).map(({ id, kind }) => ({ id, kind })), ...(g.outlets.length && { outlets: g.outlets.slice(0, MAX_OUT).map(({ name, meter }) => ({ name, meter })) }) }, guess: g, again: false }
+}
+
+const n = (x) => (x && typeof x === 'object' ? Object.keys(x).length : 0)
+// 比内容不比键的先后：草稿存进库（jsonb）再读回来，键的顺序会变
+const J = (x) => JSON.stringify(x, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v))
+const keyDiff = (a = {}, b = {}) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((k) => J(a?.[k]) !== J(b?.[k])).length
+/** 重新生成会丢掉的手工改动，说人话的一条条：now 现在的改动层；was 刚生成出来时的样子（没生成过就是空改动层） */
+export function airLost(now, was) {
+  const v = (o) => o?.views?.['2d'] || {}, ids = (o) => new Map((o?.assets?.add || []).map((a) => [a.id, a])), a = ids(now), b = ids(was), out = []
+  const add = (label, k, unit) => k && out.push(`${label} ${k} ${unit}`)
+  if (n(v(now).nodes)) out.push('手工摆的位置')
+  add('手加的图元', [...a.keys()].filter((id) => !b.has(id)).length, '个')
+  add('删掉的图元', [...b.keys()].filter((id) => !a.has(id)).length, '个')
+  add('改名称、模板、压力带', keyDiff(now?.assets?.patch, was?.assets?.patch) + [...a].filter(([id, x]) => b.has(id) && J(x) !== J(b.get(id))).length, '处')
+  if (J(now?.assets?.hide || []) !== J(was?.assets?.hide || [])) out.push('隐藏 / 恢复的设备')
+  { const k = keyDiff(now?.bindings, was?.bindings); if (k) out.push(`${k} 台绑好或核对过的测点`) }
+  const ps = (o) => Object.fromEntries((o?.topology?.pipes || []).map((p) => [p.id, p]))
+  add('改管道', keyDiff(ps(now), ps(was)), '根'); add('手工走线', n(v(now).pipes), '根')
+  add('文字和区域框', (v(now).notes?.length || 0) + (v(now).areas?.length || 0), '个')
+  if (now?.title && now.title !== was?.title) out.push('标题')
+  if (n(now?.views?.['3d'])) out.push('3D 摆放')
+  return out
+}
+/** 生成用的编号：按顺序给（m-ga000001…），同样的答案每次生成出一样的结果，才比得出生成后人手改了什么 */
+export function airIds(taken = []) { const has = new Set(taken); let i = 0; return () => { let id; do id = `m-ga${String(++i).padStart(6, '0')}`; while (has.has(id)); return id } }
+
+/** 哪几台流量计是系统猜着放上去的（人在下拉里自己选的不算；只改出口名称不算核对过） */
+export const guessedMeters = (params) => new Set(params.outlets.filter((w) => w.meter && !w.picked).map((w) => w.meter))
+const only = (l) => (l.length === 1 ? l[0] : null), said = (p) => [p.name, p.key, p.device_name].filter(Boolean).join(' ')
+/** 生成以后还要人核对的地方（写进 review）：向导里照系统建议没动过的、按名称猜的测点、旁通的位置。
+ *  标准 key 完全对得上的由自动底图直接绑，不在这里。layout：生成后的布局；r：buildAir 的返回；g：airGuess 的返回 */
+export function airReview(layout, params, r, g, points = []) {
+  const out = {}, devs = layout?.devices || [], at = (type) => devs.filter((d) => d.type === type), has = (d, k) => !!d?.points?.[k], used = new Set(devs.flatMap((d) => Object.values(d.points || {}).map((v) => (typeof v === 'string' ? v : v?.point))))
+  const free = points.filter((p) => !used.has(p.ref) && p.status !== 'pending'), bind = (d, k, p, conf, why) => { if (d && p && !has(d, k)) { out[`bind:${d.id}.${k}`] = { src: 'rule', conf, why: `${why}：测点叫「${String(p.name || p.key).slice(0, 40)}」${p.unit ? `，单位 ${p.unit}` : ''}`, ref: p.ref }; used.add(p.ref) } }
+  // 压力：单位是 MPa、名称像「湿罐 / 储气罐 / 总管 / 出口」的，全站只有一个才给
+  const mpa = free.filter((p) => /^MPa/i.test(p.unit || '') && !p.measures), wet = at('tank').find((d) => /湿/.test(d.name || '')) || at('tank')[0], hdr = at('header')[0]
+  const pick = (re, not) => only(mpa.filter((p) => re.test(said(p)) && !not.test(said(p))))
+  bind(wet, 'p', pick(/湿罐|储气?罐|罐压|tank/i, /总管|出口|干罐|供气/), 'mid', '按测点名称猜的')
+  bind(hdr, 'p', pick(/总管|出口|供气|管网|header|outlet/i, /罐/), 'mid', '按测点名称猜的')
+  const rest = mpa.filter((p) => !Object.values(out).some((x) => x.ref === p.ref))
+  if (hdr && !has(hdr, 'p') && !out[`bind:${hdr.id}.p`] && (has(wet, 'p') || out[`bind:${wet?.id}.p`])) bind(hdr, 'p', only(rest), 'low', '本站只剩这一个压力点，名称看不出在哪')
+  // 露点：吸干机优先，只有一个露点才给
+  const dew = only(free.filter((p) => /露点|dew/i.test(said(p)))), dryers = at('dryer')
+  bind(only(dryers.filter((d) => d.template === 'dryer.adsorption')) || only(dryers), 'dew_c', dew, 'mid', '本站只有一个露点')
+  // 出口流量计：向导里照建议没改的
+  for (const [i, w] of params.outlets.entries()) { const s = g.outlets.find((x) => x.meter === w.meter), id = r.outlets?.[i]; if (w.meter && !w.picked && r.flows?.[id]) out[`bind:${id}.flow`] = { src: 'rule', conf: s?.conf || 'low', why: s?.why || '沿用上次的答案，现在看名称认不出是哪一路', ref: r.flows[id] } }
+  for (const d of params.dryers) { const s = d.id && g.dryers.find((x) => x.id === d.id && x.kind === d.kind); if (s && s.conf !== 'high' && devs.some((x) => x.id === d.id)) out[`asset:${d.id}`] = { src: 'rule', conf: s.conf, why: s.why } }
+  const by = layout?.topology?.pipes?.find((p) => p.bypass); if (by) out[`pipe:${by.id}`] = { src: 'rule', conf: 'chosen', why: '默认接在干燥机组两头，过滤器不在旁通里' }
+  return out
 }

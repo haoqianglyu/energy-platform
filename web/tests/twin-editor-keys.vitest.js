@@ -188,7 +188,7 @@ describe('小浮条、播报、右栏收起', () => {
     ;({ cv } = await open({ narrow: true }))
     expect($('twin-panel')).toBeNull()
     cv.vm.$emit('select', 'c1'); await settle(); await press(node('c1'), 'F2')
-    expect($('twin-panel').className).toContain('absolute'); expect(document.activeElement).toBe($('twin-name'))
+    expect($('twin-panel').parentElement.className).toContain('absolute'); expect(document.activeElement).toBe($('twin-name'))
   })
 })
 

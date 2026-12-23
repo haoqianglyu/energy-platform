@@ -381,6 +381,10 @@ def _shape(content: dict, mode: str | None, st: dict) -> str:
             bad += [_issue("error", "other_station", f"底图里的 {k} 不是本项目（拷错文件了？）", f"base.{k}")
                     for k, want in (("station", st["code"]), ("tenant", st["tenant_id"])) if content["base"].get(k) not in (None, want)]
             bad += _base_bad(content["base"])
+    if got == "overlay":
+        bad += [_issue("error", "bad_review", m, p) for p, m in twin_store.review_issues(content)]
+    whole = [("", content)] if got == "full" else [("base.", content["base"])] if isinstance(content.get("base"), dict) else []
+    bad += [_issue("error", "bad_review", "待核对和向导的答案只能写在改动层里，整份的图不能带", p + k) for p, doc in whole for k in twin_store.EDITOR_ONLY if k in doc]
     if bad:
         raise ApiError(422, bad, "twin_invalid")
     return got
@@ -419,6 +423,16 @@ def _band_ok(b) -> bool:
     return num(v) and v[0] <= v[1] < v[2] <= v[3] and (s is None or (isinstance(s, list) and len(s) == 2 and num(s) and s[0] < s[1]))
 
 
+def _pending(content: dict) -> tuple[int, int]:
+    """还没核对的：(总数, 其中绑定数)。"""
+    rv, assets = content.get("review"), content.get("assets")
+    hide = assets.get("hide") if isinstance(assets, dict) else None
+    gone = {x for x in hide if isinstance(x, str)} if isinstance(hide, list) else set()   # 隐藏了的图元：图上没有，右栏也不列
+    who = lambda k: k[5:].rpartition(".")[0] if k.startswith("bind:") else k.partition(":")[2]   # noqa: E731
+    ks = [k for k in rv if isinstance(k, str) and who(k) not in gone] if isinstance(rv, dict) else []
+    return len(ks), sum(k.startswith("bind:") for k in ks)
+
+
 def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> dict:
     """编译一份布局（pick 同 api._twin_compose）并整理问题清单和设备上图情况。strict（草稿 / 导入）：引用了不在本站的设备 / 测点
     记 error（发布时拦）；否则记 info（已自动摘掉）。"""
@@ -444,6 +458,11 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
             if d.get("type") == "tank" and d.get("band") is not None and not _band_ok(d["band"]):
                 issues.append(_issue("error" if strict else "warn", "bad_band", f"{d['id']}：压力带要有下限、加载、卸载、上限四个数，从小到大（MPa）",
                                      f"assets.patch.{d['id']}.band" if ov_mode else f"assets.{d['id']}.band", ref=d["id"]))
+        n_all, n_bind = _pending(content) if ov_mode else (0, 0)
+        if n_all:   # 放在错误后面、别的提醒前面；系统已经猜了测点、只差核对的，不再报「必绑测点没绑」
+            marks = twin_store.guessed(content)
+            issues = [i for i in issues if not (i["code"] == "unbound_point" and str(i.get("path") or "").removeprefix("bindings.").casefold() in marks)]
+            issues.insert(max((k + 1 for k, i in enumerate(issues) if i["level"] == "error"), default=0), _issue("warn", "review_pending", f"还有 {n_all} 处没核对" + (f"，其中 {n_bind} 个读数客户暂时看不到（按没接数据画）" if n_bind else "")))
     ctx = meta["ctx"]
     stype = ctx["stype"] if ctx["stype"] is not None else c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
     base = twin_auto.generate(st["code"], ctx["devs"], ctx["pstat"], stype)

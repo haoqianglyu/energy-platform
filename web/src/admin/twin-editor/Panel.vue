@@ -26,7 +26,7 @@ import { kbd } from './keys.js'
 
 // F4b（§4.4）：「绑点位」一栏（BindList）换掉只看的读数；模板清单没读到（binds = null）时照旧列读数。
 // F4c：「模板」下拉（templates = 模板清单，没读到不出）和压力带（BandEdit，模板清单写着 band 的才出）
-const props = defineProps({ templates: Array, binds: Array, points: Array, layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
+const props = defineProps({ made: Boolean, templates: Array, binds: Array, points: Array, layout: Object, auto: Object, selected: String, unplaced: { type: Array, default: () => [] }, hidden: { type: Array, default: () => [] },
   title: String, live: Object, cfgUrl: String, names: { type: Object, default: () => ({}) },
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, tips: { type: Object, default: () => ({}) },
   boxes: { type: Array, default: () => [] },   // 多选的框：图上画出来的图元本体（编辑器从画布拿，同选中框），间距按它算
@@ -262,7 +262,7 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
       </section>
       <section class="border-b px-4 py-3" data-testid="twin-pipes-mode" :data-mode="manual ? 'manual' : 'auto'">
         <div class="flex items-center gap-2"><span class="text-xs font-medium text-muted-foreground">管道</span>
-          <span class="text-[13px]">{{ manual || hand ? `手画 · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
+          <span class="text-[13px]">{{ manual || hand ? `${made ? '按模板生成' : '手画'} · ${pipeCount} 根` : '自动 · 按设备清单连' }}</span>
           <button v-if="manual && !hand" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipes-giveback" @click="emit('give-back')">把管道交还自动</button></div>
         <p v-if="manual" class="mt-1 text-xs leading-relaxed text-muted-foreground">以后新加的设备要自己连。</p>
         <p v-if="broken" class="mt-1 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipes-broken">有 {{ broken }} 根管道接不上（另一头的设备已经不在图上，或者接口被后画的管道占了），看板不画。<button type="button" class="ml-1 font-medium text-primary hover:underline" data-testid="twin-pipes-drop-broken" @click="emit('drop-broken')">清掉</button></p>

@@ -1153,7 +1153,7 @@ def twin_layout(station: str, request: Request):
     with pool.connection() as c:   # 缓存的布局按站共用；编辑权限按人，每次现算（Principal 在本请求里已查过，这里不再查库）
         sc = authz.principal(c, request).admin_scope("twin_layout", True)
     can_edit = bool(sc and sc.sees_station(st["id"]))
-    return {**{k: v for k, v in lay.items() if k != "issues"}, "can_edit": can_edit,
+    return {**{k: v for k, v in lay.items() if k not in ("issues", *twin_store.EDITOR_ONLY)}, "can_edit": can_edit,
             "layout_warning": lay.get("layout_warning") if can_edit else None}
 
 
