@@ -12,7 +12,7 @@
 /* 断数：斜纹底；整站断数（留着最后一包读数）：整图变淡、去色 */
 .tw-hatch{fill:url(#tw-hatch);pointer-events:none}.tw-hatch-l{fill:var(--tw-line);fill-opacity:.34}
 .tw2d-held :is(svg.tw2d,svg.tsc),.tsc-root.tw2d-held .tsc-info{opacity:.6;filter:grayscale(1)}
-.tw2d-held .tsc-flow{display:none}.tw2d .tw2d-held .tw-imp,.tw2d-held .tw2d .tw-node .tw-imp{animation:none}
+.tw2d-held .tsc-flow{display:none}
 .tw-lift{fill:var(--tw-lift)}
 .tw-well{fill:var(--tw-well)}
 .tw-seam{stroke:var(--tw-line);stroke-width:1;opacity:.55;fill:none}
@@ -83,6 +83,7 @@
 .tw-hub{fill:var(--s,var(--tw-sym))}
 .tw-imp{transform-box:fill-box;transform-origin:center}
 .tw2d .tw-node.st-run .tw-imp{animation:tw-spin 4s linear infinite}
+.tw2d-held .tw2d .tw-node.st-run .tw-imp{animation:none}
 @keyframes tw-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.tsc-flow,.tw-halo,.tw-imp{animation:none!important}}
 /* 压降：总管下面「比湿罐低 0.03」；竖图写在后处理那一行里 */

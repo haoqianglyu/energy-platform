@@ -138,7 +138,7 @@ export function maskStale(live, ageMs) {
   const sc = live.scene   // 冷站的大屏指标、环路读数：同样不显示旧值
   return {
     ...live, stale: true, stale_s: s, devices,
-    ...(sc && { scene: { ...sc, ...(Array.isArray(sc.kpis) && { kpis: sc.kpis.map((k) => ({ ...k, value: null, grade: null })) }), ...(sc.loops && { loops: Object.fromEntries(Object.entries(sc.loops).map(([k, l]) => [k, { ...l, flow: false, values: (l.values || []).map((v) => ({ ...v, value: null })) }])) }) } }),
+    ...(sc && { scene: { ...sc, ...(Array.isArray(sc.kpis) && { kpis: sc.kpis.map((k) => ({ ...k, value: null, grade: null, sub: '' })) }), ...(sc.loops && { loops: Object.fromEntries(Object.entries(sc.loops).map(([k, l]) => [k, { ...l, flow: false, values: (l.values || []).map((v) => ({ ...v, value: null })) }])) }) } }),
     summary: {
       ...sm, running: null, delivering: 0,
       total_kw: sm.total_kw && { ...sm.total_kw, value: null, subtotal: null },

@@ -2,6 +2,8 @@
 import { describe, test, expect, vi, afterEach, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 const API = vi.hoisted(() => ({ live: null, fail: false }))
 vi.mock('@/api/client.js', async (o) => ({ ...(await o()), getTwinLayout: async () => API.layout, getTwinLive: async () => { if (API.fail) throw new Error('网络断了'); return API.live }, getSeries: async () => ({ series: [] }), getHistory: async () => ({ points: [] }) }))
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
@@ -75,8 +77,8 @@ test('还没接入的出口跟着主管画，不画成「不知道」；读屏�
   expect(await say(live, 'c4')).toContain('上次 36.2 kW'); expect(await say(live, 'c1')).not.toContain('最后读数'); expect(await say(holdStale(live, 60000), 'c1')).toMatch(/^最后读数，1# 空压机/)
 })
 test('冷站：断连时大屏指标和环路读数清空；环路流量断数时管子画「不知道」，不画成没水', async () => {
-  const m = maskStale({ devices: {}, scene: { kpis: [{ key: 'cop', value: 5.1 }], loops: { chw: { flow: true, values: [{ key: 'f', unit: 'm³/h', value: 120 }] } } } }, 60000).scene
-  expect(m.kpis[0].value).toBe(null); expect(m.loops.chw).toMatchObject({ flow: false, values: [{ value: null }] })
+  const m = maskStale({ devices: {}, scene: { kpis: [{ key: 'cop', value: 5.1, sub: '回水 12.1 ℃' }], loops: { chw: { flow: true, values: [{ key: 'f', unit: 'm³/h', value: 120 }] } } } }, 60000).scene
+  expect(m.kpis[0]).toMatchObject({ value: null, sub: '' }); expect(m.loops.chw).toMatchObject({ flow: false, values: [{ value: null }] })
   const cold = { devices: [{ id: 'ch', type: 'chiller', name: '冷机', has_points: true }, { id: 'z', type: 'zone', name: '末端' }], links: [], topology: { pipes: [{ id: 'p', a: ['ch', 'evapOut'], b: ['z', 'in'], medium: 'chw_s' }] }, view2d: { nodes: { ch: [200, 200], z: [600, 200] } } }
   const at = async (value) => { w?.unmount(); w = mount(TwinSchematic2D, { props: { layout: cold, live: { devices: { ch: { state: 'RUN', running: true, values: [] } }, scene: { loops: { chw: { flow: value > 5, values: [{ key: 'f', unit: 'm³/h', value }] } } } } } }); await flushPromises(); return w.find('path.tsc-pipe').classes() }
   expect(await at(null)).toContain('tsc-unk'); expect(await at(0)).not.toContain('tsc-unk'); expect(await at(0)).toContain('tsc-off'); expect(await at(120)).not.toContain('tsc-off')
@@ -141,4 +143,8 @@ describe('整站断数（ProcessCard + useTwin）', () => {
     expect(w.find('[data-testid="twin-outage"]').text()).toMatch(age_s ? /^网关 3 分钟没上报/ : /^网关 超过 1 小时没上报$|^网关超过 1 小时没上报$/)
   })
   test('还没接入的站：不出提示条', async () => { API.live = { devices: {}, status: 'pending', gateway: { online: null, age_s: null } }; await run(); expect(w.find('[data-testid="twin-outage"]').exists()).toBe(false) })
+})
+test('连不上平台：泵的叶轮停下（规则写在转动那条后面、优先级不低于它）', () => {
+  const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
+  expect(css.indexOf('.tw2d-held .tw2d .tw-node.st-run .tw-imp{animation:none}')).toBeGreaterThan(css.indexOf('.tw2d .tw-node.st-run .tw-imp{animation:tw-spin'))
 })
