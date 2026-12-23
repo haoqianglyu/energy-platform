@@ -255,7 +255,7 @@ export function primaryValue(dev, d) {
 export function fmtVal(v, dp) {
   if (!v || v.value == null) return '—'
   if (typeof v.value === 'string') return v.value
-  const d = dp ?? (v.unit === 'MPa(G)' || v.unit === 'MPa' ? 3 : v.unit === 'kW' ? 1 : v.unit === 'm³/min' ? 2 : 1)
+  const d = dp ?? (v.unit === 'MPa(G)' || v.unit === 'MPa' ? 3 : v.unit === 'kW' ? 1 : /^N?m[³3]\/(min|s)$/.test(v.unit || '') ? 2 : 1)
   return Number(v.value).toFixed(d)
 }
 

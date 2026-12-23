@@ -56,7 +56,7 @@ export function layoutFit(input, width) {
     })
     const is = (k, t) => cols[k]?.type === t, fork = new Set(links.filter((l) => l.bypass || l.kb - l.ka > 1).flatMap((l) => (l.kb > l.ka ? [l.ka, l.kb - 1] : [])))   // 有绕行的管从这里分出去 / 汇进来
     const gapMin = (k) => Math.max(is(k, 'compressor') ? T.src : is(k + 1, 'workshop') && cols[k + 1].many ? T.out : cols[k].many || cols[k + 1].many || fork.has(k) ? T.par : T.seg,
-      is(k, 'tank') && is(k + 1, 'tank') ? 32 : 0,   // 两个罐挨着：两边的字都往外伸
+      is(k, 'tank') && is(k + 1, 'tank') ? 32 : is(k, 'filter') && is(k + 1, 'filter') ? 24 : 0,   // 两个罐、两个过滤器挨着：两边的字都往外伸
       is(k + 1, 'header') ? (is(k, 'tank') ? T.hdr : T.par) : 0)   // 总管下面写压降，往上一台那边伸：罐的字在低处，别的设备要多留
     return { T, cols, gapMin, len: (a, b) => { let s = 0; for (let k = a; k <= b; k++) s += cols[k].w + (k < b ? gapMin(k) : 0); return s } }
   }
