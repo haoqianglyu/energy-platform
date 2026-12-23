@@ -45,7 +45,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site, twin_store
+from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_since, twin_site, twin_store
 from . import agent_chat, alarm_lifecycle, chat_files, diag, license, model_vis
 from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
@@ -1211,6 +1211,8 @@ def _twin_live(st: dict) -> dict:
                            diag_1h=(dg["diag"] or {}).get("1h"), alarms=dg["alarms"],
                            diag_at=(dg["diag"] or {}).get("computed_at"), waste=(dg["diag"] or {}).get("waste"),
                            start_stop=ss, energy_today_kwh=e_today, extra_values=extra)
+    if not pending:
+        twin_since.add(pool, st["id"], lay, live, _cached)   # 停机停了多久、断数断了多久和上次读数
     if scene_live:
         live["scene"] = scene_live
     live.update(ts=datetime.now(tz).isoformat(timespec="seconds"), station_id=st["id"],
