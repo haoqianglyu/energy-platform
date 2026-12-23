@@ -304,12 +304,12 @@ export function linkStates(layout, live) {
 }
 
 /** 管上的流向箭头：每段直管上大约每 step 一个，离拐角、接头 ≥ 12；几根管共用一段时不重复画。
- *  lines：[[点…], …] 只给有气的；返回 [{ x, y, a }]（a：朝向角度，0 = 向右） */
-export function flowArrows(lines, step = 46) {
+ *  lines：[[点…], …] 只给有气的；min：比它短的不画。返回 [{ x, y, a }]（a：朝向角度，0 = 向右） */
+export function flowArrows(lines, step = 46, min = 24) {
   const out = []
   for (const pts of lines) for (let i = 1; i < pts.length; i++) {
     const [p, q] = [pts[i - 1], pts[i]], len = Math.hypot(q[0] - p[0], q[1] - p[1])
-    if (len < 24) continue
+    if (len < min) continue
     const n = Math.max(1, Math.round(len / step)), ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len
     for (let k = 0; k < n; k++) {
       const t = (len * (k + 0.5)) / n, x = p[0] + ux * t, y = p[1] + uy * t

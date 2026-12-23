@@ -48,7 +48,7 @@ test('4 台、两台并联带旁通、两路出口：连成一条完整的气路
   expect(f).toHaveLength(13)
   expect(mergeJoints(lay(s, r)).topology.pipes.filter((x) => x.bypass)).toHaveLength(1)
   expect(r.added).toBe(6); expect(r.skipped).toBe('')   // 冷干机、吸干机、两个过滤、干罐、B 车间；湿罐、总管、A 车间用自动底图补的
-  const g = layoutFit(lay(s, r), 866); expect(g.w).toBe(866); expect(g.lines).toBe(2)
+  for (const W of [912, 822]) { const g = layoutFit(lay(s, r), W); expect(g.w).toBe(W); expect(g.lines).toBe(1) }   // 电脑 1440、1350 屏都一行放得下
 })
 test('台账里的干燥机换成干燥机图元、功率按计量关系绑上；流量计并进出口，不再单独出卡；压力自动绑的照旧', () => {
   const [, s, p] = CASES.at(-1), r = gen(s, p), l = lay(s, r), d = (id) => l.devices.find((x) => x.id === id)

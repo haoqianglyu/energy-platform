@@ -351,5 +351,5 @@ test.each([
   let n = await draw('info')
   expect(n.find('.tw-sev-info').exists()).toBe(true); expect(seen(n)).toContain(want)
   if (want === '低于下限') expect(seen(n)).toContain('0.498')   // 不写成 0.50（正好等于下限，看着矛盾）
-  if (want === '断数') { n = await draw('critical'); expect(seen(n)).toContain('离线 · 压'); expect(n.find('.tw-ic.tw-sev-critical').exists()).toBe(true) }
+  if (want === '断数') { n = await draw('critical'); expect(seen(n)).toMatch(/离线 · ?\S*…|离线 · 压/); expect(n.find('.tw-ic.tw-sev-critical').exists()).toBe(true) }
 })

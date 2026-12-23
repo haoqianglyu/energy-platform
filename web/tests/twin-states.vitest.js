@@ -80,7 +80,7 @@ test('linkStates：主管没气时，有设备断数就是「不知道」，全�
 test('箭头：沿走向、约 46 一个、共用的那段不重复；太短的管不画', () => {
   const a = flowArrows([[[0, 0], [100, 0], [100, 60]]]); expect(a.map((x) => x.a)).toEqual([0, 0, 90]); expect(a[0].x).toBe(25)
   expect(flowArrows([[[0, 0], [100, 0]], [[0, 0], [100, 0]]]).length).toBe(2)
-  expect(flowArrows([[[0, 0], [20, 0]]])).toEqual([])
+  expect(flowArrows([[[0, 0], [20, 0]]])).toEqual([]); expect(flowArrows([[[20, 0], [0, 0]]], 46, 16)).toEqual([{ x: 10, y: 0, a: 180 }])
   expect(flowArrows([[[100, 0], [0, 0]]])[0].a).toBe(180)
 })
 test('还没接入的出口跟着主管画，不画成「不知道」；读屏：断数读上次读数，连不上平台先说「最后读数」', async () => {

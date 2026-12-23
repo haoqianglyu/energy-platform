@@ -1,5 +1,5 @@
 // T2：没有手工坐标的横图按容器宽度排（twin/fit.js）。验收：880 / 1100 / 1400 宽（另加看板 1350、1440、1920 屏的实际内容宽）× 1、4、7 台、
-// 并联两台冷干机、六级长链：图宽不超容器、图元不重叠、管道不穿设备、不缩放；放不下折行，断点在干罐后 / 并联汇流后 / 湿罐后
+// 并联两台冷干机、六级长链：图宽不超容器、图元不重叠、管道不穿设备、不缩放；放不下折行（S 形）
 import { describe, test, expect, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
@@ -22,7 +22,7 @@ const SITES = { '1 台并联': par(1, 1), '4 台并联两路出口': par(4), '7 
 const WIDTHS = [360, 624, 720, 776, 866, 880, 1100, 1346, 1400]
 const box = (n) => ({ l: n.x - n.w / 2, r: n.x + n.w / 2, t: n.y - n.up, b: n.y + n.dn })
 // 图元实际画出来的那一截（管道轴线两侧各 20）：管道只许从自己两端的设备上过
-const body = (n) => ({ l: n.x + n.i + 2, r: n.x + n.o - 2, t: n.y - 18, b: n.y + 18 })
+const body = (n) => ({ l: n.x - Math.abs(n.o) + 2, r: n.x + Math.abs(n.o) - 2, t: n.y - 18, b: n.y + 18 })
 const crosses = ([p, q], b) => Math.max(p[0], q[0]) > b.l && Math.min(p[0], q[0]) < b.r && Math.max(p[1], q[1]) > b.t && Math.min(p[1], q[1]) < b.b
 
 describe.each(Object.keys(SITES))('按宽度排：%s', (name) => {
@@ -44,18 +44,42 @@ describe.each(Object.keys(SITES))('按宽度排：%s', (name) => {
     }
   })
 })
-test('放得下就一行；放不下填满一行再折，不断在并联组里面，车间不自己占一行', () => {
-  const row = (g, id) => g.nodes.get(id).row, lay = par(4)
-  const one = layoutFit(lay, 1346); expect(one.lines).toBe(1)
-  const g = layoutFit(lay, 866); expect(g.lines).toBe(2); expect([row(g, 'v2'), row(g, 'h')]).toEqual([0, 1])
-  const s = layoutFit(long(3), 866); expect(s.lines).toBe(2); expect([row(s, 'd2'), row(s, 'w')]).toEqual([0, 1])
-  for (const W of WIDTHS) for (const l of [par(4), par(7, 4), long(3), long(7)]) {
-    const m = layoutFit(l, W); if (m.nodes.has('d2') && !l.links.some(([a, b]) => a === 'f2' && b === 'd2')) expect(row(m, 'd1')).toBe(row(m, 'd2'))
-    if (m.lines > 1 && W >= 600) expect([...m.nodes.values()].filter((n) => n.row === m.lines - 1).length, `${W}`).toBeGreaterThan(1)
-    expect(new Set(m.titles.map((t) => t.zone)).size).toBe(m.titles.length)   // 每个分区的标题只写一次
+// 字可以伸出占位框（罐、过滤器、总管）：伸出来的那截不压别的图元、竖管和别人的字
+const label = (d, n) => (d.type === 'tank' ? { t: n.y + 72, b: n.y + 126 } : d.type === 'filter' ? { t: n.y + 20, b: n.y + 58 } : d.type === 'header' ? { t: n.y - 62, b: n.y - 8 } : null)
+test.each(Object.keys(SITES))('字不压别的：%s', (name) => {
+  for (const W of [682, 822, 912, 1100, 1392]) {
+    const lay = SITES[name], g = layoutFit(lay, W), L = lay.devices.flatMap((d) => { const n = g.nodes.get(d.id), b = n.c && label(d, n); return b ? [{ id: d.id, l: n.x - n.lw / 2, r: n.x + n.lw / 2, ...b }] : [] })
+    for (const a of L) {
+      for (const [id, n] of g.nodes) if (id !== a.id) { const b = box(n); expect(a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b, `${W} ${a.id} 的字 × ${id}`).toBe(false) }
+      for (const b of L) if (b.id !== a.id) expect(a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b, `${W} ${a.id} × ${b.id} 的字`).toBe(false)
+      for (const l of g.links) l.pts.slice(1).forEach((q, i) => { const p = l.pts[i]; if (p[0] === q[0]) expect(crosses([p, q], a), `${W} ${l.a}>${l.b} 的竖管 × ${a.id} 的字`).toBe(false) })
+    }
   }
-  // 同一行里管段不短于 28、不长于 96
-  for (const l of one.links) if (l.pts.length === 2) { const d = l.pts[1][0] - l.pts[0][0]; expect(d).toBeGreaterThanOrEqual(27); expect(d).toBeLessThanOrEqual(97) }
+})
+const row = (g, id) => g.nodes.get(id).row, X = (g, id) => g.nodes.get(id).x
+test('一行放得下（设计图 01）：4 台 + 并联两台 + 两路出口，1440 屏用大一档、1350 屏用小一档；宽屏管段到 72 为止、再加宽横卡、剩下居中', () => {
+  const at = (W) => layoutFit(par(4), W)
+  expect([912, 894, 822, 812].map((W) => [at(W).lines, at(W).tier])).toEqual([[1, 'A'], [1, 'A'], [1, 'B'], [1, 'B']]); expect(at(811).lines).toBe(2)
+  const g = at(1392), l = [...g.nodes.values()]
+  for (const k of g.links) if (k.pts.length === 2) expect(k.pts[1][0] - k.pts[0][0]).toBeLessThanOrEqual(80)
+  expect(g.nodes.get('c1').w).toBe(184); expect(Math.min(...l.map((n) => n.x - n.w / 2))).toBeCloseTo(1392 - Math.max(...l.map((n) => n.x + n.w / 2)), -1)
+})
+test('放不下折行走 S 形：第二行从右往左，行末一根短竖管接下去，没有横穿整张图的长管；不断在并联组里，车间不自己占一行', () => {
+  for (const l of [long(3), long(7), par(7, 4), par(4)]) for (const W of [682, 720, 776, 822]) {
+    const g = layoutFit(l, W); if (g.lines < 2) continue
+    const rows = Array.from({ length: g.lines }, (_, r) => [...g.nodes].filter(([, n]) => n.row === r && !n.extra))
+    rows.forEach((ns, r) => { const by = [...ns].sort((a, b) => a[1].depth - b[1].depth).map(([, n]) => n.x); for (let i = 1; i < by.length; i++) expect(r % 2 ? by[i - 1] >= by[i] : by[i - 1] <= by[i], `${W} 第 ${r + 1} 行的方向`).toBe(true); expect(ns.length, `${W}`).toBeGreaterThan(1) })
+    for (const k of g.links) if (row(g, k.a) !== row(g, k.b)) for (let i = 1; i < k.pts.length; i++) if (k.pts[i][1] === k.pts[i - 1][1]) expect(Math.abs(k.pts[i][0] - k.pts[i - 1][0]), `${W} ${k.a}>${k.b}`).toBeLessThanOrEqual(80)
+    if (g.nodes.has('d2') && !l.links.some(([a, b]) => a === 'f2' && b === 'd2')) expect(row(g, 'd1')).toBe(row(g, 'd2'))
+    expect(new Set(g.titles.map((t) => t.zone)).size).toBe(g.titles.length)   // 每个分区的标题只写一次
+  }
+  const g = layoutFit(long(7), 912); expect(g.lines).toBe(2); expect(g.h).toBeLessThan(600)   // 空压机多：第二行塞在空压机右边，不另占一大片
+  expect(X(g, 'w')).toBeGreaterThan(X(g, 'c1') + 84 + 36); expect(g.nodes.get('w').flip).toBe(true)
+})
+test('旁通：从分叉口下去，在被绕过的那几台下面走，不掉到空压机那么低；一行时不多占宽', () => {
+  const l = { ...par(4), topology: { pipes: [{ id: 'bp', a: ['f1', 'out'], b: ['f2', 'in'], bypass: true }] } }, g = layoutFit(l, 912), b = g.links.find((x) => x.bypass)
+  const y = Math.max(...b.pts.map((p) => p[1])), low = g.nodes.get('d2').y + 38; expect(g.lines).toBe(1); expect(y - low).toBe(16); expect(y).toBeLessThan(g.nodes.get('c4').y + 38)
+  const fork = g.links.find((x) => x.a === 'f1' && x.b === 'd2').pts[1][0]; expect(b.pts[1][0]).toBe(fork)
 })
 test('空布局、只有工艺外设备：不报错', () => {
   expect(layoutFit({ devices: [], links: [] }, 800).nodes.size).toBe(0)

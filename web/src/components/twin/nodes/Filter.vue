@@ -15,8 +15,8 @@ const st = (x) => (x.pv?.value != null ? `${estMark(x.pv) ? '≈' : ''}${mapVal(
     <text class="tw-mini-t" y="27" text-anchor="middle">{{ fitText(nameOf(x.dev), x.n.w) }}</text>
   </template>
   <template v-else-if="o === 'h' && x.n.c">
-    <Tile :x="x" :w="36" :h="36" :rx="8"><path d="M-10,-9h20M-10,-3h20M-10,3h20M-10,9h20" class="tw-sym thin dash" /></Tile>
-    <Lbl :x="x" :at="[0, 34]" :w="x.n.w" :wrap="false" :st="st(x)" fit />
+    <Tile :x="x" :w="40" :h="36" :rx="8"><path d="M-10,-9h20M-10,-3h20M-10,3h20M-10,9h20" class="tw-sym thin dash" /></Tile>
+    <Lbl :x="x" :at="[0, 34]" :w="x.n.lw || x.n.w" :wrap="false" :st="st(x)" fit />
   </template>
   <template v-else-if="o === 'h'">
     <Tile :x="x" :w="30" :h="42" :rx="9" :cy="31" :badge="false"><path d="M-9,-11h18M-9,-4h18M-9,3h18M-9,10h18" class="tw-sym thin dash" /></Tile>

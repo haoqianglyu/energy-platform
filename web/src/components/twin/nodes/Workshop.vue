@@ -8,5 +8,5 @@ const big = (x) => (typeof x.pv?.value === 'number' && Math.abs(x.pv.value) >= 1
 </script>
 
 <template>
-  <UnitCard :x="x" :w="o === 'h' ? 132 : 140" :h="56" :dp="big(x)" />
+  <UnitCard :x="x" :w="o === 'h' ? (x.n.c ? x.n.w : 132) : 140" :h="56" :dp="big(x)" />
 </template>
