@@ -75,16 +75,17 @@ describe('编辑器里', () => {
   const settle = async () => { for (let i = 0; i < 10; i++) { await flushPromises(); await nextTick() } }
   const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`); let clicks = 0
   const click = async (e) => { clicks++; (typeof e === 'string' ? $(e) : e).click(); await settle() }
+  let tplList = null
   const mounted = [], anim = Element.prototype.animate
   beforeEach(() => { clicks = 0; toasts.length = 0; Element.prototype.animate = undefined; vi.stubGlobal('ResizeObserver', class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 1100, height: 700 } }]) } disconnect() {} })
     const m = new Map(); vi.stubGlobal('localStorage', { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), clear: () => m.clear() }) })
-  afterEach(() => { vi.unstubAllGlobals(); Element.prototype.animate = anim; mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k] })
+  afterEach(() => { tplList = null; vi.unstubAllGlobals(); Element.prototype.animate = anim; mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k] })
   async function open(layout, draft = null, points = []) {
     window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
     me.value = fixtureMe('platform_admin')
     Object.assign(api, { project: async () => ({ id: 21, code: 'st-21', name: '一号空压站', tenant: { id: 1, name: '示例' } }), twin: async () => ({ station_id: 21, source: 'auto', published: null, draft_rev: 0, draft: null, can_edit: true, issues: {}, devices: {} }),
       twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }), twinDraft: async () => (draft ? { draft_rev: 3, mode: 'overlay', content: draft } : { draft_rev: 0, mode: null, content: null }), twinPreview: async () => ({ layout: structuredClone(layout), issues: [] }),
-      twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-23T06:32:00Z' })), twinLibrary: async () => ({ templates: null, points }) })
+      twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-23T06:32:00Z' })), twinLibrary: async () => ({ templates: tplList, points }) })
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }] })
     router.push('/projects/21/twin'); await router.isReady(); const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w.findComponent(Canvas)
   }
@@ -151,6 +152,17 @@ describe('编辑器里', () => {
     const panel = () => $('twin-panel').style.display !== 'none', n = () => document.querySelectorAll('[data-testid=twin-review] li').length
     expect(panel()).toBe(false); expect(n()).toBeGreaterThan(3); await click('twin-review-change'); expect(panel()).toBe(true); expect(n()).toBe(0); expect($('twin-review').textContent).toContain('接着核对')
     await click('twin-review-toggle'); expect(panel()).toBe(false); cv.vm.$emit('select', 'c1'); await settle(); expect(panel()).toBe(true)
+  })
+  test('清单收着时按回车不确认看不见的那条；解除了猜的点就回到清单；改名、多选、选管道都露出属性栏', async () => {
+    tplList = [{ name: 'zone.workshop', type: 'workshop', label: '车间', ports: [], points: [{ key: 'flow', label: '流量', unit: 'm³/h', required: false }] }]
+    const cv = await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok')
+    const panel = () => $('twin-panel').style.display !== 'none', li = () => document.querySelectorAll('[data-testid=twin-review] li').length, say = () => $('twin-review').textContent.match(/待核对 (\d+)/)[1]
+    const enter = async () => { $('twin-review').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await settle() }
+    const n = say(); await click('twin-review-toggle'); expect(li()).toBe(0); await enter(); expect(say()).toBe(n)
+    await click('twin-review-toggle'); await click('twin-review-change'); const P = mounted.at(-1).findComponent({ name: 'Panel' }), a = cv.props('layout').devices.find((d) => d.name === 'A 车间')
+    P.vm.$emit('bind', a.id, 'flow', null); await settle(); expect(say()).toBe(String(n - 1)); expect(li()).toBe(n - 1); expect(panel()).toBe(false)
+    const l = cv.props('layout'), pipe = l.topology.pipes.find((p) => !p.bypass).id
+    for (const [ev, arg] of [['rename', 'ad-1'], ['group', ['c1', 'c2']], ['pick-pipe', pipe]]) { cv.vm.$emit(ev, arg); await settle(); expect([ev, panel()]).toEqual([ev, true]); await click('twin-review-toggle'); expect(panel()).toBe(false) }
   })
   test('标记打在自动绑好的、或大小写写岔的上：预览和「先不绑」都真的不绑', () => {
     const auto = { devices: [{ id: 'c1', points: { p_kw: { point: 'm:p' } } }] }, g = { src: 'rule', conf: 'mid', ref: 'x:y' }, a = { review: { 'bind:c1.p_kw': g } }, b = { bindings: { v1: { p: 'ai:x1' } }, review: { 'bind:v1.P': g } }

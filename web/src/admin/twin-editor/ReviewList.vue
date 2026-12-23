@@ -14,6 +14,7 @@ const title = (r) => (r.kind === 'bind' ? `${r.dev.name}${props.labels[r.k] || r
   : r.kind === 'asset' ? `${r.dev.name} → ${r.dev.template === 'dryer.adsorption' ? '吸附式' : r.dev.template === 'dryer.refrigerated' ? '冷冻式' : ''}图元` : r.pipe.bypass ? '旁通接在干燥机两头' : '这根管道的接法')
 function step(d) { const i = props.rows.findIndex((r) => r.k === cur.value?.k), n = props.rows[i + d]; if (n) emit('pick', n.k) }
 function key(e) {
+  if (!props.open) return   // 收着的时候看不到是哪一条，不能一按回车就确认
   if (e.repeat && e.key === 'Enter') return e.preventDefault()   // 按住回车不会一口气全确认掉
   if (e.isComposing || e.target.closest?.('button') && e.key === 'Enter') return   // 焦点在按钮上：回车就是按那个按钮
   if (e.key === 'ArrowDown' || e.key === 'ArrowRight') step(1); else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') step(-1); else if (e.key === 'Enter' && cur.value) emit('ok', cur.value.k); else return

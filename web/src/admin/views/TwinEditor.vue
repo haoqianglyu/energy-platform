@@ -524,7 +524,7 @@ async function togglePanel() {
   panelOpen.value = !panelOpen.value
   if (!panelOpen.value && inPanel) { await nextTick(); document.querySelector('[data-testid=twin-panel-toggle]')?.focus() }
 }
-async function renameKey(id) { sel.value = id; panelOpen.value = true; await nextTick(); panel.value?.focusName() }
+async function renameKey(id) { sel.value = id; panelOpen.value = true; rvOpen.value = false; await nextTick(); panel.value?.focusName() }
 function pick(id, center) { sel.value = id; group.value = []; if (center) canvas.value?.focusOn(id) }
 // 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
 // 打开以后已经解决了的：接口接上了 / 换了模板没这个接口了，断头管道清掉了，压力带改对了
@@ -550,16 +550,16 @@ function onBind(id, key, to) {
   const r = bindRows(devOf(id) || {}, tpls.value, auto.value, h.value.present, points.value)?.find((x) => x.key === key), p = points.value?.find((x) => x.ref === to)
   if (!r) return
   const rk = `bind:${id}.${key}`, guess = h.value.present.review?.[rk]
-  if (guess && to == null) { rvDrop(rk); return }   // 解除的是系统猜的那个：等同「先不绑」
+  if (guess && to == null) { rvDrop(rk); rvReturn(); return }   // 解除的是系统猜的那个：等同「先不绑」
   act(setBinding(h.value.present, auto.value, id, key, to, r.extra && p ? { label: p.name || p.key, unit: p.unit } : undefined), `${to === null ? '解除绑定' : '绑点位'} ${nameOf(id)}`)
-  if (rvBack) { rvBack = false; rvOpen.value = true; nextTick(() => reviewEl.value?.focus()) }
+  rvReturn()
   say(to === null ? `已解除 ${r.label} 的绑定` : to === undefined ? `${r.label} 已恢复自动绑定` : `${r.label} 已绑到 ${p ? `${p.device_name} ${p.name || p.key}` : to}`)
 }
 // 「去绑定」：选中那台、展开右栏、打开那一行的下拉。正在预览就先回到编辑
 async function goBind(id, key) {
   if (preview.value) { setMode('edit'); await nextTick() }
   if (tool.value !== 'select') setTool('select')
-  pick(id, true); panelOpen.value = true; await nextTick(); panel.value?.openBind(key)
+  pick(id, true); panelOpen.value = true; rvOpen.value = false; await nextTick(); panel.value?.openBind(key)
 }
 // ---------- F4c：换模板、压力带、「去解决」 ----------
 function onTemplate(id, name) {
@@ -575,7 +575,7 @@ function onTemplate(id, name) {
 function onBand(id, band) { if (editing.value && id) { act(setBand(h.value.present, id, band, auto.value), `压力带 ${nameOf(id)}`); say(band ? `${nameOf(id)} 的压力带已改` : `${nameOf(id)} 不画压力带了`) } }
 async function goFix(id, kind) {
   if (preview.value) { setMode('edit'); await nextTick() }
-  panelOpen.value = true
+  panelOpen.value = true; rvOpen.value = false
   if (kind === 'broken') { setTool('select'); pickMark(null, true); await nextTick(); return panel.value?.openMap() }
   if (!id) return
   setTool('select'); pick(id, true); await nextTick()
@@ -683,7 +683,12 @@ function rvStep(k, next, label, word) {   // 过完一条，停在下一条
 const rvOpen = ref(true); let rvBack = false
 watch(sel, (id) => { if (!id || !review.value.length) return; const r = review.value.find((x) => x.id === id); if (!r) rvOpen.value = false; else if (rvOpen.value && !review.value.some((x) => x.k === rvAt.value && x.id === id)) rvAt.value = r.k })
 const rvOk = (k) => rvStep(k, confirmReview(h.value.present, k), '核对：对', '已确认'), rvDrop = (k) => rvStep(k, dropReview(h.value.present, k, auto.value), '核对：先不绑', '先不绑')
-function rvChange(r) { rvAt.value = r.k; rvOpen.value = false; rvBack = true; if (r.kind === 'bind') goBind(r.id, r.key); else if (r.kind === 'pipe') pickPipe(r.id); else pick(r.id, true) }
+// 选了管道、多选、文字标注：属性都在下面那栏，清单让开；选中的就是要核对的那根管时停在那一条
+watch(selPipe, (id) => { if (!id || !review.value.length) return; const r = review.value.find((x) => x.kind === 'pipe' && x.id === id); if (r) rvAt.value = r.k; else rvOpen.value = false })
+watch([() => group.value.length > 1, () => !!mark.value], ([g, m]) => { if (g || m) rvOpen.value = false })
+function rvToggle() { rvOpen.value = !rvOpen.value; rvBack = false }
+function rvReturn() { if (!rvBack) return; rvBack = false; rvOpen.value = true; nextTick(() => reviewEl.value?.focus()) }   // 从「换一个点」过来的，绑完回到清单
+function rvChange(r) { rvAt.value = r.k; rvOpen.value = false; rvBack = r.kind === 'bind'; if (r.kind === 'bind') goBind(r.id, r.key); else if (r.kind === 'pipe') pickPipe(r.id); else pick(r.id, true) }
 // ---------- 按冷站模板生成 ----------
 const startOpen = ref(false), start = computed(() => (editing.value ? starterState(applied.value, h.value.present) : { show: false }))
 function onStarter(roles) {
@@ -898,7 +903,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" :review="review" :review-at="rvCur" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
           :mark="markInfo" @mark-pick="(m) => pickMark(m)" @mark-add="onMarkAdd" @mark-text="onMarkText" @mark-move="onMarkMove" @mark-rect="onMarkRect" @mark-nudge="onMarkNudge" @mark-cancel="setTool('select')" />
         <div v-if="editing && !preview && panelOpen" class="flex min-h-0 flex-none flex-col bg-card" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'">
-        <ReviewList v-if="review.length" ref="reviewEl" class="w-[316px] border-l" :class="rvOpen ? 'min-h-0 flex-1' : 'flex-none'" :open="rvOpen" @toggle="rvOpen = !rvOpen" :rows="review" :points="points" :at="rvCur" :labels="rvLabels" @pick="rvPick" @ok="rvOk" @drop="rvDrop" @change="rvChange" />
+        <ReviewList v-if="review.length" ref="reviewEl" class="w-[316px] border-l" :class="rvOpen ? 'min-h-0 flex-1' : 'flex-none'" :open="rvOpen" @toggle="rvToggle" :rows="review" :points="points" :at="rvCur" :labels="rvLabels" @pick="rvPick" @ok="rvOk" @drop="rvDrop" @change="rvChange" />
         <Panel v-show="!rvOpen || !review.length" ref="panel" :made="!!h.present.starter" class="min-h-0 flex-1!" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :templates="tpls" :binds="binds" :points="points" @template="onTemplate" @band="onBand" @bind="onBind" @bind-open="freshLib(5000)"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
