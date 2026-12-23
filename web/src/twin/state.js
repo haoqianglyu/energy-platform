@@ -551,19 +551,12 @@ export function frame2D(layout) {
   const x = Math.min(0, ...bs.map((b) => b.x - b.w / 2 - P)), y = Math.min(0, ...bs.map((b) => b.y - b.h / 2 - P))
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2 + P)) - x, h: Math.max(...bs.map((b) => b.y + b.h / 2 + (b.ex ? 16 : P))) - y }
 }
-/** 处理段压降括线（横向）：罐 → 总管之间（depth 在两者之间）的设备上方。nodes：Map(id → { x, y, w, depth })，两个渲染器共用 */
-export function dropSpan(nodes, from, to) {
-  const A = nodes.get(from), B = nodes.get(to)
-  if (!A || !B) return null
-  const mid = [...nodes.values()].filter((n) => n.depth > A.depth && n.depth < B.depth)
-  if (!mid.length) return null
-  const x1 = Math.min(...mid.map((n) => n.x - n.w / 2)) + 4, x2 = Math.max(...mid.map((n) => n.x + n.w / 2)) - 4
-  return { x1, x2, y: A.y - 104, cx: (x1 + x2) / 2 }
+/** 总管下面的压降提示：{ text, warnText }。差 ≤ 0.005 或有一端没数 → null（不写）。t：live.summary.treatment_drop（两端实测相减） */
+export function dropNote(layout, t) {
+  if (!t || t.value == null || (!t.warn && t.value <= 0.005) || !layout?.devices.some((d) => d.id === t.to)) return null
+  const from = layout.devices.find((d) => d.id === t.from)?.name || ''
+  return { text: `比${from && tw(from) <= 48 ? from : '储气罐'}低 ${t.value.toFixed(2)}`, warnText: t.warn ? '滤芯可能堵' : '' }
 }
-export const dropText = (t) => ({
-  text: t.value == null ? '处理段压降 —（两端读数不全）' : `处理段压降 ${t.value.toFixed(3)} MPa（两端实测相减）`,
-  warnText: t.warn ? `超过 ${t.threshold} MPa，滤芯可能堵塞` : '',
-})
 
 /**
  * 管道路径（界面设计 3.5）：只有横竖线段，拐角圆角 r；和 cross 里先画的线段（[[x1,y1],[x2,y2]]，可带第三项拱半径）相交处起一个小拱（跳线）。

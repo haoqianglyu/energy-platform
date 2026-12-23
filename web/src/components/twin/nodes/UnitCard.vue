@@ -9,6 +9,7 @@ import { tw } from '../../../twin/state.js'
 import { nodeProps, nameOf, cardState, fitText, estMark, unitOf, mapVal } from './common.js'
 
 const p = defineProps({ ...nodeProps, w: { type: Number, default: 132 }, h: { type: Number, default: 64 }, big: Boolean, dp: Number })
+const y1 = computed(() => (c.value.val || c.value.note ? 22 - p.h / 2 : 4.5)), y2 = computed(() => p.h / 2 - 13)   // 两行字的基线
 const L = 14, R = 10, FS = 13
 const c = computed(() => {
   const x = p.x, inner = p.w - L - R, name = nameOf(x.dev), s = cardState(x)
@@ -28,14 +29,14 @@ const c = computed(() => {
 
 <template>
   <Tile :x="x" :w="w" :h="h" accent :badge="false">
-    <text class="tw-tag" :x="-w / 2 + L" :y="c.val || c.note ? -10 : 4.5"><title v-if="c.n !== c.name">{{ c.name }}</title>{{ c.n }}</text>
-    <g v-if="c.st" :transform="`translate(${w / 2 - R},${c.val || c.note ? -10 : 4.5})`">
+    <text class="tw-tag" :x="-w / 2 + L" :y="y1"><title v-if="c.n !== c.name">{{ c.name }}</title>{{ c.n }}</text>
+    <g v-if="c.st" :transform="`translate(${w / 2 - R},${y1})`">
       <StateIcon v-if="c.st" :st="c.icon" :sev="c.sev" :x="-4" :y="-4" />
       <text v-if="c.st" class="tw-st" :class="c.sev ? `tw-al tw-sev-${c.sev}` : `st-${x.v.st}`" x="-13" text-anchor="end">{{ c.st }}</text>
     </g>
-    <text v-if="c.val" class="tw-val" :class="{ big, dim: c.dim }" :x="-w / 2 + L" y="19"><tspan v-if="c.est" class="tw-est">≈</tspan>{{ c.val }}<tspan v-if="c.unit" class="tw-unit" dx="4">{{ c.unit }}</tspan></text>
+    <text v-if="c.val" class="tw-val" :class="{ big, dim: c.dim }" :x="-w / 2 + L" :y="y2"><tspan v-if="c.est" class="tw-est">≈</tspan>{{ c.val }}<tspan v-if="c.unit" class="tw-unit" dx="4">{{ c.unit }}</tspan></text>
     <!-- 提示级告警：状态图标正下方加一个小标记，原因在侧栏里 -->
-    <StateIcon v-if="c.info" sev="info" :x="w / 2 - R - 4" :y="c.val || c.note ? 15 : 20" />
-    <text v-if="c.note" class="tw-note" :x="c.val ? w / 2 - R - (c.info ? 14 : 0) : -w / 2 + L" y="19" :text-anchor="c.val ? 'end' : 'start'"><title v-if="c.note !== c.noteFull">{{ c.noteFull }}</title>{{ c.note }}</text>
+    <StateIcon v-if="c.info" sev="info" :x="w / 2 - R - 4" :y="y2 - 4" />
+    <text v-if="c.note" class="tw-note" :x="c.val ? w / 2 - R - (c.info ? 14 : 0) : -w / 2 + L" :y="y2" :text-anchor="c.val ? 'end' : 'start'"><title v-if="c.note !== c.noteFull">{{ c.noteFull }}</title>{{ c.note }}</text>
   </Tile>
 </template>

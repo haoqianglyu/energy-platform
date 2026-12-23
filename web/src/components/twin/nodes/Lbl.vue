@@ -29,8 +29,7 @@ const rows = computed(() => {
   // 提示级告警：状态、读数照写，行尾加一个小标记（原因在侧栏里）；没有状态行时单独画标记
   const info = p.al && x.alarm?.severity === 'info', mw = info ? 14 : 0
   if (x.alarm && p.al && !info) {
-    const off0 = x.v.st === 'offline' && !p.st ? '离线 · ' : ''   // 断数又有告警：两样都写
-    const full = `${SEV_NAME[x.alarm.severity] || ''} · ${off0}${x.alarm.title || ''}`, t = fitText(full, p.w - 12)
+    const full = `${x.v.st === 'offline' && p.st == null ? '离线' : SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12)   // 断数又有告警：两样都看得到（级别看图标）
     push({ k: 'a', x0: off(tw(t) + 12), t, full, sev: x.alarm.severity }, 18)
   } else if ((!x.alarm || info || p.st !== '') && (p.st || x.v.st !== 'nopoint')) {
     const t0 = p.st ?? stText(stLabel(x.v.label)), t = p.fit ? (p.st ? t0 : fitState(t0, p.w - iw - mw)) : narrow ? fitText(t0, p.w - iw - mw) : t0

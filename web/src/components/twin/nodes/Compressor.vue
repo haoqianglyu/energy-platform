@@ -12,7 +12,7 @@ const geo = (x) => (x.n.w < NARROW_TILE ? { w: Math.min(86, x.n.w - 6), h: 56, c
 </script>
 
 <template>
-  <UnitCard v-if="o === 'h'" :x="x" big />
+  <UnitCard v-if="o === 'h'" :x="x" :w="x.n.c ? 168 : 132" big />
   <template v-else>
     <template v-for="G in [geo(x)]" :key="'g'">
       <Tile :x="x" :w="G.w" :h="G.h" :cy="G.cy" accent>

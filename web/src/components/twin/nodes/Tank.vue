@@ -7,7 +7,8 @@ import { bandFull, bandScale } from '../../../twin/state.js'
 import { nodeProps, fitText, nameOf } from './common.js'
 
 defineProps(nodeProps)
-const G = { h: { w: 56, h: 176 }, v: { w: 48, h: 140 } }
+const SZ = { c: { w: 48, h: 132 }, h: { w: 56, h: 176 }, v: { w: 48, h: 140 } }
+const size = (x, o) => SZ[x.n.c ? 'c' : o]   // n.c：自动排布的紧凑占位
 function tankBar(dev, d, H) {
   const s = dev.has_points !== false && bandFull(dev.band) && bandScale(dev.band)   // 没绑压力、压力带不全都不画
   if (!s) return null
@@ -26,10 +27,10 @@ const okSt = (x) => ['MEASURED', 'NORMAL'].includes(x.d?.state)
     <Tile :x="x" :w="16" :h="28" :rx="8" />
     <text class="tw-mini-t" y="27" text-anchor="middle">{{ fitText(nameOf(x.dev), x.n.w) }}</text>
   </template>
-  <template v-else>
-    <Tile :x="x" :w="G[o].w" :h="G[o].h" :rx="G[o].w / 2">
-      <path class="tw-seam" :d="`M${-G[o].w / 2 + 3},${-G[o].h / 2 + 24}h${G[o].w - 6}M${-G[o].w / 2 + 3},${G[o].h / 2 - 24}h${G[o].w - 6}`" />
-      <template v-for="tb in [tankBar(x.dev, x.d, G[o].h - (o === 'h' ? 60 : 44))]" :key="'tb'">
+  <template v-for="G in [size(x, o)]" v-else :key="'g'">
+    <Tile :x="x" :w="G.w" :h="G.h" :rx="G.w / 2">
+      <path class="tw-seam" :d="`M${-G.w / 2 + 3},${-G.h / 2 + 24}h${G.w - 6}M${-G.w / 2 + 3},${G.h / 2 - 24}h${G.w - 6}`" />
+      <template v-for="tb in [tankBar(x.dev, x.d, G.h - (o === 'h' && !x.n.c ? 60 : 44))]" :key="'tb'">
         <g v-if="tb" class="tw-bar">
           <title>{{ tb.tip }}</title>
           <rect class="tw-track" x="-5" :y="-tb.H / 2" width="10" :height="tb.H" rx="5" />
@@ -43,7 +44,7 @@ const okSt = (x) => ['MEASURED', 'NORMAL'].includes(x.d?.state)
         </g>
       </template>
     </Tile>
-    <Lbl v-if="o === 'h'" :x="x" :at="[0, G.h.h / 2 + 19]" :w="x.n.w" :wrap="false" val :st="okSt(x) ? '' : undefined" fit />
-    <Lbl v-else :x="x" :at="[-G.v.w / 2 - 12, -10]" a="end" :w="x.n.w / 2 - 36" val :st="okSt(x) ? '' : undefined" fit />
+    <Lbl v-if="o === 'h'" :x="x" :at="[0, G.h / 2 + 19]" :w="x.n.w" :wrap="false" val :st="okSt(x) ? '' : undefined" fit />
+    <Lbl v-else :x="x" :at="[-G.w / 2 - 12, -10]" a="end" :w="x.n.w / 2 - 36" val :st="okSt(x) ? '' : undefined" fit />
   </template>
 </template>

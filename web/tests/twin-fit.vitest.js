@@ -1,0 +1,85 @@
+// T2：没有手工坐标的横图按容器宽度排（twin/fit.js）。验收：880 / 1100 / 1400 宽（另加看板 1350、1440、1920 屏的实际内容宽）× 1、4、7 台、
+// 并联两台冷干机、六级长链：图宽不超容器、图元不重叠、管道不穿设备、不缩放；放不下折行，断点在干罐后 / 并联汇流后 / 湿罐后
+import { describe, test, expect, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
+import { layoutFit, layoutBest } from '@/twin/fit.js'
+import { linkFlows, dropNote, freeze2D } from '@/twin/state.js'
+
+const D = (id, type, name, pts) => ({ id, type, name, has_points: !!pts, points: pts ? { p: { point: 'x' } } : {} })
+const comps = (n) => Array.from({ length: n }, (_, i) => D(`c${i + 1}`, 'compressor', `${i + 1}# 空压机`, 1))
+const chain = (ids) => ids.slice(1).map((b, i) => [ids[i], b])
+const par = (n, outs = 2) => ({ devices: [...comps(n), D('v1', 'tank', '湿罐', 1), D('f1', 'filter', '前置过滤'), D('d1', 'dryer', '冷干机'), D('d2', 'dryer', '吸干机'), D('f2', 'filter', '后置过滤'), D('v2', 'tank', '干罐'), D('h', 'header', '供气总管', 1),
+  ...Array.from({ length: outs }, (_, i) => D(`w${i + 1}`, 'workshop', `${'ABCD'[i]} 车间`, 1))],
+links: [...comps(n).map((c) => [c.id, 'v1']), ['v1', 'f1'], ['f1', 'd1'], ['f1', 'd2'], ['d1', 'f2'], ['d2', 'f2'], ['f2', 'v2'], ['v2', 'h'], ...Array.from({ length: outs }, (_, i) => ['h', `w${i + 1}`])] })
+const long = (n) => ({ devices: [...comps(n), D('v1', 'tank', '湿罐', 1), D('f1', 'filter', '前置过滤器'), D('d1', 'dryer', '冷干机'), D('f2', 'filter', '精密过滤器'), D('d2', 'dryer', '吸干机'), D('f3', 'filter', '除油过滤器'), D('v2', 'tank', '干罐'), D('h', 'header', '总管', 1), D('w', 'workshop', '用气车间')],
+  links: [...comps(n).map((c) => [c.id, 'v1']), ...chain(['v1', 'f1', 'd1', 'f2', 'd2', 'f3', 'v2', 'h', 'w'])] })
+const SITES = { '1 台并联': par(1, 1), '4 台并联两路出口': par(4), '7 台并联四路出口': par(7, 4), '1 台长链': long(1), '4 台长链': long(4), '7 台长链': long(7),
+  '工艺外设备': { ...long(3), devices: [...long(3).devices, D('cc', 'controller', '联控柜'), D('em', 'panel', '总进线电表', 1), D('gw', 'gateway', '采集网关', 1)] },
+  '跳过一段的连线': { ...long(2), links: [...long(2).links, ['v1', 'v2']] } }
+const WIDTHS = [624, 776, 866, 880, 1100, 1346, 1400]
+const box = (n) => ({ l: n.x - n.w / 2, r: n.x + n.w / 2, t: n.y - n.up, b: n.y + n.dn })
+// 图元实际画出来的那一截（管道轴线两侧各 20）：管道只许从自己两端的设备上过
+const body = (n) => ({ l: n.x + n.i + 2, r: n.x + n.o - 2, t: n.y - 18, b: n.y + 18 })
+const crosses = ([p, q], b) => Math.max(p[0], q[0]) > b.l && Math.min(p[0], q[0]) < b.r && Math.max(p[1], q[1]) > b.t && Math.min(p[1], q[1]) < b.b
+
+describe.each(Object.keys(SITES))('按宽度排：%s', (name) => {
+  test.each(WIDTHS)('%i 宽', (W) => {
+    const lay = SITES[name], g = layoutFit(lay, W), ns = [...g.nodes]
+    expect(g.w).toBe(W)
+    expect(g.nodes.size).toBe(lay.devices.length); expect(g.links.length).toBe(lay.links.length)
+    for (const [id, n] of ns) { const b = box(n); expect(b.l, id).toBeGreaterThanOrEqual(0); expect(b.r, id).toBeLessThanOrEqual(W); expect(b.t, id).toBeGreaterThanOrEqual(0); expect(b.b, id).toBeLessThanOrEqual(g.h) }
+    for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) { const a = box(ns[i][1]), b = box(ns[j][1]); expect(a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b, `${ns[i][0]} × ${ns[j][0]}`).toBe(false) }
+    for (const l of g.links) {
+      for (let i = 1; i < l.pts.length; i++) {
+        const [p, q] = [l.pts[i - 1], l.pts[i]]
+        expect(p[0] === q[0] || p[1] === q[1], `${l.a}>${l.b} 只有横竖`).toBe(true)
+        for (const x of [p[0], q[0]]) { expect(x).toBeGreaterThanOrEqual(0); expect(x).toBeLessThanOrEqual(W) }
+        for (const [id, n] of ns) if (n.i != null && id !== l.a && id !== l.b) expect(crosses([p, q], body(n)), `${l.a}>${l.b} 穿过 ${id}`).toBe(false)
+      }
+    }
+  })
+})
+test('放得下就一行；放不下按干罐后 → 并联汇流后 → 湿罐后断开，不断在并联组中间', () => {
+  const row = (g, id) => g.nodes.get(id).row, lay = par(4)
+  const one = layoutFit(lay, 1346); expect(one.lines).toBe(1)
+  const g = layoutFit(lay, 866); expect(g.lines).toBe(2); expect([row(g, 'v2'), row(g, 'h')]).toEqual([0, 1])
+  const m = layoutFit(lay, 640); expect(row(m, 'd1')).toBe(row(m, 'd2')); expect(row(m, 'f2')).toBe(row(m, 'd1') + 1)
+  const s = layoutFit(long(4), 776); expect([row(s, 'v1'), row(s, 'f1')]).toEqual([0, 1])
+  // 同一行里管段不短于 28、不长于 96
+  for (const l of one.links) if (l.pts.length === 2) { const d = l.pts[1][0] - l.pts[0][0]; expect(d).toBeGreaterThanOrEqual(27); expect(d).toBeLessThanOrEqual(97) }
+})
+test('空布局、只有工艺外设备：不报错', () => {
+  expect(layoutFit({ devices: [], links: [] }, 800).nodes.size).toBe(0)
+  expect(layoutFit({ devices: [D('gw', 'gateway', '网关', 1)], links: [] }, 800).nodes.get('gw').extra).toBe(true)
+})
+test('展示模式：挑放大倍数最大的排法，不比单行小', () => {
+  for (const [cw, ch] of [[1286, 472], [1872, 830], [800, 260]]) { const g = layoutBest(par(4), cw, ch), k = (x) => Math.min(cw / x.w, ch / x.h); expect(k(g)).toBeGreaterThanOrEqual(k(layoutFit(par(4), 1400)) - 0.01) }
+})
+test('压降写在总管下面：正常一行，超过阈值两行；差太小、一端没数不写', () => {
+  const lay = par(1), t = (value, warn) => ({ from: 'v1', to: 'h', value, warn, threshold: 0.05 })
+  expect(dropNote(lay, t(0.031, false))).toEqual({ text: '比湿罐低 0.03', warnText: '' })
+  expect(dropNote(lay, t(0.061, true))).toEqual({ text: '比湿罐低 0.06', warnText: '滤芯可能堵' })
+  for (const v of [null, 0.004, -0.02]) expect(dropNote(lay, t(v, false))).toBe(null)
+  expect(dropNote({ devices: [] }, t(0.03))).toBe(null)
+})
+
+let w
+afterEach(() => { w?.unmount(); w = null })
+test('组件：分区小标题写台数和功率；停机支管是灰的', async () => {
+  const lay = par(4), st = ['LOAD', 'UNLOAD', 'LOAD', 'STOP']
+  const live = { summary: { total_kw: { value: 132.2 } }, devices: Object.fromEntries(st.map((s, i) => [`c${i + 1}`, { state: s, running: s !== 'STOP', delivering: s === 'LOAD', values: [] }])) }
+  w = mount(TwinProcess2D, { props: { layout: lay, live, orient: 'h' } }); await flushPromises()
+  const z = w.findAll('text.tw-zone').map((t) => t.text())
+  expect(z[0]).toMatch(/^空压机 · 运行 3 \/ 4 台/); expect(z).toContain('后处理'); expect(z).toContain('供气')
+  expect([...linkFlows(lay, live)].filter(([k]) => /^c/.test(k)).map(([, v]) => v)).toEqual([true, false, true, false])
+  w.unmount(); w = mount(TwinProcess2D, { props: { layout: lay, live: null, orient: 'h' } }); await flushPromises()
+  expect(w.find('text.tw-zone').text()).toBe('空压机')   // 还没有实时数据：不写「运行 0 / 4 台」
+})
+test('组件：压降写在总管下面，自动排布图和固化成坐标的图一样；总管有告警时让给告警', async () => {
+  const lay = par(1, 1), at = async (l, alarm) => { w?.unmount(); w = mount(TwinProcess2D, { props: { layout: l, orient: 'h', live: { summary: { treatment_drop: { from: 'v1', to: 'h', value: 0.061, warn: true, threshold: 0.05 } }, devices: { h: { state: 'MEASURED', label: '实测', values: [{ key: 'p', value: 0.62, unit: 'MPa(G)', kind: 'measured', quality: 'GOOD' }], alarm } } } } }); await flushPromises(); return w.find('[data-id="h"]') }
+  for (const l of [lay, { ...lay, view2d: { nodes: freeze2D(lay) } }]) {
+    const n = await at(l); expect(n.text()).toContain('比湿罐低 0.06'); expect(n.text()).toContain('滤芯可能堵')
+    expect((await at(l, { severity: 'critical', title: '压力低' })).text()).not.toContain('比湿罐低')
+  }
+})

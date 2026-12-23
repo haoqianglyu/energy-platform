@@ -5,16 +5,18 @@
 // - 压力条：加载–卸载之间铺浅蓝带；读数在带内用压力蓝，带外才用状态色（低于下限红、超上限黄）
 // - 告警框：告警色 + 图标 + 级别文字（不再是含义不明的蓝虚线框）；选中：白 / 墨色描边（不占蓝）
 // - 联控柜一期不接入：不画信号线（以前的蓝虚线会被理解成已联控）
-// - 处理段上方：「处理段压降 xx MPa（两端实测相减）」，超过阈值提示滤芯可能堵塞
+// - 总管下面写「比湿罐低 0.03」，超过阈值换成琥珀色两行、提示滤芯可能堵
 // - 手机纵向：机组标题只留位号、功率另起一行；连续的无测点处理设备压成一行小图标
-// orient: 'auto'（容器宽 < 640 用纵向；非桌面（minScale=0）< 900 也用纵向：768 平板横排会缩成缩略图，Fable 关口 A ③）| 'h' | 'v'
+// orient: 'auto'（容器宽 < 640 用纵向；有手工坐标的简单图在非桌面（minScale=0）< 900 也用纵向，不然缩成缩略图）| 'h' | 'v'
+// 没有手工坐标的横图按容器宽度排（twin/fit.js layoutFit）：不缩放、不横滑，一行放不下折到下一行
 // PR-5b：图元 / 管道按《组态孪生图-界面设计》第 3 节精修，画布底色跟主题（.tw-canvas）。
 // 有坐标（views.2d）的图走 TwinSchematic2D；但没有母管 / 环路的简单图在手机上忽略手工坐标、照样竖排（计划 Q5）
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
 import TwinNode from './nodes/TwinNode.vue'
 import { fitText } from './nodes/common.js'
-import { layout2D, vspanOf, tw, linkFlows, devView, primaryValue, isCard, only3d, medium, autoLook, frame2D, dropSpan, dropText } from '../../twin/state.js'
+import { layoutFit, layoutBest } from '../../twin/fit.js'
+import { layout2D, vspanOf, tw, linkFlows, devView, primaryValue, isCard, only3d, medium, autoLook, frame2D, dropNote } from '../../twin/state.js'
 
 const props = defineProps({
   layout: Object, live: Object, selected: String,
@@ -26,30 +28,35 @@ const props = defineProps({
 const emit = defineEmits(['select'])
 
 const root = ref(null)
-const width = ref(1000)
+const width = ref(1000), height = ref(0)
 let ro = null
 onMounted(() => {
-  ro = new ResizeObserver(([e]) => { width.value = e.contentRect.width })
+  ro = new ResizeObserver(([e]) => { width.value = e.contentRect.width; height.value = e.contentRect.height || 0 })
   if (root.value) ro.observe(root.value)
 })
 onBeforeUnmount(() => ro?.disconnect())
 
-const o = computed(() => (props.orient === 'auto' ? (width.value < 640 || (!props.minScale && width.value < 900) ? 'v' : 'h') : props.orient))
+const o = computed(() => (props.orient === 'auto' ? (width.value < 640 || (!!props.layout?.view2d?.nodes && !props.minScale && width.value < 900) ? 'v' : 'h') : props.orient))
 const lay2 = computed(() => only3d(props.layout))   // 货架等只在 3D 里画
 // 简单图：没有母管（bars）、没有环路、管道都是压缩空气（或没写介质）
 const simple = computed(() => { const v = props.layout?.view2d; return !!v && !Object.keys(v.bars || {}).length && !(v.loops || []).length && (props.layout.topology?.pipes || []).every((p) => medium(p.medium) === 'air') })
 const coord = computed(() => !!props.layout?.view2d?.nodes && !(simple.value && o.value === 'v'))
 // 竖排按容器宽度给可用宽度（计划 §9.3 第 2 条）：内容宽 − 16（图四周留白），夹在 270–300；≥ 316 宽时就是 300，和以前一样
 const vspan = computed(() => (o.value === 'v' ? vspanOf(width.value) : undefined))
-const g = computed(() => (lay2.value && !coord.value ? layout2D(lay2.value, o.value, vspan.value) : null))
+const g = computed(() => {
+  if (!lay2.value || coord.value) return null
+  if (o.value === 'v') return layout2D(lay2.value, 'v', vspan.value)
+  return props.fit && height.value > 0 ? layoutBest(lay2.value, width.value, height.value) : layoutFit(lay2.value, width.value)
+})
 // 固化过的空压站（有坐标、没有冷站类型，编辑器设计 §2.2）：坐标式图按自动排布的样子画，横向时尺寸规则（横滑、限高）也和自动排布图一样，按整幅算。
 // 竖排（有水管等、不算简单图的空压站在手机上）照旧由坐标式图自己横滑
 const air = computed(() => coord.value && o.value === 'h' && autoLook(lay2.value))
 const fr = computed(() => g.value || (air.value ? frame2D(lay2.value) : null))
 const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
-const scroll = computed(() => !!fr.value && minS.value > 0 && width.value / fr.value.w < minS.value)
+const scroll = computed(() => !!fr.value && !fr.value.fit && minS.value > 0 && width.value / fr.value.w < minS.value)
 const svgStyle = computed(() => {
   if (scroll.value) return { width: fr.value.w * minS.value + 'px', maxWidth: 'none', height: 'auto', maxHeight: 'none' }
+  if (fr.value?.fit) return props.fit ? null : { height: `${fr.value.h}px` }
   const st = props.maxH && fr.value ? { maxHeight: Math.max(props.maxH, fr.value.h * minS.value) + 'px' } : {}
   // 竖排在较宽容器（768 平板）里限宽 480 居中，不拉成整屏大图
   if (o.value === 'v' && !props.fit && width.value > 560) Object.assign(st, { maxWidth: '480px', marginInline: 'auto' })
@@ -60,32 +67,37 @@ const flows = computed(() => linkFlows(lay2.value, props.live))
 // 有气流的后画、压在上面，共用的那段只要有一台在供气就显示流动，不会被后画的停机支管盖成灰管。同样有 / 没有气流的保持原来的先后
 const links = computed(() => { const on = (l) => !!flows.value.get(`${l.a}>${l.b}`); return [...g.value.links].sort((a, b) => on(a) - on(b)) })
 const D = computed(() => props.live?.devices || {})
+const drops = computed(() => { const t = props.live?.summary?.treatment_drop, n = dropNote(lay2.value, t); return n ? { [t.to]: n } : {} })
 const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
   const n = g.value.nodes.get(dev.id)
   const d = D.value[dev.id]
-  return { dev, n, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev) }
+  return { dev, n, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev), drop: o.value === 'h' ? drops.value[dev.id] : undefined }
 }).filter((x) => x.n))
+// 分区小标题（只有按宽度排的横图）：空压机 · 运行 3 / 4 台 · 132.2 kW | 后处理 | 供气。放不下先去掉功率、再去掉台数
+const titles = computed(() => (g.value?.titles || []).map((t) => {
+  if (t.zone !== 'src') return { ...t, text: t.zone === 'out' ? '供气' : '后处理' }
+  const cs = lay2.value.devices.filter((d) => d.type === 'compressor'), st = (d) => D.value[d.id]?.state, kw = props.live?.summary?.total_kw?.value
+  const run = cs.some((d) => !['OFFLINE', 'UNKNOWN', undefined].includes(st(d))) ? ` · 运行 ${cs.filter((d) => D.value[d.id]?.running).length} / ${cs.length} 台` : ''
+  const all = [`空压机${run}${run && kw != null ? ` · ${Number(kw).toFixed(1)} kW` : ''}`, `空压机${run}`, '空压机']
+  return { ...t, text: all.find((s) => tw(s) <= t.room) || '空压机' }
+}))
 const sel = (id) => emit('select', id)
 
-// 处理段压降：两端实测相减（罐 → 总管之间的过滤器 / 冷干机）
+// 竖图的处理段压降：写在后处理那一行里（横图写在总管下面，见 dropNote）
 const drop = computed(() => {
   const t = props.live?.summary?.treatment_drop
-  if (!t || !g.value) return null
+  if (!t || !g.value || o.value === 'h') return null
   const A = g.value.nodes.get(t.from), B = g.value.nodes.get(t.to)
   if (!A || !B) return null
-  if (o.value === 'h') {
-    const sp = dropSpan(g.value.nodes, t.from, t.to)
-    return sp && { h: true, ...sp, ...dropText(t), warn: t.warn }
-  }
   const row = g.value.rows.find((r) => r.ids.some((id) => { const n = g.value.nodes.get(id); return n.depth > A.depth && n.depth < B.depth }))
   if (!row) return null
   // 整行（「压降 … MPa（两端实测差） · ⚠ 滤芯可能堵塞」）放不下时：先去掉「（两端实测差）」（侧栏里有），还放不下再按宽度截断；字号不变（12）。
   // 放得下（不带警示时 390 宽都放得下）就和以前一样
   const avail = row.x + row.w - (firstMini.value[g.value.rows.indexOf(row)].x + 12) - 4, sep = tw(' · ⚠ ')
   const full = t.value == null ? '压降 —' : `压降 ${t.value.toFixed(3)} MPa（两端实测差）`, vw = t.warn ? '滤芯可能堵塞' : ''
-  if (tw(full) + (vw ? sep + tw(vw) : 0) <= avail) return { h: false, row, text: full, warnText: vw, warn: t.warn }
+  if (tw(full) + (vw ? sep + tw(vw) : 0) <= avail) return { row, text: full, warnText: vw, warn: t.warn }
   const ft = fitText(t.value == null ? full : `压降 ${t.value.toFixed(3)} MPa`, avail), rest = avail - tw(ft) - sep
-  return { h: false, row, text: ft, warnText: vw && rest >= tw('滤芯…') ? fitText(vw, rest) : '', warn: t.warn }
+  return { row, text: ft, warnText: vw && rest >= tw('滤芯…') ? fitText(vw, rest) : '', warn: t.warn }
 })
 const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.get(r.ids[0])))
 </script>
@@ -106,7 +118,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <rect class="tw-row-bg" :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="10" />
         <text class="tw-lbl" :x="firstMini[i].x + 12" :y="r.y + 14">后处理</text>
         <!-- 压降行基线 +32（以前 +29）：字号 11 → 12 后行框高了一点，和上面「后处理」的行框会叠 2 px；离下面的小图标（顶在 +40）还有空 -->
-        <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 32">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
+        <text v-if="drop && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 32">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
       </g>
 
       <!-- 管道（界面设计 3.5）：外沿 + 内芯的压缩空气色；有气流时管内白色短划线流动（只表示通 / 断和方向，速度固定）；没气流是灰管 -->
@@ -116,12 +128,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <path v-if="flows.get(l.a + '>' + l.b)" class="tsc-flow" :d="l.d" />
       </g>
 
-      <!-- 处理段压降（横向：处理段上方的括线） -->
-      <g v-if="drop && drop.h" class="tw-drop" :class="{ 'tw-drop-warn': drop.warn }">
-        <path :d="`M${drop.x1},${drop.y + 8} V${drop.y} H${drop.x2} V${drop.y + 8}`" />
-        <text class="tw-drop-t" :x="drop.cx" :y="drop.y - 8" text-anchor="middle">{{ drop.text }}</text>
-        <text v-if="drop.warnText" class="tw-drop-t tw-drop-warn" :x="drop.cx" :y="drop.y - 24" text-anchor="middle">⚠ {{ drop.warnText }}</text>
-      </g>
+      <text v-for="(t, i) in titles" :key="'z' + i" class="tw-zone" :x="t.x" :y="t.y">{{ t.text }}</text>
 
       <TwinNode v-for="x in devs" :key="x.dev.id" :x="x" :o="o" :selected="selected === x.dev.id" @select="sel" />
     </svg>
