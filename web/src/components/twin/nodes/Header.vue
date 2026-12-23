@@ -17,11 +17,12 @@ const hw = (x) => (x.n.c ? 36 : 62)
   <template v-if="o === 'h'">
     <Lbl :x="x" :at="[0, x.pv ? -37 : -17]" :w="x.n.w" val :wrap="false" :st="x.pv?.value != null ? '' : undefined" :al="false" />
     <Lbl v-if="x.alarm" :x="x" :at="[0, 26]" :w="x.n.w" name="" st="" />
-    <!-- 压降：比湿罐低多少；超过阈值用警告色，写滤芯可能堵 -->
-    <template v-if="x.drop && !(x.alarm && x.alarm.severity !== 'info')">
-      <g v-if="x.drop.warnText" class="tw-drop"><StateIcon sev="warning" :x="-tw(x.drop.text) / 2 - 3" :y="22" /><text class="tw-drop-t warn" x="5" y="26" text-anchor="middle">{{ x.drop.text }}</text><text class="tw-drop-t warn" y="42" text-anchor="middle">{{ x.drop.warnText }}</text></g>
-      <text v-else class="tw-drop-t" y="26" text-anchor="middle">{{ x.drop.text }}</text>
-    </template>
   </template>
   <Lbl v-else :x="x" :at="[18, x.pv ? -8 : 4]" a="start" :w="x.n.w / 2 - 22" val :st="x.pv?.value != null ? '' : undefined" />
+  <!-- 压降：比湿罐低多少；超过阈值用警告色，写滤芯可能堵。转成竖着的总管（手工图）写在右边的字下面 -->
+  <g v-if="x.drop && !(x.alarm && x.alarm.severity !== 'info')" class="tw-drop" :transform="o === 'h' ? null : `translate(18,4)`">
+    <StateIcon v-if="x.drop.warnText" sev="warning" :x="o === 'h' ? -tw(x.drop.text) / 2 - 3 : 4" :y="22" />
+    <text class="tw-drop-t" :class="{ warn: x.drop.warnText }" :x="!x.drop.warnText ? 0 : o === 'h' ? 5 : 13" y="26" :text-anchor="o === 'h' ? 'middle' : 'start'">{{ x.drop.text }}</text>
+    <text v-if="x.drop.warnText" class="tw-drop-t warn" y="42" :text-anchor="o === 'h' ? 'middle' : 'start'">{{ x.drop.warnText }}</text>
+  </g>
 </template>

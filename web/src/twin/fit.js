@@ -30,7 +30,7 @@ export function unitOfDev(d) {
 }
 const zoneOf = (d) => (d.type === 'compressor' ? 'src' : ['header', 'workshop', 'vent'].includes(d.type) ? 'out' : 'post')
 
-/** 排布。返回 { w, h, nodes: Map(id → { x, y, w, h, up, dn, c, depth, row }), links: [{ a, b, d, pts, bypass? }], titles: [{ zone, x, y, room }], rows: 行数 }。
+/** 排布。返回 { w, h, nodes: Map(id → { x, y, w, h, up, dn, c, depth, row }), links: [{ a, b, d, pts, bypass? }], titles: [{ zone, x, y, room }], lines: 行数 }。
  *  width：容器内容宽（图就是这么宽）；放不下最窄的一列时图比容器宽（不会发生在 ≥ 320 的容器里） */
 export function layoutFit(input, width) {
   const layout = only3d(input), byId = new Map(layout.devices.map((d) => [d.id, d]))
@@ -49,7 +49,7 @@ export function layoutFit(input, width) {
   // 相邻两列占位框之间最少留多少：接口到接口不短于 SEG（有一边是并联的不短于 SEG_JOIN）
   const segMin = (k) => (cols[k].many || cols[k + 1].many ? SEG_JOIN : SEG)
   const slack = (k) => cols[k].w / 2 - cols[k].o + cols[k + 1].w / 2 + cols[k + 1].i   // 接口缩在占位框里面的那两截
-  const gapMin = (k) => Math.max(4, segMin(k) - slack(k)), gapMax = (k) => Math.max(gapMin(k), SEG_MAX - slack(k))
+  const gapMin = (k) => Math.max(cols[k].many || cols[k + 1].many ? 16 : 4, segMin(k) - slack(k)), gapMax = (k) => Math.max(gapMin(k), SEG_MAX - slack(k))
   const lead = (a) => (a ? LEAD + SEG : 0)
   const need = (a, b) => { let s = PAD * 2 + lead(a) + (b < N - 1 ? TAIL : 0); for (let k = a; k <= b; k++) s += cols[k].w + (k < b ? gapMin(k) : 0); return s }
 
@@ -109,11 +109,11 @@ export function layoutFit(input, width) {
   y -= LANE
 
   // ---- 走管 ----
-  const mid = (k) => (cols[k].x + cols[k].o + cols[k + 1].x + cols[k + 1].i) / 2   // 两列之间竖管的位置（几台汇到一起时共用一根）
+  const mid = (k) => Math.round((cols[k].x + cols[k].w / 2 + cols[k + 1].x - cols[k + 1].w / 2) / 2)   // 两列之间竖管的位置：两边占位框的正中（框包着名字，竖管就不压字）；几台汇到一起时共用一根
   const out = links.map((l) => {
     const A = nodes.get(l.a), B = nodes.get(l.b), ka = colOf.get(l.a), kb = colOf.get(l.b), ra = rows[A.row], rb = rows[B.row]
     const p = [A.x + A.o, A.y], q = [B.x + B.i, B.y]
-    const x1 = ka < ra.b ? mid(ka) : ra.right + TAIL - 8, x2 = kb > rb.a ? mid(kb - 1) : PAD + LEAD
+    const x1 = ka < ra.b ? mid(ka) : Math.min(ra.right + TAIL - 8, W - 7), x2 = kb > rb.a ? mid(kb - 1) : rb.a ? PAD + LEAD : 7   // 第一列左边没有留走管的位置：贴着图边走，不压设备
     let pts
     if (ra !== rb) {
       const down = rows[Math.min(A.row, B.row)].bottom + LANE / 2, up = rows[Math.max(A.row, B.row) - 1].bottom + LANE / 2
