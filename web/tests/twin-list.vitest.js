@@ -82,6 +82,14 @@ describe('画出来', () => {
     const l = { ...lay, devices: lay.devices.map((d) => (d.id === 'f1' ? { ...d, type: 'pump', name: '增压泵', has_points: true, points: { p_kw: { point: 'x' } } } : d)) }
     w = mount(TwinList, { props: { layout: l, live: { devices: { ...live.devices, f1: { state: 'NO_POINT', label: '无测点', values: [V('p_kw', 11.2, 'kW')] } } } } }); expect(text(row('f1'))).toContain('11.2kW'); expect(text(row('f1'))).not.toContain('未接')
   })
+  test('没绑压力的总管：不把估算的供气量当大数写', () => {
+    w = mount(TwinList, { props: { layout: lay, live: { devices: { ...live.devices, h: { state: 'NO_POINT', label: '无测点', values: [V('flow_est', 12.4, 'm³/min', { kind: 'estimated' })] } } } } }); expect(text(row('h'))).toBe('供气总管未接数据')
+  })
+  test('两条并列的支路照样框成并联；空压机和没有上游的罐同一深度时不框', () => {
+    const l = { devices: [D('c1', 'compressor', 'a', true), D('v', 'tank', '罐', true), D('f1', 'filter', '过滤 1'), D('f2', 'filter', '过滤 2'), D('d1', 'dryer', '干燥 1'), D('d2', 'dryer', '干燥 2'), D('h', 'header', '总管')], links: [['c1', 'v'], ['v', 'f1'], ['v', 'f2'], ['f1', 'd1'], ['f2', 'd2'], ['d1', 'h'], ['d2', 'h']] }
+    expect(twinList(l, null).rows.filter((r) => r.kind === 'group').map((r) => r.label)).toEqual(['过滤 · 两台并联', '干燥 · 两台并联'])
+    const m = { devices: [D('c1', 'compressor', 'a', true), D('t', 'tank', '罐', true), D('h', 'header', '总管')], links: [['c1', 'h'], ['t', 'h']] }; expect(twinList(m, null).rows.some((r) => r.kind === 'group')).toBe(false)
+  })
   test('两条互不相连的气路：同一深度的罐不写「并联」', () => {
     const l = { devices: [D('c1', 'compressor', 'a', true), D('c2', 'compressor', 'b', true), D('t1', 'tank', '罐 1', true), D('t2', 'tank', '罐 2', true)], links: [['c1', 't1'], ['c2', 't2']] }
     expect(twinList(l, null).rows.some((r) => r.kind === 'group')).toBe(false); expect(twinList({ ...l, links: [['c1', 't1'], ['c1', 't2'], ['c2', 't1'], ['c2', 't2']] }, null).rows.some((r) => r.kind === 'group')).toBe(true)

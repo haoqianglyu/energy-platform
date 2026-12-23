@@ -3,7 +3,7 @@
 // 排什么、管子什么样在 twin/list.js；状态和读数的写法和 2D 图元同一套（nodes/common.js）。
 import { computed, nextTick, ref } from 'vue'
 import StateIcon from './StateIcon.vue'
-import { twinList } from '../../twin/list.js'
+import { twinList, bare } from '../../twin/list.js'
 import { dropNote, SEV_NAME, mapView } from '../../twin/state.js'
 import { nameOf, cardState, lostNote, estMark, unitOf, mapVal } from './nodes/common.js'
 
@@ -18,7 +18,7 @@ const titles = computed(() => {
 })
 /** 一行写什么：{ name, st: 状态图标, sev, state: 状态字, val, unit, est, right: 右边不是读数时写的字, big } */
 function cell(x) {
-  const s = cardState(x), name = nameOf(x.dev), lost = s.lost || (s.sev && x.v.st === 'offline'), ls = lost ? lostNote(x) : null, has = x.pv?.value != null && !s.only
+  const s = cardState(x), name = nameOf(x.dev), lost = s.lost || (s.sev && x.v.st === 'offline'), ls = lost ? lostNote(x) : null, has = x.pv?.value != null && !bare(x) && !s.only
   const calm = !s.sev && x.d?.state === 'NORMAL'   // 压力正常：只写数
   const words = calm ? '' : [s.sev ? `${s.text}${s.note ? ` · ${s.note}` : ''}` : s.lost ? `断数${ls.dur ? ` ${ls.dur}` : ''}` : s.text + (s.pct ? ` ${s.pct}` : ''), !s.sev && !s.lost && !s.only && s.note].filter(Boolean).join(' · ')
   return { name, st: s.icon, sev: s.sev, info: s.info, state: words, val: has ? mapVal(x.pv, typeof x.pv.value === 'number' && Math.abs(x.pv.value) >= 1000 ? 0 : undefined) : '', unit: has ? unitOf(x.pv) : '', est: has && estMark(x.pv), right: lost ? ls.last : s.only ? s.note : x.v.st === 'nopoint' && !has ? '未接数据' : '', lost, big: x.dev.type === 'header', two: !!words && (!!s.sev || (!lost && ['warn', 'alarm'].includes(x.v.st))) }
@@ -33,7 +33,7 @@ const showMore = () => { const id = L.value.extra[0].dev.id; open.value = true; 
 const onIdle = (ds) => { if (ds.length === 1) emit('select', ds[0].id); else { spread.value = { ...spread.value, [ds[0].id]: true }; focus(ds[0].id) } }
 const showExtra = computed(() => open.value || L.value.extra.length <= few || L.value.extra.some((x) => cardState(x).sev || x.dev.id === props.selected))
 const label = (x) => { const c = cell(x); return `${props.live?.stale ? '最后读数，' : ''}${c.name}${c.state ? `：${c.state}` : ''}${c.val ? `，${c.val} ${c.unit}` : c.right ? `，${c.right}` : ''}${x.alarm ? `，${SEV_NAME[x.alarm.severity] || ''}告警：${x.alarm.title}` : ''}` }
-const cls = (x) => { const c = cell(x); return { sel: props.selected === x.dev.id, idle: x.v.st === 'nopoint' && x.pv?.value == null, lost: c.lost, big: c.big, 'al-critical': c.sev === 'critical', 'al-warning': c.sev === 'warning' } }
+const cls = (x) => { const c = cell(x); return { sel: props.selected === x.dev.id, idle: bare(x), lost: c.lost, big: c.big, 'al-critical': c.sev === 'critical', 'al-warning': c.sev === 'warning' } }
 const tone = (x) => (x.alarm?.severity === 'critical' ? 'alarm' : x.alarm?.severity === 'warning' ? 'warn' : x.v.st || 'none')
 </script>
 

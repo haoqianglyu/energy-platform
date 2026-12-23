@@ -5,6 +5,8 @@ import { depths, only3d, mergeJoints, linkStates, mapView, primaryValue, isCard,
 /** 用不用清单：空压站（没有冷站设备），手工摆过的也用。冷站照旧用原图 */
 export const canList = (layout) => !!layout?.devices?.length && autoLook(layout) && layout.devices.some((d) => d.type === 'compressor')
 
+/** 没接数据：没有测点，也没有实测读数（只绑了功率的泵有；没绑压力的总管带的「供气量」是估算，不算） */
+export const bare = (x) => x.v.st === 'nopoint' && !(x.pv?.kind === 'measured' && x.pv.value != null)
 const RANK = { off: 1, unknown: 2, on: 3 }
 /** 几根管汇在一起：有一根有气就有气；都没气但有看不出来的就是「不知道」 */
 const mix = (xs) => xs.filter(Boolean).reduce((a, b) => (!a || RANK[b] > RANK[a] ? b : a), null)
@@ -25,9 +27,9 @@ export function twinList(input, live) {
   const cols = []; for (const d of layout.devices) if (dm.has(d.id)) (cols[dm.get(d.id)] ||= []).push(d)
   const into = (id) => mix(layout.links.filter((l) => l[1] === id).map((l) => st.get(l.join('>')))), outOf = (id) => mix(layout.links.filter((l) => l[0] === id).map((l) => st.get(l.join('>'))))
   const bypass = (layout.topology?.pipes || []).filter((p) => p.bypass), inBypass = (ds) => bypass.some((p) => ds.every((d) => dm.get(d.id) > dm.get(p.a[0]) && dm.get(d.id) < dm.get(p.b[0])))
-  const idle = (x) => x.v.st === 'nopoint' && !x.alarm && x.pv?.value == null   // 没绑运行点、但有读数的（只绑了功率的泵）照常列一行
-  // 同一深度的不一定是并联：上下游都一样的才框在一起
-  const near = (id) => [0, 1].map((k) => [...new Set(layout.links.filter((l) => l[1 - k] === id).map((l) => l[k]))].sort().join()).join('|'), same = (ds) => ds.every((d) => near(d.id) === near(ds[0].id))
+  const idle = (x) => !x.alarm && bare(x)   // 没绑运行点、但有读数的（只绑了功率的泵）照常列一行
+  // 同一深度的不一定是并联：上游一样或下游一样的才框在一起；空压机一台台列，不框
+  const near = (id, k) => [...new Set(layout.links.filter((l) => l[1 - k] === id).map((l) => l[k]))].sort().join(), same = (ds) => !ds.some((d) => d.type === 'compressor') && [0, 1].some((k) => near(ds[0].id, k) && ds.every((d) => near(d.id, k) === near(ds[0].id, k)))
 
   // ---- 先排出一条条（不带管）；branch：主管从上面一路汇进来（空压机）或往下一路分出去（车间） ----
   const items = []
