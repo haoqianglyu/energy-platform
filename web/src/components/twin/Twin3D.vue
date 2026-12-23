@@ -587,7 +587,7 @@ function renderLabel(lb, d) {
     return
   }
   // 卡片（PR-5b 样式）：全景一行「图标 + 名称 + 主读数」；靠近 / 选中 / 告警展开状态字。位号不写（侧栏里有）。没接数据的默认不出标签，点了才出（见 layoutLabels 的 idle）
-  lb.idle = mapView(dev, d).st === 'nopoint'
+  lb.idle = mapView(dev, d).st === 'nopoint' && pv?.value == null   // 只绑了功率、没绑运行信号的泵也有数，照写
   const dot = v.st ? stateIconSvg(v.st) : ''
   const val = dev.has_points && pv ? `<span class="tw3-v"><span class="num">${estMark(pv) ? '≈' : ''}${esc(fmtVal(pv))}</span><small>${esc(pv.unit || '')}</small></span>` : ''
   const head = `<span class="tw3-h">${dot}<b class="tw3-name" title="${esc(nameOf(dev))}">${esc(nameOf(dev))}</b>${val}</span>`
@@ -688,7 +688,7 @@ function layoutLabels() {
       else show = !lb.part && (!S.homeShow || S.homeShow.has(id))   // 全景：只显示 home 分镜 show 白名单里的设备
       if (lb.part && props.selected && lb.target === props.selected) focus = true
     }
-    if (lb.idle && !lb.part && !sel && !lb.alarm) show = false   // 没接数据的：点了、有告警才出
+    if (lb.idle && !lb.part && !sel && !lb.alarm && !focus) show = false   // 没接数据的：点了、有告警、镜头点名才出
     if (!show) { lb.el.style.display = 'none'; continue }
     lb.el.style.display = ''
     const compact = !sel && !lb.alarm && !focus && (S.q.tier === 'low' || dist > homeDist * (lb.compact ? 0.58 : 0.66))   // 带回差，镜头在临界距离附近时不来回切

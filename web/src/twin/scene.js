@@ -246,7 +246,8 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
   }
   for (const id of devices.keys()) resolve(id)
   // 第 2 路起的出口：总管的模型只有一个出口，接不上去。挨着已经接上的那个车间并排放，不扔到场地前沿（那里挨着干燥机，标签看着像别人的读数）
-  const upOf = (id) => pipes.filter((p) => p.pb?.[0] === id).map((p) => p.pa[0]), LANE = 1.1
+  // 支路上串着过滤器、流量计这类小件的，往上跳过它们找到总管
+  const upOf = (id, seen = new Set()) => pipes.filter((p) => p.pb?.[0] === id && !seen.has(p.pa[0])).flatMap((p) => { const u = p.pa[0]; seen.add(u); return devices.get(u)?.model.userData.lib.mount === 'inline' ? upOf(u, seen) : [u] }), LANE = 1.1
   for (const x of devices.values()) {
     if (x.placed || x.d.type !== 'workshop') continue
     const ups = upOf(x.d.id), sib = [...devices.values()].find((y) => y.placed && !y.beside && y.d.type === 'workshop' && upOf(y.d.id).some((u) => ups.includes(u)))
@@ -256,6 +257,12 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     x.holder.rotation.copy(sib.holder.rotation)
     x.holder.position.copy(sib.holder.position).add(new THREE.Vector3(0, 0, side).applyEuler(sib.holder.rotation))
     x.beside = sib.d.id; x.placed = true
+  }
+  if ([...devices.values()].some((x) => x.beside)) for (const x of devices.values()) {   // 挂在这些车间上的件跟过去；串在支路上的小件贴着车间进口（总管的模型没有第 2 个出口，两头对不上）
+    if (x.placed) continue
+    const sp = place[x.d.id], dn = sp?.between && devices.get(sp.between[1][0])
+    if (dn?.beside) x.placed = portMount(x, dn, sp.between[1][1], sp.ports[1], 200 + (sp.n - 1 - sp.i) * 500)
+    else resolve(x.d.id)
   }
   // 还没位置的：一次落地一台（没写 on 的根设备）排在场地前沿，再重新解析挂在它上面 / 和它对接的件（自动布局兜底）
   let ax = 0
