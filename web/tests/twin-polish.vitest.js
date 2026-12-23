@@ -8,7 +8,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import TwinLegend from '@/components/twin/TwinLegend.vue'
-import { layout2D, tw, view } from '@/twin/state.js'
+import { layout2D, freeze2D, tw, view } from '@/twin/state.js'
+import { layoutFit } from '@/twin/fit.js'
 import { wrapName } from '@/components/twin/nodes/common.js'
 import { ref } from 'vue'
 
@@ -49,15 +50,17 @@ function offset(el) {
   }
   return [x, y]
 }
+// 占位框：横图的管道轴线不一定在框的正中（up / dn）
+const span = (n) => (n.up == null ? n : { ...n, y: n.y + (n.dn - n.up) / 2 })
 const hit = (a, b) => a.x - a.w / 2 < b.x + b.w / 2 && b.x - b.w / 2 < a.x + a.w / 2 && a.y - a.h / 2 < b.y + b.h / 2 && b.y - b.h / 2 < a.y + a.h / 2
 
 test.each(Object.keys(SITES).flatMap((s) => ['h', 'v'].map((o) => [s, o])))('① %s orient=%s：每台的告警行都在自己的占位框里，占位框互不重叠 → 告警标签不压别的图元（含联控柜 CP-01）', async (name, o) => {
   const layout = SITES[name]
   w = mount(TwinProcess2D, { props: { layout, live: alarmed(layout), orient: o } })
   await flushPromises()
-  const g = layout2D(layout, o)
+  const g = o === 'h' ? layoutFit(layout, 1000) : layout2D(layout, o)   // 没给容器宽时按 1000 排
   const boxes = [...g.nodes.entries()]
-  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(hit(boxes[i][1], boxes[j][1]), `${boxes[i][0]} × ${boxes[j][0]}`).toBe(false)
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(hit(span(boxes[i][1]), span(boxes[j][1])), `${boxes[i][0]} × ${boxes[j][0]}`).toBe(false)
   let n = 0
   for (const node of w.findAll('.tw-node')) {
     const id = node.attributes('data-id')
@@ -69,8 +72,8 @@ test.each(Object.keys(SITES).flatMap((s) => ['h', 'v'].map((o) => [s, o])))('①
       const txt = t.text().replace(t.find('title').exists() ? t.find('title').text() : '', '')
       expect(x - 12, `${id} 左`).toBeGreaterThanOrEqual(-box.w / 2)
       expect(x + tw(txt), `${id} 右`).toBeLessThanOrEqual(box.w / 2)
-      expect(y - 11, `${id} 上`).toBeGreaterThanOrEqual(-box.h / 2)
-      expect(y + 3, `${id} 下`).toBeLessThanOrEqual(box.h / 2)
+      expect(y - 11, `${id} 上`).toBeGreaterThanOrEqual(-(box.up ?? box.h / 2))
+      expect(y + 3, `${id} 下`).toBeLessThanOrEqual(box.dn ?? box.h / 2)
       n++
     }
   }
@@ -338,12 +341,12 @@ test('强哥 A3：泵是蜗壳 + 切向出口 + 六片叶轮，叶片按状态�
   const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
   expect(css).toMatch(/st-run \.tw-imp\{animation:tw-spin/)
 })
-test('长名字：横卡单行省略、悬停看全文；罐 / 过滤器的标签块折两行，两行还放不下才省略', async () => {
+test('长名字：横卡单行省略、悬停看全文；罐 / 过滤器也是单行省略；固化成坐标的图里过滤器照旧折两行', async () => {
   const base = SITES['st-demo-01']
   const mid = '3# 螺杆空压机（备用）', huge = '3# 螺杆空压机（备用，2019 年大修后改为变频，夜班和节假日专用）'
-  const draw = async (id, name) => {
+  const draw = async (id, name, fz) => {
     const layout = { ...base, devices: base.devices.map((d) => (d.id === id ? { ...d, name } : d)) }
-    w?.unmount(); w = mount(TwinProcess2D, { props: { layout, live: alarmed(layout), orient: 'h' } })
+    w?.unmount(); w = mount(TwinProcess2D, { props: { layout: fz ? { ...layout, view2d: { nodes: freeze2D(layout) } } : layout, live: alarmed(layout), orient: 'h' } })
     await flushPromises()
     const n = w.find(`.tw-node[data-id="${id}"]`)
     return { n, box: layout2D(layout, 'h').nodes.get(id), names: n.findAll('text.tw-tag').map((t) => t.text().replace(t.find('title').exists() ? t.find('title').text() : '', '')) }
@@ -353,7 +356,8 @@ test('长名字：横卡单行省略、悬停看全文；罐 / 过滤器的标�
     expect(names).toHaveLength(1); expect(names[0]).toMatch(/^3# .*…$/)
     expect(n.find('text.tw-tag title').text()).toBe(nm)
   }
-  const { n, box, names } = await draw('f1', huge)
+  expect((await draw('f1', huge)).names).toHaveLength(1)
+  const { n, box, names } = await draw('f1', huge, true)
   expect(names).toHaveLength(2); expect(names[1]).toMatch(/…$/); expect(names[1][0]).not.toMatch(/[，。、）]/)
   const t = n.find('text.tw-al')
   expect(offset(t.element)[1] + 3).toBeLessThanOrEqual(box.h / 2)   // 折行后告警行仍在本设备占位里（占位加高了）
@@ -402,7 +406,7 @@ test('第 2 轮追加 1：运行（加载）空压机的出口支管是流动色
   const live = { devices: { c1: { state: 'LOAD', running: true, values: [] }, c2: { state: 'RUN', running: true, values: [] }, c3: { state: 'UNLOAD', running: true, values: [] } } }
   w = mount(TwinProcess2D, { props: { layout, live, orient: 'h' } })
   await flushPromises()
-  const pipe = (id) => w.findAll('path.tsc-pipe').find((p) => p.attributes('d') === layout2D(layout, 'h').links.find((l) => l.a === id).d)
+  const pipe = (id) => w.findAll('path.tsc-pipe').find((p) => p.attributes('d') === layoutFit(layout, 1000).links.find((l) => l.a === id).d)
   for (const id of ['c1', 'c2']) expect(pipe(id).classes(), id).not.toContain('tsc-off')
   expect(pipe('c3').classes()).toContain('tsc-off')
   expect(w.findAll('path.tsc-flow').length).toBeGreaterThan(2)

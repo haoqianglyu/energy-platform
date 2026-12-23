@@ -7,13 +7,13 @@
 // 压缩空气 / 水按 linkFlows 判有没有流，冷站环路有流量且两端设备在运行才有流向动画。
 // 编辑器设计 §2（E0）：没有折线的管道按两端接口自动走线（state.js routePts，和自动排布图同一个函数）；
 // 图里没有冷站类型（SCHEMATIC_ONLY）的（固化过的空压站，autoLook）按自动排布的样子画：设备占位同自动排布、信息卡留在图内、
-// 水泵画卡片、有「处理段压降」、视窗按整幅（frame2D）——固化前后一模一样。冷站照旧。
+// 水泵画卡片、总管下写压降、视窗按整幅（frame2D）。冷站照旧。
 // 给编辑器用：viewBox（给了就不自己量、不自己横滑）、overlay 插槽（同一套坐标）、节点上按下指针抛 node-pointerdown（设备 id, 事件）。
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { Card } from '@/components/ui/card'
 import TwinNode from './nodes/TwinNode.vue'
 import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText,
-  autoLook, frame2D, depths, dropSpan, dropText } from '../../twin/state.js'
+  autoLook, frame2D, dropNote } from '../../twin/state.js'
 import { box2D, routes2D } from '../../twin/ports.js'
 import { notesOf, areasOf, labelPos, notePx } from '../../twin/marks.js'
 import { nameOf, estMark } from './nodes/common.js'
@@ -96,12 +96,14 @@ function compact(id, b) {
   if (!left && !right) return null
   return { x: left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2, y, w: W, h, strip: left ? 'start' : 'end' }
 }
+// 空压站图：总管下面写比湿罐低多少（同自动排布图）
+const drops = computed(() => { const t = props.live?.summary?.treatment_drop, n = look.value && dropNote(props.layout, t); return n ? { [t.to]: n } : {} })
 const AIR = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
 const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(d.id)).map((dev) => {
   const rot = V.value.nodes[dev.id][2] || 0
   const d = D.value[dev.id]
   // autoLook：和自动排布图（TwinProcess2D）给 TwinNode 的完全一样——按 isCard 画卡片（水泵也是卡片），信息卡留在图内
-  if (look.value) return { dev, n: boxes.value.get(dev.id), d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev), rot: boxes.value.get(dev.id).rot }
+  if (look.value) return { dev, n: boxes.value.get(dev.id), d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev), rot: boxes.value.get(dev.id).rot, drop: drops.value[dev.id] }
   const { x, y, w, h, kind } = boxes.value.get(dev.id)
   const vals = (d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault'), info = !AIR(dev) && !kind && INFO.has(dev.type)
   const n = (!AIR(dev) && !kind && !info && !vals.length && !d?.alarm && compact(dev.id, { x, y, w, h })) || { x, y, w, h }
@@ -112,14 +114,6 @@ const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(
 const INFO = new Set(['sensor', 'panel'])
 const infoNodes = computed(() => nodes.value.filter((x) => x.info))
 const flowNodes = computed(() => nodes.value.filter((x) => !x.info))
-// 处理段压降（autoLook，同自动排布图横向的括线）：深度按工艺连线算
-const drop = computed(() => {
-  const t = props.live?.summary?.treatment_drop
-  if (!look.value || !t) return null
-  const dm = depths(props.layout)
-  const sp = dropSpan(new Map([...boxes.value].map(([id, b]) => [id, { ...b, depth: dm.get(id) }])), t.from, t.to)
-  return sp && { ...sp, ...dropText(t), warn: t.warn }
-})
 // 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估；
 // 没有区域框（自动底图）从 0 起整幅显示（以前按 W - 140 起算，只露出最右边 140 宽）。
 // 给了 viewBox 就用它；autoLook 按整幅（frame2D，同自动排布图的 w × h）
@@ -258,12 +252,6 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       </g>
       <text v-for="{ m: t, i } in notes" :key="i" class="tsc-note" :style="t.size ? { fontSize: `${notePx(t)}px` } : null" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
       <g class="tw2d">
-        <!-- 处理段压降（autoLook）：同自动排布图横向的括线 -->
-        <g v-if="drop" class="tw-drop" :class="{ 'tw-drop-warn': drop.warn }">
-          <path :d="`M${drop.x1},${drop.y + 8} V${drop.y} H${drop.x2} V${drop.y + 8}`" />
-          <text class="tw-drop-t" :x="drop.cx" :y="drop.y - 8" text-anchor="middle">{{ drop.text }}</text>
-          <text v-if="drop.warnText" class="tw-drop-t tw-drop-warn" :x="drop.cx" :y="drop.y - 24" text-anchor="middle">⚠ {{ drop.warnText }}</text>
-        </g>
         <TwinNode v-for="x in flowNodes" :key="x.dev.id" :x="x" :o="(x.rot || 0) % 180 && !x.kind ? 'v' : 'h'" :selected="selected === x.dev.id" @select="sel" @pointerdown="down($event, x.dev.id)" />
       </g>
       </g>

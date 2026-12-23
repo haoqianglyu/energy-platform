@@ -26,6 +26,7 @@
 //          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
 //
 // 数据来自开发模式的内置假数据（src/api/mock*.js），所以 path 里的 id 要用假数据里存在的。
+const DESK = [{ name: '1350', width: 1350, height: 700 }, { name: '1440', width: 1440, height: 900 }, { name: '1920', width: 1920, height: 1080 }]
 export const VIEWPORTS = [
   { name: '390', width: 390, height: 844 },      // 11-12 定的标准：390 / 430 宽，加横屏
   { name: '430', width: 430, height: 932 },
@@ -102,9 +103,9 @@ export const PAGES = [
   // 窄手机（计划 §9.3 第 2 条）：360 / 375 / 390 三个宽度，空压机 1 / 3 / 4 / 6 / 7 台和两台并联冷干机都不横滑；twin 另外量工艺图里的字（字号、不出占位框、不重叠，见 twinCheck）
   ...['c1', '', 'c4', 'c6', 'c7', 'dryers2'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图不横滑（${TWIN_CASE[k]}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
     viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
-  // 电脑上的工艺图也量字号（≥ 12px）和重叠：空压站几种站形、冷站
+  // 电脑上的工艺图：字号（≥ 12px）、重叠；空压站几种站形在 1350 / 1440 / 1920 都一屏看全、不横滑
   ...['', 'c7', 'dryers2', 'chiller'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（电脑，${TWIN_CASE[k] || '冷站'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
-    viewports: [{ name: '1440', width: 1440, height: 900 }], ready: '.tw2d-wrap svg', twin: k === 'chiller' ? 'font' : true })),
+    viewports: k === 'chiller' ? [DESK[1]] : DESK, ready: '.tw2d-wrap svg', ...(k !== 'chiller' && { noScroll: ['.tw2d-wrap'] }), twin: k === 'chiller' ? 'font' : true })),
   // 最坏的字：每台都有长告警、每台都离线
   ...['alarm', 'offline'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（${k === 'alarm' ? '每台都有告警' : '每台都离线'}）`, storage: { 'newco.mock.twinLive': k, 'newco.mock.twinBoard': 'c7' },
     viewports: [{ name: '1440', width: 1440, height: 900 }, NARROW[2] || NARROW[0]], ready: '.tw2d-wrap svg', twin: true })),

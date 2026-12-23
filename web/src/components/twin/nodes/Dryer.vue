@@ -16,7 +16,7 @@ const snow = (s) => `M0,${-s}v${2 * s}M${-0.87 * s},${-s / 2}l${1.73 * s},${s}M$
     <Tile :x="x" :w="28" :h="24" :rx="6"><path :d="snow(7)" class="tw-sym thin" /></Tile>
     <text class="tw-mini-t" y="27" text-anchor="middle">{{ fitText(nameOf(x.dev), x.n.w) }}</text>
   </template>
-  <UnitCard v-else-if="o === 'h'" :x="x" :w="124" />
+  <UnitCard v-else-if="o === 'h'" :x="x" :w="x.n.c ? 132 : 124" :h="x.n.c ? 56 : 64" />
   <template v-else>
     <Tile :x="x" :w="gw(x)" :h="64" accent>
       <g :transform="`translate(${x.pv ? -20 : 4},0)`">

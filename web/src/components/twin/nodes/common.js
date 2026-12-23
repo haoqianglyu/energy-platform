@@ -30,6 +30,8 @@ export function cardState(x) {
   return { text: t, icon: x.v.st, info: !!al, note: x.d?.state === 'UNLOAD' ? '不出气' : t && none && t !== full && full !== '状态未知' ? full.replace(new RegExp(`^${t}（(.*)）$`), '$1') : '',
     pct: x.d?.state === 'RUN' && x.d?.load_pct != null ? `≈${Math.round(x.d.load_pct)}%` : '' }
 }
+/** 12 号字的实际宽度：空格、点比 tw() 估的窄得多（放不放得下要紧的地方用） */
+export const noteW = (s) => [...String(s)].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? 12 : ' .·:/'.includes(c) ? 3.8 : 'WMm%'.includes(c) ? 11 : 7.5), 0)
 export const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s)
 export const K = (kind) => kindShort(kind, simStation.value)
 // 按像素宽度截断 / 换行（tw() 估算文字宽度）

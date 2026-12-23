@@ -80,37 +80,20 @@ test('固化：坐标等于横向自动排布的中心点，只在 3D 的设备�
   expect(frame2D(freeze(air))).toEqual({ x: 0, y: 0, w: g.w, h: g.h })   // 整幅 = 自动排布图的 w × h
 })
 
-// 比的是画出来的东西：每台设备的图元、每根管道（外壳 / 内芯 / 流动）、压降括线、视窗
-const parts = (wr) => {
-  const svg = wr.find('svg.tw2d, svg.tsc')
-  const clean = (el) => el.outerHTML.replace(/<!--[\s\S]*?-->/g, '').replace(/ marker-end="[^"]*"/, '').replace(/<title>[^<]*<\/title>/g, '')
-  return {
-    viewBox: svg.attributes('viewBox'),
-    nodes: svg.findAll('.tw-node').map((n) => clean(n.element)),
-    pipes: svg.findAll('path.tsc-case, path.tsc-pipe, path.tsc-flow').map((p) => clean(p.element)),
-    drop: svg.findAll('.tw-drop').map((n) => clean(n.element)),
-    info: wr.findAll('.tsc-info .tsc-ic').length,
-  }
-}
-test.each(Object.keys(SITES).flatMap((k) => [[k, false], [k, true]]))('固化前后 %s（选中=%s）：图元、管道、压降、视窗逐项相同', async (name, pick) => {
-  const lay = SITES[name], live = name.startsWith('e0-') ? liveAir : null, selected = pick ? lay.devices[1].id : null
-  w = mount(TwinProcess2D, { props: { layout: lay, live, selected, orient: 'h' } })
+// 固化过的图布局不变：每台在原来的坐标上、每根管都在、视窗是原来的整幅（自动排布的横图改成按容器宽度排，两边不再一样，见 twin-fit.vitest.js；
+// 固化图的画面另由 twin-manual-golden 的「固化 · h」钉住）
+test.each(Object.keys(SITES))('固化的图 %s：坐标、管道、视窗同横向自动排布（layout2D）', async (name) => {
+  const lay = SITES[name], g = layout2D({ ...lay, devices: lay.devices.filter((d) => d.view !== '3d') }, 'h')
+  w = mount(TwinProcess2D, { props: { layout: freeze(lay), live: name.startsWith('e0-') ? liveAir : null, orient: 'h' } })
   await flushPromises()
-  const a = parts(w)
-  expect(w.find('svg.tw2d').exists()).toBe(true)
-  w.unmount()
-  w = mount(TwinProcess2D, { props: { layout: freeze(lay), live, selected, orient: 'h' } })
-  await flushPromises()
-  expect(w.find('svg.tsc').exists()).toBe(true)   // 有坐标，走坐标式渲染器
-  const b = parts(w)
-  expect(b).toEqual(a)
-  expect(a.nodes.length).toBe(lay.devices.filter((d) => d.view !== '3d').length)
-  expect(a.pipes.length).toBeGreaterThan(lay.links.length * 2 - 1)
-  if (name.startsWith('e0-')) expect(a.drop.length).toBe(1)
-  if (name === 'e0-wrap') expect(freeze2D(lay) && layout2D(lay, 'h').nodes.get('f1').wrap).toBe(true)
+  const svg = w.find('svg.tsc')
+  expect(svg.attributes('viewBox')).toBe(`0 0 ${g.w} ${g.h}`)
+  for (const [id, n] of g.nodes) expect(w.find(`.tw-node[data-id="${id}"]`).attributes('transform'), id).toBe(`translate(${n.x},${n.y})`)
+  expect(w.findAll('path.tsc-pipe').map((p) => p.attributes('d')).sort()).toEqual(g.links.map((l) => l.d).sort())
+  if (name === 'e0-wrap') expect(g.nodes.get('f1').wrap).toBe(true)
 })
 
-test('固化后的空压站（单元断言）：信息卡在图内且位置等于坐标、泵是卡片、有处理段压降、视窗按整幅', async () => {
+test('固化后的空压站（单元断言）：信息卡在图内且位置等于坐标、泵是卡片、视窗按整幅', async () => {
   const lay = freeze(air)
   w = mount(TwinSchematic2D, { props: { layout: lay, live: liveAir } })
   await flushPromises()
@@ -118,7 +101,6 @@ test('固化后的空压站（单元断言）：信息卡在图内且位置等�
   for (const id of ['em', 'th', 'te']) expect(w.find(`svg .tw-node[data-id=${id}]`).attributes('transform')).toBe(`translate(${lay.view2d.nodes[id].join(',')})`)
   expect(w.find('.tw-node[data-id=p1] .tw-card').exists()).toBe(true)
   expect(w.find('.tw-node[data-id=p1] .tw-sym').exists()).toBe(false)
-  expect(w.find('.tw-drop').text()).toContain('处理段压降 0.061 MPa')
   const f = frame2D(lay)
   expect(w.find('svg.tsc').attributes('viewBox')).toBe(`0 0 ${f.w} ${f.h}`)
   expect(w.find('svg.tsc').attributes('style')).toBe(`min-width: ${f.w}px;`)   // 单独用（不经 TwinProcess2D）时照旧自己横滑
@@ -205,24 +187,24 @@ test('给编辑器的接口：viewBox 参数（不自己量、不横滑）、ove
   expect(w.find('.tsc-wrap').classes()).not.toContain('tsc-ext')
 })
 
-test('看板（TwinProcess2D）里固化后的空压站：横滑、限高的尺寸规则和自动排布图一样', async () => {
+test('看板里固化后的空压站：窄了横滑（不缩到 1:1 以下）、限高；自动排布的图任何宽度都不横滑、按 1:1 画', async () => {
   const RO = globalThis.ResizeObserver
   try {
     for (const width of [900, 1400]) {
       globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width } }]) } disconnect() {} }
-      const style = async (lay) => {
+      const draw = async (lay) => {
         w = mount(TwinProcess2D, { props: { layout: lay, live: null, orient: 'h', minScale: 1, maxH: 540 } })
         await flushPromises()
-        const r = [w.find('svg.tw2d, svg.tsc').attributes('style') || '', w.find('.tw2d-wrap').classes().includes('tw2d-scroll')]
+        const svg = w.find('svg.tw2d, svg.tsc'), r = { style: svg.attributes('style') || '', scroll: w.find('.tw2d-wrap').classes().includes('tw2d-scroll'), w: +svg.attributes('viewBox').split(' ')[2] }
         // 只有外层 .tw2d-wrap 横滑：坐标式图里那层 .tsc-wrap 不能再是滚动框（否则可见区少 8 px、SVG 栅格化也不同，#148 第 1 轮）
         if (w.find('.tsc-wrap').exists()) expect(w.find('.tsc-wrap').classes()).toContain('tsc-ext')
         w.unmount(); w = null
         return r
       }
-      const lay = SITES['st-demo-01']
-      const a = await style(lay), b = await style(freeze(lay))
-      expect(b, String(width)).toEqual(a)
-      expect(a[1], String(width)).toBe(width === 900)
+      const lay = SITES['st-demo-01'], a = await draw(lay), b = await draw(freeze(lay))
+      expect(a, String(width)).toMatchObject({ scroll: false, w: width })
+      expect(b.scroll, String(width)).toBe(width === 900)
+      expect(b.style, String(width)).toContain(width === 900 ? 'width: 1220px' : 'max-height: 550px')
     }
   } finally { globalThis.ResizeObserver = RO }
 })
