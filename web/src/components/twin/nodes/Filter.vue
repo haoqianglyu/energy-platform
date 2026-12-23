@@ -3,11 +3,10 @@
 // 绑了压差（F4）：状态行换成读数；没绑的只写名字，没读到写「离线」。有告警时这一行写告警、读数看侧栏，都同单读数传感器
 import Tile from './Tile.vue'
 import Lbl from './Lbl.vue'
-import { fmtVal } from '../../../twin/state.js'
-import { nodeProps, fitText, nameOf, unitOf, estMark } from './common.js'
+import { nodeProps, fitText, nameOf, unitOf, estMark, mapVal } from './common.js'
 
 defineProps(nodeProps)
-const st = (x) => (x.pv?.value != null ? `${estMark(x.pv) ? '≈' : ''}${fmtVal(x.pv)} ${unitOf(x.pv)}`.trim() : undefined)
+const st = (x) => (x.pv?.value != null ? `${estMark(x.pv) ? '≈' : ''}${mapVal(x.pv)} ${unitOf(x.pv)}`.trim() : undefined)
 </script>
 
 <template>

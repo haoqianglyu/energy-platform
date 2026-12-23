@@ -22,18 +22,21 @@ const rows = computed(() => {
   if (name) push({ k: 'n', x0: off(tw(name, FS)), t: name, full: cut ? nm : '' }, 0)
   if (two?.[1]) push({ k: 'n2', x0: off(tw(two[1], FS)), t: two[1], full: cut ? nm : '' }, 16)
   if (p.val && x.pv?.value != null && x.v.st !== 'nopoint') {
-    const v = mapVal(x.pv), u = unitOf(x.pv), est = estMark(x.pv)
+    const v = mapVal(x.pv, ['LOW', 'HIGH'].includes(x.d?.state) ? 3 : undefined), u = unitOf(x.pv), est = estMark(x.pv)
     push({ k: 'v', x0: off(tw(v, VS) + (est ? 13 : 0) + (u ? 4 + tw(u) : 0)), v, u, est }, 20)
   }
   const ic = x.v.st === 'nopoint' ? '' : x.v.st, iw = ic ? 12 : 0   // 行首图标
-  if (x.alarm?.severity === 'info' && p.al) push({ k: 'a', x0: off(8), t: '', full: x.alarm.title || '提示', sev: 'info' }, 18)   // 提示级：只标一下，原因在侧栏里
-  else if (x.alarm && p.al) {
-    const full = `${SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12)
+  // 提示级告警：状态、读数照写，行尾加一个小标记（原因在侧栏里）；没有状态行时单独画标记
+  const info = p.al && x.alarm?.severity === 'info', mw = info ? 14 : 0
+  if (x.alarm && p.al && !info) {
+    const off0 = x.v.st === 'offline' && !p.st ? '离线 · ' : ''   // 断数又有告警：两样都写
+    const full = `${SEV_NAME[x.alarm.severity] || ''} · ${off0}${x.alarm.title || ''}`, t = fitText(full, p.w - 12)
     push({ k: 'a', x0: off(tw(t) + 12), t, full, sev: x.alarm.severity }, 18)
-  } else if ((!x.alarm || p.st !== '') && (p.st || x.v.st !== 'nopoint')) {
-    const t0 = p.st ?? stText(stLabel(x.v.label)), t = p.fit ? (p.st ? t0 : fitState(t0, p.w - iw)) : narrow ? fitText(t0, p.w - iw) : t0
-    if (t) push({ k: 's', x0: off(tw(t) + iw), t, full: p.fit && t !== t0 ? t0 : '', st: ic }, 18)
+  } else if ((!x.alarm || info || p.st !== '') && (p.st || x.v.st !== 'nopoint')) {
+    const t0 = p.st ?? stText(stLabel(x.v.label)), t = p.fit ? (p.st ? t0 : fitState(t0, p.w - iw - mw)) : narrow ? fitText(t0, p.w - iw - mw) : t0
+    if (t) push({ k: 's', x0: off(tw(t) + iw + mw), t, full: p.fit && t !== t0 ? t0 : '', st: ic, info: info && iw + tw(t) + 9 }, 18)
   }
+  if (info && !out.some((r) => r.info)) push({ k: 'i', x0: off(8) }, 18)
   return out
 })
 </script>
@@ -43,6 +46,7 @@ const rows = computed(() => {
     <text v-if="r.k === 'n' || r.k === 'n2'" class="tw-tag"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text>
     <text v-else-if="r.k === 'v'" class="tw-val"><tspan v-if="r.est" class="tw-est">≈</tspan>{{ r.v }}<tspan v-if="r.u" class="tw-unit" dx="4">{{ r.u }}</tspan></text>
     <template v-else-if="r.k === 'a'"><StateIcon :sev="r.sev" :x="4" :y="-4" /><text class="tw-st tw-al" :class="`tw-sev-${r.sev}`" x="12"><title>{{ r.full }}</title>{{ r.t }}</text></template>
-    <template v-else><StateIcon v-if="r.st" :st="r.st" :x="4" :y="-4" /><text class="tw-st" :class="`st-${r.st}`" :x="r.st ? 12 : 0"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text></template>
+    <StateIcon v-else-if="r.k === 'i'" sev="info" :x="4" :y="-4" />
+    <template v-else><StateIcon v-if="r.st" :st="r.st" :x="4" :y="-4" /><text class="tw-st" :class="`st-${r.st}`" :x="r.st ? 12 : 0"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text><StateIcon v-if="r.info" sev="info" :x="r.info" :y="-4" /></template>
   </g>
 </template>

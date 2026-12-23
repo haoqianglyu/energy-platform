@@ -336,3 +336,19 @@ test.each([['数据中断', null, 125000], ['离线（未接入）', '离线（�
     if (sev === 'critical') { expect(seen(note)).toMatch(/^(离线|停机) · 排气|^排气/); expect(seen(note)).not.toContain(d.name) }
   }
 })
+
+// 提示级告警只加标记，不顶掉状态和读数（#354 Opus 第 2 轮）
+test.each([
+  ['h', 'v1', '低于下限', { state: 'LOW', label: '低于下限', values: [V('p', '压力', 'MPa(G)', 0.498)] }],
+  ['h', 'v1', '离线', { state: 'OFFLINE', label: '离线', values: [V('p', '压力', 'MPa(G)', null)] }],
+  ['h', 'f1', '6.0 kPa', { state: 'MEASURED', label: '实测', values: [V('p', '压差', 'kPa', 6)] }],
+  ['v', 'c1', '停机', { state: 'STOP', label: '停机', values: [V('p_kw', '功率', 'kW', 0)] }],
+])('提示级告警不顶掉状态和读数：%s %s %s', async (orient, id, want, d) => {
+  const D = (i, type, name) => ({ id: i, type, name, has_points: true, points: { p: 'x' } })
+  const layout = { devices: [D('c1', 'compressor', '1# 空压机'), D('v1', 'tank', '储气罐'), D('f1', 'filter', '过滤器')], links: [['c1', 'v1'], ['v1', 'f1']] }
+  const draw = async (severity) => { w?.unmount(); w = mount(TwinProcess2D, { props: { layout, orient, live: { devices: { [id]: { ...d, alarm: { severity, title: '压力带偏宽' } } } } } }); await flushPromises(); return w.find(`[data-id="${id}"]`) }
+  let n = await draw('info')
+  expect(n.find('.tw-sev-info').exists()).toBe(true); expect(seen(n)).toContain(want)
+  if (want === '低于下限') expect(seen(n)).toContain('0.498')   // 不写成 0.50（正好等于下限，看着矛盾）
+  if (want === '离线') { n = await draw('critical'); expect(seen(n)).toContain('离线'); expect(seen(n)).toContain('严重') }
+})

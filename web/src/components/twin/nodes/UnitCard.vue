@@ -18,8 +18,9 @@ const c = computed(() => {
   if (s.pct && !note && tw(name, FS) + 6 + sw(`${st} ${s.pct}`) > inner) note = s.pct
   else if (s.pct && !note) st = `${st} ${s.pct}`
   const has = x.pv?.value != null && x.v.st !== 'nopoint',   // 没读到不写「— kW」，原因在右上的状态里
-     val = has ? mapVal(x.pv, p.dp) : '', unit = has ? unitOf(x.pv) : '', est = has && estMark(x.pv)
-  const vw = tw(val, p.big ? 18 : 16) + (est ? 14 : 0) + (unit ? 4 + tw(unit) : 0)
+     val = has ? mapVal(x.pv, p.dp) : '', unit0 = has ? unitOf(x.pv) : '', est = has && estMark(x.pv)
+  const vw0 = tw(val, p.big ? 18 : 16) + (est ? 14 : 0), room = inner - vw0 - 4 - (s.info ? 14 : 0)
+  const unit = s.sev && note && tw(note) > room - 4 - tw(unit0) ? '' : unit0, vw = vw0 + (unit ? 4 + tw(unit) : 0)   // 告警原因放不下：先不写单位
   const n = fitText(name, inner - (sw(st) ? sw(st) + 6 : 0), FS)
   return { inner, name, n, st, icon: s.icon, sev: s.sev, info: s.info, note: note && fitText(note, inner - vw - 4 - (s.info ? 14 : 0)), noteFull: note, val, unit, est, dim: has && x.v.st === 'stop' }
 })

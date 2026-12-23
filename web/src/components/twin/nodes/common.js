@@ -13,7 +13,7 @@ export const stLabel = (l) => (l === '实测' && simStation.value ? '模拟' : l
 export const nameOf = (dev) => (!dev.name || ([dev.id, dev.device].includes(dev.name) && dev.tag) ? dev.tag || dev.name || dev.id || '' : dev.name)
 /** 图上写的单位：表压的「(G)」不写（侧栏里有），等宽字体缺的「℃」写成 °C */
 export const unitOf = (v) => (v?.unit === 'MPa(G)' ? 'MPa' : v?.unit === '℃' ? '°C' : v?.unit || '')
-/** 图上的读数：压力两位小数（侧栏里三位），其余同 fmtVal */
+/** 图上的读数：压力两位小数（侧栏里三位；低于下限、超上限时调用方给三位，免得显示成正好等于上下限），其余同 fmtVal */
 export const mapVal = (v, dp) => fmtVal(v, dp ?? (/^MPa/.test(v?.unit || '') ? 2 : undefined))
 /** 估算的数前面加「≈」 */
 export const estMark = (v) => v?.kind === 'estimated' && v.value != null
