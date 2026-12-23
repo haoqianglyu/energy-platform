@@ -82,9 +82,10 @@ const proc = computed(() => {
   if (data.value?.scene) return data.value.scene.process.map((x) => ({ k: x.label, v: x.value ?? '—', u: x.unit, c: x.color }))
   const p = data.value?.process
   if (!p) return []
+  // 压力和工艺图同一个来源：没接（或图上还没核对）的整格不出，断数写「断数」
+  const pr = (k, name, old) => { const v = p.pressure ? p.pressure[k]?.p_mpa : old, s = p.pressure?.[k]?.state ?? (v == null ? 'none' : 'ok'); return s === 'none' ? [] : [{ k: name, v: s === 'ok' ? fmtNum(v, 'MPa') : '断数', u: s === 'ok' ? 'MPa' : '', c: 'var(--q-pressure)' }] }
   return [
-    { k: '出口压力', v: fmtNum(p.p_outlet, 'MPa'), u: 'MPa', c: 'var(--q-pressure)' },
-    { k: '储气罐压力', v: fmtNum(p.p_tank, 'MPa'), u: 'MPa', c: 'var(--q-pressure)' },
+    ...pr('header', '出口压力', p.p_outlet), ...pr('tank', '储气罐压力', p.p_tank),
     { k: '全站功率', v: p.total_kw != null ? fmtNum(p.total_kw, 'kW') : '—', u: 'kW', c: 'var(--q-power)',
       subs: totalPowerHints(p) },
     { k: '运行台数', v: String(p.running), u: `/ ${p.machines}`, subs: ['按电表功率推断'] },
@@ -151,7 +152,7 @@ function openHistory(d) {
 
     <div v-if="data" class="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)] gap-4 max-[1100px]:grid-cols-1 max-[600px]:gap-3">
       <section :class="cn(CARD, 'flex flex-col overflow-hidden')" aria-label="工况">
-        <div :class="cn('-mr-px -mb-px grid flex-1', proc.length > 4 ? 'grid-cols-3' : 'grid-cols-4', 'max-[600px]:grid-cols-2')">
+        <div :class="cn('-mr-px -mb-px grid flex-1', proc.length > 4 || proc.length === 3 ? 'grid-cols-3' : proc.length === 2 ? 'grid-cols-2' : 'grid-cols-4', 'max-[600px]:grid-cols-2')">
           <div v-for="x in proc" :key="x.k" :class="CELL">
             <small class="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"><i v-if="x.c" class="size-2 shrink-0 rounded-[2px]" :style="{ background: x.c }" aria-hidden="true"></i>{{ x.k }}</small>
             <span class="whitespace-nowrap"><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ pendingSt ? '—' : x.v }}</span><span class="ml-1 text-xs text-muted-foreground">{{ x.u }}</span></span>

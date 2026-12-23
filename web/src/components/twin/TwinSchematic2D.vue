@@ -15,7 +15,7 @@ import HatchDef from './HatchDef.vue'
 import FlowArrows from './FlowArrows.vue'
 import TwinNode from './nodes/TwinNode.vue'
 import { mapView, fmtVal, SEV_NAME, primaryValue, isCard, linkStates, flowArrows, byLabel, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText,
-  autoLook, frame2D, dropNote } from '../../twin/state.js'
+  autoLook, frame2D, dropNote, tw } from '../../twin/state.js'
 import { box2D, routes2D } from '../../twin/ports.js'
 import { notesOf, areasOf, labelPos, notePx } from '../../twin/marks.js'
 import { nameOf, estMark, lostSt, lostVal } from './nodes/common.js'
@@ -87,6 +87,26 @@ const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]
   const med = (props.layout.topology?.pipes || []).find((p) => p.a[0] === id || p.b[0] === id)?.medium
   return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + (estMark(v) ? '≈' : '') + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: medium(med), alarm: d?.alarm }
 }))
+// 图上占着的地方（冷站放文字用）：设备、母管、管道、说明文字、母管名。r = [左, 上, 右, 下]；skip：不算哪一台
+const taken = computed(() => {
+  const at = (x, w, a) => (a === 'end' ? [x - w, x] : a === 'middle' ? [x - w / 2, x + w / 2] : [x, x + w]), line = (t, [x, y], a, px = 12) => { const [l, r] = at(x, tw(t, px), a); return [l, y - px, r, y + 4] }
+  return [...[...boxes.value].map(([id, b]) => ({ id, r: [b.x - b.w / 2, b.y - b.h / 2, b.x + b.w / 2, b.y + b.h / 2] })),
+    ...bars.value.flatMap((b) => [{ r: [Math.min(b.a[0], b.b[0]) - 7, Math.min(b.a[1], b.b[1]) - 7, Math.max(b.a[0], b.b[0]) + 7, Math.max(b.a[1], b.b[1]) + 7] }, { r: line(`${b.dev?.name || b.id} · 00.0 °C`, b.lb.at, b.lb.anchor) }]),
+    ...pipes.value.flatMap((p) => segs(p.pts).map(([p1, p2]) => ({ r: [Math.min(p1[0], p2[0]) - 5, Math.min(p1[1], p2[1]) - 5, Math.max(p1[0], p2[0]) + 5, Math.max(p1[1], p2[1]) + 5] }))),
+    ...[...boxes.value.keys()].flatMap((id) => { const lb = V.value.labels?.[id]; return lb ? [{ id, r: line('000.0 m³/h', lb.at, lb.anchor) }] : [] }),
+    ...areas.value.filter(({ m }) => m.label).map(({ m }) => ({ r: line(m.label, labelPos(m), m.labelAt ? labelPos(m)[2] : 'start') })),
+    ...notes.value.map(({ m }) => ({ r: line(m.text || '', m.at, m.anchor, notePx(m)) }))]
+})
+const clear = (r, skip) => !taken.value.some((t) => t.id !== skip && t.r[0] < r[2] && t.r[2] > r[0] && t.r[1] < r[3] && t.r[3] > r[1])
+const pumpUp = (id) => (V.value.nodes[id][2] || 0) % 180 === 0 && props.layout.topology?.pipes_mode === 'manual'   // 管道横着穿过的泵：字写在上面
+// 泵的字平常写在左边。最左边那台的字把整张图撑宽、右边又都空着时，全部改写在右边（按 150 宽算，不跟着读数变来变去）
+const PUMP_W = 150
+const pumpRight = computed(() => {
+  if (look.value) return false
+  const bs = [...boxes.value], ps = bs.filter(([id, b]) => b.kind === 'pump' && !pumpUp(id)); if (!ps.length) return false
+  const left = Math.min(...ps.map(([, b]) => b.x)) - 32 - PUMP_W, rest = Math.min(...bs.filter(([id, b]) => b.kind !== 'pump' && !INFO.has(byId.value[id]?.type)).map(([, b]) => b.x - b.w / 2), ...areas.value.map((a) => a.m.rect[0]), ...bars.value.map((b) => Math.min(b.a[0], b.b[0])))
+  return left < rest && ps.every(([id, b]) => clear([b.x + 30, b.y - 24, b.x + 32 + PUMP_W, b.y + 26], id))
+})
 // 通用卡片的大小（冷站各类）；空压站类型按自动排布图的占位（nodeBox）；泵、流量计是圆
 // 没有读数的卡片（如末端区域 AHU）：不留大空框，缩成名字标签——贴着管道接入的那一侧，高度只包住接入点
 function compact(id, b) {
@@ -100,7 +120,8 @@ function compact(id, b) {
   const ys = ends.map((e) => e[1]), h = Math.max(40, Math.max(...ys) - Math.min(...ys) + 24), y = (Math.max(...ys) + Math.min(...ys)) / 2
   const left = ends.every((e) => e[0] < b.x), right = ends.every((e) => e[0] > b.x)
   if (!left && !right) return null
-  return { x: left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2, y, w: W, h, strip: left ? 'start' : 'end' }
+  const x = left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2
+  return { x, y, w: W, h, strip: left ? 'start' : 'end', top: clear([x - 46, y - h / 2 - 44, x + 46, y - h / 2 - 4], id) }   // 上面空着：名字写在条的上面，不把图撑宽
 }
 // 空压站图：总管下面写比湿罐低多少（同自动排布图）
 const drops = computed(() => { const t = props.live?.summary?.treatment_drop, n = look.value && dropNote(props.layout, t, props.live); return n ? { [t.to]: n } : {} })
@@ -114,7 +135,7 @@ const nodes = computed(() => props.layout.devices.filter((d) => boxes.value.has(
   const { x, y, w, h, kind } = boxes.value.get(dev.id)
   const vals = (d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault'), info = !AIR(dev) && !kind && INFO.has(dev.type)
   const n = (!AIR(dev) && !kind && !info && !vals.length && !d?.alarm && compact(dev.id, { x, y, w, h })) || { x, y, w, h }
-  return { dev, d, v: mapView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot: kind ? rot : boxes.value.get(dev.id).rot, lb: V.value.labels?.[dev.id], up: kind === 'pump' && rot % 180 === 0 && props.layout.topology?.pipes_mode === 'manual',
+  return { dev, d, v: mapView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot: kind ? rot : boxes.value.get(dev.id).rot, lb: V.value.labels?.[dev.id], up: kind === 'pump' && pumpUp(dev.id), right: kind === 'pump' && pumpRight.value,
     vals, info, n: { ...n, flush: true } }
 }))
 // 室外温湿度 / 配电箱这类信息卡和环路摘要不在工艺流程里：移出横滑区，图上方单独一排卡片（Fable 4c ①）
@@ -138,7 +159,10 @@ function measure() {
   if (!measured.value) return
   try {
     const b = content.value?.getBBox()
-    if (b && b.width > 0) bb.value = [Math.floor(b.x - 12), Math.floor(b.y - 8), Math.ceil(b.width + 24), Math.ceil(b.height + 16)]
+    if (b && b.width > 0) {
+      bb.value = [Math.floor(b.x - 4), Math.floor(b.y - 8), Math.ceil(b.width + 8), Math.ceil(b.height + 16)]
+      refit()
+    }
   } catch { /* 未渲染 */ }
 }
 // 环路摘要卡：后端场景（scene.loops）有就用；没有就拿本环路上已有测点拼——供 / 回水温度（供水侧、回水侧集管的 t）、
@@ -173,7 +197,16 @@ const txt = (v) => (v.value == null ? '—' : typeof v.value === 'string' ? v.va
 const n = (v, dp) => (v == null ? '—' : Number(v).toFixed(dp))
 // 等宽字体缺「℃」字形，回退字体在 tspan 里被裁成「(」：图内单位统一写成 °C
 const un = (u) => (u === '℃' ? '°C' : u || '')
-const minW = computed(() => (ownScroll.value ? VB.value[2] : 0))
+// 比图框宽一点的整张缩进去，不横滑：最多缩到 0.9 倍，字同时放大，屏幕上仍不小于 12 像素（fs = 字放大几倍）；再放不下才横滑
+const MIN_K = 0.9, fs = ref(1), boxW = ref(0)
+let tries = 0
+function refit(fresh) {
+  if (fresh) tries = 0
+  const want = measured.value && !props.fit && boxW.value && bb.value ? Math.min(1 / MIN_K, Math.max(1, bb.value[2] / boxW.value)) : 1
+  if (Math.abs(want - fs.value) < 0.002 || ++tries > 6) return   // 字大了图会再宽一点：量几遍就稳
+  fs.value = want; nextTick(measure)
+}
+const minW = computed(() => (ownScroll.value ? VB.value[2] / (measured.value ? fs.value : 1) : 0))
 const wrap = ref(null), over = ref(false), scrolled = ref(false)
 let ro = null, aimed = false
 // 放不下需横滑时，初始位置让第一台告警设备（卡片、泵、空压站图元都算）整台露出（默认视图要看得到告警）
@@ -185,18 +218,20 @@ function aim() {
   aimed = true
   const k = el.scrollWidth / VB.value[2]
   // 没有告警：对齐到最左边的设备（左边不留一大片空白）；泵的字写在左边，连字一起露出来
-  if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - (x.kind === 'pump' && !x.up ? 32 + 150 : x.n.w / 2))) - VB.value[0]) * k - 12); return }
-  const right = (a.n.x + a.n.w / 2 - VB.value[0]) * k
+  if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - (x.kind === 'pump' && !x.up && !x.right ? 32 + 150 : x.n.w / 2))) - VB.value[0]) * k - 12); return }
+  const right = (a.n.x + (a.right ? 32 + PUMP_W + 20 : a.n.w / 2) - VB.value[0]) * k   // 泵的字写在右边的，连字一起露出来
   if (right > el.clientWidth - 48) el.scrollLeft = right - el.clientWidth + 56
 }
 const onScroll = () => { scrolled.value = (wrap.value?.scrollLeft || 0) > 4 }
 onMounted(() => {
   measure()
-  ro = new ResizeObserver(([e]) => { over.value = ownScroll.value && !props.fit && e.contentRect.width < minW.value - 1; nextTick(aim) })
+  ro = new ResizeObserver(([e]) => { boxW.value = e.contentRect.width; refit(true) })
   if (wrap.value) ro.observe(wrap.value)
 })
-watch(() => [props.layout, props.viewBox], () => nextTick(measure))   // 编辑器把 viewBox 拿掉后重新量
-watch(() => !!props.live, () => nextTick(() => { measure(); aim() }))
+watch([boxW, minW], () => { over.value = ownScroll.value && !props.fit && boxW.value > 0 && boxW.value < minW.value - 1; nextTick(aim) })
+watch(() => [props.layout, props.viewBox], () => { tries = 0; nextTick(measure) })   // 编辑器把 viewBox 拿掉后重新量
+watch(() => flowNodes.value.map((x) => x.n.strip || '').join(), () => { tries = 0; nextTick(measure) })   // 末端来了告警，窄条变回卡片：重新量
+watch(() => !!props.live, () => { tries = 0; nextTick(() => { measure(); aim() }) })
 onBeforeUnmount(() => ro?.disconnect())
 const clsColor = (c) => ({ good: 'var(--st-good)', crit: 'var(--st-crit)', warn: 'var(--st-warn)' }[c] || 'var(--st-off)')
 const MED_COLOR = { chw_s: '#2f86e8', chw_r: '#7db6ee', cw_s: '#e0802a', cw_r: '#e9b07a' }
@@ -232,7 +267,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
     </Card>
   </div>
   <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-ext': !ownScroll, 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
-    <svg class="tsc" :viewBox="VB.join(' ')" :style="svgStyle || (ownScroll ? { minWidth: minW + 'px' } : null)" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
+    <svg class="tsc" :class="{ 'tsc-sm': fs > 1 }" :viewBox="VB.join(' ')" :style="svgStyle || (ownScroll ? { minWidth: minW + 'px', ...(measured && !fit && { maxWidth: VB[2] * 1.35 + 'px', marginInline: 'auto' }), ...(fs > 1 && { '--fs': fs }) } : null)" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
         <HatchDef />
         <marker v-for="m in marks" :id="`tsc-a-${m}`" :key="m" :class="`tsc-${m}`" viewBox="0 0 8 8" refX="6" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
@@ -260,7 +295,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       </g>
       <text v-for="p in pipes.filter((q) => q.bypass && look)" :key="'bp' + p.id" class="tsc-note" :x="byLabel(p.pts).x" :y="byLabel(p.pts).y" text-anchor="middle">旁通 · 常闭</text>
       <FlowArrows v-for="a in arrows" :key="a.m" :list="a.list" :m="a.m" />
-      <text v-for="{ m: t, i } in notes" :key="i" class="tsc-note" :style="t.size ? { fontSize: `${notePx(t)}px` } : null" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
+      <text v-for="{ m: t, i } in notes" :key="i" class="tsc-note" :style="t.size ? { fontSize: `${Math.max(notePx(t), 12 * fs)}px` } : null" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
       <g class="tw2d">
         <TwinNode v-for="x in flowNodes" :held="live?.stale" :key="x.dev.id" :x="x" :o="(x.rot || 0) % 180 && !x.kind ? 'v' : 'h'" :selected="selected === x.dev.id" @select="sel" @pointerdown="down($event, x.dev.id)" />
       </g>
@@ -280,6 +315,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc{display:block;width:100%;height:auto}
 .tsc-scroll{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
 .tsc-scrolled{-webkit-mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent)}
+.tw2d-bleed .tsc-info,.tw2d-bleed .tsc-legend{margin-inline:8px}
 .tsc-info{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-bottom:10px}
 @media (max-width:600px){.tsc-info{grid-template-columns:repeat(2,minmax(0,1fr))}.tsc-info .tsc-ic{padding-inline:10px}}
 .tsc-info .tsc-ic{font-family:var(--font-sans);cursor:default}
@@ -289,6 +325,9 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc-legend{display:flex;justify-content:flex-end;margin-top:6px;font-size:12px;color:var(--tw-muted)}
 .tsc-lp-bar{display:inline-block;width:24px;height:6px;border-radius:3px;flex:none}
 .tsc .tsc-note{font-size:12px;fill:var(--tw-muted)}
+/* 图缩小时字反过来放大：屏幕上不小于 12 */
+.tsc.tsc-sm text:not(.tw-tag):not(.tw-val),.tsc.tsc-sm tspan.tw-st{font-size:calc(12px*var(--fs,1))}
+.tsc.tsc-sm .tw-tag{font-size:max(13px,calc(12px*var(--fs,1)))}
 .tsc .tsc-bar-case{stroke:var(--me,color-mix(in srgb,var(--m) 68%,#000));stroke-width:14;stroke-linecap:round}
 .tsc .tsc-bar{stroke:var(--m);stroke-width:11;stroke-linecap:round}
 .tsc .tsc-bar-alarm{stroke-dasharray:10 4}

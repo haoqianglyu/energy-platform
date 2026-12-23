@@ -95,7 +95,7 @@ def build(api: PlatformAPI, sites: dict | None = None, num=None) -> list[Tool]:
                             **({"measures_machine": dv["machine"]} if dv.get("machine") else {}),
                             "points": pts})
         out = {"site": _pick(rt.get("station") or {}, "code", "name", "simulated"), "time": rt.get("ts"),
-               "gateways": rt.get("gateways"), "summary": rt.get("summary"), "process": rt.get("process"),
+               "gateways": rt.get("gateways"), "summary": rt.get("summary"), "process": {k: v for k, v in (rt.get("process") or {}).items() if k != "pressure"},   # pressure 是看板顶上用的（跟工艺图走），这里照旧只给标准测点
                "devices": devices}
         if ov.get("machines"):
             out["machines"] = ov["machines"]

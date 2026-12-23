@@ -1,6 +1,7 @@
 <script setup>
 // 通用卡片（自动排布图和坐标式图共用，PR-5b 把两套合成一套）：配电箱 / 采集模块 / 网关 / 插座 / 多读数传感器，
 // 以及没有专门图元的类型（冷机、冷却塔、分集水器、末端…）。左侧状态色竖条；名字 + 状态、读数（按卡高放得下几行放几行，最多 4 行）；
+// 没有读数的末端区域画成窄条，条的上面空着时名字写在上面（x.n.top）
 // 告警写在卡内最后一行（卡外会压到相邻设备 / 管线），全文在悬停提示和侧栏里
 import Tile from './Tile.vue'
 import StateIcon from '../StateIcon.vue'
@@ -34,7 +35,7 @@ const al = () => `${SEV_NAME[props.x.alarm.severity] || ''} · ${props.x.alarm.t
   <!-- 没有读数的末端区域：窄的竖向接入条 + 名称（写在条外侧、两个接入口中间），不留空框 -->
   <template v-if="x.n.strip">
     <Tile :x="x" :w="x.n.w" :h="x.n.h" :rx="7" cls="tw-card tw-strip" />
-    <text v-for="(ln, i) in wrapName(name(), 92, 13)" :key="i" class="tw-tag" :x="x.n.strip === 'start' ? 14 : -14" :y="-3 + i * 16" :text-anchor="x.n.strip">{{ ln }}</text>
+    <text v-for="{ ln, i, a } in wrapName(name(), 92, 13).map((ln, i, a) => ({ ln, i, a }))" :key="i" class="tw-tag" :x="x.n.top ? 0 : x.n.strip === 'start' ? 14 : -14" :y="x.n.top ? -x.n.h / 2 - 10 - (a.length - 1 - i) * 16 : -3 + i * 16" :text-anchor="x.n.top ? 'middle' : x.n.strip">{{ ln }}</text>
   </template>
   <template v-else>
   <Tile :x="x" :w="W()" :h="H()" accent cls="tw-card">

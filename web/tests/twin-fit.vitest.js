@@ -118,7 +118,8 @@ test('组件：分区小标题写台数和功率；停机支管是灰的', async
   const live = { summary: { total_kw: { value: 132.2 } }, devices: Object.fromEntries(st.map((s, i) => [`c${i + 1}`, { state: s, running: s !== 'STOP', delivering: s === 'LOAD', values: [] }])) }
   w = mount(TwinProcess2D, { props: { layout: lay, live, orient: 'h' } }); await flushPromises()
   const z = w.findAll('text.tw-zone').map((t) => t.text())
-  expect(z[0]).toBe('空压机 · 运行 3 / 4 台 · 132.2 kW'); expect(z).toContain('后处理'); expect(z).toContain('供气')
+  expect(z[0]).toBe('空压机 · 3 / 4 台 · 132 kW'); expect(z).toContain('后处理'); expect(z).toContain('供气')
+  const g = layoutFit(lay, 912), src = g.titles.find((t) => t.zone === 'src'); expect(src.room).toBeLessThanOrEqual(g.nodes.get('c1').w)   // 这句不伸出空压机那一列，和「后处理」不会连成一句
   expect([...linkFlows(lay, live)].filter(([k]) => /^c/.test(k)).map(([, v]) => v)).toEqual([true, false, true, false])
   w.unmount(); w = mount(TwinProcess2D, { props: { layout: lay, live: null, orient: 'h' } }); await flushPromises()
   expect(w.find('text.tw-zone').text()).toBe('空压机')   // 还没有实时数据：不写「运行 0 / 4 台」

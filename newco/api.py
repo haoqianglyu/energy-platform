@@ -842,6 +842,25 @@ def _hourly_trend(station_id: int, meta: dict, tz, hours: int = 12) -> dict:
     return {"hours": pts, "note": "每小时（诊断小时聚合，最后一点为当前小时，未满）"}
 
 
+def _pressures(st: dict, site: dict[str, tuple]) -> dict[str, dict]:
+    """看板顶上的 {"tank": {state, p_mpa}, "header": {…}}，和工艺图同一个来源；state：ok 有读数 / lost 接了但断数 / none 没接、或图上还没核对。site：{"tank" | "header": (标准测点接了没有, 现在的值)}，图上没绑时用它。
+    图读不出来（布局坏了、库报错）时也只用标准测点，不影响总览其余的数。"""
+    out = {}
+    try:
+        lay, marks = _twin_cached(st)
+        live = _cached(f"twin-live:{st['id']}", 1.0, lambda: _twin_live(st))
+        out = {k: twin.pressure_of(lay, live, k, marks) for k in site}
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger("twin").warning("overview %s: 读孪生图的压力失败，用标准测点：%s", st["code"], type(e).__name__)
+    res = {}
+    for k, (wired, val) in site.items():
+        state, v = out.get(k, ("unbound", None))
+        if state == "unbound":
+            state, v = ("none", None) if not wired else ("lost", None) if val is None else ("ok", val)
+        res[k] = {"state": "none" if state == "pending" else state, "p_mpa": None if v is None else round(v, 4)}
+    return res
+
+
 @app.get("/api/overview", tags=[T.OVERVIEW])
 def overview(st: StationDep):
     if _scene(st):   # 场景模块站（冷站）：KPI / 工况 / 诊断发现由场景配置驱动
@@ -854,10 +873,14 @@ def overview(st: StationDep):
     with pool.connection() as c:
         spts = meta["site_points"]
         want = [pid for pid in [spts.get("p_tank"), spts.get("p_outlet")] + [m["p_pid"] for m in meta["machines"]] if pid]
+        # 标准测点还没接入（pending）的不算有：没有数可写，也不是断数
+        wired = {r[0]: max(ONLINE_S, 3 * float(r[1] or 1)) for r in c.execute(   # 多久没来算断数：同工艺图，慢的点按 3 个周期
+            "SELECT id, expected_interval_s FROM point WHERE id = ANY(%s) AND status <> 'pending'",
+            ([p for p in (spts.get("p_tank"), spts.get("p_outlet")) if p],)).fetchall()}
         latest = {r[0]: (r[1], r[2], r[3]) for r in c.execute(
             "SELECT p, l.time, l.value, l.quality FROM unnest(%s::int[]) AS p CROSS JOIN LATERAL ("
-            " SELECT time, value, quality FROM telemetry WHERE point_id = p AND time > now() - interval '1 minute'"
-            " ORDER BY time DESC LIMIT 1) l", (want,)).fetchall()}
+            " SELECT time, value, quality FROM telemetry WHERE point_id = p AND time > now() - make_interval(secs => %s)"
+            " ORDER BY time DESC LIMIT 1) l", (want, max([60.0, *wired.values()]))).fetchall()}
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch WHERE gateway_id = ANY(%s) "
                               "AND ts_recv > now() - interval '1 hour'", (meta["gateways"],)).fetchone()[0]
     now = datetime.now(tz)
@@ -869,6 +892,7 @@ def overview(st: StationDep):
         return v[1]
 
     p_tank, p_out = good(spts.get("p_tank")), good(spts.get("p_outlet"))
+    top = _pressures(st, {k: (pid in wired, good(pid, wired.get(pid, ONLINE_S))) for k, pid in (("tank", spts.get("p_tank")), ("header", spts.get("p_outlet")))})
     machines, total_kw, online = [], 0.0, 0
     for m in meta["machines"]:
         rated = m["rated"]
@@ -905,7 +929,7 @@ def overview(st: StationDep):
         "coverage_pct": None if h1["coverage_pct"] is None else round(h1["coverage_pct"])}
     running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD", "RUN"))
     try:   # 储气罐压力带（加载 / 卸载设定、末端最低需求）以孪生布局为准，曲线和工艺图同一套数
-        lay = _cached(f"twin-layout:{sid}", 30, lambda: _twin_layout(st))
+        lay = _twin_cached(st)[0]
         band = next((d["band"] for d in lay["devices"] if d["type"] == "tank" and d.get("has_points") and d.get("band")), None)
     except Exception:  # noqa: BLE001
         band = None
@@ -942,6 +966,7 @@ def overview(st: StationDep):
                  "min_demand_mpa": (band or {}).get("low_mpa"), "high_mpa": (band or {}).get("high_mpa"),
                  "setpoint_source": "manual"},
         "header": {"p_mpa": None if p_out is None else round(p_out, 4)},
+        "pressure": top,   # 看板顶上用这一份（和工艺图同一个来源）；上面 tank / header 照旧是标准测点，AI 巡检和诊断用
         # 总功率：有电表的机组全部读到有效功率才给值；缺台数时给 null + 小计（codex 第 3 条）
         "total_kw": round(total_kw, 2) if online and online >= metered else None,
         "total_kw_partial": None if not online or online >= metered else {
@@ -1025,6 +1050,14 @@ def _twin_auto_on() -> bool:
 
 def _twin_layout(st: dict) -> dict:
     return _twin_compose(st)[0]
+
+
+def _twin_cached(st: dict) -> tuple[dict, frozenset]:
+    """(看板用的布局, 图上还没核对的绑定)，按站缓存 30 秒。两样放同一份缓存：免得一新一旧，把待核对的当成没绑。"""
+    def load():
+        lay, meta = _twin_compose(st)
+        return lay, meta["marks"]
+    return _cached(f"twin-layout:{st['id']}", 30, load)
 
 
 def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
@@ -1127,6 +1160,7 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
     return lay, {"source": source, "tried": tried, "error": raw_error or warning, "issues": found, "fail_issues": fail,
+                 "marks": frozenset(twin_store.guessed(pub["content"])) if pub is not None else frozenset(),
                  "ctx": {"devs": devs, "every": every, "pstat": pstat, "every_pstat": every_pstat, "stype": stype}}
 
 
@@ -1149,7 +1183,7 @@ def twin_layout(station: str, request: Request):
     编译提醒清单 issues 不下发（逐项清单只在管理平台接口按编辑权限给，PR-9a）。"""
     st = _twin_station(request, station)
     require_product(st, "realtime")   # 2D / 3D 孪生属于实时监控（设备运维）
-    lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+    lay = _twin_cached(st)[0]
     with pool.connection() as c:   # 缓存的布局按站共用；编辑权限按人，每次现算（Principal 在本请求里已查过，这里不再查库）
         sc = authz.principal(c, request).admin_scope("twin_layout", True)
     can_edit = bool(sc and sc.sees_station(st["id"]))
@@ -1169,7 +1203,7 @@ def twin_live(station: str, request: Request):
 
 
 def _twin_live(st: dict) -> dict:
-    lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+    lay = _twin_cached(st)[0]
     refs = sorted({p["point"] for d in lay["devices"] for p in d["points"].values()})
     tz = ZoneInfo(st["tz"])
     with pool.connection() as c:
@@ -1353,13 +1387,13 @@ def _realtime(st: dict) -> dict:
     out_devs.sort(key=lambda d: rank[d["status"]])
     allp = [p for d in out_devs for p in d["points"]]
 
+    def site_pt(key):
+        return next((p for d in out_devs if d["kind"] in ("ai_module", "sensor") for p in d["points"] if p["key"] == key), None)
+
     def site_val(key):
-        for d in out_devs:
-            if d["kind"] in ("ai_module", "sensor"):
-                for p in d["points"]:
-                    if p["key"] == key:
-                        return p["value"] if p["q"] == "ok" else None
-        return None
+        p = site_pt(key)
+        return p["value"] if p and p["q"] == "ok" else None
+    top = _pressures(st, {k: ((p := site_pt(key)) is not None and p["q"] != "pending", site_val(key)) for k, key in (("tank", "p_tank"), ("header", "p_outlet"))})
     main_codes = {d[1] for d in devs if d[3] == "meter" and d[0] in total_ids}
     meter_kw = [next((p for p in d["points"] if p["key"] == "p_total"), None) for d in out_devs if d["kind"] == "meter"
                 and (not main_codes or d["code"] in main_codes)]
@@ -1376,7 +1410,7 @@ def _realtime(st: dict) -> dict:
                     "points": len(allp), "ok": sum(1 for p in allp if p["q"] == "ok"),
                     "stale": sum(1 for p in allp if p["q"] == "stale"), "offline": sum(1 for p in allp if p["q"] == "offline"),
                     "pending": sum(1 for p in allp if p["q"] == "pending"), "over": sum(1 for p in allp if p["over"])},
-        "process": {"p_tank": site_val("p_tank"), "p_outlet": site_val("p_outlet"), "total_kw": total,
+        "process": {"p_tank": site_val("p_tank"), "p_outlet": site_val("p_outlet"), "pressure": top, "total_kw": total,
                     "total_partial": None if total is not None or not meter_kw else {
                         "covered": sum(1 for p in meter_kw if p["q"] == "ok"), "of": len(meter_kw)},
                     # 总进线表被移出了：上面的总功率是各分表之和（main_codes 只含在用的表），给页面一句说明

@@ -152,6 +152,8 @@ export function layoutFit(input, width) {
     })
   })
   titles.forEach((t, i) => { const n = titles[i + 1]; t.room = (n?.row === t.row ? Math.abs(n.x - t.x) : t.end ? t.x - T.pad : W - T.pad - t.x) - 12 })
+  // 空压机那句只写在自己那一列上面，不伸到后处理头顶（两句连着读像一句话）
+  titles.forEach((t) => { if (t.zone === 'src') t.room = Math.min(t.room, Math.max(...cols.filter((c) => zoneOf(c.u[0].d) === 'src' && c.row === t.row).map((c) => c.w))) })
   const nodes = new Map()
   cols.forEach((c, k) => { for (const e of c.u) nodes.set(e.id, { x: c.x, y: e.at, w: Math.round(e.w), h: e.up + e.dn, up: e.up, dn: e.dn, depth: k, row: c.row, i: c.dir * e.i, o: c.dir * e.o, ...(e.lw && { lw: Math.round(e.lw) }), ...(c.dir < 0 && { flip: true }), ...(e.c && { c: true }), ...(e.wrap && { wrap: e.wrap }) }) })
 

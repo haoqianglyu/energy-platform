@@ -105,7 +105,7 @@ export const PAGES = [
     viewports: NARROW, ready: '[data-testid=twin-list]', noScroll: ['.tw2d-wrap'], twin: { list: k === 'c6' || k === 'c7' ? 1.5 : 1 } })),
   // 电脑上的工艺图：字号（≥ 12px）、重叠；空压站几种站形在 1350 / 1440 / 1920 都一屏看全、不横滑
   ...['', 'c7', 'dryers2', 'chiller'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（电脑，${TWIN_CASE[k] || '冷站'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
-    viewports: k === 'chiller' ? [DESK[1]] : DESK, ready: '.tw2d-wrap svg', ...(k !== 'chiller' && { noScroll: ['.tw2d-wrap'] }), twin: k === 'chiller' ? 'font' : true })),
+    viewports: DESK, ready: '.tw2d-wrap svg', noScroll: k === 'chiller' ? ['.tw2d-wrap', '.tsc-wrap'] : ['.tw2d-wrap'], twin: k === 'chiller' ? 'font' : true })),
   // 最坏的字：每台都有长告警、每台都离线
   ...['alarm', 'offline'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图的字（${k === 'alarm' ? '每台都有告警' : '每台都离线'}）`, storage: { 'newco.mock.twinLive': k, 'newco.mock.twinBoard': 'c7' },
     viewports: [DESK[1]], ready: '.tw2d-wrap svg', twin: true })),

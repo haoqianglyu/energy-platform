@@ -428,7 +428,7 @@ test('第 2 轮追加 2：没有读数的末端区域（AHU）不留大空框，
 })
 
 // ---- 第 3 轮评审后补的 ----
-test('Opus 第 3 轮 4：没有读数的 AHU 画成窄竖向接入条（包住两个接入口），名称写在条外侧、两个接入口中间', async () => {
+test('Opus 第 3 轮 4：没有读数的 AHU 画成窄竖向接入条（包住两个接入口），上面空着时名称写在条的上面，不把图撑宽；上面有东西才写在条外侧、两个接入口中间', async () => {
   const { layout } = CH()
   w = mount(TwinSchematic2D, { props: { layout, live: null } })
   await flushPromises()
@@ -438,10 +438,29 @@ test('Opus 第 3 轮 4：没有读数的 AHU 画成窄竖向接入条（包住�
   expect(+r.attributes('width')).toBe(14)
   expect(ty + +r.attributes('y')).toBeLessThanOrEqual(Math.min(...ys))                       // 条包住两个接入口
   expect(ty + +r.attributes('y') + +r.attributes('height')).toBeGreaterThanOrEqual(Math.max(...ys))
-  const name = z.find('text.tw-tag')
-  expect(ty + +name.attributes('y')).toBeGreaterThan(Math.min(...ys))                        // 名称在两个接入口之间
-  expect(ty + +name.attributes('y')).toBeLessThan(Math.max(...ys))
-  expect(z.text()).toContain('空调末端')
+  const names = z.findAll('text.tw-tag'), top = ty + +r.attributes('y')
+  for (const n of names) { expect(ty + +n.attributes('y')).toBeLessThan(top); expect(n.attributes('text-anchor')).toBe('middle') }
+  expect(z.text()).toContain('空调末端'); w.unmount()
+  layout.view2d.notes = [...(layout.view2d.notes || []), { at: [layout.view2d.nodes.zone[0] - 60, top - 14], text: '上面写着别的' }]
+  w = mount(TwinSchematic2D, { props: { layout, live: null } }); await flushPromises()
+  const name = w.find('.tw-node[data-id="zone"] text.tw-tag')
+  expect(ty + +name.attributes('y')).toBeGreaterThan(Math.min(...ys)); expect(ty + +name.attributes('y')).toBeLessThan(Math.max(...ys)); expect(name.attributes('text-anchor')).toBe('start')
+})
+test('冷站图：最左边的泵把图撑宽、右边空着时，泵的字全写右边；右边有东西就照旧写左边', async () => {
+  const { layout } = CH(), side = () => w.findAll('.tw-node').filter((n) => /wp\d$/.test(n.attributes('data-id'))).map((n) => n.find('text.tw-tag').attributes('text-anchor'))
+  w = mount(TwinSchematic2D, { props: { layout, live: null } }); await flushPromises(); expect(side()).toEqual(['start', 'start', 'start', 'start']); w.unmount()
+  layout.view2d.notes = [...(layout.view2d.notes || []), { at: [840, 250], text: '占着' }]
+  w = mount(TwinSchematic2D, { props: { layout, live: null } }); await flushPromises(); expect(side()).toEqual(['end', 'end', 'end', 'end'])
+})
+test('冷站图比图框宽一点：整张缩进去、字反过来放大（屏幕上不小于 12），不横滑；最多缩到 0.9，再窄才横滑', async () => {
+  const obs = [], box = vi.spyOn(SVGGraphicsElement.prototype, 'getBBox').mockImplementation(() => ({ x: 440, y: 0, width: 800, height: 600 })); vi.stubGlobal('ResizeObserver', class { constructor(cb) { obs.push(cb) } observe() {} disconnect() {} })
+  try {
+    const { layout } = CH(); w = mount(TwinSchematic2D, { props: { layout, live: null } }); await flushPromises()
+    const at = async (width) => { obs.forEach((f) => f([{ contentRect: { width } }])); await flushPromises(); const s = w.find('svg.tsc'), st = s.attributes('style'), vb = +s.attributes('viewBox').split(' ')[2]; return { fs: +(st.match(/--fs: ([\d.]+)/)?.[1] || 1), min: parseFloat(st.match(/min-width: ([\d.]+)/)[1]), vb, scroll: w.find('.tsc-wrap').classes().includes('tsc-scroll') } }
+    const a = await at(900); expect(a).toMatchObject({ fs: 1, vb: 808, scroll: false })
+    for (const width of [780, 740]) { const b = await at(width); expect(b.scroll).toBe(false); expect(b.min).toBeLessThanOrEqual(width + 0.5); expect(12 * b.fs * width / b.vb).toBeGreaterThanOrEqual(11.97) }
+    const c = await at(390); expect(c.scroll).toBe(true); expect(12 * c.fs * c.min / c.vb).toBeCloseTo(12, 1); expect(c.min / c.vb).toBeCloseTo(0.9, 2)
+  } finally { box.mockRestore(); vi.unstubAllGlobals() }
 })
 test('Opus 第 3 轮 2 / 3 + Codex 建议：展示模式（fit）不横滑、不出提示和遮罩；图占满剩余高度等比缩放；矮屏（横屏手机）收起信息卡；Display 图区从 KPI 下沿开始', async () => {
   const { layout } = CH()
@@ -477,9 +496,11 @@ test('老问题：手机横滑、没有告警时，初始位置对齐到最左�
     w = mount(TwinSchematic2D, { props: { layout, live: { devices: {} } }, attachTo: document.body })
     await flushPromises()
     expect(w.find('.tsc-wrap').element.scrollLeft).toBeGreaterThan(0)
-    // 最左一列泵的字写在泵左边：初始位置要连字一起露出来（不只是泵的圆）
+    // 泵的字写在右边：左边对齐到最左的图元，整台露出来、不留大片空白；字写在左边时（右边占着）要连字一起露出来（不只是泵的圆）
     const at = () => { const [x0, , vw] = w.find('svg.tsc').attributes('viewBox').split(' ').map(Number); return x0 + w.find('.tsc-wrap').element.scrollLeft / (1400 / vw) }   // 可见区左边在图上的 x
     const pumps = layout.devices.filter((d) => d.type === 'pump'), px = Math.min(...pumps.map((d) => layout.view2d.nodes[d.id][0]))
+    expect(at()).toBeLessThanOrEqual(px - 30); expect(at()).toBeGreaterThan(px - 100)
+    w.unmount(); w = mount(TwinSchematic2D, { props: { layout: { ...layout, view2d: { ...layout.view2d, notes: [...(layout.view2d.notes || []), { at: [840, 250], text: '占着' }] } }, live: { devices: {} } }, attachTo: document.body }); await flushPromises()
     expect(at()).toBeLessThanOrEqual(px - 32 - tw('50.0 Hz · 120.5 kW'))
     // 管道归人管的图：泵的字写在泵上面，照旧对齐到最左边的图元
     w.unmount(); w = mount(TwinSchematic2D, { props: { layout: { ...layout, topology: { ...layout.topology, pipes_mode: 'manual' }, view2d: { ...layout.view2d, nodes: Object.fromEntries(Object.entries(layout.view2d.nodes).map(([id, p]) => [id, pumps.some((d) => d.id === id) ? [p[0], p[1], 0] : p])) } }, live: { devices: {} } }, attachTo: document.body })
