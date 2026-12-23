@@ -70,6 +70,7 @@ describe('绑点位纯函数', () => {
   })
   test('unitOff：MPa 和 MPa(G) 算一样；有一边没写不提醒', () => {
     expect(unitOff('MPa(G)', { unit: 'MPa' })).toBe(false); expect(unitOff('MPa(G)', { unit: 'kPa' })).toBe(true); expect(unitOff('kPa', { unit: '' })).toBe(false)
+    expect(unitOff('m³/h', { unit: 'm³/min' })).toBe(false); expect(unitOff('m³/h', { unit: 'kW' })).toBe(true)   // 流量按测点自己的单位写
   })
   const pv = (ov, pts = LIB.points, live = { devices: { c1: { state: 'LOAD', values: [{ key: 'p_kw', value: 30, kind: 'measured', point: 'meter-c1:p_total' }, { key: 'load_pct', value: 80, kind: 'estimated' }], alarm: { severity: 'info', title: 'x' } }, f2: { state: 'NO_POINT', values: [] } } }) =>
     previewLive(live, applyOverlay(AUTO(), ov, T), AUTO(), pts)

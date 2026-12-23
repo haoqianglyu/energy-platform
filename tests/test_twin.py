@@ -261,5 +261,15 @@ class SimulatorRestartTest(unittest.TestCase):
             self.assertFalse(restore_state(self._plant(), f, now=__import__("time").time() + 7200))   # 过期
 
 
+class FlowUnit(unittest.TestCase):
+    def test_flow_shows_point_unit(self):
+        """车间流量按测点自己的单位写：m³/min 的流量计不能写成模板的 m³/h（差 60 倍）；没填单位、不是流量单位的照模板写。"""
+        lay = {"devices": [{"id": "w", "type": "workshop", "name": "A 车间", "points": {"flow": "fm:f"}, "values_meta": {"flow": {"label": "用气流量", "unit": "m³/h", "dp": 1}}}], "links": []}
+        lay = twin.resolve_layout(lay, [], {"fm:f": "active"})
+        for own, want in (("m³/min", "m³/min"), ("Nm³/h", "Nm³/h"), ("m³/h", "m³/h"), (None, "m³/h"), ("kW", "m³/h")):
+            v = twin.build_live(lay, {"fm:f": (12.4, "GOOD", 1.0, "active", 1, own)}, gateway_online=True, gateway_age_s=1, diag_1h=None, alarms=[])["devices"]["w"]["values"][0]
+            self.assertEqual((v["value"], v["unit"]), (12.4, want), own)
+
+
 if __name__ == "__main__":
     unittest.main()

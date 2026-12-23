@@ -75,8 +75,11 @@ export function pointGroups(points, dev, q = '') {
   return { groups: groups.filter((g) => g.items.length), total: hit.length, shown: MAX_SHOWN - left }
 }
 const bare = (u) => String(u || '').replace(/\(G\)$/, '').trim().toLowerCase()
-/** 测点的单位和模板的对不上（看板按模板的单位写，不换算）：两边都有单位、又不一样才提醒 */
-export const unitOff = (tplUnit, p) => !!p && !!bare(tplUnit) && !!bare(p.unit) && bare(tplUnit) !== bare(p.unit)
+/** 流量单位：看板按测点自己的单位写（后端 twin.py 的 FLOW_UNIT 同一条规则），m³/h 和 m³/min 不算对不上 */
+const FLOW = /^N?(m³|m3|L|l)\/(h|min|s)$/
+const flowUnit = (tpl, own) => (own && FLOW.test(own.trim()) && FLOW.test(tpl || '') ? own : tpl)
+/** 测点的单位和模板的对不上（除了流量，看板按模板的单位写，不换算）：两边都有单位、又不一样才提醒 */
+export const unitOff = (tplUnit, p) => !!p && !!bare(tplUnit) && !!bare(p.unit) && bare(flowUnit(tplUnit, p.unit)) !== bare(p.unit)
 
 /** 合并到布局上：改动层 bindings → devices[].points / has_points / values_meta（twin_store.apply + compile_site 的镜像，applyOverlay 用）。
  *  types：{ 模板: { points, extra } }；模板没有的测点名跳过（后端也忽略） */
@@ -126,7 +129,7 @@ export function previewLive(live, layout, seen, points) {
     const val = ([k, r]) => {
       const p = by.get(r), ok = p?.status !== 'pending' && p?.value != null && p.quality === 'GOOD' && (p.age_s ?? 0) <= FRESH_S, m = d.values_meta?.[k] || {}
       const bad = ['BAD_OPEN', 'BAD_OVER'].includes(p?.quality) && (p.age_s ?? 0) <= FRESH_S
-      return { key: k, label: m.label || p?.name || k, unit: m.unit ?? (['tank', 'header'].includes(d.type) ? 'MPa(G)' : p?.unit ?? ''), value: ok ? p.value : null, kind: 'measured', point: r,
+      return { key: k, label: m.label || p?.name || k, unit: flowUnit(m.unit, p?.unit) ?? (['tank', 'header'].includes(d.type) ? 'MPa(G)' : p?.unit ?? ''), value: ok ? p.value : null, kind: 'measured', point: r,
         quality: p?.status === 'pending' ? 'PENDING' : ok || bad ? p.quality : p?.value != null && p.quality !== 'GOOD' && (p.age_s ?? 0) <= FRESH_S ? p.quality : 'STALE' }
     }
     if (d.type === 'plug') { devices[d.id] = { ...(cur?.alarm && { alarm: cur.alarm }), ...plugOf(refs.map(val)[0]) }; continue }

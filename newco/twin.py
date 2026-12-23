@@ -45,6 +45,7 @@ TYPES = {"compressor", "tank", "filter", "dryer", "header", "workshop", "control
          # 11-12 冷站：冷水机组、水泵、冷却塔（有运行 / 故障信号）；分集水器、末端负荷区域（读数节点）
          "chiller", "pump", "tower", "water_header", "zone"}
 EQUIP_TYPES = {"chiller", "pump", "tower"}
+FLOW_UNIT = re.compile(r"N?(m³|m3|L|l)/(h|min|s)")   # 流量单位（换一种写法只差倍数的那些）
 NO_POINT_TYPES = {"filter", "dryer", "controller", "regulator", "vent", "shelf", "part"}
 SEV_RANK = {"critical": 3, "warning": 2, "info": 1}
 
@@ -547,10 +548,16 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
         show = fresh and (q == "GOOD" or (keep_bad and q in ("BAD_OPEN", "BAD_OVER")))
         return _val(key, label, value if show else None, unit, "measured", point=ref, dp=dp, quality=q, age_s=age)
 
+    def unit_of(dev, key, unit):
+        """流量按测点自己的单位写：现场流量计有 m³/h 的、也有 m³/min 的，写成模板的单位会差 60 倍。"""
+        v = latest.get((dev["points"].get(key) or {}).get("point"))
+        own = v[5] if v is not None and len(v) > 5 else None
+        return own if own and FLOW_UNIT.fullmatch(own.strip()) and FLOW_UNIT.fullmatch(unit or "") else unit
+
     def meta_values(dev, d):
         for key, meta in (dev.get("values_meta") or {}).items():
             ma = meta.get("ma") if dev["type"] not in ("filter", "workshop") else None   # 反算电流是给采集模块的；过滤器、车间写了量程也照出工程值
-            v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1), keep_bad=bool(ma))
+            v = mval(dev, key, meta.get("label", key), unit_of(dev, key, meta.get("unit")), meta.get("dp", 1), keep_bad=bool(ma))
             if v and ma and v["value"] is not None:   # 采集模块：工程值反算回通道电流（4–20 mA ↔ 量程）
                 lo, hi = ma
                 v["value"] = _r(4 + (float(v["value"]) - lo) / (hi - lo) * 16, meta.get("dp", 2))
