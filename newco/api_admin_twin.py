@@ -459,8 +459,10 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
                 issues.append(_issue("error" if strict else "warn", "bad_band", f"{d['id']}：压力带要有下限、加载、卸载、上限四个数，从小到大（MPa）",
                                      f"assets.patch.{d['id']}.band" if ov_mode else f"assets.{d['id']}.band", ref=d["id"]))
         n_all, n_bind = _pending(content) if ov_mode else (0, 0)
-        if n_all:
-            issues.append(_issue("warn", "review_pending", f"还有 {n_all} 处没核对" + (f"，其中 {n_bind} 个读数客户暂时看不到（按没接数据画）" if n_bind else "")))
+        if n_all:   # 放最前面；系统已经猜了测点、只差核对的，不再报「必绑测点没绑」
+            marks = twin_store.guessed(content)
+            issues = [i for i in issues if not (i["code"] == "unbound_point" and str(i.get("path") or "").removeprefix("bindings.").casefold() in marks)]
+            issues.insert(0, _issue("warn", "review_pending", f"还有 {n_all} 处没核对" + (f"，其中 {n_bind} 个读数客户暂时看不到（按没接数据画）" if n_bind else "")))
     ctx = meta["ctx"]
     stype = ctx["stype"] if ctx["stype"] is not None else c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
     base = twin_auto.generate(st["code"], ctx["devs"], ctx["pstat"], stype)

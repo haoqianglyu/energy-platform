@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button'
 import { fmtVal } from '@/twin/state.js'
 import { CONF } from './review.js'
 
-const props = defineProps({ rows: { type: Array, default: () => [] }, points: Array, at: String, labels: { type: Object, default: () => ({}) } })   // labels：{ 'bind:v1.p': '压力' }，标准测点的中文名
-const emit = defineEmits(['pick', 'ok', 'drop', 'change'])
+const props = defineProps({ rows: { type: Array, default: () => [] }, points: Array, at: String, labels: { type: Object, default: () => ({}) }, open: { type: Boolean, default: true } })   // labels：{ 'bind:v1.p': '压力' }，标准测点的中文名
+const emit = defineEmits(['pick', 'ok', 'drop', 'change', 'toggle'])
 const root = ref(null), by = computed(() => new Map((props.points || []).map((p) => [p.ref, p])))
 const cur = computed(() => props.rows.find((r) => r.k === props.at) || props.rows[0])
 const val = (p) => (!p ? '清单里没有这个点' : p.status === 'pending' ? '还没接入' : p.value == null ? '没有读数' : `${fmtVal(p)} ${p.unit || ''}`.trim())
@@ -24,13 +24,13 @@ defineExpose({ focus: () => root.value?.focus({ preventScroll: true }) })
 </script>
 
 <template>
-  <section ref="root" tabindex="0" class="flex max-h-[46%] flex-none flex-col border-b outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" aria-label="待核对" data-testid="twin-review" @keydown="key">
-    <h3 class="flex items-baseline gap-2 px-4 pb-1.5 pt-3 text-sm font-semibold">待核对 {{ rows.length }}<span class="ml-auto text-xs font-normal text-muted-foreground">↵ 对 · ↑↓ 换一条</span></h3>
+  <section ref="root" tabindex="0" class="flex flex-col border-b outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40" aria-label="待核对" data-testid="twin-review" @keydown="key">
+    <h3 class="flex items-baseline gap-2 px-4 pb-1.5 pt-3 text-sm font-semibold">待核对 {{ rows.length }}<span v-if="open" class="text-xs font-normal text-muted-foreground">↵ 对 · ↑↓ 换一条</span><button type="button" class="ml-auto text-xs font-medium text-primary hover:underline" :aria-expanded="open" data-testid="twin-review-toggle" @click="emit('toggle')">{{ open ? '看属性' : '接着核对' }}</button></h3>
     <span class="sr-only" role="status" data-testid="twin-review-say">{{ cur ? `第 ${cur.n} 条，${title(cur)}${cur.kind === 'bind' ? `，现在读数 ${val(by.get(cur.ref))}` : ''}` : '' }}</span>
-    <ul class="min-h-0 flex-1 overflow-y-auto px-3 pb-3 text-[13px]">
+    <ul v-if="open" class="min-h-0 flex-1 overflow-y-auto px-3 pb-3 text-[13px]">
       <li v-for="r in rows" :key="r.k" :data-k="r.k" class="mt-1.5 cursor-pointer rounded-lg border px-2.5 py-2" :class="cur?.k === r.k && '[border-color:var(--ui-review)] [background:var(--ui-review-soft)]'" :aria-current="cur?.k === r.k" @click="emit('pick', r.k)">
         <div class="flex items-start gap-2"><span class="mt-px grid size-[18px] flex-none place-items-center rounded-full text-[11px] font-semibold text-white [background:var(--ui-review)] dark:text-black">{{ r.n }}</span>
-          <span class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{{ title(r) }}</span><span class="flex-none rounded px-1.5 text-[11px] leading-[18px]" :class="r.conf === 'low' ? 'bg-warning/15 text-warning-ink' : 'bg-muted text-muted-foreground'">{{ CONF[r.conf] || '' }}</span></div>
+          <span class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{{ title(r) }}</span><span class="flex-none rounded px-1.5 text-[11px] leading-[18px]" :class="{ low: 'border border-warning text-warning-ink', mid: 'bg-warning/15 text-warning-ink' }[r.conf] || 'bg-muted text-muted-foreground'">{{ CONF[r.conf] || '' }}</span></div>
         <template v-if="cur?.k === r.k">
           <p v-if="r.why" class="mt-1 pl-[26px] text-xs text-muted-foreground [overflow-wrap:anywhere]">{{ r.why }}<template v-if="r.src === 'ai'">（AI 建议）</template></p>
           <p v-if="r.kind === 'bind'" class="ml-[26px] mt-1.5 inline-block rounded bg-muted px-2 py-1 text-xs" data-testid="twin-review-value">这个点现在读数 {{ val(by.get(r.ref)) }}</p>

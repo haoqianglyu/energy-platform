@@ -146,6 +146,12 @@ describe('编辑器里', () => {
     await open(L, d, FPT); await click('twin-air-btn'); await click('twin-air-ok'); await click('twin-save'); const o = api.twinSaveDraft.mock.calls.at(-1)?.[2] || d
     expect(JSON.stringify(o.bindings || {})).not.toContain('fm-a'); expect(Object.values(o.review).find((x) => x.ref === 'fm-a:flow_m3h')).toMatchObject({ conf: 'low' })
   })
+  test('核对时右栏整栏给清单；换一个点就收成一条、露出绑点位，绑完再展开；点到不用核对的设备也让出属性栏', async () => {
+    const cv = await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok')
+    const panel = () => $('twin-panel').style.display !== 'none', n = () => document.querySelectorAll('[data-testid=twin-review] li').length
+    expect(panel()).toBe(false); expect(n()).toBeGreaterThan(3); await click('twin-review-change'); expect(panel()).toBe(true); expect(n()).toBe(0); expect($('twin-review').textContent).toContain('接着核对')
+    await click('twin-review-toggle'); expect(panel()).toBe(false); cv.vm.$emit('select', 'c1'); await settle(); expect(panel()).toBe(true)
+  })
   test('标记打在自动绑好的、或大小写写岔的上：预览和「先不绑」都真的不绑', () => {
     const auto = { devices: [{ id: 'c1', points: { p_kw: { point: 'm:p' } } }] }, g = { src: 'rule', conf: 'mid', ref: 'x:y' }, a = { review: { 'bind:c1.p_kw': g } }, b = { bindings: { v1: { p: 'ai:x1' } }, review: { 'bind:v1.P': g } }
     expect(asSeen(a, auto).bindings).toEqual({ c1: { p_kw: null } }); expect(dropReview(a, 'bind:c1.p_kw', auto)).toEqual({ bindings: { c1: { p_kw: null } } })

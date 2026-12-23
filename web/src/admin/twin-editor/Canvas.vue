@@ -56,7 +56,7 @@ const rings = computed(() => {
   }
   return [...by.values()]
 })
-const FACE = { dryer: [140, 80, 0], workshop: [148, 72, 0], header: [140, 74, -20], tank: [104, 250, 34], compressor: [148, 80, 0] }   // 画出来的样子占多大（宽、高、往下挪多少），圈贴着它画，不圈整个占位
+const FACE = { dryer: [140, 80, 0], workshop: [148, 72, 0], header: [156, 122, -4], tank: [104, 250, 34], compressor: [148, 80, 0] }   // 画出来的样子占多大（宽、高、往下挪多少），圈贴着它画，不圈整个占位
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
 // 正在拖的拐点 { id: 管道, base: 原来的折线, i: 第几个点, pts: 拖成的折线, c0, moved }
 const bd = shallowRef(null)
@@ -650,7 +650,7 @@ function mmKey(e) {
       <template #overlay>
         <g v-for="r in rings" :key="r.k" class="ted-rv" :class="{ on: r.ns.some((x) => x.on) }" pointer-events="none" data-testid="twin-ring" :data-k="r.k">
           <rect :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="10" />
-          <g v-for="(x, i) in r.ns" :key="x.n" :transform="`translate(${r.x + r.w - i * 20},${r.y})`"><circle r="9" /><text y="4" text-anchor="middle">{{ x.n }}</text></g>
+          <g v-for="(x, i) in r.ns" :key="x.n" :transform="`translate(${r.x + r.w - i * 23},${r.y})`"><circle r="9" /><text y="4" text-anchor="middle">{{ x.n }}</text></g>
         </g>
         <g class="ted-ov" pointer-events="none" :style="{ fontSize: `${11 / v.z}px`, '--ted-halo': `${3 / v.z}px` }">
           <g v-if="tray" data-testid="twin-tray"><rect class="ted-tray" :x="tray.x" :y="tray.y" :width="tray.w" :height="tray.h" :rx="12" />

@@ -172,7 +172,7 @@ export function airLost(now, was) {
   add('删掉的图元', [...b.keys()].filter((id) => !a.has(id)).length, '个')
   add('改名称、模板、压力带', keyDiff(now?.assets?.patch, was?.assets?.patch) + [...a].filter(([id, x]) => b.has(id) && J(x) !== J(b.get(id))).length, '处')
   if (J(now?.assets?.hide || []) !== J(was?.assets?.hide || [])) out.push('隐藏 / 恢复的设备')
-  add('绑定（包括核对过的）', keyDiff(now?.bindings, was?.bindings), '台')
+  { const k = keyDiff(now?.bindings, was?.bindings); if (k) out.push(`${k} 台绑好或核对过的测点`) }
   const ps = (o) => Object.fromEntries((o?.topology?.pipes || []).map((p) => [p.id, p]))
   add('改管道', keyDiff(ps(now), ps(was)), '根'); add('手工走线', n(v(now).pipes), '根')
   add('文字和区域框', (v(now).notes?.length || 0) + (v(now).areas?.length || 0), '个')
@@ -190,7 +190,7 @@ const only = (l) => (l.length === 1 ? l[0] : null), said = (p) => [p.name, p.key
  *  标准 key 完全对得上的由自动底图直接绑，不在这里。layout：生成后的布局；r：buildAir 的返回；g：airGuess 的返回 */
 export function airReview(layout, params, r, g, points = []) {
   const out = {}, devs = layout?.devices || [], at = (type) => devs.filter((d) => d.type === type), has = (d, k) => !!d?.points?.[k], used = new Set(devs.flatMap((d) => Object.values(d.points || {}).map((v) => (typeof v === 'string' ? v : v?.point))))
-  const free = points.filter((p) => !used.has(p.ref) && p.status !== 'pending'), bind = (d, k, p, conf, why) => { if (d && p && !has(d, k)) { out[`bind:${d.id}.${k}`] = { src: 'rule', conf, why, ref: p.ref }; used.add(p.ref) } }
+  const free = points.filter((p) => !used.has(p.ref) && p.status !== 'pending'), bind = (d, k, p, conf, why) => { if (d && p && !has(d, k)) { out[`bind:${d.id}.${k}`] = { src: 'rule', conf, why: `${why}：测点叫「${String(p.name || p.key).slice(0, 40)}」${p.unit ? `，单位 ${p.unit}` : ''}`, ref: p.ref }; used.add(p.ref) } }
   // 压力：单位是 MPa、名称像「湿罐 / 储气罐 / 总管 / 出口」的，全站只有一个才给
   const mpa = free.filter((p) => /^MPa/i.test(p.unit || '') && !p.measures), wet = at('tank').find((d) => /湿/.test(d.name || '')) || at('tank')[0], hdr = at('header')[0]
   const pick = (re, not) => only(mpa.filter((p) => re.test(said(p)) && !not.test(said(p))))

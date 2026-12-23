@@ -552,6 +552,7 @@ function onBind(id, key, to) {
   const rk = `bind:${id}.${key}`, guess = h.value.present.review?.[rk]
   if (guess && to == null) { rvDrop(rk); return }   // 解除的是系统猜的那个：等同「先不绑」
   act(setBinding(h.value.present, auto.value, id, key, to, r.extra && p ? { label: p.name || p.key, unit: p.unit } : undefined), `${to === null ? '解除绑定' : '绑点位'} ${nameOf(id)}`)
+  if (rvBack) { rvBack = false; rvOpen.value = true; nextTick(() => reviewEl.value?.focus()) }
   say(to === null ? `已解除 ${r.label} 的绑定` : to === undefined ? `${r.label} 已恢复自动绑定` : `${r.label} 已绑到 ${p ? `${p.device_name} ${p.name || p.key}` : to}`)
 }
 // 「去绑定」：选中那台、展开右栏、打开那一行的下拉。正在预览就先回到编辑
@@ -663,9 +664,10 @@ function onAir(params) {
   const more = [r.skipped, ...r.notes].filter(Boolean)
   sel.value = null; group.value = []; selPipe.value = null
   act(r.overlay, '按空压站模板生成', true)
-  toast([`已生成：连了 ${r.piped} 根管道，补了 ${r.added} 个图元。${kbd('⌘Z')} 可以撤销`, ...more].join('\n'), { id: 'twin-starter', duration: more.length ? 12000 : 5000, style: { whiteSpace: 'pre-line' } })
+  toast([`已生成：连了 ${r.piped} 根管道，补了 ${r.added} 个图元。${kbd('⌘Z')} 可以撤销`, ...more].join('\n'), { id: 'twin-starter', duration: more.length ? 8000 : 5000, style: { whiteSpace: 'pre-line' } })
   say(['已按空压站模板生成', ...more].join('。'))
-  nextTick(() => { canvas.value?.fit?.(); reviewEl.value?.focus() })
+  rvOpen.value = true; if (r.overlay.review) libOpen.value = false   // 先核对：左栏收起来，图大一点看得清读数
+  nextTick(() => reviewEl.value?.focus()); setTimeout(() => { if (alive) canvas.value?.fit?.() }, 80)   // 等左栏收完、画布量到新的宽度再适应窗口
 }
 // ---------- 待核对（review.js、ReviewList.vue，规划 G3） ----------
 const reviewEl = ref(null), rvAt = ref(null), review = computed(() => (editing.value ? reviewList(h.value.present, applied.value) : []))
@@ -677,8 +679,11 @@ function rvStep(k, next, label, word) {   // 过完一条，停在下一条
   act(next, label, true); rvAt.value = n?.k ?? null; say(`${word}，还有 ${review.value.length} 处待核对`)
   nextTick(() => reviewEl.value?.focus())
 }
+// 核对时右栏整栏给清单（一眼看得到五六条）；点到不用核对的设备、「换一个点 / 去改」时收成一条，让出属性栏，改完再展开
+const rvOpen = ref(true); let rvBack = false
+watch(sel, (id) => { if (!id || !review.value.length) return; const r = review.value.find((x) => x.id === id); if (!r) rvOpen.value = false; else if (rvOpen.value && !review.value.some((x) => x.k === rvAt.value && x.id === id)) rvAt.value = r.k })
 const rvOk = (k) => rvStep(k, confirmReview(h.value.present, k), '核对：对', '已确认'), rvDrop = (k) => rvStep(k, dropReview(h.value.present, k, auto.value), '核对：先不绑', '先不绑')
-function rvChange(r) { rvAt.value = r.k; if (r.kind === 'bind') goBind(r.id, r.key); else if (r.kind === 'pipe') pickPipe(r.id); else pick(r.id, true) }
+function rvChange(r) { rvAt.value = r.k; rvOpen.value = false; rvBack = true; if (r.kind === 'bind') goBind(r.id, r.key); else if (r.kind === 'pipe') pickPipe(r.id); else pick(r.id, true) }
 // ---------- 按冷站模板生成 ----------
 const startOpen = ref(false), start = computed(() => (editing.value ? starterState(applied.value, h.value.present) : { show: false }))
 function onStarter(roles) {
@@ -689,7 +694,7 @@ function onStarter(roles) {
   sel.value = null; group.value = []
   act(r.overlay, '按冷站模板生成', true)   // 坐标和走线是一起算好的，不能再按「生成前 → 生成后」的位移挪一遍走线
   const more = [...r.skipped.map((s) => `${s.loop} ${s.n} 根没连，超过 4 台请手工连`), ...r.notes]
-  toast([`已生成：补了 ${r.added} 个图元，连了 ${r.piped} 根管道。${kbd('⌘Z')} 可以撤销`, ...more].join('\n'), { id: 'twin-starter', duration: more.length ? 12000 : 5000, style: { whiteSpace: 'pre-line' } })
+  toast([`已生成：补了 ${r.added} 个图元，连了 ${r.piped} 根管道。${kbd('⌘Z')} 可以撤销`, ...more].join('\n'), { id: 'twin-starter', duration: more.length ? 8000 : 5000, style: { whiteSpace: 'pre-line' } })
   say(['已按冷站模板生成', ...more].join('。'))
   nextTick(() => canvas.value?.fit?.())
 }
@@ -893,8 +898,8 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" :review="review" :review-at="rvCur" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
           :mark="markInfo" @mark-pick="(m) => pickMark(m)" @mark-add="onMarkAdd" @mark-text="onMarkText" @mark-move="onMarkMove" @mark-rect="onMarkRect" @mark-nudge="onMarkNudge" @mark-cancel="setTool('select')" />
         <div v-if="editing && !preview && panelOpen" class="flex min-h-0 flex-none flex-col bg-card" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'">
-        <ReviewList v-if="review.length" ref="reviewEl" class="w-[316px] border-l" :rows="review" :points="points" :at="rvCur" :labels="rvLabels" @pick="rvPick" @ok="rvOk" @drop="rvDrop" @change="rvChange" />
-        <Panel ref="panel" class="min-h-0 flex-1" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :templates="tpls" :binds="binds" :points="points" @template="onTemplate" @band="onBand" @bind="onBind" @bind-open="freshLib(5000)"
+        <ReviewList v-if="review.length" ref="reviewEl" class="w-[316px] border-l" :class="rvOpen ? 'min-h-0 flex-1' : 'flex-none'" :open="rvOpen" @toggle="rvOpen = !rvOpen" :rows="review" :points="points" :at="rvCur" :labels="rvLabels" @pick="rvPick" @ok="rvOk" @drop="rvDrop" @change="rvChange" />
+        <Panel v-show="!rvOpen || !review.length" ref="panel" :made="!!h.present.starter" class="min-h-0 flex-1!" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :templates="tpls" :binds="binds" :points="points" @template="onTemplate" @band="onBand" @bind="onBind" @bind-open="freshLib(5000)"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @rotate="onRotate" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"

@@ -541,6 +541,8 @@ class AdminTwinDbTest(unittest.TestCase):
         v = self.publish(guess)
         self.assertEqual(tank().get("points") or {}, {})
         self.assertEqual([i["msg"] for i in v["issues"] if i["code"] == "review_pending"], ["还有 2 处没核对，其中 1 个读数客户暂时看不到（按没接数据画）"])
+        self.assertEqual(v["issues"][0]["code"], "review_pending")                               # 最要紧的放最前面；已经猜了测点的不再报「必绑没绑」
+        self.assertNotIn("bindings.v1.p", [i.get("path") for i in v["issues"]])
         kept = self.su.execute("SELECT v.content FROM twin_layout t JOIN twin_layout_version v ON v.id = t.published_id WHERE t.station_id = %s", (self.sid[ST_A],)).fetchone()[0]
         self.assertEqual(kept, guess)
         for who, code in (("platform-admin", True), ("viewer", False)):       # 理由和测点只给能编辑的人

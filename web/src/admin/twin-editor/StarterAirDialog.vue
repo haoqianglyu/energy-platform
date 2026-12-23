@@ -25,7 +25,7 @@ function setOutlets(k) { const o = q.value.outlets; while (o.length > k) o.pop()
 const NONE = '_none', free = (o) => meters.value.filter((m) => m.device === o.meter || !q.value.outlets.some((x) => x.meter === m.device))
 const over = computed(() => comps.value > MAX_COMP), miss = computed(() => (!q.value ? [] : [q.value.dryers.length && q.value.bypass == null && '旁通', q.value.dry == null && '干罐', q.value.outlets.some((o) => !o.name?.trim()) && '出口名称'].filter(Boolean)))
 const run = () => emit('run', { ...JSON.parse(JSON.stringify(q.value)), bypass: !!q.value.dryers.length && !!q.value.bypass, outlets: q.value.outlets.map((o) => ({ ...o, name: o.name.trim() })) })
-const ROW = 'grid grid-cols-[72px_1fr] items-start gap-x-3 border-t py-2.5 first:border-t-0', L = 'pt-1.5 text-sm font-medium', HINT = 'ml-auto flex-none text-xs text-muted-foreground'
+const ROW = 'grid grid-cols-[72px_1fr] items-start gap-x-3 border-t py-1.5 first:border-t-0', L = 'pt-1.5 text-sm font-medium', HINT = 'ml-auto flex-none text-xs text-muted-foreground'
 const SEG = 'inline-flex flex-none rounded-lg border p-0.5', B = (on) => ['h-7 min-w-8 rounded-md px-2.5 text-[13px]', on ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground']
 const TIP = 'rounded-md border border-dashed px-1.5 py-0.5 text-xs [border-color:var(--ui-review)] [color:var(--ui-review-ink)] [background:var(--ui-review-soft)]'
 </script>
@@ -35,9 +35,9 @@ const TIP = 'rounded-md border border-dashed px-1.5 py-0.5 text-xs [border-color
     <DialogContent class="sm:max-w-[600px]" data-testid="twin-air">
       <DialogHeader class="text-left"><DialogTitle>{{ again ? '按空压站模板重新生成' : '按空压站模板生成' }}</DialogTitle>
         <DialogDescription>{{ again ? '上次的答案已经填好，改完再生成一遍。' : '先按台账和名称填好了，请核对。' }}生成后都能改，一步能撤销；发布前客户看不到。</DialogDescription></DialogHeader>
-      <div v-if="q" class="max-h-[60vh] overflow-y-auto pr-1 text-sm">
+      <div v-if="q" class="max-h-[calc(100dvh-230px)] overflow-y-auto pr-1 text-sm">
         <div :class="ROW"><span :class="L">空压机</span><div class="flex min-h-8 items-center">{{ comps }} 台（来自台账）<span :class="HINT">不用选</span></div></div>
-        <div :class="ROW"><span :class="L">湿罐</span><div class="flex items-center"><div :class="SEG" role="radiogroup" aria-label="湿罐"><button v-for="x in HAVE" :key="x.t" type="button" role="radio" :aria-checked="q.wet === x.v" :class="B(q.wet === x.v)" :data-testid="`air-wet-${x.v}`" @click="q.wet = x.v">{{ x.t }}</button></div><span :class="HINT">一般都有</span></div></div>
+        <div :class="ROW"><span :class="L">储气罐</span><div class="flex flex-wrap items-center gap-x-5 gap-y-1.5"><span class="inline-flex items-center gap-2">湿罐<div :class="SEG" role="radiogroup" aria-label="湿罐"><button v-for="x in HAVE" :key="x.t" type="button" role="radio" :aria-checked="q.wet === x.v" :class="B(q.wet === x.v)" :data-testid="`air-wet-${x.v}`" @click="q.wet = x.v">{{ x.t }}</button></div></span><span class="inline-flex items-center gap-2">干罐<div :class="SEG" role="radiogroup" aria-label="干罐"><button v-for="x in HAVE" :key="x.t" type="button" role="radio" :aria-checked="q.dry === x.v" :class="B(q.dry === x.v)" :data-testid="`air-dry-${x.v}`" @click="q.dry = x.v">{{ x.t }}</button></div><span v-if="q.dry == null" class="text-xs text-warning-ink">请选</span></span></div></div>
         <div :class="ROW"><span :class="L">干燥机</span>
           <div class="flex flex-col gap-2" data-testid="air-dryers">
             <div v-for="(d, i) in q.dryers" :key="i" class="flex flex-wrap items-center gap-2" :data-testid="`air-dryer-${i}`">
@@ -55,7 +55,6 @@ const TIP = 'rounded-md border border-dashed px-1.5 py-0.5 text-xs [border-color
         <div :class="ROW"><span :class="L">过滤器</span><div class="flex flex-wrap items-center gap-x-4 gap-y-2">
           <span class="inline-flex items-center gap-2">干燥前<span :class="SEG" role="radiogroup" aria-label="干燥前几级"><button v-for="x in num(2)" :key="x.v" type="button" role="radio" :aria-checked="q.pre === x.v" :class="B(q.pre === x.v)" :data-testid="`air-pre-${x.v}`" @click="q.pre = x.v">{{ x.t }}</button></span></span>
           <span class="inline-flex items-center gap-2">干燥后<span :class="SEG" role="radiogroup" aria-label="干燥后几级"><button v-for="x in num(3)" :key="x.v" type="button" role="radio" :aria-checked="q.post === x.v" :class="B(q.post === x.v)" :data-testid="`air-post-${x.v}`" @click="q.post = x.v">{{ x.t }}</button></span></span></div></div>
-        <div :class="ROW"><span :class="L">干罐</span><div class="flex items-center"><div :class="SEG" role="radiogroup" aria-label="干罐"><button v-for="x in HAVE" :key="x.t" type="button" role="radio" :aria-checked="q.dry === x.v" :class="B(q.dry === x.v)" :data-testid="`air-dry-${x.v}`" @click="q.dry = x.v">{{ x.t }}</button></div><span v-if="q.dry == null" :class="[HINT, 'text-warning-ink']">请选</span></div></div>
         <div :class="ROW"><span :class="L">出口</span>
           <div class="flex flex-col gap-2">
             <div class="flex items-center gap-2"><div :class="SEG" role="radiogroup" aria-label="出口几路"><button v-for="x in num(MAX_OUT, 1)" :key="x.v" type="button" role="radio" :aria-checked="q.outlets.length === x.v" :class="B(q.outlets.length === x.v)" :data-testid="`air-out-${x.v}`" @click="setOutlets(x.v)">{{ x.t }}</button></div>路<span v-if="!again && g.outlets.length" :class="TIP">建议 · 按流量计名称</span></div>
