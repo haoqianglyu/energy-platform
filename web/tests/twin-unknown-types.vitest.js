@@ -52,10 +52,10 @@ test.each(['h', 'v'])('混合站 2D（orient=%s）：冷机 / 冷却塔 / 分集
     expect(node.find('.tw-card').exists(), id).toBe(true)
     expect(g.nodes.get(id).w, id).toBeGreaterThan(60)   // 按卡片占位，不是 80 × 60 的空位
   }
-  const ch = w.findAll('.tw-node').find((n) => n.find('.tw-tag').exists() && n.find('.tw-tag').text() === 'CH-1')
-  const rows = ch.findAll('.tw-lbl:not(.tw-card-name) title').map((t) => t.text())
+  const ch = w.findAll('.tw-node').find((n) => n.find('.tw-tag').exists() && n.attributes('aria-label')?.includes('CH-1'))
+  const rows = ch.findAll('.tw-lbl title').map((t) => t.text())
   expect(rows).toEqual(['冷冻出水', '运行状态'])                 // 冷机同水泵：另起一行运行状态
-  expect(w.text()).toContain('无测点')
+  expect(w.findAll('.tw-node.st-nopoint rect.tw-tile.dashed').length).toBeGreaterThan(0)   // 没接数据的：虚线框，不逐个写
 })
 
 // happy-dom 没有 2D canvas：给贴图画布一个什么都不做的 context

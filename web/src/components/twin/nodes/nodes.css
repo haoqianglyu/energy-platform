@@ -3,11 +3,11 @@
 .tw-canvas{border-radius:10px;padding:8px;background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px);background-size:20px 20px}
 .tw2d text,.tsc text{font-family:var(--font-sans);font-size:12px;fill:var(--tw-ink)}
 /* 编辑器里转成竖着的图元：文字在右边，去下一台的管道可能从字上过，给字描一圈底色 */
-.tw-turned text:not(.tw-inst):not(.tw-chip-t){stroke:var(--tw-bg);stroke-width:3px;stroke-linejoin:round;paint-order:stroke}
+.tw-turned text:not(.tw-inst){stroke:var(--tw-bg);stroke-width:3px;stroke-linejoin:round;paint-order:stroke}
 /* 图元：浅底圆角卡片 + 1.5 px 淡影；离线 / 无测点虚线，离线整体变淡 */
 .tw-tile{fill:var(--tw-tile);stroke:var(--tw-line);stroke-width:1.25}
 .tw-tile.dashed{stroke-dasharray:4 3;fill:var(--tw-tile-dim)}
-.tw-tile.al-critical{stroke:var(--st-crit);stroke-width:1.5}.tw-tile.al-warning{stroke:var(--st-warn);stroke-width:1.5}.tw-tile.al-info{stroke:var(--st-info);stroke-width:1.5}
+.tw-tile.al-critical{stroke:var(--st-crit);stroke-width:2}.tw-tile.al-warning{stroke:var(--st-warn);stroke-width:2}
 .tw-lift{fill:var(--tw-lift)}
 .tw-well{fill:var(--tw-well)}
 .tw-seam{stroke:var(--tw-line);stroke-width:1;opacity:.55;fill:none}
@@ -17,23 +17,22 @@
 .tw-halo{opacity:.1}.tw-sev-critical .tw-halo,.tw-halo.tw-sev-critical{fill:var(--st-crit)}.tw-halo.tw-sev-warning{fill:var(--st-warn)}.tw-halo.tw-sev-info{fill:var(--st-info)}
 .tw-badge.tw-sev-critical{fill:var(--st-crit)}.tw-badge.tw-sev-warning{fill:var(--st-warn)}.tw-badge.tw-sev-info{fill:var(--st-info)}
 .tw-badge-ink{stroke:#fff;stroke-width:1.8;stroke-linecap:round;fill:none}
-/* 文字：名称 12 半粗、位号 10 等宽小框、读数等宽半粗、单位 10 次要色、状态字 11 */
-.tw2d .tw-tag{font-weight:600}
-.tw-chip{fill:var(--tw-chip);stroke:var(--tw-chip-line);stroke-width:1}
-.tw2d .tw-chip-t{font:500 10px var(--font-mono);fill:var(--tw-ink2)}
-.tw2d .tw-val{font:600 13px var(--font-mono);font-variant-numeric:tabular-nums}
-.tw2d .tw-val.big{font-size:17px;letter-spacing:-.02em}
+/* 文字：名称 13 半粗、读数 18（空压机 20）等宽数字、单位和状态字 12。图上不出小于 12 的字（tests/e2e 的 twinCheck 量） */
+.tw2d .tw-tag{font-size:13px;font-weight:600}
+.tw2d .tw-mini-t{font-size:12px;fill:var(--tw-ink2)}
+.tw2d .tw-val{font:600 18px var(--font-sans);font-variant-numeric:tabular-nums}
+.tw2d .tw-val.big{font-size:20px}.tw2d .tw-val.sm{font-size:15px}
+.tw2d .tw-est{fill:var(--tw-muted);font-weight:400}
+.tw2d .tw-note{font-size:12px;fill:var(--tw-muted)}
 .tw2d .tw-val.dim{fill:var(--tw-muted)}
-.tw2d .tw-unit,.tw2d .tw-unit tspan{font:400 10px var(--font-sans);fill:var(--tw-muted)}
-.tw2d .tw-st{font-size:11px;fill:var(--tw-ink2)}
+.tw2d .tw-unit,.tw2d .tw-unit tspan{font:400 12px var(--font-sans);fill:var(--tw-muted)}
+.tw2d .tw-st{font-size:12px;fill:var(--tw-ink2)}
 .tw2d .tw-st.st-stop,.tw2d .tw-st.st-offline,.tw2d .tw-st.st-nopoint{fill:var(--tw-muted)}
 .tw2d .tw-st.tw-al{fill:var(--tw-crit-ink);font-weight:600}.tw2d .tw-st.tw-al.tw-sev-warning{fill:var(--ui-warning-ink)}.tw2d .tw-st.tw-al.tw-sev-info{fill:var(--tw-ink2)}
-.tw2d .tw-tick{font:400 8.5px var(--font-mono);fill:var(--tw-muted)}
-.tw2d .tw-inst{font:600 9.5px var(--font-mono);fill:var(--tw-ink2)}.tw2d .tw-inst.sm{font-weight:400;font-size:8.5px}
-.tw2d .tw-lbl{font-size:11px;fill:var(--tw-muted)}
+.tw2d .tw-inst{font:600 12px var(--font-mono);fill:var(--tw-ink2)}
+.tw2d .tw-lbl{font-size:12px;fill:var(--tw-muted)}
 .tw2d .tw-val-s{font:500 12px var(--font-mono);font-variant-numeric:tabular-nums}
 .tw2d .tw-val-s.tw-bad{fill:var(--tw-crit-ink)}
-.tw2d .tw-kb-t{font-size:10px;fill:var(--tw-ink2)}.tw-kb-r{fill:none;stroke:var(--tw-chip-line)}.tw-kb-r.sim{stroke-dasharray:3 2}
 /* 状态色（只表示状态）：实心 / 描边 / 符号线 */
 .st-run{--s:var(--st-good)}.st-stop,.st-offline,.st-nopoint,.st-unknown{--s:var(--st-off)}.st-alarm{--s:var(--st-crit)}.st-warn{--s:var(--st-warn)}.st-meas{--s:var(--tw-ink2)}.st-none{--s:var(--tw-line)}
 .tw-accent{fill:var(--s)}.tw-accent.st-meas,.tw-accent.st-{fill:var(--tw-line)}

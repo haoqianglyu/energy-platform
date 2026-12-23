@@ -151,7 +151,7 @@ describe('右栏绑点位', () => {
     $('twin-save').click(); await settle()
     expect(api.twinSaveDraft.mock.calls[0][2].bindings).toEqual({ f2: { dp: 'ai8-01:dp_f2' } })
     $('twin-undo').click(); await settle()
-    expect(row('dp').dataset.state).toBe('missing'); expect(seen('f2')).toContain('无测点')
+    expect(row('dp').dataset.state).toBe('missing'); expect(seen('f2')).not.toMatch(/\d/)
   })
   test('自动绑上的带「自动」；解除后写无测点，再恢复自动；Esc 关下拉、不取消选中', async () => {
     await open('/projects/21/twin?select=c1')

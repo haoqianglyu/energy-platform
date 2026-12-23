@@ -335,7 +335,11 @@ const chillerAuto = (lay) => {
   const on = lay.devices.filter((d) => d.device && d.view !== '3d'), at = Object.fromEntries(on.map((d, i) => [d.id, [160 + (i % 5) * 260, 110 + Math.floor(i / 5) * 190]]))
   return { ...lay, title: '1 号冷站', devices: on, links: [], topology: { pipes: [], power: [], comm: [] }, view2d: { nodes: at, size: [1400, 790] }, scene: {} }
 }
+// 'json' = 画 localStorage['newco.mock.twinJson'] 里的 { layout, live }（改前改后截图比对用）
+const twinJson = () => { if (twinBoard() !== 'json') return null; try { return JSON.parse(localStorage.getItem('newco.mock.twinJson')) } catch { return null } }
 export function mockTwinLayout() {
+  const own = twinJson()
+  if (own) return own.layout
   if (chillerTwin && twinBoard() === 'chillerAuto') return chillerAuto(structuredClone(chillerTwin.layout))
   if (chillerTwin && twinBoard() === 'chiller') return structuredClone(chillerTwin.layout)
   const lay = mockTwinLayoutBase(), k = twinBoard(), n = +(k.match(/^c(\d)$/)?.[1] || 0)
@@ -378,6 +382,8 @@ function mockTwinLayoutBase() {
   }
 }
 export function mockTwinLive() {
+  const own = twinJson()
+  if (own) return { station_id: 1, status: 'active', ...own.live }
   if (chillerTwin && twinBoard().startsWith('chiller')) return { station_id: 1, status: 'active', ...structuredClone(chillerTwin.live), ts: new Date().toISOString() }
   const t = Date.now() / 1000
   const p = 0.66 + 0.06 * Math.sin(t / 30)

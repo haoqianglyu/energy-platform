@@ -64,9 +64,11 @@ test.each(Object.keys(SITES).flatMap((s) => ['h', 'v'].map((o) => [s, o])))('①
     const box = g.nodes.get(id)
     for (const t of node.findAll('text.tw-al')) {
       const [ox, oy] = offset(t.element), x = ox + +(t.attributes('x') || 0), y = oy + +(t.attributes('y') || 0)
-      const txt = t.text().replace(t.find('title').text(), '')
+      // 横卡右上角的「告警」右对齐，原因在右下的 .tw-note（按卡内宽截断）；其余的告警行左对齐、行首有图标
+      if (t.attributes('text-anchor') === 'end') { expect(x - tw(t.text()), `${id} 左`).toBeGreaterThanOrEqual(-box.w / 2); expect(x + 13, `${id} 右`).toBeLessThanOrEqual(box.w / 2); n++; continue }
+      const txt = t.text().replace(t.find('title').exists() ? t.find('title').text() : '', '')
       expect(x - 12, `${id} 左`).toBeGreaterThanOrEqual(-box.w / 2)
-      expect(x + tw(txt, 11), `${id} 右`).toBeLessThanOrEqual(box.w / 2)
+      expect(x + tw(txt), `${id} 右`).toBeLessThanOrEqual(box.w / 2)
       expect(y - 11, `${id} 上`).toBeGreaterThanOrEqual(-box.h / 2)
       expect(y + 3, `${id} 下`).toBeLessThanOrEqual(box.h / 2)
       n++
@@ -104,7 +106,7 @@ test('③ 状态不出英文：后端给的 UNKNOWN 显示「状态未知」（2
   }
 })
 
-test('⑤ 五种状态：颜色（st-* 类）+ 形状（实心圆 / 空心环 / 三角 / 圆 + 斜杠 / 虚线环）+ 文字；离线、无测点虚线框，离线整体变淡', async () => {
+test('⑤ 四种状态：颜色（st-* 类）+ 形状（实心圆 / 空心环 / 三角 / 圆 + 斜杠）+ 文字；没接数据的只写名字、虚线框', async () => {
   const S = [['LOAD', '运行加载', 'run'], ['STOP', '停机', 'stop'], ['FAULT', '故障', 'alarm'], ['OFFLINE', '离线', 'offline']]
   const layout = { devices: [...S.map(([s], i) => ({ id: `c${i}`, type: 'compressor', tag: `C-0${i}`, name: `${i}# 空压机`, has_points: true })), { id: 'f1', type: 'filter', tag: 'F-01', name: '过滤器' }],
     links: [...S.map((_, i) => [`c${i}`, 'f1'])] }
@@ -119,12 +121,12 @@ test('⑤ 五种状态：颜色（st-* 类）+ 形状（实心圆 / 空心环 / 
     expect(n.find(`.tw-ic.st-${st} ${SHAPE[st]}`).exists(), st).toBe(true)
     expect(n.find('rect.tw-tile').classes('dashed'), st).toBe(st === 'offline')
   })
-  expect(node('c0').text()).toContain('运行 · 加载')
+  expect(node('c0').text()).toContain('加载')
   expect(node('c3').classes()).toContain('st-offline')   // CSS：.tw-node.st-offline{opacity:.75}
-  const f = node('f1')   // 没有实时数据、本来就没有测点：无测点（虚线环 + 虚线框），不是「状态未知」
-  expect(f.find('.tw-ic.st-nopoint circle.r.d').exists()).toBe(true)
+  const f = node('f1')   // 没有实时数据、本来就没有测点：虚线框 + 名字，不逐个写「无测点」，也不是「状态未知」
+  expect(f.find('.tw-ic').exists()).toBe(false)
   expect(f.find('rect.tw-tile').classes()).toContain('dashed')
-  expect(f.text()).toContain('无测点')
+  expect(f.text()).toBe('过滤器')
   const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
   expect(css).toMatch(/\.tw-node\.st-offline\{opacity:\.75\}/)
   expect(css).toMatch(/prefers-reduced-motion:reduce\)\{\.tsc-flow,\.tw-halo,\.tw-imp\{animation:none!important\}/)   // 系统减少动态效果：管道流动、告警光晕、泵叶轮都不动
@@ -194,7 +196,8 @@ function alarmHits(wr) {
   for (const node of wr.findAll('.tw-node')) {
     const [nx, ny] = pos(node), id = node.attributes('data-id')
     for (const t of node.findAll('text.tw-al')) {
-      const [ox, oy] = offset(t.element), tx = t.text().replace(t.find('title').text(), ''), tw0 = tw(tx, 11) + 12
+      if (t.attributes('text-anchor') === 'end' && t.element.closest('.tw-node').querySelector('.tw-note, .tw-accent') && !t.find('title').exists()) { n++; continue }   // 横卡里的「告警」在卡内
+      const [ox, oy] = offset(t.element), tx = t.text().replace(t.find('title').exists() ? t.find('title').text() : '', ''), tw0 = tw(tx) + 12
       const box = { x: nx + ox + +(t.attributes('x') || 0) - 12 + tw0 / 2, y: ny + oy + +(t.attributes('y') || 0) - 4, w: tw0, h: 12 }
       for (const b of tiles) if (b.id !== id && hit(box, b)) out.push(`${id}→${b.id}`)
       n++
@@ -214,7 +217,7 @@ test('① 负例：把冷冻泵挪到流量计 FM 右上，泵的告警行横穿
   const { layout } = read('tests/fixtures/twin-chiller-01.json')
   const [fx, fy] = layout.view2d.nodes.fmchw
   const lay = { ...layout, view2d: { ...layout.view2d, nodes: { ...layout.view2d.nodes, chwp1: [fx + 110, fy - 22, -90] } } }
-  w = mount(TwinSchematic2D, { props: { layout: lay, live: alarmed(lay) } })
+  w = mount(TwinSchematic2D, { props: { layout: lay, live: { devices: { ...alarmed(lay).devices, chwp1: { ...alarmed(lay).devices.chwp1, alarm: { severity: 'critical', title: LONG } } } } } })
   await flushPromises()
   const r = alarmHits(w)
   expect(r.circles).toBeGreaterThan(1)
@@ -282,7 +285,7 @@ test('Opus 建议 2 / ③：UNKNOWN 有自己的形状（灰底「?」），不�
   const c = w.find('.tw-node.tw-t-compressor')
   expect(c.classes()).toContain('st-unknown')
   expect(c.find('rect.tw-tile').classes()).not.toContain('dashed')
-  expect(c.find('.tw-ic.st-unknown text.q').text()).toBe('?')
+  expect(c.find('.tw-ic.st-unknown path.q').exists()).toBe(true)
   expect(c.find('.tw-ic .r.d').exists()).toBe(false)
   w.unmount()
   const ch = CH().layout
@@ -335,25 +338,25 @@ test('强哥 A3：泵是蜗壳 + 切向出口 + 六片叶轮，叶片按状态�
   const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
   expect(css).toMatch(/st-run \.tw-imp\{animation:tw-spin/)
 })
-test('强哥 A4 / Opus 建议 6 / 第 2 轮 4：长名字先让名称独占一行（位号挪到状态行）；还放不下折两行；两行还放不下才省略，悬停看全文', async () => {
+test('长名字：横卡单行省略、悬停看全文；罐 / 过滤器的标签块折两行，两行还放不下才省略', async () => {
   const base = SITES['st-demo-01']
-  const mid = '3# 螺杆空压机（备用）', two = '3# 螺杆空压机（备用，夜班专用）', huge = '3# 螺杆空压机（备用，2019 年大修后改为变频，夜班和节假日专用）'
-  for (const [nm, lines, cut] of [[mid, 1, false], [two, 2, false], [huge, 2, true]]) {
-    const layout = { ...base, devices: base.devices.map((d) => (d.tag === 'C-03' ? { ...d, name: nm } : d)) }
-    w = mount(TwinProcess2D, { props: { layout, live: alarmed(layout), orient: 'h' } })
+  const mid = '3# 螺杆空压机（备用）', huge = '3# 螺杆空压机（备用，2019 年大修后改为变频，夜班和节假日专用）'
+  const draw = async (id, name) => {
+    const layout = { ...base, devices: base.devices.map((d) => (d.id === id ? { ...d, name } : d)) }
+    w?.unmount(); w = mount(TwinProcess2D, { props: { layout, live: alarmed(layout), orient: 'h' } })
     await flushPromises()
-    const n = w.findAll('.tw-node').find((x) => x.text().includes('C-03'))
-    const names = n.findAll('text.tw-tag').map((t) => t.text().replace(t.find('title').exists() ? t.find('title').text() : '', ''))
-    expect(names, nm).toHaveLength(lines)
-    if (!cut) expect(names.join('')).toBe(nm)
-    else { expect(names[1]).toMatch(/…$/); expect(n.find('text.tw-tag title').text()).toBe(huge) }
-    for (const t of names.slice(1)) expect(t[0]).not.toMatch(/[，。、）]/)
-    expect(n.findAll('.tw-chip-t').map((t) => t.text())).toContain('C-03')
-    // 折行后告警行仍在本设备占位里（占位加高了）
-    const g = layout2D(layout, 'h'), box = g.nodes.get(n.attributes('data-id')), t = n.find('text.tw-al')
-    expect(offset(t.element)[1] + 3).toBeLessThanOrEqual(box.h / 2)
-    w.unmount(); w = null
+    const n = w.find(`.tw-node[data-id="${id}"]`)
+    return { n, box: layout2D(layout, 'h').nodes.get(id), names: n.findAll('text.tw-tag').map((t) => t.text().replace(t.find('title').exists() ? t.find('title').text() : '', '')) }
   }
+  for (const nm of [mid, huge]) {
+    const { n, names } = await draw('c3', nm)
+    expect(names).toHaveLength(1); expect(names[0]).toMatch(/^3# .*…$/)
+    expect(n.find('text.tw-tag title').text()).toBe(nm)
+  }
+  const { n, box, names } = await draw('f1', huge)
+  expect(names).toHaveLength(2); expect(names[1]).toMatch(/…$/); expect(names[1][0]).not.toMatch(/[，。、）]/)
+  const t = n.find('text.tw-al')
+  expect(offset(t.element)[1] + 3).toBeLessThanOrEqual(box.h / 2)   // 折行后告警行仍在本设备占位里（占位加高了）
   expect(wrapName('冷冻水泵（一号，备用）', tw('冷冻水泵（一号') + 1)[1][0]).not.toMatch(/[，。、）]/)   // 折行不把标点留在行首
   expect(wrapName('精密过滤器（除油，0.01 μm）', tw('精密过滤器（除油，0.') + 1)[1]).toBe('0.01 μm）')   // 在「，」后断，不把数字拆开
   expect(wrapName('3# 螺杆空压机（备用，夜班和节假日专用）', tw('3# 螺杆空压机（备用，夜班和') + 1)).toEqual(['3# 螺杆空压机（备用，', '夜班和节假日专用）'])   // 第 3 轮 6：优先在「，、 空格」处断

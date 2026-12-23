@@ -232,7 +232,7 @@ describe('版本记录翻页 / 不叠加时的样子 / 状态条口径', () => {
     await tab()
     const draw = $('twin-preview').querySelector('.tw2d-wrap')
     expect($('twin-preview').textContent).toContain('草稿不显示实时读数'); expect(draw.textContent).not.toContain('状态未知')
-    expect(draw.textContent).toContain('无测点')   // 本来没测点的过滤器 / 冷干机照样写
+    expect(draw.querySelectorAll('.tw-node.st-nopoint rect.tw-tile.dashed').length).toBeGreaterThan(0)   // 本来没测点的过滤器 / 冷干机照样是虚线框
   })
   test('状态条的上图台数写明是客户看到的那一版（和「问题（草稿）」分开说）', async () => {
     await tab()

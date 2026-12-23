@@ -1,71 +1,48 @@
 <script setup>
-// 图元外的标签块（界面设计 3.3）：名称 + 位号小框 / 读数（+ 数据性质）/ 状态行，行距 17。
-// 有告警时状态行换成「告警级别 · 原因」（红、半粗），按 w 截断不出占位框；全文在悬停提示（title）、读屏标签和点开后的侧栏里。
-// fit：状态行也按 w 截断（过滤器绑了点以后会有「离线（数据中断 125 s）」这类长状态字）。
-//      和挪下来的位号一起放不下时不写位号（位号在侧栏里）；给了 st 的是读数，一个字都不截
-// at：第一行基线位置；a：start | middle | end；w：最宽多少（不超出本设备的占位框，告警行就不会压到别的设备）
+// 图元外的标签块：名称 / 读数 / 状态行。位号、数据性质不上图（在侧栏里），估算的数前面加「≈」；没接数据的不写状态（虚线框 + 图例说一次）。
+// 有告警时状态行换成「告警级别 · 原因」（半粗），按 w 截断不出占位框；全文在悬停提示（title）、读屏标签和点开后的侧栏里。
+// fit：状态行也按 w 截断；wrap = false：名字只写一行（字写在图元上方，折行会压到图元）；给了 st 的是读数，一个字都不截。
+// at：第一行基线位置；a：start | middle | end；w：最宽多少（不超出本设备的占位框，字就不会压到别的设备）
 import { computed } from 'vue'
 import StateIcon from '../StateIcon.vue'
 import { fmtVal, tw, stText, SEV_NAME } from '../../../twin/state.js'
-import { simStation } from '../../../twin/sim.js'
-import { K, stLabel, fitText, fitState, wrapName } from './common.js'
+import { stLabel, fitText, fitState, wrapName, nameOf, estMark, unitOf } from './common.js'
 
+const FS = 13, VS = 18
 const p = defineProps({ x: { type: Object, required: true }, at: { type: Array, default: () => [0, 0] }, a: { type: String, default: 'middle' }, w: { type: Number, default: 140 },
-  name: { type: String, default: undefined }, tag: { type: String, default: undefined }, val: Boolean, kind: Boolean, st: { type: String, default: undefined }, fit: Boolean, unit: String, al: { type: Boolean, default: true } })
+  name: { type: String, default: undefined }, val: Boolean, wrap: { type: Boolean, default: true }, st: { type: String, default: undefined }, fit: Boolean, al: { type: Boolean, default: true } })
 const off = (tot) => p.at[0] - (p.a === 'middle' ? tot / 2 : p.a === 'end' ? tot : 0)
 const rows = computed(() => {
-  // 窄手机（x.n.narrow，计划 §9.3 第 2 条）：放不下时读数行先去掉「实测」等数据性质徽标，状态行按宽度截断（…）；字号不变。不窄时照旧
-  const x = p.x, out = [], narrow = !!x.n?.narrow
-  const tag0 = p.tag ?? x.dev.tag ?? ''
-    // 名称就是设备编码（库里没起名，如 c1）时不写，只留位号
-  const nm = p.name ?? ([x.dev.id, x.dev.device].includes(x.dev.name) && tag0 ? '' : x.dev.name || '')
-  // 窄手机：名称和位号一行放不下时不写位号（不挪到状态行去挤状态字；位号在侧栏里）
-  const tag = narrow && nm && tag0 && tw(nm) + 5 + tw(tag0, 10) + 10 > p.w ? '' : tag0, cw = tag ? tw(tag, 10) + 10 : 0
-  // 长名字：名称和位号一行放不下时，名称独占一行（用满宽度），位号挪到状态 / 告警行行首；还放不下才省略，悬停看全文
-  const split = !!(nm && tag && tw(nm) + 5 + cw > p.w)
-  // 占位给了折行（x.n.wrap）且名称独占一行也放不下：折两行（不把标点留在行首），两行还放不下才省略
-  const two = split && x.n?.wrap && tw(nm) > p.w ? wrapName(nm, p.w) : null
-  const name = two ? two[0] : fitText(nm, p.w - (cw && !split ? cw + 5 : 0)), cut = two ? two.join('') !== nm : name !== nm
-  if (name || tag) { const t2 = split ? '' : tag, c2 = split ? 0 : cw, nw = name ? tw(name) : 0, tot = nw + (name && c2 ? 5 : 0) + c2; out.push({ k: 'n', x0: off(tot), name, tag: t2, cw: c2, cx: tot - c2, full: cut ? nm : '' }) }
-  if (two?.[1]) out.push({ k: 'n2', x0: off(tw(two[1])), name: two[1], tag: '', cw: 0, cx: 0, full: cut ? nm : '' })
-  const t0 = p.st ?? stText(stLabel(x.v.label)), iw = x.v.st ? 12 : 0   // iw：行首图标
-  const lead = split && !(p.fit && !(x.alarm && p.al) && cw + 6 + iw + tw(t0, 11) > p.w) ? cw + 6 : 0   // 挪下来的位号小框占的宽度
-  if (p.val && x.pv) {
-    const v = fmtVal(x.pv), u = p.unit ?? x.pv.unit ?? '', vw = tw(v, 13)
-    let kt = p.kind ? K(x.pv.kind || 'measured') : ''
-    let tot = vw + (u ? 3 + tw(u, 10) : 0) + (kt ? 8 + tw(kt, 10) + 8 : 0)
-    if (narrow && kt && tot > p.w) { tot -= 8 + tw(kt, 10) + 8; kt = '' }
-    out.push({ k: 'v', x0: off(tot), v, u, vw, kt, kx: tot - (kt ? tw(kt, 10) + 8 : 0), dim: x.pv.value == null })
+  const x = p.x, out = [], narrow = !!x.n?.narrow, nm = p.name ?? nameOf(x.dev)
+  let y = 0
+  const push = (r, gap) => { if (out.length) y += gap; out.push({ ...r, y }) }
+  // 占位给了折行（x.n.wrap）且一行放不下：折两行（不把标点留在行首）；还放不下才省略
+  const two = p.wrap && x.n?.wrap && tw(nm, FS) > p.w ? wrapName(nm, p.w, FS) : null
+  const name = two ? two[0] : fitText(nm, p.w, FS), cut = two ? two.join('') !== nm : name !== nm
+  if (name) push({ k: 'n', x0: off(tw(name, FS)), t: name, full: cut ? nm : '' }, 0)
+  if (two?.[1]) push({ k: 'n2', x0: off(tw(two[1], FS)), t: two[1], full: cut ? nm : '' }, 16)
+  if (p.val && x.pv?.value != null && x.v.st !== 'nopoint') {
+    const v = fmtVal(x.pv), u = unitOf(x.pv), est = estMark(x.pv)
+    push({ k: 'v', x0: off(tw(v, VS) + (est ? 13 : 0) + (u ? 4 + tw(u) : 0)), v, u, est }, 20)
   }
-  if (x.alarm && p.al) {
-    const full = `${SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12 - lead)
-    out.push({ k: 'a', x0: off(lead + tw(t, 11) + 12), t, full, sev: x.alarm.severity, lead, tag, cw })
-  } else if (!x.alarm || p.st !== '') {
-    const t = p.fit ? (p.st ? t0 : fitState(t0, p.w - lead - iw)) : narrow ? fitText(t0, p.w - lead - iw, 11) : t0
-    if (t || lead) out.push({ k: 's', x0: off(lead + (t ? tw(t, 11) + iw : -6)), t, full: p.fit && t !== t0 ? t0 : '', st: x.v.st, lead, tag, cw })
-  } else if (lead) {
-    out.push({ k: 's', x0: off(cw), t: '', lead, tag, cw })
+  const iw = x.v.st ? 12 : 0   // 行首图标
+  if (x.alarm?.severity === 'info' && p.al) push({ k: 'a', x0: off(36), t: '提示', full: x.alarm.title || '提示', sev: 'info' }, 18)   // 提示级：只标一下，原因在侧栏里
+  else if (x.alarm && p.al) {
+    const full = `${SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12)
+    push({ k: 'a', x0: off(tw(t) + 12), t, full, sev: x.alarm.severity }, 18)
+  } else if ((!x.alarm || p.st !== '') && (p.st || x.v.st !== 'nopoint')) {
+    const t0 = p.st ?? stText(stLabel(x.v.label)), t = p.fit ? (p.st ? t0 : fitState(t0, p.w - iw)) : narrow ? fitText(t0, p.w - iw) : t0
+    if (t) push({ k: 's', x0: off(tw(t) + iw), t, full: p.fit && t !== t0 ? t0 : '', st: x.v.st }, 18)
   }
   return out
 })
 </script>
 
 <template>
-  <g v-for="(r, i) in rows" :key="r.k" :transform="`translate(${r.x0},${at[1] + i * 17})`">
-    <template v-if="r.k === 'n' || r.k === 'n2'">
-      <text v-if="r.name" class="tw-tag"><title v-if="r.full">{{ r.full }}</title>{{ r.name }}</text>
-      <g v-if="r.tag" :transform="`translate(${r.cx},0)`"><rect class="tw-chip" y="-10.5" :width="r.cw" height="15" rx="4" /><text class="tw-chip-t" :x="r.cw / 2" text-anchor="middle">{{ r.tag }}</text></g>
-    </template>
-    <template v-else-if="r.k === 'v'">
-      <text class="tw-val" :class="{ dim: r.dim }">{{ r.v }}<tspan v-if="r.u" class="tw-unit" dx="3">{{ r.u }}</tspan></text>
-      <g v-if="r.kt" :transform="`translate(${r.kx},0)`"><rect class="tw-kb-r" :class="{ sim: simStation }" y="-10" :width="r.kt.length * 10 + 8" height="14" rx="3" /><text class="tw-kb-t" x="4" y="0.5">{{ r.kt }}</text></g>
-    </template>
-    <template v-else>
-      <g v-if="r.lead"><rect class="tw-chip" y="-10.5" :width="r.cw" height="15" rx="4" /><text class="tw-chip-t" :x="r.cw / 2" text-anchor="middle">{{ r.tag }}</text></g>
-      <g :transform="r.lead ? `translate(${r.lead},0)` : undefined">
-        <template v-if="r.k === 'a'"><StateIcon :sev="r.sev" :x="4" :y="-4" /><text class="tw-st tw-al" :class="`tw-sev-${r.sev}`" x="12"><title>{{ r.full }}</title>{{ r.t }}</text></template>
-        <template v-else-if="r.t"><StateIcon v-if="r.st" :st="r.st" :x="4" :y="-4" /><text class="tw-st" :class="`st-${r.st}`" :x="r.st ? 12 : 0"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text></template>
-      </g>
-    </template>
+  <g v-for="r in rows" :key="r.k" :transform="`translate(${r.x0},${at[1] + r.y})`">
+    <text v-if="r.k === 'n' || r.k === 'n2'" class="tw-tag"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text>
+    <text v-else-if="r.k === 'v'" class="tw-val"><tspan v-if="r.est" class="tw-est">≈</tspan>{{ r.v }}<tspan v-if="r.u" class="tw-unit" dx="4">{{ r.u }}</tspan></text>
+    <template v-else-if="r.k === 'a'"><StateIcon :sev="r.sev" :x="4" :y="-4" /><text class="tw-st tw-al" :class="`tw-sev-${r.sev}`" x="12"><title>{{ r.full }}</title>{{ r.t }}</text></template>
+    <template v-else><StateIcon v-if="r.st" :st="r.st" :x="4" :y="-4" /><text class="tw-st" :class="`st-${r.st}`" :x="r.st ? 12 : 0"><title v-if="r.full">{{ r.full }}</title>{{ r.t }}</text></template>
   </g>
 </template>

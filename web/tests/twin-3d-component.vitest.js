@@ -186,8 +186,9 @@ test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状�
     expect(sb.find('.tws-state').text(), `侧栏 ${id}`).toContain(text)
     // 2D 图元
     const node = p2.find(`[data-id="${id}"]`)
-    expect(node.find('.tw-ic').classes(), `2D ${id}`).toContain(`st-${st}`)
-    expect(node.text() + node.attributes('aria-label'), `2D ${id}`).toContain(text)
+    if (st === 'nopoint') expect(node.find('rect.tw-tile').classes(), `2D ${id}`).toContain('dashed')   // 没接数据的不逐个写状态：虚线框，图例里说一次
+    else expect(node.find('.tw-ic').classes(), `2D ${id}`).toContain(`st-${st}`)
+    expect(node.text().replace(/加载|卸载/, '运行 · $&') + node.attributes('aria-label'), `2D ${id}`).toContain(text)
     // 图例（3D 和 2D 两种挂法）：同一个图标形状、同一套类别文字；图形和 3D 标签里的那个一模一样
     const shape = (e) => e.innerHTML.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').trim()
     for (const [k, lg] of [['3D', lg3], ['2D', lg2]]) {

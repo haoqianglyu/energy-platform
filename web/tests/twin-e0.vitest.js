@@ -121,7 +121,7 @@ test('固化后的空压站（单元断言）：信息卡在图内且位置等�
   expect(w.find('.tw-drop').text()).toContain('处理段压降 0.061 MPa')
   const f = frame2D(lay)
   expect(w.find('svg.tsc').attributes('viewBox')).toBe(`0 0 ${f.w} ${f.h}`)
-  expect(w.find('svg.tsc').attributes('style')).toBe(`min-width: ${f.w * 11 / 12}px;`)   // 单独用（不经 TwinProcess2D）时照旧自己横滑
+  expect(w.find('svg.tsc').attributes('style')).toBe(`min-width: ${f.w}px;`)   // 单独用（不经 TwinProcess2D）时照旧自己横滑
 })
 
 test('现有冷站：信息卡仍在图上方一排、泵仍是圆形、视窗仍按内容（不按整幅）', async () => {
