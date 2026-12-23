@@ -89,6 +89,8 @@ describe('绑点位纯函数', () => {
     expect(a).toMatchObject({ state: 'NO_POINT', values: [], alarm: { title: 'x' } })
     expect(pv(OV({ c1: { energy: 'meter-c1:energy_imp_kwh' } })).ids).toEqual([])
     expect(pv(OV({ ws: { flow: 'fm-01:flow_m3h' } })).live.devices.ws).toMatchObject({ state: 'MEASURED', values: [{ value: 1260.4 }] })
+    const u = (unit) => pv(OV({ ws: { flow: 'fm-01:flow_m3h' } }), LIB.points.map((p) => (p.key === 'flow_m3h' ? { ...p, unit } : p))).live.devices.ws.values[0].unit
+    expect([u('m³/min'), u('m³/h'), u('')]).toEqual(['m³/min', 'm³/h', 'm³/h'])   // 预览也按测点自己的单位写
   })
 })
 
