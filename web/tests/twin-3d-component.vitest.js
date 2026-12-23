@@ -57,10 +57,27 @@ test('两路以上出口：第 2 路起挨着第 1 路并排放在管尾，不�
 test('支路上串着过滤器、车间上挂着件：第 2 路照样并排放，件跟着车间走', async () => {
   const L = read('tests/fixtures/twin-out4.json').layout, id = (n) => L.devices.find((d) => d.name === n).id, b = id('B 车间'), P = L.topology.pipes, i = P.findIndex((p) => p.pb[0] === b), f = L.devices.find((d) => d.name === '前置过滤')
   const pipe = (n, x, y) => ({ id: n, from: x.join(':'), to: y.join(':'), medium: 'air', a: x, b: y, pa: x, pb: y, kind: 'pipe' }), from = P[i].pa
-  P.splice(i, 1, pipe('z1', from, ['zf', 'in']), pipe('z2', ['zf', 'out'], [b, 'a'])); L.devices.push({ ...structuredClone(f), id: 'zf', name: '支路过滤' }, { ...structuredClone(f), id: 'zo', name: '墙上的件' })
-  L.scene = { ...L.scene, placement: { ...L.scene?.placement, zo: { on: b } } }
+  P.splice(i, 1, pipe('z1', from, ['zf', 'in']), pipe('z2', ['zf', 'out'], [b, 'a']), { ...pipe('z3', [b, 'b'], ['zo', 'in']), kind: 'direct' }); L.devices.push({ ...structuredClone(f), id: 'zf', name: '支路过滤' }, { ...structuredClone(f), id: 'zo', name: '墙上的件' })
   const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined(); const at = (k) => S.plant.devices.get(k).holder.position, a = at(id('A 车间'))
   expect(at(b).x).toBeCloseTo(a.x, 3); expect(Math.abs(at(b).z - a.z)).toBeCloseTo(1.1, 3); for (const k of ['zf', 'zo']) expect([k, S.plant.issues.some((m) => m.startsWith(`${k}：没有摆放信息`))]).toEqual([k, false])
+  const mid = (k) => S.plant.devices.get(k).box.getCenter(new THREE.Vector3()), B = mid(b); for (const k of ['zo','zf']) { expect(Math.abs(mid(k).z - B.z)).toBeLessThan(0.3); expect(Math.abs(mid(k).x - B.x)).toBeLessThan(2.5) }
+})
+test('出口并排放时，总管的标签靠进气那头；手工摆的站锚点不动', async () => {
+  const L = read('tests/fixtures/twin-out4.json').layout, { S } = await mount3d(L), P = S.plant, h = P.devices.get('hdr'), port = (k) => h.holder.localToWorld(h.model.ports[k].pos.clone())
+  expect(h.anchor.distanceTo(port('a'))).toBeLessThan(h.anchor.distanceTo(port('b')) * 0.4)
+  const one = structuredClone(L), gone = one.devices.filter((d) => /^(B 车间|C 线|D 线)$/.test(d.name)).map((d) => d.id); one.devices = one.devices.filter((d) => !gone.includes(d.id)); one.topology.pipes = one.topology.pipes.filter((p) => !gone.includes(p.pb[0]))
+  const { S: S1 } = await mount3d(one), h1 = S1.plant.devices.get('hdr'), p1 = (k) => h1.holder.localToWorld(h1.model.ports[k].pos.clone()); expect(h1.anchor.distanceTo(p1('a')) / h1.anchor.distanceTo(p1('b'))).toBeCloseTo(1, 1)   // 只有一路：照旧在中间
+})
+test('镜头点名的没接数据的设备照出标签；自动摆的站标签少盖自己那台，手工摆的不变', async () => {
+  const L = read('tests/fixtures/twin-out4.json').layout, { S } = await mount3d(L), id = L.devices.find((d) => d.name === '前置过滤').id, lb = S.labels.get(id), run = () => window.__twin3d.layoutLabels()
+  run(); expect(lb.idle).toBe(true); expect(lb.el.style.display).toBe('none')
+  S.shotTargets = new Set([id]); S.shotCompact = false; run(); expect(lb.el.style.display).toBe(''); S.shotTargets = null
+  const cover = (derived) => { S.derived = derived; let sum = 0; for (const [k, x] of S.labels) {   // 一次只留一个标签，免得互相挤
+      for (const y of S.labels.values()) y.idle = y !== x; run(); Object.assign(x, { lastCand: null, w: 150, h: 26 }); run(); const m = x.el.style.transform.match(/translate\((-?\d+)px, ?(-?\d+)px\)/), b = S.plant.devices.get(k).box; if (x.el.style.display === 'none' || !m || S.plant.devices.get(k).d.type === 'workshop') continue
+      const xs = [], ys = []; for (const X of [b.min.x, b.max.x]) for (const Y of [b.min.y, b.max.y]) for (const Z of [b.min.z, b.max.z]) { const v = new THREE.Vector3(X, Y, Z).project(S.camera); xs.push((v.x + 1) / 2 * S.W); ys.push((1 - v.y) / 2 * S.H) }
+      sum += Math.max(0, Math.min(+m[1] + x.w, Math.max(...xs)) - Math.max(+m[1], Math.min(...xs))) * Math.max(0, Math.min(+m[2] + x.h, Math.max(...ys)) - Math.max(+m[2], Math.min(...ys))) } return sum }
+  const was = cover(false), now = cover(true); expect(was).toBeGreaterThan(0); expect(now).toBeLessThan(was)
+  const { S: H } = await mount3d(read('../config/twin/st-chiller-01.json')); expect(H.derived).toBe(false)   // 手工摆的站不走避让那一段
 })
 test('管接头：3D 里是一小段三通，不挂标签、点不中', async () => {
   const L = demo(); L.devices.push({ id: 'jt', type: 'joint', template: 'pipe.merge', name: '汇流接头', model: { type: 'pipeTee', params: { dn: 50, branchDn: 50 } }, ports: ['a', 'b', 'branch'], points: {} })
