@@ -496,9 +496,11 @@ test('老问题：手机横滑、没有告警时，初始位置对齐到最左�
     w = mount(TwinSchematic2D, { props: { layout, live: { devices: {} } }, attachTo: document.body })
     await flushPromises()
     expect(w.find('.tsc-wrap').element.scrollLeft).toBeGreaterThan(0)
-    // 最左一列泵的字写在泵左边：初始位置要连字一起露出来（不只是泵的圆）
+    // 泵的字写在右边：左边对齐到最左的图元，整台露出来、不留大片空白；字写在左边时（右边占着）要连字一起露出来（不只是泵的圆）
     const at = () => { const [x0, , vw] = w.find('svg.tsc').attributes('viewBox').split(' ').map(Number); return x0 + w.find('.tsc-wrap').element.scrollLeft / (1400 / vw) }   // 可见区左边在图上的 x
     const pumps = layout.devices.filter((d) => d.type === 'pump'), px = Math.min(...pumps.map((d) => layout.view2d.nodes[d.id][0]))
+    expect(at()).toBeLessThanOrEqual(px - 30); expect(at()).toBeGreaterThan(px - 100)
+    w.unmount(); w = mount(TwinSchematic2D, { props: { layout: { ...layout, view2d: { ...layout.view2d, notes: [...(layout.view2d.notes || []), { at: [840, 250], text: '占着' }] } }, live: { devices: {} } }, attachTo: document.body }); await flushPromises()
     expect(at()).toBeLessThanOrEqual(px - 32 - tw('50.0 Hz · 120.5 kW'))
     // 管道归人管的图：泵的字写在泵上面，照旧对齐到最左边的图元
     w.unmount(); w = mount(TwinSchematic2D, { props: { layout: { ...layout, topology: { ...layout.topology, pipes_mode: 'manual' }, view2d: { ...layout.view2d, nodes: Object.fromEntries(Object.entries(layout.view2d.nodes).map(([id, p]) => [id, pumps.some((d) => d.id === id) ? [p[0], p[1], 0] : p])) } }, live: { devices: {} } }, attachTo: document.body })

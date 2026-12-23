@@ -326,8 +326,8 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc-lp-bar{display:inline-block;width:24px;height:6px;border-radius:3px;flex:none}
 .tsc .tsc-note{font-size:12px;fill:var(--tw-muted)}
 /* 图缩小时字反过来放大：屏幕上不小于 12 */
-.tsc.tsc-sm text:not(.tw-tag):not(.tw-val),.tsc.tsc-sm tspan.tw-st{font-size:calc(12px*var(--fs))}
-.tsc.tsc-sm .tw-tag{font-size:max(13px,calc(12px*var(--fs)))}
+.tsc.tsc-sm text:not(.tw-tag):not(.tw-val),.tsc.tsc-sm tspan.tw-st{font-size:calc(12px*var(--fs,1))}
+.tsc.tsc-sm .tw-tag{font-size:max(13px,calc(12px*var(--fs,1)))}
 .tsc .tsc-bar-case{stroke:var(--me,color-mix(in srgb,var(--m) 68%,#000));stroke-width:14;stroke-linecap:round}
 .tsc .tsc-bar{stroke:var(--m);stroke-width:11;stroke-linecap:round}
 .tsc .tsc-bar-alarm{stroke-dasharray:10 4}
