@@ -89,14 +89,25 @@ class Pure(unittest.TestCase):
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class Db(unittest.TestCase):
-    """钉住 SQL：分钟聚合 → 小时聚合、只认 GOOD、别站的测点不查。写在一个事务里，跑完回滚。"""
+    """钉住 SQL：分钟聚合 → 小时聚合、只认 GOOD、别站的测点不查。聚合要刷新才看得到旧数据，刷新不能在事务里，所以真写进去、跑完删掉。"""
 
     def setUp(self):
         import psycopg
-        self.c = psycopg.connect(DSN)
+        self.c = psycopg.connect(DSN, autocommit=True)
         self.addCleanup(self.c.close)
         c = self.c
         self.a, self.b = [c.execute("SELECT id FROM station WHERE code = %s", (s,)).fetchone()[0] for s in ("st-demo-01", "st-demo-02")]
+
+    def refresh(self):
+        for v in ("telemetry_1m", "telemetry_1h"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', now() - interval '4 days', now() - interval '1 minute')")
+
+    def clean(self):
+        ids = [r[0] for r in self.c.execute("SELECT p.id FROM point p JOIN device d ON d.id = p.device_id WHERE d.code LIKE 'zz-since-%%'").fetchall()]
+        self.c.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", (ids,))
+        self.c.execute("DELETE FROM point WHERE id = ANY(%s)", (ids,))
+        self.c.execute("DELETE FROM device WHERE code LIKE 'zz-since-%%'")
+        self.refresh()
 
     def point(self, station, code, key):
         t = self.c.execute("SELECT tenant_id FROM station WHERE id = %s", (station,)).fetchone()[0]
@@ -107,24 +118,26 @@ class Db(unittest.TestCase):
         self.c.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) VALUES (now() - %s::interval, %s, %s, %s, %s, 'SYNCED')", (ago, tp[0], tp[1], value, quality))
 
     def test_fetch(self):
-        run, off, old = self.point(self.a, "zz-s1", "p"), self.point(self.a, "zz-s2", "p"), self.point(self.a, "zz-s3", "p")
+        self.addCleanup(self.clean)
+        run, off, old = self.point(self.a, "zz-since-1", "p"), self.point(self.a, "zz-since-2", "p"), self.point(self.a, "zz-since-3", "p")
         for ago, v in (("3 hours 20 minutes", 30), ("3 hours", 0.2), ("5 seconds", 0.1)):
             self.put(run, ago, v)
         self.put(off, "12 minutes", 36.2)
         self.put(off, "11 minutes", 99, "BAD_COMM")
         self.put(old, "3 days", 7.5)
-        foreign = self.point(self.b, "zz-s4", "p")
+        foreign = self.point(self.b, "zz-since-4", "p")
         self.put(foreign, "10 minutes", 5)
-        stop = {"x": ("zz-s1:p", 4.0), "y": ("zz-s3:p", 1e6)}
-        ran, last = S.fetch(self.c, self.a, stop, {"o": {"p": "zz-s2:p"}, "d": {"p": "zz-s3:p"}, "f": {"p": "zz-s4:p"}})
-        self.assertAlmostEqual(ran["zz-s1:p"], 12000, delta=70)
-        self.assertNotIn("zz-s3:p", ran)                           # 从没到过阈值：不给，不能变成 0 秒
-        v, age = last["zz-s2:p"]
+        self.refresh()
+        stop = {"x": ("zz-since-1:p", 4.0), "y": ("zz-since-3:p", 1e6)}
+        ran, last = S.fetch(self.c, self.a, stop, {"o": {"p": "zz-since-2:p"}, "d": {"p": "zz-since-3:p"}, "f": {"p": "zz-since-4:p"}})
+        self.assertAlmostEqual(ran["zz-since-1:p"], 12000, delta=70)
+        self.assertNotIn("zz-since-3:p", ran)                           # 从没到过阈值：不给，不能变成 0 秒
+        v, age = last["zz-since-2:p"]
         self.assertEqual(v, 36.2)
         self.assertAlmostEqual(age, 720, delta=5)
-        self.assertEqual(last["zz-s3:p"][0], 7.5)
-        self.assertAlmostEqual(last["zz-s3:p"][1], 3 * 86400, delta=3700)
-        self.assertNotIn("zz-s4:p", last)                          # 别站的测点
+        self.assertEqual(last["zz-since-3:p"][0], 7.5)
+        self.assertAlmostEqual(last["zz-since-3:p"][1], 3 * 86400, delta=3700)
+        self.assertNotIn("zz-since-4:p", last)                          # 别站的测点
 
 
 if __name__ == "__main__":
