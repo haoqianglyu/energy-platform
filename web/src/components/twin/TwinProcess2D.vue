@@ -104,8 +104,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
       <!-- 手机：无测点处理设备合并行的底框 + 说明 -->
       <g v-for="(r, i) in g.rows" :key="'row' + i" class="tw-row">
         <rect class="tw-row-bg" :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="10" />
-        <text class="tw-lbl" :x="firstMini[i].x + 12" :y="r.y + 14">处理段 · 无测点</text>
-        <!-- 压降行基线 +32（以前 +29）：字号 11 → 12 后行框高了一点，和上面「处理段 · 无测点」的行框会叠 2 px；离下面的小图标（顶在 +40）还有空 -->
+        <text class="tw-lbl" :x="firstMini[i].x + 12" :y="r.y + 14">后处理</text>
+        <!-- 压降行基线 +32（以前 +29）：字号 11 → 12 后行框高了一点，和上面「后处理」的行框会叠 2 px；离下面的小图标（顶在 +40）还有空 -->
         <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 32">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
       </g>
 

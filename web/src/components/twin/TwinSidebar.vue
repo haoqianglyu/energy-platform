@@ -41,6 +41,7 @@ const specs = computed(() => {
   const x = props.dev || {}
   const out = []
   if (x.type === 'compressor') {
+    if (x.meter_tag) out.push(['电表', x.meter_tag])
     if (x.rated_kw) out.push(['额定功率', `${x.rated_kw} kW · ${x.drive_name || ''}`])
     if (x.fad_m3min) out.push(['标定排气量', `${x.fad_m3min} m³/min`])
     if (x.load_mpa) out.push(['加载 / 卸载压力', `${x.load_mpa} / ${x.unload_mpa} MPa`, '人工录入'])

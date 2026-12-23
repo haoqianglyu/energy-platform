@@ -94,7 +94,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
         <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
       </div>
-      <TwinLegend class="border-t pt-2" compact :water="waterLegend(layout)" :layout="layout" :is3d="use3D" />
+      <TwinLegend class="border-t pt-2" compact :water="waterLegend(layout)" :layout="layout" :live="live" :is3d="use3D" />
       <TwinSidebar v-if="selDev" class="proc-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
     </div>
   </section>

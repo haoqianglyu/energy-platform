@@ -3,14 +3,14 @@
 // 钉法：自动排布图（TwinProcess2D）横 / 竖两个方向、普通 / 告警 + 选中两种状态的整段 SVG（去掉 HTML 注释）和抽取前逐字相同
 // （快照都在抽取前的代码上生成：先在 3af4205 上提交，solo-* 和冷站的是后补的，把组件换回 3af4205 的版本生成，tests/__snapshots__/twin-nodes/）。站点：st-demo-01、演示工厂 B，再加一张凑齐全部空压站图元的图。
 // 另：坐标式图（TwinSchematic2D）能按坐标画空压站各类。
-import { test, expect, afterEach } from 'vitest'
+import { describe, test, expect, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { simStation } from '@/twin/sim.js'
-import { freeze2D, maskStale } from '@/twin/state.js'
+import { freeze2D, maskStale, tw } from '@/twin/state.js'
 
 const read = (p) => JSON.parse(readFileSync(resolve(process.cwd(), p), 'utf8'))   // vitest 在 web/ 下跑
 // 旧格式文件直接当布局用（resolve_layout 只补名称 / 型号 / has_points，这里按 points 补 has_points）
@@ -169,17 +169,17 @@ test('坐标式图能画 compressor / tank / filter / dryer / header / workshop�
     expect(node(t).find('.tsc-card').exists(), t).toBe(false)   // 不是退回坐标式卡片
   }
   // 各自的图元：空压机机身 + 功率、储气罐压力条 + 罐压 + 告警框、过滤器菱形、冷干机方框、总管 + 压力、车间箭头
-  // PR-5b：外观按设计稿（3.3 图元规格）——空压机 132 × 84（放得下「kW · 电表位号」） 圆角卡片、过滤器滤头 44 宽、没有测点的冷干机 84 宽
+  // PR-5b：外观按设计稿（3.3 图元规格）——空压机 132 × 64、冷干机 124 × 64、车间 132 × 56 的横卡，过滤器滤头 44 宽
   expect(node('compressor').find('rect.tw-tile').attributes('width')).toBe('132')
   expect(node('compressor').text()).toContain('30.5')
   expect(node('tank').find('.tw-bar .tw-bar-fill').exists()).toBe(true)
-  expect(node('tank').text()).toContain('0.652')
+  expect(seen(node('tank'))).toContain('0.65MPa')
   expect(node('tank').find('.tw-halo.tw-sev-warning').exists()).toBe(true)
   expect(node('filter').findAll('rect.tw-tile').at(-1).attributes('width')).toBe('44')
-  expect(node('dryer').find('rect.tw-tile').attributes('width')).toBe('84')
+  expect(node('dryer').find('rect.tw-tile').attributes('width')).toBe('124')
   expect(node('header').find('.tw-pipe-hdr').exists()).toBe(true)
-  expect(node('header').text()).toContain('0.621')
-  expect(node('workshop').text()).toContain('至用气车间')
+  expect(node('header').text()).toContain('0.62')
+  expect(node('workshop').text()).toContain('用气车间')
   // 选中 / 点选和自动排布图一样
   expect(node('filter').classes()).toContain('tw-sel')
   await node('dryer').trigger('click')
@@ -241,7 +241,7 @@ test('坐标式图（经 TwinProcess2D 转给 TwinSchematic2D，看板就是这�
 
 // 图上看得见的字：不算悬停提示 <title>
 const seen = (n) => { const e = n.element.cloneNode(true); e.querySelectorAll('title').forEach((t) => t.remove()); return e.textContent }
-// F4：过滤器绑了压差，状态行换成读数；没读到写离线；没绑照旧「无测点」。横、竖两个方向都有，手机上不再压成小图标
+// F4：过滤器绑了压差，状态行换成读数；没读到写离线；没绑的只写名字（虚线框）。横、竖两个方向都有，手机上不再压成小图标
 test.each(['h', 'v'])('过滤器压差、车间流量绑上以后图上出读数（%s）', async (orient) => {
   const layout = { devices: solo.devices.map((d) => (['f1', 'ws'].includes(d.id) ? { ...d, has_points: true, points: {} } : d)), links: solo.links }
   const text = async (f1, ws = { state: 'MEASURED', label: '实测', values: [V('flow', '用气流量', 'm³/h', 120)] }) => {
@@ -253,7 +253,7 @@ test.each(['h', 'v'])('过滤器压差、车间流量绑上以后图上出读数
   expect(f).toContain('6.0 kPa'); expect(f).not.toContain('无测点'); expect(ws).toContain('120.0')
   expect((await text({ state: 'OFFLINE', label: '离线', values: [V('dp', '压差', 'kPa', null, 'STALE')] }))[0]).toContain('离线')
   const none = { state: 'NO_POINT', label: '无测点', values: [] }
-  expect((await text(none))[0]).toContain('无测点')
+  expect((await text(none))[0]).toBe('过滤器')
   // 车间：没读到写状态，不写「— m³/h」；上千的不带小数
   const off = (await text(none, { state: 'FAULT', label: '用气流量 断线', values: [V('flow', '用气流量', 'm³/h', null, 'BAD_OPEN')] }))[1]
   expect(off).toContain('断线'); expect(off).not.toContain('m³/h')
@@ -263,8 +263,8 @@ test.each(['h', 'v'])('过滤器压差、车间流量绑上以后图上出读数
   const long = (await text(cut))[0]; expect(long).toContain('离线'); expect(long).toContain('…')
 })
 
-// #232 Opus 第 1 轮：长名字把位号挤到读数这一行时，读数一个字都不能少（先去掉位号）；有告警时这一行写告警、读数看侧栏（同单读数传感器）
-test.each(['h', 'v'])('过滤器读数不截断，长名字时先去掉位号；有告警写告警（%s）', async (orient) => {
+// #232 Opus 第 1 轮：读数一个字都不能少；有告警时这一行写告警、读数看侧栏（同单读数传感器）
+test.each(['h', 'v'])('过滤器读数不截断；有告警写告警（%s）', async (orient) => {
   const node = async (name, tag, value, alarm, off) => {
     const layout = { devices: solo.devices.map((d) => (d.id === 'f1' ? { ...d, name, tag, has_points: true, points: {} } : d)), links: solo.links }
     w?.unmount(); w = mount(TwinProcess2D, { props: { layout, live: { devices: { f1: { state: off ? 'OFFLINE' : 'MEASURED', label: off || '实测', values: [V('dp', '压差', 'kPa', value)], alarm } } }, orient } }); await flushPromises()
@@ -274,8 +274,8 @@ test.each(['h', 'v'])('过滤器读数不截断，长名字时先去掉位号；
     const n = await node(name, tag, value)
     expect(n.find('.tw-st').text(), name).toBe(want)
   }
-  expect((await node('过滤器', 'F-1', 6)).text()).toContain('F-1')   // 放得下时位号照写
-  // 没读到：原因要看得见，放不下先去掉位号、再去掉测点名
+  expect((await node('过滤器', 'F-1', 6)).text()).not.toContain('F-1')   // 位号不上图
+  // 没读到：原因要看得见，放不下先去掉测点名
   for (const [name, tag] of [['1# 精密过滤器', 'FL-101'], ['空压站后置精密过滤器', 'FLT-1001']]) {
     expect(seen(await node(name, tag, null, undefined, '压差 断线')), name).toContain('断线')
     expect(seen(await node(name, tag, null, undefined, '离线')), name).toContain('离线')
@@ -293,4 +293,62 @@ test('压力带缺一个数：罐照画、不画压力条，别的图元不受�
   expect((await at(full)).find('.tw-node[data-id="v1"] .tw-bar').exists()).toBe(true)
   const { load_mpa, ...half } = full
   for (const b of [half, { ...full, high_mpa: 'x' }]) { await at(b); expect(w.find('.tw-bar').exists()).toBe(false); expect(w.findAll('.tw-node').length).toBe(solo.devices.length) }
+})
+
+// T1：横卡（空压机、干燥机、车间）只留名字、状态、一个数；位号、电表编号、额定参数、数据性质都不上图
+describe('横卡：名字、状态、一个数', () => {
+  const dev = { id: 'c1', type: 'compressor', tag: 'C-01', meter_tag: 'EM-01', name: '1# 空压机', rated_kw: 37, drive: 'vsd', drive_name: '变频', has_points: true }
+  const draw = async (d, live, orient = 'h') => { w?.unmount(); w = mount(TwinProcess2D, { props: { layout: { devices: [{ ...dev, ...d }, { id: 'v1', type: 'tank', name: '罐' }], links: [['c1', 'v1']] }, live: { devices: { c1: live } }, orient } }); await flushPromises(); return w.find('[data-id="c1"]') }
+  const kw = (value, kind = 'measured', quality = 'GOOD') => [{ ...V('p_kw', '功率', 'kW', value, quality), kind }]
+  test('不写位号、电表、额定、实测；卸载写「不出气」；停机的数变淡', async () => {
+    const n = await draw({}, { state: 'UNLOAD', label: '运行卸载', values: kw(12.4) })
+    expect(seen(n)).toBe('1# 空压机卸载12.4kW不出气')
+    expect((await draw({}, { state: 'STOP', label: '停机', values: kw(0) })).find('.tw-val').classes()).toContain('dim')
+  })
+  test('变频机：负载百分数跟在状态后面，名字放不下时挪到右下，名字不截断', async () => {
+    const n = await draw({}, { state: 'RUN', label: '运行', load_pct: 81.6, values: kw(30.2) })
+    expect(seen(n)).toContain('82%'); expect(seen(n)).toContain('1# 空压机')
+  })
+  test('估算的数前面有「≈」；没读到不写「— kW」', async () => {
+    expect(seen(await draw({}, { state: 'LOAD', label: '运行加载', values: kw(30.2, 'estimated') }))).toContain('≈30.2')
+    const off = seen(await draw({}, { state: 'OFFLINE', label: '离线', values: kw(null, 'measured', 'STALE') }))
+    expect(off).toContain('离线'); expect(off).not.toMatch(/kW|—/)
+  })
+  test('告警三级：严重写「告警」+ 原因，警告写「警告」+ 原因；提示级状态照旧、不写原因', async () => {
+    const at = (severity) => draw({}, { state: 'LOAD', label: '运行加载', values: kw(30.2), alarm: { severity, title: '超温' } })
+    let n = await at('critical'); expect(seen(n)).toContain('告警'); expect(seen(n)).toContain('超温'); expect(n.find('rect.al-critical').exists()).toBe(true)
+    n = await at('warning'); expect(seen(n)).toContain('警告'); expect(n.find('.tw-ic.tw-sev-warning path.r').exists()).toBe(true)
+    n = await at('info'); expect(n.find('.tw-ic.tw-sev-info').exists()).toBe(true); expect(seen(n)).toContain('加载'); expect(seen(n)).not.toContain('超温'); expect(n.find('.tw-halo').exists()).toBe(false)
+  })
+})
+
+// 断数、离线、断线：状态字短写，原因放第二行；不出卡片、不压名字（#354 Opus 第 1 轮）
+test.each([['数据中断', null, 125000], ['离线（未接入）', '离线（未接入）'], ['状态未知', '状态未知'], ['用气流量 断线', '用气流量 断线'], ['长告警', '停机', 0, 'critical'], ['提示', '离线（未接入）', 0, 'info']])('横卡的状态字不出卡片、不压名字：%s', async (_, label, cut, sev) => {
+  const layout = { devices: [['c1', 'compressor', '1# 空压机'], ['d1', 'dryer', '冷干机'], ['ws', 'workshop', '用气车间']].map(([id, type, name]) => ({ id, type, name, has_points: true, points: { p: 'x' } })), links: [['c1', 'd1'], ['d1', 'ws']] }
+  const live = { devices: Object.fromEntries(layout.devices.map((d) => [d.id, { state: label ? 'OFFLINE' : 'RUN', label: label || '运行', values: [V('p', '功率', 'kW', label ? null : 30)], alarm: sev && { severity: sev, title: `${d.name}排气温度过高` } }])) }
+  w = mount(TwinProcess2D, { props: { layout, live: cut ? maskStale(live, cut) : live, orient: 'h' } }); await flushPromises()
+  for (const d of layout.devices) {
+    const n = w.find(`[data-id="${d.id}"]`), W = +n.find('rect.tw-tile').attributes('width'), nm = n.find('text.tw-tag'), st = n.find('text.tw-st')
+    const left = W / 2 - 23 - tw(seen(st))
+    expect(left, d.id).toBeGreaterThanOrEqual(+nm.attributes('x') + tw(seen(nm), 13))
+    expect(seen(nm), d.id).toBe(d.name)   // 名字一个字不少
+    const note = n.find('.tw-note'); if (note.exists()) expect(tw(seen(note)), d.id).toBeLessThanOrEqual(W - 24)
+    if (sev === 'critical') { expect(seen(note)).toMatch(/^(离线|停机) · 排气|^排气/); expect(seen(note)).not.toContain(d.name) }
+  }
+})
+
+// 提示级告警只加标记，不顶掉状态和读数（#354 Opus 第 2 轮）
+test.each([
+  ['h', 'v1', '低于下限', { state: 'LOW', label: '低于下限', values: [V('p', '压力', 'MPa(G)', 0.498)] }],
+  ['h', 'v1', '离线', { state: 'OFFLINE', label: '离线', values: [V('p', '压力', 'MPa(G)', null)] }],
+  ['h', 'f1', '6.0 kPa', { state: 'MEASURED', label: '实测', values: [V('p', '压差', 'kPa', 6)] }],
+  ['v', 'c1', '停机', { state: 'STOP', label: '停机', values: [V('p_kw', '功率', 'kW', 0)] }],
+])('提示级告警不顶掉状态和读数：%s %s %s', async (orient, id, want, d) => {
+  const D = (i, type, name) => ({ id: i, type, name, has_points: true, points: { p: 'x' } })
+  const layout = { devices: [D('c1', 'compressor', '1# 空压机'), D('v1', 'tank', '储气罐'), D('f1', 'filter', '过滤器')], links: [['c1', 'v1'], ['v1', 'f1']] }
+  const draw = async (severity) => { w?.unmount(); w = mount(TwinProcess2D, { props: { layout, orient, live: { devices: { [id]: { ...d, alarm: { severity, title: '压力带偏宽' } } } } } }); await flushPromises(); return w.find(`[data-id="${id}"]`) }
+  let n = await draw('info')
+  expect(n.find('.tw-sev-info').exists()).toBe(true); expect(seen(n)).toContain(want)
+  if (want === '低于下限') expect(seen(n)).toContain('0.498')   // 不写成 0.50（正好等于下限，看着矛盾）
+  if (want === '离线') { n = await draw('critical'); expect(seen(n)).toContain('离线'); expect(seen(n)).toContain('严重') }
 })

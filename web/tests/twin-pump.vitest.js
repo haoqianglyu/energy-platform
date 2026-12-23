@@ -28,10 +28,10 @@ test('水泵按卡片画，类型名是「水泵」', () => {
 test.each([['RUN', '运行', false], ['STOP', '停机', false], ['OFFLINE', '离线', true]])('2D 有 CWP-01 卡：频率 / 功率 / 出口压力 / 运行状态（%s）', async (state, label, bad) => {
   w = mount(TwinProcess2D, { props: { layout, live: live(state, label), orient: 'h' } })
   await flushPromises()
-  const node = w.findAll('.tw-node').find((n) => n.find('.tw-tag').text() === 'CWP-01')
+  const node = w.findAll('.tw-node').find((n) => n.attributes('data-id') === 'pump1')
   expect(node, '没有 CWP-01 卡片').toBeTruthy()
   expect(node.find('.tw-card').exists()).toBe(true)
-  const rows = node.findAll('.tw-lbl:not(.tw-card-name) title').map((t) => t.text())
+  const rows = node.findAll('.tw-lbl title').map((t) => t.text())
   expect(rows).toEqual(['频率', '功率', '出口压力', '运行状态'])
   const vals = node.findAll('.tw-val-s')
   expect(vals.map((v) => v.text())).toEqual(['42.5', '11.200', '0.320', label])

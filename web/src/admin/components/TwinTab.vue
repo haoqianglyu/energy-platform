@@ -231,7 +231,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <p v-if="phone" class="mt-2 text-center text-xs text-muted-foreground">图比屏幕宽时，左右滑动看全图</p>
           </template>
         </div>
-        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="waterLegend(pv?.layout)" :is3d="dim === '3d'" />
+        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="waterLegend(pv?.layout)" :live="live" :is3d="dim === '3d'" />
       </section>
 
       <div class="grid items-start gap-4 lg:grid-cols-12">

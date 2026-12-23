@@ -16,6 +16,7 @@ import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DR
   autoLook, frame2D, depths, dropSpan, dropText } from '../../twin/state.js'
 import { box2D, routes2D } from '../../twin/ports.js'
 import { notesOf, areasOf, labelPos, notePx } from '../../twin/marks.js'
+import { nameOf, estMark } from './nodes/common.js'
 import { simStation } from '../../twin/sim.js'
 
 // fit：展示模式等比缩放填满，不横滑；viewBox：[x, y, w, h]，给了就按它画（编辑器控制视窗）；svgStyle：autoLook 时 TwinProcess2D 按自动排布图的规则给的尺寸
@@ -78,7 +79,7 @@ const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]
   const lb = V.value.labels?.[id] || { at: [b[0], a[1] - 12], anchor: 'end' }
   const v = d?.values?.find((x) => x.value != null)
   const med = (props.layout.topology?.pipes || []).find((p) => p.a[0] === id || p.b[0] === id)?.medium
-  return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: medium(med), alarm: d?.alarm }
+  return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + (estMark(v) ? '≈' : '') + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: medium(med), alarm: d?.alarm }
 }))
 // 通用卡片的大小（冷站各类）；空压站类型按自动排布图的占位（nodeBox）；泵、流量计是圆
 // 没有读数的卡片（如末端区域 AHU）：不留大空框，缩成名字标签——贴着管道接入的那一侧，高度只包住接入点
@@ -171,7 +172,7 @@ const txt = (v) => (v.value == null ? '—' : typeof v.value === 'string' ? v.va
 const n = (v, dp) => (v == null ? '—' : Number(v).toFixed(dp))
 // 等宽字体缺「℃」字形，回退字体在 tspan 里被裁成「(」：图内单位统一写成 °C
 const un = (u) => (u === '℃' ? '°C' : u || '')
-const minW = computed(() => (ownScroll.value ? VB.value[2] * 11 / 12 : 0))
+const minW = computed(() => (ownScroll.value ? VB.value[2] : 0))
 const wrap = ref(null), over = ref(false), scrolled = ref(false)
 let ro = null, aimed = false
 // 放不下需横滑时，初始位置让第一台告警设备（卡片、泵、空压站图元都算）整台露出（默认视图要看得到告警）
@@ -182,8 +183,8 @@ function aim() {
   if (!a && !props.live) return
   aimed = true
   const k = el.scrollWidth / VB.value[2]
-  // 没有告警：对齐到最左边的设备（左边不留一大片空白）
-  if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - x.n.w / 2)) - VB.value[0]) * k - 12); return }
+  // 没有告警：对齐到最左边的设备（左边不留一大片空白）；泵的字写在左边，连字一起露出来
+  if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - (x.kind === 'pump' && !x.up ? 32 + 150 : x.n.w / 2))) - VB.value[0]) * k - 12); return }
   const right = (a.n.x + a.n.w / 2 - VB.value[0]) * k
   if (right > el.clientWidth - 48) el.scrollLeft = right - el.clientWidth + 56
 }
@@ -207,15 +208,14 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
   <div class="tsc-root">
   <div v-if="infoNodes.length || loops.length" class="tsc-info">
     <Card v-for="x in infoNodes" :key="x.dev.id" role="button" tabindex="0" class="tsc-ic gap-1 px-3 py-2.5 text-left" :class="{ 'tsc-ic-sel': selected === x.dev.id, 'tsc-ic-al': x.alarm }" :style="{ '--glow': clsColor(x.v.cls) }"
-          :aria-label="`${x.dev.tag || ''} ${x.dev.name}：${stl(x.v.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
+          :aria-label="`${nameOf(x.dev)}：${stl(x.v.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
       <div class="flex items-baseline justify-between gap-2">
-        <span class="font-mono text-[13px] font-semibold">{{ x.dev.tag }}</span>
-        <span class="text-xs font-medium" :style="{ color: clsColor(x.v.cls) }">{{ stText(stl(x.v.label)) }}</span>
+        <span class="truncate text-[13px] font-semibold" :title="nameOf(x.dev)">{{ nameOf(x.dev) }}</span>
+        <span v-if="x.v.st !== 'meas'" class="flex-none text-xs font-medium" :style="{ color: clsColor(x.v.cls) }">{{ stText(stl(x.v.label)) }}</span>
       </div>
-      <div class="truncate text-xs text-muted-foreground">{{ x.dev.name }}</div>
       <div v-for="v in x.vals.slice(0, 4)" :key="v.key" class="flex justify-between gap-2 text-xs">
-        <span class="truncate text-muted-foreground">{{ v.label }}<span v-if="v.kind === 'estimated'"> 估</span></span>
-        <span class="whitespace-nowrap font-mono">{{ txt(v) }} <span class="text-muted-foreground">{{ un(v.unit) }}</span></span>
+        <span class="truncate text-muted-foreground">{{ v.label }}</span>
+        <span class="whitespace-nowrap font-mono">{{ estMark(v) ? '≈' : '' }}{{ txt(v) }} <span class="text-muted-foreground">{{ un(v.unit) }}</span></span>
       </div>
       <div v-if="x.alarm" class="tsc-alarm text-xs font-semibold text-destructive-ink" :title="x.alarm.title">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</div>
     </Card>

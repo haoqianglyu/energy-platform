@@ -335,7 +335,11 @@ const chillerAuto = (lay) => {
   const on = lay.devices.filter((d) => d.device && d.view !== '3d'), at = Object.fromEntries(on.map((d, i) => [d.id, [160 + (i % 5) * 260, 110 + Math.floor(i / 5) * 190]]))
   return { ...lay, title: '1 号冷站', devices: on, links: [], topology: { pipes: [], power: [], comm: [] }, view2d: { nodes: at, size: [1400, 790] }, scene: {} }
 }
+// 'json' = 画 localStorage['newco.mock.twinJson'] 里的 { layout, live }（改前改后截图比对用）
+const twinJson = () => { if (twinBoard() !== 'json') return null; try { return JSON.parse(localStorage.getItem('newco.mock.twinJson')) } catch { return null } }
 export function mockTwinLayout() {
+  const own = twinJson()
+  if (own) return own.layout
   if (chillerTwin && twinBoard() === 'chillerAuto') return chillerAuto(structuredClone(chillerTwin.layout))
   if (chillerTwin && twinBoard() === 'chiller') return structuredClone(chillerTwin.layout)
   const lay = mockTwinLayoutBase(), k = twinBoard(), n = +(k.match(/^c(\d)$/)?.[1] || 0)
@@ -377,7 +381,16 @@ function mockTwinLayoutBase() {
     links: [['c1', 'v1'], ['c2', 'v1'], ['c3', 'v1'], ['v1', 'f1'], ['f1', 'd1'], ['d1', 'f2'], ['f2', 'v2'], ['v2', 'hdr'], ['hdr', 'ws']],
   }
 }
+// localStorage['newco.mock.twinLive']：'alarm' = 每台都挂一条长告警；'offline' = 每台都离线、没有读数（量字会不会出框、互相压用）
 export function mockTwinLive() {
+  const l = mockTwinLiveBase(), k = (() => { try { return localStorage.getItem('newco.mock.twinLive') } catch { return null } })()
+  if (k !== 'alarm' && k !== 'offline') return l
+  return { ...l, devices: Object.fromEntries(Object.entries(l.devices).map(([id, d], i) => [id, k === 'alarm' ? { ...d, alarm: { severity: ['critical', 'warning', 'info'][i % 3], title: '排气温度过高，油冷却器可能堵塞' } }
+    : d.values?.length ? { ...d, state: 'OFFLINE', label: '离线（未接入）', delivering: false, running: false, alarm: null, values: d.values.map((v) => ({ ...v, value: null, quality: 'STALE' })) } : d])) }
+}
+function mockTwinLiveBase() {
+  const own = twinJson()
+  if (own) return { station_id: 1, status: 'active', ...own.live }
   if (chillerTwin && twinBoard().startsWith('chiller')) return { station_id: 1, status: 'active', ...structuredClone(chillerTwin.live), ts: new Date().toISOString() }
   const t = Date.now() / 1000
   const p = 0.66 + 0.06 * Math.sin(t / 30)

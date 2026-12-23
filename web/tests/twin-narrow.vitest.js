@@ -104,59 +104,53 @@ const mountAt = async (layout, width, live = { devices: {} }) => {
 const comp = (id) => w.find(`.tw-node[data-id=${id}]`)
 const cardW = (id) => +comp(id).find('rect.tw-tile').attributes('width')
 
-test.each([[286, 76, 10, false], [301, 81, 10, false], [316, 86, 12, true]])('6 台空压机、内容宽 %i：卡片宽 %i、圆 r%i，功率字号不变；名称行只在一格 ≥ 92 时带位号；不横滑', async (cw, card, r, tag) => {
+test.each([[286, 76, 10], [301, 81, 10], [316, 86, 12]])('6 台空压机、内容宽 %i：卡片宽 %i、圆 r%i，名称写全、不带位号；不横滑', async (cw, card, r) => {
   await mountAt(SITES['6 台'], cw)
   expect(w.find('.tw2d-wrap').classes()).not.toContain('tw2d-scroll')
   expect(+w.find('svg.tw2d').attributes('viewBox').split(' ')[2]).toBe(cw)
   expect(cardW('c1')).toBe(card)
   expect(+comp('c1').find('circle').attributes('r')).toBe(r)
   expect(comp('c1').find('text.tw-val').classes()).not.toContain('big')
-  expect(comp('c1').find('text.tw-tag').text()).toBe('1#')
-  expect(comp('c1').find('.tw-chip-t').exists()).toBe(tag)
+  expect(comp('c1').find('text.tw-tag').text()).toBe('1# 空压机')
   expect(comp('c1').findAll('text.tw-st').length).toBe(1)   // 状态行还在
 })
 
 test('st-demo-01 文件里空压机没起名（手机上本来只写位号）：窄手机名称行照旧写位号「C-01」，不会空着', async () => {
   await mountAt(v1(DEMO1), 286)
   expect(comp('c1').find('text.tw-tag').text()).toBe('C-01')
-  expect(comp('c1').find('.tw-chip-t').exists()).toBe(false)
 })
 
-test('3 台、内容宽 286（360 宽手机）：一格 90 < 92 → 窄版卡片 min(86, 90 − 6) = 84；内容宽 301：一格 95，照旧 86 宽、带位号', async () => {
+test('3 台、内容宽 286（360 宽手机）：一格 90 < 92 → 窄版卡片 min(86, 90 − 6) = 84；内容宽 301：一格 95，照旧 86 宽', async () => {
   await mountAt(SITES['3 台（st-demo-01）'], 286)
   expect(cardW('c1')).toBe(84)
-  expect(comp('c1').find('.tw-chip-t').exists()).toBe(false)
   w.unmount(); await mountAt(SITES['3 台（st-demo-01）'], 301)
   expect(cardW('c1')).toBe(86)
-  expect(comp('c1').find('.tw-chip-t').text()).toBe('C-01')
 })
 
 const tankLive = { devices: { v1: { state: 'NORMAL', label: '压力正常', values: [{ key: 'p', label: '压力', unit: 'MPa(G)', value: 0.653, quality: 'GOOD', kind: 'measured' }] } } }
-test('储气罐：窄手机名称去掉「· 2 m³」，读数旁的「实测」放不下就去掉；390 宽照旧', async () => {
+test('储气罐：只写名字和压力，容积、「实测」不上图（在侧栏里）；窄手机一样', async () => {
   await mountAt(SITES['3 台（st-demo-01）'], 316, tankLive)
-  expect(comp('v1').find('text.tw-tag').text()).toBe('湿罐 · 2 m³')
-  expect(comp('v1').find('.tw-kb-t').exists()).toBe(true)
+  expect(comp('v1').find('text.tw-tag').text()).toBe('湿罐')
+  expect(comp('v1').findAll('text').length).toBe(2)
   w.unmount(); await mountAt(SITES['3 台（st-demo-01）'], 286, tankLive)
   expect(comp('v1').find('text.tw-tag').text()).toBe('湿罐')
-  expect(comp('v1').find('.tw-kb-t').exists()).toBe(false)
-  expect(comp('v1').find('text.tw-val').text()).toContain('0.653')
+  expect(comp('v1').find('text.tw-val').text()).toBe('0.65MPa')
 })
 
-test('窄手机：放不下的状态字按宽度截断（…），不缩字号；名称 + 位号一行放不下时不写位号（不挪去挤状态行）', async () => {
+test('窄手机：放不下的状态字按宽度截断（…），不缩字号；没接数据的只写名字', async () => {
   const live = { devices: { d1: { state: 'NO_POINT', label: '无测点', values: [] }, d2: { state: 'NO_POINT', label: '无测点', values: [] } } }
   await mountAt(PAR, 286, live)
   for (const id of ['d1', 'd2']) {
-    expect(comp(id).find('.tw-chip-t').exists(), id).toBe(false)
-    expect(comp(id).find('text.tw-st').text(), id).toBe('无测点')
+    expect(comp(id).find('text.tw-st').exists(), id).toBe(false)
   }
-  // 截断：只在窄手机上，按 11px 量；截完的字不超过给的宽度
+  // 截断：只在窄手机上，按 12px 量；截完的字不超过给的宽度
   const lay = PAR
   const long = { devices: { d1: { state: 'UNKNOWN', label: '现场就地手动控制中请勿远程操作', values: [] } } }
   w.unmount(); await mountAt(lay, 286, long)
-  const st = comp('d1').find('text.tw-st').text()
+  const el = comp('d1').find('text.tw-st'), st = el.text().replace(el.find('title').text(), '')
   expect(st.endsWith('…')).toBe(true)
   const n = layout2D(lay, 'v', 270).nodes.get('d1')
-  expect(tw(st, 11) + 12).toBeLessThanOrEqual(n.w / 2 - 32 - 16)
+  expect(tw(st) + 12).toBeLessThanOrEqual(n.w / 2 - 32 - 16)
 })
 
 test('处理段压降（竖排小图标行）：整行放不下时先去掉「（两端实测差）」，警示还在，不出图（390 宽带警示时以前就超出图宽）；放得下照旧', async () => {
