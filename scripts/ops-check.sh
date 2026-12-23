@@ -146,9 +146,10 @@ else L=warn; X=''; fi
 add backup $L "$X\"failed\": $FAILED"
 
 # ---- 容器 ----
+# 有 {{.Id}} 时 docker 总是改用原始 JSON 渲染；没有健康检查的容器那里没有 Health 这个键，写 .State.Health 会整条报错，所以用 index 取
 IDS=$(timeout 20 docker ps -aq --no-trunc --filter label=com.docker.compose.project=newco 2>/dev/null)
 # shellcheck disable=SC2086
-if [ -z "$IDS" ] || ! timeout 30 docker inspect -f '{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} {{.RestartCount}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}}' $IDS > "$TMP/ps" 2>/dev/null; then
+if [ -z "$IDS" ] || ! timeout 30 docker inspect -f '{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} {{.RestartCount}} {{.State.Status}} {{with index .State "Health"}}{{.Status}}{{else}}-{{end}}' $IDS > "$TMP/ps" 2>/dev/null; then
   add containers unknown ''
   cp "$TMP/counts.old" "$TMP/counts"; cp "$TMP/restarts.old" "$TMP/restarts"; keep down "$(memo down)"
 else
