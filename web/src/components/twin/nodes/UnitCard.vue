@@ -23,7 +23,10 @@ const c = computed(() => {
   if (s.pct && !note && tw(name, FS) + 6 + sw(`${st} ${s.pct}`) > inner) note = s.pct
   else if (s.pct && !note) st = `${st} ${s.pct}`
   const has = x.pv?.value != null && x.v.st !== 'nopoint' && !s.only,   // 没读到不写「— kW」，原因在右上的状态里
-     val = has ? mapVal(x.pv, p.dp) : '', unit0 = has ? unitOf(x.pv) : '', est = has && estMark(x.pv)
+     unit0 = has ? unitOf(x.pv) : '', est = has && estMark(x.pv)
+  let val = has ? mapVal(x.pv, p.dp) : ''
+  const fits = (v) => !x.n.c || (noteW(v) * (p.big ? 18 : 16)) / 12 + (est ? 14 : 0) + 4 + noteW(unit0) <= inner
+  while (/\.\d+$/.test(val) && !fits(val)) val = Number(x.pv.value).toFixed(val.split('.')[1].length - 1)   // 窄卡写不下「24.80 m³/min」：少写一位小数，单位不丢
   const vw0 = tw(val, p.big ? 18 : 16) + (est ? 14 : 0), room = inner - vw0 - 4 - (s.info ? 14 : 0)
   const unit = s.sev && note && noteW(note) > room - 8 - tw(unit0) ? '' : unit0, vw = vw0 + (unit ? 4 + tw(unit) : 0)   // 告警原因放不下：先不写单位
   const n = fitText(name, inner - (sw(st) ? sw(st) + 6 : 0), FS)

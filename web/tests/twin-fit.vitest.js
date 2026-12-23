@@ -85,6 +85,10 @@ test('旁通：从分叉口下去，在被绕过的那几台下面走，不掉�
   const y = Math.max(...b.pts.map((p) => p[1])), low = g.nodes.get('d2').y + 38; expect(g.lines).toBe(1); expect(y - low).toBe(16); expect(y).toBeLessThan(g.nodes.get('c4').y + 38)
   const fork = g.links.find((x) => x.a === 'f1' && x.b === 'd2').pts[1][0]; expect(b.pts[1][0]).toBe(fork)
 })
+test('超过 8 台只摆不连的站：过滤器排成一排，名字不挨着', () => {
+  const g = layoutFit({ devices: [D('f1', 'filter', '前置过滤'), D('f2', 'filter', '后置过滤')], links: [] }, 822), a = g.nodes.get('f1'), b = g.nodes.get('f2')
+  expect(b.x - a.x).toBeGreaterThanOrEqual(a.lw / 2 + b.lw / 2 + 8)
+})
 test('空布局、只有工艺外设备：不报错', () => {
   expect(layoutFit({ devices: [], links: [] }, 800).nodes.size).toBe(0)
   expect(layoutFit({ devices: [D('gw', 'gateway', '网关', 1)], links: [] }, 800).nodes.get('gw').extra).toBe(true)

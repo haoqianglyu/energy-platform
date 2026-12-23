@@ -1,0 +1,132 @@
+// 按空压站模板生成的向导（StarterAirDialog.vue）和编辑器里的按钮（规划 G2b）
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { h, nextTick } from 'vue'
+import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fixtureMe } from './admin-me-fixtures.mjs'
+
+const api = vi.hoisted(() => ({}))
+vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (api[k] || (async () => ({ items: [] })))(...a) }) }))
+const toasts = vi.hoisted(() => [])
+vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: Object.assign((m) => toasts.push(m), { success: (m) => toasts.push(m), error: (m) => toasts.push(m), dismiss() {} }) }))
+import { me } from '../src/admin/me.js'
+import { OVERLAY_SCHEMA, renameNode, moveNode } from '../src/admin/twin-editor/model.js'
+import { airGuess, airPrefill, airLost, airIds, buildAir } from '../src/admin/twin-editor/starter-air.js'
+import { freeze2D } from '../src/twin/state.js'
+import { reviewList, confirmReview, dropReview, pruneReview, withGuesses, parseKey } from '../src/admin/twin-editor/review.js'
+import '../src/admin/views/TwinEditor.vue'
+import Canvas from '../src/admin/twin-editor/Canvas.vue'
+
+const B = JSON.parse(readFileSync(resolve(__dirname, '../../tests/fixtures/twin_starter_air_bases.json'), 'utf8')), FULL = B['4 台带后处理'].layout, FOUR = B['4 台'].layout
+const answer = { dryers: [{ kind: 'refrigerated' }], bypass: false, dry: true }
+
+describe('预填', () => {
+  test('干燥机按名称猜种类、带把握和理由；电表、流量计不算；出口按流量计名称', () => {
+    const g = airGuess(FULL)
+    expect(g.dryers).toMatchObject([{ id: 'ad-1', kind: 'refrigerated', conf: 'mid' }, { id: 'ad-2', kind: 'adsorption', conf: 'mid', why: '名称里有「吸干」' }])
+    expect(g.outlets.map((o) => [o.name, o.meter, o.conf])).toEqual([['A 车间', 'fm-a', 'high'], ['B 车间', 'fm-b', 'high']])
+    const l = { devices: [{ id: 'x', device: 'x', type: 'sensor', template: 'generic.card', name: '干燥机' }, { id: 'y', device: 'y', type: 'sensor', template: 'generic.card', name: '干燥机露点仪' }, { id: 'z', device: 'z', type: 'sensor', template: 'flowmeter.emf', name: '总管流量计' }] }
+    expect(airGuess(l)).toMatchObject({ dryers: [{ id: 'x', conf: 'low' }], outlets: [], mainMeter: 'z' })
+  })
+  test('第一次：旁通、干罐留空；生成过：带上次的答案', () => {
+    expect(airPrefill(FULL, null)).toMatchObject({ again: false, params: { wet: true, bypass: null, dry: null, dryers: [{ id: 'ad-1' }, { id: 'ad-2' }], outlets: [{ name: 'A 车间', meter: 'fm-a' }, { name: 'B 车间' }] } })
+    expect(airPrefill(FULL, { template: 'air', params: { ...answer, pre: 2 } })).toMatchObject({ again: true, params: { pre: 2, dry: true } })
+  })
+  test('会丢掉的手工改动：同样的答案每次生成一样，所以只列人手改的', () => {
+    const gen = () => buildAir({ layout: FOUR, auto: FOUR }, answer, { newId: airIds() }).overlay, was = gen()
+    expect(airLost(gen(), was)).toEqual([]); expect(airLost({ schema: OVERLAY_SCHEMA }, null)).toEqual([])
+    const ctx = { auto: FOUR, layout: FOUR, freeze: () => freeze2D(FOUR) }, now = moveNode(renameNode(gen(), 'c1', { name: '大机' }, ctx), 'c2', [500, 500], ctx)
+    now.topology.pipes.pop(); now.title = '我的图'
+    expect(airLost(now, was)).toEqual(['手工摆的位置', '改名称、模板、压力带 1 处', '改管道 1 根', '标题'])
+  })
+})
+
+describe('review.js', () => {
+  const ov = { schema: OVERLAY_SCHEMA, assets: { add: [{ id: 'v1', template: 'tank.vertical', name: '湿罐' }, { id: 'd.1', template: 'dryer.adsorption', name: '吸干机' }] }, topology: { pipes_mode: 'manual', pipes: [{ id: 'p1', from: 'v1:out', to: 'd.1:in' }] },
+    review: { 'pipe:p1': { src: 'rule', conf: 'chosen' }, 'bind:v1.p': { src: 'rule', conf: 'mid', ref: 'ai:x' }, 'asset:d.1': { src: 'ai', conf: 'low' }, 'bind:gone.p': { ref: 'a:b' }, junk: 1 } }
+  const lay = { devices: [{ id: 'v1', name: '湿罐' }, { id: 'd.1', name: '吸干机' }], topology: { pipes: [{ id: 'p1' }] } }
+  test('键的写法；清单按绑定、图元、管道排，图上没有的、认不出的不列', () => {
+    expect(parseKey('bind:d.1.dew_c')).toEqual({ kind: 'bind', id: 'd.1', key: 'dew_c' }); expect(parseKey('x')).toBe(null); expect(parseKey('bind:x')).toBe(null)
+    expect(reviewList(ov, lay).map((r) => [r.n, r.k])).toEqual([[1, 'bind:v1.p'], [2, 'asset:d.1'], [3, 'pipe:p1']]); expect(reviewList(null, lay)).toEqual([])
+  })
+  test('叠到画面上的不改原稿；人绑过的（包括解除）不盖', () => {
+    expect(withGuesses(ov).bindings.v1.p).toBe('ai:x'); expect(ov.bindings).toBeUndefined()
+    expect(withGuesses({ ...ov, bindings: { v1: { p: null } } }).bindings.v1.p).toBe(null); const plain = { schema: OVERLAY_SCHEMA }; expect(withGuesses(plain)).toBe(plain)
+  })
+  test('对 / 先不绑；最后一条过完 review 整段去掉', () => {
+    expect(confirmReview(ov, 'bind:v1.p').bindings).toEqual({ v1: { p: 'ai:x' } }); expect(dropReview(ov, 'bind:v1.p').bindings).toBeUndefined(); expect(confirmReview(ov, '没有的')).toBe(ov)
+    let o = ov; for (const k of Object.keys(ov.review)) o = dropReview(o, k); expect('review' in o).toBe(false)
+  })
+  test('人手改过的自动去掉标记：绑过别的点、改名、换模板、删图元、改管道；没动的留着', () => {
+    const left = (fn) => { const n = structuredClone(ov); fn(n); return Object.keys(pruneReview(ov, n).review || {}) }
+    expect(left((o) => { o.bindings = { v1: { p: 'ai:y' } } })).not.toContain('bind:v1.p'); expect(left((o) => { o.bindings = { v1: { p: null } } })).not.toContain('bind:v1.p')
+    expect(left((o) => { o.assets.add[1].name = '吸附机' })).not.toContain('asset:d.1'); expect(left((o) => { o.assets.add.pop() })).not.toContain('asset:d.1')
+    expect(left((o) => { o.topology.pipes[0].bypass = true })).not.toContain('pipe:p1'); expect(left((o) => { o.topology.pipes = [] })).not.toContain('pipe:p1')
+    expect(left((o) => { o.title = 'x' })).toHaveLength(4)   // 只有认不出的那个 junk 被清掉
+    const fresh = pruneReview({ schema: OVERLAY_SCHEMA }, ov); expect(Object.keys(fresh.review)).toHaveLength(5)   // 刚生成出来的不算人手改过
+  })
+})
+
+describe('编辑器里', () => {
+  const settle = async () => { for (let i = 0; i < 10; i++) { await flushPromises(); await nextTick() } }
+  const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`); let clicks = 0
+  const click = async (e) => { clicks++; (typeof e === 'string' ? $(e) : e).click(); await settle() }
+  const mounted = [], anim = Element.prototype.animate
+  beforeEach(() => { clicks = 0; toasts.length = 0; Element.prototype.animate = undefined; vi.stubGlobal('ResizeObserver', class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 1100, height: 700 } }]) } disconnect() {} })
+    const m = new Map(); vi.stubGlobal('localStorage', { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), clear: () => m.clear() }) })
+  afterEach(() => { vi.unstubAllGlobals(); Element.prototype.animate = anim; mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k] })
+  async function open(layout, draft = null, points = []) {
+    window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+    me.value = fixtureMe('platform_admin')
+    Object.assign(api, { project: async () => ({ id: 21, code: 'st-21', name: '一号空压站', tenant: { id: 1, name: '示例' } }), twin: async () => ({ station_id: 21, source: 'auto', published: null, draft_rev: 0, draft: null, can_edit: true, issues: {}, devices: {} }),
+      twinLive: async () => ({ devices: {} }), twinExport: async () => ({ schema: OVERLAY_SCHEMA }), twinDraft: async () => (draft ? { draft_rev: 3, mode: 'overlay', content: draft } : { draft_rev: 0, mode: null, content: null }), twinPreview: async () => ({ layout: structuredClone(layout), issues: [] }),
+      twinSaveDraft: vi.fn(async (sid, rev) => ({ draft_rev: rev + 1, at: '2026-12-23T06:32:00Z' })), twinLibrary: async () => ({ templates: null, points }) })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }] })
+    router.push('/projects/21/twin'); await router.isReady(); const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w.findComponent(Canvas)
+  }
+  test('只有设备的站：不超过 10 次点击出完整草稿；撤销一步回到生成前', async () => {
+    const cv = await open(FULL), before = JSON.stringify(cv.props('layout')); await click('twin-air-btn')
+    expect($('twin-air-ok').disabled).toBe(true); expect($('twin-air-left').textContent).toBe('还没选：旁通、干罐'); expect($('air-dryer-1').textContent).toContain('建议 · 把握中')
+    await click('air-bypass-true'); await click('air-dry-true'); expect($('twin-air-ok').disabled).toBe(false); await click('twin-air-ok')
+    expect(clicks).toBeLessThanOrEqual(10)
+    const l = cv.props('layout'), names = l.devices.map((d) => d.name); expect(names).toEqual(expect.arrayContaining(['湿罐', '前置过滤', '1# 冷干机', '吸干机', '后置过滤', '干罐', '供气总管', 'A 车间', 'B 车间']))
+    expect(l.topology.pipes.length).toBeGreaterThan(14); expect(toasts.at(-1)).toMatch(/^已生成：连了 \d+ 根管道，补了 \d+ 个图元/); expect($('twin-air-btn').textContent).toContain('重新生成')
+    await click('twin-save'); expect(api.twinSaveDraft.mock.calls.at(-1)[2]).toMatchObject({ starter: { template: 'air', params: { bypass: true, dry: true } }, topology: { pipes_mode: 'manual' } })
+    await click('twin-undo'); expect(JSON.stringify(cv.props('layout'))).toBe(before); expect($('twin-undo').disabled).toBe(true)
+  })
+  test('重新生成：带着上次的答案，先说会丢掉哪些手工改动', async () => {
+    const draft = buildAir({ layout: FOUR, auto: FOUR }, answer, { newId: airIds() }).overlay; draft.assets.patch = { ...draft.assets.patch, c1: { name: '大机' } }
+    const cv = await open(FOUR, draft); await click('twin-air-btn')
+    expect($('twin-air').textContent).toContain('重新生成'); expect($('twin-air-lost').textContent).toContain('改名称、模板、压力带 1 处'); expect($('air-dry-true').getAttribute('aria-checked')).toBe('true')
+    await click('air-post-2'); await click('twin-air-ok'); expect(cv.props('layout').devices.filter((d) => /后置过滤/.test(d.name))).toHaveLength(2); expect(cv.props('layout').devices.find((d) => d.id === 'c1').name).toBe('1# 空压机')
+  })
+  test('加、减干燥机和出口；名称清空不能生成；9 台空压机先说只摆不连', async () => {
+    await open(FOUR); await click('twin-air-btn'); expect($('air-bypass-true')).toBe(null)   // 没有干燥机就不问旁通
+    await click('air-dryer-add'); await click('air-dryer-add'); expect($('air-mode-series')).toBeTruthy(); await click('air-dryer-del-1'); expect($('air-mode-series')).toBe(null)
+    await click('air-out-3'); expect(document.querySelectorAll('[data-testid^="air-outlet-"]').length).toBe(3)
+    const i = $('air-outlet-1').querySelector('input'); i.value = ''; i.dispatchEvent(new Event('input')); await settle(); expect($('twin-air-left').textContent).toContain('出口名称')
+    mounted.splice(0).forEach((x) => x.unmount()); document.body.innerHTML = ''; await open(B['9 台'].layout); await click('twin-air-btn'); expect($('twin-air-over').textContent).toContain('空压机 9 台'); await click('air-dry-false'); await click('twin-air-ok'); expect(toasts.at(-1)).toContain('要手工连')
+  })
+  test('待核对：猜的读数只叠在画面上，草稿的 bindings 里没有；点「对」才写进去；先不绑就去掉；紫圈编号跟着少', async () => {
+    const pt = (ref, name, unit, value, x = {}) => ({ ref, device: ref.split(':')[0], device_name: ref.split(':')[0], key: ref.split(':')[1], name, unit, status: 'active', value, quality: 'GOOD', age_s: 1, measures: null, ...x })
+    const cv = await open(FULL, null, [pt('fm-a:flow_m3h', '流量', 'm³/h', 12.4), pt('fm-b:flow_m3h', '流量', 'm³/h', 8.1), pt('dw:x1', '出口露点', '℃', -40)])
+    await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok')
+    const rows = () => [...document.querySelectorAll('[data-testid=twin-review] li')], ring = () => document.querySelectorAll('[data-testid=twin-ring]').length
+    expect($('twin-review').textContent).toContain('待核对 6'); expect(rows().map((r) => r.dataset.k.split(':')[0])).toEqual(['bind', 'bind', 'bind', 'asset', 'asset', 'pipe']); expect(ring()).toBe(5)   // 吸干机的露点和图元叠在一个圈上
+    const layA = () => cv.props('layout').devices.find((d) => d.name === 'A 车间'), k = `bind:${layA().id}.flow`
+    expect(layA().points.flow).toBeTruthy()                                    // 画面上看得到读数
+    await click(rows().find((r) => r.dataset.k === k)); expect($('twin-review-value').textContent).toContain('12.4 m³/h')
+    await click('twin-save'); let o = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(o.bindings?.[layA().id]).toBeUndefined(); expect(o.review[k]).toMatchObject({ ref: 'fm-a:flow_m3h', conf: 'high' })
+    await click('twin-review-ok'); expect($('twin-review').textContent).toContain('待核对 5'); await click('twin-save'); o = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(o.bindings[layA().id].flow).toBe('fm-a:flow_m3h'); expect(o.review[k]).toBeUndefined()
+    const k2 = rows().find((r) => /B 车间/.test(r.textContent)).dataset.k; await click(rows().find((r) => r.dataset.k === k2)); await click('twin-review-drop'); expect(cv.props('layout').devices.find((d) => d.name === 'B 车间').points?.flow).toBeFalsy()
+    // 键盘：回车 = 对，一直按到没有
+    for (let i = 0; i < 4; i++) { $('twin-review').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await settle() }
+    expect($('twin-review')).toBe(null); expect(ring()).toBe(0)
+    await click('twin-undo'); expect($('twin-review').textContent).toContain('待核对 1')
+  })
+  test('手画过管道的图：按钮点不了，说明原因', async () => {
+    await open(FOUR, { schema: OVERLAY_SCHEMA, topology: { pipes_mode: 'manual', pipes: [] } }); expect($('twin-air-btn').disabled).toBe(true); expect(document.getElementById('twin-air-why').textContent).toContain('先撤销或清掉再生成')
+  })
+})

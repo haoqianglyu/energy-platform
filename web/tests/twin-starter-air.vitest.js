@@ -72,6 +72,11 @@ test('放不下的说清楚：干燥机超过 4 台、出口超过 4 路；台�
   let n = 0; const o = buildAir({ layout: two }, p, { types, points: [], newId: () => `n${++n}` }).overlay
   expect(o.assets.hide).toContain(hd.id); expect(o.topology.pipes.some((x) => x.to === 'hd-led:a')).toBe(true)
 })
+test('采集模块这类空卡收起来，说一声；有读数的卡、没有测点的设备照旧在图上', () => {
+  const [, s, p] = CASES[2], b = BASES[s].layout, card = (id, pts = {}) => ({ id, device: id, type: 'sensor', template: 'generic.card', name: id, points: pts })
+  let n = 0; const r = buildAir({ layout: { ...b, devices: [...b.devices, card('ai-x'), card('th', { t: { point: 'th:t' } }), card('box')] } }, p, { types, points: [{ ref: 'ai-x:x1', key: 'x1', device: 'ai-x' }, { ref: 'th:t', key: 't', device: 'th' }], newId: () => `n${++n}` })
+  expect(r.overlay.assets.hide).toContain('ai-x'); expect(r.overlay.assets.hide).not.toContain('th'); expect(r.overlay.assets.hide).not.toContain('box'); expect(r.notes.join()).toContain('ai-x没有放上图')
+})
 test('按钮：空压站才出；手画过管道不能直接生成；生成过的可以再来；冷站不出', () => {
   const b = BASES['4 台'].layout, o = gen('4 台', CASES[2][2]).overlay
   expect(airState(b, {})).toMatchObject({ show: true, ok: true, again: false }); expect(airState(b, { topology: { pipes_mode: 'manual', pipes: [] } })).toMatchObject({ ok: false })

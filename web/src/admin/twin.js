@@ -12,7 +12,7 @@ export const SOURCES = { db: '平台已发布', repo: '仓库文件', local: '�
 export const CHAIN = ['db', 'repo', 'local', 'auto']
 export const LEVEL = { error: '错误', warn: '提醒', info: '提示' }
 // 问题码 → 标题（找不到对应设备时用；界面设计 1.4 的对照表）
-const CODE_TITLE = { device_gone: '设备已不在本站', point_gone: '测点已不在本站', pipe_dropped: '管道已拿掉', overlay_orphan: '改动指向不存在的设备',
+const CODE_TITLE = { review_pending: '系统猜的地方', device_gone: '设备已不在本站', point_gone: '测点已不在本站', pipe_dropped: '管道已拿掉', overlay_orphan: '改动指向不存在的设备',
   new_device: '新设备没摆到图上', unbound_point: '必绑测点没有绑', open_port: '设备没有接管道', dangling_pipe: '管道缺一端', unknown_ref: '引用了不存在的东西',
   unknown_template: '模板找不到', unknown_format: '认不出文件格式', other_station: '不是本项目的文件', mode_mismatch: '格式对不上', bad_json: '不是合法的 JSON',
   too_large: '文件太大', unusable: '这一份画不出来' }

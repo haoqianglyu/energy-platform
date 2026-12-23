@@ -28,7 +28,7 @@
 import { ref, shallowRef, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2, Trash2, Copy, RotateCw } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
-import { boxH, frame2D, autoLook, canTurn, turnBox, MEDIA } from '@/twin/state.js'
+import { byLabel, boxH, frame2D, autoLook, canTurn, turnBox, MEDIA } from '@/twin/state.js'
 import { anchorsOf, box2D, inlinePorts, routes2D } from '@/twin/ports.js'
 import { bounds } from './align.js'
 import { moveBend, addBend, removeBend, followPipes } from './bends.js'
@@ -41,8 +41,22 @@ import { kbd, typing } from './keys.js'
 const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean, hand: Boolean,
   group: { type: Array, default: () => [] }, added: { type: Array, default: () => [] }, placing: Object, ghosts: Object,
   tool: { type: String, default: 'select' }, used: { type: Array, default: () => [] }, pipe: String, medium: { type: String, default: 'air' },
-  dangling: { type: Array, default: () => [] }, mark: Object })
+  dangling: { type: Array, default: () => [] }, mark: Object, review: { type: Array, default: () => [] }, reviewAt: String })   // review：待核对清单（review.js 的 reviewList），图上画紫色虚线圈加编号
 const emit = defineEmits(['move', 'select', 'rename', 'nudge', 'hide', 'reset', 'group', 'moveMany', 'nudgeMany', 'place', 'unplace', 'rotate', 'delete', 'duplicate', 'connect', 'pickPipe', 'bend', 'markPick', 'markAdd', 'markText', 'markMove', 'markRect', 'markNudge', 'markCancel'])
+// 待核对的圈：绑定、图元圈整台（同一台几条叠成一个圈、几个号），管道圈在最长的横段中间
+const rings = computed(() => {
+  if (props.preview || !props.review.length) return []
+  const by = new Map(), R = new Map(routes2D(props.layout).map(({ p, pts }) => [p.id, pts]))
+  for (const r of props.review) {
+    const k = `${r.kind === 'pipe' ? 'pipe' : 'dev'}:${r.id}`
+    if (!by.has(k)) {
+      if (r.kind === 'pipe') { const pts = R.get(r.id); if (!pts) continue; const c = byLabel(pts); by.set(k, { k, x: c.x - 52, y: c.y - 30, w: 104, h: 40, ns: [] }) } else { const b = boxes.value.find((q) => q.id === r.id); if (!b) continue; const f = FACE[r.dev?.type] || [b.w, b.h, 0]; by.set(k, { k, x: b.x - f[0] / 2, y: b.y - f[1] / 2 + f[2], w: f[0], h: f[1], ns: [] }) }
+    }
+    by.get(k).ns.push({ n: r.n, on: r.k === props.reviewAt })
+  }
+  return [...by.values()]
+})
+const FACE = { dryer: [140, 80, 0], workshop: [148, 72, 0], header: [140, 74, -20], tank: [104, 250, 34], compressor: [148, 80, 0] }   // 画出来的样子占多大（宽、高、往下挪多少），圈贴着它画，不圈整个占位
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
 // 正在拖的拐点 { id: 管道, base: 原来的折线, i: 第几个点, pts: 拖成的折线, c0, moved }
 const bd = shallowRef(null)
@@ -634,6 +648,10 @@ function mmKey(e) {
        @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="dbl">
     <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="nodeSel" @node-pointerdown="nodeDown">
       <template #overlay>
+        <g v-for="r in rings" :key="r.k" class="ted-rv" :class="{ on: r.ns.some((x) => x.on) }" pointer-events="none" data-testid="twin-ring" :data-k="r.k">
+          <rect :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="10" />
+          <g v-for="(x, i) in r.ns" :key="x.n" :transform="`translate(${r.x + r.w - i * 20},${r.y})`"><circle r="9" /><text y="4" text-anchor="middle">{{ x.n }}</text></g>
+        </g>
         <g class="ted-ov" pointer-events="none" :style="{ fontSize: `${11 / v.z}px`, '--ted-halo': `${3 / v.z}px` }">
           <g v-if="tray" data-testid="twin-tray"><rect class="ted-tray" :x="tray.x" :y="tray.y" :width="tray.w" :height="tray.h" :rx="12" />
             <text class="ted-tray-t" :x="tray.x + 12" :y="tray.y + 18">未摆放 · {{ tray.n }}</text></g>
@@ -736,6 +754,7 @@ function mmKey(e) {
 </template>
 
 <style>
+.ted-rv>rect{fill:none;stroke:var(--ui-review);stroke-width:1.75;stroke-dasharray:5 4}.ted-rv.on>rect{stroke-width:2.75}.ted-rv circle{fill:var(--ui-review)}.ted-rv text{fill:#fff;font:600 12px var(--font-sans)}[data-theme=dark] .ted-rv text{fill:#111}
 .ted-stage{--ted-guide:var(--tw-guide);--ted-sel-soft:rgb(8 39 86/.05)}   /* 对齐线色 --tw-guide 在 tailwind.css，三套主题进 contrast.mjs */
 :root[data-theme="dark"] .ted-stage{--ted-sel-soft:rgb(255 255 255/.07)}
 .ted-stage:focus{outline:none}.ted-stage:focus-visible{outline:2px solid var(--ui-ring);outline-offset:-2px}   /* Esc 取消选中后焦点在画布本身 */

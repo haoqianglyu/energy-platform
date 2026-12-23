@@ -43,6 +43,10 @@ import { addMark, setMark, removeMark, moveMark, hasMarks, inside } from '../twi
 import { notesOf, areasOf } from '@/twin/marks.js'
 import { openPort, fixKey, setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
 import { starterState, buildStarter } from '../twin-editor/starter.js'
+import { airState, buildAir, airLost, airIds, airGuess, airReview } from '../twin-editor/starter-air.js'
+import { withGuesses, reviewList, confirmReview, dropReview, pruneReview } from '../twin-editor/review.js'
+import ReviewList from '../twin-editor/ReviewList.vue'
+import StarterAirDialog from '../twin-editor/StarterAirDialog.vue'
 import StarterDialog from '../twin-editor/StarterDialog.vue'
 import PipeKeys from '../twin-editor/PipeKeys.vue'
 import { schematicTiles, isCold, typesOf, newElementId, nextName, SCHEMATIC } from '../twin-editor/library.js'
@@ -75,7 +79,7 @@ const user = () => me.value?.username
 const tpls = shallowRef(null), points = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value, isCold(applied.value))), types = computed(() => typesOf(tpls.value))
 // 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
 const own = shallowRef(null)
-const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present, types.value))
+const applied = computed(() => auto.value && applyOverlay(auto.value, withGuesses(h.value.present), types.value))   // 猜的绑定只叠在画面上，不进草稿的 bindings
 // 图上的示意图元（改动层 assets.add 里、合并后真画出来的）
 const added = computed(() => { const on = new Set((applied.value?.devices || []).map((d) => d.id)); return addedOf(h.value.present).map((a) => a.id).filter((id) => on.has(id)) })
 const isEl = (id) => added.value.includes(id)
@@ -195,6 +199,7 @@ function act(next, label, raw) {
     next = r.overlay
     if (r.lost.length) toast(`${r.lost.length === 1 ? '有一根管道' : `有 ${r.lost.length} 根管道`}的拐点保不住，已回到自动走线。${kbd('⌘Z')} 可以撤销`, { id: 'twin-lost-route' })   // 同一个 id：方向键连着挪只占一条
   }
+  next = pruneReview(h.value.present, next)   // 人手改过的那一项自动去掉「待核对」
   h.value = commit(h.value, next, label); since.value ??= new Date().toISOString(); tipSeen(); changed()
 }
 // 每一步改动之后：序号加 1、本地副本跟上、30 秒后自动存（冲突没处理完时不自动存，等人在冲突窗里选）
@@ -641,6 +646,37 @@ const askRelayout = () => { const run = () => act(relayout(h.value.present, ctx.
   if (isHand.value) { ask.value = { title: '清掉全部手工位置？', text: `所有设备和管道走线回到手画图原来的样子。名称、绑定、隐藏不受影响。可以撤销（${kbd('⌘Z')}）。`, acts: [{ label: '回到原来的位置', run }] }; return }
   ask.value = { title: '清掉全部手工位置？', text: `所有设备回到自动排布的位置，管道走线一起重排。名称、绑定、隐藏不受影响。${hasMarks(h.value.present, ctx.value) ? '文字和区域框留在原处，可能要重新对一下。' : ''}可以撤销（${kbd('⌘Z')}）。`,
   acts: [{ label: '重新排布', run }] } }
+// ---------- 按空压站模板生成（starter-air.js、StarterAirDialog.vue） ----------
+const airOpen = ref(false), air = computed(() => (editing.value ? airState(applied.value, h.value.present) : { show: false }))
+const airBuild = (params, guessed) => buildAir({ layout: auto.value, auto: auto.value }, params, { guessed, types: types.value, points: points.value || [], newId: airIds((auto.value?.devices || []).map((d) => d.id)) })
+// 会丢掉的手工改动：和「用上次的答案刚生成出来」的样子比；没生成过就和空改动层比
+const airGone = computed(() => { if (!airOpen.value) return []; const s = h.value.present.starter
+  return airLost(h.value.present, s?.template === 'air' ? airBuild(s.params).overlay : null) })
+function onAir(params) {
+  airOpen.value = false
+  if (!air.value.ok) return
+  const g = airGuess(auto.value), guessed = new Set(params.outlets.filter((w) => g.outlets.some((x) => x.meter === w.meter && x.name === w.name)).map((w) => w.meter))
+  const r = airBuild(params, guessed), rv = airReview(applyOverlay(auto.value, r.overlay, types.value), params, r, g, points.value || [])
+  if (Object.keys(rv).length) r.overlay.review = rv
+  const more = [r.skipped, ...r.notes].filter(Boolean)
+  sel.value = null; group.value = []; selPipe.value = null
+  act(r.overlay, '按空压站模板生成', true)
+  toast([`已生成：连了 ${r.piped} 根管道，补了 ${r.added} 个图元。${kbd('⌘Z')} 可以撤销`, ...more].join('\n'), { id: 'twin-starter', duration: more.length ? 12000 : 5000, style: { whiteSpace: 'pre-line' } })
+  say(['已按空压站模板生成', ...more].join('。'))
+  nextTick(() => { canvas.value?.fit?.(); reviewEl.value?.focus() })
+}
+// ---------- 待核对（review.js、ReviewList.vue，规划 G3） ----------
+const reviewEl = ref(null), rvAt = ref(null), review = computed(() => (editing.value ? reviewList(h.value.present, applied.value) : []))
+const rvLabels = computed(() => Object.fromEntries(review.value.filter((r) => r.kind === 'bind').map((r) => [r.k, types.value[r.dev.template]?.points?.find((p) => p.key === r.key)?.label || { p: '压力', flow: '流量', dew_c: '露点', p_kw: '功率' }[r.key] || r.key])))
+const rvCur = computed(() => (review.value.some((r) => r.k === rvAt.value) ? rvAt.value : review.value[0]?.k))
+function rvPick(k) { rvAt.value = k; const r = review.value.find((x) => x.k === k); if (!r) return; if (r.kind === 'pipe') pickPipe(r.id); else pick(r.id, true); nextTick(() => reviewEl.value?.focus()) }
+function rvStep(k, next, label, word) {   // 过完一条，停在下一条
+  const l = review.value, i = l.findIndex((r) => r.k === k), n = l[i + 1] || l[i - 1]
+  act(next, label, true); rvAt.value = n?.k ?? null; say(`${word}，还有 ${review.value.length} 处待核对`)
+  nextTick(() => reviewEl.value?.focus())
+}
+const rvOk = (k) => rvStep(k, confirmReview(h.value.present, k), '核对：对', '已确认'), rvDrop = (k) => rvStep(k, dropReview(h.value.present, k), '核对：先不绑', '先不绑')
+function rvChange(r) { rvAt.value = r.k; if (r.kind === 'bind') goBind(r.id, r.key); else if (r.kind === 'pipe') pickPipe(r.id); else pick(r.id, true) }
 // ---------- 按冷站模板生成 ----------
 const startOpen = ref(false), start = computed(() => (editing.value ? starterState(applied.value, h.value.present) : { show: false }))
 function onStarter(roles) {
@@ -786,6 +822,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
         <button type="button" :class="G" class="w-8 justify-center px-0" :disabled="preview || !canRedo(h)" :title="REDO" :aria-label="REDO" data-testid="twin-redo" @click="doRedo"><Redo2 class="size-4" /></button>
         <span class="mx-0.5 h-5 w-px bg-border" />
         <button type="button" :class="G" :disabled="preview || !Object.keys(pinnedOf(h.present)).length" title="清掉全部手工位置" :aria-label="`${relayoutName}：清掉全部手工位置`" data-testid="twin-relayout" @click="askRelayout"><WandSparkles class="size-4" /><span class="max-2xl:hidden">{{ relayoutName }}</span></button>
+        <span v-if="air.show" :title="air.why || '答几个问题，出一张从空压机到车间的整图'"><button type="button" :class="G" :disabled="preview || !air.ok" aria-label="按空压站模板生成" :aria-describedby="air.why ? 'twin-air-why' : undefined" data-testid="twin-air-btn" @click="airOpen = true"><Workflow class="size-4" /><span class="max-xl:hidden">{{ air.again ? '重新生成' : '按空压站模板生成' }}</span></button><span v-if="air.why" id="twin-air-why" class="sr-only">{{ air.why }}</span></span>
         <span v-if="start.show" :title="start.why || '补上分集水器、末端和母管，连好冷冻水、冷却水管道'"><button type="button" :class="G" :disabled="preview || !start.ok" aria-label="按冷站模板生成" :aria-describedby="start.why ? 'twin-starter-why' : undefined" data-testid="twin-starter-btn" @click="startOpen = true"><Workflow class="size-4" /><span class="max-xl:hidden">按冷站模板生成</span></button><span v-if="start.why" id="twin-starter-why" class="sr-only">{{ start.why }}</span></span>
         <span class="mx-0.5 h-5 w-px bg-border" />
         <div class="inline-flex h-8 flex-none items-center gap-0.5 rounded-lg bg-muted p-0.75" role="group" aria-label="工具" data-testid="twin-tools">
@@ -851,14 +888,17 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :group="group" :added="added" :placing="placing" :ghosts="ghosts" @group="setPick" @move-many="(m) => onMoveMany(m)" @nudge-many="(dx, dy) => nudgeIds(group, dx, dy)"
           @rotate="onRotate" @place="onPlace" @unplace="placing = null" @delete="onDelete" @duplicate="onDuplicate"
           @rename="renameKey" @nudge="onNudge" @hide="onHide" @reset="onReset"
-          :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
+          :tool="tool" :used="used" :pipe="pipeInfo ? selPipe : null" :medium="medium" :dangling="dangling" :review="review" :review-at="rvCur" @connect="onConnect" @pick-pipe="pickPipe" @bend="onBend"
           :mark="markInfo" @mark-pick="(m) => pickMark(m)" @mark-add="onMarkAdd" @mark-text="onMarkText" @mark-move="onMarkMove" @mark-rect="onMarkRect" @mark-nudge="onMarkNudge" @mark-cancel="setTool('select')" />
-        <Panel v-if="editing && !preview && panelOpen" ref="panel" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :templates="tpls" :binds="binds" :points="points" @template="onTemplate" @band="onBand" @bind="onBind" @bind-open="freshLib(5000)"
+        <div v-if="editing && !preview && panelOpen" class="flex min-h-0 flex-none flex-col bg-card" :class="narrow && 'absolute inset-y-0 right-0 z-20 shadow-xl'">
+        <ReviewList v-if="review.length" ref="reviewEl" class="w-[316px] border-l" :rows="review" :points="points" :at="rvCur" :labels="rvLabels" @pick="rvPick" @ok="rvOk" @drop="rvDrop" @change="rvChange" />
+        <Panel ref="panel" class="min-h-0 flex-1" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="plive.live" :templates="tpls" :binds="binds" :points="points" @template="onTemplate" @band="onBand" @bind="onBind" @bind-open="freshLib(5000)"
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @rotate="onRotate" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
           :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :hand="isHand" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @bypass="onBypass" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack"
           :mark="markInfo" :marks="marks" @mark-pick="(m) => pickMark(m)" @mark-set="onMarkSet" @mark-del="onMarkDel" />
+        </div>
       </template>
     </main>
     <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" @bind="goBind" @fix="goFix" />
@@ -866,6 +906,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
     <Shortcuts v-model:open="keysOpen" />
     <PipeKeys v-model:open="keyPipe" :from="keyOpts.from" :to="keyOpts.to" :name="sel ? nameOf(sel) : ''" @connect="onKeyConnect" />
 
+    <StarterAirDialog v-if="air.show" v-model:open="airOpen" :layout="auto" :starter="h.present.starter" :lost="airGone" @run="onAir" />
     <StarterDialog v-if="start.show" v-model:open="startOpen" :layout="applied" @run="onStarter" />
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="baseSeq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />

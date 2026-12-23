@@ -518,7 +518,7 @@ def last_shown(dev: dict, key: str, value: float):
     meta = (dev.get("values_meta") or {}).get(key) or {}
     if dev.get("type") == "plug" and key == "on":
         return "通电" if value >= 0.5 else "断电"
-    if meta.get("ma") and dev.get("type") not in ("filter", "workshop", "dryer"):
+    if meta.get("ma") and dev.get("type") not in {"filter", "workshop", "dryer", "tank", "header", "compressor"} | EQUIP_TYPES:   # 实时值只在读数卡上反算
         return to_ma(value, meta["ma"], meta.get("dp", 2))
     return round(value, 3)
 

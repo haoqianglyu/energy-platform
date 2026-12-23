@@ -15,6 +15,9 @@ api._twin_layout 串起来；这里提供：
    "topology": {"pipes_mode": "auto" | "manual", "pipes": [...]},  # manual：管道整体由这里给
    "views": {"2d": {"size", "nodes": {id: [x, y(, 朝向)]}, "pipes", "labels", "notes", "areas",
                      "bars": {id: [[x1, y1], [x2, y2]]}}, "3d": {"place": {…}}}}
+编辑器另写两段，合并时不出现在布局里：
+  "review": {"bind:图元.测点" | "asset:图元" | "pipe:管道": {"src": "rule" | "ai", "conf", "why", "ref"}}   # 系统猜的、还没核对的；ref 只有绑定有
+  "starter": {"template": "air", "params": {…}}                                                            # 上次按模板生成时答的
 合并顺序：底图 → hide → patch → add → bindings → pipes → views。指向底图里已经没有的 id 的项忽略，记 overlay_orphan；
 类型不对的段整段忽略，记 overlay_bad。问题项只写位置（如 assets.hide[2]、views.2d.nodes 第 3 项），不写 id / 名称。
 隐藏（编辑器设计 §9 问题 B = A、§3.6）：指向隐藏节点的 patch / bindings / 坐标 / 3D 摆放静默忽略（不报 orphan），恢复后原样回来；
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import re
 
 from . import twin, twin_site
 
@@ -184,6 +188,39 @@ def _forget(doc: dict, hidden: set) -> None:
         v3["shots"] = out
 
 
+REVIEW_KEY = re.compile(r"(bind|asset|pipe):(\S{1,200})")
+REVIEW_MAX, WHY_MAX = 500, 200
+
+
+def guessed(overlay) -> list[tuple[str, str]]:
+    """review 里还没核对的绑定：[(图元 id, 测点 key)]。写法 bind:<图元>.<测点>，图元编号里可以有点、测点 key 里没有。"""
+    rv = overlay.get("review") if isinstance(overlay, dict) else None
+    out = []
+    for k in rv if isinstance(rv, dict) else ():
+        aid, dot, key = k[5:].rpartition(".") if isinstance(k, str) and k.startswith("bind:") else ("", "", "")
+        if dot and aid and key:
+            out.append((aid, key))
+    return out
+
+
+def review_issues(overlay: dict) -> list[tuple[str, str]]:
+    """review / starter 两段的格式：[(位置, 说明)]。它们只给编辑器用，写坏了不影响出图，但不让坏内容存进草稿。"""
+    out, rv, st = [], overlay.get("review"), overlay.get("starter")
+    if st is not None and not (isinstance(st, dict) and isinstance(st.get("template"), str) and isinstance(st.get("params", {}), dict)):
+        out.append(("starter", "要是 { template, params }"))
+    if rv is None:
+        return out
+    if not isinstance(rv, dict) or len(rv) > REVIEW_MAX:
+        return [*out, ("review", f"要是对象，最多 {REVIEW_MAX} 条")]
+    for n, (k, r) in enumerate(rv.items(), 1):   # 只写第几条，不写内容（同 apply 的问题项）
+        ok = (REVIEW_KEY.fullmatch(k) and isinstance(r, dict) and r.get("src") in ("rule", "ai") and r.get("conf") in ("high", "mid", "low", "chosen")
+              and (r.get("why") is None or (isinstance(r["why"], str) and len(r["why"]) <= WHY_MAX))
+              and (isinstance(r.get("ref"), str) and twin_site.POINT_RE.fullmatch(r["ref"]) if k.startswith("bind:") else r.get("ref") is None))
+        if not ok:
+            out.append((f"review 第 {n} 条", "写法不对：键是 bind:图元.测点 / asset:图元 / pipe:管道，值要有 src、conf，绑定的还要有 ref"))
+    return out
+
+
 def convert(doc: dict, auto: dict) -> dict:
     """手画的整份文档（schema 2，逐项核对过）→ 带底图的改动层，看起来和原来一样。本站有、图上没画的设备写进 assets.hide。
     每根管道都存着走线的图（冷站）把管道和走线抄进改动层：走线是固定坐标，归人管以后挪设备它才跟着走。
@@ -297,6 +334,13 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 cur[key] = ref
         if not cur:
             binds.pop(k)
+    # 还没核对的绑定（review）一律当没绑：客户那边按「没接数据」画，不把猜的数给客户看。编辑器把猜的测点只写在 review 的 ref 里，
+    # 这里再挡一道：手写、导入的改动层把猜的直接写进 bindings、只打了标记的，也不生效
+    for aid, key in guessed(ov):
+        if isinstance(binds.get(aid), dict) and key in binds[aid] and isinstance((ov.get("bindings") or {}).get(aid), dict) and key in ov["bindings"][aid]:
+            binds[aid].pop(key)
+            if not binds[aid]:
+                binds.pop(aid)
 
     # 底图变了（设备没了、型号换了模板）以后，改动层里嵌套的引用也逐项忽略，不让 compile_site 报 error 整份退回（§4.3）
     tpl = {a["id"]: _tpl(T, a) for a in assets if isinstance(a.get("id"), str)}

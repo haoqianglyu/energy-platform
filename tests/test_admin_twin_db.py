@@ -533,6 +533,33 @@ class AdminTwinDbTest(unittest.TestCase):
 
     LOOK = ("devices", "links", "view2d", "scene", "title", "signals")
 
+    def test_unreviewed_guess_is_unbound_on_board(self):
+        """没核对的读数能发布，但客户那边是没绑；存草稿、发布、版本里都留着待核对；核对完再发布才有。写坏的 review 不让存。"""
+        g = {"bind:v1.p": {"src": "rule", "conf": "mid", "why": "按名称猜的", "ref": f"{ST_A}-m1:p_total"}, "asset:v1": {"src": "ai", "conf": "low"}}
+        guess = ov(review=g, starter={"template": "air", "params": {"wet": True}})
+        tank = lambda: next(d for d in self.board()[0]["devices"] if d["id"] == "v1")   # noqa: E731
+        v = self.publish(guess)
+        self.assertEqual(tank().get("points") or {}, {})
+        self.assertEqual([i["msg"] for i in v["issues"] if i["code"] == "review_pending"], ["还有 2 处没核对，其中 1 个读数客户暂时看不到（按没接数据画）"])
+        kept = self.su.execute("SELECT v.content FROM twin_layout t JOIN twin_layout_version v ON v.id = t.published_id WHERE t.station_id = %s", (self.sid[ST_A],)).fetchone()[0]
+        self.assertEqual(kept, guess)
+        for who, code in (("platform-admin", True), ("viewer", False)):       # 理由和测点只给能编辑的人
+            body = self.req(who, "GET", self.url("/preview?source=published")).text
+            self.assertNotIn("按名称猜的", body)
+            self.assertEqual("还有 2 处没核对" in body, code)
+        for path in ("layout", "live"):                                        # 客户拉的两个接口：没有猜的理由、没有待核对和向导答案，罐上没有读数
+            r = self.req("viewer", "GET", f"/api/stations/{self.sid[ST_A]}/twin/{path}")
+            self.assertEqual(r.status_code, 200, r.text[:200])
+            for w in ("按名称猜的", "review", "starter", "没核对"):
+                self.assertNotIn(w, r.text)
+        self.assertFalse([v for v in r.json()["devices"]["v1"].get("values") or [] if v.get("value") is not None or v.get("point")])
+        self.publish({**ov(bindings={"v1": {"p": f"{ST_A}-m1:p_total"}}), "review": g})   # 直接写进 bindings、只打标记的也不生效
+        self.assertEqual(tank().get("points") or {}, {})
+        self.publish(ov(bindings={"v1": {"p": f"{ST_A}-m1:p_total"}}))                    # 点了「对」
+        self.assertIn("p", tank()["points"])
+        r = self.req("platform-admin", "PUT", self.url("/draft"), json={"draft_rev": self.rev(), "mode": "overlay", "content": ov(review={"x": 1})})
+        self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"][0]["code"]), (422, "twin_invalid", "bad_review"))
+
     def test_convert_file_then_edit_and_publish(self):
         prev = lambda s: self.ok(self.req("platform-admin", "GET", self.url(f"/preview?source={s}")))
         with self.from_file(self.drawn()):
