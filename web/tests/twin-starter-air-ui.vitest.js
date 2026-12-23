@@ -36,6 +36,8 @@ describe('预填', () => {
   })
   test('会丢掉的手工改动：同样的答案每次生成一样，所以只列人手改的', () => {
     const gen = () => buildAir({ layout: FOUR, auto: FOUR }, answer, { newId: airIds() }).overlay, was = gen()
+    const db = (x) => (Array.isArray(x) ? x.map(db) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).reverse().map(([k, v]) => [k, db(v)])) : x)
+    expect(airLost(db(gen()), was)).toEqual([])   // 存进库再读回来键的顺序变了，不算改过
     expect(airLost(gen(), was)).toEqual([]); expect(airLost({ schema: OVERLAY_SCHEMA }, null)).toEqual([])
     const ctx = { auto: FOUR, layout: FOUR, freeze: () => freeze2D(FOUR) }, now = moveNode(renameNode(gen(), 'c1', { name: '大机' }, ctx), 'c2', [500, 500], ctx)
     now.topology.pipes.pop(); now.title = '我的图'

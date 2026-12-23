@@ -159,7 +159,9 @@ export function airPrefill(layout, starter) {
   return { params: { ...airDefaults(layout), dryers: g.dryers.slice(0, MAX_DRYER).map(({ id, kind }) => ({ id, kind })), ...(g.outlets.length && { outlets: g.outlets.slice(0, MAX_OUT).map(({ name, meter }) => ({ name, meter })) }) }, guess: g, again: false }
 }
 
-const n = (x) => (x && typeof x === 'object' ? Object.keys(x).length : 0), J = JSON.stringify
+const n = (x) => (x && typeof x === 'object' ? Object.keys(x).length : 0)
+// 比内容不比键的先后：草稿存进库（jsonb）再读回来，键的顺序会变
+const J = (x) => JSON.stringify(x, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v))
 const keyDiff = (a = {}, b = {}) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])].filter((k) => J(a?.[k]) !== J(b?.[k])).length
 /** 重新生成会丢掉的手工改动，说人话的一条条：now 现在的改动层；was 刚生成出来时的样子（没生成过就是空改动层） */
 export function airLost(now, was) {
