@@ -48,8 +48,18 @@ export function tidyReview(ov) {
   if (!Object.keys(o.bindings).length) delete o.bindings
   return o
 }
-/** 「先不绑」：不写绑定，只去掉标记（按没接数据画） */
-export const dropReview = (ov, k) => (own(ov?.review, k) ? without(clone(ov), k) : ov)
+/** 把打着标记的绑定都摘掉（和后端 twin_store._unbind 一条规则：整段比、不分大小写）：改动层里写了的删掉，自动底图绑着的写成 null。only：只摘这一条 */
+function unbound(ov, auto, only) {
+  const marks = new Set(Object.keys(ov.review || {}).filter((k) => k.startsWith('bind:') && (!only || k === only)).map((k) => k.slice(5).trim().toLowerCase())), o = clone(ov), hit = (id, key) => marks.has(`${id}.${key}`.trim().toLowerCase())
+  for (const [id, b] of Object.entries(o.bindings || {})) { for (const key of Object.keys(b || {})) if (b[key] !== null && hit(id, key)) delete b[key]; if (!Object.keys(b || {}).length) delete o.bindings[id] }
+  for (const d of auto?.devices || []) for (const key of Object.keys(d.points || {})) if (hit(d.id, key)) ((o.bindings ??= {})[d.id] ??= {})[key] = null
+  if (o.bindings && !Object.keys(o.bindings).length) delete o.bindings
+  return o
+}
+/** 预览用：和客户看到的一样，没核对的都当没绑 */
+export const asSeen = (ov, auto) => (ov?.review ? unbound(ov, auto) : ov)
+/** 「先不绑」：去掉标记，按没接数据画；自动底图或改动层里本来绑着的一起摘掉 */
+export const dropReview = (ov, k, auto) => (own(ov?.review, k) ? without(k.startsWith('bind:') ? unbound(ov, auto, k) : clone(ov), k) : ov)
 /** 人手改过的那一项自动去掉标记：绑定动过、换过模板、改过名、管道改过 / 删过、图元删了。act() 每一步都过一遍 */
 export function pruneReview(prev, next) {
   if (!next?.review || prev === next) return next

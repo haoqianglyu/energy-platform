@@ -427,8 +427,9 @@ def _pending(content: dict) -> tuple[int, int]:
     """还没核对的：(总数, 其中绑定数)。"""
     rv, assets = content.get("review"), content.get("assets")
     hide = assets.get("hide") if isinstance(assets, dict) else None
-    gone = tuple(f"{x}." for x in hide if isinstance(x, str)) if isinstance(hide, list) else ()   # 隐藏了的图元：图上没有，右栏也不列
-    ks = [k for k in rv if isinstance(k, str) and not (k.partition(":")[2] + ".").startswith(gone or "\0")] if isinstance(rv, dict) else []
+    gone = {x for x in hide if isinstance(x, str)} if isinstance(hide, list) else set()   # 隐藏了的图元：图上没有，右栏也不列
+    who = lambda k: k[5:].rpartition(".")[0] if k.startswith("bind:") else k.partition(":")[2]   # noqa: E731
+    ks = [k for k in rv if isinstance(k, str) and who(k) not in gone] if isinstance(rv, dict) else []
     return len(ks), sum(k.startswith("bind:") for k in ks)
 
 

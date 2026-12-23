@@ -36,7 +36,7 @@ class Review(unittest.TestCase):
 
     def test_odd_keys_still_match(self):
         """大小写写岔、图元编号和测点名里带点：照样认得出。"""
-        for aid, key, mark in (("v1", "p", "bind:v1.P"), ("v1", "p", "bind:V1.p"), ("ai", "x.a", "bind:ai.x.a")):
+        for aid, key, mark in (("v1", "p", "bind:v1.P"), ("v1", "p", "bind:V1.p"), ("ai", "x.a", "bind:ai.x.a"), ("ai", "x ", "bind:ai.x")):
             D, _, _ = compiled({"review": {mark: G}, "bindings": {aid: {key: "ai:x1"}}})
             self.assertEqual(D[aid].get("points") or {}, {}, mark)
         self.assertEqual(twin_store.guessed({"review": {"bind:a.b.p": {}, "asset:a": {}, 3: {}}}), {"a.b.p"})

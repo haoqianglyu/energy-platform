@@ -15,7 +15,7 @@ import { me } from '../src/admin/me.js'
 import { OVERLAY_SCHEMA, renameNode, moveNode } from '../src/admin/twin-editor/model.js'
 import { airGuess, airPrefill, airLost, airIds, buildAir, guessedMeters } from '../src/admin/twin-editor/starter-air.js'
 import { freeze2D } from '../src/twin/state.js'
-import { reviewList, confirmReview, dropReview, tidyReview, pruneReview, withGuesses, parseKey } from '../src/admin/twin-editor/review.js'
+import { reviewList, confirmReview, dropReview, tidyReview, asSeen, pruneReview, withGuesses, parseKey } from '../src/admin/twin-editor/review.js'
 import '../src/admin/views/TwinEditor.vue'
 import Canvas from '../src/admin/twin-editor/Canvas.vue'
 
@@ -138,7 +138,18 @@ describe('编辑器里', () => {
     await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true')
     const i = $('air-outlet-0').querySelector('input'); i.value = 'A 车间一层'; i.dispatchEvent(new Event('input')); await settle(); await click('twin-air-ok'); await click('twin-save')
     const o = api.twinSaveDraft.mock.calls.at(-1)[2]; expect(Object.values(o.review).filter((x) => x.ref === 'fm-a:flow_m3h')).toHaveLength(1); expect(JSON.stringify(o.bindings || {})).not.toContain('fm-a')
-    const g = airGuess(FULL); expect([...guessedMeters({ outlets: [{ name: 'x', meter: 'fm-a', picked: true }, { name: 'B 车间', meter: 'fm-b' }] }, g)]).toEqual(['fm-b'])
+    expect([...guessedMeters({ outlets: [{ name: 'x', meter: 'fm-a', picked: true }, { name: 'B 车间', meter: 'fm-b' }] })]).toEqual(['fm-b'])
+  })
+  test('流量计后来改了名、认不出是哪一路：重新生成照样要核对，不直接绑', async () => {
+    await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok'); await click('twin-save'); const d = api.twinSaveDraft.mock.calls.at(-1)[2]
+    mounted.splice(0).forEach((x) => x.unmount()); document.body.innerHTML = ''; const L = structuredClone(FULL); L.devices.find((x) => x.id === 'fm-a').name = '总管流量计'
+    await open(L, d, FPT); await click('twin-air-btn'); await click('twin-air-ok'); await click('twin-save'); const o = api.twinSaveDraft.mock.calls.at(-1)?.[2] || d
+    expect(JSON.stringify(o.bindings || {})).not.toContain('fm-a'); expect(Object.values(o.review).find((x) => x.ref === 'fm-a:flow_m3h')).toMatchObject({ conf: 'low' })
+  })
+  test('标记打在自动绑好的、或大小写写岔的上：预览和「先不绑」都真的不绑', () => {
+    const auto = { devices: [{ id: 'c1', points: { p_kw: { point: 'm:p' } } }] }, g = { src: 'rule', conf: 'mid', ref: 'x:y' }, a = { review: { 'bind:c1.p_kw': g } }, b = { bindings: { v1: { p: 'ai:x1' } }, review: { 'bind:v1.P': g } }
+    expect(asSeen(a, auto).bindings).toEqual({ c1: { p_kw: null } }); expect(dropReview(a, 'bind:c1.p_kw', auto)).toEqual({ bindings: { c1: { p_kw: null } } })
+    expect(asSeen(b, auto).bindings).toBeUndefined(); expect(dropReview(b, 'bind:v1.P', auto)).toEqual({}); expect(b.bindings.v1.p).toBe('ai:x1')
   })
   test('按住回车不会一口气全确认掉；换条时读屏能听到', async () => {
     await open(FULL, null, FPT); await click('twin-air-btn'); await click('air-bypass-true'); await click('air-dry-true'); await click('twin-air-ok')

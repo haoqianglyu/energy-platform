@@ -44,7 +44,7 @@ import { notesOf, areasOf } from '@/twin/marks.js'
 import { openPort, fixKey, setBinding, bindRows, unboundRows, previewLive } from '../twin-editor/bind.js'
 import { starterState, buildStarter } from '../twin-editor/starter.js'
 import { airState, buildAir, airLost, airIds, airGuess, airReview, guessedMeters } from '../twin-editor/starter-air.js'
-import { withGuesses, reviewList, tidyReview, confirmReview, dropReview, pruneReview } from '../twin-editor/review.js'
+import { withGuesses, reviewList, tidyReview, asSeen, confirmReview, dropReview, pruneReview } from '../twin-editor/review.js'
 import ReviewList from '../twin-editor/ReviewList.vue'
 import StarterAirDialog from '../twin-editor/StarterAirDialog.vue'
 import StarterDialog from '../twin-editor/StarterDialog.vue'
@@ -79,7 +79,7 @@ const user = () => me.value?.username
 const tpls = shallowRef(null), points = shallowRef(null), tiles = computed(() => schematicTiles(tpls.value, isCold(applied.value))), types = computed(() => typesOf(tpls.value))
 // 自动底图原文里收窄过的接口（储气罐按空压机台数、总管只给 [a, b]）：{ 设备 id: [口…] }，读不到 = 按模板全部
 const own = shallowRef(null)
-const applied = computed(() => auto.value && applyOverlay(auto.value, preview.value ? h.value.present : withGuesses(h.value.present), types.value))   // 猜的绑定只在编辑时叠在画面上，不进草稿的 bindings；预览（2D / 3D）和客户看到的一样，不叠
+const applied = computed(() => auto.value && applyOverlay(auto.value, preview.value ? asSeen(h.value.present, auto.value) : withGuesses(h.value.present), types.value))   // 猜的绑定只在编辑时叠在画面上，不进草稿的 bindings；预览（2D / 3D）和客户看到的一样，不叠
 // 图上的示意图元（改动层 assets.add 里、合并后真画出来的）
 const added = computed(() => { const on = new Set((applied.value?.devices || []).map((d) => d.id)); return addedOf(h.value.present).map((a) => a.id).filter((id) => on.has(id)) })
 const isEl = (id) => added.value.includes(id)
@@ -653,11 +653,11 @@ const airOpen = ref(false), air = computed(() => (editing.value ? airState(appli
 const airBuild = (params, guessed) => buildAir({ layout: auto.value, auto: auto.value }, params, { guessed, types: types.value, points: points.value || [], newId: airIds((auto.value?.devices || []).map((d) => d.id)) })
 // 会丢掉的手工改动：和「用上次的答案刚生成出来」的样子比；没生成过就和空改动层比
 const airGone = computed(() => { if (!airOpen.value) return []; const s = h.value.present.starter
-  return airLost(h.value.present, s?.template === 'air' ? airBuild(s.params, guessedMeters(s.params, airGuess(auto.value))).overlay : null) })
+  return airLost(h.value.present, s?.template === 'air' ? airBuild(s.params, guessedMeters(s.params)).overlay : null) })
 function onAir(params) {
   airOpen.value = false
   if (!air.value.ok) return
-  const g = airGuess(auto.value), guessed = guessedMeters(params, g)
+  const g = airGuess(auto.value), guessed = guessedMeters(params)
   const r = airBuild(params, guessed), rv = airReview(applyOverlay(auto.value, r.overlay, types.value), params, r, g, points.value || [])
   if (Object.keys(rv).length) r.overlay.review = rv
   const more = [r.skipped, ...r.notes].filter(Boolean)
@@ -677,7 +677,7 @@ function rvStep(k, next, label, word) {   // 过完一条，停在下一条
   act(next, label, true); rvAt.value = n?.k ?? null; say(`${word}，还有 ${review.value.length} 处待核对`)
   nextTick(() => reviewEl.value?.focus())
 }
-const rvOk = (k) => rvStep(k, confirmReview(h.value.present, k), '核对：对', '已确认'), rvDrop = (k) => rvStep(k, dropReview(h.value.present, k), '核对：先不绑', '先不绑')
+const rvOk = (k) => rvStep(k, confirmReview(h.value.present, k), '核对：对', '已确认'), rvDrop = (k) => rvStep(k, dropReview(h.value.present, k, auto.value), '核对：先不绑', '先不绑')
 function rvChange(r) { rvAt.value = r.k; if (r.kind === 'bind') goBind(r.id, r.key); else if (r.kind === 'pipe') pickPipe(r.id); else pick(r.id, true) }
 // ---------- 按冷站模板生成 ----------
 const startOpen = ref(false), start = computed(() => (editing.value ? starterState(applied.value, h.value.present) : { show: false }))

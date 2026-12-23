@@ -203,7 +203,7 @@ def guessed(doc) -> set[str]:
 def _unbind(binds: dict, marks: set[str]) -> None:
     for aid in list(binds) if marks else ():
         if isinstance(binds[aid], dict):
-            for key in [k for k in binds[aid] if f"{aid}.{k}".casefold() in marks]:
+            for key in [k for k in binds[aid] if f"{aid}.{k}".strip().casefold() in marks]:
                 binds[aid].pop(key)
             if not binds[aid]:
                 binds.pop(aid)
@@ -216,7 +216,7 @@ def _strip(doc: dict, marks: set[str]) -> dict:
         _unbind(doc["bindings"], marks)
     for d in doc["devices"] if isinstance(doc.get("devices"), list) else ():
         if isinstance(d, dict) and isinstance(d.get("points"), dict):
-            d["points"] = {k: v for k, v in d["points"].items() if f"{d.get('id')}.{k}".casefold() not in marks}
+            d["points"] = {k: v for k, v in d["points"].items() if f"{d.get('id')}.{k}".strip().casefold() not in marks}
     for k in EDITOR_ONLY:
         doc.pop(k, None)
     return doc
