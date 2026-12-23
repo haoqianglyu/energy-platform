@@ -49,6 +49,12 @@ const { devView, stText } = await import('@/twin/state.js')
 const read = (p) => JSON.parse(readFileSync(p, 'utf8'))
 const demo = () => { const L = read('../config/twin/st-demo-01.json'); return { ...L, devices: L.devices.map((d) => ({ ...d, has_points: !!Object.keys(d.points || {}).length })) } }
 const V = (key, value) => ({ key, label: key, unit: 'kW', value, quality: 'GOOD', kind: 'measured' })
+test('管接头：3D 里是一小段三通，不挂标签、点不中', async () => {
+  const L = demo(); L.devices.push({ id: 'jt', type: 'joint', template: 'pipe.merge', name: '汇流接头', model: { type: 'pipeTee', params: { dn: 50, branchDn: 50 } }, ports: ['a', 'b', 'branch'], points: {} })
+  const { x, S } = await mount3d(L); expect(x.emitted('error')).toBeUndefined()
+  expect(S.plant.devices.has('jt')).toBe(true); expect(S.labels.has('jt')).toBe(false); expect(S.labels.has('c1')).toBe(true)
+  expect(S.pick.some((o) => o.userData.id === 'jt')).toBe(false); expect(S.pick.some((o) => o.userData.id === 'c1')).toBe(true)
+})
 // 六种状态：运行 / 故障（告警）/ 停机 / 离线 / 状态未知（hdr 有测点但没有实时数据）/ 无测点（f1）
 const LIVE = { devices: { c1: { state: 'LOAD', values: [V('kw', 30)] }, c2: { state: 'FAULT', values: [V('kw', 0)] }, c3: { state: 'STOP', values: [V('kw', 0)] }, v1: { state: 'OFFLINE', values: [] } } }
 const CAT = { run: '运行', unload: '卸载', stop: '停机', alarm: '告警', offline: '离线', nopoint: '无测点', unknown: '状态未知' }   // 图例的类别文字

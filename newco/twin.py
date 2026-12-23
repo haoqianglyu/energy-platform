@@ -37,7 +37,7 @@ STATE_LABEL = {
     "NORMAL": "压力正常", "LOW": "低于下限", "HIGH": "超上限", "MEASURED": "实测", "NONE": "",
 }
 DRIVES = {"fixed": "定频", "vsd": "变频", "start_stop": "启停式"}
-TYPES = {"compressor", "tank", "filter", "dryer", "header", "workshop", "controller", "sensor",
+TYPES = {"compressor", "tank", "filter", "dryer", "joint", "header", "workshop", "controller", "sensor",
          # 11-12 实验台：调压过滤器、放气球阀、配电箱、采集模块、网关、LoRa 网关、插座、货架
          "regulator", "vent", "panel", "module", "gateway", "lora_gw", "plug", "shelf",
          # 11-13 schema 2：只在 3D 里出现的无数据部件（导轨器件、端子、交换机、插线板、货架…）
@@ -46,7 +46,7 @@ TYPES = {"compressor", "tank", "filter", "dryer", "header", "workshop", "control
          "chiller", "pump", "tower", "water_header", "zone"}
 EQUIP_TYPES = {"chiller", "pump", "tower"}
 FLOW_UNIT = re.compile(r"N?(m³|m3|L|l)/(h|min|s)")   # 流量单位（换一种写法只差倍数的那些）
-NO_POINT_TYPES = {"filter", "dryer", "controller", "regulator", "vent", "shelf", "part"}
+NO_POINT_TYPES = {"filter", "dryer", "controller", "regulator", "vent", "shelf", "part", "joint"}
 SEV_RANK = {"critical": 3, "warning": 2, "info": 1}
 
 
@@ -571,7 +571,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
 
     def meta_values(dev, d):
         for key, meta in (dev.get("values_meta") or {}).items():
-            ma = meta.get("ma") if dev["type"] not in ("filter", "workshop") else None   # 反算电流是给采集模块的；过滤器、车间写了量程也照出工程值
+            ma = meta.get("ma") if dev["type"] not in ("filter", "workshop", "dryer") else None   # 反算电流是给采集模块的；过滤器、车间写了量程也照出工程值
             unit = unit_of(dev, key, meta.get("unit"))
             dp = meta.get("dp", 1) if unit == meta.get("unit") else max(2, meta.get("dp", 1))   # 换成 m³/min 这类大单位，数小：至少两位小数
             v = mval(dev, key, meta.get("label", key), unit, dp, keep_bad=bool(ma))
@@ -648,9 +648,11 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                     d["basis"] = "4–20 mA 质量码 BAD_OPEN（< 3.8 mA）/ BAD_OVER（> 20.5 mA），读数无效"
             if t == "header":
                 d["_needs_supply"] = True
-        elif t in EQUIP_TYPES:   # 冷站设备：run / fault 测点判状态，其余绑定测点按 values_meta 列出
+        elif t in EQUIP_TYPES or (t == "dryer" and {"run", "fault"} & set(dev["points"])):   # 冷站设备、绑了运行或故障信号的干燥机：run / fault 测点判状态，其余绑定测点按 values_meta 列出
             ref, run, q, age, status = pt(dev, "run")
-            _, flt, fq, fage, _ = pt(dev, "fault")
+            fref, flt, fq, fage, _ = pt(dev, "fault")
+            if t == "dryer" and not (fref and fage is not None and fage <= point_stale_s(fref)):
+                flt = None   # 故障信号断了：旧的 1 不当成现在还在故障（冷站设备照旧）
             fresh = age is not None and age <= point_stale_s(ref) if ref else False
             for key, meta in (dev.get("values_meta") or {}).items():
                 if key in ("run", "fault"):
@@ -658,7 +660,12 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                 v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1))
                 if v:
                     d["values"].append(v)
-            if ref is None:
+            if ref is None and t == "dryer" and flt is not None and fq == "GOOD" and gateway_online is not False:   # 只绑了故障信号
+                d.update(state="FAULT", label="故障停机", running=False, basis="设备故障信号 = 1") if flt >= 0.5 else d.update(state="MEASURED", label="实测")
+            elif ref is None and t == "dryer":
+                ok = [v for v in d["values"] if v["value"] is not None]
+                d.update(state="MEASURED" if ok else "OFFLINE", label="实测" if ok else "离线")
+            elif ref is None:
                 d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
             elif status == "pending":
                 d.update(state="OFFLINE", label="离线（未接入）", running=False)
@@ -670,7 +677,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                 on = run >= 0.5
                 d.update(state="RUN" if on else "STOP", label="运行" if on else "停机", running=on, delivering=on,
                          basis="设备运行信号（控制器 / 变频器读数）")
-            if d.get("running"):
+            if d.get("running") and t != "dryer":   # 干燥机不产气，不算进供气台数
                 flows.append(dev["id"])
         elif t in ("water_header", "zone"):
             meta_values(dev, d)
@@ -681,7 +688,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             # 自动底图里一个测点都没绑的通用卡片：无测点，不是离线（下面的分支 all([]) 为真会判成离线）。
             # 只限 generic.card：手写布局里其他无绑定节点保持原来的显示（开关关时响应逐字段不变）
             d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
-        elif t in ("sensor", "panel", "module", "lora_gw") or (t in ("filter", "workshop") and dev["points"] and dev.get("values_meta")):
+        elif t in ("sensor", "panel", "module", "lora_gw") or (t in ("filter", "workshop", "dryer") and dev["points"] and dev.get("values_meta")):
             # 过滤器压差、车间流量（编辑器里绑上才有，F4）：和单读数传感器同一套判法；没绑的走最后一支
             meta_values(dev, d)
             ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]

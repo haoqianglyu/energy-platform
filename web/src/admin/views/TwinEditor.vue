@@ -50,7 +50,7 @@ import { align, distribute, preview as alignPreview, ALIGNS, DISTS } from '../tw
 import { kbd, typing } from '../twin-editor/keys.js'
 import { openOverlay, opened, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay,
   addedOf, addElement, deleteElement, duplicateElement, renameElement, moveNodes, growSize,
-  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, giveBackPipes, splitPipe, setRoute, rotateNodes, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
+  isManual, pipesNow, livePipes, brokenPipes, dropBroken, takeover, usedPorts, canConnect, connectPipe, deletePipe, swapPipe, setPipeMedium, setPipeBypass, giveBackPipes, splitPipe, setRoute, rotateNodes, followRoutes, routesOf, endOf, newPipeId } from '../twin-editor/model.js'
 import { portLabel, inlinePorts, templatePorts, hasPort, anchorsOf, box2D, portOffset, insertSpot, routes2D } from '@/twin/ports.js'
 import { MEDIA, autoLook } from '@/twin/state.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
@@ -378,7 +378,7 @@ const devOf = (id) => applied.value?.devices.find((d) => d.id === id)
 const endName = (e) => { const m = endOf(e), d = m && devOf(m[0]); return d ? `${d.name} · ${portLabel(d, m[1])}` : e }
 // 右栏的管道属性：选中的那根（图上画得出来的）
 const pipeInfo = computed(() => { const p = selPipe.value && pipes.value.find((x) => x.id === selPipe.value)
-  return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air', bent: !!routesOf(h.value.present)[p.id] } : null })
+  return p && applied.value?.topology?.pipes?.some((x) => x.id === p.id) ? { id: p.id, from: endName(p.from), to: endName(p.to), medium: p.medium in MEDIA ? p.medium : 'air', bypass: !!p.bypass, bent: !!routesOf(h.value.present)[p.id] } : null })
 // 模板清单没读到、又换成了内置表里没有的模板：图上还按原来的模板画，接口对不对得上说不准，不说断头、不给「清掉」
 const unsure = computed(() => !tpls.value && Object.values(h.value.present.assets?.patch || {}).some((p) => p?.template && !types.value[p.template]))
 const broken = computed(() => (applied.value && !unsure.value ? brokenPipes(h.value.present, applied.value, auto.value) : []))
@@ -421,6 +421,8 @@ function onMedium(m) {
   const p = pipeInfo.value
   if (p && p.medium !== m) pipeEdit((o) => setPipeMedium(o, applied.value, p.id, m), '改介质', `介质改成 ${MEDIA[m]}`)
 }
+function onBypass(on) { const p = pipeInfo.value; if (!p) return
+  pipeEdit((o) => setPipeBypass(o, applied.value, p.id, on), on ? '标成旁通' : '取消旁通', on ? '已标成旁通：画成细虚线，不算气流' : '已取消旁通') }
 // 管道刚从自动改成人管：走线从「按类型」换成「按接口」（冷机冷冻水口偏 24…），折线的两头跟到接口上
 function onPorts(o, id, pts) {
   const L = applyOverlay(auto.value, o, types.value), q = routes2D({ ...L, view2d: { ...L.view2d, nodes: coords(L) } }).find((r) => r.p.id === id)?.pts
@@ -855,7 +857,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
           :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
           @hide="onHide" @restore="onRestore" @reset="onReset" @back="backToNode"
           :group="group" :added="added" :tips="alignTips" :boxes="gBoxes" @rotate="onRotate" @align="onAlign" @align-hover="(k) => (hoverAlign = k)" @delete="onDelete" @duplicate="onDuplicate" @remove-many="onRemoveMany"
-          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :hand="isHand" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack"
+          :pipe="pipeInfo" :tool="tool" :medium="medium" :manual="manual" :hand="isHand" :pipe-count="live2.length" :broken="broken.length" @drop-broken="onDropBroken" @medium="onMedium" @bypass="onBypass" @swap="onSwap" @delete-pipe="onDeletePipe" @auto-route="onBend(pipeInfo?.id, null)" @give-back="askGiveBack"
           :mark="markInfo" :marks="marks" @mark-pick="(m) => pickMark(m)" @mark-set="onMarkSet" @mark-del="onMarkDel" />
       </template>
     </main>

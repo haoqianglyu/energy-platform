@@ -1,5 +1,5 @@
 // 孪生图编辑器 F1：左栏设备库的纯函数（编辑器设计 §4.1 左栏、§4.3 示意图元、§4.7 搜不到）。
-// 示意图元 = 图上画的、台账里没有的东西（罐、过滤器、总管、分气块、车间、球阀），加在改动层 assets.add；本站设备不从这里加。
+// 示意图元 = 图上画的、台账里没有的东西（罐、过滤器、干燥机、管接头、总管、分气块、车间、球阀），加在改动层 assets.add；本站设备不从这里加。
 // 文字、区域框（§4.3）随 F3 加，这一版不出格子。
 
 /** 示意图元格子：模板名（config/twin/templates.yaml）→ 格子上的字、新加时的默认名、类型（决定 2D 图元）。
@@ -7,6 +7,10 @@
 export const SCHEMATIC = [
   { template: 'tank.vertical', label: '储气罐', type: 'tank' },
   { template: 'filter.line', label: '过滤器', type: 'filter' },
+  { template: 'dryer.refrigerated', label: '冷干机', type: 'dryer' },
+  { template: 'dryer.adsorption', label: '吸干机', type: 'dryer' },
+  { template: 'pipe.split', label: '分流接头', type: 'joint' },   // 一根分两根；并联、旁通用
+  { template: 'pipe.merge', label: '汇流接头', type: 'joint' },   // 两根合一根
   { template: 'header.air', label: '总管', type: 'header' },
   { template: 'manifold.block', label: '分气块', type: 'header' },
   { template: 'zone.workshop', label: '车间', name: '用气车间', type: 'workshop' },
@@ -57,7 +61,7 @@ export function nextName(base, names) {
 
 // 本站设备的分组（视觉稿 f2：空压机 / 后处理 / 仪表…），按这个顺序；没列到的进「其他」
 const GROUPS = [
-  ['空压机', ['compressor']], ['储气罐', ['tank']], ['后处理', ['filter', 'dryer', 'regulator']], ['总管和车间', ['header', 'workshop', 'vent']],
+  ['空压机', ['compressor']], ['储气罐', ['tank']], ['后处理', ['filter', 'dryer', 'regulator', 'joint']], ['总管和车间', ['header', 'workshop', 'vent']],
   ['冷站设备', ['chiller', 'pump', 'tower', 'water_header', 'zone']], ['仪表', ['sensor', 'meter', 'flowmeter']],
   ['柜子和采集', ['controller', 'panel', 'module', 'gateway', 'lora_gw', 'plug']],
 ]

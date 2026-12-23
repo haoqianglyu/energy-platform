@@ -93,6 +93,6 @@ const OPT = 'flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-le
         <p class="border-t px-2.5 py-1.5 text-[11px] text-muted-foreground" aria-live="polite">只列本站测点，共 {{ got.total }} 个{{ q.trim() ? `含「${q.trim()}」` : '' }}{{ got.total > got.shown ? `，先列 ${got.shown} 个，打字缩小范围` : '' }} · ↑ ↓ 选 · ↵ 确定</p>
       </div>
     </div>
-    <p v-if="miss" class="text-xs leading-relaxed text-muted-foreground">绑上以后图上马上显示读数；不绑，图上写「无测点」。</p>
+    <p v-if="miss" class="text-xs leading-relaxed text-muted-foreground">绑上以后图上马上显示读数；不绑，图上按没接数据画（虚线框）。</p>
   </section>
 </template>

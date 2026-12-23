@@ -9,6 +9,7 @@
 // 选中 ≥ 2 个（group）时换成多选：已选 N 个、六个对齐 + 两个等距按钮（AlignBar）、现在的间距、「从图上拿掉」。
 // F2（§4.2，视觉稿 f1-pipe 右栏）：选中一根管道（pipe）或在管道工具里什么都没选时换成管道属性：介质六个色块（没选管道时是「新管道用的」，
 // 记住上次选的）、流向（起点、终点、对调起点和终点 X）、删管道 Del。「这张图」里多一节「管道」：自动 / 手画几根、把管道交还自动。
+import { Checkbox } from '@/components/ui/checkbox'
 import { ref, computed, watch, nextTick } from 'vue'
 import { Eye, EyeOff, ExternalLink, Undo2, Gauge, Trash2, Copy, Layers, Info, Spline, ArrowLeftRight, Type, SquareDashed, RotateCw } from '@lucide/vue'
 import { fmtVal, MEDIA, autoLook, canTurn, rotOf } from '@/twin/state.js'
@@ -32,7 +33,7 @@ const props = defineProps({ templates: Array, binds: Array, points: Array, layou
   pipe: Object, tool: { type: String, default: 'select' }, medium: { type: String, default: 'air' }, manual: Boolean, hand: Boolean, pipeCount: { type: Number, default: 0 }, broken: { type: Number, default: 0 },
   mark: Object, marks: { type: Array, default: () => [] } })   // F3b：{ kind: 'note' | 'area', i, text, size }
 const emit = defineEmits(['drop-broken', 'auto-route', 'select', 'title', 'rename', 'draft', 'move', 'hide', 'restore', 'reset', 'back', 'align', 'align-hover', 'delete', 'duplicate', 'remove-many',
-  'medium', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open', 'template', 'band', 'rotate'])
+  'medium', 'bypass', 'swap', 'delete-pipe', 'give-back', 'mark-pick', 'mark-set', 'mark-del', 'bind', 'bind-open', 'template', 'band', 'rotate'])
 // 旋转（F6）：能转的图元才有按钮；还没摆上图的不给
 const rot = computed(() => (canTurn(dev.value, autoLook(props.layout)) && !props.unplaced.includes(props.selected) ? rotOf(props.layout?.view2d?.nodes?.[props.selected]) : null))
 const pipeMode = computed(() => !!props.pipe || (props.tool === 'pipe' && !props.selected && props.group.length < 2))
@@ -178,13 +179,17 @@ const TAB = 'flex-1 border-b-2 py-2.5 text-[13px] font-medium'
           <button type="button" class="mt-2 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border bg-card text-[13px] font-medium hover:bg-muted" data-testid="twin-pipe-swap" @click="emit('swap')">
             <ArrowLeftRight class="size-4" />对调起点和终点<kbd class="rounded border px-1 font-mono text-[10.5px] text-muted-foreground">X</kbd></button>
         </section>
+        <section v-if="pipe">
+          <label class="flex min-h-8 cursor-pointer items-center gap-2"><Checkbox :model-value="!!pipe.bypass" data-testid="twin-pipe-bypass" @update:model-value="(v) => emit('bypass', !!v)" />旁通（常闭）</label>
+          <p class="mt-1 text-xs leading-relaxed text-muted-foreground">画成细虚线，不算气流。</p>
+        </section>
         <section v-if="pipe" data-testid="twin-pipe-route" :data-route="pipe.bent ? 'hand' : 'auto'">
           <h4 class="mb-2 text-xs font-medium text-muted-foreground">走线</h4>
           <div class="flex items-center gap-2"><span>{{ pipe.bent ? '手工 · 拖过拐点' : '自动' }}</span>
             <button v-if="pipe.bent" type="button" class="ml-auto text-xs font-medium text-primary hover:underline" data-testid="twin-pipe-auto" @click="emit('auto-route')">回到自动走线</button></div>
           <p class="mt-1.5 text-xs leading-relaxed text-muted-foreground">拖管道上的小圆点改走线。双击管道加拐点，点一下圆点再按 Del 删掉它。</p>
         </section>
-        <p class="flex gap-1.5 text-xs leading-relaxed text-muted-foreground"><Info class="mt-0.5 size-3.5 flex-none" />空心圈是还能接的接口，灰点是已经接了管的。一个接口只接一根管，要分支就从左边拖一个「分气块」或「总管」上来。拖一个过滤器到管道上，就串进这根管道。</p>
+        <p class="flex gap-1.5 text-xs leading-relaxed text-muted-foreground"><Info class="mt-0.5 size-3.5 flex-none" />空心圈是还能接的接口，灰点是已经接了管的。一个接口只接一根管，要分支、汇合就从左边拖一个「分流接头」「汇流接头」（看板上只看到管子交汇）。拖一个过滤器到管道上，就串进这根管道。</p>
         <p v-if="!manual" class="flex gap-1.5 text-xs leading-relaxed text-warning-ink" data-testid="twin-pipe-auto-note"><Info class="mt-0.5 size-3.5 flex-none" />现在管道是自动连的。画、删、改第一根管道时会问一次：之后管道全部由你来管。</p>
       </div>
       <footer v-if="pipe" class="border-t p-3">

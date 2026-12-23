@@ -205,7 +205,7 @@ def compile_site(raw: dict, templates: dict | None = None, quiet_ends=()) -> dic
             if (spec or {}).get("required") and key not in pts:
                 issue("warn", "unbound_point", f"{aid}（{a.get('tag') or a.get('name') or ''}）：必绑测点 {key}（{spec.get('label', '')}）未绑", aid, f"bindings.{aid}.{key}")
         dev["points"] = pts
-        if meta and t["type"] in ("sensor", "panel", "module", "lora_gw") + EQUIP_TYPES + ("water_header", "zone", "filter", "workshop"):
+        if meta and t["type"] in ("sensor", "panel", "module", "lora_gw") + EQUIP_TYPES + ("water_header", "zone", "filter", "workshop", "dryer"):
             dev["values_meta"] = meta
         devices.append(dev)
 
@@ -298,6 +298,8 @@ def compile_site(raw: dict, templates: dict | None = None, quiet_ends=()) -> dic
         links, seen = [], set()
         for p in pipes:
             x, y = p["a"][0], p["b"][0]
+            if p.get("bypass") and p.get("medium") in (None, "air"):   # 压缩空气的旁通（常闭）不算气路：不进工艺连线，图上单独画细虚线
+                continue
             if x != y and not is_part[x] and not is_part[y] and (x, y) not in seen:
                 seen.add((x, y))
                 links.append([x, y])

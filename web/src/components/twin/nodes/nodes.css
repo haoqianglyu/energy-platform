@@ -65,6 +65,7 @@
 .tsc-arrow{fill:var(--me,color-mix(in srgb,var(--m) 68%,#000))}
 .tw-hdr{fill:var(--m);stroke:var(--me);stroke-width:1.25}
 .tw-hdr-lost .tw-hdr{fill:var(--tw-idle);stroke:var(--tw-idle-edge)}
+.tw-joint{fill:var(--tw-tile);stroke:var(--tw-sym);stroke-width:1.6}
 @keyframes tw-flow{to{stroke-dashoffset:-14}}
 /* 交互：悬停淡底；选中 / 键盘焦点 = 选中框（深色白、浅色深蓝） */
 .tw2d .tw-node{cursor:pointer;outline:none}

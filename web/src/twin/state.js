@@ -65,7 +65,7 @@ export const KIND = {
 }
 
 export const TYPE_NAME = {
-  compressor: '空压机', tank: '储气罐', filter: '过滤器', dryer: '冷干机', header: '总管',
+  compressor: '空压机', tank: '储气罐', filter: '过滤器', dryer: '干燥机', joint: '管接头', header: '总管',
   workshop: '用气车间', controller: '联控柜', sensor: '传感器',
   regulator: '调压过滤器', vent: '放气球阀', panel: '配电箱', module: '采集模块', gateway: '采集网关',
   lora_gw: 'LoRa 网关', plug: '智能插座', shelf: '货架', pump: '水泵',
@@ -76,7 +76,7 @@ export const TYPE_NAME = {
 export const CARD_TYPES = new Set(['panel', 'module', 'gateway', 'lora_gw', 'plug', 'pump'])   // pump：空压站里的冷却水泵（不在气路上）按卡片显示频率 / 功率 / 压力 / 状态
 /** 自动排布图（TwinProcess2D）里有专门图元的类型；其余类型一律按通用卡片画（冷机、冷却塔、分集水器、末端、以后新加的类型），
  *  不再「不认识就画不出来」（组态孪生图计划 §1.4 第 3 条、PR-2） */
-export const DRAWN_TYPES = new Set(['compressor', 'tank', 'filter', 'dryer', 'header', 'workshop', 'controller', 'sensor', 'regulator', 'vent'])
+export const DRAWN_TYPES = new Set(['compressor', 'tank', 'filter', 'dryer', 'header', 'workshop', 'controller', 'sensor', 'regulator', 'vent', 'joint'])
 /** 多读数的传感器（温湿度 + 大气压 + RSSI…）、自动底图的通用卡片（generic.card，模板类型是 sensor）也用卡片画 */
 export const isCard = (d) => CARD_TYPES.has(d.type) || !DRAWN_TYPES.has(d.type) || d.template === 'generic.card' ||
   (d.type === 'sensor' && Object.keys(d.values_meta || {}).length > 1)
@@ -97,6 +97,18 @@ export const SCHEMATIC_ONLY = new Set(['chiller', 'tower', 'water_header', 'zone
 export const autoLook = (layout) => !!layout && !layout.devices.some((d) => d.view !== '3d' && SCHEMATIC_ONLY.has(d.type))
 /** 图例按水系统（冷站）出：有坐标式图、且不是按自动排布样子画的（固化过的空压站仍按空压站：有卸载灯带、压力 / 功率） */
 export const waterLegend = (layout) => !!layout?.view2d && !autoLook(layout)
+/** 去掉管接头，两头直接连起来：自动排布图、手机清单用（接头只是数据里的分叉点，图上只看到管子交汇）。没有接头时原样返回 */
+export function mergeJoints(layout) {
+  const J = new Set((layout?.devices || []).filter((d) => d.type === 'joint').map((d) => d.id))
+  if (!J.size) return layout
+  const links = layout.links || [], pipes = layout.topology?.pipes || []
+  // 从一个接头往上 / 往下找到的真设备（不走旁通）
+  const reach = (id, up, seen = new Set()) => (!J.has(id) ? [id] : seen.has(id) ? [] : (seen.add(id), links.filter((l) => l[up ? 1 : 0] === id).flatMap((l) => reach(l[up ? 0 : 1], up, seen))))
+  const out = [], has = new Set(), add = (a, b) => { const k = `${a}>${b}`; if (a !== b && !has.has(k)) { has.add(k); out.push([a, b]) } }
+  for (const [a, b] of links) for (const x of reach(a, true)) for (const y of reach(b, false)) add(x, y)
+  const bypass = pipes.filter((p) => p.bypass).map((p) => ({ ...p, a: [reach(p.a[0], true)[0]], b: [reach(p.b[0], false)[0]] })).filter((p) => p.a[0] && p.b[0] && p.a[0] !== p.b[0])
+  return { ...layout, devices: layout.devices.filter((d) => !J.has(d.id)), links: out, topology: { ...layout.topology, pipes: [...pipes.filter((p) => !p.bypass && !J.has(p.a?.[0]) && !J.has(p.b?.[0])), ...bypass] } }
+}
 /** 坐标式图要画的管道：topology.pipes（旧格式没有拓扑时用工艺连线 links 补，id 写成「a>b」），
  *  有折线（view2d.pipes）的照折线画，没有折线、两端设备都有坐标（不是母管）的按接口自动走线（编辑器设计 §2.1） */
 export function pipes2D(layout) {
@@ -108,7 +120,7 @@ export function pipes2D(layout) {
     const byPair = new Map()
     for (const p of topo) if (!byPair.has(`${p.a?.[0]}>${p.b?.[0]}`)) byPair.set(`${p.a?.[0]}>${p.b?.[0]}`, p)
     const out = [...new Set((layout.links || []).map(([a, b]) => `${a}>${b}`))].map((k) => byPair.get(k) || { id: k, a: [k.split('>')[0]], b: [k.split('>')[1]] })
-    all = [...out, ...topo.filter((p) => v.pipes?.[p.id] && !out.includes(p))]
+    all = [...out, ...topo.filter((p) => (v.pipes?.[p.id] || p.bypass) && !out.includes(p))]
   }
   // 画成长母管的节点没有占位，接它的管道没折线就画不出来；管道归人管的图由 ports.js 的 barRoute 走线，照算
   const manual = layout.topology?.pipes_mode === 'manual', on2d = new Set(layout.devices.filter((d) => v.nodes?.[d.id] && (manual || !v.bars?.[d.id])).map((d) => d.id))
@@ -235,6 +247,7 @@ export function trendArrow(pts, key, lowerIsBetter = false, flatPct = 1) {
 /** 一台设备上最主要的读数（2D / 3D 标签用） */
 export function primaryValue(dev, d) {
   if (!d) return null
+  if (dev.type === 'dryer') { const by = (k) => d.values?.find((v) => v.key === k), [a, b] = dev.template === 'dryer.adsorption' ? ['dew_c', 'p_kw'] : ['p_kw', 'dew_c']; return by(a) || by(b) || d.values?.[0] || null }   // 吸干机看露点，冷干机看功率
   const key = dev.type === 'compressor' ? 'p_kw' : ['tank', 'header'].includes(dev.type) ? 'p' : Object.keys(dev.points || {})[0]
   return d.values?.find((v) => v.key === key) || d.values?.[0] || null
 }
@@ -306,6 +319,8 @@ export function flowArrows(lines, step = 46) {
   return out
 }
 
+/** 旁通的字写在哪：最长的横段下面 */
+export const byLabel = (pts) => { const s = pts.slice(1).map((q, i) => [pts[i], q]).sort((a, b) => Math.abs(b[1][0] - b[0][0]) - Math.abs(a[1][0] - a[0][0]))[0]; return { x: (s[0][0] + s[1][0]) / 2, y: s[0][1] + 18 } }
 /** 工艺深度：从源头（没有上游的设备）出发的最长路径 */
 export function depths(layout) {
   const ids = layout.devices.map((d) => d.id)
@@ -330,14 +345,14 @@ export function depths(layout) {
 // 2D 每类设备占位 [沿工艺方向, 横向]（px，viewBox 坐标）和管道端口（相对中心、沿工艺方向的进 / 出偏移）
 // 图元规格见组态孪生图-界面设计 3.3；占位包住图元和下方 / 右侧的名称、状态（告警）行，告警行不会伸到别的设备上（PR-5b）
 const SIZE = {
-  h: { compressor: [150, 170], tank: [130, 300], filter: [124, 190], dryer: [130, 190], header: [140, 150], workshop: [140, 100], sensor: [190, 70], controller: [190, 140],
+  h: { joint: [24, 24], compressor: [150, 170], tank: [130, 300], filter: [124, 190], dryer: [130, 190], header: [140, 150], workshop: [140, 100], sensor: [190, 70], controller: [190, 140],
     regulator: [130, 170], vent: [150, 120], panel: [236, 110], module: [236, 110], gateway: [236, 110], lora_gw: [236, 110], plug: [236, 110] },
-  v: { compressor: [150, 100], tank: [190, 300], filter: [80, 300], dryer: [100, 300], header: [90, 300], workshop: [80, 150], sensor: [80, 300], controller: [140, 300],
+  v: { joint: [24, 24], compressor: [150, 100], tank: [190, 300], filter: [80, 300], dryer: [100, 300], header: [90, 300], workshop: [80, 150], sensor: [80, 300], controller: [140, 300],
     regulator: [80, 300], vent: [170, 150], panel: [104, 300], module: [104, 300], gateway: [72, 300], lora_gw: [88, 300], plug: [72, 300] },
 }
 const PORT = {
-  h: { compressor: [-60, 60], tank: [-28, 28], filter: [-22, 22], dryer: [-42, 42], header: [-62, 62], workshop: [-60, -60], regulator: [-20, 20], vent: [-44, -44] },
-  v: { compressor: [-10, 50], tank: [-70, 70], filter: [-28, 28], dryer: [-30, 30], header: [-22, 22], workshop: [-22, -22], regulator: [-20, 20], vent: [-16, -16] },
+  h: { joint: [0, 0], compressor: [-60, 60], tank: [-28, 28], filter: [-22, 22], dryer: [-42, 42], header: [-62, 62], workshop: [-60, -60], regulator: [-20, 20], vent: [-44, -44] },
+  v: { joint: [0, 0], compressor: [-10, 50], tank: [-70, 70], filter: [-28, 28], dryer: [-30, 30], header: [-22, 22], workshop: [-22, -22], regulator: [-20, 20], vent: [-16, -16] },
 }
 export const port = (type, orient) => (PORT[orient][type] || [-20, 20])
 /** 有专门图元的类型在自动排布图里的占位 [宽, 高]（坐标式图按它画点选区 / 告警框） */

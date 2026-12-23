@@ -34,6 +34,7 @@ const props = defineProps({
   quality: { type: Object, default: null },   // stage3d.js qualityOf 的结果；不给 = 桌面高档
   views: { type: Boolean, default: false },   // 底部的视角按钮（看板卡片里给，展示模式有巡航不给）
 })
+const isJoint = (id) => props.layout?.devices?.find((d) => d.id === id)?.type === 'joint'   // 管接头：3D 里点不中、没有标签
 const emit = defineEmits(['select', 'error', 'shot', 'slow'])
 const Q = () => props.quality || qualityOf({ dpr: window.devicePixelRatio || 1 })
 const host = ref(null)
@@ -92,7 +93,7 @@ function build() {
     S.sun.target.position.copy(plant.center); S.sun.position.set(plant.center.x - 5, 16, plant.center.z + 10)
     S.scene.add(plant.root)
     S.pick = []
-    plant.root.traverse((o) => { if (o.isMesh && o.userData.id && !o.userData.isOutline) S.pick.push(o) })
+    plant.root.traverse((o) => { if (o.isMesh && o.userData.id && !o.userData.isOutline && !isJoint(o.userData.id)) S.pick.push(o) })
     // 储气罐悬浮刻度牌（有压力测点 + 压力带）
     S.tanks = []
     for (const [id, x] of plant.devices) {
@@ -146,7 +147,7 @@ function buildV2() {
   S.long = derivedView(plant) === 'long'
   S.scene.add(plant.root)
   S.pick = []
-  plant.root.traverse((o) => { if (o.isMesh && o.userData.id && !o.userData.edge) S.pick.push(o) })
+  plant.root.traverse((o) => { if (o.isMesh && o.userData.id && !o.userData.edge && !isJoint(o.userData.id)) S.pick.push(o) })
   const unit = plant.size.y || 1                       // 场景尺度（实验台 ≈ 1.7 m，大站 ≈ 3–4 m）
   // 储气罐刻度牌：按场景尺度缩放，放在罐右侧
   S.tanks = []
@@ -171,7 +172,7 @@ function buildV2() {
   S.selMat = new THREE.LineBasicMaterial({ color: S.colors.sel, transparent: true, opacity: 0.9 })
   own.push(...Object.values(S.haloMats), S.selMat)
   for (const [id, x] of plant.devices) {
-    if (x.d.type === 'part' && !x.d.has_points) continue
+    if ((x.d.type === 'part' && !x.d.has_points) || x.d.type === 'joint') continue
     const m = new THREE.LineSegments(BOX_EDGES, S.haloMats.warning)
     const b = x.box.clone().expandByScalar(Math.max(0.008, x.box.getSize(new THREE.Vector3()).length() * 0.04))
     b.getCenter(m.position); b.getSize(m.scale)
@@ -564,7 +565,7 @@ function buildLabels() {
   if (!layer) return
   const prio = { compressor: 5, tank: 4, header: 4, controller: 1, workshop: 1, part: 0 }
   for (const [id, x] of S.plant.devices) {
-    if (x.d.label_mode === 'none') continue
+    if (x.d.label_mode === 'none' || x.d.type === 'joint') continue   // 管接头只是一小段三通：不挂标签
     const el = document.createElement('div')
     el.className = `tw3-lbl tw3-t-${x.d.type}`
     const target = x.d.select || id
