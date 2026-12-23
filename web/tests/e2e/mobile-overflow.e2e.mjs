@@ -196,6 +196,22 @@ const strictCheck = (page, roots) => page.evaluate(({ roots, TOUCH_MIN, FONT_MIN
 // ⑥ 处理段小图标行（.tw-row）的两行说明（「后处理」、压降）在行框里、互不重叠，也不压行里的小图标
 // twin: 'font' 只查 ②④⑤（冷站坐标图：泵、流量计的字本来就写在占位外面）
 const twinCheck = (page, mode) => page.evaluate((mode) => {
+  if (mode?.list) {   // 手机清单：字 ≥ 12、可点的行高 ≥ 40、名字和读数不被裁、行不出框；4 台时一屏内看到供气压力，7 台不超过一屏半（mode.list = 几屏）
+    const bad = [], L = [...document.querySelectorAll('[data-testid=twin-list]')].find((e) => e.checkVisibility())
+    if (!L) return ['找不到手机清单']
+    const box = L.getBoundingClientRect()
+    for (const e of L.querySelectorAll('h3,span,small,p,em')) { if (!e.textContent.trim() || !e.checkVisibility()) continue
+      const fs = parseFloat(getComputedStyle(e).fontSize), r = e.getBoundingClientRect(); if (fs < 11.99) bad.push(`字号 ${fs}：「${e.textContent.trim().slice(0, 12)}」`)
+      if (r.left < box.left - 1 || r.right > box.right + 1) bad.push(`字出了清单：「${e.textContent.trim().slice(0, 12)}」`) }
+    for (const b of L.querySelectorAll('button.twg-c')) { const r = b.getBoundingClientRect(), n = b.querySelector('.n'), v = b.querySelector('.v,.rt'), t = b.querySelector('.t'); if (r.height < 40) bad.push(`${b.dataset.id} 行高 ${r.height}`)
+      if (n.scrollWidth > n.clientWidth + 1 && n.textContent.length < 9) bad.push(`${b.dataset.id} 名字被裁：「${n.textContent}」`)
+      if (v && v.getBoundingClientRect().right > r.right) bad.push(`${b.dataset.id} 读数出框`)
+      if (v && t && t.getBoundingClientRect().right > v.getBoundingClientRect().left + 0.5) bad.push(`${b.dataset.id} 状态压到读数`) }
+    const h = L.querySelector('.twg-c.big')?.getBoundingClientRect(), room = innerHeight - 60 - 56   // 减去顶栏和底栏
+    if (!h || !/\d/.test(L.querySelector('.twg-c.big .v, .twg-c.big .rt')?.textContent || '')) { if (mode.list < 9) bad.push('找不到供气总管那一行，或那一行没有压力数') }
+    else if (h.bottom - box.top > room * mode.list) bad.push(`供气压力在第 ${((h.bottom - box.top) / room).toFixed(2)} 屏，应 ≤ ${mode.list}`)
+    return bad
+  }
   const bad = [], svg = [...document.querySelectorAll('svg.tw2d, svg.tsc')].find((s) => s.checkVisibility())
   if (!svg) return ['找不到看得见的工艺图']
   const vb = svg.viewBox.baseVal, sr = svg.getBoundingClientRect(), k = sr.width / vb.width

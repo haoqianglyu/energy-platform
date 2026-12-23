@@ -98,7 +98,8 @@ test('vspan < 300：罐 / 冷干机 / 总管 / 联控柜的占位宽收到 vspan
 const mountAt = async (layout, width, live = { devices: {} }) => {
   const RO = globalThis.ResizeObserver
   globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width } }]) } disconnect() {} }
-  try { w = mount(TwinProcess2D, { props: { layout, live } }); await flushPromises() } finally { globalThis.ResizeObserver = RO }
+  try { w = mount(TwinProcess2D, { props: { layout, live, orient: 'v' } })   // 竖图现在只在展示模式的手机竖屏、手工摆过的图在平板上用；看板手机换成了清单（twin-list）
+   ; await flushPromises() } finally { globalThis.ResizeObserver = RO }
   return w
 }
 const comp = (id) => w.find(`.tw-node[data-id=${id}]`)

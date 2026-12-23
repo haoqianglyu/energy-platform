@@ -25,6 +25,7 @@ const { layout, live, held, outage, error, dataAt, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const bleed = computed(() => desktop.value && !use3D.value && !!layout.value && !layout.value.view2d?.nodes)
+const asList = ref(false)
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
 // 能编辑这个站孪生图的人（后端 can_edit）：跳到管理平台「项目详情 → 孪生图」页签（新标签页；计划 §3.2，PR-9a）。
@@ -93,11 +94,12 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
         <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border max-[1023px]:h-[min(72vh,560px)] max-[1023px]:min-h-[420px]">
           <Twin3D :key="quality.tier" :layout="layout" :live="live" :selected="sel" :theme="theme" :quality="quality" views @select="pick" @error="on3DError" @slow="on3DSlow" />
         </div>
-        <TwinProcess2D v-else-if="layout" :layout="layout" :live="held" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" />
+        <TwinProcess2D v-else-if="layout" :layout="layout" :live="held" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" @list="(v) => (asList = v)" />
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
         <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
       </div>
-      <TwinLegend class="border-t pt-2" compact :water="waterLegend(layout)" :layout="layout" :live="use3D ? live : held" :is3d="use3D" />
+      <!-- 手机清单里状态都写了字，不再出图例 -->
+      <TwinLegend v-if="use3D || !asList" class="border-t pt-2" compact :water="waterLegend(layout)" :layout="layout" :live="use3D ? live : held" :is3d="use3D" />
       <TwinSidebar v-if="selDev" class="proc-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
     </div>
   </section>
