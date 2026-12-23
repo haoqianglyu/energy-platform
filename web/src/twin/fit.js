@@ -56,6 +56,7 @@ export function layoutFit(input, width) {
     })
     const is = (k, t) => cols[k]?.type === t, fork = new Set(links.filter((l) => l.bypass || l.kb - l.ka > 1).flatMap((l) => (l.kb > l.ka ? [l.ka, l.kb - 1] : [])))   // 有绕行的管从这里分出去 / 汇进来
     const gapMin = (k) => Math.max(is(k, 'compressor') ? T.src : is(k + 1, 'workshop') && cols[k + 1].many ? T.out : cols[k].many || cols[k + 1].many || fork.has(k) ? T.par : T.seg,
+      is(k, 'tank') && is(k + 1, 'tank') ? 32 : 0,   // 两个罐挨着：两边的字都往外伸
       is(k + 1, 'header') ? (is(k, 'tank') ? T.hdr : T.par) : 0)   // 总管下面写压降，往上一台那边伸：罐的字在低处，别的设备要多留
     return { T, cols, gapMin, len: (a, b) => { let s = 0; for (let k = a; k <= b; k++) s += cols[k].w + (k < b ? gapMin(k) : 0); return s } }
   }
@@ -125,10 +126,11 @@ export function layoutFit(input, width) {
   rows.forEach((r, ri) => {
     const cs = cols.slice(r.a, r.b + 1), lo = Math.min(r.s, r.e), hi = Math.max(r.s, r.e), top = (c) => Math.max(...c.u.map((e) => e.up - e.y)), src = ri === 0 && folded && cs.length > 1 && cs[0].many && cs[0].type === 'compressor'
     const up = Math.max(...(src ? cs.slice(1) : cs).map(top))
-    r.top = ri === 0 ? TOP + TITLE : (corridor ? low(-1, W + 1) + LANE : low(lo - ROW, hi + ROW) + ROW)
+    const prev = rows[ri - 1]
+    r.top = ri === 0 ? TOP + TITLE : (corridor ? low(-1, W + 1) + LANE : low(Math.min(lo - ROW, prev.turnX - 8), Math.max(hi + ROW, prev.turnX + 8)) + ROW)
     r.axis = r.top + up
     if (src) {   // 折行时第一行尽量靠上，后处理下面空出来给第二行；空压机从顶上排起，汇流管不出空压机这一列的上下范围
-      const c = cs[0], y0 = r.top + top(c); r.axis = clamp(r.axis, y0 + c.u[0].y, y0 + c.u.at(-1).y); c.dy = y0 - r.axis
+      const c = cs[0], y0 = r.top + top(c); r.axis = Math.max(r.axis, y0 + c.u[0].y); c.dy = Math.max(y0, r.axis - c.u.at(-1).y) - r.axis   // 后面的列比空压机高：空压机这一列往下挪
     }
     const lanes = []
     for (const l of links) {
@@ -182,7 +184,7 @@ export function layoutFit(input, width) {
     nodes.set(e.d.id, { x: Math.round(x + e.w / 2), y: Math.round(y + e.up), w: e.w, h, up: e.up, dn: e.dn, extra: true, ...(e.lw && { lw: e.lw }), ...(e.c && { c: true }), ...(e.wrap && { wrap: e.wrap }) })
     x += e.w + 12; rowH = Math.max(rowH, h)
   }
-  const w = Math.max(W, ...[...nodes.values()].map((n) => Math.ceil(n.x + n.w / 2 + T.pad)))
+  const w = Math.max(W, ...[...nodes.values()].map((n) => Math.ceil(n.x + n.w / 2 + T.pad - 2)))   // 2：坐标取整的误差
   const h = Math.max(TOP, ...put.map((b) => b.b), ...[...nodes.values()].map((n) => n.y + n.dn))
   return { w, h: Math.ceil(h + 14), nodes, links: out, titles, rows: [], lines: rows.length, tier: single ? tier : 'A', orient: 'h', fit: true }
 }

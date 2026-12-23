@@ -18,8 +18,12 @@ const SITES = { '1 台并联': par(1, 1), '4 台并联两路出口': par(4), '7 
   '工艺外设备': { ...long(3), devices: [...long(3).devices, D('cc', 'controller', '联控柜'), D('em', 'panel', '总进线电表', 1), D('gw', 'gateway', '采集网关', 1)] },
   '长名字': (() => { const l = par(4); return { ...l, devices: l.devices.map((d) => (d.id === 'v1' ? { ...d, name: '1# 缓冲储气罐' } : d.id === 'c2' ? { ...d, name: '2# 永磁变频螺杆空压机（备用）' } : d)) } })(),
   '没有空压机': { devices: long(1).devices.slice(1), links: long(1).links.slice(1) }, '三个并联湿罐': { devices: [...comps(2), D('t1', 'tank', '1# 湿罐', 1), D('t2', 'tank', '2# 湿罐', 1), D('t3', 'tank', '3# 湿罐', 1), D('h', 'header', '总管', 1)], links: [['c1', 't1'], ['c1', 't2'], ['c2', 't3'], ['t1', 'h'], ['t2', 'h'], ['t3', 'h']] },
+  ...Object.fromEntries([[2, 2], [2, 3], [3, 3]].map(([n, t]) => [`${n} 台空压机 ${t} 个并联湿罐`, (() => { const ts = Array.from({ length: t }, (_, i) => D(`t${i + 1}`, 'tank', `${i + 1}# 湿罐`, 1)); return { devices: [...comps(n), ...ts, D('f1', 'filter', '过滤'), D('d1', 'dryer', '冷干机'), D('v1', 'tank', '湿罐', 1), D('v2', 'tank', '干罐', 1), D('h', 'header', '总管', 1), D('w', 'workshop', '车间', 1), D('w2', 'workshop', '车间', 1)],
+    links: [...comps(n).flatMap((c) => ts.map((x) => [c.id, x.id])), ...ts.map((x) => [x.id, 'f1']), ...chain(['f1', 'd1', 'v1', 'v2', 'h', 'w']), ['h', 'w2']] } })()])),
+  '2 台空压机 4 台并联干燥机': (() => { const ds = [1, 2, 3, 4].map((i) => D(`d${i}`, 'dryer', `${i}# 冷干机`)); return { devices: [...comps(2), D('v1', 'tank', '湿罐', 1), ...ds, D('f1', 'filter', '过滤'), D('d9', 'dryer', '吸干机'), D('v2', 'tank', '干罐'), D('h', 'header', '总管', 1), D('w', 'workshop', '车间', 1), D('w2', 'workshop', '车间', 1)],
+    links: [['c1', 'v1'], ['c2', 'v1'], ...ds.flatMap((d) => [['v1', d.id], [d.id, 'f1']]), ...chain(['f1', 'd9', 'v2', 'h', 'w']), ['h', 'w2']] } })(),
   '跳过一段的连线': { ...long(2), links: [...long(2).links, ['v1', 'v2']] } }
-const WIDTHS = [360, 624, 720, 776, 866, 880, 1100, 1346, 1400]
+const WIDTHS = [360, 624, 640, 682, 720, 733, 776, 866, 880, 1100, 1346, 1400]
 const box = (n) => ({ l: n.x - n.w / 2, r: n.x + n.w / 2, t: n.y - n.up, b: n.y + n.dn })
 // 图元实际画出来的那一截（管道轴线两侧各 20）：管道只许从自己两端的设备上过
 const body = (n) => ({ l: n.x - Math.abs(n.o) + 2, r: n.x + Math.abs(n.o) - 2, t: n.y - 18, b: n.y + 18 })
