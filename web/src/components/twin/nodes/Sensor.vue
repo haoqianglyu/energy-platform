@@ -10,7 +10,7 @@ const vals = (x) => (x.d?.values || []).map((v) => `${estMark(v) ? '≈' : ''}${
 </script>
 
 <template>
-  <circle class="tw-tile" :class="{ dashed: x.v.st === 'offline' || x.v.st === 'nopoint' }" :cx="cx(x, o)" r="15" />
+  <circle class="tw-tile" :class="{ dashed: x.v.st === 'nopoint', lost: x.v.st === 'offline' }" :cx="cx(x, o)" r="15" />
   <text class="tw-inst" :x="cx(x, o)" y="4.5" text-anchor="middle">{{ (x.dev.tag || 'TE').split('-')[0] }}</text>
   <Lbl :x="x" :at="[cx(x, o) + 22, -5]" a="start" :w="x.n.w - 50" :st="(x.d?.values || []).some((v) => v.value != null) ? vals(x) : stLabel(x.v.label)" />
 </template>

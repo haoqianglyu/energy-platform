@@ -51,7 +51,7 @@ const demo = () => { const L = read('../config/twin/st-demo-01.json'); return { 
 const V = (key, value) => ({ key, label: key, unit: 'kW', value, quality: 'GOOD', kind: 'measured' })
 // 六种状态：运行 / 故障（告警）/ 停机 / 离线 / 状态未知（hdr 有测点但没有实时数据）/ 无测点（f1）
 const LIVE = { devices: { c1: { state: 'LOAD', values: [V('kw', 30)] }, c2: { state: 'FAULT', values: [V('kw', 0)] }, c3: { state: 'STOP', values: [V('kw', 0)] }, v1: { state: 'OFFLINE', values: [] } } }
-const CAT = { run: '运行', stop: '停机', alarm: '告警', offline: '离线', nopoint: '无测点', unknown: '状态未知' }   // 图例的类别文字
+const CAT = { run: '运行', unload: '卸载', stop: '停机', alarm: '告警', offline: '离线', nopoint: '无测点', unknown: '状态未知' }   // 图例的类别文字
 const WANT = { c1: 'run', c2: 'alarm', c3: 'stop', v1: 'offline', hdr: 'unknown', f1: 'nopoint' }
 
 // 盒子 8 个角投影到 NDC，都在 [-1, 1] 以内 = 整个在画内
@@ -192,6 +192,8 @@ test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状�
     // 图例（3D 和 2D 两种挂法）：同一个图标形状、同一套类别文字；图形和 3D 标签里的那个一模一样
     const shape = (e) => e.innerHTML.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').trim()
     for (const [k, lg] of [['3D', lg3], ['2D', lg2]]) {
+      if (st === 'offline' && k === '2D') { expect(lg.find('[data-st="offline"]').text()).toBe('断数'); continue }   // 2D 图上写「断数」
+      if (st === 'unknown' && k === '2D') continue   // 图例只在图上出现时才写（twin-states 有用例）
       if (st === 'nopoint' && k === '2D') { expect(lg.find('[data-st="nopoint"] .twl-dash').exists()).toBe(true); expect(lg.find('[data-st="nopoint"]').text()).toBe('未接数据'); continue }
       const it = lg.find(`[data-st="${st}"]`)
       expect(it.find('.tw-ic').classes(), `图例${k} ${st}`).toContain(`st-${st}`)

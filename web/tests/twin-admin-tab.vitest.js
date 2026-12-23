@@ -399,7 +399,7 @@ describe('问题清单 / 纯函数', () => {
 describe('评审第 1 轮补的', () => {
   test('图例带上管道介质那一行（传了 layout）', async () => {
     await tab()
-    expect($('twin-preview').textContent).toContain('压缩空气')
+    expect($('twin-preview').textContent).toContain('有气，箭头是流向')
   })
   test('error 级的 device_gone / point_gone 标题是「引用了不在本站的…」；info 级仍是「已不在本站」', () => {
     expect(issueRow({ level: 'error', code: 'device_gone', msg: '' }).title).toBe('引用了不在本站的设备')

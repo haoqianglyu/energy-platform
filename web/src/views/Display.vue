@@ -19,6 +19,7 @@ import { fmtVal, waterLegend } from '../twin/state.js'
 import TwinProcess2D from '../components/twin/TwinProcess2D.vue'
 import TwinSidebar from '../components/twin/TwinSidebar.vue'
 import TwinLegend from '../components/twin/TwinLegend.vue'
+import OutageBar from '../components/twin/OutageBar.vue'
 import KindBadge from '../components/twin/KindBadge.vue'
 import SiteSelector from '../components/SiteSelector.vue'
 import { adminUrl } from '../admin/links.js'
@@ -32,7 +33,7 @@ const route = useRoute()
 const router = useRouter()
 // 孪生属于设备运维（P1-12）：项目没开通就不调 /twin/*，舞台上给一句说明（角落菜单仍可切项目、退出）
 const ops = computed(() => products.value.includes('ops'))
-const { layout, live, error, stale, retry } = useTwin(2000, { enabled: ops })
+const { layout, live, held, outage, error, retry } = useTwin(2000, { enabled: ops })
 const sel = ref(null)
 const gl = webglAvailable()
 const vw = ref(window.innerWidth), vh = ref(window.innerHeight)
@@ -129,7 +130,7 @@ onBeforeUnmount(() => {
       <Twin3D v-if="use3D && layout" :layout="layout" :live="live" :selected="sel" theme="dark" cruise :insets="insets"
               @select="pick" @error="glFailed = true" @shot="(s) => (caption = s?.caption || '')" />
       <div v-else-if="layout" class="dsp-2dwrap">
-        <TwinProcess2D :layout="layout" :live="live" :selected="sel" :orient="vw < 640 && !landscape ? 'v' : 'h'" :fit="!narrow || landscape" @select="pick" />
+        <TwinProcess2D :layout="layout" :live="held" :selected="sel" :orient="vw < 640 && !landscape ? 'v' : 'h'" :fit="!narrow || landscape" @select="pick" />
       </div>
       <div v-else-if="!ops" class="dsp-err awaiting" role="status" data-testid="display-no-ops">该项目未开通设备运维模块，展示模式的工艺图和孪生不可用。可在右上角菜单切换项目。</div>
       <div v-else-if="error" class="dsp-err awaiting" role="alert">孪生加载失败（{{ error }}），自动重试中 <button type="button" @click="retry">立即重试</button></div>
@@ -151,7 +152,7 @@ onBeforeUnmount(() => {
       </section>
     </header>
 
-    <div v-if="stale" class="twin-banner dsp-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
+    <OutageBar v-if="outage" class="dsp-banner" :outage="outage" :cleared="use3D" @retry="retry" />
 
     <!-- 角落菜单：悬停 / 聚焦才完整显示 -->
     <nav class="dsp-menu" :class="{ open: menuOpen }" aria-label="展示模式菜单" @mouseleave="menuOpen = false">

@@ -381,9 +381,18 @@ function mockTwinLayoutBase() {
     links: [['c1', 'v1'], ['c2', 'v1'], ['c3', 'v1'], ['v1', 'f1'], ['f1', 'd1'], ['d1', 'f2'], ['f2', 'v2'], ['v2', 'hdr'], ['hdr', 'ws']],
   }
 }
-// localStorage['newco.mock.twinLive']：'alarm' = 每台都挂一条长告警；'offline' = 每台都离线、没有读数（量字会不会出框、互相压用）
+// localStorage['newco.mock.twinLive']：'alarm' = 每台都挂一条长告警；'offline' = 每台都离线、没有读数（量字会不会出框、互相压用）；
+// 'states' = 六种状态各来一台（配 twinBoard = c7 看）；'gw' = 整站断数（网关不上报）
 export function mockTwinLive() {
   const l = mockTwinLiveBase(), k = (() => { try { return localStorage.getItem('newco.mock.twinLive') } catch { return null } })()
+  const lost = (d, s) => (d.values?.length ? { ...d, state: 'OFFLINE', label: '离线', delivering: false, running: false, since_s: s, alarm: null, values: d.values.map((v) => ({ ...v, value: null, quality: 'STALE', age_s: s, last: { value: v.value, age_s: s } })) } : d)
+  if (k === 'gw') return { ...l, gateway: { online: false, age_s: 190 }, devices: Object.fromEntries(Object.entries(l.devices).map(([id, d]) => [id, lost(d, 190)])) }
+  if (k === 'states') {
+    const D = { ...l.devices }
+    D.c3 = { ...D.c3, since_s: 12000 }; D.c4 = lost(D.c4, 740); D.c5 = { ...D.c5, alarm: { severity: 'critical', title: '超温' } }
+    D.c6 = { state: 'OFFLINE', label: '离线（未接入）', values: D.c6.values.map((v) => ({ ...v, value: null, quality: 'PENDING' })) }; D.c7 = { ...D.c7, alarm: { severity: 'warning', title: '排气温度偏高' } }
+    return { ...l, devices: D }
+  }
   if (k !== 'alarm' && k !== 'offline') return l
   return { ...l, devices: Object.fromEntries(Object.entries(l.devices).map(([id, d], i) => [id, k === 'alarm' ? { ...d, alarm: { severity: ['critical', 'warning', 'info'][i % 3], title: '排气温度过高，油冷却器可能堵塞' } }
     : d.values?.length ? { ...d, state: 'OFFLINE', label: '离线（未接入）', delivering: false, running: false, alarm: null, values: d.values.map((v) => ({ ...v, value: null, quality: 'STALE' })) } : d])) }

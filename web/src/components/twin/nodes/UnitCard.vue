@@ -6,7 +6,7 @@ import { computed } from 'vue'
 import Tile from './Tile.vue'
 import StateIcon from '../StateIcon.vue'
 import { tw } from '../../../twin/state.js'
-import { nodeProps, nameOf, cardState, fitText, estMark, unitOf, mapVal } from './common.js'
+import { nodeProps, nameOf, cardState, fitText, estMark, unitOf, mapVal, lostNote, fitNote, noteW } from './common.js'
 
 const p = defineProps({ ...nodeProps, w: { type: Number, default: 132 }, h: { type: Number, default: 64 }, big: Boolean, dp: Number })
 const y1 = computed(() => (c.value.val || c.value.note ? 22 - p.h / 2 : 4.5)), y2 = computed(() => p.h / 2 - 13)   // 两行字的基线
@@ -14,16 +14,17 @@ const L = 14, R = 10, FS = 13
 const c = computed(() => {
   const x = p.x, inner = p.w - L - R, name = nameOf(x.dev), s = cardState(x)
   // 名字和「变频 82%」一行放不下时，百分数挪到右下角
-  let st = s.text, note = s.note
+  const ls = s.lost && lostNote(x, inner - (s.info ? 14 : 0) + 2)
+  let st = s.text, note = ls ? ls.text : s.note
   const sw = (t) => (t ? tw(t) + 14 : 0)
   if (s.pct && !note && tw(name, FS) + 6 + sw(`${st} ${s.pct}`) > inner) note = s.pct
   else if (s.pct && !note) st = `${st} ${s.pct}`
-  const has = x.pv?.value != null && x.v.st !== 'nopoint',   // 没读到不写「— kW」，原因在右上的状态里
+  const has = x.pv?.value != null && x.v.st !== 'nopoint' && !s.only,   // 没读到不写「— kW」，原因在右上的状态里
      val = has ? mapVal(x.pv, p.dp) : '', unit0 = has ? unitOf(x.pv) : '', est = has && estMark(x.pv)
   const vw0 = tw(val, p.big ? 18 : 16) + (est ? 14 : 0), room = inner - vw0 - 4 - (s.info ? 14 : 0)
-  const unit = s.sev && note && tw(note) > room - 4 - tw(unit0) ? '' : unit0, vw = vw0 + (unit ? 4 + tw(unit) : 0)   // 告警原因放不下：先不写单位
+  const unit = s.sev && note && noteW(note) > room - 8 - tw(unit0) ? '' : unit0, vw = vw0 + (unit ? 4 + tw(unit) : 0)   // 告警原因放不下：先不写单位
   const n = fitText(name, inner - (sw(st) ? sw(st) + 6 : 0), FS)
-  return { inner, name, n, st, icon: s.icon, sev: s.sev, info: s.info, note: note && fitText(note, inner - vw - 4 - (s.info ? 14 : 0)), noteFull: note, val, unit, est, dim: has && x.v.st === 'stop' }
+  return { inner, name, n, st, icon: s.icon, sev: s.sev, info: s.info, note: note && (ls || s.only ? note : fitNote(note, inner - vw - 8 - (s.info ? 14 : 0))), noteFull: ls ? ls.full : note, val, unit, est, dim: has && x.v.st === 'stop' }
 })
 </script>
 
