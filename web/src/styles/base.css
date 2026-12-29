@@ -9,8 +9,13 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 }
 html,body{height:100%}
 body{font-family:var(--font-sans);background:var(--page);color:var(--ink-1);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
-/* shadcn 组件（data-slot）用自己的 focus ring；:where 不增加特异性 */
+/* 默认的聚焦框。shadcn 组件（data-slot）用自己的 focus ring；:where 不增加特异性。
+   放在 legacy 层：控件写了 outline-none、自己画聚焦样式的，工具类才压得过它，不然两圈框叠在一起（强哥 12/29，问 AI 输入框） */
+@layer legacy{
 :focus-visible:where(:not([data-slot])){outline:2px solid var(--series-1);outline-offset:2px}
+}
+/* 系统高对比度（强制颜色）会去掉阴影，各控件自己画的圈就没了：这时一律用默认框，留在层外 */
+@media (forced-colors:active){:focus-visible:where(:not([data-slot])){outline:2px solid Highlight;outline-offset:2px}}
 /* 所有数字等宽 */
 .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
 .app{min-height:100vh;display:flex;flex-direction:column}
