@@ -14,6 +14,8 @@ body{font-family:var(--font-sans);background:var(--page);color:var(--ink-1);font
 @layer legacy{
 :focus-visible:where(:not([data-slot])){outline:2px solid var(--series-1);outline-offset:2px}
 }
+/* 系统高对比度（强制颜色）会去掉阴影，各控件自己画的圈就没了：这时一律用默认框，留在层外 */
+@media (forced-colors:active){:focus-visible:where(:not([data-slot])){outline:2px solid Highlight;outline-offset:2px}}
 /* 所有数字等宽 */
 .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
 .app{min-height:100vh;display:flex;flex-direction:column}

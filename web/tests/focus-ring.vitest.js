@@ -15,3 +15,10 @@ test('默认聚焦框还在，而且在 legacy 层里', () => {
   for (const c of css.slice(open, at)) depth += c === '{' ? 1 : c === '}' ? -1 : 0
   expect(depth).toBe(1)
 })
+
+test('系统高对比度下，默认框留在层外，谁也压不掉', () => {
+  const at = css.indexOf('@media (forced-colors:active){:focus-visible:where(')
+  expect(at).toBeGreaterThan(-1)
+  const before = css.slice(0, at)
+  expect(before.split('{').length).toBe(before.split('}').length)
+})
