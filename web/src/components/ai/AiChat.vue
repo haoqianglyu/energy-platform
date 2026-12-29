@@ -228,7 +228,7 @@ onBeforeUnmount(() => { dead = true; stop(); clearInterval(clock); tray.clear();
             <ul v-if="t.candidates.length" data-testid="ai-chat-candidates" class="mt-2 divide-y overflow-hidden rounded-lg border">
               <li v-for="(row, i) in pickRows(t.candidates)" :key="t.candidates[i].device_id">
                 <button type="button" :data-testid="`ai-pick-${t.candidates[i].device_id}`" :disabled="busy || t.picked != null"
-                  class="flex min-h-[52px] w-full items-center gap-2 px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent disabled:hover:bg-transparent max-[600px]:min-h-14"
+                  class="flex min-h-[52px] w-full items-center gap-2 px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 disabled:hover:bg-transparent max-[600px]:min-h-14"
                   :class="t.picked != null && t.picked !== t.candidates[i].device_id && 'opacity-50'" @click="pick(t, t.candidates[i])">
                   <span class="min-w-0 flex-1"><span class="block text-sm font-medium break-words"><template v-for="(w, k) in row.title.split(/(?<=[，（])/)" :key="k"><span :class="w.length < 16 && 'whitespace-nowrap'">{{ w }}</span><wbr></template></span><span class="block text-xs text-muted-foreground break-words">{{ row.sub }}</span></span>
                   <Check v-if="t.picked === t.candidates[i].device_id" aria-label="已选" class="size-4 shrink-0 text-primary" /><ChevronRight v-else aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
