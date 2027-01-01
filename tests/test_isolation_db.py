@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SWITCHES = {k: "1" for k in (
     "PROJECT_DEVICE_CONFIG", "ENERGY_CONFIG", "CONFIG_PUSH", "MQTT_DB_AUTH", "AI_CHAT", "AI_CHAT_FILES", "AI_CHAT_SCOPE", "MODEL_SPEC",
     "PROFILE_AI_IMPORT", "TWIN_AI_SUGGEST", "AGENT_MODELS", "MODEL_REVIEW", "AUTOMATION_RULES", "GATEWAY_OTA", "DATA_MISMATCH", "GATEWAY_PROVISION",
-    "PROJECT_STAGE_FLOW", "ADMIN_STATION_ADDRESS_EDIT", "CATEGORY_FORMS")}
+    "PROJECT_STAGE_FLOW", "ADMIN_STATION_ADDRESS_EDIT", "CATEGORY_FORMS", "UC100_SPLIT")}
 PROFILE = {"byte_order": "ABCD", "manual": "虚构手册", "polls": [{"fc": 3, "start": 0, "count": 2, "interval_s": 5}],
            "points": [{"key": "p_total", "addr": 0, "type": "float32", "unit": "kW", "range": [0, 100]}]}
 
@@ -273,7 +273,7 @@ PLATFORM_ONLY = {f"{m} {p}" for m, p in (
 STATE_409 = {
     *(f"POST {_P}/{x}" for x in ("sign", "deliver", "twin/convert", "twin/publish", "twin/rollback")), f"DELETE {_P}/areas/{{area_id}}",
     *(f"POST {_R}/{{rid}}/{x}" for x in ("publish", "rollback", "enable")), f"DELETE {_R}/{{rid}}",
-    *(f"POST {_G}/{x}" for x in ("credentials", "credentials/revoke", "enable", "config-push", "config-rollback")), f"DELETE {_G}/buses/{{code}}",
+    *(f"POST {_G}/{x}" for x in ("credentials", "credentials/revoke", "enable", "config-push", "config-rollback", "low-freq")), f"DELETE {_G}/buses/{{code}}",
     "DELETE /api/admin/models/brands/{brand_id}", "POST /api/admin/models/profiles/{profile_id}/publish",
     "POST /api/admin/assets/allocate", "POST /api/admin/assets/{asset_id}/return", "POST /api/admin/config-devices/{device_id}/sync-spec",
     "POST /api/admin/alarms/{alarm_id}/close",
@@ -282,7 +282,7 @@ STATE_409 = {
 # 服务商用不了的写接口（请求体里带编号的）：换编号测不到什么，只断言 403
 NOT_FOR_AGENT = {
     f"PATCH {_P}/retention", *(f"POST {_P}/{x}" for x in ("agent", "sign", "deliver", "license/renew", "license/end-date", "license/products")),
-    "POST /api/admin/gateways", *(f"POST {_G}/{x}" for x in ("config-source", "credentials/revoke", "disable", "enable")),
+    "POST /api/admin/gateways", *(f"POST {_G}/{x}" for x in ("config-source", "credentials/revoke", "disable", "enable", "low-freq")),
     "POST /api/admin/agents/{agent_id}/disable", "POST /api/admin/agents/{agent_id}/enable", "POST /api/admin/applications/{app_id}/reject",
     "POST /api/admin/assets", "POST /api/admin/assets/allocate", "POST /api/admin/assets/recall", "POST /api/admin/assets/{asset_id}/scrap",
     "POST /api/sites/{site}/ai/chat",

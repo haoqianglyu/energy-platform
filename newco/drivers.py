@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -26,6 +27,7 @@ from collections import deque
 from datetime import datetime
 from typing import Callable, NamedTuple
 
+from . import cfgcheck
 from .modbus_ro import ModbusReadError, ReadOnlyModbusRtu, ReadOnlyModbusTcp
 from .pointmap import BAD_COMM, GOOD, REG_COUNT, Device, Poll, decode
 
@@ -318,8 +320,8 @@ class FcntFilter:
         return True, gap
 
 
-def uplink_readings(msg: dict, dev: Device) -> tuple[list[Reading], int | None]:
-    """UG65 上行 JSON → 读数。信封按 ChirpStack v3 / 星纵内置 NS 常见格式（devEUI、fCnt、fPort、rxInfo[].time/rssi/loRaSNR、
+def uplink_object(msg: dict, dev: Device) -> tuple[dict, int | None]:
+    """UG65 上行 JSON → 解好的字段和时间。信封按 ChirpStack v3 / 星纵内置 NS 常见格式（devEUI、fCnt、fPort、rxInfo[].time/rssi/loRaSNR、
     data base64、object 解码后字段），待抓真实上行核对。时间用 UG65 接收时间（rxInfo[0].time，缺省 time / timestamp）。"""
     rx = msg.get("rxInfo") or [{}]
     best = max(rx, key=lambda r: r.get("rssi", -999)) if rx else {}
@@ -331,6 +333,12 @@ def uplink_readings(msg: dict, dev: Device) -> tuple[list[Reading], int | None]:
         obj = dec(base64.b64decode(msg["data"]))
     obj["_rssi"] = best.get("rssi")
     obj["_snr"] = best.get("loRaSNR", best.get("snr"))
+    return obj, ts_ns
+
+
+def uplink_readings(msg: dict, dev: Device) -> tuple[list[Reading], int | None]:
+    """UG65 上行 JSON → 一台设备的读数。"""
+    obj, ts_ns = uplink_object(msg, dev)
     out = []
     for p in dev.template.points.values():
         v = obj.get(p.field or p.key)
@@ -341,18 +349,47 @@ def uplink_readings(msg: dict, dev: Device) -> tuple[list[Reading], int | None]:
     return out, ts_ns
 
 
+def split_readings(obj: dict, dev: Device, ts_ns: int | None) -> list[Reading]:
+    """一个 UC100 接几块表：从已经解好的这一帧里取 dev 那 10 个通道（点表写相对通道 1–10，加上它的 channel_start）。
+    缺通道、读失败、不是有限数的只跳过这一个点，不影响同一帧里的别的点和别的表。"""
+    out = []
+    for p in dev.template.points.values():
+        field = p.field or p.key
+        if m := cfgcheck.UC100_FIELD.fullmatch(field):
+            field = f"modbus_chn_{int(dev.params['channel_start']) + int(m[1]) - 1}{m[2] or ''}"
+        v = obj.get(field)
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            v = float(v) * p.scale
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if math.isfinite(v):
+            out.append(Reading(dev.id, p.key, round(v, 4), GOOD, p.unit, ts_ns, "ns" if ts_ns is not None else "gateway"))
+    return out
+
+
 class LoraUg65Driver(PushDriver):
     """订阅 UG65 推到 MQTT 的上行（真机：树莓派本地 mosquitto，独立 listener + UG65 专用账号；模拟：云端 broker 上的
     模拟器账号）。QoS1 + 持久会话。收到即转成读数交给 collector 核心（入队、分配 seq）；本驱动不碰 seq。"""
 
     def __init__(self, bus: dict, devices: list[Device]):
         super().__init__(bus, devices)
-        self.by_eui = {}
+        self.by_eui, self.split = {}, {}   # split：DevEUI → 共用这个 UC100 的几块表；没有分表时是空的
         for d in devices:
             eui = str(d.params.get("dev_eui", "")).lower()
             if not eui:
                 raise ValueError(f"lora device {d.id} needs dev_eui")
             self.by_eui[eui] = d
+            if d.template.params.get("uc100_split") is True:
+                self.split.setdefault(eui, []).append(d)
+        for eui, ms in self.split.items():   # 平台下发的包收包时已经查过；这里挡手写的本机 YAML，不让几块表串数
+            starts = sorted(d.params.get("channel_start") if type(d.params.get("channel_start")) is int else 0 for d in ms)
+            if starts[0] < 1 or starts[-1] > cfgcheck.UC100_MAX_START or any(not cfgcheck.uc100_share(a, b) for a, b in zip(starts, starts[1:])) \
+                    or any(str(d.params.get("dev_eui", "")).lower() == eui and d not in ms for d in devices):
+                raise ValueError(f"UC100 {eui}：几块表的通道起点（channel_start）没填、越界或重叠")
+            if bad := [f"{d.id}:{p.key}" for d in ms for p in d.template.points.values() if not cfgcheck.uc100_field_ok(p.field or p.key)]:
+                raise ValueError(f"UC100 {eui}：分表点表的 field 只能写相对通道 modbus_chn_1 到 modbus_chn_{cfgcheck.UC100_WIDTH}：{'、'.join(bad[:5])}")
         self.topic = bus.get("topic", "lora/+/uplink")
         self.filter = FcntFilter()
         self.stats = {"rx": 0, "dup": 0, "unknown": 0, "rejoin": 0, "bad": 0, "lost": 0}
@@ -390,7 +427,11 @@ class LoraUg65Driver(PushDriver):
         self.stats["rx"] += 1
         self.msgs, self.last_msg = self.msgs + 1, time.monotonic()
         try:
-            readings, _ = uplink_readings(msg, dev)
+            if meters := self.split.get(eui):   # 整帧只解一次，按通道分给各表
+                obj, ts_ns = uplink_object(msg, dev)
+                readings = [r for m in meters for r in split_readings(obj, m, ts_ns)]
+            else:
+                readings, _ = uplink_readings(msg, dev)
         except (ValueError, TypeError) as e:
             self.stats["bad"] += 1
             log.warning("lora %s bad uplink: %s", dev.id, e)

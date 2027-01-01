@@ -17,6 +17,7 @@ import { withMultiTotal, multiAsk } from '../energy.js'
 import { me } from '../me.js'
 import { specOn } from '../models.js'
 import SpecPick from './SpecPick.vue'
+import Uc100Slot from './Uc100Slot.vue'
 
 const props = defineProps({ device: { type: Object, default: null }, project: { type: Object, required: true },
   gateway: { type: Object, default: null }, buses: { type: Array, default: () => [] } })
@@ -31,11 +32,12 @@ const pick = ref(false), asset = ref(''), assets = ref([]), assetsTotal = ref(0)
 const cur = ref(null)
 const hasGw = computed(() => !!cur.value?.gateway_id)
 const drv = computed(() => (hasGw.value ? props.buses.find((b) => b.code === bus.value)?.driver : null))
-const fields = computed(() => connFields(drv.value))
-const cErrs = computed(() => connErrors(drv.value, conn.value))
+const split = computed(() => cur.value?.conn?.channel_start != null)   // 一个 UC100 接几块表里的一块
+const fields = computed(() => connFields(drv.value, split.value))
+const cErrs = computed(() => connErrors(drv.value, conn.value, split.value))
 const oldAddr = computed(() => addrText(cur.value?.conn))
 // 地址没动就不带 conn（后端沿用移出前留着的）；动了才整体替换
-const newConn = computed(() => buildConn(drv.value, conn.value))
+const newConn = computed(() => buildConn(drv.value, conn.value, split.value))
 const connChanged = computed(() => {
   const a = cur.value?.conn || {}, b = newConn.value
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].some((k) => String(a[k] ?? '') !== String(b[k] ?? ''))
@@ -122,7 +124,8 @@ const field = 'flex flex-col gap-1.5'
             <Select v-model="bus"><SelectTrigger class="w-full max-md:h-10!" aria-label="总线" data-testid="restore-bus"><SelectValue placeholder="选总线" /></SelectTrigger>
               <SelectContent><SelectItem v-for="b in buses" :key="b.code" :value="b.code" class="max-md:min-h-10">{{ b.code }} · {{ DRIVER[b.driver] || b.driver }}</SelectItem></SelectContent></Select></div>
           <div v-for="f in fields" :key="f.key" :class="field"><label :class="label" :for="`restore-conn-${f.key}`">{{ f.label }}<span v-if="f.key === fields[0].key" class="ml-1 text-xs text-muted-foreground">被占用时改一个</span></label>
-            <Input :id="`restore-conn-${f.key}`" v-model="conn[f.key]" :type="f.type || 'text'" :class="['max-md:h-10', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
+            <Uc100Slot v-if="f.slot" v-model="conn[f.key]" @update:model-value="addrBad = false" />
+            <Input v-else :id="`restore-conn-${f.key}`" v-model="conn[f.key]" :type="f.type || 'text'" :class="['max-md:h-10', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
               :aria-invalid="!!cErrs[f.key] || (addrBad && f.required)" :data-testid="`restore-conn-${f.key}`" @update:model-value="addrBad = false" />
             <span v-if="cErrs[f.key]" class="text-xs text-destructive" :data-testid="`restore-conn-error-${f.key}`">{{ cErrs[f.key] }}</span></div>
         </template>

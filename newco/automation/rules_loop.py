@@ -96,8 +96,8 @@ def load_inputs(c, sid: int, site: rule_data.Site, rules: list[Rule], cal: rule_
             enough = n * site.devices[d].points[k].iv >= w / 2   # 窗口里有效数据不到一半：不给平均值，按判不了
             avgs.setdefault((d, k), {})[w] = float(f"{v:.12g}") if enough and is_num(v) else None   # 一串 0.6 求平均会得 0.5999999999999966，去掉尾数再比大小
     offline = {r[0] for r in c.execute(
-        "SELECT d.id FROM device d WHERE d.station_id = %s AND d.gateway_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ingest_batch b "
-        "WHERE b.gateway_id = d.gateway_id AND b.ts_recv > now() - make_interval(secs => %s))", (sid, GATEWAY_S)).fetchall()}
+        "SELECT d.id FROM device d JOIN gateway_live gl ON gl.id = d.gateway_id WHERE d.station_id = %s "   # 登记过周期的低频网关按 3 倍周期（99zzr）
+        "AND NOT coalesce(gl.live_at > now() - make_interval(secs => greatest(%s, gl.grace_s)), false)", (sid, GATEWAY_S)).fetchall()}
 
     def reading(x) -> rule_core.Reading:
         v, q, age, good = latest[x]

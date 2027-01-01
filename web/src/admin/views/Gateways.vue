@@ -23,6 +23,7 @@ import GatewayPanel from '../components/drawer/GatewayPanel.vue'
 import { useListDrawer } from '../drawer.js'
 import RegisterGatewayDialog from '../components/RegisterGatewayDialog.vue'
 import { me, canPlatformWrite } from '../me.js'
+import { uc100On } from '../devcfg.js'
 import { Plus } from '@lucide/vue'
 
 const router = useRouter(), route = useRoute()
@@ -59,7 +60,7 @@ const onCreated = async (g) => { await router.replace({ query: { q: g.id } }); a
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />网关状态</h1>
-        <p class="mt-1 text-sm text-muted-foreground">状态按数据上报算：{{ meta?.stale_s ?? 15 }} 秒内有新数据 = 在线，超过即离线；登记后还没上报过数据 = 接入中，不算离线。MQTT 连接状态在网关详情「配置下发」里看。</p>
+        <p class="mt-1 text-sm text-muted-foreground">状态按数据上报算：{{ meta?.stale_s ?? 15 }} 秒内有新数据 = 在线，超过即离线{{ uc100On(me) ? '（登记过周期的低频网关是 3 倍周期）' : '' }}；登记后还没上报过数据 = 接入中，不算离线。MQTT 连接状态在网关详情「配置下发」里看。</p>
       </div>
       <div class="flex items-center gap-2 text-sm text-muted-foreground">
         <Fresh label="更新于" v-if="meta" :at="now" tier="loaded" />

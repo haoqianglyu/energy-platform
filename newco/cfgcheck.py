@@ -142,9 +142,14 @@ BUS = {"id": _str(64, ID_RE), "driver": _enum(*DRIVER_LINKS), "transport": _enum
        "stopbits": _int(1, 2), "timeout_s": _num(0.05, 30), "username": _str(64), "password_env": _str(64, ENV_RE),
        "client_id": _str(64), "topic": _str(200),
        "retries": _int(0, 5)}   # 与 drivers.MAX_RETRIES 一致（测试核对）；只有 Modbus 总线认
+# 一个 UC100 接几块电表（点表 params.uc100_split = true）：几台设备填同一个 DevEUI，每台从 channel_start 起占 10 个通道，
+# 点表只写相对通道 1–10。没带这个标志的点表一律按原来的规则走，这里不多查一个字
+UC100_CAP, UC100_MIN_GATEWAY = "uc100.split.v1", "0.4.1"
+UC100_WIDTH, UC100_MAX_START = 10, 23   # UC100 共 32 个通道
+UC100_FIELD = re.compile(r"modbus_chn_([1-9]|10)(_reg_[2-4])?")
 DEVICE = {"id": _str(64, ID_RE), "bus": _str(64, ID_RE), "template": _str(128), "unit_id": _int(0, 247),
           "dev_eui": _str(16, re.compile(r"^[0-9A-Fa-f]{16}$")), "host": _str(253), "port": _int(1, 65535),
-          "token_env": _str(64, ENV_RE), "byte_order": _bo,
+          "token_env": _str(64, ENV_RE), "byte_order": _bo, "channel_start": _int(1, UC100_MAX_START),
           # 云端 siteconf 平铺进设备的展示 / 接线参数（白名单，暂定，按 Fable / Codex 第 1 轮）
           "name": _str(200), "rssi0": _num(-200, 50), "siid": _int(0, 1000), "piid": _int(0, 1000), "note": _str(500)}
 ALARM = {"code": _str(64), "key": _str(64), "type": _str(32), "op": _str(8), "threshold": _num(-1e12, 1e12),
@@ -172,6 +177,20 @@ PROFILE = {"profile_id": _int(1, INT_MAX), "model_id": lambda v: v is None or _i
 
 
 
+def _uc100_errs(c: dict) -> list[str]:
+    """包里有 UC100 分表时才查：点表、通道起点、同一 DevEUI 的通道重叠（不分总线：两条总线能连同一个 UG65，一帧会被收两遍）。"""
+    errs, seen = [], {}
+    for d in c["devices"]:
+        t = c["templates"][d["template"]]
+        errs += [f"设备 {d['id']}：{e}" for e in uc100_device_errs(d, t) + (uc100_template_errs(t) if uc100_split(t) else [])]
+        if t.get("transport") == "lorawan":
+            for oid, other in seen.setdefault(str(d.get("dev_eui", "")).lower(), []):
+                if (d.get("channel_start") is not None or other is not None) and not uc100_share(d.get("channel_start"), other):
+                    errs.append(f"设备 {oid}、{d['id']} 在同一个 UC100 上占的通道重叠（每块表占 {UC100_WIDTH} 个）")
+            seen[str(d.get("dev_eui", "")).lower()].append((d["id"], d.get("channel_start")))
+    return errs
+
+
 def _bus_errs(b: dict) -> list[str]:
     """驱动专属字段：只有 modbus_rtu 串口能用设备路径做 port；link 必须是该驱动认识的。"""
     drv, out = b.get("driver"), []
@@ -187,6 +206,37 @@ def _bus_errs(b: dict) -> list[str]:
     if "retries" in b and pointmap.bus_driver(b) not in TRANSPORT_DRIVERS["modbus"]:   # 旧写法 transport: tcp / rtu 也算 Modbus
         out.append(f"总线 {b.get('id')}：retries 只对 Modbus 总线有效")
     return out
+
+
+def uc100_split(content) -> bool:
+    p = content.get("params") if isinstance(content, dict) else None
+    return isinstance(p, dict) and p.get("uc100_split") is True
+
+
+def uc100_field_ok(field) -> bool:
+    """分表点表能写的字段：相对通道，和整个 UC100 共用的信号强度。"""
+    return field in ("_rssi", "_snr") or bool(UC100_FIELD.fullmatch(str(field)))
+
+
+def uc100_template_errs(t: dict) -> list[str]:
+    """分表点表自己的问题（发布校验和网关收包共用）。"""
+    if t.get("transport") != "lorawan" or t.get("decoder") != "milesight_uc100":
+        return ["UC100 分表点表要写 transport: lorawan、decoder: milesight_uc100"]
+    bad = [p.get("key") for p in t["points"] if not uc100_field_ok(p.get("field") or p.get("key"))]
+    return [f"UC100 分表点表的 field 只能是相对通道 modbus_chn_1 到 modbus_chn_{UC100_WIDTH}：{'、'.join(map(str, bad[:5]))}"] if bad else []
+
+
+def uc100_device_errs(conn: dict, t) -> list[str]:
+    """一台设备的通道起点和它的点表对不对得上。"""
+    start = conn.get("channel_start")
+    if not uc100_split(t):
+        return ["通道起点（channel_start）只给 UC100 分表点表用"] if start is not None else []
+    return [] if _int(1, UC100_MAX_START)(start) else [f"UC100 分表要填通道起点（channel_start），1–{UC100_MAX_START} 的整数"]
+
+
+def uc100_share(a, b) -> bool:
+    """同一个 DevEUI 上的两台设备能不能并存：a、b = 各自的通道起点（None = 不是分表，独占整个 UC100）。"""
+    return a is not None and b is not None and abs(a - b) >= UC100_WIDTH
 
 
 def check_config(c: dict, identity: dict) -> list[str]:
@@ -251,6 +301,8 @@ def check_config(c: dict, identity: dict) -> list[str]:
             if d.get("id") in dev_ids:
                 errs.append(f"设备 {d.get('id')} 重复")
             dev_ids.add(d.get("id"))
+    if not errs and any(uc100_split(t) or "channel_start" in d for d in c["devices"] for t in (c["templates"][d["template"]],)):
+        errs += _uc100_errs(c)
     return errs[:50]
 
 

@@ -1,5 +1,5 @@
 // 二期第 8 段：项目设备配置的纯函数（页签可见性、两版差异、覆盖整理），组件和模拟共用；规则照 newco/siteconf.py。
-export const DEVICE_RESERVED = ['id', 'bus', 'template', 'byte_order', 'driver']
+export const DEVICE_RESERVED = ['id', 'bus', 'template', 'byte_order', 'driver', 'channel_start']
 export const BUS_RESERVED = ['id', 'driver']
 export const TRANSPORT_BUS = { modbus: ['modbus_tcp', 'modbus_rtu'], lorawan: ['lorawan_ug65'], miot: ['miot_plug'] }
 export const POINT_OV_KEYS = ['scale', 'range', 'interval_s', 'disabled']
@@ -105,24 +105,34 @@ export const CONN_FIELDS = {
     { key: 'port', label: '端口', placeholder: '选填', type: 'number' },
     { key: 'token_env', label: 'token 环境变量名', placeholder: '选填，默认 PLUG_TOKEN' }],
 }
-export const connFields = (driver) => CONN_FIELDS[driver] || []
+/** 一个 UC100 接几块电表（开关 UC100_SPLIT，newco/cfgcheck.py uc100_split）：点表带 params.uc100_split，几块表填同一个 DevEUI，各占 10 个通道 */
+export const uc100On = (me) => me?.features?.uc100_split === true
+export const isSplit = (content) => content?.params?.uc100_split === true
+const SLOT = { key: 'channel_start', label: '第几块表', type: 'number', slot: true, required: true }
+export function uc100Slots(cur) {
+  const out = [1, 11, 21].map((v, i) => ({ value: v, label: `第 ${i + 1} 块（通道 ${v}–${v + 9}）` }))
+  return cur === '' || cur == null || out.some((o) => o.value === +cur) ? out : [...out, { value: +cur, label: `通道 ${+cur}–${+cur + 9}` }]
+}
+/** split = 这台用的是分表点表：多一项「第几块表」 */
+export const connFields = (driver, split = false) => (split && driver === 'lorawan_ug65' ? [...CONN_FIELDS[driver], SLOT] : CONN_FIELDS[driver] || [])
 const blank = (v) => v === '' || v == null || (typeof v === 'string' && !v.trim())
 /** 单个地址字段的问题（空串 = 没问题）；必填的空值也算问题 */
 export function connError(f, v) {
   if (blank(v)) return f.required ? `${f.label}必填` : ''
   const s = String(v).trim()
   if (f.key === 'unit_id') return /^\d+$/.test(s) && +s >= 1 && +s <= 247 ? '' : '从站地址要是 1–247 的整数'
+  if (f.slot) return /^\d+$/.test(s) && +s >= 1 && +s <= 23 ? '' : '通道起点要是 1–23 的整数'
   if (f.key === 'dev_eui') return /^[0-9a-fA-F]{16}$/.test(s) ? '' : 'DevEUI 要是 16 位十六进制'
   if (f.key === 'host') return s.length <= 253 ? '' : '主机名太长'
   if (f.key === 'port') return /^\d+$/.test(s) && +s >= 1 && +s <= 65535 ? '' : '端口要是 1–65535'
   return ''
 }
 /** 表单值 → {字段: 问题}，只列有问题的 */
-export const connErrors = (driver, vals = {}) => Object.fromEntries(connFields(driver).map((f) => [f.key, connError(f, vals[f.key])]).filter(([, e]) => e))
+export const connErrors = (driver, vals = {}, split = false) => Object.fromEntries(connFields(driver, split).map((f) => [f.key, connError(f, vals[f.key])]).filter(([, e]) => e))
 /** 表单值 → conn：数字字段转数，空的选填字段不带；原 conn 里本驱动不认的键丢掉（后端多了也 422） */
-export function buildConn(driver, vals = {}) {
+export function buildConn(driver, vals = {}, split = false) {
   const out = {}
-  for (const f of connFields(driver)) { const v = vals[f.key]; if (blank(v)) continue; out[f.key] = f.type === 'number' ? +v : String(v).trim() }
+  for (const f of connFields(driver, split)) { const v = vals[f.key]; if (blank(v)) continue; out[f.key] = f.type === 'number' ? +v : String(v).trim() }
   return out
 }
 
@@ -215,7 +225,7 @@ export function removeOutcome(cfg) {
 }
 
 /** 已移出的设备总线清空了，只剩地址参数：列表里显示成「原地址 #4」 */
-export const addrText = (conn) => (conn?.unit_id != null ? `#${conn.unit_id}` : Object.values(conn || {}).join(' '))
+export const addrText = (conn) => (conn?.unit_id != null ? `#${conn.unit_id}` : conn?.channel_start != null ? `${conn.dev_eui} 通道 ${conn.channel_start}–${conn.channel_start + 9}` : Object.values(conn || {}).join(' '))
 
 /** 对话框在手机上的可点区域：右上角关闭按钮放大到 40px（共用的 DialogContent 里是 16px 图标，这里只改这两个对话框） */
 export const DIALOG_TOUCH = 'max-md:[&>[data-slot=dialog-close]]:top-2 max-md:[&>[data-slot=dialog-close]]:right-2 max-md:[&>[data-slot=dialog-close]]:grid max-md:[&>[data-slot=dialog-close]]:size-10 max-md:[&>[data-slot=dialog-close]]:place-items-center'

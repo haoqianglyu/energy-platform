@@ -25,6 +25,7 @@ import { patchQuery, queryBusy } from '@/lib/queryChain.js'
 import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
+import Uc100Slot from './Uc100Slot.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import DeviceReplaceDialog from './DeviceReplaceDialog.vue'
 import DeviceSpecSyncDialog from './DeviceSpecSyncDialog.vue'
@@ -37,7 +38,7 @@ import { api, errText } from '../api.js'
 import { me } from '../me.js'
 import { specOn } from '../models.js'
 import { LEAD_DEVCFG_NOTE } from '../stage.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome, readEvery, tooFast } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors,  buildConn, devText, addrText, restoreOutcome, removeOutcome, readEvery, tooFast } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 // 选的网关、在用 / 已移出、搜索词、页码记在地址栏（?gw= &dst=retired &q= &page=，P1-10）：从资产编码进硬件详情再「返回」时回到同一张列表。
@@ -151,8 +152,9 @@ const adding = ref(false)
 const edit = ref(null), points = ref([]), form = ref({}), eBusy = ref(false), eErr = ref(''), eLoading = ref(false), eContent = ref(null)
 const busDriver = (d) => cfg.value?.buses?.find((b) => b.code === d?.bus)?.driver
 // 地址字段按总线驱动给（Modbus unit_id / LoRaWAN dev_eui / 米家 host…），编辑侧和添加侧同一套校验，空值不让存
-const eFields = computed(() => (edit.value?.bus ? connFields(busDriver(edit.value)) : []))
-const eConnErrs = computed(() => (edit.value?.bus ? connErrors(busDriver(edit.value), form.value.conn) : {}))
+const eSplit = computed(() => edit.value?.conn?.channel_start != null)   // 一个 UC100 接几块表里的一块
+const eFields = computed(() => (edit.value?.bus ? connFields(busDriver(edit.value), eSplit.value) : []))
+const eConnErrs = computed(() => (edit.value?.bus ? connErrors(busDriver(edit.value), form.value.conn, eSplit.value) : {}))
 const eConnBad = computed(() => Object.keys(eConnErrs.value).length > 0)
 const eCt = computed(() => !!edit.value && hasCt(edit.value))
 const fetchModel = latestOnly((id) => api.model(id))
@@ -191,7 +193,7 @@ async function saveEdit() {
   if (eLoading.value || eConnBad.value || (eForm.value && kwError(eForm.value.max_kw))) return
   eBusy.value = true; eErr.value = ''
   const my = eSeq, stale = () => my !== eSeq
-  const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
+  const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn, eSplit.value) } : {}) }
   // 用电字段和打开时一样就不写：未配置的表只改了设备字段时保持未配置（不顺带建成「分表、未归类」）；改了才写（未配置的表连 is_total 一起带上）
   const touched = eForm.value && eMeter.value && Object.keys(meterBody(eForm.value, { ...eMeter.value, configured: true })).length
   const eb = touched ? meterBody(eForm.value, eMeter.value) : {}
@@ -384,7 +386,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         <!-- 设备部分已保存（只差用电配置）时整块置灰：再点保存只重试用电配置，这里的改动不会被保存（评审 r1 必须修 1） -->
         <fieldset :disabled="devSaved || eBusy" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="edit-device-fields">
         <div class="grid gap-3 sm:grid-cols-3">
-          <label v-for="f in eFields" :key="f.key" class="text-xs text-muted-foreground">{{ f.label }}<Input v-model="form.conn[f.key]" :type="f.type || 'text'" :class="['mt-1.5', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
+          <label v-for="f in eFields" :key="f.key" class="text-xs text-muted-foreground">{{ f.label }}<Uc100Slot v-if="f.slot" v-model="form.conn[f.key]" class="mt-1.5" /><Input v-else v-model="form.conn[f.key]" :type="f.type || 'text'" :class="['mt-1.5', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
             :data-testid="`edit-conn-${f.key}`" :aria-invalid="!!eConnErrs[f.key]" />
             <span v-if="eConnErrs[f.key]" class="mt-1 block text-destructive" :data-testid="`edit-conn-error-${f.key}`">{{ eConnErrs[f.key] }}</span></label>
           <div v-if="eCt" class="text-xs text-muted-foreground" data-testid="ct-readonly">CT 变比

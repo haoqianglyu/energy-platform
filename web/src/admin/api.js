@@ -233,6 +233,7 @@ export const api = {
   enableGateway: (gid, confirm_id) => req('POST', `/admin/gateways/${gid}/enable`, { confirm_id }),
   configPush: (gid) => req('GET', `/admin/gateways/${gid}/config-push`),
   pushConfig: (gid, confirm) => req('POST', `/admin/gateways/${gid}/config-push`, { confirm }),
+  setLowFreq: (gid, period_s) => req('POST', `/admin/gateways/${gid}/low-freq`, { period_s }),   // 低频网关登记周期（UC100_SPLIT），null = 取消
   setConfigSource: (gid, config_source, confirm_id) => req('POST', `/admin/gateways/${gid}/config-source`, { confirm_id, config_source }),
   rollbackConfig: (gid, to_seq, confirm) => req('POST', `/admin/gateways/${gid}/config-rollback`, { to_seq, confirm }),
   gatewayCredentials,

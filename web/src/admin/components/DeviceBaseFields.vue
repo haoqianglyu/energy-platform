@@ -8,10 +8,11 @@ import { Input } from '@/components/ui/input'
 import { OWNERSHIP } from '../assets.js'
 import { DRIVER } from '../devcfg.js'
 import { ratedText } from '../models.js'
+import Uc100Slot from './Uc100Slot.vue'
 
 const props = defineProps({ s: { type: Object, required: true } })
 const { cat, cats, brand, brands, model, modelOpts, modelQ, models, modelsMore, modelsTotal, showSpec, spec, specs, specErr, chosenSpec, loadSpecs, idle, ownership,
-  direct, sn, asset, assets, assetsLoaded, assetsMore, assetsTotal, assetQ, code, name, gateway, buses, bus, cFields, conn, cErrs } = props.s
+  direct, sn, asset, assets, assetsLoaded, assetsMore, assetsTotal, assetQ, code, name, gateway, buses, bus, cFields, conn, cErrs, profOpts, prof, profErr } = props.s
 const label = 'mb-1.5 block text-xs text-muted-foreground'
 const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可以再装回去', customer: '客户原有的硬件，移出即报废' }
 </script>
@@ -64,8 +65,14 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
       <div><span :class="label">总线（{{ gateway }}）</span>
         <Select v-model="bus"><SelectTrigger class="w-full max-md:h-10!" aria-label="总线" data-testid="pick-bus"><SelectValue placeholder="选总线" /></SelectTrigger>
           <SelectContent><SelectItem v-for="b in buses" :key="b.code" :value="b.code" class="max-md:min-h-10">{{ b.code }} · {{ DRIVER[b.driver] || b.driver }}</SelectItem></SelectContent></Select></div>
+      <div v-if="profOpts.length || profErr" class="sm:col-span-2" data-testid="uc100-pick"><span :class="label">接法</span>
+        <Select v-model="prof" :disabled="!profOpts.length"><SelectTrigger class="w-full max-md:h-10!" aria-label="接法" data-testid="pick-profile"><SelectValue placeholder="选接法" /></SelectTrigger>
+          <SelectContent><SelectItem v-for="o in profOpts" :key="o.value" :value="o.value" class="max-md:min-h-10">{{ o.label }}</SelectItem></SelectContent></Select>
+        <p v-if="profErr" class="mt-1 text-xs text-destructive" role="alert">点表没取到（{{ profErr }}），关掉重开再试</p>
+        <p v-else-if="cFields.some((f) => f.slot)" class="mt-1 text-xs text-muted-foreground">同一个 UC100 上的几块表各添加一次：DevEUI 填同一个，第几块选不同的。UC100 里的通道也要按这个顺序配</p></div>
       <div v-for="f in cFields" :key="f.key"><span :class="label">{{ f.label }}</span>
-        <Input v-model="conn[f.key]" :type="f.type || 'text'" :class="['max-md:h-10 max-md:text-base', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder" :aria-label="f.label" :data-testid="f.key === 'unit_id' ? 'dev-unit' : `dev-conn-${f.key}`"
+        <Uc100Slot v-if="f.slot" v-model="conn[f.key]" />
+        <Input v-else v-model="conn[f.key]" :type="f.type || 'text'" :class="['max-md:h-10 max-md:text-base', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder" :aria-label="f.label" :data-testid="f.key === 'unit_id' ? 'dev-unit' : `dev-conn-${f.key}`"
           :aria-invalid="conn[f.key] != null && conn[f.key] !== '' && !!cErrs[f.key]" />
         <span v-if="conn[f.key] != null && conn[f.key] !== '' && cErrs[f.key]" class="mt-1 block text-xs text-destructive">{{ cErrs[f.key] }}</span></div>
     </template>

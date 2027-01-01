@@ -184,6 +184,21 @@ class LoopTest(RulesApiBase):
         self.assertEqual((self.kinds(rid), self.q("SELECT suppressed FROM alarm WHERE rule = %s", f"ur_{rid}")[0]), (["suppressed"], True))
 
     # ---------- 判不了 ----------
+    def test_low_freq_gateway_uses_its_period(self):
+        """登记过周期的低频网关：3 倍周期内照判，超过才算离线（99zzr 视图 gateway_live）。"""
+        gw = "zz-gw-" + uuid.uuid4().hex[:6]
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, low_freq_period_s) VALUES (%s, %s, %s, 'zz', 60)", (gw, self.t1, self.s1))
+        self.su.execute("UPDATE device SET gateway_id = %s WHERE id = %s", (gw, self.dev))
+        self.su.execute("UPDATE point SET expected_interval_s = 120 WHERE id = %s", (self.pid,))
+        rid = self.make()
+        self.put(0.5, age=200)      # 点本身还没过期（3 × 120 秒），网关过了 3 × 60 秒
+        self.tick()
+        self.assertEqual((self.alarms(rid), self.kinds(rid)), ([], ["skipped_unknown"]))
+        self.put(0.5, age=100)
+        self.later(10)
+        self.tick()
+        self.assertEqual(len(self.alarms(rid)), 1)
+
     def test_gateway_offline_neither_opens_nor_clears(self):
         gw = "zz-gw-" + uuid.uuid4().hex[:6]
         self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name) VALUES (%s, %s, %s, 'zz')", (gw, self.t1, self.s1))

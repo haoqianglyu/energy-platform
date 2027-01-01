@@ -8,6 +8,7 @@ POST /api/admin/gateways/{id}/credentials   生成 / 重置 MQTT 账号（平台
 POST /api/admin/gateways/{id}/disable       停用（平台）：从生成的 passwd / acl 里摘掉，凭据不吊销
 POST /api/admin/gateways/{id}/enable        启用（平台）：有有效凭据（或是 .env 静态账号的老网关）→ active，否则 → pending
 POST /api/admin/gateways/{id}/config-source 切换配置来源（平台；CONFIG_PUSH=1 才可用）：db = 平台管理，yaml = 切回本机
+POST /api/admin/gateways/{id}/low-freq      登记 / 取消低频网关的上报周期（平台；UC100_SPLIT=1 才可用）
 
 项目阶段（P1-07，newco/stage.py）：PROJECT_STAGE_ENFORCE=1 时跟进阶段的项目上登记网关、生成开通包、启用、切换配置来源 → 409 project_lead
 （停用不拦）。
@@ -34,7 +35,7 @@ from psycopg import errors as pg_errors
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import authz, codes, listing, model_vis, mqttauth, stage
+from . import authz, codes, listing, model_vis, mqttauth, registry, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -134,6 +135,7 @@ class GatewayOut(BaseModel):
     first_seen_ip: str | None = _F("首次连上时的来源 IP；只给平台 / 服务商管理员", default=None)
     last_ip: str | None = _F("最近一次连上的来源 IP（换了没见过的公网 IP 会开平台告警 gateway_new_ip，每天最多一条）；只给平台 / 服务商管理员", default=None)
     last_ip_at: str | None = _F("最近一次连上的时间；只给平台 / 服务商管理员", default=None)
+    low_freq_period_s: int | None = _F("登记的低频上报周期（秒）；空 = 普通网关。只在开关 UC100_SPLIT=1 时有这个字段", default=None)
     broker_sync: BrokerSync | None = _F("broker 账号文件同步状态（本 api 进程）；只给平台 / 服务商管理员，且开启库生成账号时才有。"
                                         "停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试", default=None)
 
@@ -153,6 +155,11 @@ class ConfigSourceBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm_id": "gw-7k3m9q", "config_source": "db"}]})
     confirm_id: str = _F("输入网关编号确认（危险操作）", max_length=64)
     config_source: Literal["db", "yaml"] = _F("db = 平台管理（只收平台签名下发的配置）；yaml = 切回本机 YAML")
+
+
+class LowFreqBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"period_s": 120}]})
+    period_s: int | None = _F("这台网关实际多久来一批数据（秒，按到货后实测填）；null = 取消登记，按普通网关判", ge=31, le=600)
 
 
 class ConfirmBody(BaseModel):
@@ -181,6 +188,8 @@ def _get(c, sc: authz.AdminScope, gid: str, lock: bool = False, P=None) -> dict:
     out = {"id": r[0], "display_code": codes.display_code(r[0]), "name": r[1], "lifecycle": r[2], "lifecycle_name": LIFECYCLE_NAMES[r[2]], "config_source": r[3],
            "project": {"id": r[4], "code": r[5], "name": r[6]},
            "asset": {"id": r[7], "asset_code": r[8], "sn": r[9]} if r[7] else None, "created_at": _iso(r[10])}
+    if registry.uc100_split_on():
+        out["low_freq_period_s"] = c.execute("SELECT low_freq_period_s FROM gateway WHERE id = %s", (gid,)).fetchone()[0]
     if _cred_visible(P, r[4]):   # 客户侧看不到 MQTT 账号信息（§6.2 细则 2）；按该网关所属项目判
         rows = c.execute("SELECT k.id, k.issued_at, u.login, k.revoked_at FROM gateway_credential k "
                          "LEFT JOIN users u ON u.id = k.issued_by WHERE k.gateway_id = %s "
@@ -540,6 +549,30 @@ def gateway_disable(body: ConfirmBody, request: Request, gateway_id: str = GwId)
 def gateway_enable(body: ConfirmBody, request: Request, gateway_id: str = GwId):
     """启用：有有效凭据（或是 .env 静态账号的老网关）→ active，否则回到 pending（等生成账号）。审计 `gateway.enable`。"""
     return _set_status(gateway_id, body, request, "enable")
+
+
+@router.post("/api/admin/gateways/{gateway_id}/low-freq", tags=[T.DEVICES], response_model=GatewayOut, response_model_exclude_unset=True,
+             summary="登记低频网关的上报周期", responses=_errs((404, "功能未开启（UC100_SPLIT，feature_disabled），或网关不存在"), (409, "名下有有线设备")), openapi_extra=_doc(True))
+def gateway_low_freq(body: LowFreqBody, request: Request, gateway_id: str = GwId):
+    """只接 LoRa 设备的网关 60–120 秒才来一批数据，按 15 / 30 秒判会在线、离线来回跳。登记周期后，这一台按它名下测点最近的采样时刻判，
+    超过 3 倍周期没有新采样才算离线（网关离线告警同）；补传的旧数据不会把离线的判回在线。别的网关不受影响。名下有有线设备的网关不收（409）。开关关着时只能取消登记。只给平台管理员。审计 `gateway.low_freq`。"""
+    if body.period_s is not None and not registry.uc100_split_on():
+        raise ApiError(404, "低频网关登记未开启（UC100_SPLIT）", "feature_disabled")
+    with A.pool.connection() as c:
+        with c.transaction():
+            P = authz.principal(c, request)
+            sc = _platform(c, request)
+            gw = _get(c, sc, gateway_id, lock=True)
+            was = c.execute("SELECT low_freq_period_s FROM gateway WHERE id = %s", (gateway_id,)).fetchone()[0]
+            if body.period_s is not None and c.execute(
+                    "SELECT 1 FROM device d JOIN gateway_bus b ON b.id = d.bus_id WHERE d.gateway_id = %s AND d.status = 'active' "
+                    "AND b.driver <> 'lorawan_ug65' LIMIT 1", (gateway_id,)).fetchone():
+                raise ApiError(409, "这台网关还接着有线设备，几秒就来一批数据，不用登记低频周期", "gateway_wired")
+            if was != body.period_s:
+                c.execute("UPDATE gateway SET low_freq_period_s = %s WHERE id = %s", (body.period_s, gateway_id))
+                audit(c, request, "gateway.low_freq", "gateway", gateway_id, {"from": was, "to": body.period_s},
+                      station_id=gw["project"]["id"], principal=P)
+        return _get(c, sc, gateway_id, P=P)
 
 
 # ---------- 拒收记录（二期第 9 段） ----------

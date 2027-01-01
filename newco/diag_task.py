@@ -533,6 +533,14 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
             "SELECT gateway_id, extract(epoch FROM now() - max(ts_recv)) FROM ingest_batch "
             "WHERE gateway_id = ANY(%s) AND ts_recv > now() - interval '1 hour' GROUP BY 1", (ctx["gateways"],)).fetchall():
         snap["gateways"][gw] = float(age)
+    # 登记过周期的低频网关（99zzr，平时没有）：按最近采样时刻、3 倍周期判；它离线只压它自己名下设备的告警
+    low = c.execute("SELECT id, extract(epoch FROM now() - live_at), grace_s FROM gateway_live WHERE id = ANY(%s) AND grace_s IS NOT NULL",
+                    (ctx["gateways"],)).fetchall()
+    if low:
+        snap["gateways"].update({gw: None if age is None else float(age) for gw, age, _ in low})
+        snap["low_freq"] = {gw: grace for gw, _, grace in low}
+        snap["device_gateway"] = dict(c.execute("SELECT code, gateway_id FROM device WHERE station_id = %s AND gateway_id = ANY(%s)",
+                                                (ctx["id"], list(snap["low_freq"]))).fetchall())
     # 登记后从未上报过数据的网关 = 接入中，不报「网关离线」（口径同管理平台网关状态，见 NEVER_REPORTED_SQL）
     if never := [g for g, a in snap["gateways"].items() if a is None]:
         for (gw,) in c.execute(f"SELECT g.id FROM gateway g WHERE g.id = ANY(%s) AND {NEVER_REPORTED_SQL}", (never,)).fetchall():
@@ -820,9 +828,11 @@ class Worker:
                         reset_debounce(changed_rules(self.rule_fp.get(st), fp), self.first_true.setdefault(st, {}), lt,
                                        set(open_rows), _time.monotonic())
                         self.rule_fp[st] = fp
-                    active = diag.eval_alarms(alarm_snapshot(c, ctx, rules, self.latest.get(st)), rules, set(open_rows))
+                    now_snap = alarm_snapshot(c, ctx, rules, self.latest.get(st))
+                    active, low = diag.eval_alarms(now_snap, rules, set(open_rows)), now_snap.get("low_freq") or {}
                     sc = scene_mod.load_scene(ctx["code"]) if scene_mod.module_of(ctx["code"]) != scene_mod.DEFAULT_MODULE else None
-                    if sc and not any(k[0] == "gateway_offline" for k in active):   # 网关离线时不评估模块规则（全是缺数）
+                    # 网关离线时不评估模块规则（全是缺数）；低频网关离线只缺它自己那几个点，用到的规则按缺数算「未知」，别的照判
+                    if sc and not any(k[0] == "gateway_offline" and k[1] not in low for k in active):
                         env = scene_mod.latest_env(c, ctx["id"], sc)
                         sa, unknown = scene_mod.eval_alarms(sc, env, set(open_rows), scene_mod.staging_recent(c, ctx["id"], sc))
                         active.update(sa)

@@ -3,7 +3,7 @@
 import { assetRows } from './mockAssets.js'
 import { energyTotalsOf, multiTotal409, areaIdsOf } from './mockEnergy.js'
 import { modelRows, profileRows, modelInfo, categoryRows, specRow, modelSpecs, formKindOf } from './mockModels.js'
-import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
+import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors, isSplit } from '../admin/devcfg.js'
 import { checkAlias } from '../admin/alias.js'
 
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
@@ -158,6 +158,8 @@ export function devcfgAsset(id, me, agents = [], events = false, { nameOf = (sid
     created_at: d.created_at, events: ev })
 }
 
+/** 一个 UC100 接几块表：同一个 DevEUI、通道不重叠能并存（同 newco/cfgcheck.py uc100_share） */
+const share = (a, b) => a?.channel_start != null && b?.channel_start != null && Math.abs(a.channel_start - b.channel_start) >= 10
 function checkCfg(g, busCode, conn, ov, params, profileId) {
   const bad = Object.keys(params || {}).filter((k) => DEVICE_RESERVED.includes(k))
   if (bad.length) return err(422, `设备 params 不能含保留字段 ${bad.join(', ')}`, 'config_invalid')
@@ -169,7 +171,7 @@ function checkCfg(g, busCode, conn, ov, params, profileId) {
   for (const k of Object.keys(ov || {})) if (!['params', 'points', 'byte_order'].includes(k)) extra.push(k)
   for (const [k, v] of Object.entries(ov?.points || {})) { if (!keys.has(k)) extra.push(`points.${k}（点表里没有）`); for (const f of Object.keys(v)) if (!POINT_OV_KEYS.includes(f)) extra.push(`points.${k}.${f}`) }
   if (extra.length) return err(422, `覆盖里有白名单外的项：${extra.join('、')}`, 'override_not_allowed')
-  if (bus) { const e = Object.values(connErrors(bus.driver, conn || {})); if (e.length) return err(422, e.join('；'), 'config_invalid') }
+  if (bus) { const e = Object.values(connErrors(bus.driver, conn || {}, isSplit(p?.content))); if (e.length) return err(422, e.join('；'), 'config_invalid') }
   return null
 }
 
@@ -248,7 +250,8 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
         const sp = specRow(body.model.spec_id); if (!sp || sp.model_id !== mid || sp.status !== 'active') return err(422, '规格不属于该型号或已停用', 'config_invalid')
       }
     }
-    const prof = pub(mid)[0]
+    const prof = body.profile_id ? pub(mid).find((x) => x.id === body.profile_id) : pub(mid).find((x) => !isSplit(x.content))   // 分表点表只能显式选（同后端 _profile）
+    if (body.profile_id && !prof) return err(422, '点表版本不属于该型号或未发布', 'config_invalid')
     if (g && !prof) return err(422, '这个型号没有已发布的点表，不能接到网关上采集', 'config_invalid')
     const bad = checkCfg(g, body.bus, body.conn, body.overrides, body.params, prof?.id); if (bad) return bad
     const md = modelRows().find((x) => x.id === mid)
@@ -257,7 +260,7 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     // 同一总线上的地址冲突（同后端 _addr_conflict：地址键按总线驱动取 siteconf.ADDR_KEY，只看同网关同总线的在用设备，不分大小写；
     // 在表单族校验之前；温控器一次加一层逐间顺延地址时能演示到）
     const ak = ADDR_KEY[g?.buses.find((x) => x.code === body.bus)?.driver], av = ak && String(body.conn?.[ak]).toLowerCase()
-    const taken = ak && db.devs.find((x) => x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && x.conn?.[ak] != null && String(x.conn[ak]).toLowerCase() === av)
+    const taken = ak && db.devs.find((x) => x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && x.conn?.[ak] != null && String(x.conn[ak]).toLowerCase() === av && !share(x.conn, body.conn))
     if (taken) return err(422, `同一总线上 ${ak}=${body.conn[ak]} 已被设备 ${taken.code} 占用`, 'config_invalid')
     if (me?.features?.category_forms === true) {
       const live = db.devs.filter((x) => x.station_id === sid), sees = { gateway: body.gateway_id ?? null, areas: areaIdsOf(sid, { devices: () => live }), devs: new Set(live.filter((x) => x.status === 'active').map((x) => x.id)) }
@@ -285,7 +288,7 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       if (!g && body?.bus) return err(422, '设备没接网关，不能选总线', 'config_invalid')
       const bad = checkCfg(g, body?.bus, conn, d.overrides, d.params, d.profile_id); if (bad) return bad
       const addr = (x) => String(x.unit_id ?? x.dev_eui ?? x.host).toLowerCase()
-      const taken = g && db.devs.find((x) => x !== d && x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && addr(x.conn) === addr(conn))
+      const taken = g && db.devs.find((x) => x !== d && x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && addr(x.conn) === addr(conn) && !share(x.conn, conn))
       if (taken) return err(422, `同一总线上地址 ${addr(conn)} 已被设备 ${taken.code} 占用`, 'config_invalid')
       // 移回总表、本项目已有在用总表：要带 confirm_multi_total（同后端 _meter_conflict → multi_total_guard）
       const tot = d.kind === 'meter' ? energyTotalsOf(d.station_id, d.id, (id) => db.devs.find((x) => x.id === id)?.status) : null

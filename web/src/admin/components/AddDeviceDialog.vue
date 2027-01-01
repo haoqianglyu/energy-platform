@@ -18,7 +18,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from '@/components/ui/button'
 import { toast } from 'vue-sonner'
 import { api, errText } from '../api.js'
-import { latestOnly, STALE, connFields, connErrors, buildConn, DIALOG_TOUCH } from '../devcfg.js'
+import { latestOnly, STALE, connFields, connErrors, buildConn, isSplit, uc100On, DIALOG_TOUCH } from '../devcfg.js'
 import EnergyFields from './EnergyFields.vue'
 import DeviceBaseFields from './DeviceBaseFields.vue'
 import MeterFormFields from './MeterFormFields.vue'
@@ -50,8 +50,12 @@ const defaultOwnership = () => (direct.value ? 'customer' : 'platform')
 // gw = 这台设备接的网关：接在采集模块通道上、挂在 LoRa 节点下的传感器不接网关（P2-04b），其余同对话框的网关
 const gw = computed(() => (formKind.value === 'sensor' && NO_GATEWAY.includes(fm.value.access) ? '' : props.gateway))
 const busDrv = computed(() => (gw.value ? props.buses.find((b) => b.code === bus.value)?.driver : null))
-const cFields = computed(() => connFields(busDrv.value))
-const cErrs = computed(() => connErrors(busDrv.value, conn.value))
+// 一个 UC100 接几块表（开关 UC100_SPLIT）：选的是 LoRa 总线、型号又有分表点表时多一项「接法」。分表点表后端不会自动配上，要带 profile_id。
+// '' = 还没选；'plain' = 普通 LoRa 点表（照旧由后端取最新发布的）；其余 = 分表点表的版本 id
+const profOpts = ref([]), prof = ref(''), profErr = ref('')
+const split = computed(() => !!prof.value && prof.value !== 'plain')
+const cFields = computed(() => connFields(busDrv.value, split.value))
+const cErrs = computed(() => connErrors(busDrv.value, conn.value, split.value))
 watch(bus, () => { conn.value = {} })
 
 const brands = computed(() => {
@@ -71,6 +75,7 @@ const missing = computed(() => {
   else if (useSpec.value && !chosenSpec.value && (specErr.value || specs.value === null || specs.value.length)) m.push('规格')
   if (!code.value.trim()) m.push('位号'); if (!name.value.trim()) m.push('名称')
   if (gw.value && !bus.value) m.push('总线')
+  if (profErr.value) m.push('点表'); else if (profOpts.value.length && !prof.value) m.push('接法')
   for (const f of cFields.value) if (cErrs.value[f.key]) m.push(f.key === 'unit_id' ? '从站地址（1–247）' : f.key === 'dev_eui' ? 'DevEUI（16 位十六进制）' : f.label)
   if (!batchOn.value) return [...m, ...formMissing(formKind.value, fm.value, rated.value)]
   // 每台的硬件不一样：一次加一层不从闲置硬件选、不填铭牌序列号（同一个值第二台起就重了）
@@ -141,6 +146,19 @@ const debounced = (fn) => () => { clearTimeout(tq); tq = setTimeout(fn, 300) }
 
 // 每打开一次一个序号：保存中不让关，万一关了（父组件改 open）晚到的结果也不落到下一次打开的表单上（评审 r1 必须修 2）
 let openSeq = 0
+let profSeq = 0   // 只认最新一次
+watch(() => [open.value, uc100On(me.value) && busDrv.value === 'lorawan_ug65' && model.value], async ([o, mid]) => {
+  const my = ++profSeq
+  profOpts.value = []; prof.value = ''; profErr.value = ''
+  if (!o || !mid) return
+  try {
+    const r = await api.model(+mid); if (my !== profSeq) return
+    const live = (r.variants || []).map((v) => ({ v, p: (v.profiles || []).find((p) => p.status === 'published' && p.transport === 'lorawan') })).filter((x) => x.p)   // 每种用法最新的一版
+    const sp = live.filter((x) => isSplit(x.p.content)); if (!sp.length) return
+    profOpts.value = [...(sp.length < live.length ? [{ value: 'plain', label: '这台设备自己占一个 LoRa 节点' }] : []), ...sp.map((x) => ({ value: String(x.p.id), label: `一个 UC100 接多块表：${x.v.name}` }))]
+    if (profOpts.value.length === 1) prof.value = profOpts.value[0].value
+  } catch (e) { if (my === profSeq) profErr.value = errText(e) }
+})
 // 对话框整个被卸载（切网关、离开项目页）时 open 的 watch 来不及跑：也让序号失效，一次加一层的循环就停在当前这间（Opus r1 建议 2）
 onBeforeUnmount(() => { openSeq++ })
 watch(open, async (o) => {
@@ -178,10 +196,11 @@ async function saveEnergy(d, my, ef) {
 }
 // 配入请求体；o = 一次加一层时这一间的位号、名称、从站地址、房间
 function bodyOf(o = null) {
-  const cn = buildConn(busDrv.value, conn.value)
+  const cn = buildConn(busDrv.value, conn.value, split.value)
   const body = { code: o?.code ?? code.value.trim(), name: o?.name ?? name.value.trim(), ...(gw.value ? { gateway_id: gw.value, bus: bus.value, ...(cFields.value.length ? { conn: o?.unit_id != null ? { ...cn, unit_id: o.unit_id } : cn } : {}) } : {}),
     ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}),
       ...(useSpec.value && chosenSpec.value && !chosenSpec.value.is_default ? { spec_id: chosenSpec.value.id } : {}) } }) }
+  if (split.value) body.profile_id = +prof.value
   const fb = formBody(formKind.value, o ? { ...fm.value, area_id: o.area_id } : fm.value, rated.value); if (fb) body.form = fb
   return body
 }
@@ -222,7 +241,7 @@ async function save() {
 }
 // 公共部分的模板（DeviceBaseFields）读写的状态
 const base = { cat, cats, brand, brands, model, modelOpts, modelQ, models, modelsMore, modelsTotal, showSpec, spec, specs, specErr, chosenSpec, loadSpecs, idle, ownership,
-  direct, sn, asset, assets, assetsLoaded, assetsMore, assetsTotal, assetQ, code, name, gateway: gw, buses: toRef(props, 'buses'), bus, cFields, conn, cErrs }
+  direct, sn, asset, assets, assetsLoaded, assetsMore, assetsTotal, assetQ, code, name, gateway: gw, buses: toRef(props, 'buses'), bus, cFields, conn, cErrs, profOpts, prof, profErr }
 </script>
 
 <template>

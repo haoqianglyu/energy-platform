@@ -25,7 +25,7 @@ FWD = INIT / "99zz-notify-channels.sql"
 RB = ROOT / "deploy/db/rollback/99zz-notify-channels.sql"
 MIG_ZE = INIT / "99ze-notify.sql"
 # 后面的迁移给 99zz 建的 newco_auto 加了授权：本文件的用例都先撤掉它们（后跑的先撤），站在 99zz 刚跑完的库上
-LATER_RB = [ROOT / f"deploy/db/rollback/{n}.sql" for n in ("99zze-automation-eval", "99zzd-automation-rules")]
+LATER_RB = [ROOT / f"deploy/db/rollback/{n}.sql" for n in ("99zzr-low-freq-gateway", "99zze-automation-eval", "99zzd-automation-rules")]
 CUTOFF = "2026-12-12 07:00:00+00"
 TABLES = ("notify_channel", "notify_subscription", "notify_delivery")
 

@@ -28,12 +28,13 @@ CONFIG = Path(__file__).resolve().parent.parent / "config"
 PACK_SCHEMA = 1
 
 # 每种驱动的设备地址 / 连接字段（进 device.conn）；其余设备字段（name、rssi0 这类）进 device.params。
-DRIVER_CONN = {"modbus_rtu": ("unit_id",), "modbus_tcp": ("unit_id",), "lorawan_ug65": ("dev_eui",),
+DRIVER_CONN = {"modbus_rtu": ("unit_id",), "modbus_tcp": ("unit_id",), "lorawan_ug65": ("dev_eui", "channel_start"),
                "miot_plug": ("host", "port", "token_env")}
 # 同一总线上不能撞的地址字段
 ADDR_KEY = {"modbus_rtu": "unit_id", "modbus_tcp": "unit_id", "lorawan_ug65": "dev_eui", "miot_plug": "host"}
 OVERRIDE_KEYS = ("params", "points", "byte_order")              # 实例覆盖白名单（§2.3）
 POINT_OVERRIDE_KEYS = ("scale", "range", "interval_s", "disabled")
+CONN_OPTIONAL = ("channel_start",)   # 平时不提示的地址字段：只有 UC100 分表用（cfgcheck.uc100_split）
 RESERVED_TEMPLATE_KEYS = ("points", "polls", "transport", "byte_order", "interval_s")
 SITE_KEYS = ("gateway", "simulator", "data_source")
 MAX_BUSES, MAX_DEVICES = 16, 200
@@ -60,7 +61,7 @@ def check_conn(driver: str, conn: dict) -> list[str]:
         return [f"驱动 {driver} 不认识"]
     extra = sorted(set(conn) - set(allowed))
     if extra:
-        errs.append(f"驱动 {driver} 的地址参数只认 {' / '.join(allowed)}，多了 {extra}")
+        errs.append(f"驱动 {driver} 的地址参数只认 {' / '.join(k for k in allowed if k not in CONN_OPTIONAL)}，多了 {extra}")
     key = ADDR_KEY[driver]
     v = conn.get(key)
     if v is None:
@@ -71,6 +72,8 @@ def check_conn(driver: str, conn: dict) -> list[str]:
         errs.append(f"dev_eui 必须是 16 位十六进制，现在是 {v!r}")
     elif key == "host" and not (isinstance(v, str) and 0 < len(v) <= 253):
         errs.append("host 必须是非空字符串")
+    if "channel_start" in allowed and "channel_start" in conn and not cfgcheck.DEVICE["channel_start"](conn["channel_start"]):
+        errs.append(f"channel_start 必须是 1–{cfgcheck.UC100_MAX_START} 的整数，现在是 {conn['channel_start']!r}")
     return errs
 
 
@@ -206,17 +209,20 @@ def site_from_pack(pack: dict) -> pointmap.Site:
 
 
 def address_conflicts(devices: list[dict], drivers: dict[str, str]) -> list[str]:
-    seen: dict[tuple, str] = {}
+    """同一总线上地址重复。UC100 分表（带 channel_start）允许几台共用一个 DevEUI，通道不能重叠；其余和以前一样一台一个地址。"""
+    seen: dict[tuple, list] = {}
     errs = []
     for d in devices:
         key = ADDR_KEY.get(drivers.get(d["bus"], ""))
         if key is None or d.get(key) is None:
             continue
         k = (d["bus"], key, str(d[key]).lower())
-        if k in seen:
-            errs.append(f"总线 {d['bus']} 上地址 {key}={d[key]} 被 {seen[k]}、{d['id']} 同时使用")
+        start = d.get("channel_start") if key == "dev_eui" else None
+        hit = next((code for code, other in seen.setdefault(k, []) if not cfgcheck.uc100_share(start, other)), None)
+        if hit:
+            errs.append(f"总线 {d['bus']} 上地址 {key}={d[key]} 被 {hit}、{d['id']} 同时使用" + ("（通道重叠）" if start is not None else ""))
         else:
-            seen[k] = d["id"]
+            seen[k].append((d["id"], start))
     return errs
 
 
@@ -249,7 +255,7 @@ def diff(a, b, path: str = "") -> list[str]:
 
 
 # ---------- 库 ----------
-DEVICE_RESERVED = frozenset({"id", "bus", "template", "byte_order", "driver"})
+DEVICE_RESERVED = frozenset({"id", "bus", "template", "byte_order", "driver", "channel_start"})
 BUS_RESERVED = frozenset({"id", "driver"})
 
 
@@ -289,7 +295,7 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
         bad = sorted(set(params) & DEVICE_RESERVED)
         if bad:
             errs.append(f"设备 {code}：params 不能含保留字段 {', '.join(bad)}")
-        errs += [f"设备 {code}：{e}" for e in check_conn(drv, conn) + check_overrides(ov, content)]
+        errs += [f"设备 {code}：{e}" for e in check_conn(drv, conn) + check_overrides(ov, content) + cfgcheck.uc100_device_errs(conn, content)]
         key = src or f"profile-{pid}"
         if key in profiles and profiles[key]["profile_id"] != pid:
             key = f"{key}#v{ver}"   # 同一用法钉了不同版本：带版本区分，避免后者静默覆盖前者
@@ -314,6 +320,10 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
         # 有 0.3.0 起才认的写法（uint32 / int32、bit）才写；老网关按这个字段整包拒收（gwconfig 收包两处都查）、保留旧配置。
         # 没有新写法时一个字节都不加：现有配置包、cfg_version、下发记录与改动前完全相同（tests/test_point_types.py 钉住）
         pack["min_gateway_version"] = pointmap.EXT_MIN_GATEWAY
+    if any(cfgcheck.uc100_split(t) for t in templates.values()):   # 同上：旧网关不认 channel_start，整包拒收、留着旧配置
+        if not registry.uc100_split_on():
+            errs.append("一个 UC100 接多块表的功能没开（UC100_SPLIT）")
+        pack["min_gateway_version"] = cfgcheck.UC100_MIN_GATEWAY
     if not errs:   # 网关收包用的同一套结构校验（newco.cfgcheck）：云端先拦，不让网关拒收（第 13 段前置 2）
         try:
             errs += [f"网关校验：{e}" for e in cfgcheck.check_config(pack, gw)]

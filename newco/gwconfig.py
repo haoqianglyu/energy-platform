@@ -34,12 +34,12 @@ from pathlib import Path
 from . import pointmap
 from .drivers import DRIVERS, DriverError, PushDriver
 from .cfgcheck import (  # noqa: F401  结构校验抽成纯函数模块，云端共用；这里转出口保持旧引用
-    check_config, endpoint, TRANSPORT_DRIVERS, DRIVER_LINKS, INT_MAX, ID_RE, FREE_KEY_RE, ENV_RE, SECRET_RE, DEV_PATH_RE, VERSION_RE,
+    UC100_CAP, check_config, endpoint, TRANSPORT_DRIVERS, DRIVER_LINKS, INT_MAX, ID_RE, FREE_KEY_RE, ENV_RE, SECRET_RE, DEV_PATH_RE, VERSION_RE,
 )
 
 log = logging.getLogger("gwconfig")
 
-CAPS = ("config.v1",)
+CAPS = ("config.v1", UC100_CAP)
 MAX_MESSAGE = 256 * 1024
 WATCH_S, WATCH_MIN_S, WATCH_MIN_N, BASELINE_MIN, CRASH_MAX = 300, 60, 50, 0.2, 3
 STALL_S = 180         # 观察窗内超过这么久一条轮询读数都没有 = 采集全停，判回滚（按 Fable：最长轮询 60 s 的 3 倍）

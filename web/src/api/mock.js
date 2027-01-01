@@ -617,6 +617,7 @@ export function mockAdmin(method, path, body, me) {
     const r = rulesApi(method, p, q, body, me, (sid) => { const st = projDb.stations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent_id) || (me?.customer_side && sid === 31)) }); if (r) return r }
   { const r = importApi(method, p, q, body, me); if (r) return r }   // 点表 AI 导入（P2-30b）
   { const r = otaApi(method, p, q, body, me); if (r) return r }   // 网关远程升级
+  { const r = lowFreqApi(method, p, body, me); if (r) return r }   // 低频网关登记（开关 UC100_SPLIT）
   { const r = provisionApi(method, p, q, body, me); if (r) return r }   // 开通包
   { const r = reviewApi(method, p, q, body, me); if (r) return r }   // 型号提交公共库、复制为我的型号（P2-10）
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
@@ -1196,6 +1197,13 @@ function registerGw(body, me) {
   return { status: 201, json: { ...g, project: { id: s.id, code: s.code, name: s.name } } }
 }
 const AREA = { c1: 2, c2: 2, 'meter-c1': 2, 'meter-c2': 2, 'ai-1': 1, ch1: 2, ch2: 2 }   // 设备在哪个区域：1 = 1 号楼、2 = 1 层，别的没划
+const lowFreq = {}   // 网关编号 → 登记的周期（秒）
+function lowFreqApi(method, p, body, me) {
+  const m = me?.features?.uc100_split === true && p.match(/^\/admin\/gateways\/([^/]+)(\/low-freq)?$/)
+  if (!m || (method === 'POST') !== !!m[2] || (method === 'GET' && me.features.gateway_provision)) return null
+  if (m[2]) lowFreq[m[1]] = body?.period_s ?? null
+  return { status: 200, json: { id: m[1], low_freq_period_s: lowFreq[m[1]] ?? null } }
+}
 function ledgerApi(method, p, q, me, seesSt, body) {
   const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
