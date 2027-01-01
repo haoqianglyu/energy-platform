@@ -117,6 +117,9 @@ if (mockFlag('newco.mockCategoryForms')) {
   SEED.push([6, 'room_thermostat', 'FCU-TH Modbus', '风机盘管温控器（通用映射）', 'active', 'manual', null, '', [['default', '通用映射', 'fcu_thermostat', [['published', { polls: [{ fc: 3, start: 0, count: 5, interval_s: 30 }],
     points: [P('temp_c', 0, 'int16', '°C', { scale: 0.1 }), P('room_sp_c', 1, 'int16', '°C', { scale: 0.1 }), P('on_off', 2, 'uint16', ''), P('hvac_mode', 3, 'uint16', ''), P('fan_speed', 4, 'uint16', '')] }]]]]])
 }
+// 一个 UC100 接几块表（开关 UC100_SPLIT）：DTSU666 多一个用法，点表写相对通道 1–10
+if (mockFlag('newco.mockUc100')) SEED.find((m) => m[2] === 'DTSU666')[8].push(['uc100', 'UC100 分表，十个量', 'dtsu666_uc100', [['published', { ...LORA([['u_a', 'V', 0.1], ['u_b', 'V', 0.1], ['u_c', 'V', 0.1], ['i_a', 'A', 0.001], ['i_b', 'A', 0.001], ['i_c', 'A', 0.001], ['p_total', 'kW', 0.0001], ['pf_total', '', 0.001], ['freq', 'Hz', 0.01], ['energy_imp_kwh', 'kWh', 1]]
+  .map(([k, u, s], i) => F(k, `modbus_chn_${i + 1}`, u, { scale: s })), 'milesight_uc100'), params: { uc100_split: true }, report_interval_s: 120 }]]])
 // 规格（P2-01b，开关 MODEL_SPEC）：每个型号一条默认规格（后缀空，跟随系列），用到时补；DTSU666（2 号）另带两条规格做演示
 const SPEC_SEED = { 2: [['-H', { ct_ratio: 100, i_max_a: 6 }], ['-M', { ct_ratio: 200, i_max_a: 6 }]] }
 const hash = (o) => { const s = JSON.stringify(o); let h = [0x811c9dc5, 0x1234567, 0x9e3779b9, 0x85ebca6b]; for (let i = 0; i < s.length; i++) h = h.map((x, j) => Math.imul(x ^ s.charCodeAt(i), 16777619 + j * 2)); return h.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('').repeat(2) }

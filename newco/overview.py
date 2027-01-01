@@ -44,15 +44,13 @@ def online_rates(days: list[date], counts: dict[date, tuple[int, int]]) -> list[
 
 
 def snapshot_sql() -> str:
-    from .api import PENDING_SQL   # 延迟导入，见模块说明
+    from .api import PENDING_SQL, STATION_ONLINE_SQL   # 延迟导入，见模块说明
     # 状态口径同 api_admin.PROJECT_SQL / _project_json：接入中 / 运行（30 秒内有上报）/ 离线
     return f"""
 INSERT INTO admin_daily_snapshot (day, station_id, agent_id, project_status, license_state)
 SELECT %(day)s, s.id, s.agent_id,
        CASE WHEN {PENDING_SQL} THEN 'pending'
-            WHEN coalesce((SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b
-                           JOIN gateway g ON g.id = b.gateway_id
-                           WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'), false) THEN 'online'
+            WHEN coalesce({STATION_ONLINE_SQL}, false) THEN 'online'
             ELSE 'offline' END,
        coalesce(l.state, CASE WHEN s.stage = 'lead' THEN 'not_activated' ELSE 'suspended' END)   -- 视图对每个站都有一行；兜底同视图
 FROM station s LEFT JOIN station_license_state l ON l.station_id = s.id

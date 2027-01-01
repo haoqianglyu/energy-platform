@@ -533,6 +533,14 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
             "SELECT gateway_id, extract(epoch FROM now() - max(ts_recv)) FROM ingest_batch "
             "WHERE gateway_id = ANY(%s) AND ts_recv > now() - interval '1 hour' GROUP BY 1", (ctx["gateways"],)).fetchall():
         snap["gateways"][gw] = float(age)
+    # 登记过周期的低频网关（99zzr，平时没有）：按最近采样时刻、3 倍周期判；它离线只压它自己名下设备的告警
+    low = c.execute("SELECT id, extract(epoch FROM now() - live_at), grace_s FROM gateway_live WHERE id = ANY(%s) AND grace_s IS NOT NULL",
+                    (ctx["gateways"],)).fetchall()
+    if low:
+        snap["gateways"].update({gw: None if age is None else float(age) for gw, age, _ in low})
+        snap["low_freq"] = {gw: grace for gw, _, grace in low}
+        snap["device_gateway"] = dict(c.execute("SELECT code, gateway_id FROM device WHERE station_id = %s AND gateway_id = ANY(%s)",
+                                                (ctx["id"], list(snap["low_freq"]))).fetchall())
     # 登记后从未上报过数据的网关 = 接入中，不报「网关离线」（口径同管理平台网关状态，见 NEVER_REPORTED_SQL）
     if never := [g for g, a in snap["gateways"].items() if a is None]:
         for (gw,) in c.execute(f"SELECT g.id FROM gateway g WHERE g.id = ANY(%s) AND {NEVER_REPORTED_SQL}", (never,)).fetchall():

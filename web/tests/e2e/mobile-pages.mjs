@@ -63,6 +63,7 @@ const RV = { 'newco.mockAgentModels': '1', 'newco.mockModelReview': '1' }   // �
 const AI = { 'newco.mockAiImport': '1' }   // 点表 AI 导入（P2-30b）：模拟 PROFILE_AI_IMPORT 开
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
   { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
+const UC100 = { 'newco.mockUc100': '1' }
 const CF = { 'newco.mockCategoryForms': '1' }
 const ADD_CHILLER = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("冷机")' }, { click: '[data-testid=pick-brand]' },
   { click: '[role=option]:has-text("通用")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("冷水机组")' }]
@@ -195,6 +196,11 @@ export const PAGES = [
   { app: 'admin', path: '/gateway-ota/2', name: '管理 网关升级·继续', storage: OTA, steps: [{ click: '[data-testid=ota-d-resume]' }], ready: '[data-testid=ota-a-bad]', strict: ['[data-testid=confirm-danger]'], viewports: W360 },
   { app: 'admin', path: '/gateway-ota/2', name: '管理 网关升级·看过了', storage: OTA, steps: [{ click: '[data-testid^=ota-d-reviewed-]' }], ready: '[data-testid=ota-note]', strict: ['[data-testid=ota-note]'], viewports: W360 },
   { app: 'admin', path: '/gateways', name: '管理 网关状态·程序升级', storage: OTA, steps: [{ click: '[data-testid^=gw-card-], [data-testid^=gw-sw-]' }], ready: '[data-testid=drawer-ota-history]', strict: ['[data-testid=drawer-ota]'], viewports: W360 },
+  // 一个 UC100 接几块电表、低频网关登记（开关 UC100_SPLIT）
+  { app: 'admin', path: '/gateways', name: '管理 网关状态·低频网关', storage: UC100, steps: [{ click: '[data-testid^=gw-card-], [data-testid^=gw-sw-]' }], ready: '[data-testid=drawer-low-freq] input:enabled', strict: ['[data-testid=drawer-low-freq]'], viewports: W360 },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·UC100 分表', storage: UC100, ready: '[data-testid=uc100-slot]', strict: ['[data-testid=add-device-dialog]'], viewports: W360,
+    steps: [...DEVCFG, ...ADD_DTSU, { click: '[data-testid=pick-bus]' }, { click: '[role=option]:has-text("lora-1")' }, { click: '[data-testid=pick-profile]' }, { click: '[role=option]:has-text("UC100 分表")' },
+      { fill: '[data-testid=dev-conn-dev_eui]', value: '24e124128c147502' }, { click: '[data-testid=uc100-slot]' }, { click: '[role=option]:has-text("第 2 块")' }] },
   { app: 'admin', path: '/logs', name: '管理 操作日志' },
   { app: 'admin', path: '/settings', name: '管理 平台设置' },
   // 品牌设置（P1-18）：只给服务商范围，storage 切成服务商管理员的样例账号（me.js 读 newco.adminMockRole）；假数据里服务商 2 有演示牌子

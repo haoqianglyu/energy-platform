@@ -405,15 +405,21 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
     """
     out: dict[tuple[str, str], dict] = {}
     R = rules
-    any_offline = False
+    any_offline, quiet = False, set()   # quiet = 离线的低频网关（只压它自己名下的设备）
+    low = snap.get("low_freq") or {}
     if (g := R.get("gateway_offline")):
         for gw, age in snap.get("gateways", {}).items():
-            if age is None or age > g["max_age_s"]:
-                any_offline = True
+            limit = max(g["max_age_s"], low.get(gw, 0))
+            if age is None or age > limit:
+                if gw in low:
+                    quiet.add(gw)
+                else:
+                    any_offline = True
                 out[("gateway_offline", gw)] = {
                     "severity": g["severity"], "title": f"网关 {gw} 离线",
-                    "desc": "超过 1 h 无上报" if age is None else f"已 {int(age)} s 无上报，阈值 {g['max_age_s']} s",
-                    "value": age, "threshold": g["max_age_s"]}
+                    "desc": "超过 1 h 无上报" if age is None else f"已 {int(age)} s 无上报，阈值 {limit} s",
+                    "value": age, "threshold": limit}
+    under = {d for d, gw in (snap.get("device_gateway") or {}).items() if gw in quiet}   # 平时是空的
     if (u := R.get("unregistered_device")):
         names = {"device_unknown": "未建档", "device_wrong_gateway": "不归本网关采", "device_unregistered": "未在设备库登记"}
         for dev, x in snap.get("rejects", {}).items():
@@ -424,6 +430,8 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
                 "value": x["count"], "threshold": u.get("window_s", 600)}
     if (s := R.get("point_stale")) and not any_offline:
         for dev, keys in snap.get("stale", {}).items():
+            if dev in under:
+                continue
             shown = "、".join(keys[:4]) + (f" 等 {len(keys)} 个" if len(keys) > 4 else "")
             thr = (snap.get("stale_thr") or {}).get(dev, s["max_age_s"])
             out[("point_stale", dev)] = {"severity": s["severity"], "title": f"{dev} 测点无数据",
@@ -431,6 +439,8 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
                                          "value": len(keys), "threshold": thr}
     if (lo := R.get("lora_offline")) and not any_offline:
         for dev, x in snap.get("lora_stale", {}).items():
+            if dev in under:
+                continue
             age = x.get("age_s")
             out[("lora_offline", dev)] = {
                 "severity": lo["severity"], "title": f"LoRa 离线：{dev}",
@@ -439,6 +449,8 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
                 "value": age, "threshold": x["thr"]}
     if (so := R.get("sensor_open")) and not any_offline:
         for subj, x in snap.get("open", {}).items():
+            if x["point"].rsplit(":", 1)[0] in under:
+                continue
             what = "断线（电流 < 3.8 mA）" if x["q"] == "BAD_OPEN" else "超量程（电流 > 20.5 mA）"
             out[("sensor_open", subj)] = {
                 "severity": so["severity"], "title": f"{x.get('name') or subj} {what.split('（')[0]}",
@@ -446,6 +458,8 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
                 "value": x.get("value"), "threshold": 3.8 if x["q"] == "BAD_OPEN" else 20.5}
     if (po := R.get("plug_off")) and not any_offline:
         for dev, x in snap.get("plug_off", {}).items():
+            if dev in under:
+                continue
             out[("plug_off", dev)] = {"severity": po["severity"], "title": "空压机插座断电",
                                       "desc": f"{x.get('name') or dev} 状态 = 断电，空压机失电（平台一期只读，不能远程合闸）",
                                       "value": 0, "threshold": 1}

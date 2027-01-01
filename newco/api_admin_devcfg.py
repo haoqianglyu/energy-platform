@@ -33,7 +33,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import api as A
-from . import api_admin_models, authz, category_forms, device_spec, diag_task, listing, model_vis, registry, siteconf, stage
+from . import api_admin_models, authz, category_forms, cfgcheck, device_spec, diag_task, listing, model_vis, registry, siteconf, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError, db_msg
@@ -160,6 +160,7 @@ def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None, 
             raise ApiError(422, "点表版本不属于该型号或未发布" + ("（或不属于所选规格的点表用法）" if vq else ""), "config_invalid")
         return r
     return c.execute("SELECT id, content FROM model_profile WHERE model_id = %s AND status = 'published'" + vq +
+                     " AND (content #> '{params,uc100_split}') IS DISTINCT FROM 'true'::jsonb"   # 分表点表只能显式选，不自动配上
                      " ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id, *va)).fetchone()
 
 
@@ -247,8 +248,13 @@ def _check_cfg(driver: str | None, conn: dict, ov: dict, content: dict | None, p
     errs = siteconf.check_overrides(ov, content)
     if errs:
         raise ApiError(422, "；".join(errs), "override_not_allowed")
+    if "uc100_split" in (ov.get("params") or {}):   # 覆盖能改掉点表的分表标志，通道就全错位了
+        raise ApiError(422, "分表标志（uc100_split）由点表决定，不能在设备上改", "override_not_allowed")
     if driver is not None:
         errs = siteconf.check_conn(driver, conn)
+        errs = errs or cfgcheck.uc100_device_errs(conn, content)
+        if not errs and cfgcheck.uc100_split(content) and not registry.uc100_split_on():
+            errs = ["一个 UC100 接多块表的功能没开（UC100_SPLIT）"]
         if errs:
             raise ApiError(422, "；".join(errs), "config_invalid")
     elif conn:
@@ -259,10 +265,12 @@ def _addr_conflict(c, bus_id: int | None, driver: str | None, conn: dict, self_i
     key = siteconf.ADDR_KEY.get(driver or "")
     if bus_id is None or key is None:
         return
-    r = c.execute("SELECT code FROM device WHERE bus_id = %s AND status = 'active' AND lower(conn->>%s) = lower(%s) "
-                  "AND id IS DISTINCT FROM %s LIMIT 1", (bus_id, key, str(conn.get(key)), self_id)).fetchone()
-    if r:
-        raise ApiError(422, f"同一总线上 {key}={conn.get(key)} 已被设备 {r[0]} 占用", "config_invalid")
+    rows = c.execute("SELECT code, conn FROM device WHERE bus_id = %s AND status = 'active' AND lower(conn->>%s) = lower(%s) "
+                     "AND id IS DISTINCT FROM %s ORDER BY id", (bus_id, key, str(conn.get(key)), self_id)).fetchall()
+    for code, other in rows:   # UC100 分表：同一个 DevEUI 下通道不重叠就能并存
+        if not (key == "dev_eui" and cfgcheck.uc100_share(conn.get("channel_start"), other.get("channel_start"))):
+            raise ApiError(422, f"同一总线上 {key}={conn.get(key)} 已被设备 {code} 占用"
+                           + ("（通道重叠）" if conn.get("channel_start") is not None else ""), "config_invalid")
 
 
 def _precreate_points(c, tenant: str, did: int, content: dict | None):

@@ -9,6 +9,7 @@ import GatewayRejects from './GatewayRejects.vue'
 import GatewayPush from './GatewayPush.vue'
 import GatewayCreds from './GatewayCreds.vue'
 import GatewayOta from './GatewayOta.vue'
+import GatewayLowFreq from './GatewayLowFreq.vue'
 import { can } from '../../me.js'
 import { GW_DATA, GW_DATA_ROW, GW_DOT, ago, stamp } from '../../ledger.js'
 
@@ -40,6 +41,7 @@ const rev = ref(0)   // 账号 / 启停变了 → 下发块重新取详情（Cod
       </div>
       <GatewayPush :key="`p-${g.id}-${rev}`" :gateway-id="g.id" />
       <GatewayOta :key="`o-${g.id}`" :gateway-id="g.id" />
+      <GatewayLowFreq :key="`l-${g.id}`" :gateway-id="g.id" @changed="$emit('changed')" />
       <GatewayCreds :key="`c-${g.id}`" :gateway-id="g.id" @changed="rev++; $emit('changed')" />
       <GatewayRejects :key="g.id" :gateway-id="g.id" :now="now" />
     </template>

@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2027-01-01 · 一个 UC100 接几块电表、低频网关（开关 `UC100_SPLIT`，默认 0）
+
+- 设备地址 `conn` 多一个选填 `channel_start`（1–23），只给 `params.uc100_split = true` 的 LoRa 点表用；同一个 DevEUI 上几台设备的通道不重叠才收。说明见 `docs/uc100-split.md`。
+- 新接口 `POST /api/admin/gateways/{gateway_id}/low-freq` `{period_s}`（31–600，`null` = 取消）：只给平台管理员；关着时 404。网关详情多 `low_freq_period_s`。
+- 下发分表配置时，网关没有 `uc100.split.v1` 能力 → 409 `gateway_caps_missing`。
+- 开着时 `GET /api/admin/me` 多 `uc100_split`。
+- 迁移 `99zzr-low-freq-gateway.sql`：`gateway` 加一列、新视图 `gateway_live`。反向 SQL 在 `deploy/db/rollback/`。
+
 ## 2026-12-23 · 孪生图编辑器：AI 建议（开关 `TWIN_AI_SUGGEST`，默认 0）
 
 - `POST /api/admin/projects/{station_id}/twin/suggest`：建一个任务，返回 202 `{id, status, message, result}`；`GET …/twin/suggest/{suggest_id}` 取结果。只给能编辑孪生图的人；关着时两个接口 404。每站每天最多 20 次、2 元，超了 429 `daily_quota_exceeded`。

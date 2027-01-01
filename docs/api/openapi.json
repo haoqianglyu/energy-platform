@@ -9058,6 +9058,18 @@
             "title": "Lifecycle Name",
             "type": "string"
           },
+          "low_freq_period_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "登记的低频上报周期（秒）；空 = 普通网关。只在开关 UC100_SPLIT=1 时有这个字段",
+            "title": "Low Freq Period S"
+          },
           "mqtt_db_auth": {
             "anyOf": [
               {
@@ -10221,6 +10233,35 @@
           "password"
         ],
         "title": "LoginBody",
+        "type": "object"
+      },
+      "LowFreqBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "period_s": 120
+          }
+        ],
+        "properties": {
+          "period_s": {
+            "anyOf": [
+              {
+                "maximum": 600.0,
+                "minimum": 31.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "这台网关实际多久来一批数据（秒，按到货后实测填）；null = 取消登记，按普通网关判",
+            "title": "Period S"
+          }
+        },
+        "required": [
+          "period_s"
+        ],
+        "title": "LowFreqBody",
         "type": "object"
       },
       "MaintWindowBody": {
@@ -28243,6 +28284,75 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/gateways/{gateway_id}/low-freq": {
+      "post": {
+        "description": "只接 LoRa 设备的网关 60–120 秒才来一批数据，按 15 / 30 秒判会在线、离线来回跳。登记周期后，这一台按它名下测点最近的采样时刻判，\n超过 3 倍周期没有新采样才算离线（网关离线告警同）；补传的旧数据不会把离线的判回在线。别的网关不受影响。只给平台管理员。审计 `gateway.low_freq`。",
+        "operationId": "gateway_low_freq",
+        "parameters": [
+          {
+            "description": "网关编号（= MQTT 账号名）",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号（= MQTT 账号名）",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LowFreqBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「网关」能力；登记、生成 / 重置账号、停用、启用只给平台管理员"
+          },
+          "404": {
+            "description": "功能未开启（UC100_SPLIT，feature_disabled），或网关不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "登记低频网关的上报周期",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "gateways",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、服务商管理员（本服务商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/gateways/{gateway_id}/ota": {
       "get": {
         "description": "程序版本、架构、两个槽位的情况，和最近 20 次升级。",
@@ -40670,7 +40780,7 @@
     },
     "/api/stations": {
       "get": {
-        "description": "当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。\n\n返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,\nsimulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。\n- 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）\n- status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）\n- license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）\n- products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，\n  和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）\n- energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）\n- simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟\n- mismatch = true：看板出「对不上的数」卡片（DATA_MISMATCH=1 时才带这个字段）\n- ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带\n  （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口。ai_chat_files = true：问答能带附件（再加 AI_CHAT_FILES=1）",
+        "description": "当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。\n\n返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,\nsimulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。\n- 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）\n- status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（登记过的低频网关放宽到 3 倍周期；pending 时 null）\n- license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）\n- products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，\n  和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）\n- energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）\n- simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟\n- mismatch = true：看板出「对不上的数」卡片（DATA_MISMATCH=1 时才带这个字段）\n- ai_chat = true：看板显示 AI 问答入口（P2-13a）。只在 AI_CHAT=1 且当前账号是平台管理员时带这个字段，其余情况不带\n  （与开关关时逐字段相同）；真正的限制在 P2-12a 的问答接口。ai_chat_files = true：问答能带附件（再加 AI_CHAT_FILES=1）",
         "operationId": "stations",
         "parameters": [
           {

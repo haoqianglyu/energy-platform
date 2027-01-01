@@ -107,6 +107,7 @@ services:
       - ./deploy/db/init/99zzo-twin-suggest.sql:/docker-entrypoint-initdb.d/99zzo-twin-suggest.sql:ro    # 孪生图编辑器的 AI 建议（开关 TWIN_AI_SUGGEST）：新表 twin_suggest
       - ./deploy/db/init/99zzp-late-data.sql:/docker-entrypoint-initdb.d/99zzp-late-data.sql:ro    # 断网 3～7 天的补传：聚合多一条 3～10 天的刷新策略；新表 diag_late_hour（诊断要重算的小时）
       - ./deploy/db/init/99zzq-push-handover.sql:/docker-entrypoint-initdb.d/99zzq-push-handover.sql:ro    # 换服务商时作废原服务商的下发：api 登记清保留消息
+      - ./deploy/db/init/99zzr-low-freq-gateway.sql:/docker-entrypoint-initdb.d/99zzr-low-freq-gateway.sql:ro    # 低频网关的在线判断（开关 UC100_SPLIT）：gateway 加一列、视图 gateway_live
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -187,6 +188,7 @@ services:
       PROFILE_IMPORT_CARDS: ${PROFILE_IMPORT_CARDS:-0}   # 点表 AI 导入核对时少点几下（newco/import_cards.py）：1 = 整表字节序一次确认、自定义点提示合成一条、量程两遍不一致不用确认；0 = 逐格确认，同合并前
       TWIN_AI_SUGGEST: ${TWIN_AI_SUGGEST:-0}   # 孪生图编辑器按模板生成时让 AI 提建议（newco/twin_suggest.py；api 和 agent 同一个值）：0 = 没有入口、接口 404，按模板生成照样能用
       POINT_TYPES_EXT: ${POINT_TYPES_EXT:-0}   # 点表 uint32 / int32 和按位取值 bit（newco/registry.py，P2-27a）：0 = 发布校验和上传预演报「暂不支持」、拼配置包时也拦、前端不给 ext 模板；打开前用到新类型的网关先手工升级。configd 不用；collector 按本地 YAML 解 bit 读的是它自己进程的同名变量
+      UC100_SPLIT: ${UC100_SPLIT:-0}           # 一个 UC100 接几块电表 + 低频网关登记周期（docs/uc100-split.md）：0 = 分表点表不能发布、配入、下发，页面没有入口；要先把目标网关升到 0.4.1
       ADMIN_STATION_ADDRESS_EDIT: ${ADMIN_STATION_ADDRESS_EDIT:-0}   # 管理平台改项目地址 + 所在市、改项目名称（newco/api_admin.py project_address / project_name）：0 = 接口 404、/api/admin/me 不带 station_address_edit、项目详情不出「修改地址」「修改名称」；打开前先跑迁移 99zza、99zzm（api 写这几列的权限）
       AUTOMATION_RULES: ${AUTOMATION_RULES:-0}   # 提醒类规则的接口（newco/api_admin_rules.py，自动化 A 期 R4）：0 = 整组 404、/api/admin/me 不带 automation；打开前先跑迁移 99zzd
       AUTOMATION_QUOTA_PER_STATION: ${AUTOMATION_QUOTA_PER_STATION:-0}   # 每个项目最多同时启用几条规则；0 = 不限（另有 200 条技术上限）

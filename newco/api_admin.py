@@ -211,6 +211,8 @@ def admin_me(request: Request):
                                                                         **({"agent_models": True} if model_vis.agent_models() else {}),
                                                                         # 型号提交公共库和审核（P2-09b）：关时不出这个键，和合并前逐字相同
                                                                         **({"model_review": True} if model_review.enabled() else {}),
+                                                                        # 一个 UC100 接几块电表、低频网关（UC100_SPLIT）：关时不出这个键
+                                                                        **({"uc100_split": True} if registry.uc100_split_on() else {}),
                                                                         # 网关程序远程升级：关时不出这个键
                                                                         **({"gateway_ota": True} if api_admin_ota.enabled() else {}),
                                                                         # 开通包管理：关时不出这个键
@@ -1555,8 +1557,7 @@ def application_reject(app_id: int, body: ReviewBody, request: Request):
 PROJECT_SQL = f"""
 SELECT s.id, s.code, s.name, s.tenant_id, t.name, coalesce(s.address, t.address), s.station_type, s.city_code,
        s.created_at, a.id, a.name, a.code, a.contact_name, a.contact_phone, a.is_direct, {A.PENDING_SQL},
-       (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id
-        WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'),
+       {A.STATION_ONLINE_SQL},
        (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id),
        l.license_id, l.kind, l.starts_on, l.ends_on, l.note, t.raw_retention_days, stt.name,
        s.stage, s.stage_since, s.contract_no, s.signed_on, s.delivered_on, lp.products
@@ -1587,8 +1588,7 @@ def _lic(r) -> dict | None:
                                        "products": r[30]}
 
 
-_ONLINE_SQL = ("(SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
-               "WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes')")
+_ONLINE_SQL = A.STATION_ONLINE_SQL
 # 许可状态的 SQL 版（同 license.state，逐状态比对见 tests/test_list_p6_db.py）；%(_today)s = license.today()；要有别名 s 的 station
 LIC_STATE_SQL = (
     "CASE WHEN l.license_id IS NULL THEN (CASE WHEN s.stage = 'lead' THEN 'not_activated' ELSE 'suspended' END) WHEN l.kind = 'internal' THEN 'active' "
@@ -1803,8 +1803,7 @@ _STAGE_DOC = {**perm.platform(True), "x-rate-limit": "无单独限流（走全�
 _STAGE_ERRS = {401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员"},
                404: {"description": "项目不存在"}, 400: {"description": "confirm 不是站码（confirm_required），或日期先后不对"},
                409: {"description": "阶段不对（state_changed）：标记已签合同要在跟进阶段，标记已交付要在已签合同阶段"}}
-_GW_ONLINE_SQL = ("coalesce((SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
-                  "WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'), false)")
+_GW_ONLINE_SQL = f"coalesce({A.STATION_ONLINE_SQL}, false)"
 
 
 def _stage_out(c, station_id: int) -> dict:
@@ -2155,25 +2154,27 @@ def devices_list(request: Request,
 
 
 def _gateway_rows(c, cond: list, args: list) -> list[dict]:
-    """网关状态（列表与运营概览共用）。在线口径同 api._gateway_ages / _realtime：最近一批的接收时间距今 < monitor.STALE_MIN_S；
-    站还没有已接通的测点，或这台网关从未上报过数据 = 接入中。"""
+    """网关状态（列表与运营概览共用）。在线口径同 api._gateway_ages / _realtime：最近一批的接收时间距今 < monitor.STALE_MIN_S，
+    登记过周期的低频网关放宽到 3 倍周期（视图 gateway_live）；站还没有已接通的测点，或这台网关从未上报过数据 = 接入中。"""
     rows = c.execute(
-        f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, ({A.PENDING_SQL} OR {NEVER_REPORTED_SQL}), lb.t, extract(epoch FROM now() - lb.t), "
+        f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, ({A.PENDING_SQL} OR {NEVER_REPORTED_SQL}), lb.t, "
+        "coalesce(gl.live_at > now() - make_interval(secs => greatest(%s, gl.grace_s)), false), "
         "(SELECT count(*) FROM device d WHERE d.gateway_id = g.id AND d.status <> 'retired') "
-        "FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id "
+        "FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id JOIN gateway_live gl ON gl.id = g.id "
         "LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id "
-        "  AND b.ts_recv > now() - interval '30 days') lb ON true " + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
+        "  AND b.ts_recv > now() - interval '30 days') lb ON true " + ("WHERE " + " AND ".join(cond) if cond else ""),
+        [A.monitor.STALE_MIN_S, *args]).fetchall()
     rows.sort(key=lambda r: (A.station_sort_key(r[3], r[2]), r[0]))
     return [{"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]}, "tenant_name": r[5],
-             "status": "pending" if r[6] else ("online" if r[8] is not None and r[8] < A.monitor.STALE_MIN_S else "offline"),
+             "status": "pending" if r[6] else ("online" if r[8] else "offline"),
              "last_seen_at": _iso(r[7]), "devices": r[9]} for r in rows]
 
 
 # 网关状态的 SQL 版（同 _gateway_rows 的口径，比对见 tests/test_list_p6_db.py）；%(_stale)s = monitor.STALE_MIN_S
 GATEWAY_FROM = f"""(SELECT g.id, g.name, s.id AS sid, s.code AS scode, s.name AS sname, t.name AS tname, lb.t,
        CASE WHEN {A.PENDING_SQL} OR {NEVER_REPORTED_SQL} THEN 'pending'
-            WHEN lb.t IS NOT NULL AND extract(epoch FROM now() - lb.t) < %(_stale)s THEN 'online' ELSE 'offline' END AS st
-FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id
+            WHEN gl.live_at > now() - make_interval(secs => greatest(%(_stale)s, gl.grace_s)) THEN 'online' ELSE 'offline' END AS st
+FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id JOIN gateway_live gl ON gl.id = g.id
 LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id
   AND b.ts_recv > now() - interval '30 days') lb ON true) x"""
 _GW_ST = "CASE x.st WHEN 'offline' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END"

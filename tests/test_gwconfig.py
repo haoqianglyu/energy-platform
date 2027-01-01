@@ -391,7 +391,7 @@ class LocalModeUnchangedTest(unittest.TestCase):
             rt = gwconfig.Runtime(cfg, gateway.VERSION)
             self.assertIsNone(rt.site)
             ex = rt.status_extra()
-            self.assertEqual((ex["cfg_seq"], ex["caps"]), (0, ["config.v1"]))
+            self.assertEqual((ex["cfg_seq"], ex["caps"]), (0, ["config.v1", "uc100.split.v1"]))
             self.assertTrue(ex["hw_serial"])
 
 

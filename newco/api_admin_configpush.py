@@ -184,7 +184,7 @@ def _preflight(c, sc, g, confirm: str):
         raise ApiError(503, "下发服务 configd 未运行或下发开关未开，任务不会被发出", "configd_unavailable")
 
 
-def _precheck(content) -> None:
+def _precheck(g, content) -> None:
     """下发 / 回滚前用网关同一套结构校验（newco.cfgcheck）再查一遍：旧版本可能是校验收紧前提交的，网关必拒收的不发。"""
     try:
         errs = cfgcheck.check_config(content, content.get("gateway") or {}) if isinstance(content, dict) else ["config 必须是对象"]
@@ -192,6 +192,8 @@ def _precheck(content) -> None:
         errs = [f"结构错误：{type(e).__name__}"]
     if errs:
         raise ApiError(422, [f"网关校验：{e}" for e in errs], "config_invalid")
+    if any("channel_start" in d for d in content["devices"]) and not g[4].get(cfgcheck.UC100_CAP):   # 发出去也会被旧程序整包拒收，先拦下说清楚
+        raise ApiError(409, f"网关程序版本过低，不支持一个 UC100 接多块表（要 {cfgcheck.UC100_MIN_GATEWAY} 起），先升级网关", "gateway_caps_missing")
 
 
 def _enqueue(c, request, P, sc, g, config_id: int, seq: int, kind: str) -> dict:
@@ -258,7 +260,7 @@ def config_push(gateway_id: Annotated[str, Path(description="网关编号")], bo
                 cid, seq = lt[0], lt[1]
                 if prev and prev[0] in ("applied", *ACTIVE):
                     raise ApiError(409, f"版本 seq {lt[1]} 已下发（{prev[0]}）", "state_changed")
-                _precheck(lt[3])
+                _precheck(g, lt[3])
                 if prev:
                     cid, seq = _copy_config(c, g[0], lt, None, f"重推 seq {lt[1]}", P.user["id"])
                 out = _enqueue(c, request, P, sc, g, cid, seq, "push")
@@ -290,7 +292,7 @@ def config_rollback(gateway_id: Annotated[str, Path(description="网关编号")]
                                  "WHERE p.gateway_id = %s AND p.status = 'applied' AND coalesce(k.rollback_of, k.id) = %s LIMIT 1",
                                  (g[0], orig)).fetchone():
                     raise ApiError(409, f"版本 seq {body.to_seq} 没有生效过，不能作为回滚目标", "state_changed")
-                _precheck(t[3])
+                _precheck(g, t[3])
                 cid, seq = _copy_config(c, g[0], t, orig, f"回滚到 seq {body.to_seq}", P.user["id"])
                 out = _enqueue(c, request, P, sc, g, cid, seq, "rollback")
                 audit(c, request, "config_push.rollback", "gateway", g[0], {"push_id": out["id"], "seq": seq, "to_seq": body.to_seq})

@@ -420,7 +420,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,
     simulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。
     - 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）
-    - status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）
+    - status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（登记过的低频网关放宽到 3 倍周期；pending 时 null）
     - license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）
     - products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，
       和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）
@@ -435,8 +435,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
         vis = P.stations
         rows = c.execute(
             f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.org_unit_id, {PENDING_SQL}, "
-            "  (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
-            "   WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes') FROM station s "
+            f"  {STATION_ONLINE_SQL} FROM station s "
             "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = ANY(%s)", (list(vis),)).fetchall()
         rows.sort(key=lambda r: (r[3], station_sort_key(r[1], r[0])))
         if view not in (None, "", "brief"):
@@ -666,6 +665,17 @@ def _point_series(c, st, point_id: str, minutes: int, since: int | None) -> dict
 LOAD_RATIO, STOP_RATIO = twin.LOAD_RATIO, twin.STOP_RATIO   # 唯一来源：config/diag.yaml:state
 LAST_1H, LAST_24H = "now() - interval '1 hour'", "now() - interval '24 hours'"
 ONLINE_S = 15
+# 站在线（项目列表等用）：30 秒内有上报；10 分钟没上报的站是 NULL 不是 false（和以前一样）。grace_s 不空 = 登记过周期的低频网关（99zzr）
+STATION_ONLINE_SQL = ("(SELECT bool_or(gl.live_at > now() - make_interval(secs => greatest(30, gl.grace_s))) FROM gateway_live gl "
+                      "WHERE gl.station_id = s.id AND (gl.grace_s IS NOT NULL OR gl.live_at > now() - interval '10 minutes'))")
+
+
+def _gateway_on(c, station_id: int, min_s: float = ONLINE_S) -> dict[str, bool]:
+    """本站每台网关现在在不在线：最近一批在 min_s 秒内；登记过周期的低频网关看最近采样时刻，放宽到 3 倍周期（视图 gateway_live）。"""
+    return dict(c.execute("SELECT id, coalesce(live_at > now() - make_interval(secs => greatest(%s, grace_s)), false) FROM gateway_live "
+                          "WHERE station_id = %s", (min_s, station_id)).fetchall())
+
+
 _cache: dict[str, tuple[float, object]] = {}
 _cache_lock = threading.Lock()
 _key_locks: dict[str, threading.Lock] = {}
@@ -883,6 +893,7 @@ def overview(st: StationDep):
             " ORDER BY time DESC LIMIT 1) l", (want, max([60.0, *wired.values()]))).fetchall()}
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch WHERE gateway_id = ANY(%s) "
                               "AND ts_recv > now() - interval '1 hour'", (meta["gateways"],)).fetchone()[0]
+        gw_on = any(_gateway_on(c, st["id"]).values())
     now = datetime.now(tz)
 
     def good(pid, max_age_s=ONLINE_S):
@@ -942,7 +953,7 @@ def overview(st: StationDep):
                  # simulated：数据来自模拟器（经真实采集链路）。前端常驻「模拟数据」，设备显示「已接入（模拟）」
                  "simulated": station_simulated(meta["code"]),
                  "data_source": "simulated" if station_simulated(meta["code"]) else "field"},
-        "gateway": {"online": bool(last_seen and (datetime.now(timezone.utc) - last_seen).total_seconds() < ONLINE_S),
+        "gateway": {"online": gw_on,
                     "last_seen": last_seen.astimezone(tz).isoformat() if last_seen else None},
         "kpis": {
             "energy_today_kwh": None if slow["e_today"] is None else round(slow["e_today"], 3 if slow["e_today"] < 10 else 1),
@@ -1217,12 +1228,13 @@ def _twin_live(st: dict) -> dict:
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
                               "WHERE g.station_id = %s AND b.ts_recv > now() - interval '1 hour'",
                               (st["id"],)).fetchone()[0]
+        gw_on = any(_gateway_on(c, st["id"]).values())
     # 第 6 项 = 测点自己的单位（流量按它写）；第 5 项 = 预期周期：孪生按测点判离线（max(15 s, 3 × 周期)，方案 v3 修订 §3.4）
     latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1], r[5], r[6]) for r in rows}
     now = datetime.now(timezone.utc)
     gw_age = None if last_seen is None else (now - last_seen).total_seconds()
     pending = all(r[1] == "pending" for r in rows) if rows else True
-    gw_online = None if pending else bool(gw_age is not None and gw_age < ONLINE_S)
+    gw_online = None if pending else gw_on
     today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
     dg = _cached(f"diag:{st['id']}", 5, lambda: _diag_and_alarms(st["id"], today))
     ss = (dg["diag"] or {}).get("start_stop")
@@ -1323,12 +1335,12 @@ def _realtime(st: dict) -> dict:
             "LEFT JOIN LATERAL (SELECT time, value FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) g ON true "
             "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
-        gws = _gateway_ages(c, st["id"])
+        gws, gw_on = _gateway_ages(c, st["id"]), _gateway_on(c, st["id"], monitor.STALE_MIN_S)
         gw_names = dict(c.execute("SELECT id, name FROM gateway WHERE station_id = %s", (st["id"],)).fetchall())
         main_removed = _main_meter_removed(c, st["id"])
         total_ids = {r[0] for r in c.execute("SELECT device_id FROM energy_meter WHERE station_id = %s AND is_total", (st["id"],))}
     pending_station = all(p[4] == "pending" for p in pts) if pts else True
-    gw_online = {g: (None if pending_station else (a is not None and a < monitor.STALE_MIN_S)) for g, a in gws.items()}
+    gw_online = {g: (None if pending_station else gw_on.get(g, False)) for g in gws}
     station_gw_online = None if pending_station else (any(gw_online.values()) if gw_online else None)
     max_unload = max((float((d[6] or {}).get("unload_mpa", 0)) for d in devs if d[3] == "compressor"), default=0) or None
     by_dev: dict[int, list] = {}
@@ -2092,6 +2104,7 @@ def _scene_overview(st: dict) -> dict:
     with pool.connection() as c:
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch WHERE gateway_id = ANY(%s) "
                               "AND ts_recv > now() - interval '1 hour'", (meta["gateways"],)).fetchone()[0]
+        gw_on = any(_gateway_on(c, st["id"]).values())
     sim = station_simulated(st["code"])
     findings = ((dg["diag"] or {}).get("findings") or {})
     return {
@@ -2099,7 +2112,7 @@ def _scene_overview(st: dict) -> dict:
         "site": {"id": meta["code"], "station_id": meta["id"], "name": meta["name"], "path": meta["path"],
                  "status": meta["status"], "points": {"total": meta["n_points"], "pending": meta["n_pending"]},
                  "simulated": sim, "data_source": "simulated" if sim else "field", "module": sc["module"]},
-        "gateway": {"online": bool(last_seen and (datetime.now(timezone.utc) - last_seen).total_seconds() < ONLINE_S),
+        "gateway": {"online": gw_on,
                     "last_seen": last_seen.astimezone(tz).isoformat() if last_seen else None},
         "kpis": {"alarms": dg["counts"]},
         "machines": [], "alarms": dg["alarms"], "devices": meta["devices"], "trend": None, "waste": None, "diag": None,

@@ -59,6 +59,11 @@ CUSTOM_KEY_RE = re.compile(r"^x_[a-z0-9_]{1,40}$")   # 自定义点键：比网�
 CUSTOM_NAME_MAX = 40                                  # 名称上限（实时页卡片、曲线图例放得下）；单位上限同网关 cfgcheck.POINT["unit"] 32
 
 
+def uc100_split_on() -> bool:
+    """开关 UC100_SPLIT（默认关）：一个 UC100 接几块电表的点表能不能发布、配入、下发，低频网关能不能登记周期。"""
+    return os.environ.get("UC100_SPLIT", "0") == "1"
+
+
 def custom_points() -> bool:
     """P2-32 开关（默认关）：`x_` 开头的自定义点能不能发布。自定义点不查标准字典，但必须自带 name 和 unit（可为空串：无量纲），
     只显示和画曲线（名称、单位进 point 表），不参与诊断、型号默认告警、孪生图自动取点。关时照旧报「不在标准 key 字典」。"""
@@ -206,6 +211,8 @@ def _validate_profile(content) -> list[str]:
     params = content.get("params")
     if params is not None and not isinstance(params, dict):
         errs.append("params 必须是对象")
+    if cfgcheck.uc100_split(content):
+        errs += cfgcheck.uc100_template_errs(content) if uc100_split_on() else ["UC100 分表点表（params.uc100_split）暂不支持"]
     return errs
 
 
