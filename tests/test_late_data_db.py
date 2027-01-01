@@ -276,7 +276,7 @@ class LateDataDbTest(unittest.TestCase):
         self.assertEqual(self.diag_rows(old, old + 5 * H), diag)
 
     def test_late_recompute_keeps_better_rows(self):
-        """这台机后来换了电表（新表那几天没有数据）：补传触发重算时，原来算好的小时不被 0 覆盖。"""
+        """这台机后来换了电表（新表那几天没有数据，或只试采了 10 分钟）：补传触发重算时，原来算好的小时不被覆盖；重跑也一样。"""
         h = floor_h(self.now) - 5 * D
         self.zero = h
         self.send(h, h + 2 * H, backfill=True)
@@ -288,7 +288,14 @@ class LateDataDbTest(unittest.TestCase):
         self.pids.append(self.point(new, "p_total"))
         self.send(h + timedelta(minutes=1), h + H, backfill=True)
         self.assertGreater(self.run_late(self.now), 0)
-        self.assertEqual([r for r in self.diag_rows(h, h + 2 * H) if r[0] == "c1"], [r for r in rows if r[0] == "c1"])
+        c1 = [r for r in rows if r[0] == "c1"]
+        self.assertEqual([r for r in self.diag_rows(h, h + 2 * H) if r[0] == "c1"], c1)
+        self.c.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT %s::timestamptz + n * interval '5 minutes', %s, %s, 50, 'GOOD', 'SYNCED' "
+                       "FROM generate_series(0, 2) n", (h, self.tenant, self.pids[-1]))
+        for _ in range(2):
+            self.c.execute("INSERT INTO diag_late_hour (station_id, hour, marked_at) VALUES (%s, %s, now() - interval '5 minutes')", (self.sid, h))
+            self.assertEqual(self.run_late(self.now), 1)
+            self.assertEqual([r for r in self.diag_rows(h, h + 2 * H) if r[0] == "c1"], c1)
 
     def test_late_bad_samples_shrink_hour(self):
         """补来的是坏质量样本：前一个好样本管的时间变短，诊断跟着变小，不留旧值。"""

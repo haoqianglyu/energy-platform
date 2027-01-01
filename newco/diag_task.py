@@ -290,9 +290,9 @@ def _hour(t: datetime) -> datetime:
 def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | None = None,
                    until: datetime | None = None, grow_only: bool = False) -> int:
     """重算小时聚合。since 给定时从那一小时起全部重算（口径变更后回填用，见 rebuild_hourly）；until 给定时只算 until 之前开始的小时。
-    grow_only（补传重算用）：已有有效数据的小时，算出来一点有效数据都没有就不覆盖——补传只会多出数据，变成 0 说明这台机后来换了
-    电表、新表那时没有数据。变短但不是 0 照样覆盖：补来的可能是坏质量的样本，前一个好样本管的时间本来就该变短。"""
-    keep = " WHERE EXCLUDED.good_s > 0 OR diag_hourly.good_s = 0" if grow_only else ""
+    grow_only（补传重算用）：有效时长比已有的少一成以上就不覆盖。补传只会多出数据，少这么多说明这台机后来换了电表、新表那时没有数据
+    或只试采了一会儿，用现在的重算会把已经算好的抹掉。少一点照样覆盖：补来坏质量的样本时，前一个好样本管的时间本来就该变短。"""
+    keep = " WHERE EXCLUDED.good_s >= 0.9 * diag_hourly.good_s" if grow_only else ""
     last = c.execute("SELECT max(hour) FROM diag_hourly WHERE station_id = %s", (ctx["id"],)).fetchone()[0]
     if since is not None:
         start = since
