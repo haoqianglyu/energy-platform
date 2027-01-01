@@ -1269,6 +1269,9 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                         raise ApiError(422, "新型号没有已发布的点表，不能接在网关上", "config_invalid")
                     if d["bus_id"] is not None:
                         _compat(c.execute("SELECT driver FROM gateway_bus WHERE id = %s", (d["bus_id"],)).fetchone()[0], prof[1])
+                        conn = c.execute("SELECT conn FROM device WHERE id = %s", (device_id,)).fetchone()[0] or {}
+                        if e := cfgcheck.uc100_device_errs(conn, prof[1]):   # 不然换得上、但整台网关从此提交不了版本
+                            raise ApiError(422, f"新型号的接法和现在不一样，不能直接更换：先移出再配入（{'；'.join(e)}）", "config_invalid")
                     prof_id = prof[0] if prof else None
                     ov = dict(d["overrides"])
                     keys = {p["key"] for p in (prof[1] if prof else {}).get("points", [])}

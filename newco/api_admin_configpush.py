@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import authz, cfgcheck, stage
+from . import authz, cfgcheck, registry, stage
 from .api_admin_devcfg import _guard, _visible
 from .apidoc import T, perm
 from .audit import audit
@@ -192,7 +192,10 @@ def _precheck(g, content) -> None:
         errs = [f"结构错误：{type(e).__name__}"]
     if errs:
         raise ApiError(422, [f"网关校验：{e}" for e in errs], "config_invalid")
-    if any("channel_start" in d for d in content["devices"]) and not g[4].get(cfgcheck.UC100_CAP):   # 发出去也会被旧程序整包拒收，先拦下说清楚
+    split = any("channel_start" in d for d in content["devices"])
+    if split and not registry.uc100_split_on():   # 开关开着时提交的旧版本，关了以后也不能再下发、回滚过去
+        raise ApiError(422, "一个 UC100 接多块表的功能没开（UC100_SPLIT），这个版本不能下发", "config_invalid")
+    if split and not g[4].get(cfgcheck.UC100_CAP):   # 发出去也会被旧程序整包拒收，先拦下说清楚
         raise ApiError(409, f"网关程序版本过低，不支持一个 UC100 接多块表（要 {cfgcheck.UC100_MIN_GATEWAY} 起），先升级网关", "gateway_caps_missing")
 
 

@@ -30,7 +30,7 @@ class Uc100DbTest(unittest.TestCase):
                                   configure=lambda c: c.execute("SET ROLE newco_api"))
         cls.enterClassContext(mock.patch.object(api, "pool", cls.pool))
         cls.client, cls.tokens, cls.sids = TestClient(api.app), {}, []
-        for login in ("platform-admin", "agent_demo"):
+        for login in ("platform-admin", "agent_demo", "demo-admin", "lab", "demo-operator", "viewer"):   # 六个角色各一个
             tok = auth.new_token()
             cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' FROM users "
                            "WHERE login = %s", (auth.token_hash(tok), login))
@@ -44,6 +44,7 @@ class Uc100DbTest(unittest.TestCase):
         cls.tenant, cls.ou = cls.q("SELECT tenant_id, org_unit_id FROM station WHERE code = 'st-demo-01'")
         # 分表点表走真实的建用法 → 存草稿 → 发布；发布时间最新，顺带验证不会被自动配上
         cls.vid = cls.req("POST", f"/api/admin/models/{cls.mid}/variants", {"code": f"uc{uuid.uuid4().hex[:6]}", "name": "UC100 分表"}, 201)["id"]
+        cls.vids = [cls.vid]
         cls.pid = cls.req("POST", f"/api/admin/models/{cls.mid}/profiles", {"variant_id": cls.vid, "content": SPLIT}, 201)["id"]
         cls.req("POST", f"/api/admin/models/profiles/{cls.pid}/publish", {"confirm": True}, 200)
 
@@ -75,8 +76,8 @@ class Uc100DbTest(unittest.TestCase):
                 su.execute(f"DELETE FROM {t} WHERE gateway_id = ANY(%s)", (gws,))
             su.execute("DELETE FROM gateway WHERE id = ANY(%s)", (gws,))
             su.execute("DELETE FROM station WHERE id = ANY(%s)", (sids,))
-            su.execute("DELETE FROM model_profile WHERE variant_id = %s", (cls.vid,))
-            su.execute("DELETE FROM model_variant WHERE id = %s", (cls.vid,))
+            su.execute("DELETE FROM model_profile WHERE variant_id = ANY(%s)", (cls.vids,))
+            su.execute("DELETE FROM model_variant WHERE id = ANY(%s)", (cls.vids,))
         su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([auth.token_hash(t) for t in cls.tokens.values()],))
         cls.pool.close()
         su.close()
@@ -136,7 +137,28 @@ class Uc100DbTest(unittest.TestCase):
         self.assertEqual(r["code"], "gateway_caps_missing")
         self.assertIn(cfgcheck.UC100_MIN_GATEWAY, r["detail"])
         self.su.execute("UPDATE gateway SET caps = caps || '{\"uc100.split.v1\": true}' WHERE id = %s", (gid,))
-        self.req("POST", f"/api/admin/gateways/{gid}/config-push", {"confirm": gid}, 202)
+        # 关掉开关：开着时提交的版本不能再下发，也不能回滚过去
+        with mock.patch.dict(os.environ, {"UC100_SPLIT": "0"}):
+            self.assertIn("UC100_SPLIT", str(self.req("POST", f"/api/admin/gateways/{gid}/config-push", {"confirm": gid}, 422)["detail"]))
+        push = self.req("POST", f"/api/admin/gateways/{gid}/config-push", {"confirm": gid}, 202)["id"]
+        self.su.execute("UPDATE gateway_config_push SET status = 'applied', finished_at = now() WHERE id = %s", (push,))
+        with mock.patch.dict(os.environ, {"UC100_SPLIT": "0"}):
+            self.assertIn("UC100_SPLIT", str(self.req("POST", f"/api/admin/gateways/{gid}/config-rollback", {"confirm": gid, "to_seq": 1}, 422)["detail"]))
+
+    def test_replace_keeps_wiring(self):
+        """分表的表换成只有普通 LoRa 点表的型号：当场拒绝，不留下一台提交不了的设备。"""
+        other = self.q("SELECT id FROM device_model WHERE model_no = 'DDSU666'")[0]
+        vid = self.req("POST", f"/api/admin/models/{other}/variants", {"code": f"uc{uuid.uuid4().hex[:6]}", "name": "LoRa"}, 201)["id"]
+        self.vids.append(vid)
+        plain = {"transport": "lorawan", "decoder": "milesight_uc100", "points": [{"key": "p_total", "field": "modbus_chn_1", "unit": "kW"}]}
+        pid = self.req("POST", f"/api/admin/models/{other}/profiles", {"variant_id": vid, "content": plain}, 201)["id"]
+        self.req("POST", f"/api/admin/models/profiles/{pid}/publish", {"confirm": True})
+        gid = self.gw(("lora", "lorawan_ug65"))
+        did = self.split(gid, "m0", 1)["id"]
+        with mock.patch.dict(os.environ, {"MODEL_SPEC": "1"}):
+            r = self.req("POST", f"/api/admin/config-devices/{did}/replace", {"model": {"model_id": other, "ownership": "customer"}, "old_to": "repair"}, 422)
+        self.assertIn("channel_start", r["detail"])
+        self.assertEqual(self.q("SELECT model_id, profile_id FROM device WHERE id = %s", did), (self.mid, self.pid))
 
     def test_switch_off(self):
         gid = self.gw(("lora", "lorawan_ug65"))
@@ -198,7 +220,8 @@ class Uc100DbTest(unittest.TestCase):
         self.batch(gid, 100)
         self.sample(pid, 100)
         self.assertEqual(self.states(gid)[:2], ("offline", False))
-        self.req("POST", f"/api/admin/gateways/{gid}/low-freq", {"period_s": 60}, 403, who="agent_demo")
+        for who in ("agent_demo", "demo-admin", "lab", "demo-operator", "viewer"):
+            self.req("POST", f"/api/admin/gateways/{gid}/low-freq", {"period_s": 60}, 403, who=who)
         for bad in (30, 601):
             self.req("POST", f"/api/admin/gateways/{gid}/low-freq", {"period_s": bad}, 422)
         self.assertEqual(self.req("POST", f"/api/admin/gateways/{gid}/low-freq", {"period_s": 60})["low_freq_period_s"], 60)
@@ -235,6 +258,26 @@ class Uc100DbTest(unittest.TestCase):
         self.su.execute("UPDATE ingest_batch SET ts_recv = now() - interval '40 seconds' WHERE gateway_id = %s", (wired,))
         out = self.states(wired)
         self.assertEqual((out[0], set(out[2])), ("offline", {("gateway_offline", wired)}))
+
+    def test_scene_station(self):
+        """场景站（冷站这类）：低频网关离线时，有线设备的场景告警照判；有线网关离线照旧整站不判。"""
+        low, wired = self.gw(), self.gw()
+        pl = self.dev(low, "lora")
+        self.dev(wired, "wired")
+        self.req("POST", f"/api/admin/gateways/{low}/low-freq", {"period_s": 60})
+        self.sample(pl, 400)
+        self.batch(wired, 1)
+        w = diag_task.Worker(self.pool, [(self.tenant, self.q("SELECT code FROM station WHERE id = %s", self.sid)[0])])
+        sc = {"alarms": [{"rule": "zz_fault", "subject": "wired", "severity": "critical", "title": "zz", "value": "x", "op": ">", "threshold": 0, "bool": True}]}
+
+        def active():
+            with mock.patch.multiple(diag_task.scene_mod, module_of=lambda code: "chiller", load_scene=lambda code: sc, latest_env=lambda *a: {"x": 1.0},
+                                     staging_recent=lambda *a: False), mock.patch.object(diag_task, "apply_alarms") as ap:
+                w.run_alarms()
+            return {k for k in ap.call_args[0][2] if k[0] in ("gateway_offline", "zz_fault")}
+        self.assertEqual(active(), {("gateway_offline", low), ("zz_fault", "wired")})
+        self.su.execute("UPDATE ingest_batch SET ts_recv = now() - interval '40 seconds' WHERE gateway_id = %s", (wired,))
+        self.assertEqual(active(), {("gateway_offline", low), ("gateway_offline", wired)})
 
 
 if __name__ == "__main__":

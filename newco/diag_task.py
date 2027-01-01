@@ -828,9 +828,11 @@ class Worker:
                         reset_debounce(changed_rules(self.rule_fp.get(st), fp), self.first_true.setdefault(st, {}), lt,
                                        set(open_rows), _time.monotonic())
                         self.rule_fp[st] = fp
-                    active = diag.eval_alarms(alarm_snapshot(c, ctx, rules, self.latest.get(st)), rules, set(open_rows))
+                    now_snap = alarm_snapshot(c, ctx, rules, self.latest.get(st))
+                    active, low = diag.eval_alarms(now_snap, rules, set(open_rows)), now_snap.get("low_freq") or {}
                     sc = scene_mod.load_scene(ctx["code"]) if scene_mod.module_of(ctx["code"]) != scene_mod.DEFAULT_MODULE else None
-                    if sc and not any(k[0] == "gateway_offline" for k in active):   # 网关离线时不评估模块规则（全是缺数）
+                    # 网关离线时不评估模块规则（全是缺数）；低频网关离线只缺它自己那几个点，用到的规则按缺数算「未知」，别的照判
+                    if sc and not any(k[0] == "gateway_offline" and k[1] not in low for k in active):
                         env = scene_mod.latest_env(c, ctx["id"], sc)
                         sa, unknown = scene_mod.eval_alarms(sc, env, set(open_rows), scene_mod.staging_recent(c, ctx["id"], sc))
                         active.update(sa)

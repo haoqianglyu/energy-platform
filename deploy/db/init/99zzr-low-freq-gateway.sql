@@ -18,5 +18,5 @@ LEFT JOIN LATERAL (SELECT max(l.time) AS t FROM device d JOIN point p ON p.devic
                    CROSS JOIN LATERAL (SELECT x.time FROM telemetry x WHERE x.point_id = p.id AND x.time > now() - interval '1 hour'
                                          AND x.time <= now() + interval '5 seconds' ORDER BY x.time DESC LIMIT 1) l
                    WHERE g.low_freq_period_s IS NOT NULL AND d.gateway_id = g.id AND d.status <> 'retired') s ON true;
-GRANT SELECT ON gateway_live TO newco_api;
+GRANT SELECT ON gateway_live TO newco_api, newco_auto;   -- newco_auto：自动化规则判网关在不在线（newco/automation/rules_loop.py）
 COMMIT;
