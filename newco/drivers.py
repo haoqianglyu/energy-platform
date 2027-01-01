@@ -388,6 +388,8 @@ class LoraUg65Driver(PushDriver):
             if starts[0] < 1 or starts[-1] > cfgcheck.UC100_MAX_START or any(not cfgcheck.uc100_share(a, b) for a, b in zip(starts, starts[1:])) \
                     or any(str(d.params.get("dev_eui", "")).lower() == eui and d not in ms for d in devices):
                 raise ValueError(f"UC100 {eui}：几块表的通道起点（channel_start）没填、越界或重叠")
+            if bad := [f"{d.id}:{p.key}" for d in ms for p in d.template.points.values() if not cfgcheck.uc100_field_ok(p.field or p.key)]:
+                raise ValueError(f"UC100 {eui}：分表点表的 field 只能写相对通道 modbus_chn_1 到 modbus_chn_{cfgcheck.UC100_WIDTH}：{'、'.join(bad[:5])}")
         self.topic = bus.get("topic", "lora/+/uplink")
         self.filter = FcntFilter()
         self.stats = {"rx": 0, "dup": 0, "unknown": 0, "rejoin": 0, "bad": 0, "lost": 0}

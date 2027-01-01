@@ -273,7 +273,7 @@ PLATFORM_ONLY = {f"{m} {p}" for m, p in (
 STATE_409 = {
     *(f"POST {_P}/{x}" for x in ("sign", "deliver", "twin/convert", "twin/publish", "twin/rollback")), f"DELETE {_P}/areas/{{area_id}}",
     *(f"POST {_R}/{{rid}}/{x}" for x in ("publish", "rollback", "enable")), f"DELETE {_R}/{{rid}}",
-    *(f"POST {_G}/{x}" for x in ("credentials", "credentials/revoke", "enable", "config-push", "config-rollback")), f"DELETE {_G}/buses/{{code}}",
+    *(f"POST {_G}/{x}" for x in ("credentials", "credentials/revoke", "enable", "config-push", "config-rollback", "low-freq")), f"DELETE {_G}/buses/{{code}}",
     "DELETE /api/admin/models/brands/{brand_id}", "POST /api/admin/models/profiles/{profile_id}/publish",
     "POST /api/admin/assets/allocate", "POST /api/admin/assets/{asset_id}/return", "POST /api/admin/config-devices/{device_id}/sync-spec",
     "POST /api/admin/alarms/{alarm_id}/close",

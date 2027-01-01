@@ -552,20 +552,25 @@ def gateway_enable(body: ConfirmBody, request: Request, gateway_id: str = GwId):
 
 
 @router.post("/api/admin/gateways/{gateway_id}/low-freq", tags=[T.DEVICES], response_model=GatewayOut, response_model_exclude_unset=True,
-             summary="登记低频网关的上报周期", responses=_errs((404, "功能未开启（UC100_SPLIT，feature_disabled），或网关不存在")), openapi_extra=_doc(True))
+             summary="登记低频网关的上报周期", responses=_errs((404, "功能未开启（UC100_SPLIT，feature_disabled），或网关不存在"), (409, "名下有有线设备")), openapi_extra=_doc(True))
 def gateway_low_freq(body: LowFreqBody, request: Request, gateway_id: str = GwId):
     """只接 LoRa 设备的网关 60–120 秒才来一批数据，按 15 / 30 秒判会在线、离线来回跳。登记周期后，这一台按它名下测点最近的采样时刻判，
-    超过 3 倍周期没有新采样才算离线（网关离线告警同）；补传的旧数据不会把离线的判回在线。别的网关不受影响。只给平台管理员。审计 `gateway.low_freq`。"""
-    if not registry.uc100_split_on():
+    超过 3 倍周期没有新采样才算离线（网关离线告警同）；补传的旧数据不会把离线的判回在线。别的网关不受影响。名下有有线设备的网关不收（409）。开关关着时只能取消登记。只给平台管理员。审计 `gateway.low_freq`。"""
+    if body.period_s is not None and not registry.uc100_split_on():
         raise ApiError(404, "低频网关登记未开启（UC100_SPLIT）", "feature_disabled")
     with A.pool.connection() as c:
         with c.transaction():
             P = authz.principal(c, request)
             sc = _platform(c, request)
             gw = _get(c, sc, gateway_id, lock=True)
-            if gw["low_freq_period_s"] != body.period_s:
+            was = c.execute("SELECT low_freq_period_s FROM gateway WHERE id = %s", (gateway_id,)).fetchone()[0]
+            if body.period_s is not None and c.execute(
+                    "SELECT 1 FROM device d JOIN gateway_bus b ON b.id = d.bus_id WHERE d.gateway_id = %s AND d.status = 'active' "
+                    "AND b.driver <> 'lorawan_ug65' LIMIT 1", (gateway_id,)).fetchone():
+                raise ApiError(409, "这台网关还接着有线设备，几秒就来一批数据，不用登记低频周期", "gateway_wired")
+            if was != body.period_s:
                 c.execute("UPDATE gateway SET low_freq_period_s = %s WHERE id = %s", (body.period_s, gateway_id))
-                audit(c, request, "gateway.low_freq", "gateway", gateway_id, {"from": gw["low_freq_period_s"], "to": body.period_s},
+                audit(c, request, "gateway.low_freq", "gateway", gateway_id, {"from": was, "to": body.period_s},
                       station_id=gw["project"]["id"], principal=P)
         return _get(c, sc, gateway_id, P=P)
 

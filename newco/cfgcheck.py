@@ -178,16 +178,16 @@ PROFILE = {"profile_id": _int(1, INT_MAX), "model_id": lambda v: v is None or _i
 
 
 def _uc100_errs(c: dict) -> list[str]:
-    """包里有 UC100 分表时才查：点表、通道起点、同一 DevEUI 的通道重叠。"""
+    """包里有 UC100 分表时才查：点表、通道起点、同一 DevEUI 的通道重叠（不分总线：两条总线能连同一个 UG65，一帧会被收两遍）。"""
     errs, seen = [], {}
     for d in c["devices"]:
         t = c["templates"][d["template"]]
         errs += [f"设备 {d['id']}：{e}" for e in uc100_device_errs(d, t) + (uc100_template_errs(t) if uc100_split(t) else [])]
         if t.get("transport") == "lorawan":
-            for oid, other in seen.setdefault((d["bus"], str(d.get("dev_eui", "")).lower()), []):
+            for oid, other in seen.setdefault(str(d.get("dev_eui", "")).lower(), []):
                 if (d.get("channel_start") is not None or other is not None) and not uc100_share(d.get("channel_start"), other):
                     errs.append(f"设备 {oid}、{d['id']} 在同一个 UC100 上占的通道重叠（每块表占 {UC100_WIDTH} 个）")
-            seen[(d["bus"], str(d.get("dev_eui", "")).lower())].append((d["id"], d.get("channel_start")))
+            seen[str(d.get("dev_eui", "")).lower()].append((d["id"], d.get("channel_start")))
     return errs
 
 
@@ -213,12 +213,16 @@ def uc100_split(content) -> bool:
     return isinstance(p, dict) and p.get("uc100_split") is True
 
 
+def uc100_field_ok(field) -> bool:
+    """分表点表能写的字段：相对通道，和整个 UC100 共用的信号强度。"""
+    return field in ("_rssi", "_snr") or bool(UC100_FIELD.fullmatch(str(field)))
+
+
 def uc100_template_errs(t: dict) -> list[str]:
     """分表点表自己的问题（发布校验和网关收包共用）。"""
     if t.get("transport") != "lorawan" or t.get("decoder") != "milesight_uc100":
         return ["UC100 分表点表要写 transport: lorawan、decoder: milesight_uc100"]
-    bad = [p.get("key") for p in t["points"] if (p.get("field") or p.get("key")) not in ("_rssi", "_snr")
-           and not UC100_FIELD.fullmatch(str(p.get("field") or p.get("key")))]
+    bad = [p.get("key") for p in t["points"] if not uc100_field_ok(p.get("field") or p.get("key"))]
     return [f"UC100 分表点表的 field 只能是相对通道 modbus_chn_1 到 modbus_chn_{UC100_WIDTH}：{'、'.join(map(str, bad[:5]))}"] if bad else []
 
 

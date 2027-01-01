@@ -26,7 +26,7 @@ def dev(i, start=None, t="m", eui=EUI):
 
 
 def pack(*devs, **kw):
-    return {"schema": 1, "gateway": {"id": "gw-1", "tenant": "t", "site": "s"}, "buses": [{"id": "lora", "driver": "lorawan_ug65"}],
+    return {"schema": 1, "gateway": {"id": "gw-1", "tenant": "t", "site": "s"}, "buses": [{"id": "lora", "driver": "lorawan_ug65"}, {"id": "lora2", "driver": "lorawan_ug65"}],
             "templates": {"m": copy.deepcopy(SPLIT), "p": copy.deepcopy(PLAIN)}, "devices": list(devs), **kw}
 
 
@@ -84,11 +84,20 @@ class DriverTest(unittest.TestCase):
                 drv(*ds)
 
 
+    def test_bad_local_field_refused(self):
+        """分表点表误写成绝对通道 11：不拒收的话，第一块表会读到第二块的数。"""
+        p = pack(dev("m1", 1), dev("m2", 11))
+        p["templates"]["m"]["points"][0]["field"] = "modbus_chn_11"
+        site = pointmap.site_from_pack(p, "v")
+        with self.assertRaisesRegex(ValueError, "相对通道"):
+            drivers.LoraUg65Driver(site.buses["lora"], site.devices)
+
+
 class CheckTest(unittest.TestCase):
     def test_config_rules(self):
         self.assertEqual(errs(*THREE), [])
         self.assertEqual(errs(dev("m1", 1), dev("m2", 1, eui=EUI2)), [])
-        for name, ds, want in (("重叠", [dev("m1", 1), dev("m2", 10)], "重叠"), ("没填起点", [dev("m1")], "channel_start"),
+        for name, ds, want in (("重叠", [dev("m1", 1), dev("m2", 10)], "重叠"), ("两条总线上的同一个 UC100", [dev("m1", 1), {**dev("m2", 1), "bus": "lora2"}], "重叠"), ("没填起点", [dev("m1")], "channel_start"),
                                ("和普通设备抢一个 UC100", [dev("m1", 1), dev("x", t="p")], "重叠"), ("普通点表带了起点", [dev("x", 1, "p")], "只给 UC100"),
                                ("大小写不同也算同一个", [dev("m1", 1), dev("m2", 1, eui=EUI.upper())], "重叠"), ("起点越界", [dev("m1", 24)], "channel_start")):
             with self.subTest(name):

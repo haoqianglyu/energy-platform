@@ -114,6 +114,7 @@ class Uc100DbTest(unittest.TestCase):
         # 接线还是 Modbus 的同型号：不带 profile_id 照旧配上 Modbus 点表，不会被刚发布的分表点表抢走
         wired = self.add(gid, "wired", {"unit_id": 1}, bus="b1")
         self.assertNotEqual(wired["profile_id"], self.pid)
+        self.assertEqual(self.req("POST", f"/api/admin/gateways/{gid}/low-freq", {"period_s": 120}, 409)["code"], "gateway_wired")
         self.assertIn("channel_start", str(self.add(gid, "w2", {"unit_id": 2, "channel_start": 1}, 422, bus="b1")["detail"]))
         # 每块表各有自己的标准测点，周期按点表的 120 秒写
         for i in ids:
@@ -169,6 +170,9 @@ class Uc100DbTest(unittest.TestCase):
             self.assertNotIn("uc100_split", self.req("GET", "/api/admin/me")["features"])
             self.assertNotIn("low_freq_period_s", self.req("GET", f"/api/admin/gateways/{gid}"))
             self.req("POST", f"/api/admin/gateways/{gid}/low-freq", {"period_s": 120}, 404)
+            self.su.execute("UPDATE gateway SET low_freq_period_s = 120 WHERE id = %s", (gid,))
+            self.req("POST", f"/api/admin/gateways/{gid}/low-freq", {"period_s": None})     # 关着也能取消
+            self.assertIsNone(self.q("SELECT low_freq_period_s FROM gateway WHERE id = %s", gid)[0])
             with self.pool.connection() as c:
                 self.assertIn("UC100_SPLIT", "；".join(siteconf.build_pack(c, gid)[1]))
 
