@@ -61,12 +61,15 @@ class _File(StreamingResponse):
 
 
 def _allowed(token: str, sha256: str) -> int | None:
-    """令牌能下这个包就返回包的大小。"""
+    """令牌能下这个包就返回包的大小。网关报过架构和 Python 版本的，只给对得上的那个包（网关自己也是按这两项挑，见 ota/verify.py:check_release）；
+    没报过的不拦，包装不装得上由网关自己判。"""
     with A.pool.connection() as c:
         r = c.execute(
             "SELECT a.size FROM gateway_rollout_target t JOIN gateway_rollout r ON r.id = t.rollout_id "
             "JOIN gateway_release_artifact a ON a.release_id = r.release_id "
-            "WHERE t.token_hash = %s AND t.status IN ('sent', 'waiting', 'accepted', 'trial') AND a.sha256 = %s AND a.uploaded_at IS NOT NULL",
+            "LEFT JOIN gateway_config_state s ON s.gateway_id = t.gateway_id "
+            "WHERE t.token_hash = %s AND t.status IN ('sent', 'waiting', 'accepted', 'trial') AND a.sha256 = %s AND a.uploaded_at IS NOT NULL "
+            "AND a.arch = coalesce(s.sw_arch, a.arch) AND a.python = coalesce(s.sw_python, a.python)",
             (hashlib.sha256(token.encode()).hexdigest(), sha256)).fetchone()
         return r[0] if r else None
 

@@ -746,7 +746,7 @@ class FakeStore:
 
 class ServiceTest(unittest.TestCase):
     def svc(self, store, runner, now=NOW, **ic):
-        return Service(cfg(**ic), lambda: runner, store, now=lambda: now, sleep=lambda s: None)
+        return Service(cfg(**ic), lambda site: runner, store, now=lambda: now, sleep=lambda s: None)
 
     def test_slots(self):
         self.assertEqual(patrol_slot(NOW, 5), NOW.replace(minute=5, second=0))
@@ -903,7 +903,7 @@ class ServiceTest(unittest.TestCase):
         class R:
             def patrol(self, site, now, deadline_s):
                 return RunOutcome("ok", {"tokens": 5})
-        s = Service(cfg(), lambda: R(), st, now=lambda: NOW, sleep=lambda x: None)
+        s = Service(cfg(), lambda site: R(), st, now=lambda: NOW, sleep=lambda x: None)
         iid, out = s.patrol("st-lab-01")
         self.assertEqual((len(n), st.rows[0]["status"], len(st.rows)), (2, "ok", 1))
 

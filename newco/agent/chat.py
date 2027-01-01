@@ -67,11 +67,13 @@ ENERGY_RE = re.compile(r"/api/stations/([^/?#]+)/energy/breakdown")   # 用能�
 
 
 class SiteLock:
-    """一个任务的锁站客户端：包住问答线程共用的已登录客户端，只放行白名单路径，站一律是任务的站。
-    每个请求带 X-Chat-Task: <任务 id>（api 对全站只读账号逐个请求记日志，没带的记「任务外读取」，P2-12c）。"""
+    """一个任务的锁站客户端：包住已登录的客户端，只放行白名单路径，站一律是任务的站。
+    问答的每个请求带 X-Chat-Task: <任务 id>（api 对全站只读账号逐个请求记日志，没带的记「任务外读取」，P2-12c）。
+    巡检和日报也用它（service.insight_runner），没有问答任务，task_id = None、不带这个头。"""
 
-    def __init__(self, api, station_id: int, code: str, task_id: int):
-        self.api, self.station_id, self.code, self.task_id = api, int(station_id), code, int(task_id)
+    def __init__(self, api, station_id: int, code: str, task_id: int | None):
+        self.api, self.station_id, self.code = api, int(station_id), code
+        self.task_id = None if task_id is None else int(task_id)
 
     def find_path(self) -> str:   # 用站 id 拼（和 station_id 改写同一口径；纯数字的站码会被 api 当成 id）
         return f"/api/sites/{self.station_id}/devices/find"
@@ -89,8 +91,8 @@ class SiteLock:
         elif path in READ_PATHS:
             params["station_id"] = self.station_id
         else:   # 以后新工具用到白名单外的路径：先在这里登记
-            raise ToolError("问答不能读这个接口（不在锁站白名单里）")
-        return self.api.get(path, params, headers={"X-Chat-Task": str(self.task_id)})
+            raise ToolError("不能读这个接口（不在锁站白名单里）")
+        return self.api.get(path, params, headers=None if self.task_id is None else {"X-Chat-Task": str(self.task_id)})
 
 
 # ====================================================================== 一次提问

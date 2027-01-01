@@ -43,7 +43,7 @@ def daily_time(day: date_cls, hhmm: str, tz) -> datetime:
 
 class Service:
     def __init__(self, cfg, runner_factory, store, now=tu.now, sleep=None):
-        """runner_factory() → InsightRunner（每次新建：线程池、HTTP 会话不跨任务共享，超时遗留的线程不影响下一次）。"""
+        """runner_factory(站码) → InsightRunner（每次新建：线程池、HTTP 会话不跨任务共享，超时遗留的线程不影响下一次）。"""
         self.cfg, self.ic = cfg, cfg.insight
         self.make_runner, self.store, self.now = runner_factory, store, now
         self.stop = threading.Event()
@@ -134,7 +134,7 @@ class Service:
         def work():
             runner = None
             try:
-                runner = self.make_runner()
+                runner = self.make_runner(site)
                 box["runner"] = runner
                 box["out"] = getattr(runner, fn_name)(*args, deadline_s=inner)
             except Exception as e:  # noqa: BLE001
@@ -328,24 +328,30 @@ def insight_model(cfg):
     return OpenAICompatModel(replace(cfg.model, max_tokens=cfg.insight.max_tokens, max_retries=0))
 
 
+def insight_runner(cfg, api, station_id: int, site: str, model, store=None) -> InsightRunner:
+    """一次巡检 / 日报的运行器：工具的请求一律锁在 station_id 这个站（和占位、落库用的是同一个 id）。
+    不能拿站码去请求：平台把纯数字当站 id、告警接口把 all 当「全部可见站」，这样的站码会读到别的站。"""
+    from .chat import SiteLock
+    from .tools import build_registry
+    r = InsightRunner(cfg, build_registry(cfg, SiteLock(api, station_id, site, None)), model, store=store)
+    r.api = api          # close() 时关掉 HTTP 会话
+    return r
+
+
 def build_service(cfg) -> Service:
     from .llm import ModelError
     from .store import Store
-    from .tools import build_registry
     from .tools.platform_api import PlatformAPI
 
     store = Store(cfg.insight)
 
-    def factory():
+    def factory(site: str):
         try:
             model = insight_model(cfg)
         except ModelError as e:   # 缺 key：照样跑（预取 + 判数据过期），到模型这步记 failed
             log.error("%s", e)
             model = None
-        api = PlatformAPI(cfg.platform)
-        r = InsightRunner(cfg, build_registry(cfg, api), model, store=store)
-        r.api = api          # close() 时关掉 HTTP 会话
-        return r
+        return insight_runner(cfg, PlatformAPI(cfg.platform), store.station(site)[0], site, model, store)
 
     return Service(cfg, factory, store)
 
