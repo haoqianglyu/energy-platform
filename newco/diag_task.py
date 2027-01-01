@@ -396,6 +396,8 @@ def run_late(c, ctx: dict, cfg: dict, cache: SlotCache, now: datetime | None = N
             bad[h] = _time.monotonic() + LATE_BACKOFF_S
             log.exception("diag station %s late hour %s failed, retry in %d s", ctx["id"], h, LATE_BACKOFF_S)
             if _time.monotonic() - t0 > LATE_BUDGET_S:
+                if not n:      # 时间花完一个都没算成：多半整个站的查询都慢，交给外层让这个站整个歇一会儿，不每轮都白等
+                    raise
                 break
             continue
         bad.pop(h, None)

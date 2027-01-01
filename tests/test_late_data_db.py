@@ -335,6 +335,26 @@ class LateDataDbTest(unittest.TestCase):
         w.run_diag()
         self.assertEqual(self.left(), 0)
 
+    def test_worker_backs_off_when_all_slow(self):
+        """时间花完一个小时都没算成（查询普遍超时）：整个站歇一会儿，不每轮都换一个小时再等；登记都留着，恢复后算完。"""
+        h = floor_h(self.now) - 5 * D
+        self.zero = h
+        self.send(h, h + 3 * H, backfill=True)
+        left, tries, w = self.left(), [], self.worker()
+
+        def slow(c, ctx, cfg, now, **k):
+            if k.get("grow_only"):
+                tries.append(1)
+                raise TimeoutError("zz")
+        with mock.patch.object(DT, "refresh_hourly", slow), mock.patch.object(DT, "LATE_BUDGET_S", -1), self.assertLogs(DT.log, "ERROR"):
+            w.run_diag()
+            w.run_diag()
+        self.assertEqual((len(tries), self.left()), (1, left))
+        w.late_bad.clear()
+        w.late_retry.clear()
+        w.run_diag()
+        self.assertEqual(self.left(), 0)
+
     def test_worker_scene_station_only_clears(self):
         """场景模块站不用诊断小时聚合：登记清掉，不重算。"""
         h = floor_h(self.now) - 5 * D
