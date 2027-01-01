@@ -377,6 +377,27 @@ class LateDataDbTest(unittest.TestCase):
         w.run_diag()
         self.assertEqual(self.left(), 0)
 
+    def test_worker_one_slow_hour_does_not_block(self):
+        """只有最早那个小时一直超时：整个站歇过一次以后，后面的照样算完。"""
+        h = floor_h(self.now) - 5 * D
+        self.zero = h
+        self.send(h, h + 3 * H, backfill=True)
+        real, w, clock = DT.refresh_hourly, self.worker(), [0.0]
+        mono = time.monotonic
+
+        def slow(c, ctx, cfg, now, **k):
+            if k.get("grow_only") and k.get("since") == h:
+                clock[0] += 16
+                raise TimeoutError("zz")
+            return real(c, ctx, cfg, now, **k)
+        with mock.patch.object(DT, "refresh_hourly", slow), mock.patch.object(DT, "_time", mock.Mock(monotonic=lambda: mono() + clock[0])), \
+                self.assertLogs(DT.log, "ERROR"):
+            w.run_diag()
+            self.assertGreater(self.left(), 1)
+            clock[0] += DT.LATE_BACKOFF_S + 1
+            w.run_diag()
+        self.assertEqual(self.left(), 1)
+
     def test_worker_scene_station_only_clears(self):
         """场景模块站不用诊断小时聚合：登记清掉，不重算。"""
         h = floor_h(self.now) - 5 * D
