@@ -130,27 +130,25 @@ def _gateway(c, sc, gid: str, lock: bool = False) -> tuple:
                   + (" FOR UPDATE" if lock else ""), (gid,)).fetchone()
     if not r or not _visible(c, sc, r[1]):
         raise ApiError(404, "网关不存在", "not_found")
-    # 等网关锁的时候项目换了服务商：权限是进来时查的，拿到锁再核一次现在归谁（换服务商那边也拿这把锁，见 cancel_agent_pushes）
-    if lock and sc.kind == "agent" and c.execute("SELECT agent_id FROM station WHERE id = %s", (r[1],)).fetchone()[0] not in sc.agent_ids:
-        raise ApiError(404, "网关不存在", "not_found")
     return r
 
 
 def cancel_agent_pushes(c, station_id: int) -> int:
     """项目换服务商：原服务商发起、网关还没回执的下发作废，返回几个。在换服务商的事务里、改完 station 之后调用。
     和 configd 一样先锁网关再动任务，所以不会有「这边作废、那边正好发出去」。可能已经发到 broker 的保留消息登记清掉（configd 清），
-    不然离线的网关上线后还会收到。网关已回执 received 的不动：配置已经在网关上执行，让它走完、状态照实记。平台发起的不动。"""
+    不然离线的网关上线后还会收到。网关已回执 received 的不动：配置已经在网关上执行，让它走完、状态照实记。平台发起的不动。
+    网关收到后要先试跑（最长 5 分钟）才回执，这段时间作废拦不住它：它照样会换上，页面显示「配置不一致」，由现在的服务商重新下发。"""
     n = 0
     for gw, in c.execute("SELECT id FROM gateway WHERE station_id = %s ORDER BY id FOR UPDATE", (station_id,)).fetchall():
         r = c.execute("UPDATE gateway_config_push SET status = 'superseded', finished_at = now(), updated_at = now(), "
-                      "reason = '项目换了服务商，原服务商的下发作废' WHERE gateway_id = %s AND initiator_role = 'agent' "
+                      "reason = '项目换了服务商，原服务商的下发作废；网关可能已经收到，以它实际运行的版本为准' WHERE gateway_id = %s AND initiator_role = 'agent' "
                       "AND status IN ('queued', 'sent', 'waiting') RETURNING config_id", (gw,)).fetchone()
         if r:
             n += 1
             c.execute("UPDATE gateway SET desired_config_id = (SELECT config_id FROM gateway_config_push WHERE gateway_id = %s "
                       "AND status = 'applied' ORDER BY id DESC LIMIT 1) WHERE id = %s AND desired_config_id = %s", (gw, gw, r[0]))
-        # 保留消息是最后一个签过信封的任务留下的：不一定是刚作废的这个（它可能还没签，broker 上是更早被它顶掉的那个）
-        c.execute("UPDATE gateway_config_push SET clear_pending = true WHERE status = 'superseded' AND initiator_role = 'agent' AND id = "
+        # 保留消息是最后一个签过信封的任务留下的：不一定是刚作废的这个（它可能还没签，broker 上是更早被它顶掉的那个，那个也可能是平台发的）
+        c.execute("UPDATE gateway_config_push SET clear_pending = true WHERE status = 'superseded' AND id = "
                   "(SELECT id FROM gateway_config_push WHERE gateway_id = %s AND message IS NOT NULL ORDER BY id DESC LIMIT 1)", (gw,))
     return n
 

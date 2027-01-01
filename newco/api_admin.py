@@ -412,7 +412,7 @@ def _move_assets(c, request, station_id: int, agent_id: int) -> int:
 
 
 def _cancel_pushes(c, station_id: int) -> int:
-    """换服务商时原服务商还没生效的配置下发一起作废。"""
+    """换服务商时原服务商还没生效的配置下发一起作废。要放在 _move_assets 前面：移出、更换设备是先锁网关再锁台账，这里次序一样才不会互相锁死。"""
     from .api_admin_configpush import cancel_agent_pushes   # 延迟导入，同上
     return cancel_agent_pushes(c, station_id)
 
@@ -432,8 +432,8 @@ def agent_attach(agent_id: int, station_id: int, request: Request, body: Confirm
                 raise ApiError(400, "confirm: 站已属于另一个服务商，换服务商要带 confirm，值等于站码", code="confirm_required")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent_id, station_id))
             moved = _move_applications(c, station_id, agent_id)
-            assets = _move_assets(c, request, station_id, agent_id)
             pushes = _cancel_pushes(c, station_id) if r[0] != agent_id else 0
+            assets = _move_assets(c, request, station_id, agent_id)
             audit(c, request, "agent.attach_station", "station", station_id,
                   {"from_agent_id": r[0], "to_agent_id": agent_id, "applications_moved": moved, "assets_moved": assets, "pushes_cancelled": pushes},
                   station_id=station_id, agent_id=agent_id)
@@ -454,8 +454,8 @@ def agent_detach(agent_id: int, station_id: int, request: Request):
             if r is None:
                 raise HTTPException(404, f"station {station_id} is not under agent {agent_id}")
             moved = _move_applications(c, station_id, r[0])
-            assets = _move_assets(c, request, station_id, r[0])
             pushes = _cancel_pushes(c, station_id)
+            assets = _move_assets(c, request, station_id, r[0])
             audit(c, request, "agent.detach_station", "station", station_id,
                   {"from_agent_id": agent_id, "to_agent_id": r[0], "applications_moved": moved, "assets_moved": assets, "pushes_cancelled": pushes},
                   station_id=station_id, agent_id=agent_id)
@@ -1745,8 +1745,8 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
                 raise HTTPException(400, "已经属于该服务商")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (new[0], station_id))
             moved = _move_applications(c, station_id, new[0])
-            assets = _move_assets(c, request, station_id, new[0])
             pushes = _cancel_pushes(c, station_id)
+            assets = _move_assets(c, request, station_id, new[0])
             audit(c, request, "project.change_agent", "station", station_id,
                   {"station_code": r[0], "from_agent_id": r[1], "from_agent_name": r[2], "to_agent_id": new[0],
                    "to_agent_name": new[1], "applications_moved": moved, "assets_moved": assets, "pushes_cancelled": pushes}, station_id=station_id, tenant_id=r[3], agent_id=new[0], principal=P)

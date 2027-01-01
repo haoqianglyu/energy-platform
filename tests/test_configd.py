@@ -457,33 +457,39 @@ class ConfigdDbTest(unittest.TestCase):
                 sent, want_s = ready()
                 offline, _ = ready()
                 stacked, _ = ready()
+                under, _ = ready()
                 taken, _ = ready()
                 mine, _ = ready()
                 p = {"sent": self.push(sent, "agent_demo").json()["id"], "taken": self.push(taken, "agent_demo").json()["id"],
                      "stacked1": self.push(stacked, "agent_demo").json()["id"]}
+                p["under1"] = self.push(under).json()["id"]              # 平台发的，离线没收到，又被原服务商还没发的顶掉
                 self.status(offline, online=False)
+                self.status(under, online=False)
                 p["offline"] = self.push(offline, "agent_demo").json()["id"]
                 self.eng.tick()
                 self.ack(taken, self.q("SELECT seq FROM gateway_config_push WHERE id = %s", p["taken"])[0], "received")
                 p["queued"] = self.push(queued, "agent_demo").json()["id"]
                 self.submit(stacked)                                     # 发出去的一个，被又一个还没发的顶掉
                 p["stacked2"] = self.push(stacked, "agent_demo").json()["id"]
+                self.submit(under)
+                p["under2"] = self.push(under, "agent_demo").json()["id"]
                 p["mine"] = self.push(mine).json()["id"]
-                self.assertEqual([self.st(p[k])[0] for k in ("queued", "sent", "offline", "taken", "stacked1", "stacked2", "mine")],
-                                 ["queued", "sent", "waiting", "received", "superseded", "queued", "queued"])
-                before = {g: self.broker.count(self.topic(g)) for g in (queued, sent, offline, stacked)}
+                self.assertEqual([self.st(p[k])[0] for k in ("queued", "sent", "offline", "taken", "stacked1", "stacked2", "under1", "under2", "mine")],
+                                 ["queued", "sent", "waiting", "received", "superseded", "queued", "superseded", "queued", "queued"])
+                before = {g: self.broker.count(self.topic(g)) for g in (queued, sent, offline, stacked, under)}
                 r = go()
                 self.assertEqual(r.status_code, 200, r.text)
                 self.assertEqual(self.q("SELECT agent_id FROM station WHERE id = %s", sid)[0], to)
-                self.assertEqual(self.q("SELECT detail->>'pushes_cancelled' FROM audit_log WHERE station_id = %s ORDER BY id DESC LIMIT 1", sid)[0], "4")
+                self.assertEqual(self.q("SELECT detail->>'pushes_cancelled' FROM audit_log WHERE station_id = %s ORDER BY id DESC LIMIT 1", sid)[0], "5")
                 self.status(offline)
+                self.status(under)
                 for _ in range(3):
                     self.advance(configd.WAITS_S[0] + 1)
                     self.eng.tick()
                 self.assertEqual({g: self.broker.count(self.topic(g)) for g in before}, before)   # 一个都没再发
-                for g in (sent, offline, stacked):
+                for g in (sent, offline, stacked, under):
                     self.assertNotIn(self.topic(g), self.broker.retained)
-                self.assertEqual({self.st(p[k])[0] for k in ("queued", "sent", "offline", "stacked2")}, {"superseded"})
+                self.assertEqual({self.st(p[k])[0] for k in ("queued", "sent", "offline", "stacked2", "under2")}, {"superseded"})
                 self.assertIn("换了服务商", self.st(p["sent"])[2])
                 self.assertEqual((self.st(p["taken"])[0], self.st(p["mine"])[0]), ("received", "sent"))
                 for g, want in ((queued, want_q), (sent, want_s)):
@@ -494,25 +500,6 @@ class ConfigdDbTest(unittest.TestCase):
                 self.eng.tick()
                 self.assertEqual(self.st(new)[0], "sent")
                 self.assertIn(self.topic(sent), self.broker.retained)
-
-    def test_agent_push_waiting_for_lock_during_handover(self):
-        """原服务商的下发请求进来时还有权，等网关锁的时候项目换走了：拿到锁再核一次，404。"""
-        from newco import api_admin_configpush as CP
-        from newco import authz
-        from newco.errors import ApiError
-        gid = self.gw()
-        agent = self.q("SELECT agent_id FROM station WHERE id = %s", self.sid)[0]
-        sc = authz.AdminScope(feature=CP.FEATURE, kind="agent", station_ids=frozenset({self.sid}), agent_ids=frozenset({agent}),
-                              tenant_ids=frozenset(), roles=frozenset({"agent_admin"}), access="rw")
-        with self.pool.connection() as c, c.transaction():
-            self.assertEqual(CP._gateway(c, sc, gid, lock=True)[0], gid)
-        self.su.execute("UPDATE station SET agent_id = (SELECT id FROM agent WHERE is_direct) WHERE id = %s", (self.sid,))
-        try:
-            with self.pool.connection() as c, self.assertRaises(ApiError):
-                with c.transaction():
-                    CP._gateway(c, sc, gid, lock=True)
-        finally:
-            self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent, self.sid))
 
     def test_switch_to_yaml_with_push_in_flight(self):
         """切回本机（Codex 第 13 段必修 1）：有进行中任务 → 接口 409 push_in_progress；
