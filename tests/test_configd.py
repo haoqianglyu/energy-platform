@@ -427,6 +427,7 @@ class ConfigdDbTest(unittest.TestCase):
         code = "st-zc" + uuid.uuid4().hex[:8]
         sid, agent = self.q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) SELECT tenant_id, org_unit_id, %s, %s, agent_id "
                             "FROM station WHERE id = %s RETURNING id, agent_id", code, code, self.sid)
+        self.su.execute("INSERT INTO station_license (station_id, kind, starts_on, note) VALUES (%s, 'internal', current_date, %s)", (sid, code))   # 站留着不删，每站都要有许可
         other = self.q("INSERT INTO agent (name, code) VALUES (%s, %s) RETURNING id", "测试服务商 " + code, "zc" + uuid.uuid4().hex[:6])[0]
         direct = self.q("SELECT id FROM agent WHERE is_direct")[0]
         cls, old = type(self), (self.sid, self.code)
