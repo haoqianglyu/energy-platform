@@ -106,6 +106,7 @@ services:
       - ./deploy/db/init/99zzn-agent-chat-file.sql:/docker-entrypoint-initdb.d/99zzn-agent-chat-file.sql:ro    # 问 AI 的附件（开关 AI_CHAT_FILES）：新表 agent_chat_file、agent_chat.file_ids
       - ./deploy/db/init/99zzo-twin-suggest.sql:/docker-entrypoint-initdb.d/99zzo-twin-suggest.sql:ro    # 孪生图编辑器的 AI 建议（开关 TWIN_AI_SUGGEST）：新表 twin_suggest
       - ./deploy/db/init/99zzp-late-data.sql:/docker-entrypoint-initdb.d/99zzp-late-data.sql:ro    # 断网 3～7 天的补传：聚合多一条 3～10 天的刷新策略；新表 diag_late_hour（诊断要重算的小时）
+      - ./deploy/db/init/99zzq-push-handover.sql:/docker-entrypoint-initdb.d/99zzq-push-handover.sql:ro    # 换服务商时作废原服务商的下发：api 登记清保留消息
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

@@ -170,6 +170,54 @@ def tool_results(model, name):
     return out
 
 
+class InsightSiteLockTest(unittest.TestCase):
+    """巡检和日报：站码是纯数字（平台当站 id 解析）或 all（告警接口当全部可见站）时，也只读占位的那个站。"""
+
+    def check(self, code, make):
+        plat = FakePlatform()
+        with mock.patch.dict(os.environ, {"NEWCO_API_USER": "ai-agent", "NEWCO_API_PASSWORD": "pw"}):
+            api = PlatformAPI(PlatformCfg(base_url="http://api.test"), transport=httpx.MockTransport(plat))
+            with mock.patch("newco.agent.tools.platform_api.PlatformAPI", return_value=api):
+                runner = make(code)
+        try:
+            runner.patrol(code)
+            runner.daily_report(code, datetime(2026, 12, 9).date())
+            runner.reg.run("get_history", {"site": code, "points": ["ac-2:p_total"], "hours": 1})
+        finally:
+            runner.close()
+        self.assertTrue({"/api/alarms", "/api/realtime", "/api/overview", "/api/history"} <= {r.url.path for r in plat.reqs})
+        for r in plat.reqs:
+            self.assertEqual(r.url.params.get_list("station_id"), [str(SID)], r.url)
+            self.assertNotIn("x-chat-task", r.headers)
+
+    def test_scheduled_service(self):
+        from newco.agent import service
+        for code in ("108", "all", CODE):   # 工具只收 3 个字符以上的站码
+            store = mock.Mock(spec=["station", "station_name"])
+            store.station.return_value = (SID, "t-a", "Asia/Shanghai")
+            store.station_name.return_value = NAME
+            with self.subTest(code=code), mock.patch("newco.agent.store.Store", return_value=store), \
+                    mock.patch.object(service, "insight_model", return_value=None):
+                self.check(code, lambda c: service.build_service(cfg()).make_runner(c))
+
+    def test_dry_run_resolves_id_by_exact_code(self):
+        """--dry-run 不连库：在站点列表里按站码找 id；找不到就停，不拿站码去碰运气。"""
+        from newco.agent import cli, service
+        got = []
+        for code, want in (("all", 0), (str(OTHER_ID), 2)):
+            api = mock.Mock()
+            api.get.return_value = {"stations": [{"id": OTHER_ID, "code": OTHER}, {"id": SID, "code": "all"}]}
+            runner = mock.Mock()
+            runner.patrol.return_value = mock.Mock(status="ok", error=None, payload={})
+            with self.subTest(code=code), mock.patch.object(service, "insight_model", return_value=None), \
+                    mock.patch("newco.agent.tools.platform_api.PlatformAPI", return_value=api), \
+                    mock.patch.object(service, "insight_runner", side_effect=lambda c, a, sid, site, *r: got.append((sid, site)) or runner), \
+                    mock.patch("builtins.print"):
+                args = mock.Mock(cmd="patrol", now=True, dry_run=True, site=code, date=None)
+                self.assertEqual(cli.run_insight(cfg(), args), want)
+        self.assertEqual(got, [(SID, "all")])
+
+
 class SiteLockTest(unittest.TestCase):
     def test_station_rewritten_to_task(self):
         """调用方传别站站码、别站 id、all、空值、旧参数 station：发出去的请求只带任务站的 id；每个请求带 X-Chat-Task。"""

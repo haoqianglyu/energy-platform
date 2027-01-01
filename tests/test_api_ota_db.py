@@ -300,6 +300,18 @@ class OtaApiDbTest(OtaApiBase):
         other = self.ready("0.4.2")                                                  # 别的版本的包不给
         self.code(self.get(sha(self.files("0.4.2")["aarch64"]), tok), 404, "not_found")
         self.assertNotEqual(other, rid)
+        # 同一版本里别的架构、别的 Python 的包：网关报过自己是什么就只给对得上的；没报过（旧程序）不拦，由网关自己挑
+        x86, gw = sha(self.files("0.4.1")["x86_64"]), self.q("SELECT gateway_id FROM gateway_rollout_target WHERE id = %s", tid)[0]
+        old = self.q("SELECT sw_arch, sw_python FROM gateway_config_state WHERE gateway_id = %s", gw)
+        py = self.q("SELECT python FROM gateway_release_artifact WHERE sha256 = %s", s)[0]
+        self.assertEqual(self.get(x86, tok).status_code, 200)
+        for arch, python, want in (("aarch64", py, (200, 404)), ("x86_64", py, (404, 200)), ("aarch64", None, (200, 404)), ("aarch64", "3.9", (404, 404))):
+            self.su.execute("INSERT INTO gateway_config_state (gateway_id, sw_arch, sw_python) VALUES (%s, %s, %s) ON CONFLICT (gateway_id) "
+                            "DO UPDATE SET sw_arch = EXCLUDED.sw_arch, sw_python = EXCLUDED.sw_python", (gw, arch, python))
+            for rng in (None, "bytes=0-10"):
+                got = tuple(self.get(k, tok, rng).status_code for k in (s, x86))
+                self.assertEqual(got, tuple(206 if w == 200 and rng else w for w in want), (arch, python, rng))
+        self.su.execute("UPDATE gateway_config_state SET sw_arch = %s, sw_python = %s WHERE gateway_id = %s", (*(old or (None, None)), gw))
         for st, want in (("sent", 200), ("waiting", 200), ("trial", 200), ("queued", 404), ("confirmed", 404), ("failed", 404), ("cancelled", 404)):
             self.su.execute("UPDATE gateway_rollout_target SET status = %s WHERE id = %s", (st, tid))
             self.assertEqual(self.get(s, tok).status_code, want, st)

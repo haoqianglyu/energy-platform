@@ -422,6 +422,104 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(self.st(p2)[0], "failed")
         self.assertIn("gateway_caps_missing", self.st(p2)[2])
 
+    def test_agent_pushes_cancelled_on_handover(self):
+        """换服务商（三个入口）：原服务商排着、已发没回执的下发都不再发，broker 上留着的也清掉；平台发起的、网关已收下的不动。"""
+        code = "st-zc" + uuid.uuid4().hex[:8]
+        sid, agent = self.q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) SELECT tenant_id, org_unit_id, %s, %s, agent_id "
+                            "FROM station WHERE id = %s RETURNING id, agent_id", code, code, self.sid)
+        self.su.execute("INSERT INTO station_license (station_id, kind, starts_on, note) VALUES (%s, 'internal', current_date, %s)", (sid, code))   # 站留着不删，每站都要有许可
+        other = self.q("INSERT INTO agent (name, code) VALUES (%s, %s) RETURNING id", "测试服务商 " + code, "zc" + uuid.uuid4().hex[:6])[0]
+        direct = self.q("SELECT id FROM agent WHERE is_direct")[0]
+        cls, old = type(self), (self.sid, self.code)
+        cls.sid, cls.code = sid, code
+        self.addCleanup(lambda: (setattr(cls, "sid", old[0]), setattr(cls, "code", old[1])))
+        self.addCleanup(self.su.execute, "UPDATE gateway_config_push SET status = 'failed', clear_pending = false WHERE status IN "   # 别的用例数 broker 日志
+                        "('queued', 'sent', 'waiting', 'received') AND gateway_id IN (SELECT id FROM gateway WHERE station_id = %s)", (sid,))
+        call = lambda m, path, body=None: self.client.request(   # noqa: E731
+            m, path, json=body, cookies={self.auth.COOKIE: self.tokens["platform-admin"]})
+        ways = {"change": (lambda: call("POST", f"/api/admin/projects/{sid}/agent", {"agent_id": other, "confirm": code}), other),
+                "attach": (lambda: call("PUT", f"/api/admin/agents/{other}/stations/{sid}", {"confirm": code}), other),
+                "detach": (lambda: call("DELETE", f"/api/admin/agents/{agent}/stations/{sid}"), direct)}
+
+        def ready():
+            gid = self.gw()
+            self.status(gid)
+            base = self.push(gid).json()["id"]
+            self.eng.tick()
+            self.apply_ok(gid, base)
+            self.submit(gid)
+            return gid, self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0]
+
+        for way, (go, to) in ways.items():
+            with self.subTest(way=way):
+                self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent, sid))
+                queued, want_q = ready()
+                sent, want_s = ready()
+                offline, _ = ready()
+                stacked, _ = ready()
+                under, _ = ready()
+                taken, _ = ready()
+                mine, _ = ready()
+                p = {"sent": self.push(sent, "agent_demo").json()["id"], "taken": self.push(taken, "agent_demo").json()["id"],
+                     "stacked1": self.push(stacked, "agent_demo").json()["id"]}
+                p["under1"] = self.push(under).json()["id"]              # 平台发的，离线没收到，又被原服务商还没发的顶掉
+                self.status(offline, online=False)
+                self.status(under, online=False)
+                p["offline"] = self.push(offline, "agent_demo").json()["id"]
+                self.eng.tick()
+                self.ack(taken, self.q("SELECT seq FROM gateway_config_push WHERE id = %s", p["taken"])[0], "received")
+                p["queued"] = self.push(queued, "agent_demo").json()["id"]
+                self.submit(stacked)                                     # 发出去的一个，被又一个还没发的顶掉
+                p["stacked2"] = self.push(stacked, "agent_demo").json()["id"]
+                self.submit(under)
+                p["under2"] = self.push(under, "agent_demo").json()["id"]
+                p["mine"] = self.push(mine).json()["id"]
+                self.assertEqual([self.st(p[k])[0] for k in ("queued", "sent", "offline", "taken", "stacked1", "stacked2", "under1", "under2", "mine")],
+                                 ["queued", "sent", "waiting", "received", "superseded", "queued", "superseded", "queued", "queued"])
+                before = {g: self.broker.count(self.topic(g)) for g in (queued, sent, offline, stacked, under)}
+                r = go()
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertEqual(self.q("SELECT agent_id FROM station WHERE id = %s", sid)[0], to)
+                self.assertEqual(self.q("SELECT detail->>'pushes_cancelled' FROM audit_log WHERE station_id = %s ORDER BY id DESC LIMIT 1", sid)[0], "5")
+                self.status(offline)
+                self.status(under)
+                for _ in range(3):
+                    self.advance(configd.WAITS_S[0] + 1)
+                    self.eng.tick()
+                self.assertEqual({g: self.broker.count(self.topic(g)) for g in before}, before)   # 一个都没再发
+                for g in (sent, offline, stacked, under):
+                    self.assertNotIn(self.topic(g), self.broker.retained)
+                self.assertEqual({self.st(p[k])[0] for k in ("queued", "sent", "offline", "stacked2", "under2")}, {"superseded"})
+                self.assertIn("换了服务商", self.st(p["sent"])[2])
+                self.assertEqual((self.st(p["taken"])[0], self.st(p["mine"])[0]), ("received", "sent"))
+                for g, want in ((queued, want_q), (sent, want_s)):
+                    self.assertEqual(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", g)[0], want)
+                self.assertEqual(self.push(sent, "agent_demo").status_code, 404)
+                self.submit(sent)                                        # 之后平台的下发照常，不被旧清理盖掉
+                new = self.push(sent).json()["id"]
+                self.eng.tick()
+                self.assertEqual(self.st(new)[0], "sent")
+                self.assertIn(self.topic(sent), self.broker.retained)
+
+    def test_agent_push_waiting_for_lock_during_handover(self):
+        """原服务商的下发请求进来时还有权，等网关锁的时候项目换走了：拿到锁再核一次，404。"""
+        from newco import api_admin_configpush as CP
+        from newco import authz
+        from newco.errors import ApiError
+        gid = self.gw()
+        agent = self.q("SELECT agent_id FROM station WHERE id = %s", self.sid)[0]
+        sc = authz.AdminScope(feature=CP.FEATURE, kind="agent", station_ids=frozenset({self.sid}), agent_ids=frozenset({agent}),
+                              tenant_ids=frozenset(), roles=frozenset({"agent_admin"}), access="rw")
+        with self.pool.connection() as c, c.transaction():
+            self.assertEqual(CP._gateway(c, sc, gid, lock=True)[0], gid)
+        self.su.execute("UPDATE station SET agent_id = (SELECT id FROM agent WHERE is_direct) WHERE id = %s", (self.sid,))
+        try:
+            with self.pool.connection() as c, self.assertRaises(ApiError):
+                with c.transaction():
+                    CP._gateway(c, sc, gid, lock=True)
+        finally:
+            self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent, self.sid))
+
     def test_switch_to_yaml_with_push_in_flight(self):
         """切回本机（Codex 第 13 段必修 1）：有进行中任务 → 接口 409 push_in_progress；
         绕过接口改库（或接口检查后的竞态），configd 取任务 / 重发时复查 config_source，任务 failed 并清保留消息。"""

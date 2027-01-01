@@ -127,8 +127,9 @@ def run_insight(cfg, args) -> int:
     import logging
     from datetime import date, timedelta
 
-    from .insight import InsightRunner
+    from .service import insight_runner
     from .tools import timeutil as tu
+    from .tools.platform_api import PlatformAPI
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s", stream=sys.stderr)
     if args.cmd == "patrol" and not args.now:
@@ -142,7 +143,12 @@ def run_insight(cfg, args) -> int:
         return 2
     day = date.fromisoformat(args.date) if getattr(args, "date", None) else tu.now().date() - timedelta(days=1)
     if args.dry_run:
-        runner = InsightRunner(cfg, build_registry(cfg), model)
+        api = PlatformAPI(cfg.platform)   # 只打印、不连库：站 id 按站码从平台的站点列表里找
+        sid = next((s["id"] for s in api.get("/api/stations").get("stations", []) if s["code"] == args.site), None)
+        if sid is None:
+            print(f"错误：没有站码是 {args.site} 的站，或这个账号看不到", file=sys.stderr)
+            return 2
+        runner = insight_runner(cfg, api, sid, args.site, model)
         out = runner.patrol(args.site) if args.cmd == "patrol" else runner.daily_report(args.site, day)
         iid = None
     else:
@@ -150,7 +156,7 @@ def run_insight(cfg, args) -> int:
         from .store import Store
 
         store = Store(cfg.insight)
-        svc = Service(cfg, lambda: InsightRunner(cfg, build_registry(cfg), model, store=store), store)
+        svc = Service(cfg, lambda site: insight_runner(cfg, PlatformAPI(cfg.platform), store.station(site)[0], site, model, store), store)
         iid, out = svc.patrol(args.site, "manual") if args.cmd == "patrol" else svc.daily(args.site, day, "manual")
     print(json.dumps({"id": iid, "status": out.status, "error": out.error, **out.payload}, ensure_ascii=False, indent=1,
                      default=str))

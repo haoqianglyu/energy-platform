@@ -241,7 +241,7 @@ class AiSitesTest(Base):
         c = AgentCfg(model=ModelCfg(), platform=PlatformCfg(), loop=LoopCfg(), sites={},
                      insight=InsightCfg(sites=["st-zz-404", "st-zz-01"]))
         now = datetime(2026, 1, 2, 10, 5, 3, tzinfo=ZoneInfo("Asia/Shanghai"))
-        s = Service(c, lambda: None, Store(), now=lambda: now, sleep=lambda x: None)
+        s = Service(c, lambda site: None, Store(), now=lambda: now, sleep=lambda x: None)
         with self.assertLogs("agent.service", "WARNING"):
             jobs = s.due_jobs(now)
         self.assertEqual(sorted(j[:2] for j in jobs), [("daily", "st-zz-01"), ("patrol", "st-zz-01")])
@@ -320,7 +320,7 @@ class SchedulerLogTest(unittest.TestCase):
         c = AgentCfg(model=ModelCfg(), platform=PlatformCfg(), loop=LoopCfg(), sites={},
                      insight=InsightCfg(sites=["st-zz-404"]))
         now = datetime(2026, 1, 2, 10, 5, 3, tzinfo=ZoneInfo("Asia/Shanghai"))
-        s = Service(c, lambda: None, Store(), now=lambda: now, sleep=lambda x: None)
+        s = Service(c, lambda site: None, Store(), now=lambda: now, sleep=lambda x: None)
         with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}), self.assertLogs("agent.service", "WARNING") as cm:
             for i in range(10):
                 self.assertEqual(s.due_jobs(now.replace(minute=5 + i)), [])
