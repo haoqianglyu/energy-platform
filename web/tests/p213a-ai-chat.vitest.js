@@ -51,7 +51,7 @@ async function openAndAsk(q = '3 号车间空压机昨天用了多少电') {
 }
 beforeEach(() => {
   animate = Element.prototype.animate; Element.prototype.animate = undefined   // 同 sheet-motion：motion 走 JS 动画
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: new Date('2026-12-11T10:00:00+08:00') })   // 来源里今年的日期不写年份：时钟钉在样本那天
   Object.assign(srv, { go: [], posts: [], gets: [], postErr: null, hold: null, noCreated: false, seq: 100, reply: (id, n) => base(id, n) })
 })
 afterEach(() => {
