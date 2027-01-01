@@ -501,6 +501,25 @@ class ConfigdDbTest(unittest.TestCase):
                 self.assertEqual(self.st(new)[0], "sent")
                 self.assertIn(self.topic(sent), self.broker.retained)
 
+    def test_agent_push_waiting_for_lock_during_handover(self):
+        """原服务商的下发请求进来时还有权，等网关锁的时候项目换走了：拿到锁再核一次，404。"""
+        from newco import api_admin_configpush as CP
+        from newco import authz
+        from newco.errors import ApiError
+        gid = self.gw()
+        agent = self.q("SELECT agent_id FROM station WHERE id = %s", self.sid)[0]
+        sc = authz.AdminScope(feature=CP.FEATURE, kind="agent", station_ids=frozenset({self.sid}), agent_ids=frozenset({agent}),
+                              tenant_ids=frozenset(), roles=frozenset({"agent_admin"}), access="rw")
+        with self.pool.connection() as c, c.transaction():
+            self.assertEqual(CP._gateway(c, sc, gid, lock=True)[0], gid)
+        self.su.execute("UPDATE station SET agent_id = (SELECT id FROM agent WHERE is_direct) WHERE id = %s", (self.sid,))
+        try:
+            with self.pool.connection() as c, self.assertRaises(ApiError):
+                with c.transaction():
+                    CP._gateway(c, sc, gid, lock=True)
+        finally:
+            self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent, self.sid))
+
     def test_switch_to_yaml_with_push_in_flight(self):
         """切回本机（Codex 第 13 段必修 1）：有进行中任务 → 接口 409 push_in_progress；
         绕过接口改库（或接口检查后的竞态），configd 取任务 / 重发时复查 config_source，任务 failed 并清保留消息。"""
