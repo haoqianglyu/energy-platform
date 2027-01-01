@@ -105,6 +105,7 @@ services:
       - ./deploy/db/init/99zzm-station-rename.sql:/docker-entrypoint-initdb.d/99zzm-station-rename.sql:ro    # 改项目名称：api 写 station.name、org_unit.name（开关 ADMIN_STATION_ADDRESS_EDIT）
       - ./deploy/db/init/99zzn-agent-chat-file.sql:/docker-entrypoint-initdb.d/99zzn-agent-chat-file.sql:ro    # 问 AI 的附件（开关 AI_CHAT_FILES）：新表 agent_chat_file、agent_chat.file_ids
       - ./deploy/db/init/99zzo-twin-suggest.sql:/docker-entrypoint-initdb.d/99zzo-twin-suggest.sql:ro    # 孪生图编辑器的 AI 建议（开关 TWIN_AI_SUGGEST）：新表 twin_suggest
+      - ./deploy/db/init/99zzp-late-data.sql:/docker-entrypoint-initdb.d/99zzp-late-data.sql:ro    # 断网 3～7 天的补传：聚合多一条 3～10 天的刷新策略；新表 diag_late_hour（诊断要重算的小时）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

@@ -6,6 +6,7 @@
     2. 近 1 h 直接查原始 1 s 数据；今日 = 今日各小时聚合之和（压力分位数直接查今日原始数据）
     3. 每年浪费估算 = 近 N 天小时聚合外推 + 无用气时段泄漏
     4. 结果写 diag_result（保留 7 天），总览读最新一条
+    5. 断网补传：ingest 把迟到样本所在的小时记在 diag_late_hour，这里逐个小时重算 diag_hourly，算完删掉（run_late）
 - 告警（每 alarm-rules.yaml:eval_interval_s = 10 s）：网关离线、测点无数据、出口压力低实时查；
   加卸载频繁、压力带过宽用最近一次诊断的近 1 h 结果。开/恢复写 alarm 表。
 
@@ -38,6 +39,12 @@ CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 ALGO_VERSION = 1
 LOCK_DIAG, LOCK_ALARM, LOCK_LIFECYCLE = 0x6E6463_01, 0x6E6463_02, 0x6E6463_03   # 诊断 / 告警评估 / 告警归档（第 16 段）
 DIAG_STATEMENT_TIMEOUT = "15s"   # 诊断单条语句上限；超时跳过本站本轮（记日志），不拖住连接 / 表锁
+
+# 补传重算（run_late）
+LATE_SETTLE_S = 60        # 这个小时最后一批到了这么久才算：还在传的小时不反复算
+LATE_HOURS_PER_RUN = 24   # 每站每轮最多这么多小时：6 天约 150 小时，七八轮算完
+LATE_BUDGET_S = 15        # 每站每轮重算最多花这么久，超了下一轮接着算，不拖住告警评估
+LATE_BACKOFF_S = 600      # 出错（多半是查询超时）后这个站隔这么久再试
 
 # 点集在 time 下界（严格 >）之后的最早时间；点集为空或都没数据返回 NULL。
 # 每点 ORDER BY time LIMIT 1 走 (point_id, time) 索引 / 压缩 chunk 的 segmentby 索引，再取 min。
@@ -281,8 +288,11 @@ def _hour(t: datetime) -> datetime:
 
 
 def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | None = None,
-                   until: datetime | None = None) -> int:
-    """重算小时聚合。since 给定时从那一小时起全部重算（口径变更后回填用，见 rebuild_hourly）；until 给定时只算 until 之前开始的小时。"""
+                   until: datetime | None = None, grow_only: bool = False) -> int:
+    """重算小时聚合。since 给定时从那一小时起全部重算（口径变更后回填用，见 rebuild_hourly）；until 给定时只算 until 之前开始的小时。
+    grow_only（补传重算用）：有效时长比已有的少一成以上就不覆盖。补传只会多出数据，少这么多说明这台机后来换了电表、新表那时没有数据
+    或只试采了一会儿，用现在的重算会把已经算好的抹掉。少一点照样覆盖：补来坏质量的样本时，前一个好样本管的时间本来就该变短。"""
+    keep = " WHERE EXCLUDED.good_s >= 0.9 * diag_hourly.good_s" if grow_only else ""
     last = c.execute("SELECT max(hour) FROM diag_hourly WHERE station_id = %s", (ctx["id"],)).fetchone()[0]
     if since is not None:
         start = since
@@ -305,7 +315,7 @@ def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | Non
             conflict = ("DO NOTHING" if m["p_pid"] is None else
                         "DO UPDATE SET good_s = EXCLUDED.good_s, "
                         "  load_s = EXCLUDED.load_s, unload_s = EXCLUDED.unload_s, stop_s = EXCLUDED.stop_s, kwh = EXCLUDED.kwh, "
-                        "  unload_kwh = EXCLUDED.unload_kwh, cycles = EXCLUDED.cycles, computed_at = now()")
+                        "  unload_kwh = EXCLUDED.unload_kwh, cycles = EXCLUDED.cycles, computed_at = now()" + keep)
             c.execute(
                 "INSERT INTO diag_hourly (tenant_id, station_id, subject, hour, good_s, load_s, unload_s, stop_s, "
                 "  kwh, unload_kwh, cycles, computed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now()) "
@@ -318,7 +328,7 @@ def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | Non
             "  computed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now()) "
             "ON CONFLICT (station_id, subject, hour) DO UPDATE SET good_s = EXCLUDED.good_s, p5 = EXCLUDED.p5, "
             "  p50 = EXCLUDED.p50, p95 = EXCLUDED.p95, pmin = EXCLUDED.pmin, pmax = EXCLUDED.pmax, "
-            "  pavg = EXCLUDED.pavg, computed_at = now()",
+            "  pavg = EXCLUDED.pavg, computed_at = now()" + keep,
             (ctx["tenant"], ctx["id"], PRESSURE, h, p.good_s, p.p5, p.p50, p.p95, p.pmin, p.pmax, p.pavg))
         h, n = h1, n + 1
     return n
@@ -347,7 +357,7 @@ def hourly_sum(c, ctx: dict, since: datetime) -> tuple[list[MachineAgg], float |
 
 
 class SlotCache:
-    """已结束的泄漏时间槽结果不会再变（补传除外，第 2 周再处理），缓存起来不重复查。"""
+    """已结束的泄漏时间槽结果不会再变，缓存起来不重复查；有补传时把那几个小时的槽丢掉重算（forget）。"""
 
     def __init__(self):
         self.d: dict[tuple[int, datetime], LeakSlot] = {}
@@ -355,6 +365,49 @@ class SlotCache:
     def prune(self, before: datetime):
         for k in [k for k in self.d if k[1] < before]:
             del self.d[k]
+
+    def forget(self, sid: int, hour: datetime):
+        """这个站和 [hour, hour + 1h) 有重叠的槽都丢掉（槽长见 diag.yaml leak.slot_min；按 1 小时算够宽）。"""
+        for k in [k for k in self.d if k[0] == sid and hour - timedelta(hours=1) < k[1] < hour + timedelta(hours=1)]:
+            del self.d[k]
+
+
+def run_late(c, ctx: dict, cfg: dict, cache: SlotCache, now: datetime | None = None,
+             bad: dict | None = None) -> int:
+    """重算有迟到样本的小时，返回算了几个。先算，再按读到的 marked_at 删：算的时候又来了一批，marked_at 变了就删不掉，下一轮再算；
+    中途退出也只是多算一遍，结果一样。只管外推用的最近 N 天，更早的不用、直接删。c 必须是 autocommit 连接。
+    bad：{小时: 什么时候再试}，调用方留着传进来。某个小时算出错就先记下、隔一会儿再试，不挡后面的。"""
+    now = now or datetime.now(timezone.utc)
+    bad = {} if bad is None else bad
+    oldest = _hour(now - timedelta(days=cfg["assumptions"]["extrapolation_days"]))
+    c.execute("DELETE FROM diag_late_hour WHERE station_id = %s AND hour < %s", (ctx["id"], oldest))
+    for h in [h for h in bad if h < oldest]:
+        del bad[h]
+    todo = c.execute("SELECT hour, marked_at FROM diag_late_hour WHERE station_id = %s AND marked_at < now() - make_interval(secs => %s) "
+                     "AND hour <> ALL(%s) ORDER BY hour LIMIT %s",
+                     (ctx["id"], LATE_SETTLE_S, [h for h, t in bad.items() if _time.monotonic() < t], LATE_HOURS_PER_RUN)).fetchall()
+    t0, n = _time.monotonic(), 0
+    for h, marked in todo:
+        if n and _time.monotonic() - t0 > LATE_BUDGET_S:
+            break
+        try:
+            refresh_hourly(c, ctx, cfg, now, since=h, until=h + timedelta(hours=1), grow_only=True)
+        except Exception:  # noqa: BLE001
+            if c.closed:
+                raise
+            bad[h] = _time.monotonic() + LATE_BACKOFF_S
+            log.exception("diag station %s late hour %s failed, retry in %d s", ctx["id"], h, LATE_BACKOFF_S)
+            if _time.monotonic() - t0 > LATE_BUDGET_S:
+                if not n:      # 时间花完一个都没算成：多半整个站的查询都慢，交给外层让这个站整个歇一会儿，不每轮都白等
+                    bad[h] += LATE_BACKOFF_S   # 比整站多歇一会儿：到点先试后面的，只是这一个小时慢的话挡不住别的
+                    raise
+                break
+            continue
+        bad.pop(h, None)
+        cache.forget(ctx["id"], h)
+        c.execute("DELETE FROM diag_late_hour WHERE station_id = %s AND hour = %s AND marked_at = %s", (ctx["id"], h, marked))
+        n += 1
+    return n
 
 
 def leak_slots(c, ctx: dict, cfg: dict, now: datetime, cache: SlotCache) -> list[LeakSlot]:
@@ -666,6 +719,8 @@ class Worker:
         self.rule_fp: dict[tuple[str, str], dict] = {}  # 每站各规则的生效参数指纹（参数变了 → 防抖清零）
         self.latest: dict[tuple[str, str], dict] = {}
         self.cache = SlotCache()
+        self.late_retry: dict[tuple[str, str], float] = {}   # 补传重算出错的站 → 这个时刻（monotonic）之后再试
+        self.late_bad: dict = {}   # 站 → {算出错的小时: 什么时候再试}
         self.last_true: dict[tuple[str, str], dict] = {}
         self.first_true: dict[tuple[str, str], dict] = {}
         self.snap_day = None   # 运营概览每日快照：本进程已写过的那天（北京时间）
@@ -712,6 +767,7 @@ class Worker:
                                       "VALUES (%s, %s, %s, %s, %s)", (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res), module))
                             c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
                                       (ctx["id"],))
+                        self.run_late(c, st, ctx, module)
                     finally:
                         _diag_cleanup(c)
             except psycopg.errors.QueryCanceled:
@@ -722,6 +778,19 @@ class Worker:
                 continue
             self.latest[st] = res
             log.info("diag %s/%s done in %.2fs", *st, _time.monotonic() - t0)
+
+    def run_late(self, c, st: tuple[str, str], ctx: dict, module: str):
+        """补传重算放在这一轮的结果写完之后；出错只记日志，这个站隔一会儿再试，不影响正常诊断。"""
+        if _time.monotonic() < self.late_retry.get(st, 0.0):
+            return
+        try:
+            if module != scene_mod.DEFAULT_MODULE:   # 场景模块站不用 diag_hourly（直接读 telemetry_1m），清掉就行
+                c.execute("DELETE FROM diag_late_hour WHERE station_id = %s", (ctx["id"],))
+            elif (n := run_late(c, ctx, self.cfg, self.cache, bad=self.late_bad.setdefault(st, {}))):
+                log.info("diag %s/%s: %d late hours recomputed", *st, n)
+        except Exception:  # noqa: BLE001
+            self.late_retry[st] = _time.monotonic() + LATE_BACKOFF_S
+            log.exception("diag %s/%s late hours failed, retry in %d s", *st, LATE_BACKOFF_S)
 
     def alarm_stations(self) -> list[tuple[str, str]]:
         if self.fixed is not None:

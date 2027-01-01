@@ -55,6 +55,7 @@ REJECT_BATCH_MAX = 200       # 每批最多记这么多个不同组合，超出�
 REJECT_REASONS = ("device_unknown", "device_wrong_gateway", "device_unregistered", "point_unknown")
 SESSION_LOCK_S = 30
 FUTURE_TOL_S = 300
+LATE_S = 300                 # 样本晚到这么久、又不在当前小时里：诊断任务平时不会再算那个小时，要记下来（mark_late）
 
 
 class BadMessage(Exception):
@@ -274,11 +275,32 @@ class Store:
                     "COPY telemetry (time, tenant_id, point_id, value, quality, time_quality) FROM STDIN") as cp:
                 for r in rows:
                     cp.write_row(r)
+            self.mark_late(conn, tenant, site, rows)
         for pid, ts in last.items():   # 提交成功后才更新
             if pid not in self.last_ts or ts > self.last_ts[pid]:
                 self.last_ts[pid] = ts
         self.flush_rejects(rej)   # 提交成功后才记拒收（重复批次 / 失败批次不重复计数）
         return "ok"
+
+    def mark_late(self, conn, tenant: str, site: str, rows: list[tuple]) -> None:
+        """迟到样本所在的小时记进 diag_late_hour，诊断任务据此重算（newco/diag_task.py:run_late）。和样本同一个事务：要么都在，要么都不在。
+        后一个小时也记：它开头那一下「加载 → 卸载」要看上一小时最后的样本。当前小时诊断每分钟都在算，不记。"""
+        now = datetime.now(timezone.utc)
+        this_hour = now.replace(minute=0, second=0, microsecond=0)
+        hours = {r[0].astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0) for r in rows
+                 if r[0] < this_hour and (now - r[0]).total_seconds() > LATE_S}
+        hours |= {h + timedelta(hours=1) for h in hours}
+        hours = sorted(h for h in hours if h < this_hour)   # 排好序再写，少和诊断任务撞锁（真死锁了这一批会重试）
+        if not hours:
+            return
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO diag_late_hour (station_id, hour) SELECT s.id, h FROM station s, unnest(%s::timestamptz[]) AS h "
+                    "WHERE s.tenant_id = %s AND s.code = %s ORDER BY h "
+                    "ON CONFLICT (station_id, hour) DO UPDATE SET marked_at = clock_timestamp()", (hours, tenant, site))
+        except (psycopg.errors.UndefinedTable, psycopg.errors.InsufficientPrivilege) as e:   # 99zzp 还没跑：样本照常入库
+            log.warning("diag_late_hour not available, late hours of %s/%s not marked: %s", tenant, site, e)
 
 
 def check_seqs(msg: dict, seq_from: int, seq_to: int) -> None:
