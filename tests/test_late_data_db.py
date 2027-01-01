@@ -290,6 +290,21 @@ class LateDataDbTest(unittest.TestCase):
         self.assertGreater(self.run_late(self.now), 0)
         self.assertEqual([r for r in self.diag_rows(h, h + 2 * H) if r[0] == "c1"], [r for r in rows if r[0] == "c1"])
 
+    def test_late_bad_samples_shrink_hour(self):
+        """补来的是坏质量样本：前一个好样本管的时间变短，诊断跟着变小，不留旧值。"""
+        h = floor_h(self.now) - 5 * D
+        self.zero = h
+        self.send(h, h + H, backfill=True)
+        self.run_late(self.now)
+        self.assertEqual({r[2] for r in self.diag_rows(h, h + H)}, {3600})
+        t = h + timedelta(minutes=31)            # 好样本之后 1 分钟坏了，到下一个好样本之前的 4 分钟不算
+        self.c.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) SELECT %s, %s, unnest(%s::int[]), NULL, 'BAD_COMM', 'SYNCED'",
+                       (t, self.tenant, [self.p, self.tank]))
+        self.c.execute("INSERT INTO diag_late_hour (station_id, hour, marked_at) VALUES (%s, %s, now() - interval '5 minutes')", (self.sid, h))
+        self.assertEqual(self.run_late(self.now), 1)
+        rows = {r[0]: (r[2], r[4]) for r in self.diag_rows(h, h + H)}
+        self.assertEqual((rows["c1"], rows["_pressure"][0]), ((3360, 56), 3360))
+
     def worker(self):
         from psycopg_pool import ConnectionPool
         pool = ConnectionPool(DSN, min_size=1, max_size=1, open=True, kwargs={"autocommit": True},      # 同 api 进程的连接池

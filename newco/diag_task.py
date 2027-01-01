@@ -290,9 +290,9 @@ def _hour(t: datetime) -> datetime:
 def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | None = None,
                    until: datetime | None = None, grow_only: bool = False) -> int:
     """重算小时聚合。since 给定时从那一小时起全部重算（口径变更后回填用，见 rebuild_hourly）；until 给定时只算 until 之前开始的小时。
-    grow_only（补传重算用）：有效时长比已有的还短就不覆盖。补传只会多出数据，变短说明原始数据已经不全
-    （过了保留期）或这台机后来换了电表，用现在的重算会把已经算好的抹掉。"""
-    keep = " WHERE EXCLUDED.good_s >= diag_hourly.good_s" if grow_only else ""
+    grow_only（补传重算用）：已有有效数据的小时，算出来一点有效数据都没有就不覆盖——补传只会多出数据，变成 0 说明这台机后来换了
+    电表、新表那时没有数据。变短但不是 0 照样覆盖：补来的可能是坏质量的样本，前一个好样本管的时间本来就该变短。"""
+    keep = " WHERE EXCLUDED.good_s > 0 OR diag_hourly.good_s = 0" if grow_only else ""
     last = c.execute("SELECT max(hour) FROM diag_hourly WHERE station_id = %s", (ctx["id"],)).fetchone()[0]
     if since is not None:
         start = since
@@ -381,6 +381,8 @@ def run_late(c, ctx: dict, cfg: dict, cache: SlotCache, now: datetime | None = N
     bad = {} if bad is None else bad
     oldest = _hour(now - timedelta(days=cfg["assumptions"]["extrapolation_days"]))
     c.execute("DELETE FROM diag_late_hour WHERE station_id = %s AND hour < %s", (ctx["id"], oldest))
+    for h in [h for h in bad if h < oldest]:
+        del bad[h]
     todo = c.execute("SELECT hour, marked_at FROM diag_late_hour WHERE station_id = %s AND marked_at < now() - make_interval(secs => %s) "
                      "AND hour <> ALL(%s) ORDER BY hour LIMIT %s",
                      (ctx["id"], LATE_SETTLE_S, [h for h, t in bad.items() if _time.monotonic() < t], LATE_HOURS_PER_RUN)).fetchall()
