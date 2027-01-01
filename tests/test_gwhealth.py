@@ -21,7 +21,7 @@ from newco.drivers import DriverError, LoraUg65Driver, PollDriver, Reading
 
 
 def dev(i, interval=1.0):
-    return SimpleNamespace(id=i, params={"dev_eui": f"EUI{i}"}, template=SimpleNamespace(polls=[], points={}, interval_s=interval))
+    return SimpleNamespace(id=i, params={"dev_eui": f"EUI{i}"}, template=SimpleNamespace(polls=[], points={}, params={}, interval_s=interval))
 
 
 class Scripted(PollDriver):
