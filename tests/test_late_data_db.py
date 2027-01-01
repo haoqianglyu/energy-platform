@@ -130,6 +130,11 @@ class LateDataDbTest(unittest.TestCase):
         for j, view, cfg, _ in self.jobs:
             if now == self.now:
                 self.c.execute("CALL run_job(%s)", (j,))
+                if cfg["end_offset"] != "3 days":
+                    # 最近几小时策略还没算到，平时由实时聚合补上；测试库里别的测试把聚合算到了更后面时补不上，这里补算一次
+                    lo = floor_h(now) - 3 * H
+                    self.c.execute("CALL refresh_continuous_aggregate(%s, %s::timestamptz, %s::timestamptz)",
+                                   (view, lo.replace(hour=0) if view == "telemetry_1d" else lo, floor_h(now) + 2 * D))
             else:
                 # 两条首尾相接，卡在交界上的那一格策略自己会往后多算一格（test_four / six_days_offline_to_now 真跑作业验到），这里照做。
                 # 近的那条算到 now 之后：真跑时最近一小时由实时聚合补上，日子在过去就补不上了
@@ -209,6 +214,12 @@ class LateDataDbTest(unittest.TestCase):
         self.assertEqual(self.diag_rows(start, end - H), rows)
 
     # ---------- 用例 ----------
+    def test_three_days_offline(self):
+        self.check(self.now, 3)
+
+    def test_seven_days_offline(self):
+        self.check(self.now, 7)
+
     def test_four_days_offline_across_days(self):
         self.check(self.now, 4)
 
@@ -229,12 +240,16 @@ class LateDataDbTest(unittest.TestCase):
         self.assertEqual({m: round(v, 3) for m, v in by_month.items()}, {(first - D).month: 24 * KW, first.month: 24 * KW})
 
     def test_compressed_chunks(self):
-        """原始数据 3 天后压缩：补传写进已压缩的块，照样算得对。"""
+        """原始数据 3 天后压缩、分钟聚合 7 天后压缩：补传写进、刷新到已压缩的块，照样算得对。"""
         start, down, up = self.outage(self.now, 6)
-        for ch, in self.c.execute(
-                "SELECT format('%%I.%%I', chunk_schema, chunk_name) FROM timescaledb_information.chunks WHERE hypertable_name = 'telemetry' "
-                "AND NOT is_compressed AND range_start >= %s AND range_end <= %s", (start - D, up - 3 * D)).fetchall():
-            self.c.execute("SELECT compress_chunk(%s::regclass)", (ch,))
+        mat, = self.q("SELECT materialization_hypertable_name FROM timescaledb_information.continuous_aggregates WHERE view_name = 'telemetry_1m'")
+        for tbl in ("telemetry", mat):
+            chunks = self.c.execute(
+                "SELECT format('%%I.%%I', chunk_schema, chunk_name) FROM timescaledb_information.chunks WHERE hypertable_name = %s "
+                "AND range_start < %s AND range_end > %s", (tbl, down + 2 * D, down)).fetchall()
+            self.assertTrue(chunks, tbl)
+            for ch, in chunks:
+                self.c.execute("SELECT compress_chunk(%s::regclass, if_not_compressed => true)", (ch,))
         t = down + D
         self.assertEqual(self.send(t + timedelta(minutes=1), t + H, backfill=True), ["ok"])   # 错开 1 分钟：都是新样本
         self.run_policies(self.now)
@@ -274,6 +289,60 @@ class LateDataDbTest(unittest.TestCase):
         self.send(h + timedelta(minutes=1), h + H, backfill=True)
         self.assertGreater(self.run_late(self.now), 0)
         self.assertEqual([r for r in self.diag_rows(h, h + 2 * H) if r[0] == "c1"], [r for r in rows if r[0] == "c1"])
+
+    def worker(self):
+        from psycopg_pool import ConnectionPool
+        pool = ConnectionPool(DSN, min_size=1, max_size=1, open=True, kwargs={"autocommit": True},      # 同 api 进程的连接池
+                              configure=lambda c: c.execute("SET ROLE newco_api"))
+        self.addCleanup(pool.close)
+        return DT.Worker(pool, [(self.tenant, self.code)])
+
+    def left(self):
+        return self.q("SELECT count(*) FROM diag_late_hour WHERE station_id = %s", self.sid)[0]
+
+    def test_worker_recomputes_late_hours(self):
+        """后台任务的真入口：跑一轮诊断就把迟到的小时算掉。"""
+        h = floor_h(self.now) - 5 * D
+        self.zero = h
+        self.send(h, h + 2 * H, backfill=True)
+        self.worker().run_diag()
+        self.assertEqual(self.left(), 0)
+        self.assertEqual({r[2] for r in self.diag_rows(h, h + 2 * H)}, {3600})
+
+    def test_worker_survives_bad_hour(self):
+        """某个小时一直算出错：这一轮诊断结果照写，后面的小时照算，出错的那个隔一会儿再试。"""
+        h = floor_h(self.now) - 5 * D
+        self.zero = h
+        self.send(h, h + 3 * H, backfill=True)
+        real, tries = DT.refresh_hourly, []
+
+        def boom(c, ctx, cfg, now, **k):
+            if k.get("since") == h:
+                tries.append(1)
+                c.execute("SELECT 1 / 0")
+            return real(c, ctx, cfg, now, **k)
+        w = self.worker()
+        with mock.patch.object(DT, "refresh_hourly", boom), self.assertLogs(DT.log, "ERROR"):
+            w.run_diag()
+            w.run_diag()
+            self.assertEqual((len(tries), self.left()), (1, 1))
+            self.assertEqual({r[2] for r in self.diag_rows(h + H, h + 3 * H)}, {3600})
+            self.assertGreater(self.q("SELECT count(*) FROM diag_result WHERE station_id = %s", self.sid)[0], 0)
+            w.late_bad.clear()                      # 到了再试的时候
+            w.run_diag()
+            self.assertEqual(len(tries), 2)
+        w.late_bad.clear()
+        w.run_diag()
+        self.assertEqual(self.left(), 0)
+
+    def test_worker_scene_station_only_clears(self):
+        """场景模块站不用诊断小时聚合：登记清掉，不重算。"""
+        h = floor_h(self.now) - 5 * D
+        self.zero = h
+        self.send(h, h + H, backfill=True)
+        w, ctx = self.worker(), DT.station_ctx(self.api, self.tenant, self.code)
+        w.run_late(self.api, (self.tenant, self.code), ctx, "chiller")
+        self.assertEqual((self.left(), self.diag_rows(h, h + H)), (0, []))
 
     def test_mark_only_late_hours(self):
         """实时数据不登记；刚过整点到的上一小时尾巴也不登记；迟到的登记那个小时和后一个小时。"""

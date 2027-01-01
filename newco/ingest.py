@@ -290,7 +290,7 @@ class Store:
         hours = {r[0].astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0) for r in rows
                  if r[0] < this_hour and (now - r[0]).total_seconds() > LATE_S}
         hours |= {h + timedelta(hours=1) for h in hours}
-        hours = sorted(h for h in hours if h < this_hour)   # 排好序再写：和诊断任务逐行删不会互相锁死
+        hours = sorted(h for h in hours if h < this_hour)   # 排好序再写，少和诊断任务撞锁（真死锁了这一批会重试）
         if not hours:
             return
         try:

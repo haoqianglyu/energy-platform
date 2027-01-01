@@ -518,7 +518,7 @@ class MigrationTest(unittest.TestCase):
         self.assertGreater(name, "99zzd-automation-rules.sql")
         self.assertIn(f"./deploy/db/init/{name}:/docker-entrypoint-initdb.d/{name}:ro", (ROOT / "compose.yaml").read_text(encoding="utf-8"))
         fwd, rb = ((ROOT / d / name).read_text(encoding="utf-8").replace("\nBEGIN;\n", "\n").replace("\nCOMMIT;", "\n") for d in ("deploy/db/init", "deploy/db/rollback"))
-        grants = """SELECT (SELECT array_agg((table_name, column_name, privilege_type)::text ORDER BY 1) FROM information_schema.column_privileges WHERE grantee = 'newco_auto'),
+        grants = """SELECT (SELECT array_agg((table_name, column_name, privilege_type)::text ORDER BY (table_name, column_name, privilege_type)::text) FROM information_schema.column_privileges WHERE grantee = 'newco_auto'),
                            has_sequence_privilege('newco_auto', 'alarm_id_seq', 'USAGE')"""
         with psycopg.connect(DSN, autocommit=True) as c, c.transaction(force_rollback=True):
             c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL)")

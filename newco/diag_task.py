@@ -372,19 +372,33 @@ class SlotCache:
             del self.d[k]
 
 
-def run_late(c, ctx: dict, cfg: dict, cache: SlotCache, now: datetime | None = None) -> int:
+def run_late(c, ctx: dict, cfg: dict, cache: SlotCache, now: datetime | None = None,
+             bad: dict | None = None) -> int:
     """重算有迟到样本的小时，返回算了几个。先算，再按读到的 marked_at 删：算的时候又来了一批，marked_at 变了就删不掉，下一轮再算；
-    中途退出也只是多算一遍，结果一样。只管外推用的最近 N 天，更早的不用、直接删。c 必须是 autocommit 连接。"""
+    中途退出也只是多算一遍，结果一样。只管外推用的最近 N 天，更早的不用、直接删。c 必须是 autocommit 连接。
+    bad：{小时: 什么时候再试}，调用方留着传进来。某个小时算出错就先记下、隔一会儿再试，不挡后面的。"""
     now = now or datetime.now(timezone.utc)
+    bad = {} if bad is None else bad
     oldest = _hour(now - timedelta(days=cfg["assumptions"]["extrapolation_days"]))
     c.execute("DELETE FROM diag_late_hour WHERE station_id = %s AND hour < %s", (ctx["id"], oldest))
     todo = c.execute("SELECT hour, marked_at FROM diag_late_hour WHERE station_id = %s AND marked_at < now() - make_interval(secs => %s) "
-                     "ORDER BY hour LIMIT %s", (ctx["id"], LATE_SETTLE_S, LATE_HOURS_PER_RUN)).fetchall()
+                     "AND hour <> ALL(%s) ORDER BY hour LIMIT %s",
+                     (ctx["id"], LATE_SETTLE_S, [h for h, t in bad.items() if _time.monotonic() < t], LATE_HOURS_PER_RUN)).fetchall()
     t0, n = _time.monotonic(), 0
     for h, marked in todo:
         if n and _time.monotonic() - t0 > LATE_BUDGET_S:
             break
-        refresh_hourly(c, ctx, cfg, now, since=h, until=h + timedelta(hours=1), grow_only=True)
+        try:
+            refresh_hourly(c, ctx, cfg, now, since=h, until=h + timedelta(hours=1), grow_only=True)
+        except Exception:  # noqa: BLE001
+            if c.closed:
+                raise
+            bad[h] = _time.monotonic() + LATE_BACKOFF_S
+            log.exception("diag station %s late hour %s failed, retry in %d s", ctx["id"], h, LATE_BACKOFF_S)
+            if _time.monotonic() - t0 > LATE_BUDGET_S:
+                break
+            continue
+        bad.pop(h, None)
         cache.forget(ctx["id"], h)
         c.execute("DELETE FROM diag_late_hour WHERE station_id = %s AND hour = %s AND marked_at = %s", (ctx["id"], h, marked))
         n += 1
@@ -701,6 +715,7 @@ class Worker:
         self.latest: dict[tuple[str, str], dict] = {}
         self.cache = SlotCache()
         self.late_retry: dict[tuple[str, str], float] = {}   # 补传重算出错的站 → 这个时刻（monotonic）之后再试
+        self.late_bad: dict = {}   # 站 → {算出错的小时: 什么时候再试}
         self.last_true: dict[tuple[str, str], dict] = {}
         self.first_true: dict[tuple[str, str], dict] = {}
         self.snap_day = None   # 运营概览每日快照：本进程已写过的那天（北京时间）
@@ -766,7 +781,7 @@ class Worker:
         try:
             if module != scene_mod.DEFAULT_MODULE:   # 场景模块站不用 diag_hourly（直接读 telemetry_1m），清掉就行
                 c.execute("DELETE FROM diag_late_hour WHERE station_id = %s", (ctx["id"],))
-            elif (n := run_late(c, ctx, self.cfg, self.cache)):
+            elif (n := run_late(c, ctx, self.cfg, self.cache, bad=self.late_bad.setdefault(st, {}))):
                 log.info("diag %s/%s: %d late hours recomputed", *st, n)
         except Exception:  # noqa: BLE001
             self.late_retry[st] = _time.monotonic() + LATE_BACKOFF_S
